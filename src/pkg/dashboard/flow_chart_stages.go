@@ -11,8 +11,8 @@ import (
 
 // Where the time goes, and what comes back (hivecommons/hive#28367). Both
 // charts read the log of stage changes (stagelabels.Store.Moves). An issue is
-// followed while it is claimed; from its pull request on, the pull request is,
-// so no hour is counted twice.
+// followed until its pull request opens; from then on the pull request is, so
+// no hour is counted twice.
 
 const (
 	flowColumnStage = iota
@@ -23,7 +23,8 @@ const (
 const (
 	// flowMovesBefore is how far before the window moves are read, to know
 	// where an item stood when it began.
-	flowMovesBefore = 31 * 24 * time.Hour
+	flowMovesBefore     = 31 * 24 * time.Hour
+	flowMovesBeforeDays = "31"
 	// flowHourStep is the precision hours are shown in.
 	flowHourStep = 0.1
 	// flowTimesNamed is the last return of a pull request that has a band of
@@ -37,7 +38,7 @@ type flowStage int
 const (
 	flowStageNone flowStage = iota
 	flowStageClaimed
-	flowStageDraft
+	flowStageWriting
 	flowStageFixing
 	flowStageCI
 	flowStageReviewed
@@ -49,12 +50,27 @@ const (
 // the usual length of one stay added.
 var flowStageBands = map[flowStage]FlowNode{
 	flowStageClaimed:  {ID: "claimed", Label: "Claimed", Tone: flowToneSource, Definition: "A worker holds the issue and has not opened a pull request yet."},
-	flowStageDraft:    {ID: "draft", Label: "Pull request in progress", Tone: flowToneSource, Definition: "The pull request is open and still being written."},
+	flowStageWriting:  {ID: "writing", Label: "Pull request being written", Tone: flowToneSource, Definition: "The worker has started a pull request for the issue and has not opened it yet."},
 	flowStageFixing:   {ID: "fixing", Label: "Being fixed", Tone: flowToneWaiting, Definition: "It went back for a fix: red checks, a conflict, or a review that asked for changes. The hive, a worker or its author has it."},
 	flowStageCI:       {ID: "ci", Label: "CI, or waiting for a review", Tone: flowToneSource, Definition: "Its checks run, or it waits for a reviewer. The hive has one stage for both."},
 	flowStageReviewed: {ID: "reviewed", Label: "Reviewed", Tone: flowToneSource, Definition: "Its reviews are in and it is not admitted to a merge yet."},
 	flowStagePerson:   {ID: "person", Label: "Needs a person", Tone: flowToneWaiting, Definition: "A person has to decide something."},
 	flowStageMerge:    {ID: "merge", Label: "Merge queue", Tone: flowToneGood, Definition: "Admitted, soaking, waiting for a person to merge it, or in the merge queue."},
+}
+
+// flowStageOrder is the stages from first to last, as bands of a column.
+func flowStageOrder(column int) []FlowNode {
+	var out []FlowNode
+	for stage := flowStageClaimed; stage <= flowStageMerge; stage++ {
+		out = append(out, flowStageBand(stage, column))
+	}
+	return out
+}
+
+func flowStageBand(stage flowStage, column int) FlowNode {
+	band := flowStageBands[stage]
+	band.Column = column
+	return band
 }
 
 var (
@@ -81,25 +97,22 @@ type flowTrail struct {
 	stays []flowStay
 }
 
+// flowIssueStage reports a stage that only an issue can have.
 func flowIssueStage(s stagelabels.Stage) bool {
-	switch s {
-	case stagelabels.Actionable, stagelabels.Claimed, stagelabels.CoveredByPR, stagelabels.IssueNeedsDecision, stagelabels.TriageNeeded,
-		stagelabels.PossiblyExisting, stagelabels.OpenForDiscussion, stagelabels.Excluded:
-		return true
-	}
-	return false
+	return s != stagelabels.None && s.Applies(stagelabels.IssueItem) && !s.Applies(stagelabels.PRItem)
 }
 
 func flowStageOf(s stagelabels.Stage, issue bool) flowStage {
 	if issue {
-		if s == stagelabels.Claimed {
+		switch s {
+		case stagelabels.Claimed:
 			return flowStageClaimed
+		case stagelabels.PRInProgress:
+			return flowStageWriting
 		}
 		return flowStageNone
 	}
 	switch s {
-	case stagelabels.PRInProgress:
-		return flowStageDraft
 	case stagelabels.Fixing, stagelabels.NeedsAuthor, stagelabels.ReturnedToContributor, stagelabels.AdoptedByHive:
 		return flowStageFixing
 	case stagelabels.ReviewPending:
@@ -145,6 +158,9 @@ func flowTrails(in flowInputs) map[string]*flowTrail {
 	for key, t := range trails {
 		for _, m := range moves[key] {
 			to := flowStageOf(m.To, t.issue)
+			if m.From == stagelabels.CoveredByPR && m.To == stagelabels.PRInProgress {
+				to = flowStageNone // a worker is back on the open pull request, which is followed itself
+			}
 			if n := len(t.stays); n > 0 && t.stays[n-1].still {
 				last := &t.stays[n-1]
 				if last.stage == to {
@@ -152,14 +168,12 @@ func flowTrails(in flowInputs) map[string]*flowTrail {
 				}
 				last.still, last.end, last.to = false, m.At, to
 				last.back = to != flowStageNone && to < last.stage
-				if t.issue {
-					// It went on when a pull request took over, and came back
-					// when the claim was given up.
-					last.back = m.To != stagelabels.None && m.To != stagelabels.CoveredByPR && m.To != stagelabels.PRInProgress
-					last.to = flowStageDraft
-					if m.To == stagelabels.None {
-						last.to = flowStageNone
-					}
+				switch {
+				case !t.issue || to != flowStageNone || m.To == stagelabels.None:
+				case m.To == stagelabels.CoveredByPR:
+					last.to = flowStageCI // its pull request took over
+				default:
+					last.back = true // the claim was given up
 				}
 			}
 			if to != flowStageNone {
@@ -209,13 +223,15 @@ func (s flowStay) hours(from, to time.Time) float64 {
 func buildStageTimeFlow(in flowInputs) FlowChart {
 	c := FlowChart{ID: "stage-time", Title: "Where the time goes", Unit: "hour", Units: "hours",
 		Columns: []string{"Stage", "What came next"}, Nodes: []FlowNode{}, Paths: []FlowPath{},
-		Caption: "Every hour that a claimed issue or an open pull request spent at a stage " + in.period() + ", added up. Time an issue waits before somebody claims it is not here.",
+		Caption: "Every hour that a claimed issue or an open pull request spent at a stage " + in.period() + ", added up. Time an issue waits before somebody claims it is not here, and neither is an item that had not moved for " + flowMovesBeforeDays + " days before.",
 		Source:  "The hive's record of every stage change.", Notes: flowMoveNotes(in)}
 	b := newFlowBuilder()
 	hours, lengths := map[flowStage]float64{}, map[flowStage][]float64{}
 	total := 0.0
+	items, whole := 0, 0
 	trails := flowTrails(in)
 	for _, t := range trails {
+		here := false
 		for _, stay := range t.stays {
 			h := stay.hours(in.From, in.To)
 			if h <= 0 {
@@ -224,29 +240,35 @@ func buildStageTimeFlow(in flowInputs) FlowChart {
 			hours[stay.stage] += h
 			total += h
 			lengths[stay.stage] = append(lengths[stay.stage], stay.end.Sub(stay.start).Hours())
+			here = true
 		}
+		if here {
+			items++
+			if t.whole {
+				whole++
+			}
+		}
+	}
+	bands := map[flowStage]FlowNode{}
+	for stage, stays := range lengths {
+		band := flowStageBand(stage, flowColumnStage)
+		band.Definition += " " + flowStayLength(stays)
+		bands[stage] = band
 	}
 	for _, t := range trails {
 		for _, stay := range t.stays {
 			if h := stay.hours(in.From, in.To); h > 0 {
-				band := flowStageBands[stay.stage]
-				band.Column = flowColumnStage
-				band.Definition += " " + flowStayLength(lengths[stay.stage])
-				b.add(h, band, stay.next())
+				b.add(h, bands[stay.stage], stay.next())
 			}
 		}
 	}
-	var order []FlowNode
 	most := flowStageNone
 	for stage := flowStageClaimed; stage <= flowStageMerge; stage++ {
-		band := flowStageBands[stage]
-		band.Column = flowColumnStage
-		order = append(order, band)
 		if hours[stage] > hours[most] {
 			most = stage
 		}
 	}
-	b.into(&c, nil, append(order, flowNextOn, flowNextLeft, flowNextBack, flowNextStill))
+	b.into(&c, nil, append(flowStageOrder(flowColumnStage), flowNextOn, flowNextLeft, flowNextBack, flowNextStill))
 	for i := range c.Paths {
 		c.Paths[i].Value = max(flowHourStep, math.Round(c.Paths[i].Value/flowHourStep)*flowHourStep)
 	}
@@ -254,6 +276,7 @@ func buildStageTimeFlow(in flowInputs) FlowChart {
 		c.Headline = "No stage changes on record for this time."
 		return c
 	}
+	c.Coverage = []FlowCoverage{{Known: float64(whole), Total: float64(items), Of: "issues and pull requests", What: "have their whole path on record"}}
 	c.Headline = fmt.Sprintf("Most time went to \"%s\": %.0f of %.0f hours, %.0f%%. %s", flowStageBands[most].Label, hours[most], total, hours[most]/total*100, flowStayLength(lengths[most]))
 	return c
 }
@@ -284,11 +307,12 @@ func flowHoursWord(h float64) string {
 func buildReturnsFlow(in flowInputs) FlowChart {
 	c := FlowChart{ID: "returns", Title: "What came back", Unit: "return", Units: "returns",
 		Columns: []string{"Came back from", "To", "For the pull request"}, Nodes: []FlowNode{}, Paths: []FlowPath{},
-		Caption: "Every move of a pull request to an earlier stage or into a fix " + in.period() + ". One pull request can come back several times.",
+		Caption: "Every move of a pull request to an earlier stage or into a fix " + in.period() + ". One pull request can come back several times. One that had not moved for " + flowMovesBeforeDays + " days before is not here.",
 		Source:  "The hive's record of every stage change.", Notes: flowMoveNotes(in)}
 	b := newFlowBuilder()
 	var prs, returned, returns, whole int
-	most := map[string]int{}
+	type way struct{ from, to flowStage }
+	ways := map[way]int{}
 	for _, t := range flowTrails(in) {
 		if t.issue {
 			continue
@@ -303,11 +327,10 @@ func buildReturnsFlow(in flowInputs) FlowChart {
 			if stay.end.Before(in.From) {
 				continue
 			}
-			from, to := flowStageBands[stay.stage], flowStageBands[stay.to]
-			from.Column, to.Column = flowColumnStage, flowColumnNext
+			from, to := flowStageBand(stay.stage, flowColumnStage), flowStageBand(stay.to, flowColumnNext)
 			from.Definition, to.Definition = "The stage a pull request fell back from. "+from.Definition, "The stage it fell back to. "+to.Definition
 			b.add(1, from, to, flowTimeOf(times))
-			most[from.Label+"\" to \""+to.Label]++
+			ways[way{stay.stage, stay.to}]++
 			returns++
 			back = true
 		}
@@ -321,14 +344,7 @@ func buildReturnsFlow(in flowInputs) FlowChart {
 			returned++
 		}
 	}
-	var order []FlowNode
-	for stage := flowStageClaimed; stage <= flowStageMerge; stage++ {
-		for column := flowColumnStage; column <= flowColumnNext; column++ {
-			band := flowStageBands[stage]
-			band.Column = column
-			order = append(order, band)
-		}
-	}
+	order := append(flowStageOrder(flowColumnStage), flowStageOrder(flowColumnNext)...)
 	for n := 1; n <= flowTimesNamed; n++ {
 		order = append(order, flowTimeOf(n))
 	}
@@ -342,13 +358,13 @@ func buildReturnsFlow(in flowInputs) FlowChart {
 		c.Headline = "None of " + flowCount(prs, "pull request", "pull requests") + " came back."
 		return c
 	}
-	way, n := "", 0
-	for w, times := range most {
-		if times > n || times == n && w < way {
-			way, n = w, times
+	most, n := way{}, 0
+	for w, times := range ways {
+		if times > n || times == n && (w.from < most.from || w.from == most.from && w.to < most.to) {
+			most, n = w, times
 		}
 	}
-	c.Headline = fmt.Sprintf("%d of %s came back at least once, %s. Most often from \"%s\": %d of %s.", returned, flowCount(prs, "pull request", "pull requests"), flowPercent(returned, prs), way, n, flowCount(returns, c.Unit, c.Units))
+	c.Headline = fmt.Sprintf("%d of %s came back at least once, %s. Most often from \"%s\" to \"%s\": %d of %s.", returned, flowCount(prs, "pull request", "pull requests"), flowPercent(returned, prs), flowStageBands[most.from].Label, flowStageBands[most.to].Label, n, flowCount(returns, c.Unit, c.Units))
 	return c
 }
 
