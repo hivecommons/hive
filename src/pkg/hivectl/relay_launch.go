@@ -2147,17 +2147,29 @@ func (p *relayLaunchPlan) chownStages(ctx context.Context, owner string, dirs []
 var relayLocaltimePath = "/etc/localtime"
 
 // relayHostTimeZone resolves the zone name the container gets as TZ, as the
-// Justfile's HOST_TZ does (#25508): a TZ the person set wins, else the zone
+// Justfile's HOST_TZ does (#25504): a TZ the person set wins, else the zone
 // /etc/localtime links to. A name that is not a plain zone name, or a host
 // whose zone cannot be found, gives "" and the container keeps its default.
 func relayHostTimeZone(set string) string {
 	tz := set
 	if tz == "" {
-		if _, err := os.Lstat(relayLocaltimePath); err == nil {
-			if target, err := filepath.EvalSymlinks(relayLocaltimePath); err == nil {
-				if _, after, ok := strings.Cut(target, "/zoneinfo/"); ok {
-					tz = after
+		// Like the Justfile's `-L` test plus `readlink -f`: follow the link
+		// chain by hand so a link whose final component is missing still
+		// yields its zone name.
+		if fi, err := os.Lstat(relayLocaltimePath); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			target := relayLocaltimePath
+			for i := 0; i < 40; i++ {
+				next, err := os.Readlink(target)
+				if err != nil {
+					break
 				}
+				if !filepath.IsAbs(next) {
+					next = filepath.Join(filepath.Dir(target), next)
+				}
+				target = next
+			}
+			if _, after, ok := strings.Cut(target, "/zoneinfo/"); ok {
+				tz = after
 			}
 		}
 	}

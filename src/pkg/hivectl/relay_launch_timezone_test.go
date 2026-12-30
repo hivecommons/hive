@@ -62,4 +62,15 @@ func TestContainerEnvArgsPassHostTimeZone(t *testing.T) {
 	if got, ok := relayTZArg(t); ok {
 		t.Errorf("an unfindable zone must pass no TZ, got %q", got)
 	}
+
+	// A link whose zone file is missing still names its zone, as the
+	// Justfile's readlink -f does.
+	dangling := filepath.Join(dir, "dangling")
+	if err := os.Symlink(filepath.Join(dir, "usr", "share", "zoneinfo", "Mars", "Olympus"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	relayLocaltimePath = dangling
+	if got, ok := relayTZArg(t); !ok || got != "Mars/Olympus" {
+		t.Errorf("TZ from a dangling /etc/localtime = %q, %v; want Mars/Olympus", got, ok)
+	}
 }

@@ -3031,9 +3031,11 @@ The reset is read in the forms the CLI prints:
 | `resets Jan 2, 2027, 3pm (UTC)` | The year is printed when it is not the current one            |
 
 - **The zone is the CLI's own.** In a contributor container started by `just
-  contribute-hive` it is the host's zone — the recipe passes it as `TZ`
-  ([#25504](https://github.com/hivecommons/hive/issues/25504)) and leaves the
-  container on `UTC` when it cannot derive one. A container started any other
+  contribute-hive` it is the host's zone — the recipe, and the built-in
+  launcher, pass it as `TZ`
+  ([#25504](https://github.com/hivecommons/hive/issues/25504),
+  [#28648](https://github.com/hivecommons/hive/issues/28648)) and leave the
+  container on `UTC` when they cannot derive one. A container started any other
   way is `UTC`; on a workstation it is a named zone such as `America/New_York`.
   The relay resolves whatever
   zone is printed, so it does not matter whether the relay and the CLI agree on
