@@ -8,6 +8,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/github/automerge"
 )
 
 // closeOnMergeScheduler decides, per guard pass, how much close-on-merge
@@ -103,7 +104,7 @@ func closeOnMergeOptionsFor(cfg *config.Config, logger *slog.Logger, now func() 
 		Identity: hiveIdentity(cfg),
 		Logger:   logger,
 		TrustedAuthor: func(repo, login string) bool {
-			decision := trustedAuthorFunc(cfg)(login, cfg.AutoMerge.TrustedAuthors.EffectiveRequireRole())
+			decision := automerge.NewTrustedAuthorizer(cfg)(login, cfg.AutoMerge.TrustedAuthors.EffectiveRequireRole())
 			return decision.Allowed
 		},
 		RecheckAfter:         cfg.Issues.EffectiveCloseOnMergeRecheck(),

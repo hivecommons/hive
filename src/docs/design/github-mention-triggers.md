@@ -213,8 +213,9 @@ mechanism that already exists; none is new policy.
 1. **Who may summon — fail closed.** A mention is honoured only from a login
    the hive already trusts, using the dashboard's own role list
    (`DashboardConfig.AuthorizedRole`, `src/pkg/config/dashboard_config.go:240`) at
-   `read-write` or above by default — the same lookup `trustedMergerFunc`
-   uses for the merge queue (`src/cmd/hive/merge_eligibility.go:50`). An explicit
+   `read-write` or above by default — the same lookup
+   `automerge.NewMergerAuthorizer` uses for the merge queue
+   (`src/pkg/github/automerge/automerge_authorizer.go:22`). An explicit
    `github.mentions.summoners` list widens it. No configuration means the
    feature is **off**, never "any commenter"; that is the rule the Discord
    design already set for its channel list.
@@ -404,8 +405,8 @@ the decision follows each one, with the code on `v6` that now carries it.
 - `src/pkg/hub/webhook.go:53` — the fail-closed GitHub webhook verifier.
 - `src/pkg/ioscan/enforce.go:24`, `src/pkg/scheduler/ioscan_enforce.go:122`,
   [ADR-0008](../adr/0008-ioscan-untrusted-input.md) — untrusted kick input.
-- `src/cmd/hive/merge_eligibility.go:50` — `trustedMergerFunc`, the role-list lookup to
-  reuse for summoners.
+- `src/pkg/github/automerge/automerge_authorizer.go:22` — `NewMergerAuthorizer`, the
+  role-list lookup to reuse for summoners.
 
 ## GitHub Actions trigger transport
 
