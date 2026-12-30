@@ -383,7 +383,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   a review running or owed (*Review*);
   then *Merge queue*.
   *Merge queue* means nothing but its turn holds the merge: a blocked or held row, and one an old change request holds, reads *Review · passed*.
-  A row still waiting for a base-refresh slot waits for its turn, so it stays at *Merge queue* (`simple.stage` is `Merge queue`, `simple.fact` is `waits for merge train slot`): it reads *Merge queue · 2nd* with its place in a train of two or more and *Merge queue · waiting its turn* without one, its hover says *Waiting for a merge train slot.*, and the *Merge queue* chip and the progress sort place it with the queue.
+  A row still waiting for a base-refresh slot waits for its turn, so it stays at *Merge queue* (`simple.stage` is `Merge queue`, `simple.fact` is `waits for merge train slot`): it reads *Merge queue · 2nd* with its place in a train of two or more and *Merge queue · waiting its turn* without one, its hover says *Waiting for a merge train slot.*, and the *Merge queue* chip and the progress sort place it with the queue. With merge trains switched off (`auto_merge.merge_train.enabled: false`) that text is never produced: nothing runs the trains the wait names, so the row says what it actually waits for ([#28600](https://github.com/hivecommons/hive/issues/28600)).
 - **What a *Merge queue* chevron says when more than one thing applies**: the first of these, on every row.
 
   | Order | The chevron | Why it comes here |

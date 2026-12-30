@@ -354,7 +354,7 @@ func numberFromCheckRunsPath(path string, specs map[int]selfSatisfyPRSpec) int {
 	return 0
 }
 
-func newSelfSatisfyEngine(t *testing.T, specs []selfSatisfyPRSpec, policy SelfSatisfyPolicy) (*Engine, *selfSatisfyTransport, *selfSatisfyAPI, *[]SelfSatisfyEvent) {
+func newSelfSatisfyEngine(t *testing.T, specs []selfSatisfyPRSpec, policy SelfSatisfyPolicy, extra ...func(*Options)) (*Engine, *selfSatisfyTransport, *selfSatisfyAPI, *[]SelfSatisfyEvent) {
 	t.Helper()
 	hgithub.ResetREST404NegativeCacheForTest()
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
@@ -377,12 +377,16 @@ func newSelfSatisfyEngine(t *testing.T, specs []selfSatisfyPRSpec, policy SelfSa
 	client.SetAppBotLogin(testHiveAppBotLogin)
 	transport := &selfSatisfyTransport{client: client, repos: []string{"acme/widget"}}
 	events := &[]SelfSatisfyEvent{}
-	engine := New(transport, Options{
+	opts := Options{
 		MinHeadAge:        0,
 		Now:               func() time.Time { return now },
 		SelfSatisfyPolicy: func() SelfSatisfyPolicy { return policy },
 		SelfSatisfyAudit:  func(e SelfSatisfyEvent) { *events = append(*events, e) },
-	})
+	}
+	for _, edit := range extra {
+		edit(&opts)
+	}
+	engine := New(transport, opts)
 	return engine, transport, api, events
 }
 

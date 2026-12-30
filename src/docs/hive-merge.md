@@ -3247,15 +3247,22 @@ A PR is labelled only when all of these hold:
   reads `unstable`; both are eligible once the required checks are green.
 - every required check on the current head is success/skipped/neutral, using
   the same required-check source as the merge lanes (`tide` itself is ignored);
-- it carries neither `lgtm` nor `approved` yet, and this head has not already
-  been labelled by the pass;
+- it does not carry both `lgtm` and `approved` yet — a head wearing only one
+  of the two gets the other on the pass's next sweep — and this head has not
+  already been labelled by the pass;
 - it wears no `do-not-merge/*`, `hold`, `needs-human`, `needs-owner-merge`,
   `stage/045-needs-decision`, `stage/085-needs-decision` or WIP label;
 - it wears no `size/xl` or `size/xxl` label: an oversize change stays a
   person's call even from a trusted lane
   ([#24266](https://github.com/hivecommons/hive/issues/24266));
-- its author is the hive's own (`author/hive`) or a trusted author
-  (`role/trusted`) — newcomer and contributor PRs keep waiting for a human;
+- its author is the hive's own (`author/hive`), a trusted author
+  (`role/trusted`), or one a merge lane takes on the repository
+  (`MergeLaneTakesAuthor`: the contributor lane serving it, the trusted-author
+  tier, the hive's own bots) — the same authors the one-decision rule counts
+  as trusted, so a contributor-lane PR whose swarm review approves the head is
+  labelled like any other ready PR
+  ([#28600](https://github.com/hivecommons/hive/issues/28600)); PRs by
+  authors no lane takes keep waiting for a human;
 - the hive approved its current head and only the merge is left: its stage is
   `stage/080-awaiting-merge-admission`, `stage/095-pre-merge-soak` or
   `stage/100-merge-queue`. A PR with no stage, still in review (050, 060),
@@ -3266,6 +3273,13 @@ A PR is labelled only when all of these hold:
   this list, so a green trusted PR no longer waits for a person's label round
   while it sits in review
   ([#24363](https://github.com/hivecommons/hive/issues/24363));
+- the hive's own state for the head is ready through the one rule the
+  Activity Monitor row reads (`askpolicy.MergeReady`, the rule behind the
+  row's "In the merge queue: it is ready"): the pass states the same facts —
+  author trust, review verdict, CI, mergeability — and asks the same
+  question, so the board's text and the labels cannot disagree
+  ([#28600](https://github.com/hivecommons/hive/issues/28600)). A head whose
+  rule answer asks a person is never labelled, however green it is;
 - the repository's auto-merge is on — where a person merges every PR, the
   labels stay that person's to give;
 - Tide reports a `tide` commit status on the head. A repository that merges

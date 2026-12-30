@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -41,6 +42,44 @@ func TestStageTrackerMergeQueueSaysWhoHoldsTheRefreshSlot(t *testing.T) {
 		if got.Stage != simpleStageMerge || got.Fact != tc.fact || got.NeedsDecision {
 			t.Errorf("%s: got %+v, want Merge queue with fact %q and no ask", tc.name, got, tc.fact)
 		}
+	}
+}
+
+// With merge trains switched off (auto_merge.merge_train.enabled: false) the
+// "waits for merge train slot" text is never produced: nothing runs the
+// trains that wait names, so the row says what it actually waits for instead
+// (hivecommons/hive#28600).
+func TestStageTrackerNoTrainSlotTextWithTrainsDisabled(t *testing.T) {
+	ticket := func(role, state string) *StageTrackerPreparation {
+		return &StageTrackerPreparation{Role: role, State: state, Number: 7}
+	}
+	newRow := func() StageTrackerItem {
+		it := consistencyPR(80, "passing", "approved")
+		it.BaseRef = "v6"
+		it.Preparation = ticket(preparationRoleOwner, preparationStateCurrent)
+		it.Work = &StageTrackerWork{Review: stageTrackerReviewWorkOf(nil)}
+		return it
+	}
+	// Trains on (the default, and a build with no configuration): the row
+	// waits for its slot and says so.
+	if got, _ := stageTrackerResolveRow(newRow()); got.Fact != simpleFactTrainSlot {
+		t.Fatalf("fact = %q, want %q with trains on", got.Fact, simpleFactTrainSlot)
+	}
+	off := false
+	s := &Server{deps: &Dependencies{Config: &config.Config{AutoMerge: config.AutoMergeConfig{
+		MergeTrain: config.MergeTrainAutoMergeConfig{Enabled: &off},
+	}}}}
+	resp := StageTrackerResponse{Items: []StageTrackerItem{newRow()}}
+	s.stageTrackerApplyConsistency(&resp)
+	row := resp.Items[0]
+	if row.Simple == nil || row.Simple.Stage != simpleStageMerge {
+		t.Fatalf("row = %+v, want a Merge queue row", row.Simple)
+	}
+	if row.Simple.Fact == simpleFactTrainSlot || strings.Contains(strings.ToLower(row.Simple.Fact), "train") {
+		t.Fatalf("fact = %q, want no merge train slot text with trains disabled", row.Simple.Fact)
+	}
+	if w := row.Work.Review; w != nil && w.Why == "Waiting for a merge train slot" {
+		t.Fatalf("work line = %q, want no merge train slot wait with trains disabled", w.Why)
 	}
 }
 
