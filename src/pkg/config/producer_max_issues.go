@@ -36,12 +36,24 @@ import (
 // HIVE_PRODUCER_MAX_ISSUES stays the only cap. A per-role entry REPLACES the
 // global for that role — it may raise the cap above the global as well as
 // lower it — and a role with no entry reads the global number, which when
-// unset means no hive-stated cap at all.
+// unset means no hive-stated cap at all. Role names are matched
+// case-insensitively on both sides: the map keys come straight from YAML,
+// where nothing normalizes their case, so an entry keyed "Quality" caps the
+// role "quality" too (ValidateProducerMaxIssues refuses two entries that
+// fold to the same role, which keeps the fallback scan deterministic).
 func (g GovernorConfig) ProducerMaxIssuesFor(role string) (int, bool) {
 	role = strings.ToLower(strings.TrimSpace(role))
 	if role != "" {
 		if v, ok := g.ProducerMaxIssuesByRole[role]; ok && v > 0 {
 			return v, true
+		}
+		// Exact hit on the normalized name first; failing that, scan for a
+		// key that folds to it, so "Quality" or " Quality " in the config
+		// still caps the role "quality".
+		for k, v := range g.ProducerMaxIssuesByRole {
+			if v > 0 && strings.EqualFold(strings.TrimSpace(k), role) {
+				return v, true
+			}
 		}
 	}
 	if g.ProducerMaxIssues != nil && *g.ProducerMaxIssues > 0 {
@@ -93,7 +105,17 @@ func ValidateProducerMaxIssues(g GovernorConfig) error {
 		roles = append(roles, role)
 	}
 	sort.Strings(roles)
+	// Role names are matched case-insensitively (see ProducerMaxIssuesFor),
+	// so two entries that fold to the same role are a duplicate: the lookup
+	// could not say which one wins, and one of them would look configured
+	// while doing nothing.
+	normalized := make(map[string]string, len(roles))
 	for _, role := range roles {
+		folded := strings.ToLower(strings.TrimSpace(role))
+		if first, dup := normalized[folded]; dup {
+			return fmt.Errorf("governor.producer_max_issues_by_role has both %q and %q: role names match case-insensitively, so keep one spelling", first, role)
+		}
+		normalized[folded] = role
 		if strings.TrimSpace(role) == "" {
 			return fmt.Errorf("governor.producer_max_issues_by_role has an empty role name: name the role the entry caps")
 		}

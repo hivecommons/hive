@@ -3236,8 +3236,11 @@ The lane worker's produce adapter renders the role's producer prompt
 `bin/producer-entrypoint.sh` defines) and asks the agent to end the turn with
 one outcome line (`filed <owner/repo#n> ...` or `none`); the worker verifies
 the refs and releases the claim with the counts. `HIVE_PRODUCER_REPOS` (the
-rotation) and `HIVE_PRODUCER_MAX_ISSUES` (the per-turn cap) keep their
-meanings. On Kubernetes either form works: the CronJob
+rotation) and `HIVE_PRODUCER_MAX_ISSUES` keep their meanings, with one
+difference from the scheduled entry point: the lane worker does not ask
+`producer-allowed`, so its `HIVE_PRODUCER_MAX_ISSUES` is the per-turn cap
+alone — the hive's `governor.producer_max_issues` does not reach this form
+([#28748](https://github.com/hivecommons/hive/issues/28748)). On Kubernetes either form works: the CronJob
 (`HIVE_CLANKER_WORKER_KIND=producer`, see [Deploying and
 scaling](clanker-deploy-and-scale.md)) or a lane-worker Deployment whose
 replica count the autoscaler owns through the lane's `offerable_total`; mount

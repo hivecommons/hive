@@ -94,6 +94,33 @@ func TestProducerMaxIssuesPerRoleWithoutGlobal(t *testing.T) {
 	}
 }
 
+func TestProducerMaxIssuesCaseInsensitiveRoleNames(t *testing.T) {
+	five := 5
+	g := GovernorConfig{
+		ProducerMaxIssues:       &five,
+		ProducerMaxIssuesByRole: map[string]int{"scanner": 1, "Quality": 2},
+	}
+	// The map keys come straight from YAML with their case, so the lookup
+	// folds both sides: an entry keyed "Quality" caps the role "quality",
+	// and a padded probe name resolves too.
+	for _, role := range []string{"quality", "Quality", " QUALITY ", " quality"} {
+		if n, ok := g.ProducerMaxIssuesFor(role); !ok || n != 2 {
+			t.Fatalf("role %q = (%d, %v), want the per-role (2, true)", role, n, ok)
+		}
+	}
+	// Two entries that fold to the same role are a duplicate: the lookup
+	// could not say which one wins, so validation refuses the pair.
+	g.ProducerMaxIssuesByRole = map[string]int{"quality": 1, "Quality": 2}
+	if err := ValidateProducerMaxIssues(g); err == nil ||
+		!strings.Contains(err.Error(), "case-insensitively") {
+		t.Fatalf("case-variant duplicate roles must be refused, got %v", err)
+	}
+	g.ProducerMaxIssuesByRole = map[string]int{" quality": 1, "Quality": 2}
+	if err := ValidateProducerMaxIssues(g); err == nil {
+		t.Fatal("a padded case-variant duplicate must be refused")
+	}
+}
+
 func TestProducerMaxIssuesZeroIsRefused(t *testing.T) {
 	zero := 0
 	g := GovernorConfig{ProducerMaxIssues: &zero}
