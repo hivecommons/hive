@@ -119,7 +119,22 @@ test('Details says how far the running build is behind, and unknown as unknown',
 });
 
 // The panel is loaded a second time inside a context with a window, a document
-// and a fetch, so the button's wiring (not just its texts) is testable.
+// and a fetch, so the button's wiring (not just its texts) is testable. The
+// document carries what update touches beyond the card: the Details rendering
+// makes its <p> elements with createElement/createTextNode, and the ownership
+// gate asks each input and button whether it is a "Not moving" number.
+const fakeNode = () => ({
+  textContent: '', innerHTML: '', title: '', value: '', placeholder: '', checked: false,
+  disabled: false, hidden: false, open: false, style: {}, attrs: {},
+  classList: { toggle() {}, add() {}, remove() {} },
+  listeners: {},
+  addEventListener(type, fn) { this.listeners[type] = fn; },
+  contains: () => false,
+  appendChild() {},
+  setAttribute(k, v) { this.attrs[k] = v; },
+  hasAttribute(k) { return k in this.attrs; },
+});
+
 function loadPanel(handler) {
   const window = {};
   const posts = [];
@@ -127,22 +142,15 @@ function loadPanel(handler) {
     posts.push([url, opts]);
     return Promise.resolve(handler(url, opts));
   };
-  const ctx = vm.createContext({ window, document: { activeElement: null }, fetch, console });
+  const document = { activeElement: null, createElement: fakeNode, createTextNode: t => ({ text: t }) };
+  const ctx = vm.createContext({ window, document, fetch, console });
   vm.runInContext(read('static/flow-panel.js'), ctx);
   return { panel: window.HiveFlowPanel, window, posts };
 }
 
 function fakeCard() {
   const bySel = new Map();
-  const mk = () => ({
-    textContent: '', innerHTML: '', title: '', value: '', placeholder: '', checked: false,
-    disabled: false, hidden: false, open: false, style: {},
-    classList: { toggle() {}, add() {}, remove() {} },
-    listeners: {},
-    addEventListener(type, fn) { this.listeners[type] = fn; },
-    contains: () => false,
-    appendChild() {},
-  });
+  const mk = fakeNode;
   const card = {
     innerHTML: '',
     querySelector: sel => { if (!bySel.has(sel)) bySel.set(sel, mk()); return bySel.get(sel); },
