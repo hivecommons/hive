@@ -74,11 +74,12 @@ head releases it. The fence is why the guard can be strict about these files: no
 request slips new rules or a moved pin past review.
 
 The guard also reads its manifest and its script from the base branch, not from the pull request's
-head, so a pull request cannot change the rules that judge it. The judge runs before any of the
-pull request's own code does: the unit test still runs the pull request's own copies, but only
-after the trusted judge has extracted and applied the base branch's rules — PR-head code shares
-the job's workspace and must not run while the rules are still being read from it. The unit test
-validates the pull request's changes to the guard and judges nothing.
+head, so a pull request cannot change the rules that judge it. Inside the boundary step, the judge
+runs before any of the pull request's own code in that step does: the unit test still runs the
+pull request's own copies, but only after the trusted judge has extracted and applied the base
+branch's rules — within the step, PR-head code must not run while the rules are still being read
+from the shared workspace. The unit test validates the pull request's changes to the guard and
+judges nothing.
 
 A hive that sets `auto_merge.contributor_lane.workflow_fence_scope` to `human_merge_paths` narrows
 this fence, like the workflow-file one, to the files the repository lists under

@@ -1001,7 +1001,7 @@ func (c *Engine) forkUpdateBlockFor(ctx context.Context, obs stageObservation) f
 // holds (the fork's own limits are then the blocker).
 func (c *Engine) forkTakeoverGuardName(ctx context.Context, obs stageObservation) string {
 	if fence, err := c.adoptionDiffRefusal(ctx, obs); err == nil && fence == contributorLaneReasonWorkflowPath {
-		return "this head's own diff changes workflow or action files, which the hive never publishes from a fork"
+		return "this head's own diff changes " + contributorLaneFencedFileList + ", which the hive never publishes from a fork"
 	}
 	switch {
 	case c.isHeld(obs.Labels):

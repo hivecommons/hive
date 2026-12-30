@@ -1165,11 +1165,12 @@ func SupersededDecisionComment(next Stage, at time.Time) string {
 // An approved manual-merge route (r.ManualMerge) names the lane rule and
 // the approver instead of a trust cause, and tells the person the one step
 // left — the merge click — since no review or reply can make the hive
-// merge CI workflow edits itself:
+// merge fenced-file edits itself:
 //
 //	Ready for a human merge: verdict requires_human @abc1234, approved by
-//	@octocat, 55/55 checks green, DCO yes. The PR edits CI workflow /
-//	action files, which the lane never merges unattended; @octocat approved
+//	@octocat, 55/55 checks green, DCO yes. The PR edits CI workflow / action
+//	files, the workflow boundary guard's rule files, or pinned workflow
+//	golden files, which the lane never merges unattended; @octocat approved
 //	this head, so the only step left is the merge.
 func ReadyComment(r Route, blockedBy string) string {
 	var b strings.Builder

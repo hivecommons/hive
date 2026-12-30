@@ -941,7 +941,7 @@ type StageTrackerItem struct {
 	// the current head settled a requires_human verdict or a manual-merge
 	// lane rule (the `:human-approved@login` suffix on the stage reason).
 	// ManualMerge is true when the stage reason is a lane rule the hive
-	// never merges unattended (CI workflow / action edits, removed tests,
+	// never merges unattended (fenced-file edits, removed tests,
 	// a human-merge path): at 090 the merge gate then reads "Awaiting
 	// human merge" and names the approver, since the only step left is
 	// the maintainer's merge click.

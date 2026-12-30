@@ -10,6 +10,15 @@ import (
 // repository's ok-to-test workflow approve held workflow runs.
 const WorkflowApprovalCommand = "/ok-to-test"
 
+// FencedFileList names, in the notes a maintainer reads, the file classes
+// the workflow-path fence holds: CI definitions, the workflow boundary
+// guard's rule files, and the pinned workflow golden files (#28724 — the
+// fence covered only CI definitions before it). The captions below, the
+// automerge package's contributorLaneFencedFileList and the dashboard's
+// decision popover all read it, so a widened fence cannot leave one
+// surface calling the held files "CI workflow files".
+const FencedFileList = "CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files"
+
 // Decision causes: the prose the 085 comment gives for a non-trust
 // human-only lane reason. The automerge sweep renders them and the stage
 // goldens expect them, so the wording lives here once (hivecommons/hive#15384).
@@ -42,11 +51,12 @@ const (
 	// will never ask for (contributor-lane:review-off).
 	CauseReviewOff = "the contributor lane needs a reviewer verdict (`auto_merge.contributor_lane.require_reviewer_verdict`), but this hive does not dispatch the review swarm (`review.require_approval` and `review.fan_out` must both be on), so no verdict will come for this head; a person merges it, or the owner turns the review swarm on or the verdict requirement off"
 	// CauseWorkflowPathManual is the workflow-path fence read as a rule a
-	// person merges around.
-	CauseWorkflowPathManual = "the PR edits CI workflow / action files, which the lane never merges unattended"
+	// person merges around. The fence has held more than CI definitions
+	// since #28724, so the caption names every class FencedFileList holds.
+	CauseWorkflowPathManual = "the PR edits " + FencedFileList + ", which the lane never merges unattended"
 	// CauseWorkflowPathAwaitingApproval is the same fence awaiting the
 	// owner's explicit approval (hivecommons/hive#14664).
-	CauseWorkflowPathAwaitingApproval = "the PR edits CI workflow / action files: awaiting owner approval — a hive owner / trusted merger's GitHub **Approve** review on the current head (or a `/hive decision approve` reply, typed on the PR or from the dashboard) releases the fence and the hive merges it; approval on an earlier head does not count unless the hive's own merge of the base branch is all that moved the head, so re-approve after a push"
+	CauseWorkflowPathAwaitingApproval = "the PR edits " + FencedFileList + ": awaiting owner approval — a hive owner / trusted merger's GitHub **Approve** review on the current head (or a `/hive decision approve` reply, typed on the PR or from the dashboard) releases the fence and the hive merges it; approval on an earlier head does not count unless the hive's own merge of the base branch is all that moved the head, so re-approve after a push"
 )
 
 // CauseWorkflowApprovalUntrusted is the cause when the repository's

@@ -165,8 +165,10 @@ var contributorLaneWorkflowPaths = []string{
 // contributorLaneFencedFileList names, in the notes a maintainer reads, the
 // file classes contributorLaneWorkflowPaths holds. The fence covers more
 // than CI definitions since #28724, so a PR that edits only a golden file
-// must not be told it edits workflow files.
-const contributorLaneFencedFileList = "CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files"
+// must not be told it edits workflow files. It is prstage.FencedFileList —
+// the stage-engine causes and the dashboard popover read the same phrase,
+// so no surface can name a narrower fence than the one the lane holds.
+const contributorLaneFencedFileList = prstage.FencedFileList
 
 // contributorLaneTestPaths, contributorLaneTestDeletionFloor and
 // contributorLaneTestRemovalRatio mirror Sentinel's test_removal rule: a PR
