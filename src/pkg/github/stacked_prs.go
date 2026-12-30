@@ -190,6 +190,13 @@ type stackedPRTracker struct {
 	// trainPRs is every train pull request this process has seen, per
 	// repository, open or not (IsTrainPullRequest).
 	trainPRs map[string]map[int]bool
+	// engineTrainPRs is the subset of trainPRs the engine itself vouches
+	// for: recorded by SetOpenTrain, or noted from a head branch in the
+	// reserved hive-train-pr/ namespace only the merge engine writes
+	// (IsEngineTrainPullRequest). A pull request body that carries the
+	// train marker seeds trainPRs only — anyone can paste the marker — so
+	// the exemptions that key on the record read this one instead.
+	engineTrainPRs map[string]map[int]bool
 	// serving is what the merge engine last said, per repository and base,
 	// about the train pull request there (train_members.go).
 	serving map[string]map[string]trainServing
