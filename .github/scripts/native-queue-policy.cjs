@@ -97,7 +97,8 @@ const PROW = { login: 'kubestellar-prow[bot]', id: 208851060, context: 'dco' };
 // commit: a squash or rebase keeps the content but drops the source line's
 // history, and every later top-up then re-conflicts on all of it (#18931).
 const FORWARD_MERGE_HEAD = /^(?:sync\/v\d+-to-v\d+|topup\/)/;
-// REST pull-request commit listing stops at 250; a longer list is unverifiable.
+// REST pull-request commit listing stops at 250; at or past it the carry is
+// verified structurally on the head's parents instead of per commit.
 const MAX_PR_COMMITS = 250;
 const PROBOT_DCO_PATH = 'DCO path: probot DCO (App 1861)';
 
@@ -469,8 +470,40 @@ async function forwardMergeDCOPath(github, repo, pr, head) {
     ...repo, pull_number: pr.number, per_page: 100,
   });
   const fallback = why => ({ prow: false, path: `${PROBOT_DCO_PATH}; ${shape.head} fallback: ${why}` });
-  if (commits.length === 0 || commits.length >= MAX_PR_COMMITS) {
-    return fallback(`commit list unverifiable (${commits.length} commits)`);
+  if (commits.length === 0) {
+    return fallback('commit list unverifiable (0 commits)');
+  }
+  if (commits.length >= MAX_PR_COMMITS) {
+    // The REST listing stops at 250 commits, so a longer carry cannot be
+    // checked one commit at a time. The property the loop below verifies per
+    // commit is implied by the head's own shape: a two-parent merge has no
+    // commits of its own besides itself, so every other commit reachable
+    // from the head is reachable from one of its parents, and the ones from
+    // the base-side parent are not in this PR's commit list at all. A head
+    // whose first parent is base history and whose second is source history
+    // therefore carries, besides itself, only source-reachable commits —
+    // exactly what the loop demands. Verify that structure on the head
+    // directly and keep the substitution; any doubt still falls back to
+    // probot DCO. Without this, a sync pull request that stays open past 250
+    // carried commits is permanently red on a list no branch-side push can
+    // shorten (#28430).
+    const { data: headCommit } = await github.rest.repos.getCommit({ ...repo, ref: head });
+    const parents = headCommit.parents || [];
+    const [ours, theirs] = parents.map(p => p.sha);
+    if (parents.length !== 2 || !SHA.test(ours) || !SHA.test(theirs) ||
+        !await reachableFrom(github, repo, shape.base, ours) ||
+        !await reachableFrom(github, repo, shape.source, theirs)) {
+      return fallback(`head ${head} is not a merge of ${shape.source} into ${shape.base}`);
+    }
+    return shape.carriedGate
+      ? {
+          carried: true,
+          path: `DCO path: ${shape.source}-reachable ${shape.head} forward-merge gated by Sign-off survives the squash (#28430)`,
+        }
+      : {
+          prow: true,
+          path: `DCO path: prow ${PROW.context} for ${shape.source}-reachable ${shape.head} forward-merge (#17030)`,
+        };
   }
   for (const commit of commits) {
     if (!SHA.test(commit.sha)) return fallback('malformed commit list');
