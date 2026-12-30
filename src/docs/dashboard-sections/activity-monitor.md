@@ -2972,6 +2972,14 @@ Each row shows:
   A worker that is working but has not touched an issue or pull request yet shows how long ago it started instead.
 - **Reserved:** every issue the worker has reserved, with the time each reservation ends. A reservation stops other workers picking the same issue. It is not proof the worker is still busy with it.
 
+**Sorting.**
+Click a column heading to sort the rows by it, or focus it and press Enter or Space.
+Click the same heading again to reverse the order; a third click goes back to the left menu's order, which is also the order before you sort.
+The active heading shows an arrow, and screen readers hear which column is sorted and in which direction.
+**Since last action** sorts by the real time, so "9 min ago" comes before "2 h ago", and **Reserved** sorts by the reservation that ends soonest.
+Rows that show "—" in the sorted column stay at the bottom in both directions, and rows with equal values keep the left menu's order.
+The sort stays when the card redraws, applies to this card only, and is not remembered after a page reload.
+
 **How the numbers are worked out.**
 
 - The rows use the same information and the same wording as the worker cards in the **Agents** section, so a row and its card always agree.
