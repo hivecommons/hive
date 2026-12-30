@@ -77,7 +77,7 @@ test('row tools render without browser globals and use the same canonical star k
   assert.match(signedIn, /data-ham-star-key="owner\/repo#7" aria-pressed="true"/);
 });
 
-const STAR_STATE = 'var _hamStars = new Set(); var _hamStarsPending = Promise.resolve(); var _hamStarsWanted = new Map(); var _hamStarsSaved = [];';
+const STAR_STATE = 'var _hamStars = new Set(); var _hamStarsPending = Promise.resolve(); var _hamStarsWanted = new Map(); var _hamStarsSaved = []; var _hamStarsFailed = new Map();';
 const SAVE_RETRY = fs.readFileSync(path.join(__dirname, 'static-src/js/save-retry.js'), 'utf8') + '\nHIVE_SAVE_RETRY_MS = [0, 0];';
 
 // A page whose star saves are answered by `reply(call)`: a status, or null for
@@ -97,9 +97,9 @@ function starPage(reply) {
   };
   const page = new Function('renderStageTracker', 'fetch', 'showToast', [
     STAR_STATE, SAVE_RETRY, fnSrc('hamStarsAdopt'), fnSrc('hamStarToggle'),
-    'return { toggle: hamStarToggle, pending: () => _hamStarsPending, stars: () => [..._hamStars] };',
+    'return { toggle: hamStarToggle, pending: () => _hamStarsPending, stars: () => [..._hamStars], failed: () => [..._hamStarsFailed] };',
   ].join('\n'))(() => {}, fetch, (message, kind) => toasts.push([kind, message]));
-  return { calls, toasts, stars: page.stars, pending: page.pending, click: key => page.toggle(null, { closest: () => ({ getAttribute: () => key }) }) };
+  return { calls, toasts, failed: page.failed, stars: page.stars, pending: page.pending, click: key => page.toggle(null, { closest: () => ({ getAttribute: () => key }) }) };
 }
 
 test('a star clicked while the hive is starting is saved without an error', async () => {
@@ -126,8 +126,35 @@ test('stars the hive never saved go back, a refused one without a retry', async 
   refused.click('a/b#1');
   await refused.pending();
   assert.strictEqual(refused.calls.length, 1);
-  assert.deepStrictEqual(refused.toasts, [['error', 'Could not save star: refused']]);
+  assert.deepStrictEqual(refused.toasts, [['error', 'Could not save the star on a/b#1: refused']]);
   assert.deepStrictEqual(refused.stars(), []);
+  assert.deepStrictEqual(refused.failed(), [['a/b#1', 'refused']], 'the row can say so');
+  const once = starPage(call => (call === 1 ? 400 : 200));
+  once.click('a/b#1');
+  await once.pending();
+  once.click('a/b#1');
+  assert.deepStrictEqual(once.failed(), [], 'trying again takes the mark off');
+  await once.pending();
+  assert.deepStrictEqual(once.stars(), ['a/b#1']);
+  const off = starPage(call => (call === 2 ? 400 : 200));
+  off.click('a/b#1');
+  await off.pending();
+  off.click('a/b#1');
+  await off.pending();
+  assert.deepStrictEqual(off.stars(), ['a/b#1'], 'a star that could not be taken off is still there');
+  assert.deepStrictEqual(off.failed(), [], 'and is not marked as not saved');
+  assert.deepStrictEqual(off.toasts, [['error', 'Could not take the star off a/b#1: refused']]);
+});
+
+test('a row whose star was not saved says so, with the reason', () => {
+  const rowTools = new Function('window', '_hamStars', '_hamStarsFailed', [
+    fnSrc('stageTrackerRefOf'), fnSrc('stageTrackerRowToolsHtml'),
+    'const esc = s => String(s); return stageTrackerRowToolsHtml;',
+  ].join('\n'))({ _hiveUser: 'viewer' }, new Set(), new Map([['a/b#7', 'the hive did not answer.']]));
+  const html = rowTools({ repo: 'a/b', number: 7 });
+  assert.match(html, /data-ham-star-failed="1" aria-pressed="false" aria-label="Star not saved on a\/b#7: the hive did not answer\. Press to try again\."/);
+  assert.match(html, />⚠<\/button>/);
+  assert.doesNotMatch(rowTools({ repo: 'a/b', number: 8 }), /not saved|⚠/);
 });
 
 test('star queue keeps working after a render or toast throws', async () => {
