@@ -13,6 +13,7 @@ import (
 
 	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/deliveryhealth"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/keystore"
 )
 
@@ -129,8 +130,15 @@ func TestMain(m *testing.M) {
 	// never depends on order or on a runner's env; a test that needs sealing
 	// installs its own provider with keystore.SetActive and restores nil.
 	keystore.SetActive(nil)
+	// The shared GitHub pacer spaces /search calls 2s apart in real time, even
+	// for test clients on an httptest server (#28512). Setting
+	// HIVE_GITHUB_SEARCH_MIN_GAP here would come too late: the pacer reads it
+	// during package initialization (#21154; pkg/dashboard/collect's TestMain
+	// does the same).
+	restoreSearchGap := ghpkg.SetSearchMinGapForTest(0)
 
 	code := m.Run()
+	restoreSearchGap()
 	os.RemoveAll(testDataDir)
 	os.Exit(testutil.FinishTmuxProbe(code))
 }
