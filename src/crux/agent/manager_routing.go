@@ -57,6 +57,35 @@ func (m *Manager) SetInferenceContextWindowLookup(fn func(agentName string) (win
 	m.inferenceContextWindow.Store(&fn)
 }
 
+// SetInferenceEndpointChecker injects the hive-side predicate that says
+// whether the route-install decision tree can resolve an upstream endpoint
+// for an inference backend: a non-nil error carries the operator's remedy
+// for a backend it cannot resolve, nil means the backend resolves. The
+// launch path uses it to refuse launching an agent on a routable backend
+// with no endpoint — without the refusal the CLI is pointed at the
+// translator with no route behind it and every request 502s "inference no
+// route" until something else kills the session (hivecommons/hive#28487).
+//
+// Stored as an atomic.Pointer for the same reason as
+// SetGatewayBackendChecker: inferenceEndpointCheck runs on the launch path,
+// which holds m.mu. A nil checker (tests, bare setups, a sidecar runtime
+// until the predicate rides the hive callback) disables the refusal and the
+// launch behaves exactly as before.
+func (m *Manager) SetInferenceEndpointChecker(fn func(backend string) error) {
+	m.inferenceEndpointChecker.Store(&fn)
+}
+
+// inferenceEndpointCheck reports the checker's refusal for backend, or nil
+// when the backend resolves or no checker is installed. Lock-free: called
+// from launchInTmux under m.mu.
+func (m *Manager) inferenceEndpointCheck(backend string) error {
+	fnp := m.inferenceEndpointChecker.Load()
+	if fnp == nil || *fnp == nil {
+		return nil
+	}
+	return (*fnp)(backend)
+}
+
 // routableBackend reports whether a backend should be routed through the
 // inference proxy: either a built-in inference backend, or a configured gateway
 // name. Safe to call while holding m.mu (isGatewayBackend is read atomically).

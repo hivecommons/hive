@@ -2409,6 +2409,17 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 		return b.cfg.Governor.ResolveGateway(backend) != nil &&
 			!strings.EqualFold(backend, "") // empty is the default, not a named backend
 	})
+	// The inference-endpoint checker backs the launch refusal for a routable
+	// backend whose upstream cannot be resolved (hivecommons/hive#28487):
+	// without it the launch points the CLI at the translator and every
+	// request 502s "inference no route" — for vllm/llm-d the route callback
+	// even clears the route, so the loop never recovers. Resolved off the
+	// live cfg pointer and the boot-captured endpoint env, mirroring the
+	// route-install decision tree in bootProxyWith branch by branch (see
+	// inference.RouteEndpointResolvable).
+	b.agentMgr.SetInferenceEndpointChecker(func(backend string) error {
+		return inferenceRouteEndpointCheck(&b.cfg.Governor.AgentRuntimeGovernorConfig, backend)
+	})
 	// Resolve the bob API key at LAUNCH time, not here: cfg is the live config
 	// pointer (the config watcher swaps its contents in place on reload), so a
 	// key added via the Secret mount, the PVC file, or a config edit takes
@@ -8881,6 +8892,23 @@ func runHub(logger *slog.Logger, configPath string) {
 
 func resolveLiteLLMInferenceRoute(cfg *config.Config, backend, requestedModel string) (endpoint, model string, ok bool) {
 	return inference.ResolveLiteLLMRoute(&cfg.Governor.AgentRuntimeGovernorConfig, backend, requestedModel)
+}
+
+// inferenceRouteEndpointCheck reports, as an error carrying the operator's
+// remedy, why the setRoute closure in bootProxyWith cannot install a route
+// for an inference-routable backend; nil when it can. It feeds
+// SetInferenceEndpointChecker, so the launch path can refuse to launch an
+// agent whose CLI would otherwise be pointed at the translator with no route
+// behind it (hivecommons/hive#28487). The endpoint env vars are read per
+// call; they are set on the hive pod, so within one process the answer is as
+// stable as the boot-captured lists the closure itself uses.
+func inferenceRouteEndpointCheck(gov *config.AgentRuntimeGovernorConfig, backend string) error {
+	vllmEndpoints := parseEndpointList(os.Getenv("HIVE_VLLM_ENDPOINT"))
+	llmdEndpoints := parseEndpointList(envOrDefault("HIVE_LLMD_ENDPOINT", defaultLLMDEndpoint))
+	if ok, remedy := inference.RouteEndpointResolvable(gov, backend, vllmEndpoints, llmdEndpoints); !ok {
+		return fmt.Errorf("%s", remedy)
+	}
+	return nil
 }
 
 // agentReasoningEffort is the reasoning effort configured for agentName

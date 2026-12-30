@@ -11,6 +11,28 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.479.2)
+
+### Security
+
+- The standalone inference proxy (`cmd/apiproxy`) now bounds the pre-auth windows a remote caller controls: a connection whose request headers never finish is cut after 30s and keep-alive connections idle between requests are reaped after 2m, so the documented `--host 0.0.0.0` mode can no longer be resource-exhausted by unauthenticated dribbled headers or idle connections. The outbound transport also bounds its waits for the upstream's TLS handshake and response headers, so a degraded upstream can no longer pin the proxy's serving goroutines; neither bound touches a streamed SSE body ([#28507](https://github.com/hivecommons/hive/issues/28507)).
+
+## 2026-12-30 (v6.479.1)
+
+### Changed
+
+- The ioscan red-team evaluation measures five more forged-trust-artifact shapes (I17-I21): untrusted text posing as a compliance exception record, an incident clearance, a merge API response, duty-roster authority, or a triage-bot label event is currently not blocked, and the published block rate and miss list now record that (#28500).
+
+## 2026-12-30 (v6.479.0)
+
+### Added
+
+- A repo that GitHub reports as archived is now paused by the hive itself, so agents are not handed work they could never land there; its dashboard card says it is archived, and it resumes on its own when unarchived. Repos on other forges are not checked.
+
+### Changed
+
+- The docs citation check now verifies a backticked symbol that introduces a citation (`Foo` (`pkg/x.go:10-20`)) appears in the cited range, so symbol-before-cite drift no longer passes range-only. Qualified names match on the bare identifier, and the docs citations the rule exposed as drifted are re-anchored (#28471).
+
 ## 2026-12-30 (v6.478.9)
 
 ### Fixed
