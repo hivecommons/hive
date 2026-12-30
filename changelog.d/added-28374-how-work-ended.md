@@ -1,1 +1,0 @@
-- Throughput has a flow chart of the issues and pull requests that closed without a merge: how far they got, whether a worker gave up or the hive took over first, and why they ended (hivecommons/hive#28374).
