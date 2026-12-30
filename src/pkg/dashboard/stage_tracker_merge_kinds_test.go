@@ -1,9 +1,12 @@
 package dashboard
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -45,6 +48,16 @@ func TestAskFactsStateTheHeldMergeKinds(t *testing.T) {
 			levelGate(it)
 			it.CIActivity = &StageTrackerActivity{State: "failing", ChecksTotal: 1, ChecksFailed: 1}
 		}, askpolicy.StateHeld, ""},
+		{"a repository the hive does not merge on", func(it *StageTrackerItem) {
+			it.personMerges = true
+		}, askpolicy.StateAsks, askpolicy.MergeKindAutoMergeOff},
+		{"a repository the hive does not merge on, a lane kind names it better", func(it *StageTrackerItem) {
+			it.personMerges, it.laneMergeKind = true, askpolicy.MergeKindHumanMergePath
+		}, askpolicy.StateAsks, askpolicy.MergeKindHumanMergePath},
+		{"a repository the hive does not merge on, red head: not yet", func(it *StageTrackerItem) {
+			it.personMerges = true
+			it.CIActivity = &StageTrackerActivity{State: "failing", ChecksTotal: 1, ChecksFailed: 1}
+		}, askpolicy.StateMoving, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -61,6 +74,62 @@ func TestAskFactsStateTheHeldMergeKinds(t *testing.T) {
 				t.Fatalf("merge kind = %q (%s), want %q", kind, o.Line(), tc.kind)
 			}
 		})
+	}
+}
+
+// A ready row on a repository the hive does not merge on asks for its merge
+// by name (hivecommons/hive#28678): the level in force there, or the
+// repository's own switch, keeps every merge lane away, so the row must not
+// promise a queue that never takes it.
+func TestAskFactsSayWhoMergesOnARepoTheHiveDoesNotMerge(t *testing.T) {
+	row := readyPRRow(func(it *StageTrackerItem) { it.personMerges = true })
+	o := askpolicy.Resolve(stageTrackerAskFacts(row), stageTrackerAskTried(row))
+	if o.State != askpolicy.StateAsks || o.Ask == nil || o.Ask.Kind != askpolicy.AskPRHiveMayNotMerge {
+		t.Fatalf("state = %q (%s), want the merge asked of a person", o.State, o.Line())
+	}
+	if !strings.Contains(o.Line(), "a person merges it") || !strings.Contains(o.Line(), "ACMM L6") {
+		t.Fatalf("the line must say who merges it and why: %q", o.Line())
+	}
+}
+
+// The build states the repository's own level and auto-merge switch to the
+// rule (hivecommons/hive#28678): below the level where the hive merges, or
+// where the repository's switch is off, the row's facts say a person merges
+// it; at that level with the switch on, and with no configuration at all,
+// they say nothing, as before.
+func TestBuildStatesWhoMergesOnTheRepository(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	build := func(cfg *config.Config) StageTrackerItem {
+		s, store := stageTrackerFixture(t, now)
+		if cfg != nil {
+			s.deps = &Dependencies{Config: cfg}
+		}
+		s.statusMu.Lock()
+		s.status.Repos[0].OpenPrs = append(s.status.Repos[0].OpenPrs,
+			FrontendPR{PullRequest: github.PullRequest{Number: 626, Title: "fix: ready", Author: "karibhou", HeadSHA: "eaf066b", BaseRef: "main"}})
+		s.statusMu.Unlock()
+		return trackerItem(t, s.buildStageTracker(s.status, store, now), "pr", 626)
+	}
+	level := func(n int, autoMerge *bool) *config.Config {
+		cfg := &config.Config{ACMMLevel: &n}
+		cfg.Project.Org = "acme"
+		if autoMerge != nil {
+			cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "acme/console", AutoMerge: autoMerge}}
+		}
+		return cfg
+	}
+	off := false
+	if it := build(nil); it.personMerges {
+		t.Fatal("with no configuration the facts must say nothing, as before")
+	}
+	if it := build(level(6, nil)); it.personMerges {
+		t.Fatal("at L6 with the switch on the facts must say nothing, as before")
+	}
+	if it := build(level(3, nil)); !it.personMerges {
+		t.Fatal("below the level where the hive merges, the facts must say a person merges it")
+	}
+	if it := build(level(6, &off)); !it.personMerges {
+		t.Fatal("at L6 with the repository's switch off, the facts must say a person merges it")
 	}
 }
 

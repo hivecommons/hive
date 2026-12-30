@@ -20,6 +20,7 @@ type dashboardSettingsPayload struct {
 	ExperimentLab           bool                         `json:"experiment_lab"`
 	StrategyLab             bool                         `json:"strategy_lab"`
 	SubscriptionGaugeHeader bool                         `json:"subscription_gauge_header"`
+	ForagerLaunch           bool                         `json:"forager_launch"` // dashboard.forager_launch (#28307), off by default
 	AuthTokenConfigured     bool                         `json:"auth_token_configured"`
 	AuthorizedUsers         []string                     `json:"authorized_users"`
 	AuthorizedUserNames     map[string]string            `json:"authorized_user_names"`
@@ -164,6 +165,7 @@ func dashboardSettingsResponse(cfg *config.Config) dashboardSettingsPayload {
 		ExperimentLab:           d.ExperimentLab,
 		StrategyLab:             d.StrategyLab,
 		SubscriptionGaugeHeader: d.SubscriptionGaugeHeader,
+		ForagerLaunch:           d.ForagerLaunch,
 		AuthTokenConfigured:     strings.TrimSpace(d.AuthToken) != "",
 		AuthorizedUsers:         append([]string{}, d.AuthorizedUsers...),
 		AuthorizedUserNames:     names,
@@ -235,6 +237,7 @@ func (s *Server) handleDashboardSettingsPut(w http.ResponseWriter, r *http.Reque
 		ExperimentLab           *bool                            `json:"experiment_lab"`
 		StrategyLab             *bool                            `json:"strategy_lab"`
 		SubscriptionGaugeHeader *bool                            `json:"subscription_gauge_header"`
+		ForagerLaunch           *bool                            `json:"forager_launch"`
 		AuthToken               *string                          `json:"auth_token"`
 		AuthorizedUsers         []string                         `json:"authorized_users"`
 		AuthorizedUserNames     map[string]string                `json:"authorized_user_names"`
@@ -278,6 +281,11 @@ func (s *Server) handleDashboardSettingsPut(w http.ResponseWriter, r *http.Reque
 	}
 	if body.SubscriptionGaugeHeader != nil {
 		next.SubscriptionGaugeHeader = *body.SubscriptionGaugeHeader
+	}
+	if body.ForagerLaunch != nil {
+		// The contributor page reads the live config, so this applies to the
+		// next page load without a restart (#28307).
+		next.ForagerLaunch = *body.ForagerLaunch
 	}
 	if body.AuthToken != nil {
 		next.AuthToken = strings.TrimSpace(*body.AuthToken)
@@ -347,6 +355,7 @@ func (s *Server) handleDashboardSettingsPut(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	publishBefore := cfg.Dashboard.Sessions.PublishOrDefault()
+	foragerBefore := cfg.Dashboard.ForagerLaunch
 	config.MarkDashboardSave()
 	cfg.Dashboard = next
 	if err := s.saveConfig(); err != nil {
@@ -354,12 +363,18 @@ func (s *Server) handleDashboardSettingsPut(w http.ResponseWriter, r *http.Reque
 		jsonError(w, "failed to save config", http.StatusInternalServerError)
 		return
 	}
-	detail := auditDetail("section", "dashboard")
+	detailKV := []string{"section", "dashboard"}
 	if publishAfter := next.Sessions.PublishOrDefault(); publishAfter != publishBefore {
 		// Session publishing lets the hive act with its own GitHub credential,
 		// so the audit entry names the change rather than only the section.
-		detail = auditDetail("section", "dashboard", "sessions.publish", strconv.FormatBool(publishAfter))
+		detailKV = append(detailKV, "sessions.publish", strconv.FormatBool(publishAfter))
 	}
+	if next.ForagerLaunch != foragerBefore {
+		// The Forager launch section changes what every contributor page
+		// shows, so the audit entry names the change too (#28307).
+		detailKV = append(detailKV, "forager_launch", strconv.FormatBool(next.ForagerLaunch))
+	}
+	detail := auditDetail(detailKV...)
 	s.auditFromRequest(r, "config_dashboard_settings", detail, "")
 	if body.StageTracker != nil {
 		// The tracker payload carries the toast knobs; drop the memoised

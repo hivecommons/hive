@@ -142,7 +142,10 @@ numbered state starts a new built-in stage record.
 - **Binding** (`pkg/config/workflow_binding.go`): `project.workflow_bindings: [{repo, name,
   version}]`, mirroring `repo_policies`. `WorkflowBindingFor` is keyed like repo pauses
   (lowercased, org-qualified) and reads the live config, so a PUT takes effect without a
-  restart. Binding requires the model to compile; deleting a bound model is a 409.
+  restart. Binding requires the model to compile; deleting a bound model is a 409. A binding
+  whose name or version is missing does not fail the config (hivecommons/hive#28666): it is an
+  unusable binding, and the repository gets the same treatment as one bound to a workflow that
+  is missing or does not compile, while every other repository carries on.
 - **API** (`pkg/dashboard/api_workflows.go`): `GET/POST /api/workflows`, `POST
   /api/workflows/compile`, `GET/PUT /api/workflows/bindings`, `GET/PUT/DELETE
   /api/workflows/{name}/{version}`. Writes need the owner role and are audited; 503 when no
@@ -751,7 +754,11 @@ For the curated `cncf-techdocs-assessment` model this gives, with no new field:
 Two profiles dispatched in one state, or a dispatch state outside the grant, refuse the compile
 (`duplicate-dispatch`, `unknown-state`); a dispatch reply the state does not declare is a
 `dispatch-reply-undeclared` warning. The built-in `hive-default` model never dispatches: its
-grants describe the fleet that already runs it.
+grants describe the fleet that already runs it. The same holds wherever a model carries one of
+those grants unchanged and without a `dispatch` block (`workflowmodel.HiveDefaultAgents`), as
+every workflow the marketplace generates from a repository's CI does: its issues are worked the
+way hive-default works them, including entries published before the rule. Adding a `dispatch`
+block to such a grant, or editing it, makes it live (hivecommons/hive#28697).
 
 **Deliverable.** For a profile that produces a pull request, the target also names the
 deliverable: the first pull-request state among the grant's later states, with the labels and
@@ -759,17 +766,21 @@ draft flag that state's first derivation rule requires (TechDocs: a draft PR lab
 `Docs analysis`, landing in `drafting`). The dispatch prompt asks for exactly that.
 
 **Who fills a profile.** A model names roles; a hive names agents. `workflow.dispatch` maps one
-to the other (`config.WorkflowDispatchAgent`):
+to the other (`config.WorkflowDispatchAgent`), scoped to the workflow: the key is
+`<workflow>/<profile>`, so two workflows with a profile of the same name each get their own
+agent, prompt and off switch (hivecommons/hive#28666). A key with no `/` is the bare profile
+name and applies to every workflow that has no `<workflow>/<profile>` entry of its own, so a
+setting stored before the scoping keeps working:
 
 ```yaml
 workflow:
   dispatch:
     enabled: true            # default; dispatch also needs workflow.enabled
     profiles:
-      techdocs-drafter:
+      cncf-techdocs-assessment/techdocs-drafter:
         agent: writer        # default below
         prompt_template: ""  # default: the built-in prompt
-      techdocs-verifier:
+      techdocs-verifier:     # bare name: every workflow without its own entry
         disabled: true       # never dispatch automatically
     handoff_retry:           # see Hand-off retries below
       max_attempts: 3        # hand-offs of one item and state in all, the first included
@@ -814,7 +825,11 @@ Every eval cycle, with `workflow.enabled` on:
   profile, the triggering reply for a reply-started profile (`github.LatestDispatchReply`: the
   newest unedited comment whose first line opens with the reply, by a human with write
   access; cached on the item's `updated_at`), and the idempotency key
-  `<ref>|<profile>|<state>[|<comment id>]`.
+  `<ref>|<workflow>|<profile>|<state>[|<comment id>]`. The workflow is part of the key
+  (hivecommons/hive#28666): after a repository moves to another workflow, a hand-off the
+  previous workflow made does not count as already made there; a new version of the same
+  workflow keeps the key. Keys written before the workflow joined the key no longer match, so
+  on upgrade an item still waiting in a dispatched state is handed off once more.
 - An issue is claimed for that agent on the issue-claims ledger first (agent claim, 8 h); a
   claim someone else holds stops the hand-off. A pull request is not claimed.
 - The kick goes ahead of the governor kicks (a lane takes one kick per pass). On delivery the
@@ -890,19 +905,22 @@ hand-off's decline, the log line says `stale (not current)`, and it never counts
 state now. A record written before provenance was kept shows its session as `unknown (before
 provenance was recorded)` and takes its age from the time it was last reviewed.
 
-**Which agent fills a profile.** `Config.ResolveWorkflowDispatch(profile, need, manual)` is the
-one resolver (hivecommons/hive#18690). Every step accepts only an enabled agent that may do
+**Which agent fills a profile.** `Config.ResolveWorkflowDispatch(workflow, profile, need,
+manual)` is the one resolver (hivecommons/hive#18690); workflow is the bound model's name, and
+the profile's settings are read from `workflow.dispatch.profiles.<workflow>/<profile>`,
+falling back to the bare `workflow.dispatch.profiles.<profile>` when the workflow has no entry
+of its own (hivecommons/hive#28666). Every step accepts only an enabled agent that may do
 what the profile needs in the item's repository (hivecommons/hive#18749,
 `pkg/config/workflow_dispatch_capability.go`): a target that produces a pull request or a push
 needs a push-capable mode (`ISSUES_AND_PRS` or above) and the repository's ACMM level to allow
 the agent, the same two checks the pull-request relay applies; a reviewing target needs
 comment rights (`ISSUES_ONLY` or above, or `converse: true`). In order: the pin
-`workflow.dispatch.profiles.<profile>.agent` (a pin that names no enabled agent, or an agent
-that may not do what the profile needs, is a problem, never a fallback and never a silent
-pick); an agent named after the profile; the first `writer`, `docs` or `feature` agent; then
-the last resort, which needs the item (`need`), among the agents whose `repos:` scope serves
-the item's repository (`AgentServesRepo`): for a target that produces a pull request or a push
-the issue worker (`WorkflowDispatchIssueWorkerRole`, the `scanner` role, kept equal to
+`workflow.dispatch.profiles.<workflow>/<profile>.agent` (a pin that names no enabled agent, or
+an agent that may not do what the profile needs, is a problem, never a fallback and never a
+silent pick); an agent named after the profile; the first `writer`, `docs` or `feature` agent;
+then the last resort, which needs the item (`need`), among the agents whose `repos:` scope
+serves the item's repository (`AgentServesRepo`): for a target that produces a pull request or
+a push the issue worker (`WorkflowDispatchIssueWorkerRole`, the `scanner` role, kept equal to
 `classify.DefaultLane` by a test), for a reviewing target the `reviewer` role, and failing
 that the first agent by name that qualifies. On a hive whose scanner runs `ADVISORY` and
 whose `quality` agent runs `ISSUES_AND_PRS`, the drafter is `quality`. The result carries
@@ -913,8 +931,9 @@ the profile. When no agent may do the work it reads
 it qualifies, and why not; `GET /api/workflows` carries it per profile (`candidates`) so the
 picker lists the agents that do not qualify as unpickable, with the reason. The pass logs it
 with the profile; `GET /api/workflows` lists it per bound repository and profile (`dispatch`,
-with the pickable `agents`) for the workflow row on Settings → Repos, whose picker saves the
-pin through `PUT /api/workflows/dispatch/profiles {profile, agent}`
+with the pickable `agents` and the `workflow` each profile belongs to) for the workflow row on
+Settings → Repos, whose picker saves the pin through
+`PUT /api/workflows/dispatch/profiles {workflow, profile, agent}`
 (`Config.SetWorkflowDispatchAgent`); and the tracker's dispatch block carries `agent` /
 `problem` so the row wears a `no agent for <profile>` badge (`stageTrackerWorkflowGapHtml`).
 
@@ -1105,9 +1124,17 @@ Marketplace).
 - `Encode`/`Decode` are canonical and strict (`DisallowUnknownFields`); the bundle
   bytes themselves are deterministic so a store can compare them byte-for-byte.
 - `Verify(b)` recomputes the hash **and recompiles the model locally**, comparing the
-  result structurally with the published profile. A mismatch is
-  `ErrProfileMismatch` ("published profile does not match local compile"). Nothing
-  downstream ever trusts a published profile: the receiving side always recompiles.
+  result structurally with the published profile. The comparison is one-directional,
+  so it stays compatible across compiler versions: every field the published profile
+  carries must match the local compile exactly — a changed value, an extra key, or a
+  different list length is `ErrProfileMismatch` ("published profile does not match
+  local compile") — while any key missing from the published profile is tolerated
+  wherever it appears, at the profile root or nested in a column, state or rule, so
+  a bundle published by an older hive (before `initial`, `agents` or `dispatch`
+  existed) still verifies (#28696). A key deleted from a current profile is
+  indistinguishable from an older publisher and is accepted; that costs no integrity
+  because nothing downstream ever trusts a published profile: the receiving side
+  always recompiles.
 - Tiers are provenance for the catalogue: `built-in`, `curated`,
   `ingested-unreviewed`, `local`, `local-published`. `Export` derives the default tier
   from `spec.meta.provenance`.

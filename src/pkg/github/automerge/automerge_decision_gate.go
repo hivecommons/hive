@@ -106,7 +106,10 @@ func (c *Engine) decisionGate(ctx context.Context, displayRepo, owner, repo stri
 		if err != nil {
 			return autoMergeReasonSensitivePathEvidence, err
 		}
-		matches = intent.HumanMergePathMatches(files, policy.Paths)
+		// A sample env file whose change adds no secret is not a credential
+		// change (automerge_decision_gate_sample_env.go). ADOPTERS still
+		// reads the whole list.
+		matches = intent.HumanMergePathMatches(withoutSecretFreeSampleEnvFiles(files), policy.Paths)
 		if len(matches) > 0 {
 			reason = autoMergeReasonSensitivePathDecision
 		} else if matches = adoptersFiles(files); len(matches) > 0 {

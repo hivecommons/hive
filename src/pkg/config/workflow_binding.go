@@ -76,14 +76,19 @@ func (c *Config) SetWorkflowBinding(repo, name, version string) (bool, error) {
 	return changed, nil
 }
 
+// validateWorkflowBindings refuses only what cannot be attributed to one
+// repository: a binding with no repo, and a repo bound twice. A binding whose
+// name or version is missing does not fail the config (a reload was refused
+// and a restart did not start, for every repository, before
+// hivecommons/hive#28666): it is an unusable binding, and the stage engine
+// treats its repository exactly as one bound to a workflow that is missing or
+// does not compile (hivecommons/hive#28652), while every other repository
+// carries on.
 func validateWorkflowBindings(bs []WorkflowBinding) error {
 	seen := map[string]bool{}
 	for i, b := range bs {
 		if strings.TrimSpace(b.Repo) == "" {
 			return fmt.Errorf("project.workflow_bindings[%d]: repo is required", i)
-		}
-		if strings.TrimSpace(b.Name) == "" || strings.TrimSpace(b.Version) == "" {
-			return fmt.Errorf("project.workflow_bindings[%d] (%s): name and version are required", i, b.Repo)
 		}
 		k := strings.ToLower(b.Repo)
 		if seen[k] {
