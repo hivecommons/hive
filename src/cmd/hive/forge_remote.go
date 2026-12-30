@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/hivecommons/hive/crux/agentmode"
-	cruxconfig "github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/forgejwt"
 	"github.com/hivecommons/hive/crux/proxy"
 	"github.com/hivecommons/hive/crux/pushbroker"
@@ -109,7 +108,7 @@ func giteaMinter(cfg *config.Config) pushbroker.TokenMinter {
 
 // staticForgeMinter mints a forge block's access token, read from its
 // token_file or token_env at every mint, for every token tier.
-func staticForgeMinter(creds cruxconfig.ForgeCredentials) pushbroker.TokenMinter {
+func staticForgeMinter(creds config.ForgeCredentials) pushbroker.TokenMinter {
 	gov := creds.Governor()
 	return pushbroker.StaticTokenMinter{Token: func() (string, error) {
 		token, _, err := gov.Resolve()

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
-	cruxconfig "github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/kubejob"
 	"github.com/hivecommons/hive/crux/sandbox"
 	"github.com/hivecommons/hive/pkg/config"
@@ -49,11 +48,11 @@ func sandboxJobNamespace(cfg *config.Config) string {
 // default) selects the Job sandbox runtime, enabled or not: a Job orphaned
 // before an agent was switched off still needs reaping.
 func sandboxJobRuntimeConfigured(cfg *config.Config) bool {
-	if strings.TrimSpace(cfg.AgentSandbox.Runtime) == cruxconfig.SandboxRuntimeJob {
+	if strings.TrimSpace(cfg.AgentSandbox.Runtime) == config.SandboxRuntimeJob {
 		return true
 	}
 	for _, a := range cfg.Agents {
-		if a.SandboxRuntime(cfg.AgentSandbox) == cruxconfig.SandboxRuntimeJob {
+		if a.SandboxRuntime(cfg.AgentSandbox) == config.SandboxRuntimeJob {
 			return true
 		}
 	}
@@ -65,7 +64,7 @@ func sandboxJobRuntimeConfigured(cfg *config.Config) bool {
 func sandboxJobSweepMaxAge(cfg *config.Config) time.Duration {
 	maxAge := kubejob.DefaultKickTimeout
 	for _, a := range cfg.Agents {
-		if a.SandboxRuntime(cfg.AgentSandbox) != cruxconfig.SandboxRuntimeJob {
+		if a.SandboxRuntime(cfg.AgentSandbox) != config.SandboxRuntimeJob {
 			continue
 		}
 		if t := time.Duration(a.EffectiveSandboxTimeoutS(cfg.AgentSandbox)) * time.Second; t > maxAge {
@@ -129,7 +128,7 @@ var newCopyAdmissionVerifier = func(ns string) copyAdmissionVerifier {
 // workspace_transport: copy.
 func sandboxJobCopyConfigured(cfg *config.Config) bool {
 	for _, a := range cfg.Agents {
-		if a.SandboxRuntime(cfg.AgentSandbox) == cruxconfig.SandboxRuntimeJob && a.SandboxJob(cfg.AgentSandbox).CopiesWorkspace() {
+		if a.SandboxRuntime(cfg.AgentSandbox) == config.SandboxRuntimeJob && a.SandboxJob(cfg.AgentSandbox).CopiesWorkspace() {
 			return true
 		}
 	}
@@ -193,7 +192,7 @@ type sandboxJobAdmissionAlerts interface {
 func sandboxJobAdmissionRequired(cfg *config.Config) bool {
 	jobAgents := false
 	for _, a := range cfg.Agents {
-		if a.SandboxRuntime(cfg.AgentSandbox) != cruxconfig.SandboxRuntimeJob {
+		if a.SandboxRuntime(cfg.AgentSandbox) != config.SandboxRuntimeJob {
 			continue
 		}
 		if a.SandboxJob(cfg.AgentSandbox).RequiresAdmissionPolicy() {

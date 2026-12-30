@@ -2655,6 +2655,14 @@ func TestTrajectoryReviewTimeoutStaysInLog(t *testing.T) {
 	if n := strings.Count(out.String(), "\n"); n != 10 {
 		t.Fatalf("wrapped handler saw %d records, want 10", n)
 	}
+	for _, code := range []string{"502", "503", "504"} {
+		for range 10 {
+			logger.Warn(msg, "agent", "operations", "err", "reviewer returned "+code)
+		}
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("trajectory reviewer 502/503/504 was observed for fleet reporting: %+v", *seen)
+	}
 	logger.Warn(msg, "agent", "ci-maintainer", "err", "review request failed: status 401: invalid api key")
 	if len(*seen) != 1 {
 		t.Fatalf("non-timeout trajectory review failure must stay reportable, observed %+v", *seen)

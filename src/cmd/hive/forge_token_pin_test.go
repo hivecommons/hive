@@ -10,7 +10,6 @@ import (
 	"sync"
 	"testing"
 
-	cruxconfig "github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/github"
@@ -106,7 +105,7 @@ func TestForgeTokenResolutionPin(t *testing.T) {
 // and the configured name in addition when it is set.
 func TestForgeTokenEnvRegistryPin(t *testing.T) {
 	syncForgeCredentialEnv(&config.Config{})
-	got := cruxconfig.ExtraCredentialEnvVars()
+	got := config.ExtraCredentialEnvVars()
 	for _, want := range []string{"GITLAB_TOKEN", "GITEA_TOKEN", "FORGEJO_TOKEN"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("registry %v is missing default %s", got, want)
@@ -116,7 +115,7 @@ func TestForgeTokenEnvRegistryPin(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.GitLab.TokenEnv, cfg.Gitea.TokenEnv, cfg.Forgejo.TokenEnv = "PIN_GL", "PIN_GT", "PIN_FJ"
 	syncForgeCredentialEnv(cfg)
-	got = cruxconfig.ExtraCredentialEnvVars()
+	got = config.ExtraCredentialEnvVars()
 	for _, want := range []string{"PIN_GL", "PIN_GT", "PIN_FJ"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("registry %v is missing configured %s", got, want)

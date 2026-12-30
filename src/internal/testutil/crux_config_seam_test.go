@@ -23,9 +23,9 @@ import (
 //     Go files that import crux/config directly. A new direct import fails and
 //     names the pkg/config alias to use. Exact, like the other ratchets here.
 //  2. TestCruxConfigAliasCompleteness: every exported top-level symbol of
-//     crux/config must be re-exported by pkg/config, or be listed in
-//     cruxConfigUnaliased. A new crux/config symbol with no alias fails, so the
-//     seam is updated in the same change.
+//     crux/config must be re-exported by pkg/config under the same name. A new
+//     crux/config symbol with no alias fails, so the seam is updated in the same
+//     change.
 //
 // Both halves skip when the nested src/crux module is absent
 // (skipWithoutNestedCruxModule).
@@ -38,122 +38,10 @@ const cruxConfigImportPath = "github.com/hivecommons/hive/crux/config"
 //
 // pkg/intent and pkg/ioscan cannot move to pkg/config: pkg/config imports them
 // (intent_defaults.go, ioscan_config.go), so aliasing through it is an import
-// cycle. cmd/hive is the composition root that wires the nested module.
+// cycle.
 var cruxConfigDirectImportBaseline = map[string]int{
-	"cmd/hive":   12,
 	"pkg/intent": 1,
 	"pkg/ioscan": 2,
-}
-
-// cruxConfigUnaliased lists exported crux/config symbols that pkg/config does
-// not re-export yet. It only shrinks: add the alias to pkg/config/crux_aliases.go
-// and delete the entry (a stale entry fails too).
-var cruxConfigUnaliased = map[string]bool{
-	"AddExtraCredentialEnvVars":               true,
-	"AgentSandboxTimeoutEnv":                  true,
-	"AgyDefaultEffort":                        true,
-	"AgyLaunchEffort":                         true,
-	"AuthFailoverConfig":                      true,
-	"AuthFailoverRoute":                       true,
-	"BackendCrux":                             true,
-	"BackendEnvVar":                           true,
-	"BinaryEnvVar":                            true,
-	"CheckoutAllowlistEnvVar":                 true,
-	"CheckoutDirEnvVar":                       true,
-	"CheckoutMaxBytesEnvVar":                  true,
-	"CheckoutTokenEnvVar":                     true,
-	"ContinuousCadence":                       true,
-	"DefaultBinary":                           true,
-	"DefaultInferenceConnectTimeoutS":         true,
-	"DefaultInferenceIdleStreamTimeoutS":      true,
-	"DefaultInferenceResponseHeaderTimeoutS":  true,
-	"DefaultInferenceRetryBaseDelayMS":        true,
-	"DefaultInferenceRetryEnabled":            true,
-	"DefaultInferenceRetryMaxDelayS":          true,
-	"DefaultInferenceRetryMaxRetries":         true,
-	"DefaultInferenceToolResultMaxBytes":      true,
-	"DefaultKiroAPIKeyFile":                   true,
-	"DefaultMode":                             true,
-	"DefaultSandboxFailedWorkspaceRetentionS": true,
-	"DefaultSandboxJobStartGraceS":            true,
-	"DefaultSandboxMaxConcurrent":             true,
-	"DefaultSandboxTimeoutS":                  true,
-	"DefaultSandboxVerifyTimeoutS":            true,
-	"DefaultServeSocket":                      true,
-	"DefaultServeSocketDir":                   true,
-	"DefaultSessionRecycleMaxAge":             true,
-	"DefaultSessionRecycleMaxRSSMB":           true,
-	"DefaultSessionRecycleMinIdle":            true,
-	"EnvInferenceConnectTimeoutS":             true,
-	"EnvInferenceIdleStreamTimeoutS":          true,
-	"EnvInferenceResponseHeaderTimeoutS":      true,
-	"EnvInferenceRetryBaseDelayMS":            true,
-	"EnvInferenceRetryEnabled":                true,
-	"EnvInferenceRetryMaxDelayS":              true,
-	"EnvInferenceRetryMaxRetries":             true,
-	"EnvInferenceToolResultMaxBytes":          true,
-	"ExtraCredentialEnvVars":                  true,
-	"GatewayAPIKeyFileField":                  true,
-	"InferenceResilience":                     true,
-	"InferenceResilienceConfig":               true,
-	"IsReservedSandboxPodMetadataKey":         true,
-	"KeySourceEnvPrefix":                      true,
-	"KeySourceFilePrefix":                     true,
-	"KiroAPIKeyEnvVar":                        true,
-	"KiroAPIKeyFile":                          true,
-	"KiroAPIKeyFileEnv":                       true,
-	"KiroModelPrefix":                         true,
-	"LiteLLMAPIKeyFileField":                  true,
-	"MaxInferenceRetryMaxRetries":             true,
-	"MaxInferenceTimeoutS":                    true,
-	"MaxInferenceToolResultMaxBytes":          true,
-	"MaxJobAffinityTerms":                     true,
-	"MaxJobAffinityValues":                    true,
-	"MaxSandboxPreflightCommandBytes":         true,
-	"MaxSandboxSetupCommandBytes":             true,
-	"MaxSandboxTimeoutS":                      true,
-	"MinInferenceToolResultMaxBytes":          true,
-	"MinSandboxTimeoutS":                      true,
-	"Mode":                                    true,
-	"ModeEnvVar":                              true,
-	"ModeInProcess":                           true,
-	"ModeSidecar":                             true,
-	"Modes":                                   true,
-	"ParseMode":                               true,
-	"ParseSupervision":                        true,
-	"ReadKiroAPIKey":                          true,
-	"ResolveReasoningEffort":                  true,
-	"RuntimeConfig":                           true,
-	"RuntimeConfigFromEnv":                    true,
-	"SandboxJobAdmissionRequire":              true,
-	"SandboxJobAdmissionWarn":                 true,
-	"SandboxJobRuntimeClassEnv":               true,
-	"SandboxJobStartGraceEnv":                 true,
-	"SandboxJobWorkspaceClaim":                true,
-	"SandboxJobWorkspaceCopy":                 true,
-	"SandboxVenvCacheConfig":                  true,
-	"SandboxVenvCacheOverride":                true,
-	"ServeConfig":                             true,
-	"ServeOperatorNameEnvVar":                 true,
-	"ServeSocketDirMode":                      true,
-	"ServeSocketDirName":                      true,
-	"ServeSocketEnvVar":                       true,
-	"ServeSocketMode":                         true,
-	"ServeSocketName":                         true,
-	"ServeTokenEnvVar":                        true,
-	"ServerEnvVar":                            true,
-	"SessionRecycleBackoff":                   true,
-	"SetOpenShellPreflight":                   true,
-	"SetSubstratePreflight":                   true,
-	"SuperviseChild":                          true,
-	"SuperviseEnvVar":                         true,
-	"SuperviseExternal":                       true,
-	"Supervision":                             true,
-	"TokenSource":                             true,
-	"UsesKiroAPIKey":                          true,
-	"ValidateRuntimeClassName":                true,
-	"ValidateSandboxJobNamespace":             true,
-	"ValidateVenvCacheDir":                    true,
 }
 
 func cruxConfigRoots() []string {
@@ -293,6 +181,81 @@ func exportedTopLevel(file *ast.File) []string {
 	return out
 }
 
+// cruxReexportsOf returns the exported top-level names file re-exports from the
+// package it imports as alias: declarations of X that reference alias.X, be it
+// an alias (type X = alias.X, const/var X = alias.X) or a wrapper func. Merely
+// using alias.X, or aliasing it under another name, is not a re-export.
+func cruxReexportsOf(file *ast.File, alias string) map[string]bool {
+	out := map[string]bool{}
+	add := func(name string, node ast.Node) {
+		if !ast.IsExported(name) {
+			return
+		}
+		ast.Inspect(node, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == name {
+				if id, ok := sel.X.(*ast.Ident); ok && id.Name == alias {
+					out[name] = true
+				}
+			}
+			return true
+		})
+	}
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			if d.Recv == nil {
+				add(d.Name.Name, d)
+			}
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				switch s := spec.(type) {
+				case *ast.TypeSpec:
+					if s.Assign.IsValid() {
+						add(s.Name.Name, s.Type)
+					}
+				case *ast.ValueSpec:
+					for i, n := range s.Names {
+						if i < len(s.Values) {
+							add(n.Name, s.Values[i])
+						}
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func TestCruxReexportsOf(t *testing.T) {
+	const src = `package config
+
+import leaf "example.com/leaf"
+
+type Aliased = leaf.Aliased
+type Embeds struct{ leaf.Embeds }
+type User struct{ leaf.UsedInStruct }
+
+const Const = leaf.Const
+
+var (
+	Func    = leaf.Func
+	Renamed = leaf.Other
+)
+
+func Wrapper(s string) bool { return leaf.Wrapper(s) }
+func caller()               { leaf.UsedInFunc() }
+func (User) Method()        { leaf.Method() }
+`
+	file, err := parser.ParseFile(token.NewFileSet(), "src.go", src, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(sortedSetKeys(cruxReexportsOf(file, "leaf")), " ")
+	if want := "Aliased Const Func Wrapper"; got != want {
+		t.Fatalf("cruxReexportsOf = %q, want %q", got, want)
+	}
+}
+
 func TestCruxConfigAliasCompleteness(t *testing.T) {
 	skipWithoutNestedCruxModule(t)
 
@@ -316,32 +279,20 @@ func TestCruxConfigAliasCompleteness(t *testing.T) {
 		if alias == "" {
 			continue
 		}
-		for sym := range cruxSelectorsOf(file, alias) {
+		for sym := range cruxReexportsOf(file, alias) {
 			aliased[sym] = true
 		}
 	}
 
-	var missing, stale []string
+	var missing []string
 	for sym := range exported {
-		if !aliased[sym] && !cruxConfigUnaliased[sym] {
+		if !aliased[sym] {
 			missing = append(missing, sym)
 		}
 	}
-	for sym := range cruxConfigUnaliased {
-		switch {
-		case !exported[sym]:
-			stale = append(stale, sym+" (no longer exported by crux/config)")
-		case aliased[sym]:
-			stale = append(stale, sym+" (now aliased)")
-		}
-	}
 	sort.Strings(missing)
-	sort.Strings(stale)
 	if len(missing) > 0 {
 		t.Errorf("crux/config exports symbols with no alias in pkg/config; add them to pkg/config/crux_aliases.go:\n%s", indentList(missing))
-	}
-	if len(stale) > 0 {
-		t.Errorf("cruxConfigUnaliased has stale entries; delete them:\n%s", indentList(stale))
 	}
 }
 
