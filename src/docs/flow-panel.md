@@ -42,20 +42,20 @@ One line counts what is not moving, by reason, such as:
 > Not moving: 9 ready but not merging, oldest 2 h. 4 conflicts. 2 failed checks. 1 AI credit line.
 
 Each number opens the activity monitor on the rows behind it.
-There are no buttons: the hive's own paths fix every reason, so a number that stays up says one of those paths is failing.
+There are no action buttons: the hive's own paths fix every reason, so a number that stays up says one of those paths is failing.
 
 | Reason | What it means | The hive's own path |
 |---|---|---|
 | Ready but not merging | The hive's own verdict is ready — not read from labels like `lgtm` or `approved` — and the change is still open after 15 minutes | Whatever merge path the repository uses |
-| Conflicts | The head conflicts with, or is behind, its base | Update, up to 2 times per head, then the fix lane |
-| Failed checks | A check fails on the head | Re-run, up to 3 times per head, then the fix lane |
 | AI credit line | A commit credits an AI tool, so the squash sign-off check fails | The fix lane rewrites the commit messages |
+| Failed checks | A check fails on the head | Re-run, up to 3 times per head, then the fix lane |
+| Conflicts | The head conflicts with, or is behind, its base | Update, up to 2 times per head, then the fix lane |
 | Duplicate changes | Two changes for one issue | The sweep suggests; a person closes one |
-| Parked after workers disconnected | Workers left it without a pull request | A disconnect does not count as a failed attempt, so this watches that rule |
+| Parked after workers disconnected | Workers left a standing conclusion on the issue and no pull request, which can include "worker says done, close it?" | A disconnect does not count as a failed attempt, so this watches that rule |
 
-A row counts once, under the first reason that fits.
+A row counts once, under the first reason that fits, in the order of the table.
 A reason with 0 is not shown; with none, the line is not there.
-A row on hold is paused on purpose and does not count.
+A row on hold is paused on purpose, a finished row is done, and a row still being checked is not yet judged; none of them count.
 
 An issue counts as a producer's when an account that is not a person opened it, or when a producer's turn named it.
 "Not known yet" is an issue the hive has not read in full.
