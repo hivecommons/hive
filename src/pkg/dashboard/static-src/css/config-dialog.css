@@ -7,9 +7,10 @@
     .hive-dialog-overlay { z-index: 20000; }
     .acmm-dialog-overlay { z-index: 10000; } /* JS toggles inline display flex/none */
     .acmm-dialog { padding: var(--sp-7); max-width: 600px; width: 92%; max-height: calc(100vh - var(--modal-gap) - var(--modal-gap)); overflow-y: auto; }
-    .acmm-hive-use { font-size: var(--fs-2xs); padding: var(--sp-0) var(--sp-2); border-radius: var(--r); border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+    /* .acmm-hive-use / .acmm-recommend shape — badge recipe (components.css). */
+    .acmm-hive-use { border: 1px solid var(--border); color: var(--muted); }
     .acmm-hive-use-used { border-color: var(--green); color: var(--green); }
-    .acmm-recommend { font-size: var(--fs-2xs); padding: var(--sp-0) var(--sp-2); border-radius: var(--r); border: 1px solid var(--border); white-space: nowrap; }
+    .acmm-recommend { border: 1px solid var(--border); }
     .acmm-recommend-yes { border-color: var(--green); color: var(--green); }
     .acmm-recommend-skip { color: var(--muted); }
     .acmm-recommend-reason { font-size: var(--fs-2xs); color: var(--muted); }
@@ -38,8 +39,8 @@
     /* ✕ for the mobile sheet; hidden on desktop where the footer buttons close. */
     .modal-sheet-close { display: none; position: absolute; top: calc(var(--sp-2) + var(--safe-area-top)); right: calc(var(--sp-2) + var(--safe-area-right)); width: var(--modal-sheet-close-size); height: var(--modal-sheet-close-size); align-items: center; justify-content: center; border: none; border-radius: var(--r-pill); background: transparent; color: var(--muted); font-size: var(--modal-sheet-close-glyph); line-height: 1; cursor: pointer; z-index: var(--z-sticky); }
     .modal-sheet-close:hover, .modal-sheet-close:focus-visible { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); }
-    .hive-dialog-label { display: block; font-size: var(--fs-base); color: var(--muted); line-height: 1.45; margin-bottom: var(--sp-3); }
-    .hive-dialog-input { width: 100%; box-sizing: border-box; padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r); background: var(--panel); color: var(--fg); font: inherit; }
+    /* .hive-dialog-label — field-label recipe (components.css, "dialogs") */
+    .hive-dialog-input { width: 100%; box-sizing: border-box; }
     .hive-dialog-select { width: 100%; box-sizing: border-box; }
     .hive-dialog-select + .hive-dialog-label { margin-top: var(--sp-4); }
     .hive-dialog-error { min-height: 1.2em; margin-top: var(--sp-3); font-size: var(--fs-sm); color: var(--red); }
@@ -108,7 +109,8 @@
     .ws-wavefront-card { border: 1px solid var(--border); border-radius: var(--r); padding: var(--sp-5); margin: var(--sp-5) 0; }
     .ws-wavefront-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); margin-bottom: var(--sp-4); }
     .ws-wavefront-kicker { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
-    .ws-wavefront-help { font-size: var(--fs-sm); color: var(--muted); margin-top: var(--sp-2); }
+    /* .ws-wavefront-help size/colour — help-text recipe (components.css). */
+    .ws-wavefront-help { margin-top: var(--sp-2); }
     .ws-wavefront-toggle { margin: var(--sp-0); }
     .ws-wavefront-errors { font-size: var(--fs-xs); color: var(--red); margin-bottom: var(--sp-4); }
     .ws-wavefront-source-options { display: flex; gap: var(--sp-4); flex-wrap: wrap; font-size: var(--fs-sm); }
@@ -158,7 +160,9 @@
     .settings-search-hit-meta { color: var(--muted); font-size: var(--fs-xs); line-height: 1.45; }
     .settings-search-key { display: inline-block; margin-top: var(--sp-2); font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent); border-radius: var(--r-sm); padding: var(--sp-0) var(--sp-2); }
     .settings-yaml-hint { margin-left: var(--sp-2); color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0; text-transform: none; }
-    .settings-yaml-hint code { font-family: var(--font-mono); }
+    /* A long key wraps instead of running over the column next to it
+       (#28842: the Clanker-requested action row in Settings > Repos). */
+    .settings-yaml-hint code { font-family: var(--font-mono); overflow-wrap: anywhere; }
     .settings-search-mark { background: color-mix(in srgb, var(--amber) 35%, transparent); color: var(--text); border-radius: var(--r-sm); padding: var(--sp-0) var(--sp-1); }
     .settings-search-empty { text-align: center; color: var(--muted); padding: var(--sp-9); border: 1px dashed var(--border); border-radius: var(--r); background: color-mix(in srgb, var(--surface) 72%, transparent); }
     .settings-subsection { margin-top: var(--sp-7); padding-top: var(--sp-5); border-top: 1px solid var(--border); }
@@ -280,7 +284,8 @@
     .am-bot-row { margin-top: 6px; }
     .am-bot-source { color: var(--muted); font-weight: 400; }
     #am-trusted-authors { margin-top: var(--sp-5); border-top: 1px solid var(--border); }
-    .am-trusted-authors-note { font-size: var(--fs-xs); color: var(--muted); margin: var(--sp-2) var(--sp-0) var(--sp-0); }
+    /* .am-trusted-authors-note size/colour — help-text recipe (components.css). */
+    .am-trusted-authors-note { margin: var(--sp-2) var(--sp-0) var(--sp-0); }
     .am-pin-only-row .am-pin-only-opt { display: inline-flex; align-items: center; gap: var(--sp-1); margin: var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-0); font-size: var(--fs-xs); }
     .am-pin-only-row input[type="text"] { margin-top: var(--sp-1); }
     .rv-reviewer-list { padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-radius: var(--r); }
@@ -295,12 +300,14 @@
     .rv-perspectives-linked { margin: var(--sp-0) var(--sp-0) var(--sp-3); padding: var(--sp-4) var(--sp-5); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); font-size: var(--fs-sm); }
     .rv-perspectives-linked-status, .rv-perspectives-linked-warning { margin-top: var(--sp-2); color: var(--muted); }
     .rv-perspectives-linked-warning { color: var(--yellow); }
-    .ev-grant-table { width: 100%; border-collapse: collapse; margin-top: var(--sp-3); font-size: var(--fs-sm); }
-    .ev-grant-table th { text-align: left; color: var(--muted); font-weight: 600; padding: var(--sp-1) var(--sp-3) var(--sp-1) 0; border-bottom: var(--line-width) solid var(--line-subtle); }
-    .ev-grant-table td { padding: var(--sp-2) var(--sp-3) var(--sp-2) 0; border-bottom: var(--line-width) solid var(--line-subtle); vertical-align: top; }
+    /* .ev-grant-table — dialog-table recipe (components.css, "dialogs");
+       the last column stays flush with the card edge. */
+    .ev-grant-table { margin-top: var(--sp-3); }
+    .ev-grant-table th:last-child, .ev-grant-table td:last-child { padding-right: var(--sp-0); }
     .ev-grant-table input[type="text"] { width: 100%; }
     .ev-repo-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin-bottom: var(--sp-1); }
-    .ev-repo-chip { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-pill); background: transparent; font-size: var(--fs-2xs); white-space: nowrap; }
+    /* .ev-repo-chip shape — badge recipe (components.css). */
+    .ev-repo-chip { border: 1px solid var(--border); background: transparent; }
     .ev-repo-chip-x { border: 0; background: transparent; color: inherit; font: inherit; line-height: 1; padding: 0; cursor: pointer; }
     .ev-repo-add { display: flex; align-items: center; gap: var(--sp-2); }
     .ev-repo-add input[type="text"] { flex: 1 1 auto; min-width: 8rem; }
@@ -312,7 +319,7 @@
     .am-bot-empty { color: var(--muted); margin: var(--sp-1) 0; }
     .am-bot-add { display: flex; gap: var(--sp-3); margin-top: var(--sp-4); align-items: center; }
     .am-bot-add input { flex: 1; }
-    .config-field label { display: block; font-size: var(--fs-xs); color: var(--muted); margin-bottom: var(--sp-2); text-transform: uppercase; letter-spacing: 0.5px; }
+    /* .config-field label — field-label recipe (components.css, "dialogs") */
     /* .config-field inputs — shared input recipe (end of style block) */
     .config-field input[type="text"],
     .config-field input[type="number"],
@@ -458,8 +465,9 @@
        features instead of one feature with parts, so the rule stays reserved
        for the section boundary and keeps meaning what it means. */
     .config-subgroup { font-size: 0.66rem; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; opacity: 0.75; margin: var(--sp-7) var(--sp-0) var(--sp-4); }
-    /* Settings → Skills: a loaded/skipped badge beside each registry file. */
-    .skills-badge { display: inline-block; padding: var(--sp-1) var(--sp-2); border-radius: var(--radius-sm); font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+    /* Settings → Skills: a loaded/skipped badge beside each registry file.
+       Shape from the badge recipe (components.css); only the case stays. */
+    .skills-badge { text-transform: uppercase; letter-spacing: .04em; }
     .skills-badge.ok { background: color-mix(in srgb, var(--green) 18%, transparent); color: var(--green); }
     .skills-badge.warn { background: color-mix(in srgb, var(--red) 18%, transparent); color: var(--red); }
     /* Question auto-close section and its live schedule table (#9584). */
@@ -467,12 +475,10 @@
     .qa-section-title { font-size: var(--fs-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-bottom: var(--sp-3); }
     .qa-hours { margin-top: var(--sp-5); }
     .qa-schedule { margin-top: var(--sp-5); }
-    .qa-schedule-label { font-size: var(--fs-2xs); color: var(--muted); margin-bottom: var(--sp-3); }
-    .qa-note { font-size: var(--fs-2xs); color: var(--muted); }
+    /* .qa-schedule-label — field-label recipe; .qa-note — help-text recipe
+       (components.css, "dialogs"); .qa-table — dialog-table recipe. Only the
+       flush first/last column padding stays here. */
     .qa-note.warn { color: var(--yellow); }
-    .qa-table { width: 100%; border-collapse: collapse; font-size: var(--fs-2xs); }
-    .qa-table thead tr { text-align: left; color: var(--muted); border-bottom: 1px solid var(--border); }
-    .qa-table th, .qa-table td { padding: var(--sp-2) var(--sp-5); }
     .qa-table th:first-child, .qa-table td:first-child { padding-left: var(--sp-0); }
     .qa-table th:last-child, .qa-table td:last-child { padding-right: var(--sp-0); }
     .config-subgroup:first-of-type { margin-top: var(--sp-2); }
@@ -487,12 +493,10 @@
     .cmp-framework { display: flex; gap: var(--sp-4); align-items: flex-start; padding: var(--sp-3) var(--sp-0); cursor: pointer; }
     .cmp-framework input { width: auto; margin-top: var(--sp-1); }
     .cmp-framework-name { font-weight: 600; color: var(--text); }
-    .cmp-framework-desc, .cmp-note { font-size: var(--fs-xs); color: var(--muted); }
+    /* .cmp-framework-desc / .cmp-note — help-text recipe (components.css). */
     .cmp-domain-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); margin: var(--sp-7) var(--sp-0) var(--sp-3); }
     .cmp-domain-title { font-weight: 600; color: var(--text); }
-    .cmp-table { width: 100%; border-collapse: collapse; font-size: var(--fs-xs); }
-    .cmp-table th { text-align: left; color: var(--muted); font-weight: 400; border-bottom: 1px solid var(--border); padding: var(--sp-2) var(--sp-3); }
-    .cmp-table td { vertical-align: top; border-bottom: 1px solid var(--border); padding: var(--sp-3); }
+    /* .cmp-table — dialog-table recipe (components.css, "dialogs"). */
     .cmp-setting { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
     .cmp-staged { color: var(--yellow); }
     .cmp-error { color: var(--red); font-size: var(--fs-sm); }
@@ -515,10 +519,10 @@
     .claims-ttl-fields { margin-top: var(--sp-3); }
     .claims-ttl-controls { display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap; }
     .claims-ttl-input { width: 80px; }
-    .claims-ttl-note { font-size: var(--fs-sm); color: var(--muted); margin: var(--sp-2) var(--sp-0) var(--sp-0); }
+    /* .claims-ttl-note size/colour — help-text recipe (components.css). */
+    .claims-ttl-note { margin: var(--sp-2) var(--sp-0) var(--sp-0); }
     .claims-ttl-footnote { font-size: var(--fs-sm); color: var(--muted); margin: var(--sp-3) var(--sp-0) var(--sp-0); }
     .config-stat-row .config-field { min-width: 0; }
-    .config-stat-row .config-field label { font-size: 0.65rem; margin-bottom: var(--sp-1); }
     /* compact stat-row inputs — size step re-declared after the input recipe */
     /* .btn-sm / .btn-danger / .btn-add — ghost/danger/secondary buttons (system recipe) */
     .btn-sm:disabled { opacity: 0.3; cursor: default; }
@@ -636,8 +640,8 @@
     .overview-partition-tooltip .muted { opacity: .58; }
 
     .config-list { margin-bottom: 14px; }
-    /* Role pills for the Security tab Access subsection (read-only authorized-users view). */
-    .role-badge { display: inline-block; padding: 2px 10px; border-radius: var(--r-pill); font-weight: 600; white-space: nowrap; }
+    /* Role pills for the Security tab Access subsection (read-only
+       authorized-users view). Shape from the badge recipe (components.css). */
     .role-owner { background: rgba(244,199,95,0.15); color: var(--amber); border: 1px solid rgba(244,199,95,0.3); }
     .role-read { background: rgba(128,191,255,0.15); color: var(--blue); border: 1px solid rgba(128,191,255,0.3); }
     .role-read-write { background: rgba(116,223,154,0.15); color: var(--green); border: 1px solid rgba(116,223,154,0.3); }
@@ -780,7 +784,8 @@
     .hub-exc-empty { margin-bottom: var(--sp-3); }
     .hub-exc-row { border: 1px solid var(--border); border-radius: var(--r-sm); padding: var(--sp-3); }
     .hub-exc-head { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
-    .hub-exc-badge { padding: var(--sp-1) var(--sp-4); border-radius: var(--r-pill); font-size: var(--fs-xs); background: var(--bg); color: var(--muted); border: 1px solid var(--border); }
+    /* .hub-exc-badge shape — badge recipe (components.css). */
+    .hub-exc-badge { background: var(--bg); color: var(--muted); border: 1px solid var(--border); }
     .hub-exc-badge-active { background: color-mix(in srgb, var(--yellow) 15%, transparent); color: var(--yellow); border-color: color-mix(in srgb, var(--yellow) 35%, transparent); }
     .hub-exc-remove { margin-left: auto; }
     .hub-exc-line { margin-top: var(--sp-1); }
@@ -796,7 +801,8 @@
     .clanker-role-option { display: flex; align-items: center; gap: var(--sp-4); font-size: var(--fs-sm); }
     .clanker-role-note { font-size: var(--fs-2xs); color: var(--muted); }
     .clanker-grants { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-3); }
-    .clanker-grant-chip { display: inline-flex; align-items: center; gap: var(--sp-4); padding: var(--sp-1) var(--sp-4); border-radius: var(--r-pill); font-size: var(--fs-2xs); background: var(--bg-soft); color: var(--green); border: var(--line-width) solid var(--border); align-self: flex-start; }
+    /* .clanker-grant-chip shape — badge recipe (components.css). */
+    .clanker-grant-chip { background: var(--bg-soft); color: var(--green); border: var(--line-width) solid var(--border); align-self: flex-start; }
     .clanker-grant-as { opacity: 0.8; }
     .clanker-grant-remove { cursor: pointer; opacity: 0.7; }
     .clanker-grant-remove:hover, .clanker-grant-remove:focus-visible { opacity: 1; }

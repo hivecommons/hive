@@ -520,6 +520,10 @@
         // drawing a fake zero; a genuine 0 renders "0.0/hr".
         velocity_per_hour: m.velocity_per_hour == null || !Number.isFinite(Number(m.velocity_per_hour)) ? null : Number(m.velocity_per_hour),
         velocity_window_minutes: Number(m.velocity_window_minutes) || 0,
+        // The average beside it, and the hours it covers: 24, or fewer while
+        // the ledger is younger than that. null hides it.
+        average_per_hour: m.average_per_hour == null || !Number.isFinite(Number(m.average_per_hour)) ? null : Number(m.average_per_hour),
+        average_hours: Number(m.average_hours) || 0,
         // Sparkline series: the server's 24 hourly buckets. null (not [])
         // when the payload predates the field, so the chip hides the
         // sparkline rather than drawing a fake empty one; a live hive's
@@ -584,6 +588,12 @@
       const velocityWindow = Math.max(1, Math.floor(Number(server.velocity_window_minutes) || 60));
       const velocityText = velocity == null ? '' : velocity.toFixed(1) + '/hr';
       const velocityTip = 'Merges per hour · trailing ' + velocityWindow + ' min';
+      const fullDayHours = 24;
+      const averageHours = Math.floor(Number(server.average_hours) || 0);
+      const average = server.average_per_hour == null || averageHours < 1 ? null : Math.max(0, server.average_per_hour);
+      const averageText = average == null ? '' : average.toFixed(1) + '/hr ' + averageHours + 'h avg';
+      const averageTip = average == null ? '' : 'Average merges per hour · past ' + averageHours + (averageHours === 1 ? ' hour' : ' hours')
+        + (averageHours < fullDayHours ? ', all this hive has recorded so far; it becomes a ' + fullDayHours + ' hour average' : '');
       // Projections: week = velocity * 168, year = velocity * 8760.
       // Format: a measured zero is the integer "0" (0/wk, 0/yr) the way the
       // velocity keeps its "0.0/hr"; one decimal under 10, rounded integers
@@ -599,10 +609,10 @@
       const projectionTip = 'Projected from the trailing ' + velocityWindow + ' min merge rate';
       const projectionWeekTip = projectionWeekText ? projectionWeekText + ' · ' + projectionTip : '';
       const projectionYearTip = projectionYearText ? projectionYearText + ' · ' + projectionTip : '';
-      const velocityHead = velocity == null ? '' : `\n${velocityText} · ${velocityTip}`;
+      const velocityHead = (velocity == null ? '' : `\n${velocityText} · ${velocityTip}`) + (average == null ? '' : `\n${average.toFixed(1)}/hr · ${averageTip}`);
       const head = `Merged: ${count} all time\n${sub}${server.tz ? ' (' + server.tz + ')' : ''}${velocityHead}`;
       const title = (lines.length ? head + '\n' + lines.join('\n') : head) + '\nClick for the recent list';
-      return { count, today, week, sub, title, recent, allTime: server.all_time, total30d: server.total_30d + local.length, tz: server.tz, velocity, velocityText, velocityTip, velocityWindow, projectionWeekText, projectionYearText, projectionWeekTip, projectionYearTip, velocitySeries: server.velocity_series || null };
+      return { count, today, week, sub, title, recent, allTime: server.all_time, total30d: server.total_30d + local.length, tz: server.tz, velocity, velocityText, velocityTip, velocityWindow, average, averageText, averageTip, projectionWeekText, projectionYearText, projectionWeekTip, projectionYearTip, velocitySeries: server.velocity_series || null };
     }
     // Pure: who merged, for a list line — the hive, a login, or nothing known.
     function stageTrackerMergedByText(by) {
@@ -956,12 +966,22 @@
       // genuine zero still draws "0.0/hr" rather than blank.
       const vel = chip.querySelector('.ham-merged-vel');
       if (vel) {
-        const velText = txt.velocityText || '';
+        const velText = txt.velocityText ? txt.velocityText + ' now' : '';
         if (vel.textContent !== velText) vel.textContent = velText;
         if (vel.hidden !== !velText) vel.hidden = !velText;
         if (vel.title !== txt.velocityTip) vel.title = txt.velocityTip;
         const velLabel = txt.velocity == null ? '' : txt.velocityText + ' · ' + txt.velocityTip;
         if (vel.getAttribute('aria-label') !== velLabel) vel.setAttribute('aria-label', velLabel);
+      }
+      // The average over the past day, beside the last hour's rate.
+      const avg = chip.querySelector('.ham-merged-avg');
+      if (avg) {
+        const avgText = txt.averageText || '';
+        if (avg.textContent !== avgText) avg.textContent = avgText;
+        if (avg.hidden !== !avgText) avg.hidden = !avgText;
+        if (avg.title !== txt.averageTip) avg.title = txt.averageTip;
+        const avgLabel = avgText ? txt.average.toFixed(1) + '/hr · ' + txt.averageTip : '';
+        if (avg.getAttribute('aria-label') !== avgLabel) avg.setAttribute('aria-label', avgLabel);
       }
       // Projections: week/year extrapolations from the hourly velocity.
       // Hidden when velocity is null (older hive), shown (including 0) when velocity is present.

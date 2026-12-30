@@ -130,7 +130,7 @@ for path in sys.argv[1:]:
         # The indirection is what makes a bare label safe, so an expression
         # that goes through the variable is exactly what this check wants to
         # find. Test the written form, not the resolved labels.
-        if "HIVE_RUNNER_LABELS" in str(raw):
+        if "HIVE_RUNNER_LABELS" in str(raw) or "HIVE_LIGHT_RUNNER_LABELS" in str(raw):
             continue
         if any("self-hosted" in label for label in labels_of(raw)):
             print(f"{os.path.basename(path)}: {job_name}: runs-on: {raw}")
@@ -138,7 +138,7 @@ PY
 )"
 [ -n "$bare" ] && bare="${bare}"$'\n'
 if [ -z "$bare" ]; then
-  ok "every runs-on naming the fleet goes through vars.HIVE_RUNNER_LABELS"
+  ok "every runs-on naming the fleet goes through vars.HIVE_RUNNER_LABELS or vars.HIVE_LIGHT_RUNNER_LABELS"
 else
   bad "a runs-on names the self-hosted fleet directly" \
       "in a fork these jobs queue forever, cannot be cancelled, and wedge the workflow's concurrency group:"
@@ -174,14 +174,107 @@ for f in "${files[@]}"; do
       *"[\"ubuntu-latest\"]')"*) continue ;;
     esac
     missing+="$(basename "$f"): ${line#"${line%%[![:space:]]*}"}"$'\n'
-  done < <(grep -h 'runs-on:.*HIVE_RUNNER_LABELS' "$f" 2>/dev/null)
+  done < <(grep -hE 'runs-on:.*HIVE_(LIGHT_)?RUNNER_LABELS' "$f" 2>/dev/null)
 done
 if [ -z "$missing" ]; then
-  ok "every HIVE_RUNNER_LABELS runs-on falls back to a GitHub-hosted runner"
+  ok "every HIVE_RUNNER_LABELS and HIVE_LIGHT_RUNNER_LABELS runs-on falls back to a GitHub-hosted runner"
 else
-  bad "a runs-on uses HIVE_RUNNER_LABELS with no GitHub-hosted fallback" \
+  bad "a runs-on uses HIVE_RUNNER_LABELS or HIVE_LIGHT_RUNNER_LABELS with no GitHub-hosted fallback" \
       "unset, the expression resolves to no runner at all:"
   printf '%s' "$missing" | sed 's/^/          /'
+fi
+
+# ── A heavy workflow sends every job through the pool split ───────────────
+#
+# A job added later with the plain expression silently ignores
+# HIVE_RUNNER_OKE_SHARE and waits on the primary pool while the second one is
+# idle. The arm64 lane (HIVE_ARM64_RUNNER) is exempt, see apply-routing.py.
+SPLIT_WORKFLOWS=(v2-tests.yml v2-ci.yml docker.yml go-security-analysis.yml
+  coverage-hourly.yml dashboard-mobile-shots.yml)
+unsplit=""
+for name in "${SPLIT_WORKFLOWS[@]}"; do
+  f="$WORKFLOWS/$name"
+  if ! grep -q 'runs-on:.*HIVE_RUNNER_OKE_SHARE' "$f" 2>/dev/null; then
+    unsplit+="$name: no job uses the split"$'\n'
+    continue
+  fi
+  while IFS= read -r line; do
+    unsplit+="$name:$line"$'\n'
+  done < <(grep -n 'runs-on:.*HIVE_RUNNER_LABELS' "$f" | grep -vE 'HIVE_RUNNER_OKE_SHARE|HIVE_ARM64_RUNNER' | cut -c1-120)
+done
+if [ -z "$unsplit" ]; then
+  ok "every fleet job of the heavy workflows honours HIVE_RUNNER_OKE_SHARE"
+else
+  bad "a heavy workflow has a fleet job outside the pool split" \
+      "run python3 src/deploy/ci-runners/oke/apply-routing.py on the workflow:"
+  printf '%s' "$unsplit" | sed 's/^/          /'
+fi
+
+# ── A light job does not wait behind the heavy ones ───────────────────────
+#
+# A gate that runs for seconds waited about eight minutes for a runner on the
+# heavy pool, on every push and label event. Such a job belongs on
+# HIVE_LIGHT_RUNNER_LABELS. The jobs below stay on the heavy pool on purpose;
+# a new one has to be added here, with a reason, or moved.
+HEAVY_POOL_JOBS="
+# Builds or tests Go, runs a browser, an npm test suite or containers
+backend-smoke:smoke dashboard-lint:syntax-check dashboard-lint:server-tests
+dashboard-render-evidence:render-evidence dupl:dupl flue-smoke:smoke
+forgejo-e2e:e2e forgejo-smoke:smoke gitea-smoke:smoke gitlab-smoke:smoke
+hive-chat-phone-sweep:sweep monthly-outcomes:selftest omp-smoke:smoke
+testutil-guard:testutil-guard vacuous-tests-ratchet:vacuous-tests-ratchet
+warning-budget-ratchet:warning-budget-ratchet wavefront-smoke:smoke
+# Uses tools baked into the pool image, or runs for over two minutes
+static-security:semgrep static-security:zizmor shell-gate:shell-gate
+# Holds a token that can push or start workflows, and gates no pull request
+hive-ok-to-test:ok-to-test notice-autofix:regenerate-notice
+pr-auto-update:update-open-prs v6-topup:top-up v7-sync:sync
+# Reads the full history after a push; gates no pull request
+dco-post-merge:dco-post-merge dco-push-delta:dco-push-delta
+# Reports a failed smoke run
+backend-smoke:create-issue-on-failure flue-smoke:create-issue-on-failure
+omp-smoke:create-issue-on-failure wavefront-smoke:create-issue-on-failure
+spektacular-real-cli-smoke:create-issue-on-failure
+# Probes the pool itself
+ci-runner-canary:canary
+# The arm64 lane falls back to the pool
+docker:build docker:build-hub docker:build-contributor docker:build-mx
+"
+misplaced="$(HEAVY_POOL_JOBS="$HEAVY_POOL_JOBS" python3 - "${files[@]}" <<'PY'
+import os
+import sys
+
+import yaml
+
+allowed = {job for line in os.environ["HEAVY_POOL_JOBS"].splitlines()
+           if not line.startswith("#") for job in line.split()}
+found = set()
+for path in sys.argv[1:]:
+    try:
+        with open(path, encoding="utf-8") as handle:
+            doc = yaml.safe_load(handle) or {}
+    except (yaml.YAMLError, OSError) as err:
+        # An unreadable workflow is not a pass. Say which and why.
+        print(f"{os.path.basename(path)}: could not parse: {err}")
+        continue
+    for name, job in (doc.get("jobs") or {}).items():
+        runs_on = str(job.get("runs-on", ""))
+        if "vars.HIVE_RUNNER_LABELS" not in runs_on:
+            continue
+        key = f"{os.path.basename(path).rsplit('.', 1)[0]}:{name}"
+        found.add(key)
+        if key not in allowed and "HIVE_RUNNER_OKE_SHARE" not in runs_on:
+            print(f"{key} is on the heavy pool but not in HEAVY_POOL_JOBS")
+for key in sorted(allowed - found):
+    print(f"{key} is in HEAVY_POOL_JOBS but not on the heavy pool; remove it")
+PY
+)" || misplaced+=" (the check could not read the workflows)"
+if [ -z "$misplaced" ]; then
+  ok "every job on the heavy pool is split between pools or listed as heavy"
+else
+  bad "a job is on the heavy pool without a stated reason" \
+      "a job that runs for seconds belongs on HIVE_LIGHT_RUNNER_LABELS: src/deploy/ci-runners/apply-light-routing.py"
+  printf '%s\n' "$misplaced" | sed 's/^/          /'
 fi
 
 echo
