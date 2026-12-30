@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.478.6)
+
+### Changed
+
+- `pkg/config` now re-exports every exported `crux/config` symbol and `cmd/hive` reaches the agent-runtime configuration types only through it, so a new `crux/config` symbol without an alias, or a new direct import from `cmd/hive`, fails the seam ratchet (#28395).
+
+### Fixed
+
+- The Discord chat bot now sends the `DiscordBot` User-Agent the Discord API requires of bots on every REST call, closing the gap that left its requests at risk of being rejected or throttled while the meetings connector already sent it. Both clients now share one Discord REST core (`pkg/discord/rest`) for the API base, the bot-token headers and the bounded 429 retry, so the next auth or rate-limit fix lands once ([#28451](https://github.com/hivecommons/hive/issues/28451)).
+
 ## 2026-12-30 (v6.478.5)
 
 ### Changed

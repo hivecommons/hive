@@ -1,1 +1,0 @@
-- `pkg/config` now re-exports every exported `crux/config` symbol and `cmd/hive` reaches the agent-runtime configuration types only through it, so a new `crux/config` symbol without an alias, or a new direct import from `cmd/hive`, fails the seam ratchet (#28395).
