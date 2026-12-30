@@ -35,7 +35,8 @@ opens or closes a merge gate:
   person on a repository where Tide gates the merge. The record covers that
   head only, and the ask ends once both approval labels are on.
 - `level-gate`: the level gate's hold is the only hold on a head that is
-  otherwise ready. A head that is not ready stays held.
+  otherwise ready. A head that is not ready goes on with what it still needs:
+  the label stops the merge, not the work.
 
 A review that ends on a question for the owner (a policy call the author
 cannot answer: the reviewer's decision question) is the choice case on a pull
