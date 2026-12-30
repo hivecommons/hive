@@ -20,7 +20,7 @@ Common setup for chat surfaces:
   spine. Chat commands call dashboard endpoints such as `/api/status` and
   `/api/kick/<agent>` (`src/pkg/chat/dashboard.go:15-19`,
   `src/pkg/chat/dashboard.go:207-233`), and notification delivery comes from the
-  `/api/events` SSE stream (`consumeSSE`, `src/pkg/chat/notify.go:108-161`).
+  `/api/events` SSE stream (`consumeSSE`, `src/pkg/chat/notify.go:115-170`).
 - Pick an allowlisted human ID for the target surface. The shared command router
   fails closed when `allowed_users` is empty and logs ignored commands from
   non-allowlisted users (`Service.routeMessage` in `src/pkg/chat/router.go`).
@@ -31,7 +31,7 @@ Common setup for chat surfaces:
   the bot has started, such as pausing and resuming a non-critical agent from
   the dashboard. Valid notifications are the rendered `Working`, `Completed`,
   `Paused`, `Resumed`, `Off (cadence rule)`, or governor-mode-change messages
-  emitted from SSE snapshots (`diffAgents`, `src/pkg/chat/notify.go:253-297`;
+  emitted from SSE snapshots (`diffAgents`, `src/pkg/chat/notify.go:261-305`;
   `diffGovernor`, `src/pkg/chat/notify.go:424-429`).
 - The command round-trip can be `!status` because it reads `/api/status` and
   returns a status message (`src/pkg/chat/dashboard.go:15-58`); `!kick <agent>
@@ -294,7 +294,7 @@ Run:
 4. Induce one safe disconnect and recovery observation. Prefer briefly
    interrupting the dashboard SSE connection, because the shared spine logs
    `chat: dashboard SSE disconnected` and backs off before reconnecting
-   (`sseLoop`, `src/pkg/chat/notify.go:70-106`). If you instead interrupt Discord REST,
+   (`sseLoop`, `src/pkg/chat/notify.go:77-113`). If you instead interrupt Discord REST,
    save the `discord poll failed` log line and the later successful command or
    notification proving recovery (`discordBackend.Listen`, `src/pkg/discord/bot.go:598-690`).
 
