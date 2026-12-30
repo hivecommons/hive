@@ -77,7 +77,7 @@ spec:
       restartPolicy: Always
       containers:
         - name: contributor
-          image: ghcr.io/hivecommons/hive-contributor:v4
+          image: ghcr.io/hivecommons/hive-contributor:candidate
           imagePullPolicy: Always
           envFrom:
             - configMapRef:
