@@ -182,8 +182,17 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// the GitHub config save handler and the Evidence panel read instead of
 	// private copies of the paths, so moving either file cannot leave the
 	// dashboard writing or reading where the writer no longer does
-	// (hivecommons/hive#28450).
-	const maxDashboardInternalImports = 108
+	// (hivecommons/hive#28450), plus pkg/adjudication, whose store the
+	// your-turn lane's asking set, shadow-mode row, recommendation
+	// re-check and track-record counts read (hivecommons/hive#28737,
+	// #28793), plus pkg/forge, whose change-facts reader the
+	// recommendation check uses so an approval the hive stores is judged
+	// on the facts the hive itself reads (hivecommons/hive#28737), plus
+	// pkg/prosefilter, the shared attribution-line filter the
+	// recommendation facts carry the change's AI-credit lines through, so
+	// the adjudicator sees the same credit trail a review turn sees
+	// (hivecommons/hive#28737).
+	const maxDashboardInternalImports = 111
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

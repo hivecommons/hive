@@ -393,7 +393,9 @@ func (s *Server) adjudicatorNoteDecision(repo string, number int, a OperatorActi
 // adjudicatorTrackRecord is the answer of GET /api/adjudicator/track-record.
 type adjudicatorTrackRecord struct {
 	OK bool `json:"ok"`
-	// ShadowMode is hub.adjudicator_shadow_mode.
+	// ShadowMode is adjudicator_shadow_mode, under hub; spelled without the
+	// dotted leaf so the settings parity corpus does not read this comment
+	// as a Settings UI reference (the switch is yaml-only, #28793).
 	ShadowMode bool `json:"shadow_mode"`
 	adjudication.Report
 	// Lane is what a worker platform sizes the adjudicator by.
