@@ -62,7 +62,7 @@ import (
 // it follows request_log.go's root middleware pattern rather than a
 // subpackage move.
 //
-// baselineServerMethods was bumped 3,256 → 3,263 and baselineRootGoFiles
+// baselineServerMethods was bumped 3,256 → 3,264 and baselineRootGoFiles
 // 1,039 → 1,040 for clanker_adjudication_recommendation.go (#28737): the
 // adjudicator recommendation route and its helpers read Server state (lane
 // config, claim ledger, stage tracker, forge) like the neighbouring
@@ -70,7 +70,7 @@ import (
 // subpackage move.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3263
+	baselineServerMethods = 3264
 	baselineRootGoFiles   = 1040
 )
 

@@ -5,122 +5,90 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/pkg/adjudication"
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/outputschema"
 	"github.com/hivecommons/hive/pkg/prosefilter"
 	"github.com/hivecommons/hive/pkg/review"
 )
 
 // The adjudicator's recommendation on an item that asks a person
-// (hivecommons/hive#28737, part of #28692).
+// (hivecommons/hive#28737, #28793, part of #28692).
 //
 // The Flow card's "Your turn" section shows, beside every item that asks a
 // person, what the adjudicator recommends, and lets a person approve the
-// recommended ones together. This file is the record it reads: one per item,
-// the newest wins, kept in the lane claim ledger beside the rulings so a
-// restart keeps it.
+// recommended ones together. pkg/adjudication holds the record and the check;
+// this file keeps the record, reads the facts and serves the route.
 //
 // The record is written through one route, POST
 // /api/contribute/role-work/recommendation, by a caller whose verified login
-// holds a role that resolves to the adjudication lane. The record's `by` is
-// that role and its `login` the verified login; neither is read from the
-// body. The lane's level gate applies: below scheduler.ReviewerLaneMinACMMLevel
-// the route refuses.
+// holds a role that resolves to the adjudication lane. Who recommended comes
+// from that identity, never from the body. The lane's level gate applies:
+// below scheduler.ReviewerLaneMinACMMLevel the route refuses.
 //
 // Writing a recommendation writes nothing to the forge: no label, no comment,
 // no push. The four verdicts of the escalated-PR lane are unchanged.
 //
-// The server checks an `approve` itself, when the record arrives and again
-// when the stage tracker reads it. The adjudicator's text cannot switch the
-// checks off. A refused `approve` is stored as `needs-owner` with the reason
-// the server found:
-//
-//   - the hive's review of that head is not an approval (it requests
-//     changes, or names a finding a person must answer), or a person's change
-//     request stands on the pull request;
-//   - there is no finished review of that head;
-//   - a commit on the pull request carries an AI credit line (a disclosure
-//     line in the description is fine);
-//   - the head (for an issue, its text) cannot be read, or is not the one
-//     judged.
-//
-// A record is void, and not shown, when the head changes (for an issue, when
-// its text changes), or when the item no longer asks a person.
+// An approval stands only when the facts the hive reads itself support it
+// (adjudication.Check), when the record arrives and, for what the board knows
+// without a forge call, again each time the stage tracker reads it. A record
+// is void, and not shown, once the item's revision changes or it stops asking.
 
-// The recommendations an adjudicator may record.
+// recommendationFactsTimeout bounds the forge reads behind one check: the
+// change, its checks, its commits and its files.
+const recommendationFactsTimeout = 30 * time.Second
+
+// Refusals of the recommendation route itself (not of an approval).
 const (
-	recommendationApprove    = "approve"
-	recommendationSendBack   = "send-back"
-	recommendationHold       = "hold"
-	recommendationNeedsOwner = "needs-owner"
+	recommendationStatusNotAsking = "not_asking"
+	recommendationStatusRecorded  = "recorded"
+	recommendationReasonNotSaved  = "recommendation_not_saved"
 )
 
-// Why the server stored an `approve` as `needs-owner`. The code travels as
-// refused_code; the sentence leads the stored reason.
-const (
-	recommendationRefusedReviewBlocks   = "review_blocks"
-	recommendationRefusedPersonChanges  = "person_changes_requested"
-	recommendationRefusedNoReview       = "no_finished_review"
-	recommendationRefusedAICredit       = "ai_credit_commit"
-	recommendationRefusedHeadUnreadable = "head_unreadable"
-	recommendationRefusedHeadMoved      = "head_not_judged"
-)
+// redTeamLabel is the label the hive puts on the red-team lane's issues.
+const redTeamLabel = "agent/" + config.RedTeamRole
 
-// recommendationReasonMax bounds the stored reason and note: one or two plain
-// sentences, not a review.
-const recommendationReasonMax = 600
+// recommendationIssueWorker is the agent whose right to open pull requests
+// decides whether an approved issue can be worked on at a level.
+const recommendationIssueWorker = "scanner"
 
-// adjudicationRecommendation is one recorded recommendation, in the wire
-// shape GET /api/stage-tracker carries as `recommendation`.
-type adjudicationRecommendation struct {
-	Repo           string `json:"repo"`
-	Number         int    `json:"number"`
-	Type           string `json:"type"`
-	Recommendation string `json:"recommendation"`
-	Reason         string `json:"reason"`
-	// Note is what a send-back sends to the author.
-	Note string `json:"note,omitempty"`
-	// HeadSHA is the pull request head that was read; BodyDigest stands in
-	// for it on an issue.
-	HeadSHA    string `json:"head_sha,omitempty"`
-	BodyDigest string `json:"body_digest,omitempty"`
-	// By is the adjudicating role, Login the verified login that holds it.
-	By    string    `json:"by"`
-	Login string    `json:"login,omitempty"`
-	At    time.Time `json:"at"`
-	// Requested is what the adjudicator asked for when the server stored
-	// something else; RefusedCode says why.
-	Requested   string `json:"requested,omitempty"`
-	RefusedCode string `json:"refused_code,omitempty"`
+// recommendationKey identifies one item in the ledger.
+func recommendationKey(repo, id string) string {
+	return normalizeClankerLaneRepo(repo) + "#" + id
 }
 
-// isRecommendation reports whether v is one of the four recommendations.
-func isRecommendation(v string) bool {
-	switch v {
-	case recommendationApprove, recommendationSendBack, recommendationHold, recommendationNeedsOwner:
-		return true
+// recommendationType is the record's type for a stage-tracker row's kind.
+func recommendationType(kind string) string {
+	if strings.EqualFold(kind, "pr") {
+		return adjudication.TypeChange
 	}
-	return false
+	return adjudication.TypeIssue
 }
 
-// recommendationFor returns the stored record on repo#number, void or not.
-func (st *clankerLaneClaimStore) recommendationFor(repo string, number int) (adjudicationRecommendation, bool) {
+// recommendationFor returns the stored record on an item, void or not.
+func (st *clankerLaneClaimStore) recommendationFor(repo, id string) (adjudication.Record, bool) {
 	if st == nil {
-		return adjudicationRecommendation{}, false
+		return adjudication.Record{}, false
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.refreshIfChangedLocked()
-	rec, ok := st.recommendations[clankerLaneNoWorkKey(repo, number)]
+	rec, ok := st.recommendations[recommendationKey(repo, id)]
 	return rec, ok
 }
 
 // recordRecommendation stores rec, replacing any earlier one on the item, and
 // reports whether it is durable. A locked ledger is tried again, as a ruling
 // is.
-func (st *clankerLaneClaimStore) recordRecommendation(rec adjudicationRecommendation) bool {
+func (st *clankerLaneClaimStore) recordRecommendation(rec adjudication.Record) bool {
 	if st == nil {
 		return false
 	}
@@ -132,7 +100,7 @@ func (st *clankerLaneClaimStore) recordRecommendation(rec adjudicationRecommenda
 	return false
 }
 
-func (st *clankerLaneClaimStore) tryRecordRecommendation(rec adjudicationRecommendation) bool {
+func (st *clankerLaneClaimStore) tryRecordRecommendation(rec adjudication.Record) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	unlockLedger := st.lockLedgerLocked()
@@ -140,12 +108,9 @@ func (st *clankerLaneClaimStore) tryRecordRecommendation(rec adjudicationRecomme
 		defer unlockLedger()
 	}
 	if st.recommendations == nil {
-		st.recommendations = map[string]adjudicationRecommendation{}
+		st.recommendations = map[string]adjudication.Record{}
 	}
-	if rec.At.IsZero() {
-		rec.At = st.now()
-	}
-	st.recommendations[clankerLaneNoWorkKey(rec.Repo, rec.Number)] = rec
+	st.recommendations[recommendationKey(rec.Repo, rec.ID)] = rec
 	for len(st.recommendations) > clankerLaneNoWorkMax {
 		oldest, found := "", false
 		for key, r := range st.recommendations {
@@ -163,28 +128,36 @@ func (st *clankerLaneClaimStore) tryRecordRecommendation(rec adjudicationRecomme
 // set of items that ask a person comes from the tracker's own answer, not
 // from a second rule.
 type recommendationRow struct {
-	Repo               string   `json:"repo"`
-	Number             int      `json:"number"`
-	Kind               string   `json:"kind"`
-	Head               string   `json:"head"`
-	ChangesRequestedBy []string `json:"changes_requested_by"`
-	Simple             *struct {
-		NeedsDecision bool `json:"needs_decision"`
-	} `json:"simple"`
+	Repo               string              `json:"repo"`
+	Number             int                 `json:"number"`
+	Kind               string              `json:"kind"`
+	Title              string              `json:"title"`
+	Labels             []string            `json:"labels"`
+	Origin             string              `json:"origin"`
+	ChangesRequestedBy []string            `json:"changes_requested_by"`
+	SentinelAlert      bool                `json:"sentinel_alert"`
+	SentinelReason     string              `json:"sentinel_reason"`
+	Simple             *StageTrackerSimple `json:"simple"`
 }
 
 func (r recommendationRow) asks() bool { return r.Simple != nil && r.Simple.NeedsDecision }
 
-// recommendationRowFunc replaces the stage-tracker read in tests; nil in
-// production.
-var recommendationRowFunc func(ctx context.Context, repo string, number int) (recommendationRow, bool, error)
+// recommendationReads are the reads a check rests on. Tests replace them; a
+// nil field uses the hive's own.
+type recommendationReads struct {
+	row    func(ctx context.Context, repo, id string) (recommendationRow, bool, error)
+	change func(ctx context.Context, repo, id string) (forge.ChangeFacts, error)
+	issue  func(ctx context.Context, repo, id string) (open bool, title, body string, err error)
+	review func(repo, id, revision string) (review.Aggregate, bool)
+}
 
-// recommendationTrackerRow finds repo#number in the stage tracker's latest
-// answer.
+var recommendationTestReads recommendationReads
+
+// recommendationTrackerRow finds an item in the stage tracker's latest answer.
 // A stale answer is used rather than building one in the request.
-func (s *Server) recommendationTrackerRow(ctx context.Context, repo string, number int) (recommendationRow, bool, error) {
-	if recommendationRowFunc != nil {
-		return recommendationRowFunc(ctx, repo, number)
+func (s *Server) recommendationTrackerRow(ctx context.Context, repo, id string) (recommendationRow, bool, error) {
+	if recommendationTestReads.row != nil {
+		return recommendationTestReads.row(ctx, repo, id)
 	}
 	s.statusMu.RLock()
 	status := s.status
@@ -204,142 +177,213 @@ func (s *Server) recommendationTrackerRow(ctx context.Context, repo string, numb
 	}
 	want := normalizeClankerLaneRepo(repo)
 	for _, row := range resp.Items {
-		if row.Number == number && laneRepoMatches(row.Repo, want) {
+		if strconv.Itoa(row.Number) == id && laneRepoMatches(row.Repo, want) {
 			return row, true, nil
 		}
 	}
 	return recommendationRow{}, false, nil
 }
 
-// recommendationHeadReviewFunc replaces the review artifact read in tests;
-// nil in production. found is false when no review of head is recorded.
-var recommendationHeadReviewFunc func(repo string, number int, head string) (verdict string, found bool)
-
-// recommendationHeadReview is the hive's review verdict on exactly head, with
-// no fallback to an older head.
-func recommendationHeadReview(repo string, number int, head string) (string, bool) {
-	if recommendationHeadReviewFunc != nil {
-		return recommendationHeadReviewFunc(repo, number, head)
+// recommendationReview is the hive's review of exactly this revision, with no
+// fallback to an older one.
+func recommendationReview(repo, id, revision string) (review.Aggregate, bool) {
+	if recommendationTestReads.review != nil {
+		return recommendationTestReads.review(repo, id, revision)
+	}
+	number, err := strconv.Atoi(id)
+	if err != nil {
+		return review.Aggregate{}, false
 	}
 	art, err := review.LoadArtifact("")
 	if err != nil {
-		return "", false
+		return review.Aggregate{}, false
 	}
 	atHead := stageTrackerVerdictLookup(&art)
-	if a, ok := atHead(repo, number, head); ok {
-		return string(a.Verdict), true
+	if a, ok := atHead(repo, number, revision); ok {
+		return a, true
 	}
-	if _, short, _ := strings.Cut(repo, "/"); short != "" {
-		if a, ok := atHead(short, number, head); ok {
-			return string(a.Verdict), true
-		}
+	if _, bare, _ := strings.Cut(repo, "/"); bare != "" {
+		return atHead(bare, number, revision)
 	}
-	return "", false
+	return review.Aggregate{}, false
 }
 
-// recommendationCommitMessagesFunc replaces the forge read of a pull
-// request's commit messages in tests; nil in production.
-var recommendationCommitMessagesFunc func(ctx context.Context, repo string, number int) ([]string, error)
+// recommendationReviewFacts reads a review as the check needs it. An approving
+// perspective that still named a defect counts: a remark (severity info) or a
+// finding outside the change does not.
+func recommendationReviewFacts(a review.Aggregate) adjudication.Review {
+	out := adjudication.Review{
+		Finished: a.Verdict != "" && a.Verdict != review.VerdictIncomplete && !a.AwaitingDecision && !a.ReviewError,
+		Approved: a.Verdict == review.VerdictApprove,
+	}
+	for _, p := range a.Owed {
+		if _, answered := a.Perspectives[p]; !answered {
+			out.Finished = false
+		}
+	}
+	for p, v := range a.Perspectives {
+		if v != review.VerdictApprove {
+			out.Blocking = append(out.Blocking, string(p))
+		}
+	}
+	slices.Sort(out.Blocking)
+	for _, f := range a.Findings {
+		if review.InScopeFinding(f.Finding) && f.Finding.Severity != outputschema.SeverityInfo {
+			out.Defects = append(out.Defects, strings.TrimSpace(f.Finding.Title))
+		}
+	}
+	return out
+}
 
-func (s *Server) recommendationCommitMessages(ctx context.Context, repo string, number int) ([]string, error) {
-	if recommendationCommitMessagesFunc != nil {
-		return recommendationCommitMessagesFunc(ctx, repo, number)
+func (s *Server) recommendationReadChange(ctx context.Context, repo, id string) (forge.ChangeFacts, error) {
+	if recommendationTestReads.change != nil {
+		return recommendationTestReads.change(ctx, repo, id)
+	}
+	var reader forge.ChangeFactsReader
+	if s.deps != nil {
+		reader = forge.NewGitHubChangeFactsReader(s.deps.GHClient)
+	}
+	if reader == nil {
+		return forge.ChangeFacts{}, fmt.Errorf("this hive has no way to read a change on its forge")
+	}
+	return reader.ReadChangeFacts(ctx, repo, id)
+}
+
+func (s *Server) recommendationReadIssue(ctx context.Context, repo, id string) (open bool, title, body string, err error) {
+	if recommendationTestReads.issue != nil {
+		return recommendationTestReads.issue(ctx, repo, id)
+	}
+	number, err := strconv.Atoi(id)
+	if err != nil {
+		return false, "", "", err
 	}
 	if s.deps == nil || s.deps.GHClient == nil {
-		return nil, fmt.Errorf("the hive has no forge client to read the commits with")
+		return false, "", "", fmt.Errorf("this hive has no way to read an issue on its forge")
 	}
-	ctx, cancel := context.WithTimeout(ctx, adjudicationReadTimeout)
+	snap, err := s.deps.GHClient.ReadIssueSnapshot(ctx, repo, number)
+	return strings.EqualFold(snap.State, "open"), snap.Title, snap.Body, err
+}
+
+// recommendationLevel fills the level facts for a repository. The level is the
+// one in force there: the hive's, which the repository's own policy can only
+// lower.
+func (s *Server) recommendationLevel(f *adjudication.Facts, repo string) {
+	f.LevelNeeded = config.SelfMergeMinACMMLevel
+	if f.Type == adjudication.TypeIssue {
+		// Approving an issue lets a worker open a pull request for it.
+		f.LevelNeeded = config.MinACMMLevel
+		for f.LevelNeeded < config.MaxACMMLevel && !crux.DefaultAgentMode(recommendationIssueWorker, f.LevelNeeded).CanPush() {
+			f.LevelNeeded++
+		}
+	}
+	if cfg := s.laneConfig(); cfg != nil {
+		f.Level = cfg.EffectiveACMMLevelForRepo(repo)
+		f.MergeOff = !cfg.RepoAutoMergeEnabled(repo)
+	}
+}
+
+// recommendationRedTeam reports whether an item belongs to the red-team lane,
+// from the agent that wrote it, its label, its title or a file it changes.
+func recommendationRedTeam(cfg *config.Config, agents, labels []string, title string, paths []string) bool {
+	for _, a := range agents {
+		if a != "" && cfg.IsRedTeamAgent(a) {
+			return true
+		}
+	}
+	named := func(text string) bool {
+		text = strings.ToLower(text)
+		return strings.Contains(text, "redteam") || strings.Contains(text, "red-team") || strings.Contains(text, "red team")
+	}
+	return slices.ContainsFunc(labels, func(l string) bool { return strings.EqualFold(strings.TrimSpace(l), redTeamLabel) }) ||
+		named(title) || slices.ContainsFunc(paths, named)
+}
+
+// recommendationFacts reads everything the check needs about an item. A read
+// that fails leaves its part unset, which refuses an approval.
+func (s *Server) recommendationFacts(ctx context.Context, rec adjudication.Record, row recommendationRow) adjudication.Facts {
+	ctx, cancel := context.WithTimeout(ctx, recommendationFactsTimeout)
 	defer cancel()
-	commits, err := s.deps.GHClient.ListPRCommits(ctx, repo, number)
+	cfg := s.laneConfig()
+	f := adjudication.Facts{Type: rec.Type}
+	s.recommendationLevel(&f, rec.Repo)
+	if rec.Type == adjudication.TypeIssue {
+		open, title, body, err := s.recommendationReadIssue(ctx, rec.Repo, rec.ID)
+		if err != nil {
+			return f
+		}
+		f.Open, f.Revision = open, review.PullRequestBodyDigest(title, body)
+		f.RedTeam = recommendationRedTeam(cfg, []string{row.Origin}, row.Labels, title, nil)
+		return f
+	}
+	change, err := s.recommendationReadChange(ctx, rec.Repo, rec.ID)
 	if err != nil {
-		return nil, err
+		return f
 	}
-	out := make([]string, 0, len(commits))
-	for _, c := range commits {
-		out = append(out, c.Message)
+	f.Open, f.Revision, f.Author = change.Open, change.Head, change.Author
+	f.ChecksRead, f.Checks = change.ChecksRead, change.Checks
+	f.CommitsRead = change.CommitsRead
+	for _, message := range change.CommitMessages {
+		f.AICreditLines = append(f.AICreditLines, prosefilter.AIAttributionLines(message)...)
 	}
-	return out, nil
-}
-
-// recommendationIssueTextFunc replaces the forge read of an issue's title and
-// body in tests; nil in production.
-var recommendationIssueTextFunc func(ctx context.Context, repo string, number int) (title, body string, err error)
-
-func (s *Server) recommendationIssueDigest(ctx context.Context, repo string, number int) (string, error) {
-	read := recommendationIssueTextFunc
-	if read == nil {
-		if s.deps == nil || s.deps.GHClient == nil {
-			return "", fmt.Errorf("the hive has no forge client to read the issue with")
+	f.PathsRead, f.Paths = change.PathsRead, change.Paths
+	if a, ok := recommendationReview(rec.Repo, rec.ID, change.Head); ok {
+		f.Review = recommendationReviewFacts(a)
+	}
+	f.ChangesRequestedBy = row.ChangesRequestedBy
+	f.AuthorTrusted = s.mergeLaneTrustsAuthor(rec.Repo, change.Author)
+	f.RedTeam = recommendationRedTeam(cfg, []string{change.Agent, row.Origin}, change.Labels, change.Title, change.Paths)
+	f.SecurityAlert = recommendationAlert(row.SentinelAlert || len(sentinelLabelsOn(change.Labels, s.sentinelLabel())) > 0, row.SentinelReason)
+	if cfg != nil {
+		f.ProtectedPaths = cfg.AutoMerge.HumanMergePathsFor(rec.Repo)
+		if cfg.AutoMerge.DecisionGate.IsEnabled() {
+			f.ProtectedPaths = slices.Concat(f.ProtectedPaths, cfg.AutoMerge.DecisionGate.EffectivePaths())
 		}
-		read = func(ctx context.Context, repo string, number int) (string, string, error) {
-			snap, err := s.deps.GHClient.ReadIssueSnapshot(ctx, repo, number)
-			return snap.Title, snap.Body, err
-		}
-	}
-	ctx, cancel := context.WithTimeout(ctx, adjudicationReadTimeout)
-	defer cancel()
-	title, body, err := read(ctx, repo, number)
-	if err != nil {
-		return "", err
-	}
-	return review.PullRequestBodyDigest(title, body), nil
-}
-
-// approveRefusedOnPR is the first rule an approval of head breaks on a pull
-// request whose stage-tracker row is row, from what the hive holds about that
-// head: "" when none does. reviewVerdict and reviewFound are the hive's
-// review of head.
-func approveRefusedOnPR(row recommendationRow, reviewVerdict string, reviewFound bool) (code, sentence string) {
-	switch {
-	case len(row.ChangesRequestedBy) > 0:
-		return recommendationRefusedPersonChanges, "a person's change request stands on this pull request (" + strings.Join(row.ChangesRequestedBy, ", ") + ")"
-	case !reviewFound || reviewVerdict == "" || reviewVerdict == string(review.VerdictIncomplete):
-		return recommendationRefusedNoReview, "the hive has no finished review of this head"
-	case reviewVerdict != string(review.VerdictApprove):
-		return recommendationRefusedReviewBlocks, "the hive's review of this head is " + reviewVerdict + ", not an approval"
-	}
-	return "", ""
-}
-
-// commitsCarryAICredit reports the first AI credit line among messages.
-func commitsCarryAICredit(messages []string) (string, bool) {
-	for _, msg := range messages {
-		if lines := prosefilter.AIAttributionLines(msg); len(lines) > 0 {
-			return strings.TrimSpace(lines[0]), true
+		if held, why := cfg.AutoMerge.HumanMergeRule().RequiresHumanMerge(change.Title, change.Labels); held {
+			f.PersonMerges = "its title marks a breaking change"
+			if label, ok := strings.CutPrefix(why, "label:"); ok {
+				f.PersonMerges = "it carries the label " + label
+			}
 		}
 	}
-	return "", false
+	return f
 }
 
-// refuseApprove turns an approval into needs-owner with the server's reason.
-func refuseApprove(rec *adjudicationRecommendation, code, sentence string) {
-	if rec.Recommendation != recommendationApprove || code == "" {
-		return
+// recommendationAlert is the alert's reason in words, "" when there is none.
+func recommendationAlert(alert bool, reason string) string {
+	if !alert {
+		return ""
 	}
-	rec.Requested, rec.RefusedCode = rec.Recommendation, code
-	rec.Recommendation, rec.Note = recommendationNeedsOwner, ""
-	rec.Reason = clipRecommendationText("Hive did not record an approval: " + sentence + ". Adjudicator: " + rec.Reason)
+	return firstNonEmpty(strings.TrimSpace(reason), "the hive has not recorded why")
 }
 
-func clipRecommendationText(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if r := []rune(s); len(r) > recommendationReasonMax {
-		s = string(r[:recommendationReasonMax-1]) + "…"
-	}
-	return s
-}
-
-// recommendationRequest is the route's body. Who wrote it is not in it.
+// recommendationRequest is the route's body. Who wrote it is not in it, beyond
+// the worker process the caller names.
 type recommendationRequest struct {
-	Role           string `json:"role"`
-	Repo           string `json:"repo"`
-	Number         int    `json:"number"`
-	Type           string `json:"type"`
-	Recommendation string `json:"recommendation"`
-	Reason         string `json:"reason"`
-	Note           string `json:"note"`
-	HeadSHA        string `json:"head_sha"`
-	BodyDigest     string `json:"body_digest"`
+	Role           string   `json:"role"`
+	Instance       string   `json:"instance"`
+	Repo           string   `json:"repo"`
+	ID             string   `json:"id"`
+	Type           string   `json:"type"`
+	Recommendation string   `json:"recommendation"`
+	Reason         string   `json:"reason"`
+	Note           string   `json:"note"`
+	Checked        []string `json:"checked"`
+	Revision       string   `json:"revision"`
+}
+
+// record is the normalized, not yet checked record the request asks for.
+func (req recommendationRequest) record() adjudication.Record {
+	rec := adjudication.Record{
+		Repo: req.Repo, ID: req.ID, Type: req.Type, Revision: req.Revision, Instance: strings.TrimSpace(req.Instance),
+		Recommendation: adjudication.Recommendation(req.Recommendation),
+		Reason:         github.SanitizeWorkerSuppliedText(req.Reason),
+		Note:           github.SanitizeWorkerSuppliedText(req.Note),
+	}
+	for _, c := range req.Checked {
+		rec.Checked = append(rec.Checked, github.SanitizeWorkerSuppliedText(c))
+	}
+	rec.Normalize()
+	return rec
 }
 
 // handleAdjudicationRecommendation serves POST
@@ -363,130 +407,51 @@ func (s *Server) handleAdjudicationRecommendation(w http.ResponseWriter, r *http
 		jsonError(w, dormant, http.StatusConflict)
 		return
 	}
-	rec, err := s.validateRecommendationRequest(req)
-	if err != nil {
+	rec := req.record()
+	noteWorkerRouteInstance(r, rec.Instance)
+	if rec.Instance != "" && !clankerLaneInstanceRE.MatchString(rec.Instance) {
+		jsonError(w, "invalid instance: must be 1-64 characters of letters, digits, dots, underscores or dashes", http.StatusBadRequest)
+		return
+	}
+	if err := rec.Validate(); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	rec.Repo = s.canonicalLaneRepo(rec.Repo)
 	rec.By, rec.Login = role, username
-	row, found, err := s.recommendationTrackerRow(r.Context(), rec.Repo, rec.Number)
+	row, found, err := s.recommendationTrackerRow(r.Context(), rec.Repo, rec.ID)
 	if err != nil {
 		writeWorkerRouteFailure(w, r, http.StatusServiceUnavailable, workerRouteReasonPullRequestUnreadable,
 			"the stage tracker could not be read, so nothing was recorded", err.Error(), adjudicationReadRetry)
 		return
 	}
-	if !found || !row.asks() || !strings.EqualFold(row.Kind, rec.Type) {
+	if !found || !row.asks() || recommendationType(row.Kind) != rec.Type {
 		writeJSONStatus(w, http.StatusConflict, map[string]any{
-			"ok": false, "status": "not_asking", "repo": rec.Repo, "number": rec.Number,
+			"ok": false, "status": recommendationStatusNotAsking, "repo": rec.Repo, "id": rec.ID,
 			"error": "this item does not ask a person right now, so there is nothing to recommend and nothing was recorded",
 		})
 		return
 	}
-	s.checkRecommendation(r.Context(), &rec, row)
-	store := s.clankerLaneClaims()
-	rec.At = store.now()
-	if !store.recordRecommendation(rec) {
-		s.logger.Error("[clanker-lane] adjudication recommendation not recorded durably",
-			"repo", rec.Repo, "number", rec.Number, "recommendation", rec.Recommendation)
-		writeJSONStatus(w, http.StatusServiceUnavailable, map[string]any{
-			"ok": false, "status": "not_durable", "repo": rec.Repo, "number": rec.Number,
-			"error": "the recommendation could not be written to the lane ledger, so it may be lost on restart; send it again",
-		})
+	if rec.Recommendation == adjudication.Approve {
+		rec.Refuse(adjudication.Check(rec.Revision, s.recommendationFacts(r.Context(), rec, row)))
+	}
+	rec.At = mergedLedgerNow().UTC()
+	if !s.clankerLaneClaims().recordRecommendation(rec) {
+		writeWorkerRouteFailure(w, r, http.StatusServiceUnavailable, recommendationReasonNotSaved,
+			"the recommendation could not be saved; send it again", "the lane claim ledger stayed locked", adjudicationReadRetry)
 		return
 	}
 	s.logger.Info("[clanker-lane] adjudication recommendation recorded",
-		"repo", rec.Repo, "number", rec.Number, "by", rec.By, "login", rec.Login,
-		"recommendation", rec.Recommendation, "requested", rec.Requested, "refused_code", rec.RefusedCode)
-	writeJSONStatus(w, http.StatusOK, map[string]any{"ok": true, "status": "recorded", "recommendation": rec})
-}
-
-// validateRecommendationRequest checks the body's shape and returns the
-// record it asks for, before anything is read from the forge.
-func (s *Server) validateRecommendationRequest(req recommendationRequest) (adjudicationRecommendation, error) {
-	rec := adjudicationRecommendation{
-		Repo:           s.canonicalLaneRepo(strings.TrimSpace(req.Repo)),
-		Number:         req.Number,
-		Type:           strings.ToLower(strings.TrimSpace(req.Type)),
-		Recommendation: strings.ToLower(strings.TrimSpace(req.Recommendation)),
-		Reason:         clipRecommendationText(github.SanitizeWorkerSuppliedText(req.Reason)),
-		Note:           clipRecommendationText(github.SanitizeWorkerSuppliedText(req.Note)),
-		HeadSHA:        strings.TrimSpace(req.HeadSHA),
-		BodyDigest:     strings.ToLower(strings.TrimSpace(req.BodyDigest)),
-	}
-	switch {
-	case rec.Repo == "" || rec.Number <= 0:
-		return rec, fmt.Errorf("a recommendation needs repo and a positive number")
-	case rec.Type != "pr" && rec.Type != "issue":
-		return rec, fmt.Errorf("type must be pr or issue")
-	case !isRecommendation(rec.Recommendation):
-		return rec, fmt.Errorf("recommendation must be one of %s, %s, %s or %s",
-			recommendationApprove, recommendationSendBack, recommendationHold, recommendationNeedsOwner)
-	case rec.Reason == "":
-		return rec, fmt.Errorf("a recommendation needs its reason: one or two plain sentences")
-	case rec.Recommendation == recommendationSendBack && rec.Note == "":
-		return rec, fmt.Errorf("a send-back needs note: what to send the author")
-	case rec.Type == "pr" && rec.HeadSHA == "":
-		return rec, fmt.Errorf("a recommendation on a pull request needs head_sha: the head that was read")
-	case rec.Type == "issue" && rec.BodyDigest == "":
-		return rec, fmt.Errorf("a recommendation on an issue needs body_digest: the digest of the text that was read")
-	}
-	if rec.Recommendation != recommendationSendBack {
-		rec.Note = ""
-	}
-	if rec.Type == "pr" {
-		rec.BodyDigest = ""
-	} else {
-		rec.HeadSHA = ""
-	}
-	return rec, nil
-}
-
-// checkRecommendation applies the server's checks to an approval as it
-// arrives. Every other recommendation is stored as given.
-func (s *Server) checkRecommendation(ctx context.Context, rec *adjudicationRecommendation, row recommendationRow) {
-	if rec.Recommendation != recommendationApprove {
-		return
-	}
-	if rec.Type == "issue" {
-		digest, err := s.recommendationIssueDigest(ctx, rec.Repo, rec.Number)
-		switch {
-		case err != nil:
-			refuseApprove(rec, recommendationRefusedHeadUnreadable, "the issue's text could not be read")
-		case !strings.EqualFold(digest, rec.BodyDigest):
-			refuseApprove(rec, recommendationRefusedHeadMoved, "the issue's text is not the text that was judged")
-		}
-		return
-	}
-	open, head, err := s.adjudicationPullState(ctx, rec.Repo, rec.Number)
-	switch {
-	case err != nil || !open || head == "":
-		refuseApprove(rec, recommendationRefusedHeadUnreadable, "the pull request's head could not be read")
-		return
-	case !review.SameHeadSHA(head, rec.HeadSHA):
-		refuseApprove(rec, recommendationRefusedHeadMoved, "the pull request's head is "+head+", not the head that was judged")
-		return
-	}
-	verdict, found := recommendationHeadReview(rec.Repo, rec.Number, head)
-	if code, sentence := approveRefusedOnPR(row, verdict, found); code != "" {
-		refuseApprove(rec, code, sentence)
-		return
-	}
-	messages, err := s.recommendationCommitMessages(ctx, rec.Repo, rec.Number)
-	if err != nil {
-		refuseApprove(rec, recommendationRefusedHeadUnreadable, "the pull request's commits could not be read")
-		return
-	}
-	if line, credited := commitsCarryAICredit(messages); credited {
-		refuseApprove(rec, recommendationRefusedAICredit, "a commit on this pull request carries an AI credit line ("+line+")")
-	}
+		"repo", rec.Repo, "id", rec.ID, "by", rec.By, "login", rec.Login, "instance", rec.Instance,
+		"recommendation", rec.Recommendation, "requested", rec.Requested, "refusals", len(rec.Refusals))
+	writeJSONStatus(w, http.StatusOK, map[string]any{"ok": true, "status": recommendationStatusRecorded, "recommendation": rec})
 }
 
 // stageTrackerApplyRecommendations sets `recommendation` on every row that
-// asks a person and has a standing record. A record whose head (for an
-// issue, whose text) is not the row's, or whose row no longer asks, is void
-// and left off. An approval is checked again against what the row says now:
-// one that a check refuses reads as needs-owner. Rows are those of one
-// settled build; nothing here calls the forge.
+// asks a person and has a standing record. A record on another revision, or on
+// a row that no longer asks, is void and left off. An approval is checked
+// again against what the row says now. Rows are those of one settled build;
+// nothing here calls the forge.
 func (s *Server) stageTrackerApplyRecommendations(items []StageTrackerItem) {
 	claims := s.clankerLaneClaims()
 	if claims == nil {
@@ -497,28 +462,47 @@ func (s *Server) stageTrackerApplyRecommendations(items []StageTrackerItem) {
 		if it.Simple == nil || !it.Simple.NeedsDecision {
 			continue
 		}
-		rec, ok := claims.recommendationFor(s.canonicalLaneRepo(it.Repo), it.Number)
-		if !ok || !recommendationStands(rec, *it) {
+		repo := s.canonicalLaneRepo(it.Repo)
+		rec, ok := claims.recommendationFor(repo, strconv.Itoa(it.Number))
+		if !ok || !rec.Stands(recommendationType(it.Kind), recommendationRevision(*it)) {
 			continue
 		}
-		if rec.Recommendation == recommendationApprove && rec.Type == "pr" {
-			row := recommendationRow{ChangesRequestedBy: it.ChangesRequestedBy}
-			if code, sentence := approveRefusedOnPR(row, it.headReviewVerdict, it.headReviewVerdict != ""); code != "" {
-				refuseApprove(&rec, code, sentence)
-			}
+		if rec.Recommendation == adjudication.Approve {
+			rec.Refuse(adjudication.Check(rec.Revision, s.recommendationRowFacts(rec, *it)))
 		}
-		out := rec
-		it.Recommendation = &out
+		it.Recommendation = &rec
 	}
 }
 
-// recommendationStands reports whether rec is about the row as it is now.
-func recommendationStands(rec adjudicationRecommendation, it StageTrackerItem) bool {
-	if !strings.EqualFold(rec.Type, it.Kind) {
-		return false
+// recommendationRevision is what a recommendation on the row is tied to: a
+// pull request's head, an issue's text.
+func recommendationRevision(it StageTrackerItem) string {
+	if recommendationType(it.Kind) == adjudication.TypeChange {
+		return it.Head
 	}
-	if rec.Type == "issue" {
-		return it.bodyDigest != "" && strings.EqualFold(rec.BodyDigest, it.bodyDigest)
+	return it.bodyDigest
+}
+
+// recommendationRowFacts is the part of the check a board row can answer
+// again. What cannot change on one revision (its commits, files and author)
+// was settled when the record arrived.
+func (s *Server) recommendationRowFacts(rec adjudication.Record, it StageTrackerItem) adjudication.Facts {
+	f := adjudication.Facts{
+		Type: rec.Type, Open: true, Revision: rec.Revision, ChecksRead: true, CommitsRead: true, PathsRead: true, AuthorTrusted: true,
+		ChangesRequestedBy: it.ChangesRequestedBy, SecurityAlert: recommendationAlert(it.SentinelAlert, it.SentinelReason),
+		Checks: []adjudication.CheckResult{{State: adjudication.CheckPassed}},
 	}
-	return it.Head != "" && review.SameHeadSHA(rec.HeadSHA, it.Head)
+	s.recommendationLevel(&f, rec.Repo)
+	if it.headReview != nil {
+		f.Review = *it.headReview
+	}
+	if ci := it.CIActivity; ci != nil && strings.EqualFold(ci.Head, it.Head) {
+		for _, name := range ci.ChecksFailing {
+			f.Checks = append(f.Checks, adjudication.CheckResult{Name: name, State: adjudication.CheckFailed})
+		}
+		for _, name := range ci.ChecksPending {
+			f.Checks = append(f.Checks, adjudication.CheckResult{Name: name, State: adjudication.CheckRunning, Queue: github.IsPolicyVerdictCheck(name) && !github.IsDCOContext(name)})
+		}
+	}
+	return f
 }
