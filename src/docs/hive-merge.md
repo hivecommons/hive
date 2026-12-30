@@ -2742,9 +2742,12 @@ would merge on those labels within the minute and void the train
 person or another bot is outside its control and voids the train, and so
 does a person's own merge from the dashboard; a person's `/lgtm` and
 `/approve` still let Tide merge until its query excludes
-`lands-with-merge-train` (below). The merge relay is held back
-for members only: when it merges another pull request on the same base, the
-base moves and the train is rebuilt.
+`lands-with-merge-train` (below). The merge relay holds back
+a member and any other pull request that would void the train: one that
+shares a file with it or changes a build, dependency or workflow file waits,
+queued without spending an attempt, until the train has landed or closed; any
+other pull request on the base merges beside it (see *What may merge beside an
+open train*, below, [#28780](https://github.com/hivecommons/hive/issues/28780)).
 
 **Keeping Tide off the train's pull requests**
 ([#27720](https://github.com/hivecommons/hive/issues/27720)). On a
@@ -2894,6 +2897,16 @@ guard, a DCO gate that does not exclude the App's merge commits) cannot
 use the train pull request. Setting `auto_merge.train_pull_request` off
 restores the one-front-at-a-time drain; an open train pull request is
 closed with a comment that says so.
+
+**What may merge beside an open train.** A pull request that shares no file
+with the train and changes no build, dependency or workflow file. The merge
+lanes and the merge relay apply the same rule; any other pull request waits
+until the train has landed or closed, and a relayed request keeps its place
+([#28780](https://github.com/hivecommons/hive/issues/28780)). The rule is
+the hive's own and works on any forge. A merger outside the hive cannot be asked
+to wait: where Prow Tide merges on labels, its query must list
+`lands-with-merge-train` under `missingLabels`, or it merges members alone and
+closes the train. A person's own merge always goes through.
 
 **Nobody works on the train itself.** A failed check on a train kicks no agent,
 the stuck-red sweep and the fix work list leave the train out, and a push by an
@@ -3259,15 +3272,27 @@ A PR is labelled only when all of these hold:
   reads `unstable`; both are eligible once the required checks are green.
 - every required check on the current head is success/skipped/neutral, using
   the same required-check source as the merge lanes (`tide` itself is ignored);
-- it carries neither `lgtm` nor `approved` yet, and this head has not already
-  been labelled by the pass;
+- it does not carry both `lgtm` and `approved` yet — a head wearing only one
+  of the two gets the other on the pass's next sweep — and this head has not
+  already been labelled by the pass;
 - it wears no `do-not-merge/*`, `hold`, `needs-human`, `needs-owner-merge`,
   `stage/045-needs-decision`, `stage/085-needs-decision` or WIP label;
 - it wears no `size/xl` or `size/xxl` label: an oversize change stays a
   person's call even from a trusted lane
   ([#24266](https://github.com/hivecommons/hive/issues/24266));
-- its author is the hive's own (`author/hive`) or a trusted author
-  (`role/trusted`) — newcomer and contributor PRs keep waiting for a human;
+- its author is the hive's own (`author/hive`), a trusted author
+  (`role/trusted`), or one a merge lane has admitted — the lane's own
+  recorded answer for exactly this head (`LaneAcceptsAuthor`, written when
+  its per-PR admission — a claim, a registry tier — accepted the author of
+  that head) or the lane author rule that trusts the author without reading
+  the pull request (`MergeLaneTrustsAuthor`) — which is the author trust the
+  one-decision rule derives, so a contributor-lane PR whose swarm review
+  approves the head is labelled like any other ready PR
+  ([#28600](https://github.com/hivecommons/hive/issues/28600)). The
+  repo-scoped `MergeLaneTakesAuthor` (any author on a repository the
+  contributor lane serves) is deliberately not read: it is wider than the
+  rule, so an author the lane's admission refuses — an unregistered
+  first-time contributor — keeps waiting for a human;
 - the hive approved its current head and only the merge is left: its stage is
   `stage/080-awaiting-merge-admission`, `stage/095-pre-merge-soak` or
   `stage/100-merge-queue`. A PR with no stage, still in review (050, 060),
@@ -3278,6 +3303,17 @@ A PR is labelled only when all of these hold:
   this list, so a green trusted PR no longer waits for a person's label round
   while it sits in review
   ([#24363](https://github.com/hivecommons/hive/issues/24363));
+- the hive's own state for the head is ready through the one rule the
+  Activity Monitor row reads (`askpolicy.MergeReady`, the rule behind the
+  row's "In the merge queue: it is ready"), asked under the same configured
+  settings the row's rule runs (`decisions.one_rule`): the pass states the
+  facts it has verified — author trust, review verdict, CI, mergeability, a
+  `Depends-on` hold read from the same blocked-sweep memory the row reads —
+  and asks the same question, so the row's text and the labelling follow one
+  decision ([#28600](https://github.com/hivecommons/hive/issues/28600)). A
+  head whose rule answer asks a person — an author it cannot place, a pull
+  request it waits on — is never labelled, however green it is; a fact the
+  pass cannot read is left unset, which never makes a head ready;
 - the repository's auto-merge is on — where a person merges every PR, the
   labels stay that person's to give;
 - Tide reports a `tide` commit status on the head. A repository that merges
@@ -3816,7 +3852,12 @@ unattended (for example `mrbobbytables`):
 2. Grant them `trusted` (or `merger`) in **Contributors**.
 3. Issues the relay leases to them from then on carry `tier=trusted
    verified=true`, and their green, reviewed, soaked PRs merge through this
-   tier. Every other contributor's PRs keep waiting for a human `/lgtm`.
+   tier. A contributor the lane has not admitted — no tier in
+   `require_tiers`, no claim on the head — keeps waiting for a human
+   `/lgtm`; the [merge-gate self-satisfaction
+   pass](#prow-merge-gate-self-satisfaction-lgtm--approved) never labels an
+   author the lane's own admission refuses
+   ([#28600](https://github.com/hivecommons/hive/issues/28600)).
 
 A claim keeps the tier the contributor held when it was taken, so grant the
 tier before the issue is leased.

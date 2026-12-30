@@ -8934,6 +8934,26 @@
         }
       }
     },
+    "/api/config/governor/flow-balance": {
+      "put": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Set the Flow panel's targets",
+        "description": "Owner only. Any of enabled (whether the panel gives advice), targets (merges_per_hour_min, merges_per_hour_max, open_items_max, waiting_for_person_max; 0 is the default, the block is replaced whole) and average_since (RFC 3339 in the last 90 days, empty for the default 24 hours). An absent key is left alone (hivecommons/hive#28692).",
+        "responses": {
+          "200": {
+            "description": "The settings as stored"
+          },
+          "400": {
+            "description": "A value out of range"
+          },
+          "403": {
+            "description": "Not the owner"
+          }
+        }
+      }
+    },
     "/api/flow-balance/apply": {
       "post": {
         "tags": [

@@ -86,8 +86,17 @@ func TestAppTokenWriterParity(t *testing.T) {
 		if err := os.Chmod(path, 0o640); err != nil {
 			t.Fatal(err)
 		}
+		before, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := w.WriteAgentToken(context.Background(), "worker", "trusted", 1000); err != nil {
 			t.Fatalf("WriteAgentToken: %v", err)
+		}
+		// In place, like the in-process writer (hivecommons/hive#28606): a
+		// rename would replace the entrypoint's dev:hive-<agent> inode.
+		if after, err := os.Stat(path); err != nil || !os.SameFile(before, after) {
+			t.Fatalf("token cache was not rewritten in place (stat err %v)", err)
 		}
 		got, err := os.ReadFile(path)
 		if err != nil {
@@ -184,7 +193,7 @@ func TestAppTokenWriterCreatesAndWarns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Mode().Perm() != agentTokenCachePerms {
+	if st.Mode().Perm() != crux.AgentTokenCacheCreatePerms {
 		t.Errorf("mode = %v", st.Mode())
 	}
 	if !strings.Contains(logBuf.String(), "not pre-created") {

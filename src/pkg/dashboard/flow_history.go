@@ -80,17 +80,32 @@ type StageTrackerFlow struct {
 	// SustainedHours is how long Produced must run ahead
 	// (dashboard.stage_tracker.flow_sustained_h).
 	SustainedHours int `json:"sustained_hours"`
+	// Control is what the Flow panel shows: the readings, the targets and the
+	// advice (flow_balance.go).
+	Control *StageTrackerFlowControl `json:"control,omitempty"`
 }
+
+// Who opened an issue, as far as the hive knows. A producer working under a
+// person's account is known by the turn that named the issue.
+const (
+	flowByProducer = "producer"
+	flowByPerson   = "person"
+)
 
 type flowOpenedIssue struct {
 	Repo     string    `json:"repo"`
 	Number   int       `json:"number"`
 	OpenedAt time.Time `json:"opened_at"`
+	By       string    `json:"by,omitempty"` // flowByProducer, flowByPerson, or "" while not known
 }
 
+// flowMovingSample is one reading of the board. Open and Person are nil in a
+// sample written before they were kept.
 type flowMovingSample struct {
 	At     time.Time `json:"at"`
 	Moving int       `json:"moving"`
+	Open   *int      `json:"open,omitempty"`
+	Person *int      `json:"person,omitempty"`
 }
 
 type flowHistoryFile struct {
@@ -155,7 +170,7 @@ func (h *flowHistory) RecordOpened(issues []flowOpenedIssue, now time.Time) int 
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	cutoff := now.Add(-flowHistoryRetention)
-	added := 0
+	added, learned := 0, false
 	for _, e := range issues {
 		if e.OpenedAt.Before(cutoff) {
 			continue
@@ -163,22 +178,78 @@ func (h *flowHistory) RecordOpened(issues []flowOpenedIssue, now time.Time) int 
 		e.OpenedAt = e.OpenedAt.UTC()
 		if h.addLocked(e) {
 			added++
+		} else if e.By != "" {
+			learned = h.noteByLocked(mergedLedgerKey(e.Repo, e.Number), e.By) || learned
 		}
 	}
-	if added > 0 {
+	if added > 0 || learned {
 		h.settleLocked(now)
 	}
 	return added
 }
 
-// SampleMoving keeps one Moving count per flowMovingSampleInterval.
-func (h *flowHistory) SampleMoving(moving int, now time.Time) bool {
+// noteByLocked records who opened a known issue. What a producer's turn named
+// stays the producer's, whoever's account it used.
+func (h *flowHistory) noteByLocked(key, by string) bool {
+	for i := len(h.issues) - 1; i >= 0; i-- {
+		if e := &h.issues[i]; mergedLedgerKey(e.Repo, e.Number) == key {
+			if e.By == by || e.By == flowByProducer {
+				return false
+			}
+			e.By = by
+			return true
+		}
+	}
+	return false
+}
+
+// NoteProducerTurns marks the issues the producers' own turns named.
+func (h *flowHistory) NoteProducerTurns(turns []roleTurnRecord, now time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	learned := false
+	for _, turn := range turns {
+		for _, ref := range turn.Issues {
+			if repo, number, ok := splitRoleTurnRef(ref); ok && h.seen[mergedLedgerKey(repo, number)] {
+				learned = h.noteByLocked(mergedLedgerKey(repo, number), flowByProducer) || learned
+			}
+		}
+	}
+	if learned {
+		h.settleLocked(now)
+	}
+}
+
+// OpenedBy counts the issues opened since, by who opened them.
+func (h *flowHistory) OpenedBy(since, now time.Time) (producers, people, unknown int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	latest := now.Add(eventClockSkew)
+	for _, e := range h.issues {
+		if e.OpenedAt.Before(since) || e.OpenedAt.After(latest) {
+			continue
+		}
+		switch e.By {
+		case flowByProducer:
+			producers++
+		case flowByPerson:
+			people++
+		default:
+			unknown++
+		}
+	}
+	return producers, people, unknown
+}
+
+// Sample keeps one reading of the board per flowMovingSampleInterval.
+func (h *flowHistory) Sample(sample flowMovingSample, now time.Time) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if n := len(h.moving); n > 0 && now.Sub(h.moving[n-1].At) < flowMovingSampleInterval {
 		return false
 	}
-	h.moving = append(h.moving, flowMovingSample{At: now.UTC(), Moving: moving})
+	sample.At = now.UTC()
+	h.moving = append(h.moving, sample)
 	h.settleLocked(now)
 	return true
 }
@@ -242,6 +313,12 @@ type flowHistoryOnce struct {
 	// agentScale is the left menu's history of how many workers each agent
 	// had. It is a day of samples kept beside the merged ledger too.
 	agentScale collect.AgentScaleRecorder
+
+	// The last cadence change found, and when the audit files were last read
+	// for one (flowLastCadenceChange).
+	cadenceMu      sync.Mutex
+	cadenceReadAt  time.Time
+	cadenceChanged time.Time
 }
 
 // flowHistory returns the server's flow history, loading it on first use:
@@ -292,11 +369,15 @@ func (s *Server) recordOpenedStatus(status *StatusPayload, now time.Time) {
 			if it.Kind != "issue" {
 				continue
 			}
-			at := it.Issue.CreatedAt
+			at, human := it.Issue.CreatedAt, it.Issue.AuthorIsHuman
 			if it.Sidelined {
-				at = it.WorkIssue.CreatedAt
+				at, human = it.WorkIssue.CreatedAt, it.WorkIssue.AuthorIsHuman
 			}
-			opened = append(opened, flowOpenedIssue{Repo: name, Number: it.Number, OpenedAt: at})
+			by := flowByProducer
+			if human {
+				by = flowByPerson
+			}
+			opened = append(opened, flowOpenedIssue{Repo: name, Number: it.Number, OpenedAt: at, By: by})
 		}
 	}
 	s.flowHistory().RecordOpened(opened, now)
@@ -313,8 +394,10 @@ func (s *Server) stageTrackerFlow(resp *StageTrackerResponse, status *StatusPayl
 	window, sustained := cfg.StageTrackerFlowWindow(), cfg.StageTrackerFlowSustainedHours()
 	h := s.flowHistory()
 	s.recordOpenedStatus(status, now)
+	h.NoteProducerTurns(s.roleTurns().list(), now)
 	if resp.Health != nil && resp.freshness.restoredAt.IsZero() {
-		h.SampleMoving(resp.Health.Moving, now)
+		open, person := resp.OpenIssues+resp.OpenPRs, resp.Health.WaitingForYou
+		h.Sample(flowMovingSample{Moving: resp.Health.Moving, Open: &open, Person: &person}, now)
 	}
 	out := &StageTrackerFlow{WindowMinutes: int(window / time.Minute), SustainedHours: sustained,
 		Merged: len(s.mergedLedger().Since(now.Add(-window), now))}
@@ -328,6 +411,9 @@ func (s *Server) stageTrackerFlow(resp *StageTrackerResponse, status *StatusPayl
 		out.Attention = FlowAttentionMergesStalled
 	case flowProducedAhead(out.ProducedSeries, resp.Merged.VelocitySeries, sustained):
 		out.Attention = FlowAttentionProducedAhead
+	}
+	if cfg != nil {
+		out.Control = s.flowControl(resp, status, samples, now)
 	}
 	return out
 }
