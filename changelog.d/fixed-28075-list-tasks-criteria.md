@@ -1,0 +1,1 @@
+- Contributor MCP's `list_tasks` now returns bullets and prose under “Done when” and “Acceptance criteria” headings even when a blank line precedes the criteria ([#28075](https://github.com/hivecommons/hive/issues/28075)).

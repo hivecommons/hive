@@ -117,13 +117,27 @@ func (s *Server) reviewQueueSnapshot(now time.Time) (reviewQueueSnapshotResult, 
 func (s *Server) reviewQueueSnapshotFrom(now time.Time, artifact review.Artifact, dispatch review.DispatchState) reviewQueueSnapshotResult {
 	var out reviewQueueSnapshotResult
 	opts := s.reviewQueueOptions(now, artifact, dispatch)
-	actionable := s.lastActionableForPRModels()
+	actionable := s.reviewQueueListing()
 	out.Queue = ghpkg.ReviewQueueFromActionable(actionable, opts)
 	s.annotateSupersededReviewQueue(out.Queue, opts.Org, opts.Now)
 	out.Opts = opts
 	out.SnapshotAt = actionable.GeneratedAt
 	out.Dispatch = dispatch
 	return out
+}
+
+// reviewQueueListing is the listing the review queue and the reviewer lane are
+// built from: the last cycle's, with what webhook deliveries have changed
+// since (Dependencies.WithNewerPRs).
+func (s *Server) reviewQueueListing() *ghpkg.ActionableResult {
+	last := s.lastActionableForPRModels()
+	if s == nil || s.deps == nil || s.deps.WithNewerPRs == nil {
+		return last
+	}
+	if newer := s.deps.WithNewerPRs(last); newer != nil {
+		return newer
+	}
+	return last
 }
 
 // handleReviewQueue serves GET /api/review/queue?limit=N&offset=M: every open

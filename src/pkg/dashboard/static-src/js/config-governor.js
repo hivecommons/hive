@@ -341,6 +341,7 @@
         const data = await res.json();
         _configState.data.general_advanced = data;
         input.value = data.description || '';
+        if (typeof hiveDescriptionSaved === 'function') hiveDescriptionSaved(input.value);
         showToast(value ? 'Description saved' : 'Description removed');
       } catch (err) {
         if (errEl) { errEl.textContent = err.message; errEl.hidden = false; }
@@ -533,7 +534,7 @@
         busy: governorScaleThreshold(base.busy, scaleRepos, activeScaling),
         surge: governorScaleThreshold(base.surge, scaleRepos, activeScaling),
       };
-      for (const key of ['quiet', 'busy', 'surge']) {
+      for (const key of GOVERNOR_THRESHOLD_KEYS) {
         if (governorThresholdIsPinned(d, key)) out[key] = base[key];
       }
       return out;
@@ -1199,7 +1200,7 @@
         <div class="config-toggle"><div class="config-toggle-switch ${stageLabelsOn ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="labels" data-key="stage_enabled"></div><span class="config-toggle-label">Hive-owned stage/NN labels ${yamlHint('governor.labels.stage.enabled')} ${settingHelpMark('settings', 'labels', 'Stage labels', `Each eval cycle the hive writes exactly one stage/NN-* label per open issue/PR (review-pending, reviewed, fixing, returned-to-contributor, adopted-by-hive, awaiting-merge-admission, needs-decision, ready-for-human-merge, pre-merge-soak, merge-queue), a role/* admission-tier label, an author/* label saying who wrote the PR (human, clanker = a contributor's own agent, hive = this hive), and stage/stalled when nobody has touched the item for the stage's dwell. Backward moves are a one-line stage comment and the dashboard's transition history, not a label. Writes happen only on change. See docs/labels-and-control-signals.md.`)}</span></div>
         <div class="config-toggle"><div class="config-toggle-switch ${stageStalledQuietOn ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="labels" data-key="stage_stalled_require_quiet"></div><span class="config-toggle-label">stage/stalled means no activity ${yamlHint('governor.labels.stage.stalled.require_quiet')} ${settingHelpMark('settings', 'labels', 'Stalled requires quiet', `On (default): stage/stalled is applied only when nobody but the hive has touched the item (head push, comment, review, CI state, label) for the stage's dwell, and never while required checks are running or the reviewer verdict for the current head is pending — those waits are on the hive. Any activity clears it at once. Off: the dwell is measured from entering the stage. See docs/labels-and-control-signals.md.`)}</span></div>
         <div class="config-field">
-          <label for="cfg-stage-engine-mode">Central stage engine mode ${yamlHint('governor.labels.stage.engine.mode')} ${settingHelpMark('settings', 'labels', 'Central stage engine', `ADR-0025: one reconciler derives every stage/NN label through one writer. enforce (default): the engine's derivation is written and its admission table counts out-of-order transitions (Activity tracker strip, /api/status.stageEngine). shadow: a pause — the engine derives and counts but writes nothing, so stage labels stay exactly as found until the mode returns to enforce. Takes effect on the next sweep, no restart.`)}</label>
+          <label for="cfg-stage-engine-mode">Central stage engine mode ${yamlHint('governor.labels.stage.engine.mode')} ${settingHelpMark('settings', 'labels', 'Central stage engine', `ADR-0025: one reconciler derives every stage/NN label through one writer. enforce (default): the engine's derivation is written and its admission table counts out-of-order transitions (/api/status.stageEngine). shadow: a pause — the engine derives and counts but writes nothing, so stage labels stay exactly as found until the mode returns to enforce. Takes effect on the next sweep, no restart.`)}</label>
           <select id="cfg-stage-engine-mode" data-change-action="markDirty" data-arg0="labels" data-arg1="stage_engine_mode" data-arg-types="s,s,v">${stageEngineModeOptions}</select>
           <div class="config-help"><code>enforce</code> is the default. <code>shadow</code> pauses every stage write (dry run). No restart needed.</div>
         </div>

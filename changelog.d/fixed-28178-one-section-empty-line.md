@@ -1,0 +1,1 @@
+- One section at a time: a section whose data is late or failed says that it is loading, and "has nothing to show yet" is only said of a section that has loaded and has nothing. Throughput said it while it had content. Overview no longer repeats the left menu as a grid of sections ([#28178](https://github.com/hivecommons/hive/issues/28178)).

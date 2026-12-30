@@ -56,7 +56,7 @@ var mcpWarnings = map[string]string{
 	"hives repos":          "Shows or changes which repositories you contribute to.",
 	"relay hand-back":      "Stops the relay's current task and gives it back to the hive. Work that was not pushed is lost.",
 	"relay permit":         "Lets the relay take one more task past the limit you set for it.",
-	"relay start":          "Starts relays, which use your AI subscription or cost money. With a count lower than the number running, it stops idle copies and lets busy ones finish. If it reports that a relay is still starting, make the same call again to start the rest.",
+	"relay start":          "Starts relays, which use your AI subscription or cost money. With a count lower than the number running, it stops idle copies and lets busy ones finish. With a count it also puts the copies an earlier, lower count drained back to work — the preview's resumes names them, and so does its result — while a drain asked for with relay_drain, or by the launcher's image update, is left alone and that copy still counts towards the count. The auto_update input is a saved choice, not a per-run one: from this start on, the relay's contributor image is kept current. If it reports that a relay is still starting, make the same call again to start the rest.",
 	"relay stop":           "Stops the relay and its copies now. A task in progress ends and work that was not pushed is lost. Use relay_drain first to let the task finish.",
 	"relay task hand-back": "Stops this task and gives it back to the hive. Work that was not pushed is lost.",
 }
@@ -301,8 +301,11 @@ type mcpPreview struct {
 	Command string          `json:"command"`
 	Warning string          `json:"warning"`
 	Running json.RawMessage `json:"running,omitempty"` // what `relay list` prints
-	Confirm string          `json:"confirm"`
-	Next    string          `json:"next"`
+	// Resumes names the copies this call would put back to work, for
+	// `relay start --count`: the ones an earlier, lower count drained (#28143).
+	Resumes []string `json:"resumes,omitempty"`
+	Confirm string   `json:"confirm"`
+	Next    string   `json:"next"`
 }
 
 // newRelayMCPServer builds the server with every tool of mcpTools.
@@ -379,7 +382,8 @@ func (t mcpTool) preview(ctx context.Context, args []string, key string, confirm
 	}
 	if strings.HasPrefix(t.path, "relay ") {
 		// An unknown name fails here, before anyone is asked to agree.
-		if _, err := runMCPCommand(ctx, []string{"relay", "status", "--", args[slices.Index(args, "--")+1]}); err != nil {
+		statusOut, err := runMCPCommand(ctx, []string{"relay", "status", "--", args[slices.Index(args, "--")+1]})
+		if err != nil {
 			return mcpText(err.Error(), true)
 		}
 		running, err := runMCPCommand(ctx, []string{"relay", "list"})
@@ -387,6 +391,9 @@ func (t mcpTool) preview(ctx context.Context, args []string, key string, confirm
 			return mcpText(err.Error(), true)
 		}
 		preview.Running = json.RawMessage(running)
+		if t.path == "relay start" {
+			preview.Resumes = relayStartResumes(args, statusOut, running)
+		}
 	}
 	code, err := confirmations.add(key)
 	if err != nil {
@@ -398,6 +405,58 @@ func (t mcpTool) preview(ctx context.Context, args []string, key string, confirm
 		return mcpText(err.Error(), true)
 	}
 	return mcpText(string(text), false)
+}
+
+// relayStartResumes names the copies a confirmed `relay start --count` would
+// put back to work, from the same plan the command uses: the copies an
+// earlier, lower count drained, and never the ones a person or the launcher's
+// image update drained (#28143). statusOut is what `relay status -- <name>`
+// printed (it names the saved relay the copies derive from) and runningOut
+// what `relay list` printed. Without a count, or when either output cannot be
+// read, it returns nil; the confirmed call remains the authority.
+func relayStartResumes(args []string, statusOut, runningOut string) []string {
+	sep := slices.Index(args, "--")
+	if sep < 0 || sep+1 >= len(args) {
+		return nil
+	}
+	count := 0
+	for _, arg := range args[:sep] {
+		if value, ok := strings.CutPrefix(arg, "--count="); ok {
+			if n, err := strconv.Atoi(value); err == nil {
+				count = n
+			}
+		}
+	}
+	if count < 1 {
+		return nil
+	}
+	var status hivectl.RelayStatusV1
+	if json.Unmarshal([]byte(statusOut), &status) != nil || status.Name == "" {
+		return nil
+	}
+	var list struct {
+		Relays []hivectl.RelayStatusV1 `json:"relays"`
+	}
+	if json.Unmarshal([]byte(runningOut), &list) != nil {
+		return nil
+	}
+	var running []hivectl.RelayCopy
+	for _, row := range list.Relays {
+		number := 1
+		if row.Name != status.Name {
+			base, n, ok := hivectl.SplitRelayCopyName(row.Name)
+			if !ok || base != status.Name {
+				continue
+			}
+			number = n
+		}
+		running = append(running, hivectl.RelayCopy{Number: number, Status: row})
+	}
+	var names []string
+	for _, n := range hivectl.PlanRelayCopies(running, count).Resume {
+		names = append(names, hivectl.RelayCopyName(status.Name, n))
+	}
+	return names
 }
 
 // mcpCallKey marks the context of a command that runMCPCommand runs.

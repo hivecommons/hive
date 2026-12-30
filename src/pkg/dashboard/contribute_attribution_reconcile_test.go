@@ -122,7 +122,8 @@ func reconcileTrailerFor(t *testing.T, conn *ContributorConnection, wantTrailer 
 	t.Cleanup(hub.Close)
 
 	prURL := "https://github.com/myorg/repo1/pull/42"
-	hub.reconcilePRAttribution(prURL, conn)
+	meta, username := relayRunMeta(conn)
+	hub.reconcilePRAttribution(prURL, meta, username)
 
 	mu.Lock()
 	count := patchCount

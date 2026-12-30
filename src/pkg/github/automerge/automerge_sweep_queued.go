@@ -22,7 +22,7 @@ func (c *Engine) trySweepQueuedPR(ctx context.Context, displayRepo, owner, repo 
 			return AutoMergeSweepEvent{}, "gone", nil
 		}
 		if errors.Is(err, hgithub.ErrDestinationMergeBusy) {
-			return AutoMergeSweepEvent{}, basePreparationPrefix + "merge-guard", err
+			return AutoMergeSweepEvent{}, basePreparationMergeGuard, err
 		}
 		return AutoMergeSweepEvent{}, "fetch-pr", err
 	}
@@ -59,7 +59,7 @@ func (c *Engine) trySweepQueuedPR(ctx context.Context, displayRepo, owner, repo 
 	// Hold labels outrank the merger queue (#5589): a hold applied AFTER a
 	// merger queued the PR — including the hold guard re-applying one because
 	// the branch moved while hold-gated — must stop the sweep, not race it.
-	if c.isHeld(labels) {
+	if c.mergeHoldLabel(labels) != "" {
 		return reject("held")
 	}
 	// A `blocked` applied after the listing (its Depends-on targets are
@@ -703,7 +703,7 @@ func (c *Engine) executeMergeEffect(ctx context.Context, claim effects.Claim, ow
 	original := merge
 	mergeMethod, mergeLane := claim.Inputs["method"], claim.Inputs["lane"]
 	merge = func(ctx context.Context) (effects.Result, error) {
-		if err := hgithub.VerifyDestinationMerge(ctx, c.gh, owner, repo, number, head); err != nil {
+		if err := hgithub.VerifyDestinationMerge(ctx, c.gh, owner, repo, number, head, c.refuseMergeHold); err != nil {
 			return effects.Result{}, effects.NotApplied(err)
 		}
 		if err := c.mergeTrainStackMayLand(ctx, owner, repo, number, head, mergeMethod, mergeLane); err != nil {

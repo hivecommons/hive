@@ -535,6 +535,7 @@
     "stage_tracker": {
       "freshness": {}
     },
+    "work_flow": {},
     "sessions": {},
     "effective_models": {}
   },
@@ -708,6 +709,8 @@
     "PRWaitOwnDraftIdle": "",
     "PRWaitOfferLimit": "",
     "PRWaitRecheck": "",
+    "PRTakeoverLimit": null,
+    "PRRetryPauseMax": "",
     "CloseOnVerifiedReport": null,
     "contribute_umbrella": {},
     "ContributeSkipAssignedToOthers": false,
@@ -882,6 +885,7 @@
     "severity": {},
     "backlog": {},
     "contributor_prs": {},
+    "operator_approval_labels": {},
     "own_threads": {},
     "preflight": {},
     "recommendations": {},

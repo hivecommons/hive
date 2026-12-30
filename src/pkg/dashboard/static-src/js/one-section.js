@@ -3,7 +3,7 @@
     // long scroll (hivecommons/hive#27845). js/one-section-boot.js puts the
     // layout on the document before the first paint; this part switches the
     // sections, keeps the address, runs only the visible section's polling
-    // and drawing, and draws the Overview tiles. With the setting off none of
+    // and drawing, and draws what Overview starts with. With the setting off none of
     // it does anything and the long page is as it was.
     //
     // Which sections exist, their order and which are hidden is read from the
@@ -69,11 +69,12 @@
     let _oneSyncQueued = false;
     let _oneObserver = null;
     let _oneWaiting = new Set();
+    // Loaders that have had an answer since the page was loaded.
+    const _oneAnswered = new Set();
     let _oneLoadingTimer = 0;
     let _onePlaceTimer = 0;
     let _onePlaces = {};
     let _oneHold = null;
-    let _oneTilesSig = '';
 
     // False when the boot part has not run (the main script by itself).
     function oneSectionActive() { return typeof oneSectionOn === 'function' && oneSectionOn(); }
@@ -135,11 +136,6 @@
       const sec = document.getElementById(page);
       return (sec && typeof dashboardLayoutCardName === 'function' && dashboardLayoutCardName(sec)) || page;
     }
-    function oneSectionIcon(page) {
-      const nav = oneSectionNavItem(page), icon = nav && nav.querySelector('.oc-nav-emoji');
-      return icon ? icon.textContent : '';
-    }
-
     // ---- the address -----------------------------------------------------
     function oneSectionAddress(page) {
       return '#' + (page === ONE_SECTION_AGENT_PAGE ? encodeURIComponent(_ocSelectedAgent || '') : 'section-' + page);
@@ -194,7 +190,7 @@
       const opts = typeof openSkinCoach === 'function' ? { actionLabel: 'Change view', onAction: openSkinCoach } : undefined;
       showToast((bySkin ? 'This skin' : 'Your current view') + ' does not show ' + oneSectionName(page) + '. Showing Overview.', 'info', opts);
     }
-    // ocNavigate in this layout: the left menu, the Overview tiles, and every
+    // ocNavigate in this layout: the left menu, and every
     // button that goes to a section. The section opens at its top.
     function oneSectionNavigate(section) {
       const page = dashboardAliasSectionId(section);
@@ -285,13 +281,25 @@
       if (rest) oneSectionQueueSync();
       return rest;
     }
-    // What stands in for a section that has nothing to show, or not yet.
+    // Whether a section that shows nothing may still get something: a loader
+    // of its has not had an answer yet. One that is late, that failed or whose
+    // answer was set aside will be asked again, so that is not an empty section.
+    function oneSectionPending(host) {
+      if (!window._lastStatus) return true;
+      const keys = oneSectionLoaders(host).map(l => l.key);
+      _oneRanAt.forEach(function(at, key) { if (oneSectionServes(key, host)) keys.push(key); });
+      return keys.some(key => !_oneAnswered.has(key));
+    }
+    // What stands in for a section that has nothing to show, or not yet. Read
+    // from the section as it is now: it never stands beside one that shows
+    // (js/one-section-boot.js oneSectionCSS holds that between two draws too).
     function oneSectionNote() {
+      if (!oneSectionActive()) return;
       const note = document.getElementById(ONE_SECTION_NOTE_ID);
       if (!note) return;
       const sec = document.getElementById(oneSectionCurrentHost());
-      const empty = !!sec && sec.hasAttribute('data-dashboard-section') && oneSectionOwnHidden(sec);
-      const text = !empty ? '' : _oneWaiting.size || !window._lastStatus ? 'Loading ' + oneSectionName(_onePage) + '…' : oneSectionName(_onePage) + ' has nothing to show yet.';
+      const empty = !!sec && sec.hasAttribute('data-dashboard-section') && (sec.hidden || !!(sec.style && sec.style.display === 'none'));
+      const text = !empty ? '' : oneSectionPending(sec.id) ? 'Loading ' + oneSectionName(_onePage) + '…' : oneSectionName(_onePage) + ' has nothing to show yet.';
       note.hidden = !empty;
       if (note.textContent !== text) note.textContent = text;
     }
@@ -365,6 +373,10 @@
     function oneSectionHoldsWork(job) {
       return oneSectionActive() && oneSectionGated(job.key, job.sections, oneSectionCurrentHost());
     }
+    // Asked by the same scheduler: whether a job serves the section on screen.
+    function oneSectionWantsWork(job) {
+      return oneSectionActive() && (job.sections || []).indexOf(oneSectionCurrentHost()) >= 0;
+    }
     // The same for a timer that runs its own function (js/history-sparklines.js).
     function oneSectionHoldsTimer(key) {
       return oneSectionActive() && oneSectionGated(key, ONE_SECTION_TIMERS[key], oneSectionCurrentHost());
@@ -379,9 +391,12 @@
       _oneDeferred.set(key, { sectionId, draw });
       return true;
     }
-    function oneSectionRan(key) {
+    // A loader has finished. answer is false when it has nothing to go by: an
+    // error, a request that never came back, an answer it set aside.
+    function oneSectionRan(key, answer) {
       _oneRanAt.set(key, Date.now());
-      if (!_oneWaiting.delete(key) || _oneWaiting.size) return;
+      if (answer !== false) _oneAnswered.add(key);
+      if (!_oneWaiting.delete(key) || _oneWaiting.size) { oneSectionNote(); return; }
       oneSectionLoading(false);
     }
     // Pure: what the section on screen has to load now, from its loaders as
@@ -396,16 +411,18 @@
       });
       return { run, stale };
     }
+    function oneSectionServes(key, host) {
+      return (DASHBOARD_TASK_SECTIONS[key] || []).concat(ONE_SECTION_TIMERS[key] || [], ONE_SECTION_SHARED[key] || []).indexOf(host) >= 0;
+    }
     function oneSectionLoaders(host) {
-      const serves = (key, list) => (list || []).concat(ONE_SECTION_SHARED[key] || []).indexOf(host) >= 0;
       const out = [];
       Object.keys(DASHBOARD_TASK_SECTIONS).forEach(function(key) {
         const timer = DASHBOARD_INTERVALS[key];
-        if (serves(key, DASHBOARD_TASK_SECTIONS[key]) && (timer || _dashboardBackgroundJobs.has(key))) out.push({ key, period: timer ? timer.ms : ONE_SECTION_DEFAULT_PERIOD_MS, ranAt: _oneRanAt.get(key) || 0 });
+        if (oneSectionServes(key, host) && (timer || _dashboardBackgroundJobs.has(key))) out.push({ key, period: timer ? timer.ms : ONE_SECTION_DEFAULT_PERIOD_MS, ranAt: _oneRanAt.get(key) || 0 });
       });
       Object.keys(ONE_SECTION_TIMERS).forEach(function(key) {
         const timer = DASHBOARD_INTERVALS[key];
-        if (serves(key, ONE_SECTION_TIMERS[key]) && timer) out.push({ key, period: timer.ms, ranAt: _oneRanAt.get(key) || 0 });
+        if (oneSectionServes(key, host) && timer) out.push({ key, period: timer.ms, ranAt: _oneRanAt.get(key) || 0 });
       });
       return out;
     }
@@ -462,6 +479,7 @@
       const stale = d.open_counts_stale_reason;
       navCountBind(STAGE_TRACKER_COUNT_BADGE_IDS, counts.badge, stale ? 'Counts stale: ' + stale + ' ' + counts.badgeTitle : counts.badgeTitle, !stale && live);
       stageTrackerRenderWaiting(d, nowMs, live);
+      stageTrackerRenderFlowBadge(d);
       oneSectionOverviewQueue();
     }
 
@@ -591,59 +609,6 @@
     }
 
     // ---- Overview ----------------------------------------------------------
-    // Pure: how many open items are in review, from the tracker's own answer
-    // for each row; null when the payload does not carry it.
-    function oneSectionInReview(items) {
-      const known = (items || []).filter(it => it && it.simple);
-      return known.length ? known.filter(it => it.simple.stage === 'Review').length : null;
-    }
-    // What the counts in the left menu count, for a tile that shows the same.
-    const ONE_SECTION_COUNT_WORDS = Object.freeze({
-      'inbox-section': 'to triage', 'calendar-section': 'live or awaiting approval', 'governor': 'actionable issues / PRs',
-      'runs-section': 'active', 'repos-section': 'projects', 'contributors-section': 'online / registered', 'knowledge-section': 'facts',
-    });
-    function oneSectionMenuCount(page) {
-      const nav = oneSectionNavItem(page), badge = nav && nav.querySelector('.oc-nav-count');
-      if (!badge || badge.hidden || (badge.style && badge.style.display === 'none')) return '';
-      return Array.from(badge.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
-    }
-    // One or two numbers for a tile, only from what the page already holds.
-    // '' is a tile with its name alone.
-    function oneSectionTileFact(page) {
-      const status = window._lastStatus || {};
-      const d = typeof _stageTracker !== 'undefined' ? _stageTracker : null;
-      if (page === ONE_SECTION_MONITOR) {
-        const h = d && d.health;
-        return h ? (Number(h.moving) || 0) + ' moving · ' + (Number(h.waiting_for_you) || 0) + ' waiting for you · ' + (Number(h.stuck) || 0) + ' stuck' : '';
-      }
-      if (page === 'review-queue-section') {
-        const n = d ? oneSectionInReview(d.items) : null;
-        const loaded = _oneRanAt.has('review-queue');
-        return [n === null ? '' : n + ' in review', loaded ? _reviewQueueTotal + ' in the review queue' : ''].filter(Boolean).join(' · ');
-      }
-      if (page === 'agents-section') {
-        const agents = window._lastAgents || [];
-        return agents.length ? agents.filter(a => a && a.busy === 'working').length + ' working of ' + agents.length : '';
-      }
-      if (page === 'token-panel') {
-        const t = status.tokens && status.tokens.totals;
-        return t && t.sessions ? formatNumber(t.sessions) + ' sessions' : '';
-      }
-      if (page === 'advisory-section') {
-        const n = Number(status.advisoryDigest && status.advisoryDigest.total_count) || 0;
-        return n ? n + ' open' : '';
-      }
-      const count = oneSectionMenuCount(page);
-      const word = ONE_SECTION_COUNT_WORDS[page];
-      return count && word ? count + ' ' + (count === '1' ? word.replace(/^(project|fact)s$/, '$1') : word) : '';
-    }
-    // Pure: the tiles. Each opens its section; the number is its own element
-    // so a new count changes the text and nothing else.
-    function oneSectionTilesHtml(tiles) {
-      return (tiles || []).map(t => '<li><button type="button" class="one-tile" data-ux-tier="beginner" data-action="ocNavigate" data-arg0="' + esc(t.page) + '">' +
-        '<span class="one-tile-icon" aria-hidden="true">' + esc(t.icon) + '</span><span class="one-tile-name">' + esc(t.name) + '</span>' +
-        '<span class="one-tile-fact" data-one-fact="' + esc(t.page) + '"></span></button></li>').join('');
-    }
     // Pure: the first few items waiting on the viewer.
     function oneSectionWaitingHtml(w, urlOf, wordsOf) {
       if (!w || w.count === null) return '<p class="one-wait-none">Your turn is still loading.</p>';
@@ -680,13 +645,6 @@
       const health = document.getElementById('one-overview-health');
       setIfChanged(health, oneSectionHealthHtml(d && d.health) || '<span class="one-wait-none">The health line is still loading.</span>');
       setIfChanged(document.getElementById('one-overview-waiting'), oneSectionWaitingHtml(d ? stageTrackerYourTurn(d) : null, oneSectionItemUrl, stageTrackerWaitKindWords));
-      const tiles = oneSectionPages().filter(p => p !== ONE_SECTION_HOME).map(p => ({ page: p, name: oneSectionName(p), icon: oneSectionIcon(p) }));
-      const sig = JSON.stringify(tiles), list = document.getElementById('one-overview-tiles');
-      if (sig !== _oneTilesSig) { _oneTilesSig = sig; list.innerHTML = oneSectionTilesHtml(tiles); }
-      list.querySelectorAll('[data-one-fact]').forEach(function(el) {
-        const fact = oneSectionTileFact(el.getAttribute('data-one-fact'));
-        if (el.textContent !== fact) el.textContent = fact;
-      });
     }
 
     // ---- what the skin, the level or a feature changed ------------------
@@ -745,8 +703,9 @@
 
     // ---- the setting -----------------------------------------------------
     function oneSectionSetting() { return oneSectionPrefOn(hivePrefs.get(ONE_SECTION_KEY, null)); }
+    // Both choices are written down: no value is the default, not a choice.
     function oneSectionStore(on) {
-      if (hivePrefs.set(ONE_SECTION_KEY, on ? { v: ONE_SECTION_VERSION, on: true } : null)) return true;
+      if (hivePrefs.set(ONE_SECTION_KEY, { v: ONE_SECTION_VERSION, on: !!on })) return true;
       showToast('This browser does not let the dashboard store the layout setting.', 'error');
       return false;
     }
@@ -772,10 +731,10 @@
       const option = (value, label, picked) => '<option value="' + value + '"' + (picked ? ' selected' : '') + '>' + label + '</option>';
       return '<div class="config-section" id="dashboard-one-section-settings">' +
         '<h3>Dashboard layout</h3>' +
-        '<p class="text-muted fs-base">One long page with every section, or one section on screen at a time, chosen from the left menu, with an Overview page to start from. The setting is kept in this browser. The button in the page header switches it too.</p>' +
+        '<p class="text-muted fs-base">One section on screen at a time, chosen from the left menu, with an Overview page to start from, or one long page with every section. The setting is kept in this browser. The button in the page header switches it too.</p>' +
         '<div class="config-field-row"><div class="config-field"><label for="dashboard-one-section-select">Layout</label>' +
         '<select id="dashboard-one-section-select" data-ux-tier="beginner" data-change-action="oneSectionSettingChange" data-arg-types="v">' +
-        option('long', 'One long page (default)', !on) + option('one', 'One section at a time', on) + '</select></div></div></div>';
+        option('one', 'One section at a time (default)', on) + option('long', 'One long page', !on) + '</select></div></div></div>';
     }
     function oneSectionButtons() {
       const on = oneSectionActive();
@@ -794,9 +753,16 @@
       notices.classList.toggle('one-notices-tall', notices.scrollHeight > window.innerHeight * ONE_SECTION_NOTICES_SHARE);
     }
 
+    // The long page opens at its top. The menu says so until something is
+    // chosen: the markup marks no entry, because the script knows which.
+    function oneSectionLongPageMenu() {
+      if (typeof oneSectionOn !== 'function') return; // the main script by itself
+      const home = oneSectionNavItem(ONE_SECTION_HOME);
+      if (home && !document.querySelector('.oc-nav-item.active')) home.classList.add('active');
+    }
     function initOneSection() {
       oneSectionButtons();
-      if (!oneSectionActive()) return;
+      if (!oneSectionActive()) { oneSectionLongPageMenu(); return; }
       _oneStartedAt = performance.now();
       _onePlaces = oneSectionPlacesParse(hivePrefs.get(ONE_SECTION_PLACES_KEY, null));
       try { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; } catch (e) { /* not allowed here */ }

@@ -276,14 +276,16 @@ There is one box and one bar per section. The section itself is the scroll box (
 
 ## One section at a time
 
-The dashboard has a second layout: one section on screen at a time, chosen from the left menu, with an Overview page to start from. What it does for a reader is in [One section at a time](dashboard-sections.md#one-section-at-a-time). It is off by default and kept in the browser under `localStorage` key `hive.dashboard.oneSection` (`{"v":1,"on":true}`; no key means the long page). It is not a `hive.yaml` key and nothing on the server changes. The header button switches and loads the page again; the choice in **Settings → Appearance → Dashboard layout** is applied by the next load, so nothing unsaved in Settings is lost.
+The dashboard shows one section on screen at a time, chosen from the left menu, with an Overview page to start from. The other layout is one long page with every section. What it does for a reader is in [One section at a time](dashboard-sections.md#one-section-at-a-time). The choice is kept in the browser under `localStorage` key `hive.dashboard.oneSection`: `{"v":1,"on":false}` is the long page, and `{"v":1,"on":true}` or no key is one section at a time. It is not a `hive.yaml` key and nothing on the server changes. The header button switches and loads the page again; the choice in **Settings → Appearance → Dashboard layout** is applied by the next load, so nothing unsaved in Settings is lost.
 
 For contributors:
 
-- `static-src/js/one-section-boot.js` puts the layout and the section the address names on the document before the first paint. `static-src/js/one-section.js` does the rest, and `static-src/css/one-section.css` is keyed on `html.hive-one-section`. With the setting off none of them does anything.
+- `static-src/js/one-section-boot.js` puts the layout and the section the address names on the document before the first paint. `static-src/js/one-section.js` does the rest, and `static-src/css/one-section.css` is keyed on `html.hive-one-section`. On the long page none of them does anything.
 - A section is the same element, with the same id and classes and in the same parent, in both layouts, so a skin's rules match in both. Every section but the one on screen has the `hidden` attribute. A section's own `hidden` state (no data yet, a feature that is off) is kept beside it in `data-one-own-hidden`.
 - Which sections exist, their order and which are hidden is read from the section elements and the left menu, where the skin, the view level, the feature flags and the viewer's own hiding write it. There is no list to add a new section to. A section without a left menu entry gets one in this layout.
 - A loader or a draw is tied to its sections in `DASHBOARD_TASK_SECTIONS` (`static-src/js/progressive.js`) and by the second argument of `dashboardRenderSection()`; it waits while none of them is on screen. A timer of its own is listed in `ONE_SECTION_TIMERS`. A draw that a loader calls directly asks `oneSectionDefer()` first. A loader that something outside its section depends on (the "Your turn" count, the upgrade banner) is listed in `ONE_SECTION_ALWAYS`.
+- The window itself never scrolls in this layout. The body clips and is positioned, so an absolute box with no positioned parent (text for a screen reader) does not make the window taller than the screen.
+- A section that stays `hidden` until it has data says "Loading" until each of its loaders has had an answer. A loader that got an error, or sets its answer aside, returns `false`; anything else counts as an answer.
 - Each section's scroll place is kept under `hive.dashboard.oneSectionPlaces`, and the sections of the last visit under `hive.dashboard.oneSectionLast`.
 
 ## Arrange sidebar groups

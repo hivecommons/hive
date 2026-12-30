@@ -48,7 +48,8 @@
 # if nothing below reports back. When the hive gave a turn_id this script also
 # reports the turn's start and its end, with the issues filed, to
 #   POST /api/contribute/role-turn
-# so the dashboard shows the last turn. Reports are best effort: a failed
+# so the dashboard shows the turn while it runs, under this host's name, and
+# the last one after it. Reports are best effort: a failed
 # report never changes the exit code. A hive older than these fields returns
 # no turn_id and no governor refusal, and this script then behaves exactly as
 # it did before: every scheduled run that is not drained runs a turn.
@@ -78,6 +79,13 @@ TURN_REPORT_TIMEOUT_S="${HIVE_PRODUCER_TURN_REPORT_TIMEOUT_S:-15}"
 # TURN_ID is the turn the hive started when it allowed this run. Empty until
 # then, and for a hive that does not record turns: nothing is reported.
 TURN_ID=""
+# What the reports say about the turn: its focus repository, and the issues and
+# pull requests it opened (space-separated owner/repo#number).
+REPO_OF_RUN=""
+FILED_ISSUES=""
+OPENED_PULLS=""
+# The most pull requests from the turn's output that are looked up.
+MAX_PULL_LOOKUPS=20
 FILED_COUNT=0
 VERIFIED_COUNT=0
 
@@ -89,8 +97,10 @@ report_turn() {
   local hdr="$CFG/role-turn-header.txt" body code
   body="$(python3 -c 'import json,sys
 print(json.dumps({"role":sys.argv[1],"turn_id":sys.argv[2],"phase":sys.argv[3],"status":sys.argv[4],
-  "issues_filed":int(sys.argv[5]),"issues_verified":int(sys.argv[6])}))' \
-    "$ROLE" "$TURN_ID" "$1" "${2:-}" "$FILED_COUNT" "$VERIFIED_COUNT" 2>/dev/null)" || return 0
+  "issues_filed":int(sys.argv[5]),"issues_verified":int(sys.argv[6]),
+  "instance":sys.argv[7],"repo":sys.argv[8],"issues":sys.argv[9].split(),"pulls":sys.argv[10].split()}))' \
+    "$ROLE" "$TURN_ID" "$1" "${2:-}" "$FILED_COUNT" "$VERIFIED_COUNT" "${HOSTNAME:-}" \
+    "$REPO_OF_RUN" "$FILED_ISSUES" "$OPENED_PULLS" 2>/dev/null)" || return 0
   printf 'Authorization: Bearer %s\n' "$(cat "$GATE_TOKEN_FILE")" > "$hdr" 2>/dev/null || return 0
   chmod 600 "$hdr"
   code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time "$TURN_REPORT_TIMEOUT_S" \
@@ -357,6 +367,7 @@ sed -e "s|@@ROLE@@|$ROLE|g" \
 . "$CFG/litellm.env"
 cd "$WORK"
 echo "[producer] starting one $ROLE turn (focus=$REPO_OF_RUN cap=$MAX_ISSUES timeout=${TURN_TIMEOUT_S}s model=${AGENT_MODEL:-auto})"
+TURN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 report_turn started running
 set +e
 if command -v timeout >/dev/null 2>&1; then
@@ -382,11 +393,27 @@ while IFS= read -r line; do
   repo="${ref%#*}"; num="${ref#*#}"
   if GH_TOKEN="$(cat "$GH_CACHE")" gh issue view "$num" --repo "$repo" --json url >/dev/null 2>&1; then
     VERIFIED_COUNT=$((VERIFIED_COUNT + 1))
+    FILED_ISSUES="$FILED_ISSUES $ref"
     echo "[producer] verified $ref"
   else
     echo "[producer] UNVERIFIED $ref (gh issue view failed)"
   fi
 done < <(grep '^FILED: ' "$TURN_LOG" || true)
+
+# The FILED: contract names issues only. A pull request the turn opened is one
+# its output links, by this contributor, created since the turn began: a link
+# to anybody else's or to an older one is only a mention.
+while IFS= read -r url; do
+  [ -n "$url" ] || continue
+  opened="$(GH_TOKEN="$(cat "$GH_CACHE")" gh pr view "$url" --json author,createdAt \
+    --jq '.author.login + " " + .createdAt' 2>/dev/null || true)"
+  created="${opened#* }"
+  if [ "${opened%% *}" = "$GIT_USER" ] && [[ "$created" > "$TURN_STARTED_AT" ]]; then
+    ref="${url#https://github.com/}"
+    OPENED_PULLS="$OPENED_PULLS ${ref%/pull/*}#${ref##*/}"
+    echo "[producer] opened ${ref%/pull/*}#${ref##*/}"
+  fi
+done < <(grep -oE 'https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[0-9]+' "$TURN_LOG" | sort -u | head -n "$MAX_PULL_LOOKUPS" || true)
 
 if [ "$TURN_RC" -eq 124 ] || [ "$TURN_RC" -eq 137 ]; then
   result turn_timeout 3 "filed=$FILED_COUNT verified=$VERIFIED_COUNT"

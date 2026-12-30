@@ -130,10 +130,15 @@ func (s *Server) authorOwnedReworkLaneItems(trackerItems []StageTrackerItem, ok 
 			item.HiveAuthored = s.hiveAuthoredReworkEnabled() && s.hiveAuthoredReworkItem(it)
 		}
 		item.reworkAsk = laneReworkAsk(it)
+		item.Title = s.takeoverTitle(it, item.Title)
 		if verdict.finishDraft {
 			item.FinishDraft, item.Title, item.reworkAsk = true, finishDraftTitle(it.Title), finishDraftAsk
 			item.HiveAuthored = s.hiveAuthoredReworkEnabled() && s.hiveAuthoredReworkItem(it)
 		}
+		// Overdue is never a resting state (hivecommons/hive#27710): a row on
+		// offer past its limit is handed out first, so the next worker that
+		// frees up takes it instead of the offer resting behind newer work.
+		item.offerOverdue = s.stageTrackerOfferPastLimit(it, now)
 		item.BaseOnly = baseOnlyLast && stageTrackerReworkDefects(it).baseOnly()
 		if claims != nil {
 			if claim, ok := claims.claimRecord(role, it.Repo, it.Number); ok {
@@ -157,6 +162,32 @@ func authorOwnedLaneAgeMinutes(it StageTrackerItem, now time.Time) int {
 		return age
 	}
 	return 0
+}
+
+// stageTrackerOfferPastLimit reports a row the lane offers whose offer limit
+// (hub.pr_wait_offer_limit, the same deadline `pr_wait` names, computed by
+// prWaitOfferDueAt) has passed. A row a lane worker already holds is marked
+// too: it is listed first, but the claim gates still refuse a second worker,
+// so nothing is handed out twice. The take is due, so the lane hands the row out first
+// (arrangeLanePriority) and the row says the step that runs instead of resting
+// as a bare offer (hivecommons/hive#27710).
+func (s *Server) stageTrackerOfferPastLimit(it StageTrackerItem, now time.Time) bool {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return false
+	}
+	quiet := stageTrackerQuietSince(it)
+	if quiet.IsZero() {
+		// A row that does not say when it last moved gets no deadline from
+		// pr_wait either; it is counted there, and offered in the ordinary
+		// order here.
+		return false
+	}
+	limit := s.deps.Config.HubView().EffectivePRWaitOfferLimit()
+	if limit <= 0 {
+		return false
+	}
+	ownDraftAt, own := s.simpleOwnDraftOfferAt(it)
+	return now.After(prWaitOfferDueAt(laterOf(quiet, s.retryOfferedAt(it)), limit, ownDraftAt, own))
 }
 
 // claimInAuthorOwnedReworkLane re-reads the tracker at CLAIM time: the item
@@ -231,6 +262,14 @@ type authorOwnedLaneVerdict struct {
 	// finishDraft: the hive's own stale draft, offered to be finished or
 	// closed (workflow_simple_own_draft.go).
 	finishDraft bool
+	// baseMerge: withheld from this worker because the head is on offer to its
+	// author's own relay for a base merge (clanker_lane_base_moved.go).
+	baseMerge string
+	// takeover: withheld for a decision, but the hive takes the head over
+	// first and asks nobody meanwhile (simple_takeover.go).
+	// retryAt is when, on takeoverPaused.
+	takeover simpleTakeover
+	retryAt  time.Time
 }
 
 func (s *Server) authorOwnedReworkLaneVerdict(it StageTrackerItem, role string, presence func(string) (automerge.ContributorPresence, bool), claims *clankerLaneClaimStore) authorOwnedLaneVerdict {
@@ -340,6 +379,9 @@ func stageTrackerReworkHoldDetail(it StageTrackerItem, hold string) string {
 // role, with the role-agnostic settlement test) so the caption cannot promise
 // a pickup a claim would refuse (hivecommons/hive#25844 review).
 func (s *Server) stageTrackerPoolOffered(it StageTrackerItem) bool {
+	if _, carried := s.stackCarriedHold(it.Repo, it.Number, it.Head); carried {
+		return false
+	}
 	if s.simpleWorkflow() {
 		return s.simpleReworkLaneVerdict(it, s.clankerLaneClaims()).admitted
 	}

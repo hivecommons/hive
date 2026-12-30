@@ -1,0 +1,1 @@
+- A headless contributor relay that reconnected after a hive restart started the terminal mode's 30-minute progress limit, which later failed whatever task it was running and killed the AI tool. Headless tasks now keep only their own time limits across a reconnect ([#28114](https://github.com/hivecommons/hive/issues/28114)).

@@ -16,7 +16,7 @@ func TestScannerWorkerFinishesADraftWithoutAPush(t *testing.T) {
 	const script = `set -euo pipefail
 eval "$(sed -n "/^build_prompt() {/,/^}/p" "$1")"
 ROLE=scanner POLICY=policy.md OUTCOME_FILE=outcome
-ADJUDICATION_SOURCE=adjudication_queue CI_SOURCE=ci_queue TURN_SOURCE=cadence
+ADJUDICATION_SOURCE=adjudication_queue CI_SOURCE=ci_queue REVIEW_SOURCE=review_queue TURN_SOURCE=cadence
 build_prompt acme/widget 8 "a title" "" scanner rework_author_owned`
 	worker := filepath.Join("..", "..", "..", "bin", "scanner-worker.sh")
 	out, err := exec.Command("bash", "-c", script, "bash", worker).CombinedOutput()

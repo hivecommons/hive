@@ -73,13 +73,18 @@ type DeltaDiff struct {
 	// head's merge base and the base commit the sync merged in.
 	BaseFiles []string
 	// MergeOwnFilesKnown is set when the compare is not a proven base-sync
-	// (BaseSync false) but holds a merge commit authored by the hive App and
-	// pushed with git (an agent's merge of the base), and the PR's own changed
-	// paths were read into MergeOwnFiles: three-dot from the base, like the
-	// PR's Files tab (hivecommons/hive#25781). It only scopes the delta
-	// prompt (scopeDeltaMergedBaseContent); it never carries a verdict.
+	// (BaseSync false) but holds a merge commit, whoever pushed it (a person,
+	// an agent or a relay merging the base), and the PR's own changed paths
+	// were read into MergeOwnFiles: three-dot from the base, like the PR's
+	// Files tab (hivecommons/hive#25781, hivecommons/hive#28244). It only
+	// scopes the delta prompt (scopeDeltaMergedBaseContent); it never carries
+	// a verdict.
 	MergeOwnFilesKnown bool
 	MergeOwnFiles      []string
+	// MergeDroppedFiles are the paths in the PR's diff at the previous head
+	// that are not in it now, set with MergeOwnFiles. They stay in review
+	// scope.
+	MergeDroppedFiles []string
 	// SamePRPatch is set when the PR's own three-dot diff against its base is
 	// identical at the reviewed head and the current head (same paths, same
 	// status, same hunks modulo moved line numbers) while the base moved
@@ -199,12 +204,17 @@ type DeltaContext struct {
 	// PR's change parks a PR for its owner over a commit the hive pushed
 	// (hivecommons/hive#23185).
 	BaseMerge []string `json:"base_merge,omitempty"`
-	// BaseContent lists delta files that are not in the PR's own diff against
-	// its base (DeltaDiff.MergeOwnFiles): at the new head they hold the base's
-	// content, brought in by a merge that is not a proven base-sync. They are
+	// BaseContent lists delta files that are in the PR's own diff against its
+	// base neither now nor at the previous head (DeltaDiff.MergeOwnFiles,
+	// MergeDroppedFiles): at the new head they hold the base's content,
+	// brought in by a merge that is not a proven base-sync. They are
 	// kept out of Files and named in the prompt as the base's
 	// (hivecommons/hive#25781).
 	BaseContent []string `json:"base_content,omitempty"`
+	// DroppedFiles lists delta files kept in Files although the PR's diff no
+	// longer holds them (DeltaDiff.MergeDroppedFiles), set with BaseContent
+	// so the prompt can name them.
+	DroppedFiles []string `json:"dropped_files,omitempty"`
 	// SamePatch is set when the head was re-stamped because its three-dot
 	// diff against the base is identical to the reviewed head's
 	// (DeltaDiff.SamePRPatch): a rebase or re-push that moved the head without
@@ -766,28 +776,37 @@ func scopeDeltaBaseMerge(ctx *DeltaContext, diff DeltaDiff) {
 }
 
 // scopeDeltaMergedBaseContent keeps the base's files out of a delta review
-// whose compare holds the hive's own git merge of the base, which is not a
-// proven base-sync (DeltaDiff.MergeOwnFilesKnown). A delta file that is not
-// in the PR's own diff against its base holds the base's content at the
-// head, so it is not the PR's change (hivecommons/hive#25781). Files and
-// ChangedLines shrink to the PR's own files; DocsOnly is left as the whole
-// compare set it, so this never widens a carry.
+// whose compare holds a merge that is not a proven base-sync
+// (DeltaDiff.MergeOwnFilesKnown). A delta file that is in the PR's own diff
+// against its base neither now nor at the previous head holds the base's
+// content, so it is not the PR's change (hivecommons/hive#25781,
+// hivecommons/hive#28244). Files and ChangedLines shrink to the PR's own
+// files; DocsOnly is left as the whole compare set it, so this never widens a
+// carry.
 func scopeDeltaMergedBaseContent(ctx *DeltaContext, diff DeltaDiff) {
 	if diff.BaseSync || !diff.MergeOwnFilesKnown {
 		return
 	}
-	own := map[string]bool{}
-	for _, p := range diff.MergeOwnFiles {
-		if p = strings.TrimSpace(p); p != "" {
-			own[p] = true
+	set := func(paths []string) map[string]bool {
+		m := map[string]bool{}
+		for _, p := range paths {
+			if p = strings.TrimSpace(p); p != "" {
+				m[p] = true
+			}
 		}
+		return m
 	}
-	var base, files []string
+	own, dropped := set(diff.MergeOwnFiles), set(diff.MergeDroppedFiles)
+	var base, files, gone []string
 	lines := 0
 	for _, f := range diff.Files {
 		p := strings.TrimSpace(f.Path)
 		prev := strings.TrimSpace(f.PreviousPath)
-		if !own[p] && (prev == "" || !own[prev]) {
+		switch {
+		case own[p] || own[prev]:
+		case dropped[p] || dropped[prev]:
+			gone = append(gone, p)
+		default:
 			base = append(base, p)
 			continue
 		}
@@ -799,7 +818,9 @@ func scopeDeltaMergedBaseContent(ctx *DeltaContext, diff DeltaDiff) {
 	}
 	sort.Strings(base)
 	sort.Strings(files)
+	sort.Strings(gone)
 	ctx.BaseContent = base
+	ctx.DroppedFiles = gone
 	ctx.Files = files
 	ctx.ChangedLines = lines
 }
@@ -1074,21 +1095,29 @@ func deltaSection(pr PullRequest, ctx *DeltaContext) string {
 		fmt.Fprintf(&b, "To re-check the previous findings, the compare is: gh api repos/%s/compare/%s...%s -H 'Accept: application/vnd.github.diff'\n", pr.Repo, ctx.PreviousHead, pr.HeadSHA)
 	} else {
 		if len(ctx.BaseContent) > 0 {
-			// A git merge of the base that is not a proven base-sync: charge
-			// the PR only its own diff (hivecommons/hive#25781).
-			fmt.Fprintf(&b, "The compare from the previous head holds a merge of the base branch, so it lists %d file(s) that are not in this PR's diff against its base: %s. At head %s those files hold the base branch's content, not this PR's change. Do not review them, and do not raise a finding against this PR for anything in them. In the files below, judge only the hunks that are in the PR's own diff (gh pr diff %d -R %s); lines the merge brought from the base are the base's.\n", len(ctx.BaseContent), strings.Join(ctx.BaseContent, ", "), shortSHA(pr.HeadSHA), pr.Number, pr.Repo)
+			// A merge that is not a proven base-sync: charge the PR only its
+			// own diff (hivecommons/hive#25781).
+			fmt.Fprintf(&b, "The compare from the previous head holds a merge of the base branch, so it lists %d file(s) that are not in this PR's diff against its base: %s. At head %s those files hold the base branch's content, not this PR's change. Do not review them, and do not raise a finding against this PR for anything in them. In the PR's own files, judge only the hunks that are in the PR's own diff (gh pr diff %d -R %s); lines the merge brought from the base are the base's.\n", len(ctx.BaseContent), strings.Join(ctx.BaseContent, ", "), shortSHA(pr.HeadSHA), pr.Number, pr.Repo)
 		}
-		b.WriteString("Review ONLY what changed since that head, not the whole PR again:\n")
-		fmt.Fprintf(&b, "  gh api repos/%s/compare/%s...%s --jq '.files[] | \"\\(.status) \\(.filename) +\\(.additions) -\\(.deletions)\"'\n", pr.Repo, ctx.PreviousHead, pr.HeadSHA)
-		fmt.Fprintf(&b, "  gh api repos/%s/compare/%s...%s -H 'Accept: application/vnd.github.diff'\n", pr.Repo, ctx.PreviousHead, pr.HeadSHA)
-		if ctx.DiffKnown {
-			fmt.Fprintf(&b, "The delta is %d changed line(s) across %d file(s)", ctx.ChangedLines, len(ctx.Files))
-			if len(ctx.Files) > 0 {
-				fmt.Fprintf(&b, ": %s", strings.Join(ctx.Files, ", "))
+		if len(ctx.DroppedFiles) > 0 {
+			fmt.Fprintf(&b, "This PR changed %d file(s) at the previous head that its diff no longer holds: %s. That is part of what changed: judge whether the PR still holds without those changes.\n", len(ctx.DroppedFiles), strings.Join(ctx.DroppedFiles, ", "))
+		}
+		if len(ctx.BaseContent) > 0 && len(ctx.Files) == 0 {
+			b.WriteString("The PR's own change since the previous head is empty: every file in the compare holds the base's content. Re-check the previous findings below against the PR's diff at the new head; the base merge by itself never changes the verdict for the PR's own change.\n")
+			fmt.Fprintf(&b, "To re-check the previous findings, the compare is: gh api repos/%s/compare/%s...%s -H 'Accept: application/vnd.github.diff'\n", pr.Repo, ctx.PreviousHead, pr.HeadSHA)
+		} else {
+			b.WriteString("Review ONLY what changed since that head, not the whole PR again:\n")
+			fmt.Fprintf(&b, "  gh api repos/%s/compare/%s...%s --jq '.files[] | \"\\(.status) \\(.filename) +\\(.additions) -\\(.deletions)\"'\n", pr.Repo, ctx.PreviousHead, pr.HeadSHA)
+			fmt.Fprintf(&b, "  gh api repos/%s/compare/%s...%s -H 'Accept: application/vnd.github.diff'\n", pr.Repo, ctx.PreviousHead, pr.HeadSHA)
+			if ctx.DiffKnown {
+				fmt.Fprintf(&b, "The delta is %d changed line(s) across %d file(s)", ctx.ChangedLines, len(ctx.Files))
+				if len(ctx.Files) > 0 {
+					fmt.Fprintf(&b, ": %s", strings.Join(ctx.Files, ", "))
+				}
+				b.WriteString(".\n")
 			}
-			b.WriteString(".\n")
+			b.WriteString("Read the new code in those hunks and enough of their surroundings to judge them. Code outside the delta was judged at the previous head and stands unless the delta changes what it does.\n")
 		}
-		b.WriteString("Read the new code in those hunks and enough of their surroundings to judge them. Code outside the delta was judged at the previous head and stands unless the delta changes what it does.\n")
 	}
 	if ctx.DocsOnly {
 		focus := make([]string, 0, len(DeltaDocsOnlyFocusPerspectives))

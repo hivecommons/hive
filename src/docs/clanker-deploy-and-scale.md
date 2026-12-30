@@ -70,6 +70,7 @@ git clone --branch v6 https://github.com/hivecommons/hive.git
 cd hive
 mkdir -p ~/.config/hive
 read -rs token   # paste the GitHub token for <login>, then press Enter
+# reviewer-token may instead hold a read-only token of <login>: a reviewer never writes.
 (umask 077; printf '%s\n' "$token" > ~/.config/hive/reviewer-token)
 (umask 077; printf '%s\n' "$token" > ~/.config/hive/scanner-token)
 unset token
@@ -91,6 +92,17 @@ worker's default launch runs confined (Claude's native OS sandbox, the same
 posture the relay's local mode gives) or behind the contributor container
 or the broker, the default is already every source and the pin changes
 nothing.
+
+A reviewer never writes to GitHub, so `reviewer-token` can be a read-only token
+of `<login>`, separate from the scanner's. The reviewer's agent turns are not
+given that token: they read and deliver through a read-only broker the worker
+runs for each turn. To give them a read-only login for `gh` instead, set
+`HIVE_REVIEW_TURN_TOKEN_FILE` in `reviewer-farm.env`
+([what a reviewer turn can do on
+GitHub](clanker-hive-agent-roles.md#what-a-reviewer-turn-can-do-on-github), which
+also says what a Copilot reviewer needs). The reviewer farm needs git 2.32 or
+newer, and `node` unless that variable is set, and refuses to start without
+them.
 
 **4. Check that the hive admits you, then start one worker of each.**
 
@@ -252,7 +264,14 @@ A layout that works: one Deployment per role, one worker per pod.
   `HIVE_CONTRIBUTOR_USERNAME` to the ConfigMap yourself — that is the
   identity the agent's commits and pushes carry, and a fix-turn role
   (ci-maintainer, scanner) whose ConfigMap lacks it deploys workers whose
-  agent turns have no git identity and cannot push or open their PR. The
+  agent turns have no git identity and cannot push or open their PR. A
+  reviewer's turns do not use the staged credential (they never write to
+  GitHub) and are not told where the mounted `reviewer-token` is: they read and
+  deliver through a read-only broker the worker runs in the pod for each turn.
+  Nothing has to be added for that. If the mounted token is read-only, you can
+  hand it to the turn's `gh` and `git` instead with
+  `HIVE_REVIEW_TURN_TOKEN_FILE: /var/run/clanker-secrets/reviewer-token` in the
+  ConfigMap. The
   ConfigMap is open for your own non-secret keys (`AGENT_BACKEND`,
   `AGENT_MODEL`, `HIVE_CONTRIBUTOR_USERNAME`); a model API key is a secret,
   so give the container an `env[].valueFrom.secretKeyRef` (or an `envFrom`
@@ -282,8 +301,9 @@ A layout that works: one Deployment per role, one worker per pod.
 
 ### Autoscaling
 
-Size a role on the lane's `offerable_total` (the items a worker can take now),
-never on the size of the backlog. See
+Size a role on its busy workers plus the lane's unclaimed offers, never on the
+size of the backlog. The unclaimed offers are `offerable_total` less the listed
+items with a live claim (`claimed_by` set, `claim_expires_at` ahead). See
 [Work lanes](clanker-hive-agent-roles.md#work-lanes-what-a-role-may-take).
 
 **One scaler per Deployment.** If two scalers own the same Deployment (for
@@ -296,9 +316,10 @@ kubectl get scaledobject,hpa -n <namespace>
 
 The repository ships a Clanker autoscaler with its manifests and a reference
 page: see [Clanker autoscaler](clanker-autoscaler.md). It runs as one pod next
-to the workers and sizes each role's Deployment from its lane's
-`offerable_total` plus the role's workers holding a live claim (busy + the
-offered share, so a pool never shrinks under in-flight work), clamped to a
+to the workers and sizes each role's Deployment from the
+role's workers holding a live claim plus its lane's unclaimed offers (busy + the
+share still waiting, so a pool never shrinks under in-flight work and never
+counts a held item twice), clamped to a
 `<ROLE>_MIN` and `<ROLE>_MAX` replica count per
 role (for example `REVIEWER_MIN`, `SCANNER_MAX`). If you run it, it is the one
 scaler for every Deployment it manages.
@@ -408,6 +429,7 @@ seconds by default).
 | --- | --- | --- |
 | Ordinary relays sit idle and log `already at this hive's concurrent task limit for your level` | The tier limit is per account, and every ordinary relay session under the login shares it. A ClankeR agent holding a granted role does not log this: since [#26134](https://github.com/hivecommons/hive/pull/26134) it is bounded by `max_runners` alone. | Raise `hub.tier_limits.<tier>.max_concurrent` (and `max_per_hour`, `max_per_day`) for the login's tier, or grant the role so its relays run as ClankeR agents. Adding relays does not help. |
 | Reviewers log `skipped owner/name#N: another holder has it in the hive` over and over, and several wait on the same pull request | Workers are running an old copy of the worker scripts that does not skip rows another worker holds or spread workers across the lane. | Update the checkout and restart the workers, or replace the pods (see [Operate](#operate)). An occasional line is normal: it is a lost race, and the worker takes the next row. |
+| Reviewers log `skipped owner/name#N: the hive no longer offers it (review_settled)` | The claim a worker asks for right before its turn found the head no longer offerable — with `review_settled`, every configured perspective's verdict was already on file after the lane listing offered it, so the review was completed by somebody else in between ([#28079](https://github.com/hivecommons/hive/issues/28079)); the parenthesised reason is the lane's withheld code and can name another one. | Nothing to do: the turn is refused before it starts, so no tokens are spent, and the worker takes the next row. |
 | Pull requests are listed under `withheld` with reason `review_not_granted` | The login's verdict grant does not cover that repository. | Add the repository, `owner/*` or `@managed` to `repos` in `review.external_verdicts.grants`, or leave `repos` empty to cover every managed repository. |
 | A scale-up is undone a few minutes later, or never takes effect | Two scalers own the same Deployment. | Keep one. To keep a KEDA ScaledObject but stop it acting: `kubectl annotate scaledobject <name> -n <namespace> autoscaling.keda.sh/paused=true --overwrite`. |
 | The autoscaler logs `lane unavailable` or `implausible offerable_total=N (valid 0..M for a board of K items)` | The lane read failed, or the lane offers more than the board-relative sanity bound (`LANE_OFFERABLE_BOARD_FACTOR` × the items on the board, at least `LANE_OFFERABLE_BOARD_SLACK`, ceiling `LANE_OFFERABLE_SANE_MAX`), so the reading is thrown away. | Check the hive is answering, then raise `LANE_OFFERABLE_BOARD_FACTOR` or `LANE_OFFERABLE_BOARD_SLACK` above your largest real backlog. |

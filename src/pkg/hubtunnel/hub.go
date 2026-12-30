@@ -28,6 +28,12 @@ const minBytesPerSecond = 4 << 10
 
 const limitLogEvery = 10 * time.Second
 
+// The reasons Forward answers 502 itself, passed to Registry.OnFailure.
+const (
+	FailureOffline     = "tunnel_offline"
+	FailureUnreachable = "tunnel_unreachable"
+)
+
 // Registry holds the open tunnel sessions, keyed by hive ID, on the hub.
 type Registry struct {
 	// Disabled is the hub-operator switch: when true no tunnel is accepted.
@@ -41,6 +47,9 @@ type Registry struct {
 	// OnEvent, if set, is called for every tunnel open/close and every
 	// forwarded request, for the hub audit log.
 	OnEvent func(hiveID, event, detail string)
+	// OnFailure, if set, is called when Forward answers 502 itself. reason is
+	// FailureOffline, or FailureUnreachable with err saying why.
+	OnFailure func(ctx context.Context, hiveID, reason string, err error)
 
 	mu       sync.Mutex
 	sessions map[string]*session
@@ -85,6 +94,12 @@ func (r *Registry) bytesPerSecond() int {
 func (r *Registry) event(id, ev, detail string) {
 	if r.OnEvent != nil {
 		r.OnEvent(id, ev, detail)
+	}
+}
+
+func (r *Registry) failure(ctx context.Context, id, reason string, err error) {
+	if r.OnFailure != nil {
+		r.OnFailure(ctx, id, reason, err)
 	}
 }
 
@@ -208,6 +223,9 @@ func (r *Registry) Forward(w http.ResponseWriter, req *http.Request, hiveID, pat
 		return
 	}
 	if !r.Connected(hiveID) {
+		if req.Context().Err() == nil {
+			r.failure(req.Context(), hiveID, FailureOffline, nil)
+		}
 		http.Error(w, "hive offline", http.StatusBadGateway)
 		return
 	}
@@ -225,7 +243,11 @@ func (r *Registry) Forward(w http.ResponseWriter, req *http.Request, hiveID, pat
 			ResponseHeaderTimeout: 60 * time.Second,
 		},
 		ModifyResponse: modifyResponse,
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			// A client that left before the hive answered is not a tunnel failure.
+			if req.Context().Err() == nil {
+				r.failure(req.Context(), hiveID, FailureUnreachable, err)
+			}
 			http.Error(w, "hive unreachable over tunnel", http.StatusBadGateway)
 		},
 	}

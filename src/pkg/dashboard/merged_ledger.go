@@ -71,7 +71,7 @@ const (
 	mergedLedgerProjectionHoursPerYear = 8760
 	// mergedLedgerVelocitySeriesBuckets is the number of hourly buckets in
 	// the velocity series: one merge count per hour over the trailing day.
-	mergedLedgerVelocitySeriesBuckets = 24
+	mergedLedgerVelocitySeriesBuckets = hourlySeriesBuckets
 	// MergedByHive is the merged_by value for a merge the hive performed
 	// itself (sweep, queue, relay or forge path). Any other value is the
 	// merger's GitHub login; "" means not known.
@@ -234,42 +234,9 @@ func mergedLedgerProjections(velocity *float64) (*float64, *float64) {
 // the last 24 hours (newest last). If the ledger is nil or has no entries in
 // the window, it returns nil (absence) rather than a synthesized series.
 func mergedLedgerVelocitySeries(entries []MergedLedgerEntry, now time.Time) []float64 {
-	if len(entries) == 0 {
+	buckets, found := hourlyEventSeries(len(entries), func(i int) time.Time { return entries[i].MergedAt }, now)
+	if !found {
 		return nil
-	}
-	since := now.Add(-mergedLedgerVelocitySeriesBuckets * time.Hour)
-	buckets := make([]float64, mergedLedgerVelocitySeriesBuckets)
-	for i := range entries {
-		at := entries[i].MergedAt
-		if at.Before(since) || at.After(now.Add(time.Minute)) {
-			continue
-		}
-		hourIdx := int(now.Sub(at).Hours())
-		if hourIdx >= 0 && hourIdx < mergedLedgerVelocitySeriesBuckets {
-			buckets[mergedLedgerVelocitySeriesBuckets-1-hourIdx]++
-		}
-	}
-	// Check if any bucket has data; if all zero and no entries in window, return nil
-	hasData := false
-	for _, b := range buckets {
-		if b > 0 {
-			hasData = true
-			break
-		}
-	}
-	if !hasData {
-		// Check if there are any entries in the 24h window at all
-		found := false
-		for i := range entries {
-			at := entries[i].MergedAt
-			if !at.Before(since) && !at.After(now.Add(time.Minute)) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return nil
-		}
 	}
 	return buckets
 }

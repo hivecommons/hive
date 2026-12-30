@@ -426,6 +426,14 @@ func (c *Client) processMergeRequests(ctx context.Context, nowFn func() time.Tim
 	}
 }
 
+// refuseHeldMergeRequest ends a request for a held pull request. No retry lifts
+// a hold; the agent asks again once it is off.
+func (c *Client) refuseHeldMergeRequest(path string, req MergeRequest, held error, nowFn func() time.Time) {
+	c.recordWriteAudit(AuditActionMergeRequestRefused, InvocationMeta{Agent: req.Agent},
+		WriteTarget{Repo: req.Repo, Number: req.Number}, "sha", req.ExpectSHA, "reason", held.Error())
+	c.denyMergeRequest(path, req, held.Error(), nowFn)
+}
+
 // ProcessMergeRequestsOnce runs a single scan+process pass. Test/CLI entry point.
 func (c *Client) ProcessMergeRequestsOnce(ctx context.Context) {
 	if c == nil {
@@ -594,6 +602,12 @@ func (c *Client) handleOneMergeRequest(ctx context.Context, path string, nowFn f
 		c.denyMergeRequest(path, req, reason, nowFn)
 		return
 	}
+	// Nor one somebody holds, by any hold label (hivecommons/hive#28402). The
+	// merge-eligible list the request was authorized by may be older.
+	if err := c.MergeHoldRefusal(destination, false); err != nil {
+		c.refuseHeldMergeRequest(path, req, err, nowFn)
+		return
+	}
 	ctx, releaseDestination, err := AcquireDestinationMerge(ctx, DestinationMergeDirectory(), owner+"/"+repoName, destination.GetBase().GetRef())
 	if err != nil {
 		if !errors.Is(err, ErrDestinationMergeBusy) {
@@ -754,6 +768,10 @@ func (c *Client) handleOneMergeRequest(ctx context.Context, path string, nowFn f
 
 	res, err := c.MergePR(ctx, req.Repo, req.Number, req.Method, req.ExpectSHA)
 	if err != nil {
+		if held := (*MergeHoldError)(nil); errors.As(err, &held) {
+			c.refuseHeldMergeRequest(path, req, held, nowFn)
+			return
+		}
 		if isAlreadyInMergeQueue(err.Error()) {
 			c.settleAlreadyQueuedMergeRequest(path, req, attempts, err.Error(), nowFn)
 			return

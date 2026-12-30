@@ -132,6 +132,13 @@ func TestSweepIssueUnparkCommandsHoldParkedIssue(t *testing.T) {
 			t.Fatalf("hold reply missing %q:\n%s", want, holdReply)
 		}
 	}
+	// The hold event carries the display repo name, the key
+	// RecordHeldByCommand writes the operator-action ledger under and the
+	// dashboard reads it back with; owner+"/"+repo diverges on an
+	// org-shorthand repository.
+	if len(result.Held) != 1 || result.Held[0] != (IssueUnparkEvent{Repo: "repo", Number: 472, Actor: "maintainer", Decision: "until the audit is done"}) {
+		t.Fatalf("held events = %+v, want the hold under the display repo name", result.Held)
+	}
 
 	// Second sweep: the reply marker makes the command answered; the hold
 	// is not applied twice and no second hold reply is posted (a fresh

@@ -171,13 +171,29 @@ PVC (override with `tool_approval.inbox_path`).
 
 An approval that waits overnight must survive a spoke roll — hives auto-roll
 frequently, so an in-memory pending list would be wiped by the very machinery it
-is meant to outlive. The store follows the idiom already used by the hub's
-upgrade-pause kill switch and the contribute ledger:
+is meant to outlive. And a roll is not even a sequential restart: a hosted spoke
+rolls with `maxSurge=1` and `maxUnavailable=0` over a ReadWriteMany `/data`, so
+for the length of the rollout two hive processes run an `Inbox` each over the
+same file (#28116). The store follows the idiom the fleet's other shared-file
+stores already use — the hub's upgrade-pause kill switch, the contribute
+ledger, the stage store, the PR-claim ledger:
 
-- One small JSON file, loaded lazily on first use.
-- Written **atomically** (temp file in the same directory, then rename), so a
-  crash mid-write leaves either the old file or the new one, never a truncated
-  inbox.
+- One small JSON file, re-read on every access: each read and write **merges
+  the peer pod's state in** rather than trusting this process's snapshot, so a
+  decision one pod recorded survives whatever the other pod writes next.
+- Written **atomically** (a unique temp file in the same directory, fsynced
+  before the rename and with the directory fsynced after it), so a crash
+  mid-write leaves either the old file or the new one, never a truncated inbox.
+- The write's read-merge-replace cycle runs under a best-effort cross-process
+  `flock` on `inbox.json.lock`; when the lock cannot be taken (an NFSv3 volume,
+  a wedged holder) the write still proceeds with the merged state,
+  unserialized — refusing to write would drop this pod's decisions during every
+  roll. Readers merge lock-free, so a peer's decision is visible to this pod's
+  reads without waiting on the lock.
+- The merge never widens what a pod may decide: a resolved record wins over a
+  pending copy in either direction, of two divergent records the earlier
+  `ResolvedAt` wins with `Executed` ORed, and items dropped on purpose — an
+  expired pending row, a journal record past retention — are not adopted back.
 - A missing or corrupt file degrades to "empty" rather than wedging the hive.
 - Growth is bounded (`maxInboxEntries`, `maxJournalEntries`, 30-day journal
   retention).
@@ -190,8 +206,14 @@ upgrade-pause kill switch and the contribute ledger:
   again for a fresh decision.
 
 `TestInboxSurvivesRestart` constructs a **second, independent** `Inbox` over the
-same path — which is exactly what a spoke roll looks like from the inbox's point
-of view — and asserts pending items and the resolved journal both survive.
+same path — the sequential half of surviving a roll — and asserts pending items
+and the resolved journal both survive. The concurrent half is pinned by the
+cross-process tests in `inbox_xprocess_test.go`, which run two live `Inbox`
+instances over one path: the roll's interleave (a pod persisting a stale
+snapshot after its peer recorded a decision) cannot put a decided item back to
+pending or drop its journal entry, a read notices a peer decision with no write
+in between, and the second pod asked to resolve the same item gets the first
+pod's record.
 
 ### Idempotency
 

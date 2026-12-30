@@ -335,15 +335,15 @@ func (s *Server) driveRebaseMerge(ctx context.Context, store *rebasemerge.Store,
 		head := nonEmptyString(f.RebasedHead, f.ApprovedHead)
 		// The sentinel may flag the rebased head after the operator armed
 		// the merge: a label on the PR now stops it, as it stops merge-now.
-		on, err := s.pullRequestSentinelLabels(ctx, f.Repo, f.Number)
+		refusal, err := s.pullRequestMergeLabelRefusal(ctx, f.Repo, f.Number)
 		if err != nil {
 			if s.logger != nil {
-				s.logger.Warn("rebase-then-merge: cannot read the sentinel label; waiting", "repo", f.Repo, "number", f.Number, "error", err)
+				s.logger.Warn("rebase-then-merge: cannot read the labels; waiting", "repo", f.Repo, "number", f.Number, "error", err)
 			}
 			return
 		}
-		if len(on) > 0 {
-			f.FailNow(now, "merge-refused: "+sentinelMergeRefusal(f.Number, on[0]), nil)
+		if refusal != "" {
+			f.FailNow(now, "merge-refused: "+refusal, nil)
 			break
 		}
 		if train, held := gh.TrainHold(f.Repo, f.Number); held {

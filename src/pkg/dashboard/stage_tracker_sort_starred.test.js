@@ -25,8 +25,8 @@ function load(globals) {
     stageTrackerLinkedRiding: it => (it.linked_prs || []).find(lp => lp.drawn_under && lp.drawn_under !== it.number) || null,
   }, globals));
   for (const name of ['stageTrackerTrain', 'stageTrackerRowTrain', 'stageTrackerTrainKey', 'stageTrackerTrainOrder', 'stageTrackerTrainContiguous', 'stageTrackerOrdinal', 'stageTrackerSharedPRParent', 'stageTrackerSharedPRGroups', 'stageTrackerSharedPRRebind', 'stageTrackerSharedPRContiguous']) vm.runInContext(fn('tracker-words-core', name), ctx);
-  for (const name of ['hamNotesKey', 'hamStarKey', 'stageTrackerItemStarred', 'hamStarToggle', 'stageTrackerIsReviewNote', 'stageTrackerIsStandingMeta', 'stageTrackerRowSet', 'stageTrackerPage']) vm.runInContext(fn('tracker-filter', name), ctx);
-  for (const name of ['tracker-row-simple', 'tracker-preparation', 'tracker-sort-progress', 'tracker-sort-starred', 'tracker-pr-group']) vm.runInContext(source(name), ctx);
+  for (const name of ['hamNotesKey', 'hamStarKey', 'stageTrackerItemStarred', 'hamStarsAdopt', 'hamStarToggle', 'stageTrackerIsReviewNote', 'stageTrackerIsStandingMeta', 'stageTrackerRowSet', 'stageTrackerPage']) vm.runInContext(fn('tracker-filter', name), ctx);
+  for (const name of ['save-retry', 'tracker-row-simple', 'tracker-preparation', 'tracker-sort-progress', 'tracker-sort-starred', 'tracker-pr-group']) vm.runInContext(source(name), ctx);
   return ctx;
 }
 const row = (kind, number, stage, day, extra) => Object.assign({ kind, repo: REPO, number, head: 'h' + number, base_ref: 'v6', created_at: `2026-12-${day}T00:00:00Z`, simple: { stage, needs_decision: false } }, extra);
@@ -108,7 +108,7 @@ test('pages cut the list after the stars are applied', () => {
 test('a click moves the row before the server answers', async () => {
   const seen = [];
   let answer;
-  const app = load({ _hamStars: new Set(), _hamStarsPending: Promise.resolve(), fetch: () => new Promise(r => { answer = r; }) });
+  const app = load({ _hamStars: new Set(), _hamStarsPending: Promise.resolve(), _hamStarsWanted: new Map(), _hamStarsSaved: [], fetch: () => new Promise(r => { answer = r; }) });
   const items = [issue(1, 'Open', '01'), issue(2, 'Open', '02')];
   app.renderStageTracker = () => seen.push(numbers(app.stageTrackerStarredFirst(items, { items }, 'all', [], app._hamStars)));
   const button = { closest: () => ({ getAttribute: () => key(2) }) };

@@ -16,6 +16,8 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => bye(130
 process.on('uncaughtException', e => { console.log('error', String(e).slice(0, 300)); bye(1); });
 process.on('unhandledRejection', e => { console.log('error', String(e).slice(0, 300)); bye(1); });
 const ctx = await browser.newContext({ viewport: vp, deviceScaleFactor: vpName === 'phone' ? 2 : 1, hasTouch: vpName === 'phone', isMobile: vpName === 'phone' && engine !== 'webkit' ? true : undefined });
+// These runs measure the long page, not one section at a time.
+await ctx.addInitScript(`try { localStorage.setItem('hive.dashboard.oneSection', JSON.stringify({ v: 1, on: false })); } catch (e) {}`);
 await ctx.addInitScript(`window.__ST_SPEED=${SPEED}; try { if (!localStorage.getItem('hive-welcome-state-v1')) localStorage.setItem('hive-welcome-state-v1', JSON.stringify({ dismissed: true, hidden: true, checked: {} })); } catch (e) {}`);
 await ctx.addInitScript(fs.readFileSync(new URL('./probe.js', import.meta.url), 'utf8'));
 const page = await ctx.newPage();

@@ -244,7 +244,13 @@ In sidecar mode hive decides who keeps `crux serve` alive:
 
 The child inherits hive's environment plus `CRUX_TOKEN`; its listen flags
 are derived from `CRUX_SERVER` (`unix://` → `--socket`, host:port →
-`--listen`). `/v1/health` now carries `started_at` and `uptime_seconds`
+`--listen`). When hive's `otel:`/`tracing:` block is enabled, hive also
+passes the collector settings to the child as the standard
+`OTEL_EXPORTER_OTLP_*` / `OTEL_TRACES_SAMPLER` environment its SDK reads
+(endpoint, headers, insecure, sample ratio; `service_name` is deliberately
+not forwarded so the child reports its own service), so the child's
+`crux.serve.*` instruments and spans export to the same collector (#28137).
+`/v1/health` now carries `started_at` and `uptime_seconds`
 next to `hive_callback`, and a `lanes` member (`state`, `connected`) when the
 server serves lanes (`--lanes-config`; absent otherwise). A disconnected lane
 broker degrades lane requests but does not fail health.
@@ -258,6 +264,7 @@ When the socket is gone, whichever way it is supervised:
 | observer reads | answer zero / unknown (unchanged from stage 3) |
 | fleet report | `crux_runtime_unavailable` (component `agent-runtime`, severity high) raised on the first failed probe (every 15 s, or any failed call) and cleared on the first success; the dashboard renders it like every other runtime condition |
 | hive `/api/health` | `crux_runtime: {mode, reachable, last_error, since, supervise, child{running, ready, pid, starts, last_exit}}`; `status` becomes `degraded` while unreachable |
+| hive `/api/readyz` | stays Ready through a blip: the `crux runtime unavailable` blocker is added only once the outage has outlived the one-minute grace window (several `child`-mode restart attempts have failed) — the sustained state whose signature is the `crux_runtime_unavailable` fleet-report condition — and the resulting 503 withdraws the pod from Service endpoints so a rolling update replaces a functionally agent-dead hive instead of routing to it (#28024). A nil `CruxRuntimeHealth` hook (in-process runtime, sidecar-less deployment) leaves readiness unchanged |
 | client `Status()` | `{reachable, last_error, since, failed_calls, last_success}` on `api.Client`/`client.Runtime`; a caller that cancelled its own context is not counted, an expired deadline is |
 
 In-process mode is untouched: there is no socket, the condition never

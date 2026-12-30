@@ -1931,8 +1931,8 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 		logger.Error("failed to load journey nudge state", "error", err)
 	}
 	s.loadAlertAcks()
-	// After the acks, so an ack's FirstSeen wins over the bookkeeping file (#11826).
-	s.loadAlertState()
+	s.loadAlertState() // after the acks, so an ack's FirstSeen wins over the bookkeeping file (#11826)
+	s.loadURLHealth()
 	// F10: restore the session revocation set BEFORE the mux starts serving, so
 	// a hub that has just rolled never honours a session revoked before it.
 	s.loadRevokedSessions()
@@ -2077,6 +2077,7 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	// Skin preview renderer and spotlight surfaces (RFC #22969 S-36/S-50).
 	s.registerSkinPreviewRoutes()
 	s.registerSkinSpotlightRoutes()
+	s.registerMetricsRoute()
 	go s.saveLoop()
 	go s.refreshActiveMyHivesSnapshotsLoop()
 	// Derives the LFX Insights project list from the joined hives' repos

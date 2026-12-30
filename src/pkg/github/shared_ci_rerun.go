@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -563,7 +564,13 @@ func (c *Client) trySharedCIRerun(ctx context.Context, repo, owner, repoName str
 			blocked = true
 			break
 		}
-		if err := c.rerunSharedCIRun(ctx, owner, repoName, run); err != nil {
+		if err := c.rerunSharedCIRun(ctx, owner, repoName, pr.GetNumber(), run); err != nil {
+			if errors.Is(err, errCIRerunRequestRetry) {
+				// Neither accepted nor refused: a later pass asks again.
+				c.logger.Info("shared-ci rerun: request to the repository's workflow failed; asked again on a later pass", "repo", repo, "pr", pr.GetNumber(), "run", run.GetID(), "error", err)
+				blocked = true
+				break
+			}
 			if isWriteForbiddenError(err) {
 				// The App installation lacks the Actions write permission for
 				// rerun-failed-jobs: a permanent gap, so stop this pass and
@@ -776,8 +783,13 @@ func (c *Client) markSharedCIRerunForbidden(repo string) bool {
 // rerunSharedCIRun re-runs one red workflow run. A failed or timed-out run
 // gets its failed jobs re-run; a cancelled run (a job that hit its
 // timeout-minutes is recorded as cancelled, hivecommons/hive#17500) has no
-// "failed" job for that endpoint, so the whole workflow is re-run.
-func (c *Client) rerunSharedCIRun(ctx context.Context, owner, repo string, run *gh.WorkflowRun) error {
+// "failed" job for that endpoint, so the whole workflow is re-run. Where the
+// App may not, the repository's workflow is asked (rerunOrRequest).
+func (c *Client) rerunSharedCIRun(ctx context.Context, owner, repo string, number int, run *gh.WorkflowRun) error {
+	return c.rerunOrRequest(ctx, owner, repo, number, run, func() error { return c.rerunSharedCIRunDirect(ctx, owner, repo, run) })
+}
+
+func (c *Client) rerunSharedCIRunDirect(ctx context.Context, owner, repo string, run *gh.WorkflowRun) error {
 	// A cancelled or stale run has no failed job to re-run (the runner was
 	// cut off, or the run never finished reporting), so the whole workflow
 	// is re-run. Only a real failure has failed jobs for that endpoint.

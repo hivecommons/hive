@@ -1276,7 +1276,7 @@ jobs:
       - name: Proxy Tests
         # test:coverage runs the same suites through `node --test
         # --experimental-test-coverage` (Node 22's built-in runner coverage,
-        # report-only — no floors yet, #26063); the plain `npm test` chain
+        # #26063; floors are scored below, #28074); the plain `npm test` chain
         # stays the local entry point. node --test runs test files
         # CONCURRENTLY by default (one per available core), and several
         # suites bind the same fixed ports (health_probe and
@@ -1310,6 +1310,10 @@ jobs:
       - name: Assignment helper reply
         working-directory: .
         run: node --test .github/scripts/assignment-helper.test.cjs
+
+      - name: JavaScript coverage floor checker tests
+        working-directory: .
+        run: node --test .github/scripts/js-coverage-floors.test.cjs
 
       # bin/contributor-relay.js used to carry the source under a misleading
       # .sh name (kubestellar/hive#6429), which needed a copy trick for
@@ -1354,41 +1358,19 @@ jobs:
           set -o pipefail
           node --test --experimental-test-coverage src/pkg/dashboard/*.test.js 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-dashboard-inline.log"
 
-      # node:test's built-in coverage for the JavaScript suites above
-      # (#26063): the Go tree answers "which paths do the tests execute" per
-      # package, per PR and hourly, while these suites ran green with no
-      # coverage signal at all — including src/proxy, the authentication and
-      # session boundary. The flags above only add reporting: the coverage
-      # tables land in the run summary here and the full logs ship as an
-      # artifact, mirroring how the Go side ships coverage.out and
-      # race-run.log. Deliberately no thresholds — floors need a few runs of
-      # baseline first and belong to a later ratchet, so this cannot turn CI
-      # red on coverage.
-      - name: JavaScript test coverage summary
+      # Score the coverage tables the suites above printed (#26063) against
+      # their floors (#28074). The floors live in the script, the one copy every
+      # lane reads. It fails closed: a suite that left no coverage table is a
+      # failure, so after a red test step above this step is red as well.
+      - name: JavaScript coverage floors
         working-directory: .
         if: ${{ !cancelled() }}
         run: |
-          cover_section() {
-            title="$1" log="$2"
-            [ -f "$log" ] || return 0
-            {
-              echo "### $title"
-              echo '```'
-              awk '/start of coverage report/,/end of coverage report/' "$log" | sed '1d;$d'
-              echo '```'
-              echo
-            } >> "$GITHUB_STEP_SUMMARY"
-          }
-          {
-            echo "## JavaScript test coverage (report-only)"
-            echo
-            echo "node --test --experimental-test-coverage tables from the runtime-tests job (#26063); no floors yet."
-            echo
-          } >> "$GITHUB_STEP_SUMMARY"
-          cover_section "Proxy (src/proxy)" "$GITHUB_WORKSPACE/js-coverage-proxy.log"
-          cover_section "Dashboard helper suites (src/pkg/dashboard)" "$GITHUB_WORKSPACE/js-coverage-dashboard-helpers.log"
-          cover_section "Commons web page (src/pkg/hivectl/commands)" "$GITHUB_WORKSPACE/js-coverage-hivectl-commands.log"
-          cover_section "Dashboard inline JS helpers (src/pkg/dashboard)" "$GITHUB_WORKSPACE/js-coverage-dashboard-inline.log"
+          node .github/scripts/js-coverage-floors.cjs \
+            proxy="$GITHUB_WORKSPACE/js-coverage-proxy.log" \
+            dashboard-helpers="$GITHUB_WORKSPACE/js-coverage-dashboard-helpers.log" \
+            hivectl-commands="$GITHUB_WORKSPACE/js-coverage-hivectl-commands.log" \
+            dashboard-inline="$GITHUB_WORKSPACE/js-coverage-dashboard-inline.log"
       - name: Upload JavaScript test coverage logs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1819,6 +1801,9 @@ jobs:
       - name: Entrypoint netfilter extension preflight (#6003)
         working-directory: .
         run: bash src/deploy/test_entrypoint_xt_module_preflight.sh
+      - name: Entrypoint iptables frontend selection (#28117)
+        working-directory: .
+        run: bash src/deploy/test_entrypoint_iptables_backend.sh
 
       # The guard that keeps the omission above from recurring: every
       # src/deploy/test_*.sh must be named by at least one workflow. This is
@@ -2083,6 +2068,41 @@ jobs:
           # The old `--help || true` form could not fail and asserted nothing.
           timeout --signal=TERM --kill-after=10s 60s \
             docker run --rm --name "$name" --network none hive-ci-hive:test --version
+
+      # hivecommons/hive#26172: the contributor image is what a contributor
+      # downloads, so record its size and layers, and prove the CLIs in it
+      # still start for the unprivileged `dev` user. The CLIs the Dockerfile
+      # installs only if their download succeeds are checked only when present.
+      - name: Contributor image size report and CLI smoke
+        if: env.skip != 'true' && steps.select.outputs.run == 'true' && matrix.name == 'contributor'
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "### Contributor image (linux/amd64)"
+            echo
+            echo "Uncompressed size: $(docker image inspect --format '{{.Size}}' hive-ci-contributor:test | numfmt --to=iec-i --suffix=B)"
+            echo "Compressed size (gzip of docker save): $(docker save hive-ci-contributor:test | gzip -1 | wc -c | numfmt --to=iec-i --suffix=B)"
+            echo
+            echo '```'
+            docker history --format '{{.Size}}\t{{.CreatedBy}}' hive-ci-contributor:test | cut -c1-140
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          timeout --signal=TERM --kill-after=10s 600s \
+            docker run --rm --entrypoint bash hive-ci-contributor:test -c '
+              set -euo pipefail
+              test "$(id -un)" = dev
+              for cli in claude codex copilot kilo muse cline pi node; do
+                echo "== $cli"
+                "$cli" --version
+              done
+              go version
+              for cli in agy bob goose omp opencode openhands openspec spektacular specify; do
+                command -v "$cli" >/dev/null || { echo "== $cli not installed"; continue; }
+                echo "== $cli"
+                if [ "$cli" = specify ]; then "$cli" version; else "$cli" --version; fi
+              done
+            '
 
   # #3760 REGRESSION GUARD — overlayfs/containerd in-place exec.
   #

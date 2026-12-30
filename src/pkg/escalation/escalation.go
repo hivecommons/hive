@@ -220,7 +220,8 @@ type Entry struct {
 	TransientRerunSHA   string `json:"transient_rerun_sha,omitempty"`
 	// TransientRerunSkipped is why the re-run spent on TransientRerunSHA
 	// re-ran nothing (a write-back gate reason, "rerun-forbidden",
-	// "no-failed-runs"); "" when the failed jobs were re-run. It is only
+	// "no-failed-runs"), or transientRerunRequested while a requested re-run
+	// has not started; "" when the failed jobs were re-run. It is only
 	// read together with TransientRerunSHA.
 	TransientRerunSkipped string `json:"transient_rerun_skipped,omitempty"`
 
@@ -1268,6 +1269,7 @@ func (s *Store) ObserveRed(obs []Observation) {
 				e.ReEngagements = 0
 				e.LastReEngagedAt = time.Time{}
 				e.TransientTriagedSHA = ""
+				e.noteTransientRerunAnswered()
 			}
 			continue
 		}
@@ -1296,6 +1298,8 @@ func (s *Store) ObserveRed(obs []Observation) {
 		e.TransientTriagedSHA = ""
 		if o.TransientTriaged {
 			e.TransientTriagedSHA = o.HeadSHA
+		} else {
+			e.noteTransientRerunAnswered()
 		}
 		e.UpdatedAt = now
 	}
@@ -1722,7 +1726,7 @@ func commentBody(ev Evidence, h *ReviewerHandoff) string {
 	b.WriteString("## 🛑 Fix loop escalated — human attention needed\n\n")
 	if ev.RerunRefused {
 		b.WriteString("**What I need from you:** re-run the failed checks listed below. ")
-		b.WriteString("A hive agent traced this failure to infrastructure, not to this change, so there is nothing to fix in the code. The hive tried to re-run the failed jobs itself, but GitHub does not allow its App to do that. ")
+		b.WriteString("A hive agent traced this failure to infrastructure, not to this change, so there is nothing to fix in the code. The hive tried to re-run the failed jobs itself, but GitHub does not allow its App to do that, and the repository's own re-run workflow (`ci-rerun-request.yml`) could not be asked for it or did not answer. ")
 		b.WriteString("If the checks pass, the hive removes the `" + NeedsHumanLabel + "` label by itself.\n\n")
 	} else if ev.NoPusher {
 		b.WriteString("This PR is red and no agent of this hive can push a fix to its branch: the agent that owns it runs in a mode whose credential cannot push contents, and no push-capable fixer agent is configured and enabled. ")

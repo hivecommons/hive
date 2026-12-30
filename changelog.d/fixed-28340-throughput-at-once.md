@@ -1,0 +1,1 @@
+- The Throughput section shows as soon as it is opened, also right after a restart: the last pull request counts this browser had, marked with their time, then the hive's fresh ones. Before, the whole section stayed blank until one request was answered, which took minutes on a hive that was starting ([#28340](https://github.com/hivecommons/hive/issues/28340)).

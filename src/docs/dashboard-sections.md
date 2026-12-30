@@ -40,21 +40,21 @@ For contributors: the scroller of a section is the section element itself (`#<se
 
 ### One section at a time
 
-Instead of one long page, the dashboard can show one section on screen at a time. It is a setting of your browser and it is off until you turn it on. There are three places to switch it:
+The dashboard shows one section on screen at a time, the one you choose in the left menu. If you would rather have every section on one long page, switch it in one of three places. The choice is kept in your browser, for this dashboard:
 
 - the ▣ button in the page header, on a desktop;
 - **One section at a time** in the **Theme and view** menu (the ▾ beside the light and dark button), on any screen;
 - **Settings → Appearance → Dashboard layout**, which applies when you load the page again.
 
-With it on:
+With one section at a time:
 
 - **The left menu chooses the section.** A click opens the section at its top, every time. On a phone the bottom bar and its **More** menu do the same. There is one scroll, the section's own, and nothing to drag or fold.
-- **Overview is the first page.** It has the health line (moving, waiting for you, waiting on something else, stuck), the first few items waiting for you, and one tile per section with a number or two where the page has them. A tile opens its section.
+- **Overview is the first page.** It has the health line (moving, waiting for you, waiting on something else, stuck) and the first few items waiting for you, then the usage and the charts. The release channel bar (the channel this hive follows and the build it runs) is on this page only. The sections themselves are in the left menu, with their counts.
 - **The address names the section.** A reload, a hive restart, the back and forward buttons and a link you share open the same section, and each section comes back to where you left it. A section that does not exist, or that your view level or skin hides, opens Overview instead.
-- **Only the section on screen loads and draws.** A section you open refreshes at once, and shows quiet bars while what it has is older than its normal refresh. The header, the messages and the counts in the left menu stay live whichever section is open.
+- **Only the section on screen loads and draws.** A section you open refreshes at once, and shows quiet bars while what it has is older than its normal refresh. A section whose data has not arrived says that it is loading, also when the hive is slow or an answer failed; it says that it has nothing to show only when it has loaded and there is nothing. The header, the messages and the counts in the left menu stay live whichever section is open.
 - **What you open over the page.** A menu, list or question that belongs to a row closes when you go to another section. Settings, the Getting started checklist, feedback, chat and messages stay.
 
-The skin and the view level decide which sections there are, in both layouts: the order of the tiles is the skin's order, and a section they hide has no tile and no menu entry. Kiosk, pop-out, display and reader views do not use this layout.
+The skin and the view level decide which sections there are, in both layouts: a section they hide has no menu entry. Kiosk, pop-out, display and reader views do not use this layout.
 
 ## Words used on this page
 

@@ -18,13 +18,28 @@ import (
 // (issue_worker_exclusivity.go) issue numbers, so neither saw the other offer.
 // Each side asks here, and decides under the lock those two rules share.
 
+// draftFixStores reads, before any lock is taken, what draftFixHolder needs
+// from disk.
+func (h *ContributeWSHub) draftFixStores(now time.Time) *fixerEvidence {
+	return h.fixerStores(fixerAsker{forIssue: true}, now)
+}
+
 // draftFixHolder returns who is fixing draft pull request repo#number now: a
-// relay from the fix queue, or a role-work lane worker.
-func (h *ContributeWSHub) draftFixHolder(repo string, number int, now time.Time) (clankerLaneClaim, bool) {
-	if d, live := h.liveFixDispatchFor(repo, number, now); live {
-		return h.fixDispatchHolderClaim(d, repo, number), true
+// relay from the fix queue, or a role-work lane worker. e is draftFixStores.
+func (h *ContributeWSHub) draftFixHolder(e *fixerEvidence, repo string, number int) (clankerLaneClaim, bool) {
+	var holder clankerLaneClaim
+	d, own := h.liveFixDispatchFor(repo, number, e.now)
+	if own {
+		holder = h.fixDispatchHolderClaim(d, repo, number)
+	} else {
+		holder, own = laneFixClaimOn(h.liveLaneFixClaims(), repo, number)
 	}
-	return laneFixClaimOn(h.liveLaneFixClaims(), repo, number)
+	e.readLive()
+	hold, held := e.whoIsFixing(repo, number, "")
+	if h.server.takesFixerHold(fixerCallerDraft, repo, number, own, hold, held) {
+		return hold.claim, held
+	}
+	return holder, own
 }
 
 // draftIssueWorker returns the relay whose current task is the issue that
@@ -33,13 +48,9 @@ func (h *ContributeWSHub) draftIssueWorker(repo string, number int) (clankerLane
 	if h == nil || number <= 0 {
 		return clankerLaneClaim{}, false
 	}
-	for key, worker := range h.relayIssueHolders() {
-		ref, ok := worksource.ParseKey(key)
-		if !ok || ref.Number <= 0 {
-			continue
-		}
-		if claim, ok := h.neverMergePRClaim(ref.Repo, ref.Number); ok && claim.PRNumber == number && sameRepoSpelling(ref.Repo, repo) {
-			return worker, true
+	for _, d := range h.draftIssueWorkers() {
+		if d.number == number && sameRepoSpelling(d.repo, repo) {
+			return d.worker, true
 		}
 	}
 	return clankerLaneClaim{}, false

@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,10 +89,17 @@ func (s *Server) mergedRepoQualifier() func(string) string {
 // recordMergedAudit is the audit log's pr_merged observer.
 func (s *Server) recordMergedAudit(e AuditEntry) {
 	entry, ok := mergedEntryFromAudit(e, s.mergedRepoQualifier())
-	if !ok {
+	if !ok || s.isTrainPullRequest(entry.Repo, entry.Number) {
 		return
 	}
 	s.mergedLedger().Record(s.enrichMergedEntry(entry), time.Now())
+}
+
+// isTrainPullRequest reports whether repo#number is a merge train's own pull
+// request. Its members are the merges; counting it too would count one train
+// of five as six.
+func (s *Server) isTrainPullRequest(repo string, number int) bool {
+	return s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.IsTrainPullRequest(repo, number)
 }
 
 // recordMergedSnapshots records every merged PR among webhook / sweep
@@ -106,7 +112,7 @@ func (s *Server) recordMergedSnapshots(snaps []github.WebhookItemSnapshot) {
 	now := mergedLedgerNow()
 	qualify := s.mergedRepoQualifier()
 	for _, snap := range snaps {
-		if !snap.IsPR || !snap.Merged || snap.Number <= 0 || snap.Repo == "" {
+		if !snap.IsPR || !snap.Merged || snap.Number <= 0 || snap.Repo == "" || s.isTrainPullRequest(snap.Repo, snap.Number) {
 			continue
 		}
 		entry := MergedLedgerEntry{Repo: qualify(snap.Repo), Number: snap.Number, Title: snap.Title, URL: snap.URL, MergedAt: snap.MergedAt}
@@ -214,23 +220,16 @@ func mergedApprovers(it StageTrackerItem) []string {
 	return out
 }
 
-// stageTrackerCachedPR finds a PR row in the last tracker body served.
-// The body is decoded on demand: merges are rare next to tracker polls,
-// and the response struct is not retained.
+// stageTrackerCachedPR finds a PR row in the last tracker build. The rows
+// are read as this process built them (stageTrackerCache.items), not from
+// the body the page is served: that one also carries the previous process's
+// saved rows (stage_tracker_saved_board.go), which nothing that acts on a
+// row may read. The rows are shared: the caller gets a copy.
 func (s *Server) stageTrackerCachedPR(repo string, number int) (StageTrackerItem, bool) {
 	s.stageTrackerCacheMu.Lock()
-	body := s.stageTrackerCache.body
+	items := s.stageTrackerCache.items
 	s.stageTrackerCacheMu.Unlock()
-	if len(body) == 0 {
-		return StageTrackerItem{}, false
-	}
-	var resp struct {
-		Items []StageTrackerItem `json:"items"`
-	}
-	if json.Unmarshal(body, &resp) != nil {
-		return StageTrackerItem{}, false
-	}
-	for _, it := range resp.Items {
+	for _, it := range items {
 		if it.Kind == "pr" && it.Number == number && strings.EqualFold(it.Repo, repo) {
 			return it, true
 		}

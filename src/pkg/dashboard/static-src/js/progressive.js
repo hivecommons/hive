@@ -1,4 +1,7 @@
     const DASHBOARD_BACKGROUND_CONCURRENCY = 2;
+    // A job still running after this gives its slot back: two requests that a
+    // restart left hanging must not stop every other refresh (#28040).
+    const DASHBOARD_BACKGROUND_JOB_MAX_MS = 60000;
     const DASHBOARD_IDLE_TIMEOUT_MS = 1000;
     const DASHBOARD_YIELD_MS = 32;
     const DASHBOARD_BACKGROUND_DELAY_MS = 350;
@@ -74,28 +77,40 @@
         setTimeout(callback, DASHBOARD_YIELD_MS);
       }
     }
+    // The next job there is a slot for. The section on screen has one more than
+    // the rest: two requests a starting hive leaves hanging would otherwise
+    // hold it back for a minute (hivecommons/hive#28340).
+    function dashboardNextBackground() {
+      const job = dashboardNextWork(_dashboardBackgroundJobs);
+      const own = !!job && typeof oneSectionWantsWork === 'function' && oneSectionWantsWork(job);
+      return _dashboardBackgroundRunning < DASHBOARD_BACKGROUND_CONCURRENCY + (own ? 1 : 0) ? job : undefined;
+    }
     function dashboardWakeBackground() {
       if (!_dashboardBackgroundReady || document.hidden || _dashboardBackgroundScheduled ||
-          _dashboardBackgroundRunning >= DASHBOARD_BACKGROUND_CONCURRENCY ||
-          !dashboardNextWork(_dashboardBackgroundJobs)) return;
+          !dashboardNextBackground()) return;
       _dashboardBackgroundScheduled = true;
       dashboardIdle(function() {
         _dashboardBackgroundScheduled = false;
         if (document.hidden) return;
-        const job = dashboardNextWork(_dashboardBackgroundJobs);
+        const job = dashboardNextBackground();
         if (!job) return;
         job.running = true;
         _dashboardBackgroundRunning++;
-        function finished() {
+        let done = false;
+        const overdue = setTimeout(function() { finished(false); job.resolve(); }, DASHBOARD_BACKGROUND_JOB_MAX_MS);
+        function finished(answer) {
+          if (done) return;
+          done = true;
+          clearTimeout(overdue);
           _dashboardBackgroundJobs.delete(job.key);
           _dashboardBackgroundRunning--;
-          if (typeof oneSectionRan === 'function') oneSectionRan(job.key);
+          if (typeof oneSectionRan === 'function') oneSectionRan(job.key, answer);
           dashboardWakeBackground();
         }
         Promise.resolve().then(job.fn).then(function(value) {
-          finished(); job.resolve(value);
+          finished(value); job.resolve(value);
         }, function(err) {
-          finished(); job.reject(err);
+          finished(false); job.reject(err);
         });
         dashboardWakeBackground();
       });

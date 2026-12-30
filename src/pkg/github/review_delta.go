@@ -76,19 +76,19 @@ func (c *Client) ReviewDeltaDiff(ctx context.Context, repo, baseRef, previousHea
 			return out
 		}
 	}
-	baseParents, ok := reviewBaseSyncParents(comparison, out.PreviousHead, head, c.AppBotLogin())
-	if !ok {
-		// Not a base-sync the planner may carry an approve across. When the
-		// hive App's identity pushed a merge with git (an agent's merge of
-		// the base), still read the PR's own files, so the delta prompt can
-		// keep the base's files out of the review (hivecommons/hive#25781).
-		if compareHasAppMerge(comparison, c.AppBotLogin()) {
-			if prSide, _, ok := c.reviewCompare(restCtx, owner, name, baseRef, head, 1); ok {
-				out.MergeOwnFiles = compareFilePaths(prSide)
-				out.MergeOwnFilesKnown = true
-			}
+	// A compare that is not a proven base-sync never carries a verdict, but
+	// when it holds a merge, whoever pushed it, the PR's own files are still
+	// read so the delta prompt can keep the base's files out of the review
+	// (hivecommons/hive#25781, hivecommons/hive#28244).
+	notBaseSync := func() review.DeltaDiff {
+		if compareHasMerge(comparison) {
+			c.readMergeOwnFiles(restCtx, owner, name, baseRef, head, &out)
 		}
 		return out
+	}
+	baseParents, ok := reviewBaseSyncParents(comparison, out.PreviousHead, head, c.AppBotLogin())
+	if !ok {
+		return notBaseSync()
 	}
 	merged := baseParents[len(baseParents)-1]
 	// The PR's own files, and the proof the last merged parent is on the
@@ -99,7 +99,7 @@ func (c *Client) ReviewDeltaDiff(ctx context.Context, repo, baseRef, previousHea
 	// one commit per page is enough.
 	prSide, _, ok := c.reviewCompare(restCtx, owner, name, baseRef, head, 1)
 	if !ok || !review.SameHeadSHA(prSide.GetMergeBaseCommit().GetSHA(), merged) {
-		return out
+		return notBaseSync()
 	}
 	// The base's side: what it changed since the reviewed head's merge base.
 	// Earlier merged parents (more than one hive merge since the review) must
@@ -112,7 +112,7 @@ func (c *Client) ReviewDeltaDiff(ctx context.Context, repo, baseRef, previousHea
 	}
 	baseSide, baseAll, ok := c.reviewCompare(restCtx, owner, name, out.PreviousHead, merged, perPage)
 	if !ok || (len(earlier) > 0 && !(baseAll && compareHasCommits(baseSide, earlier))) {
-		return out
+		return notBaseSync()
 	}
 	out.BaseSync = true
 	out.PRFiles = compareFilePaths(prSide)
@@ -203,19 +203,54 @@ func compareFilePaths(comparison *gh.CommitsComparison) []string {
 	return paths
 }
 
-// compareHasAppMerge reports whether comparison holds a two-parent commit
-// authored by appLogin. An empty appLogin matches nothing.
-func compareHasAppMerge(comparison *gh.CommitsComparison, appLogin string) bool {
-	appLogin = strings.TrimSpace(appLogin)
-	if comparison == nil || appLogin == "" {
-		return false
-	}
+// compareHasMerge reports whether comparison holds a merge commit.
+func compareHasMerge(comparison *gh.CommitsComparison) bool {
 	for _, rc := range comparison.Commits {
-		if len(rc.Parents) >= 2 && strings.EqualFold(rc.GetAuthor().GetLogin(), appLogin) {
+		if len(rc.Parents) >= 2 {
 			return true
 		}
 	}
 	return false
+}
+
+// readMergeOwnFiles reads the PR's own changed paths at head, and the ones it
+// changed at previousHead (out.PreviousHead) and no longer does: a push that
+// merges the base can also put one of the PR's files back to the base's
+// content, and that file is still the PR's doing. Both are three-dot from the
+// base, like the PR's Files tab. Either read failing leaves out untouched, so
+// the whole compare stays in review scope.
+func (c *Client) readMergeOwnFiles(ctx context.Context, owner, name, baseRef, head string, out *review.DeltaDiff) {
+	now, _, ok := c.reviewCompare(ctx, owner, name, baseRef, head, 1)
+	if !ok {
+		return
+	}
+	before, _, ok := c.reviewCompare(ctx, owner, name, baseRef, out.PreviousHead, 1)
+	if !ok {
+		return
+	}
+	out.MergeOwnFiles = compareBothPaths(now)
+	own := map[string]bool{}
+	for _, p := range out.MergeOwnFiles {
+		own[p] = true
+	}
+	for _, p := range compareBothPaths(before) {
+		if !own[p] {
+			out.MergeDroppedFiles = append(out.MergeDroppedFiles, p)
+		}
+	}
+	out.MergeOwnFilesKnown = true
+}
+
+// compareBothPaths is compareFilePaths plus the old path of each rename or
+// copy: the PR's change touches both.
+func compareBothPaths(comparison *gh.CommitsComparison) []string {
+	paths := compareFilePaths(comparison)
+	for _, f := range comparison.Files {
+		if p := strings.TrimSpace(f.GetPreviousFilename()); p != "" {
+			paths = append(paths, p)
+		}
+	}
+	return paths
 }
 
 // compareHasCommits reports whether every sha is among the compare's commits.

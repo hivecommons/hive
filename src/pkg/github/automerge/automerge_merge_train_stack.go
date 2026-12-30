@@ -87,19 +87,18 @@ type stackTicket struct {
 	Lane     string
 	Created  time.Time
 	Priority int
+	EndUser  bool
 	SeenAt   time.Time
 }
 
-// stackTicketLess is the train order among ready members, the one
-// preparationTicketLess uses: priority class, oldest, lowest number.
+// stackTicketLess is the one order (mergeOrder). Every member rides the base's
+// one stack, so none is outside.
 func stackTicketLess(a, b stackTicket) int {
-	switch {
-	case a.Priority != b.Priority:
-		return a.Priority - b.Priority
-	case !a.Created.Equal(b.Created):
-		return a.Created.Compare(b.Created)
-	}
-	return a.Number - b.Number
+	return a.order().compare(b.order())
+}
+
+func (t stackTicket) order() mergeOrder {
+	return mergeOrder{Class: t.Priority, EndUser: t.EndUser, Opened: t.Created, Number: t.Number}
 }
 
 // mergeTrainStacks is what the process knows beside the durable ledger. A
@@ -361,7 +360,8 @@ func (c *Engine) mergeTrainStackGate(ctx context.Context, owner, repo, base stri
 			return fallBack("stacks-in-use-on-other-bases")
 		}
 	}
-	stacks.admit(key, stackTicket{Member: member, Lane: lane, Created: pr.GetCreatedAt().Time, Priority: c.mergeTrainPriorityClass(owner, repo, pr), SeenAt: now},
+	place := c.mergeOrderOf(owner, repo, pr)
+	stacks.admit(key, stackTicket{Member: member, Lane: lane, Created: place.Opened, Priority: place.Class, EndUser: place.EndUser, SeenAt: now},
 		st, min(mergeTrainStackGather, policy.checkEvery()))
 	if stacks.dueAt(key, now) {
 		stacks.setDue(key, now.Add(policy.checkEvery()))

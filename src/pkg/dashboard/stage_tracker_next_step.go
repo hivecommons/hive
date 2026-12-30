@@ -111,6 +111,18 @@ func stageTrackerNextStepStuck(it StageTrackerItem, now time.Time, claimStall ti
 	}
 	switch {
 	case stageTrackerLikelyDoneIssue(it):
+		if it.verifyPending {
+			// A merged pull request to verify is not an ask: the verify-once
+			// kick has not made the issue's one verification yet (no agent
+			// claim postdates the covering merge), so the hive verifies it
+			// against the merged diff and the row asks nobody until the
+			// verified result closes or re-offers the issue
+			// (hivecommons/hive#27810).
+			return nil
+		}
+		if it.verifyUnchecked != "" {
+			return stuck(nextStepLikelyDone, stageTrackerUncheckedSince(it.verifyUnchecked))
+		}
 		return stuck(nextStepLikelyDone, "A merged pull request may have finished this")
 	case strings.HasPrefix(reason, "parked on a person") || stageTrackerHasLabel(it.Labels, stagelabels.IssueNeedsDecision.Label()):
 		return stuck(nextStepParked, "Parked until a person decides")
@@ -250,6 +262,39 @@ func stageTrackerPersonHold(it StageTrackerItem) bool {
 		return false
 	}
 	return personHoldLabel(it.Labels, it.hiveID) || !slices.ContainsFunc(it.Labels, ghpkg.IsHiveGateLabel)
+}
+
+// stageTrackerHeldAside reports a row the hive leaves alone: an issue under any
+// hold, a pull request under a person's. A gate label of the hive's own on a
+// pull request is a question, and the row asks it.
+func stageTrackerHeldAside(it StageTrackerItem) bool {
+	if it.Kind == "pr" {
+		return stageTrackerPersonHold(it)
+	}
+	return stageTrackerOnHold(it) || it.Hold != nil
+}
+
+const (
+	gateAskReview   = "Waits for a maintainer's review. Anyone with write access may release it to merge."
+	gateAskQuestion = "Waits for an answer to the hive's comment. Anyone with write access may release it."
+)
+
+// stageTrackerApplyGateAsk makes a finished pull request that only a gate label
+// holds ask for the one thing left: somebody looks at it and takes the label
+// off. Approving would not, so the button is Release.
+func stageTrackerApplyGateAsk(it StageTrackerItem, review StageTrackerActivity, out *StageTrackerSimple) {
+	out.Answer = gateAskQuestion
+	label, level := stageTrackerGateLabel(it.Labels)
+	if level {
+		out.Answer = gateAskReview
+	}
+	out.NeedsDecision, out.NoDelegate, out.gateAsk = true, true, true
+	out.Stage, out.Fact, out.Approve = simpleStageReview, "", ""
+	if review.State == reviewStateApproved {
+		out.Fact = simpleFactPassed
+	}
+	out.Why = out.Answer + " Label: " + label
+	out.Actions = []StageTrackerSimpleAction{{decisionActionRelease, "Release"}}
 }
 
 // personHoldLabel reports a hold among labels that is not one of the hive's
@@ -422,6 +467,11 @@ func stageTrackerApplyNextStep(it StageTrackerItem, out *StageTrackerSimple) {
 	out.NeedsDecision, out.Marker, out.Why, out.Approve, out.nextStep = true, "", step.Why, nextStepApprove(step.Kind), step
 	if d := it.DecisionNeeded; d != nil && strings.TrimSpace(d.Question) != "" && (step.Kind == nextStepParked || step.Kind == nextStepGate || nextStepKeepsVerifiedAsk(it, step.Kind)) {
 		out.Why = strings.TrimSpace(d.Question)
+	}
+	if it.nextStepAnswer == "" && step.Kind == nextStepBlocked && stageTrackerBlockedUndecidable(it) {
+		// The hive's only answer is known: it is blocked. The row says so and
+		// offers the owner's own moves in place of "Let hive decide".
+		out.Answer, out.Approve, out.Actions = step.Why, "", step.ownerActions()
 	}
 	if it.nextStepAnswer != "" {
 		if it.nextStepAnswer+"." == it.blockedWhy {

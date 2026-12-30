@@ -137,6 +137,19 @@
       return phase === 'announced' || phase === 'restarting';
     }
 
+    // The hive's own word that an upgrade is under way. It leaves "announced"
+    // for "draining" or "pulling" (which carry no phase) before it restarts.
+    function versionRollServerActive(sp) {
+      return !!sp && (versionRollPhaseActive(sp.phase) || ['draining', 'pulling', 'rolling'].indexOf(sp.state) !== -1);
+    }
+
+    // The new build answers before this page is back on it: while it still
+    // starts, or until the event stream reconnects, the upgrade is not over
+    // for the person watching.
+    function versionRollStillReconnecting(v) {
+      return !!(v && v.startupPhase) || (typeof _sseWasDown !== 'undefined' && _sseWasDown);
+    }
+
     function versionRollRecordFromEvent(ev, current, now) {
       ev = ev || {};
       current = current || {};
@@ -182,9 +195,11 @@
     // that was missed). Mirror it into the record once.
     function versionAdoptServerRollProgress(v, now) {
       const sp = v && v.upgradeProgress;
-      if (!sp || !versionRollPhaseActive(sp.phase)) return null;
+      // A pull without a phase is a self-upgrade's marker, which has its own
+      // record (versionAdoptHubUpgradeProgress).
+      if (!sp || !(versionRollPhaseActive(sp.phase) || sp.state === 'draining')) return null;
       return versionRollRecordFromEvent({
-        phase: sp.phase, source: sp.source, target: sp.target, from: sp.from,
+        phase: sp.phase || 'announced', source: sp.source, target: sp.target, from: sp.from,
         reason: sp.reason, startedAt: sp.startedAt, processStartedAt: v.startedAt
       }, v, now);
     }
@@ -214,7 +229,7 @@
       if (st.startedFrom && running && !versionSameCommit(running, st.startedFrom)) return 'upgraded';
       if (st.fromStartedAt && v.startedAt && String(v.startedAt) !== String(st.fromStartedAt)) return 'restarted';
       const sp = v.upgradeProgress;
-      if (sp && versionRollPhaseActive(sp.phase)) return 'pending';
+      if (versionRollServerActive(sp)) return 'pending';
       if (st.phase === 'restarting') return 'pending';
       return 'aborted';
     }
@@ -238,6 +253,9 @@
         _upgradeInProgress = true;
         _upgradeTargetHash = st.target || null;
         return st;
+      }
+      if (versionRollStillReconnecting(v)) {
+        return versionWriteUpgradeProgress(Object.assign({}, st, { phase: 'restarting' })) || st;
       }
       const done = versionRollComplete(st, outcome, v, now);
       versionRollNotify(done);
@@ -287,6 +305,8 @@
         const startup = versionRollStartupLabel(v);
         return 'restarting' + (target ? ' → ' + target : '') + ' · ' + (startup || 'reconnecting') + (elapsed ? ' · ' + elapsed : '');
       }
+      const sp = v && v.upgradeProgress;
+      if (sp && sp.state === 'draining' && sp.detail) return sp.detail + (elapsed ? ' · ' + elapsed : '');
       const who = versionRollWho(st);
       return 'roll announced' + (who ? ' by ' + who : '') + (target ? ' → ' + target : '') + (st.reason ? ' — ' + st.reason : '') + (elapsed ? ' · ' + elapsed : '');
     }
@@ -1070,10 +1090,24 @@
       chip.setAttribute('aria-label', upgrading ? 'Upgrade in progress' + (progress.targetShort ? ' to ' + progress.targetShort : '') + ' — Version & upgrade details' : 'Version & upgrade details');
     }
 
+    // The page is reconnecting to the hive (js/sse-bootstrap.js): the upgrade
+    // animation in the top bar says so, whether or not a roll was announced.
+    // attempt 0 is connected again. Not a roll record: nothing is stored, and
+    // when an announced roll starts and ends stays with the records above
+    // (hivecommons/hive#28294).
+    var _versionReconnect = null;
+    function versionNoteReconnecting(attempt) {
+      if (!attempt && !_versionReconnect) return;
+      _versionReconnect = attempt ? { source: 'roll', phase: 'restarting', attempt: attempt } : null;
+      renderNavbarUpgradeIndicator(window._lastVersionData || {}, window._lastVersionContext || {});
+    }
+
     function renderNavbarUpgradeIndicator(v, ctx) {
       const el = document.getElementById('oc-navbar-upgrade');
       if (!el) return;
-      const progress = ctx && ctx.upgradeProgress || null;
+      const reconnect = typeof _versionReconnect !== 'undefined' ? _versionReconnect : null;
+      const known = ctx && ctx.upgradeProgress || null;
+      const progress = reconnect && (!known || known.completedAt) ? reconnect : known;
       if (!progress) {
         el.hidden = true;
         el.innerHTML = '';
@@ -1083,7 +1117,7 @@
       el.hidden = false;
       versionSetHTMLPreservingUpgradeBee(el, versionNavbarUpgradeHTML(progress, v || {}), versionUpgradeKey(progress));
       const detail = versionUpgradeProgressStatus(v || {}, progress);
-      el.title = (complete ? 'Upgrade complete' : 'Upgrade in progress') + (detail ? ' — ' + detail : '') + ' — jump to Version details';
+      el.title = (complete ? 'Upgrade complete' : 'Upgrade in progress') + (detail ? ' — ' + detail : '') + (reconnect ? ' — attempt ' + reconnect.attempt : '') + ' — jump to Version details';
       el.setAttribute('aria-label', complete ? 'Upgrade complete — Version details' : 'Upgrade in progress' + (progress.targetShort ? ' to ' + progress.targetShort : '') + ' — Version details');
     }
 
@@ -1870,13 +1904,53 @@
             setTimeout(function() {
               if (isEditableElement(document.activeElement)) return;
               document.removeEventListener('focusout', onFocusOut);
-              window.location.reload();
+              versionReloadWhenServed();
             }, 0);
           });
         }
         return;
       }
-      window.location.reload();
+      versionReloadWhenServed();
+    }
+    // Reload once, onto the new build. While pods swap, one address may still
+    // answer with the old page, or with a page whose script is not there: ask
+    // until the script served is another one. When it stays the same the build
+    // changed something else, and the page reloads all the same.
+    const VERSION_SERVED_ASK_MS = 5000;
+    const VERSION_SERVED_ASKS = 12;
+    var _versionReloading = false;
+    function versionReloadWhenServed() {
+      if (_versionReloading) return;
+      _versionReloading = true;
+      const script = document.getElementById('hive-dashboard-main-script');
+      if (!script || typeof window.hiveServedScript !== 'function') { window.location.reload(); return; }
+      let same = 0;
+      const ask = function() {
+        window.hiveServedScript().then(function(path) {
+          if (!String(script.src).endsWith(path) || ++same >= VERSION_SERVED_ASKS) window.location.reload();
+          else setTimeout(ask, VERSION_SERVED_ASK_MS);
+        }, function() { setTimeout(ask, VERSION_SERVED_ASK_MS); });
+      };
+      ask();
+    }
+    // Asked every VERSION_CHECK_INTERVAL_MS and when the event stream comes
+    // back (sse-bootstrap.js): a page of another build reloads itself.
+    var _versionReloadRetry = 0;
+    function versionReloadCheck() {
+      return fetch('/api/version').then(function(r) { return r.json(); }).then(function(d) {
+        var current = d.hash || d.short || '';
+        // The first read failed: this is the build to compare with from now on.
+        if (!_initialVersionHash) { _initialVersionHash = current; return; }
+        if (!current || current === _initialVersionHash) return;
+        // A save waiting for the hive lives in this page only (config-save.js).
+        const saving = typeof settingsSaveWaiting === 'function' && settingsSaveWaiting();
+        if (saving || versionRollReloadDeferred(versionReadUpgradeProgress())) {
+          if (!_versionReloadRetry) _versionReloadRetry = setTimeout(function() { _versionReloadRetry = 0; versionReloadCheck(); }, VERSION_ROLL_TOAST_MS);
+          return;
+        }
+        console.log('[hive] version changed from', _initialVersionHash, 'to', current, '— reloading');
+        reloadForNewVersion();
+      }).catch(function() {});
     }
     function startVersionCheck() {
       fetch('/api/version').then(function(r) { return r.json(); }).then(function(d) {
@@ -1884,16 +1958,7 @@
         setDashboardDocsLine(d.branch);
         releaseNotesBannerInit(_initialVersionHash);
       }).catch(function() {});
-      dashboardSetInterval('version-reload-check', function() {
-        fetch('/api/version').then(function(r) { return r.json(); }).then(function(d) {
-          var current = d.hash || d.short || '';
-          if (versionRollReloadDeferred(versionReadUpgradeProgress())) return;
-          if (_initialVersionHash && current && current !== _initialVersionHash) {
-            console.log('[hive] version changed from', _initialVersionHash, 'to', current, '— reloading');
-            reloadForNewVersion();
-          }
-        }).catch(function() {});
-      }, VERSION_CHECK_INTERVAL_MS);
+      dashboardSetInterval('version-reload-check', versionReloadCheck, VERSION_CHECK_INTERVAL_MS);
       if (versionDemoRequested(window.location && window.location.search)) {
         setTimeout(versionPreviewUpgradeDemo, VERSION_ROLL_DEMO_START_MS);
       }

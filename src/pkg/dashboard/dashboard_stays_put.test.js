@@ -129,7 +129,7 @@ function sizeEnv() {
   const names = ['document', 'window', 'performance', 'setTimeout'];
   env.api = new Function(...names, `${PREFS_SRC}\n${BOOT_SRC}\n${SIZE_SRC}
     return { set: sectionSizeSet, key: sectionResizeKey, start: sectionResizeStart, move: sectionResizeMove, end: sectionResizeEnd, ensure: sectionResizeEnsure,
-      readers: sectionScrollIsReaders, capture: sectionAnchorCapture, apply: sectionAnchorApply, scrolled: sectionScrolled, input: sectionInputNote, restore: sectionAnchorRestore, anchorOf: sectionAnchorOf,
+      readers: sectionScrollIsReaders, step: sectionScrollStepIsReaders, capture: sectionAnchorCapture, apply: sectionAnchorApply, scrolled: sectionScrolled, input: sectionInputNote, restore: sectionAnchorRestore, anchorOf: sectionAnchorOf,
       gutter: sectionGutterWidth, gutterApply: sectionGutterApply, GUTTER_MAX: SECTION_GUTTER_MAX_PX,
       drawn: dashboardDrawnNow, populated: dashboardPopulatedNow, firstRound: sectionFirstRoundPending, sizes: () => _sectionSizes, KEY: SECTION_SIZE_KEY, STEP: SECTION_RESIZE_KEY_STEP_PX, BIG: SECTION_RESIZE_KEY_BIG_STEP_PX };`)(...names.map(n => env[n]));
   return env;
@@ -350,6 +350,30 @@ test('only input scrolls for the reader: a wheel or key just now, a finger or po
   assert.strictEqual(r({ at: 1000, touch: true, down: false }, 4500), true, 'momentum after a flick');
   assert.strictEqual(r({ at: 1000, touch: true, down: false }, 9000), false);
   assert.strictEqual(r({ at: -Infinity, touch: false, down: false }, 5), false, 'no input yet');
+});
+
+test('a scroll the page saw no input for is the reader\'s, unless the browser can have made it', () => {
+  const env = sizeEnv();
+  let now = 10000;
+  env.performance.now = () => now;
+  const sec = box('pr-throughput-section', 640, 4400);
+  const move = top => { now += 20000; sec.scrollTop = top; env.api.scrolled(sec); return sec.scrollTop; };
+  // a scrollbar in a browser that reports no press on it, find in page, a screen reader
+  assert.strictEqual(move(3760), 3760, 'to the end of the list, from its top');
+  assert.strictEqual(move(3400), 3400, 'a step back up');
+  // what the browser does by itself is still undone
+  assert.strictEqual(move(0), 3400, 'reset to the top');
+  sec.setContent(1500);
+  now += 20000;
+  env.api.scrolled(sec);
+  sec.setContent(4400);
+  env.api.apply(sec);
+  assert.strictEqual(sec.scrollTop, 3400, 'pulled back by content that was short for a moment');
+  // a script moved the focus and the browser scrolled to it
+  const step = env.api.step;
+  assert.strictEqual(step(100, 900, 3760, 640), true);
+  assert.strictEqual(step(3400, 2000, 3760, 640), false, 'up by more than a screen');
+  assert.strictEqual(step(900, 900, 3760, 640), false, 'nothing moved');
 });
 
 test('the page has its data only when everything is loaded and drawn and the hive is not still starting', () => {
@@ -808,7 +832,7 @@ test('each of the three pollers asks before it draws, and a held answer is not k
     fetchEvidenceSummary() {}, fetchBuzzsawPanel() {},
   };
   const names = Object.keys(env);
-  const api = new Function(...names, `let prtHours = 24, prtRepo = '', prtRole = 'all', prtLast = null;
+  const api = new Function(...names, `let prtHours = 24, prtRepo = '', prtRole = 'all', prtLast = null; function prtSayCounts() {} function prtKeep() {}
     ${between('const DASHBOARD_WARMUP_POLL_KEEP_RATIO', 'var SCROLL_SETTLE_DELAY_MS')}
     ${fnSrc('prtAnswerSize')}\nasync ${fnSrc('fetchPRThroughput')}
     return { poll: fetchPRThroughput, last: () => prtLast };`)(...names.map(n => env[n]));
@@ -847,7 +871,7 @@ test('before the first status frame the page stands at the last visit\'s level a
   assert.deepStrictEqual(resolve({}, null, tierOf), { hiveID: '', level: 1, tier: 'beginner', known: false });
 
   // The boot script puts the same answer on the document before anything is drawn.
-  const BOOT = between('// ── View level before the first paint', '// ── Fixed-size dashboard sections: boot');
+  const BOOT = between('// ── View level before the first paint', '// ── One section at a time: boot');
   const bootOn = stored => {
     const classes = [], attrs = {};
     const store = stored === undefined ? {} : { 'hive.dashboard.experienceLast': typeof stored === 'string' ? stored : JSON.stringify(stored) };

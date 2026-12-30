@@ -107,3 +107,14 @@ func TestSignedCommitMessageDropsToolSignoffBesideARealOne(t *testing.T) {
 		t.Fatalf("log does not name the commit:\n%s", logs.String())
 	}
 }
+
+// A commit whose only trailer credits a tool, with no sign-off beside it: the
+// message hive composes still loses the line (hivecommons/hive#28004).
+func TestComposedMessageDropsALoneToolCredit(t *testing.T) {
+	for _, line := range []string{"Assisted-by: Claude", "Generated-by: Codex CLI", "Made with [Cursor](https://cursor.com)"} {
+		rc := commitWithSHA("eee555", "fix: one\n\nWhy.\n\n"+line)
+		if got := commitMessageWithoutAITrailers(rc, false, "squash message"); got != "fix: one\n\nWhy." {
+			t.Errorf("%q stayed in the composed message: %q", line, got)
+		}
+	}
+}

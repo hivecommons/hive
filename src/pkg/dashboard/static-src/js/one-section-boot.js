@@ -1,8 +1,6 @@
 // ── One section at a time: boot ─────────────────────────────────────
-// The dashboard can show one section on screen at a time instead of one long
-// page (hivecommons/hive#27845). It is a setting of this browser, off unless
-// the viewer turned it on (Settings, Appearance, or the button in the page
-// header). This part runs before the sections are parsed, so the first paint
+// The dashboard shows one section on screen at a time (hivecommons/hive#27995)
+// unless the viewer chose the long page in this browser. This part runs before the sections are parsed, so the first paint
 // is already the right layout with the right section: the one the address
 // names, or Overview. js/one-section.js takes over once the page has loaded.
 // Kiosk, pop-out, display and reader views show one thing full screen and
@@ -29,9 +27,9 @@ var ONE_SECTION_ADDRESS_ALIASES = {
   'review-pipeline-section': 'review-queue-section',
   'inception-section': 'sessions-section'
 };
-// Pure: true when the stored value says the layout is on.
+// Pure: true unless the stored value is the viewer's choice of the long page.
 function oneSectionPrefOn(value) {
-  return !!value && typeof value === 'object' && value.v === ONE_SECTION_VERSION && value.on === true;
+  return !(value && value.v === ONE_SECTION_VERSION && value.on === false);
 }
 // Pure: the page an address names, before the rest of the script has loaded.
 // An address without a section, one that opens a dialog (#config/...,
@@ -52,7 +50,9 @@ function oneSectionBootPage(hash, last) {
 function oneSectionCSS(id) {
   var root = 'html.' + ONE_SECTION_CLASS + ' ';
   return root + ':is([data-dashboard-section], #governor, #token-panel, #cost-panel):not(#' + id + '){display:none !important;}' +
-    root + '#' + id + '{flex:1 1 0;min-height:0;}';
+    root + '#' + id + '{flex:1 1 0;min-height:0;}' +
+    // The section, or the line that stands in for it: never both.
+    root + '#' + id + '[hidden]{display:none !important;}' + root + '#hive-dashboard-root:has(>#' + id + ':not([hidden],[style*="display: none"]))>.one-section-note{display:none;}';
 }
 function oneSectionOn() {
   return document.documentElement.classList.contains(ONE_SECTION_CLASS);

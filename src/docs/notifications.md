@@ -691,6 +691,7 @@ without a class. Review submissions and review requests are always counted as
 | `dashboard.(*Server).handleRepoItemBlockerClosePartial` | `status` |  |
 | `dashboard.(*Server).handleRepoItemDecision` | `status` |  |
 | `dashboard.(*Server).handleRepoItemGiveBackToAgents` | `status` |  |
+| `dashboard.(*Server).handleRepoItemOwnerWillDo` | `status` |  |
 | `dashboard.(*Server).handleRepoItemReleaseQueue` | `status` |  |
 | `dashboard.(*Server).handleRepoItemSentinelConfirm` | `status` |  |
 | `dashboard.(*Server).handleRepoItemSHAWaiver` | `status` |  |
@@ -700,7 +701,7 @@ without a class. Review submissions and review requests are always counted as
 | `github.codeScanningForge.CloseIssue` | `status` | closing note on a code scanning issue whose alerts are all fixed or dismissed ([code-scanning.md](code-scanning.md)) |
 | `github.(*Client).ApproveIssueRelease` | `status` | solicited authenticated release approval response |
 | `github.(*Client).ReleaseFiledForHelpByOperator` | `status` | solicited maintainer release of a filed-for-help issue |
-| `github.(*Client).WithdrawPersonClaim` | `status` | one notice that a person's claim with no activity was released, posted once per released claim |
+| `github.(*Client).WithdrawPersonClaimNoting` | `status` | one notice that a person's claim with no activity, or only an idle draft, was released, posted once per released claim |
 | `github.(*Client).DropAlreadyDoneForFailingCheck` | `status` | explains why `hive/already-done` was dropped or withheld after a later run of the issue's check still failed |
 | `github.(*Client).CreateIssueCommentBudgeted` | `status` | passthrough wrapper; attributed to its caller |
 | `github.(*Client).PostFleetReportCleared` | `status` |  |
@@ -759,6 +760,7 @@ without a class. Review submissions and review requests are always counted as
 | `dashboard.(*ContributeWSHub).needsDecisionParkPost` | `attention` | the question a contributor's needs-decision park was left without |
 | `dashboard.(*Server).applyStallFallback` | `attention` | the terminating fallback for a reason that kept returning an item: adoption or reroute requested, or the escalation to a person when the cycle budget is spent |
 | `dashboard.(*Server).handleReviewPipelineSendToHuman` | `attention` |  |
+| `dashboard.(*Server).reportDelegatedNotLanded` | `attention` | says an accepted "Let hive decide" did not finish, with the reason, and asks for a check (#28091) |
 | `dashboard.(*Server).reroutePickupLapsed` | `attention` |  |
 | `dashboard.(*Server).rerouteRepoItem` | `attention` |  |
 | `dashboard.(*Server).settleRebaseMergeLedger` | `attention` |  |

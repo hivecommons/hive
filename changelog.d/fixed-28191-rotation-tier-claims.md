@@ -1,0 +1,1 @@
+- Settings and the example config no longer say provider rotation stays within an agent's capability tier: tiers are saved but not enforced yet, so an agent can move to any provider with headroom ([#28191](https://github.com/hivecommons/hive/issues/28191)).

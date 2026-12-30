@@ -217,3 +217,35 @@ func TestBlockedFindingOffersCloseUnlessTheWorkerFailed(t *testing.T) {
 		}
 	}
 }
+
+// hivecommons/hive#28202: a forge failure while opening the pull request for a
+// pushed branch is tried again instead of leaving the work without one.
+func TestOpenPushedBranchPR_RetriesAfterForgeFailure(t *testing.T) {
+	const repo, number = "myorg/repo1", 7
+	old := pushedBranchRetryDelays
+	pushedBranchRetryDelays = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { pushedBranchRetryDelays = old })
+
+	hub, s := covK2Hub(t)
+	var reads atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/activity") {
+			if reads.Add(1) == 1 {
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = io.WriteString(w, `{"message":"bad gateway"}`)
+				return
+			}
+		}
+		_, _ = io.WriteString(w, `[]`)
+	}))
+	t.Cleanup(srv.Close)
+	gh := ghpkg.NewClientForTest(srv.URL, "myorg", []string{"repo1"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	gh.SetParkTextContributor(func(string) bool { return true })
+	s.deps.GHClient = gh
+
+	hub.openPushedBranchPR(repo, number, "w1", time.Now().Add(-time.Hour))
+	if got := reads.Load(); got < 2 {
+		t.Fatalf("the pushes were read %d time(s); a forge failure must be tried again", got)
+	}
+}

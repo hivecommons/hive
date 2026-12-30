@@ -381,6 +381,17 @@ component also covers rolls the spoke did not start itself:
   `<sha>` ✓** when the build changed, **Restarted ✓** when only the process
   did. Both end with the standard 15-second toast countdown.
 
+The animation stays up from the announcement, through draining and pulling,
+until the new build has started and the page has reconnected to it.
+
+Settings can be saved while an upgrade is only announced. During the swap
+itself the hive refuses a save, or does not answer; the page then says
+`Saving when the hive is back`, keeps the change for up to five minutes, sends
+it again, and confirms when it is saved. Keep the page open: the change is only
+there until then. If the hive does not come back in time the page says the
+change was not saved and leaves the edit in the form. Each refusal is logged as
+`settings write refused` with the path and the reason.
+
 To see the animation without rolling anything, open the dashboard with
 `?demo=upgrade` or press **Settings → Diagnostics → Preview upgrade
 animation**.

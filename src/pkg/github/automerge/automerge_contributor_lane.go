@@ -477,10 +477,10 @@ func (c *Engine) SweepContributorLaneAutoMerges(ctx context.Context, opts AutoMe
 			c.settlePreparationTickets(ctx, owner, repoName, prs)
 		}
 		repoCtx := c.contextWithBranchUpdateBudget(ctx)
-		prs = c.orderBranchUpdateLine(owner, repoName, prs)
 		train := c.planMergeTrains(ctx, stageLaneContributor, displayRepo, owner, repoName, prs, func(pr *gh.PullRequest) string {
 			return c.prefilterContributorLanePRIn(ctx, owner, repoName, pr, policy)
 		})
+		prs = c.orderLanePass(owner, repoName, prs, train)
 		for _, pr := range prs {
 			if len(result.Merged) >= maxMerges {
 				break
@@ -1661,6 +1661,7 @@ func (c *Engine) evaluateContributorLanePR(ctx context.Context, displayRepo, own
 		return eval, claim.Reason, err
 	}
 	c.noteStageRole(owner, repo, number, stagelabels.RoleFromTier(claim.ObservedTier, policy.RequireTiers))
+	c.noteLaneAuthor(owner, repo, number, headSHA, stageLaneContributor, claim.Reason == "")
 	fullRepo := owner + "/" + repo
 	verdict := c.contributorLaneCollectedVerdict(fullRepo, pr, headSHA)
 	// A maintainer's approval of a head the author's written reply parked
@@ -1943,7 +1944,7 @@ func (c *Engine) trySweepContributorLanePR(ctx context.Context, displayRepo, own
 		}
 		var guardErr *destinationGuardError
 		if errors.As(err, &guardErr) {
-			return AutoMergeSweepEvent{}, basePreparationPrefix + "merge-guard", err
+			return AutoMergeSweepEvent{}, basePreparationMergeGuard, err
 		}
 		return AutoMergeSweepEvent{}, "fetch-pr", err
 	}

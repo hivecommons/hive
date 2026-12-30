@@ -46,7 +46,7 @@ or closes. It runs whether or not `retro.enabled` is on, since it makes no model
 the decisions on its issue ref and its PR ref (a topic claim's `topic_repo#topic_pr`); refs are
 normalized first, so `gh-N`, `gh-owner/repo#N`, `repo#N`, `owner/repo#N` and forge issue or pull
 URLs all match the qualified refs a kick records. A bare `gh-N` matches only when the decisions
-it hits agree on one repo. A bead with no matching decision is `none`.
+it hits agree on one repo; when they span several repos, the decisions made for the bead's own agent break the tie if they agree on one. A bead with no matching decision is `none`.
 
 To read the comparison, call `Lane.AdvisorArmSummary()`: per arm it gives the bead
 count and the mean `FixAttempts`, `CIFailureCount` and `KicksReceived`, with no model

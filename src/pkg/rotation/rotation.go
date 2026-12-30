@@ -1,6 +1,6 @@
 // Package rotation implements automatic provider failover for hive agents.
 // When a provider's subscription/credit is exhausted, it moves agents to a
-// different provider at the same capability tier. See RFC #3958.
+// different provider. Capability tiers are not enforced yet. See RFC #3958.
 package rotation
 
 import (
@@ -2585,9 +2585,9 @@ func (m *Manager) nextBackend(agentName, currentBackend, model string, cadenceS 
 		return ""
 	}
 	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].pct > candidates[j].pct })
-	// Capability tiers: rotation stays sideways. All configured providers
-	// currently serve every tier, so the tier lookup is retained here as the
-	// single seam for future per-tier provider sets.
+	// Capability tiers are not enforced: no config says which tier a provider
+	// meets, so every candidate qualifies. The lookup is retained here as the
+	// single seam for that (#28191).
 	_ = m.tierOf(agentName)
 	return candidates[0].backend
 }

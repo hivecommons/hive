@@ -160,6 +160,7 @@ function harness() {
     hiveExperienceTierLabelFixture: null,
   });
   vm.runInContext(source('experience'), ctx);
+  vm.runInContext(source('save-retry') + '\nHIVE_SAVE_RETRY_MS = [0, 0, 0];', ctx);
   vm.runInContext(source('onboarding-gate'), ctx);
   vm.runInContext(source('skin-coach'), ctx);
   const tierOption = tier => elements['xp-tier-' + tier];
@@ -562,6 +563,9 @@ test('description prompts follow the viewer role, setup state and current descri
 
   const publicStatus = { ...status, done: true, public_hive: true };
   h.ctx.hiveApplyOnboardingGate(publicStatus);
+  assert.equal(reminder.hidden, true, 'not before the hive said whether this viewer dismissed it');
+  h.ctx._descriptionReminderDismissed = false;
+  h.ctx.hiveApplyOnboardingGate(publicStatus);
   assert.equal(reminder.hidden, false);
   h.ctx.hiveApplyOnboardingGate({ ...publicStatus, description_missing: false });
   assert.equal(reminder.hidden, true, 'saving a description hides the reminder');
@@ -571,6 +575,95 @@ test('description prompts follow the viewer role, setup state and current descri
   h.window._hiveRole = 'read';
   h.ctx.hiveApplyOnboardingGate(publicStatus);
   assert.equal(reminder.hidden, true);
+});
+
+// The page as an owner opens it: GET /api/onboarding/status answers, then the
+// shared status stream repaints. `dismissed` is what the hive has stored.
+async function ownerPage(server) {
+  const h = harness();
+  const reminder = h.elements['hive-description-reminder'];
+  const calls = [];
+  h.window._hiveRole = 'owner';
+  h.ctx.fetch = async (url, opts) => {
+    calls.push([url, opts && opts.body]);
+    if (url === '/api/banner-dismissed') {
+      const answer = server.answers && server.answers.length ? server.answers.shift() : 200;
+      if (answer === null) throw new TypeError('Failed to fetch');
+      if (server.fails) return { ok: false, status: 500 };
+      if (answer !== 200) return { ok: false, status: answer, json: async () => ({ error: 'read-only users cannot dismiss banners' }) };
+      server.dismissed = true;
+      return { ok: true, json: async () => ({ ok: true }) };
+    }
+    return { ok: true, json: async () => ({ done: true, steps: [], description_missing: server.missing, public_hive: true, description_reminder_dismissed: server.dismissed }) };
+  };
+  const frame = () => h.ctx.hiveApplyOnboardingGate({ done: true, steps: [], description_missing: server.missing, public_hive: true });
+  frame();
+  assert.equal(reminder.hidden, true, 'it does not flash up before the answer');
+  await h.ctx.hiveLoadOnboardingStatus();
+  return { h, reminder, calls, frame };
+}
+
+test('dismissing the description reminder hides it, and it stays hidden after a reload', async () => {
+  const server = { missing: true, dismissed: false };
+  const p = await ownerPage(server);
+  assert.equal(p.reminder.hidden, false);
+  await p.h.ctx.dismissHiveDescriptionReminder();
+  assert.equal(p.reminder.hidden, true);
+  assert.deepEqual(p.calls.at(-1), ['/api/banner-dismissed', '{"id":"hive-description"}']);
+  p.frame();
+  assert.equal(p.reminder.hidden, true, 'a status frame does not bring it back');
+  const again = await ownerPage(server);
+  assert.equal(again.reminder.hidden, true, 'nor does a reload, though there is still no description');
+});
+
+const dismissals = p => p.calls.filter(c => c[0] === '/api/banner-dismissed').length;
+
+test('a dismissal clicked while the hive is starting is saved without an error', async () => {
+  const server = { missing: true, dismissed: false, answers: [503, null, 502] };
+  const p = await ownerPage(server);
+  const saving = p.h.ctx.dismissHiveDescriptionReminder();
+  assert.equal(p.reminder.hidden, true, 'it goes on the click, before the hive answers');
+  p.frame();
+  assert.equal(p.reminder.hidden, true, 'and stays away while the save is retried');
+  await saving;
+  assert.equal(dismissals(p), 4);
+  assert.equal(server.dismissed, true);
+  assert.equal(p.reminder.hidden, true);
+  assert.deepEqual(p.h.toasts.map(t => t[0]), ['info']);
+});
+
+test('a dismissal that is never saved brings the reminder back and says so once', async () => {
+  const p = await ownerPage({ missing: true, dismissed: false, fails: true });
+  await p.h.ctx.dismissHiveDescriptionReminder();
+  assert.equal(p.reminder.hidden, false);
+  assert.equal(dismissals(p), 4, 'the first try and three more');
+  assert.deepEqual(p.h.toasts, [['error', 'Could not dismiss this: the hive did not answer. Try again in a minute.']]);
+});
+
+test('a refused dismissal is reported at once and not sent again', async () => {
+  const p = await ownerPage({ missing: true, dismissed: false, answers: [403] });
+  await p.h.ctx.dismissHiveDescriptionReminder();
+  assert.equal(p.reminder.hidden, false);
+  assert.equal(dismissals(p), 1);
+  assert.deepEqual(p.h.toasts, [['error', 'Could not dismiss this: read-only users cannot dismiss banners']]);
+});
+
+test('the reminder goes away when a description is saved, also under an older status frame', async () => {
+  assert.equal((await ownerPage({ missing: false, dismissed: false })).reminder.hidden, true);
+  const p = await ownerPage({ missing: true, dismissed: false });
+  p.h.ctx.hiveDescriptionSaved('What this hive works on');
+  assert.equal(p.reminder.hidden, true);
+  p.frame();
+  assert.equal(p.reminder.hidden, true);
+});
+
+test('the description stays in Settings, General, whatever became of the reminder', () => {
+  const settings = source('config-governor');
+  assert.match(settings, /data-setting-key="project\.description"[^]*?id="cfg-hive-description"[^]*?data-action="saveHiveDescription"/);
+  assert.match(settings, /hiveDescriptionSaved\(input\.value\)/);
+  assert.match(source('config-state'), /tab: 'General'[^}]*key: 'project\.description'/);
+  const notice = fs.readFileSync(path.join(__dirname, 'static-src/html/root-notices.html'), 'utf8');
+  assert.match(notice, /id="hive-description-reminder"[^]*?<button type="button"[^>]*data-action="dismissHiveDescriptionReminder" aria-label="Dismiss"/);
 });
 
 test('both description prompts link directly to the Description setting', () => {

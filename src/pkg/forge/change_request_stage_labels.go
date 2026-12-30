@@ -2,10 +2,19 @@ package forge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
+
+// ErrChangeRequestNotOpen reports a change request that closed or merged
+// between the snapshot its caller staged it from and the labeler's fresh
+// read (the automerge sweep runs on its own ticker, so it can land a merge
+// inside that window). A closed change request has no rung on the open
+// ladder, so a caller treats this read as no work to do rather than a
+// failed label write (hivecommons/hive#28032).
+var ErrChangeRequestNotOpen = errors.New("forge: change request is not open")
 
 // ChangeRequestStageLabels supplies label I/O for one Enforce on an open
 // change request: the change-request counterpart of IssueStageLabels, with
@@ -80,7 +89,7 @@ func (f *forgejoForge) OpenChangeRequestLabeler(authorize func(PullFacts) error)
 				return PullFacts{}, err
 			}
 			if pf.Number != number || pf.State != "open" || pf.Merged {
-				return PullFacts{}, fmt.Errorf("%s#%d is not an open change request", repo, number)
+				return PullFacts{}, fmt.Errorf("%w: %s#%d", ErrChangeRequestNotOpen, repo, number)
 			}
 			return pf, nil
 		},

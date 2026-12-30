@@ -1,0 +1,1 @@
+- Approving an issue whose suggested `diff` changes only ordinary code no longer gets a "Workflow diff refused" reply, which made an accepted approval look like a failure ([hivecommons/hive#28249](https://github.com/hivecommons/hive/issues/28249)).

@@ -367,12 +367,12 @@ test('cadence: each decision reads as its own state and sentence', () => {
   const ctx = loadCadence();
   const by = role => ctx.roleCadenceFor(ROLE_CADENCES, role);
   const cases = [
-    ['quality', 'waiting', '30m in busy · next HH:MM<2026-12-22T15:30:00Z>'],
-    ['strategist', 'paused', 'paused by governor in surge'],
-    ['telemetry', 'due', '1h in busy · due now'],
-    ['scanner', 'info', '15m in busy · not enforced'],
+    ['quality', 'waiting', '30m (busy mode) · next HH:MM<2026-12-22T15:30:00Z>'],
+    ['strategist', 'paused', 'paused by governor (surge mode)'],
+    ['telemetry', 'due', '1h (busy mode) · due now'],
+    ['scanner', 'info', '15m (busy mode) · not enforced'],
     ['outreach', '', ''],
-    ['redteam', 'invalid', 'governor cadence invalid in busy'],
+    ['redteam', 'invalid', 'governor cadence invalid (busy mode)'],
   ];
   for (const [role, state, label] of cases) {
     assert.equal(ctx.roleCadenceState(by(role)), state, role + ' state');
@@ -381,7 +381,7 @@ test('cadence: each decision reads as its own state and sentence', () => {
   assert.equal(ctx.roleCadenceState(null), '');
   assert.equal(ctx.roleCadenceState({ role: 'x' }), '', 'an entry with no mode is not drawn');
   assert.equal(ctx.roleCadenceState({ mode: 'busy', enforced: false, cadence: '' }), '', 'an unenforced role with no cadence has nothing to show');
-  assert.equal(ctx.roleCadenceLabel({ mode: 'busy', enforced: true, cadence: '30m', refusal: 'governor_cadence' }), '30m in busy · next turn pending',
+  assert.equal(ctx.roleCadenceLabel({ mode: 'busy', enforced: true, cadence: '30m', refusal: 'governor_cadence' }), '30m (busy mode) · next turn pending',
     'a wait with no time still says it is waiting');
   // The cadence lane's own minimum: a wait even with no cadence, or one not enforced.
   for (const over of [{ enforced: true, cadence: '' }, { enforced: true, cadence: 'continuous' }, { enforced: false, cadence: '2h' }]) {
@@ -398,7 +398,7 @@ test('cadence: the marker carries the state, the wait reason and a hover with th
   assert.match(waiting, /data-role-cadence="waiting"/);
   assert.match(waiting, /data-cadence-wait="governor_cadence"/);
   assert.ok(waiting.includes('⏳'), 'waiting glyph');
-  assert.ok(waiting.includes('30m in busy · next HH:MM&lt;2026-12-22T15:30:00Z&gt;'), waiting);
+  assert.ok(waiting.includes('30m (busy mode) · next HH:MM&lt;2026-12-22T15:30:00Z&gt;'), waiting);
 
   const paused = ctx.roleCadenceMarkerHTML(ctx.roleCadenceFor(ROLE_CADENCES, 'strategist'));
   assert.match(paused, /rc-paused/);
@@ -432,4 +432,26 @@ test('cadence: the marker carries the state, the wait reason and a hover with th
   assert.equal(ctx.roleCadenceTip(null), '');
   assert.equal(ctx.roleCadenceTimeText(''), '');
   assert.equal(ctx.roleCadenceTimeText('not-a-date'), 'not-a-date');
+});
+
+test('last turn: says when it ended and what it came to, from what the hive stores', () => {
+  const ctx = loadCadence();
+  const text = (turn, effect) => ctx.roleLastTurnText({ queue_effect: effect || 'produces', last_finished_turn: { finished_at: 'T', transport: 'one_shot', ...turn } })
+    .replace(/HH:MM<[^>]*>|^last turn T/, 'last turn').replace('last turn last turn', 'last turn');
+  assert.equal(text({ status: 'ok', issues_filed: 1 }), 'last turn: filed 1 issue');
+  assert.equal(text({ status: 'filed', issues_filed: 3 }), 'last turn: filed 3 issues');
+  assert.equal(text({ status: 'ok', issues_filed: 0 }), 'last turn: filed nothing');
+  assert.equal(text({ status: 'no_work_needed', transport: 'lane', reason: 'all covered' }), 'last turn: filed nothing (no work needed): all covered');
+  assert.equal(text({ status: 'turn_timeout', issues_filed: 1 }), 'last turn: filed 1 issue (turn timeout)');
+  assert.equal(text({ status: 'ok', transport: 'relay' }), 'last turn: finished', 'a relay task reports no issue count');
+  assert.equal(text({ status: 'completed', transport: 'lane' }, 'resolves'), 'last turn: finished', 'a drainer is not expected to file');
+  assert.equal(ctx.roleLastTurnText(null), '');
+  assert.equal(ctx.roleLastTurnText({ last_finished_turn: { started_at: 'T' } }), '');
+  assert.equal(ctx.roleLastTurnHTML({}), '');
+  assert.match(ctx.roleLastTurnHTML({ last_finished_turn: { finished_at: '2026-12-22T15:12:00Z', reason: '<b>' } }), /oc-nav-role-last-turn" title="last turn HH:MM&lt;2026-12-22T15:12:00Z&gt;: finished: &lt;b&gt;"/);
+
+  const tip = turnId => ctx.roleCadenceTip({ mode: 'busy', queue_effect: 'produces', last_turn: { turn_id: 'b', started_at: 'T', status: 'running' },
+    last_finished_turn: { turn_id: turnId, finished_at: '2026-12-22T15:12:00Z', status: 'ok', issues_filed: 1 } });
+  assert.ok(tip('a').includes('\nLast turn HH:MM<2026-12-22T15:12:00Z>: filed 1 issue'), 'the turn before the running one is named');
+  assert.doesNotMatch(tip('b'), /filed 1 issue/, 'the same turn is not told twice');
 });

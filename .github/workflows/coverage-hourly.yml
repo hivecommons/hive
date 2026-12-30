@@ -93,13 +93,11 @@ jobs:
     # Bound setup, the race-enabled test pass and report generation together.
     # The dashboard suite can exceed Go's former ten-minute package timeout
     # under runner contention; leave time for it to finish and report a verdict.
-    # 40 since #26077: the un-sharded dashboard binary alone measured 1054s,
-    # 1184s and 1196s on three GREEN runs (runs 51112060611, 50790432537,
-    # 50707865685), so slow-pool runs were killed by the 1200s go-test timeout
-    # mid-suite and filed as "tests failing". With the go-test timeout raised
-    # to 1800s below, a 30-minute job cap would cancel the run before the
-    # report step could turn the outcome into a verdict.
-    timeout-minutes: 40
+    # 60 since #28090: green jobs already took about 38 of the previous 40
+    # minutes (run 52531182381). The job cap must stay well above the go-test
+    # timeout below plus setup and compile (about 8 minutes), or the run is
+    # cancelled before the report step can turn the outcome into a verdict.
+    timeout-minutes: 60
     # Surfaced so create-issue-on-coverage-drop can report WHAT failed and on
     # WHICH commit (#3903). Without these the filed issue could only say
     # "packages below 90%" and quote github.sha — the SHA of the branch that
@@ -200,14 +198,13 @@ jobs:
         id: cover
         continue-on-error: true
         run: |
-          # -timeout 1800s (#26077): 1200s was set in #20884 when the dashboard
-          # suite needed well under it; it has since grown past the cap on green
-          # runs (1054s-1196s measured across runner pools), so the binary was
-          # killed mid-suite — "TESTS FAILING" with a different test named each
-          # time and no assertion failure — and the gate could not score the
-          # package. The pre-merge half of this gate (v2-tests.yml) is
-          # unaffected: it shards the suite with 10 minutes per shard.
-          go test ./pkg/... ./cmd/... ./internal/... ./crux/... -short -race -coverprofile=coverage.out -count=1 -timeout 1800s \
+          # -timeout 2700s (#28090): the un-sharded dashboard binary outgrew
+          # the 1800s set in #26077. Green runs measured 1749s and 1766s (runs
+          # 52530797564, 52531182381); red runs were killed at 1804s with no
+          # failing test, so the gate could not score the package. The
+          # pre-merge half of this gate (v2-tests.yml) is unaffected: it
+          # shards the suite with 10 minutes per shard.
+          go test ./pkg/... ./cmd/... ./internal/... ./crux/... ./deploy/... -short -race -coverprofile=coverage.out -count=1 -timeout 2700s \
             2>&1 | tee race-run.log
           exit "${PIPESTATUS[0]}"
 
@@ -340,6 +337,19 @@ jobs:
             [cmd/flue-fixture]=75 # 80.0% on 2026-09-22 (#8361): main() is the single uncovered statement; run() and signalContext() are tested in-process and the binary is smoke-tested as a child process, which yields no profile
             [cmd/crux]=75     # 80.0% on 2026-10-23 (#13536): same shape as flue-fixture; main() is the one uncovered statement, run() is tested in-process. floor_key maps BOTH ./cmd/crux (root host) and ./crux/cmd/crux (the module's own binary, #14138) here; the module one measured 80.0% on 2026-10-25
             [crux/cli]=92     # 97.8% on 2026-10-23 (#13536): the crux CLI against a fake crux.Runtime plus a real unix control socket; the residue is Main() and write-error branches
+
+            # ── ./deploy/... floors (#28103) ─────────────────────────────────
+            # The enumeration never included ./deploy/..., so the stream
+            # authproxy (src/deploy/stream/authproxy, #15594) was never
+            # measured or floored here: its tests ran only inside the stream
+            # image build (stream-image.yml), where a failure surfaces as an
+            # opaque Docker build error and no coverage number exists.
+            # Provisional floor from a static count — main()/envOr()/yesNo()
+            # are the untested residue, ~20 of ~90 statements, everything
+            # else is exercised by main_test.go — set with headroom below
+            # that estimate; raise it to what the gate's own first full run
+            # measures, per the ratchet convention above.
+            [deploy/stream/authproxy]=70
           )
 
           # Thin flag-parsing mains with no test files, wrapping packages the
@@ -388,7 +398,9 @@ jobs:
           # would silently apply to both. The case sits below the crux ones so
           # a crux/internal/<pkg> path keeps its "crux/"-prefixed key and can
           # never alias a root internal/<pkg> (crux/internal/testutil at 92.0%
-          # vs internal/testutil at 94.3%).
+          # vs internal/testutil at 94.3%). deploy packages are keyed
+          # "deploy/<path>" (#28103) so deploy/stream/authproxy can never alias
+          # a same-named package elsewhere in the tree.
           floor_key() {
             case "$1" in
               */cmd/*)  echo "cmd/${1##*/}" ;;
@@ -396,6 +408,7 @@ jobs:
               */crux/*) echo "crux/${1##*/crux/}" ;;
               */crux)   echo "crux" ;;
               */internal/*) echo "internal/${1##*/internal/}" ;;
+              */deploy/*) echo "deploy/${1##*/deploy/}" ;;
               *)        echo "${1##*/}" ;;
             esac
           }
@@ -444,10 +457,11 @@ jobs:
                 # floors them and the pre-merge scorer hard-fails an untested
                 # crux package, so a crux package with zero test files must
                 # fail here as well — a direct push bypassing PR checks is
-                # only covered by this half of the gate.
+                # only covered by this half of the gate. deploy paths are
+                # matched for the same reason (#28103).
                 pkgpath=$(echo "$line" | awk '{print $1}')
                 case "$pkgpath" in
-                  */pkg/*|*/cmd/*|*/internal/*|*/crux/*|*/crux)
+                  */pkg/*|*/cmd/*|*/internal/*|*/crux/*|*/crux|*/deploy/*)
                     pkg=$(floor_key "$pkgpath")
                     case " $UNTESTED_CMD_MAINS " in
                       *" $pkg "*)

@@ -116,6 +116,12 @@ const (
 	// not busy elsewhere, exactly as before, and a relay only sends it to a hub
 	// that advertises this token.
 	capBusyElsewhereV1 = "busy_elsewhere_v1"
+	// capReviewRoundV1: the hub accepts review_round messages (State "active"
+	// or "clear") telling it the relay is running its own PR review round,
+	// which no hub assigned or leased (hivecommons/hive#28138). Display only:
+	// the fleet card shows the relay as reviewing, and nothing is offered,
+	// covered, leased or claimed on it. Purely additive, like busy_elsewhere_v1.
+	capReviewRoundV1 = "review_round_v1"
 	// capFixOnlyReadyV1: the hub honours `fix_only` on a `ready`
 	// (hivecommons/hive#22785). Such a ready is answered with a queued fix-pr
 	// task or task_unavailable "fix_only_no_fix", never with an issue, so a
@@ -196,6 +202,7 @@ func serverCapabilities() []string {
 		capQuotaHoldV1,
 		capLoginHoldV1,
 		capBusyElsewhereV1,
+		capReviewRoundV1,
 		capFixOnlyReadyV1,
 		capEvalTaskV1,
 		capConsoleDiagnosticsV1,
@@ -429,8 +436,8 @@ type ContributorCapabilities struct {
 	// CanUpdateWorkflows reports whether the relay's GitHub token carries the
 	// workflow scope, which pushing a branch that touches .github/workflows/
 	// (or syncing a fork that is behind on such a file) needs (#23930). Nil
-	// means the relay cannot tell, e.g. a fine-grained token. Display-only:
-	// routing never reads it.
+	// means the relay cannot tell, e.g. a fine-grained token. Only the routing
+	// of a fix known to change a workflow file reads it (#28151).
 	CanUpdateWorkflows *bool `json:"can_update_workflows,omitempty"`
 	// Pi readiness is a four-stage, machine-readable declaration (#5039). Auth
 	// deliberately distinguishes configured_unverified from verified: a key or
@@ -799,8 +806,8 @@ func ContributorCanRunTask(caps *ContributorCapabilities, cliBackend string, req
 	if req.IsZero() || caps == nil {
 		return true
 	}
-	// The isolation class (#12200) and the workflow scope (#23930) are display-only: a declaration that carries
-	// only it is still "declared nothing" for the fit decision.
+	// The isolation class (#12200) and the workflow scope (#23930) are no task requirement: a declaration that
+	// carries only them is still "declared nothing" for the fit decision.
 	fit := *caps
 	fit.IsolationClass = ""
 	fit.CanUpdateWorkflows = nil
