@@ -885,7 +885,7 @@ func TestSweepSupersededOpenPRs_DoesNotReapplyNeedsHumanAfterClear(t *testing.T)
 	// repo is "hive" and the GraphQL closer resolves to org/repo.
 	closer := supersessionCloser{Repo: org + "/" + repo, Number: 40, URL: fmt.Sprintf("https://github.com/%s/%s/pull/40", org, repo), MergedAt: time.Date(2026, 10, 10, 11, 40, 0, 0, time.UTC)}
 	event := SupersessionSweepEvent{Repo: repo, Number: 22, Author: "hive-app[bot]", IssueRepo: repo, Issue: 30, CloserPR: 40}
-	const belowL6 = "this hive is below ACMM L6, so the sweep will not close or update PRs automatically. A human should decide whether to close this PR."
+	const belowL6 = "this repository's level in force is below ACMM L6, so the sweep will not close or update PRs automatically. A human should decide whether to close this PR."
 	sameBody := renderSupersessionComment(event, closer, belowL6)
 	staleBody := renderSupersessionComment(event, supersessionCloser{Repo: closer.Repo, Number: 39, URL: "https://github.com/x/y/pull/39"}, belowL6)
 

@@ -122,6 +122,9 @@ func (c *Config) reviewerAdmitted(name string, ac AgentConfig) bool {
 		}
 		return listed[name] || (ac.ReplicaOf != "" && listed[ac.ReplicaOf])
 	}
+	if AgentAdjudicates(name, ac) {
+		return false
+	}
 	// The role is decisive. A configured role that is not the agent's own
 	// name is the only thing consulted: a review role is a reviewer, any
 	// other role is not, and a name, alias or keyword cannot change that.

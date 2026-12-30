@@ -424,7 +424,7 @@
           "Task workflows"
         ],
         "summary": "Resume a failed run",
-        "description": "Continues a failed or cancelled run as a new run (resumed_from), reusing the steps that succeeded and their results. Refused with 409 if the run is active or succeeded, or the workflow changed since. Merger or owner; audited.",
+        "description": "Continues a failed or cancelled run as a new run (resumed_from), reusing the steps that succeeded and their results. An optional {params} object retries with corrected inputs: values replace the previous run's by name, are validated against spec.params exactly as a start's (an unknown or out-of-constraint param is refused with 400), and a succeeded step whose prompt reads a changed param runs again instead of being reused. Refused with 409 if the run is active or succeeded, or the workflow changed since. Merger or owner; params owner-only; audited.",
         "responses": {
           "202": {
             "description": "Resumed run started"
@@ -436,7 +436,7 @@
             "description": "The run cannot be resumed, or the active-run limit is reached"
           },
           "403": {
-            "description": "Merger or owner access required"
+            "description": "Merger or owner access required; params need the owner role"
           }
         }
       }
