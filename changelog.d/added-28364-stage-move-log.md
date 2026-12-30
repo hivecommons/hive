@@ -1,0 +1,1 @@
+- The hive now keeps every stage change of every issue and pull request in `/data/stage-moves/`, for 90 days unless `dashboard.work_flow.stage_history_days` says otherwise. Before, it kept the last 8 per item and dropped them 14 days after the item was last seen (hivecommons/hive#28364).
