@@ -376,25 +376,38 @@ func TestPerRepoMergeUnscanned(t *testing.T) {
 
 // TestCollectPerRepoCoverageKeepsUnscannedReposOnInterruptedWalk drives the
 // real walk into the break: forager measures fresh from codecov, the context
-// ends right after, and buzzsaw — never visited — must still keep its
-// last-good cached figure rather than vanishing for a refresh interval.
+// ends while the next repo (quorum) is probed, and buzzsaw — never visited —
+// must still keep its last-good cached figure rather than vanishing for a
+// refresh interval.
+//
+// The break is ordered, not timed, so no sleep is involved: the walk is
+// single-threaded, so quorum's codecov probe only happens once forager's
+// measurement has fully completed — cancelling there cannot race forager's
+// response read. Every path out of quorum's probe (the aborted request or the
+// 404 both end in "nothing could be read", and quorum has nothing cached)
+// falls through to the pause, which sees the done context and breaks the walk
+// before buzzsaw. Quorum's own row is whichever of unknown/measured the
+// cancelled probe leaves behind and is deliberately not asserted; the promise
+// under test is buzzsaw's kept figure.
 func TestCollectPerRepoCoverageKeepsUnscannedReposOnInterruptedWalk(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	codecov := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/hivecommons/repos/forager" {
+		switch r.URL.Path {
+		case "/hivecommons/repos/forager":
+			_, _ = w.Write([]byte(`{"totals": {"coverage": 91.54}, "updatestamp": "2026-12-29T22:53:42Z"}`))
+		case "/hivecommons/repos/quorum":
+			// Forager's measurement is complete (the walk moved on), so this
+			// is the safe moment to end the context — mid-probe, with the
+			// pause after quorum the point where the walk observes it.
+			cancel()
 			w.WriteHeader(http.StatusNotFound)
-			return
+		case "/hivecommons/repos/buzzsaw":
+			t.Error("buzzsaw was probed: the walk must break at the paused, cancelled context before it")
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusNotFound)
 		}
-		_, _ = w.Write([]byte(`{"totals": {"coverage": 91.54}, "updatestamp": "2026-12-29T22:53:42Z"}`))
-		if f, ok := w.(http.Flusher); ok {
-			f.Flush()
-		}
-		// Let the collector finish reading the response, then end the walk:
-		// the pause after forager's successful measurement sees the done
-		// context and breaks, leaving buzzsaw unscanned.
-		time.Sleep(250 * time.Millisecond)
-		cancel()
 	}))
 	defer codecov.Close()
 
@@ -406,7 +419,7 @@ func TestCollectPerRepoCoverageKeepsUnscannedReposOnInterruptedWalk(t *testing.T
 	mc.scopeMu.Lock()
 	mc.org = "hivecommons"
 	mc.repo = "hive"
-	mc.repos = []string{"forager", "buzzsaw"}
+	mc.repos = []string{"forager", "quorum", "buzzsaw"}
 	mc.scopeMu.Unlock()
 	mc.perRepoCovMu.Lock()
 	mc.perRepoCov = map[string]any{
