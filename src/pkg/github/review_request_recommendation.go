@@ -174,6 +174,12 @@ func (c *Client) handleRecommendationRequest(ctx context.Context, path string, r
 		Note: receipt.Note, At: nowFn().UTC().Format(time.RFC3339)})
 	_ = os.Remove(path)
 	c.reviewRetries.clear(path)
+	// The record is the write this path performs, so it is audited like one:
+	// the same discipline record_verdict's agent_pr_reviewed entry follows
+	// for a review that posts nothing (#9587, hivecommons/hive#28818).
+	c.recordWriteAudit(AuditActionRecommendationRecorded, c.attributionMeta(req.Agent),
+		WriteTarget{Repo: req.Repo, Number: req.Number},
+		"recommendation", receipt.Recommendation)
 	c.logger.Info("review-request watcher: recommendation recorded",
 		slog.String("agent", req.Agent), slog.String("repo", req.Repo),
 		slog.Int("number", req.Number), slog.String("recommendation", receipt.Recommendation))

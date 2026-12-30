@@ -194,14 +194,10 @@ func (s *Server) observeYourTurn(resp *StageTrackerResponse, now time.Time) {
 	}))
 }
 
-// yourTurnRows are the rows of the latest board. It asks for a newer board, but
-// does not wait for one that is being built.
-func (s *Server) yourTurnRows(r *http.Request) []yourTurnRow {
-	return s.yourTurnRowsCtx(r.Context())
-}
-
-// yourTurnRowsCtx is yourTurnRows for a caller with no request: the in-pod
-// adjudicator's kick seam reads the same board a worker's listing does.
+// yourTurnRowsCtx reads the rows of the latest board for a caller with no
+// request: the in-pod adjudicator's kick seam reads the same board a worker's
+// listing does. It asks for a newer board, but does not wait for one that is
+// being built.
 func (s *Server) yourTurnRowsCtx(ctx context.Context) []yourTurnRow {
 	if s.adjudicationLaneDormantReason() != "" {
 		return nil

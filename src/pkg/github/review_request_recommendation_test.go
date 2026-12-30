@@ -44,6 +44,7 @@ func inPodPayload() *RecommendationRequest {
 func TestRecommendationRequestRecorded(t *testing.T) {
 	c := reviewTestClient(t, "http://127.0.0.1:0")
 	dir := withReviewDir(t)
+	recs := captureAudit(c)
 	var gotAgent string
 	var gotReq ReviewRequest
 	c.SetRecommendationRelay(func(ctx context.Context, agent string, req ReviewRequest) (RecommendationReceipt, error) {
@@ -67,6 +68,18 @@ func TestRecommendationRequestRecorded(t *testing.T) {
 	if resp := recommendationResult(t, reqPath); !resp.OK || resp.State != ReviewEventRecommendation ||
 		!strings.Contains(resp.Note, "the owner decides") {
 		t.Fatalf("result = %+v, want ok with the stored recommendation", resp)
+	}
+	// The record is the write this path performs, so it lands in the audit
+	// trail under the recording agent, with the stored recommendation named.
+	rec, ok := findAudit(*recs, AuditActionRecommendationRecorded)
+	if !ok {
+		t.Fatalf("no %s entry among %+v", AuditActionRecommendationRecorded, *recs)
+	}
+	if rec.Repo != "o/r" || rec.Target != 5 || rec.Agent != "adjudicator" {
+		t.Errorf("typed = %q/%d agent %q, want o/r/5 adjudicator", rec.Repo, rec.Target, rec.Agent)
+	}
+	if !strings.Contains(rec.Detail, "recommendation=needs-owner") {
+		t.Errorf("detail %q must name the stored recommendation", rec.Detail)
 	}
 }
 
