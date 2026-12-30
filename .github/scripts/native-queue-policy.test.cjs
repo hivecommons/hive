@@ -281,6 +281,14 @@ function forwardMergeFixture() {
     f.state.seen.push(basehead);
     return { data: { status: f.state.reachable.has(basehead) ? 'behind' : 'diverged' } };
   };
+  // The head commit as repos.getCommit serves it, for the structural
+  // verification the 250-commit REST cap forces onto the carry.
+  f.state.headCommit = { sha: sha(11), parents: [{ sha: sha(300) }, { sha: sha(201) }] };
+  f.github.rest.repos.getCommit = async ({ ref }) => {
+    const commit = f.state.commits.find(c => c.sha === ref) ?? f.state.headCommit;
+    if (!commit || commit.sha !== ref) throw new Error(`getCommit: no such commit ${ref}`);
+    return { data: clone(commit) };
+  };
   const basePaginate = f.github.paginate;
   f.github.paginate = async (method, args) => {
     if (method === 'commits') return clone(f.state.commits);
@@ -311,7 +319,20 @@ test('one commit unreachable from v5 keeps the forward-merge on probot DCO', asy
   }
   const truncated = forwardMergeFixture();
   truncated.state.commits = Array.from({ length: 250 }, (_, i) => ({ sha: sha(1000 + i), parents: [] }));
-  await assert.rejects(evaluate(truncated), /DCO: action_required.*commit list unverifiable/);
+  // At the REST cap the carry is verified structurally: the head's own
+  // parents decide, so the same shape passes without a readable list.
+  assert.match(await evaluate(truncated), /DCO path: prow dco for v5-reachable sync\/v5-to-v6 forward-merge/);
+  const truncatedBadHead = forwardMergeFixture();
+  truncatedBadHead.state.commits = Array.from({ length: 250 }, (_, i) => ({ sha: sha(1000 + i), parents: [] }));
+  truncatedBadHead.state.headCommit = { sha: sha(11), parents: [{ sha: sha(300) }, { sha: sha(202) }] };
+  await assert.rejects(evaluate(truncatedBadHead), /DCO: action_required.*is not a merge of v5 into v6/);
+  const truncatedUnreachable = forwardMergeFixture();
+  truncatedUnreachable.state.commits = Array.from({ length: 250 }, (_, i) => ({ sha: sha(1000 + i), parents: [] }));
+  truncatedUnreachable.state.reachable.delete(`v6...${sha(300)}`);
+  await assert.rejects(evaluate(truncatedUnreachable), /DCO: action_required.*is not a merge of v5 into v6/);
+  const empty = forwardMergeFixture();
+  empty.state.commits = [];
+  await assert.rejects(evaluate(empty), /DCO: action_required.*commit list unverifiable/);
   // Probot DCO succeeding still admits through the unchanged path.
   unreachable.state.runs.get(sha(11)).find(r => r.name === 'DCO').conclusion = 'success';
   assert.match(await evaluate(unreachable), /DCO path: probot DCO \(App 1861\); sync\/v5-to-v6 fallback/);
@@ -406,6 +427,14 @@ function forwardMergeV7Fixture() {
     f.state.seen.push(basehead);
     return { data: { status: f.state.reachable.has(basehead) ? 'behind' : 'diverged' } };
   };
+  // The head commit as repos.getCommit serves it, for the structural
+  // verification the 250-commit REST cap forces onto the carry.
+  f.state.headCommit = { sha: sha(11), parents: [{ sha: sha(300) }, { sha: sha(201) }] };
+  f.github.rest.repos.getCommit = async ({ ref }) => {
+    const commit = f.state.commits.find(c => c.sha === ref) ?? f.state.headCommit;
+    if (!commit || commit.sha !== ref) throw new Error(`getCommit: no such commit ${ref}`);
+    return { data: clone(commit) };
+  };
   const basePaginate = f.github.paginate;
   f.github.paginate = async (method, args) => {
     if (method === 'commits') return clone(f.state.commits);
@@ -455,7 +484,24 @@ test('one commit unreachable from v6 keeps the v6→v7 forward-merge on probot D
   }
   const truncated = forwardMergeV7Fixture();
   truncated.state.commits = Array.from({ length: 250 }, (_, i) => ({ sha: sha(1000 + i), parents: [] }));
-  await assert.rejects(evaluate(truncated), /DCO: action_required.*commit list unverifiable/);
+  // At the REST cap the carry is verified structurally: the head's own
+  // parents decide, so the same shape passes without a readable list. This
+  // is #28430's live shape: a sync pull request open long enough to carry
+  // more than 250 commits.
+  assert.match(await evaluate(truncated),
+    /five existing policy providers succeeded.*DCO path: v6-reachable sync\/v6-to-v7 forward-merge gated by Sign-off survives the squash/);
+  assert.equal(truncated.state.statusReads, 0);
+  const truncatedBadHead = forwardMergeV7Fixture();
+  truncatedBadHead.state.commits = Array.from({ length: 250 }, (_, i) => ({ sha: sha(1000 + i), parents: [] }));
+  truncatedBadHead.state.headCommit = { sha: sha(11), parents: [{ sha: sha(300) }, { sha: sha(202) }] };
+  await assert.rejects(evaluate(truncatedBadHead), /DCO: action_required.*is not a merge of v6 into v7/);
+  const truncatedUnreachable = forwardMergeV7Fixture();
+  truncatedUnreachable.state.commits = Array.from({ length: 250 }, (_, i) => ({ sha: sha(1000 + i), parents: [] }));
+  truncatedUnreachable.state.reachable.delete(`v7...${sha(300)}`);
+  await assert.rejects(evaluate(truncatedUnreachable), /DCO: action_required.*is not a merge of v6 into v7/);
+  const empty = forwardMergeV7Fixture();
+  empty.state.commits = [];
+  await assert.rejects(evaluate(empty), /DCO: action_required.*commit list unverifiable/);
   // A carried history-restoring ours-merge is not on v6, so it falls back too.
   const ours = forwardMergeV7Fixture();
   ours.state.commits.splice(1, 0, { sha: sha(205), parents: [{ sha: sha(300) }, { sha: sha(204) }] });

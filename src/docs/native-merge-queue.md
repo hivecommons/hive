@@ -790,10 +790,10 @@ metadata, not a fabricated last-member PR event.
   branch is exactly `sync/v5-to-v6` in this repository, whose base is `v6`,
   and which was opened by `github-actions[bot]` (the `v6-topup.yml`
   identity). Every PR commit except the head must be reachable from `v5`
-  (compare API `v5...<sha>` is `behind`/`identical`), the head must be the
-  top-up's two-parent merge of `v5` history onto `v6` history, and the list
-  must stay under the REST 250-commit cap. Those commits already passed v5's
-  DCO gate and probot cannot be repaired PR-side, so the latest prow `dco`
+  (compare API `v5...<sha>` is `behind`/`identical`), and the head must be
+  the top-up's two-parent merge of `v5` history onto `v6` history. Those
+  commits already passed v5's DCO gate and probot cannot be repaired
+  PR-side, so the latest prow `dco`
   commit status created by `kubestellar-prow[bot]` must be `success` instead;
   a `dco` status from any other creator is ignored. Any unmet condition falls
   back to requiring probot `DCO`. The check output names the DCO path taken
@@ -802,11 +802,10 @@ metadata, not a fabricated last-member PR event.
   branch is exactly `sync/v6-to-v7` in this repository, whose base is `v7`,
   and which was opened by `github-actions[bot]` (the `v7-sync.yml`
   identity). Every PR commit except the head must be reachable from `v6`,
-  the head must be the sync's two-parent merge of `v6` history onto `v7`
-  history, and the list must stay under the REST 250-commit cap. Those
-  commits already passed v6's DCO gate, and probot cannot be repaired
-  PR-side: the v6 squash merge authors each carried commit with the PR
-  author's account email while the branch commits kept their pushers'
+  and the head must be the sync's two-parent merge of `v6` history onto `v7`
+  history. Those commits already passed v6's DCO gate, and probot cannot be
+  repaired PR-side: the v6 squash merge authors each carried commit with the
+  PR author's account email while the branch commits kept their pushers'
   `Signed-off-by` email forms, so probot's exact-email match stays red on
   every regenerated head while the repository's own account-matching rule
   ([dco-multi-author-signoff.md](dco-multi-author-signoff.md)) judges those
@@ -815,6 +814,18 @@ metadata, not a fabricated last-member PR event.
   squash` check rather than a prow status. Any unmet condition falls back to
   requiring probot `DCO`; the check output names the DCO path taken and, on
   fallback, why.
+- Both exceptions verify the carry commit by commit while the REST commit
+  listing is readable, and structurally once it reaches its 250-entry cap:
+  the REST endpoint stops at 250 commits, and a sync pull request that stays
+  open long enough to carry more than that has a list no branch-side push
+  can shorten (#28430). Past the cap the head's own parents are checked
+  instead — the first parent reachable from the base line, the second from
+  the source line — which implies the same property the per-commit walk
+  proves (a two-parent merge contributes no commits of its own besides
+  itself, so every other commit in the PR's list is base- or
+  source-reachable, and the base-reachable ones are not in the list). Any
+  doubt — a different head shape, a parent that has drifted off its line, an
+  unreadable list — still falls back to requiring probot `DCO`.
 - A forward-merge PR (head `sync/vN-to-vM*` or `topup/*`) must land by merge
   commit. On a group, every member head must already be an ancestor of the
   synthetic head; a squash or rebase queue never contains the PR's own head, so

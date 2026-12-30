@@ -15,6 +15,16 @@ diagnostic, after the App, head and completed status have been checked. A
 changed or unrecognized provider message continues to fail closed as the
 original check conclusion. No diagnostic text supplies passing evidence.
 
+One PR shape no longer reads the provider at all past the cap: the two
+forward-merge exceptions in
+[native-merge-queue.md](../native-merge-queue.md#required-checks-and-provider-boundaries)
+substitute their own evidence for probot `DCO`, and since the structural
+head check landed they keep doing so at 250 commits and above (#28430), so a
+long-lived sync pull request is admitted by its carry's shape rather than
+blocked on the provider's enumeration failure. Every other PR still needs
+the provider's exact-head verdict, and an UNKNOWN on those remains an
+operator investigation.
+
 ## Observed evidence and provider path
 
 Investigation for [#16404](https://github.com/hivecommons/hive/issues/16404):
