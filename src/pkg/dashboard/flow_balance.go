@@ -481,11 +481,11 @@ func flowStages(resp *StageTrackerResponse) autobalance.FlowStages {
 		switch {
 		case row.Checking:
 			out.Checking++
-		case state == askpolicy.StateAsks || state == askpolicy.StateOwnerWait || state == askpolicy.StateParked:
+		case state == askpolicy.StateAsks:
 			out.Person++
 		case state == askpolicy.StateStuck:
 			out.Stuck++
-		case state == askpolicy.StateOutsideWait:
+		case state == askpolicy.StateOutsideWait || state == askpolicy.StateOwnerWait || state == askpolicy.StateParked:
 			out.Outside++
 		case state == askpolicy.StateHeld || state == askpolicy.StateDone:
 		case row.Stage == simpleStageActionable:

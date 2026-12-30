@@ -355,7 +355,7 @@ func TestHealthLineCountsEveryState(t *testing.T) {
 		Resolve(Facts{Kind: KindIssue, WorkerFailed: true}, Tried{StepRedispatch: DefaultRedispatchLimit, StepEscalate: DefaultEscalateLimit}),
 		Resolve(Facts{Kind: KindPR, Held: true}, nil),
 	})
-	if h.Moving != 1 || h.WaitingForYou != 3 || h.WaitingOutside != 1 || h.Stuck != 1 || h.Held != 1 {
+	if h.Moving != 1 || h.WaitingOutside != 2 || h.Stuck != 1 || h.Held != 1 {
 		t.Fatalf("health = %+v", h)
 	}
 	if h.Decisions[AskPRUntrustedAuthor] != 1 || h.Decisions[AskIssueTriage] != 1 || h.OwnerWaits[WaitOwnerOnlyStep] != 1 {
@@ -364,9 +364,15 @@ func TestHealthLineCountsEveryState(t *testing.T) {
 	if len(h.Decisions) != len(AskKinds) {
 		t.Fatalf("every decision kind must be present, got %v", h.Decisions)
 	}
-	const want = "Moving 1 · Waiting for you 3 (outside contributor 1, triage 1, only you can do 1) · Waiting on something else 1 · Stuck 1"
+	const want = "Your turn 0 · Moving 1 · Waiting on something else 2 · Stuck 1"
 	if h.Line != want {
 		t.Fatalf("line = %q\nwant   %q", h.Line, want)
+	}
+	h.NoteYourTurn(2)
+	h.NoteChecking(3)
+	const next = "Your turn 2 · Moving 4 · Waiting on something else 2 · Stuck 1"
+	if h.Line != next || h.YourTurn != 2 {
+		t.Fatalf("line = %q\nwant   %q", h.Line, next)
 	}
 }
 

@@ -3,6 +3,7 @@ package dashboard
 import (
 	"encoding/json"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -170,6 +171,13 @@ type StageTrackerMergedSummary struct {
 	// VelocityWindowMinutes is the width of that rolling window (60), so
 	// a reader's tooltip can say "trailing 60 min" without hard-coding it.
 	VelocityWindowMinutes int `json:"velocity_window_minutes,omitempty"`
+	// VelocityDayPerHour is the average merges per hour over the past
+	// VelocityDayHours hours, beside the last-hour rate that jumps around
+	// (hivecommons/hive#28903). Nil when the payload predates it.
+	VelocityDayPerHour *float64 `json:"velocity_day_per_hour,omitempty"`
+	// VelocityDayHours is the hours that average covers: 24, or fewer while
+	// the ledger holds less than 24 hours of merges, never under 1.
+	VelocityDayHours int `json:"velocity_day_hours,omitempty"`
 	// MergedPerWeek is the projected merges per week, derived from
 	// VelocityPerHour * 168. Nil when velocity is absent (older hive);
 	// 0.0 when velocity is a genuine zero. Omitted when nil.
@@ -211,6 +219,16 @@ func mergedLedgerVelocity(entries []MergedLedgerEntry, now time.Time, window tim
 		merges++
 	}
 	return float64(merges) / window.Hours()
+}
+
+// mergedLedgerDayHours is the hours the 24-hour average covers: the span the
+// ledger has recorded (its oldest entry to now) rounded up, between 1 and 24.
+func mergedLedgerDayHours(entries []MergedLedgerEntry, now time.Time) int {
+	if len(entries) == 0 {
+		return 1
+	}
+	span := now.Sub(entries[0].MergedAt)
+	return min(max(int(math.Ceil(span.Hours())), 1), 24)
 }
 
 // mergedLedgerProjections computes the weekly and yearly merge projections
@@ -499,6 +517,9 @@ func (l *MergedLedger) Summary(now time.Time, loc *time.Location) StageTrackerMe
 	out.AllTime = l.allTime
 	vel := mergedLedgerVelocity(l.entries, now, mergedLedgerVelocityWindow)
 	out.VelocityPerHour = &vel
+	out.VelocityDayHours = mergedLedgerDayHours(l.entries, now)
+	day := mergedLedgerVelocity(l.entries, now, time.Duration(out.VelocityDayHours)*time.Hour)
+	out.VelocityDayPerHour = &day
 	// Projections from the same velocity helper — nil when velocity is absent
 	// (but here velocity is always a float64, so we always have projections;
 	// the nil case is handled by the widget when the field is omitted).

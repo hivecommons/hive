@@ -584,6 +584,13 @@
       const velocityWindow = Math.max(1, Math.floor(Number(server.velocity_window_minutes) || 60));
       const velocityText = velocity == null ? '' : velocity.toFixed(1) + '/hr';
       const velocityTip = 'Merges per hour · trailing ' + velocityWindow + ' min';
+      // The 24-hour average beside it (hivecommons/hive#28903): it does not
+      // jump around. Before 24 hours of merges are recorded it covers the
+      // hours there are, and says so.
+      const dayVel = server.velocity_day_per_hour == null || !Number.isFinite(Number(server.velocity_day_per_hour)) ? null : Math.max(0, Number(server.velocity_day_per_hour));
+      const dayHours = Math.min(24, Math.max(1, Math.floor(Number(server.velocity_day_hours) || 24)));
+      const velocityDayText = dayVel == null ? '' : dayVel.toFixed(1) + '/hr avg ' + dayHours + ' h';
+      const velocityDayTip = dayVel == null ? '' : 'Average merges per hour · ' + (dayHours < 24 ? 'the past ' + dayHours + ' h (fewer than 24 h of merges recorded so far)' : 'the past 24 h') + '. The figure beside it counts only the last ' + velocityWindow + ' min.';
       // Projections: week = velocity * 168, year = velocity * 8760.
       // Format: a measured zero is the integer "0" (0/wk, 0/yr) the way the
       // velocity keeps its "0.0/hr"; one decimal under 10, rounded integers
@@ -599,10 +606,10 @@
       const projectionTip = 'Projected from the trailing ' + velocityWindow + ' min merge rate';
       const projectionWeekTip = projectionWeekText ? projectionWeekText + ' · ' + projectionTip : '';
       const projectionYearTip = projectionYearText ? projectionYearText + ' · ' + projectionTip : '';
-      const velocityHead = velocity == null ? '' : `\n${velocityText} · ${velocityTip}`;
+      const velocityHead = (velocity == null ? '' : `\n${velocityText} · ${velocityTip}`) + (dayVel == null ? '' : `\n${velocityDayText} · ${velocityDayTip}`);
       const head = `Merged: ${count} all time\n${sub}${server.tz ? ' (' + server.tz + ')' : ''}${velocityHead}`;
       const title = (lines.length ? head + '\n' + lines.join('\n') : head) + '\nClick for the recent list';
-      return { count, today, week, sub, title, recent, allTime: server.all_time, total30d: server.total_30d + local.length, tz: server.tz, velocity, velocityText, velocityTip, velocityWindow, projectionWeekText, projectionYearText, projectionWeekTip, projectionYearTip, velocitySeries: server.velocity_series || null };
+      return { count, today, week, sub, title, recent, allTime: server.all_time, total30d: server.total_30d + local.length, tz: server.tz, velocity, velocityText, velocityTip, velocityWindow, velocityDayText, velocityDayTip, projectionWeekText, projectionYearText, projectionWeekTip, projectionYearTip, velocitySeries: server.velocity_series || null };
     }
     // Pure: who merged, for a list line — the hive, a login, or nothing known.
     function stageTrackerMergedByText(by) {
@@ -962,6 +969,15 @@
         if (vel.title !== txt.velocityTip) vel.title = txt.velocityTip;
         const velLabel = txt.velocity == null ? '' : txt.velocityText + ' · ' + txt.velocityTip;
         if (vel.getAttribute('aria-label') !== velLabel) vel.setAttribute('aria-label', velLabel);
+      }
+      const velDay = chip.querySelector('.ham-merged-vel-day');
+      if (velDay) {
+        const dayText = txt.velocityDayText || '';
+        if (velDay.textContent !== dayText) velDay.textContent = dayText;
+        if (velDay.hidden !== !dayText) velDay.hidden = !dayText;
+        if (velDay.title !== txt.velocityDayTip) velDay.title = txt.velocityDayTip || '';
+        const dayLabel = dayText ? dayText + ' · ' + txt.velocityDayTip : '';
+        if (velDay.getAttribute('aria-label') !== dayLabel) velDay.setAttribute('aria-label', dayLabel);
       }
       // Projections: week/year extrapolations from the hourly velocity.
       // Hidden when velocity is null (older hive), shown (including 0) when velocity is present.

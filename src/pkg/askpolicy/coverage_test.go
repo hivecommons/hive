@@ -97,8 +97,8 @@ func TestOutcomeFiltersAndGrants(t *testing.T) {
 	for _, tc := range []struct {
 		o      Outcome
 		filter string
-	}{{moving, FilterMoving}, {asks, FilterWaitingForYou}, {outside, FilterWaitingOutside}, {stuck, FilterStuck}} {
-		for _, f := range []string{FilterMoving, FilterWaitingForYou, FilterWaitingOutside, FilterStuck, "nothing"} {
+	}{{moving, FilterMoving}, {asks, ""}, {outside, FilterWaitingOutside}, {stuck, FilterStuck}} {
+		for _, f := range []string{FilterMoving, FilterWaitingOutside, FilterStuck, "nothing"} {
 			if got := tc.o.Filter(f); got != (f == tc.filter) {
 				t.Errorf("outcome %q under filter %q = %v", tc.o.State, f, got)
 			}
@@ -130,13 +130,13 @@ func TestOutcomeFiltersAndGrants(t *testing.T) {
 	}
 }
 
-func TestParkedIsCountedAsWaitingForYou(t *testing.T) {
+func TestParkedIsCountedAsWaitingOnSomethingElse(t *testing.T) {
 	h := Summarise([]Outcome{{State: StateParked}, Resolve(readyPR(TrustHive), nil)})
-	if h.Parked != 1 || h.WaitingForYou != 1 || h.Moving != 1 || !strings.Contains(h.Line, "still parked 1") {
+	if h.Parked != 1 || h.WaitingOutside != 1 || h.Moving != 1 || strings.Contains(h.Line, "Waiting for you") {
 		t.Fatalf("health = %+v", h)
 	}
-	if !(Outcome{State: StateParked}).Filter(FilterWaitingForYou) {
-		t.Fatal("a parked row is in the waiting-for-you filter")
+	if !(Outcome{State: StateParked}).Filter(FilterWaitingOutside) {
+		t.Fatal("a parked row is in the waiting-on-something-else filter")
 	}
 	ctx := WithIntent(context.Background(), Intent{Producer: "p", Facts: Facts{Kind: KindIssue}})
 	if got, ok := IntentFrom(ctx); !ok || got.Producer != "p" {

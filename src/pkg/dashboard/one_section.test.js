@@ -542,9 +542,9 @@ test('the section on screen does not wait behind two requests that hang', async 
 
 test('Overview: the health line and what waits, and no grid of sections', async () => {
   const p = await open();
-  p.tracker = { health: { moving: 4, waiting_for_you: 1, stuck: 2 }, your_turn: { count: 7, items: Array.from({ length: 7 }, (_, i) => ({ repo: 'o/hive', number: i + 1, kind: 'triage' })) }, items: [{ repo: 'o/hive', number: 1, url: 'https://github.com/o/hive/issues/1', simple: { stage: 'Review' } }, { repo: 'o/hive', number: 2, simple: { stage: 'CI' } }] };
+  p.tracker = { health: { moving: 4, your_turn: 7, stuck: 2 }, your_turn: { count: 7, items: Array.from({ length: 7 }, (_, i) => ({ repo: 'o/hive', number: i + 1, kind: 'triage' })) }, items: [{ repo: 'o/hive', number: 1, url: 'https://github.com/o/hive/issues/1', simple: { stage: 'Review' } }, { repo: 'o/hive', number: 2, simple: { stage: 'CI' } }] };
   p.overview();
-  assert.match(p.$('one-overview-health').textContent, /4 moving1 waiting for you0 waiting on something else2 stuck/);
+  assert.match(p.$('one-overview-health').textContent, /7 your turn4 moving0 waiting on something else2 stuck/);
   assert.equal(p.document.querySelectorAll('#one-overview-waiting li').length, 5, 'no long lists');
   assert.match(p.$('one-overview-waiting').textContent, /Show all 7/);
   assert.equal(p.document.querySelector('#one-overview-waiting a').getAttribute('href'), 'https://github.com/o/hive/issues/1');

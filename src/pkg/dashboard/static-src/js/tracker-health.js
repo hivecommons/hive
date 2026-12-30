@@ -3,24 +3,18 @@
     // counts it from the same answer each row is drawn from (`health` on the
     // tracker payload, `simple.outcome` on a row), so this file counts
     // nothing: it words the line, and each count filters the table.
-    const STAGE_TRACKER_HEALTH_ASK_WORDS = [
-      ['pr-security', 'security'],
-      ['pr-untrusted-author', 'outside contributor'],
-      ['issue-triage', 'triage'],
-      ['issue-choice', 'choice'],
-      ['pr-hive-may-not-merge', 'merge is yours'],
-    ];
-
     // Whether a row belongs to one of the health counts.
     function stageTrackerHealthMatch(item, filter) {
       const simple = item && item.simple;
       const o = simple && simple.outcome;
-      if (filter === 'checking') return !!(simple && simple.checking);
+      // Rows the hive is still checking count under Moving (hivecommons/hive#28903).
+      if (filter === 'moving' && simple && simple.checking) return true;
       if (!o) return false;
       switch (filter) {
         case 'moving': return o.state === 'moving';
-        case 'waiting-for-you': return o.state === 'asks' || o.state === 'waiting-for-you' || o.state === 'parked';
-        case 'waiting-outside': return o.state === 'waiting-outside';
+        // A row that asks nothing but waits outside the hive, or on a release
+        // on GitHub, is waiting on something else.
+        case 'waiting-outside': return o.state === 'waiting-outside' || o.state === 'waiting-for-you' || o.state === 'parked';
         case 'stuck': return o.state === 'stuck';
       }
       return false;
@@ -31,23 +25,17 @@
       const n = v => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
       const part = (filter, label, count, extra, attention) =>
         `<button type="button" class="ham-health__part${attention && count ? ' ham-health__part--attention' : ''}" data-ux-tier="beginner" data-action="hamFilter" data-arg0="health" data-arg1="${filter}" aria-pressed="${active === filter ? 'true' : 'false'}" title="Show only these rows; press again to show all">${label} ${count}${extra}</button>`;
-      const decisions = h.decisions || {};
-      const kinds = STAGE_TRACKER_HEALTH_ASK_WORDS.filter(k => n(decisions[k[0]]) > 0).map(k => k[1] + ' ' + n(decisions[k[0]]));
-      let ownerOnly = 0;
-      Object.keys(h.owner_waits || {}).forEach(k => { ownerOnly += n(h.owner_waits[k]); });
-      if (ownerOnly) kinds.push('only you can do ' + ownerOnly);
-      if (n(h.parked)) kinds.push('still parked ' + n(h.parked));
-      const breakdown = kinds.length ? ' (' + kinds.join(', ') + ')' : '';
       const sep = '<span class="ham-health__sep" aria-hidden="true">·</span>';
+      // "Your turn" is the button's own count and filter (hivecommons/hive#28903).
+      const yours = typeof stageTrackerYourTurn === 'function' ? stageTrackerYourTurn(_stageTracker).count : null;
+      const yourN = yours == null ? n(h.your_turn) : yours;
+      const yourOn = typeof _stageTrackerFilter === 'object' && _stageTrackerFilter && _stageTrackerFilter.waitingOnYou;
       const parts = [
+        `<button type="button" class="ham-health__part" data-ux-tier="beginner" data-action="hamFilter" data-arg0="waitingOnYou" data-arg1="toggle" aria-pressed="${yourOn ? 'true' : 'false'}" title="Show only the rows waiting for your decision (the same list as the Your turn button); press again to show all">Your turn ${yourN}</button>`,
         part('moving', 'Moving', n(h.moving), '', false),
-        part('waiting-for-you', 'Waiting for you', n(h.waiting_for_you), breakdown, false),
         part('waiting-outside', 'Waiting on something else', n(h.waiting_outside), '', false),
         part('stuck', 'Stuck', n(h.stuck), '', true),
       ];
-      // Rows the hive is still checking say so when there are any
-      // (hivecommons/hive#27710): nothing shown may be out of date.
-      if (n(h.checking)) parts.push(part('checking', 'Checking', n(h.checking), '', false));
       // Pull requests workers keep failing on (hivecommons/hive#28269). They are
       // in the counts above too, so this one filters nothing.
       if (n(h.failing)) parts.push('<span class="ham-health__part" title="Workers keep trying these and have not got them through. Each row\'s history lists the attempts.">' + n(h.failing) + (n(h.failing) === 1 ? ' PR' : ' PRs') + ' failing for over ' + n(h.failing_over_hours) + ' h</span>');

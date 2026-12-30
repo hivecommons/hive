@@ -654,6 +654,8 @@ func stageTrackerCountBeyondDecisions(resp *StageTrackerResponse) {
 		waits += n
 	}
 	resp.WaitingOnHuman.OwnerWaits, resp.WaitingOnHuman.Stuck = waits, resp.Health.Stuck
+	// The line's "Your turn" is the button's own count (hivecommons/hive#28903).
+	resp.Health.NoteYourTurn(resp.WaitingOnHuman.Count)
 	if resp.YourTurn != nil {
 		resp.YourTurn.OwnerWaits, resp.YourTurn.Stuck = waits, resp.Health.Stuck
 	}

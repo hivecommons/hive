@@ -628,9 +628,10 @@
     function oneSectionHealthHtml(h) {
       if (!h) return '';
       const part = (filter, word, n, warn) => '<button type="button" class="one-health-part' + (warn && n ? ' one-health-part--attention' : '') + '" data-ux-tier="beginner" data-action="oneSectionHealth" data-arg0="' + filter + '"><b>' + (Number(n) || 0) + '</b> ' + word + '</button>';
-      return part('moving', 'moving', h.moving) + part('waiting-for-you', 'waiting for you', h.waiting_for_you) + part('waiting-outside', 'waiting on something else', h.waiting_outside) + part('stuck', 'stuck', h.stuck, true);
+      return part('your-turn', 'your turn', h.your_turn) + part('moving', 'moving', h.moving) + part('waiting-outside', 'waiting on something else', h.waiting_outside) + part('stuck', 'stuck', h.stuck, true);
     }
     function oneSectionHealth(filter) {
+      if (filter === 'your-turn') { showYourTurn('all'); return; }
       ocNavigate(ONE_SECTION_MONITOR);
       if (_onePage === ONE_SECTION_MONITOR && String(_stageTrackerFilter.health || '') !== filter) hamFilter('health', filter);
     }

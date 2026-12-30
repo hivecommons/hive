@@ -138,7 +138,7 @@ func TestApplyAskPolicyCountsAndSummarises(t *testing.T) {
 	if !resp.Items[1].Simple.NeedsDecision || len(resp.Items[1].Simple.Surface.Buttons) != 2 {
 		t.Fatalf("the triage row lost its ask: %+v", *resp.Items[1].Simple)
 	}
-	if resp.Health == nil || resp.Health.Moving != 1 || resp.Health.WaitingForYou != 1 || resp.Health.Decisions[askpolicy.AskIssueTriage] != 1 {
+	if resp.Health == nil || resp.Health.Moving != 1 || resp.Health.WaitingOutside != 0 || resp.Health.Decisions[askpolicy.AskIssueTriage] != 1 {
 		t.Fatalf("health = %+v", resp.Health)
 	}
 
