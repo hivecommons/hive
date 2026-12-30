@@ -137,6 +137,10 @@ type TrainPullRequestPolicy struct {
 	// MemberWait bounds the wait for a member whose own checks are running
 	// again; past it the member leaves and the train is rebuilt.
 	MemberWait time.Duration
+	// PartnerWait bounds how long a ready pull request stands in line for a
+	// train that has no second one to carry; past it it goes alone. Zero
+	// puts nobody in line.
+	PartnerWait time.Duration
 }
 
 // DefaultTrainPullRequestMemberWait is the wait for a member's own
@@ -258,6 +262,9 @@ type trainPRState struct {
 	// in, until the labels are taken off after their lanes stopped
 	// (releaseTrainHoldLabels).
 	holdLabelled map[string]bool
+	// line maps owner/repo#number to its place in the line for a train
+	// (automerge_train_line.go).
+	line map[string]trainLinePlace
 }
 
 func (c *Engine) trainPRPolicy() TrainPullRequestPolicy {
@@ -639,8 +646,9 @@ func (c *Engine) routeTrainPullRequest(ctx context.Context, pr *gh.PullRequest) 
 	g, ok := plan.group(pr.GetNumber())
 	if !ok {
 		// A pull request in no train must not merge under an open train
-		// pull request either; with none open it merges as before.
-		return "", nil
+		// pull request either. With none open it is ready and alone: it
+		// waits partner_wait for a second one, then merges as before.
+		return c.trainLineWaits(plan.owner, plan.repo, pr), nil
 	}
 	if pr.GetNumber() != g.Front() {
 		// A sibling never builds: it parks behind the front (or behind an
@@ -654,9 +662,10 @@ func (c *Engine) routeTrainPullRequest(ctx context.Context, pr *gh.PullRequest) 
 	}
 	batch := c.trainPRBatch(g, c.trainPRPolicy().batchSize(), nil)
 	if len(batch) < 2 {
-		// A train of one, or nothing ready behind the front: the
+		// A train of one, or nothing ready behind the front: it waits
+		// partner_wait for a second one (hivecommons/hive#28920), then the
 		// ordinary drain is cheaper than a pull request.
-		return "", nil
+		return c.trainLineWaits(plan.owner, plan.repo, pr), nil
 	}
 	s, err := c.trainPRBuild(ctx, plan, g, batch, 1, false)
 	if err != nil {

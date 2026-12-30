@@ -74,6 +74,9 @@ var clientSetterAllowlist = map[string]string{
 		"the merge relay runs on (the relay's watcher both raises and revalidates the " +
 		"merge-queue-required banner), and every rebuilt client re-arms the relays (armRequestRelays), " +
 		"so the check is reinstalled with them",
+	"SetTrainAdmission": "owned by the request-relay supervisor, like SetMergeRequestPolicyGate: " +
+		"startRequestRelays installs the merge engine's train admission on whichever client the relays " +
+		"run on, and every rebuilt client re-arms the relays (armRequestRelays) (#28920)",
 	"SetMergeTrainLandGate": "owned by the request-relay supervisor, like SetMergeRequestPolicyGate: " +
 		"startRequestRelays installs the merge train's last tested-tree check on whichever client " +
 		"the merge relay runs on, and every rebuilt client re-arms the relays (armRequestRelays), " +

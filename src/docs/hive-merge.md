@@ -2903,6 +2903,28 @@ use the train pull request. Setting `auto_merge.train_pull_request` off
 restores the one-front-at-a-time drain; an open train pull request is
 closed with a comment that says so.
 
+**Standing in line.** On a base the hive lands with trains, a ready pull request
+is not handed to another merger. The hive's labelling pass (the one that writes
+`lgtm` and `approved` for a pull request it finds ready) puts it in line
+instead, with the `lands-with-merge-train` label. An approval through the
+dashboard puts it in line first and is written after that, so its labels merge
+nothing on their own ([#28920](https://github.com/hivecommons/hive/issues/28920)).
+
+- With a second ready pull request the lanes build a train. A lone one waits
+  `partner_wait` (default 10 minutes, counted from when the hive reads its checks
+  green, and standing still while a train is open), then leaves the line and
+  merges alone.
+- Not put in line: a fork, a pull request a person must merge (a hold,
+  `needs-human`, a human-merge path, an oversize label), one the hive may not
+  label, and one that may merge beside the open train. They keep the path they
+  have without trains.
+- When a person writes `lgtm` and `approved` on the forge, the hive puts the pull
+  request in line as soon as the event arrives. Tide may be faster; then it
+  merges alone. The board's hover says when a row stands in line.
+
+The line is the hive's own and needs no queue on the forge. The label matters
+only where another merger acts on labels.
+
 **What may merge beside an open train.** A pull request that shares no file
 with the train and changes no build, dependency or workflow file. The merge
 lanes and the merge relay apply the same rule; any other pull request waits
@@ -2966,8 +2988,9 @@ landing would void the proof), exactly as they wait behind a front today.
 | `auto_merge.train_pull_request.proof_ttl` | `90m` | How long a train pull request may wait for its checks. |
 | `auto_merge.train_pull_request.check_every` | `3m` | How often an open train pull request is re-read. |
 | `auto_merge.train_pull_request.member_wait` | `10m` | How long an open train waits for a member whose own checks are running again, before it is rebuilt without that member. |
+| `auto_merge.train_pull_request.partner_wait` | `10m` | How long a ready pull request waits in line for a second one, before it merges alone. The wait stands still while a train is open. |
 
-**Turning it on.** The eight settings can be changed without editing
+**Turning it on.** The nine settings can be changed without editing
 `hive.yaml` ([#26688](https://github.com/hivecommons/hive/issues/26688)): on
 the dashboard under **Settings → Features → Auto-merge → Merge train → Train
 pull request**, or through the owner-only settings API. The toggle reads

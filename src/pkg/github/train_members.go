@@ -408,3 +408,22 @@ func (c *Client) TrainLandsBase(repo, base string) bool {
 	live := c.TrainLive(repo, base)
 	return live.Reported && !live.Stale && (live.Served || live.Train > 0)
 }
+
+// SetTrainAdmission installs the merge engine's answer to "put this approved
+// pull request in line for a merge train" (automerge.Engine.AdmitApprovedToTrain).
+// True means it stands in line and wears TrainTideHoldLabel; nil or false keeps
+// the ordinary path. Call it before the relays start, like
+// SetMergeRequestPolicyGate.
+func (c *Client) SetTrainAdmission(admit func(ctx context.Context, repo string, number int) bool) {
+	if c != nil {
+		c.trainAdmission = admit
+	}
+}
+
+// AdmitToTrain puts an approved pull request in line for a merge train where
+// the hive lands its base with trains, and reports whether it did. An approval
+// asks before it writes a label or a command another merger acts on
+// (hivecommons/hive#28920).
+func (c *Client) AdmitToTrain(ctx context.Context, repo string, number int) bool {
+	return c != nil && c.trainAdmission != nil && c.trainAdmission(ctx, repo, number)
+}

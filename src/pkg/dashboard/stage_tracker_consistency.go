@@ -888,6 +888,9 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 		case !it.trainsDisabled && (stageTrackerWaitsForTrainSlot(it) || stageTrackerHoldsRefreshSlot(it)):
 			out.Fact = simpleFactTrainSlot
 		}
+		if out.Why == "" && out.Stage == simpleStageMerge && it.TrainBatch == 0 && stageTrackerInTrainLine(it.Labels) {
+			out.Why = simpleWhyTrainLine
+		}
 	}
 
 	// A row the early-stage rule moved or answered already says what came of
