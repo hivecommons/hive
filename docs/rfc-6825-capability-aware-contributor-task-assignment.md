@@ -78,7 +78,7 @@ The new capability is therefore task-specific matching between an offered config
 
 ## Inspiration and credit
 
-This proposal was inspired by Hanthor's [`roles/hive_ops`](https://github.com/hanthor/dotfiles/tree/master/roles/hive_ops) and the operating experience captured in [#3958](https://github.com/hivecommons/hive/issues/3958) and [#5698](https://github.com/hivecommons/hive/issues/5698).
+This proposal was inspired by Hanthor's [`roles/hive_ops`](https://github.com/hanthor/dotfiles/tree/67f13e153b590362b3b49bc57ab8c4b249293f5f/roles/hive_ops) and the operating experience captured in [#3958](https://github.com/hivecommons/hive/issues/3958) and [#5698](https://github.com/hivecommons/hive/issues/5698).
 
 His [`hive-tiers.sh`](https://github.com/hanthor/dotfiles/blob/67f13e153b590362b3b49bc57ab8c4b249293f5f/roles/hive_ops/files/bin/hive-tiers.sh) implements an Artificial Analysis Agentic Index mapping:
 
@@ -88,7 +88,7 @@ Agentic Index >= 40  -> T2
 Agentic Index < 40   -> T3
 ```
 
-The script retains its previous tier cache on refresh failure. The [rotation script](https://github.com/hanthor/dotfiles/blob/master/roles/hive_ops/files/bin/hive-rotate.sh) uses a built-in table when the cache is missing or too old, and the [timer](https://github.com/hanthor/dotfiles/blob/master/roles/hive_ops/files/systemd/hive-tiers.timer) schedules weekly refreshes.
+The script retains its previous tier cache on refresh failure. The [rotation script](https://github.com/hanthor/dotfiles/blob/67f13e153b590362b3b49bc57ab8c4b249293f5f/roles/hive_ops/files/bin/hive-rotate.sh) uses a built-in table when the cache is missing or too old, and the [timer](https://github.com/hanthor/dotfiles/blob/67f13e153b590362b3b49bc57ab8c4b249293f5f/roles/hive_ops/files/systemd/hive-tiers.timer) schedules weekly refreshes.
 
 An important qualification: in [#5698](https://github.com/hivecommons/hive/issues/5698), Hanthor reported that the refresher had not successfully run in his fleet because its API key was unset. The reference demonstrates the refresh and fallback design; it should not be cited as evidence that automatic benchmark tiering has already improved contributor outcomes.
 

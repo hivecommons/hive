@@ -71,6 +71,12 @@ func (c *Client) WorkflowModelFor(repo string) *workflowmodel.Profile {
 	return p
 }
 
+// WorkflowStopped reports whether repo is bound to a workflow that cannot be
+// used, so none of its items may be handed out under another one.
+func (c *Client) WorkflowStopped(repo string) bool {
+	return c.WorkflowModelFor(repo).Stopped() != ""
+}
+
 // WorkflowDispatchForIssue reports whether the bound model hands the
 // issue's current state to an agent profile. Pure over the enumerated
 // issue: no forge call.

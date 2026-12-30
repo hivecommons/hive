@@ -29,14 +29,8 @@ import (
 const (
 	proxyListenPort        = 18443
 	InferenceTranslatePort = 18444
-	modeFilePrefix         = "/tmp/.hive-mode-"
-	// capsFilePrefix holds the per-agent ORTHOGONAL capability set (#4492) — the
-	// tokens agent.AgentCapabilities.String() writes. Deliberately a SECOND file
-	// rather than a richer format in the mode file: bin/gh-wrapper.sh reads
-	// /tmp/.hive-mode-<agent> under `set -e` and expects a bare mode string, so
-	// changing that content would break every gh call on every hive.
-	// A missing or empty file means no capabilities, which is the default.
-	capsFilePrefix         = "/tmp/.hive-caps-"
+	// The per-agent mode and capability files are agent.ModeFilePath /
+	// agent.CapsFilePath (shared with their writer in crux/agent).
 	maxViolationLog        = 1000
 	maxGitHubWriteBodyScan = 2 << 20
 
@@ -358,6 +352,11 @@ type GitHubProxy struct {
 	// Test seams only; production leaves them nil.
 	connectTunnelDial func(hostport string) (net.Conn, error)
 	interceptDial     func(hostport, serverName string, timeout time.Duration) (net.Conn, error)
+
+	// chainedResolve, when set, overrides name resolution for the chained-leg
+	// destination guard (chained_destination_guard.go). Test seam only;
+	// production leaves it nil and the process resolver is used.
+	chainedResolve chainedDestinationResolver
 
 	// upstream, when set, names the hosts whose upstream leg is chained
 	// through a corporate HTTP forward proxy (SetUpstreamProxy). nil keeps

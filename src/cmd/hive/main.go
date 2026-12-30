@@ -8307,6 +8307,7 @@ func persistStateWithPaths(agentMgr crux.Runtime, gov *governor.Governor, cfg *c
 					Timestamp: kr.Timestamp,
 					Agent:     kr.Agent,
 					Snippet:   kr.Snippet,
+					Source:    kr.Source,
 				}
 			}
 		}

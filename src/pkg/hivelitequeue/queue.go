@@ -52,24 +52,19 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/issueclaim"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 const (
 	// ActionableLabel puts an issue in hive-lite's pool. It is the only
 	// label hive-lite's lease can take.
 	ActionableLabel = "hive-lite/actionable"
-	// StageActionableLabel is the full hive's name for the same state.
-	StageActionableLabel = "stage/010-actionable"
-	// StageClaimedLabel marks an issue another contributor already holds.
-	StageClaimedLabel = "stage/020-claimed"
-	// StageNeedsHumanLabel parks an issue for a person.
-	StageNeedsHumanLabel = "stage/090-needs-human"
 	// NeedsHumanLabel is the plain form of StageNeedsHumanLabel.
 	NeedsHumanLabel = "needs-human"
 	// ClaimedByPrefix opens the hive/claimed-by-<kind> labels.
 	ClaimedByPrefix = "hive/claimed-by-"
 	// StagePrefix opens every stage label.
-	StagePrefix = "stage/"
+	StagePrefix = stagelabels.Prefix
 	// HoldLabelPrefix opens the full hive's hive-scoped hold labels,
 	// hive-pause/<hive-id> (github.HiveHoldLabelPrefix).
 	HoldLabelPrefix = "hive-pause/"
@@ -94,6 +89,23 @@ const (
 	HiveMarkerTTL = issueclaim.DefaultTTL
 )
 
+// The full hive's stage labels hive-lite reads, derived from the stage table
+// (pkg/stagelabels owns the family; the consumer contract test pins the
+// derivation). They are vars, not consts, because the spelling is a function
+// of the table.
+var (
+	// StageActionableLabel is the full hive's name for the same state.
+	StageActionableLabel = stagelabels.Actionable.Label()
+	// StageClaimedLabel marks an issue another contributor already holds.
+	StageClaimedLabel = stagelabels.Claimed.Label()
+	// StageNeedsHumanLabel parks an issue for a person: stage/090, spelled
+	// `stage/090-ready-for-human-merge` since the stage table renamed it (the
+	// retired `stage/090-needs-human` spelling still parks an issue too —
+	// labelExclusion reads it through stagelabels.StageOfLabel, which knows
+	// the Renames entry).
+	StageNeedsHumanLabel = stagelabels.ReadyForHumanMerge.Label()
+)
+
 // holdLabels are the full hive's hold labels (github.HoldLabels), matched
 // exactly: `threshold-tuning` is not a hold.
 var holdLabels = map[string]bool{"hold": true, "on-hold": true, "hold/review": true}
@@ -102,7 +114,7 @@ var holdLabels = map[string]bool{"hold": true, "on-hold": true, "hold/review": t
 const (
 	ExcludeNotPooled    = "not-pooled"     // no hive-lite/actionable label
 	ExcludeHold         = "hold"           // a hold, on-hold, hold/review, do-not-merge/ or hive-pause/ label
-	ExcludeNeedsHuman   = "needs-human"    // needs-human or stage/090-needs-human
+	ExcludeNeedsHuman   = "needs-human"    // needs-human or the stage/090 park (current or retired spelling)
 	ExcludeClaimedLabel = "claimed-label"  // stage/020-claimed or hive/claimed-by-*
 	ExcludeStage        = "stage-advanced" // any stage label other than 010: the state machine moved on
 	ExcludeClaimed      = "claimed"        // a live claim marker or an assignee
@@ -221,7 +233,7 @@ func labelExclusion(labels []string) (reason, detail string) {
 		switch {
 		case isHoldLabel(low):
 			return ExcludeHold, l
-		case low == NeedsHumanLabel || low == StageNeedsHumanLabel:
+		case low == NeedsHumanLabel || isStageNeedsHuman(low):
 			needsHuman = l
 		case low == StageClaimedLabel || strings.HasPrefix(low, ClaimedByPrefix):
 			claimed = l
@@ -240,6 +252,14 @@ func labelExclusion(labels []string) (reason, detail string) {
 	return "", ""
 }
 
+// isStageNeedsHuman reports whether low spells the stage/090 park, current or
+// retired: stagelabels.StageOfLabel reads the Renames entry, so an issue
+// wearing the retired spelling still parks for a person.
+func isStageNeedsHuman(low string) bool {
+	s, ok := stagelabels.StageOfLabel(low)
+	return ok && s == stagelabels.ReadyForHumanMerge
+}
+
 // isHoldLabel mirrors github.HasHoldLabel's rules for the labels this
 // package meets: the hold label set, prow's do-not-merge/ labels and the
 // hive-scoped hive-pause/<hive-id> label, while a hive/<id> provenance
@@ -249,7 +269,7 @@ func isHoldLabel(low string) bool {
 	if strings.HasPrefix(low, ProvenanceLabelPrefix) {
 		return false
 	}
-	return holdLabels[low] || strings.HasPrefix(low, "do-not-merge") || strings.HasPrefix(low, HoldLabelPrefix)
+	return holdLabels[low] || strings.HasPrefix(low, stagelabels.DoNotMergeLabel) || strings.HasPrefix(low, HoldLabelPrefix)
 }
 
 // liveClaim reports who holds the issue at now: the latest live

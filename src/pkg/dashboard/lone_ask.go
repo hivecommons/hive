@@ -93,7 +93,7 @@ func (s *Server) loneAskIsAPersons(it StageTrackerItem, row StageTrackerSimple) 
 	if slices.ContainsFunc(it.Labels, func(l string) bool {
 		l = strings.ToLower(strings.TrimSpace(l))
 		return l == delegatedecision.LabelHold || l == delegatedecision.LabelDecisionNeeded || l == delegatedecision.LabelNeedsOwner || l == gfi.SkipHumanOnly ||
-			l == ownershipLabelReviewerRecommendClose || l == prstage.SupersessionPendingLabel || strings.HasPrefix(l, "do-not-merge")
+			l == ownershipLabelReviewerRecommendClose || l == prstage.SupersessionPendingLabel || strings.HasPrefix(l, stagelabels.DoNotMergeLabel)
 	}) {
 		return true
 	}

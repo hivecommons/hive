@@ -148,9 +148,14 @@ numbered state starts a new built-in stage record.
   /api/workflows/{name}/{version}`. Writes need the owner role and are audited; 503 when no
   store is configured.
 - **Engine**: `stageengine.Options.WorkflowFor(owner, repo) *Profile` and `DeriveForRepo` (a
-  per-profile, hash-cached deriver) route bound repositories through `DeriveFromModel`; unbound
-  repositories and `workflow.enabled: false` take the builtin path unchanged. An unusable
-  binding (missing or non-compiling model) warns once and falls back.
+  per-profile deriver cached by the profile's name, version and hash) route bound repositories
+  through `DeriveFromModel`; unbound repositories and `workflow.enabled: false` take the builtin
+  path unchanged. An unusable binding (missing, unreadable or non-compiling model) warns once and
+  stops its own repository: nothing there is staged and its items are withheld from the generic
+  kicks until the model is fixed or the repository is unbound. Review dispatch still plans from
+  the raw actionable set, so a reviewer can still be kicked for a stopped repository's pull
+  request. Other repositories carry on. A binding to any version of `hive-default` is the
+  built-in workflow and never stops.
 - **Tracker**: the response gains `workflows: {default: {...}, repos: {<repo>: {name, version,
   columns, numbers, error}}}` (nil when nothing is bound). The JS labels the model column,
   renders a per-row column strip by stage number, and shows an amber "Not covered" chevron for
@@ -615,7 +620,9 @@ now also remembers what it provisioned and reconciles on change
   repository already had for its own reasons is never in it.
 - **Diff.** When the profile hash differs from the record's — a rebind, a new version of the bound
   model, or an unbind (lookup returns nil or hive-default) — the engine computes
-  `previous − current` model labels.
+  `previous − current` model labels. A rebind to a model that is missing or does not compile is
+  not a diff: the repository is stopped instead, the reconcile is skipped, and the previous
+  workflow's labels stay until the model is fixed or the repository is unbound.
 - **Delete, only when safe.** A stale label is deleted only if it is in the record, is not in the
   built-in family (`stagelabels.LabelDefsFor` plus the retired spellings in `stagelabels.Renames`),
   and no open issue or PR wears it (one `label:"x" is:open` search per label; a failed search keeps
@@ -744,7 +751,11 @@ For the curated `cncf-techdocs-assessment` model this gives, with no new field:
 Two profiles dispatched in one state, or a dispatch state outside the grant, refuse the compile
 (`duplicate-dispatch`, `unknown-state`); a dispatch reply the state does not declare is a
 `dispatch-reply-undeclared` warning. The built-in `hive-default` model never dispatches: its
-grants describe the fleet that already runs it.
+grants describe the fleet that already runs it. The same holds wherever a model carries one of
+those grants unchanged and without a `dispatch` block (`workflowmodel.HiveDefaultAgents`), as
+every workflow the marketplace generates from a repository's CI does: its issues are worked the
+way hive-default works them, including entries published before the rule. Adding a `dispatch`
+block to such a grant, or editing it, makes it live (hivecommons/hive#28697).
 
 **Deliverable.** For a profile that produces a pull request, the target also names the
 deliverable: the first pull-request state among the grant's later states, with the labels and
@@ -797,9 +808,10 @@ then the mode its own session runs in, and what to do if that does not cover the
 Every eval cycle, with `workflow.enabled` on:
 
 - `scheduler.WithholdWorkflowOwned` removes every issue and pull request whose bound model
-  hands its current state to a profile from the set the generic kicks (and manual kicks from
-  the cache) are built from. This holds whatever `workflow.dispatch` says: the item is the
-  profile's.
+  hands its current state to a profile, and every item of a repository whose bound workflow is
+  stopped, from the set the generic kicks (and manual kicks from the cache) are built from. This
+  holds whatever `workflow.dispatch` says: the item is the profile's, and a stopped repository's
+  items are not the generic lanes' to hand out under another workflow.
 - With `workflow.dispatch.enabled` on, the owned items (the enumerated ones, plus the open
   drafts of repositories whose model dispatches a pull-request state: the enumeration leaves
   drafts out) are planned by `scheduler.PlanWorkflowDispatch`: the agent that fills the
@@ -1097,9 +1109,17 @@ Marketplace).
 - `Encode`/`Decode` are canonical and strict (`DisallowUnknownFields`); the bundle
   bytes themselves are deterministic so a store can compare them byte-for-byte.
 - `Verify(b)` recomputes the hash **and recompiles the model locally**, comparing the
-  result structurally with the published profile. A mismatch is
-  `ErrProfileMismatch` ("published profile does not match local compile"). Nothing
-  downstream ever trusts a published profile: the receiving side always recompiles.
+  result structurally with the published profile. The comparison is one-directional,
+  so it stays compatible across compiler versions: every field the published profile
+  carries must match the local compile exactly — a changed value, an extra key, or a
+  different list length is `ErrProfileMismatch` ("published profile does not match
+  local compile") — while any key missing from the published profile is tolerated
+  wherever it appears, at the profile root or nested in a column, state or rule, so
+  a bundle published by an older hive (before `initial`, `agents` or `dispatch`
+  existed) still verifies (#28696). A key deleted from a current profile is
+  indistinguishable from an older publisher and is accepted; that costs no integrity
+  because nothing downstream ever trusts a published profile: the receiving side
+  always recompiles.
 - Tiers are provenance for the catalogue: `built-in`, `curated`,
   `ingested-unreviewed`, `local`, `local-published`. `Export` derives the default tier
   from `spec.meta.provenance`.

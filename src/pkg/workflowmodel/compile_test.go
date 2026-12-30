@@ -209,3 +209,21 @@ func TestCompileClosureEdgesAreNotAgentPaths(t *testing.T) {
 		t.Fatalf("%v %+v", err, diags)
 	}
 }
+
+func TestCompileGateNotEnforcedWarning(t *testing.T) {
+	m := techdocs(t)
+	m.Spec.Gates[0].MinApprovals = 2
+	_, diags, err := Compile(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, d := range diags {
+		if d.Code == CodeGateNotEnforced && d.Severity == DiagWarning && d.Subject == m.Spec.Gates[0].ID {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("gate-not-enforced warnings %d: %+v", n, diags)
+	}
+}

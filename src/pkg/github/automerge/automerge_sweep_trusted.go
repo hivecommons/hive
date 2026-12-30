@@ -647,7 +647,7 @@ func (c *Engine) labelBlockReason(labels []string, trusted bool) string {
 			return autoMergeReasonLabelNeedsRebase
 		case lower == "needs-human":
 			return "label:needs-human"
-		case lower == "do-not-merge" || strings.HasPrefix(lower, "do-not-merge/"):
+		case stagelabels.IsDoNotMerge(lower):
 			return "label:" + lower
 		}
 	}

@@ -460,6 +460,35 @@ func TestClanker_EditedNoticesAndLinkedIssues(t *testing.T) {
 	}
 }
 
+// TestClanker_DefaultCloseNoticeForLinkedIssue: a PR that links an issue gets
+// the built-in close notice that points at the shared pool working on
+// existing issues, not the wording that asks for an issue
+// (hivecommons/hive#28580).
+func TestClanker_DefaultCloseNoticeForLinkedIssue(t *testing.T) {
+	pr := clankerStrangerPR(22)
+	pr.body = "Fixes #12."
+	h, c, _ := clankerCloseScenario(t, pr)
+
+	c.evaluateClankerRequestedPR(t.Context(), "r", ghPR(pr), nil, nil)
+	if !h.isClosed(22) {
+		t.Fatal("setup: PR not closed")
+	}
+	body := h.comments[22][0].body
+	for _, want := range []string{
+		ClankerRequestedCloseNoticeMarker,
+		"**This PR is for an existing issue (#12), so there is no need to open a new one.**",
+		"This PR didn't come through the relay, so it has been closed.",
+		"[contributor relay setup](" + clankerRelayDocURL + ")",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("notice missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "submit the problem or idea as an issue") {
+		t.Errorf("a PR that links an issue must not be asked for one:\n%s", body)
+	}
+}
+
 // TestClanker_NoticeWithoutLinkedIssues: a PR that links no issue leaves
 // out the linked-issue text entirely.
 func TestClanker_NoticeWithoutLinkedIssues(t *testing.T) {

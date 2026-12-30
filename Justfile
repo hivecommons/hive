@@ -2975,6 +2975,8 @@ contribute-hive backend="" mode="docker": check-version
         # For a server that takes a bearer token only (vLLM --api-key). Not for
         # claude: there it would replace the contributor's own sign-in.
         if [[ "$BACKEND" == "litellm" ]]; then add_provider_env ANTHROPIC_AUTH_TOKEN; fi
+        # The Copilot sign-in a review sandbox keeps (#28687); copilot only.
+        if [[ "$BACKEND" == "copilot" ]]; then add_provider_env COPILOT_GITHUB_TOKEN; fi
       fi
       # contributor.env has already been sourced with export enabled, so
       # projected reserves take precedence and absent keys keep shell values.

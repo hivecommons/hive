@@ -143,7 +143,7 @@ other agent, or any kick where something is missing, runs phase 2 as before.
 |---|---|
 | The podcert APIs, so the issuer's ClusterTrustBundle can be projected | `kubectl api-resources --api-group=certificates.k8s.io` lists `clustertrustbundles`; the hive pod's `ca_file` (default `/var/run/secrets/ate/ca.crt`, the `servicedns.podcert.ate.dev/identity` bundle) exists and is non-empty. Without it the broker does not start. |
 | A Substrate release with actor JWTs: `ate-idp-server` behind the `idp` Service, and an egress gateway that serves `https` rules with `actorJwt` | `kubectl -n ate-system get deploy,svc \| grep idp`; from the hive pod, `curl --cacert /var/run/secrets/ate/ca.crt https://idp.ate-system.svc/.well-known/openid-configuration` names exactly `"issuer": "https://idp.ate-system.svc"` (no trailing slash) and a `jwks_uri` that is https on that same host and port; hive refuses keys from anywhere else |
-| A **dedicated** broker hostname with a **publicly trusted** certificate, routed to the hive pod's broker port (default 8479) with TLS passthrough | `atenet-egress` re-originates TLS to the broker trusting only the public WebPKI roots, so a cluster-internal CA does not work. A publicly trusted certificate does not need a public endpoint: use an **internal** LoadBalancer (or restrict it with `loadBalancerSourceRanges` and a NetworkPolicy to the cluster's egress addresses), or an Ingress in TLS-passthrough mode, in front of hive's port, plus a cert-manager certificate mounted into the hive pod; renewals are picked up without a restart. Do not reuse hive's dashboard or another service's hostname: the JWT is injected into every request the actor sends to that host and port. The name must resolve and be reachable from `atenet-egress`, and resolve for the actor (Substrate's DNS relay answers only names in the actor's policy). |
+| A **dedicated** broker hostname with a **publicly trusted** certificate, routed to the hive pod's broker port (default 8479) with TLS passthrough | `atenet-egress` re-originates TLS to the broker trusting only the public WebPKI roots (Substrate v1.0; on v1.1 that is still the default), so a cluster-internal CA does not work without extra gateway configuration. From v1.1 an operator can instead give the gateway a custom upstream CA bundle — `ate-setup --egress-upstream-ca-bundle-configmap <name>[/<key>]`, a ConfigMap in `ate-system` whose key defaults to `ca.crt`; it is gateway-wide, it **replaces** the public roots (pre-merge public and private CAs if other intercepted `https` origins still need public trust) and it hot-reloads on ConfigMap edits — and the broker hostname may then serve a certificate from a cluster-internal CA (substrate#4297). A publicly trusted certificate does not need a public endpoint: use an **internal** LoadBalancer (or restrict it with `loadBalancerSourceRanges` and a NetworkPolicy to the cluster's egress addresses), or an Ingress in TLS-passthrough mode, in front of hive's port, plus a cert-manager certificate mounted into the hive pod; renewals are picked up without a restart. Do not reuse hive's dashboard or another service's hostname: the JWT is injected into every request the actor sends to that host and port. The name must resolve and be reachable from `atenet-egress`, and resolve for the actor (Substrate's DNS relay answers only names in the actor's policy). |
 
 ### Runbook: enable it for one agent
 
@@ -168,7 +168,7 @@ other agent, or any kick where something is missing, runs phase 2 as before.
          # audience: https://<host>/substrate-broker/<hive_id>
          # token_lifetime_s: 600           # 300 to 3600
          # max_bundle_bytes: 67108864
-         # require_gateway_svid: false     # see below; leave off on Substrate v1.0
+         # require_gateway_svid: false     # see below; leave off on Substrate v1.0 and v1.1
    ```
 
    An `enabled: true` here opts **nobody** in. Without `audience`, the
@@ -243,9 +243,18 @@ after the broker published still records the branch and PR, and hive logs
 `podidentity.podcert.ate.dev/identity` ClusterTrustBundle) also requires the
 TLS client certificate on the gateway-to-broker hop to be atenet-egress's pod
 SVID. Substrate v1.0's gateway sends no client certificate upstream, so on
-that release this refuses every request. Turn it on only once a Substrate
-release originates with the gateway SVID, and only with the broker
-terminating TLS itself (passthrough), not behind a TLS-terminating proxy.
+that release this refuses every request. **Substrate v1.1 does not change
+that:** its egress gateway can now present a client certificate on `https`
+rules (substrate#4324, behind the `EgressClientCertificates` preview gate),
+but that certificate is the **actor's** — minted per actor UID through
+`MintActorCertificate` and bound to the actor JWT on the same rule — not the
+gateway's own pod SVID, so the check still refuses every request. Keep the
+flag off on both releases; turn it on only once a Substrate release
+originates with the gateway SVID, and only with the broker terminating TLS
+itself (passthrough), not behind a TLS-terminating proxy. Whether the broker
+should additionally accept the actor's certificate as a complementary check
+is recorded on [#26155](https://github.com/hivecommons/hive/issues/26155);
+nothing is enabled here.
 
 ## Upgrades
 
@@ -255,3 +264,38 @@ the release and the sandbox image by digest. A `SandboxConfig` upgrade adds a
 Hive's generated client (`crux/sandbox/substrateapi`) tracks the fields it
 uses; bump it with `generate.sh` against the matching upstream tag when the
 Control API changes.
+
+### What v1.1.0 changes for hive
+
+Read against the [v1.1.0 release notes](https://github.com/agent-substrate/substrate/releases/tag/v1.1.0)
+(2026-12-15; [#26155](https://github.com/hivecommons/hive/issues/26155)):
+
+- **The default worker NetworkPolicy is tightened.** Each WorkerPool's
+  NetworkPolicy now allows worker egress only to `atenet-egress` (TCP 443 and
+  8443) and DNS (port 53). Workers that need anything else — a custom egress
+  gateway, CoreDNS on 5353, direct OTLP export — need an additional
+  NetworkPolicy for `ate.dev/worker-pool` pods before upgrading
+  (substrate#4364). For hive this changes nothing: actor egress was always
+  brokered by `atenet` under an `EgressPolicy`, and a worker pod hosting a
+  hive actor talks to nothing else directly.
+- **The broker host certificate.** A default v1.1 install still re-originates
+  TLS to the broker trusting only the public WebPKI roots, so the broker host
+  keeps needing a publicly trusted certificate. With the gateway-wide custom
+  upstream CA bundle above (substrate#4297) a cluster-internal CA also works;
+  the zero-configuration default is unchanged.
+- **Client certificates on `https` rules are the actor's** (substrate#4324),
+  not the gateway's own SVID, so `require_gateway_svid` stays off on v1.1
+  (see [Gateway SVID](#gateway-svid-optional)).
+- **`SandboxConfig` defaults move** (`gvisor-default` → v9 with v6/v7
+  disabled for security fixes; `microvm` → v3). Actors suspended on a
+  disabled or superseded version resume keeping their files but not their
+  memory, which for hive means a `snapshot_on_idle` actor taken before the
+  upgrade pays a warm-files cold-memory resume on its next kick.
+- **The generated client needs no regeneration for v1.1.** The Control API
+  changes are additive to, or outside, the trimmed subset: the new
+  `WorkerAssignment.actor_activation_uid` field is unknown-but-ignored
+  proto3, the `execution_uid` → `activation_uid` rename touches fields hive
+  does not carry, and the tightened `credential_uri` validation (substrate#4210)
+  hits a field hive's subset already omits. No RPC hive calls
+  (`GetActor`, `CreateActor`, `SuspendActor`, `ResumeActor`, `DeleteActor`,
+  `CreateActorEgressPolicy`, `ListWorkers`, the template CRUD) changed shape.

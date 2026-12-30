@@ -372,7 +372,7 @@ func HumanApprovedReason(reason string) (base, approver string) {
 	return reason[:i], strings.TrimSpace(reason[i+len(HumanApprovedReasonSuffix):])
 }
 
-// HoldLabels are the modifier labels that gate a human hand-off: the hive
+// DecisionHoldLabels are the modifier labels that gate a human hand-off: the hive
 // never merges while one is set. They ride earlier stages as pills and prevent
 // a ready head from reaching 090. `do-not-merge/*` matches by prefix.
 // `needs-decision` is retired (hivecommons/hive#12683; nothing writes it)
@@ -381,14 +381,20 @@ func HumanApprovedReason(reason string) (base, approver string) {
 // `ready-for-review` is the hive's human-merge hand-off gate; unlike a
 // hold, it does not mean a decision is owed before a human can review.
 // `decision-needed` is the hive's decision gate (hivecommons/hive#18468).
-var HoldLabels = []string{"hold", "do-not-merge", "needs-decision", "ready-for-review", "decision-needed"}
+var DecisionHoldLabels = []string{"hold", "do-not-merge", "needs-decision", "ready-for-review", "decision-needed"}
+
+// HoldLabels is the former name of DecisionHoldLabels.
+//
+// Deprecated: use DecisionHoldLabels for the decision-routing set, or
+// MergeHoldLabels for the labels that hold a merge (hivecommons/hive#28607).
+var HoldLabels = DecisionHoldLabels
 
 // Holds filters labels down to the decision-class modifiers, lower-cased.
 func Holds(labels []string) []string {
 	var out []string
 	for _, l := range labels {
 		l = strings.ToLower(strings.TrimSpace(l))
-		for _, h := range HoldLabels {
+		for _, h := range DecisionHoldLabels {
 			if l == h || strings.HasPrefix(l, h+"/") {
 				out = append(out, l)
 				break

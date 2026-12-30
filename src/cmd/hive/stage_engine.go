@@ -72,8 +72,10 @@ func stageEngineOptions(cfg *config.Config, logger *slog.Logger) *stageengine.Op
 // (hivecommons/hive#17620). cfg is read on every call — hive.yaml reloads
 // and dashboard binding edits mutate it in place — so a binding or the
 // workflow.enabled flag takes effect on the next derivation. A bound model
-// that is missing or no longer compiles is logged once per key and the
-// repository falls back to hive-default rather than going unlabelled.
+// that is missing or no longer compiles is logged once per key and stops its
+// own repository (workflowmodel.StoppedProfile): nobody chose hive-default
+// for it. A binding to hive-default itself never stops: its version moves with
+// the hive, and an older one still means the built-in workflow.
 func stageEngineWorkflowFor(cfg *config.Config, st *wfstore.Store, logger *slog.Logger) func(owner, repo string) *workflowmodel.Profile {
 	if cfg == nil || st == nil {
 		return nil
@@ -93,10 +95,13 @@ func stageEngineWorkflowFor(cfg *config.Config, st *wfstore.Store, logger *slog.
 		}
 		p, err := st.Profile(b.Name, b.Version)
 		if err != nil {
-			if _, dup := warned.LoadOrStore(b.Key()+"|"+err.Error(), true); !dup && logger != nil {
-				logger.Warn("workflow binding unusable; repository falls back to hive-default", "repo", full, "workflow", b.Key(), "err", err)
+			if wfstore.IsBuiltin(b.Name) {
+				return nil
 			}
-			return nil
+			if _, dup := warned.LoadOrStore(b.Key()+"|"+err.Error(), true); !dup && logger != nil {
+				logger.Warn("workflow binding unusable; the repository is stopped until it is fixed", "repo", full, "workflow", b.Key(), "err", err)
+			}
+			return workflowmodel.StoppedProfile(b.Name, b.Version, err)
 		}
 		return p
 	}
