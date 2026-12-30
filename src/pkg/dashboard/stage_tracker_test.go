@@ -567,10 +567,12 @@ func TestStageTrackerEndpoint(t *testing.T) {
 	if pr102.Caption != "Admitted by the automerge lane; soaking — 7m left" || pr102.Actor != "automerge lane" || len(pr102.Modifiers) != 0 {
 		t.Fatalf("pr102 caption=%q actor=%q mods=%v", pr102.Caption, pr102.Actor, pr102.Modifiers)
 	}
-	// The record's deadline (green 23m ago + 30m) → 7m now; the 40m-old
-	// entry time is the stage_since, not the soak clock.
-	if pr102.SoakRemainingSeconds != 7*60 || pr102.StageSince == nil || !pr102.StageSince.Equal(now.Add(-40*time.Minute)) {
-		t.Fatalf("pr102 soak_remaining_seconds=%d since=%v", pr102.SoakRemainingSeconds, pr102.StageSince)
+	// The record's deadline (green 23m ago + 30m) → 7m from now; the 40m-old
+	// entry time is the stage_since, not the soak clock. The payload ships
+	// the deadline (Soak.Until / merge_gate.soak_until), never seconds left,
+	// so an unchanged board keeps its ETag (hivecommons/hive#28840).
+	if pr102.Soak == nil || !pr102.Soak.Until.Equal(now.Add(7*time.Minute)) || pr102.StageSince == nil || !pr102.StageSince.Equal(now.Add(-40*time.Minute)) {
+		t.Fatalf("pr102 soak=%+v since=%v", pr102.Soak, pr102.StageSince)
 	}
 	// The note's age is the stage entry, not the sweep 5m ago that re-read
 	// the same reason (hivecommons/hive#15729).

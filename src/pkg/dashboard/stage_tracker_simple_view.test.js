@@ -25,7 +25,7 @@ function load(overrides) {
     stageTrackerItemKey: it => it.repo + '/' + it.kind + '#' + it.number,
     stageTrackerRefOf: it => it.repo + '#' + it.number,
     stageTrackerShortAgo: ms => Math.floor(ms / 86400000) + 'd',
-    stageTrackerSoakLeft: it => (it.soak_remaining_seconds ? ' — ' + Math.ceil(it.soak_remaining_seconds / 60) + 'm left' : ''),
+    stageTrackerSoakLeft: it => { const until = (it.soak && it.soak.until && Date.parse(it.soak.until)) || (it.merge_gate && it.merge_gate.soak_until && Date.parse(it.merge_gate.soak_until)) || 0; const sec = until > 0 ? Math.floor((until - Date.now()) / 1000) : 0; return sec > 0 ? ' — ' + Math.ceil(sec / 60) + 'm left' : ''; },
     stageTrackerOrdinal: n => ({ 1: '1st', 2: '2nd', 3: '3rd' }[n] || n + 'th'),
     stageTrackerIcon: key => '<svg data-icon="' + key + '"></svg>',
     stageTrackerIssueLeadIcon: () => '<svg></svg>',
@@ -75,7 +75,7 @@ test('requested changes show on the row even when no decision is owed', () => {
 test('a row that needs nothing has no pill, no button and one lit chevron', () => {
   const app = load();
   for (const stage of ['Open', 'Actionable', 'Claimed', 'PR in progress', 'CI', 'Review', 'Merge queue']) {
-    const html = row(app, { stage, needs_decision: false }, { soak_remaining_seconds: 0 });
+    const html = row(app, { stage, needs_decision: false }, {});
     assert.deepEqual(pills(html), [], stage);
     assert.ok(!html.includes('ham-lead-act'), stage);
     assert.deepEqual(lit(html), [stage]);
@@ -202,7 +202,7 @@ test('the row reads differently after Let hive decide', () => {
 test('the merge queue may carry one fact: the soak left or the place in the train', () => {
   const app = load();
   const merge = { stage: 'Merge queue', needs_decision: false };
-  assert.deepEqual(lit(row(app, merge, { stage: 95, soak_remaining_seconds: 240 })), ['Soaking · 4m left']);
+  assert.deepEqual(lit(row(app, merge, { stage: 95, soak: { until: new Date(Date.now() + 240000).toISOString() } })), ['Soaking · 4m left']);
   assert.deepEqual(lit(row(app, merge, { stage: 80, merge_train: { id: 't', position: 2, size: 12, front: 6 } })), ['Merge queue · 2nd']);
   // A member whose CI runs again keeps its seat, so the header still counts
   // it; the chevron has one qualifier, so the seat is in the hover.
@@ -301,7 +301,7 @@ test('a queued row that carries the one rule\'s answer says what stands before i
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-health.js'), 'utf8'), app);
   const outcome = { state: 'moving', line: 'In the merge queue: it is ready', step: 'merge' };
   const words = (fact, over) => lit(row(app, { stage: 'Merge queue', needs_decision: false, fact, outcome }, Object.assign({ stage: 80 }, over)))[0];
-  const train = { merge_train: { id: 't', position: 2, size: 5, front: 6 } }, soaking = { stage: 95, soak_remaining_seconds: 240 };
+  const train = { merge_train: { id: 't', position: 2, size: 5, front: 6 } }, soaking = { stage: 95, soak: { until: new Date(Date.now() + 240000).toISOString() } };
   const batch = 'testing in batch', slot = 'waits for merge train slot';
   // Each word alone.
   assert.equal(words(batch), 'Merge queue · testing in batch');

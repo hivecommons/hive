@@ -73,8 +73,8 @@ func mergeTrainHeadState(head *StageTrackerItem, now time.Time) (state, reason s
 		return mergeTrainHeadMerging, "merging now", 0, true
 	case trackerNumberPreMergeSoak:
 		left := time.Duration(0)
-		if mg != nil && mg.SoakRemainingSeconds > 0 {
-			left = time.Duration(mg.SoakRemainingSeconds) * time.Second
+		if mg != nil && mg.SoakUntil != nil && mg.SoakUntil.After(now) {
+			left = mg.SoakUntil.Sub(now)
 		}
 		if left <= 0 && head.Soak != nil && head.Soak.Until.After(now) {
 			left = head.Soak.Until.Sub(now)

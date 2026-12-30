@@ -202,9 +202,15 @@
       }
     }
 
-    // " — Xm left" for a 095 row whose payload carries the soak remaining.
+    // " — Xm left" for a 095 row whose payload carries the soak's end time
+    // (soak.until, else merge_gate.soak_until). The countdown is worked out
+    // here from the end time — the payload ships no seconds-left field, so
+    // an unchanged board keeps its ETag and the poll answers 304
+    // (hivecommons/hive#28840).
     function stageTrackerSoakLeft(item) {
-      const sec = Number(item.soak_remaining_seconds) || (item.merge_gate && Number(item.merge_gate.soak_remaining_seconds)) || 0;
+      const soak = item && item.soak, mg = item && item.merge_gate;
+      const until = (soak && soak.until && Date.parse(soak.until)) || (mg && mg.soak_until && Date.parse(mg.soak_until)) || 0;
+      const sec = until > 0 ? Math.floor((until - Date.now()) / 1000) : 0;
       if (sec <= 0) return '';
       const min = Math.ceil(sec / 60);
       return ' — ' + (min >= 60 ? Math.floor(min / 60) + 'h' + (min % 60 ? (min % 60) + 'm' : '') : min + 'm') + ' left';
@@ -212,8 +218,8 @@
 
     /* ---- Merge gate (hivecommons/hive#15073) --------------------------------
        Pure helpers over the payload's merge_gate {state, reason,
-       sweep_running, last_sweep_at, next_sweep_at, soak_until,
-       soak_remaining_seconds}: the pill word with its live detail, the
+       sweep_running, last_sweep_at, next_sweep_at, soak_until}: the
+       pill word with its live detail, the
        plain-words sentence the leading glyph carries as tooltip + aria-label,
        and the glyph itself. Every row on the gate gets the glyph — a sweep
        on it now spins, a wait shows the clock — so two rows in the same

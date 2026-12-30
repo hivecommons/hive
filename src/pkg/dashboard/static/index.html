@@ -27928,9 +27928,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
     }
 
-    // " — Xm left" for a 095 row whose payload carries the soak remaining.
+    // " — Xm left" for a 095 row whose payload carries the soak's end time
+    // (soak.until, else merge_gate.soak_until). The countdown is worked out
+    // here from the end time — the payload ships no seconds-left field, so
+    // an unchanged board keeps its ETag and the poll answers 304
+    // (hivecommons/hive#28840).
     function stageTrackerSoakLeft(item) {
-      const sec = Number(item.soak_remaining_seconds) || (item.merge_gate && Number(item.merge_gate.soak_remaining_seconds)) || 0;
+      const soak = item && item.soak, mg = item && item.merge_gate;
+      const until = (soak && soak.until && Date.parse(soak.until)) || (mg && mg.soak_until && Date.parse(mg.soak_until)) || 0;
+      const sec = until > 0 ? Math.floor((until - Date.now()) / 1000) : 0;
       if (sec <= 0) return '';
       const min = Math.ceil(sec / 60);
       return ' — ' + (min >= 60 ? Math.floor(min / 60) + 'h' + (min % 60 ? (min % 60) + 'm' : '') : min + 'm') + ' left';
@@ -27938,8 +27944,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     /* ---- Merge gate (hivecommons/hive#15073) --------------------------------
        Pure helpers over the payload's merge_gate {state, reason,
-       sweep_running, last_sweep_at, next_sweep_at, soak_until,
-       soak_remaining_seconds}: the pill word with its live detail, the
+       sweep_running, last_sweep_at, next_sweep_at, soak_until}: the
+       pill word with its live detail, the
        plain-words sentence the leading glyph carries as tooltip + aria-label,
        and the glyph itself. Every row on the gate gets the glyph — a sweep
        on it now spins, a wait shows the clock — so two rows in the same
@@ -28374,8 +28380,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
        lane's clock for the head: it must sit unchanged for window_s before
        the hive merges it. One clock serves 095 (admitted, soaking) and a
        trust-blocked head at 060/080 that sits through the same window.
-       Older payloads fall back to merge_gate.soak_until /
-       soak_remaining_seconds. Static text only — no spinner. */
+       Older payloads fall back to merge_gate.soak_until. Static text only —
+       no spinner. */
     // Pure: the clock for a row, or null when it is not soaking.
     //   until / started / windowS / head — from the payload
     //   restarted — the clock's head is not the row's head: a push
@@ -28389,8 +28395,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (soak && soak.until) {
         until = Date.parse(soak.until); windowS = Number(soak.window_s) || 0; head = String(soak.head_sha || ''); started = soak.started_at ? Date.parse(soak.started_at) : 0; fromSoak = true;
       } else {
-        const soakSec = Number(mg.soak_remaining_seconds) || Number(src && src.soak_remaining_seconds) || Number(item && item.soak_remaining_seconds) || 0;
-        until = mg.soak_until ? Date.parse(mg.soak_until) : (soakSec > 0 ? nowMs + soakSec * 1000 : 0);
+        until = mg.soak_until ? Date.parse(mg.soak_until) : 0;
       }
       if (!(until > 0)) return null;
       const rowHead = String((src && src.head) || (item && item.head) || '');
@@ -44917,9 +44922,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // its last item at 100 "Merging", the gate waiting for GitHub's word.
     function stageTrackerMergingHoldItem(hold, key) {
       const base = hold && hold.item ? hold.item : { kind: 'pr' };
-      const mg = Object.assign({}, base.merge_gate || {}, { state: 'merging', merging_since: new Date(hold.since).toISOString(), held: true, sweep_running: false, next_sweep_at: '', soak_until: '', soak_remaining_seconds: 0 });
+      const mg = Object.assign({}, base.merge_gate || {}, { state: 'merging', merging_since: new Date(hold.since).toISOString(), held: true, sweep_running: false, next_sweep_at: '', soak_until: '' });
       if (hold.path) mg.merge_path = hold.path;
-      return Object.assign({}, base, { stage: STAGE_TRACKER_MERGE_QUEUE, stage_slug: 'merge-queue', stage_label: 'stage/100-merge-queue', merge_gate: mg, caption: 'Merging — waiting for GitHub to confirm; ✓ follows', actor: 'hive', stage_actor: Object.assign({}, base.stage_actor || {}, { kind: 'hive', login: '', why: 'hive issued the merge; the row advances to ✓ once GitHub confirms' }), soak_remaining_seconds: 0, modifiers: (Array.isArray(base.modifiers) ? base.modifiers : []).filter(m => m !== 'stalled' && m !== 'blocked'), held_merging: true });
+      return Object.assign({}, base, { stage: STAGE_TRACKER_MERGE_QUEUE, stage_slug: 'merge-queue', stage_label: 'stage/100-merge-queue', merge_gate: mg, caption: 'Merging — waiting for GitHub to confirm; ✓ follows', actor: 'hive', stage_actor: Object.assign({}, base.stage_actor || {}, { kind: 'hive', login: '', why: 'hive issued the merge; the row advances to ✓ once GitHub confirms' }), modifiers: (Array.isArray(base.modifiers) ? base.modifiers : []).filter(m => m !== 'stalled' && m !== 'blocked'), held_merging: true });
     }
     // Pure: the payload as rendered — its items plus a synthesised row for
     // every live hold the payload dropped; d itself when there is none.

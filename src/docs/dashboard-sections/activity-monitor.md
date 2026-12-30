@@ -36,7 +36,7 @@ click Merge on GitHub"), the manual-merge word reads `Awaiting human merge · wo
 `040 Covered by PR` shares the *PR in progress* column with 030;
 `060 Reviewed`, `080 Awaiting merge admission` and `100 Merge queue` all light *Merge gate* as "Ready for auto merge" (the chevron tooltip says "not yet admitted — <reason>" for 060/080 and "admitted, merging" for 100);
 `095 Pre-merge soak` lights the same column as "Soaking" (hive's move;
-tooltip "admitted, soaking — Xm left", headline "Pre-merge soak — Xm left" from the payload's `soak_remaining_seconds`, aged from the lane's last sweep), so an admitted PR inside its soak window is no longer drawn as merging;
+tooltip "admitted, soaking — Xm left", headline "Pre-merge soak — Xm left" counted down in the page from the payload's `soak.until` / `merge_gate.soak_until`, aged from the lane's last sweep), so an admitted PR inside its soak window is no longer drawn as merging;
 the chevron's own tooltip names the exact stage.
 Covering pull requests nest under their issue.
 An issue with no PR yet draws the whole strip like any other row, lit at Open, Actionable or Claimed with the steps ahead faint.
@@ -2455,7 +2455,7 @@ Stages 080, 095 and 100 share the **Merge queue** column (the column was *Merge 
 ids, classes and JSON keys — `merge_gate`, `trackerColumnMergeGate` — keep the old name) (060 *reviewed* is pre-admission — it can still regress to 070 — so it lights **CI / Review** with the word *Review passed*), but they do not mean the same thing.
 Use the stage word and live detail, not the presence of a working glyph, to judge merge progress ([#15073](https://github.com/hivecommons/hive/issues/15073)).
 
-Every PR at the gate now carries `merge_gate: {state, reason, sweep_running, last_sweep_at, next_sweep_at, soak_until, soak_remaining_seconds}` in the payload (mirrored on the issue's nested `linked_prs`), and the lit chevron reads one word per state, in pipeline order, with the live detail after a `·`:
+Every PR at the gate now carries `merge_gate: {state, reason, sweep_running, last_sweep_at, next_sweep_at, soak_until}` in the payload (mirrored on the issue's nested `linked_prs`; the countdown is worked out in the page from the end time, never shipped as seconds left, so an unchanged board keeps its ETag — #28840), and the lit chevron reads one word per state, in pipeline order, with the live detail after a `·`:
 
 Every state whose only remaining step is the merge itself reads the one word **Queued for merge** ([#16653](https://github.com/hivecommons/hive/issues/16653): three adjacent approved rows read *Ready for auto merge …*, *Approved · hive will…* and *Approved · merge queu…*).
 What tells them apart is the short, actionable qualifier after the dot — *· next pass in 42s*, *· checking now*, *· soak 12m left*, *· 2nd of 6*, *· after CI*, *· needs rebase*, *· branch protection pending* — and nothing else comes before the dot.
