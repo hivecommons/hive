@@ -70,6 +70,8 @@ type Profile struct {
 	Hash    string `json:"hash"`
 	// Mode is the derivation mode.
 	Mode DerivationMode `json:"mode"`
+	// HiveLifecycle is Model.RunsHiveLifecycle.
+	HiveLifecycle bool `json:"-"`
 	// Initial is the model's initial state.
 	Initial string `json:"initial,omitempty"`
 	// InputLabels are label predicates, including patterns, that represent
@@ -168,8 +170,11 @@ func (c *compiler) warnf(code, subject, format string, a ...any) {
 
 func (c *compiler) run() {
 	m := c.m
-	c.p = &Profile{Name: m.Metadata.Name, Version: m.Spec.Meta.Version, Hash: m.Hash(), Mode: m.Spec.Derivation.Mode, Initial: m.Spec.Initial, Events: m.Spec.Events, Transitions: m.Spec.Transitions, States: map[string]*State{}, ColumnOf: map[string]string{}, StateOfNumber: map[int]string{}, Terminal: map[string]bool{}, Replies: map[string][]string{}, Labels: m.Spec.Labels}
+	c.p = &Profile{Name: m.Metadata.Name, Version: m.Spec.Meta.Version, Hash: m.Hash(), Mode: m.Spec.Derivation.Mode, HiveLifecycle: m.RunsHiveLifecycle(), Initial: m.Spec.Initial, Events: m.Spec.Events, Transitions: m.Spec.Transitions, States: map[string]*State{}, ColumnOf: map[string]string{}, StateOfNumber: map[int]string{}, Terminal: map[string]bool{}, Replies: map[string][]string{}, Labels: m.Spec.Labels}
 	for _, e := range m.Spec.Events {
+		if c.p.HiveLifecycle && e.Fact.Value == m.Spec.Labels.Prefix+"*" {
+			continue // the engine's own stage labels are not outside evidence
+		}
 		if e.Fact.Fact == "labels" && e.Fact.Value != "" {
 			c.p.InputLabels = append(c.p.InputLabels, e.Fact.Value)
 			guarded := e.Actor != ""
