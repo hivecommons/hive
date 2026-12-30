@@ -193,7 +193,11 @@ is what moves provenance to `local`/`curated`.
 branch through `FetchDefaultBranchTree`, `ingest.ReadTree` keeps GitHub Actions workflows, YAML
 under Tekton directories and pipeline-named YAML that looks like Tekton (the survey collector's
 rules), and the checkout is removed. `{files}` accepts pasted definitions. `save: true` stores the
-result at the next integer version under `name` (default: the repository slug).
+result at the next integer version under `name` (default: the repository slug). The model carries
+a `metadata.lineage` block naming the forge and repository read, the commit, every input file and
+the ingest tool ([#28760](https://github.com/hivecommons/hive/issues/28760)); a pasted-files
+ingest records no forge. Binding or importing such a model reports one warning per lineage
+assumption the forge's adapter does not report — warnings, never refusals.
 
 `cmd/workflow-survey` now compiles every corpus repository's lifecycle model (`lifecycle.json`
 alongside `model.json`) and reports pass/refusal counts by diagnostic code.
@@ -208,7 +212,10 @@ and `GET /api/workflows/{name}/{version}`:
   hive-default and any read-only entry, else `meta.provenance`), compile badge (`compiles`,
   `compiles · N warnings`, `does not compile`, with the diagnostics as the tooltip), source,
   states / columns, and the repositories bound to it. Built-in rows sort first. Owners get
-  Duplicate (saves a copy under a new name at version 1, provenance `local`) and Delete; Delete is
+  Duplicate (saves a copy under a new name at version 1, provenance `local`, the copy's
+  `metadata.lineage` recording what it was copied from and inheriting the source's forge, inputs
+  and assumptions with `editedSince` false, [#28760](https://github.com/hivecommons/hive/issues/28760))
+  and Delete; Delete is
   withheld while anything is bound (the API returns 409 anyway) and the row says `bound` instead.
   Export shows the model JSON in-app (copy to clipboard) for everyone.
 - **Derivation switch** — the Library header carries an owner-only toggle, *Derive stages from
@@ -1255,7 +1262,9 @@ Routes (`pkg/dashboard/api_workflows_marketplace.go`):
 - `GET /api/workflows/{name}/{version}/bundle` — export a stored model as a bundle (any role).
 - `POST /api/workflows/import` (owner) — body is a bundle; `Verify` → recompile → `store.Save`
   pinned to the bundle's version when free, else the next free version; `201 {entry,
-  verified:true}`; `422` when verification fails. Audit `workflow_import`.
+  verified:true, assumptions[]}` where `assumptions` carries one warning per lineage assumption
+  the hive's forge does not report ([#28760](https://github.com/hivecommons/hive/issues/28760));
+  `422` when verification fails. Audit `workflow_import`.
 - `GET /api/marketplace/workflows` — proxy to the hub with `If-None-Match`; response
   `{index, stale, etag, fetchedAt, error?}`. Hub unreachable → `502` with the cached index
   and `stale:true` so the UI can still render.

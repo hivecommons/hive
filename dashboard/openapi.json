@@ -68276,7 +68276,12 @@
             "type": "object"
           },
           "ref": {
-            "type": "string"
+            "type": "string",
+            "description": "branch read"
+          },
+          "commit": {
+            "type": "string",
+            "description": "SHA the branch read resolved to; empty for pasted files"
           },
           "files": {
             "type": "integer"
@@ -68909,6 +68914,13 @@
           "source": {
             "type": "string",
             "description": "name@version in the marketplace, for marketplace imports"
+          },
+          "assumptions": {
+            "type": "array",
+            "description": "one warning per lineage assumption the hive's forge does not report, plus one lineage-missing warning for a model with no lineage block; warnings, never refusals",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowDiagnostic"
+            }
           }
         }
       },
