@@ -334,7 +334,7 @@ test('a short list from a starting hive is held back for a minute, not for the w
 });
 
 test('a filter, a star or a checked row does not keep a row the server dropped', async () => {
-  const moving = { simple: { stage: 'Merge queue', outcome: { state: 'moving' } } };
+  const moving = { health_group: 'moving', simple: { stage: 'Merge queue', outcome: { state: 'moving' } } };
   for (const filter of ["{ health: 'moving' }", '{ starred: true }', '{}']) {
     const tab = openTab();
     tab.server.items = [pr(1, moving), pr(2, moving)];

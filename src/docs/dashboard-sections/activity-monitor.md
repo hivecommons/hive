@@ -409,8 +409,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   The hive shows it when it cannot refresh a fact past its age limit.
   The hover explains that the hive is reading the facts again.
   The row shows no decision pill or decision buttons until the facts are current.
-  Select **Checking** in the health line to filter for these rows.
-  The count appears only when there are rows to check ([#27710](https://github.com/hivecommons/hive/issues/27710)).
+  The health line counts these rows under **Moving**, and its hover says how many there are ([#27710](https://github.com/hivecommons/hive/issues/27710), [#28903](https://github.com/hivecommons/hive/issues/28903)).
   A row the hive has not read again since it restarted is shown as the previous process left it while its facts are within their limits;
   past them, or when it is not on the saved board, it is this `checking` row like any stale one ([below](#payload-freshness-and-stage-engine-reference), [#28006](https://github.com/hivecommons/hive/issues/28006)).
   Only without a usable saved board, or when none of its rows is current any more, does such a row carry `unread` instead: it shows its stage alone with no qualifier, and the one line above the table says why once ([#27873](https://github.com/hivecommons/hive/issues/27873)).
@@ -2387,14 +2386,19 @@ under reduced motion it says so and only pops.
 
 The row effect is reusable in the SPA as `celebrateRow(rowEl, {kind: 'merged' | 'closed-by-merge'})`.
 Class names: `ham-sticky` (the pinned bar), `ham-merged-count` / `ham-merged-pop` (chip, popover), `ham-merged-ico` (the bee), `ham-merged-n` / `ham-merged-sub` (the counters;
-each holds one `ham-odo` drum of `ham-odo-col` wheels — `ham-odo-roll` while one rolls — and `ham-odo-static` plates, with the value on `data-odo-value` and `aria-label`), `ham-merged-vel` (the merge velocity), `ham-merged-proj` (the week/year projections), `ham-merged-spark` (the 24-hour velocity sparkline), `cue-flight` / `cue-flight-fade` (the glyph), `merge-banners` / `merge-banner`.
+each holds one `ham-odo` drum of `ham-odo-col` wheels — `ham-odo-roll` while one rolls — and `ham-odo-static` plates, with the value on `data-odo-value` and `aria-label`), `ham-merged-vel` (the merge velocity), `ham-merged-avg` (the average beside it), `ham-merged-proj` (the week/year projections), `ham-merged-spark` (the 24-hour velocity sparkline), `cue-flight` / `cue-flight-fade` (the glyph), `merge-banners` / `merge-banner`.
 
-**Merge velocity, projections, and sparkline** — Beside the *N today · N this week* sub-line, the chip shows a **merge velocity** (`X.X/hr`), **projected merges per week** (`N/wk`) and **per year** (`N/yr`), and a **24-hour velocity sparkline**.
-All three are derived from the server's single `mergedLedgerVelocity` helper — the trailing 60-minute merge rate — so the dashboard chip, the activity-detail widget, and any other consumer agree by construction.
+**Merge velocity, projections, and sparkline** — Beside the *N today · N this week* sub-line, the chip shows a **merge velocity** (`X.X/hr now`), its **24-hour average** (`X.X/hr 24h avg`), **projected merges per week** (`N/wk`) and **per year** (`N/yr`), and a **24-hour velocity sparkline**.
+The rates come from the server's single `mergedLedgerVelocity` helper, over 60 minutes and over 24 hours, and the projections from the 60-minute one, so the dashboard chip, the activity-detail widget, and any other consumer agree by construction.
 
 - **Velocity** (`velocity_per_hour`): merges in the last 60 minutes, divided by 1 hour.
   A quiet hive reads an honest `0.0/hr`;
   an older hive whose payload predates the field hides the rate entirely (never a fabricated number).
+- **Average** (`average_per_hour`, `average_hours`): merges in the past 24 hours, divided by 24.
+  Before the hive has recorded 24 hours of merges it covers the hours there are, rounded up to whole hours, and says so: `0.8/hr 4h avg`, with the reason in the tooltip.
+  Nothing is extrapolated, and nothing is shown before the first merge ([#28903](https://github.com/hivecommons/hive/issues/28903)).
+  Both rates keep a fixed width, so a new number moves nothing beside it.
+  On a phone the average is in the chip's tooltip only.
 - **Projections** (`merged_per_week`, `merged_per_year`): simple extrapolations — `week = velocity × 168`, `year = velocity × 8760`.
   They are labelled *projected* in the tooltip and `aria-label` with the basis: "Projected from the trailing 60 min merge rate" (the window is `velocityWindowMinutes`, never a hardcoded 60;
   the `aria-label` reads "Projected merges N/wk and N/yr" before the basis, so a screen reader hears what the numbers are).

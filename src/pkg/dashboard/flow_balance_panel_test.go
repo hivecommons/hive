@@ -43,11 +43,12 @@ func TestFlowControlReadsTheBoard(t *testing.T) {
 	producer, person, unknown := flowIssue(1, now.Add(-10*time.Minute)), flowIssue(2, now.Add(-10*time.Minute)), flowIssue(3, now.Add(-10*time.Minute))
 	producer.By, person.By = flowByProducer, flowByPerson
 	h.RecordOpened([]flowOpenedIssue{producer, person, unknown, flowIssue(4, now.Add(-2*time.Hour))}, now)
-	resp := &StageTrackerResponse{OpenIssues: 2, OpenPRs: 6, Items: []StageTrackerItem{
+	resp := &StageTrackerResponse{OpenIssues: 2, OpenPRs: 6, YourTurn: &StageTrackerWaitingOnHuman{Count: 1}, Items: []StageTrackerItem{
 		flowRow(10, simpleStageReview, askpolicy.StateMoving), flowRow(11, simpleStageReview, askpolicy.StateMoving),
 		flowRow(12, simpleStageCI, askpolicy.StateMoving), flowRow(13, simpleStageMerge, askpolicy.StateMoving),
 		flowRow(14, simpleStageReview, askpolicy.StateAsks), flowRow(15, simpleStageCI, askpolicy.StateStuck), flowRow(16, simpleStageReview, askpolicy.StateHeld),
 	}}
+	resp.Items[4].WaitingOnYou = true
 	status := minimalPayload()
 	status.Governor.Mode = "BUSY"
 	got := s.flowControl(resp, status, nil, now)
