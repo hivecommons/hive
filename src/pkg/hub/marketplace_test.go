@@ -197,9 +197,6 @@ func TestMarketplaceNormaliseIndexFlagsCurated(t *testing.T) {
 	byKey := map[string]bundle.IndexEntry{}
 	for _, e := range idx.Entries {
 		byKey[e.Key()] = e
-		if string(e.Adoption) == "" || string(e.Ratings) == "" || string(e.Benchmarks) == "" {
-			t.Errorf("%s: reserved objects not filled", e.Key())
-		}
 	}
 	if !byKey["a@2"].NewerIngestAvailable {
 		t.Error("a@2 curated should be flagged: newer ingest exists")
@@ -243,8 +240,15 @@ func TestMarketplaceIndexETag304(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &idx); err != nil || len(idx.Entries) != 1 {
 		t.Fatalf("index body: %v %s", err, rec.Body.String())
 	}
-	if idx.Entries[0].Tier != bundle.TierLocalPublished || string(idx.Entries[0].Adoption) != "{}" {
+	if idx.Entries[0].Tier != bundle.TierLocalPublished {
 		t.Fatalf("entry: %+v", idx.Entries[0])
+	}
+	// The marketplace is catalogue-only by design (#28314): the index must
+	// not carry the dropped adoption/ratings/benchmarks reserved fields.
+	for _, dropped := range []string{`"adoption"`, `"ratings"`, `"benchmarks"`} {
+		if strings.Contains(rec.Body.String(), dropped) {
+			t.Fatalf("index still carries reserved field %s: %s", dropped, rec.Body.String())
+		}
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/marketplace/workflows", nil)
 	req.Header.Set("If-None-Match", `W/"nope", `+etag)
