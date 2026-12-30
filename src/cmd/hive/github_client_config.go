@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/crux"
-	cruxconfig "github.com/hivecommons/hive/crux/config"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/attention"
@@ -629,7 +628,7 @@ func (b *boot) applyGitHubClientAgentHooks(client *github.Client) {
 				// Same resolver the Manager uses, not a second copy of the
 				// rule: a hardcoded default here would drift silently the
 				// moment agy's default effort changed.
-				effort = cruxconfig.ResolveReasoningEffort(backend, model, ac.ReasoningEffort)
+				effort = config.ResolveReasoningEffort(backend, model, ac.ReasoningEffort)
 			}
 		}
 		tool, toolVersion := github.ResolveToolVersion(backend)
@@ -897,7 +896,7 @@ type prTerminalAuditRecorder interface {
 // hive made and then observed as one PR, not two.
 func recordPRTerminalObservedAudit(audit prTerminalAuditRecorder, org string, obs github.PRTerminalObservation) {
 	ts := obs.ObservedAt.UTC().Format(time.RFC3339)
-	repo := cruxconfig.QualifyRepo(org, obs.Repo)
+	repo := config.QualifyRepo(org, obs.Repo)
 	path := obs.Attribution
 	if path == "" {
 		path = "unknown"

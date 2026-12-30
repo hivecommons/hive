@@ -14,7 +14,6 @@ import (
 
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/agentmode"
-	cruxconfig "github.com/hivecommons/hive/crux/config"
 	cruxruntime "github.com/hivecommons/hive/crux/runtime"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -312,7 +311,7 @@ func TestDefaultBootAgentsDeps_IsFullyWired(t *testing.T) {
 // (#14138 stage 1; the sidecar client is stage 3).
 func TestBootAgentsWith_UnavailableRuntimeModeExits(t *testing.T) {
 	f := newBootAgentsFake()
-	f.deps.newRuntime = func(cfg cruxconfig.RuntimeConfig, _ ...cruxruntime.Option) (hostedRuntime, error) {
+	f.deps.newRuntime = func(cfg config.RuntimeConfig, _ ...cruxruntime.Option) (hostedRuntime, error) {
 		return nil, fmt.Errorf("mode %q: %w", cfg.Mode, cruxruntime.ErrModeUnavailable)
 	}
 	cfg := bootAgentsConfig()

@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	cruxconfig "github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/customers"
 	"github.com/hivecommons/hive/pkg/dashboard"
@@ -72,7 +71,7 @@ func TestCustomersProfileSourcesFollowTheForge(t *testing.T) {
 
 func TestCustomersProfileSourcesTokenFile(t *testing.T) {
 	root := t.TempDir()
-	defer cruxconfig.AllowSecretFileRoot(root)()
+	defer config.AllowSecretFileRoot(root)()
 	good := filepath.Join(root, "token")
 	if err := os.WriteFile(good, []byte("file-token\n"), 0o600); err != nil {
 		t.Fatal(err)

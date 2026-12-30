@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	cruxconfig "github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/writeback"
@@ -34,8 +33,8 @@ func gitLabSweepTestConfig() *config.Config {
 				{Repo: "gadgets", Forge: config.ForgeForgejo},
 			},
 		},
-		GitLab:  config.GitLabConfig{URL: "https://gitlab.example.com", ForgeTokens: cruxconfig.ForgeTokens{TokenSource: cruxconfig.TokenSource{TokenEnv: testGitLabTokenEnv}}},
-		Forgejo: config.ForgejoConfig{URL: "https://forgejo.example.com", ForgeTokens: cruxconfig.ForgeTokens{TokenSource: cruxconfig.TokenSource{TokenEnv: testForgejoTokenEnv}}},
+		GitLab:  config.GitLabConfig{URL: "https://gitlab.example.com", ForgeTokens: config.ForgeTokens{TokenSource: config.TokenSource{TokenEnv: testGitLabTokenEnv}}},
+		Forgejo: config.ForgejoConfig{URL: "https://forgejo.example.com", ForgeTokens: config.ForgeTokens{TokenSource: config.TokenSource{TokenEnv: testForgejoTokenEnv}}},
 	}
 	cfg.Governor.Labels.AutoMerge = "lgtm"
 	cfg.Governor.Labels.Exempt = []string{"meta-tracker"}
