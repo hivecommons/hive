@@ -23,12 +23,14 @@ func flowStageInputs() flowInputs {
 	day := func(n int) time.Time { return flowTestNow.Add(-time.Duration(n*24) * time.Hour) }
 	in := flowTestInputs(ghpkg.PullRequest{Repo: "o/r", Number: 13, State: "closed", CreatedAt: day(5), ClosedAt: day(4).Add(3 * time.Hour)})
 	in.MovesFrom = day(30)
-	in.Moves = append(in.Moves, flowMoves("o/r#10", day(3), stagelabels.PRInProgress, 2, stagelabels.ReviewPending, 6, stagelabels.Fixing, 7, stagelabels.ReviewPending, 9, stagelabels.Reviewed,
-		10, stagelabels.MergeQueue, 13, stagelabels.ReviewPending, 14, stagelabels.MergeQueue, 15, stagelabels.None)...)
+	in.Moves = append(in.Moves, flowMoves("o/r#10", day(3), stagelabels.ReviewPending, 4, stagelabels.Fixing, 5, stagelabels.ReviewPending, 7, stagelabels.Reviewed,
+		8, stagelabels.MergeQueue, 11, stagelabels.ReviewPending, 12, stagelabels.MergeQueue, 13, stagelabels.None)...)
 	// Began before the window and still stands where it stood.
-	in.Moves = append(in.Moves, flowMoves("o/r#11", day(9), stagelabels.PRInProgress, 24, stagelabels.NeedsDecision)...)
-	// An issue counts while it is claimed: 5 h that led to a pull request, 2 h given up.
-	in.Moves = append(in.Moves, flowMoves("o/r#12", day(2), stagelabels.Actionable, 1, stagelabels.Claimed, 6, stagelabels.CoveredByPR, 20, stagelabels.Actionable, 21, stagelabels.Claimed, 23, stagelabels.Actionable)...)
+	in.Moves = append(in.Moves, flowMoves("o/r#11", day(9), stagelabels.ReviewPending, 24, stagelabels.NeedsDecision)...)
+	// An issue counts until its pull request opens: 5 h claimed and 2 h of
+	// writing that led to one, not the hour a worker went back to it, and 2 h
+	// claimed and given up.
+	in.Moves = append(in.Moves, flowMoves("o/r#12", day(2), stagelabels.Actionable, 1, stagelabels.Claimed, 6, stagelabels.PRInProgress, 8, stagelabels.CoveredByPR, 9, stagelabels.PRInProgress, 10, stagelabels.CoveredByPR, 20, stagelabels.Actionable, 21, stagelabels.Claimed, 23, stagelabels.Actionable)...)
 	// Its stage lingers after it was closed.
 	in.Moves = append(in.Moves, flowMoves("o/r#13", day(4), stagelabels.ReviewPending)...)
 	// Ended before the window; another repository.
@@ -42,7 +44,7 @@ func TestBuildStageTimeFlow(t *testing.T) {
 	c := buildStageTimeFlow(flowStageInputs())
 	checkFlow(t, c)
 	want := map[string]float64{
-		"Pull request in progress > Went on":             2,
+		"Pull request being written > Went on":           2,
 		"CI, or waiting for a review > Came back":        4,
 		"CI, or waiting for a review > Went on":          2 + 1,
 		"CI, or waiting for a review > Merged or closed": 3,
@@ -66,6 +68,9 @@ func TestBuildStageTimeFlow(t *testing.T) {
 	}
 	if !strings.HasPrefix(c.Headline, `Most time went to "Needs a person": 168 of 193 hours, 87%. One stay, of 8 days.`) {
 		t.Errorf("headline = %s", c.Headline)
+	}
+	if len(c.Coverage) != 1 || c.Coverage[0].Known != 4 || c.Coverage[0].Total != 4 {
+		t.Errorf("coverage = %+v", c.Coverage)
 	}
 	if len(c.Notes) != 0 {
 		t.Errorf("a record older than the window needs no note: %v", c.Notes)
