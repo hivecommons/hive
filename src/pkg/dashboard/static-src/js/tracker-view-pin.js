@@ -174,7 +174,8 @@
         const shown = stayed.filter(a => a.c.top - off >= lo && a.c.top - off < hi);
         const still = shown.filter(a => Math.abs(shift(a)) <= HAM_VIEW_PIN_TOGETHER_PX);
         const held = shown.filter(a => Math.abs(shift(a) - shift(hit)) <= HAM_VIEW_PIN_TOGETHER_PX);
-        if (still.length >= held.length) hit = still[0];
+        // None of them was on screen: there is no row to take over.
+        if (still.length && still.length >= held.length) hit = still[0];
         // Fewer than half of the rows that were on screen moved together: the
         // update dealt the list anew, and there is no place to keep. Following
         // the few scrolled a reader at the end of the list back up (measured:
