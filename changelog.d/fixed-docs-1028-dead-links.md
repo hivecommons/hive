@@ -1,1 +1,1 @@
-- The docs link to OpenShell's current logs page again, and the landscape page no longer lists Jules Action, whose repository was removed from GitHub (hivecommons/docs#1028).
+- The docs link to OpenShell's current logs page again, and the landscape page no longer lists Jules Action, whose repository was removed from GitHub; the meeting bot's product brief, which mirrors that page, drops its Jules Action mention too (hivecommons/docs#1028).

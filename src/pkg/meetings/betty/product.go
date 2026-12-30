@@ -51,7 +51,7 @@ const (
 
 	briefPositioning = "The docs call these comparisons, not competitors. " +
 		"Fullsend is \"the closest open-source comparison\", lighter for one repo where Actions is already trusted. " +
-		"gh-aw or Jules Action: bounded agent jobs, no standing fleet. " +
+		"gh-aw: bounded agent jobs, no standing fleet. " +
 		"Agent HQ / Copilot coding agent: the quickest hosted path for GitHub issues. " +
 		"Symphony: spec-first, one workspace per ticket. " +
 		"Hosted services (Devin-class): vendor-run autonomy over self-hosted control. " +
