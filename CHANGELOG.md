@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.477.0)
+
+### Added
+
+- Throughput has a second flow chart: which agent role and model wrote each pull request, whether it needed rework, and whether it merged, was replaced, reverted or closed. It says for how many pull requests the model is known (hivecommons/hive#28355).
+- The hive now keeps every stage change of every issue and pull request in `/data/stage-moves/`, for 90 days unless `dashboard.work_flow.stage_history_days` says otherwise. Before, it kept the last 8 per item and dropped them 14 days after the item was last seen (hivecommons/hive#28364).
+
+### Fixed
+
+- The broadcast view of the Activity monitor (`?kiosk=1`, what the Twitch stream shows) now opens in **Most progressed first**, so viewers see work moving instead of the oldest open rows; `am.sort` in the address still picks another order, and the normal dashboard's saved choice is neither used nor changed. The "Want this for your repos?" card with the QR code moved off the bottom-right corner to just left of the merge toasts, so neither hides the other ([#28380](https://github.com/hivecommons/hive/issues/28380)).
+
 ## 2026-12-30 (v6.476.1)
 
 ### Changed

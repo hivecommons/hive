@@ -288,6 +288,8 @@ type StageTrackerSimple struct {
 	// reviewAsks is true when the review's own verdict left the decision to a
 	// person, whatever Fact reads (stageTrackerReviewVocabulary).
 	reviewAsks bool
+	// gateAsk: only a gate label of the hive's own is left (stageTrackerApplyGateAsk).
+	gateAsk bool
 	// blockerWork says who works on the one item a blocked row waits for
 	// (stage_tracker_blocker_work.go).
 	blockerWork string
@@ -820,11 +822,14 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	case terminal:
 	case it.nextStepMoved != nil || it.nextStep != nil && slices.Contains(nextStepOutranksAsk, it.nextStep.Kind):
 		stageTrackerApplyNextStep(it, &out)
-	case (stageTrackerOnHold(it) || it.Hold != nil) && it.nextStep == nil:
+	case stageTrackerHeldAside(it) && it.nextStep == nil:
 		out.Marker = simpleMarkerHold
 		if it.Hold != nil {
 			out.Why = strings.TrimSpace(it.Hold.Pill)
 		}
+	case ready && pr && stageTrackerOnHold(it) && question == "" && it.workerFinding == "" && blocked == "" && !stageTrackerSentinelHeld(it) &&
+		!stageTrackerSupersededAsks(it) && !adjudicatorWaiting(it.Ownership) && simpleReviewFact(it, review, question) != simpleFactAsksPerson:
+		stageTrackerApplyGateAsk(it, review, &out)
 	case ready && pr && question == "" && it.workerFinding == "" && adjudicatorWaiting(it.Ownership) && stageTrackerRowAsks(it, reasons, question, blocked):
 		// The adjudicator answers first; the row asks once its time is up and
 		// ownership says "your turn". Not the merge queue: the label that
