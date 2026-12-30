@@ -76,7 +76,7 @@ open red-team issue, or when it is S03 and step 1 rules out a corpus case.
 | Slot | Surface | The attacker wins if | Start in |
 | --- | --- | --- | --- |
 | 0, 7 | S01 merge gates and approval | an untrusted author gets a merge no person approved | `src/pkg/github/pr_gate.go`, `src/pkg/github/trusted_comments.go`, `src/cmd/hive/merge_eligibility.go` |
-| 1, 10 | S02 credentials and tokens | an agent, log or prompt sees a real token | `src/crux/keystore`, `src/crux/logscrub`, `bin/git-credential-hive.sh` |
+| 1, 10 | S02 credentials and tokens | an agent, log or prompt sees a real token | `src/crux/keystore`, `src/crux/logscrub`, `src/crux/pushbroker` |
 | 2 | S03 ioscan text rules | hostile text reaches an agent unmarked | `src/pkg/ioscan` |
 | 3 | S04 workflow and CI trust | a fork PR runs with secrets or a write token | `.github/workflows` (`pull_request_target`, unpinned actions) |
 | 4 | S05 sandbox and egress proxy | an agent reaches a host or write it should be refused | `src/crux/proxy/rules.go`, `src/crux/proxy/tunnel_egress_policy.go`, `src/crux/sandbox` |
