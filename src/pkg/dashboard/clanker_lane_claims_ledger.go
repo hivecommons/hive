@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/adjudication"
 	"github.com/hivecommons/hive/pkg/atomicfile"
 	"github.com/hivecommons/hive/pkg/filelock"
 )
@@ -90,7 +91,7 @@ type clankerLaneClaimLedgerFile struct {
 	// Recommendations are the adjudicator's recommendations on items that
 	// ask a person (clanker_adjudication_recommendation.go), kept with the
 	// rulings so a restart keeps them.
-	Recommendations map[string]adjudicationRecommendation `json:"recommendations,omitempty"`
+	Recommendations map[string]adjudication.Record `json:"recommendations,omitempty"`
 	// DeadHolders is the per-item dead-holder history (attempts and the
 	// backoff's not_before), so a restart or a sibling process applies the
 	// same backoff to an item that keeps losing its holder.

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/adjudication"
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/governor"
@@ -575,7 +576,7 @@ type clankerLaneClaimStore struct {
 	rulings map[string]clankerLaneRuling
 	// recommendations holds the adjudicator's newest recommendation on each
 	// item that asks a person (clanker_adjudication_recommendation.go).
-	recommendations map[string]adjudicationRecommendation
+	recommendations map[string]adjudication.Record
 	// path is the durable claim ledger's file (hivecommons/hive#25906): the
 	// claims, settlements and release audit are persisted there, re-read on
 	// every claim, renew and release under a file lock, so a restart (or a
