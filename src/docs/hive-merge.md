@@ -588,8 +588,9 @@ merger, trusted)` or `contributor-lane:soaking, 27m0s remaining`), and is audite
 as `merge_request_refused`. An agent cannot use the relay to land a contributor
 PR the lane would not merge; the lane still merges it on its own tick once the
 gates clear. PRs by the hive App, a trusted bot or a trusted author keep the relay's
-existing checks, plus the sweep's linked-issue gate and
-`auto_merge.decision_gate`: while an issue the PR closes is parked or on hold, or
+existing checks, plus the sweep's linked-issue gate,
+the workflow-file fence (`contributor-lane:workflow-path` until an owner approves
+the current head) and `auto_merge.decision_gate`: while an issue the PR closes is parked or on hold, or
 the head owes a decision on a credential path, a sentinel alert or an ADOPTERS
 file, the request is refused with that reason, whether or not the PR wears a
 stage label yet, and the PR leaves `merge-eligible.json`. An issue or file list that cannot be read is
@@ -1177,6 +1178,19 @@ For a matching pull request:
   reviewer's `requires_human` or `changes_requested` on the promotion head,
   or an intent refusal, holds it; the swarm's verdict is not advisory here,
   unlike on the trusted-bot lane.
+- **The workflow-file fence** (`auto_merge.contributor_lane.workflow_fence_scope`)
+  holds on this lane too, on every merge path. A promotion that edits a fenced
+  workflow or action file waits for an owner's approval of the head, unless the
+  author is a GitHub App and the hive proves the promotion brings nothing the
+  protected `source` does not already have. Two head shapes are exempt: every
+  commit is on `source` (the `source` tip or an ancestor of it), or the only
+  commit not on `source` is a two-parent merge of a `source` commit into a
+  `target` commit that leaves each fenced file exactly as it is on the `source`
+  side. The single-commit `git commit-tree <source tree> -p <target>` shape
+  above has one parent, so it still matches the promotion rule but is **not**
+  exempt from the fence: a workflow that opens promotions that way and touches
+  workflow files needs an owner's approval of each head. A failed read keeps
+  the fence.
 - **The hive never writes to a promotion branch**, matched or not, and
   whether or not the promotion lane runs: every automerge lane's
   update-branch, current-base, merge-forward and merge-train steps, the hold
@@ -3268,6 +3282,14 @@ A PR is labelled only when all of these hold:
   Tide would void the train
   ([#27654](https://github.com/hivecommons/hive/issues/27654),
   [#27720](https://github.com/hivecommons/hive/issues/27720));
+- its head edits no fenced workflow or action file that an owner has not
+  approved: the workflow-file fence holds on this pass too, because the
+  labels would hand Tide the merge of a head that changes what "CI is
+  green" means ([#28409](https://github.com/hivecommons/hive/issues/28409)).
+  The same approvals release it and the same two settings scope it as on
+  the contributor lane, and the one exempt promotion — a protected release
+  branch forward-merged carrying only what its source already took — is
+  exempt here too;
 - it does not change `ADOPTERS.md`, and it is not in an `llm-d` repository.
 
 The write is recorded under the `self_satisfy_approval` write-back kind and
@@ -3580,6 +3602,25 @@ A PR merges through this tier only when all of the following hold:
   head, and the approved head parks at `090-ready-for-human-merge` for a
   person's **Merge** click as before. With the toggle off, or with no
   approval, a workflow-path PR is never merged by the hive.
+
+  This fence holds on every merge path, whoever wrote the pull request:
+  the hive's own lane (with the trusted bots), the trusted-author lane, the merge-request relay, the
+  labels handed to Tide and the members of a merge train
+  ([#28409](https://github.com/hivecommons/hive/issues/28409)). The same
+  approvals release it and the same two settings scope it, whether or not
+  `contributor_lane.enabled` is on. An owner on their own pull request
+  approves it with `/hive decision approve`. A pull request a trusted merger
+  queued at its current head, or merges from the dashboard, already carries
+  that approval. The tests-removed rule below stays the contributor lane's.
+
+  One pull request is exempt: a promotion of one protected release branch
+  into the next. An `auto_merge.promotions` rule must name its source, target,
+  head branch and author, an App must have opened it, and the source branch
+  must take changes only through pull requests. Every commit it brings must
+  already be on the source branch, except for one merge of the source into the
+  target that leaves each fenced file as it is on the source.
+  One more commit, or a merge that edits such a file, and it waits for an
+  owner like any other. A forward-merge no rule names is not a promotion here.
 
   Which edits trip this fence is `workflow_fence_scope` (default `all`).
   With `all`, every file under `.github/workflows/**` or

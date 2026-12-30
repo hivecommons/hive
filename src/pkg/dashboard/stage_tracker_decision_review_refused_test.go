@@ -41,11 +41,30 @@ func TestDecisionForPRReviewRefusedSaysTheHiveMergesAfterApproval(t *testing.T) 
 	}
 
 	// The other lane rules are unchanged.
-	for _, reason := range []string{stageengineprstage.AutoMergeReasonMergeRefusedMethod, stageengineprstage.ContributorLaneReasonWorkflowPath} {
+	for _, reason := range []string{stageengineprstage.AutoMergeReasonMergeRefusedMethod, stageengineprstage.ContributorLaneReasonTestsRemoved} {
 		it.Reason = reason
 		d := decisionForPR(it, nil, "", false)
 		if d == nil || !strings.HasPrefix(d.Question, "The hive never merges this by itself (") || d.Blocker != "The hive never merges this by itself. After approval, a maintainer merges." {
 			t.Fatalf("%s: decision = %+v", reason, d)
 		}
 	}
+}
+
+// A workflow or action change waits for an owner's approval of its head on
+// every merge path, and that approval is what the row asks for and offers
+// (hivecommons/hive#28409).
+func TestDecisionForPRWorkflowFileWaitsForAnOwnersApproval(t *testing.T) {
+	d := decisionForPR(StageTrackerItem{Repo: "acme/widgets", Number: 652, Kind: "pr", Stage: trackerNumberNeedsDecision, Head: "0123456789ab", Reason: stageengineprstage.ContributorLaneReasonWorkflowPath}, nil, "", false)
+	if d == nil || !strings.Contains(d.Question, "waits for an owner's approval of this head") || !strings.Contains(d.Blocker, "until an owner approves this exact head") {
+		t.Fatalf("decision = %+v", d)
+	}
+	if strings.Contains(d.Question+d.Blocker, "never merges this") {
+		t.Fatalf("the row says the hive never merges it: %q %q", d.Question, d.Blocker)
+	}
+	for _, o := range d.Options {
+		if o.Action == decisionActionApprove && o.Enabled {
+			return
+		}
+	}
+	t.Fatalf("no Approve button: %+v", d.Options)
 }
