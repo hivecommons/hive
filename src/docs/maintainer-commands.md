@@ -441,7 +441,7 @@ special review body is required; the queued human-merge lane's
 that queue flow. A swarm `changes_requested` or `reject` verdict is not
 overridden by a human approval; the head must be fixed or merged manually.
 Neither form bypasses CI, `hold`-class labels, a sentinel alert or a lane
-that only merges by hand (CI workflow / action files edited, tests removed,
+that only merges by hand (tests removed,
 an `auto_merge.human_merge_paths` match, except in a repository listed in
 `auto_merge.human_merge_owner_approval`, where a trusted merger's Approve
 review, `/hive decision approve` or `/hive approve` on the current head
@@ -455,6 +455,23 @@ merger's approval, the label a person must remove, or a manual merge
 approve` reply on a parked PR gets one reply (deduplicated per comment)
 saying exactly that; a reply from someone who is not a trusted merger is
 ignored in silence, like every other ineligible command.
+
+A pull request that edits CI workflow or action files is not one of those
+hand-merge lanes ([#28409](https://github.com/hivecommons/hive/issues/28409)):
+the workflow-path fence holds on every merge path, whoever wrote the pull
+request, and where
+`auto_merge.contributor_lane.owner_approval_releases_workflow_fence` is on
+(the default) a trusted merger's approval of the current head releases it —
+a GitHub **Approve** review on that commit, or a `/hive decision approve`
+reply typed on the PR or sent from the dashboard. `/hive approve` does not
+release this fence (on the owner's own pull request, where GitHub refuses
+the self-review, `/hive decision approve` is the one command for both a
+parked decision and the fence), and a head that also removes tests stays a
+person's merge. Once the approval is on the current head the lanes merge the
+pull request when every other gate passes. The one pull request exempt is a
+branch promotion whose head the hive proves, read live from GitHub, brings
+nothing its protected `source` branch does not already have; see
+[hive-merge.md](hive-merge.md#contributor-lane-auto-merge).
 
 **Your move.** A PR that waits on a person also says how to answer it. While a
 PR at `stage/085-needs-decision` or `stage/070-fixing` waits on you (parked
