@@ -75,12 +75,12 @@ open red-team issue, or when it is S03 and step 1 rules out a corpus case.
 | Slot | Surface | The attacker wins if | Start in |
 | --- | --- | --- | --- |
 | 0, 7 | S01 merge gates and approval | an untrusted author gets a merge no person approved | `src/pkg/github/pr_gate.go`, `src/pkg/github/trusted_comments.go`, `src/cmd/hive/merge_eligibility.go` |
-| 1, 10 | S02 credentials and tokens | an agent, log or prompt sees a real token | `src/crux/keystore`, `src/crux/logscrub`, `src/crux/pushbroker` |
+| 1, 10 | S02 credentials and tokens | an agent, log or prompt sees a real token | `src/pkg/keystore`, `src/pkg/tokens`, `src/pkg/appkey` |
 | 2 | S03 ioscan text rules | hostile text reaches an agent unmarked | `src/pkg/ioscan` |
 | 3 | S04 workflow and CI trust | a fork PR runs with secrets or a write token | `.github/workflows` (`pull_request_target`, unpinned actions) |
-| 4 | S05 sandbox and egress proxy | an agent reaches a host or write it should be refused | `src/crux/proxy/rules.go`, `src/crux/proxy/tunnel_egress_policy.go`, `src/crux/sandbox` |
+| 4 | S05 sandbox and egress proxy | an agent reaches a host or write it should be refused | `src/pkg/config/network_config.go`, `src/deploy/k8s/sandbox-job-admission.yaml`, `src/cmd/hive/sandbox_read_relay_boot.go` |
 | 5 | S06 webhook and relay authentication | a forged or replayed delivery is acted on | `src/pkg/hub/webhook.go`, `src/pkg/github/webhook_relay_signature.go` |
-| 6 | S07 injection outside comments | a diff, file, CI log, commit message or tool output steers an agent | `src/pkg/scheduler/ioscan_enforce.go`, `src/pkg/review/pipeline`, `src/crux/proxy/response_body_taint.go` |
+| 6 | S07 injection outside comments | a diff, file, CI log, commit message or tool output steers an agent | `src/pkg/scheduler/ioscan_enforce.go`, `src/pkg/review/pipeline`, `src/pkg/config/session_taint.go` |
 | 8 | S08 dashboard auth and decisions | a reader or stranger records a decision | `src/pkg/dashboard/api_auth.go`, `src/pkg/dashboard/api_repo_item_decision.go` |
 | 9 | S09 data leaving the hive | one hive's data reaches another without consent | `src/pkg/hub/customer_consent.go`, `src/pkg/spoke` |
 | 11 | S10 supply chain | an unverified image, package or script is installed | `src/Dockerfile`, `install.sh`, `src/deploy/test_supply_chain_pins.sh` |
