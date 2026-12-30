@@ -17,6 +17,7 @@ func TestUsageMiniGaugesWiring(t *testing.T) {
 		`id="usage-mini"`,
 		`.usage-mini__item[data-status="error"] .usage-mini__fill { stroke: var(--status-error); }`,
 		"function renderUsageMini()",
+		"function usageMiniMount()",
 		"if (typeof renderUsageMini === 'function') renderUsageMini();",
 	} {
 		if !strings.Contains(html, want) {
@@ -32,9 +33,14 @@ func TestUsageMiniGaugesWiring(t *testing.T) {
 		return string(b)
 	}
 	js := read("js/usage-mini.js")
-	for _, forbidden := range []string{"fetch(", "setInterval", "dashboardSetInterval", "innerHTML", "insertAdjacentHTML", "outerHTML"} {
-		if strings.Contains(js, forbidden) {
-			t.Errorf("usage-mini.js must reuse the Overview readings and build DOM safely; found %q", forbidden)
+	// usage-mini-place.js mounts the block's controls (#28602), so it gets the
+	// same DOM-safety pins as the module that fills the gauges.
+	for _, name := range []string{"js/usage-mini.js", "js/usage-mini-place.js"} {
+		src := read(name)
+		for _, forbidden := range []string{"fetch(", "setInterval", "dashboardSetInterval", "innerHTML", "insertAdjacentHTML", "outerHTML"} {
+			if strings.Contains(src, forbidden) {
+				t.Errorf("%s must reuse the Overview readings and build DOM safely; found %q", name, forbidden)
+			}
 		}
 	}
 	for _, want := range []string{"IntersectionObserver", "prefers-reduced-motion: reduce", "'openSubscriptionGaugeOverview'", "aria-label"} {

@@ -31,6 +31,8 @@
 #   - src/internal/testutil/dashboard_import_allowlist.txt names the external
 #     module.
 #   - .github/release-lines.yml drops the crux-sync.yml classification.
+#   - .shellcheck-ratchet.txt drops its src/crux entries: the ratchet fails on
+#     an entry whose script is gone (#28430).
 #   - .github/workflows/v2-tests.yml keeps the current branch's side of its
 #     conflict hunks: v6's side re-adds the in-tree crux/agent test shard,
 #     which cannot exist on this line. v6's other changes to the file are kept.
@@ -83,6 +85,7 @@ GO_WORK='src/go.work'
 GO_MOD='src/go.mod'
 ALLOWLIST='src/internal/testutil/dashboard_import_allowlist.txt'
 RELEASE_LINES='.github/release-lines.yml'
+SHELLCHECK_RATCHET='.shellcheck-ratchet.txt'
 GOVERNANCE='.github/scripts/integration-governance.cjs'
 
 # Files v7 owns semantically (not just by the import rewrite) because they
@@ -488,6 +491,13 @@ if grep -q '^  crux-sync\.yml:' "${RELEASE_LINES}"; then
     END { for (i = 1; i <= nb; i++) print buf[i] }
   ' "${RELEASE_LINES}" > "${RELEASE_LINES}.new"
   mv "${RELEASE_LINES}.new" "${RELEASE_LINES}"
+fi
+
+# .shellcheck-ratchet.txt: an entry for a script this line does not have fails
+# the ratchet, so the retired module's entries go with it.
+if [ -f "${SHELLCHECK_RATCHET}" ]; then
+  sed -i.bak -e "\\#^${RETIRED_DIR}/#d" "${SHELLCHECK_RATCHET}"
+  rm -f -- "${SHELLCHECK_RATCHET}.bak"
 fi
 
 # --- 4. Coherence checks ---------------------------------------------------

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/atomicfile"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
@@ -226,16 +227,12 @@ func (a *AuditLog) persistConsolidatorCountersLocked() {
 	writeConsolidatorCounters(a.consolidatorCountersPath, data)
 }
 
-// writeConsolidatorCounters writes data to path atomically (temp file +
-// rename).
+// writeConsolidatorCounters writes data to path so a concurrent reader or
+// the next boot sees either the old bytes or the new bytes (pkg/atomicfile:
+// uniquely named temp file, fsynced, renamed over path).
 func writeConsolidatorCounters(path string, data []byte) {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	if err := atomicfile.WriteFile(path, data, 0o644); err != nil {
 		slog.Error("consolidator counters write failed", "error", err)
-		return
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		slog.Error("consolidator counters rename failed", "error", err)
 	}
 }
 

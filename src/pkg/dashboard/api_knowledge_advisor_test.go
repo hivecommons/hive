@@ -49,6 +49,10 @@ type advisorSummaryResp struct {
 	} `json:"coverage"`
 	SmallN bool   `json:"small_n"`
 	Caveat string `json:"caveat"`
+	// DeliverStarved/StarvedSince flag a model endpoint that answered 429 to
+	// every call for over a day with nothing delivered (#28619).
+	DeliverStarved bool    `json:"deliver_starved"`
+	StarvedSince   *string `json:"starved_since"`
 }
 
 func knowledgeAdvisorTestServer(t *testing.T) *Server {
@@ -126,7 +130,7 @@ func advisorLane(t *testing.T, store *retro.AdvisorDecisionStore, closed map[str
 		fixStr := strconv.Itoa(fix)
 		if err := source.Update(b.ID, func(bd *beads.Bead) {
 			bd.Status = beads.StatusClosed
-			bd.Metadata = map[string]interface{}{"pr_ref": issue + "-pr", "pr_state": "merged", "fix_attempts": fixStr, "kicks_received": "2"}
+			bd.Metadata = map[string]interface{}{"pr_ref": issue + "-pr", "pr_state": "merged", "fix_attempts": fixStr, "kicks_received": "2", "claimed_at": "2026-12-01T00:00:00Z"}
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -200,6 +204,13 @@ func TestAdvisorSummaryMixedArmsMatchLane(t *testing.T) {
 	if len(got.Arms) != 2 {
 		t.Fatalf("arms = %+v, want deliver and holdout", got.Arms)
 	}
+	// Every closed bead carries a claim-to-close duration, so the arms carry a
+	// sample per bead even when the PR-metadata counters read zero (#28619).
+	for _, a := range got.Arms {
+		if a.ClaimToCloseSamples != a.Beads || a.MeanClaimToCloseHours <= 0 {
+			t.Fatalf("arm %+v must carry a claim-to-close sample per bead", a)
+		}
+	}
 	// o/r#5 closed with no decision: counted, so an empty arms list can be
 	// told apart from no closed beads (#19577).
 	if c := got.Coverage; c.ClosedBeads != 4 || c.WithClosedPR != 4 || c.NoRef != 0 || c.NoDecision != 1 {
@@ -256,6 +267,40 @@ func TestAdvisorSummarySmallNCaveatClearsAtThreshold(t *testing.T) {
 	_, got = getAdvisorSummary(t, s, "/api/knowledge/advisor/summary", config.RoleRead)
 	if !got.SmallN || got.Caveat == "" {
 		t.Fatalf("one bead short in the holdout arm should keep the caveat: %+v", got)
+	}
+}
+
+func TestAdvisorSummaryDeliverStarved(t *testing.T) {
+	store := retro.NewAdvisorDecisionStore("")
+	first := time.Now().UTC().Add(-48 * time.Hour).Format(time.RFC3339)
+	latest := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+	for i := 0; i < 5; i++ {
+		store.Record(retro.AdvisorDecisionRecord{Timestamp: first, Agent: "dev", Kick: "k" + strconv.Itoa(i), Mode: "rank", Outcome: "rate-limited", Verdict: "rate-limited"})
+	}
+	store.Record(retro.AdvisorDecisionRecord{Timestamp: latest, Agent: "dev", Kick: "k9", Mode: "rank", Outcome: "rate-limited", Verdict: "rate-limited"})
+	s := knowledgeAdvisorTestServer(t)
+	s.SetKnowledgeAdvisorSummary(store, nil)
+
+	_, got := getAdvisorSummary(t, s, "/api/knowledge/advisor/summary", config.RoleRead)
+	if !got.DeliverStarved || got.StarvedSince == nil || *got.StarvedSince != first {
+		t.Fatalf("starved = %+v, want starved since %s (hivecommons/hive#28619)", got, first)
+	}
+
+	// One completion clears it: the deliver arm can fill again.
+	store.Record(retro.AdvisorDecisionRecord{Timestamp: latest, Agent: "dev", Kick: "k10", Mode: "rank", Outcome: "delivered", Verdict: "pick", PromptTokens: 10, CompletionTokens: 2})
+	s.SetKnowledgeAdvisorSummary(store, nil)
+	_, got = getAdvisorSummary(t, s, "/api/knowledge/advisor/summary", config.RoleRead)
+	if got.DeliverStarved || got.StarvedSince != nil {
+		t.Fatalf("after a delivery starved = %+v, want not starved", got)
+	}
+
+	// A throttled hour is not starvation: the first 429 is recent.
+	fresh := retro.NewAdvisorDecisionStore("")
+	fresh.Record(retro.AdvisorDecisionRecord{Timestamp: latest, Agent: "dev", Kick: "k1", Mode: "rank", Outcome: "rate-limited", Verdict: "rate-limited"})
+	s.SetKnowledgeAdvisorSummary(fresh, nil)
+	_, got = getAdvisorSummary(t, s, "/api/knowledge/advisor/summary", config.RoleRead)
+	if got.DeliverStarved {
+		t.Fatalf("a two-hour-old 429 must not read as starvation: %+v", got)
 	}
 }
 

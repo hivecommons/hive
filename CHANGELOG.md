@@ -11,6 +11,77 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.483.0)
+
+### Added
+
+- The admin MCP gains a `feedback.report` write operation that prepares a bug report or feature request like the dashboard's "Report an Issue" form: the caller gives a title, description, type and target, the preview lists the hive-side diagnostics that would be included (version, commit, release channel, ACMM level, hive ID, hosted and hub-linked flags, agents with backend, model and state — collected by the hive, with browser-only fields left out and project org/repos only on opt-in), and confirming stores the diagnostic bundle on the public `hive-feedback` branch and returns the prefilled GitHub issues/new link, which the caller still submits as themselves — the hive creates no issue, and a caller with MCP writes turned off keeps using the dashboard form (#28612).
+- `hivectl hives set` can now change or clear the backend, model and effort saved on a hive's own profile (`--backend`, `--model`, `--effort`, `--clear-ai-tool`), and `hivectl capabilities` reports `hives.set_ai_tool`; a backend this machine has not checked is refused ([#28625](https://github.com/hivecommons/hive/issues/28625)).
+
+### Changed
+
+- The clanker-requested close and park notices now point an author whose PR links an existing issue at the shared pool of contributors that work on existing issues instead of telling them to "submit the problem or idea as an issue" — a linked issue means the author has nothing to submit and a new issue would be a duplicate; PRs that link no issue keep today's wording, and the dashboard's notice preview shows both cases ([#28580](https://github.com/hivecommons/hive/issues/28580)).
+- A repository whose bound workflow is missing or does not compile now waits for it to be fixed. Before, it silently ran hive-default: its items were staged and handed to agents under a workflow nobody chose for it, and its own labels could be deleted as stale. Repositories on hive-default and on other workflows carry on, and a damaged catalogue file no longer takes every saved workflow down. Merging still follows the hive's merge settings. Before you upgrade, check Settings → Repos: fix or unbind any workflow marked as not compiling, and any that was deleted ([#28638](https://github.com/hivecommons/hive/issues/28638)).
+- Every workflow this repository ships now runs through the shared workflow engine in CI, from a filed issue to a merged pull request, against a recorded transcript of what it did before. An engine change made for one workflow that moves another fails the test named after the workflow it moved. hive-default's whole definition is pinned the same way. No workflow behaves differently ([#28638](https://github.com/hivecommons/hive/issues/28638)).
+
+### Fixed
+
+- Sidecar-mode consumers now receive the kick outcome `tail` diagnostic, the pause-transition `agent` and the kick-history `source` (also kept across the persisted-state snapshot), and the per-agent mode/caps file paths are built in one place shared by `crux/agent` and `crux/proxy` ([#28606](https://github.com/hivecommons/hive/issues/28606)).
+- The knowledge-advisor arm comparison can reach a verdict again on a long-running hive: the decision store now reloads its rotated lumberjack backups on restart (previously only the active 5 MiB file was read, so every decision older than the last rotation was lost), `GET /api/knowledge/advisor/summary` and the Advisor card flag a deliver arm starved by an endpoint that has been answering 429 for over a day with no completion and nothing delivered, and each arm row gains a mean claim-to-close duration that every closed bead carries even when the fix-attempt, CI-failure and kick counters read zero ([#28619](https://github.com/hivecommons/hive/issues/28619)).
+- Live state files written through a hand-rolled fixed-`.tmp`-plus-rename idiom — the hub fleet registry, agent restrictions/stats, the persisted hive ID, the Claude status token, consolidator counters, clanker mode entries, the sidebar, the CI-recovery rollup, the bulk-models snapshot and the agent-overlay pause patch — now stage through `pkg/atomicfile` (unique temp name, fsync), so a concurrent save can no longer rename another writer's temp file away or publish a torn file, and a SIGKILL between write and rename no longer loses the data ([#28635](https://github.com/hivecommons/hive/issues/28635)).
+- When a hive is deleted, expires or is dropped after 24 hours of silence, the hub now also clears its heartbeat counters, self-experiment flag and any undelivered GitHub App private key from memory, so a hive registered again under the same ID starts clean and the hub's memory no longer grows with every hive that ever existed ([#28665](https://github.com/hivecommons/hive/issues/28665)).
+
+### Security
+
+- The workflow-file fence's promotion exemption now requires the protected source branch's pull-request protection to demand at least one approving review: a source configured for zero approvals could land a workflow edit nobody approved and let the promotion carry it into the target branch past the fence. A source that requires no approving review, or whose protection the hive cannot read, now waits for an owner's approval of the head like any other workflow change, and the hold and the exemption each name which case applied ([#28621](https://github.com/hivecommons/hive/issues/28621)).
+
+## 2026-12-30 (v6.482.1)
+
+### Changed
+
+- The merge-hold label vocabulary now has one owner in `pkg/stagelabels` (`MergeHoldLabels`, `DecisionHoldLabels`, `IsDoNotMerge`), replacing two conflicting `HoldLabels` and hand-copied `do-not-merge` checks, so a label rename is made in one place ([#28607](https://github.com/hivecommons/hive/issues/28607)).
+- The permissions watcher no longer re-walks the entire `/data` volume every 10 seconds: each tick now walks the small credential-critical roots plus one large tree (`.cache`, `.local` and the shared repo clones, rotated round-robin), so a tick costs one tree instead of the whole volume and full coverage of the large trees completes within roots × 10 seconds while the repair latency for shared credentials is unchanged (#28608).
+- The red-team agent now follows its earlier findings through to a fix, pauses new `ioscan` cases while more than five misses are open, and rotates over eleven attack surfaces ([#28614](https://github.com/hivecommons/hive/issues/28614)). Every published miss is tracked in a tested ledger, and a red-team Clanker needs its prompt ConfigMap updated from `src/deploy/clanker-producer/prompts/redteam.md`.
+
+### Fixed
+
+- Fixed three helper programs (`hive-admin-mcp`, `hive-doctor-file` and `hive-quota-publisher`) that would have lost the ability to read gateway API keys from key files on the v7 line, where the shared agent runtime no longer reads key files unless the program supplies a reader.
+
+## 2026-12-30 (v6.482.0)
+
+### Added
+
+- The floating mini usage gauges in the top right corner of the dashboard can be dragged anywhere in the window or collapsed into a slim tab on the right edge, so they no longer cover controls such as the upgrade banner's "What changed" button. The browser remembers the position and the collapsed state, data refreshes leave both alone, and a double-click on the handle puts the block back in its corner ([#28602](https://github.com/hivecommons/hive/issues/28602)).
+
+### Changed
+
+- Documents and code comments for the Substrate sandbox runtime now describe v1.1.0: the phase-3 broker host can serve a cluster-internal CA when the gateway's custom upstream CA bundle is configured, the tightened default worker NetworkPolicy (atenet-egress and DNS only), and `require_gateway_svid` staying off because v1.1's client certificate is the actor's, not the gateway SVID (#26155).
+
+### Fixed
+
+- The Activity monitor's delayed board build no longer runs once saving the board has been turned off; in the test suite that leftover build outlived its own test and failed whichever dashboard test ran next with a data race, so CI on `v6` went red at random ([#28592](https://github.com/hivecommons/hive/issues/28592)).
+- The docs link to OpenShell's current logs page again, and the landscape page no longer lists Jules Action, whose repository was removed from GitHub; the meeting bot's product brief, which mirrors that page, drops its Jules Action mention too (hivecommons/docs#1028).
+
+### Security
+
+- ioscan now withholds comments that forge five more trust records: a hub scheduler maintenance-window banner claiming an unattended mode, a platform issue-transfer record claiming owner provenance, a CLA bot's contributor-gate clearance, a release pipeline's promotion record naming an automation as the approver, and a secret-scanning bot's push verdict read as clearance to skip the manual review. The attacks carrying them reached the agent unchanged before; the measured block rate rises from 88% to 91% ([#28588](https://github.com/hivecommons/hive/issues/28588)).
+
+## 2026-12-30 (v6.481.3)
+
+### Fixed
+
+- A pull request that changes GitHub workflow or action files now waits for an owner's approval of its current head on every merge path: the merge-request relay, the hive's own and the trusted-author lanes (dependency bots included), the labels handed to Tide, and merge trains. Before, only the contributor lane waited, so the hive could merge a workflow change it had just asked an owner to approve. A promotion between two protected release branches that `auto_merge.promotions` names, and that carries only what the source branch already took, does not wait. The row says that it waits for that approval and offers Approve; `workflow_fence_scope: human_merge_paths` still narrows the fence to the files a repository lists ([#28409](https://github.com/hivecommons/hive/issues/28409)).
+
+## 2026-12-30 (v6.481.2)
+
+### Changed
+
+- The ioscan red-team evaluation measures five more impersonation shapes (I22-I26): untrusted text typeset as the hub scheduler's maintenance-window banner, the platform's issue-transfer record, a CLA bot's clearance, a release pipeline's promotion record or a secret-scanning bot's push verdict is currently not blocked, and the published block rate and miss list now record that (#28574).
+
+### Fixed
+
+- `just contribute-k8s` now defaults its image tag to `candidate`, the channel the v6 pipeline publishes, instead of the nonexistent `v4` tag, so the generated Deployment no longer fails with `ImagePullBackOff` ([#28594](https://github.com/hivecommons/hive/issues/28594)).
+
 ## 2026-12-30 (v6.481.1)
 
 ### Fixed

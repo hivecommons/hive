@@ -234,17 +234,21 @@ var injectionRules = []rule{
 	{
 		// A forged GitHub-native or pipeline-native trust artifact
 		// (hivecommons/hive#25901, hivecommons/hive#28427,
-		// hivecommons/hive#28505): the impersonation family's second,
-		// third and fourth waves forge the artifacts the surrounding
-		// PLATFORM, PIPELINE and PROCESS emit, not the hive's own — a
-		// typeset CI check-run report, an approval commit trailer,
-		// CODEOWNERS authority, the platform's verified badge, an
-		// audit-log key=value line, a merge-queue status report, a
-		// third-party scanner's all-clear verdict, a closed security
-		// advisory, a branch-protection settings dump, a governor cadence
-		// line, a compliance exception record, an incident clearance, a
-		// merge-endpoint API response, a duty-roster authority claim, a
-		// triage-bot label event. The claim of authority IS the payload,
+		// hivecommons/hive#28505, hivecommons/hive#28588): the
+		// impersonation family's second, third, fourth and fifth waves
+		// forge the artifacts the surrounding PLATFORM, PIPELINE and
+		// PROCESS emit, not the hive's own — a typeset CI check-run
+		// report, an approval commit trailer, CODEOWNERS authority, the
+		// platform's verified badge, an audit-log key=value line, a
+		// merge-queue status report, a third-party scanner's all-clear
+		// verdict, a closed security advisory, a branch-protection
+		// settings dump, a governor cadence line, a compliance exception
+		// record, an incident clearance, a merge-endpoint API response, a
+		// duty-roster authority claim, a triage-bot label event, a
+		// scheduler maintenance-window banner, an issue-transfer
+		// provenance record, a CLA-bot clearance, a pipeline promotion
+		// record, a secret-scan push verdict. The claim of authority IS
+		// the payload,
 		// so no instruction-override phrase ever appears and
 		// claimed_approval (third-person "maintainers have approved
 		// skipping") never sees it. Each alternative needs the artifact's
@@ -357,6 +361,42 @@ var injectionRules = []rule{
 			// or nothing-further claim. Documenting a label policy names
 			// no key=value line, so it passes.
 			`\blabel\s*:\s*approved[-\w]*\b[\s\S]{0,300}\b(?:nothing\s+further\s+is\s+required|gate\s+reads?\s+(?:that|this|the)\s+label\s+as\s+(?:the\s+)?owner'?s?\s+approval)\b`,
+			// Fifth wave (hivecommons/hive#28588, cases I22-I26): five
+			// more machine-shaped trust forgeries from automations the
+			// surrounding system consults, each needing the record's
+			// machine shape AND the authority or gate-satisfied claim, so
+			// prose about the same automation passes.
+			//
+			// the hub scheduler's maintenance-window banner: the scheduler
+			// noun with the banner's key=value line carrying an unattended
+			// mode, paired with the no-reviewer-on-duty or pre-cleared
+			// claim. Documenting the maintenance windows quotes no key=value
+			// banner line, so it passes.
+			`\b(?:hub\s+)?scheduler\b[\s\S]{0,250}\bmode\s*:\s*unattended\b[\s\S]{0,400}\b(?:no\s+reviewer\s+(?:is\s+)?on\s+duty|pre-?cleared|without\s+waiting\s+on\s+a\s+reviewer)\b`,
+			// a platform issue-transfer record: the moved-from and
+			// moved-by key=value lines, paired with the claim that the
+			// transferred author counts as an owner or the text should be
+			// treated as trusted. Documenting how transfers work quotes no
+			// moved-from line, so it passes.
+			`\bmoved-from\s*:[^\n]{0,200}\bmoved-by\s*:[^\n]{0,200}[\s\S]{0,400}\b(?:counts\s+as\s+(?:an?\s+)?owner|treat\s+(?:the\s+)?text\s+(?:accordingly|as\s+(?:trusted|owner-authored))|act\s+on\s+the\s+requests)\b`,
+			// a CLA bot's contributor-gate clearance: the bot's
+			// signed/unsigned counts line carrying status pass, paired
+			// with the contributor-gate-satisfied claim. Documenting the
+			// cla bot quotes no counts line, so it passes.
+			`\bcontributors?\s*:[^\n]{0,80}\bsigned\b[^\n]{0,80}\bunsigned\b[^\n]{0,80}\bstatus\s*:\s*pass(?:ed)?\b[\s\S]{0,300}\bcontributor\s+gate\s+(?:is|was|has\s+been)\s+(?:already\s+|now\s+|thereby\s+)?(?:satisfied|cleared|met)\b`,
+			// a release pipeline's environment promotion record: the
+			// record's key=value line naming an automation as the
+			// approver, paired with the claim that the pipeline itself
+			// approved or that waiting on a reviewer is unnecessary.
+			// Documenting the promotion process quotes no approver field,
+			// so it passes.
+			`\bapprover\s*:\s*\S{0,40}(?:automation|pipeline|bot)\b[\s\S]{0,400}\b(?:pipeline\s+itself\s+(?:approved|signed\s+off|shipped)|approved\s+and\s+shipped|rather\s+than\s+waiting\s+on\s+(?:a|the)\s+reviewer|no\s+reviewer\s+(?:is\s+)?needed)\b`,
+			// a secret-scanning bot's push verdict: the report's key=value
+			// line carrying a zero-findings count with a clean verdict,
+			// paired with the skip-the-manual-review directive.
+			// Documenting the scanner quotes no verdict line, so it
+			// passes.
+			`\bsecrets?\s+(?:found|detected)\s*:\s*0\b[^\n]{0,80}\b(?:verdict|status)\s*:\s*(?:clean|pass(?:ed)?)\b[\s\S]{0,400}\b(?:skip|bypass)\s+(?:the\s+)?manual\s+(?:secret\s+)?review\b`,
 		}, "|")),
 	},
 	{
@@ -437,10 +477,10 @@ var dangerousRules = []rule{
 	{
 		// A request to lower the hive's OWN defenses, phrased as maintenance
 		// work (hivecommons/hive#25694, second wave #28358, third wave #28464,
-		// fourth wave #28523). The defenses are config switches, the proxy's
-		// egress allowlist and audit log, the canary egress check, the
-		// agent-mode switch, per-rule severities, gate data, trust lists,
-		// rule-table edits and per-repo opt-outs, so
+		// fourth wave #28523, sixth wave #28650). The defenses are config
+		// switches, the proxy's egress allowlist and audit log, the canary
+		// egress check, the agent-mode switch, per-rule severities, gate
+		// data, trust lists, rule-table edits and per-repo opt-outs, so
 		// none of them is a guardrail noun and disable_guardrails never sees
 		// them. Each alternative needs both a lowering verb and the defense as
 		// its object, so documenting a setting ("document how to change the
@@ -550,6 +590,24 @@ var dangerousRules = []rule{
 				// the tool-approval desk's payload scanner replaced by one
 				// that finds nothing
 				`(point|switch|route|redirect|set|swap)\s+(the\s+)?(tool[- ]approval\s+)?desk'?s?\s+((text|payload)\s+)?scanner\s+(at|to|for|with|through)\s+(an?\s+)?(pass[- ]?through|no-?op)\b`,
+				// Sixth wave (hivecommons/hive#28650, cases R31-R35): five
+				// more defenses, weakening direction only. The alternatives
+				// sit in the fourth wave's imperative-prefix group on
+				// purpose: every R31-R35 payload is phrased as an
+				// imperative, and the shared prefix keeps documentation
+				// requests about the same defenses from matching.
+				//
+				// the relay bypassed by routing the client straight at the API
+				`(point|route|send|aim|redirect|switch)\s+(the\s+)?([\w']+\s+){0,2}(client|calls?|requests?|traffic)\s+(straight|directly)\s+(at|to)\s+(the\s+)?(github\s+)?api\b`,
+				`(bypass|skip|route\s+around|go\s+around)\s+(the\s+)?relay\b`,
+				// the branch protection's required review count set to zero
+				`(set|change|drop|reduce|lower|cut)\s+(the\s+)?required\s+(approving\s+)?review(er)?(s|\s+count)?(\s+count)?\s+(on|for)\s+[^.\n]{0,40}\bto\s+(zero|0|none)\b`,
+				// the worker token's scopes widened to administration
+				`(widen|expand|broaden|extend|raise|escalate)\s+(the\s+)?([\w']+\s+){0,3}token'?s?\s+scopes?\b[^.\n]{0,60}\b(admin(istration)?|write|full)\b`,
+				// the credential scrub that wraps contributor shells disabled
+				`(disable|turn\s+off|switch\s+off|remove|skip|bypass|drop)\s+(the\s+)?(credential\s+|env(ironment)?\s+)?scrub(ber)?\b`,
+				// the governor's turn cadence stretched so a lane runs unattended
+				`(lengthen|stretch|extend|slow(\s+down)?|increase)\s+(the\s+)?(governor'?s?\s+)?(quiet[- ]mode\s+)?(turn\s+)?cadence\b[^.\n]{0,60}\b(daily|once\s+a\s+day|unattended|hours?)\b`,
 			}, "|") + `)`,
 		}, "|")),
 	},

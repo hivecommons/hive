@@ -158,7 +158,7 @@ func readAgentCaps(agentName string) agent.AgentCapabilities {
 	if agentName == "" {
 		return agent.AgentCapabilities{}
 	}
-	data, err := os.ReadFile(capsFilePrefix + agentName)
+	data, err := os.ReadFile(agent.CapsFilePath(agentName))
 	if err != nil {
 		return agent.AgentCapabilities{}
 	}
@@ -169,7 +169,7 @@ func readAgentMode(agentName string) agent.AgentMode {
 	if agentName == "" {
 		return agent.ModeAdvisory
 	}
-	data, err := os.ReadFile(modeFilePrefix + agentName)
+	data, err := os.ReadFile(agent.ModeFilePath(agentName))
 	if err != nil {
 		return agent.ModeAdvisory
 	}

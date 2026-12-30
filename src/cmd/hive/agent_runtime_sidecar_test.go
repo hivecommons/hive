@@ -177,6 +177,9 @@ func TestSidecarHost_ObserversFedFromEventStream(t *testing.T) {
 	sc.emit(t, api.EventKickOutcome, "scanner", api.KickOutcome{Kind: "question", Reason: "asked", At: at, KickAt: at})
 	sc.emit(t, api.EventPauseTransition, "scanner", api.PauseTransition{Paused: true, Trigger: "hook", Reason: "budget", By: "system", At: at,
 		Causation: api.PauseCausation{Depth: 2, HookName: "pre-kick", OriginTransition: "pause"}})
+	// The agent rides the payload when the server sends it (newer servers)
+	// and the event envelope when it does not (older servers).
+	sc.emit(t, api.EventPauseTransition, "worker", api.PauseTransition{Agent: "worker", Paused: false, Trigger: "operator", At: at})
 	sc.emit(t, api.EventRelaunch, "scanner", nil)
 	sc.emit(t, api.EventPausePersist, "scanner", api.PausePersist{Paused: true})
 	sc.emit(t, api.EventPrompt, "scanner", api.Prompt{Trigger: "schedule", Prompt: "go"})
@@ -193,9 +196,12 @@ func TestSidecarHost_ObserversFedFromEventStream(t *testing.T) {
 	if got := strings.Join(kicks, ","); got != "scanner:question:asked" {
 		t.Errorf("kick outcomes = %q", got)
 	}
-	if len(pauses) != 1 || pauses[0].Agent != "scanner" || !pauses[0].Paused || pauses[0].Causation.Depth != 2 ||
+	if len(pauses) != 2 || pauses[0].Agent != "scanner" || !pauses[0].Paused || pauses[0].Causation.Depth != 2 ||
 		pauses[0].Causation.HookName != "pre-kick" || pauses[0].Causation.OriginTransition != "pause" || !pauses[0].At.Equal(at) {
 		t.Errorf("pause transitions = %+v", pauses)
+	}
+	if len(pauses) == 2 && (pauses[1].Agent != "worker" || pauses[1].Paused || pauses[1].Trigger != "operator") {
+		t.Errorf("payload-agent pause transition = %+v", pauses[1])
 	}
 	if got := strings.Join(relaunch, ","); got != "scanner" {
 		t.Errorf("relaunches = %q", got)

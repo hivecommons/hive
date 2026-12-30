@@ -1,0 +1,1 @@
+- The public contribute endpoints no longer hold the hub registry lock while resolving DNS to pick a contribute hive, so a slow resolver cannot stall registry writers (#28662).
