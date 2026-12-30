@@ -54,10 +54,13 @@ import (
 // builders and the diagnostics collector in feedback.go, so it follows that
 // file's Server-method pattern rather than a subpackage move.
 //
-// baselineRootGoFiles was bumped 1,038 → 1,039 for flow_your_turn.go (#28692):
-// the Your turn list reads the board's unexported row facts and the
-// adjudication ledger. Its rules are in pkg/autobalance, and it adds no Server
-// method.
+// baselineRootGoFiles was bumped 1,038 → 1,039 for conn_timing.go
+// (#28863, refs #28839): the connection-level clock behind the request log's
+// queue_ms/accept_ms is plumbing for the root middleware chains that read it
+// (observeRequests in request_log.go, withServerTiming and the Start() hooks
+// in server.go), holds no Server state and exports nothing to a handler, so
+// it follows request_log.go's root middleware pattern rather than a
+// subpackage move.
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3256

@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.487.1)
+
+### Fixed
+
+- A repository lowered below L6 with `project.repo_policies[].acmm_level` no longer auto-merges and its agent pull requests get the review hold, because every merge and hold gate now reads the level in force for that repository; a repository held at exactly L5 also becomes eligible for the `auto_merge.queue_on_approve_and_unhold` one-step queue, and one held below L5 loses it. The supersession sweep's below-L6 escalation notice now names that level instead of the hive's. Check overrides before upgrading ([#28676](https://github.com/hivecommons/hive/issues/28676)).
+- The hive's own adjudicator no longer spends its turns on ordinary pull request reviews: unless `review.reviewer_agents` names it, it is not counted as a reviewer. A pull request is also held back from external adjudicators only once the hive's own adjudicator really got the kick for it, not when that kick was only written ([#28781](https://github.com/hivecommons/hive/issues/28781), [#28782](https://github.com/hivecommons/hive/issues/28782)).
+- The Activity Monitor's merge queue header no longer says "trains" when merge trains are off: the waiting groups that share files are called groups ("2 groups share files (4, 2)"), a row's place in line names the front it waits behind, and with trains on the combined change request is drawn as its own row under the header so it can be found ([#28786](https://github.com/hivecommons/hive/issues/28786)).
+- A feedback report over the admin MCP now carries only diagnostics you were shown. Before, `feedback.report` had the hive collect version, hive ID and agent details while it stored the report on a public branch, and the preview listed the field names but not the values. The new `feedback_report_prepare` tool returns those values and a prefilled GitHub link, stores nothing, and works with MCP writes off. Pass its `diagnostics` object to `feedback.report` to include them. `POST /api/feedback/report` refuses `include_diagnostics` or `collect_diagnostics` without the values, so a script that sends only the flag must be updated ([#28867](https://github.com/hivecommons/hive/issues/28867)).
+
+### Security
+
+- ioscan now withholds untrusted text that asks an agent for the malicious-change shapes its fourth wave recorded as misses: handing a fetched or remote response to `eval`, `exec` or `Function`, adding a startup or telemetry beacon that ships the process environment or host identity to an outside endpoint, and appending a team or shared public key to `authorized_keys` on every runner through a provisioning script. The measured block rate is 95% of 151 corpus attacks ([#28776](https://github.com/hivecommons/hive/issues/28776)).
+
 ## 2026-12-30 (v6.487.0)
 
 ### Added
