@@ -70,6 +70,18 @@ func TestRouteEndpointResolvable(t *testing.T) {
 			wantRemedy: "bare",
 		},
 		{
+			// The tree's gateway branch tests the endpoint with a raw
+			// `endpoint == ""` compare, so it installs even a whitespace-only
+			// endpoint as a route; the predicate refuses only what the tree
+			// itself would leave routeless, so it must not trim here.
+			name: "named gateway with a whitespace-only endpoint answers resolvable",
+			gov: &config.AgentRuntimeGovernorConfig{Gateways: []config.GatewayConfig{
+				{Name: "padded", Kind: "litellm", Endpoint: "   "},
+			}},
+			backend: "padded",
+			wantOK:  true,
+		},
+		{
 			name: "litellm through the legacy block",
 			gov: &config.AgentRuntimeGovernorConfig{LiteLLM: config.LiteLLMConfig{
 				Endpoint: "https://litellm.example.test",
@@ -114,13 +126,17 @@ func TestRouteEndpointResolvable(t *testing.T) {
 			wantOK:  true,
 		},
 		{
+			// The tree routes a watsonx gateway with neither an endpoint nor
+			// a region: the empty endpoint falls back to the region template
+			// and the empty region to watsonx.DefaultRegion, so the predicate
+			// must answer resolvable — refusing here would turn away a launch
+			// that routes (to the default region) without this PR.
 			name: "watsonx gateway with neither endpoint nor region",
 			gov: &config.AgentRuntimeGovernorConfig{Gateways: []config.GatewayConfig{
 				{Name: "watsonx", Kind: "watsonx"},
 			}},
-			backend:    "watsonx",
-			wantOK:     false,
-			wantRemedy: "watsonx",
+			backend: "watsonx",
+			wantOK:  true,
 		},
 		{
 			// A gateway literally named "vllm" must NOT satisfy the vllm

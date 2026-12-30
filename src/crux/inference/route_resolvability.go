@@ -2,7 +2,6 @@ package inference
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/hivecommons/hive/crux/config"
 )
@@ -12,13 +11,16 @@ import (
 // for an inference-routable backend, and when it cannot, the operator-facing
 // remedy. It mirrors that tree branch by branch:
 //
-//   - a named model gateway routes only when the gateway carries an endpoint
-//     (built-in backend names never take that branch, even when a gateway
-//     shares the name, so "litellm"/"watsonx"/"vllm"/"llm-d" fall through to
-//     their own cases below);
+//   - a named model gateway routes only when the gateway carries an endpoint,
+//     tested with the tree's raw empty-string compare (built-in backend names
+//     never take that branch, even when a gateway shares the name, so
+//     "litellm"/"watsonx"/"vllm"/"llm-d" fall through to their own cases
+//     below);
 //   - the built-in "litellm" backend routes through ResolveLiteLLMRoute;
-//   - the built-in "watsonx" backend routes through a watsonx gateway with
-//     an endpoint or a region;
+//   - the built-in "watsonx" backend routes through any watsonx gateway: the
+//     tree falls back from an empty endpoint to the region template and from
+//     an empty region to the default region, so a gateway of that kind always
+//     yields an endpoint;
 //   - "vllm" and "llm-d" route through their env-var endpoint lists.
 //
 // The launch path uses the refusal to keep a CLI from being pointed at the
@@ -38,7 +40,11 @@ func RouteEndpointResolvable(gov *config.AgentRuntimeGovernorConfig, backend str
 		return true, ""
 	}
 	if gw := gov.ResolveGateway(backend); gw != nil && !config.IsInferenceBackend(backend) {
-		if strings.TrimSpace(gw.Endpoint) != "" {
+		// Raw empty-string compare, exactly like the tree's `endpoint == ""`:
+		// the tree installs even a whitespace-only endpoint as a route, and
+		// this predicate refuses only a launch the tree itself would leave
+		// routeless.
+		if gw.Endpoint != "" {
 			return true, ""
 		}
 		return false, fmt.Sprintf("gateway %q has no endpoint; set it on the dashboard's Model Gateways tab", gw.Name)
@@ -54,10 +60,12 @@ func RouteEndpointResolvable(gov *config.AgentRuntimeGovernorConfig, backend str
 		if gw == nil {
 			return false, "backend watsonx has no watsonx gateway; add one on the dashboard's Model Gateways tab"
 		}
-		if strings.TrimSpace(gw.Endpoint) != "" || strings.TrimSpace(gw.Region) != "" {
-			return true, ""
-		}
-		return false, "the watsonx gateway has neither an endpoint nor a region; set one on the dashboard's Model Gateways tab"
+		// The tree always resolves an endpoint once a watsonx gateway exists:
+		// an empty endpoint falls back to watsonx.EndpointForRegion(gw.Region),
+		// and an empty region to DefaultRegion, so a gateway with neither set
+		// still routes (to the default region) exactly as it does without this
+		// predicate — refusing here would turn away a working launch.
+		return true, ""
 	case "vllm":
 		if len(vllmEndpoints) > 0 {
 			return true, ""
