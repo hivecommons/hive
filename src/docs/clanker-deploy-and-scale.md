@@ -338,7 +338,7 @@ of which is the focus of each run — and the governor's cadence, not the
 schedule, decides how often a turn really runs.
 
 A role whose prompt ships in `src/deploy/clanker-producer/prompts/` (`redteam`
-today) gets that prompt instead of the placeholder. A running deployment keeps
+and `sec-check` today) gets that prompt instead of the placeholder. A running deployment keeps
 the prompt it has until you update its ConfigMap, so after the file changes run
 this from an up-to-date checkout. The next turn reads the new text:
 
@@ -346,6 +346,20 @@ this from an up-to-date checkout. The next turn reads the new text:
 kubectl -n <namespace> patch configmap <prompts-configmap> --type merge \
   --patch "$(jq -n --rawfile p src/deploy/clanker-producer/prompts/redteam.md '{data: {"redteam.md": $p}}')"
 ```
+
+`src/deploy/clanker-producer/focus/<role>.md` holds a role's focus areas for a
+launcher that runs several passes per turn, each on one area. Such a launcher
+reads them as `focus-<role>.md` from its scripts ConfigMap, which is updated the
+same way:
+
+```bash
+kubectl -n <namespace> patch configmap <scripts-configmap> --type merge \
+  --patch "$(jq -n --rawfile p src/deploy/clanker-producer/focus/sec-check.md '{data: {"focus-sec-check.md": $p}}')"
+```
+
+The sec-check prompt runs `bin/cve-sweep.py` from the launcher's checkout of
+this repository, and it covers the repositories in `HIVE_PRODUCER_REPOS` and no
+others. Add a repository there when the hive starts to manage it.
 
 A producer role with no item lane (`strategist`, `redteam`), or `dedupe`, can
 also run as a lane worker: its cadence lane offers exactly one turn item while the

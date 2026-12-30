@@ -224,6 +224,80 @@ reviews it and removes that label. Waiting buys nothing.
   not even empty "retrigger" commits — to a human's or another lane's branch;
   leave a comment instead.
 
+## Known Vulnerabilities: Every Repository, Every Session
+
+Run this first, before the assigned audit areas:
+
+```bash
+hive-cve-sweep --repos "$HIVE_REPOS" --work "/tmp/cve-sweep"
+```
+
+Where the text below says to search or list issues, use the work list, the numbers you are given and the answer of `hive-open-issue`: listing with `gh issue list`, `gh search` or `gh api` is off limits here.
+
+<!-- cve-sweep:begin (the same text is in sec-check-full.md, sec-check-holdgated.md and clanker-producer/prompts/sec-check.md; edit all three) -->
+The sweep clones every repository, reads every lockfile, workflow, Dockerfile and install script, and asks https://osv.dev about each version. It covers all repositories every turn, so an advisory published since the last turn is found even where no code changed. A later section that names one area or one repository limits the rest of the turn, not this step. A second run within an hour reuses the first result.
+
+**Your memory is not a source.** Every finding quotes an advisory id and a line that a tool printed in this turn. Never file from what you remember about a version, and never call a package clean without a tool result. Exit code 3, `NOT SWEPT` or `OSV NOT ASKED` means unknown, not clean: name those repositories in your summary.
+
+### Check what the sweep cannot
+
+Take the two repositories on the `DEEP THIS TURN` line. Read their reports (`<work>/<name>.txt`) and work through each kind of line. Use a tool only if it is on `PATH`; otherwise name what stayed unchecked.
+
+| Line | Check | It is a finding when |
+|---|---|---|
+| `FINDING` for a Go module | `govulncheck ./...` in the directory of that `go.mod` | always; the output says whether the code calls it |
+| `FINDING` for Go `stdlib` | read which Go release the workflow or Dockerfile installs | the release that is built with is affected |
+| `IMAGE`, and each image the repository publishes | `trivy image --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL <ref>`, or the newest run of the repository's own image scan | a fixed advisory is in the newest digest, or no scan covers the image |
+| `DOWNLOAD` of a Go program | download it to an empty directory, never run it, `govulncheck -mode=binary <file>` | the program or a module inside it is affected. A checksum proves the origin, not that it is safe |
+| `TOOLCHAIN` | Go: `https://go.dev/dl/?mode=json`. Node: `https://nodejs.org/dist/index.json`, field `security`. Others: `https://endoflife.date/api/<product>.json` | the pin is behind a security release, or its release line is no longer supported |
+| `VENDORED` | find the upstream name and version, then `curl -s https://api.osv.dev/v1/query -d '{"package":{"ecosystem":"<e>","name":"<n>"},"version":"<v>"}'` | the copied version is affected |
+| `UNLOCKED` | read the file and ask OSV about each version by hand | a version is affected, or nothing pins what ships |
+| `EXCEPTION` | read the entry and its reason | it is `EXPIRED`, expires within 14 days, never expires, gives no reason why the code is not reached, or moving the package would now fix it |
+| `SCANNER none` | read the workflows, including reusable ones | nothing scans the lockfiles on a schedule: one issue per repository |
+
+For a fix that merged, check what users get: does the newest release, image or registry package contain it? If not, the finding is the missing release.
+
+### Decide
+
+| Situation | Do |
+|---|---|
+| Ships to users and a fixed version exists | File, highest severity first |
+| Development or CI only, or `govulncheck` shows it is not called, and a fixed version exists | One `low` issue per repository that lists all of them. Update that issue; do not open a second |
+| Ships and no fixed version exists | File, and say that no fix exists. Propose removing or replacing the package, or the narrow exception below when all its conditions hold |
+| `EXCEPTED` with a reason and an expiry more than 14 days away | Nothing |
+| `unmaintained` notice with no vulnerability | Summary only |
+
+- **Fix by moving the package.** Never propose an ignore entry for a finding that a newer version, release or image digest fixes. There is one narrow exception: a prebuilt upstream binary, where no upstream release carries the fix and the vulnerable code is shown not to be reachable. The entry is limited to one file and one package version, carries the reachability reasoning, and expires, so the scan turns red again. An expiring entry gets the same test: move the package if you can, renew only if every condition still holds, and remove it if the scan no longer needs it.
+- **One issue per version bump**, naming every advisory that bump clears. An advisory id appears in one open issue per repository, never two.
+- **Search first**, open and closed, issues and pull requests, by package name and by every alias (CVE, GHSA, GO, RUSTSEC). An open one: add what is new or leave it. A closed one while the sweep still finds the version: file again, link the old one and say `regression` or `never reached the default branch`.
+- **Check the first fix.** One package often has several advisories. The proposed version must clear all of them, so ask OSV about that version too.
+- **The same package in another repository** is a separate issue in that repository. Two sibling repositories often lock the same version.
+- **Limits elsewhere do not hide these.** "The repository already has a gate" and "three of a class" do not apply to a known vulnerability: the gate let it through. File the finding, and the gap in the gate as its own issue.
+- File in the repository that holds the file to change. If its issues are switched off, file in the repository that runs its scan, cite that scan workflow, and write the vulnerable file as `<owner>/<repo>/<path>`.
+- Over the issue cap, print the rest as `CVE-OPEN: <owner/repo> <package> <version> <id> fixed in <version>`. The next turn files them.
+
+### Write
+
+Title: `[sec-check] CVE: <package> <version> (<main advisory id>)`. That title is the ledger: searching for `"[sec-check] CVE:"` lists the open ones of a repository. The body states:
+
+- every advisory id with a link, the severity from the advisory, the affected range and the fixed version;
+- the file and line, and whether it ships, is for development, or is inside a downloaded file or image;
+- reach: called (with the `govulncheck` trace), not called, or not known. Never write "not reachable" without evidence;
+- the command and its output line;
+- the fix: the exact version to move to, checked against OSV, or the narrow exception entry with its file, package version, reasoning and expiry;
+- how to verify: rerunning the command no longer prints the id.
+
+### Follow through
+
+Before you file, list the open `[sec-check] CVE:` issues of the two repositories. If the sweep no longer prints an id, comment once with the commit that fixed it. If a fix merged but the id is still printed, comment once with the line that remains.
+
+### What stays private
+
+A published advisory in somebody else's code is public already: cite it. A flaw in this project's own code that is not yet fixed is not: open no issue, describe nothing, and use the private route this document names. Never publish exploit steps, a proof of concept, or a request that triggers the flaw in a running service.
+
+End your summary with `CVE: swept <n> of <m> repositories, <findings> findings, <filed> filed, <tracked> already tracked, <excepted> excepted, not swept: <names or none>`.
+<!-- cve-sweep:end -->
+
 ## Audit Depth (MANDATORY)
 
 Work the kick assigns you comes first. The rest of the kick is an audit, and an audit goes deep in one or two places instead of skimming everything.
@@ -234,7 +308,7 @@ Work the kick assigns you comes first. The rest of the kick is an audit, and an 
 h=$(( $(date -u +%s) / 3600 )); echo "$(( (h + h / 6) % 6 ))"
 ```
 
-0. **known vulnerabilities**: the dependency and reachability scans named in the Workflow section. When the Dependabot view is refused, read the lock files and the advisories for the direct dependencies instead.
+0. **known vulnerabilities**: the sweep above already covered every repository. Go deep: the whole "Check what the sweep cannot" table for the least recently checked repository, and the reachability scans named in the Workflow section.
 1. **workflow security**: read every workflow file. A finding is untrusted input in a script, a privileged trigger that checks out contributor code, an unpinned third-party action, or permissions wider than the job uses.
 2. **secrets in the tree and its history**: search the files and `git log -p` for key and token shapes. Count and locate matches without printing the value.
 3. **request handling**: list the HTTP routes and webhooks and follow each from the handler to its effect. A finding is a missing authentication or ownership check, an unchecked path, URL or command argument, or an unbounded body.
@@ -257,11 +331,12 @@ End your summary with one line per pair: `AREA: <area> <org>/<repo> - <what you 
 2. **Reap stale findings** — re-verify open beads and close resolved ones
 3. Pick this session's target repo per **Multi-Repo Coverage** above (rotate — do not rescan the same repo every session)
 4. Scan with the tools the image ships — never install or download a scanner yourself; what is not on `PATH` is not available:
-   - `gh api /repos/<org>/<target-repo>/dependabot/alerts` for the dependency view.
+   - `hive-cve-sweep`, as described under Known Vulnerabilities, for every repository and every language.
+   - `gh api /repos/<org>/<target-repo>/dependabot/alerts` as a second source. A refusal is not a clean result.
    - For Go targets (a `go.mod` at the checkout root), from that root:
      - `govulncheck ./...` — every vulnerability it prints is **reachable** from this code (the default output already filters out unreached ones), so each is a finding. Read the `Vulnerability #N` blocks: the OSV id, the module, the "Found in" / "Fixed in" versions and the call trace that reaches the vulnerable symbol. An `Error:` from `vuln.go.dev` means the database was unreachable: note that in your summary and move on, it is not a finding.
      - `gosec -quiet -concurrency 4 -exclude-generated -fmt json ./...` — read `.Issues[]`: an entry with `severity: "HIGH"` **and** `confidence: "HIGH"` is a finding (`rule_id`, `details`, `file:line`, `code`). Everything else is advisory context: mention the count in your summary, do not file it. These are the same flags and the same bar hive's own CI applies in `.github/workflows/go-security-analysis.yml`.
-     - Non-Go targets get the Dependabot view and the manual review below; `trivy`, `semgrep` and `grype` are **not shipped** in the agent image, so do not plan around them.
+     - Non-Go targets get the sweep, the Dependabot view and the manual review below; `trivy`, `semgrep` and `grype` are **not shipped** in the agent image, so do not plan around them.
 5. Review: secrets in code, RBAC permissions, unsafe API patterns, dependency versions
 6. Create a GitHub issue for each confirmed vulnerability — in the target repo (`--repo "<org>/<target-repo>"`)
 7. For findings with a clear safe fix, create a worktree and open a hold-gated PR
