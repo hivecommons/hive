@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.490.0)
+
+### Added
+
+- The monitoring component now alerts (`HiveNotificationDeliveryFailures`) when chat or notification messages are dropped or hit a full send queue, so non-auth delivery failures no longer go unnoticed ([#28831](https://github.com/hivecommons/hive/issues/28831)).
+- The dashboard's Activity card can now be sorted by clicking (or pressing Enter or Space on) a column heading; a repeated click reverses the order and a third restores the left menu's order ([#28861](https://github.com/hivecommons/hive/issues/28861)).
+
 ## 2026-12-30 (v6.489.0)
 
 ### Added
