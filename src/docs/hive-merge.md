@@ -3525,7 +3525,10 @@ A PR merges through this tier only when all of the following hold:
   first PR to a repo, which left admitted, green, reviewer-approved PRs
   skipping every cycle (#12344; #12195, #12290). An unmarked, unregistered
   first-timer is still never admitted.
-- The diff does not touch `.github/workflows/**` or `.github/actions/**`
+- The diff does not touch `.github/workflows/**` or `.github/actions/**`, the
+  boundary guard's rule files (`.github/workflow-boundary.json`,
+  `.github/scripts/workflow-boundary.py`, its two tests), or the pinned
+  golden files under `src/pkg/workflowmodel/{conformance,hivedefault}/testdata/**`
   (`contributor-lane:workflow-path`) — **or** a hive owner / trusted merger
   has explicitly approved the current head
   (`owner_approval_releases_workflow_fence`, default `true`,
@@ -3646,8 +3649,10 @@ A PR merges through this tier only when all of the following hold:
 
   Which edits trip this fence is `workflow_fence_scope` (default `all`).
   With `all`, every file under `.github/workflows/**` or
-  `.github/actions/**` does. With `human_merge_paths`, only a workflow or
-  action file that also matches the repository's
+  `.github/actions/**` does, and so does every boundary-guard rule file and
+  every golden file under the two `testdata/**` trees named above. With
+  `human_merge_paths`, only a fenced file (a workflow or action file, a
+  boundary-guard rule file or a golden file) that also matches the repository's
   `auto_merge.human_merge_paths` does, read with the same matcher as the
   human-merge-path rule. Any other workflow edit, such as a pin bump or a
   tightened `permissions:` block, needs no owner approval: it goes through

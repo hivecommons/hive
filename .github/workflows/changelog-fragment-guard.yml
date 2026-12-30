@@ -207,6 +207,7 @@ jobs:
           set -euo pipefail
           python3 .github/scripts/test-workflow-boundary.py
           trusted="${RUNNER_TEMP}/workflow-boundary"
+          rm -rf "${trusted}"
           mkdir -p "${trusted}/.github/scripts"
           git show "origin/${BASE_REF}:.github/workflow-boundary.json" > "${trusted}/.github/workflow-boundary.json"
           git show "origin/${BASE_REF}:.github/scripts/workflow-boundary.py" > "${trusted}/.github/scripts/workflow-boundary.py"

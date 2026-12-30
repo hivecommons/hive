@@ -49,6 +49,7 @@ func workflowFenceCases() []workflowFenceCase {
 		{name: "boundary manifest", file: ".github/workflow-boundary.json", wantReason: contributorLaneReasonWorkflowPath},
 		{name: "boundary guard script", file: ".github/scripts/workflow-boundary.py", wantReason: contributorLaneReasonWorkflowPath},
 		{name: "boundary guard test", file: ".github/scripts/test-workflow-boundary.py", wantReason: contributorLaneReasonWorkflowPath},
+		{name: "boundary guard trusted-tree test", file: ".github/scripts/test-workflow-boundary-trusted-tree.py", wantReason: contributorLaneReasonWorkflowPath},
 		{name: "pinned workflow transcript", file: "src/pkg/workflowmodel/conformance/testdata/hive-default@1.golden", wantReason: contributorLaneReasonWorkflowPath},
 		{name: "pinned hive-default golden", file: "src/pkg/workflowmodel/hivedefault/testdata/hive-default.golden.json", wantReason: contributorLaneReasonWorkflowPath},
 		{name: "approved on an older head", file: fencedWorkflowFile, reviews: []map[string]any{decisionApprovedReview("bob", "sha6")}, wantReason: contributorLaneReasonWorkflowPath},

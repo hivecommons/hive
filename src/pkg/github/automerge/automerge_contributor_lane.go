@@ -156,6 +156,7 @@ var contributorLaneWorkflowPaths = []string{
 	".github/workflow-boundary.json",
 	".github/scripts/workflow-boundary.py",
 	".github/scripts/test-workflow-boundary.py",
+	".github/scripts/test-workflow-boundary-trusted-tree.py",
 	"src/pkg/workflowmodel/conformance/testdata/**",
 	"src/pkg/workflowmodel/hivedefault/testdata/**",
 }

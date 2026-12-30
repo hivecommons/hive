@@ -456,7 +456,7 @@ approve` reply on a parked PR gets one reply (deduplicated per comment)
 saying exactly that; a reply from someone who is not a trusted merger is
 ignored in silence, like every other ineligible command.
 
-A pull request that edits CI workflow or action files is not one of those
+A pull request that edits CI workflow or action files, the boundary guard's rule files, or the pinned workflow golden files is not one of those
 hand-merge lanes ([#28409](https://github.com/hivecommons/hive/issues/28409)):
 the workflow-path fence holds on every merge path, whoever wrote the pull
 request, and where
