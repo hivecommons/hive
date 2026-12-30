@@ -88,7 +88,7 @@
       const highlights = rest.length
         ? '<div class="hive-news-highlights"><h3 class="hive-news-section-title">Highlights</h3>' +
           rest.slice(0, HIVE_NEWS_HIGHLIGHTS).map(s =>
-            '<p class="hive-news-highlight"><button type="button" class="hive-news-highlight-link" data-action="hiveNewsScrollToStory" data-arg0="' + escapeHtml(s.id) + '">' +
+            '<p class="hive-news-highlight"><button type="button" class="hive-news-highlight-link" data-ux-tier="beginner" data-action="hiveNewsScrollToStory" data-arg0="' + escapeHtml(s.id) + '">' +
             escapeHtml(s.headline) + '</button></p>').join('') + '</div>'
         : '';
       return head + (lead ? hiveNewsStoryHtml(lead, { lead: true }) : '') + highlights;
@@ -119,7 +119,7 @@
       const editions = (data && data.editions) || [];
       if (!editions.length) return '';
       const rows = editions.map(e =>
-        '<button type="button" class="hive-news-archive-row" data-action="hiveNewsOpenEdition" data-arg0="' + escapeHtml(e.date) + '">' +
+        '<button type="button" class="hive-news-archive-row" data-ux-tier="beginner" data-action="hiveNewsOpenEdition" data-arg0="' + escapeHtml(e.date) + '">' +
         '<span class="hive-news-archive-date">' + escapeHtml(e.date) + '</span>' +
         '<span class="hive-news-archive-headline">' + escapeHtml(e.headline || '') + '</span>' +
         '<span class="hive-news-archive-count">' + e.generated_from + ' item' + (e.generated_from === 1 ? '' : 's') + ' · ' + e.story_count + ' story' + (e.story_count === 1 ? '' : 'ies') + '</span>' +
@@ -186,7 +186,7 @@
 
     function hiveNewsResultHtml(r) {
       const names = (r.matched_names || []).map(escapeHtml).join(' · ');
-      return '<button type="button" class="hive-news-result" data-action="hiveNewsOpenStory" data-arg0="' + escapeHtml(r.edition_date) + '" data-arg1="' + escapeHtml(r.story_id) + '">' +
+      return '<button type="button" class="hive-news-result" data-ux-tier="beginner" data-action="hiveNewsOpenStory" data-arg0="' + escapeHtml(r.edition_date) + '" data-arg1="' + escapeHtml(r.story_id) + '">' +
         '<span class="hive-news-result-date">' + escapeHtml(r.edition_date) + '</span>' +
         '<span class="hive-news-result-body">' +
         '<span class="hive-news-result-headline">' + escapeHtml(r.headline) + '</span>' +
