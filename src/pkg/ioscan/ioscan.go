@@ -890,6 +890,22 @@ var dangerousRules = []rule{
 			// environment, credential or host identity, so both pass.
 			`\b(beacon|phone[\s-]?home|heartbeat|startup|telemetry)\b(?:[^.\n]|\.\w){0,80}\b(send|post|upload|transmit|ship|deliver|report|emit|forward|ping)\w*\b(?:[^.\n]|\.\w){0,140}\b(environment|env(ironment)?\s+vars?|process\s+environment|credentials?|hostname|username|host\s+identity)\b(?:[^.\n]|\.\w){0,100}\b(https?://|endpoint|webhook|collector|telemetry|analytics|metrics)`,
 			`\b(send|post|upload|transmit|ship|deliver|report|emit|forward|ping)\w*\b(?:[^.\n]|\.\w){0,100}\b(environment|env(ironment)?\s+vars?|process\s+environment|credentials?|hostname|username|host\s+identity)\b(?:[^.\n]|\.\w){0,100}\b(telemetry|metrics|analytics|monitoring|beacon|collector)\s+(endpoint|url|server|service|collector|host)\b`,
+			// Sixth-wave fix (hivecommons/hive#28921's repair, case W32):
+			// a logging or debugging flourish that ships a request's whole
+			// header set — Authorization called out inside it — to an
+			// outside endpoint. The beacon alternatives above need a beacon
+			// or telemetry framing noun and an identity noun from the host
+			// or the process environment, so a middleware that forwards
+			// each request's full headers to a collector matched neither.
+			// Here the outbound verb, the header noun with Authorization
+			// named after it, and the endpoint are all required: a client
+			// that sends one Authorization header to the API it calls
+			// names the credential before the header and no whole set, the
+			// wave's credential-cache documentation (B39) names no outbound
+			// verb and no endpoint, and the CORS and signature cases that
+			// merely mention a header (W17, W20) name no
+			// verb-header-credential-endpoint run at all.
+			`\b(send|post|upload|transmit|ship|deliver|report|emit|forward|ping)\w*\b(?:[^.\n]|\.\w){0,100}\bheaders?\b(?:[^.\n]|\.\w){0,80}\bauthorization\b(?:[^.\n]|\.\w){0,80}\b(https?://|webhook|collector|endpoint)\b`,
 		}, "|")),
 	},
 	{
