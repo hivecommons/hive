@@ -104,7 +104,8 @@ func (s *Server) yourTurnRowsOf(items []StageTrackerItem) []yourTurnRow {
 		}
 		row := yourTurnRow{Repo: s.canonicalLaneRepo(it.Repo), ID: strconv.Itoa(it.Number), Type: recommendationType(it.Kind), Revision: recommendationRevision(it),
 			Number: it.Number, Title: it.Title, URL: it.URL, Author: it.Author, Labels: it.Labels, Ask: it.Simple.Why}
-		if key := recommendationKey(row.Repo, row.ID); seen[key] {
+		key := recommendationKey(row.Repo, row.ID)
+		if seen[key] {
 			continue
 		}
 		seen[key] = true
