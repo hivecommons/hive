@@ -19,7 +19,7 @@ Common setup for chat surfaces:
 - Use a maintainer-controlled v6 hive with dashboard auth available to the chat
   spine. Chat commands call dashboard endpoints such as `/api/status` and
   `/api/kick/<agent>` (`src/pkg/chat/dashboard.go:15-19`,
-  `src/pkg/chat/dashboard.go:127-143`), and notification delivery comes from the
+  `src/pkg/chat/dashboard.go:207-233`), and notification delivery comes from the
   `/api/events` SSE stream (`consumeSSE`, `src/pkg/chat/notify.go:108-161`).
 - Pick an allowlisted human ID for the target surface. The shared command router
   fails closed when `allowed_users` is empty and logs ignored commands from
@@ -32,7 +32,7 @@ Common setup for chat surfaces:
   the dashboard. Valid notifications are the rendered `Working`, `Completed`,
   `Paused`, `Resumed`, `Off (cadence rule)`, or governor-mode-change messages
   emitted from SSE snapshots (`diffAgents`, `src/pkg/chat/notify.go:253-297`;
-  `diffGovernor`, `src/pkg/chat/notify.go:398-403`).
+  `diffGovernor`, `src/pkg/chat/notify.go:424-429`).
 - The command round-trip can be `!status` because it reads `/api/status` and
   returns a status message (`src/pkg/chat/dashboard.go:15-58`); `!kick <agent>
   readiness smoke` is also acceptable when the agent can safely be kicked.
@@ -88,7 +88,7 @@ Prerequisites:
   (`src/pkg/config/github_integration_config.go:21`, `src/pkg/mention/webhook.go:32-41`).
 - The selected agent must be enabled, hold `Converse`, have a mention channel,
   and be governor-kickable; the handler declines otherwise
-  (`resolveAgent`, `src/pkg/mention/types.go:435`).
+  (`resolveAgent`, `src/pkg/mention/types.go:475-507`).
 
 Run:
 
@@ -103,7 +103,7 @@ Run:
    event is `agent_mention_kicked`; declined attempts use
    `agent_mention_declined` (`AuditKicked`/`AuditDeclined`,
    `src/pkg/mention/types.go:15-16`; guards in `Handle`,
-   `src/pkg/mention/types.go:103`).
+   `src/pkg/mention/types.go:116-239`).
 4. If the run completes, link the App-bot completion reply or the run log. The
    responder promotes pending mention kicks when it sees `kick-delivered` /
    `kick-log-archived` and can post a thread reply (`src/pkg/mention/responder.go:34-61`,
@@ -235,7 +235,7 @@ Prerequisites:
   (`Bot.Start` in `src/pkg/slack/bot.go`).
 - Slack app scopes/events must cover Socket Mode and messages as documented:
   `chat:write`, channel history/manage as needed, `connections:write`, and
-  `message.channels` (`src/docs/design/slack-integration.md:130-135`).
+  `message.channels` (`src/docs/design/slack-integration.md:140-143`).
 
 Run:
 
@@ -267,11 +267,11 @@ Prerequisites:
 
 - Use a v6 hive with the shared `pkg/chat` spine and Discord port merged on the
   v6 line; the roadmap records Discord plus reconnect/cancellation parity as
-  shipped v6 work (`src/docs/roadmap.md:55`).
+  shipped v6 work (`src/docs/roadmap.md:182`).
 - Configure the Discord bot token, channel ID, and the maintainer's Discord user
   ID in `allowed_users`; the Discord config structure uses `bot_token`,
-  `channel_id`, and `allowed_users` (`src/pkg/config/notifications_config.go:99-116`).
-  The backend refuses to start without the bot token (`Bot.Start`, `src/pkg/discord/bot.go:139`).
+  `channel_id`, and `allowed_users` (`src/pkg/config/notifications_config.go:179-222`).
+  The backend refuses to start without the bot token (`Bot.Start`, `src/pkg/discord/bot.go:159-166`).
 - In the Discord Developer Portal, enable the **Message Content Intent**
   (Bot → Privileged Gateway Intents) for the application backing the bot
   token. Discord's Message Object contract applies to REST reads the same as
@@ -296,7 +296,7 @@ Run:
    `chat: dashboard SSE disconnected` and backs off before reconnecting
    (`sseLoop`, `src/pkg/chat/notify.go:70-106`). If you instead interrupt Discord REST,
    save the `discord poll failed` log line and the later successful command or
-   notification proving recovery (`discordBackend.Listen`, `src/pkg/discord/bot.go:194-236`).
+   notification proving recovery (`discordBackend.Listen`, `src/pkg/discord/bot.go:598-690`).
 
 Evidence checklist:
 
@@ -315,14 +315,14 @@ Evidence checklist:
 Prerequisites:
 
 - Use the Teams surface shipped on v6 alongside the shared chat spine
-  (`src/docs/roadmap.md:55`).
+  (`src/docs/roadmap.md:182`).
 - Configure `notifications.msteams.enabled`, `tenant_id`, `client_id`,
   `client_secret`, `team_id`, `channel_id`, `webhook_url`, and an
   `allowed_users` entry for the maintainer's Azure AD object ID. The config
   field names and fail-closed allowed-user contract are in `MSTeamsConfig`
-  (`src/pkg/config/notifications_config.go:75-97`), and validation/startup require all
-  Teams connection fields (`src/pkg/config/validate.go:107-125`,
-  `src/pkg/msteams/bot.go:180-198`).
+  (`src/pkg/config/notifications_config.go:152-174`), and validation/startup require all
+  Teams connection fields (`src/pkg/config/validate.go:636-655`,
+  `src/pkg/msteams/bot.go:248-254`).
 - `webhook_url` must be a Teams **Workflows** webhook URL: in the target
   channel, add the "Post to a channel when a webhook request is received"
   workflow and copy its URL. Hive posts Adaptive Card message envelopes to it.
@@ -371,12 +371,12 @@ Evidence checklist:
 Prerequisites:
 
 - Use the Matrix surface shipped on v6 alongside the shared chat spine
-  (`src/docs/roadmap.md:55`).
+  (`src/docs/roadmap.md:182`).
 - Configure `notifications.matrix.enabled`, `homeserver_url`, `access_token`,
   `room_id`, and an `allowed_users` entry containing the maintainer's MXID. The
   config field names and allowed-user contract are in `MatrixConfig`
-  (`src/pkg/config/notifications_config.go:51-65`), and startup requires homeserver URL,
-  access token, and room ID (`src/pkg/matrix/bot.go:164-174`).
+  (`src/pkg/config/notifications_config.go:128-142`), and startup requires homeserver URL,
+  access token, and room ID (`src/pkg/validate.go:627-633`).
 
 Run:
 
@@ -404,12 +404,12 @@ Evidence checklist:
 Prerequisites:
 
 - Use the Telegram surface shipped on v6 alongside the shared chat spine
-  (`src/docs/roadmap.md:55`).
+  (`src/docs/roadmap.md:182`).
 - Configure `notifications.telegram.enabled`, `bot_token`, `chat_id`, and
   `allowed_users` with the maintainer's Telegram numeric user ID. The config
   field names and fail-closed allowed-user contract are in `TelegramConfig`
-  (`src/pkg/config/notifications_config.go:36-49`), and startup requires bot token and
-  chat ID (`src/pkg/telegram/bot.go:135-138`).
+  (`src/pkg/config/notifications_config.go:113-126`), and startup requires bot token and
+  chat ID (`src/pkg/telegram/bot.go:138-141`).
 
 Run:
 
@@ -442,7 +442,7 @@ Prerequisites:
   `GET /api/chat/messages?since=<seq>` for replies.
 - The submitting session needs `read-write` dashboard access; below that,
   `POST /api/chat` answers `403 read-write access required` for `!` commands
-  (`Server.handleChat` in `src/pkg/dashboard/api.go`).
+  (`Server.handleChat` in `src/pkg/dashboard/api_chat.go:19`).
 - **Identity.** The spine runs a command only when the panel author is in the
   dashboard chat allowlist, which is `dashboard.authorized_users`
   (`dashboardChatAllowedUsers` in `src/cmd/hive/main.go`), replaced at runtime
@@ -519,7 +519,7 @@ Prerequisites:
   digest recipients are optional. The design shows the operator-facing block
   (`src/docs/design/escalation-surfaces.md:73-103`), while the config schema
   and validation require host/from/to when enabled
-  (`src/pkg/config/escalation_config.go:20-33`, `src/pkg/config/validate.go:182-201`).
+  (`src/pkg/config/escalation_config.go:37-43`, `src/pkg/config/validate.go:882-900`).
 
 Run:
 
@@ -527,16 +527,16 @@ Run:
    operator mailbox. Save the redacted email screenshot, Message-ID, recipient,
    subject, and timestamp.
 2. Confirm the event severity is `decision` or `page`; those severities send
-   immediate email (`src/pkg/escalate/types.go:8-20`,
-   `src/pkg/escalate/email.go:56-68`).
+   immediate email (`src/pkg/escalate/types.go:23-28`,
+   `src/pkg/escalate/email.go:109-114`).
 3. Save SMTP/hive evidence: the `escalation_delivered` audit entry (sink
    `email`, `severity=decision`, the mail's title) that the dispatcher records
    once SMTP accepts the message. The sink scrubs and sends through SMTP in
    `send`, so logs should never include secrets
-   (`src/pkg/escalate/email.go:138-153`).
+   (`src/pkg/escalate/email.go:292-356`).
 4. For the inbound half, record one of these explicitly:
    - **Current v6:** reply-to-act deferred; no IMAP poller/signed reply parser is
-     shipped (`src/docs/design/escalation-surfaces.md:106-127`).
+     shipped (`src/docs/design/escalation-surfaces.md:3-10`).
    - **If a later v6 PR has shipped inbound:** send one allowlisted reply that
      acts, then paste the action/audit log and update this runbook in the same
      PR that ships the inbound path.
@@ -564,7 +564,7 @@ Prerequisites:
   and at least one provider: `ntfy.url` plus optional `token`, Pushover
   `app_token` and `user_key`, or PagerDuty `routing_key`. The config schema and
   validation enforce provider presence and the severity values
-  (`src/pkg/config/escalation_config.go:40-60`, `src/pkg/config/validate.go:202-225`).
+  (`src/pkg/config/escalation_config.go:57-77`, `src/pkg/config/validate.go:901-925`).
 
 Run:
 
@@ -580,9 +580,9 @@ Run:
    and logs/audits
    `escalation_delivery_failed` once a delivery's bounded retries run out or
    the provider rejects it outright (`Dispatch` and `deliver`,
-   `src/pkg/escalate/dispatcher.go:91-161`). Provider delivery paths are
-   `ntfy`, `pushover`, and `pagerduty` (`src/pkg/escalate/push.go:45-63`,
-   `src/pkg/escalate/push.go:89-117`, `src/pkg/escalate/push.go:126-147`).
+   `src/pkg/escalate/dispatcher.go:187-223`, `src/pkg/escalate/dispatcher.go:341-362`). Provider delivery paths are
+   `ntfy`, `pushover`, and `pagerduty` (`src/pkg/escalate/push.go:50-78`,
+   `src/pkg/escalate/push.go:130-166`, `src/pkg/escalate/push.go:168-197`).
 
 Evidence checklist:
 
