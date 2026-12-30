@@ -133,12 +133,13 @@ Kick *timing* lives in `pkg/governor`; kick *text* is built in `pkg/scheduler`.
 - `Governor.agentsDueForKick` (`src/pkg/governor/governor.go:961`) compares
   `now - LastKick` against each agent's configured cadence
   (`AgentCadence`, `src/pkg/governor/governor.go:25`).
-- `Governor.Evaluate` (`src/pkg/governor/governor.go:435`) calls it at
-  `src/pkg/governor/governor.go:485` and returns the due list.
+- `Governor.Evaluate` (`src/pkg/governor/governor.go:435`) delegates to
+  `EvaluateWithRepoDepths` (`src/pkg/governor/governor.go:449`), which computes
+  the due list at `src/pkg/governor/governor.go:555` and returns it.
 - The driving loop is a single ticker in `main`:
   `deps.newTicker(initialEvalInterval)` at `src/cmd/hive/main.go:7580`, loop at
   `src/cmd/hive/main.go:7980`, evaluation via `deps.runEval` at
-  `src/cmd/hive/main.go:7806` (`runEvalCycle`, `src/cmd/hive/main_eval_cycle.go:530`),
+  `src/cmd/hive/main.go:7817` (`runEvalCycle`, `src/cmd/hive/main_eval_cycle.go:530`),
   message assembly via `sched.BuildKickMessagesWithSkips` at `src/cmd/hive/main_eval_cycle.go:1358`
   (`src/pkg/scheduler/kickmessage.go:445`), and delivery via
   `agentMgr.SendKick` wired into `dispatchAgentKicks` at `src/cmd/hive/main_eval_cycle.go:1981`.
@@ -163,7 +164,7 @@ CLI subprocess.
 | Watchdog failure count, crash-loop latch, backoff deadline, healthy-since, conditions | same file, `snapshot.PersistedState.Watchdog` | `src/pkg/snapshot/state.go:48`; `watchdog.PersistedAgent` `src/crux/watchdog/reconciler.go:216` |
 | Fleet-breaker engagement + held set | same file, `BreakerState` | `src/pkg/snapshot/state.go:56` |
 | Governor budget/spend/eval history, cadence overrides, ACMM level | same file | `src/pkg/snapshot/state.go:16-42` |
-| **Full text of every delivered prompt** | `/data/prompt-history.jsonl` (lumberjack-rotated JSONL) | `src/pkg/dashboard/prompt_history.go:24`; writer `Server.RecordPrompt` `src/pkg/dashboard/prompt_history.go:361`, wired at `src/cmd/hive/main.go:4035` |
+| **Full text of every delivered prompt** | `/data/prompt-history.jsonl` (lumberjack-rotated JSONL) | `src/pkg/dashboard/prompt_history.go:24`; writer `Server.RecordPrompt` (`src/pkg/dashboard/prompt_history.go:390`), wired via `SetRecordPromptCallback` at `src/cmd/hive/main.go:4954` |
 | **Rendered terminal scrollback, per kick** | `/data/logs/kicks/<agent>/<ts>-<reason>.log` | `src/crux/agent/kick_logs.go:22` (`defaultKickLogDir`); writer `archiveKickLogLocked` `src/crux/agent/kick_logs.go:178` |
 | Token-usage summary | `/data/token-summary.json` | `src/pkg/tokens/collector.go:202`, `:608-611` |
 | Structured audit trail | `/data/audit.jsonl`, reloaded into a ring at boot | `src/pkg/dashboard/audit.go:23`, `loadFromDisk` `:189` |
@@ -218,54 +219,56 @@ bug report — see Open questions.
 ### 2.3 tmux state, and the one accidental survival path
 
 tmux is a separate process tree with its own server per agent socket
-(`src/crux/agent/manager_tmux.go:118` builds `tmux -L <socket>`). What tmux holds —
+(`src/crux/agent/manager_tmux.go:82-90` builds `tmux -L <socket>`). What tmux holds —
 the running CLI process and its scrollback — is therefore outside hive's memory
 and *can* outlive a hive process restart.
 
-`launchInTmux` exploits this. If the pane already shows a CLI marker and no
-relaunch was forced, hive **adopts the surviving CLI instead of launching one**:
+`launchInTmux` exploits this. If the pane already shows a CLI marker, no
+relaunch was forced, and the pane's shape matches this launch, hive **adopts
+the surviving CLI instead of launching one**:
 
 ```go
-if !agent.forceRelaunch && m.tmuxPaneHasCLIForAgent(agent) {
+if !agent.forceRelaunch && m.tmuxPaneHasCLIForAgent(agent) && m.paneShapeMatchesHeadlessLocked(agent, headless) {
     m.logger.Info("CLI already running in tmux pane, skipping launch", …)
     …
     go m.pollTmuxOutputForAgent(agent, agentCtx)
     return nil
 }
 ```
-(`src/crux/agent/manager_launch.go:235-281`)
+(`src/crux/agent/manager_launch.go:315-327`)
 
 Three things about this are worth stating precisely:
 
 - **It is one of two reattach points, and both are early returns rather than a
   recovery routine.** The other is `ensureTmuxSession`
-  (`src/crux/agent/manager_tmux.go:285`), whose first act is
-  `if m.tmuxSessionExistsForAgent(agent) { return nil }`
-  (`src/crux/agent/manager_tmux.go:286-288`) — a surviving session is reused, not
-  recreated. Boot reaches both: `main` unconditionally calls
-  `agentMgr.Start(ctx, name)` for every enabled agent
-  (`src/cmd/hive/main.go:3674`) and the reuse-vs-relaunch decision is taken
+  (`src/crux/agent/manager_tmux.go:304`), whose first act is
+  `if exists, err := m.tmuxSessionExistsForAgent(agent); err == nil && exists { … return nil }`
+  (`src/crux/agent/manager_tmux.go:307-310`) — a surviving session is reused, not
+  recreated. Boot reaches both: `main` starts the enabled persistent agents
+  through `deps.startAgent` — `agentMgr.Start(ctx, name)` in production
+  (`src/cmd/hive/boot_launch_deps.go:70`) — in a staggered startup walk
+  (`src/cmd/hive/main.go:5850`), and the reuse-vs-relaunch decision is taken
   inside. There is no `Adopt`, `Reattach`, or `RecoverAgents` function;
   searching for one finds only `RestoreBreaker`
-  (`src/crux/agent/manager_pause.go:382`), which restores control metadata and is
+  (`src/crux/agent/manager_pause.go:393`), which restores control metadata and is
   explicitly documented as *not* touching agent state: "a boot restore must
   never change agent state, only reattach the breaker"
-  (`src/crux/agent/manager_pause.go:379-380`).
+  (`src/crux/agent/manager_pause.go:390-391`).
 
   Because reattachment is emergent from two independent early returns rather
   than an explicit path, nothing in the codebase names it, tests it end to end,
   or reports whether it happened. The only trace is a log line
-  (`src/crux/agent/manager_launch.go:236`).
+  (`src/crux/agent/manager_launch.go:321`).
 - **The adoption test is a screen-scrape.** `tmuxPaneHasCLIForAgent`
-  (`src/crux/agent/manager_tmux.go:441`) is one line: `paneHasCLIMarker(
+  (`src/crux/agent/manager_tmux.go:506`) is one line: `paneHasCLIMarker(
   m.captureVisiblePaneForAgent(agent))`. Hive decides whether an agent's
   conversation is still alive by pattern-matching rendered terminal output.
 - **It does not survive the deployment's actual restart mode.** In hosted
   operation hive restarts by rolling the pod or replacing the image, which
-  destroys every tmux server in the container. The `kick_logs.go` header states
-  this outright: graceful shutdown must archive scrollback because "a pod roll
-  or hive image upgrade … destroys every tmux server in the container"
-  (`src/crux/agent/kick_logs.go:19-21`, `:334-336`).
+  destroys every tmux server in the container. The `kick_logs.go` comments
+  state this outright: graceful shutdown must archive scrollback because "a pod
+  roll or hive image upgrade … destroys every tmux server in the container"
+  (`src/crux/agent/kick_logs.go:375-378`, `ArchiveAllKickLogs` at `:379-387`).
 
 So the reattach path helps only when the hive **process** restarts inside a
 surviving **container**. For the case the RFC names — spoke rolls — it does not
