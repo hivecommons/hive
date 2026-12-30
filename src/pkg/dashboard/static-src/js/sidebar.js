@@ -113,7 +113,7 @@
       // pauseSource mark decides it (agent-queue-effect.js), so a producer
       // the operator paused by hand is not drawn as drained.
       const drainPaused = agentDrainPaused(a);
-      return `<a class="oc-nav-item${isActive}${drainPaused ? ' drain-paused' : ''}" data-agent-nav="${esc(a.name)}" data-action="ocSelectAgent" data-agent="${esc(a.name)}" title="${esc(agentDesc)}"><button type="button" class="oc-nav-drag-handle" draggable="true" data-nav-order-grip="agent" data-agent="${esc(a.name)}" data-stop="1" aria-label="Move ${esc(label)} agent" aria-pressed="false" title="Drag or focus and press Alt+↑/↓ to reorder">⠿</button><span class="oc-agent-dot ${dotState}" data-status="${statusAttr(dotState)}"${isOff ? ` title="${esc(agentOffTitle(a))}"` : ''}></span>${emojiHtml}<span class="oc-nav-text">${esc(label)}</span>${needsLoginDown ? '<span class="oc-nav-key" title="CLI needs login">\uD83D\uDD11</span>' : ''}${a.sandboxed ? statusBadgeHTML('ready', 'S', 'Sandboxed', 'done') : ''}${queueEffectBadgeHTML(a)}${modeHtml}<span class="oc-nav-actions"><button class="hv-btn btn-secondary" data-action="openConfigDialog" data-config-type="agent" data-agent="${esc(a.name)}" title="Configure">⚙</button><button class="oc-nav-delete" data-action="deleteAgentFromConfig" data-agent="${esc(a.name)}" title="Delete">✕</button></span>${drainPauseMarkerHTML(a)}</a>`;
+      return `<a class="oc-nav-item${isActive}${drainPaused ? ' drain-paused' : ''}" data-agent-nav="${esc(a.name)}" data-action="ocSelectAgent" data-agent="${esc(a.name)}" title="${esc(agentDesc)}"><button type="button" class="oc-nav-drag-handle" draggable="true" data-nav-order-grip="agent" data-agent="${esc(a.name)}" data-stop="1" aria-label="Move ${esc(label)} agent" aria-pressed="false" title="Drag or focus and press Alt+↑/↓ to reorder">⠿</button><span class="oc-agent-dot ${dotState}" data-status="${statusAttr(dotState)}"${isOff ? ` title="${esc(agentOffTitle(a))}"` : ''}></span>${emojiHtml}<span class="oc-nav-text">${esc(label)}</span>${needsLoginDown ? '<span class="oc-nav-key" title="CLI needs login">\uD83D\uDD11</span>' : ''}${a.sandboxed ? statusBadgeHTML('ready', 'S', 'Sandboxed', 'done') : ''}${queueEffectBadgeHTML(a)}${modeHtml}<span class="oc-nav-actions"><button class="hv-btn btn-secondary" data-action="openConfigDialog" data-config-type="agent" data-agent="${esc(a.name)}" title="Configure">⚙</button><button class="oc-nav-delete" data-action="deleteAgentFromConfig" data-agent="${esc(a.name)}" title="Delete">✕</button></span>${drainPauseMarkerHTML(a)}${typeof agentDoingLineHTML === 'function' ? agentDoingLineHTML(a) : ''}</a>`;
     }
 
     // variant 'stat' renders the tile as a Governor-section .gov-stat; the
@@ -1007,12 +1007,19 @@
       const held = Array.isArray(a && a.items) ? a.items[0] : null;
       return String((a && a.state) || '') || (held ? String(held.state || '') || 'working' : 'idle');
     }
+    // " on widgets" for a role's own turn whose worker named the repository it
+    // focuses on. A lane turn's reserved repository name is no repository.
+    function _clankerTurnFocus(item) {
+      const parts = String((item && item.repo) || '').split('/');
+      return parts.length === 2 ? ' on ' + parts[1] : '';
+    }
     function _clankerGroupStateText(group, nowMs) {
       if (group.length === 1) {
         const word = _clankerRowStateWord(group[0]);
         const item = ((group[0] && group[0].items) || [])[0];
         if (!item || word === 'idle') return word;
-        const ref = item.kind !== 'turn' && item.repo ? ' ' + String(item.repo).split('/').pop() + (item.number ? '#' + item.number : '') : '';
+        const ref = item.kind === 'turn' ? _clankerTurnFocus(item)
+          : (item.repo ? ' ' + String(item.repo).split('/').pop() + (item.number ? '#' + item.number : '') : '');
         const since = Date.parse(String(item.since || ''));
         return word + ref + (isNaN(since) ? '' : ' · ' + clankerRosterAge(nowMs - since));
       }
@@ -1050,7 +1057,7 @@
       // A role's own turn is not an item on any repository: its state word is
       // all there is to say.
       if (String((item && item.kind) || '') === 'turn') {
-        return '<span class="oc-clanker-active-item"><span class="oc-clanker-item-state">' + esc(state || 'producing') + '</span>' + meta + '</span>';
+        return '<span class="oc-clanker-active-item"><span class="oc-clanker-item-state">' + esc((state || 'producing') + _clankerTurnFocus(item)) + '</span>' + meta + '</span>';
       }
       const inner = '<span class="oc-clanker-item-ref">' + esc(ref) + '</span>' +
         (title ? ' <span class="oc-clanker-item-title">' + esc(title) + '</span>' : '') +
@@ -1898,7 +1905,7 @@
             // Absent means collapsed: an expanded row is an explicit choice.
             const isCollapsed = clankerCollapsed[persistKey] !== false;
             const instances = group.slice().sort(function(x, y) { return _clankerSinceMs(x) - _clankerSinceMs(y); })
-              .map(_clankerInstanceHTML).join('');
+              .map(_clankerInstanceHTML).join('') + (isTask ? '' : roleLastTurnItemsHTML(roleCadenceFor(roleCadences, role)));
             return '<div class="oc-clanker-group"' + (unauthorizedCount > 0 ? ' data-clanker-unauthorized="' + esc(role + ':' + login) + '"' : '') + '>' +
               '<button type="button" class="oc-nav-item oc-clanker-agent oc-clanker-group-header' + (isCollapsed ? ' collapsed' : '') + (drainHeld ? ' drain-paused' : '') + (roleCadenceMarkerHTML(roleCadence) ? ' has-role-cadence' : '') + '"' +
               (isTask ? ' ' + CLANKER_TASK_DATA_ATTR + '="' + esc(login) + '"' : ' data-clanker-agent="' + esc(role + ':' + login) + '"') +

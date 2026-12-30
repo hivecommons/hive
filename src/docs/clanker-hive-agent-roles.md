@@ -3128,7 +3128,7 @@ starting a turn (a dashboard, an autoscaler), add `peek=true`.
 
 | Answer | What the entry point does |
 | --- | --- |
-| `allowed: true` with a `turn_id` | Runs the turn. Reports `started` before the agent launches and `finished` when the run ends, with the result status and the issues filed, to `POST /api/contribute/role-turn`. |
+| `allowed: true` with a `turn_id` | Runs the turn. Reports `started` before the agent launches and `finished` when the run ends, with the result status, how many issues were filed, and by name the issues and pull requests the turn opened, to `POST /api/contribute/role-turn`; both name the worker and the repository the turn focuses on. |
 | `allowed: false`, `refusal: "governor_cadence"` | Runs nothing, stages no GitHub credential, logs `PRODUCER_RESULT role=<role> status=cadence_wait next=<time> mode=<mode> cadence=<cadence> refusal=governor_cadence` and exits `0`. |
 | `allowed: false`, `refusal: "governor_paused"` (or `governor_cadence_invalid`) | The same, with `status=governor_paused next=none`. |
 | `allowed: false`, `refusal: "turn_claimed"` | A lane worker already holds the role's due turn: runs nothing, logs `PRODUCER_RESULT role=<role> status=turn_claimed` and exits `0`; the next tick asks again once the worker releases the turn (see the cadence lane below). |
@@ -3207,9 +3207,10 @@ HIVE_SCANNER_ROLE=strategist bin/scanner-worker.sh run
   operator's own cadence has made due, so set a cadence to pace a role
   differently.
 - **The release ends the turn**: the outcome becomes the turn's status and
-  the optional `issues_filed` / `issues_verified` the release carries are
-  recorded on the turn record, so the roster's cadence block shows the last
-  turn with its issue counts.
+  the optional `issues_filed` / `issues_verified` counts and `issues` (the
+  filed issues by name, as `owner/repo#number`) the release carries are
+  recorded on the turn record, so the roster shows the last turn with its
+  issue counts and links the issues.
 - **Presence**: the lane worker announces the turn with kind `turn`, so a
   producer running turns shows on the roster the way a scanner or CI worker
   does.

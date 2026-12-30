@@ -1762,12 +1762,13 @@ read_cover_outcome() {
 }
 
 # count_filed_turn verifies the refs a producer turn reported it filed and
-# sets FILED_COUNT / VERIFIED_COUNT. Verification is best effort, the same
+# sets FILED_COUNT / VERIFIED_COUNT and VERIFIED_REFS. Verification is best effort, the same
 # inline GH_TOKEN form bin/producer-entrypoint.sh uses: an unreadable ref is
 # counted as filed but unverified, never a failed turn.
 count_filed_turn() { # <refs: one argument, space-separated owner/repo#n refs>
   FILED_COUNT=0
   VERIFIED_COUNT=0
+  VERIFIED_REFS=""
   local ref repo num
   for ref in $1; do
     [[ "$ref" == *"#"* ]] || continue
@@ -1776,6 +1777,7 @@ count_filed_turn() { # <refs: one argument, space-separated owner/repo#n refs>
     num="${ref#*#}"
     if command -v gh >/dev/null 2>&1 && GH_TOKEN="$TOKEN" gh issue view "$num" --repo "$repo" --json url >/dev/null 2>&1; then
       VERIFIED_COUNT=$((VERIFIED_COUNT + 1))
+      VERIFIED_REFS="$VERIFIED_REFS $ref"
     else
       log "UNVERIFIED $ref (gh issue view failed)"
     fi
@@ -1803,7 +1805,7 @@ release_claim() { # <repo> <number> <outcome> [outcome-arg] [next-step]
     # turn record.
     filed)
       count_filed_turn "$arg"
-      lane_claims_release "$repo" "$number" completed "" "filed=$FILED_COUNT verified=$VERIFIED_COUNT" "" "" "$FILED_COUNT" "$VERIFIED_COUNT"
+      lane_claims_release "$repo" "$number" completed "" "filed=$FILED_COUNT verified=$VERIFIED_COUNT" "" "" "$FILED_COUNT" "$VERIFIED_COUNT" "$VERIFIED_REFS"
       ;;
     # An adjudication verdict: the hive records it on the pull request before
     # it frees the claim.
