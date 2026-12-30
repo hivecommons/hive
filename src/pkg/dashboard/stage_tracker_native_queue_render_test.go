@@ -116,6 +116,17 @@ assert.ok(html.includes('nothing queued on 1 of 2 branches'), html);
 assert.ok(html.includes('1 branch with nothing queued, 1 branch not checked yet'), html);
 assert.ok(html.includes('waiting for its first check') && html.includes('not checked yet'), html);
 assert.ok(!html.includes('ham-native-badge-problem'), html);
+// The server encodes a never-read branch with Go's zero time, not a missing field.
+const zero = '0001-01-01T00:00:00Z';
+const unreadPlaceholder = {...unknown, observed_at:zero};
+const unreadWebhook = {...unknown, repo:'acme/hooked', observed_at:zero, stale:true, fresh_for_s:FRESH};
+html = stageTrackerNativeQueueHtml([rotation, unreadPlaceholder, unreadWebhook], [], [], now, '');
+assert.ok(!/\d{6,}m/.test(html), html);
+assert.ok(!html.includes('ham-native-badge-problem') && !html.includes('need attention') && !html.includes('needs attention'), html);
+assert.ok(html.includes('2 branches not checked yet') && html.includes('waiting for its first check'), html);
+assert.ok(html.includes('last checked 9m ago'), html);
+html = stageTrackerNativeQueueHtml([unreadPlaceholder, unreadWebhook], [], [], now, '');
+assert.ok(html.includes('not checked yet') && !/\d{6,}m/.test(html) && !html.includes('last checked'), html);
 // A branch without a queue is calm too.
 assert.ok(stageTrackerNativeQueueHtml([{...rotation, state:'not-enabled'}], [], [], now, '').includes('no merge queue on this branch'));
 // An incomplete entry list says so instead of implying a full order.
