@@ -136,12 +136,12 @@ Kick *timing* lives in `pkg/governor`; kick *text* is built in `pkg/scheduler`.
 - `Governor.Evaluate` (`src/pkg/governor/governor.go:435`) calls it at
   `src/pkg/governor/governor.go:485` and returns the due list.
 - The driving loop is a single ticker in `main`:
-  `deps.newTicker(initialEvalInterval)` at `src/cmd/hive/main.go:7569`, loop at
+  `deps.newTicker(initialEvalInterval)` at `src/cmd/hive/main.go:7580`, loop at
   `src/cmd/hive/main.go:7980`, evaluation via `deps.runEval` at
   `src/cmd/hive/main.go:7806` (`runEvalCycle`, `src/cmd/hive/main_eval_cycle.go:530`),
-  message assembly via `sched.BuildKickMessagesWithSkips` at `src/cmd/hive/main_eval_cycle.go:1351`
+  message assembly via `sched.BuildKickMessagesWithSkips` at `src/cmd/hive/main_eval_cycle.go:1358`
   (`src/pkg/scheduler/kickmessage.go:445`), and delivery via
-  `agentMgr.SendKick` wired into `dispatchAgentKicks` at `src/cmd/hive/main_eval_cycle.go:1974`.
+  `agentMgr.SendKick` wired into `dispatchAgentKicks` at `src/cmd/hive/main_eval_cycle.go:1981`.
 
 This matters for the RFC: the scheduler is already **stateless with respect to
 turns**. It does not hold a continuation, does not await turn *N* before
