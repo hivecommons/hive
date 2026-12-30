@@ -1026,8 +1026,7 @@ case_stale_pin_applied() {
     bash "$DIAG" "$d-build.log" --apply > "$WORK/applied-report.md" 2> "$WORK/applied.err" || rc=$?
   [ "$rc" -eq 3 ] || { echo "want rc 3 (applied), got $rc"; cat "$WORK/applied.err"; return 1; }
 
-  local v6sha branch sha
-  v6sha="$(git rev-parse v6)"
+  local branch sha
   branch=v6-port-missing
   git --git-dir="$d.crux" rev-parse --verify -q "refs/heads/${branch}" >/dev/null \
     || { echo "port branch ${branch} not pushed to the crux remote"; return 1; }
@@ -1134,9 +1133,8 @@ EOF
   git -C "$d.crux-work" -c user.name=test -c user.email=test@example.com \
     commit -qm "port the v6 delta by hand"
   git -C "$d.crux-work" push -q origin HEAD:main
-  local main_tip v6sha rc
+  local main_tip rc
   main_tip="$(git --git-dir="$d.crux" rev-parse refs/heads/main)"
-  v6sha="$(git rev-parse v6)"
   rc=0
   CRUX_PINNED_SUBJECT=base CRUX_REMOTE="$d.crux" \
     GO_BIN="$d.tools/bin/go" GH_BIN="$d.tools/bin/gh" \
