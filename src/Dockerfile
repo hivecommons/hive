@@ -928,9 +928,26 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
 # --- Application layers ---
 ENV HOME=/home/dev
 
-# Proxy dependencies (only re-runs when package.json changes)
-COPY src/proxy/package.json src/proxy/package-lock.json* /opt/hive/proxy/
-RUN cd /opt/hive/proxy && npm install --omit=dev 2>/dev/null || true
+# Proxy dependencies (only re-runs when package.json or the lockfile changes).
+# Installed from the committed lockfile (src/proxy/package-lock.json) with
+# `npm ci`, like the cline (Layer 5) and pi (Layer 8.5) installs: `npm ci`
+# resolves nothing, so the shipped dependency tree is exactly the reviewed,
+# lockfile-recorded one. The lockfile COPY carries no `*` glob, so a missing
+# lockfile fails the build instead of quietly degrading to re-resolution
+# (#28472). Unlike the optional backend CLI layers, a failed install here
+# hard-fails the build: the proxy terminates the dashboard's API traffic and
+# nothing honestly degrades without it. The #16667 retry loop stays for
+# transient tarball-fetch failures.
+COPY src/proxy/package.json src/proxy/package-lock.json /opt/hive/proxy/
+RUN attempt=1; \
+    until npm ci --omit=dev --ignore-scripts --no-fund --no-audit --prefix /opt/hive/proxy; do \
+      status=$?; \
+      if [ "$attempt" -ge 4 ]; then exit "$status"; fi; \
+      echo "Proxy dependency install failed (attempt $attempt/4); retrying in 60s" >&2; \
+      sleep 60; \
+      attempt=$((attempt + 1)); \
+    done \
+    && npm cache clean --force
 
 # Cache-buster: re-declare in the final stage so COPY layers below
 # are invalidated on every commit.
