@@ -1,0 +1,21 @@
+# Wire-mirror parity baseline (hivecommons/hive#28740).
+#
+# Each entry is a json field that exists on only one side of a hand-mirrored
+# struct pair registered in wire_mirror_parity_test.go. Format:
+#
+#   <pair-name> <left-only|right-only> <json-name>
+#
+# The list only tightens: add the field to the other side (or share the type)
+# and delete the entry in the same PR. A stale entry — one the pair no longer
+# diverges on — fails the gate. A new one-sided field must be mirrored, or
+# justified in review by adding it here.
+
+# Hub-side negotiation offer (pkg/hub/heartbeat_protocol.go). The spoke type
+# has no counterpart: the offer half has no in-tree sender (#28740).
+heartbeat-payload left-only protocol
+heartbeat-response left-only protocol
+# The TUI client's Agent copy predates the scope fields the dashboard emits
+# (#28740).
+tui-agent right-only pauseOwner
+tui-agent right-only repos
+tui-agent right-only watchedRepos

@@ -222,6 +222,8 @@ if ! _contributor_mode; then
     # up, agentmode.CanPush) is told to push. The mode is read the same way
     # as the mode gates below: the mode file first, else HIVE_AGENT_MODE.
     _forge="${HIVE_NO_GITHUB_FORGE}"
+    # mirrors crux/agent ModeFilePath (src/crux/agent/agent_state_paths.go): the
+    # Manager writes this file there; rename both together (hivecommons/hive#28606).
     _nogh_mode_file="/tmp/.hive-mode-${HIVE_AGENT:-${HIVE_AGENT_ID:-unknown}}"
     if [[ -f "$_nogh_mode_file" && -r "$_nogh_mode_file" ]]; then
       _nogh_mode="$(cat "$_nogh_mode_file" 2>/dev/null || true)"
@@ -1269,6 +1271,8 @@ PY
 # with exit 1 and no output. Fall back to the env var instead — the same mode
 # value the Manager exported.
 AGENT_NAME_GW="${HIVE_AGENT:-${HIVE_AGENT_ID:-unknown}}"
+# mirrors crux/agent ModeFilePath (src/crux/agent/agent_state_paths.go): the
+# Manager writes this file there; rename both together (hivecommons/hive#28606).
 MODE_FILE="/tmp/.hive-mode-${AGENT_NAME_GW}"
 if [ -f "$MODE_FILE" ] && [ -r "$MODE_FILE" ]; then
   AGENT_MODE="$(cat "$MODE_FILE" 2>/dev/null || true)"

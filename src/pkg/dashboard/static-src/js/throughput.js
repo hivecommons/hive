@@ -271,6 +271,7 @@
       const section = document.getElementById('pr-throughput-section');
       if (!section || prtLast) return;
       section.hidden = false;
+      if (typeof flowPanelSync === 'function') flowPanelSync(typeof _stageTracker === 'undefined' ? null : _stageTracker);
       if (typeof syncWorkFlow === 'function') syncWorkFlow();
       let kept = null;
       try { kept = prtKeptAnswer(localStorage.getItem(PRT_KEPT_STORAGE_KEY), Date.now(), prtHours, prtRepo, prtRole); } catch { /* not allowed here */ }
@@ -306,6 +307,54 @@
       const tip = 'A measurement of merged pull requests, kept for 14 days. Overlapping: it changed the same code as another open pull request. A head is one pushed commit the hive saw; a sibling rebase is a new head after a pull request changing the same lines merged.';
       return `<div class="prt-sla-head" title="${esc(tip)}"><strong>Measured: overlapping and solo pull requests</strong></div>${lines}`;
     }
+    // The Flow panel (hivecommons/hive#28692) is a script and a stylesheet of
+    // its own too. It draws the stage-tracker answers the page already reads,
+    // whichever section is open.
+    const FLOW_PANEL_SCRIPT = '/flow-panel.js';
+    const FLOW_PANEL_STYLE = '/flow-panel.css';
+    // The card's height from the first paint, so nothing below it moves when it
+    // fills.
+    const FLOW_PANEL_HEIGHT = '11rem';
+    let _flowPanelLast = null, _flowPanelAsked = false;
+    function flowPanelCard() {
+      const card = document.getElementById('flow-panel');
+      const counts = card ? null : document.getElementById('pr-throughput-card');
+      if (!counts || !counts.parentNode) return card;
+      const made = document.createElement('div');
+      made.id = 'flow-panel';
+      made.className = 'prt-card advisory-subsection-card flow-panel';
+      made.style.minHeight = FLOW_PANEL_HEIGHT;
+      made.textContent = 'Reading what the hive produces, works on and merges…';
+      counts.parentNode.insertBefore(made, counts.parentNode.firstChild);
+      return made;
+    }
+    function flowPanelSync(d) {
+      if (d && d.flow) _flowPanelLast = d;
+      const card = flowPanelCard();
+      if (!card) return;
+      if (window.HiveFlowPanel) { window.HiveFlowPanel.update(card, _flowPanelLast); return; }
+      if (_flowPanelAsked) return;
+      _flowPanelAsked = true;
+      const load = () => {
+        const style = document.createElement('link');
+        style.rel = 'stylesheet';
+        style.href = FLOW_PANEL_STYLE;
+        document.head.appendChild(style);
+        const script = document.createElement('script');
+        script.src = FLOW_PANEL_SCRIPT;
+        script.addEventListener('load', () => flowPanelSync(null));
+        script.addEventListener('error', () => { card.textContent = 'The Flow panel could not be loaded. Reload the page to try again.'; });
+        document.head.appendChild(script);
+      };
+      if (typeof IntersectionObserver === 'undefined') { load(); return; }
+      const seen = new IntersectionObserver(entries => {
+        if (!entries.some(e => e.isIntersecting)) return;
+        seen.disconnect();
+        load();
+      });
+      seen.observe(card);
+    }
+
     // Every stage-tracker answer and a change of the section's Repo draw it.
     function prtOverlapSync(data) {
       const el = document.getElementById('pr-overlap-measure');
