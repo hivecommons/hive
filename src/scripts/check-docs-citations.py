@@ -19,19 +19,24 @@ it with a cue word (`where`, `contains`, ...), or directly before it as in
 
 --fix first delegates api-reference.md and api-reference/*.md to check-api-reference-citations.sh
 --fix (route-registration aware), then re-anchors drifted generic citations by
-Go declaration (#14713). A drifted citation is rewritten only when all of these
-hold, otherwise it is left untouched and still reported as DRIFT:
-  - the cited file is a .go file;
-  - the citing line carries at least one backticked symbol anchor;
-  - the FIRST anchor names exactly one top-level declaration in that file
-    (`func X(`, `func (recv) X(`, `type X`, `const X`, `var X`);
-  - every anchor appears inside that declaration's span.
-The new range starts at the declaration and ends at the first line by which
-every anchor has appeared, so it always verifies clean under the checker and a
-second --fix run is a no-op. --fix exits non-zero while any drift remains.
-A single anchor with no top-level declaration is still rewritten when exactly
-one line declares it as a struct field, or, for a qualified or call-form anchor
-(`r.fleet.Restart(ctx, name)`), when exactly one line contains it.
+their backticked symbol anchors (#14713). A drifted citation is rewritten only
+when the cited file is a .go file, the citing line carries at least one
+backticked symbol anchor, and one of these places it:
+  - Declaration: the FIRST anchor names exactly one top-level declaration in
+    that file (`func X(`, `func (recv) X(`, `type X`, `const X`, `var X`), and
+    every anchor appears inside that declaration's span. The new range starts
+    at the declaration and ends at the first line by which every anchor has
+    appeared.
+  - Struct field: the only anchor is a bare name with no top-level declaration,
+    and exactly one line declares it as a struct field. The new range is that
+    line.
+  - Qualified name or call: the only anchor is one such as `w.fleet` or
+    `r.fleet.Restart(ctx, name)`, its last name has no top-level declaration,
+    and exactly one line contains the anchor as written, outside a comment. The
+    new range is that line.
+Anything else is left untouched and still reported as DRIFT. A rewritten
+citation always verifies clean under the checker, so a second --fix run is a
+no-op. --fix exits non-zero while any drift remains.
 """
 from __future__ import annotations
 
@@ -289,7 +294,8 @@ def go_declaration_spans(lines: list[str], name: str) -> list[tuple[int, int]]:
 
 
 def lone_anchor_line(lines: list[str], anchor: str, name: str) -> int | None:
-    """1-based line of the only struct field or literal occurrence of anchor."""
+    """1-based line of the only struct field (bare name) or literal occurrence
+    outside a comment (qualified name or call), or None if there is not exactly one."""
     if anchor == name:
         # gofmt indents the fields of a top-level struct by exactly one tab.
         field_re = re.compile(r"^\t(?:\w+,\s*)*" + re.escape(name) + r"(?:,\s*\w+)*\s+[\w*\[(]")
@@ -315,6 +321,7 @@ def reanchor_go_citation(target: Path, anchors: list[str]) -> tuple[str | None, 
         lone = lone_anchor_line(lines, anchors[0].strip(), name)
         if lone is not None:
             return f"{lone}", ""
+        return None, f"no top-level declaration of {name}, and no single line declares or contains {anchors[0]}"
     if len(spans) != 1:
         return None, f"found {len(spans)} top-level declarations of {name}, need exactly 1"
     start, end = spans[0]
@@ -418,7 +425,7 @@ def verify_citations(
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Verify repo-local file:line citations in src/docs Markdown.")
     parser.add_argument("docs_dir", nargs="?", default=None)
-    parser.add_argument("--fix", action="store_true", help="rewrite drifted citations that can be re-anchored safely (api-reference.md routes, Go declarations)")
+    parser.add_argument("--fix", action="store_true", help="rewrite drifted citations that can be re-anchored safely (api-reference.md routes; Go declarations; a struct field, qualified name or call that exactly one line matches)")
     args = parser.parse_args(argv)
 
     script_dir = Path(__file__).resolve().parent

@@ -508,6 +508,8 @@ jobs:
           # lines from the pinned Crux, which moves apart from v6's copy.
           # Re-anchor them to it. A citation the fixer cannot place stays as it
           # is, and the link check on the sync PR names it (#28430).
+          # CRUX_SRC_DIR is read by v7's copy of the script, which is the one in
+          # this merged tree; v6's copy has no external Crux and ignores it.
           crux_src="$(cd src && GOWORK=off go list -m -f '{{.Dir}}' github.com/hivecommons/crux)"
           CRUX_SRC_DIR="${crux_src}" python3 src/scripts/check-docs-citations.py --fix src/docs \
             || echo "::warning::some src/docs citations still drift from the pinned Crux; the link check on the sync PR will name them."

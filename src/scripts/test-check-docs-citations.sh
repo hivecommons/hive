@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # test-check-docs-citations.sh — exercises check-docs-citations.py against
 # fixture Markdown trees with valid, missing-file, and out-of-range citations,
-# plus the --fix Go-declaration re-anchoring and its fail-closed rules (#14713).
+# plus the --fix re-anchoring (Go declarations, and a struct field or call that
+# exactly one line matches) and its fail-closed rules (#14713).
 set -u -o pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
