@@ -180,7 +180,7 @@ inside the session's own lifecycle rather than waiting for the next kick:
   (`src/crux/agent/claude_remote_control.go:44-46`), which #17039 keeps as a
   per-agent bridge to one fleet file. For inference agents it is the two files
   `ensureClaudeSettings` writes (`src/crux/agent/manager_homes.go:624`). The
-  merge goes through `seedJSONFile` (`src/crux/agent/manager_homes.go:524`),
+  merge goes through `seedJSONFile` (`src/crux/agent/manager_homes.go:513`),
   so an operator's own `hooks` entries are kept and Hive adds its entry only
   when it is absent. The command reads the agent from `HIVE_AGENT`, so one
   fleet-wide entry serves every agent.

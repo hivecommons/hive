@@ -839,7 +839,7 @@ func (s *Server) handleSeed(w http.ResponseWriter, r *http.Request) {
 	if req.KickHistory != nil {
 		records := make([]crux.KickRecord, 0, len(*req.KickHistory))
 		for _, k := range *req.KickHistory {
-			records = append(records, crux.KickRecord{Timestamp: k.Timestamp, Agent: k.Agent, Snippet: k.Snippet})
+			records = append(records, crux.KickRecord{Timestamp: k.Timestamp, Agent: k.Agent, Snippet: k.Snippet, Source: k.Source})
 		}
 		s.Runtime.SeedKickHistory(name, records)
 	}
@@ -983,7 +983,7 @@ func (s *Server) installHostObservers() func() {
 	host.SetKickOutcomeObserver(s.recordKickOutcome)
 	host.SetPauseTransitionObserver(func(ev crux.PauseTransitionEvent) {
 		s.publishData(api.EventPauseTransition, ev.Agent, api.PauseTransition{
-			Paused: ev.Paused, Trigger: ev.Trigger, Reason: ev.Reason, By: ev.By, At: ev.At,
+			Agent: ev.Agent, Paused: ev.Paused, Trigger: ev.Trigger, Reason: ev.Reason, By: ev.By, At: ev.At,
 			Causation: api.PauseCausation{Depth: ev.Causation.Depth, HookName: ev.Causation.HookName, OriginTransition: ev.Causation.OriginTransition},
 		})
 	})
