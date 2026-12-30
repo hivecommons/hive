@@ -13,9 +13,9 @@ const ctx = vm.createContext({
   esc: v => String(v), document: { getElementById: () => line }, _stageTrackerFilter: {},
   formatDashboardTime: value => new Date(value).toISOString().slice(11, 16),
 });
-vm.runInContext(src('tracker-health') + '\n' + src('tracker-row-simple'), ctx);
+vm.runInContext(src('tracker-waiting') + '\n' + src('tracker-health') + '\n' + src('tracker-row-simple'), ctx);
 
-const health = { moving: 2, waiting_for_you: 1, waiting_outside: 0, stuck: 0 };
+const health = { moving: 2, your_turn: 1, waiting_outside: 0, stuck: 0 };
 
 test('one notice takes the place of the counts while the board is unread', () => {
   ctx.stageTrackerRenderHealth({ health, restart: { at: '2026-12-29T03:36:36Z', unread: 33 } });
