@@ -54,6 +54,7 @@ console.log(JSON.stringify(mount.innerHTML));
 		{"the Good reason", `<div class="effective-sub effective-verdict-why"><b>Good:</b> clearly better.</div>`},
 		{"the Mixed reason, escaped", `<div class="effective-sub effective-verdict-why"><b>Mixed:</b> not clear &lt;b&gt;yet&lt;/b&gt;.</div>`},
 		{"the Poor reason", `<div class="effective-sub effective-verdict-why"><b>Poor:</b> clearly worse.</div>`},
+		{"the Not-enough-data reason", `<div class="effective-sub effective-verdict-why"><b>Not enough data:</b> too few.</div>`},
 		{"the Good score line", `<div class="effective-sub effective-verdict-score"><b>Score 0.53–0.72</b> &middot; all of it must be above 0.46 to be Good</div>`},
 		{"the score alone, escaped, when nothing is to beat", `<div class="effective-sub effective-verdict-score"><b>Score &lt;i&gt;0.4&lt;/i&gt;</b></div>`},
 		{"the numbers line", `<div class="effective-sub">good numbers</div>`},
@@ -67,8 +68,8 @@ console.log(JSON.stringify(mount.innerHTML));
 	if strings.Contains(html, "old good line") {
 		t.Errorf("a row with a short reason still shows the old reason line")
 	}
-	if got := strings.Count(html, "effective-verdict-why"); got != 3 {
-		t.Errorf("rows with a short reason line = %d, want 3", got)
+	if got := strings.Count(html, "effective-verdict-why"); got != 4 {
+		t.Errorf("rows with a short reason line = %d, want 4", got)
 	}
 	if got := strings.Count(html, "effective-verdict-score"); got != 2 {
 		t.Errorf("rows with a score line = %d, want 2", got)
