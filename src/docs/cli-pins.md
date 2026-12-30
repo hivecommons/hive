@@ -148,7 +148,9 @@ For eligible version changes, the job:
    the first edit so a Dockerfile is never left half-updated.
 2. **Edit.** Both Dockerfiles are rewritten in place (the `ARG` lines only),
    plus `src/pkg/config/dockerfile_contributor_test.go`, which asserts pi's
-   exact `ARG` line.
+   exact `ARG` line, and `bin/hive.sh`, whose copilot and claude pins move
+   with the images (`set_hive_sh_pin`; its gemini and litellm pins stay
+   hand-kept).
 3. **Smoke before the PR exists.** The job builds `src/Dockerfile` for
    linux/amd64 with the new pin and runs `<cli> --version` inside the image
    (for claude also an unauthenticated `claude --help`; for pluk its
