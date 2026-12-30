@@ -33723,6 +33723,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // of the five decisions (below), or a plain "Waiting for you". A row
       // the hive is handling has none (hivecommons/hive#27691).
       if (state.outcome && state.outcome.state === 'waiting-for-you' && state.outcome.line) return `<p class="ham-simple-why">${esc(state.outcome.line)}</p>`;
+      // An Open issue nobody is asked about says what it waits for: nothing
+      // else on the row does (stage_tracker_open_wait.go). A held or blocked one
+      // says it beside its marker.
+      if (state.stage === 'Open' && !state.needs_decision && !state.marker && !state.checking && !state.answer && state.why) return `<p class="ham-simple-why">${stageTrackerSimpleRefsHtml(state.why, subject)}</p>`;
       // A reason to act and its buttons come together or not at all.
       if (!state.needs_decision || state.marker || state.answer || !state.why) return '';
       // A row that names somebody else says why it does, then the reason.
@@ -83917,6 +83921,14 @@ function burnAreaChart() {
         const still = shown.filter(a => Math.abs(shift(a)) <= HAM_VIEW_PIN_TOGETHER_PX);
         const held = shown.filter(a => Math.abs(shift(a) - shift(hit)) <= HAM_VIEW_PIN_TOGETHER_PX);
         if (still.length >= held.length) hit = still[0];
+        // Fewer than half of the rows that were on screen moved together: the
+        // update dealt the list anew, and there is no place to keep. Following
+        // the few scrolled a reader at the end of the list back up (measured:
+        // 3713 to 3478 when nine rows progressed in one update).
+        else if (stayed.length < live.length) {
+          const were = live.filter(a => a.c.top - off >= lo && a.c.top - off < hi).length;
+          if (held.length * 2 < were) return { key: hit.c.key, delta: 0 };
+        }
       }
       return { key: hit.c.key, delta: shift(hit) };
     }
@@ -84174,7 +84186,8 @@ function burnAreaChart() {
       // The box scrolled with no input from the reader: the browser pulled
       // it back because the list got shorter for a moment. Not theirs, so
       // it is undone like any other shift.
-      if (box && pin && typeof sectionReaderScrolling === 'function' && !sectionReaderScrolling()) { hamViewPinForced(); return; }
+      if (box && pin && typeof sectionReaderScrolling === 'function' && !sectionReaderScrolling()
+        && !(typeof sectionScrollUnseen === 'function' && sectionScrollUnseen(hamViewPinScroller(), pin.scrollY))) { hamViewPinForced(); return; }
       if (box) { _hamViewPinLost = null; if (hamViewPinScrollPos() > 0) _hamViewPinTop = false; }
       hamViewPinCapture();
     }
@@ -84228,7 +84241,11 @@ function burnAreaChart() {
       // was moved by the browser (the list got shorter for a moment, the box
       // was hidden and shown): nothing of it is netted out, it is undone.
       const boxed = !!hamViewPinScroller();
-      const readerScrolled = boxed && typeof sectionReaderScrolling === 'function' && !sectionReaderScrolling() ? 0 : hamViewPinScrollPos() - pin.scrollY;
+      // Except down: the browser never moves a box down by itself, so that is
+      // the reader's, a write to the page having come before its scroll event.
+      const byNobody = boxed && typeof sectionReaderScrolling === 'function' && !sectionReaderScrolling()
+        && !(hamViewPinScrollPos() > pin.scrollY && typeof sectionScrollUnseen === 'function' && sectionScrollUnseen(hamViewPinScroller(), pin.scrollY));
+      const readerScrolled = byNobody ? 0 : hamViewPinScrollPos() - pin.scrollY;
       const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), readerScrolled, hamViewPinView());
       // In its own box, rows that all left at once (a list that came back
       // short for one poll) are remembered: if they are drawn again before the
@@ -84592,6 +84609,10 @@ function burnAreaChart() {
     // Opened detail counts as on screen while this much of it shows.
     const SECTION_REVEAL_MIN_PX = 120;
     let _sectionInput = { at: -Infinity, touch: false, down: false };
+    // When the focus last moved, and how long after it a scroll is still the
+    // browser bringing the focused element into view.
+    let _sectionFocusAt = -Infinity;
+    const SECTION_FOCUS_SCROLL_MS = 250;
     let _sectionSizes = {};
     let _sectionBoxes = {};
     let _sectionBoxReleased = {};
@@ -84859,6 +84880,33 @@ function burnAreaChart() {
     }
     // True while a section's scrolling is the reader's own (see above).
     function sectionReaderScrolling() { return sectionScrollIsReaders(_sectionInput, performance.now()); }
+    // Some scrolling reaches the page with no input before it: a scrollbar in
+    // a browser that reports no press on it, a screen reader, find in page.
+    // The browser itself only ever pulls a section up: to its top, to the end
+    // of content that got shorter, or to a place it had for a moment in
+    // between. So a scroll down is the reader's, and so is a step up of less
+    // than a screen that ends at neither. Undoing those threw a reader who
+    // had reached the end of the list back to where they started. A focus
+    // that brought its element into view is a script's, as is a place that is
+    // still being restored.
+    // Pure: from is where the section was, to where it is, max its end, view
+    // its height.
+    function sectionScrollStepIsReaders(from, to, max, view) {
+      const step = to - from;
+      if (step >= SECTION_ANCHOR_MIN_DELTA_PX) return true;
+      return -step >= SECTION_ANCHOR_MIN_DELTA_PX && -step <= view && to > 0 && to < max - SECTION_ANCHOR_MIN_DELTA_PX;
+    }
+    // For a scroll that has just happened. When the scroll is the reader's, what
+    // follows is theirs too, as after a wheel turn.
+    function sectionScrollUnseen(sec, from) {
+      if (!sec || performance.now() - _sectionFocusAt < SECTION_FOCUS_SCROLL_MS) return false;
+      if (typeof dashboardPlaceHolding === 'function' && dashboardPlaceHolding()) return false;
+      if (typeof _oneHold !== 'undefined' && _oneHold) return false;
+      if (!sectionScrollStepIsReaders(from, sec.scrollTop, sec.scrollHeight - sec.clientHeight, sec.clientHeight)) return false;
+      sectionReaderScrolledAt.at = performance.now();
+      _sectionInput = { at: sectionReaderScrolledAt.at, touch: false, down: _sectionInput.down };
+      return true;
+    }
     // True when the reader's scrolling can have gone `px` in one step. A wheel
     // or a finger moves by less than a screen between two scroll events; only
     // a key, the scrollbar or a jump they asked for goes further. A box or a
@@ -84869,6 +84917,9 @@ function burnAreaChart() {
     // A section scrolled: follow the reader, undo anything else.
     function sectionScrolled(sec) {
       const held = _sectionAnchors.get(sec.id);
+      // The monitor's rows hold their own place while one is on screen.
+      const pinned = sec.id === 'activity-monitor-section' && typeof hamViewPinCurrent === 'function' ? hamViewPinCurrent() : null;
+      if (!sectionReaderScrolling()) sectionScrollUnseen(sec, pinned ? pinned.scrollY : held ? held.top : 0);
       if (sectionReaderScrolling() && (!held || sec.scrollTop > 0 || sectionReaderReached(held.top, sec.clientHeight))) {
         // The scrollbar: a smooth scroll runs on after the button is let go.
         if (_sectionInput.down) sectionReaderScrolledAt.at = _sectionInput.at = performance.now();
@@ -85189,6 +85240,7 @@ function burnAreaChart() {
     function initSectionSize() {
       ['click', 'keydown', 'wheel', 'touchmove'].forEach(function(type) { window.addEventListener(type, focusActNote, { capture: true, passive: true }); });
       document.addEventListener('focusin', focusReveal);
+      document.addEventListener('focusin', function() { _sectionFocusAt = performance.now(); }, true);
       if (!sectionSizeOn()) return;
       _sectionSizes = sectionSizeParse(sectionSizeStored(SECTION_SIZE_KEY));
       _sectionBoxes = sectionFills() ? {} : sectionBoxParse(sectionSizeStored(SECTION_BOX_KEY));

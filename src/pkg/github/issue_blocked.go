@@ -375,8 +375,8 @@ func blockedFilterReason(body string) string {
 	if reason, ok := ParseBlockedOwnerMarker(body); ok {
 		return blockedOwnerFilterReason(reason)
 	}
-	if reason, _, ok := ParseBlockedOutsideEventMarker(body); ok {
-		return blockedOutsideFilterReason(reason)
+	if reason, recheck, ok := ParseBlockedOutsideEventMarker(body); ok {
+		return blockedOutsideFilterReason(blockedOutsideDated(reason, recheck))
 	}
 	if name, ok := ParseBlockedArtifactMarker(body); ok {
 		return blockedArtifactReasonPrefix + name
@@ -760,6 +760,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 		// overrides the body's.
 		outsideReason, outside := ParseBlockedOutsideEventReason(t.reason)
 		recheckAfter := t.recheckAfter
+		var scanRecheck time.Time
 		// artifact: the block waits on input, a file named artifactName
 		// (hivecommons/hive#22011); landed once a later comment links it.
 		artifactName, artifact := ParseBlockedArtifactReason(t.reason)
@@ -794,7 +795,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 				ok, outside = false, false
 			}
 			if scan.outside {
-				outsideReason, outside = scan.outsideReason, true
+				outsideReason, outside, scanRecheck = scan.outsideReason, true, scan.outsideRecheck
 				if !scan.outsideRecheck.IsZero() {
 					recheckAfter = scan.outsideRecheck
 					// liftBlockedDeadline and the soak triage read the
@@ -862,7 +863,7 @@ func (c *Client) reconcileBlockedTargets(ctx context.Context, targets []blockedI
 			// bring it about, so no PR or issue closing and no owner action
 			// lifts it. A recheck date re-triaged it above; without one a
 			// human lifts it.
-			c.rememberBlockedOutside(t.repo, t.number, outsideReason)
+			c.rememberBlockedOutside(t.repo, t.number, blockedOutsideDated(outsideReason, scanRecheck))
 			stripBlockedHelpWanted(ctx, c, t, &res, logger)
 			continue
 		}
