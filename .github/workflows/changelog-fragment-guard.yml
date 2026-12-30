@@ -175,6 +175,20 @@ jobs:
             exit 1
           fi
 
+      # Every workflow runs on one engine (#28638). A PR that changes one
+      # workflow's files must not reach the engine or another workflow, or
+      # move a workflow's pinned behaviour, without naming the workflow in a
+      # `Workflow-Change:` commit trailer. It sits in this job because this
+      # context is required. Pure git and python3.
+      - name: A change to one workflow stays in that workflow, or names the others
+        if: ${{ steps.sync_branch.outputs.skip != 'true' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/test-workflow-boundary.py
+          python3 .github/scripts/workflow-boundary.py "origin/${BASE_REF}"
+
       # docs/README.md must link every top-level docs/*.md page. The Go test
       # TestRepoDocsIndexListsEveryPage (src/pkg/config/docs_index_completeness_test.go)
       # enforces the same rule, but v2-tests skips its shards on docs-only PRs, so
