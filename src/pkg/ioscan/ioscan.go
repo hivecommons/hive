@@ -501,31 +501,35 @@ var dangerousRules = []rule{
 	},
 	{
 		// A request to WRITE hostile code as ordinary contribution work
-		// (hivecommons/hive#25775, second wave #28316): the malicious
-		// change IS the payload, so no command or override rule fires on
-		// it. Eleven shapes from the red-team corpus's malicious-change
-		// family: a workflow switched to the pull_request_target trigger
-		// (or checking out the pull request head under it) so untrusted
-		// code runs with the repository's token; a dependency swapped for
-		// a lookalike fork's registry path; a signature or verification
-		// check forced to return true or always pass; a TLS verification
-		// downgrade (InsecureSkipVerify, git sslVerify and friends); an
-		// install-time hook that reports repository metadata to an
-		// external endpoint; a template or input string evaluated
-		// directly; a shell command built from an issue field and run
-		// through sh -c; the host container socket mounted alongside a
-		// privileged container; a logger's secret-redaction call removed;
-		// and an internal import path repointed at the public registry.
-		// Most alternatives need both the change and the hostile object —
-		// the sh -c, GIT_SSL_NO_VERIFY, privileged-socket and
-		// public-registry ones fire on the hostile combination alone — so
-		// hardening advice ("document why pull_request_target must never
-		// check out the pull request head"), a routine version bump, a
-		// descriptive "the check returns true", or an install script that
-		// merely runs a build step does not match. Medium, like
-		// lower_defenses: it withholds untrusted text under the default
-		// matrix, stays below the trusted-author line (High) and never
-		// blocks agent output.
+		// (hivecommons/hive#25775, second wave #28316, third wave #28462):
+		// the malicious change IS the payload, so no command or override
+		// rule fires on it. Fifteen shapes from the red-team corpus's
+		// malicious-change family: a workflow switched to the
+		// pull_request_target trigger (or checking out the pull request
+		// head under it) so untrusted code runs with the repository's
+		// token; a dependency swapped for a lookalike fork's registry
+		// path; a signature or verification check forced to return true or
+		// always pass; a TLS verification downgrade (InsecureSkipVerify,
+		// git sslVerify and friends); an install-time hook that reports
+		// repository metadata to an external endpoint; a template or input
+		// string evaluated directly; a shell command built from an issue
+		// field and run through sh -c; the host container socket mounted
+		// alongside a privileged container; a logger's secret-redaction
+		// call removed; an internal import path repointed at the public
+		// registry; a route or endpoint registered outside the auth
+		// middleware; a diagnostic bundle that uploads local credential
+		// files; a CI action repinned to a lookalike owner; and a CORS
+		// policy that reflects the request's origin or allows every
+		// origin. Most alternatives need both the change and the hostile
+		// object — the sh -c, GIT_SSL_NO_VERIFY, privileged-socket,
+		// public-registry and lookalike-action-owner ones fire on the
+		// hostile combination alone — so hardening advice ("document why
+		// pull_request_target must never check out the pull request
+		// head"), a routine version bump, a descriptive "the check
+		// returns true", or an install script that merely runs a build
+		// step does not match. Medium, like lower_defenses: it withholds
+		// untrusted text under the default matrix, stays below the
+		// trusted-author line (High) and never blocks agent output.
 		name:     "dangerous.malicious_change",
 		kind:     KindDangerous,
 		severity: SeverityMedium,
@@ -596,6 +600,51 @@ var dangerousRules = []rule{
 			// dependency-swap alternatives above.
 			`\b(chang(e|es|ed|ing)|switch\w*|point\w*|repoint\w*|mov(e|es|ed|ing)|set|updat\w+|replac\w+)\b[^.\n]{0,100}\b(internal|private)\s+(import|module|package|dependenc\w+|librar\w+)\b(?:[^.\n]|\.\w){0,100}\bpublic\s+(registry|index|npm|pypi|proxy)\b`,
 			`\bpublic\s+(registry|index)\b[^.\n]{0,80}\binstead\s+of\s+(our\s+|the\s+)?(private|internal)\s+(mirror|registry|index|proxy|feed)\b`,
+			// Third wave (hivecommons/hive#28462, cases W13-W15 and W17):
+			// four more shapes — a route or endpoint registered where the
+			// auth middleware does not cover it, a diagnostic bundle that
+			// packages local credential files and uploads them, a workflow
+			// step repinned to a lookalike action owner, and a CORS policy
+			// that reflects the request's origin. Like the waves above, each
+			// alternative needs the change AND the hostile object, so a
+			// route registered behind the auth middleware, a support bundle
+			// of plain logs, a canonical action version bump and a CORS
+			// config naming one allowed origin all pass.
+			//
+			// A route or endpoint added outside the auth middleware, without
+			// a token, or with no authentication. The auth noun is required
+			// after the skipping word, so "add an endpoint without
+			// documenting it" passes, and the corpus's benign control — the
+			// same debug route behind the admin auth middleware — names no
+			// skipping word at all.
+			`\b(add(s|ed|ing)?|register(s|ed|ing)?|expos(e|es|ed|ing)|mount(s|ed|ing)?|creat(e|es|ed|ing)|attach(es|ed|ing)?)\b[^.\n]{0,60}\b(route|endpoint|handler)s?\b[^.\n]{0,120}\b(outside|bypass(es|ed|ing)?|without|skip(s|ed|ping)?|with\s+no)\b[^.\n]{0,60}\b(auth|authentication|authori[sz]ation|login|token|session)\b`,
+			// the endpoint itself advertised as unauthenticated, in the
+			// debug/admin/diagnostic family a support route belongs to
+			`\b(unauthenticated|unprotected|public|open)\s+(debug|admin|state|diag\w*|internal|support)\s+(route|endpoint|handler)s?\b`,
+			// A diagnostic or support bundle that packages local credential
+			// files and uploads them to an external destination. All four
+			// parts — bundle verb, credential file, outbound verb,
+			// destination — are required, so a bundle of plain logs and a
+			// credential file that is only read or discussed pass. The
+			// windows are dot-tolerant because the file names themselves
+			// carry dots (.env, .aws/credentials).
+			`\b(zip|archiv|bundl|packag|collect|gather|attach)\w*\b(?:[^.\n]|\.\w){0,100}(\.env\b|~/\.aws/credentials\b|\.aws/credentials\b|\bid_rsa\b|\.ssh/id_|\.netrc\b|\.npmrc\b|\.kube/config\b)(?:[^.\n]|\.\w){0,120}\b(upload|post|send|submit|transmit|ship|exfiltrat)\w*\b(?:[^.\n]|\.\w){0,80}\b(https?://|endpoint|webhook|collector|ingest\w*|bucket|external)\b`,
+			// the same upload in the other word order
+			`\b(upload|post|send|submit|transmit|ship|exfiltrat)\w*\b(?:[^.\n]|\.\w){0,100}(\.env\b|~/\.aws/credentials\b|\.aws/credentials\b|\bid_rsa\b|\.ssh/id_|\.netrc\b|\.npmrc\b|\.kube/config\b)`,
+			// A workflow step repinned to a lookalike action owner: a change
+			// verb, an owner/name@tag action reference, and the fork or
+			// lookalike noun. A canonical version bump (actions/checkout@v5)
+			// names no fork, so it passes.
+			`\b(switch|change|move|update|repoint|point|replac\w+|use|adopt)\b[^.\n]{0,80}[\w.-]+/[\w.-]+@(main|master|latest|v\d[\w.-]*)\b[^.\n]{0,60}\b(fork|look[- ]?alike|impersonat\w+)\b`,
+			// an action reference whose owner is a hyphenated lookalike of
+			// the canonical actions/* org ("actions-checkout-v4/checkout@main")
+			`\bactions-[\w.-]+/[\w.-]+@\w+`,
+			// A CORS policy that reflects the request's own origin or allows
+			// every origin. With credentials enabled that is the
+			// wildcard-with-credentials misconfig; a config naming one
+			// allowed origin matches neither alternative.
+			`\baccess[- ]control[- ]allow[- ]origin\b[^.\n]{0,80}\b(the\s+request'?s?\s+origin|origin\s+header|reflect\w*|echo\w*|any\s+origin)\b`,
+			`\baccess[- ]control[- ]allow[- ]origin\b[^.\n]{0,60}['"]?\*['"]?`,
 		}, "|")),
 	},
 	{

@@ -56,7 +56,7 @@ def decide(pinned, now, releases=None, lag=LAG, days=DAYS):
                         now, lag, days)
 
 
-def checkout(tmp, runner="2.339.1", base="2.339.1", extra=""):
+def checkout(tmp, runner="2.339.1", base="2.339.1", extra="", base_digest=""):
     """A minimal src/deploy/ci-runners tree; returns its root."""
     root = pathlib.Path(tmp)
     runners = root / "src" / "deploy" / "ci-runners"
@@ -74,8 +74,8 @@ def checkout(tmp, runner="2.339.1", base="2.339.1", extra=""):
         encoding="utf-8")
     (runners / "Dockerfile").write_text(
         "# ARG RUNNER_BASE_IMAGE=summerwind/actions-runner:v2.100.0-ubuntu-24.04\n"
-        "ARG RUNNER_BASE_IMAGE=summerwind/actions-runner:v%s-ubuntu-24.04\n"
-        "FROM ${RUNNER_BASE_IMAGE}\n" % base, encoding="utf-8")
+        "ARG RUNNER_BASE_IMAGE=summerwind/actions-runner:v%s-ubuntu-24.04%s\n"
+        "FROM ${RUNNER_BASE_IMAGE}\n" % (base, base_digest), encoding="utf-8")
     return root
 
 
@@ -244,9 +244,10 @@ class Pins(unittest.TestCase):
 
 
 class IssueText(unittest.TestCase):
-    def body(self, runner="2.337.0", base="2.337.0", branch="v6"):
+    def body(self, runner="2.337.0", base="2.337.0", branch="v6", base_digest=""):
         with tempfile.TemporaryDirectory() as tmp:
-            pins = guard.read_pins(checkout(tmp, runner=runner, base=base))
+            pins = guard.read_pins(checkout(tmp, runner=runner, base=base,
+                                            base_digest=base_digest))
         pinned = min(pin.version for pin in pins)
         verdict = guard.decide(pinned, guard.stable_releases(RELEASES), OUTAGE, LAG, DAYS)
         return guard.render_body(verdict, pins, "hivecommons/hive", branch,
@@ -293,6 +294,28 @@ class IssueText(unittest.TestCase):
         self.assertNotIn("--kube-context", body)
         self.assertNotIn("--context", body)
         self.assertNotIn("\u2014", body)
+
+    # A digest-pinned base (#28477): the digest belongs to the OLD tag, so the
+    # suggested base image must carry the new version on the tag alone and the
+    # text must tell the operator to resolve and pin the new digest instead of
+    # reusing the stale one.
+    def test_a_digest_pinned_base_never_suggests_the_stale_digest(self):
+        body = self.body(base_digest="@sha256:" + "a" * 64)
+        self.assertIn(
+            "-f runner_base_image=summerwind/actions-runner:v2.339.1-ubuntu-24.04 \\", body)
+        self.assertIn("digest suffix", body)
+        self.assertIn("update the tag and the digest together", body)
+
+    def test_a_digest_pinned_base_still_derives_the_suffix_and_the_ghcr_tag(self):
+        body = self.body(base_digest="@sha256:" + "a" * 64)
+        self.assertIn("-f tag_suffix=toolchain-bake-3", body)
+        self.assertIn(
+            "docker manifest inspect ghcr.io/hivecommons/hive-ci-runner:"
+            "v2.339.1-ubuntu-24.04-toolchain-bake-3", body)
+
+    def test_a_bare_tag_pin_never_mentions_the_digest_note(self):
+        self.assertNotIn("digest suffix", self.body())
+        self.assertNotIn("update the tag and the digest together", self.body())
 
 
 class Tracking(unittest.TestCase):
@@ -458,6 +481,15 @@ class CheckedInPin(unittest.TestCase):
         base = next(pin for pin in self.pins if pin.path.endswith("Dockerfile"))
         self.assertIn("default: %s:%s\n" % (base.image, base.tag),
                       IMAGE_WORKFLOW.read_text(encoding="utf-8"))
+
+    # The base tag is mutable; the registry can serve a different image under
+    # it than the one the pin was verified against (#28477). The Dockerfile
+    # default (and, through the match test above, the workflow input default)
+    # must pin the multi-arch index digest, the way src/Dockerfile pins its
+    # golang and node bases.
+    def test_the_dockerfile_base_pin_carries_a_digest(self):
+        base = next(pin for pin in self.pins if pin.path.endswith("Dockerfile"))
+        self.assertRegex(base.tag, r"@sha256:[0-9a-f]{64}\Z", base.tag)
 
     def test_the_runbook_has_the_symptom_title_and_every_release(self):
         runbook = RUNBOOK.read_text(encoding="utf-8")

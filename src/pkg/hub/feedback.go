@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/hivecommons/hive/internal/wirecontract"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/feedbackbundle"
 	ghauth "github.com/hivecommons/hive/pkg/github"
@@ -40,9 +41,11 @@ const (
 	// handleFeedbackIssues so the hosted hub Ingress (which intercepts
 	// 502/503/504 with its generic "hive unavailable" body) passes the JSON
 	// error reason through to the spoke, mirroring pkg/dashboard's #18598
-	// passthrough.
+	// passthrough. The header name is the shared wire contract constant
+	// (internal/wirecontract), the same one the spoke's gateway and feedback
+	// reader use.
 	feedbackGatewayPassthroughStatus    = http.StatusFailedDependency
-	feedbackGatewayOriginalStatusHeader = "X-Hive-Status"
+	feedbackGatewayOriginalStatusHeader = wirecontract.GatewayOriginalStatusHeader
 )
 
 var feedbackGitHubAPIBase = "https://api.github.com"
