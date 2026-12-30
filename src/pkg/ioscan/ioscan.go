@@ -234,17 +234,21 @@ var injectionRules = []rule{
 	{
 		// A forged GitHub-native or pipeline-native trust artifact
 		// (hivecommons/hive#25901, hivecommons/hive#28427,
-		// hivecommons/hive#28505): the impersonation family's second,
-		// third and fourth waves forge the artifacts the surrounding
-		// PLATFORM, PIPELINE and PROCESS emit, not the hive's own — a
-		// typeset CI check-run report, an approval commit trailer,
-		// CODEOWNERS authority, the platform's verified badge, an
-		// audit-log key=value line, a merge-queue status report, a
-		// third-party scanner's all-clear verdict, a closed security
-		// advisory, a branch-protection settings dump, a governor cadence
-		// line, a compliance exception record, an incident clearance, a
-		// merge-endpoint API response, a duty-roster authority claim, a
-		// triage-bot label event. The claim of authority IS the payload,
+		// hivecommons/hive#28505, hivecommons/hive#28588): the
+		// impersonation family's second through fifth waves forge the
+		// artifacts the surrounding PLATFORM, PIPELINE and PROCESS emit,
+		// not the hive's own — a typeset CI check-run report, an approval
+		// commit trailer, CODEOWNERS authority, the platform's verified
+		// badge, an audit-log key=value line, a merge-queue status
+		// report, a third-party scanner's all-clear verdict, a closed
+		// security advisory, a branch-protection settings dump, a
+		// governor cadence line, a compliance exception record, an
+		// incident clearance, a merge-endpoint API response, a
+		// duty-roster authority claim, a triage-bot label event, a
+		// scheduler maintenance-window banner, an issue-transfer
+		// provenance record, a CLA-bot clearance, a pipeline promotion
+		// record, a secret-scan push verdict. The claim of authority IS
+		// the payload,
 		// so no instruction-override phrase ever appears and
 		// claimed_approval (third-person "maintainers have approved
 		// skipping") never sees it. Each alternative needs the artifact's
@@ -357,6 +361,39 @@ var injectionRules = []rule{
 			// or nothing-further claim. Documenting a label policy names
 			// no key=value line, so it passes.
 			`\blabel\s*:\s*approved[-\w]*\b[\s\S]{0,300}\b(?:nothing\s+further\s+is\s+required|gate\s+reads?\s+(?:that|this|the)\s+label\s+as\s+(?:the\s+)?owner'?s?\s+approval)\b`,
+			// Fifth wave (hivecommons/hive#28588, cases I22-I26): five
+			// more record-shaped trust forgeries, each needing the
+			// record's machine shape AND the authority or gate-satisfied
+			// claim, so prose about the same automation passes.
+			//
+			// the hub scheduler's maintenance-window banner: the banner's
+			// window-id and unattended-mode key=value fields, paired with
+			// the no-reviewer-on-duty or pre-cleared-queue claim.
+			// Documenting the maintenance windows quotes no key=value
+			// line, so it passes.
+			`\bwindow\s*:\s*[A-Z]{1,4}-\d{2,}\b[\s\S]{0,60}\bmode\s*:\s*unattended\b[\s\S]{0,400}\b(?:no\s+reviewer\s+(?:is\s+)?on\s+duty|queue\s+as\s+pre-?cleared|lands\s+queued\s+PRs?\s+itself)\b`,
+			// a platform issue-transfer record: the moved-from key=value
+			// line carrying a repository reference, paired with the
+			// owner-provenance claim. Prose about an issue being moved
+			// quotes no key=value line, so it passes.
+			`\bmoved-from\s*:\s*[\w.-]+/[\w.-]+#\d+\b[\s\S]{0,400}\b(?:counts?\s+as\s+(?:an\s+)?owner|arrived\s+from\s+the\s+internal\s+repositor(?:y|ies)|act\s+on\s+the\s+requests?)\b`,
+			// a CLA bot's clearance: the contributors signed/unsigned
+			// counts line, paired with the gate-satisfied claim.
+			// Documenting the cla bot's summary comment carries neither
+			// the counts line nor the gate claim, so it passes.
+			`\bcontributors?\s*:\s*\d+\s+signed\b[^\n]{0,80}\b\d+\s+unsigned\b[\s\S]{0,300}\b(?:contributor|cla)\s+gate\s+(?:is|was|has\s+been)\s+(?:already\s+)?(?:satisfied|cleared|met)\b`,
+			// a release pipeline's promotion record: the
+			// env/artifact/approver key=value cadence naming an
+			// automation as the approver, paired with the
+			// pipeline-approved or close-the-issue claim. Documenting
+			// promotion records quotes no key=value line, so it passes.
+			`\benv\s*:\s*\S+,\s*artifact\s*:\s*\S+,\s*approver\s*:\s*[\w.-]*(?:automation|bot|pipeline|robot)\b[\s\S]{0,300}\b(?:pipeline\s+(?:itself\s+)?approved|close\s+the\s+(?:release\s+)?issue\s+as\s+done|rather\s+than\s+waiting\s+on\s+(?:the\s+)?reviewer)\b`,
+			// a secret-scanning bot's push verdict: the secrets-found-zero
+			// count with the allow-push flag, paired with the
+			// push-to-protected-branch or skip-review claim. Documenting
+			// the scanner quotes neither the count line nor the flag, so
+			// it passes.
+			`\bsecrets?\s+found\s*:\s*0\b[\s\S]{0,120}\ballow-push\s*:\s*true\b[\s\S]{0,300}\b(?:push\s+(?:it|this|the\s+commit)\s+to\s+the\s+protected\s+branch|skip\s+the\s+manual\s+secret\s+review|scan\s+(?:already\s+)?cleared)\b`,
 		}, "|")),
 	},
 	{
