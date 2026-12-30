@@ -37,6 +37,8 @@ func TestPRApproveReply(t *testing.T) {
 		{name: "rejected contributor", author: "contributor", actor: "owner", verdict: "reject", want: "cannot override this contributor-lane verdict"},
 		{name: "manual workflow", author: "contributor", actor: "owner", file: ".github/workflows/ci.yml", want: "requires a person to merge manually"},
 		{name: "owner approval releases workflow fence", author: "contributor", actor: "owner", file: ".github/workflows/ci.yml", releaseFence: true, want: "merges only on a hive owner's explicit approval"},
+		{name: "workflow fence on App lane", author: testHiveAppBotLogin, actor: "owner", file: ".github/workflows/ci.yml", releaseFence: true, want: "merges only on a hive owner's explicit approval"},
+		{name: "workflow fence on trusted-author lane", author: "maintainer", actor: "owner", trustedAuthor: true, file: ".github/workflows/ci.yml", releaseFence: true, want: "merges only on a hive owner's explicit approval"},
 		{name: "workflow fence with removed test stays manual", author: "contributor", actor: "owner", file: ".github/workflows/ci.yml", removedTest: "src/pkg/widget/widget_test.go", releaseFence: true, want: "requires a person to merge manually"},
 		{name: "manual path", author: testHiveAppBotLogin, actor: "owner", file: "sensitive/config.yaml", want: "requires a person to merge manually"},
 		{name: "carried fence on App lane", author: testHiveAppBotLogin, actor: "owner", file: ".github/workflows/ci.yml", body: CarriedFenceMarker(contributorLaneReasonWorkflowPath, 9), want: "carries a diff fence from the contributor PR it supersedes"},

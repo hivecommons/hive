@@ -158,6 +158,7 @@ func ownNativeQueueEntry(e *hgithub.NativeMergeQueueEntry, slug string) bool {
 // nativeQueueWithdrawReason reports whether a lane's rejection reason means
 // the PR lost merge eligibility (#15198): a hold, a withdrawn or stale
 // approval, changes requested (on the head or awaiting a re-review), a
+// workflow-file edit no owner approved on the head, a
 // paused or disabled repo, a draft or closed PR, a release in progress, or a
 // human-merge path. Anything else — pending or red checks, behind, a moved head, an
 // API error, a routing observation — keeps the App's queue entry. A
@@ -169,6 +170,7 @@ func nativeQueueWithdrawReason(reason string) bool {
 		"label-removed", autoMergeReasonNoHiveQueueApproval, autoMergeReasonUntrustedQueueApproval,
 		"queue-approval-missing-head", "queue-approval-head-changed", "self-merge-ban", autoMergeReasonUntrustedMerger,
 		"changes-requested", autoMergeReasonHumanChangesRequested, contributorLaneReasonChangesRequested,
+		contributorLaneReasonWorkflowPath,
 		prstage.ContributorLaneReasonNoDCO,
 		nativeQueueReasonPaused, nativeQueueReasonOwnEntryHeadMoved, "repo-auto-merge-disabled", relayLaneReasonDisabled,
 		"draft", "closed", releaseInProgressStatusContext, autoMergeReasonHumanMergePath, autoMergeReasonHumanMergeRequired,

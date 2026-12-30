@@ -578,8 +578,9 @@ merger, trusted)` or `contributor-lane:soaking, 27m0s remaining`), and is audite
 as `merge_request_refused`. An agent cannot use the relay to land a contributor
 PR the lane would not merge; the lane still merges it on its own tick once the
 gates clear. PRs by the hive App, a trusted bot or a trusted author keep the relay's
-existing checks, plus the sweep's linked-issue gate and
-`auto_merge.decision_gate`: while an issue the PR closes is parked or on hold, or
+existing checks, plus the sweep's linked-issue gate,
+the workflow-file fence (`contributor-lane:workflow-path` until an owner approves
+the current head) and `auto_merge.decision_gate`: while an issue the PR closes is parked or on hold, or
 the head owes a decision on a credential path, a sentinel alert or an ADOPTERS
 file, the request is refused with that reason, whether or not the PR wears a
 stage label yet, and the PR leaves `merge-eligible.json`. An issue or file list that cannot be read is
@@ -3540,6 +3541,17 @@ A PR merges through this tier only when all of the following hold:
   head, and the approved head parks at `090-ready-for-human-merge` for a
   person's **Merge** click as before. With the toggle off, or with no
   approval, a workflow-path PR is never merged by the hive.
+
+  This fence holds on every merge path, whoever wrote the pull request:
+  the hive's own lane (with the trusted bots, the forward-merges and the
+  branch promotions), the trusted-author lane, the merge-request relay, the
+  labels handed to Tide and the members of a merge train
+  ([#28409](https://github.com/hivecommons/hive/issues/28409)). The same
+  approvals release it and the same two settings scope it, whether or not
+  `contributor_lane.enabled` is on. An owner on their own pull request
+  approves it with `/hive decision approve`. A pull request a trusted merger
+  queued at its current head, or merges from the dashboard, already carries
+  that approval. The tests-removed rule below stays the contributor lane's.
 
   Which edits trip this fence is `workflow_fence_scope` (default `all`).
   With `all`, every file under `.github/workflows/**` or
