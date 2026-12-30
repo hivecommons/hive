@@ -97850,7 +97850,10 @@ function burnAreaChart() {
     // Each Settings tab reads its own endpoints. Some loaders read one after
     // the other, a tab that draws itself twice read everything twice, and
     // every return to a tab showed "Loading…" again. This list names what a
-    // tab reads. Opening the tab starts all of its reads at once; the loaders
+    // tab reads, copied by hand from the loaders themselves: an endpoint
+    // renamed in a loader must be renamed here too, or that tab's reads
+    // silently stop being warmed and shared (no test fails). Opening the tab
+    // starts all of its reads at once; the loaders
     // then find the answer (or the request already on its way) here, so they
     // need no change. An answer is kept for CONFIG_READ_KEEP_MS and only while
     // nothing was changed: any write to the hive, and any button pressed
@@ -123999,7 +124002,12 @@ function burnAreaChart() {
     async function settingsReaderFor(base, path) {
       async function get(p) {
         try {
-          var res = await base(p);
+          // The comparison must see the hive's value as it is now, not an
+          // answer shared from the last half minute (config-reads.js): a
+          // write that crossed the window would be judged against a value
+          // the hive no longer holds. `cache: 'no-store'` also bypasses the
+          // share layer, which never serves a read that carries it.
+          var res = await base(p, { cache: 'no-store' });
           if (!res || !res.ok) return null;
           var data = await res.json();
           return settingsIsObject(data) ? data : null;

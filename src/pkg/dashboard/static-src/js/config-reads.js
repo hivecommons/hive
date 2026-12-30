@@ -2,7 +2,10 @@
     // Each Settings tab reads its own endpoints. Some loaders read one after
     // the other, a tab that draws itself twice read everything twice, and
     // every return to a tab showed "Loading…" again. This list names what a
-    // tab reads. Opening the tab starts all of its reads at once; the loaders
+    // tab reads, copied by hand from the loaders themselves: an endpoint
+    // renamed in a loader must be renamed here too, or that tab's reads
+    // silently stop being warmed and shared (no test fails). Opening the tab
+    // starts all of its reads at once; the loaders
     // then find the answer (or the request already on its way) here, so they
     // need no change. An answer is kept for CONFIG_READ_KEEP_MS and only while
     // nothing was changed: any write to the hive, and any button pressed

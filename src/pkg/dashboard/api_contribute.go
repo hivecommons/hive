@@ -1751,6 +1751,11 @@ func contributorAgentRoleGrantableRoles(cfg *config.Config) []string {
 // Management & Operations tab hydrates. GET only, no side effects: it surfaces
 // the hub's live connection state and the already-configured admission policy.
 func (s *Server) handleContributeFleet(w http.ResponseWriter, r *http.Request) {
+	// The answer varies by the viewer's role (pane tails, operator messages,
+	// the model allowlist are kept or stripped per viewer), and the path is
+	// public, so a shared cache must never store one viewer's copy for
+	// another. Private, like the stage tracker's answer.
+	w.Header().Set("Cache-Control", "private")
 	snap := FleetSnapshot{Clankers: []FleetClanker{}, Work: []FleetWorkItem{}}
 	// cooldownCount = completed issues still within their cooldown window (held out
 	// of the queue); inFlightCount = issues currently held by a live connection.

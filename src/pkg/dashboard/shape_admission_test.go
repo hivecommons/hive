@@ -33,6 +33,12 @@ import (
 // status snapshot) like every other helper in feedback.go, following that
 // file's Server-method pattern rather than a subpackage move.
 //
+// baselineRootGoFiles was bumped 1,038 → 1,039 for gzip_json.go (#28834, refs
+// #28832): the gzipJSON middleware wraps five large read handlers registered
+// from the package root (api.go, api_contribute.go) and owns no Server state,
+// following the one-middleware-per-file pattern of the root's other http
+// helpers rather than a subpackage move.
+//
 // baselineRootGoFiles was bumped 1,037 → 1,038 and baselineServerMethods
 // 3,251 → 3,252 for contribute_forager_launch.go (#28631, refs #28307): the
 // contributor page's off-by-default Forager launch section renders inside
@@ -44,7 +50,7 @@ import (
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3252
-	baselineRootGoFiles   = 1038
+	baselineRootGoFiles   = 1039
 )
 
 // packageShape is what the walker measures for one package directory.
