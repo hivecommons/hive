@@ -328,6 +328,9 @@ func (c *Engine) currentBaseGate(ctx context.Context, displayRepo, owner, repo s
 		}
 		return AutoMergeSweepEvent{}, "", false, nil
 	}
+	if reason := c.trainPRSentBackReason(owner, repo, number, headSHA); reason != "" {
+		return AutoMergeSweepEvent{}, reason, true, nil
+	}
 	if !c.requireCurrentBaseFor(owner+"/"+repo) || c.gh == nil {
 		return AutoMergeSweepEvent{}, "", false, nil
 	}

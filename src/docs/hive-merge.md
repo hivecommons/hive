@@ -2818,12 +2818,21 @@ members close their issues.
   build: the tree that failed is the new base plus it. A culprit gets a
   comment that names the check and the train, and no lane seats that commit
   in a train again; a new commit puts it back in line
-  ([#27720](https://github.com/hivecommons/hive/issues/27720)). Where the
+  ([#27720](https://github.com/hivecommons/hive/issues/27720)). Until then the
+  culprit is back in "PR in progress" with the failing check named, although its
+  own checks are green, so a worker fixes it
+  ([#28351](https://github.com/hivecommons/hive/issues/28351)). Where the
   write-back gate keeps the hive off the culprit's pull request, the train
   pull request carries the comment and names it; when neither can be
   written, the commit is not kept out. The hive
   starts splitting once every check of the train has finished, not at the
-  first red one. After `max_builds` (default 8) builds the train
+  first red one. Prow's `tide` status is not waited for: it stays pending on a
+  train, which never gets the labels Tide wants
+  ([#28351](https://github.com/hivecommons/hive/issues/28351)). A blocking
+  state that names no completed failing check — its red entries hold only
+  merge gates such as `tide`, or a required check that never reported — is a
+  wait, not a verdict: it is bounded by the proof timeout below rather than
+  bisected under an invented name. After `max_builds` (default 8) builds the train
   gives the base back to the one-front-at-a-time drain for an hour.
 - An outside merge that moves the base voids the proof; the train pull
   request is closed and rebuilt from the new tip. The branch's own tip is
@@ -2859,6 +2868,27 @@ guard, a DCO gate that does not exclude the App's merge commits) cannot
 use the train pull request. Setting `auto_merge.train_pull_request` off
 restores the one-front-at-a-time drain; an open train pull request is
 closed with a comment that says so.
+
+**Nobody works on the train itself.** A failed check on a train kicks no agent,
+the stuck-red sweep and the fix work list leave the train out, and a push by an
+agent to a `hive-train-pr/` branch is refused, because any commit there closes
+the train. A merge onto a train branch is refused the same way — the merge
+relay, the automerge engine and the egress proxy in a pod all refuse it beside
+the stacked person's-PR rule — and so is minting the name: neither REST
+`POST /git/refs` nor GraphQL `createRef` creates a `hive-train-pr/` ref, in
+any spelling — the exemptions strip one `refs/heads/`, so a branch literally
+named `refs/heads/hive-train-pr/…` is refused like the bare name — and
+the branch-creation endpoints of Gitea, Forgejo and GitLab refuse it too, as
+does GitLab's commits endpoint, which mints the named branch — on a
+non-GitHub host the mode table allows those routes but the GitHub-only write
+guard never runs, so a host-agnostic name check takes them — and both a
+GraphQL `createPullRequest` and the PR relay refuse a head that names one, so
+a lane cannot open a pull request that
+borrows the train's exemptions. A train is told by its head branch in the
+repository itself, and by the hive's authorship of the pull request, so a
+fork that borrows the name is an ordinary pull request and so is a person's
+pull request on a borrowed branch name. The fix belongs on the member's own
+branch ([#28351](https://github.com/hivecommons/hive/issues/28351)).
 
 **What is counted.** Each member is one merge by the hive in the audit log, the
 merged ledger and the merge counts; the train pull request itself is not one.

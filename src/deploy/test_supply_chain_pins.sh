@@ -431,6 +431,82 @@ else
   fi
 fi
 
+# --- 12. Docker's APT signing key must be pinned before apt trusts it (#28541) ---
+# The three Docker bootstrap scripts used to curl the key straight into
+# /etc/apt/keyrings and then install Docker Engine from that repo as root.
+# Each script runs standalone (two are fetched with `curl | bash`), so the pin
+# and fetch_verified are repeated in each: check that they agree, that the key
+# only arrives through fetch_verified, and that fetch_verified fails closed.
+DOCKER_KEY_URL="https://download.docker.com/linux/ubuntu/gpg"
+docker_key_tmp="$(mktemp -d)"
+mkdir -p "$docker_key_tmp/bin"
+# Mock curl: writes $MOCK_BODY to the -o file, or fails when it is empty.
+cat > "$docker_key_tmp/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+[ -n "${MOCK_BODY:-}" ] || exit 22
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-o" ]; then printf '%s' "$MOCK_BODY" > "$2"; exit 0; fi
+  shift
+done
+exit 2
+EOF
+chmod +x "$docker_key_tmp/bin/curl"
+good_sha="$(printf 'good key' | sha256sum | awk '{print $1}')"
+
+# run_fetch <function-source> <body> <dest>: runs a script's own
+# fetch_verified against the mock curl, pinned to the digest of 'good key'.
+run_fetch() {
+  (
+    eval "$1"
+    export MOCK_BODY="$2" PATH="$docker_key_tmp/bin:$PATH"
+    fetch_verified "$DOCKER_KEY_URL" "$good_sha" "$3"
+  ) 2>/dev/null
+}
+
+docker_pin=""
+for rel in bin/hive-setup.sh bin/hive-prereq-check.sh src/deploy/bootstrap-lxc.sh; do
+  script="$REPO_ROOT/$rel"
+  if [ ! -f "$script" ]; then
+    fail "$rel exists" "file not found — guard cannot verify the Docker key pin"
+    continue
+  fi
+
+  pin="$(sed -nE 's/^DOCKER_APT_KEY_SHA256="([0-9a-f]{64})"$/\1/p' "$script")"
+  [ -n "$docker_pin" ] || docker_pin="$pin"
+  if [ -n "$pin" ] && [ "$pin" = "$docker_pin" ]; then
+    pass "$rel pins DOCKER_APT_KEY_SHA256 in lockstep"
+  else
+    fail "$rel pins DOCKER_APT_KEY_SHA256 in lockstep" \
+         "got: '$pin', want: '${docker_pin:-a 64-hex-char digest}'"
+  fi
+
+  # Every non-comment use of the key URL must be a fetch_verified call.
+  key_uses="$(grep -vE '^[[:space:]]*#' "$script" | grep -F "$DOCKER_KEY_URL" || true)"
+  unverified="$(printf '%s\n' "$key_uses" \
+    | grep -vE 'fetch_verified https://download\.docker\.com/linux/ubuntu/gpg "?[$][{]?DOCKER_APT_KEY_SHA256[}]?"? ' || true)"
+  if [ -n "$key_uses" ] && [ -z "$unverified" ]; then
+    pass "$rel fetches the Docker key only through fetch_verified"
+  else
+    fail "$rel fetches the Docker key only through fetch_verified" "found: '${unverified:-no fetch}'"
+  fi
+
+  fn="$(sed -n '/^fetch_verified() {/,/^}/p' "$script")"
+  dest="$docker_key_tmp/$(basename "$rel")"
+  if [ -n "$fn" ] && run_fetch "$fn" 'good key' "$dest.good" \
+     && [ "$(cat "$dest.good")" = "good key" ]; then
+    pass "$rel fetch_verified installs a key that matches the pin"
+  else
+    fail "$rel fetch_verified installs a key that matches the pin"
+  fi
+  if [ -n "$fn" ] \
+     && ! run_fetch "$fn" 'evil key' "$dest.evil" && [ ! -e "$dest.evil" ] \
+     && ! run_fetch "$fn" '' "$dest.down" && [ ! -e "$dest.down" ]; then
+    pass "$rel fetch_verified refuses a mismatched or failed download"
+  else
+    fail "$rel fetch_verified refuses a mismatched or failed download"
+  fi
+done
+
 echo
 echo "=== $PASS passed, $FAIL failed ==="
 [ "$FAIL" -eq 0 ] || exit 1

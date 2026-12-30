@@ -235,9 +235,23 @@ func trainPRMemberPR(number int, head string, labels ...string) *gh.PullRequest 
 	}
 }
 
+// trainPRStatuses are the commit statuses the server reports on every head.
+var trainPRStatuses []map[string]string
+
+// trainPRStatusesFor, when set, serves the commit statuses per head SHA in
+// place of trainPRStatuses: a test can keep a merge gate green on the
+// members' heads and pending on the train's own (review of
+// hivecommons/hive#28352).
+var trainPRStatusesFor func(sha string) []map[string]string
+
+// trainPRRequiredContexts, when set, is the base branch's required-check
+// policy; nil leaves the branch unprotected, required checks unreadable.
+var trainPRRequiredContexts []string
+
 // trainPRTestServer serves the CI reads commitCIForPRSkipping makes on a
-// head: the base branch, its (empty) required-check policy, and per-SHA
-// check runs the test controls.
+// head: the base branch, its required-check policy (unprotected unless
+// trainPRRequiredContexts says otherwise), and per-SHA check runs the test
+// controls.
 func trainPRTestServer(t *testing.T, checks func(sha string) []map[string]any) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -256,6 +270,10 @@ func trainPRTestServer(t *testing.T, checks func(sha string) []map[string]any) *
 		case strings.HasPrefix(r.URL.Path, "/repos/acme/widget/compare/"):
 			json.NewEncoder(w).Encode(map[string]any{"status": "diverged", "ahead_by": 0, "behind_by": 5, "base_commit": map[string]string{"sha": trainPRSHA(1)}, "commits": []any{}, "files": []any{}})
 		case r.URL.Path == "/repos/acme/widget/branches/main/protection/required_status_checks":
+			if trainPRRequiredContexts != nil {
+				json.NewEncoder(w).Encode(map[string]any{"contexts": append([]string{}, trainPRRequiredContexts...)})
+				return
+			}
 			w.WriteHeader(http.StatusNotFound)
 			json.NewEncoder(w).Encode(map[string]string{"message": "Branch not protected"})
 		case r.URL.Path == "/repos/acme/widget/rules/branches/main":
@@ -265,7 +283,12 @@ func trainPRTestServer(t *testing.T, checks func(sha string) []map[string]any) *
 			// (automerge_train_pull_request_tide_test.go).
 			json.NewEncoder(w).Encode(trainTideLabelled)
 		case strings.HasSuffix(r.URL.Path, "/status"):
-			json.NewEncoder(w).Encode(map[string]any{"state": "success", "total_count": 0, "statuses": []any{}})
+			statuses := trainPRStatuses
+			if trainPRStatusesFor != nil {
+				sha := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/acme/widget/commits/"), "/status")
+				statuses = trainPRStatusesFor(sha)
+			}
+			json.NewEncoder(w).Encode(map[string]any{"state": "success", "total_count": len(statuses), "statuses": append([]map[string]string{}, statuses...)})
 		case strings.HasSuffix(r.URL.Path, "/check-runs"):
 			sha := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/repos/acme/widget/commits/"), "/check-runs")
 			json.NewEncoder(w).Encode(map[string]any{"total_count": len(checks(sha)), "check_runs": checks(sha)})
@@ -634,8 +657,16 @@ func TestTrainPRNoMergeCommitsIsNotServed(t *testing.T) {
 // trainPRReconcileFixture builds a session by running the front once. The
 // train branch heads answer with train; the member heads are green.
 func trainPRReconcileFixture(t *testing.T, train func() []map[string]any, numbers ...int) (*Engine, *trainPRFake, *mergeTrainPlan, *gh.PullRequest, int) {
+	return trainPRReconcileFixtureChecks(t, trainPRHeadChecks(train), numbers...)
+}
+
+// trainPRReconcileFixtureChecks is trainPRReconcileFixture over a per-head
+// checks server, for a test whose member heads carry more than the verdict
+// the train heads differ in (a required check the policy names, review of
+// hivecommons/hive#28352).
+func trainPRReconcileFixtureChecks(t *testing.T, checks func(sha string) []map[string]any, numbers ...int) (*Engine, *trainPRFake, *mergeTrainPlan, *gh.PullRequest, int) {
 	t.Helper()
-	c, fake := trainPRFixture(t, trainPRHeadChecks(train))
+	c, fake := trainPRFixture(t, checks)
 	plan, front := trainPRPlanFixture(numbers...)
 	trainPRSeedMembers(fake, numbers...)
 	if _, err := c.tryTrainPullRequest(trainPRContext(plan, numbers[0]), front); err != nil {
