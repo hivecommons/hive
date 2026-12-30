@@ -136,7 +136,7 @@ func buildExitsFlow(in flowInputs) FlowChart {
 			add(flowKindIssue, flowFarOf(stage), key, flowWhyUnknown)
 		}
 	}
-	superseded := governorPRModelsSupersededKeys(in.PRs)
+	superseded := governorPRModelsSupersededKeys(in.PRs, in.OpenItems)
 	trails := flowTrails(in)
 	for _, pr := range in.PRs {
 		repo := in.Qualify(effectivePRRepo(pr))
