@@ -92,6 +92,21 @@ func TestWorkFlowOfPeople(t *testing.T) {
 	}
 }
 
+// Somebody chosen stays in the picker, however long the list is.
+func TestWorkFlowPickerKeepsTheChosen(t *testing.T) {
+	in := workFlowPeopleInputs()
+	in.People = []string{"person:zz-nobody"}
+	know := newWorkFlowRecords(in)
+	var placed []workFlowPlaced
+	for i := range workFlowPeopleListed + 5 {
+		placed = append(placed, workFlowPlaced{people: map[string][]string{workFlowAsFiled: {"person:p" + jsonNumber(i)}}})
+	}
+	got := know.peopleOptions(placed)
+	if len(got) != workFlowPeopleListed+1 || got[len(got)-1].ID != "person:zz-nobody" {
+		t.Errorf("%d options, last %+v", len(got), got[len(got)-1])
+	}
+}
+
 // An end user is only ever one of the end users: the login is not offered.
 func TestWorkFlowEndUsersAreOneGroup(t *testing.T) {
 	ghpkg.SetEndUserResolver(func(login string) bool { return login == "someone" })
@@ -198,7 +213,17 @@ func TestWorkFlowOfAnRFC(t *testing.T) {
 	if notes := strings.Join(buildWorkFlow(in).Notes, " "); !strings.Contains(notes, "which issues belong to which RFC") {
 		t.Errorf("notes = %s", notes)
 	}
-	// A circle of links ends.
+	// Issues nobody touched since before the links were read may lack theirs.
+	in = inputs()
+	in.RFC, in.Rollup.LinksSince = parent, in.Now
+	if notes := strings.Join(buildWorkFlow(in).Notes, " "); !strings.Contains(notes, "nobody has touched since 29 Dec 2026") {
+		t.Errorf("notes = %s", notes)
+	}
+	// A circle of links ends, and does not make an RFC its own sub-issue.
+	in.RFC = "o/r#11"
+	if got := workFlowNumbers(buildWorkFlow(in)); got != "12" {
+		t.Errorf("under 11, whose sub-issue 12 names it back: %q", got)
+	}
 	in.RFC = "o/r#99"
 	if dto = buildWorkFlow(in); dto.Total != 0 {
 		t.Errorf("an RFC without issues has %d", dto.Total)

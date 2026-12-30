@@ -300,6 +300,18 @@ func contributorRelayKnown(login string) bool {
 	return ok
 }
 
+// contributorRelayVerified answers the PR decision paths' registry read
+// (github.Client.SetRelayVerifiedFunc): the login has a contributor profile
+// that has proven it owns the login (GitHubVerifiedAt, set only by
+// reissue-token's GitHub-token validation) and is not revoked. A
+// self-asserted registration alone never qualifies — POST
+// /api/contribute/register takes any username — so a person's pull request
+// never takes a direction on an impostor profile's say-so.
+func contributorRelayVerified(login string) bool {
+	tier, verified, ok := dashboard.ContributorTierAndVerifiedByLogin(login)
+	return ok && verified && !strings.EqualFold(strings.TrimSpace(tier), dashboard.ContributorTierRevoked)
+}
+
 // contributorRegistryTierFunc answers the contributor-lane registry
 // admission path from the contributor registry on the hive's PVC
 // (dashboard.ContributorTrustTierByLogin), so an operator-granted trusted

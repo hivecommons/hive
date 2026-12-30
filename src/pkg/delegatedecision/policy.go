@@ -262,6 +262,12 @@ type Input struct {
 	Author string
 	// HiveAuthored: the hive opened the PR / filed the issue.
 	HiveAuthored bool
+	// VerifiedRelayAuthor: the author's login runs a registered relay whose
+	// contributor profile has proved it owns that login (GitHubVerifiedAt,
+	// not revoked) — the proof the PR decision paths demand
+	// (prOpenedByClanker), so a direction on the PR reaches the author's
+	// own hive. An author/human stamp outranks it.
+	VerifiedRelayAuthor bool
 	// TrustedAuthor: the author is the hive or holds write on the repo.
 	TrustedAuthor bool
 	// SentinelAlert: the sentinel label is on; SentinelReason says why.
