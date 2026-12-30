@@ -29,17 +29,27 @@ const (
 )
 
 // slowForge is a forge whose review post takes a fixed time. It records how
-// many posts ran at once, and can hold posts until released.
+// many posts ran at once, can hold posts until released, and can hold every
+// post until a set number of them are in flight at once (the overlap latch).
 type slowForge struct {
-	delay    time.Duration
-	running  atomic.Int32
-	peak     atomic.Int32
-	posts    atomic.Int32
-	fail     atomic.Bool
-	gate     chan struct{}
-	mu       sync.Mutex
-	posted   []string
-	canceled atomic.Int32
+	delay   time.Duration
+	running atomic.Int32
+	peak    atomic.Int32
+	posts   atomic.Int32
+	fail    atomic.Bool
+	gate    chan struct{}
+	// overlap, when positive, is how many posts must be in flight at once
+	// before any of them may finish: the post that sees that many peers
+	// opens the latch for everyone. overlapMissed makes every post after
+	// the first held-out one fail at once, so a path that serialises posts
+	// fails the test instead of hanging it.
+	overlap       int32
+	latch         chan struct{}
+	latched       atomic.Bool
+	overlapMissed atomic.Bool
+	mu            sync.Mutex
+	posted        []string
+	canceled      atomic.Int32
 }
 
 func (f *slowForge) post(ctx context.Context, repo string, number int, _ *gh.PullRequestReviewRequest) error {
@@ -52,6 +62,25 @@ func (f *slowForge) post(ctx context.Context, repo string, number int, _ *gh.Pul
 		}
 	}
 	f.posts.Add(1)
+	if f.overlap > 0 {
+		if now >= f.overlap && f.latched.CompareAndSwap(false, true) {
+			close(f.latch)
+		}
+		if !f.latched.Load() {
+			if f.overlapMissed.Load() {
+				return errors.New("forge posts on different heads never overlapped")
+			}
+			select {
+			case <-f.latch:
+			case <-time.After(serialTestWait):
+				f.overlapMissed.Store(true)
+				return fmt.Errorf("held a forge post for %s waiting for %d posts in flight at once, want verdicts on different heads to overlap", serialTestWait, f.overlap)
+			case <-ctx.Done():
+				f.canceled.Add(1)
+				return ctx.Err()
+			}
+		}
+	}
 	if f.gate != nil {
 		<-f.gate
 	}
@@ -84,11 +113,21 @@ func eventually(t *testing.T, what string, cond func() bool) {
 	testutil.Eventually(t, serialTestWait, cond, "timed out waiting for %s", what)
 }
 
-// Forty reviewers delivering to forty different heads finish in about the
-// time of one delivery, because their forge calls overlap. Under the old
-// process-wide lock this took forty deliveries end to end.
+// Forty reviewers delivering to forty different heads do not wait on one
+// another: the forge holds every post until half the farm is in flight at
+// once, which can never happen while one delivery waits for another to
+// finish. Under the old process-wide lock this took forty deliveries end to
+// end. The wall clock is logged but never asserted: a loaded runner (the
+// race detector, parallel test shards) inflates the work around the posts,
+// so a wall-clock budget fails at exactly the moment the property it stood
+// for holds — run 52855142442 measured 7.05s of wall with all 40 posts
+// overlapped.
 func TestExternalVerdictsForDifferentHeadsDoNotWaitOnEachOther(t *testing.T) {
-	forge := &slowForge{delay: serialTestForgeDelay}
+	forge := &slowForge{
+		delay:   serialTestForgeDelay,
+		overlap: serialTestHeads / 2,
+		latch:   make(chan struct{}),
+	}
 	h := serialTestClient(t, forge)
 	h.client.SetExternalVerdictLimits(serialTestHeads*2, serialTestHeads*2)
 
@@ -111,6 +150,9 @@ func TestExternalVerdictsForDifferentHeadsDoNotWaitOnEachOther(t *testing.T) {
 	wg.Wait()
 	wall := time.Since(began)
 
+	if !forge.latched.Load() {
+		t.Fatalf("the forge never saw %d posts in flight at once (peak %d); verdicts on different heads waited on each other", forge.overlap, forge.peak.Load())
+	}
 	for i := range outs {
 		if errs[i] != nil || !outs[i].OK || !outs[i].Recorded || !outs[i].CommentPosted {
 			t.Fatalf("verdict %d = %+v err=%v, want posted and recorded", i, outs[i], errs[i])
@@ -119,9 +161,6 @@ func TestExternalVerdictsForDifferentHeadsDoNotWaitOnEachOther(t *testing.T) {
 	serial := time.Duration(serialTestHeads) * serialTestForgeDelay
 	t.Logf("%d verdicts on %d heads, forge delay %s each: wall %s (one at a time would be at least %s), peak concurrent posts %d",
 		serialTestHeads, serialTestHeads, serialTestForgeDelay, wall, serial, forge.peak.Load())
-	if wall > serial/4 {
-		t.Fatalf("%d verdicts on different heads took %s; they were serialised (one at a time is %s)", serialTestHeads, wall, serial)
-	}
 	if peak := forge.peak.Load(); peak < serialTestHeads/2 {
 		t.Fatalf("at most %d forge posts overlapped, want most of the %d", peak, serialTestHeads)
 	}
