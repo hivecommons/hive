@@ -18,6 +18,35 @@
       transition: opacity .15s ease, transform .15s ease, visibility 0s linear 0s;
     }
     .usage-mini[hidden] { display: none; }
+    /* Moved by the viewer (js/usage-mini-place.js, hivecommons/hive#28602). */
+    .usage-mini--placed { top: var(--usage-mini-y); left: var(--usage-mini-x); right: auto; }
+    /* touch-action: none so a drag that starts anywhere on the block moves it. */
+    .usage-mini { touch-action: none; user-select: none; -webkit-user-select: none; }
+    .usage-mini__gauges { display: flex; align-items: stretch; gap: var(--sp-1); }
+    .usage-mini__handle, .usage-mini__toggle {
+      display: flex; align-items: center; justify-content: center; flex: none;
+      width: var(--sp-5); margin: 0; padding: var(--sp-0);
+      border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-muted);
+      font: inherit; line-height: 1; cursor: pointer;
+    }
+    .usage-mini__handle { cursor: grab; }
+    .usage-mini__handle:hover, .usage-mini__toggle:hover { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); }
+    .usage-mini__handle:focus-visible, .usage-mini__toggle:focus-visible { outline: 2px solid var(--status-info); outline-offset: -1px; }
+    .usage-mini__dot { display: none; width: var(--sp-3); height: var(--sp-3); border-radius: var(--r-pill); background: var(--status-ok); }
+    .usage-mini[data-status="warn"] .usage-mini__dot { background: var(--status-warn); }
+    .usage-mini[data-status="error"] .usage-mini__dot { background: var(--status-error); }
+    .usage-mini--dragging, .usage-mini--dragging .usage-mini__handle, .usage-mini--dragging .usage-mini__item { cursor: grabbing; }
+    /* Folded: a tab on the right edge, 13px wide with its border. */
+    .usage-mini--collapsed {
+      right: env(safe-area-inset-right, 0px); gap: var(--sp-0); padding: var(--sp-0);
+      border-right: 0; border-radius: var(--r-sm) 0 0 var(--r-sm);
+    }
+    .usage-mini--collapsed .usage-mini__gauges, .usage-mini--collapsed .usage-mini__handle { display: none; }
+    .usage-mini--collapsed .usage-mini__toggle { flex-direction: column; gap: var(--sp-2); height: 40px; }
+    .usage-mini--collapsed .usage-mini__chevron { transform: scaleX(-1); }
+    .usage-mini--collapsed .usage-mini__dot { display: block; }
+    /* A TV remote's arrows move the focus, not the block. */
+    html[data-ff="tv"] .usage-mini__handle { display: none; }
     .usage-mini--away {
       opacity: 0; transform: translateY(-6px); visibility: hidden; pointer-events: none;
       transition: opacity .15s ease, transform .15s ease, visibility 0s linear .15s;
@@ -53,9 +82,12 @@
     .usage-mini__tip b { color: var(--text); font-weight: 600; }
     .usage-mini__account { color: var(--text); overflow-wrap: anywhere; }
     .usage-mini__item:hover .usage-mini__tip, .usage-mini__item:focus-visible .usage-mini__tip { opacity: 1; transform: none; }
+    .usage-mini--tip-left .usage-mini__tip { right: auto; left: 0; align-items: flex-start; text-align: left; }
+    .usage-mini--tip-up .usage-mini__tip { top: auto; bottom: calc(100% + 8px); }
+    .usage-mini--dragging .usage-mini__item .usage-mini__tip { opacity: 0; }
     body.kiosk-mode .usage-mini, body.ham-chromeless .usage-mini { display: none; }
     @media (max-width: 600px) {
-      .usage-mini { right: calc(var(--sp-4) + env(safe-area-inset-right, 0px)); }
+      .usage-mini:not(.usage-mini--placed):not(.usage-mini--collapsed) { right: calc(var(--sp-4) + env(safe-area-inset-right, 0px)); }
       /* 12px phone text floor (#22814): the percentage and the tooltip's
          reset line and account email were --fs-xs (10.88px). */
       .usage-mini__pct, .usage-mini__tip { font-size: var(--fs-sm); }

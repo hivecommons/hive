@@ -169,8 +169,12 @@
       <button class="hv-btn btn-primary gh-auth-btn nav-chip nav-chip--primary" id="oc-gh-login-btn" data-action="startGHLogin" style="display:none" title="Sign in" aria-label="Sign in">Sign in</button>
     </div>
   </header>
-  <!-- Mini usage gauges (#20894): one per provider, pinned under the navbar while the Overview usage panel is off screen. Filled by js/usage-mini.js. -->
-  <div class="usage-mini usage-mini--away" id="usage-mini" role="group" aria-label="Plan usage used" hidden></div>
+  <!-- Mini usage gauges (#20894): one per provider, pinned under the navbar while the Overview usage panel is off screen. Filled by js/usage-mini.js, which redraws only #usage-mini-gauges; moved and collapsed by js/usage-mini-place.js. -->
+  <div class="usage-mini usage-mini--away" id="usage-mini" role="group" aria-label="Plan usage remaining" hidden>
+    <button type="button" class="usage-mini__handle" id="usage-mini-handle" title="Drag to move, or use the arrow keys. Double-click or press Enter to put it back in the corner." aria-label="Move plan usage. Arrow keys move it, Enter puts it back in the corner."><span aria-hidden="true">⠿</span></button>
+    <div class="usage-mini__gauges" id="usage-mini-gauges"></div>
+    <button type="button" class="usage-mini__toggle" id="usage-mini-toggle" aria-expanded="true" aria-controls="usage-mini-gauges" aria-label="Collapse plan usage into a tab on the right edge"><span class="usage-mini__chevron" aria-hidden="true">›</span><span class="usage-mini__dot" aria-hidden="true"></span></button>
+  </div>
 
   <div class="connection live" id="conn">
     <span class="dot-live">●</span> live
