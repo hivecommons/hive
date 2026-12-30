@@ -277,76 +277,82 @@ func TestDelegatedDecisionConfirmsOnlyTheHivesOwnHandoffHold(t *testing.T) {
 // decision's gather fails the whole confirmation before any write, so the
 // hand-off label survives for the next decision instead of being voided
 // with no retry — on a head that has since gone red that would be
-// fix-then-merge sending a worker, the exact behaviour #28783 ends.
+// fix-then-merge sending a worker, the exact behaviour #28783 ends. The
+// guard holds for every caller role, not only the merger's.
 func TestDelegatedHandoffConfirmationWritesNothingOnAMovedHead(t *testing.T) {
-	prev := repoItemDecisionChangeRequests
-	t.Cleanup(func() { repoItemDecisionChangeRequests = prev })
-	path := filepath.Join(t.TempDir(), "approvals.json")
-	repoItemDecisionChangeRequests = func() review.HumanChangeRequestStore { return review.NewHumanChangeRequests(path) }
-	// The mock serves PR #8 at feedface…; the decision was gathered on a
-	// head the branch has since been pushed past.
-	mock := &repoItemDecisionMock{prLabels: []string{"needs-human", "reviewer-handoff"}}
-	s := newDelegatedServer(t, mock)
-	in := delegatedecision.Input{Repo: "testorg/testrepo", Number: 8, Kind: delegatedecision.KindPR,
-		HeadSHA: "0123456789abcdef0123456789abcdef01234567", Author: "hive[bot]", HiveAuthored: true,
-		Labels: []string{"needs-human", "reviewer-handoff"}}
-	d := delegatedecision.Decision{Verdict: delegatedecision.VerdictApprove, Rule: delegatedecision.RuleReviewerHandoffConfirmed, Text: "approve",
-		Actions: []delegatedecision.Action{
-			{Kind: delegatedecision.ActionCommentDecision},
-			{Kind: delegatedecision.ActionLabelsAdd, Labels: []string{delegatedecision.LabelReviewerPassed}},
-			{Kind: delegatedecision.ActionLabelsRemove, Labels: []string{delegatedecision.LabelReviewerHandoff}},
-			{Kind: delegatedecision.ActionApproveReview},
-		}}
-	if _, err := s.executeDelegatedDecision(context.Background(), in, d, "writer", true); err == nil {
-		t.Fatal("a head that moved since the gather must fail the confirmation")
-	}
-	if len(mock.added) != 0 || len(mock.removed) != 0 {
-		t.Fatalf("a moved head must see no label writes: added %v removed %v", mock.added, mock.removed)
-	}
-	if _, ok := repoItemDecisionChangeRequests().For("testorg/testrepo", 8, in.HeadSHA); ok {
-		t.Fatal("the approval was recorded although the target had moved")
-	}
-	all := strings.Join(mock.comments, "\n")
-	if strings.Contains(all, "/lgtm") || strings.Contains(all, "/approve") {
-		t.Fatalf("approval commands were posted on a moved head: %v", mock.comments)
+	for name, mergerRole := range map[string]bool{"the merger role": true, "a read-write role": false} {
+		prev := repoItemDecisionChangeRequests
+		t.Cleanup(func() { repoItemDecisionChangeRequests = prev })
+		path := filepath.Join(t.TempDir(), "approvals.json")
+		repoItemDecisionChangeRequests = func() review.HumanChangeRequestStore { return review.NewHumanChangeRequests(path) }
+		// The mock serves PR #8 at feedface…; the decision was gathered on a
+		// head the branch has since been pushed past.
+		mock := &repoItemDecisionMock{prLabels: []string{"needs-human", "reviewer-handoff"}}
+		s := newDelegatedServer(t, mock)
+		in := delegatedecision.Input{Repo: "testorg/testrepo", Number: 8, Kind: delegatedecision.KindPR,
+			HeadSHA: "0123456789abcdef0123456789abcdef01234567", Author: "hive[bot]", HiveAuthored: true,
+			Labels: []string{"needs-human", "reviewer-handoff"}}
+		d := delegatedecision.Decision{Verdict: delegatedecision.VerdictApprove, Rule: delegatedecision.RuleReviewerHandoffConfirmed, Text: "approve",
+			Actions: []delegatedecision.Action{
+				{Kind: delegatedecision.ActionCommentDecision},
+				{Kind: delegatedecision.ActionLabelsAdd, Labels: []string{delegatedecision.LabelReviewerPassed}},
+				{Kind: delegatedecision.ActionLabelsRemove, Labels: []string{delegatedecision.LabelReviewerHandoff}},
+				{Kind: delegatedecision.ActionApproveReview},
+			}}
+		if _, err := s.executeDelegatedDecision(context.Background(), in, d, "writer", mergerRole); err == nil {
+			t.Fatalf("%s: a head that moved since the gather must fail the confirmation", name)
+		}
+		if len(mock.added) != 0 || len(mock.removed) != 0 {
+			t.Fatalf("%s: a moved head must see no label writes: added %v removed %v", name, mock.added, mock.removed)
+		}
+		if _, ok := repoItemDecisionChangeRequests().For("testorg/testrepo", 8, in.HeadSHA); ok {
+			t.Fatalf("%s: the approval was recorded although the target had moved", name)
+		}
+		all := strings.Join(mock.comments, "\n")
+		if strings.Contains(all, "/lgtm") || strings.Contains(all, "/approve") {
+			t.Fatalf("%s: approval commands were posted on a moved head: %v", name, mock.comments)
+		}
 	}
 }
 
 // The confirmation applies its label transition before the approval lifts
 // needs-human (the failure ordering of releaseHiveNeedsHumanOnPR): a label
 // write that fails leaves the park standing and nothing approved, so the
-// next decision retries the whole transition.
+// next decision retries the whole transition. Both guards run for every
+// caller role — the confirmation is not the merger's alone.
 func TestDelegatedHandoffConfirmationWritesLabelsBeforeTheApproval(t *testing.T) {
-	prev := repoItemDecisionChangeRequests
-	t.Cleanup(func() { repoItemDecisionChangeRequests = prev })
-	path := filepath.Join(t.TempDir(), "approvals.json")
-	repoItemDecisionChangeRequests = func() review.HumanChangeRequestStore { return review.NewHumanChangeRequests(path) }
-	// removeError refuses the reviewer-handoff removal, the second label
-	// write of the transition, after reviewer-passed was added.
-	mock := &repoItemDecisionMock{removeError: http.StatusForbidden, prLabels: []string{"needs-human", "reviewer-handoff"}}
-	s := newDelegatedServer(t, mock)
-	in := delegatedecision.Input{Repo: "testorg/testrepo", Number: 8, Kind: delegatedecision.KindPR,
-		HeadSHA: delegatedOrderingHead, Author: "hive[bot]", HiveAuthored: true,
-		Labels: []string{"needs-human", "reviewer-handoff"}}
-	d := delegatedecision.Decision{Verdict: delegatedecision.VerdictApprove, Rule: delegatedecision.RuleReviewerHandoffConfirmed, Text: "approve",
-		Actions: []delegatedecision.Action{
-			{Kind: delegatedecision.ActionCommentDecision},
-			{Kind: delegatedecision.ActionLabelsAdd, Labels: []string{delegatedecision.LabelReviewerPassed}},
-			{Kind: delegatedecision.ActionLabelsRemove, Labels: []string{delegatedecision.LabelReviewerHandoff}},
-			{Kind: delegatedecision.ActionApproveReview},
-		}}
-	if _, err := s.executeDelegatedDecision(context.Background(), in, d, "writer", true); err == nil {
-		t.Fatal("a failed label write must fail the confirmation")
-	}
-	if len(mock.added) != 1 || mock.added[0] != delegatedecision.LabelReviewerPassed {
-		t.Fatalf("reviewer-passed was not applied first: %v", mock.added)
-	}
-	if _, ok := repoItemDecisionChangeRequests().For("testorg/testrepo", 8, delegatedOrderingHead); ok {
-		t.Fatal("the approval was recorded although the label transition failed")
-	}
-	all := strings.Join(mock.comments, "\n")
-	if strings.Contains(all, "/lgtm") || strings.Contains(all, "/approve") {
-		t.Fatalf("approval commands were posted over a failed label transition: %v", mock.comments)
+	for name, mergerRole := range map[string]bool{"the merger role": true, "a read-write role": false} {
+		prev := repoItemDecisionChangeRequests
+		t.Cleanup(func() { repoItemDecisionChangeRequests = prev })
+		path := filepath.Join(t.TempDir(), "approvals.json")
+		repoItemDecisionChangeRequests = func() review.HumanChangeRequestStore { return review.NewHumanChangeRequests(path) }
+		// removeError refuses the reviewer-handoff removal, the second label
+		// write of the transition, after reviewer-passed was added.
+		mock := &repoItemDecisionMock{removeError: http.StatusForbidden, prLabels: []string{"needs-human", "reviewer-handoff"}}
+		s := newDelegatedServer(t, mock)
+		in := delegatedecision.Input{Repo: "testorg/testrepo", Number: 8, Kind: delegatedecision.KindPR,
+			HeadSHA: delegatedOrderingHead, Author: "hive[bot]", HiveAuthored: true,
+			Labels: []string{"needs-human", "reviewer-handoff"}}
+		d := delegatedecision.Decision{Verdict: delegatedecision.VerdictApprove, Rule: delegatedecision.RuleReviewerHandoffConfirmed, Text: "approve",
+			Actions: []delegatedecision.Action{
+				{Kind: delegatedecision.ActionCommentDecision},
+				{Kind: delegatedecision.ActionLabelsAdd, Labels: []string{delegatedecision.LabelReviewerPassed}},
+				{Kind: delegatedecision.ActionLabelsRemove, Labels: []string{delegatedecision.LabelReviewerHandoff}},
+				{Kind: delegatedecision.ActionApproveReview},
+			}}
+		if _, err := s.executeDelegatedDecision(context.Background(), in, d, "writer", mergerRole); err == nil {
+			t.Fatalf("%s: a failed label write must fail the confirmation", name)
+		}
+		if len(mock.added) != 1 || mock.added[0] != delegatedecision.LabelReviewerPassed {
+			t.Fatalf("%s: reviewer-passed was not applied first: %v", name, mock.added)
+		}
+		if _, ok := repoItemDecisionChangeRequests().For("testorg/testrepo", 8, delegatedOrderingHead); ok {
+			t.Fatalf("%s: the approval was recorded although the label transition failed", name)
+		}
+		all := strings.Join(mock.comments, "\n")
+		if strings.Contains(all, "/lgtm") || strings.Contains(all, "/approve") {
+			t.Fatalf("%s: approval commands were posted over a failed label transition: %v", name, mock.comments)
+		}
 	}
 }
 
@@ -404,5 +410,40 @@ func TestDelegatedDecisionAnswersTheInPodHandoff(t *testing.T) {
 		if len(mock.added) != 0 || len(mock.removed) != 0 {
 			t.Fatalf("%s: the park must stand: added %v removed %v", name, mock.added, mock.removed)
 		}
+	}
+}
+
+// The confirmation is carried out whatever role asked for the decision: a
+// read-write click gets the same moved-head guard, the same
+// label-before-approval ordering and the same /hive approve transition, with
+// the /lgtm + /approve path as its approval — so the hand-off label is never
+// voided unguarded and the posted comment never claims a confirmation that
+// did not happen (hivecommons/hive#28783).
+func TestDelegatedDecisionConfirmsTheHandoffWithoutTheMergerRole(t *testing.T) {
+	mock := &repoItemDecisionMock{prLabels: []string{"needs-human", "reviewer-handoff"},
+		timeline: []map[string]any{{"event": "labeled", "label": map[string]any{"name": "needs-human"},
+			"actor":      map[string]any{"login": "hive[bot]", "type": "Bot"},
+			"created_at": "2026-12-30T10:00:00Z"}}}
+	srv := newDelegatedServer(t, mock)
+	srv.clankerLaneClaims().recordRuling(srv.canonicalLaneRepo("testorg/testrepo"), 8, clankerLaneRuling{
+		HeadSHA: delegatedOrderingHead, Outcome: "repair", Holder: "alice",
+		NextStep: "confirm the adjudicator's REPAIR below", NeedsHumanKept: adjudicationKeptSettingOff,
+	})
+
+	w := postDelegated(t, srv, 8, "writer", `{"type":"pr"}`, map[string]string{"X-Hive-Role": config.RoleReadWrite})
+	job := decodeDelegatedJob(t, w)
+	if w.Code != http.StatusOK || job.Status != delegatedJobStatusDone || job.Decision == nil ||
+		job.Decision.Rule != delegatedecision.RuleReviewerHandoffConfirmed {
+		t.Fatalf("code=%d job=%+v", w.Code, job)
+	}
+	added, removed := strings.Join(mock.added, ","), strings.Join(mock.removed, ",")
+	if !strings.Contains(added, delegatedecision.LabelReviewerPassed) ||
+		!strings.Contains(removed, delegatedecision.LabelReviewerHandoff) ||
+		!strings.Contains(removed, "needs-human") {
+		t.Fatalf("the read-write confirmation = added %v removed %v, want reviewer-passed on and reviewer-handoff with the hive's own needs-human off", mock.added, mock.removed)
+	}
+	all := strings.Join(mock.comments, "\n")
+	if !strings.Contains(all, "/lgtm") || !strings.Contains(all, "/approve") {
+		t.Fatalf("the read-write confirmation's approval commands were not posted: %v", mock.comments)
 	}
 }
