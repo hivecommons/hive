@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.478.4)
+
+### Fixed
+
+- In the Activity monitor, the warning mark on a star that could not be saved goes at the next refresh when the hive has the star after all, so pressing it no longer removes a saved star ([#28442](https://github.com/hivecommons/hive/issues/28442)). With **Group** on, the message about a starred row says it moved to the top of its group.
+
 ## 2026-12-30 (v6.478.3)
 
 ### Changed
