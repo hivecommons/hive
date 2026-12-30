@@ -347,7 +347,7 @@
     }
 
     async function restartAgent(agent) {
-      if (!(await hiveConfirm({ title: `Restart ${agent}?`, message: 'It stops what it is doing now and starts again. Work it has not saved is lost.', confirmLabel: 'Restart agent', danger: true }))) return;
+      if (!(await hiveConfirm({ title: `Restart ${agent}?`, message: 'It stops what it is doing now and starts again from the beginning.', confirmLabel: 'Restart agent', danger: true }))) return;
       const toast = showToast(`Restarting ${agent}...`, 'info', true);
       const res = await fetch(`/api/restart/${agent}`, { method: 'POST' });
       const data = await res.json();

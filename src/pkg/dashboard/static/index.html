@@ -67224,7 +67224,7 @@ function burnAreaChart() {
 
     async function nousReject() {
       if (!experimentLabEnabled()) return;
-      if (!(await hiveConfirm({ title: 'Reject this experiment?', message: 'It does not run, and nothing in your repositories changes.', confirmLabel: 'Reject', danger: true }))) return;
+      if (!(await hiveConfirm({ title: 'Reject this experiment?', message: 'Hive records that you turned it down.', confirmLabel: 'Reject', danger: true }))) return;
       try {
         const r = await fetch('/api/nous/abort', { method: 'POST', headers: _inceptionAuthHeaders() });
         if (!r.ok) { showToast('Reject failed: ' + (await nousErrorFrom(r, 'request rejected')), 'error'); return; }
@@ -67235,7 +67235,7 @@ function burnAreaChart() {
 
     async function nousAbort() {
       if (!experimentLabEnabled()) return;
-      if (!(await hiveConfirm({ title: 'Stop the running experiment?', message: 'The change it proposed to your repository is withdrawn.', confirmLabel: 'Stop experiment', danger: true }))) return;
+      if (!(await hiveConfirm({ title: 'Stop the running experiment?', message: 'Hive records that you stopped it.', confirmLabel: 'Stop experiment', danger: true }))) return;
       try {
         const r = await fetch('/api/nous/abort', { method: 'POST', headers: _inceptionAuthHeaders() });
         if (!r.ok) { showToast('Abort failed: ' + (await nousErrorFrom(r, 'request rejected')), 'error'); return; }
@@ -81563,7 +81563,7 @@ function burnAreaChart() {
     }
 
     async function deleteContributor(contributorId) {
-      const ok = await hiveConfirm({ title: 'Remove this contributor for good?', message: 'Their record is deleted and their agents can no longer take work here. You cannot undo this.', confirmLabel: 'Remove for good', danger: true });
+      const ok = await hiveConfirm({ title: 'Remove this contributor for good?', message: 'Their record is deleted. You cannot undo this. They could sign up again: to keep them out, take away their access instead.', confirmLabel: 'Remove for good', danger: true });
       if (!ok) return;
       try {
         const res = await fetch('/api/contributors/' + contributorId, { method: 'DELETE' });
@@ -92914,7 +92914,7 @@ function burnAreaChart() {
     }
 
     async function restartAgent(agent) {
-      if (!(await hiveConfirm({ title: `Restart ${agent}?`, message: 'It stops what it is doing now and starts again. Work it has not saved is lost.', confirmLabel: 'Restart agent', danger: true }))) return;
+      if (!(await hiveConfirm({ title: `Restart ${agent}?`, message: 'It stops what it is doing now and starts again from the beginning.', confirmLabel: 'Restart agent', danger: true }))) return;
       const toast = showToast(`Restarting ${agent}...`, 'info', true);
       const res = await fetch(`/api/restart/${agent}`, { method: 'POST' });
       const data = await res.json();
@@ -115262,7 +115262,7 @@ function burnAreaChart() {
         <h4 style="margin:18px 0 8px">Escalation Breaker</h4>
         <div class="fs-sm text-muted">Loading…</div>`;
       const enabled = !e.disabled;
-      const tip = 'When an agent fails its checks this many times in a row, Hive stops it and asks a person for help. Turn this off only on a test hive.';
+      const tip = 'When this many tries to fix a change have failed in a row, Hive stops trying and asks a person for help. Turn this off only on a test hive.';
       return `
         <h4 style="margin:18px 0 8px">Escalation Breaker</h4>
         <div class="config-toggle">

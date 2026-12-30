@@ -1136,7 +1136,7 @@
 
     async function nousReject() {
       if (!experimentLabEnabled()) return;
-      if (!(await hiveConfirm({ title: 'Reject this experiment?', message: 'It does not run, and nothing in your repositories changes.', confirmLabel: 'Reject', danger: true }))) return;
+      if (!(await hiveConfirm({ title: 'Reject this experiment?', message: 'Hive records that you turned it down.', confirmLabel: 'Reject', danger: true }))) return;
       try {
         const r = await fetch('/api/nous/abort', { method: 'POST', headers: _inceptionAuthHeaders() });
         if (!r.ok) { showToast('Reject failed: ' + (await nousErrorFrom(r, 'request rejected')), 'error'); return; }
@@ -1147,7 +1147,7 @@
 
     async function nousAbort() {
       if (!experimentLabEnabled()) return;
-      if (!(await hiveConfirm({ title: 'Stop the running experiment?', message: 'The change it proposed to your repository is withdrawn.', confirmLabel: 'Stop experiment', danger: true }))) return;
+      if (!(await hiveConfirm({ title: 'Stop the running experiment?', message: 'Hive records that you stopped it.', confirmLabel: 'Stop experiment', danger: true }))) return;
       try {
         const r = await fetch('/api/nous/abort', { method: 'POST', headers: _inceptionAuthHeaders() });
         if (!r.ok) { showToast('Abort failed: ' + (await nousErrorFrom(r, 'request rejected')), 'error'); return; }

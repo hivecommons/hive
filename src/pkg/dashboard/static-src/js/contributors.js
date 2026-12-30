@@ -855,7 +855,7 @@
     }
 
     async function deleteContributor(contributorId) {
-      const ok = await hiveConfirm({ title: 'Remove this contributor for good?', message: 'Their record is deleted and their agents can no longer take work here. You cannot undo this.', confirmLabel: 'Remove for good', danger: true });
+      const ok = await hiveConfirm({ title: 'Remove this contributor for good?', message: 'Their record is deleted. You cannot undo this. They could sign up again: to keep them out, take away their access instead.', confirmLabel: 'Remove for good', danger: true });
       if (!ok) return;
       try {
         const res = await fetch('/api/contributors/' + contributorId, { method: 'DELETE' });
