@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -123,6 +124,17 @@ func TestCIRunnerDockerfilePinsBaseImage(t *testing.T) {
 	if strings.Contains(dockerfile, "FROM summerwind/actions-runner:latest") ||
 		strings.Contains(dockerfile, "ARG RUNNER_BASE_IMAGE=summerwind/actions-runner:latest") {
 		t.Fatal("ci-runners/Dockerfile must not default to a floating :latest runner image")
+	}
+	// The tag is mutable: without a digest pin the registry can serve a
+	// different image under it than the one the pin was verified against
+	// (#28477). The @sha256 suffix must be the multi-arch index digest, and it
+	// must move with the tag on every version bump.
+	arg := regexp.MustCompile(`(?m)^ARG RUNNER_BASE_IMAGE=(\S+)$`).FindStringSubmatch(dockerfile)
+	if arg == nil {
+		t.Fatal("ci-runners/Dockerfile must set the RUNNER_BASE_IMAGE default as a single uncommented ARG line")
+	}
+	if !regexp.MustCompile(`@sha256:[0-9a-f]{64}$`).MatchString(arg[1]) {
+		t.Fatalf("ci-runners/Dockerfile RUNNER_BASE_IMAGE default %q must pin the base tag by its multi-arch index digest (@sha256:...), the way src/Dockerfile pins its golang and node bases (#28477)", arg[1])
 	}
 }
 
