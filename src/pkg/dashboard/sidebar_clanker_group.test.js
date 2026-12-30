@@ -120,6 +120,14 @@ function render(clankerAgents, options) {
     extractFunction(html, 'roleCadenceLabel'),
     extractFunction(html, 'roleCadenceTip'),
     extractFunction(html, 'roleCadenceMarkerHTML'),
+    extractFunction(html, 'roleLastTurnText'),
+    extractFunction(html, 'roleLastTurnHTML'),
+    extractFunction(html, 'clankerRosterAge'),
+    'function clankerRosterNowMs() { return Date.parse("2026-12-22T15:20:00Z"); }',
+    'const _clankerRoster = {};',
+    extractFunction(html, '_clankerRowStateWord'),
+    extractFunction(html, '_clankerGroupStateText'),
+    extractFunction(html, '_clankerGroupStateHTML'),
     extractFunction(html, '_sidebarRoleCadences'),
     extractFunction(html, '_clankerGroupKey'),
     extractFunction(html, '_clankerSinceMs'),
@@ -904,7 +912,7 @@ test('a Clanker row shows its role cadence, mode, next allowed time and why it w
   assert.match(quality, /oc-clanker-group-header[^"]* has-role-cadence"/, 'the row makes room for the cadence line');
   assert.match(quality, /data-role-cadence="waiting"/);
   assert.match(quality, /data-cadence-wait="governor_cadence"/);
-  assert.ok(quality.includes('30m in busy · next HH:MM&lt;2026-12-22T15:30:00Z&gt;'), 'cadence, mode and next allowed time');
+  assert.ok(quality.includes('30m (busy mode) · next HH:MM&lt;2026-12-22T15:30:00Z&gt;'), 'cadence, mode and next allowed time');
   assert.ok(quality.includes('Waiting: the governor cadence for role quality in busy mode is 30m'), 'the hover says why it waits');
   assert.ok(quality.includes('Last turn: started HH:MM&lt;2026-12-22T15:00:00Z&gt;'), 'the hover names the last turn');
   assert.equal((quality.match(/data-role-cadence=/g) || []).length, 1, 'one marker per person and role, not one per instance');
@@ -937,9 +945,59 @@ test('a role run as scheduled turns reads as scheduled, with its cadence, not as
   assert.ok(strategist.includes('scheduled turns'), 'a role the hive has heard from is scheduled');
   assert.doesNotMatch(strategist, /no runner registered/);
   assert.match(strategist, /data-role-cadence="paused"/);
-  assert.ok(strategist.includes('paused by governor in surge'), 'the row says the governor pauses it and in which mode');
+  assert.ok(strategist.includes('paused by governor (surge mode)'), 'the row says the governor pauses it and in which mode');
   assert.ok(strategist.includes('Waiting: the governor pauses role strategist in surge mode'), 'the hover carries the reason');
 
   assert.ok(outreach.includes('no runner registered'), 'a role the hive never heard from is still a warning');
   assert.doesNotMatch(outreach, /data-clanker-scheduled|data-role-cadence=/);
+});
+
+// What the role line says the workers are doing.
+function groupLine(body, key) {
+  const group = body.split('<div class="oc-clanker-group"').slice(1).find(g => g.includes('data-clanker-agent="' + key + '"'));
+  assert.ok(group, 'group ' + key);
+  const m = /data-clanker-doing="([^"]*)"><span class="oc-agent-dot ([^"]*)"[^>]*><\/span><span class="oc-nav-role-cadence-text">([^<]*)</.exec(group);
+  assert.ok(m, 'group carries a state line: ' + group);
+  assert.equal(m[1], m[2], 'the dot agrees with the state');
+  return { dot: m[2], text: m[3], group };
+}
+const DOING_SINCE = '2026-12-22T15:18:00Z';
+const reviewing = (instance, number) => Object.assign(presence('octocat', 'reviewer', instance, DOING_SINCE,
+  [{ repo: 'acme/widgets', number, kind: 'review', state: 'working', since: DOING_SINCE, url: 'https://github.com/acme/widgets/pull/' + number }]), { state: 'reviewing' });
+const idling = (role, instance) => Object.assign(presence('octocat', role, instance, DOING_SINCE), { state: 'idle' });
+
+test('the role line says what one worker does, and counts several by state', () => {
+  const one = groupLine(render([reviewing('w1', 42)]).body, 'reviewer:octocat');
+  assert.deepEqual([one.dot, one.text], ['running', 'reviewing widgets#42 · 2m']);
+  assert.match(one.group, /<a class="oc-clanker-active-item" href="https:\/\/github.com\/acme\/widgets\/pull\/42"/);
+
+  const many = groupLine(render([idling('reviewer', 'w0'), reviewing('w1', 1), reviewing('w2', 2),
+    Object.assign(idling('reviewer', 'w3'), { state: 'claiming' }), idling('reviewer', 'w4'), idling('reviewer', 'w5')]).body, 'reviewer:octocat');
+  assert.deepEqual([many.dot, many.text], ['running', '2 reviewing · 1 claiming · 3 idle']);
+
+  const none = groupLine(render([idling('reviewer', 'w0')]).body, 'reviewer:octocat');
+  assert.deepEqual([none.dot, none.text], ['idle', 'idle']);
+
+  // A row from an older hub has no state word: its items say it.
+  const older = groupLine(render([presence('octocat', 'scanner', 'a', DOING_SINCE), presence('octocat', 'scanner', 'b', DOING_SINCE, [{ repo: 'acme/widgets', number: 3 }])]).body, 'scanner:octocat');
+  assert.equal(older.text, '1 working · 1 idle');
+});
+
+test('a scheduled producer turn is listed beside the idle long-lived worker, and the last turn under the role', () => {
+  const run = instance => Object.assign(presence('octocat', 'architect', instance, DOING_SINCE,
+    [{ kind: 'turn', state: 'producing', since: DOING_SINCE, source: 'turn' }]), { state: 'producing' });
+  const status = { clankerRoleCadences: [{ role: 'architect', mode: 'idle', queue_effect: 'produces', enforced: true, cadence: '1h', refusal: 'governor_cadence',
+    next_allowed_at: '2026-12-22T16:18:00Z', last_finished_turn: { turn_id: 'a-1', transport: 'one_shot', finished_at: '2026-12-22T14:30:00Z', status: 'ok', issues_filed: 1 } }] };
+  const both = groupLine(render([idling('architect', 'long-lived'), run('clanker-produce-architect-1')], { status }).body, 'architect:octocat');
+  assert.deepEqual([both.dot, both.text], ['running', '1 producing · 1 idle']);
+  assert.ok(both.group.includes('1h (idle mode) · next HH:MM'), 'the governor mode does not read as an idle worker');
+  assert.ok(both.group.includes('last turn HH:MM&lt;2026-12-22T14:30:00Z&gt;: filed 1 issue'));
+  const row = both.group.split('<div class="oc-clanker-instance"').slice(1).find(r => r.includes('clanker-produce-architect-1'));
+  assert.match(row, />scheduled run<\/span>/);
+  assert.match(row, /<span class="oc-clanker-item-state">producing<\/span>/);
+  assert.doesNotMatch(row, /oc-clanker-item-ref/, 'a turn is no item on a repository');
+
+  const alone = groupLine(render([run('scheduled run')], { status }).body, 'architect:octocat');
+  assert.equal(alone.text, 'producing · 2m');
+  assert.equal((alone.group.match(/scheduled run<\/span>/g) || []).length, 1, 'an unnamed run is not labelled twice');
 });

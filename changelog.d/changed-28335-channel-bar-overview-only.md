@@ -1,1 +1,0 @@
-- The release channel bar ("Channel", "Running ...") is on the dashboard's Overview page only. It no longer takes space above the Hive activity monitor, Throughput, Governor and every other page. The long-page layout keeps it at the top ([#28335](https://github.com/hivecommons/hive/issues/28335)).
