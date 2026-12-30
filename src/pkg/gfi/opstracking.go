@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // Ops-tracking and time-gated issues (hivecommons/hive#13267).
@@ -91,8 +93,10 @@ func OpsTrackingReason(title, body string) (reason string, ok bool) {
 // went on) and the advertisement is withdrawn, not merely skipped.
 var withdrawLabels = map[string]bool{"blocked": true, "hold": true}
 
-// coveredByPRLabel is the stage label of an issue a pull request covers.
-const coveredByPRLabel = "stage/040-covered-by-pr"
+// coveredByPRLabel is the stage label of an issue a pull request covers,
+// derived from the stage table (pkg/stagelabels owns the family; the
+// consumer contract test pins the derivation).
+var coveredByPRLabel = stagelabels.CoveredByPR.Label()
 
 // coveredByPR reports whether a Decision.Skip reason says a pull request
 // already covers the issue.

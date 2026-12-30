@@ -46,6 +46,10 @@ const (
 	CodeUnknownEvent     = "unknown-event"
 	CodeNoVersion        = "no-version"
 	CodeInferred         = "inferred-element"
+	// CodeGateNotEnforced warns that a gate declares merge rules the hive
+	// does not enforce yet: merging follows the hive-wide auto_merge and
+	// review settings (#28660).
+	CodeGateNotEnforced = "gate-not-enforced"
 	// CodeDuplicateDispatch refuses two profiles dispatched in one state;
 	// CodeDispatchReply warns that a dispatch reply is not a state reply.
 	CodeDuplicateDispatch = "duplicate-dispatch"
@@ -208,6 +212,7 @@ func (c *compiler) run() {
 	c.derivation()
 	c.dispatch()
 	c.inferred()
+	c.gatesNotEnforced()
 }
 
 // columns checks every top-level state sits in exactly one column and
@@ -510,6 +515,17 @@ func (c *compiler) inferred() {
 	for _, g := range c.m.Spec.Gates {
 		if g.Confidence == ConfidenceInferred {
 			c.warnf(CodeInferred, g.ID, "gate %q is inferred and unconfirmed", g.ID)
+		}
+	}
+}
+
+// gatesNotEnforced warns about every gate that asks for more than a single
+// release: nothing evaluates minApprovals yet, so merging follows the
+// hive-wide settings and the gate's own count is ignored.
+func (c *compiler) gatesNotEnforced() {
+	for _, g := range c.m.Spec.Gates {
+		if g.MinApprovals > 1 {
+			c.warnf(CodeGateNotEnforced, g.ID, "gate %q requires %d approvals, which the hive does not enforce yet; merging follows the hive-wide auto_merge and review settings", g.ID, g.MinApprovals)
 		}
 	}
 }

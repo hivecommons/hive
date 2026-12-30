@@ -108,6 +108,39 @@ else
   fi
 fi
 
+# --- 3. producer prompts never carry token handling (#28668) ----------------
+# The producer prompts under src/deploy/clanker-producer/prompts/ follow the
+# same rule: gh is already authenticated (the producer launcher installs the
+# gh shim), so a prompt names no token variable, token file or scrub bypass.
+PROMPTS_DIR="$BIN_DIR/../src/deploy/clanker-producer/prompts"
+shopt -s nullglob
+producer_prompts=("$PROMPTS_DIR"/*.md)
+shopt -u nullglob
+if [ "${#producer_prompts[@]}" -eq 0 ]; then
+  fail "producer prompts found" "no prompts under $PROMPTS_DIR"
+fi
+for f in "${producer_prompts[@]}"; do
+  name="$(basename "$f")"
+  if grep -qE 'HIVE_AGENT_TOKEN_CACHE|BASH_ENV|env -u|GH_TOKEN=|GITHUB_TOKEN|token file|\$\(cat' "$f"; then
+    fail "producer prompt $name carries no token handling" \
+         "$(grep -nE 'HIVE_AGENT_TOKEN_CACHE|BASH_ENV|env -u|GH_TOKEN=|GITHUB_TOKEN|token file|\$\(cat' "$f" | head -3)"
+  else
+    pass "producer prompt $name carries no token handling"
+  fi
+  if grep -q 'gh is already authenticated' "$f" || grep -q '`gh` is already authenticated' "$f"; then
+    pass "producer prompt $name uses the canonical gh-auth sentence"
+  else
+    fail "producer prompt $name uses the canonical gh-auth sentence" \
+         "expected 'gh is already authenticated: just run gh commands directly ...'"
+  fi
+done
+
+if grep -q 'gh-shim' "$BIN_DIR/producer-entrypoint.sh"; then
+  pass "producer-entrypoint.sh installs the gh shim"
+else
+  fail "producer-entrypoint.sh installs the gh shim" "the launcher must carry the token handling the prompts no longer do"
+fi
+
 echo
 echo "=== $PASS passed, $FAIL failed ==="
 [ "$FAIL" -eq 0 ] || exit 1

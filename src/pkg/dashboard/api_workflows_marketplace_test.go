@@ -213,6 +213,80 @@ func TestWorkflowBundleGetAndImportRoundTrip(t *testing.T) {
 	}
 }
 
+// olderPublishedBundle strips the profile fields the compiler has gained
+// since the first marketplace ingests (initial, agents, dispatch) from an
+// exported bundle, simulating a bundle published by an older hive (#28696).
+// It round-trips the profile through generic values because the typed
+// Profile cannot express a missing field.
+func olderPublishedBundle(t *testing.T, b *bundle.Bundle) []byte {
+	t.Helper()
+	raw, err := json.Marshal(b.Profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var generic map[string]interface{}
+	if err := json.Unmarshal(raw, &generic); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"initial", "agents", "dispatch"} {
+		delete(generic, k)
+	}
+	raw, err = json.Marshal(generic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p workflowmodel.Profile
+	if err := json.Unmarshal(raw, &p); err != nil {
+		t.Fatal(err)
+	}
+	b.Profile = &p
+	out, err := bundle.Encode(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// TestWorkflowImportOlderPublishedProfile imports a bundle whose stored
+// profile lacks the fields the compiler now adds: the import must succeed
+// (#28696), while a value tamper in the same old-style profile is still
+// refused.
+func TestWorkflowImportOlderPublishedProfile(t *testing.T) {
+	s := marketplaceServer(t, "")
+	b, err := bundle.Export(techdocsModel(t), "andy", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := wfReq(s, http.MethodPost, "/api/workflows/import", string(olderPublishedBundle(t, b)), true)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("older published profile import: %d %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Entry    wfstore.Entry `json:"entry"`
+		Verified bool          `json:"verified"`
+	}
+	wfDecode(t, rec, &out)
+	if !out.Verified || out.Entry.Key() != "cncf-techdocs@1" || !out.Entry.Compiled {
+		t.Fatalf("import result = %+v", out)
+	}
+	// The store recompiles on save, so the imported model is intact.
+	m, _, err := s.deps.WorkflowStore.Get("cncf-techdocs", "1")
+	if err != nil || m.Hash() != out.Entry.Hash {
+		t.Fatalf("imported model altered: %v %v", m, err)
+	}
+	// The same old-style profile with a tampered value is still refused.
+	tampered, err := bundle.Export(techdocsModel(t), "andy", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered.Profile.Columns = tampered.Profile.Columns[:1]
+	raw := olderPublishedBundle(t, tampered)
+	rec = wfReq(s, http.MethodPost, "/api/workflows/import", string(raw), true)
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "verification failed") {
+		t.Fatalf("tampered older profile import: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestWorkflowBundleGetRefusesUncompilable(t *testing.T) {
 	s := marketplaceServer(t, "")
 	m := uncompilableTechdocs(t)

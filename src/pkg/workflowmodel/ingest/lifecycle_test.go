@@ -1,11 +1,14 @@
 package ingest
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
 	"github.com/hivecommons/hive/pkg/workflowmodel/hivedefault"
 )
@@ -141,4 +144,60 @@ func TestLifecycleNoPipelinesIsHiveDefaultLifecycle(t *testing.T) {
 
 func scopeFor(repo string) workflowmodel.Scope {
 	return workflowmodel.Scope{Forge: "github.com", Repository: repo}
+}
+
+// A workflow generated from a repository's CI carries hive-default's agent
+// grants unchanged. They describe the fleet, as they do in hive-default, so
+// the compiled profile hands nothing to an agent: no scanner on Actionable
+// told not to open a pull request (hivecommons/hive#28697). An entry
+// already published (the model as JSON, compiled again) behaves the same
+// without being regenerated, and an explicit dispatch block still makes a
+// grant live.
+func TestLifecycleGeneratedWorkflowDoesNotDispatch(t *testing.T) {
+	files := map[string][]byte{".github/workflows/ci.yml": []byte("name: CI\non: [pull_request]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make test\n")}
+	m := Lifecycle(scopeFor("acme/widgets"), files)
+	if m.Metadata.Name == "hive-default" {
+		t.Fatal("generated workflow kept hive-default's name; the test would not exercise the copy")
+	}
+	if !reflect.DeepEqual(m.Spec.Agents, workflowmodel.HiveDefaultAgents()) {
+		t.Fatalf("generated grants %+v, want hive-default's", m.Spec.Agents)
+	}
+	p, diags, err := workflowmodel.Compile(m)
+	if err != nil {
+		t.Fatalf("compile: %v\n%v", err, diags)
+	}
+	if p.Dispatches() {
+		t.Fatalf("generated workflow dispatches: %+v", p.Dispatch)
+	}
+	if len(p.Agents) != len(m.Spec.Agents) {
+		t.Fatalf("grants dropped from the profile: %+v", p.Agents)
+	}
+
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var published workflowmodel.Model
+	if err := json.Unmarshal(raw, &published); err != nil {
+		t.Fatal(err)
+	}
+	pp, _, err := workflowmodel.Compile(&published)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pp.Dispatches() {
+		t.Fatalf("published entry dispatches: %+v", pp.Dispatch)
+	}
+
+	published.Spec.Agents[0].Dispatch = &workflowmodel.AgentDispatch{States: []string{hivedefault.StateID(stagelabels.Actionable)}}
+	pe, _, err := workflowmodel.Compile(&published)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, ok := pe.DispatchFor(hivedefault.StateID(stagelabels.Actionable)); !ok || d.Profile != "scanner" || !d.Explicit {
+		t.Fatalf("explicit dispatch block ignored: %+v %v", d, ok)
+	}
+	if len(pe.Dispatch) != 1 {
+		t.Fatalf("only the explicit grant may dispatch: %+v", pe.Dispatch)
+	}
 }

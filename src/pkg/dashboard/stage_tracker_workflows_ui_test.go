@@ -31,6 +31,9 @@ func TestStageTrackerWorkflowColumnsWiring(t *testing.T) {
 		`stageTrackerWorkflowRunHeaderRows(inlineRows, wfRuns, stages)`,
 		`.ham-wf-badge {`,
 		`.ham-seg.ham-wf-uncovered {`,
+		// A merged item's post-merge columns draw not-observed, never done
+		// (hivecommons/hive#28698).
+		`.ham-seg.ham-wf-unobserved {`,
 		// Settings → Repos binding select.
 		`function renderRepoWorkflowRow(repo)`,
 		// The option label is the key alone and the select is capped, so a
@@ -103,6 +106,34 @@ assert.ok(li(s)[0].includes('ham-wf-uncovered') && words(s)[0] === 'Not covered'
 assert.ok(s.includes('stage/085 is not a state of cncf-techdocs@1'));
 s = stageTrackerWorkflowStripItems({ stage: 0 }, td, stages);
 assert.deepStrictEqual(li(s)[0], 'ham-seg ham-wf-seg active');
+
+// An ingested model's post-merge chain (hivecommons/hive#28698): Merged is
+// terminal, Main CI, Release and Deploy follow it, and the final Done column
+// is terminal too. A merged item claims nothing past Merged — those columns
+// are not observed, never done — unless an observer reported the post-merge
+// pipelines green.
+const ing = { name: 'cncf-ingested', version: '1', columns: [
+  { id: 'open', label: 'Open', states: [], numbers: [0] },
+  { id: 'merged', label: 'Merged', terminal: true, states: [], numbers: [] },
+  { id: 'main-ci', label: 'Main CI', states: [], numbers: [] },
+  { id: 'release', label: 'Release', states: [], numbers: [] },
+  { id: 'deploy', label: 'Deploy', states: [], numbers: [] },
+  { id: 'done', label: 'Done', terminal: true, states: [], numbers: [] },
+]};
+s = stageTrackerWorkflowStripItems({ stage: 110 }, ing, stages);
+assert.deepStrictEqual(li(s), ['ham-seg ham-wf-seg done', 'ham-seg ham-wf-seg active cap',
+  'ham-seg ham-wf-seg todo ham-wf-unobserved', 'ham-seg ham-wf-seg todo ham-wf-unobserved',
+  'ham-seg ham-wf-seg todo ham-wf-unobserved', 'ham-seg ham-wf-seg todo cap ham-wf-unobserved'],
+  'a merged item marks nothing after Merged done, the final Done column included');
+assert.ok(s.includes('Main CI — not observed: nothing reports this column for a merged pull request yet (pipeline.status is unknown)'), s);
+s = stageTrackerWorkflowStripItems({ stage: 110, post_merge: { status: 'green' } }, ing, stages);
+assert.deepStrictEqual(li(s), ['ham-seg ham-wf-seg done', 'ham-seg ham-wf-seg active cap',
+  'ham-seg ham-wf-seg done', 'ham-seg ham-wf-seg done', 'ham-seg ham-wf-seg done', 'ham-seg ham-wf-seg done cap'],
+  'a green post-merge report is evidence: the chain after Merged is done');
+s = stageTrackerWorkflowStripItems({ stage: 110, post_merge: { status: 'red' } }, ing, stages);
+assert.ok(li(s)[2].includes('ham-wf-unobserved') && !li(s)[2].includes('done'), 'a red report is not evidence that the pipelines ran');
+s = stageTrackerWorkflowStripItems({ stage: 0 }, ing, stages);
+assert.ok(li(s).every(x => !x.includes('ham-wf-unobserved')), 'a pre-merge item never wears the not-observed mark');
 
 const head = stageTrackerWorkflowHeaderHtml(td);
 assert.ok(head.includes('data-ham-workflow="cncf-techdocs@1"') && head.includes('title="Asked for"') && li(head).length === 4, head);

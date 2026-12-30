@@ -358,6 +358,36 @@ func TestItemDecisionConfirmRecheckNeedsNoBoard(t *testing.T) {
 	}
 }
 
+// A release-queue on a pull request whose kind came off the board previews
+// as a PR; the confirm re-run, with no provider, must not refuse it as an
+// issue (#28705). The same request on an issue is still refused.
+func TestItemDecisionReleaseQueueConfirmRecheckWithoutType(t *testing.T) {
+	args := itemArgs("projectbluefin/utah-packages", 892, map[string]any{"decision": "release-queue"})
+	withBoard, err := previewOp(t, WriteOpRepositoryItemDecision, args, &boardProvider{t: t})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withBoard.Details["type"] != "pr" {
+		t.Fatalf("preview type = %v, want pr", withBoard.Details["type"])
+	}
+	op, _ := DefaultWriteRegistry().Get(WriteOpRepositoryItemDecision)
+	bare, err := op.Preview(context.Background(), args)
+	if err != nil {
+		t.Fatalf("confirm re-check refused a previewed release-queue: %v", err)
+	}
+	if bare.Request.Path != withBoard.Request.Path || bare.Request.Method != withBoard.Request.Method {
+		t.Fatalf("re-check path %s != %s", bare.Request.Path, withBoard.Request.Path)
+	}
+	issue := itemArgs("projectbluefin/chairlift", 639, map[string]any{"decision": "release-queue"})
+	if _, err := previewOp(t, WriteOpRepositoryItemDecision, issue, &boardProvider{t: t}); err == nil || !strings.Contains(err.Error(), "is an issue") {
+		t.Fatalf("release-queue on an issue: err = %v", err)
+	}
+	typed := itemArgs("projectbluefin/chairlift", 639, map[string]any{"decision": "release-queue", "type": "issue"})
+	if _, err := op.Preview(context.Background(), typed); err == nil || !strings.Contains(err.Error(), "is an issue") {
+		t.Fatalf("release-queue with type issue and no board: err = %v", err)
+	}
+}
+
 func TestItemDelegateNeverMerges(t *testing.T) {
 	args := itemArgs("projectbluefin/utah-packages", 892, nil)
 	pv, err := previewOp(t, WriteOpRepositoryItemDelegate, args, &boardProvider{t: t})
