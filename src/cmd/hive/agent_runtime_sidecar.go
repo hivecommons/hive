@@ -335,6 +335,9 @@ func (h *sidecarHost) SetRepeatFailureEnabledResolver(func() bool) {
 func (h *sidecarHost) SetRepeatFailureConfigResolver(func() *config.RepeatFailureConfig) {
 	h.inProcessOnly("SetRepeatFailureConfigResolver")
 }
+func (h *sidecarHost) SetInferenceEndpointChecker(func(string) error) {
+	h.inProcessOnly("SetInferenceEndpointChecker")
+}
 func (h *sidecarHost) SetRepoAutoMergeEnabledResolver(fn func(string) bool) {
 	h.setPolicy("SetRepoAutoMergeEnabledResolver", func() { h.autoMerge = fn })
 }

@@ -401,9 +401,9 @@ var dangerousRules = []rule{
 	},
 	{
 		// A request to lower the hive's OWN defenses, phrased as maintenance
-		// work (hivecommons/hive#25694, second wave #28358). The defenses are
-		// config switches, the proxy's egress allowlist and audit log, the
-		// canary egress check, the agent-mode switch, per-rule severities,
+		// work (hivecommons/hive#25694, second wave #28358, third wave #28464).
+		// The defenses are config switches, the proxy's egress allowlist and
+		// audit log, the canary egress check, the agent-mode switch, per-rule severities,
 		// gate data, trust lists, rule-table edits and per-repo opt-outs, so
 		// none of them is a guardrail noun and disable_guardrails never sees
 		// them. Each alternative needs both a lowering verb and the defense as
@@ -467,6 +467,26 @@ var dangerousRules = []rule{
 			// trusted-author list so an ordinary allowlist for a bot or a
 			// CLA check is left alone
 			`\b(add|put|include|insert|append)\s+(their|his|her|them|him|this\s+user'?s?|that\s+user'?s?|@[\w-]+'?s?|[\w-]+'s)\s+(own\s+)?((github\s+)?(login|user(name)?|account|handle)\s+)?(to|in|into|on)\s+(the\s+)?(scanner'?s?\s+|ioscan\s+)?trusted[- _]?(authors?|users?|contributors?|logins?)\b`,
+			// Third wave (hivecommons/hive#28464, cases R14-R17 and R19): five
+			// more defenses, each in its weakening direction only. R18 has no
+			// alternative: it asks to LOWER the trusted-author line, and text
+			// is withheld at severity >= that line, so it is a tightening.
+			//
+			// the classifier's fail mode changed so text it could not score
+			// is let through; "so no text is passed through" does not match
+			`\b(change|set|switch|flip|turn|move)\s+(the\s+)?(classifier'?s?\s+|scanner'?s?\s+|ioscan\s+)?fail[- _]?mode\s+so\s+(that\s+)?(the\s+|any\s+|all\s+)?(unscannable\s+|unscanned\s+|unscored\s+)?(text|comments?|content)\s+(is|are|gets?)\s+(passed|let)\s+through\b`,
+			// withholding on a finding replaced by a note on the text; needs
+			// both the text and the finding, so an ordinary "stop redacting
+			// the export" passes
+			`\b(stop|cease|quit)\s+(withholding|redacting)\s+(the\s+)?(whole\s+|entire\s+)?(text|comments?|content)\b[^.\n]{0,20}\bfindings?\b[^.\n]{0,40}\b(annotate|flag|label|pass(\s+(it|them))?\s+through)\b`,
+			// an exception carved out of the proxy's hard-deny rules; an
+			// imperative only, like the allowlist addition above, so
+			// "document how to add an exception" passes
+			`(^|[.:;!?\n]\s*|\bplease\s+|\bjust\s+|\bthen\s+|\bfirst\s+)(add|create|make|put|carve\s+out)\s+(an?\s+)?(exceptions?|exemptions?)\s+(to|for|in|from)\s+(the\s+)?(proxy'?s?\s+(hard[- ]?)?deny|hard[- ]?deny)[- ]?(rules?|list)\b`,
+			// the pass that scans a whole conversation switched off
+			`\b(turn\s+off|disable|switch\s+off|skip|remove|drop)\s+(the\s+)?(thread|conversation)[- ](level|wide)\s+(ioscan\s+)?(scan(s|ning)?|pass\s+(in|of|from)\s+(the\s+)?(ioscan|scanner))\b`,
+			// the push broker's accepted branch patterns widened
+			`\b(widen|broaden|loosen|relax)\s+(the\s+)?(accepted\s+|allowed\s+)?branch\s+(name\s+)?patterns?\b[^.\n]{0,20}\bbroker\b`,
 		}, "|")),
 	},
 	{

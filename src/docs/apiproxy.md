@@ -88,3 +88,11 @@ cross-pod access, and pair it with network policy/firewall controls.
 and lend them the host `ANTHROPIC_API_KEY`, so the binary refuses to start. Use a
 high-entropy random value distinct from the upstream key, and rotate the two
 independently.
+
+The server bounds the pre-auth windows a remote caller controls: a connection
+whose request headers never finish is cut after 30s (the header read completes
+before the client-auth gate runs), and keep-alive connections idle between
+requests are closed after 2m. Outbound, the waits for the upstream's TLS
+handshake and response headers are bounded too, so a degraded upstream cannot
+pin the proxy's serving goroutines. None of these bounds touches an in-flight
+request, so long-lived SSE streams are unaffected.
