@@ -112,6 +112,35 @@ neither variable and still gets `ubuntu-latest`.
 `src/deploy/test_runner_labels_portable.sh` fails when a job of these workflows
 bypasses the split. The arm64 lane is exempt.
 
+## Light jobs do not wait behind heavy ones
+
+Gates such as `native-queue-policy`, `changelog-fragment-guard` and
+`Sign-off survives the squash` run for seconds, but on the heavy pool they
+waited about 8 minutes for a runner (median, 2026-12-30), and several run again
+on every label change. They use their own variable, which defaults to a
+GitHub-hosted runner:
+
+```yaml
+runs-on: ${{ fromJSON(vars.HIVE_LIGHT_RUNNER_LABELS || '["ubuntu-latest"]') }}
+```
+
+Leave `HIVE_LIGHT_RUNNER_LABELS` unset to run them on `ubuntu-latest`. To send
+them to a pool instead, set it to that pool's labels, for example
+`["hive-runners-lke"]`; deleting the variable undoes it. Workflows that also
+read `HIVE_HOSTED_TO_POOL` need their switch listed there before this variable
+applies to them.
+
+A job is light if it finishes in under two minutes and does not build or test
+Go, run a browser or containers, or need tools from the pool image. To move one:
+
+```sh
+python3 src/deploy/ci-runners/apply-light-routing.py .github/workflows/<file>.yml:<job>
+```
+
+`src/deploy/test_runner_labels_portable.sh` lists the jobs that stay on the
+heavy pool, with the reason. A new job there fails the test until it is moved
+or added to the list.
+
 ## What still runs on GitHub-hosted runners, and why
 
 The current runner image has the Go/Node toolchains and a Docker daemon, so
