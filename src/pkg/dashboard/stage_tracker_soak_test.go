@@ -55,6 +55,13 @@ func TestStageTrackerSoakPayload(t *testing.T) {
 	if got = stageTrackerSoakFrom(rec(stagelabels.PreMergeSoak, "contributor-lane:soaking(remaining=12m0s)"), true, "abc", 0, now); got == nil || got.WindowSeconds != 720 {
 		t.Fatalf("legacy 095 without config: %+v", got)
 	}
+	// A legacy record the sweep never stamped (no LastSeen): there is no
+	// anchor to place the deadline on, so no clock — a now-derived one
+	// would move the payload, and its ETag, on every rebuild
+	// (hivecommons/hive#28840).
+	if got = stageTrackerSoakFrom(stagelabels.Record{Stage: stagelabels.PreMergeSoak, Reason: "contributor-lane:soaking(remaining=12m0s)"}, true, "abc", window, now); got != nil {
+		t.Fatalf("legacy 095 without LastSeen must ship no clock: %+v", got)
+	}
 	// Off the gate, or no soak recorded at 060: nothing.
 	for _, st := range []stagelabels.Stage{stagelabels.ReviewPending, stagelabels.Fixing, stagelabels.MergeQueue, stagelabels.ReadyForHumanMerge} {
 		if got = stageTrackerSoakFrom(withSoak(rec(st, ""), "abc"), true, "abc", window, now); got != nil {
@@ -153,6 +160,9 @@ func TestStageTrackerSoakNode(t *testing.T) {
 		// The 095 caption gets its countdown back where the payload arrives,
 		// before any reader of item.caption (#28840).
 		`typeof stageTrackerSoakCaptionsLive === 'function') stageTrackerSoakCaptionsLive(data);`,
+		// ... and the cue tick keeps those words moving while the poll
+		// answers 304 (no body, no re-render).
+		`if (typeof stageTrackerSoakCaptionSync === 'function') stageTrackerSoakCaptionSync(el, nowMs);`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html missing soak-clock wiring %q", want)
@@ -183,9 +193,14 @@ func TestStageTrackerSoakNode(t *testing.T) {
 		jsFunc(t, html, "stageTrackerGateCountdownSync")+"\n"+
 		jsConstLine(t, html, "STAGE_TRACKER_SOAK_CAPTION")+"\n"+
 		jsFunc(t, html, "stageTrackerSoakLeft")+"\n"+
+		jsFunc(t, html, "stageTrackerSoakTailOf")+"\n"+
 		jsFunc(t, html, "stageTrackerSoakCaptionLive")+"\n"+
-		jsFunc(t, html, "stageTrackerSoakCaptionsLive")+"\n"+`
+		jsFunc(t, html, "stageTrackerSoakCaptionsLive")+"\n"+
+		jsFunc(t, html, "stageTrackerSoakCaptionSync")+"\n"+
+		jsFunc(t, html, "stageTrackerSoakSwapText")+"\n"+`
 const assert = require('assert');
+var stageTrackerItemKey = it => (it.repo || '') + '/' + (it.kind || '') + '#' + (Number(it.number) || 0);
+var _stageTracker = null;
 const now = Date.parse('2026-10-28T20:30:00Z');
 const iso = ms => new Date(ms).toISOString();
 const ends = stageTrackerClockText(now + 12 * 60000 + 30000);
@@ -272,27 +287,56 @@ assert.deepStrictEqual([stageTrackerSoakLeftText(45000), stageTrackerSoakLeftTex
 // the server ships the countdown-free constant, the page appends the time
 // left from the same end time the headline uses — for the PR row, the
 // issue caption that embeds it and the nested linked_prs copy.
-Date.now = () => now;
 assert.strictEqual(STAGE_TRACKER_SOAK_CAPTION, 'Admitted by the automerge lane; soaking');
 const soakCap = { repo: 'hivecommons/hive', number: 15174, kind: 'pr', stage: 95, caption: 'Admitted by the automerge lane; soaking', soak: soaking.soak, merge_gate: soaking.merge_gate };
-assert.strictEqual(stageTrackerSoakCaptionLive(soakCap), 'Admitted by the automerge lane; soaking — 13m left');
+assert.strictEqual(stageTrackerSoakCaptionLive(soakCap, now), 'Admitted by the automerge lane; soaking — 13m left');
 // Past the window the server's sentence already says so; no append, and
 // a caption from an older server (countdown shipped) is left alone.
 const doneCap = Object.assign({}, soakCap, { caption: 'Admitted by the automerge lane; soak complete — merges on the next pass', soak: Object.assign({}, soaking.soak, { until: iso(now - 60000) }) });
-assert.strictEqual(stageTrackerSoakCaptionLive(doneCap), 'Admitted by the automerge lane; soak complete — merges on the next pass');
-assert.strictEqual(stageTrackerSoakCaptionLive(Object.assign({}, soakCap, { caption: 'Admitted by the automerge lane; soaking — 12m left' })), 'Admitted by the automerge lane; soaking — 12m left');
+assert.strictEqual(stageTrackerSoakCaptionLive(doneCap, now), 'Admitted by the automerge lane; soak complete — merges on the next pass');
+assert.strictEqual(stageTrackerSoakCaptionLive(Object.assign({}, soakCap, { caption: 'Admitted by the automerge lane; soaking — 12m left' }), now), 'Admitted by the automerge lane; soaking — 12m left');
 // An unrelated caption never gains a tail.
-assert.strictEqual(stageTrackerSoakCaptionLive({ caption: 'Covered by PR #5 — soaking' }), 'Covered by PR #5 — soaking');
+assert.strictEqual(stageTrackerSoakCaptionLive({ caption: 'Covered by PR #5 — soaking' }, now), 'Covered by PR #5 — soaking');
 // An issue row carries no clock of its own; its covering PR's serves.
 const issueCap = { repo: 'hivecommons/hive', number: 9, kind: 'issue', stage: 95, caption: 'Covered by PR #15174 — Admitted by the automerge lane; soaking', linked_prs: [soakCap] };
-assert.strictEqual(stageTrackerSoakCaptionLive(issueCap), 'Covered by PR #15174 — Admitted by the automerge lane; soaking — 13m left');
+assert.strictEqual(stageTrackerSoakCaptionLive(issueCap, now), 'Covered by PR #15174 — Admitted by the automerge lane; soaking — 13m left');
 // The payload pass walks rows and their nested linked_prs, once.
 const board = { items: [Object.assign({}, soakCap), Object.assign({}, issueCap, { linked_prs: [Object.assign({}, soakCap)] }), { caption: 'Covered by PR #5 — soaking' }] };
-stageTrackerSoakCaptionsLive(board);
+stageTrackerSoakCaptionsLive(board, now);
 assert.strictEqual(board.items[0].caption, 'Admitted by the automerge lane; soaking — 13m left');
 assert.strictEqual(board.items[1].caption, 'Covered by PR #15174 — Admitted by the automerge lane; soaking — 13m left');
 assert.strictEqual(board.items[1].linked_prs[0].caption, 'Admitted by the automerge lane; soaking — 13m left');
 assert.strictEqual(board.items[2].caption, 'Covered by PR #5 — soaking');
+// The cue tick keeps those words moving while the poll answers 304
+// (#28840): no body arrives, so nothing re-renders; the tick re-derives
+// each tailed caption's tail from the same end time and swaps it through
+// the row's text nodes and title / aria-label attributes, in place.
+_stageTracker = board;
+const txt = v => ({ nodeType: 3, nodeValue: v });
+const el = (attrs, children) => ({ attrs: attrs || {}, childNodes: children || [], getAttribute(k) { return this.attrs[k] === undefined ? null : this.attrs[k]; }, setAttribute(k, v) { this.attrs[k] = v; } });
+const noteIcon = el({ title: 'Hive note: Admitted by the automerge lane; soaking — 13m left', 'aria-label': 'Hive note: Admitted by the automerge lane; soaking — 13m left' });
+const row = el({ 'data-ham-key': 'hivecommons/hive/pr#15174', title: 'Pre-merge soak — 13m left · Admitted by the automerge lane; soaking — 13m left' },
+  [txt('Pre-merge soak — 13m left'), el({ 'class': 'ham-current-stage' }, [txt('Admitted by the automerge lane; soaking — 13m left')]), noteIcon]);
+const panel = { querySelectorAll: () => [row] };
+// 5 minutes on, no payload: the words follow the clock.
+stageTrackerSoakCaptionSync(panel, now + 5 * 60000);
+assert.strictEqual(board.items[0].caption, 'Admitted by the automerge lane; soaking — 8m left');
+// The same PR is also the issue row's nested linked_prs entry: one key,
+// two objects, both re-tailed.
+assert.strictEqual(board.items[1].linked_prs[0].caption, 'Admitted by the automerge lane; soaking — 8m left');
+assert.strictEqual(row.childNodes[0].nodeValue, 'Pre-merge soak — 8m left');
+assert.strictEqual(row.attrs.title, 'Pre-merge soak — 8m left · Admitted by the automerge lane; soaking — 8m left');
+assert.strictEqual(row.childNodes[1].childNodes[0].nodeValue, 'Admitted by the automerge lane; soaking — 8m left');
+assert.strictEqual(noteIcon.attrs.title, 'Hive note: Admitted by the automerge lane; soaking — 8m left');
+assert.strictEqual(noteIcon.attrs['aria-label'], 'Hive note: Admitted by the automerge lane; soaking — 8m left');
+// A row the panel no longer draws keeps its payload caption for the next
+// full render; nothing throws.
+assert.strictEqual(board.items[1].caption, 'Covered by PR #15174 — Admitted by the automerge lane; soaking — 13m left');
+// Past the window the tail leaves — no frozen countdown under a 304.
+stageTrackerSoakCaptionSync(panel, now + 13 * 60000);
+assert.strictEqual(board.items[0].caption, 'Admitted by the automerge lane; soaking');
+assert.strictEqual(row.childNodes[0].nodeValue, 'Pre-merge soak');
+assert.strictEqual(row.attrs.title, 'Pre-merge soak · Admitted by the automerge lane; soaking');
 console.log('soak clock ok');
 `)
 }

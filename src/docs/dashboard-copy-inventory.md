@@ -212,7 +212,7 @@ three states, in the owner's words:
 | soak elapsed, waiting for the lane's next pass | **Soaking · complete** | *… soaked since 8:42 PM. Soak complete — merges on the next pass (next pass in 3m).* / caption *Admitted by the automerge lane; soak complete — merges on the next pass* |
 | soak elapsed and the lane's pass is on it | **Mergeable · merging now** (⟳ spins) | *… Mergeable — merging now.* |
 
-Since [#28840](https://github.com/hivecommons/hive/issues/28840) the caption's countdown is the page's, not the payload's: the server serializes the countdown-free sentence (*Admitted by the automerge lane; soaking*) so a soaking board keeps its ETag, and the board appends *— Xm left* from the soak's end time (`stageTrackerSoakCaptionLive`, `tracker-words-stage.js`). The displayed copy is the sentence above, unchanged.
+Since [#28840](https://github.com/hivecommons/hive/issues/28840) the caption's countdown is the page's, not the payload's: the server serializes the countdown-free sentence (*Admitted by the automerge lane; soaking*) so a soaking board keeps its ETag, and the board appends *— Xm left* from the soak's end time (`stageTrackerSoakCaptionLive`, `tracker-words-stage.js`), re-deriving it on the 15 s cue tick (`stageTrackerSoakCaptionSync`) so the words keep moving while the poll answers 304 and no payload arrives. The displayed copy is the sentence above, unchanged.
 
 | Builder | Reaches | Before | After | Held by |
 |---|---|---|---|---|

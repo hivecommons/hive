@@ -25,7 +25,7 @@ function load(overrides) {
     stageTrackerItemKey: it => it.repo + '/' + it.kind + '#' + it.number,
     stageTrackerRefOf: it => it.repo + '#' + it.number,
     stageTrackerShortAgo: ms => Math.floor(ms / 86400000) + 'd',
-    stageTrackerSoakLeft: it => { const until = (it.soak && it.soak.until && Date.parse(it.soak.until)) || (it.merge_gate && it.merge_gate.soak_until && Date.parse(it.merge_gate.soak_until)) || 0; const sec = until > 0 ? Math.floor((until - Date.now()) / 1000) : 0; return sec > 0 ? ' — ' + Math.ceil(sec / 60) + 'm left' : ''; },
+    stageTrackerSoakLeft: (it, nowMs) => { if (typeof nowMs !== 'number') nowMs = Date.now(); const until = (it.soak && it.soak.until && Date.parse(it.soak.until)) || (it.merge_gate && it.merge_gate.soak_until && Date.parse(it.merge_gate.soak_until)) || 0; const sec = until > 0 ? Math.floor((until - nowMs) / 1000) : 0; return sec > 0 ? ' — ' + Math.ceil(sec / 60) + 'm left' : ''; },
     stageTrackerOrdinal: n => ({ 1: '1st', 2: '2nd', 3: '3rd' }[n] || n + 'th'),
     stageTrackerIcon: key => '<svg data-icon="' + key + '"></svg>',
     stageTrackerIssueLeadIcon: () => '<svg></svg>',
