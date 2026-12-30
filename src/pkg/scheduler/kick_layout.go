@@ -29,6 +29,7 @@ import (
 //	10a. 📚 REFERENCE REPOS                  semi-static (project.reference_repos; rendered inside 10, after
 //	                                         the authorized/paused lists and before its ⛔ scope lines, so
 //	                                         "repos not listed above" covers them — #18015/#18020)
+//	10b. REPOS HELD BELOW THE HIVE'S LEVEL   semi-static (repo-policy ACMM overrides; #28677)
 //	11. hold-gated PR coordination           dynamic (held PR snapshot)
 //	12. red-PR fix-before-new                dynamic (ci-failing.json)
 //	13. review-thread fix-before-new         dynamic (review-threads.json)

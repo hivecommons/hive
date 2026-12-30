@@ -138,8 +138,8 @@ Kick *timing* lives in `pkg/governor`; kick *text* is built in `pkg/scheduler`.
   the due list at `src/pkg/governor/governor.go:555` and returns it.
 - The driving loop is a single ticker in `main`:
   `deps.newTicker(initialEvalInterval)` at `src/cmd/hive/main.go:7598`, loop at
-  `src/cmd/hive/main.go:7991`, evaluation via `deps.runEval` at
-  `src/cmd/hive/main.go:7817` (`runEvalCycle`, `src/cmd/hive/main_eval_cycle.go:530`),
+  `src/cmd/hive/main.go:8009`, evaluation via `deps.runEval` at
+  `src/cmd/hive/main.go:7835` (`runEvalCycle`, `src/cmd/hive/main_eval_cycle.go:530`),
   message assembly via `sched.BuildKickMessagesWithSkips` at `src/cmd/hive/main_eval_cycle.go:1358`
   (`src/pkg/scheduler/kickmessage.go:445`), and delivery via
   `agentMgr.SendKick` wired into `dispatchAgentKicks` at `src/cmd/hive/main_eval_cycle.go:1981`.
@@ -247,7 +247,7 @@ Three things about this are worth stating precisely:
   recreated. Boot reaches both: `main` starts the enabled persistent agents
   through `deps.startAgent` — `agentMgr.Start(ctx, name)` in production
   (`src/cmd/hive/boot_launch_deps.go:70`) — in a staggered startup walk
-  (`src/cmd/hive/main.go:5850`), and the reuse-vs-relaunch decision is taken
+  (`src/cmd/hive/main.go:5868`), and the reuse-vs-relaunch decision is taken
   inside. There is no `Adopt`, `Reattach`, or `RecoverAgents` function;
   searching for one finds only `RestoreBreaker`
   (`src/crux/agent/manager_pause.go:393`), which restores control metadata and is
