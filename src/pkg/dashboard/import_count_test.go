@@ -182,8 +182,16 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// the GitHub config save handler and the Evidence panel read instead of
 	// private copies of the paths, so moving either file cannot leave the
 	// dashboard writing or reading where the writer no longer does
-	// (hivecommons/hive#28450).
-	const maxDashboardInternalImports = 108
+	// (hivecommons/hive#28450), plus pkg/adjudication, pkg/forge and
+	// pkg/prosefilter, the seams the adjudicator recommendation route
+	// reads: the recommendation record and the approval fact check (a leaf
+	// with no hive imports), the ChangeFacts an approval is checked against
+	// — read through the shared ChangeFactsReader so an approval stands only
+	// on facts the hive reads itself, including the required checks that
+	// never reported (hivecommons/hive#28819) — and the root-module
+	// prosefilter shim behind the AI-attribution lines the fact view renders
+	// (hivecommons/hive#28737).
+	const maxDashboardInternalImports = 111
 
 	entries, err := os.ReadDir(".")
 	if err != nil {
