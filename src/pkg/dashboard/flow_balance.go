@@ -435,11 +435,12 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 	// start does not read as a rate of dozens.
 	out.MergedAverage = math.Round(float64(merged(since))/math.Max(now.Sub(since).Hours(), 1)*10) / 10
 	out.ByProducers, out.ByPeople, out.ByUnknown = s.flowHistory().OpenedBy(now.Add(-time.Hour), now)
+	cadences, singleMode := flowCadences(cfg, status.Governor.Mode, now)
 	r := autobalance.FlowReadings{
 		Now: now, StartedAt: s.startedAt, Restoring: !resp.freshness.restoredAt.IsZero(), Stale: resp.OpenCountsStaleReason != "",
 		Drain: gov.ProducerDrainActive(now), BaseRed: flowBaseRed(cfg, status),
 		MergedLastHour: out.MergedHour, Open: resp.OpenIssues + resp.OpenPRs, ByProducers: out.ByProducers, ByPeople: out.ByPeople,
-		Stages: out.Stages, NotMoving: out.NotMoving, LastChange: s.flowLastCadenceChange(now), Cadences: flowCadences(cfg, status.Governor.Mode, now),
+		Stages: out.Stages, NotMoving: out.NotMoving, LastChange: s.flowLastCadenceChange(now), Cadences: cadences, NoSingleMode: !singleMode,
 	}
 	for _, sample := range samples {
 		if sample.Open == nil {
@@ -676,12 +677,12 @@ func (s *Server) flowLastCadenceChange(now time.Time) time.Time {
 }
 
 // flowCadences lists the producers with the cadence each has in the governor
-// mode in force. None when modes are resolved per repository: there is then no
-// one mode to move.
-func flowCadences(cfg *config.Config, mode string, now time.Time) []autobalance.FlowCadence {
+// mode in force, and whether one mode is in force at all. None when modes are
+// resolved per repository: there is then no one mode to move.
+func flowCadences(cfg *config.Config, mode string, now time.Time) ([]autobalance.FlowCadence, bool) {
 	mode = strings.ToLower(strings.TrimSpace(mode))
 	if _, ok := cfg.Governor.Modes[mode]; !ok || cfg.Governor.CadenceScopeMode() == config.CadenceScopePerRepo {
-		return nil
+		return nil, false
 	}
 	var out []autobalance.FlowCadence
 	for agent := range governorCadenceMap(cfg.Governor) {
@@ -699,7 +700,7 @@ func flowCadences(cfg *config.Config, mode string, now time.Time) []autobalance.
 		out = append(out, p)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Agent < out[j].Agent })
-	return out
+	return out, true
 }
 
 // handleFlowBalanceSettingsPut stores what the Flow panel's controls set:

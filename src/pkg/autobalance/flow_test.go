@@ -75,6 +75,9 @@ func TestAdviseFlowRules(t *testing.T) {
 		"over, nothing can move": {func(r *FlowReadings, _ *FlowTargets) {
 			r.Open, r.Cadences = 130, []FlowCadence{{Agent: "guide", Cadence: "pause"}, {Agent: "quality", Cadence: "8h", Every: 8 * time.Hour}}
 		}, FlowSteady, nil, "No producer can run less often"},
+		"over, no one mode": {func(r *FlowReadings, _ *FlowTargets) {
+			r.Open, r.Cadences, r.NoSingleMode = 130, nil, true
+		}, FlowSteady, nil, "no single governor mode"},
 
 		"workers run dry":               {func(r *FlowReadings, _ *FlowTargets) { flowStarved(r) }, FlowFaster, faster, "Only 30 items are open"},
 		"dry, but at the floor":         {func(r *FlowReadings, _ *FlowTargets) { flowStarved(r); r.Open, r.OpenHourAgo = 49, nil }, FlowSteady, nil, "Under target"},
@@ -89,6 +92,7 @@ func TestAdviseFlowRules(t *testing.T) {
 			r.Stages.Review, *t = 25, FlowTargets{MergesMax: 60, OpenMax: 110}
 		}, FlowFaster, faster, ""},
 		"dry, only an open target": {func(r *FlowReadings, t *FlowTargets) { flowStarved(r); *t = FlowTargets{OpenMax: 110} }, FlowFaster, faster, ""},
+		"dry, no one mode":         {func(r *FlowReadings, _ *FlowTargets) { flowStarved(r); r.Cadences, r.NoSingleMode = nil, true }, FlowSteady, nil, "no single governor mode"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, targets := flowBase()

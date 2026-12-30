@@ -164,13 +164,25 @@ func TestFlowBaseRed(t *testing.T) {
 func TestFlowCadences(t *testing.T) {
 	s, g, now := flowPanelServer(t)
 	g.Modes["busy"].Cadences["strategist"] = "pause"
-	got := flowCadences(s.deps.Config, "busy", now)
-	if len(got) != 1 || got[0].Agent != "strategist" || got[0].Every != 0 {
-		t.Fatalf("cadences = %+v, want the one producer, paused so not movable", got)
+	got, single := flowCadences(s.deps.Config, "busy", now)
+	if !single || len(got) != 1 || got[0].Agent != "strategist" || got[0].Every != 0 {
+		t.Fatalf("cadences = %+v (single %v), want the one producer, paused so not movable", got, single)
 	}
 	g.CadenceScope = config.CadenceScopePerRepo
-	if got := flowCadences(s.deps.Config, "busy", now); got != nil {
-		t.Errorf("with a mode per repository there is no one cadence to move, got %+v", got)
+	if got, single := flowCadences(s.deps.Config, "busy", now); got != nil || single {
+		t.Errorf("with a mode per repository there is no one cadence to move, got %+v (single %v)", got, single)
+	}
+	// The advice then says there is no one mode to move, not that every
+	// producer is paused or at its end.
+	g.FlowBalance.Targets = config.FlowTargetsConfig{OpenItemsMax: 3}
+	byProducer := flowIssue(5, now.Add(-10*time.Minute))
+	byProducer.By = flowByProducer
+	s.flowHistory().RecordOpened([]flowOpenedIssue{byProducer}, now)
+	status := minimalPayload()
+	status.Governor.Mode = "busy"
+	a := s.flowControl(&StageTrackerResponse{OpenPRs: 8}, status, nil, now).Advice
+	if a == nil || a.State != autobalance.FlowSteady || !strings.Contains(a.Line, "no single governor mode") {
+		t.Fatalf("per-repo advice = %+v, want steady naming that no one mode is in force", a)
 	}
 }
 
