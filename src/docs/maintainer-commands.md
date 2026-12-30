@@ -668,8 +668,10 @@ hive did not open is
 recorded as the approval for the current head, as the dashboard's approval
 is, and answers its `requires_human` question: on the owner's own PR GitHub
 refuses the Approve review, so this is the owner's command. On a PR that
-edits workflow files it also releases the workflow-path fence, which
-`/hive approve` never does, unless the reason on the command line carries a
+edits a fenced file — CI workflow or action files, the boundary guard's
+rule files, or the pinned workflow golden files — it also releases the
+workflow-path fence, which `/hive approve` never does, unless the reason on
+the command line carries a
 condition word anywhere (`but`, `after`, `once`, `if`, `when`, `until`,
 `unless`, `pending`, `provided`, `only`, `however`, `though`, `although`,
 `except`, `contingent`, `conditional`, `assuming`, `caveat`): the fence then

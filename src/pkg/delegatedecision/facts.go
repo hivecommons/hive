@@ -3,6 +3,8 @@ package delegatedecision
 import (
 	"strconv"
 	"strings"
+
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
 
 // Fact is one thing the delegate read about an item, in plain words. The
@@ -137,9 +139,9 @@ func (in Input) Facts() []Fact {
 		}
 		if in.WorkflowPath {
 			if in.WorkflowsPushable {
-				add("Workflow files", "edits .github/workflows; the hive can push them here", FactInfo)
+				add("Fenced files", "edits "+prstage.FencedFileList+"; the hive can push workflow files here", FactInfo)
 			} else {
-				add("Workflow files", "edits .github/workflows; the hive cannot push them here", FactBlocks)
+				add("Fenced files", "edits "+prstage.FencedFileList+"; the hive cannot push workflow files here", FactBlocks)
 			}
 		}
 		if c := in.SupersededBy; c != nil && c.PR > 0 {

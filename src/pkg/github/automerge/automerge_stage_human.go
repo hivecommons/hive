@@ -666,7 +666,7 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 	if !e.ManualMerge && obs.Lane == stageLaneContributor && obs.HeadSHA != "" {
 		// The lane stops at the first thing that blocks a PR, and a
 		// sentinel alert, a hold label or a requires_human verdict is
-		// reached before the diff fence. A PR that edits workflow files
+		// reached before the diff fence. A PR that edits a fenced file
 		// was then asked for an approval that can never lead to a merge,
 		// and told it is manual-merge only once the first block cleared.
 		// Name the fence from the start.

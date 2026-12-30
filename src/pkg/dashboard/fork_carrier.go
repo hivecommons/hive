@@ -18,8 +18,8 @@ import (
 // (hivecommons/hive#28269). Two ways, tried in this order:
 //
 //   - The hive opens its own pull request on the author's commits (the adoption
-//     engine's supersede path). GitHub refuses the hive that where the pull
-//     request itself changes workflow files, and where the fork allows no
+//     engine's supersede path). The engine refuses the hive that where the
+//     pull request itself edits a fenced file, and where the fork allows no
 //     maintainer edits the hive does not do it.
 //   - Another connected worker takes it under its own login: it pushes the fix
 //     where the branch lets it, or opens a pull request that supersedes this one
@@ -137,7 +137,7 @@ func (s *Server) requestForkTakeover(ctx context.Context, repo string, it StageT
 	return nil
 }
 
-// pullChangesWorkflows reads whether the pull request itself changes a workflow
+// pullChangesWorkflows reads whether the pull request itself changes a fenced
 // file, which the row knows only once the engine tripped over it.
 func (s *Server) pullChangesWorkflows(ctx context.Context, repo string, number int) (bool, error) {
 	owner, name, ok := strings.Cut(repo, "/")
@@ -149,9 +149,7 @@ func (s *Server) pullChangesWorkflows(ctx context.Context, repo string, number i
 	if err != nil {
 		return false, err
 	}
-	return slices.ContainsFunc(files, func(f *gh.CommitFile) bool {
-		return delegatedWorkflowPath(f.GetFilename()) || delegatedWorkflowPath(f.GetPreviousFilename())
-	}), nil
+	return delegatedWorkflowPath(files), nil
 }
 
 // handForkOn gives the pull request to login, which pushes the fix or opens a

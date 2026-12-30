@@ -216,8 +216,8 @@ type Evidence struct {
 	SelfAuthored bool
 	AuthorKind   authorkind.Kind
 	// ManualMerge is true when the lane's rule leaves no unattended way to
-	// merge this head (workflow / action files edited, tests removed, a
-	// human-merge path touched): a review approval or `/hive approve` does
+	// merge this head (a fenced file edited, tests removed, a human-merge
+	// path touched): a review approval or `/hive approve` does
 	// not override it, only a person merging does (hivecommons/hive#13087).
 	ManualMerge bool
 	// ApprovalReleasesFence is true when the manual-merge reason is the
@@ -265,7 +265,7 @@ type Evidence struct {
 	HumanChangeRequester string
 	// ManualMergeRule is true when CauseReason names a lane rule no
 	// approval can override — the hive never merges the head unattended
-	// (CI workflow / action edits, removed tests, a human-merge path). With
+	// (a fenced-file edit, removed tests, a human-merge path). With
 	// HumanApprover set and nothing else outstanding the PR is at 090:
 	// the only step left is the merge click, not an open-ended decision.
 	ManualMergeRule bool

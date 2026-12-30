@@ -487,7 +487,7 @@ func forkRehomeStillHumanBlocker(it StageTrackerItem, held bool) string {
 	case !it.MaintainerCanModify:
 		return "The fork does not allow maintainer edits, so the hive cannot carry the author's head into its own branch."
 	case it.WorkflowPath:
-		return "The change edits .github/workflows/, which the hive's App cannot publish upstream, so it cannot supersede this head."
+		return "The change edits " + stageengineprstage.FencedFileList + ", which the hive never publishes upstream, so it cannot supersede this head."
 	case it.SentinelAlert:
 		return "A sentinel alert is open on this head: resolve it and have a maintainer clear its label first."
 	case it.UnauthorizedStep != "" || stageTrackerHasLabel(it.Labels, stagelabels.UnauthorizedLabel):

@@ -45,12 +45,12 @@ func TestFactsBlockedPRNamesEveryBlocker(t *testing.T) {
 		Competing: []CompetingPR{{Number: 15219, Current: true}, {Number: 15240}}}
 	m := factMap(in.Facts())
 	blocks := map[string]string{
-		"CI":             "not green",
-		"Conflicts":      "conflicts with the base branch",
-		"Sign-off":       "DCO sign-off missing",
-		"Review":         "the changes maint requested on GitHub still stand",
-		"Sentinel":       "changes 1 sensitive path(s)",
-		"Workflow files": "edits .github/workflows; the hive cannot push them here",
+		"CI":           "not green",
+		"Conflicts":    "conflicts with the base branch",
+		"Sign-off":     "DCO sign-off missing",
+		"Review":       "the changes maint requested on GitHub still stand",
+		"Sentinel":     "changes 1 sensitive path(s)",
+		"Fenced files": "edits CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files; the hive cannot push workflow files here",
 	}
 	for label, value := range blocks {
 		if f := m[label]; f.Value != value || f.State != FactBlocks {

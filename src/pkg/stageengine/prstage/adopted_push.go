@@ -68,7 +68,7 @@ func (f AdoptedPushFacts) Refusal() string {
 	case f.Fork && f.WorkflowPath:
 		return "the PR changes .github/workflows/, which the hive cannot push to a fork"
 	case strings.Contains(esc, ContributorLaneReasonWorkflowPath):
-		return "the adoption stalled because the PR changes .github/workflows/ (" + f.Escalation + ")"
+		return "the adoption stalled because the PR changes " + FencedFileList + " (" + f.Escalation + ")"
 	case f.Capability != "":
 		return "the hive's fixer reported it cannot push: " + f.Capability
 	case f.PersonPRGuard:

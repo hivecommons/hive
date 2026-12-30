@@ -3720,8 +3720,8 @@ A PR merges through this tier only when all of the following hold:
   review, CI, soak and every other gate here like any other change. The
   scoped fence fails closed:
   - a repository with no `human_merge_paths` entry keeps the full fence;
-  - a renamed workflow or action file always trips it, because GitHub's
-    file list names only the new path;
+  - a renamed fenced file (any of the classes above) always trips it,
+    because GitHub's file list names only the new path;
   - when GitHub refuses the merge for want of the App's **Workflows: Read
     and write**, the head is marked `hive:unauthorized`
     (`merge-workflow-path`) and stays fenced for a person's merge, as an

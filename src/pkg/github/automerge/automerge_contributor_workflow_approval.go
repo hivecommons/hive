@@ -597,7 +597,7 @@ func (c *Engine) commentWorkflowApproval(ctx context.Context, owner, repo string
 }
 
 // workflowFenceMergeUnauthorized handles a merge failure on a PR whose
-// workflow-path fence owner approval released, or whose workflow edits
+// workflow-path fence owner approval released, or whose fenced-file edits
 // workflow_fence_scope left outside the fence. When GitHub refused the merge
 // for want of the App's `workflows` permission, it marks the PR unauthorized
 // for merge-workflow-path and returns the workflow-path reason — the
