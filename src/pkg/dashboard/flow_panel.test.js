@@ -105,3 +105,16 @@ test('the card is made once, first in the section, and drawn from the last answe
   added[1].onload();
   assert.deepEqual(drawn, [[true, 2]]);
 });
+
+test('the hourly summaries are in Details, newest first, and the card has no control for sending them (#28750)', () => {
+  const hours = [
+    { start: '2026-12-30T15:00:00Z', line: '15:00 to 16:00 UTC: 14 merged, under the target of 20.' },
+    { start: '2026-12-30T14:00:00Z', line: '14:00 to 15:00 UTC: 22 merged, on target.' },
+  ];
+  const details = panel.view(answer({ hours })).details;
+  const at = details.indexOf('Hour by hour, newest first:');
+  assert.ok(at >= 0, 'a heading before the entries');
+  assert.deepEqual(details.slice(at + 1), hours.map(h => h.line));
+  assert.ok(!panel.view(answer()).details.includes('Hour by hour, newest first:'), 'no heading without entries');
+  assert.doesNotMatch(panel.markup(), /flow_summary|flowSummary|notif/i);
+});

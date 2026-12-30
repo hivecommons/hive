@@ -39,6 +39,22 @@ An issue counts as a producer's when an account that is not a person opened it, 
 "Not known yet" is an issue the hive has not read in full.
 The average covers the last 24 hours until you press **Start the average now**.
 
+## Hour by hour
+
+Details also has one entry for each of the last 24 hours, newest first ([#28750](https://github.com/hivecommons/hive/issues/28750)).
+The hive writes it from the numbers the panel shows, at the first reading after the hour ends. No model writes it.
+
+> 15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: review, 21 waiting.
+
+- "Under the target" is said in those words when the hour merged less than `merges_per_hour_min`. An hour at or between the targets says "on target", and one with no merge target in force says neither.
+- The merges are those inside the hour. The average and the open work are as the panel showed them when the entry was written.
+- An hour in which the hive restarted says "The hive restarted." An hour in which the base branch failed its checks, or the forge request budget was used up (the API budget in critical mode), names that too, even if it cleared before the hour ended.
+- Each hour is written once. The entries are kept in `/data/flow-history.json` for as long as the rest of the flow history (48 hours), so a restart neither loses nor repeats one.
+- What changed in the hour, such as a cadence moved by the owner, is not in the entry yet.
+
+The entry can also be sent through the [notification channels](notifications.md#hourly-flow-summary) that are set up.
+That is off by default, and set in **Settings → Notifications**, not on the card.
+
 ## Targets
 
 You do not have to set any. An empty box uses the default it shows. Only the owner can change them.

@@ -51,7 +51,8 @@
         advice && advice.limit ? 'What limits the flow: ' + advice.limit.line : '',
         advice ? advice.line + (advice.until ? ' Until ' + when(advice.until) + '.' : '') : '',
         changes ? 'How often they would run: ' + changes + '.' : '',
-      ].filter(Boolean),
+        (c.hours || []).length ? 'Hour by hour, newest first:' : '',
+      ].concat((c.hours || []).map(function (h) { return h.line || ''; })).filter(Boolean),
       lines: { produced: list(flow.produced_series), working: list(c.open_series), merged: list(((d && d.merged) || {}).velocity_series) },
       targets: c.targets || {}, target: target, targetWords: range(target), enabled: has ? c.enabled !== false : true,
     };

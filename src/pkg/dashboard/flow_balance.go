@@ -12,6 +12,7 @@ import (
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
 )
 
 // The deterministic auto-balancer (hivecommons/hive#22459). The rules and the
@@ -407,6 +408,9 @@ type StageTrackerFlowControl struct {
 	AverageSince  *time.Time `json:"average_since,omitempty"`
 
 	Advice *autobalance.FlowAdvice `json:"advice,omitempty"`
+	// Hours are the hourly summaries of the last day, newest first
+	// (hivecommons/hive#28750).
+	Hours []autobalance.FlowHour `json:"hours,omitempty"`
 }
 
 // flowControl reads the board and asks the rules.
@@ -454,7 +458,72 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 		advice := autobalance.AdviseFlow(r, want)
 		out.Advice = &advice
 	}
+	out.Hours = flowRecordHour(s.flowHistory(), s.deps, r, want, out, flowBudgetUsedUp(status),
+		func(from, to time.Time) int {
+			n := 0
+			for _, e := range s.mergedLedger().Since(from, to) {
+				if e.MergedAt.Before(to) {
+					n++
+				}
+			}
+			return n
+		})
 	return out
+}
+
+// flowHourTitle is the title of the hourly summary when it is sent.
+const flowHourTitle = "Hive: the last hour"
+
+// flowRecordHour writes the entry of the hour that just ended, sends it when
+// notifications.flow_summary asks for that, notes what this build saw for the
+// hour now running, and lists the entries of the last day. The entry is
+// written from the same readings as the panel, at the first build after the
+// hour ends; merges are counted inside the hour itself.
+func flowRecordHour(h *flowHistory, deps *Dependencies, r autobalance.FlowReadings, want autobalance.FlowTargets,
+	c *StageTrackerFlowControl, budgetOut bool, merged func(from, to time.Time) int) []autobalance.FlowHour {
+	entry, added := h.CloseHour(r.Now, func(start time.Time) autobalance.FlowHour {
+		end := start.Add(time.Hour)
+		return autobalance.FlowHour{
+			Merged: merged(start, end), TargetMin: want.MergesMin, TargetMax: want.MergesMax, Average: c.MergedAverage,
+			Open: r.Open, OpenHourAgo: r.OpenHourAgo, Limit: autobalance.AdviseFlow(r, want).Limit,
+			// A process that started after the hour began did not see all of it.
+			Restarted: !r.StartedAt.IsZero() && r.StartedAt.After(start),
+			BaseRed:   r.BaseRed, BudgetOut: budgetOut,
+		}
+	})
+	if added {
+		flowSendHour(deps, entry)
+	}
+	h.SeeHour(r.Now, r.BaseRed, budgetOut)
+	return h.Hours(r.Now)
+}
+
+// flowSendHour sends one new entry through the notification channels when the
+// owner asked for it: every hour, or only an hour under the target. Nothing
+// is sent by default.
+func flowSendHour(deps *Dependencies, entry autobalance.FlowHour) bool {
+	if deps == nil || deps.Config == nil || deps.FlowSummaryNotify == nil {
+		return false
+	}
+	switch deps.Config.Notifications.FlowSummaryMode() {
+	case config.FlowSummaryEveryHour:
+	case config.FlowSummaryUnderTarget:
+		if !entry.Under() {
+			return false
+		}
+	default:
+		return false
+	}
+	deps.FlowSummaryNotify(flowHourTitle, entry.Line)
+	return true
+}
+
+// flowBudgetUsedUp reports whether the forge request budget is used up: the
+// API budget is in critical mode, so the hive skips all but the steps that
+// keep work moving.
+func flowBudgetUsedUp(status *StatusPayload) bool {
+	mode, _ := status.APIBudget["mode"].(string)
+	return mode == github.APIBudgetCritical.String()
 }
 
 // flowStages counts the board's rows by stage: the rows the health line

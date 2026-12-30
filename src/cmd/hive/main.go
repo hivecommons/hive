@@ -1238,9 +1238,16 @@ func (b *boot) wireBootClosures() {
 			// The board asks the merge lanes' own rule who is trusted, so it
 			// never calls a trusted author an outsider (hivecommons/hive#28236).
 			MergeLaneTrustsAuthor: mergeLaneTrustsAuthorFunc(b.cfg, b.currentGitHubClient),
-			WorkflowStore:         wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
-			SkinLibrary:           skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
-			WorkflowRepoFiles:     workflowRepoFiles(func() *github.Client { return b.ghClient }),
+			// The Flow panel's hourly summary, when the owner asks for it in
+			// Settings → Notifications (hivecommons/hive#28750).
+			FlowSummaryNotify: func(title, message string) {
+				if b.notifier != nil {
+					b.notifier.Send(title, message, notify.PriorityLow)
+				}
+			},
+			WorkflowStore:     wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
+			SkinLibrary:       skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
+			WorkflowRepoFiles: workflowRepoFiles(func() *github.Client { return b.ghClient }),
 			WorkflowItemSnapshot: func(ctx context.Context, repo string, number int) (github.WorkflowItemSnapshot, error) {
 				return b.ghClient.WorkflowItemSnapshot(ctx, repo, number)
 			},

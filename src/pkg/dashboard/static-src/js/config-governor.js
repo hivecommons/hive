@@ -2830,6 +2830,13 @@
       ['issue_released', 'Issue released']
     ];
 
+    // notifications.flow_summary (hivecommons/hive#28750).
+    const FLOW_SUMMARY_MODES = [
+      ['off', 'Off'],
+      ['every_hour', 'Every hour'],
+      ['under_target', 'Only an hour under the merge target']
+    ];
+
     function selectedNotificationEvents() {
       return Array.from(document.querySelectorAll('.notification-event-checkbox:checked')).map(el => el.value);
     }
@@ -2867,6 +2874,10 @@
         <div class="config-field">
           <label>Hive notification events ${yamlHint('notifications.events[]')} ${settingHelpMark('notifications', 'configuration', 'Hive notification events', `Select which hive transitions are fanned out through the notify hooks to Discord, Slack, and ntfy.`)}</label>
           <div class="config-grid notification-event-checkboxes">${eventBoxes}</div>
+        </div>
+        <div class="config-field">
+          <label>Hourly flow summary ${yamlHint('notifications.flow_summary')} ${settingHelpMark('notifications', 'configuration', 'Hourly flow summary', `Sends the Flow panel's hourly summary (merges against the target, open work, the limiting stage) through the channels above. Off by default. The summary is always kept under Details on the Flow panel.`)}</label>
+          <select data-change-action="markDirty" data-arg0="notifications" data-arg1="flowSummary" data-arg-types="s,s,v">${FLOW_SUMMARY_MODES.map(([value, label]) => `<option value="${value}" ${(n.flowSummary || 'off') === value ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select>
         </div>
         ${renderGovNotificationsDiscordBot(n)}
         ${renderGovNotificationsGithubActivity(n)}
