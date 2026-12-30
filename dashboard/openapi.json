@@ -5144,7 +5144,7 @@
           "Governor"
         ],
         "summary": "List standing rules, their states and what the bounds would propose",
-        "description": "The owner's standing-rules page (hivecommons/hive#28824). Answers the effective hub.adjudicator_self_tuning mode, every rule with its state (proposed, accepted, declined, removed, stopped) and evidence, what the bounds would propose next (the candidates observe mode lists), and how many decisions the log holds. A rule is proposed when the owner's own row decisions on one exact kind of item — same repository, same file set, same shape of change, trusted author — are at least ten, all decided the same way, spanning at least fourteen days, none taken back; at most one proposal a week, and a declined kind stays out for sixty days. The hive never adopts a rule by itself. Owner role required.",
+        "description": "The owner's standing-rules page (hivecommons/hive#28824). Answers the effective hub.adjudicator_self_tuning mode (off / observe / on, default observe), every rule with its state (proposed, accepted, declined, removed, stopped) and evidence, what the bounds would propose next (the candidates observe mode lists), and how many decisions the log holds. A rule is proposed when the owner's own row decisions on one exact kind of item — same repository, same file set, same shape of change, trusted author — are at least ten, all decided the same way, spanning at least fourteen days, none taken back; at most one proposal a week, and a declined kind stays out for sixty days. The hive never adopts a rule by itself. Owner role required.",
         "responses": {
           "200": {
             "description": "Successful response",
