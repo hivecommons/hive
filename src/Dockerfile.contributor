@@ -7,13 +7,17 @@
 # cannot resolve the ${BASE_REGISTRY} ARG prefix on the FROM line below (it
 # stopped proposing digest bumps when #13229 added the prefix on 2026-10-20,
 # which is how the previous pin accrued 27 fixable HIGH CVEs, #28732), so this
-# digest is refreshed BY HAND. To refresh after a legitimate
+# digest is refreshed by hand. To refresh after a legitimate
 # Debian security update, resolve the current index digest with:
 #   TOK=$(curl -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/debian:pull" | jq -r .token)
 #   curl -sI -H "Authorization: Bearer $TOK" \
 #     -H "Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json" \
 #     https://registry-1.docker.io/v2/library/debian/manifests/bookworm-slim | grep -i docker-content-digest
-# and swap it in below, keeping the tag for readability.
+# and swap it in below, keeping the tag for readability. The same digest is
+# pinned in two more places that must move in lockstep: the bookworm-slim
+# FROM in src/deploy/stream/Dockerfile and the PROBE_IMAGES list in
+# .github/actions/docker-base-registry/action.yml, which probes the mirror
+# for exactly these digests.
 
 # Base images are pulled from mirror.gcr.io (Google's quota-free Docker Hub
 # pull-through cache of Docker Official Images) instead of Docker Hub or ECR

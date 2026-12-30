@@ -8,7 +8,9 @@
 # Base images are pinned by digest for the same supply-chain reason as
 # src/Dockerfile.contributor (#3746); the golang digest is the one
 # src/Dockerfile uses, the bookworm-slim digest the one Dockerfile.contributor
-# uses, so a refresh of either is a one-line bump in lockstep with them.
+# uses, so a refresh of either is a bump in lockstep with them — the
+# bookworm-slim digest also lives in PROBE_IMAGES in
+# .github/actions/docker-base-registry/action.yml.
 ARG BASE_REGISTRY=docker.io/library
 
 FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS authproxy
