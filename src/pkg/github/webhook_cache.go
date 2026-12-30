@@ -1016,8 +1016,13 @@ func (c *Client) webhookCIFailureResult(event string, p webhookEventPayload, ali
 		// record is seeded from pull request bodies too, and a lane authors
 		// its own pull requests: pasting the train marker into the body must
 		// not quiet a lane's own CI-failure kick any more than a person's
-		// (hivecommons/hive#28351).
-		ref.Train = ref.Train || (len(aliases) > 0 && ref.HiveAuthored && c.IsEngineTrainPullRequest(aliases[0], n))
+		// (hivecommons/hive#28351). That record vouches for the pull request
+		// on its own, without the cached detail: a delivery for a head
+		// invalidates the head's pull request from the cache, so every
+		// delivery after the first — one arrives per check — would otherwise
+		// read no author and lose the train, kicking on the engine's own
+		// pull request, the very thing the record exists to prevent.
+		ref.Train = ref.Train || (len(aliases) > 0 && c.IsEngineTrainPullRequest(aliases[0], n))
 		if ref.Number > 0 {
 			f.PRs = append(f.PRs, ref)
 		}
