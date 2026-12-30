@@ -215,6 +215,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 ## Workflows
 
 - [Workflows in hive](workflows/overview.md) - the three equal ways to bring a DAG into hive (DAG workflows, GitHub Actions import, Tekton import), how they relate to lifecycle models, when to use each, and which ones hive executes.
+- [Keeping one workflow's changes out of the others](workflows/isolation.md) - what belongs to a workflow and what to the shared engine, and the tests that name a workflow when a change moves it.
 - [DAG workflows](workflows/dag-workflows.md) - author a DAG of agent steps that hive runs itself: the `TaskWorkflow` spec, `depends_on` fan-out and fan-in, params and prompt templates, validation rules and limits, how a run executes, retries, timeouts and `on_failure`, and a worked example. A peer of the two import guides below.
 - [Importing GitHub Actions workflows](workflows/import-github-actions.md) - turn a repository's workflow files into a draft lifecycle model: dashboard and API, how jobs and `needs` map into the model, and a worked example.
 - [Importing Tekton pipelines](workflows/import-tekton.md) - the same for Tekton files and for a live cluster through `kubectl`: context, RBAC, `runAfter` mapping, Pipelines-as-Code triggers and a worked example.

@@ -1,0 +1,42 @@
+workflow cncf-techdocs-assessment@curated-2026.11.1
+definition 4fdad62972b860464ee59f897093dacaa1927023c59e233c994023dfdded87a2
+
+# issue
+opened                     none: workflow: not covered: cncf-techdocs-assessment@curated-2026.11.1 has no rule for this issue | labels 
+waits for triage           010-actionable: filed; awaiting triage | state requested | labels author/human, needs-triage, role/trusted, stage/010-actionable
+accepted                   020-claimed: accepted; awaiting a draft | state accepted | handed to techdocs-drafter | labels author/human, needs-triage, role/trusted, stage/020-claimed, triage/accepted
+claimed                    020-claimed: accepted; awaiting a draft | state accepted | handed to techdocs-drafter | labels author/human, needs-triage, role/trusted, stage/020-claimed, triage/accepted
+parked for a person        020-claimed: accepted; awaiting a draft | state accepted | handed to techdocs-drafter | labels author/human, needs-triage, role/trusted, stage/020-claimed, triage/accepted
+answered                   020-claimed: accepted; awaiting a draft | state accepted | handed to techdocs-drafter | labels author/human, needs-triage, role/trusted, stage/020-claimed, triage/accepted
+covered by a pull request  040-covered-by-pr: a draft PR covers this phase | state draft-open | labels author/human, needs-triage, role/trusted, stage/040-covered-by-pr, triage/accepted
+closed                     none: assessment ended (completed at the final merge, or aborted) | state closed | labels author/human, needs-triage, role/trusted, triage/accepted
+
+# pull request, author role role/trusted
+draft opened               070-fixing: AI-drafted deliverable in progress; verification not yet recorded | state drafting | handed to techdocs-verifier on /verify | labels Docs analysis, author/human, role/trusted, stage/070-fixing
+verified                   050-review-pending: verified; the reviewer refines and checks findings against source | state in-review | labels Docs analysis, author/human, role/trusted, stage/050-review-pending, verified
+ready, checks running      060-reviewed: ready for review; awaiting /confirm from a stakeholder | state stakeholder-review | labels Docs analysis, author/human, role/trusted, stage/060-reviewed, verified
+checks green, no review    060-reviewed: ready for review; awaiting /confirm from a stakeholder | state stakeholder-review | labels Docs analysis, author/human, role/trusted, stage/060-reviewed, verified
+changes requested          060-reviewed: ready for review; awaiting /confirm from a stakeholder | state stakeholder-review | labels Docs analysis, author/human, role/trusted, stage/060-reviewed, verified
+fixed and approved         060-reviewed: ready for review; awaiting /confirm from a stakeholder | state stakeholder-review | labels Docs analysis, author/human, role/trusted, stage/060-reviewed, verified
+a check goes red           071-needs-author: a format, link or spelling check is red | state checks-failing | labels Docs analysis, author/human, role/trusted, stage/071-needs-author, verified
+conflicts with its base    060-reviewed: ready for review; awaiting /confirm from a stakeholder | state stakeholder-review | labels Docs analysis, author/human, role/trusted, stage/060-reviewed, verified
+conflict solved            060-reviewed: ready for review; awaiting /confirm from a stakeholder | state stakeholder-review | labels Docs analysis, author/human, role/trusted, stage/060-reviewed, verified
+parked for a person        060-reviewed: ready for review; awaiting /confirm from a stakeholder | state stakeholder-review | labels Docs analysis, author/human, role/trusted, stage/060-reviewed, verified
+answered                   060-reviewed: ready for review; awaiting /confirm from a stakeholder | state stakeholder-review | labels Docs analysis, author/human, role/trusted, stage/060-reviewed, verified
+past every merge gate      060-reviewed: ready for review; awaiting /confirm from a stakeholder | state stakeholder-review | labels Docs analysis, author/human, role/trusted, stage/060-reviewed, verified
+merged                     none: deliverable merged by the approver | state merged | labels Docs analysis, author/human, role/trusted, verified
+
+# pull request, author role role/newcomer
+draft opened               070-fixing: AI-drafted deliverable in progress; verification not yet recorded | state drafting | handed to techdocs-verifier on /verify | labels Docs analysis, author/human, role/newcomer, stage/070-fixing
+verified                   050-review-pending: verified; the reviewer refines and checks findings against source | state in-review | labels Docs analysis, author/human, role/newcomer, stage/050-review-pending, verified
+ready, checks running      060-reviewed: ready for review; awaiting /confirm from a stakeholder | state stakeholder-review | labels Docs analysis, author/human, role/newcomer, stage/060-reviewed, verified
+checks green, no review    060-reviewed: ready for review; awaiting /confirm from a stakeholder | state stakeholder-review | labels Docs analysis, author/human, role/newcomer, stage/060-reviewed, verified
+changes requested          060-reviewed: ready for review; awaiting /confirm from a stakeholder | state stakeholder-review | labels Docs analysis, author/human, role/newcomer, stage/060-reviewed, verified
+fixed and approved         060-reviewed: ready for review; awaiting /confirm from a stakeholder | state stakeholder-review | labels Docs analysis, author/human, role/newcomer, stage/060-reviewed, verified
+a check goes red           071-needs-author: a format, link or spelling check is red | state checks-failing | labels Docs analysis, author/human, role/newcomer, stage/071-needs-author, verified
+conflicts with its base    060-reviewed: ready for review; awaiting /confirm from a stakeholder | state stakeholder-review | labels Docs analysis, author/human, role/newcomer, stage/060-reviewed, verified
+conflict solved            060-reviewed: ready for review; awaiting /confirm from a stakeholder | state stakeholder-review | labels Docs analysis, author/human, role/newcomer, stage/060-reviewed, verified
+parked for a person        060-reviewed: ready for review; awaiting /confirm from a stakeholder | state stakeholder-review | labels Docs analysis, author/human, role/newcomer, stage/060-reviewed, verified
+answered                   060-reviewed: ready for review; awaiting /confirm from a stakeholder | state stakeholder-review | labels Docs analysis, author/human, role/newcomer, stage/060-reviewed, verified
+past every merge gate      060-reviewed: ready for review; awaiting /confirm from a stakeholder | state stakeholder-review | labels Docs analysis, author/human, role/newcomer, stage/060-reviewed, verified
+merged                     none: deliverable merged by the approver | state merged | labels Docs analysis, author/human, role/newcomer, verified
