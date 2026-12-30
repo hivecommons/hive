@@ -397,6 +397,21 @@ func (s Settings) NextStep(f Facts, tried Tried) Step {
 	return Step{Why: o.why}
 }
 
+// MergeReady reports whether the hive's own state for an item is "ready":
+// nobody is asked a decision, nothing is waited on for the owner or outside
+// the tracker, and the merge itself is the only step left. The Activity
+// Monitor words this "In the merge queue: it is ready"; the merge-gate
+// labelling that puts Prow's `lgtm` and `approved` on a head asks the same
+// rule over the facts it has verified, so the row's text and the labelling
+// follow one decision (hivecommons/hive#28600). Anything the caller does not
+// know is left zero, which never makes an item ready.
+func MergeReady(f Facts, tried Tried) bool { return DefaultSettings().MergeReady(f, tried) }
+
+// MergeReady is MergeReady under s. See the package-level function.
+func (s Settings) MergeReady(f Facts, tried Tried) bool {
+	return s.NextStep(f, tried).Kind == StepMerge
+}
+
 // SharedCIFailureCheck is one check red on a head: its name plus the
 // signature of the error it printed (FailureSignature over the head's
 // failure annotations), "" when no annotation was read for it.

@@ -281,7 +281,9 @@ How many pull requests were opened, merged and closed over a chosen time window,
 - The default window is 24 hours. You can choose from 1 hour up to all time, and filter by repository.
 - **Measured: overlapping and solo pull requests** compares the pull requests merged in the last 14 days that changed the same code as another open one with the rest: pushed commits (heads) per pull request, sibling rebases (new heads after one changing the same lines merged), and minutes from the first head to the merge. It follows the repository filter, not the window.
 
-**Where the work went.** The first card follows the issues opened in a chosen time to where each stands now. On the left is who opened them: each agent role, Hive's own self-reports, maintainers, outside contributors. On the right is what became of them: merged, still in flight, held in review, stuck on red CI, in need of a person, or closed without a merge and why. Every issue is counted once, so both sides add up to the same total.
+**Flow.** The first card shows what the hive produces, works on and merges, against targets you can set, and says when the producers should run more or less often. See [The Flow panel](../flow-panel.md).
+
+**Where the work went.** The next card follows the issues opened in a chosen time to where each stands now. On the left is who opened them: each agent role, Hive's own self-reports, maintainers, outside contributors. On the right is what became of them: merged, still in flight, held in review, stuck on red CI, in need of a person, or closed without a merge and why. Every issue is counted once, so both sides add up to the same total.
 
 ![Where the work went, with made-up numbers](../images/throughput/where-the-work-went.png)
 
@@ -293,7 +295,7 @@ How many pull requests were opened, merged and closed over a chosen time window,
 ![The chart for two people, with made-up numbers](../images/throughput/where-the-work-went-people.png)
 
 - **By stage** shows the same issues moving from Open to Merged, and how many stopped at each step.
-- Click a source on the left to follow only its issues. Click any other band to list its issues with their age and state, and to show the open ones in the Activity monitor. Click again, or press Escape, to let go.
+- Click a source on the left to follow only its issues. The box over the chart says what you follow; the chart itself stays where it is. Click any other band to list its issues with their age and state, and to show the open ones in the Activity monitor. Click again, or press Escape, to let go.
 - **Compare** adds the change against the period before. The earlier issues are read as they stood at the same age, because a week-old issue has had more time to merge than a new one. Hive does not know what an open issue waited for back then, so the open bands show no change of their own.
 - **Copy link** copies the address of the chart with its filters. **Download SVG** saves the picture with counts and category names only: it counts repositories and people and names neither them nor the RFC.
 - Up to five issues are listed instead of drawn. On a narrow screen the same numbers are a list of bars, and **Show as a table** lists them all.

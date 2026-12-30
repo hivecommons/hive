@@ -1,1 +1,0 @@
-- A relay started with `hivectl relay start` now runs in the computer's time zone instead of UTC, as the Justfile launcher does; a `TZ` you set wins, and an unfindable or unusable zone still starts the relay (#28648).
