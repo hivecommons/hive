@@ -68,6 +68,39 @@ func SetReviewerLaneFarmClaimed(claimed func(repo string, number int) bool) {
 	reviewerLaneFarmClaimed.Store(&claimed)
 }
 
+// reviewerLaneRepoLevel reports the ACMM level in force for a repository
+// (Config.EffectiveACMMLevelForRepo — the hive's level, lowered by a repo
+// policy). Nil until the boot installs it, so tests and a stripped binary see
+// no held repositories and keep the lane's previous behavior. A repository
+// held below the lane's minimum level is not adjudicated at all, and one held
+// below the close-authority level is adjudicated without close authority
+// (hivecommons/hive#28677): the relays gate every other write at the
+// repository's own level, and the lane must not be the one place that
+// ignores it.
+var reviewerLaneRepoLevel atomic.Pointer[func(repo string) int]
+
+// SetReviewerLaneRepoLevel installs (or, with nil, removes) the resolver that
+// tells the lane the ACMM level in force for a repository. The resolver is
+// read on every call, so a config reload takes effect without a restart.
+func SetReviewerLaneRepoLevel(fn func(repo string) int) {
+	if fn == nil {
+		reviewerLaneRepoLevel.Store(nil)
+		return
+	}
+	reviewerLaneRepoLevel.Store(&fn)
+}
+
+// reviewerLaneRepoLevelFor is the level in force for repo, 0 when no resolver
+// is installed or it names none. 0 means "not held": every consumer fails
+// toward the lane's previous, hive-level behavior.
+func reviewerLaneRepoLevelFor(repo string) int {
+	fnp := reviewerLaneRepoLevel.Load()
+	if fnp == nil || *fnp == nil {
+		return 0
+	}
+	return (*fnp)(repo)
+}
+
 // ErrReviewerLaneNotWritten reports that the hive's work file does not exist
 // yet. It lives on the container's own filesystem and is written at the end of
 // the merge-eligibility pass, so it is absent from every restart until the

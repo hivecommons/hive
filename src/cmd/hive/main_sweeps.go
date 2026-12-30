@@ -830,7 +830,10 @@ func deliverReEngagement(
 	if kicker == nil {
 		return false
 	}
-	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.ACMMLevelOrZero(), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
+	// The repository's own level decides the hold (hivecommons/hive#28677): a
+	// repository held below the hive's level is written at that level, so a PR
+	// there is held as it would be if the whole hive ran at it.
+	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.EffectiveACMMLevelForRepo(o.Repo), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
 	kick := redPRFixKickFor(o, fixer != redPRFixOwner(o.Agent), cfg.AgentPushBlocked(redPRFixOwner(o.Agent)), held)
 	if err := kicker.Kick(fixer, kick); err != nil {
 		if logger != nil {
@@ -885,7 +888,10 @@ func deliverDiagnosedFix(
 	if fixer == "" {
 		return
 	}
-	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.ACMMLevelOrZero(), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
+	// The repository's own level decides the hold (hivecommons/hive#28677): a
+	// repository held below the hive's level is written at that level, so a PR
+	// there is held as it would be if the whole hive ran at it.
+	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.EffectiveACMMLevelForRepo(o.Repo), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
 	kick := redPRFixKickFor(o, fixer != redPRFixOwner(o.Agent), cfg.AgentPushBlocked(redPRFixOwner(o.Agent)), held) +
 		diagnosedFixKickSection(note)
 	if err := kicker.Kick(fixer, kick); err != nil {
