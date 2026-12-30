@@ -253,10 +253,12 @@ applied `hive/stuck` or the park label, when a person has since given a `/hive`
 command (the command decides), or while a security flag or an unsettled
 supersession holds the pull request. A `hold` is never removed.
 
-A stale draft of the hive's own that the lane will offer to no worker again on
-this head (its turns are spent, or a worker found it cannot move it), and a
-waiting contributor pull request whose adoption the engine holds, also read
-stuck, with that reason, without going through the adjudicator. This is only how
+A stale draft of the hive's own whose turns are spent, or that a worker found
+it cannot move (with the [retries](simple-workflow.md#a-pull-request-workers-cannot-move-is-retried-not-asked-about)
+on, offered to workers again after a pause; with them off, offered to no worker
+again on this head), and a waiting contributor pull request whose adoption the
+engine holds, also read stuck, with that reason, without going through the
+adjudicator. This is only how
 the row reads
 ([hivecommons/hive#27710](https://github.com/hivecommons/hive/issues/27710)):
 no `hive/stuck` label and no notification. It is counted as **Stuck** and ends
@@ -386,10 +388,12 @@ draft under a person's login (an owner's account, a maintainer's relay) is its
 author's: it waits for the author. Another contributor's relay draft follows the
 takeover clock; no takeover runs by itself on a person's own draft, or on one
 under an owner's or authorized user's login, so its row names no time (except
-where the repository opted into the person takeover timer). A hive draft that
-the lane will offer to no worker again on this head reads "stuck", with the
-lane's reason; so does a row on offer past its limit that no relay can be
-handed, with that reason.
+where the repository opted into the person takeover timer). A hive draft the
+lane is not offering to a worker on this head reads "stuck", with the lane's
+reason — where its turns are spent and the
+[retries](simple-workflow.md#a-pull-request-workers-cannot-move-is-retried-not-asked-about)
+are on, only until the pause ends and it is offered again; so does a row on
+offer past its limit that no relay can be handed, with that reason.
 
 The hive withholds the decision and its buttons when it cannot refresh a fact
 within its [age limit](dashboard-sections/activity-monitor.md#payload-freshness-and-stage-engine-reference).
