@@ -115,10 +115,12 @@
       _configWarming.set(url, read);
     }
     // configWarmAnswer gives an open the read the pointer started, or null
-    // when there is none to use. `signal` ends the wait like any other load.
+    // when there is none to use. `signal` ends the wait like any other load:
+    // the race rejects on abort — an Error is never resolved — so the
+    // caller's catch, not its `if (!data)`, sees the ended wait.
     async function configWarmAnswer(url, signal) {
       const read = _configWarming.get(url);
-      if (read) return Promise.race([read, new Promise((_, stop) => signal.addEventListener('abort', () => stop(new Error('aborted'))))]);
+      if (read) return Promise.race([read, new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))))]);
       const have = _configKnown.get(url);
       return have && have.warm && Date.now() - have.at < CONFIG_WARM_FRESH_MS ? JSON.parse(have.text) : null;
     }

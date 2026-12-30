@@ -222,6 +222,34 @@ test('reaching the Settings button starts the read, and opening does not repeat 
   assert.equal(q.body.children[0].inert, false);
 });
 
+test('the load timeout during a pointer-started read is an error, not data', async () => {
+  const p = page();
+  p.hover(); // the read the pointer started is on its way, unanswered
+  p.open(); // the open joins it
+  await tick();
+  assert.deepEqual(p.urls(), [CONFIG]);
+  for (const fire of p.timers.splice(0)) fire(); // the 12-second load timeout fires
+  await tick();
+  // The ended wait rejects, so the catch runs: the #7417 timeout message is
+  // drawn, and the abort is never mistaken for loaded settings.
+  assert.equal(p.run('_configState.loadError'), 'error');
+  assert.match(p.run('_configState.loadErrorDetail'), /timed out/);
+  assert.match(p.body.innerHTML, /load error/);
+  assert.equal(p.run('[..._configKnown.keys()].length'), 0); // no '{}' kept as settings
+});
+
+test('a dialog closed mid-wait draws no error and keeps nothing', async () => {
+  const p = page();
+  p.hover();
+  p.open(); // waiting on the read the pointer started
+  await tick();
+  p.run('closeConfigDialog()'); // ends the wait the open joined
+  await tick();
+  assert.ok(!p.run('_configState.loadError'));
+  assert.doesNotMatch(p.body.innerHTML, /load error/);
+  assert.equal(p.run('[..._configKnown.keys()].length'), 0);
+});
+
 test('the feedback dialog reads the version once', () => {
   const body = fn('feedback', 'collectFeedbackDiagnostics');
   assert.equal(body.match(/fetch\('\/api\/version'\)/g).length, 1);
