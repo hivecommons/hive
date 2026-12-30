@@ -1,1 +1,0 @@
-- Extend wire-contract ratchet to /tmp/.hive-* and /var/run/hive*; share the token-cache writer (#28784)
