@@ -417,6 +417,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.finishedParentWhy, _ = github.FinishedParentWaits(qualifyRepo(repoName), issue.Number)
 		}
 		it.ClaimReference = issue.ClaimContext != nil && !issue.ClaimContext.MergedPR && issue.ClaimContext.Reference && issue.ClaimContext.Decision != github.ClaimDecisionReleasedRedStalePR
+		if cc := issue.ClaimContext; cc != nil && cc.MergedPR && cc.PRNumber > 0 {
+			it.mergedCover = github.BlockedRef{Repo: cc.PRRepo, Number: cc.PRNumber}.From(qualifyRepo(issue.Repo))
+		}
 		// The verify-once kick's single verification (cmd/hive/verifyonce.go):
 		// while no agent claim postdates the covering merge the hive can still
 		// verify a likely-done issue, so its row waits instead of asking

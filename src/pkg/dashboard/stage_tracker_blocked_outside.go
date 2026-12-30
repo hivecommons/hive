@@ -49,7 +49,7 @@ func stageTrackerBlockedOutside(it *StageTrackerItem, body, filterReason string)
 	if r := strings.TrimSpace(reason); r != "" {
 		clause += ": " + r
 	}
-	if _, recheck, marked := github.ParseBlockedOutsideEventMarker(body); marked && !recheck.IsZero() {
+	if _, recheck, marked := github.ParseBlockedOutsideEventMarker(body); marked && !recheck.IsZero() && !strings.Contains(clause, "the hive checks again on") {
 		clause += " — re-checked " + recheck.UTC().Format("2006-01-02")
 	}
 	if it.Stage == 0 {

@@ -483,6 +483,10 @@
       // of the five decisions (below), or a plain "Waiting for you". A row
       // the hive is handling has none (hivecommons/hive#27691).
       if (state.outcome && state.outcome.state === 'waiting-for-you' && state.outcome.line) return `<p class="ham-simple-why">${esc(state.outcome.line)}</p>`;
+      // An Open issue nobody is asked about says what it waits for: nothing
+      // else on the row does (stage_tracker_open_wait.go). A held or blocked one
+      // says it beside its marker.
+      if (state.stage === 'Open' && !state.needs_decision && !state.marker && !state.checking && !state.answer && state.why) return `<p class="ham-simple-why">${stageTrackerSimpleRefsHtml(state.why, subject)}</p>`;
       // A reason to act and its buttons come together or not at all.
       if (!state.needs_decision || state.marker || state.answer || !state.why) return '';
       // A row that names somebody else says why it does, then the reason.
