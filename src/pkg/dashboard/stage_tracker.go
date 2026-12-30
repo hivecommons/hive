@@ -915,7 +915,9 @@ type StageTrackerItem struct {
 	linkedIssueNotPlanned bool
 	// reviewAnswered is true when a person's recorded decision stands on this
 	// head after the review verdict that asked it (the same ledger ownership
-	// reads). Unexported: stageTrackerReviewDecisionAnsweredHere reads it so
+	// reads), or when the accepted approver's GitHub Approve review on this
+	// head came after that verdict (githubApprovalAnswers,
+	// hivecommons/hive#28611). Unexported: stageTrackerReviewDecisionAnsweredHere reads it so
 	// an answered question is not asked again.
 	reviewAnswered bool
 	// ciReportingStalled is the your-turn decision's instruction for a PR

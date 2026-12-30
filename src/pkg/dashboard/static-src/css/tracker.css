@@ -1899,6 +1899,12 @@
        security sign-off (hivecommons/hive#27631). */
     .ham-simple-security { flex: 0 0 auto; display: inline-flex; align-items: center; margin-left: var(--ham-chevron-mark-gap); }
     .ham-simple-why { position: relative; min-width: 0; margin: 0; font-size: var(--fs-xs); line-height: 1.3; color: var(--text); overflow-wrap: anywhere; }
+    /* The "Why you" line of a row that asks is the warning yellow each skin
+       sets (hivecommons/hive#28611); its links take the same color and keep
+       an underline so they still read as links. The other lines that share
+       .ham-simple-why stay --text. */
+    .ham-simple-why-you { color: var(--status-warn); }
+    .ham-simple-why-you .ham-ref { color: inherit; text-decoration: underline; }
     .ham-pr-group-issue > .ham-simple-why { order: 2; flex: 1 1 100%; }
     .ham-simple-detail { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: var(--line-width) solid var(--line-subtle); }
     .ham-simple-facts { margin: 0 0 var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }

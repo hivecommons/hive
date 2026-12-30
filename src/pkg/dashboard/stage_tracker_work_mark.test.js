@@ -320,7 +320,7 @@ test('a blocked row says why with the numbers as links: beside a plain marker, o
   // hivecommons/hive#27631: an ask never puts its reason between the pill and
   // the buttons; it is the row's "Why you" line, like every other ask.
   assert.ok(!html({ needs_decision: true }).includes('ham-simple-answer'));
-  assert.match(ctx.stageTrackerSimpleWhyHtml(item, blocked({ needs_decision: true })), new RegExp('^<p class="ham-simple-why"[^>]*>Why you: ' + links.source + '<\\/p>$'));
+  assert.match(ctx.stageTrackerSimpleWhyHtml(item, blocked({ needs_decision: true })), new RegExp('^<p class="ham-simple-why ham-simple-why-you"[^>]*>Why you: ' + links.source + '<\\/p>$'));
   // A step only the owner can take offers no "Let hive decide".
   assert.ok(html({ needs_decision: true }).includes('data-ham-act="decide:delegate"'));
   assert.ok(!html({ needs_decision: true, no_delegate: true }).includes('data-ham-act='));

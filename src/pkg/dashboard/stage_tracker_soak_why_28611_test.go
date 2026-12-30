@@ -1,0 +1,90 @@
+package dashboard
+
+import (
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/github/automerge"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+// hivecommons/hive#28611 part 2: a 095 record with no soak clock is still
+// soaking. The merge gate tells a clock that ran out (soak_over) from no clock
+// at all, and the Simple row says "Soaking" unless the soak is known to be
+// over.
+func TestStageTrackerSoakWithoutClock28611(t *testing.T) {
+	now := time.Date(2026, 12, 30, 13, 43, 0, 0, time.UTC)
+	idle := automerge.SweepState{}
+	noClock := stagelabels.Record{Stage: stagelabels.PreMergeSoak, Reason: "reviewer-verdict:requires_human:human-approved@Danathar", LastSeen: now.Add(-time.Minute)}
+	mg := stageTrackerMergeGate("projectbluefin/documentation", 2070, stagelabels.PreMergeSoak, noClock, true, idle, now)
+	if mg == nil || mg.State != MergeGateStateSoaking || mg.SoakUntil != nil || mg.SoakRemainingSeconds != 0 || mg.SoakOver {
+		t.Fatalf("095 with no clock: %+v, want soaking with no time and not over", mg)
+	}
+	over := noClock
+	over.SoakHead, over.SoakStartedAt, over.SoakWindowSeconds = "f04c0c9b", now.Add(-time.Hour), 30*60
+	if mg = stageTrackerMergeGate("projectbluefin/documentation", 2070, stagelabels.PreMergeSoak, over, true, idle, now); mg == nil || !mg.SoakOver || mg.SoakUntil != nil {
+		t.Fatalf("095 whose clock ran out: %+v, want soak_over", mg)
+	}
+	running := over
+	running.SoakStartedAt = now.Add(-10 * time.Minute)
+	if mg = stageTrackerMergeGate("projectbluefin/documentation", 2070, stagelabels.PreMergeSoak, running, true, idle, now); mg == nil || mg.SoakOver || mg.SoakRemainingSeconds != 20*60 {
+		t.Fatalf("095 soaking with 20m left: %+v", mg)
+	}
+
+	var src strings.Builder
+	for _, f := range []string{"static-src/js/tracker-words-core.js", "static-src/js/tracker-words-stage.js", "static-src/js/tracker-row-simple.js"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src.Write(b)
+		src.WriteString("\n")
+	}
+	runNodeScript(t, src.String()+`
+const assert = require('assert');
+const merge = { stage: 'Merge queue', fact: '' };
+assert.strictEqual(stageTrackerSimpleWords(merge, { stage: 95, merge_gate: { state: 'soaking' } }, 0), 'Soaking', 'no clock: still soaking');
+assert.strictEqual(stageTrackerSimpleWords(merge, { stage: 95, merge_gate: { state: 'soaking', soak_remaining_seconds: 600 } }, 0), 'Soaking · 10m left');
+assert.strictEqual(stageTrackerSimpleWords(merge, { stage: 95, merge_gate: { state: 'soaking', soak_over: true } }, 2), 'Merge queue · 2nd', 'a soak that is over leaves the row its place');
+`)
+}
+
+// hivecommons/hive#28611 part 3: the "Why you" line is the warning yellow
+// each skin sets, its links still read as links, and the other lines that
+// share .ham-simple-why keep their color.
+func TestStageTrackerWhyYouIsYellow28611(t *testing.T) {
+	css, err := os.ReadFile("static-src/css/tracker.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`\.ham-simple-why-you \{ color: var\(--status-warn\); \}`).Match(css) {
+		t.Fatal("tracker.css: .ham-simple-why-you must use var(--status-warn)")
+	}
+	if !regexp.MustCompile(`\.ham-simple-why-you \.ham-ref \{[^}]*text-decoration: underline;`).Match(css) {
+		t.Fatal("tracker.css: links in the Why you line must keep an underline")
+	}
+	if !regexp.MustCompile(`\.ham-simple-why \{[^}]*color: var\(--text\);`).Match(css) {
+		t.Fatal("tracker.css: the shared .ham-simple-why lines must keep --text")
+	}
+	src, err := os.ReadFile("static-src/js/tracker-row-simple.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runNodeScript(t, `
+const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const stageTrackerRefOf = it => it.repo + '#' + it.number;
+global.window = { _hiveGitHubLogin: 'ann' };
+`+string(src)+`
+const assert = require('assert');
+const pr = { kind: 'pr', repo: 'acme/api', number: 7, url: 'https://github.com/acme/api/pull/7' };
+const ask = extra => Object.assign({ stage: 'Review', fact: 'passed', needs_decision: true, approve: 'decide:approve', why: 'A security flag stands on this pull request: it needs your security sign-off. See #5.' }, extra);
+const classes = html => [...html.matchAll(/<p class="([^"]*)"/g)].map(m => m[1]);
+assert.deepStrictEqual(classes(stageTrackerSimpleWhyHtml(pr, ask())), ['ham-simple-why ham-simple-why-you']);
+assert.deepStrictEqual(classes(stageTrackerSimpleWhyHtml(pr, ask({ facts: 'CI green.' }))), ['ham-simple-why ham-simple-why-you', 'ham-simple-why'], 'the facts line under it keeps its color');
+assert.deepStrictEqual(classes(stageTrackerSimpleWhyHtml(pr, ask({ waits_for: 'sam' }))), ['ham-simple-why'], 'a row that waits for somebody else keeps its color');
+assert.ok(stageTrackerSimpleWhyHtml(pr, ask()).includes('<a class="ham-ref" href="https://github.com/acme/api/issues/5"'), 'links stay links');
+`)
+}

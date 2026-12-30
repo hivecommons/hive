@@ -63,6 +63,12 @@ type StageTrackerMergeGate struct {
 	// SoakUntil / SoakRemainingSeconds: the soak window's end, at 095.
 	SoakUntil            *time.Time `json:"soak_until,omitempty"`
 	SoakRemainingSeconds int64      `json:"soak_remaining_seconds,omitempty"`
+	// SoakOver is true at 095 when the record's soak clock is known and has
+	// run out. A soak with no clock at all (no SoakUntil, no SoakOver) is
+	// still a soak whose time left the hive does not know: the Simple row
+	// says "Soaking" either way and drops the word only when this is set
+	// (hivecommons/hive#28611).
+	SoakOver bool `json:"soak_over,omitempty"`
 	// MergingSince is when the hive issued the merge call (state merging
 	// from a live attempt, hivecommons/hive#15245); MergePath names the
 	// caller (sweep, dashboard, relay, forge). The SPA holds the row on
@@ -163,6 +169,8 @@ func stageTrackerMergeGate(repo string, number int, stage stagelabels.Stage, rec
 			mg.SoakRemainingSeconds = int64(left / time.Second)
 			until := now.Add(left)
 			mg.SoakUntil = &until
+		} else if _, known := stageTrackerSoakUntil(rec); known {
+			mg.SoakOver = true
 		}
 	}
 	if sweep.OnPR(repo, number) {
@@ -273,7 +281,7 @@ func stageTrackerMergeGateAttempt(mg *StageTrackerMergeGate, a github.MergeAttem
 		mg.State = MergeGateStateMerging
 		mg.MergingSince = &since
 		mg.MergePath = a.Path
-		mg.SoakUntil, mg.SoakRemainingSeconds, mg.NextSweepAt = nil, 0, nil
+		mg.SoakUntil, mg.SoakRemainingSeconds, mg.SoakOver, mg.NextSweepAt = nil, 0, false, nil
 	case stageTrackerMergeAttemptStale(a, head, stage, rec, hasRec):
 		mg.PriorHeadMergeFailed = a.Error
 		mg.PriorHeadMergeFailedKind, mg.PriorHeadMergeFailedText, _ = stageTrackerMergeRefusal(a.Error)
