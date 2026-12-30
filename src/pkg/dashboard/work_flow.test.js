@@ -302,7 +302,7 @@ const vm = require('node:vm');
 // gets new nodes for its bands, as in a browser, so a test can tell them from
 // the old ones. Given `scrolled`, the page also has a place and a size: the box
 // below the chart is the only part that gives, a scroll past the page's end is
-// pulled back, as in a browser, and the chart's place on the screen is that
+// pulled back as soon as any size is read, as in a browser, and the chart's place on the screen is that
 // box's to hold.
 function livePage(hours, scrolled) {
   const listeners = {}, writes = { card: 0 };
@@ -322,7 +322,7 @@ function livePage(hours, scrolled) {
     slot = v.includes('data-wtw-detail') ? make({}) : null; items = v.includes('data-wtw-items') ? make({}) : null;
     if (scrolled) {
       if (slot) slot.getBoundingClientRect = () => { held(); return { top: SLOT_AT - scroller.scrollTop, left: 0, right: 0 }; };
-      if (items) Object.defineProperty(items, 'offsetHeight', { get: tall });
+      if (items) Object.defineProperty(items, 'offsetHeight', { get() { held(); return tall(); } });
     }
   } });
   card.parentElement = scrolled ? scroller : null;
@@ -418,11 +418,10 @@ test('a list that goes away at the bottom of the page leaves the chart standing'
 
   page.click(page.band(tall));                      // the tall list comes back
   await tick();
-  assert.equal(page.items().style.minHeight, '', 'a list at least as tall as the pad drops it');
   assert.equal(page.place(), stood);
 
   page.click(page.band(tall));                      // and goes away again
-  assert.equal(page.items().style.minHeight, pad, 'the pad is back');
+  assert.equal(page.items().style.minHeight, pad, 'the pad holds the page again');
   assert.equal(page.place(), stood);
   crossed();
   assert.equal(page.items().style.minHeight, pad, 'pointing at the lanes keeps it again');

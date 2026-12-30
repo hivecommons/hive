@@ -687,13 +687,13 @@
     var el = card(), box = el && el.querySelector('[data-wtw-items]'), band = listed();
     if (!box) return;
     // steady() pads this box when a change would otherwise pull the page out
-    // from under a scroll at its end. The pad outlives the words in the box —
-    // every crossing of a lane lands here through mark() — and is dropped only
-    // when the list alone is at least as tall, which is when it cannot matter.
-    var pad = parseFloat(box.style.minHeight) || 0;
-    if (pad) box.style.minHeight = '';
+    // from under a scroll at its end, and every crossing of a lane lands here
+    // through mark(). The pad stays on while the list is drawn and measured: to
+    // read a height without it makes the browser pull the scroll back at once.
+    // It goes when the list alone is taller.
     fillItems(box, band);
-    if (pad && box.offsetHeight < pad) box.style.minHeight = pad + 'px';
+    var pad = parseFloat(box.style.minHeight) || 0;
+    if (pad && box.offsetHeight > pad) box.style.minHeight = '';
   }
   function fillItems(box, band) {
     if (!band) { put(box, ''); return; }
