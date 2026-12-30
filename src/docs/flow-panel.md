@@ -45,7 +45,7 @@ One line counts what is not moving, by reason, such as:
 > Not moving: 9 ready but not merging, oldest 2 h. 4 conflicts. 2 failed checks. 1 AI credit line.
 
 Each number opens the activity monitor on the rows behind it, up to 50 of them; a number can count more rows than it names.
-There are no action buttons: the hive's own paths fix every reason, so a number that stays up says one of those paths is failing.
+These numbers are not action buttons: the hive's own paths fix every reason, so a number that stays up says one of those paths is failing.
 
 | Reason | What it means | The hive's own path |
 |---|---|---|
@@ -70,7 +70,7 @@ What is not known is said as unknown, never as up to date, and while upgrades ar
 The count is built in the background, so the first reading after a new target may say unknown.
 The card measures against the same target, and with the same published-image rule, as the version chip at the top of the dashboard, so the two never disagree; a target whose image is not published yet counts as unknown, not as behind.
 
-**Request upgrade** waits for the least time between two requests, six hours by default, because every restart makes the readings unreliable for about 20 minutes.
+**Request upgrade** waits until the last upgrade that landed is at least six hours old — a fixed window the panel is built with, not a setting — because every restart makes the readings unreliable for about 20 minutes.
 It is the panel's one suggestion: it never shows while the sentence names another problem, and pressing it asks `POST /api/self-upgrade`, the same endpoint the version menu's upgrade uses.
 
 ## Targets
@@ -102,7 +102,7 @@ governor:
 Once you set a target, [the auto-balancer](agent-configuration.md#the-deterministic-auto-balancer)'s own alert stays silent, so there is one adviser.
 
 The panel saves through `PUT /api/config/governor/flow-balance` with any of `enabled`, `targets` and `average_since`.
-Its numbers are the `flow.control` block of `GET /api/stage-tracker`.
+Its numbers are the `flow.control` block of `GET /api/stage-tracker`, whose field-level shape is in [the API reference](api-reference/dashboard-misc.md).
 
 ## How the advice is made
 

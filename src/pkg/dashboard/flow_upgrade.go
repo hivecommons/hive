@@ -255,7 +255,8 @@ func (s *Server) flowFixesBehind(from, to string, now time.Time) *int {
 // counts its fixed and security entries. It reuses the release-notes builder
 // (api_version_release_notes.go), so the panel and the version chip read the
 // same gap; a target given as a SHA is untagged there, so the changelog.d
-// fragments not yet in a release are included.
+// fragments not yet in a release are included. A gap the builder truncated is
+// an undercount, so it is unknown too: the panel never guesses a number.
 func (s *Server) fetchFlowFixesBehind(from, to string) *int {
 	if s.deps == nil || s.deps.Ctx == nil || shortSHADashboard(from) == "" || shortSHADashboard(to) == "" {
 		return nil
@@ -266,7 +267,7 @@ func (s *Server) fetchFlowFixesBehind(from, to string) *int {
 		From: releaseNotesFrom{SHA: from},
 		To:   releaseNotesTo{SHA: to, Ref: to},
 	})
-	if resp.Source != "changelog" {
+	if resp.Source != "changelog" || resp.Truncated {
 		return nil
 	}
 	count := func(sec *releasenotes.Section) int {

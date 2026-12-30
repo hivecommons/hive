@@ -742,10 +742,11 @@ type HeartbeatUpgradePolicy struct {
 	NextUpdateAt     string `json:"next_update_at,omitempty"`
 	NextUpdateStatus string `json:"next_update_status,omitempty"`
 	// CooldownSeconds is the per-hive minimum interval between automatic
-	// upgrades for a hub-managed instant hive (#11825); omitted when the
-	// cooldown does not apply or is disabled. NextEligibleAt (RFC3339 UTC) is
-	// when the hive may next auto-upgrade, present only while it is inside
-	// that cooldown.
+	// upgrades for a hub-managed instant hive (#11825) — and an interval
+	// hive's own minimum (#28744), relayed on the same field; omitted when
+	// the minimum does not apply or is disabled. NextEligibleAt (RFC3339
+	// UTC) is when the hive may next auto-upgrade, present only while it is
+	// inside that minimum.
 	CooldownSeconds int    `json:"cooldown_seconds,omitempty"`
 	NextEligibleAt  string `json:"next_eligible_at,omitempty"`
 	// ScheduledHoldReason is why the hub did not apply this hub-managed

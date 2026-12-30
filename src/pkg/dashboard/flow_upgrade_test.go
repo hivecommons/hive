@@ -2,16 +2,19 @@ package dashboard
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/autobalance"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
+	"github.com/hivecommons/hive/pkg/releasenotes"
 )
 
 // The Flow panel's upgrade card (hivecommons/hive#28744): the state machine,
@@ -166,6 +169,34 @@ func TestFetchFlowFixesBehindSaysUnknownOnFailure(t *testing.T) {
 	t.Cleanup(func() { newReleaseNotesFetcher = prev })
 	if got := s.fetchFlowFixesBehind("aaaaaaa1111111", "bbbbbbb2222222"); got != nil {
 		t.Fatalf("fixes behind = %v, want nil (an unreadable changelog is unknown, never zero)", got)
+	}
+}
+
+// A gap the release-notes builder truncates is an undercount: presented as a
+// known number it could wrongly hide the button, so it is unknown too.
+func TestFetchFlowFixesBehindSaysUnknownWhenTruncated(t *testing.T) {
+	s, _, _ := flowPanelServer(t)
+	resetReleaseNotesCache()
+	var to strings.Builder
+	to.WriteString("## 2026-10-08 (v5.145.0)\n### Fixed\n")
+	for i := 0; i < releasenotes.DefaultMaxEntries+1; i++ {
+		fmt.Fprintf(&to, "- fix %d (#%d)\n", i, 28000+i)
+	}
+	f := &rnStubFetcher{
+		files: map[string]string{
+			"aaaaaaa1111111:CHANGELOG.md": "## 2026-10-07 (v5.144.0)\n### Added\n- old feature\n",
+			"bbbbbbb2222222:CHANGELOG.md": to.String(),
+		},
+		dirs: map[string][]string{
+			"aaaaaaa1111111:changelog.d": {},
+			"bbbbbbb2222222:changelog.d": {},
+		},
+	}
+	prev := newReleaseNotesFetcher
+	newReleaseNotesFetcher = func(*Server) releaseNotesFetcher { return f }
+	t.Cleanup(func() { newReleaseNotesFetcher = prev })
+	if got := s.fetchFlowFixesBehind("aaaaaaa1111111", "bbbbbbb2222222"); got != nil {
+		t.Fatalf("fixes behind = %v, want nil (a truncated changelog gap is an undercount, never a known number)", got)
 	}
 }
 

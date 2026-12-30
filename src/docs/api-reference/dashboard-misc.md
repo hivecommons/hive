@@ -136,6 +136,26 @@ gives the same answer. `park` is the plain reason the hive parked the
 PR when a person was asked for a decision. The field is absent on a PR whose CI and
 review are settled.
 
+The response also carries `flow.control`, the Flow panel's reading
+([flow-panel.md](../flow-panel.md)): `{enabled, say, targets, targets_in_force,
+by_producers, by_people, by_unknown, stages, not_moving, open_series?,
+merged_recent, recent_minutes, merged_hour, merged_average, average_since?,
+advice?, upgrade?}`. `say` is the panel's one sentence; `advice` is absent while
+the owner switched the advice off. `upgrade`
+([#28744](https://github.com/hivecommons/hive/issues/28744)) is the running
+build against its target, `{state, commits_behind?, fixes_behind?,
+last_upgrade_at?, request?}`: `state` is one of the auto-update states
+(`behind`, `up_to_date`, `unknown`, `paused`, `retrying`, `failed`, `disabled`)
+or `upgrading` while a roll is under way; `commits_behind` and `fixes_behind`
+(the changes in the gap that carry a `fixed` or `security` changelog fragment)
+are absent when not known and never read as zero; `last_upgrade_at` (RFC3339)
+is when an upgrade last landed, absent when none is recorded; `request` is true
+only when the panel's one Request upgrade button may show — the sentence names
+no other problem, undeployed fixes are known, and the last upgrade is at least
+six hours old — and the owner check stays on `POST /api/self-upgrade`. The
+reading is rebuilt at most once a minute, so the block is stable between
+refreshes.
+
 | Method | Path | Auth | Purpose | Source |
 |---|---|---|---|---|
 | `GET` | `/api/audit` | Read-write role | Audit Log — `{"entries": [...]}` envelope, newest first, capped at 200; response shape and the serve-time `user_name` field in [audit-log.md](../audit-log.md#get-apiaudit) | `pkg/dashboard/api.go:83` |
