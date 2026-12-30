@@ -2393,7 +2393,11 @@ type IssueCluster struct {
 	Issues []Issue `json:"issues"`
 }
 
-var HoldLabels = []string{"hold", "on-hold", "hold/review"}
+// HoldLabels is the merge-hold set behind HasHoldLabel. The vocabulary is owned
+// by pkg/stagelabels (hivecommons/hive#28607).
+//
+// Deprecated: use stagelabels.MergeHoldLabels.
+var HoldLabels = stagelabels.MergeHoldLabels
 
 var PermanentExemptLabels = []string{"do-not-merge"}
 

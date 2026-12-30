@@ -149,7 +149,7 @@ manual hold; `hive/<hive-id>` records provenance only.
   It never closes or edits anyone else's items.
 - Redteam ([red-team agent](redteam.md)) is opt-in: paused in every mode, and
   refused every repository until its `repos:` scope names the one holding the
-  `ioscan` red-team corpus. It adds measured attack cases there in
+  `ioscan` red-team corpus. It adds measured attack cases and offline regression tests there in
   `hold`-labelled PRs and never posts attack text anywhere else.
 
 Per-repo opt-in `auto_merge.queue_on_approve_and_unhold` (off by default) lets a person finish an agent PR in one step: when one trusted merger both submits an APPROVED review on an agent PR's current head and removes its level `hold`, Hive queues the PR for auto-merge on green CI exactly as the dashboard's queue button does. Nothing else counts as consent, and the self-merge floor stays at L6. See [hive-merge.md](hive-merge.md#one-human-step-at-l5-approve-and-unhold).

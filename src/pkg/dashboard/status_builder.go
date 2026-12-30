@@ -1687,8 +1687,8 @@ func buildMissingRuntimeAgent(name string, agentCfg config.AgentConfig, cfg *con
 	}
 }
 
-// agentStatsDataDir is where per-agent stats.json files live. A variable so
-// tests can point the readers at a temp dir.
+// agentStatsDataDir is where per-agent files (stats.json, restrictions.conf)
+// live. A variable so tests can point the readers and writers at a temp dir.
 var agentStatsDataDir = "/data/agents"
 
 func agentStatsPath(name string) string {

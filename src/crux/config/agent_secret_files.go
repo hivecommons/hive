@@ -2,20 +2,72 @@ package config
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"path/filepath"
 	"strings"
-
-	"github.com/hivecommons/hive/crux/keystore"
+	"sync"
 )
 
-// readSecretFile reads a key file through the keystore (hive#18214): a file
-// sealed at rest is opened, a legacy plaintext file is passed through, and a
-// plaintext file under the writable secrets dir is re-sealed on read once a
-// provider is active. Every ResolveAPIKey in this package reads through it so
-// no key file is ever read raw.
-func readSecretFile(path string) ([]byte, error) {
-	return keystore.ReadFile(context.Background(), path)
+var (
+	// secretFileReaderMu guards secretFileReader, which is installed once at
+	// process start and read on every key resolution.
+	secretFileReaderMu sync.RWMutex
+	// secretFileReader reads a key file for this package. It is nil until the
+	// host installs the keystore reader through SetSecretFileReader; nil is
+	// the fail-closed default, so a process that never wired the reader can
+	// never read a key file raw.
+	secretFileReader func(ctx context.Context, path string) ([]byte, error)
+)
+
+// SetSecretFileReader installs the function every secret-file read in this
+// package goes through, returning a function that restores the previous
+// reader. Production installs keystore.ReadFile at process start — from
+// crux/agent's wiring init (agent/secret_file_reader.go), the same place the
+// other cross-package hooks are plugged in. This package cannot install it
+// itself: config is the stdlib-only leaf (docs/MODULE.md, enforced by
+// import_gate_test.go), so it must not import crux/keystore (crux#550).
+// Passing nil uninstalls it.
+func SetSecretFileReader(fn func(ctx context.Context, path string) ([]byte, error)) func() {
+	secretFileReaderMu.Lock()
+	prev := secretFileReader
+	secretFileReader = fn
+	secretFileReaderMu.Unlock()
+	return func() { SetSecretFileReader(prev) }
 }
+
+// readSecretFile reads a key file through the installed reader (hive#18214):
+// a file sealed at rest is opened, a legacy plaintext file is passed through,
+// and a plaintext file under the writable secrets dir is re-sealed on read
+// once a provider is active. Every ResolveAPIKey in this package reads
+// through it so no key file is ever read raw. With no reader installed — a
+// process that linked config without the agent wiring — it refuses rather
+// than fall back to a raw read, and says so once per process.
+func readSecretFile(path string) ([]byte, error) {
+	secretFileReaderMu.RLock()
+	fn := secretFileReader
+	secretFileReaderMu.RUnlock()
+	if fn == nil {
+		warnNoSecretFileReaderOnce(path)
+		return nil, fmt.Errorf("secret file %s: no secret-file reader is installed; the process must wire crux/keystore's reader through config.SetSecretFileReader (config is the stdlib-only leaf and cannot import it) rather than read the key file raw", path)
+	}
+	return fn(context.Background(), path)
+}
+
+// warnNoSecretFileReaderOnce surfaces the unwired reader once per process:
+// the resolution paths treat a failed read as "no key configured", which
+// would otherwise hide the missing wiring behind every gateway quietly going
+// keyless. Never logs key material (none was read).
+func warnNoSecretFileReaderOnce(path string) {
+	if _, loaded := noReaderWarned.LoadOrStore(path, struct{}{}); loaded {
+		return
+	}
+	slog.Warn("secret-file read refused: no secret-file reader is installed; key resolution sees no key",
+		"path", path,
+		"remedy", "the process must install crux/keystore's reader through config.SetSecretFileReader (crux/agent's wiring init does this for every crux binary)")
+}
+
+var noReaderWarned sync.Map
 
 // ResolveAPIKey returns this gateway's key value, preferring the env var when
 // set and falling back to the file. Returns "" when neither yields a value

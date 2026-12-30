@@ -39,9 +39,14 @@ func GatewayTLSConfig(cert tls.Certificate, clientCAs *x509.CertPool) *tls.Confi
 // equal to want. A plain-HTTP request, a connection without a client
 // certificate, or any other identity is refused.
 //
-// Substrate v1.0 does not yet originate the upstream leg with the gateway's
-// SVID, so turning this on refuses every request until a release does; that
-// is the point of keeping it behind a flag.
+// Neither Substrate v1.0 nor v1.1 originates the upstream leg with the
+// gateway's own SVID, so turning this on refuses every request until a
+// release does; that is the point of keeping it behind a flag. v1.1 can
+// present a client certificate on https rules (substrate#4324), but that
+// certificate is the actor's, minted per actor UID and bound to the actor
+// JWT on the same rule — a different identity than the atenet-egress SVID
+// this check requires; see #26155 for whether the broker should grow a
+// separate check for it.
 func CheckGatewaySVID(state *tls.ConnectionState, want string) error {
 	if want == "" {
 		return fmt.Errorf("%w: no expected SPIFFE ID configured", ErrGatewayIdentity)

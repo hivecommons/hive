@@ -14,6 +14,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/dupsweep"
 	"github.com/hivecommons/hive/pkg/prstatus"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/writeback"
 )
 
@@ -579,7 +580,7 @@ func (c *Client) unmergeableLabelReason(pr *gh.PullRequest) string {
 
 func (c *Client) isUnmergeableLabel(name string) bool {
 	lower := strings.ToLower(name)
-	return lower == "do-not-merge" || strings.HasPrefix(lower, "hive-pause/") ||
+	return lower == stagelabels.DoNotMergeLabel || strings.HasPrefix(lower, "hive-pause/") ||
 		lower == "stage/stalled" || lower == "needs-rebase" || c.isHeld([]string{name})
 }
 
