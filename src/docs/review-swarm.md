@@ -277,7 +277,7 @@ review:
   require_approval: true
   fan_out: true
   max_parallel_reviews: 5
-  reviewer_agents: [reviewer-a, reviewer-b] # optional; otherwise agents with review role/keywords are selected
+  reviewer_agents: [reviewer-a, reviewer-b] # optional; otherwise agents with review role/keywords are selected, never the adjudicator
   # perspectives_source: {owner: my-org, repo: my-repo, path: .hive/review-perspectives.yaml}  # optional; live-link the perspective set, see "Live-linked perspectives"
   fixer_agent: scanner                      # optional; defaults to the PR lane, then scanner
   fixer_fallback_agents: []                  # opt-in ordered fallback lanes, e.g. [fixer, scanner-2]
@@ -602,7 +602,9 @@ An agent is considered review-capable if it is enabled, not paused, and not on-d
    never needs each replica spelled out). When this list is non-empty, only agents on it
    and their replicas qualify; the keyword scan below is skipped entirely.
 2. **Keyword scan** — the string `review` (case-insensitive) appears in any of:
-   the agent's name, `role`, `aliases`, `lane_keywords`, or `detect_keywords`.
+   the agent's name, `role`, `aliases`, `lane_keywords`, or `detect_keywords`. The
+   adjudicator is left out: it carries `role: reviewer` only to reach its own lane
+   ([#28781](https://github.com/hivecommons/hive/issues/28781)). List it to make it review too.
 
 The dashboard security section (the `security` block of `GET /api/config/governor`) exposes a `reviewCapableAgents`
 count, and `GET /api/config/review` carries a `reviewer_candidates` list (name, backend,
@@ -727,7 +729,7 @@ review:
       mem_per_reviewer_mb: 2048
 ```
 
-**Which agent scales.** The backlog the lane is sized against is the review swarm's, so the lane must be an agent the swarm dispatches reviews to: a declared base agent that is enabled, kick-driven, not on-demand, and admitted by [`review.reviewer_agents`](#reviewer-selection) (or, when that list is empty, by the `review` keyword scan). A replica of any other agent could not take one of the waiting PRs. The role alone does not decide it: the L5/L6 packs ship two agents with `role: reviewer`, the swarm's `reviewer` and the escalated-PR `adjudicator`, and with `reviewer_agents: [reviewer]` only the first receives reviews. With `agent` unset the hive picks, in order:
+**Which agent scales.** The backlog the lane is sized against is the review swarm's, so the lane must be an agent the swarm dispatches reviews to: a declared base agent that is enabled, kick-driven, not on-demand, and admitted by [`review.reviewer_agents`](#reviewer-selection) (or, when that list is empty, by the `review` keyword scan). A replica of any other agent could not take one of the waiting PRs. The role alone does not decide it: the L5/L6 packs ship two agents with `role: reviewer`, the swarm's `reviewer` and the escalated-PR `adjudicator`, and the adjudicator receives reviews only when `reviewer_agents` names it. With `agent` unset the hive picks, in order:
 
 1. the first entry of `review.reviewer_agents` that qualifies;
 2. with no reviewer list, the first agent in name order that the keyword scan admits.
