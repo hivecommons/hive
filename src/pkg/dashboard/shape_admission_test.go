@@ -54,13 +54,23 @@ import (
 // builders and the diagnostics collector in feedback.go, so it follows that
 // file's Server-method pattern rather than a subpackage move.
 //
-// baselineRootGoFiles was bumped 1,038 → 1,039 for flow_queue.go (#28887): the
+// baselineRootGoFiles was bumped 1,038 → 1,039 for conn_timing.go
+// (#28863, refs #28839): the connection-level clock behind the request log's
+// queue_ms/accept_ms is plumbing for the root middleware chains that read it
+// (observeRequests in request_log.go, withServerTiming and the Start() hooks
+// in server.go), holds no Server state and exports nothing to a handler, so
+// it follows request_log.go's root middleware pattern rather than a
+// subpackage move.
+//
+// baselineRootGoFiles was bumped 1,039 → 1,040 for flow_queue.go (#28887): the
 // part of the flow history that says what came and went, beside
-// flow_history.go, whose unexported file it extends. No Server method.
+// flow_history.go, whose unexported file it extends. No Server method. The
+// count is measured on the tree after merging v6 (which carried #28863's
+// conn_timing.go bump) into this branch: both files land together here.
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3256
-	baselineRootGoFiles   = 1039
+	baselineRootGoFiles   = 1040
 )
 
 // packageShape is what the walker measures for one package directory.
