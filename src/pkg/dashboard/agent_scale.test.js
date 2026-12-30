@@ -39,7 +39,7 @@ const at = clock => Date.parse('2026-12-30T' + clock + ':00Z') / 1000;
 // An element made from markup. The chart boxes inside it are elements of
 // their own, so a test sees which of the two was touched.
 class El {
-  constructor(src) { this.src = src; this.children = []; this.parent = null; this.attrs = {}; this.boxes = null; this.innerHTML = ''; }
+  constructor(src) { this.src = src; this.children = []; this.parent = null; this.attrs = {}; this.boxes = null; this.innerHTML = ''; this.vars = {}; this.style = { setProperty: (k, v) => { this.vars[k] = v; } }; }
   get firstElementChild() { return this.children[0] || null; }
   get firstChild() { return this.children[0] || null; }
   get nextElementSibling() { return this.parent.children[this.parent.children.indexOf(this) + 1] || null; }
@@ -206,6 +206,7 @@ test('a new history repaints the charts and leaves every row, open or closed, al
   const box = p.box('scanner:alice');
   assert.equal(box.innerHTML, '', 'before the first answer the box is empty');
   assert.match(box.attrs.title, /now 3 \(2 busy\), history not loaded/);
+  assert.equal(box.vars['--oc-scale-name'], '5.6ch', 'the room the name needs, which decides when the chart goes');
 
   p.answer = history([
     { role: 'scanner', login: 'alice', n: [1, 1, 2, 3], busy: [0, 1, 1, 2] },

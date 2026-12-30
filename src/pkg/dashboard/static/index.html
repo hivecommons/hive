@@ -20643,18 +20643,29 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const AGENT_SCALE_WIDTH = 72;
     const AGENT_SCALE_HEIGHT = 14;
     const AGENT_SCALE_HTTP_NOT_FOUND = 404;
-    // The chart's box has its width before there is anything to draw, and gives
-    // way first when the menu is narrow: it shrinks, and below the chart's own
-    // least width the chart wraps out of the clipped box (the one-pixel
-    // ::before is the line it wraps from). Only then does the name wrap.
+    // When the menu is narrow the parts of the line give way in this order:
+    // the chart shrinks to AGENT_SCALE_MIN_WIDTH, the contributor id is cut
+    // with an ellipsis (the person's heading above and the row's hover still
+    // say it), the chart goes, and only then does the agent's name wrap.
+    const AGENT_SCALE_MIN_WIDTH = 40;
+    const AGENT_SCALE_GAPS = 8;
+    // A letter of a name is narrower than the digit CSS counts ch in.
+    const AGENT_SCALE_NAME_CH = 0.8;
+    const AGENT_SCALE_STYLE_ID = 'oc-scale-style';
+    // --oc-scale-name is the length of the agent's name. The box insists on
+    // its least width only where the line has room for that and the name: the
+    // factor turns "room or not" into the whole width or nothing. A chart
+    // that is left with less than its own least width wraps out of the
+    // clipped box (the one-pixel ::before is the line it wraps from).
     // The rules travel with the script because the served page is at its size
     // cap (#23619).
-    const AGENT_SCALE_STYLE_ID = 'oc-scale-style';
     const AGENT_SCALE_CSS = [
       '.oc-nav-headline { display: flex; align-items: center; gap: var(--sp-1); flex: 1; min-width: 0; }',
-      '.oc-nav-headline > .oc-nav-text { flex: 1 1 auto; }',
+      '.oc-nav-headline > .oc-nav-text { display: flex; align-items: baseline; flex: 1 1 auto; }',
+      '.oc-nav-headline .oc-clanker-owner { flex: 0 99999 auto; min-width: 0; margin-left: var(--sp-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
       '.oc-scale-spark { --chart-1: var(--status-ok); --chart-fill-opacity: 0.45; --chart-stroke-w: 1;' +
-        ' display: flex; flex-wrap: wrap; flex: 0 9999 ' + AGENT_SCALE_WIDTH + 'px; min-width: 0;' +
+        ' display: flex; flex-wrap: wrap; flex: 0 99999 ' + AGENT_SCALE_WIDTH + 'px;' +
+        ' min-width: min(' + AGENT_SCALE_MIN_WIDTH + 'px, max(0px, calc((100% - ' + (AGENT_SCALE_MIN_WIDTH + AGENT_SCALE_GAPS) + 'px - var(--oc-scale-name, 0ch)) * 99)));' +
         ' height: ' + AGENT_SCALE_HEIGHT + 'px; overflow: hidden; }',
       ".oc-scale-spark::before { content: ''; flex: 0 0 1px; height: 100%; }",
       '.oc-scale-spark > * { flex: 1 0 28px; }',
@@ -20736,12 +20747,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const key = box.getAttribute('data-agent-scale');
         const live = state.live[key];
         const series = agentScaleSeries(state.byKey && state.byKey[key], live);
-        const text = agentScaleText((live && live.name) || key.split(':')[0], series, live, state, nowMs);
+        const name = (live && live.name) || key.split(':')[0];
+        const text = agentScaleText(name, series, live, state, nowMs);
         const html = series && typeof window.hiveChart === 'function'
           ? window.hiveChart('step', { values: series.n, busy: series.busy }, { buckets: true, width: AGENT_SCALE_WIDTH, height: AGENT_SCALE_HEIGHT, ariaLabel: text })
           : '';
         if (box._ocScaleHTML !== html) { box.innerHTML = html; box._ocScaleHTML = html; }
         if (box.getAttribute('title') !== text) {
+          box.style.setProperty('--oc-scale-name', (name.length * AGENT_SCALE_NAME_CH).toFixed(1) + 'ch');
           box.setAttribute('title', text);
           box.setAttribute('role', 'img');
           box.setAttribute('aria-label', text);
