@@ -278,3 +278,14 @@
     .sg-dial[data-stale="true"] .sg-dial__hub { fill: var(--text-muted); }
     /* ACMM level setup checklist on the overview (v5 #20520 preflight). */
     .overview-card.acmm-setup-checklist { margin-bottom: var(--sp-4); padding: var(--sp-4); }
+    /* Per-repo quality coverage (perRepoCoverage) renders as Overview KPI
+       tiles: the grid, tile, state colours and progress bar are the existing
+       .overview-settings-grid / .overview-kpi / .overview-kpi-coverage /
+       .overview-coverage-bar styles. The section's own two declarations —
+       its spacing and the tiles' honest default cursor (they are not
+       buttons, unlike the KPI row) — do not live here: the served shell is
+       capped at 1 MiB by TestDashboardScriptRealIndexShellBudget (#23619)
+       and had no bytes left for them, so renderOverviewPerRepoCoverage in
+       js/overview.js mounts them once from the externalized main script
+       (the same move the usage gauges made in #28604). This comment is
+       authoring only: the generator strips it from the shell. */

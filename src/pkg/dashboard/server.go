@@ -934,6 +934,12 @@ type StatusPayload struct {
 	// sidebar pill and the Hive activity monitor all count (open_items.go).
 	OpenItems        FrontendOpenItems         `json:"openItems"`
 	OverviewCoverage *FrontendOverviewCoverage `json:"overviewCoverage,omitempty"`
+	// PerRepoCoverage is the org-wide quality-coverage map: one row per
+	// watched repo with its measured coverage against the 85% floor, the
+	// last-measured date and its source. Repos with no readable measurement
+	// carry status "unknown" and no coverage figure — the UI renders those
+	// as "no coverage reporting" (per_repo_coverage.go).
+	PerRepoCoverage map[string]FrontendPerRepoCoverage `json:"perRepoCoverage,omitempty"`
 	// LabelPresets are the built-in label-filter presets the Projects cards'
 	// faceted filter offers (hivecommons/hive#12172). Served rather than
 	// hard-coded in the page so the "Needs human" preset is the same
@@ -1206,6 +1212,19 @@ type FrontendOverviewCoverage struct {
 	// "unreadable") when the badge could be read but carried no coverage
 	// percentage (#28644). Empty means Coverage holds a real reading.
 	Status string `json:"status,omitempty"`
+}
+
+// FrontendPerRepoCoverage is one watched repo's row of the per-repo quality
+// coverage map: the measured percentage (nil when the repo has no readable
+// measurement), the floor it is judged against, when it was measured, where
+// the figure came from, and why nothing could be read when nothing could.
+type FrontendPerRepoCoverage struct {
+	Coverage     *float64 `json:"coverage,omitempty"`
+	Target       int      `json:"target"`
+	LastMeasured string   `json:"lastMeasured,omitempty"`
+	Source       string   `json:"source,omitempty"`
+	Status       string   `json:"status,omitempty"`
+	Reason       string   `json:"reason,omitempty"`
 }
 
 type FrontendOverviewTotals struct {

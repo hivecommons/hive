@@ -22,6 +22,13 @@ import (
 // root, and this one follows that precedent — an intentional, review-visible
 // bump rather than a subpackage move.
 //
+// baselineRootGoFiles was bumped 1,037 → 1,038 for per_repo_coverage.go
+// (#28738): the per-repo quality-coverage collector is a MetricsCollector
+// file in the same shape as metrics_collector.go (it reads the collector's
+// scope, repos and GitHub client through unexported fields), so it follows
+// that file's package-root precedent — an intentional, review-visible bump
+// rather than a subpackage move.
+//
 // baselineServerMethods was bumped 3,249 → 3,250 for handleCompanionSpeech
 // (#28571): the companion speech-report route is the eighth handler in
 // api_meetings_companion.go, following that file's one-method-per-route
@@ -41,10 +48,15 @@ import (
 // file's contributor-page-in-the-root pattern rather than a subpackage move.
 // The method count is measured on the tree after merging v6 (which carried
 // #28612's bump) into this branch: both bumps land together here.
+//
+// baselineRootGoFiles was bumped 1,038 → 1,039 merging v6 into #28738: this
+// branch's per_repo_coverage.go and v6's contribute_forager_launch.go
+// (#28631) each raised the same 1,037 → 1,038 on their own side, so the
+// merged tree carries both files and the count is 1,039.
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3252
-	baselineRootGoFiles   = 1038
+	baselineRootGoFiles   = 1039
 )
 
 // packageShape is what the walker measures for one package directory.
