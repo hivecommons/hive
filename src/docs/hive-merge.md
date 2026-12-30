@@ -3252,6 +3252,14 @@ A PR is labelled only when all of these hold:
   Tide would void the train
   ([#27654](https://github.com/hivecommons/hive/issues/27654),
   [#27720](https://github.com/hivecommons/hive/issues/27720));
+- its head edits no fenced workflow or action file that an owner has not
+  approved: the workflow-file fence holds on this pass too, because the
+  labels would hand Tide the merge of a head that changes what "CI is
+  green" means ([#28409](https://github.com/hivecommons/hive/issues/28409)).
+  The same approvals release it and the same two settings scope it as on
+  the contributor lane, and the one exempt promotion — a protected release
+  branch forward-merged carrying only what its source already took — is
+  exempt here too;
 - it does not change `ADOPTERS.md`, and it is not in an `llm-d` repository.
 
 The write is recorded under the `self_satisfy_approval` write-back kind and
