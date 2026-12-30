@@ -105,6 +105,9 @@ type flowInputs struct {
 	// for no limit.
 	PRs     []ghpkg.PullRequest
 	PRsFrom time.Time
+	// OpenItems is the pull requests the live queue lists. One of them can
+	// replace a pull request of PRs without being counted itself.
+	OpenItems []ghpkg.PullRequest
 	// Moves is every stage change since a while before From; MovesFrom is from
 	// when on that is complete, zero without a record.
 	Moves     []stagelabels.Move
@@ -305,7 +308,9 @@ func (s *Server) flowInputs(q workFlowQuery, now time.Time) flowInputs {
 		in.From, in.To = now.Add(-time.Duration(q.Hours)*time.Hour), now
 	}
 	var cov ghpkg.AttributedPRCoverage
-	in.PRs, cov = s.prModelsAttributedPRs(s.lastActionableForPRModels())
+	actionable := s.lastActionableForPRModels()
+	in.PRs, cov = s.prModelsAttributedPRs(actionable)
+	in.OpenItems = actionable.PRs.Items
 	if !cov.Full {
 		in.PRsFrom = cov.Since
 	}

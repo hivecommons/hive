@@ -1173,6 +1173,7 @@ func (s *Store) Save() error {
 	s.markSeenSaved()
 	s.dirty = false
 	s.flushMovesLocked()
+	s.dirty = len(s.moves) > 0 // the next save tries again
 	return nil
 }
 

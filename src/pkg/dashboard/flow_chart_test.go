@@ -112,6 +112,7 @@ func TestBuildModelFlow(t *testing.T) {
 		pr(12, func(p *ghpkg.PullRequest) { p.Repo = "o/other" }),
 	}
 	in := flowTestInputs(prs...)
+	in.OpenItems = []ghpkg.PullRequest{{Repo: "o/r", Number: 90, Supersedes: 4}} // nobody the hive knows replaced it
 	in.Repos = []string{"O/R"}
 	in.PRsFrom = flowTestNow.Add(-24 * time.Hour)
 	c := buildModelFlow(in)
@@ -120,7 +121,7 @@ func TestBuildModelFlow(t *testing.T) {
 		"Scanner > claude-opus-5.5 > No rework > Merged":                                 3,
 		"Scanner > claude-opus-5.5 > Reworked > Merged, then reverted":                   1,
 		"Scanner > Model not known > Rework not measured > Still open":                   1,
-		"Workers, role not named > claude-opus-5.5 > No rework > Closed without a merge": 1,
+		"Workers, role not named > claude-opus-5.5 > No rework > Replaced by another": 1,
 		"Scanner > claude-opus-5.5 > Reworked > Replaced by another":                     1,
 		"Scanner > claude-opus-5.5 > Rework not measured > Closed as duplicate":          1,
 		"People, outside the queue > Model not known > Rework not measured > Merged":     1,

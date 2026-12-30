@@ -44,7 +44,7 @@ func buildModelFlow(in flowInputs) FlowChart {
 		Columns: []string{"Who", "Model", "Rework", "Now"}, Nodes: []FlowNode{}, Paths: []FlowPath{},
 		Caption: "Pull requests opened " + in.period() + " by the hive's agents, by workers and by registered contributors, each counted once.",
 		Source:  "The hive's own record of who wrote each pull request, which falls back to the signature in its text, and of its reviews and commits."}
-	superseded := governorPRModelsSupersededKeys(in.PRs)
+	superseded := governorPRModelsSupersededKeys(in.PRs, in.OpenItems)
 	reverted := revertedPRKeys(in.PRs, effectiveModelsRevertWindow)
 	b := newFlowBuilder()
 	var total, merged, first, model, role int
