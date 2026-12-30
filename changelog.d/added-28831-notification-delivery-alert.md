@@ -1,1 +1,1 @@
-- Added a `HiveNotificationDeliveryFailures` alert to the monitoring PrometheusRule that fires when chat or notification messages are dropped or hit a full send queue, so non-auth delivery failures no longer go unnoticed ([#28831](https://github.com/hivecommons/hive/issues/28831)).
+- The monitoring component now alerts (`HiveNotificationDeliveryFailures`) when chat or notification messages are dropped or hit a full send queue, so non-auth delivery failures no longer go unnoticed ([#28831](https://github.com/hivecommons/hive/issues/28831)).

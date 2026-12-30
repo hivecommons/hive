@@ -217,7 +217,9 @@ also names the failing backend (see
 counter is process-local and resets on restart; the alert reads `increase()` over
 30 minutes, so a restart alone does not fire it. Route it to a receiver that does
 not depend on the failing chat channel. `poll_failed` is not alerted: it is
-visible only through the deep-health streak warning.
+visible only through the deep-health streak warning. `rate_limited` is not
+alerted either: the channel's own cooldown holds the message back (neither
+delivered nor rejected), and it does not count into the send-failure streak.
 
 ### HiveBackupJobFailed
 
@@ -348,8 +350,10 @@ To see each alert fire on a kind cluster: scale the Deployment to 0 for
 trigger a rejected transition for `HiveStageTransitionAnomalies`, give the
 Discord bot a revoked token for `HiveNotificationAuthRejected`, suspend a
 `curl -N` subscriber of `/api/contribute/events` (SIGSTOP) and post
-contribute activity for `HiveSSEEventsDropped`, and kill a subscriber
-mid-stream for `HiveSSEStreamWriteErrors`. For the
+contribute activity for `HiveSSEEventsDropped`, kill a subscriber
+mid-stream for `HiveSSEStreamWriteErrors`, and point the ntfy notification
+channel's `server` at an unreachable URL so a send fails and lands as
+`outcome="dropped"` for `HiveNotificationDeliveryFailures`. For the
 `hive-unattended-jobs` alerts (which need kube-state-metrics on the cluster):
 break the backup command for `HiveBackupJobFailed`, suspend a CronJob past its
 freshness threshold for `HiveBackupStale` / `HiveSurgeryWatchdogStale` /
