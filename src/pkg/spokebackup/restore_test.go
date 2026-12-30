@@ -184,6 +184,66 @@ func TestRestoreSweepsStaleStaging(t *testing.T) {
 	}
 }
 
+// TestSweepStaleStagingSkipsNonDirectories pins the sweep's doc comment: an
+// entry under the staging prefix that is not a real directory — a stray file,
+// or a symlink standing in for one — is neither followed nor removed.
+func TestSweepStaleStagingSkipsNonDirectories(t *testing.T) {
+	dest := t.TempDir()
+	strayFile := filepath.Join(dest, restoreStagingPrefix+"not-a-dir")
+	mustWrite(t, strayFile, "not a staging directory")
+	dangling := filepath.Join(dest, restoreStagingPrefix+"link")
+	if err := os.Symlink(filepath.Join(dest, "nowhere"), dangling); err != nil {
+		t.Fatal(err)
+	}
+
+	sweepStaleStaging(dest, testLogger())
+
+	if got := mustRead(t, strayFile); got != "not a staging directory" {
+		t.Errorf("sweep removed or rewrote a non-directory entry: %q", got)
+	}
+	if _, err := os.Lstat(dangling); err != nil {
+		t.Errorf("sweep followed or removed a symlink entry: %v", err)
+	}
+}
+
+// TestSweepStaleStagingReportsScanFailure: a data dir that cannot be read is
+// logged and skipped, never fatal — restore goes on to create its own staging
+// directory and report failures through its own path.
+func TestSweepStaleStagingReportsScanFailure(t *testing.T) {
+	notADir := filepath.Join(t.TempDir(), "data-file")
+	mustWrite(t, notADir, "not a directory")
+
+	sweepStaleStaging(notADir, testLogger())
+
+	if got := mustRead(t, notADir); got != "not a directory" {
+		t.Errorf("scan failure path touched the entry: %q", got)
+	}
+}
+
+// TestSweepStaleStagingReportsRemovalFailure: a stale staging directory that
+// cannot be removed is logged and skipped; the sweep neither aborts nor
+// silently reports success for it.
+func TestSweepStaleStagingReportsRemovalFailure(t *testing.T) {
+	dest := t.TempDir()
+	stale := filepath.Join(dest, restoreStagingPrefix+"guarded")
+	secret := filepath.Join(stale, "locked", "gh-app-key.pem")
+	mustWrite(t, secret, "SECRET")
+	locked := filepath.Join(stale, "locked")
+	if err := os.Chmod(locked, 0o500); err != nil {
+		t.Skipf("cannot make the nested directory unwritable: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	if err := os.Remove(secret); err == nil {
+		t.Skip("nested directory remained writable despite chmod; cannot exercise removal failure")
+	}
+
+	sweepStaleStaging(dest, testLogger())
+
+	if _, err := os.Stat(stale); err != nil {
+		t.Fatalf("sweep removed the staging directory despite the removal failure: %v", err)
+	}
+}
+
 func assertNoStaging(t *testing.T, dest string) {
 	t.Helper()
 	entries, err := os.ReadDir(dest)
