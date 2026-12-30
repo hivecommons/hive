@@ -2235,7 +2235,7 @@ No repository setting removes these:
 ### Close, reopen and release
 
 - **Speed, and a poll backstop.** Hive evaluates a new or reopened PR on GitHub's `pull_request` `opened` and `reopened` deliveries, so with webhook delivery a close lands within minutes. The regular poll is the backstop: a hive that receives no webhooks, or one whose deliveries stop, still closes within 15 minutes. The webhook worker is a single, bounded, de-duplicating queue, so a burst of deliveries for one PR costs one evaluation.
-- **Drafts, forks and linked issues.** Draft PRs, fork PRs and branch PRs are treated alike. When the PR links issues, the notice names them.
+- **Drafts, forks and linked issues.** Draft PRs, fork PRs and branch PRs are treated alike. When the PR links issues, the notice names them, and the built-in notice wording switches to the shared-pool wording below.
 - **Review waits for the decision.** In a `close` repository, Hive starts no review, approval or merge-queue work on an unapproved author's PR until the policy has decided on it, including a PR a limit or a failed check deferred. A released or approved PR, and every PR in a `park`, `report` or `off` repository, is reviewed as usual.
 - **No action without certainty.** When the approval check or the relay check cannot complete (a GitHub or registry error), Hive takes no action on that PR and tries again later.
 - **A person's release is permanent.** A PR is released when a person other than the hive and the author reopens it after the policy closed it, or removes the policy's label after the policy parked or closed it. Hive never parks or closes a released PR again, removes its own label if still present, and the PR goes through review like any other. A maintainer reopening a PR the policy did not close is not a release: that reopen is handled as a new PR.
@@ -2252,7 +2252,9 @@ Both notices can be edited for the whole hive and overridden per repository. An 
 - `{linked_issues}` becomes the PR's linked issues, joined as `#1, #2`. When the PR links none, the line that holds the placeholder is dropped.
 - `{relay_setup_url}` becomes a link to the relay's [Basic setup](#basic-setup) for the hive's current release line.
 
-A notice is limited to 4,000 bytes. The `clanker_requested_addendum` is appended after the notice, custom or default. The dashboard previews a notice with an example linked issue without posting anything, and resets it to the built-in wording.
+The built-in wording comes in two cases, chosen by whether the PR links an issue through a closing reference such as `Fixes #N` in its title or body. When it links none, the notice asks the author to submit the problem or idea as an issue instead. When it links one or more, the author has nothing to submit, so the notice says there is no need to open a new one and points at the shared pool of contributors that work on existing issues, without saying the linked issue is accepted or promising it to the author; with more than one linked issue the wording pluralises. A custom notice is one text for both cases: only its `{linked_issues}` line drops when the PR links none.
+
+A notice is limited to 4,000 bytes. The `clanker_requested_addendum` is appended after the notice, custom or default. The dashboard previews a notice for both cases, with an example linked issue and with none, without posting anything, and resets it to the built-in wording.
 
 Hive marks each notice with a hidden marker of its kind, so no PR ever receives a second park notice or a second close notice, however often the wording changes or the PR is evaluated again.
 
