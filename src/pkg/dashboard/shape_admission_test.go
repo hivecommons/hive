@@ -42,35 +42,34 @@ import (
 // The method count is measured on the tree after merging v6 (which carried
 // #28612's bump) into this branch: both bumps land together here.
 //
-// baselineServerMethods was bumped 3,252 → 3,260 and baselineRootGoFiles
+// baselineServerMethods was bumped 3,252 → 3,255 for the Flow panel (#28692):
+// flowControl, which reads the merged ledger, the flow history and the audit
+// log beside stageTrackerFlow; its settings route handleFlowBalanceSettingsPut;
+// and flowLastCadenceChange, which reads the same audit log through Server
+// state to date the cool-down across a restart. The rules themselves are in
+// pkg/autobalance.
+//
+// baselineServerMethods was bumped 3,255 → 3,263 and baselineRootGoFiles
 // 1,038 → 1,039 for clanker_adjudication_recommendation.go (#28737): the
 // adjudicator recommendation route and its helpers read Server state (lane
 // config, claim ledger, stage tracker, forge) like the neighbouring
 // clanker_adjudication_*.go handlers, following that pattern rather than a
-// subpackage move.
+// subpackage move. The method count is measured on the tree after merging v6
+// (which carried #28692's Flow panel bump) into this branch: both bumps land
+// together here.
 //
-// baselineServerMethods was bumped 3,260 → 3,277 and baselineRootGoFiles
+// baselineServerMethods was bumped again 3,263 → 3,264 when merging v6
+// (which carried #28867's handleFeedbackPrepare bump, 3,255 → 3,256 on the
+// base): the store-nothing half of the feedback report reuses the form's
+// builders and the diagnostics collector in feedback.go, so it follows that
+// file's Server-method pattern rather than a subpackage move. Both bumps land
+// together in this merge.
+//
+// baselineServerMethods was bumped 3,264 → 3,281 and baselineRootGoFiles
 // 1,039 → 1,040 for your_turn_lane.go (#28793): the adjudicator's lane over
 // the board's own asking rows sits on the role-work claim store and the board
 // build. What needs neither, the record, the check and the track record, is in
 // pkg/adjudication.
-//
-// baselineServerMethods was bumped 3,277 → 3,280 for the Flow panel (#28692),
-// which v6 gained after this branch's last merge: flowControl, which reads the
-// merged ledger, the flow history and the audit log beside stageTrackerFlow;
-// its settings route handleFlowBalanceSettingsPut; and flowLastCadenceChange,
-// which reads the same audit log through Server state to date the cool-down
-// across a restart. The rules themselves are in pkg/autobalance. The count is
-// measured on the tree after merging v6 into this branch: both sides' bumps
-// land together here.
-//
-// baselineServerMethods was bumped 3,280 → 3,281 for handleFeedbackPrepare
-// (#28867), which v6 gained after this branch's previous merge: the
-// store-nothing half of the feedback report reuses the form's builders and
-// the diagnostics collector in feedback.go, so it follows that file's
-// Server-method pattern rather than a subpackage move. The count is measured
-// on the tree after merging v6 into this branch: both sides' bumps land
-// together here.
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3281
