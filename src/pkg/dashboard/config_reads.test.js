@@ -35,7 +35,7 @@ function page(role = 'owner') {
   const timers = [];
   const send = (url, opts) => new Promise((resolve, reject) => {
     const req = {
-      url, method: (opts && opts.method) || 'GET',
+      url, method: (opts && opts.method) || 'GET', headers: (opts && opts.headers) || null,
       reply: (body, status = 200) => resolve(new Response(JSON.stringify(body), { status })),
       fail: reject,
     };
@@ -123,6 +123,22 @@ test('a loader joins the read on its way and the kept answer: no read is made tw
   assert.equal((await second).n, 1);
   assert.equal((await p.run(`fetch('${url}').then(r => r.json())`)).n, 1);
   assert.equal(p.urls().filter(u => u === url).length, 1);
+});
+
+test('a read with its own headers does not join a header-less warmed read', async () => {
+  const p = page();
+  p.run("configWarmTab('Hub')");
+  const url = '/api/contributors';
+  // The model-exceptions loader sends its Authorization; the warm sent none.
+  const authed = p.run(`fetch('${url}', { headers: { Authorization: 'Bearer t' } }).then(r => r.status)`);
+  await tick();
+  const reads = p.requests.filter(r => r.url === url);
+  assert.equal(reads.length, 2, 'the loader sends its own read, it does not join the warm');
+  assert.equal(reads[0].headers, null);
+  assert.equal(reads[1].headers.Authorization, 'Bearer t');
+  reads[0].reply({}, 401); // on a token-secured spoke the header-less warm is refused
+  reads[1].reply({ contributors: [] });
+  assert.equal(await authed, 200);
 });
 
 test('a write to the hive drops what was kept; a heartbeat or a preview does not', async () => {

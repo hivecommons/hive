@@ -98769,7 +98769,11 @@ function burnAreaChart() {
           configReadsDrop();
           return Promise.resolve(send.call(window, url, opts)).finally(configReadsDrop);
         }
-        if (!configReadShared(url, method) || (opts && (opts.signal || opts.cache))) return send.call(window, url, opts);
+        // A read that carries its own headers sends them for a reason: the
+        // Hub tab's model-exceptions loader reads /api/contributors with its
+        // Authorization, and on a token-secured spoke a header-less warmed
+        // request is refused. It does not join (or feed) the share.
+        if (!configReadShared(url, method) || (opts && (opts.signal || opts.cache || opts.headers))) return send.call(window, url, opts);
         return configRead(url, opts, (u, o) => send.call(window, u, o));
       };
       if (typeof document !== 'undefined' && document.addEventListener) {
