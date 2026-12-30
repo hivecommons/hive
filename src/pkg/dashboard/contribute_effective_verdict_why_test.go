@@ -34,9 +34,10 @@ var mount={innerHTML:""};
 var document={getElementById:function(){return mount;}};
 ` + src.String() + `
 renderEffectiveVerdicts({min_merged_prs:5,columns:["merged_prs"],rows:[
-  {model:"good-model",setup:"solo",configuration:"c1",verdict:"good",merged_prs:9,reason:"old good line",numbers:"good numbers",verdict_why:{text:"Good sentence.",data:"good data",short:"clearly better."}},
-  {model:"mixed-model",setup:"solo",configuration:"c2",verdict:"mixed",merged_prs:9,reason:"old mixed line",numbers:"mixed numbers",verdict_why:{text:"Mixed sentence.",data:"mixed data",short:"not clear <b>yet</b>."}},
+  {model:"good-model",setup:"solo",configuration:"c1",verdict:"good",merged_prs:9,reason:"old good line",numbers:"good numbers",verdict_why:{text:"Good sentence.",data:"good data",short:"clearly better.",score_text:"Score 0.53–0.72",good_needs:"all of it must be above 0.46 to be Good"}},
+  {model:"mixed-model",setup:"solo",configuration:"c2",verdict:"mixed",merged_prs:9,reason:"old mixed line",numbers:"mixed numbers",verdict_why:{text:"Mixed sentence.",data:"mixed data",short:"not clear <b>yet</b>.",score_text:"Score <i>0.4</i>"}},
   {model:"poor-model",setup:"solo",configuration:"c3",verdict:"poor",merged_prs:9,reason:"old poor line",numbers:"poor numbers",verdict_why:{text:"Poor sentence.",data:"poor data",short:"clearly worse."}},
+  {model:"nodata-model",setup:"solo",configuration:"c5",verdict:"not_enough_data",merged_prs:1,reason:"few",verdict_why:{short:"too few."}},
   {model:"older-hive",setup:"solo",configuration:"c4",verdict:"mixed",merged_prs:9,reason:"old hive line"}
 ]});
 console.log(JSON.stringify(mount.innerHTML));
@@ -53,6 +54,8 @@ console.log(JSON.stringify(mount.innerHTML));
 		{"the Good reason", `<div class="effective-sub effective-verdict-why"><b>Good:</b> clearly better.</div>`},
 		{"the Mixed reason, escaped", `<div class="effective-sub effective-verdict-why"><b>Mixed:</b> not clear &lt;b&gt;yet&lt;/b&gt;.</div>`},
 		{"the Poor reason", `<div class="effective-sub effective-verdict-why"><b>Poor:</b> clearly worse.</div>`},
+		{"the Good score line", `<div class="effective-sub effective-verdict-score"><b>Score 0.53–0.72</b> &middot; all of it must be above 0.46 to be Good</div>`},
+		{"the score alone, escaped, when nothing is to beat", `<div class="effective-sub effective-verdict-score"><b>Score &lt;i&gt;0.4&lt;/i&gt;</b></div>`},
 		{"the numbers line", `<div class="effective-sub">good numbers</div>`},
 		{"the full sentence in the hover text", "title=\"c1\nGood sentence.\ngood data\""},
 		{"the old reason of a row without a short reason", `<div class="effective-sub">old hive line</div>`},
@@ -67,7 +70,11 @@ console.log(JSON.stringify(mount.innerHTML));
 	if got := strings.Count(html, "effective-verdict-why"); got != 3 {
 		t.Errorf("rows with a short reason line = %d, want 3", got)
 	}
+	if got := strings.Count(html, "effective-verdict-score"); got != 2 {
+		t.Errorf("rows with a score line = %d, want 2", got)
+	}
 	for _, rule := range []string{
+		".verdict-good .effective-verdict-score b{color:var(--cc-green)}",
 		".verdict-good .effective-verdict-why{color:var(--cc-green)}",
 		".verdict-mixed .effective-verdict-why{color:var(--cc-amber,var(--text-muted))}",
 		".verdict-poor .effective-verdict-why{color:var(--cc-red,var(--text-muted))}",
