@@ -494,6 +494,10 @@ func TestRESTGitHubMergeRefusalClassification(t *testing.T) {
 	status := map[string]int{}
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/pulls/") {
+			_, _ = w.Write([]byte(`{"title":"fix: handle nil config"}`))
+			return
+		}
 		if r.Method != http.MethodPut || !strings.HasSuffix(r.URL.Path, "/merge") {
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"message":"Not Found"}`))

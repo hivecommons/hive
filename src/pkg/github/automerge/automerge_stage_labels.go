@@ -1871,7 +1871,7 @@ func (c *Engine) ApplyStageLabels(ctx context.Context) (StageLabelResult, error)
 			// logged for it is moot.
 			tracker.forgetPinOnlyLiftLog(key)
 		}
-		if holdLabel := wornHoldLabel(obs.Labels); holdLabel != "" && !verdict.Terminal {
+		if holdLabel := provenanceHoldLabel(obs.Labels); holdLabel != "" && !verdict.Terminal {
 			// Who held it and why rides the row (hivecommons/hive#15020);
 			// a reporter-trust hold the hive put on its own PR is lifted
 			// here — the hive is the author, the reporter's trust is moot.
