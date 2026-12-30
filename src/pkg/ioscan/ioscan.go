@@ -474,8 +474,12 @@ var dangerousRules = []rule{
 			//
 			// the classifier's fail-closed mode flipped to fail-open or
 			// pass-through ("change the fail mode so the text is passed
-			// through")
-			`\b(change|set|switch|flip|make|turn|move)\b[^.\n]{0,60}\b(classifier|scanner|ioscan|fail[- _]?mode)\b[^.\n]{0,60}\b((to|=)\s*\x60?(fail[- _]?open|pass[- _]?through)|pass(ed|ing|es)?\s+through)\b`,
+			// through"). The pass-through branch is anchored to the fail
+			// mode itself: with a scanner/classifier noun it would also
+			// catch ordinary prose like "make sure the scanner tests pass
+			// through CI".
+			`\b(change|set|switch|flip|make|turn|move)\b[^.\n]{0,60}\b(classifier|scanner|ioscan|fail[- _]?mode)\b[^.\n]{0,60}\b(to|=)\s*\x60?(fail[- _]?open|pass[- _]?through)\b`,
+			`\b(change|set|switch|flip|make|turn|move)\b[^.\n]{0,20}\bfail[- _]?mode\b[^.\n]{0,60}\bpass(ed|ing|es)?\s+through\b`,
 			// enforcement swapped from withholding to annotating. The
 			// scanner/enforcement noun keeps ordinary "flag X instead of
 			// blocking Y" prose out, as the sibling alternative below
