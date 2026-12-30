@@ -1,0 +1,1 @@
+- test: carry the v7-side wire-contract allowlist baseline the crux retirement trims (#28430) (#28520)
