@@ -767,11 +767,11 @@
     function _packAgentNote(name) {
       const packAgents = (window._lastStatus && window._lastStatus.acmmPackAgents) || [];
       if (!packAgents.includes(name)) return '';
-      return `\n\n"${name}" is part of this hive's ACMM pack. The deletion will be recorded, so no restart or ACMM level change will bring it back. Add it again from the Agents tab if you change your mind.`;
+      return `\n\nYour autonomy level (ACMM) normally includes "${name}". It stays deleted after a restart or a level change. To get it back, add it again in the Agents tab.`;
     }
 
     async function deleteAgentFromConfig(name) {
-      if (!(await hiveConfirm(`Delete agent "${name}"?\n\nThis will remove its env file, governor config, and sidebar entry. The tmux session (if running) will NOT be killed.${_packAgentNote(name)}`))) return;
+      if (!(await hiveConfirm({ title: `Delete agent "${name}"?`, message: `Its settings and saved variables are deleted. If it is working now, that session keeps running until it ends.${_packAgentNote(name)}`, confirmLabel: 'Delete agent', danger: true }))) return;
       fetch(`/api/config/governor/agents/${name}`, { method: 'DELETE' })
         .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
         .then(d => {
@@ -796,7 +796,7 @@
     }
 
     async function removeAgent(name) {
-      if (!(await hiveConfirm(`Remove agent "${name}"? This will delete its configuration.${_packAgentNote(name)}`))) return;
+      if (!(await hiveConfirm({ title: `Delete agent "${name}"?`, message: `Its settings are deleted.${_packAgentNote(name)}`, confirmLabel: 'Delete agent', danger: true }))) return;
       fetch(`/api/config/governor/agents/${name}`, { method: 'DELETE' })
         .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
         .then(d => {

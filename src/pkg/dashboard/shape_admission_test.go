@@ -48,10 +48,23 @@ import (
 // and flowLastCadenceChange, which reads the same audit log through Server
 // state to date the cool-down across a restart. The rules themselves are in
 // pkg/autobalance.
+//
+// baselineServerMethods was bumped 3,255 → 3,256 for handleFeedbackPrepare
+// (#28867): the store-nothing half of the feedback report reuses the form's
+// builders and the diagnostics collector in feedback.go, so it follows that
+// file's Server-method pattern rather than a subpackage move.
+//
+// baselineRootGoFiles was bumped 1,038 → 1,039 for conn_timing.go
+// (#28863, refs #28839): the connection-level clock behind the request log's
+// queue_ms/accept_ms is plumbing for the root middleware chains that read it
+// (observeRequests in request_log.go, withServerTiming and the Start() hooks
+// in server.go), holds no Server state and exports nothing to a handler, so
+// it follows request_log.go's root middleware pattern rather than a
+// subpackage move.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3255
-	baselineRootGoFiles   = 1038
+	baselineServerMethods = 3256
+	baselineRootGoFiles   = 1039
 )
 
 // packageShape is what the walker measures for one package directory.

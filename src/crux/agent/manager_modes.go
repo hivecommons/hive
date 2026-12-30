@@ -318,7 +318,7 @@ func (m *Manager) AuthorizeMerge(agentName string, fileUID int, repo string) err
 			agentName, m.agentMode(agent).String())
 	}
 	if !m.repoAutoMergeAllowed(repo) {
-		return fmt.Errorf("auto-merge is disabled for repository %s by project.repo_policies[].auto_merge=false", repo)
+		return fmt.Errorf("auto-merge is disabled for repository %s (project.repo_policies[].auto_merge=false, or the repository's level in force is below ACMM L6)", repo)
 	}
 	return nil
 }
