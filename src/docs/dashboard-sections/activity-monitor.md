@@ -530,7 +530,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   The tooltip says which.
   Under it, where the server knows, stands how long ago anything last happened on the row (the holder's last sign of life, the last push or the last progress): *2h ago*, or *active* for just now.
   Rows are sorted oldest first, with rows on hold at the end (starred rows come before both);
-  members of a merge train stay together under one *Merge train · 12 PRs · front #26031* line.
+  members of a merge train stay together under one *Merge queue · one at a time · 12 PRs · front #26031* line with trains off, *Merge train · …* with them on ([#28786](https://github.com/hivecommons/hive/issues/28786)).
   The places on their chevrons run from 1st to the count in that line, and the front is the row marked 1st.
   A member whose CI runs again keeps its place, as it does in the train: its chevron reads *CI · 85/86* and its hover says *1st in the merge queue.*, and a member behind it *2nd in the merge queue, behind #6.* — the place stays and names the front it waits behind ([#28786](https://github.com/hivecommons/hive/issues/28786));
   one that merged, expired or is held is not counted and everyone behind it moves up.
