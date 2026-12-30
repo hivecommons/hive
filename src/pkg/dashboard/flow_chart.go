@@ -119,6 +119,9 @@ type flowInputs struct {
 	Runs   []TaskRunRecord
 	// Touches is what people did from the dashboard.
 	Touches []flowTouch
+	// HiveID is this hive's own login; a record the hive wrote about itself
+	// is not a person's step (flow_chart_people.go).
+	HiveID string
 }
 
 // flowCharts is every chart in the order the section shows them.
@@ -312,7 +315,7 @@ func (s *Server) handleFlowCharts(w http.ResponseWriter, r *http.Request) {
 
 // flowInputs gathers the records, all of them in memory or on disk.
 func (s *Server) flowInputs(ctx context.Context, q workFlowQuery, now time.Time) flowInputs {
-	in := flowInputs{Now: now, From: q.From, To: q.To, Repos: q.Repos, Qualify: s.mergedRepoQualifier()}
+	in := flowInputs{Now: now, From: q.From, To: q.To, Repos: q.Repos, Qualify: s.mergedRepoQualifier(), HiveID: s.delegateHiveID()}
 	if q.Hours > 0 {
 		in.From, in.To = now.Add(-time.Duration(q.Hours)*time.Hour), now
 	}

@@ -332,6 +332,8 @@ The chart is drawn from records on disk, so it is there right after a restart. T
 
 - Hive does not keep what it had asked, so a security question and a simple choice cannot be told apart. **Cleared a security alert** counts only alerts that somebody confirmed as safe here.
 - Reviews and comments on GitHub are not counted.
+- Steps the hive took by itself, such as a question it decided on its own, are not a person stepping in and are not counted.
+- Hive keeps the newest 20 actions of each item, so an item people acted on more often than that is undercounted. The card says so.
 
 **What it is good for.** Watch it over a week. If merged stays well below opened, work is piling up in review.
 

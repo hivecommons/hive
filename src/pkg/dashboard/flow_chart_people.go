@@ -74,7 +74,8 @@ func buildPeopleFlow(in flowInputs) FlowChart {
 	c := FlowChart{ID: "people", Title: "When a person had to step in", Unit: "action", Units: "actions",
 		Columns: []string{"Where it stood", "What the person did", "Where it is now"}, Nodes: []FlowNode{}, Paths: []FlowPath{},
 		Caption: "Every action of a person on an issue or pull request " + in.period() + ", from this dashboard or by merging on GitHub. Reviews and comments on GitHub are not here. The hive does not keep what it had asked, so a security question and a simple choice cannot be told apart.",
-		Source:  "The dashboard's record of actions, and the hive's list of merged pull requests."}
+		Source:  "The dashboard's record of actions, and the hive's list of merged pull requests.",
+		Notes:   []string{fmt.Sprintf("The dashboard keeps the newest %d actions of each item, so an item people acted on more often than that is undercounted.", operatorActionsMaxPerItem)}}
 	now := flowStates(in)
 	b := newFlowBuilder()
 	var total, staged int
@@ -95,7 +96,7 @@ func buildPeopleFlow(in flowInputs) FlowChart {
 	toldToMerge := map[string]bool{}
 	for _, a := range in.Touches {
 		repo, number, ok := strings.Cut(a.Key, "#")
-		if !ok || a.Action == operatorActionWatch || a.Action == operatorActionUnwatch || a.At.Before(in.From) || !a.At.Before(in.To) || !in.selected(repo) {
+		if !ok || !flowTouchByPerson(a.OperatorAction, in.HiveID) || a.At.Before(in.From) || !a.At.Before(in.To) || !in.selected(repo) {
 			continue
 		}
 		what, ok := flowDidOf[a.Action]
@@ -136,6 +137,29 @@ func buildPeopleFlow(in flowInputs) FlowChart {
 	c.Headline = fmt.Sprintf("People stepped in %s, on %s. Most often they %s: %d.", flowCount(total, "time", "times"), flowCount(len(items), "issue or pull request", "issues and pull requests"), strings.ToLower(most[:1])+most[1:], n)
 	c.Coverage = []FlowCoverage{{Known: float64(staged), Total: float64(total), What: "have the stage on record"}}
 	return c
+}
+
+// flowTouchByPerson reports whether a ledger record is something a person did.
+// The hive writes records about itself with the same actions a person's
+// buttons produce: questions it decided by itself (review_question_autodecide.go,
+// "auto: " notes) and steps it took before asking (simple_auto_action.go,
+// simple_takeover.go, lone_ask.go, "auto-action:" notes). Those are not a
+// person stepping in, or the headline of this chart counts the hive's own
+// automated decisions. actionHistoryByPerson (stage_tracker_action_history.go)
+// keeps them, because the row's history shows what became of the item; this
+// chart counts people only.
+func flowTouchByPerson(a OperatorAction, hiveID string) bool {
+	if a.Action == operatorActionWatch || a.Action == operatorActionUnwatch {
+		return false
+	}
+	if hiveOwnStep(a) != "" {
+		return false // the hive's own step, not a person's
+	}
+	if a.ActorKind == actorKindHuman {
+		return true
+	}
+	// A record written before actor_kind existed, or by the hive itself.
+	return !strings.EqualFold(strings.TrimSpace(a.Actor), hiveID) && !strings.HasPrefix(a.Note, operatorActionAutoNotePrefix)
 }
 
 // flowStates is where each item the hive knows stands now.
