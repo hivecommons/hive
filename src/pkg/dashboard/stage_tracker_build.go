@@ -959,6 +959,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	sort.SliceStable(resp.Items, stageTrackerLess(resp.Items))
 	resp.Rows = len(stageTrackerRowIndices(resp.Items))
 	resp.Flow = s.stageTrackerFlow(&resp, status, now)
+	// Last: the adjudicator's lane is the finished board's own list of what
+	// asks a person (your_turn_lane.go).
+	s.observeYourTurn(&resp, now)
 	return resp
 }
 

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/adjudication"
@@ -180,11 +181,18 @@ type clankerLaneClaim struct {
 // clankerRoleWorkItem is one offerable item on a role's lane, carrying the
 // claim record when it is held.
 type clankerRoleWorkItem struct {
-	Source   string `json:"source"`
-	Role     string `json:"role"`
-	Repo     string `json:"repo"`
-	Number   int    `json:"number"`
-	HeadSHA  string `json:"head_sha,omitempty"`
+	Source  string `json:"source"`
+	Role    string `json:"role"`
+	Repo    string `json:"repo"`
+	Number  int    `json:"number"`
+	HeadSHA string `json:"head_sha,omitempty"`
+	// ItemID, ItemType, Revision and Ask are set on an item that asks a person
+	// (your_turn_lane.go): what a recommendation on it must name, and why it
+	// asks. ItemID and Revision are opaque text.
+	ItemID   string `json:"item_id,omitempty"`
+	ItemType string `json:"item_type,omitempty"`
+	Revision string `json:"revision,omitempty"`
+	Ask      string `json:"ask,omitempty"`
 	Title    string `json:"title,omitempty"`
 	URL      string `json:"url,omitempty"`
 	Lane     string `json:"lane,omitempty"`
@@ -364,6 +372,9 @@ type clankerRoleWorkWithheld struct {
 
 // clankerRoleWorkResponse is the lane page.
 type clankerRoleWorkResponse struct {
+	// Waited is true when an empty adjudicator listing was held open for the
+	// next item (wait=<seconds>): the worker may ask again at once.
+	Waited bool `json:"waited,omitempty"`
 	GeneratedAt time.Time       `json:"generated_at"`
 	Role        string          `json:"role"`
 	Lane        clankerLaneKind `json:"lane"`
@@ -577,6 +588,11 @@ type clankerLaneClaimStore struct {
 	// recommendations holds the adjudicator's newest recommendation on each
 	// item that asks a person (clanker_adjudication_recommendation.go).
 	recommendations map[string]adjudication.Record
+	// yourTurn is the finished board's list of what asks a person, and track
+	// what became of the recommendations on it (your_turn_lane.go).
+	yourTurn  atomic.Pointer[[]yourTurnRow]
+	trackOnce sync.Once
+	track     *adjudication.Track
 	// path is the durable claim ledger's file (hivecommons/hive#25906): the
 	// claims, settlements and release audit are persisted there, re-read on
 	// every claim, renew and release under a file lock, so a restart (or a
@@ -1886,6 +1902,7 @@ func (s *Server) handleClankerRoleWork(w http.ResponseWriter, r *http.Request) {
 		resp.LaneTotal = offerable + len(withheld)
 		resp.Total = resp.LaneTotal
 		resp.ActionableTotal = resp.LaneTotal
+		s.addYourTurnItems(r, &resp, role, limit)
 	case clankerLaneCIQueue:
 		var withheld []clankerRoleWorkWithheld
 		resp.Items, withheld, resp.OfferableTotal, resp.clankerLaneSnapshotMeta = s.clankerCIQueueItems(role, limit)
@@ -2633,7 +2650,14 @@ func (s *Server) claimInLane(ctx context.Context, login, role, repo string, numb
 		canonicalRepo, withheld, inLane = s.claimInCIQueueLane(repo, number)
 		return canonicalRepo, withheld, inLane, true, nil
 	case clankerLaneAdjudication:
-		return s.claimInAdjudicationLane(repo, number, time.Now())
+		canonicalRepo, withheld, inLane, known, err = s.claimInAdjudicationLane(repo, number, time.Now())
+		if inLane || err != nil {
+			return canonicalRepo, withheld, inLane, known, err
+		}
+		if yourRepo, why, asks := s.claimInYourTurn(repo, number); asks || why != "" && withheld == "" {
+			return yourRepo, why, asks, true, nil
+		}
+		return canonicalRepo, withheld, inLane, known, nil
 	case clankerLaneCadence:
 		// The cadence lane's one item is the role's due turn
 		// (clanker_cadence_lane.go): in the lane while a turn is due or a
@@ -3150,6 +3174,7 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 		writeClaimResult(w, "not_in_lane", clankerLaneClaim{}, nil, extra)
 		return
 	}
+	lane = s.yourTurnClaimLane(lane, canonicalRepo, req.Number)
 	// The adjudication lane's work file lags the forge by minutes: the pull
 	// request itself says whether it is still open and unruled.
 	if lane.Kind == clankerLaneAdjudication && s.refuseAdjudicationClaim(w, r, role, canonicalRepo, req.Number) {
@@ -3351,6 +3376,9 @@ func (s *Server) handleClankerRoleWorkClaim(w http.ResponseWriter, r *http.Reque
 				s.openFixAttempt(canonicalRepo, req.Number, s.lanePRHead(r.Context(), canonicalRepo, req.Number), username, req.Model, time.Now())
 			}
 		}
+	}
+	if status == "claimed" && lane.Kind == clankerLaneYourTurn {
+		s.noteYourTurnHandOut(canonicalRepo, req.Number)
 	}
 	if status == "claimed" && lane.Kind == clankerLaneIssues {
 		claims.noteClaimConflictOnly(role, canonicalRepo, req.Number, holder, conflictOnly)

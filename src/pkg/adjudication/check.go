@@ -23,24 +23,24 @@ const (
 
 // CheckResult is one check on the judged commit.
 type CheckResult struct {
-	Name  string
-	State CheckState
+	Name  string     `json:"name"`
+	State CheckState `json:"state"`
 	// Queue marks the merge queue's own status, which stays pending until the
 	// change is approved. Only its waiting is excused, never a failure.
-	Queue bool
+	Queue bool `json:"queue"`
 }
 
 // Review is the hive's review of the judged commit.
 type Review struct {
 	// Finished is true when every perspective the commit is owed has answered.
-	Finished bool
+	Finished bool `json:"finished"`
 	// Approved is true when the review as a whole approved.
-	Approved bool
+	Approved bool `json:"approved"`
 	// Blocking names the perspectives that did not approve.
-	Blocking []string
+	Blocking []string `json:"blocking"`
 	// Defects are the titles of the defects any perspective named, also one
 	// that approved.
-	Defects []string
+	Defects []string `json:"defects"`
 }
 
 // Facts is what the hive read about an item. The *Read fields, Revision, Open
@@ -49,45 +49,45 @@ type Review struct {
 type Facts struct {
 	// Type is TypeChange or TypeIssue. An issue has a revision, a level and
 	// the red-team mark; the rest is about changes.
-	Type string
+	Type string `json:"type"`
 	// Open and Revision are the item as it is now.
-	Open     bool
-	Revision string
+	Open     bool   `json:"open"`
+	Revision string `json:"revision"`
 	// Checks are every check on Revision; ChecksRead is false when they could
 	// not be read.
-	ChecksRead bool
-	Checks     []CheckResult
-	Review     Review
+	ChecksRead bool          `json:"checks_read"`
+	Checks     []CheckResult `json:"checks"`
+	Review     Review        `json:"review"`
 	// ChangesRequestedBy are the people whose request for changes stands.
-	ChangesRequestedBy []string
+	ChangesRequestedBy []string `json:"changes_requested_by"`
 	// CommitsRead is false when the commits could not all be read.
 	// AICreditLines are the lines in them that credit an AI tool.
-	CommitsRead   bool
-	AICreditLines []string
+	CommitsRead   bool     `json:"commits_read"`
+	AICreditLines []string `json:"ai_credit_lines"`
 	// PathsRead is false when the changed files could not all be read.
 	// ProtectedPaths are the globs this repository keeps for a person;
 	// PipelinePaths are always added.
-	PathsRead      bool
-	Paths          []string
-	ProtectedPaths []string
+	PathsRead      bool     `json:"paths_read"`
+	Paths          []string `json:"paths"`
+	ProtectedPaths []string `json:"protected_paths"`
 	// PersonMerges is why this repository's own rules keep the merge for a
 	// person ("" when they do not): a breaking change, or a label that says so.
-	PersonMerges string
+	PersonMerges string `json:"person_merges"`
 	// SecurityAlert is why the change carries an open security alert, "" when
 	// it carries none.
-	SecurityAlert string
+	SecurityAlert string `json:"security_alert"`
 	// RedTeam is true for an item of the red-team lane.
-	RedTeam bool
+	RedTeam bool `json:"red_team"`
 	// Author opened the change; AuthorTrusted is the hive's own answer.
-	Author        string
-	AuthorTrusted bool
+	Author        string `json:"author"`
+	AuthorTrusted bool   `json:"author_trusted"`
 	// Level is the ACMM level in force for this repository, and LevelNeeded
 	// the lowest one at which the hive may do what an approval asks for.
 	// MergeOff is true when the repository's own switch stops the hive from
 	// merging.
-	Level       int
-	LevelNeeded int
-	MergeOff    bool
+	Level       int  `json:"level"`
+	LevelNeeded int  `json:"level_needed"`
+	MergeOff    bool `json:"merge_off"`
 }
 
 // Fact names what refused an approval.
