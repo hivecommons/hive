@@ -75,6 +75,22 @@ const FORWARD_MERGE = {
   head: 'sync/v5-to-v6', base: 'v6', source: 'v5',
   author: { login: 'github-actions[bot]', id: 41898282, type: 'Bot' },
 };
+// Decision on #28430: the v6→v7 forward-merge opened by v7-sync.yml carries
+// commits that already passed v6's DCO gate — this very policy requires
+// App-1861 DCO on v6 — and probot DCO cannot be repaired PR-side there
+// either: the v6 squash merge authors each carried commit with the PR
+// author's account email while the branch commits kept their pushers'
+// `Signed-off-by` email forms, so probot's exact-email match stays red on
+// every regenerated head (#28430, #28432) while the repo's own
+// account-matching rule (src/docs/dco-multi-author-signoff.md) judges those
+// same sign-offs green. Prow posts no `dco` status on the v7 line, so there
+// is no independent status to substitute: that exact shape replaces probot
+// DCO with the still-required 'Sign-off survives the squash' check instead.
+const FORWARD_MERGE_V7 = {
+  head: 'sync/v6-to-v7', base: 'v7', source: 'v6', carriedGate: true,
+  author: { login: 'github-actions[bot]', id: 41898282, type: 'Bot' },
+};
+const FORWARD_MERGES = [FORWARD_MERGE, FORWARD_MERGE_V7];
 const PROW = { login: 'kubestellar-prow[bot]', id: 208851060, context: 'dco' };
 // Line-to-line forward-merge heads (v6-topup.yml's `sync/v5-to-v6`, a hand-carried
 // `sync/v5-to-v6-<date>`, `sync/v4-to-v5`, `topup/...`). They must land by merge
@@ -438,42 +454,50 @@ async function reachableFrom(github, repo, branch, commit) {
   return ['behind', 'identical'].includes(data.status);
 }
 
-// Returns null when the PR is not the top-up shape at all, otherwise whether
-// the narrow prow path applies and why. Any doubt keeps probot DCO required.
+// Returns null when the PR is not a forward-merge shape at all, otherwise
+// whether that shape's DCO substitution applies and why. Any doubt keeps
+// probot DCO required.
 async function forwardMergeDCOPath(github, repo, pr, head) {
-  const author = FORWARD_MERGE.author;
-  if (pr?.head?.ref !== FORWARD_MERGE.head || pr.base?.ref !== FORWARD_MERGE.base ||
-      pr.head.repo?.full_name !== `${repo.owner}/${repo.repo}` ||
-      pr.user?.login !== author.login || pr.user.id !== author.id || pr.user.type !== author.type) {
-    return null;
-  }
+  const shape = FORWARD_MERGES.find(s => {
+    const author = s.author;
+    return pr?.head?.ref === s.head && pr.base?.ref === s.base &&
+      pr.head.repo?.full_name === `${repo.owner}/${repo.repo}` &&
+      pr.user?.login === author.login && pr.user.id === author.id && pr.user.type === author.type;
+  });
+  if (!shape) return null;
   const commits = await github.paginate(github.rest.pulls.listCommits, {
     ...repo, pull_number: pr.number, per_page: 100,
   });
-  const fallback = why => ({ prow: false, path: `${PROBOT_DCO_PATH}; ${FORWARD_MERGE.head} fallback: ${why}` });
+  const fallback = why => ({ prow: false, path: `${PROBOT_DCO_PATH}; ${shape.head} fallback: ${why}` });
   if (commits.length === 0 || commits.length >= MAX_PR_COMMITS) {
     return fallback(`commit list unverifiable (${commits.length} commits)`);
   }
   for (const commit of commits) {
     if (!SHA.test(commit.sha)) return fallback('malformed commit list');
-    // The tip is v6-topup.yml's own `--no-ff` merge of origin/v5 onto v6, so it
-    // is never on v5 itself: its parents must be v6 and v5 history exactly.
+    // The tip is the sync workflow's own `--no-ff` merge of the source line
+    // onto the base line, so it is never on the source line itself: its
+    // parents must be base and source history exactly.
     if (commit.sha === head) {
       const [ours, theirs] = (commit.parents || []).map(p => p.sha);
       if (commit.parents?.length !== 2 || !SHA.test(ours) || !SHA.test(theirs) ||
-          !await reachableFrom(github, repo, FORWARD_MERGE.base, ours) ||
-          !await reachableFrom(github, repo, FORWARD_MERGE.source, theirs)) {
-        return fallback(`head ${head} is not a merge of ${FORWARD_MERGE.source} into ${FORWARD_MERGE.base}`);
+          !await reachableFrom(github, repo, shape.base, ours) ||
+          !await reachableFrom(github, repo, shape.source, theirs)) {
+        return fallback(`head ${head} is not a merge of ${shape.source} into ${shape.base}`);
       }
-    } else if (!await reachableFrom(github, repo, FORWARD_MERGE.source, commit.sha)) {
-      return fallback(`${commit.sha} is not reachable from ${FORWARD_MERGE.source}`);
+    } else if (!await reachableFrom(github, repo, shape.source, commit.sha)) {
+      return fallback(`${commit.sha} is not reachable from ${shape.source}`);
     }
   }
   if (!commits.some(c => c.sha === head)) return fallback(`head ${head} is not in the commit list`);
-  return {
-    prow: true,
-    path: `DCO path: prow ${PROW.context} for ${FORWARD_MERGE.source}-reachable ${FORWARD_MERGE.head} forward-merge (#17030)`,
-  };
+  return shape.carriedGate
+    ? {
+        carried: true,
+        path: `DCO path: ${shape.source}-reachable ${shape.head} forward-merge gated by Sign-off survives the squash (#28430)`,
+      }
+    : {
+        prow: true,
+        path: `DCO path: prow ${PROW.context} for ${shape.source}-reachable ${shape.head} forward-merge (#17030)`,
+      };
 }
 
 async function assertProwDCO(github, repo, head) {
@@ -607,7 +631,12 @@ async function assertEitherProvider(github, repo, number, head, name, source, ru
 async function assertEvidence(github, repo, number, head, checks, pr, proven) {
   const dco = Object.hasOwn(checks, 'DCO') ? await forwardMergeDCOPath(github, repo, pr, head) : null;
   const required = { ...checks };
-  if (dco?.prow) delete required.DCO;
+  // Both forward-merge shapes replace the external DCO requirement: the v5→v6
+  // top-up with prow's own `dco` status (asserted below), the v6→v7 sync with
+  // the 'Sign-off survives the squash' check that stays in `required` — it is
+  // this repo's own account-matching sign-off gate, and prow posts no `dco`
+  // status on the v7 line.
+  if (dco?.prow || dco?.carried) delete required.DCO;
   // With the hive provider unconfigured (no variable and no checked-in login)
   // this set is empty and the legacy path below is exactly what it was before.
   const creatorLogin = hiveCreatorLogin();
@@ -914,7 +943,7 @@ module.exports = {
   PR_EVENTS, LEGACY_VERIFIER_EVENTS, HIVE_STATUS_CHECKS, HIVE_CREATOR_ENV, POLICY_CHECK_SOURCE,
   HIVE_GATE_CONFIG_ENV, HIVE_GATE_CONFIG_DEFAULT, hiveGateConfigPath, hiveCreatorLoginFromConfig,
   hiveCreatorLogin, assertHiveStatus, assertEvidence,
-  ProviderUnavailable, ProviderVerdict, PROVIDER_VERDICT_NOTE, SIGNOFF_RULE_HINT, FORWARD_MERGE, FORWARD_MERGE_HEAD, PROW,
+  ProviderUnavailable, ProviderVerdict, PROVIDER_VERDICT_NOTE, SIGNOFF_RULE_HINT, FORWARD_MERGE, FORWARD_MERGE_V7, FORWARD_MERGES, FORWARD_MERGE_HEAD, PROW,
   DCO_ENUMERATION_SUMMARY_PREFIX, DCO_ENUMERATION_SUMMARY_FALLBACK,
   DCO_PROVIDER_UNAVAILABLE_TEXT, DCO_PROVIDER_RUNBOOK,
   HIVE_UNRECORDED_PREFIX, hiveRecordingFailure, EvidenceTimeout, EVIDENCE_TIMEOUT_PREFIX,
