@@ -107,7 +107,7 @@ func TestPlanWorkflowDispatchOnce(t *testing.T) {
 	done := map[string]bool{}
 	items := []github.WorkflowDispatch{drafterDispatch(), drafterDispatch()}
 	cands, _ := PlanWorkflowDispatch(items, planDeps(done))
-	if len(cands) != 1 || cands[0].Agent != "writer" || cands[0].Key != "cncf/techdocs#395|techdocs-drafter|accepted" {
+	if len(cands) != 1 || cands[0].Agent != "writer" || cands[0].Key != "cncf/techdocs#395|cncf-techdocs-assessment|techdocs-drafter|accepted" {
 		t.Fatalf("first plan %+v", cands)
 	}
 	done[cands[0].Key] = true
@@ -127,6 +127,31 @@ func TestPlanWorkflowDispatchGates(t *testing.T) {
 	deps.Eligible = func(string) bool { return false }
 	if cands, skips := PlanWorkflowDispatch([]github.WorkflowDispatch{drafterDispatch()}, deps); len(cands) != 0 || skips[0].Reason != WorkflowSkipIneligible {
 		t.Fatalf("paused agent: %+v %+v", cands, skips)
+	}
+}
+
+// The hand-off key names the workflow (hivecommons/hive#28666): after a
+// repository moves to another workflow, a hand-off the previous workflow made
+// does not count as already made there, while a new version of the same
+// workflow keeps the key, so a model upgrade does not re-hand-off every item.
+func TestWorkflowDispatchKeyNamesWorkflow(t *testing.T) {
+	d := drafterDispatch()
+	if got, want := WorkflowDispatchKey(d, nil), "cncf/techdocs#395|cncf-techdocs-assessment|techdocs-drafter|accepted"; got != want {
+		t.Fatalf("key = %q; want %q", got, want)
+	}
+	moved := d
+	moved.Model = "bluefin@1"
+	if WorkflowDispatchKey(moved, nil) == WorkflowDispatchKey(d, nil) {
+		t.Fatal("two workflows with a profile of the same name share a hand-off key")
+	}
+	bumped := d
+	bumped.Model = "cncf-techdocs-assessment@curated-2027.1.0"
+	if WorkflowDispatchKey(bumped, nil) != WorkflowDispatchKey(d, nil) {
+		t.Fatal("a version bump of the same workflow reset the hand-off key")
+	}
+	trigger := &github.DispatchReply{CommentID: 42}
+	if got, want := WorkflowDispatchKey(verifierDispatch(), trigger), "cncf/techdocs#400|cncf-techdocs-assessment|techdocs-verifier|drafting|42"; got != want {
+		t.Fatalf("reply key = %q; want %q", got, want)
 	}
 }
 

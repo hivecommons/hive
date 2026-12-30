@@ -11,16 +11,23 @@ import (
 // fills each agent profile a bound workflow model hands items to
 // (workflowmodel.DispatchTarget), and the prompt it is kicked with.
 //
+// A profile's settings are scoped to its workflow: the key is
+// `<workflow>/<profile>` (workflow.dispatch.profiles.techdocs/reviewer), so two
+// workflows with a profile of the same name each get their own agent, prompt
+// and off switch (hivecommons/hive#28666). A key with no `/` is the profile's
+// bare name and applies to every workflow that has no `<workflow>/<profile>`
+// entry of its own, so a setting stored before the scoping keeps working.
+//
 //	workflow:
 //	  dispatch:
 //	    enabled: true                 # default
 //	    profiles:
-//	      techdocs-drafter:
+//	      cncf-techdocs/techdocs-drafter:
 //	        agent: writer             # default: an agent named after the profile, else writer/docs/feature,
 //	                                  # else the hive's issue worker (scanner) or, for a reviewing profile, the reviewer,
 //	                                  # else any agent that may do what the profile needs
 //	        prompt_template: ""       # default: the built-in dispatch prompt
-//	      techdocs-verifier:
+//	      techdocs-verifier:           # bare name: every workflow without its own entry
 //	        disabled: true            # never dispatch this profile automatically
 //	    handoff_retry:                # WorkflowHandoffRetryConfig
 //	      max_attempts: 3
@@ -35,7 +42,9 @@ type WorkflowDispatchConfig struct {
 	// again (WorkflowHandoffRetryConfig); nil takes every default. Read it
 	// through Config.WorkflowHandoffRetry.
 	HandoffRetry *WorkflowHandoffRetryConfig `yaml:"handoff_retry,omitempty" json:"handoff_retry,omitempty"`
-	// Profiles maps a model profile name to its hive-side settings.
+	// Profiles maps a profile to its hive-side settings: `<workflow>/<profile>`
+	// scopes the entry to one workflow, a bare `<profile>` to every workflow
+	// that has no scoped entry of its own.
 	Profiles map[string]WorkflowDispatchProfile `yaml:"profiles,omitempty" json:"profiles,omitempty"`
 }
 
@@ -97,6 +106,9 @@ type WorkflowDispatchNeed struct {
 // WorkflowDispatchResolution is the outcome of resolving a profile's agent.
 type WorkflowDispatchResolution struct {
 	Profile string `json:"profile"`
+	// Workflow is the bound workflow's name the profile was resolved for: the
+	// profile's settings are scoped to it. Empty when resolved with none.
+	Workflow string `json:"workflow,omitempty"`
 	// Agent is the agent to kick; empty when nothing fills the profile.
 	Agent string `json:"agent,omitempty"`
 	// Source is one of the WorkflowDispatchSource* values when Agent is set.
@@ -107,7 +119,8 @@ type WorkflowDispatchResolution struct {
 	// Needs is what the profile needs its agent to be allowed to do
 	// ("open pull requests in cncf/techdocs").
 	Needs string `json:"needs,omitempty"`
-	// Pinned is workflow.dispatch.profiles.<profile>.agent as configured.
+	// Pinned is the profile's configured agent
+	// (workflow.dispatch.profiles.<workflow>/<profile>.agent as configured).
 	Pinned string `json:"pinned,omitempty"`
 	// Disabled is true when the profile is turned off for automatic
 	// dispatch and the resolution honored that.
@@ -130,12 +143,31 @@ func (c WorkflowDispatchConfig) DispatchEnabled() bool {
 	return c.Enabled == nil || *c.Enabled
 }
 
-// Profile returns the settings for a model profile (zero when unset).
-func (c WorkflowDispatchConfig) Profile(name string) WorkflowDispatchProfile {
+// WorkflowDispatchProfileKey is the Profiles map key that scopes a profile's
+// settings to one workflow: `<workflow>/<profile>`. A workflow of "" is the
+// bare `<profile>`, which every workflow without an entry of its own reads.
+func WorkflowDispatchProfileKey(workflow, profile string) string {
+	workflow, profile = strings.TrimSpace(workflow), strings.TrimSpace(profile)
+	if workflow == "" {
+		return profile
+	}
+	return workflow + "/" + profile
+}
+
+// Profile returns the settings for a model profile of a workflow (zero when
+// unset): the workflow's own `<workflow>/<profile>` entry when there is one,
+// else the bare `<profile>` entry, which every workflow without an entry of
+// its own shares (hivecommons/hive#28666).
+func (c WorkflowDispatchConfig) Profile(workflow, name string) WorkflowDispatchProfile {
 	workflowDispatchMu.RLock()
 	defer workflowDispatchMu.RUnlock()
 	if c.Profiles == nil {
 		return WorkflowDispatchProfile{}
+	}
+	if workflow = strings.TrimSpace(workflow); workflow != "" {
+		if set, ok := c.Profiles[workflow+"/"+strings.TrimSpace(name)]; ok {
+			return set
+		}
 	}
 	return c.Profiles[strings.TrimSpace(name)]
 }
@@ -144,16 +176,16 @@ func (c WorkflowDispatchConfig) Profile(name string) WorkflowDispatchProfile {
 // with no knowledge of the item (ResolveWorkflowDispatch with a zero need).
 // ok is false when nothing fills the profile, the profile is disabled, or a
 // configured agent does not exist (a typo never falls back to another agent).
-func (c *Config) WorkflowDispatchAgent(profile string) (agent string, ok bool) {
-	r := c.ResolveWorkflowDispatch(profile, WorkflowDispatchNeed{}, false)
+func (c *Config) WorkflowDispatchAgent(workflow, profile string) (agent string, ok bool) {
+	r := c.ResolveWorkflowDispatch(workflow, profile, WorkflowDispatchNeed{}, false)
 	return r.resolved()
 }
 
 // WorkflowDispatchAgentForManual is WorkflowDispatchAgent for the owner's
 // "Send to <profile>": a profile disabled for automatic dispatch still
 // resolves, since a person chose to hand the item off.
-func (c *Config) WorkflowDispatchAgentForManual(profile string) (agent string, ok bool) {
-	r := c.ResolveWorkflowDispatch(profile, WorkflowDispatchNeed{}, true)
+func (c *Config) WorkflowDispatchAgentForManual(workflow, profile string) (agent string, ok bool) {
+	r := c.ResolveWorkflowDispatch(workflow, profile, WorkflowDispatchNeed{}, true)
 	return r.resolved()
 }
 
@@ -170,11 +202,15 @@ func (r WorkflowDispatchResolution) resolved() (string, bool) {
 }
 
 // ResolveWorkflowDispatch resolves the hive agent that fills a model
-// profile. Every step accepts only an enabled agent that may do what the
-// profile needs in the bound repository (workflowDispatchLack: open pull
-// requests, or comment for a reviewing profile), in this order:
+// profile. workflow is the bound model's name: the profile's settings are
+// read from workflow.dispatch.profiles.<workflow>/<profile>, falling back to
+// the bare workflow.dispatch.profiles.<profile> when the workflow has no
+// entry of its own (hivecommons/hive#28666). Every step accepts only an
+// enabled agent that may do what the profile needs in the bound repository
+// (workflowDispatchLack: open pull requests, or comment for a reviewing
+// profile), in this order:
 //
-//  1. workflow.dispatch.profiles.<profile>.agent. A pin that names no
+//  1. the profile's configured agent. A pin that names no
 //     enabled agent, or an agent that may not do what the profile needs, is
 //     a Problem, never a fallback;
 //  2. an agent named after the profile;
@@ -190,15 +226,15 @@ func (r WorkflowDispatchResolution) resolved() (string, bool) {
 // need.Exclude removes agents from every step. When nothing qualifies the
 // Problem says so. manual is the owner's "Send to <profile>": a profile
 // disabled for automatic dispatch still resolves.
-func (c *Config) ResolveWorkflowDispatch(profile string, need WorkflowDispatchNeed, manual bool) WorkflowDispatchResolution {
-	profile = strings.TrimSpace(profile)
-	out := WorkflowDispatchResolution{Profile: profile}
+func (c *Config) ResolveWorkflowDispatch(workflow, profile string, need WorkflowDispatchNeed, manual bool) WorkflowDispatchResolution {
+	workflow, profile = strings.TrimSpace(workflow), strings.TrimSpace(profile)
+	out := WorkflowDispatchResolution{Profile: profile, Workflow: workflow}
 	if c == nil || profile == "" {
 		out.Problem = "no profile to fill"
 		return out
 	}
 	out.Needs = need.action() + " in " + need.place()
-	set := c.Workflow.Dispatch.Profile(profile)
+	set := c.Workflow.Dispatch.Profile(workflow, profile)
 	out.Pinned = strings.TrimSpace(set.Agent)
 	if set.Disabled && !manual {
 		out.Disabled = true
@@ -284,16 +320,20 @@ func (c *Config) WorkflowDispatchAgentChoices() []string {
 	return names
 }
 
-// SetWorkflowDispatchAgent pins workflow.dispatch.profiles.<profile>.agent,
+// SetWorkflowDispatchAgent pins the agent a workflow's profile is handed to,
 // or clears the pin when agent is empty (the profile resolves by default
-// again). The profile's other settings are kept. A non-empty agent must be
-// one of WorkflowDispatchAgentChoices. It reports whether anything changed;
-// the caller saves the config.
-func (c *Config) SetWorkflowDispatchAgent(profile, agent string) (bool, error) {
+// again). A non-empty workflow writes workflow.dispatch.profiles.<workflow>/
+// <profile>.agent, scoped to that workflow; an empty workflow writes the bare
+// workflow.dispatch.profiles.<profile>.agent, which every workflow without an
+// entry of its own reads. Clearing a scoped pin leaves a bare entry, if there
+// is one, applying again. The profile's other settings are kept. A non-empty
+// agent must be one of WorkflowDispatchAgentChoices. It reports whether
+// anything changed; the caller saves the config.
+func (c *Config) SetWorkflowDispatchAgent(workflow, profile, agent string) (bool, error) {
 	if c == nil {
 		return false, fmt.Errorf("nil config")
 	}
-	profile, agent = strings.TrimSpace(profile), strings.TrimSpace(agent)
+	workflow, profile, agent = strings.TrimSpace(workflow), strings.TrimSpace(profile), strings.TrimSpace(agent)
 	if profile == "" {
 		return false, fmt.Errorf("workflow dispatch: empty profile")
 	}
@@ -303,9 +343,10 @@ func (c *Config) SetWorkflowDispatchAgent(profile, agent string) (bool, error) {
 			return false, fmt.Errorf("workflow dispatch: %q is not an enabled agent of this hive", agent)
 		}
 	}
+	key := WorkflowDispatchProfileKey(workflow, profile)
 	workflowDispatchMu.Lock()
 	defer workflowDispatchMu.Unlock()
-	cur := c.Workflow.Dispatch.Profiles[profile]
+	cur := c.Workflow.Dispatch.Profiles[key]
 	if strings.TrimSpace(cur.Agent) == agent {
 		return false, nil
 	}
@@ -316,9 +357,9 @@ func (c *Config) SetWorkflowDispatchAgent(profile, agent string) (bool, error) {
 	}
 	cur.Agent = agent
 	if cur == (WorkflowDispatchProfile{}) {
-		delete(next, profile)
+		delete(next, key)
 	} else {
-		next[profile] = cur
+		next[key] = cur
 	}
 	if len(next) == 0 {
 		next = nil

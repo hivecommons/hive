@@ -468,11 +468,14 @@ workflow:
   enabled: true
   dispatch:
     profiles:
-      techdocs-drafter: {agent: writer}
-      techdocs-verifier: {agent: reviewer}
+      cncf-techdocs-assessment/techdocs-drafter: {agent: writer}
+      cncf-techdocs-assessment/techdocs-verifier: {agent: reviewer}
 ```
 
-`workflow.dispatch.profiles.<profile>.disabled: true` stops one profile's automatic
+Profile keys are `<workflow>/<profile>`, scoped to that workflow
+(hivecommons/hive#28666); a bare `<profile>` key applies to every workflow that has no
+entry of its own. `workflow.dispatch.profiles.<workflow>/<profile>.disabled: true` stops one
+profile's automatic
 hand-off, and `workflow.dispatch.enabled: false` stops them all (owned items stay withheld
 from the generic lanes either way). `prompt_template` replaces the built-in prompt; see the
 design doc for its `${VAR}` placeholders.

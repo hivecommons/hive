@@ -92,10 +92,15 @@ func WithholdWorkflowOwned(actionable *github.ActionableResult, lookup WorkflowD
 }
 
 // WorkflowDispatchKey is the idempotency key of one hand-off: the item,
-// the profile and the state, plus the triggering comment for a profile
-// started by a reply (each new /verify is a new pass).
+// the workflow, the profile and the state, plus the triggering comment for a
+// profile started by a reply (each new /verify is a new pass). The workflow
+// is part of the key (hivecommons/hive#28666): after a repository moves to
+// another workflow, a hand-off the previous workflow made does not count as
+// already made there. Keys written before it named the workflow no longer
+// match, so on upgrade an item still waiting in a dispatched state is handed
+// off once more.
 func WorkflowDispatchKey(d github.WorkflowDispatch, trigger *github.DispatchReply) string {
-	key := d.Ref() + "|" + d.Target.Profile + "|" + d.State
+	key := d.Ref() + "|" + d.WorkflowName() + "|" + d.Target.Profile + "|" + d.State
 	if trigger != nil && trigger.CommentID > 0 {
 		key += "|" + strconv.FormatInt(trigger.CommentID, 10)
 	}
@@ -126,9 +131,11 @@ type WorkflowDispatchCandidate struct {
 // WorkflowDispatchSkip is an item the plan did not hand off, and why.
 type WorkflowDispatchSkip struct {
 	Ref string
-	// Profile is the model profile the item is handed to.
-	Profile string
-	Reason  string
+	// Profile is the model profile the item is handed to, and Workflow the
+	// bound model's name its settings are scoped to.
+	Profile  string
+	Workflow string
+	Reason   string
 	// Replayed is the not-started hand-off whose stored reason Reason
 	// repeats (WorkflowSkipNotStarted); nil for any other skip.
 	Replayed *WorkflowDispatchEntry
@@ -200,33 +207,33 @@ func PlanWorkflowDispatch(items []github.WorkflowDispatch, deps WorkflowDispatch
 			agent, ok = deps.Agent(d)
 		}
 		if !ok {
-			skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Reason: WorkflowSkipNoAgent})
+			skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Workflow: d.WorkflowName(), Reason: WorkflowSkipNoAgent})
 			continue
 		}
 		if deps.Eligible != nil && !deps.Eligible(agent) {
-			skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Reason: WorkflowSkipIneligible})
+			skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Workflow: d.WorkflowName(), Reason: WorkflowSkipIneligible})
 			continue
 		}
 		var trigger *github.DispatchReply
 		if d.Target.Reply != "" {
 			if deps.Reply == nil {
-				skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Reason: WorkflowSkipNoReply})
+				skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Workflow: d.WorkflowName(), Reason: WorkflowSkipNoReply})
 				continue
 			}
 			r, found, err := deps.Reply(d)
 			if err != nil {
-				skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Reason: WorkflowSkipReplyError + ": " + err.Error()})
+				skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Workflow: d.WorkflowName(), Reason: WorkflowSkipReplyError + ": " + err.Error()})
 				continue
 			}
 			if !found {
-				skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Reason: WorkflowSkipNoReply})
+				skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Workflow: d.WorkflowName(), Reason: WorkflowSkipNoReply})
 				continue
 			}
 			trigger = &r
 		}
 		key := WorkflowDispatchKey(d, trigger)
 		if deps.Done != nil && deps.Done(key) {
-			skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Reason: WorkflowSkipDone})
+			skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Workflow: d.WorkflowName(), Reason: WorkflowSkipDone})
 			continue
 		}
 		var prior *WorkflowDispatchEntry
@@ -254,12 +261,12 @@ func PlanWorkflowDispatch(items []github.WorkflowDispatch, deps WorkflowDispatch
 					}
 				}
 				if !ok {
-					skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Reason: WorkflowSkipNotStarted + ": " + prior.Reason, Replayed: prior, Wait: wait})
+					skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Workflow: d.WorkflowName(), Reason: WorkflowSkipNotStarted + ": " + prior.Reason, Replayed: prior, Wait: wait})
 					continue
 				}
 			}
 			if deps.Eligible != nil && !deps.Eligible(agent) {
-				skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Reason: WorkflowSkipIneligible})
+				skips = append(skips, WorkflowDispatchSkip{Ref: ref, Profile: d.Target.Profile, Workflow: d.WorkflowName(), Reason: WorkflowSkipIneligible})
 				continue
 			}
 		}

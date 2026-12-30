@@ -64,7 +64,7 @@ func TestWorkflowDispatchAgent(t *testing.T) {
 			if tc.mut != nil {
 				tc.mut(c)
 			}
-			got, ok := c.WorkflowDispatchAgent(tc.profile)
+			got, ok := c.WorkflowDispatchAgent("", tc.profile)
 			if got != tc.want || ok != tc.ok {
 				t.Fatalf("WorkflowDispatchAgent(%q) = %q %v; want %q %v", tc.profile, got, ok, tc.want, tc.ok)
 			}
@@ -72,11 +72,11 @@ func TestWorkflowDispatchAgent(t *testing.T) {
 	}
 	disabled := base()
 	disabled.Workflow.Dispatch.Profiles = map[string]WorkflowDispatchProfile{"techdocs-verifier": {Disabled: true}}
-	if got, ok := disabled.WorkflowDispatchAgentForManual("techdocs-verifier"); !ok || got != "alpha" {
+	if got, ok := disabled.WorkflowDispatchAgentForManual("", "techdocs-verifier"); !ok || got != "alpha" {
 		t.Fatalf("manual send to a disabled profile = %q %v; want alpha", got, ok)
 	}
 	var nilCfg *Config
-	if _, ok := nilCfg.WorkflowDispatchAgent("x"); ok {
+	if _, ok := nilCfg.WorkflowDispatchAgent("", "x"); ok {
 		t.Fatal("nil config resolved an agent")
 	}
 	if !(WorkflowDispatchConfig{}).DispatchEnabled() {
@@ -189,7 +189,7 @@ func TestResolveWorkflowDispatchFallbackOrder(t *testing.T) {
 			if tc.mut != nil {
 				tc.mut(c)
 			}
-			got := c.ResolveWorkflowDispatch(tc.profile, tc.need, false)
+			got := c.ResolveWorkflowDispatch("", tc.profile, tc.need, false)
 			if got.Agent != tc.wantAgent || got.Source != tc.wantSource {
 				t.Fatalf("ResolveWorkflowDispatch(%q) = %+v; want agent %q source %q", tc.profile, got, tc.wantAgent, tc.wantSource)
 			}
@@ -211,19 +211,19 @@ func TestResolveWorkflowDispatchFallbackOrder(t *testing.T) {
 func TestResolveWorkflowDispatchProblem(t *testing.T) {
 	c := standardFleet()
 	c.Agents = map[string]AgentConfig{}
-	got := c.ResolveWorkflowDispatch("techdocs-drafter", WorkflowDispatchNeed{Repo: "cncf/techdocs"}, false)
+	got := c.ResolveWorkflowDispatch("", "techdocs-drafter", WorkflowDispatchNeed{Repo: "cncf/techdocs"}, false)
 	if want := "no agent fills techdocs-drafter: this hive has no enabled agent"; got.Problem != want {
 		t.Fatalf("problem = %q; want %q", got.Problem, want)
 	}
 	c = standardFleet()
 	c.Agents = map[string]AgentConfig{"scanner": {Enabled: true, Repos: []string{"cncf/website"}}, "guide": advisory}
-	got = c.ResolveWorkflowDispatch("techdocs-drafter", WorkflowDispatchNeed{Repo: "cncf/techdocs"}, false)
+	got = c.ResolveWorkflowDispatch("", "techdocs-drafter", WorkflowDispatchNeed{Repo: "cncf/techdocs"}, false)
 	if want := "no agent fills techdocs-drafter: scanner does not work on cncf/techdocs"; got.Problem != want {
 		t.Fatalf("scoped problem = %q; want %q", got.Problem, want)
 	}
 	c = standardFleet()
 	c.Workflow.Dispatch.Profiles = map[string]WorkflowDispatchProfile{"techdocs-drafter": {Agent: "nobody"}}
-	got = c.ResolveWorkflowDispatch("techdocs-drafter", WorkflowDispatchNeed{}, false)
+	got = c.ResolveWorkflowDispatch("", "techdocs-drafter", WorkflowDispatchNeed{}, false)
 	if want := `the pinned agent "nobody" is not an enabled agent of this hive`; got.Problem != want || got.Pinned != "nobody" {
 		t.Fatalf("pin problem = %+v; want %q", got, want)
 	}
@@ -231,10 +231,10 @@ func TestResolveWorkflowDispatchProblem(t *testing.T) {
 	// the owner's manual send still resolves it.
 	c = standardFleet()
 	c.Workflow.Dispatch.Profiles = map[string]WorkflowDispatchProfile{"techdocs-drafter": {Disabled: true}}
-	if got = c.ResolveWorkflowDispatch("techdocs-drafter", WorkflowDispatchNeed{}, false); got.OK() || !got.Disabled || got.Problem != "" {
+	if got = c.ResolveWorkflowDispatch("", "techdocs-drafter", WorkflowDispatchNeed{}, false); got.OK() || !got.Disabled || got.Problem != "" {
 		t.Fatalf("disabled profile = %+v", got)
 	}
-	if got = c.ResolveWorkflowDispatch("techdocs-drafter", WorkflowDispatchNeed{}, true); got.Agent != "scanner" {
+	if got = c.ResolveWorkflowDispatch("", "techdocs-drafter", WorkflowDispatchNeed{}, true); got.Agent != "scanner" {
 		t.Fatalf("manual send to a disabled profile = %+v; want scanner", got)
 	}
 }
@@ -244,40 +244,40 @@ func TestResolveWorkflowDispatchProblem(t *testing.T) {
 // drops an entry that holds nothing else.
 func TestSetWorkflowDispatchAgent(t *testing.T) {
 	c := standardFleet()
-	if _, err := c.SetWorkflowDispatchAgent("", "scanner"); err == nil {
+	if _, err := c.SetWorkflowDispatchAgent("cncf-techdocs", "", "scanner"); err == nil {
 		t.Fatal("an empty profile was accepted")
 	}
 	for _, bad := range []string{"nobody", "scanner-2"} {
 		c.Agents["scanner-2"] = AgentConfig{Enabled: true, ReplicaOf: "scanner"}
-		if _, err := c.SetWorkflowDispatchAgent("techdocs-drafter", bad); err == nil {
+		if _, err := c.SetWorkflowDispatchAgent("", "techdocs-drafter", bad); err == nil {
 			t.Fatalf("%q was accepted as a pin", bad)
 		}
 	}
 	if c.Workflow.Dispatch.Profiles != nil {
 		t.Fatalf("a refused pin wrote the config: %+v", c.Workflow.Dispatch.Profiles)
 	}
-	changed, err := c.SetWorkflowDispatchAgent(" techdocs-drafter ", " quality ")
+	changed, err := c.SetWorkflowDispatchAgent("", " techdocs-drafter ", " quality ")
 	if err != nil || !changed || c.Workflow.Dispatch.Profiles["techdocs-drafter"].Agent != "quality" {
 		t.Fatalf("pin: %v %v %+v", changed, err, c.Workflow.Dispatch.Profiles)
 	}
-	if got := c.ResolveWorkflowDispatch("techdocs-drafter", WorkflowDispatchNeed{}, false); got.Agent != "quality" || got.Source != WorkflowDispatchSourcePinned {
+	if got := c.ResolveWorkflowDispatch("", "techdocs-drafter", WorkflowDispatchNeed{}, false); got.Agent != "quality" || got.Source != WorkflowDispatchSourcePinned {
 		t.Fatalf("the pin does not resolve: %+v", got)
 	}
-	if changed, err = c.SetWorkflowDispatchAgent("techdocs-drafter", "quality"); err != nil || changed {
+	if changed, err = c.SetWorkflowDispatchAgent("", "techdocs-drafter", "quality"); err != nil || changed {
 		t.Fatalf("the same pin again: %v %v", changed, err)
 	}
-	if changed, err = c.SetWorkflowDispatchAgent("techdocs-drafter", ""); err != nil || !changed || c.Workflow.Dispatch.Profiles != nil {
+	if changed, err = c.SetWorkflowDispatchAgent("", "techdocs-drafter", ""); err != nil || !changed || c.Workflow.Dispatch.Profiles != nil {
 		t.Fatalf("unpin: %v %v %+v", changed, err, c.Workflow.Dispatch.Profiles)
 	}
 	c.Workflow.Dispatch.Profiles = map[string]WorkflowDispatchProfile{"techdocs-verifier": {Agent: "reviewer", PromptTemplate: "verify ${REF}", Disabled: true}}
-	if changed, err = c.SetWorkflowDispatchAgent("techdocs-verifier", ""); err != nil || !changed {
+	if changed, err = c.SetWorkflowDispatchAgent("", "techdocs-verifier", ""); err != nil || !changed {
 		t.Fatalf("unpin with other settings: %v %v", changed, err)
 	}
 	if got := c.Workflow.Dispatch.Profiles["techdocs-verifier"]; got.Agent != "" || got.PromptTemplate != "verify ${REF}" || !got.Disabled {
 		t.Fatalf("unpin dropped the profile's other settings: %+v", got)
 	}
 	var nilCfg *Config
-	if _, err := nilCfg.SetWorkflowDispatchAgent("p", "a"); err == nil {
+	if _, err := nilCfg.SetWorkflowDispatchAgent("", "p", "a"); err == nil {
 		t.Fatal("nil config accepted a pin")
 	}
 	if got := nilCfg.WorkflowDispatchAgentChoices(); got != nil {
@@ -285,6 +285,73 @@ func TestSetWorkflowDispatchAgent(t *testing.T) {
 	}
 	if got := standardFleet().WorkflowDispatchAgentChoices(); len(got) != 7 || got[0] != "brainstorm" || got[6] != "supervisor" {
 		t.Fatalf("choices = %v", got)
+	}
+}
+
+// A profile's settings are scoped to its workflow
+// (workflow.dispatch.profiles.<workflow>/<profile>): two workflows with a
+// profile of the same name each get their own agent, prompt and off switch,
+// and a bare entry keeps applying to every workflow that has no entry of its
+// own, so no hive changes on upgrade (hivecommons/hive#28666).
+func TestWorkflowDispatchProfileWorkflowScoping(t *testing.T) {
+	c := standardFleet()
+	c.Workflow.Dispatch.Profiles = map[string]WorkflowDispatchProfile{
+		"reviewer":               {Agent: "quality"},
+		"cncf-techdocs/reviewer": {Agent: "reviewer", Disabled: true},
+	}
+	// The workflow's own entry wins for it, settings and all.
+	if got := c.Workflow.Dispatch.Profile("cncf-techdocs", "reviewer"); got.Agent != "reviewer" || !got.Disabled || got.PromptTemplate != "" {
+		t.Fatalf("scoped entry = %+v", got)
+	}
+	// Another workflow, and a workflow-less lookup, read the bare entry.
+	if got := c.Workflow.Dispatch.Profile("bluefin", "reviewer"); got.Agent != "quality" || got.Disabled {
+		t.Fatalf("bare entry for another workflow = %+v", got)
+	}
+	if got := c.Workflow.Dispatch.Profile("", "reviewer"); got.Agent != "quality" {
+		t.Fatalf("bare entry for no workflow = %+v", got)
+	}
+	// A workflow with no entry of its own and no bare entry resolves by
+	// default.
+	if got := c.Workflow.Dispatch.Profile("bluefin", "techdocs-drafter"); got != (WorkflowDispatchProfile{}) {
+		t.Fatalf("unset profile = %+v", got)
+	}
+	// The resolver reads the same entries, and says which workflow it
+	// resolved for.
+	need := WorkflowDispatchNeed{Repo: "cncf/techdocs", Reviews: true}
+	if got := c.ResolveWorkflowDispatch("cncf-techdocs", "reviewer", need, false); got.Workflow != "cncf-techdocs" || !got.Disabled || got.Pinned != "reviewer" {
+		t.Fatalf("scoped resolution = %+v", got)
+	}
+	if got := c.ResolveWorkflowDispatch("bluefin", "reviewer", need, false); got.Agent != "quality" || got.Source != WorkflowDispatchSourcePinned || got.Workflow != "bluefin" {
+		t.Fatalf("bare resolution for another workflow = %+v", got)
+	}
+	// The manual send ignores the off switch, per workflow.
+	if got := c.ResolveWorkflowDispatch("cncf-techdocs", "reviewer", need, true); got.Agent != "reviewer" {
+		t.Fatalf("manual send to a scoped disabled profile = %+v", got)
+	}
+
+	// A pin saved for one workflow leaves the bare entry, and every other
+	// workflow, alone; clearing it drops the scoped entry only.
+	changed, err := c.SetWorkflowDispatchAgent("bluefin", "reviewer", "scanner")
+	if err != nil || !changed {
+		t.Fatalf("scoped pin: %v %v", changed, err)
+	}
+	if got := c.Workflow.Dispatch.Profile("bluefin", "reviewer"); got.Agent != "scanner" {
+		t.Fatalf("scoped pin entry = %+v", got)
+	}
+	if got := c.Workflow.Dispatch.Profile("cncf-techdocs", "reviewer"); got.Agent != "reviewer" || !got.Disabled {
+		t.Fatalf("the scoped pin leaked into another workflow: %+v", got)
+	}
+	if got := c.Workflow.Dispatch.Profile("elsewhere", "reviewer"); got.Agent != "quality" {
+		t.Fatalf("the scoped pin leaked into the bare entry: %+v", got)
+	}
+	if changed, err = c.SetWorkflowDispatchAgent("bluefin", "reviewer", ""); err != nil || !changed {
+		t.Fatalf("scoped unpin: %v %v", changed, err)
+	}
+	if _, exists := c.Workflow.Dispatch.Profiles["bluefin/reviewer"]; exists {
+		t.Fatalf("unpin left the scoped entry: %+v", c.Workflow.Dispatch.Profiles)
+	}
+	if got := c.Workflow.Dispatch.Profile("elsewhere", "reviewer"); got.Agent != "quality" {
+		t.Fatalf("unpin dropped the bare entry: %+v", got)
 	}
 }
 
@@ -309,7 +376,7 @@ func TestResolveWorkflowDispatchRequiresCapability(t *testing.T) {
 	drafter := WorkflowDispatchNeed{Repo: "cncf/techdocs"}
 	verifier := WorkflowDispatchNeed{Repo: "cncf/techdocs", Reviews: true}
 	c := advisoryFleet()
-	got := c.ResolveWorkflowDispatch("techdocs-drafter", drafter, false)
+	got := c.ResolveWorkflowDispatch("", "techdocs-drafter", drafter, false)
 	if got.Agent != "quality" || got.Source != WorkflowDispatchSourceFallback || got.Mode != "ISSUES_AND_PRS" || got.Problem != "" {
 		t.Fatalf("drafter on a mixed-mode hive = %+v; want quality", got)
 	}
@@ -318,29 +385,29 @@ func TestResolveWorkflowDispatchRequiresCapability(t *testing.T) {
 	}
 	// The verifier needs comment rights only; the advisory reviewer has
 	// none, so it goes to the agent that does.
-	if got = c.ResolveWorkflowDispatch("techdocs-verifier", verifier, false); got.Agent != "quality" || got.Needs != "comment in cncf/techdocs" {
+	if got = c.ResolveWorkflowDispatch("", "techdocs-verifier", verifier, false); got.Agent != "quality" || got.Needs != "comment in cncf/techdocs" {
 		t.Fatalf("verifier on a mixed-mode hive = %+v; want quality", got)
 	}
 
 	// No agent may write: the profile is unfilled and the reason says so.
 	c.Agents["quality"] = advisory
-	got = c.ResolveWorkflowDispatch("techdocs-drafter", drafter, false)
+	got = c.ResolveWorkflowDispatch("", "techdocs-drafter", drafter, false)
 	if want := "no agent on this hive may open pull requests in cncf/techdocs; agents are advisory-only"; got.OK() || got.Problem != want {
 		t.Fatalf("advisory-only hive = %+v; want problem %q", got, want)
 	}
-	if got = c.ResolveWorkflowDispatch("techdocs-verifier", verifier, false); got.OK() || got.Problem != "no agent on this hive may comment in cncf/techdocs; agents are advisory-only" {
+	if got = c.ResolveWorkflowDispatch("", "techdocs-verifier", verifier, false); got.OK() || got.Problem != "no agent on this hive may comment in cncf/techdocs; agents are advisory-only" {
 		t.Fatalf("advisory-only verifier = %+v", got)
 	}
-	if got = c.ResolveWorkflowDispatch("techdocs-drafter", WorkflowDispatchNeed{}, true); got.OK() || got.Problem != "no agent on this hive may open pull requests in the bound repository; agents are advisory-only" {
+	if got = c.ResolveWorkflowDispatch("", "techdocs-drafter", WorkflowDispatchNeed{}, true); got.OK() || got.Problem != "no agent on this hive may open pull requests in the bound repository; agents are advisory-only" {
 		t.Fatalf("advisory-only hive, repository unknown = %+v", got)
 	}
 	// Issue-only agents are not advisory, and still may not open one.
 	c.Agents["scanner"] = AgentConfig{Enabled: true, Mode: "ISSUES_ONLY"}
-	if got = c.ResolveWorkflowDispatch("techdocs-drafter", drafter, false); got.OK() || got.Problem != "no agent on this hive may open pull requests in cncf/techdocs; no agent's mode allows it" {
+	if got = c.ResolveWorkflowDispatch("", "techdocs-drafter", drafter, false); got.OK() || got.Problem != "no agent on this hive may open pull requests in cncf/techdocs; no agent's mode allows it" {
 		t.Fatalf("issues-only hive = %+v", got)
 	}
 	// ... but it may comment, so it can be the verifier.
-	if got = c.ResolveWorkflowDispatch("techdocs-verifier", verifier, false); got.Agent != "scanner" {
+	if got = c.ResolveWorkflowDispatch("", "techdocs-verifier", verifier, false); got.Agent != "scanner" {
 		t.Fatalf("issues-only verifier = %+v; want scanner", got)
 	}
 }
@@ -351,28 +418,28 @@ func TestResolveWorkflowDispatchPinWithoutCapability(t *testing.T) {
 	drafter := WorkflowDispatchNeed{Repo: "cncf/techdocs"}
 	c := advisoryFleet()
 	c.Workflow.Dispatch.Profiles = map[string]WorkflowDispatchProfile{"techdocs-drafter": {Agent: "scanner"}}
-	got := c.ResolveWorkflowDispatch("techdocs-drafter", drafter, false)
+	got := c.ResolveWorkflowDispatch("", "techdocs-drafter", drafter, false)
 	if want := `the pinned agent "scanner" may not open pull requests in cncf/techdocs (mode ADVISORY)`; got.OK() || got.Pinned != "scanner" || got.Problem != want {
 		t.Fatalf("advisory pin = %+v; want problem %q", got, want)
 	}
-	if agent, ok := c.WorkflowDispatchAgentForManual("techdocs-drafter"); ok || agent != "scanner" {
+	if agent, ok := c.WorkflowDispatchAgentForManual("", "techdocs-drafter"); ok || agent != "scanner" {
 		t.Fatalf("manual send to an advisory pin = %q %v", agent, ok)
 	}
 	c.Workflow.Dispatch.Profiles = map[string]WorkflowDispatchProfile{"techdocs-verifier": {Agent: "reviewer"}}
-	got = c.ResolveWorkflowDispatch("techdocs-verifier", WorkflowDispatchNeed{Repo: "cncf/techdocs", Reviews: true}, false)
+	got = c.ResolveWorkflowDispatch("", "techdocs-verifier", WorkflowDispatchNeed{Repo: "cncf/techdocs", Reviews: true}, false)
 	if want := `the pinned agent "reviewer" may not comment in cncf/techdocs (mode ADVISORY, no converse capability)`; got.Problem != want {
 		t.Fatalf("advisory verifier pin = %+v; want problem %q", got, want)
 	}
 	// A pinned agent the hand-off already went to is not replaced.
 	c.Workflow.Dispatch.Profiles = map[string]WorkflowDispatchProfile{"techdocs-drafter": {Agent: "quality"}}
-	got = c.ResolveWorkflowDispatch("techdocs-drafter", WorkflowDispatchNeed{Repo: "cncf/techdocs", Exclude: []string{"quality"}}, false)
+	got = c.ResolveWorkflowDispatch("", "techdocs-drafter", WorkflowDispatchNeed{Repo: "cncf/techdocs", Exclude: []string{"quality"}}, false)
 	if got.OK() || !strings.Contains(got.Problem, `the pinned agent "quality" did not start the hand-off`) {
 		t.Fatalf("excluded pin = %+v", got)
 	}
 	// With nothing pinned and the only capable agent already tried, the
 	// reason names it.
 	c.Workflow.Dispatch.Profiles = nil
-	got = c.ResolveWorkflowDispatch("techdocs-drafter", WorkflowDispatchNeed{Repo: "cncf/techdocs", Exclude: []string{"quality"}}, false)
+	got = c.ResolveWorkflowDispatch("", "techdocs-drafter", WorkflowDispatchNeed{Repo: "cncf/techdocs", Exclude: []string{"quality"}}, false)
 	if got.OK() || got.Problem != "no agent other than quality may open pull requests in cncf/techdocs" {
 		t.Fatalf("every capable agent tried = %+v", got)
 	}
@@ -424,7 +491,7 @@ func TestWorkflowDispatchCapabilityChecks(t *testing.T) {
 	if ok, why := c.WorkflowDispatchAgentQualifies("quality", WorkflowDispatchNeed{Repo: "cncf/techdocs"}); ok || !strings.Contains(why, "the repository's ACMM level does not allow it") {
 		t.Fatalf("quality below the repository gate = %v %q", ok, why)
 	}
-	got := c.ResolveWorkflowDispatch("techdocs-drafter", WorkflowDispatchNeed{Repo: "cncf/techdocs"}, false)
+	got := c.ResolveWorkflowDispatch("", "techdocs-drafter", WorkflowDispatchNeed{Repo: "cncf/techdocs"}, false)
 	if got.OK() || got.Problem != "no agent on this hive may open pull requests in cncf/techdocs; no agent's mode allows it" {
 		t.Fatalf("drafter below the repository gate = %+v", got)
 	}
