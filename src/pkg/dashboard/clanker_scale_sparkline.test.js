@@ -118,11 +118,13 @@ function render(clankerAgents, taskAgents) {
     avatarImg: () => '<img class="oc-avatar">',
     ghAvatarURL: login => 'https://avatars.example/' + login,
     formatDashboardDateTime: (d, opts, iso) => 'HH:MM<' + iso + '>',
-    hiveStepSpark,
     isNaN,
     Date,
   };
   ctx.window.document = ctx.document;
+  // The shipped sparkline builder is reached through window.hiveStepSpark
+  // (charts.js hangs it off window), exactly as the page loads it.
+  ctx.window.hiveStepSpark = hiveStepSpark;
   vm.runInNewContext([
     'let _drainRowsDrained = false;',
     extractFunction(html, 'agentDrainPaused'),
@@ -229,7 +231,7 @@ function sparkEval(src, sandbox) {
 function svgOf(hist) {
   return sparkEval(
     SPARK_CONSTS + '\n' + SPARK_FUNCS + '\nreturn clankerSparklineSVG(' + JSON.stringify(hist) + ', ' + NOW_MS + ');',
-    { Date, isNaN, Number, Math, Array, hiveStepSpark }
+    { Date, isNaN, Number, Math, Array, window: { hiveStepSpark } }
   );
 }
 
@@ -277,7 +279,9 @@ test('a ×2 and a ×30 agent are both readable: each scales to its own maximum',
   });
   const two = svgOf(flat(2));
   const thirty = svgOf(flat(30));
-  const yOf = svg => parseFloat(/class="hc-line" d="M0\.0,([\d.]+)"/.exec(svg)[1]);
+  // A flat line is d="M0.0,<y>H56", so the y capture must not demand the
+  // closing quote a multi-step line never reaches mid-attribute.
+  const yOf = svg => parseFloat(/class="hc-line" d="M0\.0,([\d.]+)/.exec(svg)[1]);
   assert.ok(two.includes('H56'), 'a never-scaling agent draws one flat step to now: ' + two);
   assert.ok(!two.includes('hc-area-fill'), 'a never-busy agent draws no busy sliver: ' + two);
   assert.equal(yOf(two), yOf(thirty), 'both flat lines sit at the same height: each is scaled to its own maximum');
@@ -350,9 +354,9 @@ function paintContext(sparks) {
   const tree = { querySelectorAll(sel) { return sel === '.oc-clanker-spark' ? sparks : []; } };
   const ctx = {
     document: { getElementById: id => (id === 'oc-agent-tree' ? tree : null) },
-    Date, isNaN, Number, Math, Array, hiveStepSpark,
+    Date, isNaN, Number, Math, Array,
   };
-  ctx.window = { document: ctx.document };
+  ctx.window = { document: ctx.document, hiveStepSpark };
   return vm.createContext(ctx);
 }
 
@@ -396,6 +400,8 @@ test('in a narrow menu the sparkline gives way before the name or the count', ()
   assert.ok(spark.includes('min-width: 0'), 'the slot shrinks to nothing: ' + spark);
   const count = /\.oc-clanker-count \{[^}]*\}/.exec(css)[0];
   assert.ok(count.includes('flex-shrink: 0'), 'the ×N count never gives way: ' + count);
-  const text = /\.oc-nav-text \{[^}]*\}/.exec(css)[0];
+  // Anchored to a rule of its own: a bare /\.oc-nav-text \{/ first matches
+  // the .oc-nav-item-hidden strike-through rule, which carries no flex.
+  const text = /\n    \.oc-nav-text \{[^}]*\}/.exec(css)[0];
   assert.ok(text.includes('flex: 1'), 'the name keeps its flexible basis-0 share: ' + text);
 });

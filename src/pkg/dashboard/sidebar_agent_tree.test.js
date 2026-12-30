@@ -170,6 +170,12 @@ const HARNESS_FUNCS = [
   '_clankerRowStateWord', '_clankerGroupStateText', '_clankerGroupStateHTML', 'roleLastTurnText', 'roleLastTurnHTML', 'roleLastTurnItems', 'roleLastTurnItemsHTML', '_clankerTurnFocus',
   '_sidebarDoctors', 'agentQueueEffect', 'agentQueueEffectPaused', 'agentQueueEffectMatches',
   'ocUpdateSidebarAgents',
+  // The rows' 24-hour scale sparklines (#28700): the shipped
+  // ocUpdateSidebarAgents paints them after the rows are patched, so their
+  // helpers ride along. The harness never answers the history poll, so the
+  // paint pass stays a no-op here (clankerRosterAge is extracted above).
+  'clankerScaleKey', 'clankerSparklineSteps', 'clankerSparklineSVG',
+  'clankerSparklineTitle', 'ocPaintClankerSparklines',
 ];
 
 // A page: the shipped renderer in one context. With options.dom the tree is
@@ -225,6 +231,10 @@ function page(options) {
     'const _clankerRoster = { agents: null, taskAgents: null, generatedAtMs: 0, receivedAtMs: 0 };',
     'const QUEUE_EFFECTS = { produces: {}, resolves: {}, gates: {} };',
     "const QUEUE_EFFECT_ROLE_DEFAULTS = { architect: 'produces', scanner: 'resolves', reviewer: 'gates' };",
+    'const CLANKER_SCALE_WINDOW_MS = 24 * 60 * 60 * 1000;',
+    'const CLANKER_SPARK_W = 56;',
+    'const CLANKER_SPARK_H = 14;',
+    'const _clankerScale = { groups: null, version: 0, inFlight: false };',
     HARNESS_FUNCS.map(n => extractFunction(html, n)).join('\n'),
     agentTreeHelpers(html),
     'this.api = { render: ocUpdateSidebarAgents, toggle: ocToggleAgentTreeNode };',

@@ -975,8 +975,8 @@
     // chart SVG belongs there, not in the sidebar (TestSVGRatchet).
     function clankerSparklineSVG(hist, nowMs) {
       const pts = clankerSparklineSteps(hist, nowMs);
-      if (!pts.length || typeof hiveStepSpark !== 'function') return '';
-      return hiveStepSpark(pts, {
+      if (!pts.length || typeof window.hiveStepSpark !== 'function') return '';
+      return window.hiveStepSpark(pts, {
         width: CLANKER_SPARK_W,
         height: CLANKER_SPARK_H,
         windowMs: CLANKER_SCALE_WINDOW_MS,

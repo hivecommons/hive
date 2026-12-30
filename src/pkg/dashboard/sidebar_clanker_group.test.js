@@ -148,6 +148,19 @@ function render(clankerAgents, options) {
     extractFunction(html, '_clankerInstanceHTML'),
     extractFunction(html, '_sidebarDoctors'),
     extractFunction(html, '_doctorKey'),
+    // The rows' 24-hour scale sparklines (#28700): the shipped
+    // ocUpdateSidebarAgents paints them after the rows are patched, so
+    // their constants and helpers ride along. The harness never answers
+    // the history poll, so the paint pass stays a no-op here.
+    'const CLANKER_SCALE_WINDOW_MS = 24 * 60 * 60 * 1000;',
+    'const CLANKER_SPARK_W = 56;',
+    'const CLANKER_SPARK_H = 14;',
+    'const _clankerScale = { groups: null, version: 0, inFlight: false };',
+    extractFunction(html, 'clankerScaleKey'),
+    extractFunction(html, 'clankerSparklineSteps'),
+    extractFunction(html, 'clankerSparklineSVG'),
+    extractFunction(html, 'clankerSparklineTitle'),
+    extractFunction(html, 'ocPaintClankerSparklines'),
     extractFunction(html, 'ocUpdateSidebarAgents'),
     extractFunction(html, 'ocUpdateSidebarDoctors'),
     'const OC_NAV_AVATAR_PX = 18;',

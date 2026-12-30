@@ -60,6 +60,11 @@ const CONSTS = [
   'CLANKER_ROSTER_URL', 'CLANKER_ROSTER_POLL_MS', 'CLANKER_ROSTER_TIMEOUT_MS',
   'CLANKER_ROSTER_STALE_AFTER_MS', 'CLANKER_ROSTER_TICK_MS', 'CLANKER_ROSTER_HTTP_NOT_FOUND',
   'CLANKER_ROSTER_HEAD_CHARS', '_clankerRoster',
+  // The rows' 24-hour scale sparklines (#28700) repaint from
+  // ocUpdateSidebarAgents; their state and slot constants ride along so
+  // the render path does not die on a ReferenceError. The harness never
+  // answers the history poll, so the paint pass stays a no-op here.
+  'CLANKER_SCALE_WINDOW_MS', 'CLANKER_SPARK_W', 'CLANKER_SPARK_H', '_clankerScale',
 ];
 const FUNCS = [
   'clankerRosterAgents', 'clankerRosterNoteSuccess', 'clankerRosterNoteFailure', 'clankerRosterNowMs',
@@ -79,6 +84,11 @@ const FUNCS = [
   'roleCadenceMarkerHTML', '_sidebarRoleCadences',
   '_clankerRowStateWord', '_clankerGroupStateText', '_clankerGroupStateHTML', 'roleLastTurnText', 'roleLastTurnHTML', 'roleLastTurnItems', 'roleLastTurnItemsHTML', '_clankerTurnFocus',
   'ocUpdateSidebarAgents',
+  // The sparkline paint pass (#28700) the shipped ocUpdateSidebarAgents
+  // calls after the rows are patched; clankerSparklineTitle formats its
+  // hover through clankerRosterAge, extracted above.
+  'clankerScaleKey', 'clankerSparklineSteps', 'clankerSparklineSVG',
+  'clankerSparklineTitle', 'ocPaintClankerSparklines',
 ];
 
 // A page: the shipped roster and sidebar functions in one context, with a
