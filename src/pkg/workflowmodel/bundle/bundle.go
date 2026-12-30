@@ -2,9 +2,9 @@
 // (#17620 phase 7). A bundle carries a model, the profile the publisher
 // compiled from it, and a sha256 of the canonical model JSON so a receiving
 // spoke can verify the model was not altered in transit and that the published
-// profile is exactly what a local compile produces. Importers never trust the
-// published profile: Verify recompiles and compares structurally, and callers
-// are expected to recompile again when they store the model.
+// profile is compatible with what a local compile produces. Importers never
+// trust the published profile: Verify recompiles and compares structurally,
+// and callers are expected to recompile again when they store the model.
 //
 // The package depends only on pkg/workflowmodel so it can be shared by the
 // spoke dashboard, the hub marketplace and CLI tooling.
@@ -154,8 +154,14 @@ func Decode(data []byte) (*Bundle, error) {
 
 // Verify checks that the bundle is internally consistent: the envelope is
 // well-formed, the hash matches the canonical model JSON, the model validates
-// and compiles locally, and the compiled profile structurally equals the
-// published one. A mismatch is reported as ErrProfileMismatch.
+// and compiles locally, and the published profile is compatible with the
+// local compile. Compatibility is one-directional across compiler versions:
+// every field the published profile carries must match the local compile
+// exactly, but fields the compiler has added since the bundle was published
+// (agents, dispatch, initial — whatever comes next) may be absent, so a
+// bundle published by an older hive still verifies (#28696). A value change,
+// an extra field, or a different list length is a mismatch, reported as
+// ErrProfileMismatch.
 func Verify(b *Bundle) error {
 	if b == nil || b.Model == nil {
 		return ErrMissingModel
@@ -182,18 +188,70 @@ func Verify(b *Bundle) error {
 	if err != nil {
 		return err
 	}
-	want, err := canonicalJSON(local)
+	want, err := canonicalValue(local)
 	if err != nil {
 		return err
 	}
-	have, err := canonicalJSON(b.Profile)
+	have, err := canonicalValue(b.Profile)
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(want, have) {
+	if !profileCompatible(have, want) {
 		return ErrProfileMismatch
 	}
 	return nil
+}
+
+// profileCompatible reports whether a published profile (have) is compatible
+// with a local compile (want). The compiler's output drifts across versions:
+// fields added since publication are simply absent from the published
+// profile, so a key missing from have is tolerated wherever it appears — in
+// the profile root or nested in a column, state or rule. Everything the
+// published profile does carry must match: a differing value, a key the
+// compiler does not produce, or a list of different length is a mismatch.
+// Lists compare element-wise in order, so dropping or reordering elements is
+// a mismatch. A key deleted from a current profile is indistinguishable from
+// an older publisher and is accepted; nothing downstream executes the
+// published profile (importers recompile), so that costs no integrity.
+func profileCompatible(have, want interface{}) bool {
+	switch h := have.(type) {
+	case map[string]interface{}:
+		w, ok := want.(map[string]interface{})
+		if !ok {
+			return false
+		}
+		for k, hv := range h {
+			wv, ok := w[k]
+			if !ok || !profileCompatible(hv, wv) {
+				return false
+			}
+		}
+		return true
+	case []interface{}:
+		w, ok := want.([]interface{})
+		if !ok || len(h) != len(w) {
+			return false
+		}
+		for i := range h {
+			if !profileCompatible(h[i], w[i]) {
+				return false
+			}
+		}
+		return true
+	default:
+		// Scalars (and null): identical canonical encodings. Both sides went
+		// through json.Marshal from typed structs, so equal values encode
+		// identically.
+		hb, err := json.Marshal(h)
+		if err != nil {
+			return false
+		}
+		wb, err := json.Marshal(w)
+		if err != nil {
+			return false
+		}
+		return bytes.Equal(hb, wb)
+	}
 }
 
 // CanonicalHash is the sha256 (hex) of the canonical JSON of the model's
@@ -221,6 +279,21 @@ func CanonicalHash(m *workflowmodel.Model) string {
 // with sorted keys and no whitespace. Go's encoding/json already sorts map
 // keys, so a round trip through interface{} normalises struct field order.
 func canonicalJSON(v interface{}) ([]byte, error) {
+	generic, err := canonicalValue(v)
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if err := writeCanonical(&buf, generic); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// canonicalValue marshals v and re-decodes it into generic values with
+// json.Number preserved, normalising struct field order for structural
+// comparison.
+func canonicalValue(v interface{}) (interface{}, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return nil, err
@@ -231,11 +304,7 @@ func canonicalJSON(v interface{}) ([]byte, error) {
 	if err := dec.Decode(&generic); err != nil {
 		return nil, err
 	}
-	var buf bytes.Buffer
-	if err := writeCanonical(&buf, generic); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	return generic, nil
 }
 
 func writeCanonical(buf *bytes.Buffer, v interface{}) error {

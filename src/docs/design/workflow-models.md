@@ -1105,9 +1105,13 @@ Marketplace).
 - `Encode`/`Decode` are canonical and strict (`DisallowUnknownFields`); the bundle
   bytes themselves are deterministic so a store can compare them byte-for-byte.
 - `Verify(b)` recomputes the hash **and recompiles the model locally**, comparing the
-  result structurally with the published profile. A mismatch is
-  `ErrProfileMismatch` ("published profile does not match local compile"). Nothing
-  downstream ever trusts a published profile: the receiving side always recompiles.
+  result structurally with the published profile. The comparison is compatible across
+  compiler versions: every field the published profile carries must match exactly,
+  but fields the compiler has added since publication (`initial`, `agents`,
+  `dispatch`) may be absent, so bundles published by an older hive still verify
+  (#28696). Any other difference is `ErrProfileMismatch` ("published profile does not
+  match local compile"). Nothing downstream ever trusts a published profile: the
+  receiving side always recompiles.
 - Tiers are provenance for the catalogue: `built-in`, `curated`,
   `ingested-unreviewed`, `local`, `local-published`. `Export` derives the default tier
   from `spec.meta.provenance`.
