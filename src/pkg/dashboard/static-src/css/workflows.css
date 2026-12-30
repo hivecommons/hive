@@ -117,10 +117,13 @@
     .twf-diag-error strong { color: var(--status-error); }
     .twf-diag-warning strong { color: var(--status-warn); }
     .twf-run-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-3); margin: var(--sp-3) var(--sp-0); }
-    /* One named section of the Run now form (#28752): its params stack
-       under a small heading while unsectioned params stay flex items. */
-    .twf-run-group { display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-2); }
-    .twf-run-group h4 { margin: var(--sp-0); color: var(--muted); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.08em; }
+    /* One named section of the Run now form (#28752): its params stack under
+       a small heading while unsectioned params stay flex items. The served
+       shell is capped at 1 MiB (TestDashboardScriptRealIndexShellBudget) and
+       sat 28 bytes under the cap, so the section buys its bytes back instead
+       of spending them: it shares .twf-gcol's column rule below rather than
+       adding one, and its heading is an h4 carrying .twf-col-head, the same
+       stage label the run DAG's columns use. */
     .twf-run-group .config-field { margin: var(--sp-0); }
     .twf-token-new { border: var(--line-width) solid var(--status-warn); border-radius: var(--r-sm); padding: var(--sp-3); margin: var(--sp-3) var(--sp-0); }
     .twf-token-secret { display: block; overflow-wrap: anywhere; font-family: var(--font-mono); }
@@ -144,7 +147,9 @@
     .twf-node-retry-wait, .twf-node-awaiting-approval { border-color: var(--status-warn); }
     .twf-node-skipped, .twf-node-cancelled { opacity: .6; }
     .twf-graph { display: flex; align-items: flex-start; gap: var(--sp-2); overflow-x: auto; padding: var(--sp-2) var(--sp-0); }
-    .twf-gcol { list-style: none; margin: var(--sp-0); padding: var(--sp-0); display: flex; flex-direction: column; gap: var(--sp-2); }
+    /* The run form's named sections share this column rule; margin and
+       padding were dropped because the base reset already zeroes them. */
+    .twf-gcol, .twf-run-group { list-style: none; display: flex; flex-direction: column; gap: var(--sp-2); }
     .twf-garrow { color: var(--muted); align-self: center; }
     .twf-gnode { display: flex; flex-direction: column; background: var(--panel-strong); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); min-width: 8rem; }
     .twf-gid { font-weight: 700; overflow-wrap: anywhere; }
@@ -158,4 +163,4 @@
     .twf-prompt pre, .twf-result pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; }
     .twf-node-head { display: flex; justify-content: space-between; gap: var(--sp-2); align-items: center; }
     .twf-attempts { list-style: none; padding: var(--sp-0); margin: var(--sp-2) var(--sp-0); font-size: var(--fs-xs); }
-    .twf-result pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; font-size: var(--fs-xs); }
+    .twf-result pre { max-height: 12rem; font-size: var(--fs-xs); }

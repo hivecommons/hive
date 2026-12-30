@@ -271,7 +271,7 @@
         if (!fields.has(g)) { fields.set(g, ''); sections.push(g); }
         fields.set(g, fields.get(g) + twfParamField(p));
       }
-      return sections.map(g => g === '' ? fields.get(g) : `<div class="twf-run-group"><h4>${esc(g)}</h4>${fields.get(g)}</div>`).join('');
+      return sections.map(g => g === '' ? fields.get(g) : `<div class="twf-run-group"><h4 class="twf-col-head">${esc(g)}</h4>${fields.get(g)}</div>`).join('');
     }
 
     function twfRenderRuns(owner) {

@@ -117,14 +117,14 @@ test('runs page: params with a group render under named sections, once each, ung
   const html = api.twfRenderRuns(true);
   const count = (needle) => html.split(needle).length - 1;
   // Sections appear in first-appearance order with escaped headings.
-  const stages = [html.indexOf('<h4>Install old image</h4>'), html.indexOf('<h4>Install new image</h4>'), html.indexOf(`<h4>${esc(HOSTILE)}</h4>`), html.indexOf('<h4>Validate migration</h4>')];
+  const stages = [html.indexOf('<h4 class="twf-col-head">Install old image</h4>'), html.indexOf('<h4 class="twf-col-head">Install new image</h4>'), html.indexOf(`<h4 class="twf-col-head">${esc(HOSTILE)}</h4>`), html.indexOf('<h4 class="twf-col-head">Validate migration</h4>')];
   assert.ok(stages.every(i => i >= 0), 'every section heading renders, escaped');
   assert.ok(stages.every((v, i) => i === 0 || v > stages[i - 1]), 'sections in declaration order');
   // A shared param is one input, filed under its own section only.
   assert.strictEqual(count('data-param="new_namespace"'), 1, 'param entered once');
   assert.ok(count('data-param="old_namespace"') === 1 && count('data-param="dry_run"') === 1);
   // Grouped fields sit inside their section block; ungrouped stay flat.
-  assert.ok(html.includes('<div class="twf-run-group"><h4>Install old image</h4><label class="config-field">old_image_name *<input'), 'group wraps its fields');
+  assert.ok(html.includes('<div class="twf-run-group"><h4 class="twf-col-head">Install old image</h4><label class="config-field">old_image_name *<input'), 'group wraps its fields');
   assert.ok(html.includes('<label class="config-field">dry_run<input'), 'ungrouped param stays unsectioned');
   assert.ok(!html.includes('<img'), 'no raw markup');
 });
