@@ -388,15 +388,15 @@ what the saved records show.
 ## What hive uses today vs. post-cutover
 
 Hive is one driver among the ones the RFC names, and today a partial one.
-The code of every slice lives in hive `src/crux` and reaches
-[hivecommons/crux](https://github.com/hivecommons/crux) through the
-[publish sync](crux-publish.md) until the **2026-11-16 cutover**, after
-which the crux repository is the source of truth and hive pins a tagged
-release.
+The cutover happened on 2026-12-14: the code of every slice now lives in
+[hivecommons/crux](https://github.com/hivecommons/crux), and hive v7 pins a
+tagged release of it. The old [publish sync](crux-publish.md) is retired. The
+"Hive today" column below describes the pre-cutover `v5`/`v6` lines, which
+still carry `src/crux`.
 
 | Concern | Hive today (`v5`/`v6`) | After the cutover |
 |---|---|---|
-| Where the code lives | `src/crux`, same module as hive; the crux repo is a generated copy | `hivecommons/crux` at a tag; hive depends on it like any consumer |
+| Where the code lives | `src/crux`, same module as hive; the crux repo was a generated copy until the 2026-12-14 cutover | `hivecommons/crux` at a tag; hive depends on it like any consumer |
 | Running agents | in-process `crux.Runtime` behind `cmd/hive` (`agent_runtime.go`); no `crux serve` between hive and its agents | unchanged for hive's own agents — the work services are for *work*, not for hosting hive's agents |
 | Stage worktrees (S1) | hive's own worktree management and `nousdeps` trust rules, which S1 was ported from | drivers that need a pinned checkout call `POST /v1/checkouts`; hive may keep its own path or adopt S1 for stage worktrees |
 | Untrusted commands (S2) | hive's agent sandbox (`config.SandboxJobConfig`, podman/Job) runs the agent itself | the same backends behind `runs.Service`; a driver asks for a contained run instead of owning a sandbox |
@@ -419,4 +419,4 @@ fixing, not the guide.
 - [`crux serve`](crux-serve.md) — the server, its routes, events and the Go client
 - [`crux` CLI](crux-cli.md) — the local runtime verbs the work-service verbs sit beside
 - [Crux durable lanes](crux-lanes.md) — the transport the work-card contracts will ride on
-- [Publishing Crux](crux-publish.md) — how `src/crux` becomes `hivecommons/crux`
+- [Publishing Crux](crux-publish.md) — the retired mirror that used to turn `src/crux` into `hivecommons/crux` (historical)
