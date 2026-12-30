@@ -1277,6 +1277,9 @@ func TestLaunchRelayContainerDockerFallsBackToPodman(t *testing.T) {
 	if !strings.Contains(h.stderr.String(), "retrying with podman") {
 		t.Errorf("the fallback was not reported:\n%s", h.stderr.String())
 	}
+	if strings.Contains(h.stderr.String(), "Auto-update: restarting") {
+		t.Errorf("the fallback was reported as an auto-update restart:\n%s", h.stderr.String())
+	}
 }
 
 func TestLaunchRelayContainerStopsOnSignal(t *testing.T) {

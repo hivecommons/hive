@@ -187,7 +187,7 @@ func newRelayStartCommand(env *commandEnv) *cobra.Command {
 	var quotaReserve, memory, quotaGuard string
 	var wait time.Duration
 	var count int
-	var ignoreMemory bool
+	var ignoreMemory, autoUpdate bool
 	cmd := &cobra.Command{
 		Use:   "start <name>",
 		Short: "Start a relay under a detached supervisor and wait for its first status",
@@ -198,6 +198,10 @@ func newRelayStartCommand(env *commandEnv) *cobra.Command {
 			"relay that is already running, or already starting, waits for it and reports no change.\n\n" +
 			"--quota-reserve sets this run's quota reserve (the percentage left that holds new work), over the " +
 			"one saved with the relay; relay status reports it as quota.reserve_percent.\n\n" +
+			"--auto-update turns the launcher's contributor-image auto-update on or off for this saved relay " +
+			"(#28142): the choice is saved with the relay, survives restarts, reaches its copies, applies with a " +
+			"checkout's launcher and with the built-in one alike, and relay status reports it as auto_update. On " +
+			"a newer image the relay finishes what it holds, takes nothing new, and restarts on the new image.\n\n" +
 			"The supervisor launches the relay with the launcher of a hive checkout when one resolves — the " +
 			"Justfile named by $" + hivectl.RelayLauncherEnv + ", or the nearest one above the working directory, " +
 			"with just on PATH — and otherwise with hivectl's own built-in launcher, which runs the contributor " +
@@ -221,15 +225,22 @@ func newRelayStartCommand(env *commandEnv) *cobra.Command {
 			default:
 				return &usageError{message: fmt.Sprintf("invalid --quota-guard %q: must be ask, pause or off", quotaGuard)}
 			}
-			if cmd.Flags().Changed("count") {
-				return env.runRelayStartCount(cmd, args[0], quotaReserve, memory, quotaGuard, count, wait, ignoreMemory)
+			// --auto-update is a saved choice, not a per-run one: nil leaves
+			// whatever the relay already saved (#28142).
+			var choice *bool
+			if cmd.Flags().Changed("auto-update") {
+				choice = &autoUpdate
 			}
-			return env.runRelayStart(cmd, args[0], quotaReserve, memory, quotaGuard, wait)
+			if cmd.Flags().Changed("count") {
+				return env.runRelayStartCount(cmd, args[0], quotaReserve, memory, quotaGuard, choice, count, wait, ignoreMemory)
+			}
+			return env.runRelayStart(cmd, args[0], quotaReserve, memory, quotaGuard, choice, wait)
 		},
 	}
 	cmd.Flags().StringVar(&quotaReserve, "quota-reserve", "", "this run's quota reserve, a whole percentage from 0 to 100")
 	cmd.Flags().StringVar(&memory, "memory", "", "memory limit of each container for this start, such as 6g or 6144m, or none (default: $HIVE_CONTAINER_MEMORY, else 4g)")
 	cmd.Flags().StringVar(&quotaGuard, "quota-guard", "", "quota guard of this start: ask or pause hold new work when quota is low or cannot be read; off takes work with no quota check (default: $HIVE_CONTRIBUTOR_QUOTA_GUARD, else ask)")
+	cmd.Flags().BoolVar(&autoUpdate, "auto-update", false, "save the launcher's contributor-image auto-update choice for this relay: on keeps it current, off pins it (relay status reports it as auto_update)")
 	cmd.Flags().DurationVar(&wait, "wait", 10*time.Minute, "how long to wait for the relay's first status")
 	cmd.Flags().IntVar(&count, "count", 1, "keep exactly this many copies of the relay running, from 1 to 32")
 	cmd.Flags().BoolVar(&ignoreMemory, "ignore-memory", false, "with --count, start copies even when free memory looks too small")
@@ -351,31 +362,31 @@ func newRelayResumeCommand(env *commandEnv) *cobra.Command {
 }
 
 // relayTarget resolves a saved profile or relay name to its display name, the
-// hive it serves, and its instance directory.
-func (e *commandEnv) relayTarget(cmd *cobra.Command, name string) (string, string, *hivectl.ProfileStore, error) {
+// hive it serves, its instance directory, and the loaded profile set.
+func (e *commandEnv) relayTarget(cmd *cobra.Command, name string) (string, string, *hivectl.ProfileStore, *hivectl.ProfileSet, error) {
 	if !validOutput(e.options.output) {
-		return "", "", nil, &usageError{message: fmt.Sprintf("invalid --output %q; expected table, json, yaml, or jsonl", e.options.output)}
+		return "", "", nil, nil, &usageError{message: fmt.Sprintf("invalid --output %q; expected table, json, yaml, or jsonl", e.options.output)}
 	}
 	deps, err := e.hivesDeps()
 	if err != nil {
-		return "", "", nil, err
+		return "", "", nil, nil, err
 	}
 	set, err := loadProfiles(cmd, deps, false)
 	if err != nil {
-		return "", "", nil, err
+		return "", "", nil, nil, err
 	}
 	profile, relay := set.FindInstance(name)
 	if relay != nil {
-		return relay.Name, profile.Hub, deps.store.InstanceStore(relay.Name), nil
+		return relay.Name, profile.Hub, deps.store.InstanceStore(relay.Name), set, nil
 	}
 	if profile != nil {
-		return profile.Name, profile.Hub, deps.store.InstanceStore(profile.Name), nil
+		return profile.Name, profile.Hub, deps.store.InstanceStore(profile.Name), set, nil
 	}
-	return "", "", nil, &usageError{message: fmt.Sprintf("no saved hive or relay named %q; see 'hivectl hives list'", name)}
+	return "", "", nil, nil, &usageError{message: fmt.Sprintf("no saved hive or relay named %q; see 'hivectl hives list'", name)}
 }
 
 func (e *commandEnv) runRelayStatus(cmd *cobra.Command, name string, watch bool) error {
-	display, hive, instance, err := e.relayTarget(cmd, name)
+	display, hive, instance, _, err := e.relayTarget(cmd, name)
 	if err != nil {
 		return err
 	}
@@ -404,8 +415,8 @@ func (e *commandEnv) runRelayStatus(cmd *cobra.Command, name string, watch bool)
 	}
 }
 
-func (e *commandEnv) runRelayStart(cmd *cobra.Command, name, quotaReserve, memory, quotaGuard string, wait time.Duration) error {
-	display, hive, instance, err := e.relayTarget(cmd, name)
+func (e *commandEnv) runRelayStart(cmd *cobra.Command, name, quotaReserve, memory, quotaGuard string, autoUpdate *bool, wait time.Duration) error {
+	display, hive, instance, set, err := e.relayTarget(cmd, name)
 	if err != nil {
 		return err
 	}
@@ -413,12 +424,59 @@ func (e *commandEnv) runRelayStart(cmd *cobra.Command, name, quotaReserve, memor
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if autoUpdate != nil {
+		if err := e.saveRelayAutoUpdate(cmd, display, set, *autoUpdate); err != nil {
+			return err
+		}
+	}
 	status, started, err := e.startRelayTarget(ctx, cmd, display, hive, instance, quotaReserve, memory, quotaGuard, wait)
 	if err != nil {
 		return err
 	}
 	e.noteChanged(started)
 	return e.reportRelayStatus(cmd, status)
+}
+
+// saveRelayAutoUpdate persists the --auto-update choice (#28142) on the saved
+// hive or relay name resolves to — a copy's base, so the choice reaches every
+// copy — and says so on stderr. Unlike --memory or --quota-guard this is a
+// saved choice, not a per-run one: it survives restarts and applies however
+// the relay is started.
+func (e *commandEnv) saveRelayAutoUpdate(cmd *cobra.Command, name string, set *hivectl.ProfileSet, on bool) error {
+	// A copy resolves to its base, the saved entry every copy derives from —
+	// but a saved name that merely looks like a copy (acme-opus.2) is that
+	// entry itself, the precedence FindInstance keeps: a saved name wins.
+	if set.IsRelayCopy(name) {
+		base, _, _ := hivectl.SplitRelayCopyName(name)
+		name = base
+	}
+	profile, relay := set.FindInstance(name)
+	var target **bool
+	switch {
+	case relay != nil:
+		target = &relay.AutoUpdate
+	case profile != nil:
+		target = &profile.AutoUpdate
+	default:
+		return &usageError{message: fmt.Sprintf("no saved hive or relay named %q; see 'hivectl hives list'", name)}
+	}
+	if *target != nil && **target == on {
+		return nil
+	}
+	*target = &on
+	deps, err := e.hivesDeps()
+	if err != nil {
+		return err
+	}
+	if err := commit(deps, set); err != nil {
+		return err
+	}
+	choice := "off"
+	if on {
+		choice = "on"
+	}
+	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Auto-update: saved %s for relay %s; it applies when the relay (re)starts, and to its copies (#28142)\n", choice, name)
+	return nil
 }
 
 // startRelayTarget starts one instance and waits for its first status. It is
@@ -471,7 +529,7 @@ func (e *commandEnv) startRelayTarget(ctx context.Context, cmd *cobra.Command, d
 // built-in launcher when no Justfile resolves (#24866) — and supervises it
 // until it exits.
 func (e *commandEnv) runRelaySupervise(cmd *cobra.Command, name string) error {
-	display, _, instance, err := e.relayTarget(cmd, name)
+	display, _, instance, _, err := e.relayTarget(cmd, name)
 	if err != nil {
 		return err
 	}
@@ -530,7 +588,7 @@ func (e *commandEnv) builtinRelayLauncher(cmd *cobra.Command, display string) (*
 // runRelayLaunch runs the built-in checkout-free launcher in the foreground:
 // project, stage, run the contributor container, wait, clean up (#24866).
 func (e *commandEnv) runRelayLaunch(cmd *cobra.Command, name string) error {
-	display, _, instance, err := e.relayTarget(cmd, name)
+	display, _, instance, _, err := e.relayTarget(cmd, name)
 	if err != nil {
 		return err
 	}
@@ -558,7 +616,7 @@ func (e *commandEnv) runRelayLaunch(cmd *cobra.Command, name string) error {
 }
 
 func (e *commandEnv) runRelayStop(cmd *cobra.Command, name string, only bool) error {
-	display, hive, instance, err := e.relayTarget(cmd, name)
+	display, hive, instance, _, err := e.relayTarget(cmd, name)
 	if err != nil {
 		return err
 	}
@@ -587,7 +645,7 @@ func (e *commandEnv) runRelayStop(cmd *cobra.Command, name string, only bool) er
 // runRelayControl runs drain, pause, hand-back or resume and reports the
 // resulting status.
 func (e *commandEnv) runRelayControl(cmd *cobra.Command, name, verb string, act func(context.Context, *hivectl.ProfileStore) (bool, error)) error {
-	display, hive, instance, err := e.relayTarget(cmd, name)
+	display, hive, instance, _, err := e.relayTarget(cmd, name)
 	if err != nil {
 		return err
 	}
@@ -677,6 +735,9 @@ func relayStatusLine(s hivectl.RelayStatusV1) string {
 			iso += "/" + s.Isolation.Mode
 		}
 		parts = append(parts, iso)
+	}
+	if s.AutoUpdate {
+		parts = append(parts, "auto-update on")
 	}
 	if s.Hive != "" {
 		parts = append(parts, s.Hive)
