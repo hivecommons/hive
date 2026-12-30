@@ -1383,16 +1383,6 @@ case_stale_pin_partial_rerun() {
   tip="$(git --git-dir="$d.crux" rev-parse v6-port-missing)"
   partial_run hand-port || return 1
   [ "$(git --git-dir="$d.crux" rev-parse v6-port-missing)" = "$tip" ] \
-    || { echo "the run overwrote a hand port on a branch that holds the port"; return 1; }
-
-  # v6 moves on again: the branch lacks the new commit, but a person's commit
-  # is on it, so the run says why it does not touch it.
-  printf 'package agent\n\nfunc Fifth() {}\n' > "$d.v6-next/src/crux/agent/fifth.go"
-  git -C "$d.v6-next" add -A
-  git -C "$d.v6-next" commit -qm "v6 adds Fifth"
-  git rev-parse v6 > .git/MERGE_HEAD
-  partial_run hand-port-behind || return 1
-  [ "$(git --git-dir="$d.crux" rev-parse v6-port-missing)" = "$tip" ] \
     || { echo "the run overwrote a hand port on the partial branch"; return 1; }
   grep -qF 'commits the sync did not write' "$WORK/rerun.err" \
     && grep -qF 'commits the sync did not write' "$WORK/rerun-report.md" \
@@ -1433,32 +1423,57 @@ case_stale_pin_port_branch_not_overwritten() {
 
 # The open port PR is reused on the next sync run (#28873), at a newer v6 head
 # too: no second branch or PR, nothing pushed or edited, and the v7 pin names
-# the PR's tip, with the commit a person added.
+# the PR's tip. Once anyone else pushed to the branch, it is neither touched
+# nor pinned, and the summary says so, also when the commit carries the sync's
+# own email.
 case_stale_pin_open_port_reused() {
-  local d="$WORK/reused" run rc tip
-  stale_pin_fixture "$d" || return 1
-  cd "$d"
-  for run in first second; do
-    if [ "$run" = second ]; then
-      push_by_hand "$d" v6-port-missing
-      git commit-tree "v6^{tree}" -p v6 -m "v6 moves on" > .git/MERGE_HEAD
+  local d run rc tip want pin email
+  for email in person@example.com hive-release@hive.kubestellar.io; do
+    d="$WORK/reused-${email%%@*}"
+    stale_pin_fixture "$d" || return 1
+    cd "$d"
+    for run in first second foreign; do
+      want=3
+      case "$run" in
+        second) git commit-tree "v6^{tree}" -p v6 -m "v6 moves on" > .git/MERGE_HEAD ;;
+        foreign)
+          git clone -q -b v6-port-missing "$d.crux" "$d.by-hand"
+          printf 'package agent\n\nfunc ByHand() {}\n' > "$d.by-hand/agent/by_hand.go"
+          git -C "$d.by-hand" add -A
+          git -C "$d.by-hand" -c user.name=person -c user.email="$email" commit -qm "pushed by hand"
+          git -C "$d.by-hand" push -q origin HEAD
+          [ "$email" != person@example.com ] || want=4 ;;
+      esac
+      tip="$(git --git-dir="$d.crux" rev-parse -q --verify v6-port-missing || true)"
+      pin="$(git hash-object src/go.mod)"
+      : > "$d.gh.log"
+      rc=0
+      CRUX_PINNED_SUBJECT=base CRUX_REMOTE="$d.crux" STUB_GH_LOG="$d.gh.log" \
+        GO_BIN="$d.tools/bin/go" GH_BIN="$d.tools/bin/gh" \
+        bash "$DIAG" "$d-build.log" --apply \
+        > "$d.report.md" 2> "$d.err" || rc=$?
+      [ "$rc" -eq "$want" ] || { echo "$email $run: want rc $want, got $rc"; cat "$d.err"; return 1; }
+      [ "$(wc -l < "$d.tools/bin/open-prs")" -eq 1 ] || { echo "$run: want one port PR"; return 1; }
+      [ "$(git --git-dir="$d.crux" for-each-ref 'refs/heads/v6-port-*' | wc -l)" -eq 1 ] \
+        || { echo "$run: want one port branch"; return 1; }
+      if [ "$run" = second ]; then
+        [ "$(git --git-dir="$d.crux" rev-parse v6-port-missing)" = "$tip" ] \
+          && ! grep -qxE 'edit|create' "$d.gh.log" \
+          || { echo "the open port PR was touched"; return 1; }
+        grep -q "v0.5.0-0.20261215000000-${tip:0:12}" src/go.mod \
+          || { echo "the v7 pin is not the open port's tip"; return 1; }
+        grep -qF 'already open, reused' "$d.report.md" || { echo "the report does not say so"; return 1; }
+      fi
+    done
+    if [ "$email" = person@example.com ]; then
+      [ "$(git --git-dir="$d.crux" rev-parse v6-port-missing)" = "$tip" ] \
+        || { echo "the run overwrote a person's commit"; return 1; }
+      [ "$(git hash-object src/go.mod)" = "$pin" ] || { echo "v7 was pinned to a person's commit"; return 1; }
+      grep -qF 'did not pin v7 to it' "$d.report.md" || { echo "the summary does not say why"; return 1; }
+    else
+      ! grep -q "${tip:0:12}" src/go.mod || { echo "v7 was pinned to a forged commit"; return 1; }
     fi
-    : > "$d.gh.log"
-    rc=0
-    CRUX_PINNED_SUBJECT=base CRUX_REMOTE="$d.crux" STUB_GH_LOG="$d.gh.log" \
-      GO_BIN="$d.tools/bin/go" GH_BIN="$d.tools/bin/gh" \
-      bash "$DIAG" "$d-build.log" --apply \
-      > "$WORK/reused-report.md" 2> "$WORK/reused.err" || rc=$?
-    [ "$rc" -eq 3 ] || { echo "$run: want rc 3, got $rc"; cat "$WORK/reused.err"; return 1; }
   done
-  tip="$(git -C "$d.by-hand" rev-parse HEAD)"
-  [ "$(git --git-dir="$d.crux" for-each-ref --format='%(refname:short) %(objectname)' 'refs/heads/v6-port-*')" = "v6-port-missing $tip" ] \
-    || { echo "the open port branch was not reused"; return 1; }
-  [ "$(wc -l < "$d.tools/bin/open-prs")" -eq 1 ] || { echo "a second port PR was opened"; return 1; }
-  ! grep -qxE 'edit|create' "$d.gh.log" || { echo "the open port PR was touched"; return 1; }
-  grep -q "v0.5.0-0.20261215000000-${tip:0:12}" src/go.mod \
-    || { echo "the v7 pin is not the open port's tip"; return 1; }
-  grep -qF 'already open, reused' "$WORK/reused-report.md" || { echo "the report does not say so"; return 1; }
 }
 
 # run_already_on_main NAME DIR: --apply must find the whole window on crux

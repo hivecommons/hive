@@ -36,10 +36,11 @@
 # that do neither are named for a person, and the ones that did apply are
 # still pushed as a (partial) port PR. Every port, complete or partial and in
 # either mode, uses that one branch, so later runs find its open PR instead of
-# opening another (#28873). While the PR already carries the commits to port
-# and merges cleanly, it is reused as it is, with any commits people added to
-# it, and the pin names its tip. Otherwise a branch holding commits the sync
-# did not write is never overwritten. Port commits that follow a failed one
+# opening another (#28873). While the branch holds only the sync's own commits,
+# with exactly the change this run would push, and merges cleanly, the PR is
+# reused as it is and the pin names its tip. A branch anyone else pushed to is
+# never overwritten and never pinned: the run stops and says so, and v7 keeps
+# its pin until the port merges. Port commits that follow a failed one
 # get a subject suffix, so merging a partial port cannot move the pin-to-delta
 # mapping past the failed commit. Hand ports add the same trailer, so a
 # squashed or reshaped port is not retried. Exit 3
@@ -415,6 +416,10 @@ RECIPE
 
 # write_port_outcome: the per-commit result of --apply (#27573), so a person
 # is pointed only at the commits that did not apply.
+write_branch_kept() {
+  echo "\`${branch}\` on \`${CRUX_REPO}\` has commits the sync did not write, so this run left it as it is, pushed nothing and did not pin v7 to it. Merge its PR, or delete the branch if it is a leftover, and the next run can go on.${pr_url:+ Open PR: ${pr_url}}"
+}
+
 write_port_outcome() {
   local total=$(( ${#port_ported[@]} + ${#port_present[@]} + ${#port_recorded[@]} + ${#port_failed[@]} ))
   [ "${total}" -gt 0 ] || return 0
@@ -437,7 +442,7 @@ write_port_outcome() {
     # only once the partial port PR is open.
     if [ -n "${branch_kept:-}" ]; then
       echo ''
-      echo "\`${branch}\` on \`${CRUX_REPO}\` has commits the sync did not write, so this run left it as it is and pushed nothing. Merge its PR, or delete the branch if it is a leftover, and the next run can update it.${pr_url:+ Open PR: ${pr_url}}"
+      write_branch_kept
       echo ''
       echo "${PARTIAL_MERGE_WARNING}"
     elif [ -n "${pr_url:-}" ]; then
@@ -446,6 +451,9 @@ write_port_outcome() {
       echo ''
       echo "${PARTIAL_MERGE_WARNING}"
     fi
+  elif [ -n "${branch_kept:-}" ]; then
+    echo ''
+    write_branch_kept
   fi
 }
 
@@ -508,8 +516,10 @@ has_foreign_commits() {
 }
 
 # branch_holds_port REPO BRANCH: the branch on the remote already carries
-# every commit this run ported and still merges into main, so pushing it again
-# would only restart CI, drop the PR's approval and lose what people added.
+# every commit this run ported, changes exactly what this run would change, and
+# still merges into main, so pushing it again would only restart CI and drop
+# the PR's approval. The change is compared, not only the commit emails, because
+# v7 is pinned to the branch and an email is easy to forge.
 branch_holds_port() {
   local repo="$1" remote_ref="refs/remotes/origin/$2"
   git -C "${repo}" rev-parse --verify -q "${remote_ref}" >/dev/null || return 1
@@ -517,6 +527,8 @@ branch_holds_port() {
     <(git -C "${repo}" log --format=%B "refs/remotes/origin/main..${remote_ref}" \
         | sed -nE 's/^Hive-Commit:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' | sort -u) \
     <(printf '%s\n' "${port_ported[@]}" | sort -u))" ] || return 1
+  [ "$(git -C "${repo}" diff "refs/remotes/origin/main...${remote_ref}" | git patch-id --stable | cut -d' ' -f1)" \
+    = "$(git -C "${repo}" diff refs/remotes/origin/main HEAD | git patch-id --stable | cut -d' ' -f1)" ] || return 1
   git -C "${repo}" merge-tree --write-tree refs/remotes/origin/main "${remote_ref}" >/dev/null 2>&1
 }
 
@@ -638,17 +650,17 @@ apply_cycle() {
     ported_sha="$(git -C "${crux}" rev-parse HEAD)"
   elif [ "${#port_ported[@]}" -gt 0 ]; then
     ported_sha="$(git -C "${crux}" rev-parse HEAD)"
-    if branch_holds_port "${crux}" "${branch}"; then
+    if ! has_foreign_commits "${crux}" "${branch}" && branch_holds_port "${crux}" "${branch}"; then
       pr_url="$(open_port_pr "${branch}" 2>/dev/null)" || pr_url=''
     fi
     if [ -n "${pr_url}" ]; then
       branch_current=1
       ported_sha="$(git -C "${crux}" rev-parse "refs/remotes/origin/${branch}")"
     elif has_foreign_commits "${crux}" "${branch}"; then
-      [ "${#port_failed[@]}" -gt 0 ] \
-        || apply_fail port "${branch} on ${CRUX_REPO} has commits the sync did not write, so it was not overwritten; merge its PR, or delete the branch if it is a leftover"
       branch_kept=1
       pr_url="$(open_port_pr "${branch}" 2>/dev/null)" || pr_url=''
+      [ "${#port_failed[@]}" -gt 0 ] \
+        || apply_fail port "${branch} on ${CRUX_REPO} has commits the sync did not write, so it was not overwritten and v7 was not pinned to it; merge its PR, or delete the branch if it is a leftover"
     fi
   fi
 
