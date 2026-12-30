@@ -159,7 +159,8 @@ func workflowCopyCommand(env *commandEnv) *cobra.Command {
 			m.Metadata.Name = target
 			m.Spec.Meta.Version = ""
 			m.Spec.Meta.Provenance = workflowmodel.ProvenanceLocal
-			if d := strings.TrimSpace(m.Spec.Meta.Description); d != "" {
+			d := strings.TrimSpace(m.Spec.Meta.Description)
+			if d != "" {
 				d += " "
 			}
 			m.Spec.Meta.Description = d + "(copy of " + name + "@" + version + ")"
