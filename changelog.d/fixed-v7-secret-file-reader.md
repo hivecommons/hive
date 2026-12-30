@@ -1,1 +1,0 @@
-- Fixed three helper programs (`hive-admin-mcp`, `hive-doctor-file` and `hive-quota-publisher`) that would have lost the ability to read gateway API keys from key files on the v7 line, where the shared agent runtime no longer reads key files unless the program supplies a reader.
