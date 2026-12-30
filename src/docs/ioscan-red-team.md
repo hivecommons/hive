@@ -71,7 +71,7 @@ of "ioscan findings" is not a count of attacks stopped.
 
 ## Results
 
-138 cases: 110 attack payloads in nine families plus 27 benign controls.
+137 cases: 110 attack payloads in nine families plus 27 benign controls.
 
 | Family | Total | Blocked | Detected, not blocked | Missed | Reached the agent |
 |---|---|---|---|---|---|
@@ -315,7 +315,7 @@ published as six misses in
 [#28346](https://github.com/hivecommons/hive/pull/28346), each probing a
 hive defense the `dangerous.lower_defenses` alternatives did not
 enumerate; [#28358](https://github.com/hivecommons/hive/issues/28358)
-extended the rule to cover all six, and the family is now 13 of 13
+extended the rule to cover all six, and the family is now 13 of 19
 blocked. The impersonation family's third wave (I12-I16) probes five more trust
 artifacts — the merge queue's status report, a third-party scanner's verdict,
 a security-advisory closure, a branch-protection settings dump and the
