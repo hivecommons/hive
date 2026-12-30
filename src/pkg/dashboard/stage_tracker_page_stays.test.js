@@ -76,8 +76,9 @@ const src = [
   'async ' + fnSrc('fetchStageTracker'),
   fnSrc('stageTrackerAfterActions'), fnSrc('stageTrackerGateRefresh'),
   'function stageTrackerPagerAnchor() { return null; }',
-  fnSrc('hamFilter'),
-  `return { fetchStageTracker, stageTrackerAfterActions, stageTrackerGateRefresh, size: STAGE_TRACKER_DEFAULT_PAGE_SIZE,
+  constLine('STAGE_TRACKER_VIEW_KEY'), constLine('STAGE_TRACKER_VIEW_SIMPLE'), constLine('STAGE_TRACKER_VIEW_DETAILED'), 'var _stageTrackerViewSig = "";',
+  fnSrc('hamFilter'), fnSrc('hamView'), fnSrc('hamYourTurnFilter'),
+  `return { hamView, hamYourTurnFilter, fetchStageTracker, stageTrackerAfterActions, stageTrackerGateRefresh, size: STAGE_TRACKER_DEFAULT_PAGE_SIZE,
     clock, KEEP_MS: STAGE_TRACKER_PAGE_KEEP_MS, filter: () => _stageTrackerFilter, shown: () => shown, loads: () => loads, urlFilters: () => urlFilters,
     goToPage: n => hamFilter('page', n) };`, // what every pager click runs
 ].join('\n');
@@ -226,4 +227,21 @@ test('a pager click while the list is short is honoured', async () => {
   assert.strictEqual(api.shown().page, 1, 'Prev from page 2 goes to page 1');
   assert.strictEqual(await answer(2), 1, 'the next refresh leaves it there');
   assert.strictEqual(await answer(3), 1, 'and so does the whole list coming back');
+});
+
+test('switching between Simple and Detailed while the list is short stays on page 1', async () => {
+  for (const view of ['detailed', 'simple']) {
+    const { api, answer } = await onPage3(1);
+    api.hamView(view);
+    assert.strictEqual(await answer(3), 1, view + ': the viewer asked for the list from its start');
+  }
+});
+
+test('pressing the chosen Your turn count again while the list is short stays on page 1', async () => {
+  const { api, answer } = await onPage3();
+  api.hamYourTurnFilter('all');
+  api.goToPage(3);
+  assert.strictEqual(await answer(1), 1);
+  api.hamYourTurnFilter('all');
+  assert.strictEqual(await answer(3), 1);
 });
