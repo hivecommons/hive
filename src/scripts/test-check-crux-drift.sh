@@ -16,8 +16,9 @@
 #            every entry.
 #   broken   operational failures fail loudly — a hive tree without
 #            src/scripts/crux-publish.sh, a KEEP list spanning lines, a
-#            non-git tree on either side, a failed clone — as do usage
-#            errors (--max-list not a number, an unknown flag); drift
+#            non-git tree on either side, a failed clone, a crux module
+#            path carrying sed syntax (code injection, not drift) — as do
+#            usage errors (--max-list not a number, an unknown flag); drift
 #            never does.
 set -euo pipefail
 
@@ -253,6 +254,24 @@ if output="$(bash "${CHECKER}" --hive "${HIVE}" --crux "${CRUX_NOGIT}" 2>&1)"; t
   exit 1
 fi
 grep -qF "not a git work tree" <<< "${output}"
+
+# A crux go.mod module path is external content interpolated into the
+# checker's sed rewrites: one carrying sed syntax must be an operational
+# failure, not executed. 'm#…#e;' would otherwise close the s-delimiter
+# early and let GNU sed's `e` flag run the substituted line as a shell
+# command (verified: this exact fixture wrote a file via `id>/tmp/…`
+# before the guard existed).
+CRUX_INJECT="${TMP}/crux-inject"
+publish_fixture "${CRUX_INJECT}"
+printf 'module m#id>%s#e;\n\ngo 1.27\n' "${TMP}/pwned" > "${CRUX_INJECT}/go.mod"
+git -C "${CRUX_INJECT}" add -A
+git -C "${CRUX_INJECT}" commit --quiet -m "hostile module line"
+if output="$(bash "${CHECKER}" --hive "${HIVE}" --crux "${CRUX_INJECT}" 2>&1)"; then
+  echo "a sed-syntax module path passed unexpectedly" >&2
+  exit 1
+fi
+grep -qF "no go module path uses" <<< "${output}"
+[ ! -e "${TMP}/pwned" ] || { echo "the hostile module line executed code" >&2; exit 1; }
 
 # A failed clone means no measurement happened: loud, per the contract.
 if output="$(bash "${CHECKER}" --hive "${HIVE}" --crux-url "${TMP}/no-such-repo" 2>&1)"; then

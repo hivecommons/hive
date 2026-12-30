@@ -65,6 +65,15 @@ shopt -u dotglob nullglob
 
 # 3. Copy the module. rsync keeps modes; exclude anything a developer may
 # have left in the tree that is not part of the module.
+#
+# KEEP IN SYNC with src/scripts/check-crux-drift.sh: steps 3-4 below (the
+# README.md -> docs/MODULE.md move behind the sync header, the ../docs/
+# link re-anchoring, the module-path rewrite in go.mod, *.go and Makefile)
+# are inverted by hand in that script so it can compare the trees. It
+# parses the KEEP list and both module paths out of the sources, but the
+# path mapping is duplicated there: change any of those rewrites here and
+# its normalize_crux_file/map_path must change with it, or the drift
+# report starts counting mechanical rewrites as drift.
 rsync -a --exclude '.git' --exclude 'README.md' "$SRC/" "$DEST/"
 if [ -f "$SRC/README.md" ]; then
   mkdir -p "$DEST/docs"

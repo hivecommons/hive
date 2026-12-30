@@ -62,7 +62,8 @@
 #
 # Exit codes: 0 the comparison ran (drift or not — drift is reported, never
 # fatal); 1 operational failure (unreadable or non-git tree, missing go.mod,
-# missing or multi-line KEEP list, failed clone); 2 usage error.
+# missing or multi-line KEEP list, a module path that is not a plain go
+# module path, failed clone); 2 usage error.
 set -euo pipefail
 
 SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -175,6 +176,27 @@ if [ -z "$OLD_MODULE" ] || [ -z "$NEW_MODULE" ] || [ "$OLD_MODULE" = "$NEW_MODUL
   echo "::error::could not derive the module-path rewrite (v6 '$OLD_MODULE', crux '$NEW_MODULE') — refusing to compare against a guessed rule" >&2
   exit 1
 fi
+
+# Both module paths are interpolated into the sed scripts below, and the
+# crux side's go.mod is external content this script clones and parses on
+# every run: a module token carrying sed syntax ('#' closes the s-delimiter
+# and opens a comment, ';' ends a command, 'e' executes the result through
+# sh, '&' and '\' are replacement metacharacters) would not just mangle the
+# comparison but inject sed commands — e.g. a crux go.mod line
+#   module m#id>/tmp/pwned#e;
+# makes the Makefile-case script parse as s#m#id>/tmp/pwned#e plus a
+# comment, and GNU sed's `e` flag runs the substituted line as a shell
+# command. Real go module paths are built from letters, digits, '.', '-',
+# '_' and '/' only, so anything else is refused as an operational failure
+# rather than trusted to be inert.
+for m in "$OLD_MODULE" "$NEW_MODULE"; do
+  case "$m" in
+    *[!A-Za-z0-9._/-]*)
+      echo "::error::module path '$m' (v6 '$OLD_MODULE', crux '$NEW_MODULE') contains characters no go module path uses — refusing to build sed rewrites from it" >&2
+      exit 1
+      ;;
+  esac
+done
 
 hive_sha="$(git -C "$HIVE" rev-parse HEAD 2>/dev/null || echo unknown)"
 crux_sha="$(git -C "$CRUX_REPO" rev-parse HEAD 2>/dev/null || echo unknown)"
