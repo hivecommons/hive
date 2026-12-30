@@ -1,0 +1,26 @@
+name: AI credit check
+
+# Fails when a commit message credits an AI tool (#28399). Every repository of
+# the org carries this caller, so the check has the same name everywhere:
+# `ai-credit / No AI credit lines in commits`. What counts as a credit line is
+# decided by the reusable workflow, which runs this repository's own matcher,
+# bin/lib/ai-trailers.sh, at a pinned commit — one list for the whole org. To
+# bump it, set the sha to a newer commit of hivecommons/infra main.
+#
+# This repository also enforces the rule locally: "Sign-off survives the
+# squash" (dco-squash-attribution.yml) fails on the same lines together with
+# the DCO attribution rules around them. That check stays; this one adds the
+# org-wide net with the shared remediation text. It is not a required check;
+# making it one is the owner's decision (#28399).
+on:
+  pull_request:
+    # edited: a new base branch changes which commits are read.
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+jobs:
+  ai-credit:
+    permissions:
+      contents: read
+    uses: hivecommons/infra/.github/workflows/reusable-ai-credit-check.yml@c451bc63a64f56b3ee8ec99582b7e2e4c410acab # hivecommons/infra main as of 2026-12-30

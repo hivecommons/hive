@@ -330,6 +330,12 @@ for the full rules. In short:
   that is only a footer crediting one ("Generated with", "Made with" and the
   like), fails the "Sign-off survives the squash" check: the squash would
   copy it onto the protected branch. Remove the line and keep your sign-off.
+  The same lines fail the `ai-credit` check that every hivecommons repository
+  runs on its pull requests
+  ([`.github/workflows/ai-credit-check.yml`](.github/workflows/ai-credit-check.yml),
+  shared from [hivecommons/infra](https://github.com/hivecommons/infra),
+  [#28399](https://github.com/hivecommons/hive/issues/28399)); its run log and
+  summary name the commands that remove them.
 - Never add a `Signed-off-by:` naming a bot, model or AI tool, and never sign
   off for someone else: a tool's sign-off is never added at all, not in place
   of a human's and not beside one. A sign-off for an account that is not the
