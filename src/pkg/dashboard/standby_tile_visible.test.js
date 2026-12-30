@@ -11,7 +11,7 @@ function grab(name) {
   assert.ok(m, name + ' not found');
   return m[0];
 }
-const src = ['standbyPauseFactsHtml', 'renderGovernor'].map(grab).join('\n');
+const src = ['standbyPauseFactsHtml', 'governorEvalHeadToHeadEnabled', 'renderGovernor'].map(grab).join('\n');
 const id = s => String(s ?? '');
 const stubs = {
   window: {},

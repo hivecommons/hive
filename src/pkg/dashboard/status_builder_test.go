@@ -615,6 +615,18 @@ func TestBuildFrontendStatus(t *testing.T) {
 	if payload.Features.ExperimentLab || payload.Features.StrategyLab {
 		t.Error("features.experiment_lab/strategy_lab = true by default, want false")
 	}
+	if payload.Features.ContributeEval {
+		t.Error("features.contribute_eval = true by default, want false")
+	}
+
+	// #28741: the flag mirrors hub.contribute_eval_enabled so the governor
+	// panel hides its Head-to-head (eval) tile while the feature is off.
+	cfg.Hub.ContributeEvalEnabled = true
+	payload = BuildFrontendStatus(govState, nil, statuses, cfg, nil, gov, nil, nil, nil, nil)
+	if !payload.Features.ContributeEval {
+		t.Error("features.contribute_eval = false with hub.contribute_eval_enabled on, want true")
+	}
+	cfg.Hub.ContributeEvalEnabled = false
 
 	cfg.Dashboard.ExperimentLab = true
 	payload = BuildFrontendStatus(govState, nil, statuses, cfg, nil, gov, nil, nil, nil, nil)

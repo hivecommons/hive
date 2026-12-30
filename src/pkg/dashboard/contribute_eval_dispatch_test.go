@@ -2,7 +2,9 @@ package dashboard
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -157,11 +159,33 @@ func TestEvalSettingsRenderInHubTab(t *testing.T) {
 	}
 }
 
-// TestEvalHeadToHeadCardOnOperationsPage: the Operations page carries the
-// Head-to-head (eval) card beside the effective-models card, clearly
-// labelled as evaluation results (#22316/#22358).
+// renderContributePageEval renders /contribute with hub.contribute_eval_enabled
+// set to evalEnabled, so the page tests below can pin both sides of the switch
+// (#28741): the default-off server of renderContributePage cannot, because its
+// deps are nil and the flag reads as off.
+func renderContributePageEval(t *testing.T, evalEnabled bool) string {
+	t.Helper()
+	setupContributeEnv(t)
+	s := NewServer(0, slog.Default())
+	deps := testDeps(t)
+	deps.Config.Hub.ContributeEvalEnabled = evalEnabled
+	s.deps = deps
+	s.registerContributeRoutes()
+	req := httptest.NewRequest(http.MethodGet, "/contribute", nil)
+	rec := httptest.NewRecorder()
+	s.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	return rec.Body.String()
+}
+
+// TestEvalHeadToHeadCardOnOperationsPage: with evaluation mode switched on,
+// the Operations page carries the Head-to-head (eval) card beside the
+// effective-models card, clearly labelled as evaluation results
+// (#22316/#22358).
 func TestEvalHeadToHeadCardOnOperationsPage(t *testing.T) {
-	body := renderContributePage(t)
+	body := renderContributePageEval(t, true)
 	for _, want := range []string{
 		`id="eval-head-to-head-card"`,
 		`Head-to-head (eval)`,
@@ -178,5 +202,30 @@ func TestEvalHeadToHeadCardOnOperationsPage(t *testing.T) {
 	evalIdx := strings.Index(body, `id="eval-head-to-head-card"`)
 	if modelsIdx < 0 || evalIdx < modelsIdx {
 		t.Error("the eval card does not follow the effective-models card")
+	}
+}
+
+// TestEvalHeadToHeadCardHiddenWhileEvalDisabled (#28741): the card is not on
+// the page while hub.contribute_eval_enabled is off — the default — so a hive
+// that never turned evaluation mode on shows no empty box about rating
+// statistics. The page's null-guarded loader JS stays (it is shared with the
+// saved-state harness), but with no card in the DOM its mount lookup returns
+// before any results request. The card markup itself must be gone.
+func TestEvalHeadToHeadCardHiddenWhileEvalDisabled(t *testing.T) {
+	body := renderContributePageEval(t, false)
+	for _, unwanted := range []string{
+		`id="eval-head-to-head-card"`,
+		`id="eval-head-to-head-toggle"`,
+		`id="eval-head-to-head-rows"`,
+		`>Head-to-head (eval)<`,
+		`EVALUATION results, kept separate from production`,
+	} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("Operations page carries %q while evaluation mode is off", unwanted)
+		}
+	}
+	// The production twin is unaffected: the effective-models card stays.
+	if !strings.Contains(body, `id="effective-models-card"`) {
+		t.Error("the effective-models card disappeared with evaluation mode off")
 	}
 }

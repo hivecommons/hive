@@ -52598,7 +52598,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Head-to-head (eval) tile (#22316/#22358): Bradley-Terry ratings per
     // model × effort × run configuration over sandboxed eval runs. The judge
     // column is shown only when the judge is enabled, and is always labelled
-    // as a separate judge score.
+    // as a separate judge score. Hidden while evaluation mode is switched off
+    // (#28741): the tile renders and its endpoint is requested only when
+    // status.features.contribute_eval says the operator turned the feature on,
+    // so a hive that never enabled it shows no empty eval box.
+    function governorEvalHeadToHeadEnabled(data) {
+      return !!(data && data.features && data.features.contribute_eval === true);
+    }
     async function loadGovernorEvalHeadToHead(force) {
       if (govEvalH2HLoading) return;
       if (!force && govEvalH2HData) return;
@@ -53215,7 +53221,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       loadGovernorPRModels(false, govPRModelsWindow);
       loadGovernorPRModelsSummary(false, govPRModelsWindow);
       loadReviewerAccuracy(false);
-      loadGovernorEvalHeadToHead(false);
+      if (governorEvalHeadToHeadEnabled(data)) loadGovernorEvalHeadToHead(false);
       if (governorBoostNeedsRefresh()) {
         if (govBoost === null) govBoost = { unavailable: true };
         loadGovernorBoost();
@@ -53291,7 +53297,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         </div>
         ${renderBudgetBar(data.budget || {})}
         ${renderGovernorPRModelsTile()}
-        ${renderGovernorEvalHeadToHeadTile()}
+        ${governorEvalHeadToHeadEnabled(data) ? renderGovernorEvalHeadToHeadTile() : ''}
         ${renderReviewerAccuracyTile()}
         ${renderCadenceMatrix(cadenceMatrix, currentMode, modes)}`;
       const paint = () => { el.innerHTML = sectionCardShell({ id: 'governor', title: '🚦 Governor', gripLabel: 'Governor', panelClass: 'governor-card', settingsHtml: DASHBOARD_SECTION_CARD_CONFIG.governor.settingsHtml, summaryHtml: `${esc(currentMode)} · ${govPressure} pressure`, summaryTitle: 'Governor mode and queue pressure' }, governorBody.replace(/<div class="gov-title"[\s\S]*?<\/div>\n?/, '')); };

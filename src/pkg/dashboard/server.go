@@ -1231,6 +1231,12 @@ type FrontendFeatures struct {
 	// chip to the header (the Overview gauge needs no flag). Only the flag
 	// travels here; owners fetch readings from /api/providers/headroom.
 	SubscriptionGaugeHeader bool `json:"subscription_gauge_header"`
+	// ContributeEval reports hub.contribute_eval_enabled: the Head-to-head
+	// (eval) card on the Operations page and the governor panel's tile render
+	// (and request their results) only while the operator switched evaluation
+	// mode on (#28741). The Settings > Hub switch itself stays visible either
+	// way, so an operator can still find and turn the feature on.
+	ContributeEval bool `json:"contribute_eval"`
 }
 
 // FrontendSecurity summarizes the effective operator security posture for compact dashboard display.
