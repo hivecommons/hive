@@ -3505,7 +3505,7 @@
         ${renderWatchdogActivityShell()}
         <div class="config-field-row">
           <div class="config-field" data-setting-key="governor.watchdog.mode">
-            <label>Mode ${settingHelpMark('agent-watchdog', 'configuration', 'Mode', `What the watchdog may do. Start with Observe and read the Audit log for a few days. If you agree with what it reports, switch to Heal.`)}</label>
+            <label>Mode ${settingHelpMark('agent-watchdog', 'configuration', 'Mode', `What the watchdog may do. Start with Observe and read the Audit Log for a few days. If you agree with what it reports, switch to Heal.`)}</label>
             <select data-change-action="markDirty" data-arg0="health" data-arg1="watchdogMode" data-arg-types="s,s,s">${opts}</select>
             <div id="watchdog-promotion-hint" style="font-size:0.7rem;margin-top:var(--sp-2);min-height:1em"></div>
           </div>

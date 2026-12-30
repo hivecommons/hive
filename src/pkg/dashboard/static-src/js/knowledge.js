@@ -3271,7 +3271,7 @@
     }
     async function kbPlaudDisconnect(name) {
       const label = kbAuthLabel(name);
-      if (!(await hiveConfirm({ title: 'Sign out of ' + label + '?', message: 'Hive stops fetching new recordings. The ones it already has stay until you remove the connection.', confirmLabel: 'Sign out', danger: false }))) return;
+      if (!(await hiveConfirm({ title: 'Sign out of ' + label + '?', message: 'Hive stops fetching new recordings. The ones it already has stay until you remove the connection.', confirmLabel: 'Sign out', danger: true }))) return;
       try {
         const r = await fetch('/api/knowledge/connectors/' + encodeURIComponent(name) + '/auth/disconnect', { method: 'POST' });
         const data = await r.json().catch(() => ({}));

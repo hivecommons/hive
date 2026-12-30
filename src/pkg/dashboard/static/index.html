@@ -48994,7 +48994,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
        is surfaced verbatim rather than as a generic failure. */
     async function submitLoginCode(agentName) {
       if (!agentName) return;
-      const code = await hivePrompt({title: `Sign in ${agentName}`, confirmLabel: 'Send code', label: `Paste the authorization code for "${agentName}".\n\nHive types it into the agent's terminal for you.`});
+      const code = await hivePrompt({title: `Sign in to ${agentName}`, confirmLabel: 'Send code', label: `Paste the authorization code for "${agentName}".\n\nHive types it into the agent's terminal for you.`});
       if (code === null) return;
       if (!code.trim()) { showToast('No code entered', 'error'); return; }
       try {
@@ -67417,7 +67417,7 @@ function burnAreaChart() {
           h += '<div class="nous-config-principle-row">';
           h += `<span class="conf">${conf}%</span>`;
           h += `<span class="text">${escapeHtml(p.text || p.id)}</span>`;
-          h += `<button class="del-btn" data-action="deleteNousPrinciple" data-arg0="${escapeHtml(p.id)}" title="Invalidate this principle">✕</button>`;
+          h += `<button class="del-btn" data-action="deleteNousPrinciple" data-arg0="${escapeHtml(p.id)}" title="Remove this lesson">✕</button>`;
           h += '</div>';
         }
         h += '</div>';
@@ -70921,7 +70921,7 @@ function burnAreaChart() {
     }
     async function kbPlaudDisconnect(name) {
       const label = kbAuthLabel(name);
-      if (!(await hiveConfirm({ title: 'Sign out of ' + label + '?', message: 'Hive stops fetching new recordings. The ones it already has stay until you remove the connection.', confirmLabel: 'Sign out', danger: false }))) return;
+      if (!(await hiveConfirm({ title: 'Sign out of ' + label + '?', message: 'Hive stops fetching new recordings. The ones it already has stay until you remove the connection.', confirmLabel: 'Sign out', danger: true }))) return;
       try {
         const r = await fetch('/api/knowledge/connectors/' + encodeURIComponent(name) + '/auth/disconnect', { method: 'POST' });
         const data = await r.json().catch(() => ({}));
@@ -109261,7 +109261,7 @@ function burnAreaChart() {
         ${renderWatchdogActivityShell()}
         <div class="config-field-row">
           <div class="config-field" data-setting-key="governor.watchdog.mode">
-            <label>Mode ${settingHelpMark('agent-watchdog', 'configuration', 'Mode', `What the watchdog may do. Start with Observe and read the Audit log for a few days. If you agree with what it reports, switch to Heal.`)}</label>
+            <label>Mode ${settingHelpMark('agent-watchdog', 'configuration', 'Mode', `What the watchdog may do. Start with Observe and read the Audit Log for a few days. If you agree with what it reports, switch to Heal.`)}</label>
             <select data-change-action="markDirty" data-arg0="health" data-arg1="watchdogMode" data-arg-types="s,s,s">${opts}</select>
             <div id="watchdog-promotion-hint" style="font-size:0.7rem;margin-top:var(--sp-2);min-height:1em"></div>
           </div>

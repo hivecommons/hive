@@ -1329,7 +1329,7 @@
           h += '<div class="nous-config-principle-row">';
           h += `<span class="conf">${conf}%</span>`;
           h += `<span class="text">${escapeHtml(p.text || p.id)}</span>`;
-          h += `<button class="del-btn" data-action="deleteNousPrinciple" data-arg0="${escapeHtml(p.id)}" title="Invalidate this principle">✕</button>`;
+          h += `<button class="del-btn" data-action="deleteNousPrinciple" data-arg0="${escapeHtml(p.id)}" title="Remove this lesson">✕</button>`;
           h += '</div>';
         }
         h += '</div>';
