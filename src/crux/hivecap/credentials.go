@@ -24,10 +24,6 @@ import (
 // the Bob key's short cache.
 
 const (
-	// agentTokenCachePerms is the mode a cache file is created with when
-	// the entrypoint did not pre-create it (owner-only; the agent cannot
-	// read it, which WriteAgentToken says out loud).
-	agentTokenCachePerms = 0o600
 	// agentTokenCacheDirPerms is the cache directory mode.
 	agentTokenCacheDirPerms = 0o755
 	// DefaultBobCacheTTL is how long BobCredentials keeps hive's answer:
@@ -104,32 +100,14 @@ func (w *AppTokenWriter) WriteAgentToken(ctx context.Context, agentName string, 
 		return fmt.Errorf("creating agent token dir: %w", err)
 	}
 	cachePath := crux.AgentTokenCachePath(dir, agentName)
-	// Pre-created means the entrypoint's group-readable file, not just any
-	// file: one this writer created on an earlier write is 0600 and the agent
-	// still cannot read it.
-	existed, preCreated := false, false
-	if info, statErr := os.Stat(cachePath); statErr == nil {
-		existed = true
-		preCreated = crux.AgentTokenCachePreCreated(info)
-	}
-	f, err := os.OpenFile(cachePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, agentTokenCachePerms)
+	// In place, through the one writer pkg/github's in-process deliverer
+	// shares (hivecommons/hive#28606). Pre-created means the entrypoint's
+	// group-readable file, not just any file: one this writer created on an
+	// earlier write is 0600 and the agent still cannot read it. Shared-UID
+	// mode has no private agent group; keep it owner-only.
+	existed, preCreated, err := crux.WriteAgentTokenCache(cachePath, resp.Token, agentUID == 0 && tier == agentmode.TokenTierSharedUIDRead)
 	if err != nil {
-		return fmt.Errorf("opening agent token cache %s: %w", cachePath, err)
-	}
-	// Shared-UID mode has no private agent group; keep this owner-only even
-	// if a previous deployment pre-created a group-readable cache.
-	if agentUID == 0 && tier == agentmode.TokenTierSharedUIDRead {
-		if err := f.Chmod(agentTokenCachePerms); err != nil {
-			_ = f.Close()
-			return fmt.Errorf("securing shared-UID token cache %s: %w", cachePath, err)
-		}
-	}
-	if _, err := f.WriteString(resp.Token); err != nil {
-		_ = f.Close()
-		return fmt.Errorf("writing agent token cache %s: %w", cachePath, err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("closing agent token cache %s: %w", cachePath, err)
+		return err
 	}
 	if !preCreated && agentUID > 0 {
 		w.logger().Warn("agent token cache was not pre-created by entrypoint — the agent CANNOT read it; ensure the sidecar's entrypoint created this file as dev:hive-<agent> 0640",

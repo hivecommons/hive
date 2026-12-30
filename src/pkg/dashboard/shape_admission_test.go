@@ -53,9 +53,16 @@ import (
 // branch's per_repo_coverage.go and v6's contribute_forager_launch.go
 // (#28631) each raised the same 1,037 → 1,038 on their own side, so the
 // merged tree carries both files and the count is 1,039.
+//
+// baselineServerMethods was bumped 3,252 → 3,255 for the Flow panel (#28692):
+// flowControl, which reads the merged ledger, the flow history and the audit
+// log beside stageTrackerFlow; its settings route handleFlowBalanceSettingsPut;
+// and flowLastCadenceChange, which reads the same audit log through Server
+// state to date the cool-down across a restart. The rules themselves are in
+// pkg/autobalance.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3252
+	baselineServerMethods = 3255
 	baselineRootGoFiles   = 1039
 )
 

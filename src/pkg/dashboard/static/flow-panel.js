@@ -1,0 +1,191 @@
+// The Throughput section's Flow panel (hivecommons/hive#28692). The top level
+// is three numbers, one sentence and one switch, and works with nothing set.
+// Everything else is in "Details", closed until somebody opens it.
+//
+// Served on its own and loaded by static-src/js/throughput.js when the section
+// first comes into view. It draws `flow` of GET /api/stage-tracker, the hive's
+// own reading of whichever forge the work is on, and counts nothing itself.
+// The markup is built once and a refresh only changes texts, so it cannot move
+// the page, take the focus or undo what somebody types.
+(function (root) {
+  'use strict';
+
+  var API = '/api/config/governor/flow-balance';
+  var TARGETS = ['merges_per_hour_min', 'merges_per_hour_max', 'open_items_max', 'waiting_for_person_max'];
+  var TARGET_MAX = 10000; // config.FlowTargetMax
+  var LINE_W = 240, LINE_H = 28;
+  var UNKNOWN = '–';
+
+  function known(v) { return typeof v === 'number' && isFinite(v); }
+  function num(v) { return known(v) ? String(v) : UNKNOWN; }
+  function list(v) { return Array.isArray(v) ? v.map(Number).filter(isFinite) : []; }
+  function when(iso) {
+    var at = new Date(iso);
+    return isNaN(at) ? UNKNOWN : at.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+
+  // Pure: the merge target in words, "" with none.
+  function range(t) {
+    var low = t.merges_per_hour_min, high = t.merges_per_hour_max;
+    return low && high ? low + ' to ' + high : low ? 'at least ' + low : high ? 'at most ' + high : '';
+  }
+
+  // Pure: every text of the panel for one stage-tracker answer. An answer
+  // without the numbers gives dashes, never zeros.
+  function view(d) {
+    var flow = (d && d.flow) || {}, c = flow.control || {}, s = c.stages || {}, advice = c.advice || null, has = !!flow.control, target = c.targets_in_force || {};
+    var opened = has ? c.by_producers + c.by_people + c.by_unknown : null;
+    var open = has && known(d.open_issues) && known(d.open_prs) ? d.open_issues + d.open_prs : null;
+    var merged = has ? c.merged_hour : null;
+    var changes = ((advice && advice.changes) || []).map(function (x) { return x.agent + ' from ' + x.from + ' to ' + x.to; }).join(', ');
+    return {
+      produced: num(opened) + ' per hour',
+      working: num(open) + ' open',
+      merged: num(merged) + ' per hour',
+      mergedOutside: known(merged) && !!(target.merges_per_hour_min && merged < target.merges_per_hour_min || target.merges_per_hour_max && merged > target.merges_per_hour_max),
+      say: has ? (c.say || {}).line || '' : 'Reading the numbers…',
+      details: !has ? [] : [
+        'Opened in the last hour: ' + c.by_producers + ' by producers, ' + c.by_people + ' by people' + (c.by_unknown ? ', ' + c.by_unknown + ' not known yet' : '') + '.',
+        open == null ? '' : 'Open now: ' + d.open_issues + ' issues and ' + d.open_prs + ' changes. Ready ' + num(s.ready) + ', being worked on ' + num(s.working) + ', in checks ' + num(s.ci) + ', in review ' + num(s.review) + ', merging ' + num(s.merging) + ', waiting for a person ' + num(s.person) + ', stuck ' + num(s.stuck) + '.',
+        'Merged: ' + c.merged_recent + ' in the last ' + c.recent_minutes + ' minutes. ' + c.merged_average + ' per hour on average ' + (c.average_since ? 'since ' + when(c.average_since) : 'over 24 hours') + '.',
+        advice && advice.limit ? 'What limits the flow: ' + advice.limit.line : '',
+        advice ? advice.line + (advice.until ? ' Until ' + when(advice.until) + '.' : '') : '',
+        changes ? 'How often they would run: ' + changes + '.' : '',
+      ].filter(Boolean),
+      lines: { produced: list(flow.produced_series), working: list(c.open_series), merged: list(((d && d.merged) || {}).velocity_series) },
+      targets: c.targets || {}, target: target, targetWords: range(target), enabled: has ? c.enabled !== false : true,
+    };
+  }
+
+  // Pure: the form's texts as targets, or what is wrong with them.
+  function targetsOf(values) {
+    var out = {};
+    for (var i = 0; i < TARGETS.length; i++) {
+      var raw = String(values[TARGETS[i]] || '').trim(), n = raw === '' ? 0 : Number(raw);
+      if (!Number.isInteger(n) || n < 0 || n > TARGET_MAX) return { error: 'Use whole numbers from 0 to ' + TARGET_MAX + '. Empty means the default.' };
+      out[TARGETS[i]] = n;
+    }
+    if (out.merges_per_hour_max && out.merges_per_hour_max < out.merges_per_hour_min) return { error: 'The higher number of merges per hour is below the lower one.' };
+    return { targets: out };
+  }
+
+  function number(title, name) {
+    return '<div><div class="flow-name">' + title + '</div><div class="flow-big" data-flow="' + name + '"></div><div class="flow-line" data-flow-line="' + name + '"></div></div>';
+  }
+  function choice(value, label, tip) { return '<label title="' + tip + '"><input type="radio" name="flow-mode" value="' + value + '"> ' + label + '</label>'; }
+  function field(name, label) { return '<label>' + label + ' <input type="number" min="0" max="' + TARGET_MAX + '" step="1" inputmode="numeric" name="' + name + '"></label>'; }
+  function markup() {
+    return '<div class="flow-head"><h3 class="flow-title">Flow</h3><fieldset class="flow-switch" aria-label="What the panel does">'
+      + choice('off', 'Off', 'Show how things are and suggest nothing') + choice('advise', 'Advise', 'Suggest what to change. Nothing changes by itself')
+      + '</fieldset></div><div class="flow-numbers">'
+      + number('Producing', 'produced') + number('Working', 'working') + number('Merging', 'merged')
+      + '</div><p class="flow-say" role="status" data-flow="say"></p>'
+      + '<details class="flow-details"><summary>Details</summary><div data-flow-details></div><form class="flow-form" novalidate>'
+      + field('merges_per_hour_min', 'Merges per hour, from') + field('merges_per_hour_max', 'to')
+      + field('open_items_max', 'Open items, at most') + field('waiting_for_person_max', 'Waiting for a person, at most')
+      + '<button type="submit" class="hv-btn btn-primary btn-sm">Save targets</button>'
+      + '<button type="button" class="hv-btn btn-secondary btn-sm" data-flow-since title="Count the average merge rate from this moment on">Start the average now</button>'
+      + '</form><p class="flow-note" role="status" data-flow-note></p></details>';
+  }
+
+  function setText(el, text) { if (el && el.textContent !== text) el.textContent = text; }
+
+  function send(card, body, done) {
+    var state = card._flow;
+    if (state.busy) return;
+    state.busy = true;
+    state.ok = false;
+    say(card, 'Saving…');
+    fetch(API, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (answer) {
+        if (!r.ok) throw new Error(answer.error || 'the hive answered ' + r.status);
+        done(answer);
+        state.ok = true;
+        say(card, 'Saved. The numbers follow with the next refresh.');
+      });
+    }).catch(function (err) {
+      say(card, 'Not saved: ' + err.message);
+      // The note is in Details, and the switch is not.
+      card.querySelector('details').open = true;
+    }).then(function () { state.busy = false; });
+  }
+  function say(card, text) { card._flow.said = text; note(card); }
+  function note(card) {
+    var st = card._flow;
+    setText(card.querySelector('[data-flow-note]'), st.said || (st.owner ? 'An empty box uses the default it shows.' : 'Only the owner can change this.'));
+  }
+
+  function build(card) {
+    card.innerHTML = markup();
+    card._flow = { lines: {}, dirty: false, busy: false, said: '', owner: false, saved: null };
+    var form = card.querySelector('form');
+    form.addEventListener('input', function () { card._flow.dirty = true; });
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var values = {};
+      TARGETS.forEach(function (n) { values[n] = form.elements[n].validity && form.elements[n].validity.badInput ? 'x' : form.elements[n].value; });
+      var got = targetsOf(values);
+      if (got.error) { say(card, got.error); return; }
+      send(card, { targets: got.targets }, function (answer) { card._flow.dirty = false; card._flow.saved = { targets: answer.targets || got.targets }; });
+    });
+    card.querySelectorAll('[name="flow-mode"]').forEach(function (el) {
+      el.addEventListener('change', function () {
+        var on = el.value === 'advise';
+        send(card, { enabled: on }, function () { card._flow.enabled = on; });
+      });
+    });
+    card.querySelector('[data-flow-since]').addEventListener('click', function () {
+      // The hive refuses a start in its own future, and the clocks may differ.
+      send(card, { average_since: new Date(Date.now() - 60000).toISOString().replace(/\.\d+Z$/, 'Z') }, function () {});
+    });
+  }
+
+  // Draws one answer; null draws dashes. Called on every refresh.
+  function update(card, d) {
+    if (!card._flow) build(card);
+    var v = view(d), st = card._flow, form = card.querySelector('form');
+    ['produced', 'working', 'merged', 'say'].forEach(function (n) { setText(card.querySelector('[data-flow="' + n + '"]'), v[n]); });
+    var merged = card.querySelector('[data-flow="merged"]');
+    merged.classList.toggle('is-outside', v.mergedOutside);
+    merged.title = v.targetWords ? 'Target: ' + v.targetWords + ' per hour' : '';
+    Object.keys(v.lines).forEach(function (n) {
+      var series = v.lines[n], key = series.join();
+      if (st.lines[n] === key) return;
+      st.lines[n] = key;
+      card.querySelector('[data-flow-line="' + n + '"]').innerHTML = series.length > 1 && root.renderSparkline
+        ? root.renderSparkline(null, series, { width: LINE_W, height: LINE_H, min: 0, color: 'var(--text-muted)', dot: false, id: 'flow-panel:' + n, label: n + ', last 24 hours' }) : '';
+    });
+    var details = card.querySelector('[data-flow-details]'), text = v.details.join('\n');
+    if (st.details !== text) {
+      st.details = text;
+      details.textContent = '';
+      v.details.forEach(function (line) { var p = document.createElement('p'); p.textContent = line; details.appendChild(p); });
+    }
+    st.owner = root._hiveRole === 'owner';
+    card.querySelectorAll('input, button').forEach(function (el) { el.disabled = !st.owner; });
+    // The boxes follow the hive until somebody types in them. An answer built
+    // before a save still has the old targets, so the saved ones stand until
+    // an answer agrees.
+    var active = document.activeElement, same = function (a, b) { return TARGETS.every(function (n) { return (a[n] || 0) === (b[n] || 0); }); };
+    if (st.saved && same(st.saved.targets, v.targets)) st.saved = null;
+    if (st.enabled === v.enabled) st.enabled = undefined;
+    if (d && st.ok && !st.saved && st.enabled === undefined) { st.ok = false; st.said = ''; }
+    if (d && !st.dirty && !form.contains(active)) {
+      var shown = st.saved ? st.saved.targets : v.targets;
+      TARGETS.forEach(function (n) {
+        var el = form.elements[n], text = shown[n] ? String(shown[n]) : '', hint = v.target[n] ? String(v.target[n]) : '';
+        if (el.value !== text) el.value = text;
+        if (el.placeholder !== hint) el.placeholder = hint;
+      });
+    }
+    if (d && !st.busy) {
+      var mode = (st.enabled === undefined ? v.enabled : st.enabled) ? 'advise' : 'off';
+      card.querySelectorAll('[name="flow-mode"]').forEach(function (el) { if (el.checked !== (el.value === mode)) el.checked = el.value === mode; });
+    }
+    note(card);
+  }
+
+  var api = { view: view, targetsOf: targetsOf, update: update, markup: markup };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.HiveFlowPanel = api;
+})(typeof window !== 'undefined' ? window : this);

@@ -1,0 +1,264 @@
+package dashboard
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/autobalance"
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
+)
+
+// The Flow panel's readings and its settings (hivecommons/hive#28692). The
+// rules are tested in pkg/autobalance.
+
+func flowPanelServer(t *testing.T) (*Server, *config.GovernorConfig, time.Time) {
+	t.Helper()
+	s, g := drainTestServer(t)
+	now := mergedTestNow
+	s.startedAt = now.Add(-24 * time.Hour)
+	s.flow.once.Do(func() { s.flow.history = newFlowHistory("") })
+	s.mergedOnce.Do(func() { s.merged = newMergedLedger("") })
+	return s, g, now
+}
+
+func flowRow(number int, stage string, state askpolicy.State) StageTrackerItem {
+	return StageTrackerItem{Kind: "pr", Repo: "acme/console", Number: number, Simple: &StageTrackerSimple{Stage: stage, Outcome: &StageTrackerOutcome{State: string(state)}}}
+}
+
+func TestFlowControlReadsTheBoard(t *testing.T) {
+	s, g, now := flowPanelServer(t)
+	g.FlowBalance.Targets = config.FlowTargetsConfig{MergesPerHourMin: 5, OpenItemsMax: 3}
+	for i, ago := range []time.Duration{5 * time.Minute, 30 * time.Minute, 5 * time.Hour} {
+		s.merged.Record(mergedEntry("acme/console", 100+i, now.Add(-ago)), now)
+	}
+	h := s.flowHistory()
+	producer, person, unknown := flowIssue(1, now.Add(-10*time.Minute)), flowIssue(2, now.Add(-10*time.Minute)), flowIssue(3, now.Add(-10*time.Minute))
+	producer.By, person.By = flowByProducer, flowByPerson
+	h.RecordOpened([]flowOpenedIssue{producer, person, unknown, flowIssue(4, now.Add(-2*time.Hour))}, now)
+	resp := &StageTrackerResponse{OpenIssues: 2, OpenPRs: 6, Items: []StageTrackerItem{
+		flowRow(10, simpleStageReview, askpolicy.StateMoving), flowRow(11, simpleStageReview, askpolicy.StateMoving),
+		flowRow(12, simpleStageCI, askpolicy.StateMoving), flowRow(13, simpleStageMerge, askpolicy.StateMoving),
+		flowRow(14, simpleStageReview, askpolicy.StateAsks), flowRow(15, simpleStageCI, askpolicy.StateStuck), flowRow(16, simpleStageReview, askpolicy.StateHeld),
+	}}
+	status := minimalPayload()
+	status.Governor.Mode = "BUSY"
+	got := s.flowControl(resp, status, nil, now)
+	if got.Stages != (autobalance.FlowStages{Review: 2, CI: 1, Merging: 1, Person: 1, Stuck: 1}) {
+		t.Errorf("stages = %+v: a row is counted once, a held one not at all", got.Stages)
+	}
+	if got.MergedRecent != 1 || got.MergedHour != 2 || got.MergedAverage != 0.1 || got.AverageSince != nil {
+		t.Errorf("merged = %d recent, %d last hour, %v on average (since %v): the default start moves with the clock and is not sent", got.MergedRecent, got.MergedHour, got.MergedAverage, got.AverageSince)
+	}
+	if got.ByProducers != 1 || got.ByPeople != 1 || got.ByUnknown != 1 {
+		t.Errorf("opened by = %d/%d/%d, want one each", got.ByProducers, got.ByPeople, got.ByUnknown)
+	}
+	// 8 open against 3: the one producer moves one step in the mode in force.
+	if a := got.Advice; a == nil || a.State != autobalance.FlowSlower || len(a.Changes) != 1 || a.Changes[0].Agent != "strategist" || a.Changes[0].Mode != "busy" || a.Changes[0].From != "1h" || a.Changes[0].To != "2h" {
+		t.Fatalf("advice = %+v", got.Advice)
+	}
+	if g.Modes["busy"].Cadences["strategist"] != "1h" {
+		t.Error("advice changed a cadence")
+	}
+
+	hour, eight := flowMovingSample{At: now.Add(-61 * time.Minute)}, 9
+	hour.Open = &eight
+	got = s.flowControl(resp, status, []flowMovingSample{{At: now.Add(-3 * time.Hour), Moving: 4}, hour}, now)
+	if len(got.OpenSeries) != 1 || got.Advice.State != autobalance.FlowSteady {
+		t.Errorf("open series = %v, advice %q: 9 open an hour ago is coming down, and a sample with no open count is left out", got.OpenSeries, got.Advice.Line)
+	}
+
+	off := false
+	g.FlowBalance.Enabled = &off
+	if got := s.flowControl(resp, status, nil, now); got.Advice != nil || got.Enabled || got.Say.Line == "" || strings.Contains(got.Say.Line, "Suggest") {
+		t.Errorf("off: advice %+v, sentence %q; want the sentence and no suggestion", got.Advice, got.Say.Line)
+	}
+
+	// A hive that set nothing is measured against the defaults.
+	g.FlowBalance = config.FlowBalanceConfig{}
+	if got := s.flowControl(resp, status, nil, now); got.Targets.Any() || got.InForce != g.FlowTargets() || got.Advice == nil || got.Say.Line == "" {
+		t.Errorf("nothing set: %+v", got)
+	}
+}
+
+func TestFlowControlHolds(t *testing.T) {
+	s, g, now := flowPanelServer(t)
+	g.FlowBalance.Targets = config.FlowTargetsConfig{OpenItemsMax: 3}
+	resp := &StageTrackerResponse{OpenPRs: 8}
+	status := minimalPayload()
+	status.Governor.Mode = "busy"
+	state := func() string { return s.flowControl(resp, status, nil, now).Advice.State }
+	if got := state(); got == autobalance.FlowHold {
+		t.Fatal("held with nothing to hold for")
+	}
+	s.startedAt = now.Add(-time.Minute)
+	if state() != autobalance.FlowHold {
+		t.Error("a restart a minute ago does not hold")
+	}
+	s.startedAt = now.Add(-24 * time.Hour)
+	resp.OpenCountsStaleReason = "incomplete"
+	if state() != autobalance.FlowHold {
+		t.Error("an incomplete scan does not hold")
+	}
+	resp.OpenCountsStaleReason, g.ProducerHold.Engaged = "", true
+	if state() != autobalance.FlowHold {
+		t.Error("Drain mode does not hold")
+	}
+}
+
+// The cool-down is read from the audit files, so it holds after a restart and
+// after the log in memory has moved on.
+func TestFlowCooldownSurvivesARestart(t *testing.T) {
+	s, _, now := flowPanelServer(t)
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	t.Cleanup(setAuditLogPathForTest(path))
+	s.audit = &AuditLog{}
+	at := now.Add(-40 * time.Minute).UTC().Truncate(time.Second)
+	line, err := json.Marshal(AuditEntry{Timestamp: at.Format(time.RFC3339), Action: "config_agent_cadences"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(line, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.flowLastCadenceChange(now); !got.Equal(at) {
+		t.Fatalf("last change = %v, want %v from the file", got, at)
+	}
+	if got := s.flowLastCadenceChange(now.Add(21 * time.Minute)); !got.IsZero() {
+		t.Fatalf("a change older than the cool-down still holds: %v", got)
+	}
+}
+
+func TestFlowBaseRed(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Project.PrimaryRepo = "console"
+	red := github.PullRequest{Number: 1, FailingChecks: []string{"build"}, BaseRedChecks: []string{"build"}}
+	own := github.PullRequest{Number: 2, FailingChecks: []string{"build", "lint"}, BaseRedChecks: []string{"build"}}
+	at := func(repo string, pr github.PullRequest) *StatusPayload {
+		return &StatusPayload{Repos: []FrontendRepo{{Name: repo, Full: "acme/" + repo, OpenPrs: []any{pr}}}}
+	}
+	if !flowBaseRed(cfg, at("console", red)) {
+		t.Error("a red base on the primary repository is not seen")
+	}
+	if flowBaseRed(cfg, at("console", own)) || flowBaseRed(cfg, at("docs", red)) {
+		t.Error("a pull request's own failure, or another repository, counts as the base")
+	}
+	cfg.Project.PrimaryRepo = ""
+	if !flowBaseRed(cfg, at("docs", red)) {
+		t.Error("the only repository is the primary one, named or not")
+	}
+	two := at("docs", red)
+	two.Repos = append(two.Repos, FrontendRepo{Name: "console", Full: "acme/console"})
+	if flowBaseRed(cfg, two) {
+		t.Error("with no primary repository named, one of several holds the whole hive")
+	}
+}
+
+func TestFlowCadences(t *testing.T) {
+	s, g, now := flowPanelServer(t)
+	g.Modes["busy"].Cadences["strategist"] = "pause"
+	got, single := flowCadences(s.deps.Config, "busy", now)
+	if !single || len(got) != 1 || got[0].Agent != "strategist" || got[0].Every != 0 {
+		t.Fatalf("cadences = %+v (single %v), want the one producer, paused so not movable", got, single)
+	}
+	g.CadenceScope = config.CadenceScopePerRepo
+	if got, single := flowCadences(s.deps.Config, "busy", now); got != nil || single {
+		t.Errorf("with a mode per repository there is no one cadence to move, got %+v (single %v)", got, single)
+	}
+	// The advice then says there is no one mode to move, not that every
+	// producer is paused or at its end.
+	g.FlowBalance.Targets = config.FlowTargetsConfig{OpenItemsMax: 3}
+	byProducer := flowIssue(5, now.Add(-10*time.Minute))
+	byProducer.By = flowByProducer
+	s.flowHistory().RecordOpened([]flowOpenedIssue{byProducer}, now)
+	status := minimalPayload()
+	status.Governor.Mode = "busy"
+	a := s.flowControl(&StageTrackerResponse{OpenPRs: 8}, status, nil, now).Advice
+	if a == nil || a.State != autobalance.FlowSteady || !strings.Contains(a.Line, "no single governor mode") {
+		t.Fatalf("per-repo advice = %+v, want steady naming that no one mode is in force", a)
+	}
+}
+
+// Who opened an issue: a later reading fills in what was not known, and an
+// issue a producer's turn named stays the producer's whoever's account it used.
+func TestFlowHistoryWhoOpened(t *testing.T) {
+	path := flowTestPath(t)
+	now := mergedTestNow
+	h := newFlowHistory(path)
+	issue := flowIssue(7, now.Add(-time.Minute))
+	h.RecordOpened([]flowOpenedIssue{issue}, now)
+	issue.By = flowByPerson
+	h.RecordOpened([]flowOpenedIssue{issue}, now)
+	if p, people, unknown := h.OpenedBy(now.Add(-time.Hour), now); p != 0 || people != 1 || unknown != 0 {
+		t.Fatalf("by = %d/%d/%d, want one person", p, people, unknown)
+	}
+	h.NoteProducerTurns([]roleTurnRecord{{Role: "quality", Issues: []string{"acme/console#7", "acme/console#8", "junk"}}}, now)
+	h.RecordOpened([]flowOpenedIssue{issue}, now)
+	if p, people, _ := newFlowHistory(path).OpenedBy(now.Add(-time.Hour), now); p != 1 || people != 0 {
+		t.Fatalf("after a restart: %d by producers, %d by people, want the producer's", p, people)
+	}
+}
+
+func TestFlowBalanceSettingsPut(t *testing.T) {
+	s, g, _ := flowPanelServer(t)
+	const path = "/api/config/governor/flow-balance"
+	put := func(body map[string]any) int { return doPut(s, path, body).Code }
+	if code := put(map[string]any{"targets": map[string]int{"merges_per_hour_min": 20, "merges_per_hour_max": 30, "open_items_max": 110}}); code != http.StatusOK {
+		t.Fatalf("targets refused: %d", code)
+	}
+	if g.FlowBalance.Targets != (config.FlowTargetsConfig{MergesPerHourMin: 20, MergesPerHourMax: 30, OpenItemsMax: 110}) {
+		t.Fatalf("stored %+v", g.FlowBalance.Targets)
+	}
+	since := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
+	if put(map[string]any{"enabled": false, "average_since": since}) != http.StatusOK || g.FlowBalanceEnabled() || g.FlowBalance.AverageSince == nil || !g.FlowBalance.Targets.Any() {
+		t.Fatalf("after switching off and choosing a start: %+v", g.FlowBalance)
+	}
+	if put(map[string]any{"average_since": ""}) != http.StatusOK || g.FlowBalance.AverageSince != nil {
+		t.Error("an empty start does not go back to the default")
+	}
+	before := g.FlowBalance.Targets
+	for _, bad := range []map[string]any{
+		{"targets": map[string]int{"open_items_max": -1}},
+		{"targets": map[string]int{"merges_per_hour_min": 9, "merges_per_hour_max": 3}},
+		{"average_since": "yesterday"},
+		{"average_since": time.Now().Add(time.Hour).Format(time.RFC3339)},
+	} {
+		if code := put(bad); code != http.StatusBadRequest {
+			t.Errorf("%v: status %d, want 400", bad, code)
+		}
+	}
+	if g.FlowBalance.Targets != before {
+		t.Error("a refused write changed the targets")
+	}
+	rec := httptest.NewRecorder()
+	s.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, path, strings.NewReader(`{"enabled":true}`)))
+	if rec.Code != http.StatusForbidden || g.FlowBalanceEnabled() {
+		t.Errorf("a caller who is not the owner got %d", rec.Code)
+	}
+}
+
+// With a target set the panel is the one adviser: the depth rules' alert goes.
+func TestFlowTargetsSilenceTheDepthAlert(t *testing.T) {
+	s, g, _ := flowPanelServer(t)
+	status := minimalPayload()
+	status.Governor.Issues, status.Governor.Mode = 500, "surge"
+	alerted := func() bool {
+		s.reconcileFlowBalance(status)
+		raw, _ := json.Marshal(s.systemAlerts)
+		return strings.Contains(string(raw), flowBalanceAlertID)
+	}
+	if !alerted() {
+		t.Fatal("no depth alert to begin with")
+	}
+	g.FlowBalance.Targets.MergesPerHourMin = 20
+	if alerted() || s.flowBalance.currentSuggestion() != nil {
+		t.Error("two advisers at once")
+	}
+}

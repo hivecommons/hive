@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -402,5 +404,18 @@ func TestWriteMergeEligible_ExcludesPRsTheRelayPersonGatesRefuse(t *testing.T) {
 		if v.State != github.MergeVerdictOutstanding || v.HandMerge || !strings.Contains(v.Reason, reasons[pr.Number]) {
 			t.Errorf("#%d verdict = %+v, want outstanding naming %q", pr.Number, v, reasons[pr.Number])
 		}
+	}
+}
+
+// A ready pull request that only waits for the open merge train stays listed,
+// so it keeps its place, and the wait is no warning (hivecommons/hive#28780).
+func TestRelayLaneRefusalKeepsAPullRequestThatWaitsForTheTrain(t *testing.T) {
+	t.Cleanup(func() { setMergeEligibleLaneGate(nil) })
+	setMergeEligibleLaneGate(func(context.Context, string, int, string) (string, error) {
+		return "", &github.TrainHoldError{Train: 90, Number: 1, Outside: true}
+	})
+	var logs bytes.Buffer
+	if got := relayLaneRefusal(t.Context(), github.PullRequest{Number: 1}, "hivecommons/hive", slog.New(slog.NewTextHandler(&logs, nil))); got != "" || logs.Len() != 0 {
+		t.Fatalf("refusal = %q logs = %q, want it listed without a warning", got, logs.String())
 	}
 }
