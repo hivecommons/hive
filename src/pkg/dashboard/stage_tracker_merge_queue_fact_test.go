@@ -58,6 +58,13 @@ func TestStageTrackerNoTrainSlotTextWithTrainsDisabled(t *testing.T) {
 		it.BaseRef = "v6"
 		it.Preparation = ticket(preparationRoleOwner, preparationStateCurrent)
 		it.Work = &StageTrackerWork{Review: stageTrackerReviewWorkOf(nil)}
+		// The trains-off half resolves through a server that carries a
+		// configuration, which also turns the one-decision rule on in its
+		// default report mode; the rule asks a person about an outside
+		// contributor's ready PR (hivecommons/hive#27832) and would move the
+		// row to Review, which is not what this test exercises. The hive's
+		// own PR is one the rule asks nothing about.
+		it.hiveAuthored = true
 		return it
 	}
 	// Trains on (the default, and a build with no configuration): the row
