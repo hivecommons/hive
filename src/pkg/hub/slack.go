@@ -479,7 +479,7 @@ func (s *HubServer) handleSlackBroadcast(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	users := listAllSaaSUsers()
+	users := listAllSaaSUsersCached()
 	recipients, skipped := resolveSlackRecipients(users)
 	res := buildSlackResult("all-users", body.Message, recipients, skipped, body.DryRun)
 
