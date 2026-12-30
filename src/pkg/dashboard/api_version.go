@@ -16,15 +16,39 @@ import (
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
-func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
-	s.RecordStdioFromRequest(r)
-	imageRef, channel := "", versionChannel
-	imageSource := spoke.SelfImageSourceUnknown
+// releaseChannelForImage is the release channel /api/version reports for a
+// deployment carrying imageRef: the build-stamped channel when no image
+// source is wired, else the channel classified from the image ref. Callers
+// that already fetched the ref pass it here so /api/version keeps exactly
+// one image lookup per response (#6321).
+func releaseChannelForImage(imageRef string) string {
+	channel := versionChannel
+	if versionImageSource != nil {
+		channel = spoke.ImageReleaseChannel(imageRef)
+	}
+	return channel
+}
+
+// currentReleaseChannel is the channel a server-collected report names: the
+// same channel /api/version shows, fetched from the image source on the
+// caller's behalf. Shared with the feedback diagnostics collector so a
+// server-collected report and the dashboard never disagree.
+func currentReleaseChannel() string {
+	imageRef := ""
 	if versionImageSource != nil {
 		imageRef = versionImageSource()
-		channel = spoke.ImageReleaseChannel(imageRef)
+	}
+	return releaseChannelForImage(imageRef)
+}
+
+func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
+	s.RecordStdioFromRequest(r)
+	imageRef, imageSource := "", spoke.SelfImageSourceUnknown
+	if versionImageSource != nil {
+		imageRef = versionImageSource()
 		imageSource = selfDeploymentImageSourceForDashboard()
 	}
+	channel := releaseChannelForImage(imageRef)
 	tracking := spoke.ImageTrackingMode(imageRef)
 	if imageSource == spoke.SelfImageSourcePodmanEnv {
 		tracking = spoke.PodmanSelfImageTrackingMode(imageRef)
