@@ -187,6 +187,9 @@ type stackedPRTracker struct {
 	// trains is the open train pull requests per repository and base
 	// (train_members.go).
 	trains map[string]map[string]openTrain
+	// trainPRs is every train pull request this process has seen, per
+	// repository, open or not (IsTrainPullRequest).
+	trainPRs map[string]map[int]bool
 	// serving is what the merge engine last said, per repository and base,
 	// about the train pull request there (train_members.go).
 	serving map[string]map[string]trainServing

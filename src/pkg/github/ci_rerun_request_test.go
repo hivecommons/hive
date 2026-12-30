@@ -22,6 +22,8 @@ type ciRerunRequestFixture struct {
 	refuse     bool   // GitHub refuses the dispatch
 	failRead   int    // reads of the workflow that answer 502 first
 	failSend   int    // dispatches that answer 502 first
+	// failedJobs is, per attempt, the jobs that failed; nil answers 404.
+	failedJobs map[string][]string
 	dispatches []map[string]any
 }
 
@@ -34,7 +36,14 @@ func newCIRerunRequestFixture(t *testing.T, runs ...sharedCIRerunRun) *ciRerunRe
 	fake.forbidRerun = true
 	f.fake = fake
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, attempt, isAttempt := strings.Cut(strings.TrimSuffix(r.URL.Path, "/jobs"), "/attempts/")
 		switch {
+		case isAttempt && f.failedJobs != nil:
+			jobs := []map[string]any{{"name": "lint", "conclusion": "success"}}
+			for _, name := range f.failedJobs[attempt] {
+				jobs = append(jobs, map[string]any{"name": name, "conclusion": "failure"})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(jobs), "jobs": jobs})
 		case strings.HasSuffix(r.URL.Path, "/actions/workflows/"+ciRerunRequestWorkflow):
 			if f.failRead > 0 {
 				f.failRead--
@@ -246,5 +255,77 @@ func TestTransientRerunIsRequestedDuringTheRepositorysCooldown(t *testing.T) {
 	f.c.markSharedCIRerunForbidden("org/repo")
 	if got := f.transient(t); !got.Settled || got.Skipped != CIRerunSkippedForbidden {
 		t.Fatalf("outcome = %+v, want %s where there is no workflow to ask", got, CIRerunSkippedForbidden)
+	}
+}
+
+// The row can say why nobody but a person can re-run it, and where.
+func TestRefusedRerunRecordsWhy(t *testing.T) {
+	for want, set := range map[CIRerunNoWay]func(*ciRerunRequestFixture){
+		CIRerunNoWayNoWorkflow:       func(f *ciRerunRequestFixture) { f.workflow = "" },
+		CIRerunNoWayWorkflowDisabled: func(f *ciRerunRequestFixture) { f.workflow = "disabled_manually" },
+		CIRerunNoWayRequestsOff:      func(f *ciRerunRequestFixture) { f.c.SetCIRerunRequestEnabled(false) },
+		CIRerunNoWayRequestRefused:   func(f *ciRerunRequestFixture) { f.refuse = true },
+		CIRerunNoWayUnanswered: func(f *ciRerunRequestFixture) {
+			f.askedAgo(ciRerunRequestAnswerWait+time.Minute, ciRerunRequestMaxAsks)
+		},
+	} {
+		t.Run(string(want), func(t *testing.T) {
+			t.Cleanup(func() { ClearCIRerunRefused("org/repo", 1) })
+			f := newCIRerunRequestFixture(t, failedRun(21, 1))
+			set(f)
+			// The second pass is inside the repository's cooldown.
+			for range 2 {
+				f.rerun(t, 2)
+				if got, ok := CIRerunRefusedAt("org/repo", 1, requestTestHead); !ok || got.NoWay != want || got.RunID != 21 {
+					t.Fatalf("refusal = %+v, %v, want %s on run 21", got, ok, want)
+				}
+			}
+			// A person adds the workflow and asks again: no cooldown stands.
+			f.workflow, f.refuse = workflowStateActive, false
+			f.c.SetCIRerunRequestEnabled(true)
+			got, err := f.c.RetryRefusedCIRerun(context.Background(), "org/repo", 1, requestTestHead, "contributor", 2)
+			if err != nil || !got.Rerun || len(f.dispatches) != 1 {
+				t.Fatalf("asked again: %+v, %v, requests = %v, want one request", got, err, f.dispatches)
+			}
+			if _, still := CIRerunRefusedAt("org/repo", 1, requestTestHead); still {
+				t.Fatal("the refusal still stands after the re-run was accepted")
+			}
+		})
+	}
+}
+
+// The same check failing in two attempts in a row is a real failure: no third
+// run, and nobody is asked for one, also where GitHub refuses the hive.
+func TestACheckThatFailsAgainIsNotRerun(t *testing.T) {
+	for name, tc := range map[string]struct {
+		attempts  map[string][]string
+		workflow  string
+		wantAgain bool
+	}{
+		"same check":                       {map[string][]string{"1": {"unit", "docs"}, "2": {"unit"}}, workflowStateActive, true},
+		"same check, no way to re-run":     {map[string][]string{"1": {"unit"}, "2": {"unit"}}, "", true},
+		"another check":                    {map[string][]string{"1": {"docs"}, "2": {"unit"}}, workflowStateActive, false},
+		"the jobs of a run cannot be read": {nil, workflowStateActive, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := failedRun(21, 1)
+			run.Attempt = 2
+			f := newCIRerunRequestFixture(t, run)
+			f.failedJobs, f.workflow = tc.attempts, tc.workflow
+			if tc.workflow == "" {
+				f.c.markSharedCIRerunForbidden("org/repo")
+			}
+			t.Cleanup(func() { NoteCIFailedAgain("org/repo", 1, "", nil); ClearCIRerunRefused("org/repo", 1) })
+			got := f.rerun(t, 5)
+			if again := got.Skipped == CIRerunSkippedFailedAgain; again != tc.wantAgain || again == got.Rerun {
+				t.Fatalf("outcome = %+v, want failed again %v", got, tc.wantAgain)
+			}
+			if checks := CIFailedAgainAt("org/repo", 1, requestTestHead); (len(checks) == 1 && checks[0] == "unit") != tc.wantAgain {
+				t.Fatalf("failed again = %v", checks)
+			}
+			if _, refused := CIRerunRefusedAt("org/repo", 1, requestTestHead); tc.wantAgain && (refused || len(f.dispatches) != 0) {
+				t.Fatalf("refused = %v, requests = %v, want neither", refused, f.dispatches)
+			}
+		})
 	}
 }

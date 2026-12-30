@@ -11,6 +11,68 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.475.0)
+
+### Added
+
+- The Jev decision and advisor review loopback endpoints now emit the same bounded RED request metrics and server spans as the other HTTP surfaces (`jev.requests`, `advisor.requests`, durations, and `advisor.skips` by skip reason) and answer `GET /v1/health`; nothing is exported unless OTLP or Prometheus is enabled (#28320).
+- Activity monitor: the title bar adds **Net**, issues opened minus pull requests merged per hour (`+4/h ▲` filling, `-11/h ▼` draining, `▬` flat), with a history line and a hover naming the two numbers and the window, so an operator can tune production and merging against each other. The **Throughput** row of the left menu shows the same numbers as a badge, `24/30/43 -`: produced, moving, merged and the sign of net ([#28331](https://github.com/hivecommons/hive/issues/28331)).
+
+### Changed
+
+- The release channel bar ("Channel", "Running ...") is on the dashboard's Overview page only. It no longer takes space above the Hive activity monitor, Throughput, Governor and every other page. The long-page layout keeps it at the top ([#28335](https://github.com/hivecommons/hive/issues/28335)).
+
+## 2026-12-29 (v6.474.4)
+
+### Fixed
+
+- The blocked sweep no longer lets the hive's own "blocked on this pull request" comment replace a worker's outside-event wait: a mentioned pull request merging no longer puts the issue back on offer before the worker's recheck date (#28211).
+- A pull request that needs only a CI re-run the hive may not start no longer reads "PR in progress · blocked". It stands in the CI stage, its hover and second line name the missing permission, the repository and what ends the block, and it has a **Re-run on GitHub** button beside **Let hive decide**. Other blocks on a missing permission (held CI runs, a merge that changes workflow files, a fork the hive may not push to) are worded the same way. A check that fails again after a re-run goes back to a worker instead of asking for another re-run ([#28298](https://github.com/hivecommons/hive/issues/28298)).
+
+## 2026-12-29 (v6.474.3)
+
+### Fixed
+
+- "Let hive decide" names the option a contributor worker's own comment offers, including lists written as "(a)", "(b)", "(c)" and a "Recommended: (c)" line: the option reader read only the issue body and Hive's own comments, so a worker's ask fell to the standing default and named no option (hivecommons/forager#137, #27810). The ask is untrusted end to end: it never moves the read point that keeps a write-access disagreement visible, wherever the disagreement was posted and even when it was sent through worker tooling, its inline option text, or the lines of a same-thread comment its enumeration links, reaches the safety rails that refuse an irreversible or cross-repo choice, and an option whose words are not found leaves the choice to a person. A worker is known only by a login the hive lists as a contributor and a trailer or footer at the end of its comment, so a pasted or quoted marker never supplies options or silences a disagreement, and a "(c)" a recommendation names is a reference to an option, not an option, while one a comment advises against ("I don't recommend (c)") is never read as recommended.
+- A scanner worker is no longer given a pull request whose only problem was a merge conflict that is already resolved: the claim now reads the pull request on GitHub first, as the relay path does, and is refused with `conflict_cleared`. A worker that finds the conflict resolved during its turn no longer causes the pull request to be parked with `needs-human` ([#28105](https://github.com/hivecommons/hive/issues/28105)).
+- Dismissing the "Describe this hive for contributors" banner and starring an Activity monitor row take effect on the click. The dashboard retries the save quietly, for under three minutes at most, and shows an error only if it still fails. A hive that cannot read its saved stars or dismissals right after a restart no longer overwrites them ([#28262](https://github.com/hivecommons/hive/issues/28262)).
+- Pull requests that land in a merge train are recorded as merges by the hive, in the audit log, the merged ledger and the merge counts. The hive looked a moment before GitHub marked them merged and skipped the record. The train's own pull request is no longer counted as a merge ([#28301](https://github.com/hivecommons/hive/issues/28301)).
+- A merge train is no longer missed because another lane held the merge guard at the moment its front was looked at: the front of a ready batch, and the check that lands an open train, now wait for the guard. The `train pull request: pass` line names the busy guard instead of an older reason ([#28301](https://github.com/hivecommons/hive/issues/28301)).
+
+### Security
+
+- The SETUP instructions the `hive` CLI prints no longer pipe `install.sh` straight from the mutable `main` branch into a root shell. They now walk the safe path the CLI's own self-heal already uses: clone the repository, check out an immutable ref (a release tag or full commit SHA), review the script, and only then run it with `sudo bash install.sh`. A supply-chain guard in `test_supply_chain_pins.sh` fails any change that reintroduces a `curl … | sudo bash` pipe or a moving-branch fetch into the host CLI ([#28310](https://github.com/hivecommons/hive/issues/28310)).
+
+## 2026-12-29 (v6.474.2)
+
+### Fixed
+
+- A headless contributor relay that reconnected after a hive restart started the terminal mode's 30-minute progress limit, which later failed whatever task it was running and killed the AI tool. Headless tasks now keep only their own time limits across a reconnect ([#28114](https://github.com/hivecommons/hive/issues/28114)).
+- `/metrics` now exposes the request rate, error and latency series hive already recorded, so Prometheus can alert on them without an OTLP collector: the dashboard serves `hive_dashboard_requests_total` and `hive_dashboard_request_duration_seconds`, and the hub gains its own `GET /metrics` with `hive_hub_requests_total` and `hive_hub_request_duration_seconds`, off by default behind the same `HIVE_METRICS_ENABLED` and `HIVE_METRICS_TOKEN` gate. The hub's `hub.request.duration` histogram also moves to second-sized buckets; the old millisecond-sized ones put almost every request in the first bucket ([#28204](https://github.com/hivecommons/hive/issues/28204)).
+- The knowledge-advisor arm attribution now breaks a tie on a bare `gh-N` bead ref by the agent that worked the bead, so beads whose number was primed in more than one repo no longer count as `no_decision` ([#28234](https://github.com/hivecommons/hive/issues/28234)).
+- A delta re-review no longer charges a PR with the base's files when a person or a contributor relay merged the base branch into it ([#28244](https://github.com/hivecommons/hive/issues/28244)). The reviewer is told which files are the base's and reviews only the PR's own, including any the push dropped from the PR's diff; which verdicts are carried is unchanged.
+- In the Activity monitor's Simple view a review that has passed reads **Review · passed** in the same lit style on every row, also when a security question then goes to a person, and one still collecting answers reads its count. A review whose verdict asks for changes says **changes requested** there again. The shield follows whenever a security sign-off is what the row waits for. A waiting row shows whom it waits for: your own face when that is you, the hive's mark when the hive has the next move ([#28251](https://github.com/hivecommons/hive/issues/28251)).
+- Settings can be saved while an upgrade is only announced, draining or pulling ([#28292](https://github.com/hivecommons/hive/issues/28292)). During the swap itself the dashboard keeps the change, says "Saving when the hive is back", and saves it when the hive answers. The upgrade animation in the top bar now stays until the page is back on the new build, and replaces the notice that turned Save off. A save the hive refuses on a hosted hive now shows the hive's own reason instead of "hive unavailable", and is logged.
+- The Cadences tab and every other list of the governor's modes read Idle, Quiet, Busy, Surge ([#28292](https://github.com/hivecommons/hive/issues/28292)).
+
+## 2026-12-29 (v6.474.1)
+
+### Changed
+
+- A pull request on offer past its limit no longer rests as a bare offer: the lane hands it out first (the `offer_past_limit` priority reason, ahead of ordinary work whatever `hub.priority_items` says), the row says the next worker that frees up takes it, and where no relay can be handed lane rework it reads stuck with that reason instead (hivecommons/hive#27710).
+- Ready pull requests now merge in one order everywhere: the ones in no merge train first, then end users' items (people the Customers feature tags `end-user`), then the oldest, counted from the issue where there is one. A star or a high-priority label still goes ahead of all. Before, refresh slots went to the one ready longest, a train kept the order its members joined in, and a lane went through a repository newest first ([#28277](https://github.com/hivecommons/hive/issues/28277)).
+- While the hive restarts and the page reconnects, the upgrade animation in the top bar is the one indicator, with the attempt count in its hover; the separate "Hive is restarting, reconnecting…" line is gone (#28294).
+
+### Fixed
+
+- The "Let hive decide" preview no longer proposes an approval for a pull request whose CI or review is still running: the decision itself writes nothing on such a commit, so the request was accepted and nothing followed. A decision that fails after it was accepted, or that a hive restart interrupts, or whose approval was recorded in the hive but not fully written to GitHub, now leaves one comment on the item with the reason ([#28091](https://github.com/hivecommons/hive/issues/28091)).
+- A fix task no longer asks a worker to clear a trust gate such as `author-permission-missing`: it names the failing check, requested changes or conflict on the pull request's head, and with none of those, and no base merge offered, it is not handed out ([#28149](https://github.com/hivecommons/hive/issues/28149)).
+- A task the old hive process handed out during a restart keeps its claim when the new process cannot read GitHub: the claim is recorded without the admission check, a failed read is no longer reported to the worker as a lapsed claim, and a pushed branch whose pull request could not be opened is tried again later (#28202).
+- A container relay with auto-update on no longer leaves one more waiting `just` process and temporary folder behind each time it restarts on a new contributor image ([#28226](https://github.com/hivecommons/hive/issues/28226)).
+- The model statistics and the benchmark records now read who wrote a pull request from the hive's own audit log, and the statistics use the `-- hive:` footer in the description only when the log has no record ([#28260](https://github.com/hivecommons/hive/issues/28260)). A contributor relay's pull request keeps its model when the footer is edited away, and its evidence names the relay's backend and model instead of a person. A relay is no longer credited with a pull request that was opened before its run started, which happened when the relay and a local session shared a login. A pull request the hive cannot name a model for counts as `unknown`. `hivectl evidence backfill --audit-log` applies the same record to past pull requests, and `hivectl evidence record-model` records the model of one opened by a session the hive did not launch.
+- The Activity Monitor's merge line no longer calls every waiting pull request one merge train. Its header says how many wait to merge, how many are refreshing out of the slot limit, and how many real trains (pull requests that share files) there are with their sizes; the hover lists the shared files of each train and, apart from them, the pull requests that share none ([#28277](https://github.com/hivecommons/hive/issues/28277)).
+- An error in a running dashboard no longer replaces it with "Dashboard could not finish loading". While the hive restarts, the page stays, the upgrade animation in the top bar runs, and the page reloads once by itself when a new build is served; the block with the Reload button appears only after five minutes, or for a script that cannot run, in the style of the skin (#28278).
+
 ## 2026-12-29 (v6.474.0)
 
 ### Added

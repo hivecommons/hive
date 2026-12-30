@@ -475,6 +475,7 @@
       const stale = d.open_counts_stale_reason;
       navCountBind(STAGE_TRACKER_COUNT_BADGE_IDS, counts.badge, stale ? 'Counts stale: ' + stale + ' ' + counts.badgeTitle : counts.badgeTitle, !stale && live);
       stageTrackerRenderWaiting(d, nowMs, live);
+      stageTrackerRenderFlowBadge(d);
       oneSectionOverviewQueue();
     }
 

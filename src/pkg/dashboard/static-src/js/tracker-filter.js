@@ -475,6 +475,15 @@
     var _hamStars = new Set();
     var _hamStarsLoaded = false;
     var _hamStarsPending = Promise.resolve();
+    // Stars clicked and not saved yet, key to { on }: they stand over any
+    // list the hive answers in the meantime.
+    var _hamStarsWanted = new Map();
+    var _hamStarsSaved = []; // the hive's own list, as it last answered it
+    function hamStarsAdopt(list) {
+      _hamStarsSaved = Array.isArray(list) ? list : [];
+      _hamStars = new Set(_hamStarsSaved);
+      _hamStarsWanted.forEach((want, key) => { if (want.on) _hamStars.add(key); else _hamStars.delete(key); });
+    }
     function hamStarKey(item) { return hamNotesKey(item && item.repo, item && item.number); }
     // Pure: is this item starred in `stars` (a Set)?
     function stageTrackerItemStarred(item, stars) { return !!(stars && item && stars.has(hamStarKey(item))); }
@@ -486,7 +495,7 @@
           const r = await fetch('/api/stars');
           if (!r.ok) throw new Error('HTTP ' + r.status);
           const d = await r.json();
-          _hamStars = new Set(Array.isArray(d && d.stars) ? d.stars : []);
+          hamStarsAdopt(d && d.stars);
           renderStageTracker();
         } catch (e) { _hamStarsLoaded = false; /* the next poll retries */ }
       });
@@ -495,17 +504,24 @@
       const row = btn && btn.closest ? btn.closest('[data-ham-star-key]') : null;
       const key = row ? row.getAttribute('data-ham-star-key') : '';
       if (!key) return;
+      // The star changes on the click, also while an earlier save is retried.
+      const was = _hamStars.has(key);
+      const want = { on: !was };
+      const settle = () => { if (_hamStarsWanted.get(key) === want) _hamStarsWanted.delete(key); };
+      _hamStarsWanted.set(key, want);
+      if (was) _hamStars.delete(key); else _hamStars.add(key);
+      let drawError = null;
+      try { renderStageTracker(); } catch (err) { drawError = err; }
       _hamStarsPending = _hamStarsPending.then(async () => {
-        const was = _hamStars.has(key);
-        if (was) _hamStars.delete(key); else _hamStars.add(key);
         try {
-          renderStageTracker();
-          const r = await fetch('/api/stars', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, starred: !was }) });
-          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || ('HTTP ' + r.status));
+          if (drawError) throw drawError;
+          const r = await hiveSaveWithRetry('/api/stars', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, starred: !was }) });
           const d = await r.json();
-          _hamStars = new Set(Array.isArray(d && d.stars) ? d.stars : []);
+          settle();
+          hamStarsAdopt(d && d.stars);
         } catch (err) {
-          if (was) _hamStars.add(key); else _hamStars.delete(key);
+          settle();
+          hamStarsAdopt(_hamStarsSaved);
           if (typeof showToast === 'function') showToast('Could not save star: ' + err.message, 'error');
         }
         renderStageTracker();
