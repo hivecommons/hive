@@ -8,16 +8,18 @@ name: Crux Drift Report
 # freeze of v6's copy was reversed (crux#255 closed when PR #26580 was), so
 # "developing Crux first is preferred but not enforced" (crux README) — and
 # the drift guard that used to compare them was deleted with the mirror.
-# Nothing measured the delta in either direction: released v6 silently
-# missed source-of-truth fixes (crux#260's BackgroundLoopStatus,
-# RepeatFailureCheckShellUnavailable), v7 and hivecommons/crux silently
-# missed v6 behaviour fixes that add no new symbol (v7-sync's post-resolve
-# `go build` only sees undefined symbols, and only v6→crux), and nobody
-# could tell a deliberate divergence from a missed port. At #28905's filing
-# the trees had 225 files substantively diverged two weeks after the split.
+# hivecommons/crux has measured the delta daily since 2026-12-29: its
+# v6-drift workflow (crux#478) rewrites v6's src/crux the way the sync's
+# ports do and rows every divergent path in a crux-side tracking issue.
+# What that report cannot give is the hive-side view: a v6 contributor or
+# release cutter watching this repository sees none of the gap, and nothing
+# here records which diverged files are deliberate and which are missed
+# ports. At #28905's filing the trees had 225 files substantively diverged
+# two weeks after the split.
 #
-# This workflow is that measurement, in the shape this repo already uses
-# for scheduled non-blocking reports (coverage-hourly.yml):
+# This workflow is the hive-side mirror of that measurement, in the shape
+# this repo already uses for scheduled non-blocking reports
+# (coverage-hourly.yml):
 #
 #   report        checks out v6, runs src/scripts/check-crux-drift.sh
 #                 (which shallow-clones hivecommons/crux), inverts the
@@ -31,8 +33,8 @@ name: Crux Drift Report
 #                 crux PR until a human dismissed it. Only the hermetic
 #                 test suite for the checker itself can fail a PR.
 #   file-report   the scheduled lane only: posts the bounded report as a
-#                 comment on ONE standing tracking issue (stable title
-#                 below), so the first run doubles as the missing record of
+#                 comment on ONE standing tracking issue (stable title and
+#                 label below), so the first run doubles as the record of
 #                 which diverged files are deliberate and which are missed
 #                 ports, and later runs prompt the port instead of
 #                 remembering it.
@@ -44,9 +46,10 @@ on:
   schedule:
     # Daily, off the top-of-the-hour and off the 04:41-05 zone other daily
     # schedules cluster in (GitHub delays or drops the most congested
-    # windows, #6627). The reverse drift direction has no other detector,
-    # so weekly (the buzzsaw pin cadence) would leave released v6 missing
-    # source-of-truth fixes for up to seven days.
+    # windows, #6627). crux's v6-drift reports the same delta daily from
+    # the crux side (crux#478); this mirror keeps the hive-side view as
+    # fresh, where weekly (the buzzsaw pin cadence) would lag it by up to
+    # seven days.
     - cron: '39 4 * * *'
   workflow_dispatch:
   pull_request:
@@ -65,6 +68,7 @@ concurrency:
 
 env:
   TRACKING_TITLE: '[crux-drift] v6 src/crux and hivecommons/crux have diverged'
+  TRACKING_LABEL: 'crux-drift-report'
 
 jobs:
   report:
@@ -90,15 +94,19 @@ jobs:
           bash -n src/scripts/test-check-crux-drift.sh
           bash src/scripts/test-check-crux-drift.sh
 
-      # The measurement. continue-on-error is deliberate: on a pull_request
-      # it is a preview of the report in this job's summary, and neither a
-      # network hiccup nor the drift itself may redden a PR — the
-      # advisory-on-purpose ruling again. On schedule an infra failure here
-      # skips file-report (its `drift` output stays empty), which is the
-      # honest outcome: no measurement, no report.
+      # The measurement. continue-on-error applies to the pull_request lane
+      # only: there the report is a preview in this job's summary, and
+      # neither a network hiccup nor the drift itself may redden a PR — the
+      # advisory-on-purpose ruling again. On the scheduled and dispatch
+      # lanes an operational failure (a failed clone, an unreadable tree)
+      # is not swallowed: it reddens the run, so a stopped report is
+      # visible in Actions instead of dying silently, and it skips
+      # file-report (the `drift` output stays empty) — no measurement, no
+      # report. Drift itself never fails anything on any lane: the checker
+      # exits 0 on drift, so only operational failures reach this path.
       - name: Measure the drift (advisory, never a gate)
         id: drift
-        continue-on-error: true
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         run: |
           set -euo pipefail
           report_file="$RUNNER_TEMP/crux-drift.md"
@@ -117,10 +125,17 @@ jobs:
             echo "drift=false" >> "$GITHUB_OUTPUT"
           fi
           cat "$report_file" >> "$GITHUB_STEP_SUMMARY"
+          # The report body lists file names taken from the cloned crux
+          # tree, so the heredoc delimiter must be unpredictable: a fixed
+          # one could be matched by a crux-side file name (or by a line
+          # inside a listed file) and end the block early, letting report
+          # content inject output directives. A per-run random delimiter
+          # cannot be known when the crux tree is written.
+          delim="drift_report_eof_$(head -c 20 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           {
-            echo "report<<DRIFT_EOF"
+            echo "report<<$delim"
             cat "$report_file"
-            echo "DRIFT_EOF"
+            echo "$delim"
           } >> "$GITHUB_OUTPUT"
 
   # Posts the report on one standing tracking issue. Gated to the schedule
@@ -142,6 +157,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # Interpolated through env, never the shell line (zizmor: code injection).
           TITLE: ${{ env.TRACKING_TITLE }}
+          LABEL: ${{ env.TRACKING_LABEL }}
           TOTAL: ${{ needs.report.outputs.total }}
           REPORT: ${{ needs.report.outputs.report }}
         run: |
@@ -152,7 +168,7 @@ jobs:
             echo
             printf '%s' "$REPORT"
             echo
-            echo "Both trees stay open for change — the freeze of v6's copy was reversed, and \`developing Crux in hivecommons/crux first is preferred but not enforced\` (crux README) — while the mirror that used to compare them retired in #23890. Until this report, nothing measured the delta in either direction (#28905): released v6 silently missed source-of-truth fixes, and v7 plus hivecommons/crux silently missed v6 behaviour fixes that add no new symbol."
+            echo "Both trees stay open for change — the freeze of v6's copy was reversed, and \`developing Crux in hivecommons/crux first is preferred but not enforced\` (crux README) — while the mirror that used to compare them retired in #23890. hivecommons/crux has measured the delta daily since 2026-12-29 with its \`v6-drift\` workflow (crux#478); this issue is the hive-side mirror of that report (#28905), so the gap is also visible where v6 development happens and the deliberate divergences are recorded next to the code they concern."
             echo
             echo "**Triage:** every listed file is either a missed port or a deliberate divergence. A missed v6→crux port follows the mechanical recipe in \`.github/workflows/crux-port-reminder.yml\`; a missed crux→v6 port applies the same rewrite in reverse. When a difference is deliberate — crux-side scaffolding, a file one side intentionally dropped — record it in a comment here so the next reader does not re-port it; this issue is that record."
             echo
@@ -160,12 +176,19 @@ jobs:
             echo
             echo "_Updated by [${GITHUB_WORKFLOW}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}) on $(date -u +%Y-%m-%d)._"
           } > "$bodyfile"
-          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 \
-            --json number,title --jq '.[] | select(.title == "'"$TITLE"'") | .number')"
-          existing="${existing%%$'\n'*}"
+          # The standing issue is found by its label, not by scanning the
+          # newest open issues: a --limit window ages out once enough newer
+          # issues pile up and would then file a duplicate every day. The
+          # label lookup is unbounded (same shape as skin-eval-nightly.yml
+          # and static-model-freshness.yml).
+          gh label create "$LABEL" --repo "$GITHUB_REPOSITORY" --color c5def5 \
+            --description "Daily v6 src/crux drift report" 2>/dev/null || true
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --label "$LABEL" --json number --jq '.[0].number // empty')"
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body-file "$bodyfile"
             echo "Commented on #$existing."
           else
-            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$bodyfile"
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" \
+              --label "$LABEL" --body-file "$bodyfile"
           fi
