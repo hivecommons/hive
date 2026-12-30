@@ -119,27 +119,18 @@ jobs:
           exit 1
 
       # test:coverage = the same `node --test` suites plus Node 22's built-in
-      # --experimental-test-coverage (#26063), report-only — no floors yet.
+      # --experimental-test-coverage (#26063), scored by the floors step below.
       # The plain `npm test` stays the local entry point.
       - name: Dashboard server tests
         run: |
           set -o pipefail
           npm ci --no-audit --no-fund && npm run test:coverage 2>&1 | tee "$GITHUB_WORKSPACE/js-coverage-dashboard-server.log"
         working-directory: dashboard
-      - name: Dashboard server test coverage summary
+      # Floors (#28074) live in the script, shared with v2-ci.yml. No coverage
+      # table is a failure, not a pass.
+      - name: Dashboard server coverage floors
         if: ${{ !cancelled() }}
-        working-directory: dashboard
-        run: |
-          log="$GITHUB_WORKSPACE/js-coverage-dashboard-server.log"
-          [ -f "$log" ] || exit 0
-          {
-            echo "## Dashboard server test coverage (report-only)"
-            echo
-            echo "node --test --experimental-test-coverage table from the server-tests job (#26063); no floors yet."
-            echo '```'
-            awk '/start of coverage report/,/end of coverage report/' "$log" | sed '1d;$d'
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+        run: node .github/scripts/js-coverage-floors.cjs dashboard-server="$GITHUB_WORKSPACE/js-coverage-dashboard-server.log"
       - name: Upload dashboard server test coverage log
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
