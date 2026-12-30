@@ -29,7 +29,8 @@ name: Prune GHCR untagged images (hivecommons)
 # deleted.
 #
 # AUTH: each job tries GHCR_PRUNE_TOKEN_HC first and falls back to the
-# workflow's GITHUB_TOKEN (granted packages: write below). NOTE: deleting
+# workflow's GITHUB_TOKEN (granted packages: write at job level below).
+# NOTE: deleting
 # versions of an ORG-owned package has historically required a classic PAT
 # with the delete:packages scope — the default GITHUB_TOKEN could not do it,
 # which is exactly why the kubestellar twin carries GHCR_PRUNE_TOKEN (see the
@@ -61,12 +62,17 @@ on:
                            # 04:17 so the two twins never hit GHCR at once
   workflow_dispatch:
 
+# Read-only default, the docker.yml idiom; every deleting job below declares
+# packages: write at JOB level instead. A workflow-level write grant hands it
+# to all jobs at once, which zizmor's excessive-permissions audit blocks
+# (high severity / high confidence) as soon as a PR touches this file — the
+# one-job stream-image.yml / ci-runner-image.yml carry a workflow-level
+# packages: write only because zizmor downgrades a single-job workflow's
+# top-level grant to a pedantic (non-blocking) finding. (The kubestellar twin
+# grants packages: read workflow-wide because its deletions go exclusively
+# through the GHCR_PRUNE_TOKEN PAT.)
 permissions:
   contents: read
-  # write, not read: the GITHUB_TOKEN fallback path needs it to even attempt
-  # version deletion (the kubestellar twin uses packages: read because its
-  # deletions go exclusively through the GHCR_PRUNE_TOKEN PAT).
-  packages: write
 
 env:
   # SAFETY DEFAULT — every job logs what it WOULD delete and deletes nothing.
@@ -77,6 +83,11 @@ env:
 jobs:
   prune:
     if: github.repository_owner == 'hivecommons'
+    # Job-level, not workflow-level (see the permissions note above): write,
+    # not read, because the GITHUB_TOKEN fallback path needs it to even
+    # attempt version deletion.
+    permissions:
+      packages: write
     runs-on: ubuntu-latest
     # 60, not 30: once DRY_RUN is flipped, the first real run has a ~14k-version
     # backlog to delete, and at the action's paced request rate that is close
@@ -145,6 +156,12 @@ jobs:
     # prune's pagination (see the header's RATE BUDGET note, #28459).
     needs: prune
     if: ${{ !cancelled() && github.repository_owner == 'hivecommons' }}
+    # contents: read for the live-branch listing, packages: write for the
+    # GITHUB_TOKEN fallback's version deletes; job-level for the zizmor
+    # reason given above.
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -215,6 +232,10 @@ jobs:
     # #28459).
     needs: prune-orphan-branch-tags
     if: ${{ !cancelled() && github.repository_owner == 'hivecommons' }}
+    # Job-level for the zizmor reason given above; this job never reads repo
+    # contents, so it takes only the packages scope.
+    permissions:
+      packages: write
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
