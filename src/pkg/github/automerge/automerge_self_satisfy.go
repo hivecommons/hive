@@ -865,6 +865,16 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				}
 				continue
 			}
+			// Nor is a workflow edit handed to Tide before an owner approved
+			// this head: the labels would merge it.
+			if reason, err := c.workflowFenceGate(ctx, displayRepo, owner, repo, pr, head); reason != "" || err != nil {
+				c.debug("self-satisfy merge gate skipped PR", "repo", displayRepo, "pr", number, "head", head, "reason", reason, "error", err)
+				result.Skipped++
+				if reason != "" {
+					c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, reason)
+				}
+				continue
+			}
 			removed, err := c.selfSatisfyLabelsRemovedSince(ctx, owner, repo, number, facts.HeadPushedAt)
 			if err != nil {
 				c.warn("self-satisfy merge gate could not read label events", "repo", displayRepo, "pr", number, "head", head, "error", err)

@@ -301,6 +301,12 @@ func (c *Engine) trySweepSelfAuthoredPR(ctx context.Context, displayRepo, owner,
 	if decisionReason, err := c.decisionGate(ctx, displayRepo, owner, repo, pr, evaluatedHeadSHA); err != nil || decisionReason != "" {
 		return AutoMergeSweepEvent{}, decisionReason, err
 	}
+	// Workflow-file fence: a workflow or action edit waits for an owner's
+	// approval of this head on this lane too, the hive's own pull requests,
+	// the trusted bots' and a branch promotion included.
+	if fenceReason, err := c.workflowFenceGate(ctx, displayRepo, owner, repo, pr, evaluatedHeadSHA); err != nil || fenceReason != "" {
+		return AutoMergeSweepEvent{}, fenceReason, err
+	}
 	if intentReason, err := c.selfMergeIntentGate(ctx, displayRepo, owner, repo, pr, author, selfLabels); err != nil {
 		return AutoMergeSweepEvent{}, intentReason, err
 	} else if intentReason != "" {
@@ -1034,6 +1040,12 @@ func (c *Engine) trySweepTrustedAuthorPRAdmitting(ctx context.Context, displayRe
 	// person's decision on this head.
 	if decisionReason, err := c.decisionGate(ctx, displayRepo, owner, repo, pr, headSHA); err != nil || decisionReason != "" {
 		return AutoMergeSweepEvent{}, decisionReason, err
+	}
+	// Workflow-file fence: nor does the role approve a workflow or action
+	// edit; an owner approves this head, the author's own typed
+	// `/hive decision approve` included when the author is one.
+	if fenceReason, err := c.workflowFenceGate(ctx, displayRepo, owner, repo, pr, headSHA); err != nil || fenceReason != "" {
+		return AutoMergeSweepEvent{}, fenceReason, err
 	}
 	// Current-base gate (hivecommons/hive#13634): only a green head that
 	// every gate above lets through is worth an update-branch commit.

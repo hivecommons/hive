@@ -1,1 +1,0 @@
-- `just contribute-k8s` now defaults its image tag to `candidate`, the channel the v6 pipeline publishes, instead of the nonexistent `v4` tag, so the generated Deployment no longer fails with `ImagePullBackOff` ([#28594](https://github.com/hivecommons/hive/issues/28594)).
