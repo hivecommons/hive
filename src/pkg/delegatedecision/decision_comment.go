@@ -44,7 +44,7 @@ type Effect struct {
 // PR on a repo the hive does not merge (CommentOptions.HumanMerges). It
 // names the same switch as the merge verdict's "auto-merge is off for this
 // repo (…) — a person merges it" reason.
-const humanMergesSettled = "a person merges this PR — auto-merge is off for this repo (its auto-merge setting, or the hive is below ACMM L6), so the hive will not merge it and has nothing left to do here"
+const humanMergesSettled = "a person merges this PR — auto-merge is off for this repo (its auto-merge setting, or the repo's level in force is below ACMM L6), so the hive will not merge it and has nothing left to do here"
 
 // ExpectedEffect says what d should cause on an item of kind, on a repo the
 // hive merges. ExpectedEffectWith also reads whether a person merges it.
@@ -133,7 +133,8 @@ type CommentOptions struct {
 	HiveFixerConfirmed bool
 	// HumanMerges marks a PR on a repo the hive does not merge: its
 	// auto-merge switch is off (config.RepoAutoMergeEnabled — the repo's
-	// setting, or a hive below ACMM L6). A decision that clears the PR then
+	// setting, or the repo's level in force below ACMM L6). A decision
+	// that clears the PR then
 	// says a person merges it instead of promising the merge queue. False
 	// (the zero value) keeps the merge-queue wording.
 	HumanMerges bool

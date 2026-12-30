@@ -1368,7 +1368,7 @@ func handMergeVerdict(v github.MergeVerdict, repoAutoMergeOff bool) github.Merge
 
 // repoAutoMergeOffReason is the verdict reason for a PR that passes every
 // gate in a repo whose auto-merge switch is off.
-const repoAutoMergeOffReason = "auto-merge is off for this repo (its auto-merge setting, or the hive is below ACMM L6) — a person merges it"
+const repoAutoMergeOffReason = "auto-merge is off for this repo (its auto-merge setting, or the repo's level in force is below ACMM L6) — a person merges it"
 
 // reviewChangesRequestedReason is the review gate's verdict reason for a head
 // reviewChangesRequestedHead reports.

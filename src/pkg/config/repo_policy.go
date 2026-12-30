@@ -961,9 +961,11 @@ func (c *Config) SetLabelDrivenForRepos(values map[string]*LabelDrivenRepoSettin
 }
 
 // RepoAutoMergeEnabled resolves the effective per-repo auto-merge switch.
-// Auto-merge is fail-closed below L6, regardless of the stored per-repo
-// override. At L6, an unset repo override means enabled so hives keep their
-// prior autonomous behavior until an owner switches a repo off.
+// Auto-merge is fail-closed below the L6 level in force for the repository
+// (the hive's level, which the repo's own acmm_level policy can only lower,
+// #28676), regardless of the stored per-repo override. At L6, an unset repo
+// override means enabled so hives keep their prior autonomous behavior
+// until an owner switches a repo off.
 func (c *Config) RepoAutoMergeEnabled(repo string) bool {
 	if c == nil || c.EffectiveACMMLevelForRepo(repo) < SelfMergeMinACMMLevel {
 		return false
@@ -986,8 +988,9 @@ func (c *Config) RepoAutoMergeEnabled(repo string) bool {
 // RepoAutoMergeSwitchedOff reports whether an owner switched this repo's
 // auto-merge off with `project.repo_policies[].auto_merge: false` at L6 or
 // above. It is the observe-only staging predicate (hivecommons/hive#17552):
-// below L6 RepoAutoMergeEnabled is false for every repo, but those hives
-// are not staged, so this is narrower than !RepoAutoMergeEnabled.
+// below the L6 level in force RepoAutoMergeEnabled is false for every repo
+// — a hive below L6 is not staged, and a repo held below L6 was not
+// switched off by an owner — so this is narrower than !RepoAutoMergeEnabled.
 func (c *Config) RepoAutoMergeSwitchedOff(repo string) bool {
 	if c == nil || c.EffectiveACMMLevelForRepo(repo) < SelfMergeMinACMMLevel {
 		return false

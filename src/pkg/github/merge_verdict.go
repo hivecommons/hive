@@ -63,7 +63,8 @@ type MergeVerdict struct {
 	Tier   string            `json:"tier,omitempty"`
 	// HandMerge marks a PR that passes every per-PR gate but sits in a repo
 	// whose auto-merge switch is off (config.RepoAutoMergeEnabled: an owner
-	// override, or a hive below ACMM L6). No Hive sweep merges there, so the
+	// override, or the repo's level in force below ACMM L6). No Hive sweep
+	// merges there, so the
 	// verdict is outstanding rather than eligible and only a person can land
 	// it — the dashboard's your-turn decision reads this flag. It also marks
 	// a PR that passes every per-PR gate in a repo whose auto-merge is on
