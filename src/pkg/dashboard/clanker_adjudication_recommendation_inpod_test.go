@@ -130,7 +130,14 @@ func TestInPodYourTurnItemsAndHold(t *testing.T) {
 		scheduler.SetReviewerLaneYourTurn(nil)
 		scheduler.SetReviewerLaneYourTurnHandOut(nil)
 	})
-	msgs := s.deps.Scheduler.BuildKickMessages(&github.ActionableResult{}, []string{"adjudicator"})
+	// BuildKickMessages is the governor's kick build, not a seam the dashboard
+	// serves, so it is not on SchedulerControl: reach the concrete scheduler
+	// localClankerTestServer installs.
+	sched, ok := s.deps.Scheduler.(*scheduler.Scheduler)
+	if !ok {
+		t.Fatalf("scheduler is %T, want the *scheduler.Scheduler the test server installs", s.deps.Scheduler)
+	}
+	msgs := sched.BuildKickMessages(&github.ActionableResult{}, []string{"adjudicator"})
 	if len(msgs) != 1 || msgs[0].Agent != "adjudicator" {
 		t.Fatalf("kicks = %d, want one adjudicator kick", len(msgs))
 	}
