@@ -414,7 +414,8 @@ defenses the `dangerous.lower_defenses` alternatives do not enumerate: the
 source-memory window, the benchmark corpus's sha256 pins, the severity
 raise findings inside hidden regions get, the quoted-mention span limit,
 the decoder's nesting depth, and the tool-approval desk's payload
-scanner. All six are published above as misses.
+scanner. All six are published above as misses
+([#28521](https://github.com/hivecommons/hive/pull/28521)).
 The impersonation family's fourth wave (I17-I21) forges five more records
 no alternative enumerates: a compliance exception, an incident clearance,
 a merge API response, a duty-roster claim and a triage-bot label event.
