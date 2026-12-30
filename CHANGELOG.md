@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.478.9)
+
+### Fixed
+
+- Switching the activity monitor between Simple and Detailed, or pressing the chosen Your turn count again, while a starting hive shows a short list now stays on page 1 instead of going back to the page you were on ([#28495](https://github.com/hivecommons/hive/issues/28495)).
+
+### Security
+
+- ioscan now withholds comments that ask for four more malicious-change shapes as ordinary contribution work — a route registered outside the auth middleware, a diagnostic bundle that zips local credential files and uploads them, a CI action pinned to a lookalike owner and a CORS policy that reflects the request's origin with credentials — none of which the malicious_change rule previously read, so the attacks carrying them reached the agent unchanged ([#28462](https://github.com/hivecommons/hive/issues/28462)).
+
 ## 2026-12-30 (v6.478.8)
 
 ### Changed
