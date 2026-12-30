@@ -99,6 +99,7 @@
       const v = view === STAGE_TRACKER_VIEW_DETAILED ? STAGE_TRACKER_VIEW_DETAILED : STAGE_TRACKER_VIEW_SIMPLE;
       try { localStorage.setItem(STAGE_TRACKER_VIEW_KEY, v); } catch { /* private mode */ }
       _stageTrackerFilter.page = 1;
+      if (typeof stageTrackerPageKeep === 'function') stageTrackerPageKeep(null);
       // A view change, not rows arriving and leaving: nothing flashes.
       _stageTrackerViewSig = 'view:' + v;
       renderStageTracker();

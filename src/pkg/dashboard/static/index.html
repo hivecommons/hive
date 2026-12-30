@@ -33538,6 +33538,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const v = view === STAGE_TRACKER_VIEW_DETAILED ? STAGE_TRACKER_VIEW_DETAILED : STAGE_TRACKER_VIEW_SIMPLE;
       try { localStorage.setItem(STAGE_TRACKER_VIEW_KEY, v); } catch { /* private mode */ }
       _stageTrackerFilter.page = 1;
+      if (typeof stageTrackerPageKeep === 'function') stageTrackerPageKeep(null);
       // A view change, not rows arriving and leaving: nothing flashes.
       _stageTrackerViewSig = 'view:' + v;
       renderStageTracker();
@@ -36697,6 +36698,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       _stageTrackerFilter.yourTurn = true;
       _stageTrackerFilter.yourTurnKind = valid ? which : 'all';
       _stageTrackerFilter.page = 1;
+      if (typeof stageTrackerPageKeep === 'function') stageTrackerPageKeep(null);
       _stageTrackerFilter = stageTrackerNormalizeFilter(_stageTrackerFilter);
       stageTrackerSaveFilter();
       renderStageTracker();
@@ -85917,6 +85919,10 @@ function burnAreaChart() {
     }
     function dashboardPlaceSave() {
       if (_dashboardPlaceSaveTimer) { clearTimeout(_dashboardPlaceSaveTimer); _dashboardPlaceSaveTimer = 0; }
+      // One section at a time keeps its own places (js/one-section.js) and
+      // measures them on the screen: one stored here would be read by the long
+      // page, which measures from the top of the box.
+      if (typeof oneSectionOn === 'function' && oneSectionOn()) return;
       // Still on the way back to the stored place: do not write over it.
       if (_dashboardPlaceHolding) return;
       const text = dashboardPlaceNow();
@@ -85924,10 +85930,6 @@ function burnAreaChart() {
       if (hivePrefs.session.set(DASHBOARD_PLACE_KEY, text)) _dashboardPlaceSaved = text;
     }
     function dashboardPlaceQueueSave() {
-      // One section at a time keeps its own places (js/one-section.js) and
-      // measures them on the screen: one stored here would be read by the long
-      // page, which measures from the top of the box.
-      if (typeof oneSectionOn === 'function' && oneSectionOn()) return;
       if (!_dashboardPlaceSaveTimer) _dashboardPlaceSaveTimer = setTimeout(dashboardPlaceSave, DASHBOARD_PLACE_SAVE_DELAY_MS);
     }
 
