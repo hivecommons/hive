@@ -1407,6 +1407,12 @@ if jq -e 'select(.method == "POST" and (.path|endswith("/release"))) | .body | s
 else
   bad "the recommendation turn did not end cleanly: $(tail -3 "$tmp/case18b/out.log" | tr '\n' ' ')"
 fi
+if jq -e 'select(.method == "POST" and (.path|contains("worker-presence"))) | .body.items[]? | select(.number == 90 and .kind == "recommendation")' "$requests" >/dev/null 2>&1 \
+   && ! jq -e 'select(.method == "POST" and (.path|contains("worker-presence"))) | .body.items[]? | select(.number == 90 and .kind != "recommendation")' "$requests" >/dev/null 2>&1; then
+  ok "the heartbeat says the item is only read, so its row keeps asking"
+else
+  bad "the heartbeat names the read item as work on it"
+fi
 recommend case18c 'not json'
 if [[ -z "$(recommendation_body)" ]] && jq -e 'select(.method == "POST" and (.path|endswith("/release"))) | .body | select(.number == 90 and .outcome == "failed")' "$requests" >/dev/null 2>&1; then
   ok "a turn that wrote no usable recommendation sends none"

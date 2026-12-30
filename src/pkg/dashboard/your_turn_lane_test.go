@@ -219,3 +219,42 @@ func TestYourTurnListingWaitsForAnAsk(t *testing.T) {
 		t.Fatalf("listing = %v, waited %v, after %s", got, resp.Waited, time.Since(start))
 	}
 }
+
+// A worker that reads an item for a recommendation is no holder of it. The
+// board row is the same as with nobody there, at every stage the holder rule
+// speaks for, so it keeps asking and "Let hive decide", which answers from the
+// row, does what it did before (hivecommons/hive#28793).
+func TestYourTurnReaderChangesNothingOnTheRow(t *testing.T) {
+	now := time.Now().UTC()
+	const repo, number = "hivecommons/hive", 25460
+	row := func(stage int, there func(*Server)) string {
+		s, store, status := liveHolderFixture(t, now, number, stage, false, there)
+		resp := s.buildStageTracker(status, store, now)
+		for _, it := range resp.Items {
+			if it.Number == number {
+				out, err := json.Marshal(it)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(out)
+			}
+		}
+		t.Fatal("the row is not on the board")
+		return ""
+	}
+	present := func(source, kind string) func(*Server) {
+		return func(s *Server) {
+			s.clankerLaneClaims().Claim("adjudicator", repo, number, source, "alice#w1")
+			s.workerPresence().Announce("alice", "adjudicator", "w1", []externalWorkerPresenceItem{{Repo: repo, Number: number, Kind: kind, State: "working"}}, true, time.Minute)
+		}
+	}
+	for _, stage := range []int{trackerNumberFixing, trackerNumberReturned} {
+		nobody := row(stage, func(*Server) {})
+		if got := row(stage, present(string(clankerLaneYourTurn), clankerItemKindRecommendation)); got != nobody {
+			t.Errorf("stage %d: a reader changed the row\n got %s\nwant %s", stage, got, nobody)
+		}
+		if got := row(stage, present(string(clankerLaneAdjudication), "adjudication")); got == nobody {
+			t.Errorf("stage %d: a worker that may push changed nothing, so this test proves nothing", stage)
+		}
+	}
+}

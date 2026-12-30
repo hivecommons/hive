@@ -29,6 +29,17 @@ import (
 // clankerLaneYourTurn is the source of these items and of the claims on them.
 const clankerLaneYourTurn clankerLaneKind = "your_turn"
 
+// clankerItemKindRecommendation is how a worker's heartbeat names an item it
+// only reads for a recommendation. Such a worker is listed as busy, and is no
+// holder of the item: nothing about the row changes while it reads, so the row
+// keeps asking and "Let hive decide" keeps working (hivecommons/hive#28793).
+const clankerItemKindRecommendation = "recommendation"
+
+// onlyReads reports a heartbeat item that nobody works on.
+func onlyReads(kind string) bool {
+	return strings.EqualFold(strings.TrimSpace(kind), clankerItemKindRecommendation)
+}
+
 // adjudicatorTrackFile is the track record's file, beside the claim ledger.
 const adjudicatorTrackFile = "adjudicator-track-record.json"
 
