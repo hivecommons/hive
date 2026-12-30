@@ -40,7 +40,7 @@ func TestProducerAllowedCarriesHiveIssueCap(t *testing.T) {
 	}
 	got = producerAllowed(t, s, "role=dedupe", "alice")
 	if got.ProducerMaxIssues != 3 {
-		t.Fatalf("a resolves role reads the same global cap = %d, want 3 (the worker decides whose turns it caps)", got.ProducerMaxIssues)
+		t.Fatalf("a resolves role reads the same global cap = %d, want 3 (the answer states it for whichever role asks; the worker's entry point applies it to the turns it runs)", got.ProducerMaxIssues)
 	}
 
 	// Per-role override beats the global number for that role only.

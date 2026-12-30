@@ -33,8 +33,10 @@ import (
 // governor.producer_max_issues_by_role, else the global
 // governor.producer_max_issues. ok is false when the hive states no number
 // for the role, which means today's behaviour: the worker's own
-// HIVE_PRODUCER_MAX_ISSUES stays the only cap. A role with no per-role entry
-// reads the global number, so the map only ever narrows.
+// HIVE_PRODUCER_MAX_ISSUES stays the only cap. A per-role entry REPLACES the
+// global for that role — it may raise the cap above the global as well as
+// lower it — and a role with no entry reads the global number, which when
+// unset means no hive-stated cap at all.
 func (g GovernorConfig) ProducerMaxIssuesFor(role string) (int, bool) {
 	role = strings.ToLower(strings.TrimSpace(role))
 	if role != "" {

@@ -72,6 +72,30 @@ func TestProducerIssueCapReachesProducerKicks(t *testing.T) {
 	}
 }
 
+func TestProducerIssueCapResolvesRoleNotName(t *testing.T) {
+	s := producerCapScheduler(t)
+	// A per-role entry only, no global number: an agent NAMED differently
+	// from its role must still read its role's entry — the same entry a
+	// Clanker worker asking producer-allowed?role=quality is capped by, so
+	// one setting paces both kinds of turn.
+	s.cfg.Governor.ProducerMaxIssuesByRole = map[string]int{"quality": 1}
+
+	// An agent whose name is not its role: sec-check produces (its role's
+	// queue effect) and carries role: quality.
+	s.cfg.Agents["sec-check"] = config.AgentConfig{Role: "quality", Mode: "ISSUES_AND_PRS", KickTemplate: "cap-quality.md"}
+	msg := s.BuildAgentMessage("sec-check", nil, &github.ActionableResult{})
+	if !strings.Contains(msg, "PRODUCER ISSUE CAP: this hive caps one quality turn at 1 issue filed (governor.producer_max_issues)") {
+		t.Fatalf("an agent named after something else did not read its role's cap:\n%s", msg)
+	}
+
+	// A replica ("quality-2") still reads the base agent's role.
+	s.cfg.Agents["quality-2"] = config.AgentConfig{ReplicaOf: "quality"}
+	msg = s.BuildAgentMessage("quality-2", nil, &github.ActionableResult{})
+	if !strings.Contains(msg, "caps one quality turn at 1 issue filed") {
+		t.Fatalf("a replica did not read its role's cap:\n%s", msg)
+	}
+}
+
 func TestProducerIssueCapSkipsNonProducerAgents(t *testing.T) {
 	s := producerCapScheduler(t)
 	two := 2

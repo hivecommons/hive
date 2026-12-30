@@ -1351,6 +1351,26 @@ class ProducerCapStandback(Harness):
         self.assertEqual(sig["producer_max_hive"], 0)
         self.assertEqual(sig["producer_max_hive_roles"], {})
 
+    def test_an_unreadable_status_holds_the_cap(self):
+        """The board is the throttling one and /api/status is unreadable, so
+        sense() reads producer_max_hive as 0 — but the hive may state a number
+        the autoscaler never saw. The producer cap must hold, not patch, on a
+        bad read (the same discipline the roles get)."""
+        stages = board()
+        stages["merged"]["velocity_per_hour"] = 10.0
+        kube = PatchRecordingKube({"clanker-scanner": 5, "clanker-reviewer": 5})
+        log = self.round(kube, FakeHive(stages=stages, status=http_error(500)))
+        self.assertIn("producer cap: /api/status unreadable; leaving HIVE_PRODUCER_MAX_ISSUES alone", log)
+        self.assertEqual(kube.cm_patches, [])
+
+    def test_sense_marks_an_unreadable_status_unknown(self):
+        sig, _ = self.sense(FakeHive(stages=board(), status=http_error(500)))
+        self.assertFalse(sig["producer_max_hive_known"])
+        self.assertEqual(sig["producer_max_hive"], 0)
+        # A read status, even one without governor fields, is known.
+        sig, _ = self.sense(self.hive())
+        self.assertTrue(sig["producer_max_hive_known"])
+
 
 if __name__ == "__main__":
     # A raised-and-dropped HTTPError fixture closes its own body late.

@@ -40,9 +40,12 @@ func (s *Scheduler) addProducerIssueCap(agentName, message string) string {
 	if s.cfg.AgentQueueEffect(agentName) != config.QueueEffectProduces {
 		return message
 	}
-	// The per-role map is keyed by role; a replica ("quality-2") reads its
-	// base agent's entry, the same base its queue effect resolves through.
-	role := s.cfg.BaseAgentName(agentName)
+	// The per-role map is keyed by role, which is the agent's configured Role
+	// when it has one (an agent named anything can carry role: quality), else
+	// its base agent name — the same resolution agentRole() applies for lane
+	// routing, so an in-pod agent and a Clanker worker of one role read one
+	// entry.
+	role := s.agentRole(agentName)
 	cap, ok := s.cfg.Governor.ProducerMaxIssuesFor(role)
 	if !ok || cap < 1 || strings.Contains(message, "governor.producer_max_issues") {
 		return message
