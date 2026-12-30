@@ -679,6 +679,12 @@ type StageTrackerItem struct {
 	// workerFinding is set by stageTrackerApplyWorkerFindings on a row no
 	// worker will be offered again: the sentence the owner is asked with.
 	workerFinding string
+	// workerUnmoved is set by the same pass on an issue row the workers'
+	// loop guard parked (simpleKeepUnmoved): workers left it without a pull
+	// request, the turns were spent and the hive asked the owner. Unlike
+	// workerFinding it does not depend on the row's stage, so the flow panel
+	// can count the park itself (hivecommons/hive#28745).
+	workerUnmoved bool
 	// takeoverDue is set by stageTrackerCoverAbandoned on a row whose worker or
 	// contributor is gone while somebody else takes it over: it asks nobody
 	// (simple_takeover.go).

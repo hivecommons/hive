@@ -112,8 +112,9 @@ type FlowNotMoving struct {
 	// Duplicates: two changes for one issue. The sweep suggests; a person
 	// closes one.
 	Duplicates int `json:"duplicates,omitempty"`
-	// Disconnected: parked after workers left it without a pull request
-	// (hivecommons/hive#28632).
+	// Disconnected: the workers' loop guard parked the issue — workers left
+	// it without a pull request, the turns were spent and the hive asked the
+	// owner (simpleKeepUnmoved, hivecommons/hive#28632).
 	Disconnected int `json:"disconnected,omitempty"`
 	// Refs names the rows each count is made of, per reason above, so a
 	// number can open the activity monitor on them ("owner/repo#n", capped).

@@ -43,7 +43,7 @@ func TestFlowNotMovingCountsEachReasonOnce(t *testing.T) {
 	duplicate.MergeGate = &StageTrackerMergeGate{DuplicateOf: 9}
 	disconnected := notMovingRow(15)
 	disconnected.Kind, disconnected.Simple.Stage, disconnected.Simple.Outcome = "issue", simpleStageActionable, nil
-	disconnected.workerFinding = "2 workers in a row left this without a pull request."
+	disconnected.workerUnmoved = true
 	resp := &StageTrackerResponse{Items: []StageTrackerItem{ready, credit, failed, conflict, duplicate, disconnected}}
 	got := flowNotMoving(resp, now)
 	want := autobalance.FlowNotMoving{ReadyNotMerging: 1, OldestReady: 2 * time.Hour, AICreditLine: 1, FailedChecks: 1, Conflicts: 1, Duplicates: 1, Disconnected: 1}
@@ -71,6 +71,27 @@ func TestFlowNotMovingCountsEachReasonOnce(t *testing.T) {
 	got = flowNotMoving(&StageTrackerResponse{Items: []StageTrackerItem{both}}, now)
 	if got.AICreditLine != 1 || got.Conflicts != 0 || got.FailedChecks != 0 {
 		t.Errorf("two reasons on one row: %+v, want it counted once as an AI credit line", got)
+	}
+
+	// Only the loop guard's own park counts as disconnected: a worker's
+	// standing conclusion the owner is asked about (workerFinding) is a
+	// question, not a park, so it must not land in this number
+	// (hivecommons/hive#28745).
+	conclusion := notMovingRow(17)
+	conclusion.Kind, conclusion.Simple.Stage, conclusion.Simple.Outcome = "issue", simpleStageActionable, nil
+	conclusion.workerFinding = "A worker says a person has to decide: which of the two endpoints should go?"
+	got = flowNotMoving(&StageTrackerResponse{Items: []StageTrackerItem{conclusion}}, now)
+	if got.Disconnected != 0 {
+		t.Errorf("a standing conclusion counted as disconnected: %+v, want 0", got)
+	}
+	// A partly done issue the guard parked keeps both its sentence and the
+	// park: it counts once, as disconnected.
+	parked := notMovingRow(18)
+	parked.Kind, parked.Simple.Stage, parked.Simple.Outcome = "issue", simpleStageActionable, nil
+	parked.workerFinding, parked.workerUnmoved = "3 workers in a row could not finish this. Say what to do next.", true
+	got = flowNotMoving(&StageTrackerResponse{Items: []StageTrackerItem{parked}}, now)
+	if got.Disconnected != 1 {
+		t.Errorf("a parked row with its sentence: %+v, want it counted once as disconnected", got)
 	}
 }
 

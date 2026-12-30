@@ -31,7 +31,7 @@ The sentence names one problem, the first in this list that holds.
 The base branch counts as failing when a change in the primary repository fails only on checks that fail on the base too.
 The hive does not know that on every forge. Where it does not, the sentence never shows.
 
-While changes are ready but not merging, the panel does not advise running the producers more often: more work behind a merge path that does not take its turn is not what the flow needs.
+While changes are ready but not merging and that is the largest hold, the panel does not advise running the producers more often: more work behind a merge path that does not take its turn is not what the flow needs.
 
 ## Details
 
@@ -41,7 +41,7 @@ One line counts what is not moving, by reason, such as:
 
 > Not moving: 9 ready but not merging, oldest 2 h. 4 conflicts. 2 failed checks. 1 AI credit line.
 
-Each number opens the activity monitor on the rows behind it.
+Each number opens the activity monitor on the rows behind it, up to 50 of them; a number can count more rows than it names.
 There are no action buttons: the hive's own paths fix every reason, so a number that stays up says one of those paths is failing.
 
 | Reason | What it means | The hive's own path |
@@ -51,7 +51,7 @@ There are no action buttons: the hive's own paths fix every reason, so a number 
 | Failed checks | A check fails on the head | Re-run, up to 3 times per head, then the fix lane |
 | Conflicts | The head conflicts with, or is behind, its base | Update, up to 2 times per head, then the fix lane |
 | Duplicate changes | Two changes for one issue | The sweep suggests; a person closes one |
-| Parked after workers disconnected | Workers left a standing conclusion on the issue and no pull request, which can include "worker says done, close it?" | A disconnect does not count as a failed attempt, so this watches that rule |
+| Parked after workers disconnected | The workers' loop guard parked the issue: workers left it without a pull request, the turns were spent and the hive asked you | A disconnect does not count as a failed attempt, so this watches that rule |
 
 A row counts once, under the first reason that fits, in the order of the table.
 A reason with 0 is not shown; with none, the line is not there.
@@ -105,7 +105,7 @@ The rules are one function, `AdviseFlow` in `src/pkg/autobalance/flow.go`. The f
 | Over the open or waiting target, but lower than an hour ago | Nothing: it is coming down |
 | Over a target, and people opened more of the new issues than the producers did | Nothing: slowing the producers would not help much |
 | Over a target otherwise | Every producer one step less often |
-| Under 45% of the open target, not rising, at most 5 issues ready, checks, review and merge queue together holding no more than an hour of the merge target, the waiting target not reached, and merges below their target | Every producer one step more often — but not while changes are ready but not merging |
+| Under 45% of the open target, not rising, at most 5 issues ready, checks, review and merge queue together holding no more than an hour of the merge target, the waiting target not reached, and merges below their target | Every producer one step more often — but not while changes are ready but not merging and that is the largest hold |
 | Anything else | Nothing. If merges are under target, it says so |
 
 A step is one rung of 30m, 1h, 2h, 3h, 4h, 6h, 8h, in the governor mode in force.

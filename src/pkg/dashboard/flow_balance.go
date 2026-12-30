@@ -585,10 +585,12 @@ func flowNotMoving(resp *StageTrackerResponse, now time.Time) autobalance.FlowNo
 			count(autobalance.FlowNotMovingDuplicates, *it)
 			continue
 		}
-		// Parked after workers left it without a pull request: a disconnect
-		// must not count as a failed attempt (hivecommons/hive#28632), so a
-		// number here says that rule or the park beneath it needs a look.
-		if it.Kind == "issue" && it.workerFinding != "" {
+		// Parked after workers left it without a pull request: the loop guard
+		// spent the issue's turns and asked the owner (simpleKeepUnmoved). A
+		// disconnect must not count as a failed attempt
+		// (hivecommons/hive#28632), so a number here says that rule or the
+		// park beneath it needs a look.
+		if it.Kind == "issue" && it.workerUnmoved {
 			count(autobalance.FlowNotMovingDisconnected, *it)
 		}
 	}
