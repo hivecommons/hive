@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/config"
 	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -125,16 +126,123 @@ func TestSelfAuthoredSweepWaitsForWorkflowApproval(t *testing.T) {
 	}
 }
 
-// A branch promotion is no exception.
-func TestPromotionLaneWaitsForWorkflowApproval(t *testing.T) {
+// A promotion whose head is the protected source branch's own tip carries
+// nothing the source did not already take, so its lane still runs without a
+// person.
+func TestPromotionLaneIsExemptFromTheWorkflowFence(t *testing.T) {
 	fx := &promotionSweepFixture{number: 31, head: "tip31", tips: []string{"tip31"}, trees: map[string]string{"tip31": "tree31"}, files: promotionWorkflowChange(), labels: []string{"release/ready"}}
 	api := newPromotionSweepAPI(t, fx)
 	defer api.Close()
 	c, _ := newPromotionEngine(t, api.URL, promotionEngineOpts{rules: promotionLaneRules()})
 	c.contributorLanePolicy = workflowFenceOn
 	_, reason, err := c.trySweepSelfAuthoredPR(context.Background(), "widget", "acme", "widget", 31, true)
+	if err != nil || reason != "" || len(fx.merged) != 1 {
+		t.Fatalf("reason = %q, err = %v, merged = %v; want the promotion merged", reason, err, fx.merged)
+	}
+}
+
+// One commit that is not on the source branch ends the exemption, even one
+// that copies the source branch's tree onto the target.
+func TestPromotionWithACommitNotOnTheSourceStaysFenced(t *testing.T) {
+	fx := &promotionSweepFixture{number: 32, head: "extra32", headParents: []string{"basesha"}, tips: []string{"tip32"}, trees: map[string]string{"tip32": "tree32"}, files: promotionWorkflowChange(), labels: []string{"release/ready"},
+		compares: map[string]map[string]any{"tip32...extra32": {"status": "diverged", "ahead_by": 1, "behind_by": 3}}}
+	api := newPromotionSweepAPI(t, fx)
+	defer api.Close()
+	c, _ := newPromotionEngine(t, api.URL, promotionEngineOpts{rules: promotionLaneRules()})
+	c.contributorLanePolicy = workflowFenceOn
+	_, reason, err := c.trySweepSelfAuthoredPR(context.Background(), "widget", "acme", "widget", 32, true)
 	if err != nil || reason != contributorLaneReasonWorkflowPath || len(fx.merged) != 0 {
 		t.Fatalf("reason = %q, err = %v, merged = %v; want the workflow fence and no merge", reason, err, fx.merged)
+	}
+}
+
+// The v6 into v7 shape: the promotion branch is one merge commit of the
+// source into the target. It is exempt only while the merge is all it adds.
+func TestWorkflowFenceForwardMergePromotion(t *testing.T) {
+	type repoState struct {
+		author, source, workflowAtHead string
+		protected                      bool
+		parents                        []string
+		extraOnSourceParent            bool
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*repoState)
+		want string
+	}{
+		{name: "only the merge", edit: func(*repoState) {}},
+		{name: "the merge edits the workflow itself", edit: func(s *repoState) { s.workflowAtHead = "edited" }, want: contributorLaneReasonWorkflowPath},
+		{name: "a commit on the branch before the merge", edit: func(s *repoState) { s.extraOnSourceParent = true }, want: contributorLaneReasonWorkflowPath},
+		{name: "a plain commit on top", edit: func(s *repoState) { s.parents = []string{"merge0"} }, want: contributorLaneReasonWorkflowPath},
+		{name: "opened by a person", edit: func(s *repoState) { s.author = "alice" }, want: contributorLaneReasonWorkflowPath},
+		{name: "no rule for these branches", edit: func(s *repoState) { s.source = "" }, want: contributorLaneReasonWorkflowPath},
+		{name: "the source takes direct pushes", edit: func(s *repoState) { s.protected = false }, want: contributorLaneReasonWorkflowPath},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := repoState{author: "github-actions[bot]", source: "v6", workflowAtHead: "blob6", protected: true, parents: []string{"v7tip", "v6old"}}
+			tc.edit(&state)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reply := func(v any) { json.NewEncoder(w).Encode(v) }
+				switch p := strings.TrimPrefix(r.URL.Path, "/repos/acme/widget"); p {
+				case "/pulls/7/files":
+					reply([]map[string]any{{"filename": fencedWorkflowFile, "status": "modified", "additions": 1}})
+				case "/branches/v6":
+					reply(map[string]any{"name": "v6", "commit": map[string]any{"sha": "v6tip"}})
+				case "/branches/v7":
+					reply(map[string]any{"name": "v7", "commit": map[string]any{"sha": "v7tip"}})
+				case "/rules/branches/v6":
+					rules := []map[string]any{}
+					if state.protected {
+						rules = append(rules, map[string]any{"type": "pull_request", "parameters": map[string]any{"required_approving_review_count": 1}})
+					}
+					reply(rules)
+				case "/git/commits/head7":
+					parents := []map[string]any{}
+					for _, sha := range state.parents {
+						parents = append(parents, map[string]any{"sha": sha})
+					}
+					reply(map[string]any{"sha": "head7", "parents": parents})
+				case "/compare/v6tip...v6old":
+					if state.extraOnSourceParent {
+						reply(map[string]any{"status": "diverged", "ahead_by": 1})
+						return
+					}
+					reply(map[string]any{"status": "behind", "ahead_by": 0, "behind_by": 2})
+				case "/contents/.github/workflows":
+					blob := "blob6"
+					if r.URL.Query().Get("ref") == "head7" {
+						blob = state.workflowAtHead
+					}
+					reply([]map[string]any{{"type": "file", "path": fencedWorkflowFile, "sha": blob}})
+				case "/issues/7/comments", "/pulls/7/reviews":
+					reply([]any{})
+				default:
+					if strings.HasPrefix(p, "/compare/") {
+						reply(map[string]any{"status": "diverged", "ahead_by": 1})
+						return
+					}
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+			c := newAutoMergeSweepClient(srv.URL)
+			c.contributorLanePolicy = workflowFenceOn
+			c.promotions = func(string) []config.PromotionRule {
+				if state.source == "" {
+					return nil
+				}
+				return []config.PromotionRule{{Source: state.source, Target: "v7", Authors: []string{"github-actions[bot]", "alice"}, HeadRefPrefix: "sync/v6-to-v7"}}
+			}
+			pr := &gh.PullRequest{
+				Number: gh.Ptr(7), User: &gh.User{Login: gh.Ptr(state.author)},
+				Head: &gh.PullRequestBranch{Ref: gh.Ptr("sync/v6-to-v7"), SHA: gh.Ptr("head7"), Repo: &gh.Repository{FullName: gh.Ptr("acme/widget")}},
+				Base: &gh.PullRequestBranch{Ref: gh.Ptr("v7")},
+			}
+			reason, err := c.workflowFenceGate(context.Background(), "widget", "acme", "widget", pr, "head7")
+			if err != nil || reason != tc.want {
+				t.Fatalf("reason = %q, err = %v; want %q", reason, err, tc.want)
+			}
+		})
 	}
 }
 

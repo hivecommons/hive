@@ -3543,8 +3543,7 @@ A PR merges through this tier only when all of the following hold:
   approval, a workflow-path PR is never merged by the hive.
 
   This fence holds on every merge path, whoever wrote the pull request:
-  the hive's own lane (with the trusted bots, the forward-merges and the
-  branch promotions), the trusted-author lane, the merge-request relay, the
+  the hive's own lane (with the trusted bots), the trusted-author lane, the merge-request relay, the
   labels handed to Tide and the members of a merge train
   ([#28409](https://github.com/hivecommons/hive/issues/28409)). The same
   approvals release it and the same two settings scope it, whether or not
@@ -3552,6 +3551,15 @@ A PR merges through this tier only when all of the following hold:
   approves it with `/hive decision approve`. A pull request a trusted merger
   queued at its current head, or merges from the dashboard, already carries
   that approval. The tests-removed rule below stays the contributor lane's.
+
+  One pull request is exempt: a promotion of one protected release branch
+  into the next. An `auto_merge.promotions` rule must name its source, target,
+  head branch and author, an App must have opened it, and the source branch
+  must take changes only through pull requests. Every commit it brings must
+  already be on the source branch, except for one merge of the source into the
+  target that leaves the workflow and action files as they are on the source.
+  One more commit, or a merge that edits such a file, and it waits for an
+  owner like any other. A forward-merge no rule names is not a promotion here.
 
   Which edits trip this fence is `workflow_fence_scope` (default `all`).
   With `all`, every file under `.github/workflows/**` or
