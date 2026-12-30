@@ -32,10 +32,17 @@ import (
 // diagnostics collector reads Server state (deps.Config, hubProxied, the
 // status snapshot) like every other helper in feedback.go, following that
 // file's Server-method pattern rather than a subpackage move.
+//
+// baselineServerMethods was bumped 3,251 → 3,258 and baselineRootGoFiles
+// 1,037 → 1,038 for clanker_adjudication_recommendation.go (#28737): the
+// adjudicator recommendation route and its helpers read Server state (lane
+// config, claim ledger, stage tracker, forge) like the neighbouring
+// clanker_adjudication_*.go handlers, following that pattern rather than a
+// subpackage move.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3251
-	baselineRootGoFiles   = 1037
+	baselineServerMethods = 3258
+	baselineRootGoFiles   = 1038
 )
 
 // packageShape is what the walker measures for one package directory.

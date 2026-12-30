@@ -383,9 +383,16 @@ func (s *Server) handleAdjudicationRecommendation(w http.ResponseWriter, r *http
 		return
 	}
 	s.checkRecommendation(r.Context(), &rec, row)
-	if !s.clankerLaneClaims().recordRecommendation(rec) {
+	store := s.clankerLaneClaims()
+	rec.At = store.now()
+	if !store.recordRecommendation(rec) {
 		s.logger.Error("[clanker-lane] adjudication recommendation not recorded durably",
 			"repo", rec.Repo, "number", rec.Number, "recommendation", rec.Recommendation)
+		writeJSONStatus(w, http.StatusServiceUnavailable, map[string]any{
+			"ok": false, "status": "not_durable", "repo": rec.Repo, "number": rec.Number,
+			"error": "the recommendation could not be written to the lane ledger, so it may be lost on restart; send it again",
+		})
+		return
 	}
 	s.logger.Info("[clanker-lane] adjudication recommendation recorded",
 		"repo", rec.Repo, "number", rec.Number, "by", rec.By, "login", rec.Login,
