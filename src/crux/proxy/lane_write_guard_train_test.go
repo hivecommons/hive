@@ -92,10 +92,15 @@ func TestLaneForgeBranchCreationRefusesATrainBranch(t *testing.T) {
 		t.Fatalf("body not restored: %q", fwd)
 	}
 	// An ordinary branch is created without a single lookup, on either
-	// forge, and a read or another path is not the guard's to judge.
+	// forge, and a read or another path is not the guard's to judge. The
+	// branch-creation routes' ref field names the source the new branch is
+	// cut from, not the name being minted, so even a train-named source
+	// with an ordinary minted name is left alone — and a body that names
+	// no branch at all fails closed rather than passing on its ref.
 	for _, tc := range []struct{ method, path, body string }{
 		{"POST", "/api/v1/repos/o/r/branches", `{"new_branch_name":"fix/10","old_ref_name":"main"}`},
 		{"POST", "/api/v4/projects/123/repository/branches", `{"branch":"fix/10","ref":"main"}`},
+		{"POST", "/api/v4/projects/123/repository/branches", `{"branch":"fix/10","ref":"hive-train-pr/v6/10"}`},
 		{"POST", "/api/v1/repos/o/r/git/refs", `{"ref":"refs/heads/fix/10","sha":"abc"}`},
 		{"POST", "/api/v4/projects/123/repository/commits", `{"branch":"fix/10","start_branch":"main"}`},
 		{"GET", "/api/v1/repos/o/r/branches", ""},

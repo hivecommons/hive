@@ -95,6 +95,13 @@ func laneBranchCreateTrainRefusal(req *http.Request) (reason string, refused, cl
 		!gitlabCommitsRE.MatchString(req.URL.Path) && !restGitRefsRE.MatchString(req.URL.Path) {
 		return "", false, false
 	}
+	// The ref field names the branch this creation would mint only on the
+	// ref-creation route; on the branch-creation routes it names the source
+	// the new branch is cut from (GitLab's ref, and Gitea's old_ref_name is
+	// not read at all), so there it is neither a train-name candidate nor
+	// evidence a name was read — a nameless body still fails closed
+	// (hivecommons/hive#28351).
+	refCreation := restGitRefsRE.MatchString(req.URL.Path)
 	names := []string{req.URL.Query().Get("branch")} // GitLab takes it here too
 	body, reason, refused, closeConn := bufferLaneWriteBody(req)
 	if refused {
@@ -106,9 +113,15 @@ func laneBranchCreateTrainRefusal(req *http.Request) (reason string, refused, cl
 		Ref       string `json:"ref"`             // ref creation, every forge
 	}
 	if err := json.Unmarshal(body, &v); err == nil {
-		names = append(names, v.Branch, v.NewBranch, v.Ref)
+		names = append(names, v.Branch, v.NewBranch)
+		if refCreation {
+			names = append(names, v.Ref)
+		}
 	} else if form, err := url.ParseQuery(string(body)); err == nil {
-		names = append(names, form.Get("branch"), form.Get("new_branch_name"), form.Get("ref"))
+		names = append(names, form.Get("branch"), form.Get("new_branch_name"))
+		if refCreation {
+			names = append(names, form.Get("ref"))
+		}
 	}
 	for _, n := range names {
 		if b, train := trainBranchCandidate(n); train {
