@@ -12,7 +12,6 @@ import (
 	"sync"
 	"testing"
 
-	cruxconfig "github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/pkg/config"
 )
 
@@ -95,7 +94,7 @@ func TestGiteaForgejoHint(t *testing.T) {
 // no request and is retried once it is fixed.
 func TestGiteaForgejoHintResolvesTheCredential(t *testing.T) {
 	root := t.TempDir()
-	defer cruxconfig.AllowSecretFileRoot(root)()
+	defer config.AllowSecretFileRoot(root)()
 	good := filepath.Join(root, "token")
 	if err := os.WriteFile(good, []byte("file-token\n"), 0o600); err != nil {
 		t.Fatal(err)

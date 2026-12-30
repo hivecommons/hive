@@ -15,7 +15,6 @@ import (
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/api/callback"
 	"github.com/hivecommons/hive/crux/api/client"
-	cruxconfig "github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/cruxtest"
 	cruxruntime "github.com/hivecommons/hive/crux/runtime"
 	"github.com/hivecommons/hive/crux/serve"
@@ -72,9 +71,9 @@ func liveServe(t *testing.T) (*cruxtest.Recorder, *httptest.Server) {
 	return rec, ts
 }
 
-func newSupervisionFor(t *testing.T, server string, supervise cruxconfig.Supervision) (*cruxRuntimeSupervision, *conditionLog, *syncLogBuffer) {
+func newSupervisionFor(t *testing.T, server string, supervise config.Supervision) (*cruxRuntimeSupervision, *conditionLog, *syncLogBuffer) {
 	t.Helper()
-	cfg := cruxconfig.RuntimeConfig{Mode: cruxconfig.ModeSidecar, Server: server, Token: "tok", Supervise: supervise, Binary: filepath.Join(t.TempDir(), "no-such-crux")}
+	cfg := config.RuntimeConfig{Mode: config.ModeSidecar, Server: server, Token: "tok", Supervise: supervise, Binary: filepath.Join(t.TempDir(), "no-such-crux")}
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -103,12 +102,12 @@ func newSupervisionFor(t *testing.T, server string, supervise cruxconfig.Supervi
 
 func TestCruxRuntimeSupervision_NilOutsideSidecar(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	if s := newCruxRuntimeSupervision(cruxconfig.RuntimeConfig{Mode: cruxconfig.ModeInProcess}, config.OTelConfig{}, cruxtest.NewRecorder(), logger); s != nil {
+	if s := newCruxRuntimeSupervision(config.RuntimeConfig{Mode: config.ModeInProcess}, config.OTelConfig{}, cruxtest.NewRecorder(), logger); s != nil {
 		t.Fatal("in-process must not be supervised")
 	}
 	// A sidecar runtime without the client's probe surface (test fakes) is
 	// left alone rather than panicking.
-	cfg := cruxconfig.RuntimeConfig{Mode: cruxconfig.ModeSidecar, Server: "127.0.0.1:1", Supervise: cruxconfig.SuperviseChild}
+	cfg := config.RuntimeConfig{Mode: config.ModeSidecar, Server: "127.0.0.1:1", Supervise: config.SuperviseChild}
 	if s := newCruxRuntimeSupervision(cfg, config.OTelConfig{}, newSidecarHost(newSidecarRuntimeFake(), logger), logger); s != nil {
 		t.Fatal("non-prober runtime supervised")
 	}
@@ -119,7 +118,7 @@ func TestCruxRuntimeSupervision_NilOutsideSidecar(t *testing.T) {
 
 func TestCruxRuntimeSupervision_ProbeDeadlineIndependentOfInterval(t *testing.T) {
 	_, ts := liveServe(t)
-	s, _, _ := newSupervisionFor(t, ts.URL, cruxconfig.SuperviseExternal)
+	s, _, _ := newSupervisionFor(t, ts.URL, config.SuperviseExternal)
 	s.interval = time.Nanosecond
 
 	s.probe(context.Background())
@@ -133,7 +132,7 @@ func TestCruxRuntimeSupervision_ProbeDeadlineIndependentOfInterval(t *testing.T)
 
 func TestCruxRuntimeSupervision_ConditionFollowsReachability(t *testing.T) {
 	_, ts := liveServe(t)
-	s, cl, log := newSupervisionFor(t, ts.URL, cruxconfig.SuperviseExternal)
+	s, cl, log := newSupervisionFor(t, ts.URL, config.SuperviseExternal)
 	if s.supervisor != nil {
 		t.Fatal("external supervision spawned a child supervisor")
 	}
@@ -171,7 +170,7 @@ func TestCruxRuntimeSupervision_ConditionFollowsReachability(t *testing.T) {
 		t.Fatalf("SendKick during outage = %v", err)
 	}
 	// A transition back up clears exactly once.
-	s2, cl2, _ := newSupervisionFor(t, liveServeURL(t), cruxconfig.SuperviseExternal)
+	s2, cl2, _ := newSupervisionFor(t, liveServeURL(t), config.SuperviseExternal)
 	s2.probe(ctx)
 	if down := s2.reconcile(true); down {
 		t.Fatal("recovered server still down")
@@ -188,7 +187,7 @@ func liveServeURL(t *testing.T) string {
 }
 
 func TestCruxRuntimeSupervision_StartWatchesAndReportsMissingBinary(t *testing.T) {
-	s, cl, log := newSupervisionFor(t, "127.0.0.1:1", cruxconfig.SuperviseChild)
+	s, cl, log := newSupervisionFor(t, "127.0.0.1:1", config.SuperviseChild)
 	if s.supervisor == nil {
 		t.Fatal("child supervision without a supervisor")
 	}
@@ -207,13 +206,13 @@ func TestCruxRuntimeSupervision_StartWatchesAndReportsMissingBinary(t *testing.T
 }
 
 func TestBootAgentsWith_SidecarStartsSupervision(t *testing.T) {
-	t.Setenv(cruxconfig.ModeEnvVar, string(cruxconfig.ModeSidecar))
-	t.Setenv(cruxconfig.SuperviseEnvVar, string(cruxconfig.SuperviseExternal))
+	t.Setenv(config.ModeEnvVar, string(config.ModeSidecar))
+	t.Setenv(config.SuperviseEnvVar, string(config.SuperviseExternal))
 	_, ts := liveServe(t)
-	t.Setenv(cruxconfig.ServerEnvVar, ts.URL)
-	t.Setenv(cruxconfig.ServeTokenEnvVar, "tok")
+	t.Setenv(config.ServerEnvVar, ts.URL)
+	t.Setenv(config.ServeTokenEnvVar, "tok")
 	f := newBootAgentsFake()
-	f.deps.newRuntime = func(cfg cruxconfig.RuntimeConfig, opts ...cruxruntime.Option) (hostedRuntime, error) {
+	f.deps.newRuntime = func(cfg config.RuntimeConfig, opts ...cruxruntime.Option) (hostedRuntime, error) {
 		hr, err := newHostedRuntime(cfg, opts...)
 		if err == nil {
 			// Cleanups run LIFO, so this unsubscribes (and joins the stream
@@ -239,7 +238,7 @@ func TestBootAgentsWith_SidecarStartsSupervision(t *testing.T) {
 	if f.supervised == nil || b.cruxSupervision != f.supervised {
 		t.Fatal("sidecar boot did not hand its supervision to the seam")
 	}
-	if f.supervised.supervisor != nil || f.supervised.cfg.Supervise != cruxconfig.SuperviseExternal {
+	if f.supervised.supervisor != nil || f.supervised.cfg.Supervise != config.SuperviseExternal {
 		t.Fatalf("CRUX_SUPERVISE=external not honoured: %+v", f.supervised.cfg)
 	}
 	hf := cruxRuntimeHealthFunc(b.cruxSupervision)
