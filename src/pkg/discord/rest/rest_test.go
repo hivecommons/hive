@@ -122,6 +122,54 @@ func TestDoSurfacesErrored429AndCancelledWait(t *testing.T) {
 	}
 }
 
+func TestDoDefaultWaitUsesRetryAfterThenOneSecond(t *testing.T) {
+	// No Wait option: the default policy must read the reply's
+	// retry_after and, when neither body nor header carries a hint,
+	// fall back to the one-second default.
+	var waits int
+	var waited []time.Duration
+	ex := Do(context.Background(), Options{
+		MaxRetries: 2,
+		Sleep: func(_ context.Context, d time.Duration) error {
+			waits++
+			waited = append(waited, d)
+			return nil
+		},
+	}, func() Exchange {
+		switch waits {
+		case 0:
+			return Exchange{Status: http.StatusTooManyRequests, Body: []byte(`{"retry_after":0.5}`), RetryAfter: "9"}
+		case 1:
+			return Exchange{Status: http.StatusTooManyRequests, Body: []byte(`not json`), RetryAfter: ""}
+		default:
+			return Exchange{Status: http.StatusOK, Body: []byte("ok")}
+		}
+	})
+	if ex.Err != nil || ex.Status != http.StatusOK {
+		t.Fatalf("exchange = %+v, want the final success", ex)
+	}
+	if waits != 2 || len(waited) != 2 {
+		t.Fatalf("waits = %d (%v), want 2", waits, waited)
+	}
+	if waited[0] != 500*time.Millisecond {
+		t.Fatalf("first wait = %v, want the body's 0.5s retry_after", waited[0])
+	}
+	if waited[1] != time.Second {
+		t.Fatalf("second wait = %v, want the one-second default without a hint", waited[1])
+	}
+}
+
+func TestSleepWaitsOutDurationAndHonoursContext(t *testing.T) {
+	if err := Sleep(context.Background(), time.Millisecond); err != nil {
+		t.Fatalf("Sleep(background, 1ms) = %v, want nil", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := Sleep(ctx, time.Hour); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Sleep(cancelled, 1h) = %v, want context.Canceled", err)
+	}
+}
+
 func TestDoReturnsNon429Immediately(t *testing.T) {
 	var attempts int
 	ex := Do(context.Background(), Options{
