@@ -67,7 +67,7 @@ phase map stays small.
 
 **Present:**
 
-- **The budget pause.** `budgetExhausted` (`src/pkg/governor/governor.go:919`)
+- **The budget pause.** `budgetExhausted` (`src/pkg/governor/governor.go:925`)
   closes the kick gate, and `agentsDueForKick`
   (`src/pkg/governor/governor.go:787`) counts the agents it suppressed and logs
   the count. The signal exists. It is not published: `EvalSnapshot`

@@ -236,6 +236,14 @@ classes. The first two run at pull-request time, **while your branch is still
 writable** — if either fails, fix it by rewriting your branch as shown above.
 The last two report on protected-branch history that can no longer be
 rewritten; their failures are resolved by maintainer disposition, not by you.
+Both cover exactly the active release lines (`v5`, `v6`, `v7`): the
+`release-line-guard.yml` check asserts their branch filters against
+[`release-lines.yml`](.github/release-lines.yml) (`release_lines`), so their
+coverage changes only when a line is cut or retired
+([#23260](https://github.com/hivecommons/hive/pull/23260),
+[#28458](https://github.com/hivecommons/hive/pull/28458)). The
+[Branches](#branches) table above is the reader-facing list of which lines
+are active.
 
 - **Copilot DCO** (`.github/workflows/copilot-dco.yml`) — runs on every pull
   request. Every non-merge commit on the PR branch must carry a
@@ -258,13 +266,15 @@ rewritten; their failures are resolved by maintainer disposition, not by you.
   `Co-authored-by:` trailer. The check is skipped when the PR author is itself
   a bot, because a bot-authored squash commit creates no mismatch.
 - **DCO push-delta gate** (`.github/workflows/dco-push-delta.yml`) — runs on
-  direct pushes to `v4`/`v5` and checks exactly the commits that push
-  introduced ([#6756](https://github.com/hivecommons/hive/issues/6756)). This
+  direct pushes to the active release lines (`v5`, `v6`, `v7`) and checks
+  exactly the commits that push introduced
+  ([#6756](https://github.com/hivecommons/hive/issues/6756)). This
   is a detection gate, not a rejection gate: by the time it turns red, the
   commits are already on the protected branch, so the failure is recorded and
   dispositioned rather than fixed in place.
 - **Post-merge DCO trailer check** (`.github/workflows/dco-post-merge.yml`) —
-  hourly sweep of a rolling window of recent `v4`/`v5` history. It owns the
+  hourly sweep of a rolling window of recent history on the active release
+  lines (`v5`, `v6`, `v7`). It owns the
   waiver accounting (`DCO_WAIVED_COMMITS` for single historical commits,
   `DCO_ALLOWLIST_EMAILS` for maintainer-accepted identities) and files issues
   on failures. The waiver semantics — what each instrument accepts and its

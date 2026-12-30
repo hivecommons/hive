@@ -11,6 +11,25 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.490.0)
+
+### Added
+
+- The monitoring component now alerts (`HiveNotificationDeliveryFailures`) when chat or notification messages are dropped or hit a full send queue, so non-auth delivery failures no longer go unnoticed ([#28831](https://github.com/hivecommons/hive/issues/28831)).
+- The dashboard's Activity card can now be sorted by clicking (or pressing Enter or Space on) a column heading; a repeated click reverses the order and a third restores the left menu's order ([#28861](https://github.com/hivecommons/hive/issues/28861)).
+
+## 2026-12-30 (v6.489.0)
+
+### Added
+
+- Dashboard requests now log how long they waited before any handler started, on the hive and on the gateway in front of it, so the next slow spell says which part was holding them. The hive's request log gains `queue_ms` (the connection reading the request to the handler starting) and `accept_ms` (a connection's first request only: from accept to the handler), `Server-Timing` gains a matching `queue;dur`, and the auth proxy's records gain `accept_ms` and `forward_ms` plus their request id sent upstream, which the hive records as `request_id`, joining the two logs per request ([#28839](https://github.com/hivecommons/hive/issues/28839)).
+- The pinned buzzsaw merge queue contract under `src/pkg/forge/testdata/buzzsaw/` is now verified against the commit its PIN.md records on every pull request that touches it (`src/scripts/check-buzzsaw-pin.sh`, run by the new `buzzsaw-pin-check.yml` workflow), and a weekly scheduled watch files an issue when buzzsaw main or a newer tag has moved past the pin, so the re-copy is prompted instead of remembered — until now a local edit or unfaithful re-copy silently redefined the contract all four QueueForge adapters are conformance-tested against ([#28857](https://github.com/hivecommons/hive/issues/28857)).
+
+### Fixed
+
+- The kick log for an IBM Bob agent now finds Bob's record of the conversation even when the agent's work directory is reached through a symbolic link, instead of falling back to the terminal scrollback ([#28773](https://github.com/hivecommons/hive/issues/28773)).
+- The checked-in runner limit for the second CI pool is now 100 instead of 600, because its nodes are a fixed set shared with other services. The fakehub image build and the dashboard mobile screenshots now follow `HIVE_RUNNER_OKE_SHARE` like the other heavy CI jobs ([#28890](https://github.com/hivecommons/hive/issues/28890)).
+
 ## 2026-12-30 (v6.488.0)
 
 ### Added
