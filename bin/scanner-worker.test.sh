@@ -1785,7 +1785,10 @@ else
   bad "the produce turn was not released with its counts: $(release_body | head -1)"
 fi
 # The repo allowlist does not fence the turn item out: it is the role's turn,
-# not one repository's work.
+# not one repository's work. The worker-side list is set because the stub hive
+# serves no role-repos route here and a turn with no repository list at all is
+# released as failed before the agent launches (case 24h's contract): this
+# case exercises the allowlist, so its turn has to run.
 state="$(instance case24b)"
 : >"$INVOCATIONS"
 reset_requests
@@ -1793,6 +1796,7 @@ cadence_lane
 env -u HIVE_SCANNER_REST_SOURCES PATH="$gh_fail_dir:$PATH" STUB_OUTCOME="none" \
   HIVE_SCANNER_ROLE=strategist HIVE_SCANNER_PRODUCER_PROMPTS_DIR="$prompts_dir" \
   HIVE_SCANNER_REPOS="other/org" \
+  HIVE_PRODUCER_REPOS="acme/one,acme/two" \
   HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case24b/ledger" \
   "$WORKER" run --once >"$tmp/case24b/out.log" 2>&1 || true
 if [[ "$(cat "$INVOCATIONS")" == "cadence:turn#1" ]]; then
