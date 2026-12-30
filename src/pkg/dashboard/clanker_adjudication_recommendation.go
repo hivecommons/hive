@@ -54,6 +54,9 @@ const (
 	recommendationReasonNotSaved  = "recommendation_not_saved"
 )
 
+// redTeamLabel is the label the hive puts on the red-team lane's issues.
+const redTeamLabel = "agent/" + config.RedTeamRole
+
 // recommendationIssueWorker is the agent whose right to open pull requests
 // decides whether an approved issue can be worked on at a level.
 const recommendationIssueWorker = "scanner"
@@ -124,13 +127,17 @@ func (st *clankerLaneClaimStore) tryRecordRecommendation(rec adjudication.Record
 
 // recommendationRow is the part of a stage-tracker row the route reads: the
 // set of items that ask a person comes from the tracker's own answer, not
-// from a second rule. What the row itself flags — a sentinel alert, a
-// red-team item — stays on the row (#28737); the route reads none of it.
+// from a second rule.
 type recommendationRow struct {
 	Repo               string              `json:"repo"`
 	Number             int                 `json:"number"`
 	Kind               string              `json:"kind"`
+	Title              string              `json:"title"`
+	Labels             []string            `json:"labels"`
+	Origin             string              `json:"origin"`
 	ChangesRequestedBy []string            `json:"changes_requested_by"`
+	SentinelAlert      bool                `json:"sentinel_alert"`
+	SentinelReason     string              `json:"sentinel_reason"`
 	Simple             *StageTrackerSimple `json:"simple"`
 }
 
@@ -294,11 +301,24 @@ func recommendationPersonMerges(cfg *config.Config, title string, labels []strin
 	return "its title marks a breaking change"
 }
 
+// recommendationRedTeam reports whether an item belongs to the red-team lane,
+// from the agent that wrote it, its label, its title or a file it changes.
+func recommendationRedTeam(cfg *config.Config, agents, labels []string, title string, paths []string) bool {
+	for _, a := range agents {
+		if a != "" && cfg.IsRedTeamAgent(a) {
+			return true
+		}
+	}
+	named := func(text string) bool {
+		text = strings.ToLower(text)
+		return strings.Contains(text, "redteam") || strings.Contains(text, "red-team") || strings.Contains(text, "red team")
+	}
+	return slices.ContainsFunc(labels, func(l string) bool { return strings.EqualFold(strings.TrimSpace(l), redTeamLabel) }) ||
+		named(title) || slices.ContainsFunc(paths, named)
+}
+
 // recommendationFacts reads everything the check needs about an item. A read
-// that fails leaves its part unset, which refuses an approval. What the row
-// itself flags — a sentinel alert, a red-team item, a protected path, an
-// untrusted author — is not read here: none of it stops an approval
-// (#28737).
+// that fails leaves its part unset, which refuses an approval.
 func (s *Server) recommendationFacts(ctx context.Context, rec adjudication.Record, row recommendationRow) adjudication.Facts {
 	ctx, cancel := context.WithTimeout(ctx, recommendationFactsTimeout)
 	defer cancel()
@@ -311,13 +331,14 @@ func (s *Server) recommendationFacts(ctx context.Context, rec adjudication.Recor
 			return f
 		}
 		f.Open, f.Revision = open, review.PullRequestBodyDigest(title, body)
+		f.RedTeam = recommendationRedTeam(cfg, []string{row.Origin}, row.Labels, title, nil)
 		return f
 	}
 	change, err := s.recommendationReadChange(ctx, rec.Repo, rec.ID)
 	if err != nil {
 		return f
 	}
-	f.Open, f.Revision = change.Open, change.Head
+	f.Open, f.Revision, f.Author = change.Open, change.Head, change.Author
 	f.ChecksRead, f.Checks = change.ChecksRead, change.Checks
 	f.CommitsRead = change.CommitsRead
 	for _, message := range change.CommitMessages {
@@ -329,7 +350,24 @@ func (s *Server) recommendationFacts(ctx context.Context, rec adjudication.Recor
 	}
 	f.ChangesRequestedBy = row.ChangesRequestedBy
 	f.PersonMerges = recommendationPersonMerges(cfg, change.Title, change.Labels)
+	f.AuthorTrusted = s.mergeLaneTrustsAuthor(rec.Repo, change.Author)
+	f.RedTeam = recommendationRedTeam(cfg, []string{change.Agent, row.Origin}, change.Labels, change.Title, change.Paths)
+	f.SecurityAlert = recommendationAlert(row.SentinelAlert || len(sentinelLabelsOn(change.Labels, s.sentinelLabel())) > 0, row.SentinelReason)
+	if cfg != nil {
+		f.ProtectedPaths = cfg.AutoMerge.HumanMergePathsFor(rec.Repo)
+		if cfg.AutoMerge.DecisionGate.IsEnabled() {
+			f.ProtectedPaths = slices.Concat(f.ProtectedPaths, cfg.AutoMerge.DecisionGate.EffectivePaths())
+		}
+	}
 	return f
+}
+
+// recommendationAlert is the alert's reason in words, "" when there is none.
+func recommendationAlert(alert bool, reason string) string {
+	if !alert {
+		return ""
+	}
+	return firstNonEmpty(strings.TrimSpace(reason), "the hive has not recorded why")
 }
 
 // recommendationRequest is the route's body. Who wrote it is not in it, beyond
@@ -468,9 +506,9 @@ func recommendationRevision(it StageTrackerItem) string {
 // the build drops closed issues and pull requests before this runs.
 func (s *Server) recommendationRowFacts(rec adjudication.Record, it StageTrackerItem) adjudication.Facts {
 	f := adjudication.Facts{
-		Type: rec.Type, Open: true, Revision: rec.Revision, ChecksRead: true, CommitsRead: true, PathsRead: true,
-		ChangesRequestedBy: it.ChangesRequestedBy,
-		Checks:             []adjudication.CheckResult{{State: adjudication.CheckPassed}},
+		Type: rec.Type, Open: true, Revision: rec.Revision, ChecksRead: true, CommitsRead: true, PathsRead: true, AuthorTrusted: true,
+		ChangesRequestedBy: it.ChangesRequestedBy, SecurityAlert: recommendationAlert(it.SentinelAlert, it.SentinelReason),
+		Checks: []adjudication.CheckResult{{State: adjudication.CheckPassed}},
 	}
 	f.PersonMerges = recommendationPersonMerges(s.laneConfig(), it.Title, it.Labels)
 	s.recommendationLevel(&f, rec.Repo)
