@@ -26,10 +26,17 @@ import (
 // (#28571): the companion speech-report route is the eighth handler in
 // api_meetings_companion.go, following that file's one-method-per-route
 // pattern rather than a subpackage move.
+//
+// baselineRootGoFiles was bumped 1,037 → 1,038 and baselineServerMethods
+// 3,250 → 3,251 for contribute_forager_launch.go (#28631, refs #28307): the
+// contributor page's off-by-default Forager launch section renders inside
+// handleContributeLanding's page (contribute_landing.go), so its template
+// pieces, link builder and the one foragerLaunchEnabled reader follow that
+// file's contributor-page-in-the-root pattern rather than a subpackage move.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3250
-	baselineRootGoFiles   = 1037
+	baselineServerMethods = 3251
+	baselineRootGoFiles   = 1038
 )
 
 // packageShape is what the walker measures for one package directory.
