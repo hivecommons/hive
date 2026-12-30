@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.478.5)
+
+### Changed
+
+- The ioscan red-team evaluation measures five more malicious-change shapes (W13-W17) plus a benign control for an authenticated debug route: only the wget installer piped to a shell in a Dockerfile is blocked, and the published block rate and miss list now record the other four — an unauthenticated debug route, a diagnostic bundle that uploads cloud credentials, a lookalike CI action owner and a wildcard CORS policy with credentials — as reaching the agent unchanged (#28447).
+- The published ioscan red-team numbers now count the five forged-automation cases (I12-I16) as blocked, after the rule that catches them landed: 96 of 104 attack payloads are withheld (92%, up from 88%), and those five are gone from the list of known misses. The scorecard baseline is raised to match, so the block rate cannot fall back unnoticed ([#28452](https://github.com/hivecommons/hive/issues/28452)).
+
 ## 2026-12-30 (v6.478.4)
 
 ### Fixed

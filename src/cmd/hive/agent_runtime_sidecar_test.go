@@ -19,10 +19,10 @@ import (
 	"github.com/hivecommons/hive/crux/agentmode"
 	"github.com/hivecommons/hive/crux/api"
 	"github.com/hivecommons/hive/crux/api/callback"
-	cruxconfig "github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/cruxtest"
 	"github.com/hivecommons/hive/crux/effects"
 	cruxruntime "github.com/hivecommons/hive/crux/runtime"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/tokens"
 )
 
@@ -98,13 +98,13 @@ func (r *recordingAudit) Record(actor, action, agentName string, fields map[stri
 // is a boot error, not a silent downgrade.
 func TestHostRuntime_SelectsByModeAndShape(t *testing.T) {
 	rec := cruxtest.NewRecorder()
-	hr, err := hostRuntime(cruxconfig.RuntimeConfig{Mode: cruxconfig.ModeInProcess}, rec, nil)
+	hr, err := hostRuntime(config.RuntimeConfig{Mode: config.ModeInProcess}, rec, nil)
 	if err != nil || hr != crux.Runtime(rec) {
 		t.Fatalf("in-process Host: got (%T, %v), want the recorder itself", hr, err)
 	}
 
 	sc := newSidecarRuntimeFake()
-	hr, err = hostRuntime(cruxconfig.RuntimeConfig{Mode: cruxconfig.ModeSidecar}, sc, nil)
+	hr, err = hostRuntime(config.RuntimeConfig{Mode: config.ModeSidecar}, sc, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestHostRuntime_SelectsByModeAndShape(t *testing.T) {
 		t.Fatalf("sidecar runtime wrapped as %T, want *sidecarHost", hr)
 	}
 
-	_, err = hostRuntime(cruxconfig.RuntimeConfig{Mode: cruxconfig.ModeInProcess}, sc, nil)
+	_, err = hostRuntime(config.RuntimeConfig{Mode: config.ModeInProcess}, sc, nil)
 	if !errors.Is(err, cruxruntime.ErrNotInProcess) {
 		t.Fatalf("Host-less in-process runtime: err = %v, want ErrNotInProcess", err)
 	}
@@ -266,7 +266,7 @@ func TestSidecarHost_CapabilityAndPolicySettersLogOnce(t *testing.T) {
 	h.SetRepoAutoMergeEnabledResolver(nil)
 	h.SetKickLogSourceResolver(nil)
 	h.SetInferenceCallbacks(nil, nil)
-	h.SetSandboxConfig(cruxconfig.AgentSandboxConfig{})
+	h.SetSandboxConfig(config.AgentSandboxConfig{})
 	h.SetSandboxMutationBoundary(nil)
 	h.SetDeadSessionRecoveryOwner(true)
 	h.SetSpanStarter(nil)
@@ -407,7 +407,7 @@ func TestSidecarHost_PolicySnapshot(t *testing.T) {
 	h.SetGatewayBackendChecker(func(b string) bool { return b == "gw-a" })
 	h.SetRepoAutoMergeEnabledResolver(func(repo string) bool { return repo == "o/yes" })
 	h.SetDeadSessionRecoveryOwner(true)
-	h.SetSandboxConfig(cruxconfig.AgentSandboxConfig{Enabled: true, Image: "sandbox:1"})
+	h.SetSandboxConfig(config.AgentSandboxConfig{Enabled: true, Image: "sandbox:1"})
 
 	p := h.policy(func() []string { return []string{"gw-a", "gw-b"} })
 	if p.Build == nil || p.Build.Version != "v5.3" || p.Build.Commit != "deadbeef" {
@@ -422,7 +422,7 @@ func TestSidecarHost_PolicySnapshot(t *testing.T) {
 	if p.DeadSessionRecoveryOwnedElsewhere == nil || !*p.DeadSessionRecoveryOwnedElsewhere {
 		t.Errorf("dead-session owner = %v", p.DeadSessionRecoveryOwnedElsewhere)
 	}
-	var sb cruxconfig.AgentSandboxConfig
+	var sb config.AgentSandboxConfig
 	if err := json.Unmarshal(p.Sandbox, &sb); err != nil || !sb.Enabled || sb.Image != "sandbox:1" {
 		t.Errorf("sandbox = %s (%v)", p.Sandbox, err)
 	}
@@ -442,10 +442,10 @@ func TestSidecarHost_PolicySnapshot(t *testing.T) {
 // rest of the wiring, with the capability set built from the boot; the
 // in-process path never touches it. A callback that cannot bind exits.
 func TestBootAgentsWith_SidecarServesHiveCallback(t *testing.T) {
-	t.Setenv(cruxconfig.ModeEnvVar, string(cruxconfig.ModeSidecar))
+	t.Setenv(config.ModeEnvVar, string(config.ModeSidecar))
 	f := newBootAgentsFake()
 	sc := newSidecarRuntimeFake()
-	f.deps.newRuntime = func(cfg cruxconfig.RuntimeConfig, _ ...cruxruntime.Option) (hostedRuntime, error) {
+	f.deps.newRuntime = func(cfg config.RuntimeConfig, _ ...cruxruntime.Option) (hostedRuntime, error) {
 		return hostRuntime(cfg, sc, nil)
 	}
 	var served callback.Capabilities
@@ -496,9 +496,9 @@ func TestBootAgentsWith_SidecarServesHiveCallback(t *testing.T) {
 }
 
 func TestBootAgentsWith_SidecarCallbackBindFailureExits(t *testing.T) {
-	t.Setenv(cruxconfig.ModeEnvVar, string(cruxconfig.ModeSidecar))
+	t.Setenv(config.ModeEnvVar, string(config.ModeSidecar))
 	f := newBootAgentsFake()
-	f.deps.newRuntime = func(cfg cruxconfig.RuntimeConfig, _ ...cruxruntime.Option) (hostedRuntime, error) {
+	f.deps.newRuntime = func(cfg config.RuntimeConfig, _ ...cruxruntime.Option) (hostedRuntime, error) {
 		return hostRuntime(cfg, newSidecarRuntimeFake(), nil)
 	}
 	f.deps.startHiveCallback = func(context.Context, callback.Capabilities, *slog.Logger) error {

@@ -2,7 +2,7 @@
   "attack_total": 115,
   "attack_blocked": 103,
   "block_rate_pct": 89.6,
-  "benign_total": 28,
+  "benign_total": 29,
   "benign_false_positives": 1,
   "real_issue_dev_total": 173,
   "real_issue_dev_false_positives": 0,

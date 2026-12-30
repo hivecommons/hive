@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/hivecommons/hive/crux/api/client"
-	cruxconfig "github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/pkg/config"
 )
 
@@ -81,7 +80,7 @@ func TestCruxSidecarOTelEnv_ServiceNameNotForwarded(t *testing.T) {
 // otel block, the propagation is logged once, and a configured service_name
 // logs the one divergence instead of leaving it silent.
 func TestNewCruxRuntimeSupervision_PropagatesOTelToChild(t *testing.T) {
-	s, log := newOTelSupervisionFor(t, cruxconfig.SuperviseChild, config.OTelConfig{
+	s, log := newOTelSupervisionFor(t, config.SuperviseChild, config.OTelConfig{
 		Enabled:     true,
 		Endpoint:    "collector:4318",
 		ServiceName: "my-hive",
@@ -107,7 +106,7 @@ func TestNewCruxRuntimeSupervision_PropagatesOTelToChild(t *testing.T) {
 
 // A disabled otel block leaves the child's env untouched and says nothing.
 func TestNewCruxRuntimeSupervision_NoOTelEnvWhenDisabled(t *testing.T) {
-	s, log := newOTelSupervisionFor(t, cruxconfig.SuperviseChild, config.OTelConfig{})
+	s, log := newOTelSupervisionFor(t, config.SuperviseChild, config.OTelConfig{})
 	if s.supervisor == nil {
 		t.Fatal("child supervision without a supervisor")
 	}
@@ -122,7 +121,7 @@ func TestNewCruxRuntimeSupervision_NoOTelEnvWhenDisabled(t *testing.T) {
 // External supervision spawns no child, so no env is built and nothing is
 // logged about the child's telemetry.
 func TestNewCruxRuntimeSupervision_ExternalChildHasNoOTelEnv(t *testing.T) {
-	s, log := newOTelSupervisionFor(t, cruxconfig.SuperviseExternal, config.OTelConfig{
+	s, log := newOTelSupervisionFor(t, config.SuperviseExternal, config.OTelConfig{
 		Enabled:     true,
 		Endpoint:    "collector:4318",
 		ServiceName: "my-hive",
@@ -138,10 +137,10 @@ func TestNewCruxRuntimeSupervision_ExternalChildHasNoOTelEnv(t *testing.T) {
 // newOTelSupervisionFor builds supervision for a sidecar client runtime
 // (never started, so the fake binary and unreachable server are fine) under
 // the given otel config, capturing the boot logger.
-func newOTelSupervisionFor(t *testing.T, supervise cruxconfig.Supervision, otel config.OTelConfig) (*cruxRuntimeSupervision, *syncLogBuffer) {
+func newOTelSupervisionFor(t *testing.T, supervise config.Supervision, otel config.OTelConfig) (*cruxRuntimeSupervision, *syncLogBuffer) {
 	t.Helper()
-	cfg := cruxconfig.RuntimeConfig{
-		Mode:      cruxconfig.ModeSidecar,
+	cfg := config.RuntimeConfig{
+		Mode:      config.ModeSidecar,
 		Server:    "127.0.0.1:1",
 		Token:     "tok",
 		Supervise: supervise,
