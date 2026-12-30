@@ -55,6 +55,12 @@ OLLAMA_INSTALL_SHA256="25f64b810b947145095956533e1bdf56eacea2673c55a7e586be4515f
 #   curl -fsSL https://github.com/block/goose/releases/download/stable/download_cli.sh | sha256sum
 GOOSE_INSTALL_SHA256="ab5ae40513348ec4e6047cc7338040aab2df5246800c111d22065766ba6013f0"
 
+# SHA-256 of the GitHub CLI APT keyring (issue #28540); refresh with
+#   curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | sha256sum
+# after checking it against GitHub's documented key fingerprint. Keep in sync
+# with GH_APT_KEY_SHA256 in src/Dockerfile.contributor.
+GH_APT_KEY_SHA256="6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b"
+
 # fetch_verified <url> <expected-sha256> <dest-file>
 # Downloads url to dest and verifies its SHA-256 against the pin. Returns
 # non-zero (and removes dest) on download failure or digest mismatch, naming
@@ -288,8 +294,13 @@ install_tools() {
   # gh CLI
   if ! command -v gh &>/dev/null; then
     info "Installing gh CLI..."
-    curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-      | sudo dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg 2>/dev/null
+    local _gh_key
+    _gh_key=$(mktemp)
+    fetch_verified "https://cli.github.com/packages/githubcli-archive-keyring.gpg" \
+      "$GH_APT_KEY_SHA256" "$_gh_key" \
+      || die "GitHub CLI APT key failed verification — not installing gh"
+    sudo install -m 0644 "$_gh_key" /usr/share/keyrings/githubcli-archive-keyring.gpg
+    rm -f "$_gh_key"
     echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] \
       https://cli.github.com/packages stable main" \
       | sudo tee /etc/apt/sources.list.d/github-cli.list &>/dev/null
