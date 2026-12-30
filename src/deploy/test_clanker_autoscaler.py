@@ -31,6 +31,7 @@ import urllib.error
 import urllib.request
 import warnings
 from contextlib import redirect_stdout
+from datetime import datetime, timezone
 
 import yaml
 
@@ -42,6 +43,11 @@ DOC = DEPLOY.parent / "docs" / "clanker-autoscaler.md"
 NOW = 1797944280  # 2026-12-22T12:58:00Z
 FRESH = "2026-12-22T12:57:30Z"
 STALE = "2026-12-22T12:20:00Z"
+
+
+def stamp(epoch):
+    """The ISO-Z form /api/status publishes, for an epoch second."""
+    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 # Knob values the fixtures were measured under.
 INCIDENT_ENV = {
@@ -1231,7 +1237,11 @@ class AdjudicatorSignal(Harness):
         # Ten more: 5 -> 4, still above the four turns running.
         line = self.role_line(self.round(kube, hive, state, NOW + 1202), "adjudicator")
         self.assertIn("DECISION adjudicator: scale DOWN 5 -> 4", line)
-        # Four turns running on four workers: the pool stops there.
+        # Four turns running on four workers: the pool stops there.  The
+        # timeline has run half an hour from FRESH, past STATUS_STALE_SECONDS
+        # (1800s); the hive keeps publishing, so its snapshot is re-stamped
+        # rather than holding the round as an unhealthy hive.
+        hive.status["timestamp"] = stamp(NOW + 1803 - 30)
         line = self.role_line(self.round(kube, hive, state, NOW + 1803), "adjudicator")
         self.assertIn("4 -> 4 (no change;", line)
         self.assertEqual(kube.replicas["clanker-adjudicator"], 4)
