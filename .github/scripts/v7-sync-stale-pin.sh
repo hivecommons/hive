@@ -40,11 +40,13 @@
 # holds only the sync's own commits, with exactly the change this run would
 # push, the PR is reused as it is and the pin names its tip. When main has
 # moved, the sync rebuilds its own branch on the new tip before it pins; if it
-# cannot push that, v7 keeps its pin and the report says why. A branch
-# anyone else pushed to is never overwritten and never pinned: the run stops
-# and says so, and v7 keeps its pin until the port merges. Port commits that
-# follow a failed one
-# get a subject suffix, so merging a partial port cannot move the pin-to-delta
+# cannot push that, v7 keeps its pin and the report says why. A branch a
+# person pushed to is never overwritten and never pinned: the run stops and
+# says so, and v7 keeps its pin until the port merges. A commit pushed under
+# the sync's own email is not trusted on the email alone: with a different
+# change it is replaced by the sync's own rebuild and never pinned. Port
+# commits that follow a failed one get a subject suffix, so merging a partial
+# port cannot move the pin-to-delta
 # mapping past the failed commit. Hand ports add the same trailer, so a
 # squashed or reshaped port is not retried. Exit 3
 # (EXIT_APPLIED): the port PR is open (or was not needed) and the v7 tree is
@@ -748,7 +750,7 @@ apply_cycle() {
     echo '### v6 `src/crux` commits missing from crux'
     echo ''
     if [ -n "${branch_kept}" ]; then
-      echo "\`${branch}\` on \`${CRUX_REPO}\` has commits the sync did not write, so it was left as it is.${pr_url:+ Open PR: ${pr_url}}"
+      write_branch_kept
     elif [ -n "${pr_url}" ]; then
       echo "Port PR: ${pr_url}${branch_current:+ (already up to date)}"
     else

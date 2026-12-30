@@ -1429,9 +1429,10 @@ case_stale_pin_port_branch_not_overwritten() {
 
 # The open port PR is reused on the next sync run (#28873), at a newer v6 head
 # too: no second branch or PR, nothing pushed or edited, and the v7 pin names
-# the PR's tip. Once anyone else pushed to the branch, it is neither touched
-# nor pinned, and the summary says so, also when the commit carries the sync's
-# own email.
+# the PR's tip. Once a person pushed to the branch, it is neither touched nor
+# pinned, and the summary says so. A commit pushed under the sync's own email
+# is never pinned either: with a different change the run rebuilds its own
+# branch over it and exits 3.
 case_stale_pin_open_port_reused() {
   local d run rc tip want pin email
   for email in person@example.com hive-release@hive.kubestellar.io; do
