@@ -24,6 +24,9 @@ type itemProvenance struct {
 	// of the cached plan: a contributor who just reviewed appears on the next
 	// open.
 	Clankers []delegatedActor `json:"clankers,omitempty"`
+	// Attempts are the workers' turns on a pull request that needed a push,
+	// newest first, each with how it ended (fix_attempts.go).
+	Attempts []itemAttempt `json:"attempts,omitempty"`
 }
 
 // itemOpened is the opening of an item as the board's own row records it.
@@ -45,6 +48,7 @@ func (s *Server) itemProvenanceFor(repo string, number int, now time.Time) itemP
 	return itemProvenance{
 		Opened:   s.itemOpenedOnBoard(repo, number),
 		Clankers: s.delegatedActorsCached(repo, number, now),
+		Attempts: s.itemAttemptsFor(repo, number),
 	}
 }
 

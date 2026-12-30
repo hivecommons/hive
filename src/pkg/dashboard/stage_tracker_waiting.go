@@ -108,7 +108,7 @@ func stageTrackerWaitKind(it StageTrackerItem) (kind, who string) {
 	// person's wait: the item leaves the "waiting on you" count at once
 	// (hivecommons/hive#24247).
 	adopting := it.AdoptionQueued || it.Adopted || (it.Adoption != nil && it.Adoption.QueuedBy != "")
-	if stageTrackerOnHold(it) || it.Advisory != nil || decided || adopting || stageTrackerWaitStandingMeta(it) {
+	if it.takeoverDue || stageTrackerOnHold(it) || it.Advisory != nil || decided || adopting || stageTrackerWaitStandingMeta(it) {
 		return "", ""
 	}
 	// An issue riding its covering PR waits on that PR, whose own row names
@@ -218,7 +218,7 @@ func stageTrackerWaitsOnAuthorOnly(it StageTrackerItem) bool {
 // returned for changes at 050 has no needs-human flag yet is the inbox's
 // (hivecommons/hive#23669).
 func stageTrackerFallbackWait(it StageTrackerItem) bool {
-	if it.Advisory != nil || (it.Decided != nil && !stageTrackerDecidedHeldByMergeGate(it)) || stageTrackerWaitStandingMeta(it) {
+	if it.takeoverDue || it.Advisory != nil || (it.Decided != nil && !stageTrackerDecidedHeldByMergeGate(it)) || stageTrackerWaitStandingMeta(it) {
 		return false
 	}
 	return it.Finisher == finisherPerson || (it.NeedsHumanWhy != nil && !stageTrackerWaitsOnAuthorOnly(it))
