@@ -308,7 +308,15 @@ func cmdList(logger *slog.Logger) {
 		logger.Error("list failed", "err", err)
 		os.Exit(exitCodeError)
 	}
+	staged, err := store.ListStaged()
+	if err != nil {
+		logger.Error("list failed", "err", err)
+		os.Exit(exitCodeError)
+	}
 	for _, n := range names {
 		fmt.Println(n)
+	}
+	for _, n := range staged {
+		fmt.Printf("%s (staging: not a published archive)\n", n)
 	}
 }

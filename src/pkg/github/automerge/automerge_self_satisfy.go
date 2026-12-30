@@ -16,9 +16,14 @@ package automerge
 // free and eligible it adds `lgtm` and `approved` through the normal
 // label-write path. It NEVER merges — Tide does, with its own presubmits and
 // merge commit. The
-// PR must be the hive's own (`author/hive`) or a trusted author's
-// (`role/trusted`); contributor and newcomer PRs keep waiting for a human
-// review. A soak (governor.merge_gate_self_satisfy_soak) and a per-pass cap
+// PR must be the hive's own (`author/hive`), a trusted author's
+// (`role/trusted`), or one a merge lane has admitted — the lane's recorded
+// answer for exactly this head (its per-PR admission: a claim, a registry
+// tier) or the lane author rule that trusts the author without reading the
+// pull request (Engine.MergeLaneTrustsAuthor) — which is the author trust
+// the board's rule derives; PRs by authors no lane has admitted keep
+// waiting for a human review. A soak
+// (governor.merge_gate_self_satisfy_soak) and a per-pass cap
 // (governor.merge_gate_self_satisfy_max_per_pass) bound the pass, and the head
 // that was labelled is remembered so a new push re-arms it only after the soak
 // has elapsed for the new head.
@@ -272,13 +277,123 @@ type selfSatisfyFacts struct {
 	// label.
 	Verdict         SelfSatisfyVerdict
 	VerdictResolved bool
+	// LaneTakesAuthor: a merge lane admitted the PR's author for exactly
+	// this head — the lane's own recorded answer (stagelabels.Record.
+	// LaneAcceptsAuthor, noted when its per-PR admission accepted the author
+	// of this head) or the lane author rule that trusts the author without
+	// reading the pull request (Engine.MergeLaneTrustsAuthor). That is the
+	// same author trust the board's rule derives, so a PR the swarm approved
+	// is not left waiting for a person's labels while its row reads "In the
+	// merge queue" (hivecommons/hive#28600). The repo-scoped
+	// Engine.MergeLaneTakesAuthor is deliberately not read here: it counts
+	// every author on a repository the contributor lane serves, wider than
+	// the board's rule, so an author that lane's per-PR admission refuses
+	// would be labelled while their row asks a person.
+	LaneTakesAuthor bool
+	// BlockedOn is the pull request this one waits on ("#N"), read from the
+	// blocked sweep's memory of the PR's blocked-on markers — the same place
+	// the board's row reads — so a head whose row says "it waits on #N" is
+	// not labelled. Empty when nothing holds the PR on another one.
+	BlockedOn string
 }
 
-// selfSatisfyAuthorEligible reports whether the PR is the hive's own or a
-// trusted author's. Anything else (a newcomer, a contributor, a bot we do not
-// know) keeps waiting for a person.
-func selfSatisfyAuthorEligible(labels []string) bool {
-	return hasLabel(labels, selfSatisfyAuthorHive) || hasLabel(labels, selfSatisfyRoleTrusted)
+// selfSatisfyAuthorEligible reports whether the rule the pass asks counts
+// the PR's author as trusted: the hive's own, a trusted author's, or one a
+// merge lane admitted (see LaneTakesAuthor). It is the author fact
+// selfSatisfyAskFacts states, read as a boolean, so the eligibility check
+// and the rule's ask are one encoding and cannot drift apart.
+func selfSatisfyAuthorEligible(f selfSatisfyFacts) bool {
+	return selfSatisfyAskFacts(f).Author != askpolicy.TrustUntrusted
+}
+
+// selfSatisfyAskFacts states a candidate the pass has verified — open,
+// soaked, mergeable, its checks green — as the rule's facts, so the pass asks
+// the same question the board's row asks (askpolicy.MergeReady,
+// hivecommons/hive#28600): the author trust the board derives (the hive's
+// own, a trusted author, a lane that admitted the author), the review
+// evidence decided by the pass's own gates (a recorded aggregate that
+// approves the current head, or the stage engine's own "reviewed, approved,
+// merge-eligible" label — the same two rules selfSatisfySkipReason applies),
+// the head's mechanical state, and a Depends-on hold read from the same
+// blocked-sweep memory the row reads. The pass calls it only after the head's
+// checks were read green, so CI is stated as green; a fact the pass cannot
+// read is left zero, which never makes a head ready.
+func selfSatisfyAskFacts(f selfSatisfyFacts) askpolicy.Facts {
+	out := askpolicy.Facts{Kind: askpolicy.KindPR, Draft: f.Draft, CI: askpolicy.CIGreen, BlockedOn: f.BlockedOn}
+	switch {
+	case hasLabel(f.Labels, selfSatisfyAuthorHive):
+		out.Author = askpolicy.TrustHive
+	case hasLabel(f.Labels, selfSatisfyRoleTrusted), f.LaneTakesAuthor:
+		out.Author = askpolicy.TrustTrusted
+	default:
+		out.Author = askpolicy.TrustUntrusted
+	}
+	// The review evidence is the decision selfSatisfySkipReason makes: a
+	// recorded aggregate decides when there is one (an approving verdict on
+	// this head in a stage that records no refusal of its own), else the
+	// stage label rule. Stating it through the same functions keeps the
+	// facts and the gate one encoding.
+	if reason, resolved := selfSatisfyVerdictSkipReason(f); resolved {
+		out.ReviewFinished = reason == "" && selfSatisfyStageRefusesVerdict(f.Labels) == ""
+	} else {
+		out.ReviewFinished = selfSatisfyStageSkipReason(f.Labels, f.AllowReviewPending) == ""
+	}
+	state := strings.ToLower(strings.TrimSpace(f.MergeableState))
+	out.Conflicting = (f.Mergeable != nil && !*f.Mergeable) || state == "dirty"
+	out.BehindBase = state == "behind"
+	return out
+}
+
+// selfSatisfyBlockedOnFact folds the blocked sweep's reason for a PR —
+// "blocked on owner/repo#N", the string BlockedOnSeenReason answers — into
+// the rule's BlockedOn fact ("#N"), the same spelling the board's row states.
+// Anything else (including "") states nothing.
+func selfSatisfyBlockedOnFact(reason string) string {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(reason), "blocked on ")
+	if !ok {
+		return ""
+	}
+	if i := strings.LastIndex(rest, "#"); i >= 0 && i+1 < len(rest) {
+		if _, err := strconv.Atoi(rest[i+1:]); err == nil {
+			return rest[i:]
+		}
+	}
+	return ""
+}
+
+// laneAdmittedAuthor reports whether a merge lane admitted the PR's author
+// for exactly this head, mirroring the derivation the board's rule reads
+// (stageTrackerAskFacts): the lanes' recorded per-head answer
+// (stagelabels.Record.LaneAcceptsAuthor, noted when a lane's per-PR
+// admission — a claim, a registry tier — accepted the author of this head)
+// or the lane author rule that trusts an author without reading the pull
+// request (MergeLaneTrustsAuthor, whose registry-tier and trusted-author
+// checks name who may be admitted). The repo-scoped MergeLaneTakesAuthor is
+// deliberately not read: it counts every author on a repository the
+// contributor lane serves, so on a Tide-gated repository an author that
+// lane's per-PR admission refuses (an unregistered first-time contributor,
+// the author class the lane explicitly refuses) would get `lgtm`+`approved`
+// on model review alone while their row asks a person
+// (hivecommons/hive#28600).
+func (c *Engine) laneAdmittedAuthor(owner, repo string, number int, head, author string) bool {
+	if head != "" {
+		if store := c.stageStoreOrShared(); store != nil {
+			if rec, ok := store.Get(stageKey(owner, repo, number)); ok && rec.LaneAcceptsAuthor(head, c.clock()) {
+				return true
+			}
+		}
+	}
+	// The lane author rule's trusted-author clause reads the write
+	// permission the hive client already knows (KnownReviewRepoWriter, the
+	// same reader the board's wiring passes); the engine reaches it through
+	// its transport, which is that client in production. A transport without
+	// the method leaves the clause off: the per-head and registry-tier paths
+	// still admit, and the pass refuses more, never less.
+	var knownWriter func(repo, login string) bool
+	if kw, ok := c.transport.(interface{ KnownReviewRepoWriter(repo, login string) bool }); ok {
+		knownWriter = kw.KnownReviewRepoWriter
+	}
+	return c.MergeLaneTrustsAuthor(owner+"/"+repo, author, knownWriter)
 }
 
 // selfSatisfyExcludedLabel returns the first label that forbids the pass, or
@@ -396,7 +511,7 @@ func selfSatisfySkipReason(f selfSatisfyFacts) string {
 	if d := strings.TrimSpace(f.DefaultBranch); d != "" && !strings.EqualFold(base, d) {
 		return "not-default-branch"
 	}
-	if !selfSatisfyAuthorEligible(f.Labels) {
+	if !selfSatisfyAuthorEligible(f) {
 		return "untrusted-author"
 	}
 	if label := selfSatisfyExcludedLabel(f.Labels); label != "" {
@@ -503,6 +618,17 @@ func (c *Engine) selfSatisfyPolicy() SelfSatisfyPolicy {
 		return SelfSatisfyPolicy{}
 	}
 	return c.selfSatisfyPolicyFn()
+}
+
+// oneRuleSettings is the rule's settings as the board reads them
+// (Options.OneRuleSettings, wired from config.Decisions.OneRuleSettings); an
+// engine without the hook asks under askpolicy.DefaultSettings, which is
+// what an unconfigured DecisionsConfig resolves to as well.
+func (c *Engine) oneRuleSettings() askpolicy.Settings {
+	if c == nil || c.oneRuleSettingsFn == nil {
+		return askpolicy.DefaultSettings()
+	}
+	return c.oneRuleSettingsFn()
 }
 
 func (c *Engine) selfSatisfyLastApplied(owner, repo string, number int) string {
@@ -716,6 +842,18 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			}
 			result.Seen++
 			number := listed.GetNumber()
+			// The author trust the board's rule derives for this head: a
+			// merge lane's own answer for exactly this head (its per-PR
+			// admission — a claim, a registry tier), or the lane author rule
+			// that trusts the author without reading the pull request. The
+			// repo-scoped "a lane serves this repository" answer is wider
+			// than the board's, so an author no lane has admitted keeps
+			// waiting for a person (hivecommons/hive#28600).
+			laneTakesAuthor := c.laneAdmittedAuthor(owner, repo, number, strings.TrimSpace(listed.GetHead().GetSHA()), hgithub.SafeGetLogin(listed.GetUser()))
+			// A Depends-on hold, from the same blocked-sweep memory the
+			// board's row reads: a head whose row says "it waits on #N" asks
+			// the rule for that wait, so it is not labelled.
+			blockedOn := selfSatisfyBlockedOnFact(hgithub.BlockedOnSeenReason(displayRepo, number))
 			// Cheap pre-filter on the list payload; a fresh read follows for
 			// every candidate that survives it.
 			pre := selfSatisfyFacts{
@@ -730,6 +868,8 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				HeadSHA:            listed.GetHead().GetSHA(),
 				LastAppliedHead:    c.selfSatisfyLastApplied(owner, repo, number),
 				AllowReviewPending: policy.Stage050,
+				LaneTakesAuthor:    laneTakesAuthor,
+				BlockedOn:          blockedOn,
 			}
 			if d := listed.GetBase().GetRepo().GetDefaultBranch(); d != "" {
 				pre.DefaultBranch = d
@@ -796,6 +936,8 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				Mergeable:          pr.Mergeable,
 				RequireMergeable:   true,
 				AllowReviewPending: policy.Stage050,
+				LaneTakesAuthor:    laneTakesAuthor,
+				BlockedOn:          blockedOn,
 			}
 			if policy.Verdict != nil {
 				if v, ok := policy.Verdict(displayRepo, number, head, review.PullRequestBodyDigest(pr.GetTitle(), pr.GetBody())); ok {
@@ -843,6 +985,20 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, "ci-not-green")
 				continue
 			}
+			// The one ready decision the board's row reads
+			// (hivecommons/hive#28600): the pass states the facts it has
+			// verified and asks the same rule under the same configured
+			// settings the board reads (Options.OneRuleSettings), so a head
+			// whose row reads "In the merge queue: it is ready" is labelled
+			// and one the rule asks a person about — an author it cannot
+			// place, a head that waits on another pull request — is not.
+			// Called only here, after the head's checks were read green
+			// above.
+			if !c.oneRuleSettings().MergeReady(selfSatisfyAskFacts(facts), nil) {
+				result.Skipped++
+				c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, "not-ready")
+				continue
+			}
 			tide, err := c.selfSatisfyTideGates(ctx, owner, repo, head)
 			if err != nil {
 				c.warn("self-satisfy merge gate could not read commit statuses", "repo", displayRepo, "pr", number, "head", head, "error", err)
@@ -858,6 +1014,16 @@ func (c *Engine) SweepSelfSatisfyMergeGate(ctx context.Context, opts AutoMergeSw
 			// lgtm + approved hands the merge to Tide: the same CI-awareness
 			// gate every Hive lane applies at its merge step runs first.
 			if reason, err := c.ciAwarenessMergeGate(ctx, owner, repo, pr, head); reason != "" || err != nil {
+				c.debug("self-satisfy merge gate skipped PR", "repo", displayRepo, "pr", number, "head", head, "reason", reason, "error", err)
+				result.Skipped++
+				if reason != "" {
+					c.noteSelfSatisfySkip(displayRepo, owner, repo, number, head, reason)
+				}
+				continue
+			}
+			// Nor is a workflow edit handed to Tide before an owner approved
+			// this head: the labels would merge it.
+			if reason, err := c.workflowFenceGate(ctx, displayRepo, owner, repo, pr, head); reason != "" || err != nil {
 				c.debug("self-satisfy merge gate skipped PR", "repo", displayRepo, "pr", number, "head", head, "reason", reason, "error", err)
 				result.Skipped++
 				if reason != "" {

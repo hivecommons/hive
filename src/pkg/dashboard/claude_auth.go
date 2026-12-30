@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/crux/claude"
+	"github.com/hivecommons/hive/pkg/atomicfile"
 )
 
 const (
@@ -174,12 +175,8 @@ func (s *Server) handleClaudeAuthExchange(w http.ResponseWriter, r *http.Request
 	}
 
 	// Also write raw token for quick status checks.
-	tmpPath := claudeTokenFilePath + ".tmp"
-	if err := os.WriteFile(tmpPath, []byte(tokens.AccessToken), 0o600); err == nil {
-		if err := os.Rename(tmpPath, claudeTokenFilePath); err != nil {
-			s.deps.Logger.Warn("Claude status token rename failed", "error", err)
-			_ = os.Remove(tmpPath)
-		}
+	if err := atomicfile.WriteFile(claudeTokenFilePath, []byte(tokens.AccessToken), 0o600); err != nil {
+		s.deps.Logger.Warn("Claude status token write failed", "error", err)
 	}
 
 	// Tell the agent manager to pick up the new token. With a usable shared

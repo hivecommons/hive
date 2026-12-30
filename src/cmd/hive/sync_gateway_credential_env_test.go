@@ -4,20 +4,19 @@ import (
 	"slices"
 	"testing"
 
-	cruxconfig "github.com/hivecommons/crux/config"
 	"github.com/hivecommons/hive/pkg/config"
 )
 
 func TestSyncGatewayCredentialEnvRegistersKeyEnvNames(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Governor.LiteLLM.APIKeyEnv = "GW_TEST_LEGACY_LITELLM_KEY"
-	cfg.Governor.Gateways = []cruxconfig.GatewayConfig{
+	cfg.Governor.Gateways = []config.GatewayConfig{
 		{Name: "groq", APIKeyEnv: "GW_TEST_GROQ_KEY"},
 		{Name: "no-env"},
 	}
 	syncGatewayCredentialEnv(cfg)
 
-	got := cruxconfig.ExtraCredentialEnvVars()
+	got := config.ExtraCredentialEnvVars()
 	for _, name := range []string{"GW_TEST_LEGACY_LITELLM_KEY", "GW_TEST_GROQ_KEY"} {
 		if !slices.Contains(got, name) {
 			t.Errorf("registry = %v, want it to include %s", got, name)

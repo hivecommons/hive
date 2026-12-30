@@ -10,7 +10,7 @@ supervisor. **Podman Quadlet systemd units are supported** for the container
 lifecycle; that is a different layer.
 
 The separate `bin/supervisor.sh` loop, `hive-healthcheck.service` timer,
-`/etc/hive/agent.env`, `AGENT_LOOP_PROMPT`, `AGENT_READY_MARKER`,
+`/etc/hive/agent.env`, `AGENT_LOOP_PROMPT`,
 `AGENT_AUTO_APPROVE_PHRASE`, and `install.sh`/`uninstall.sh` belong to the
 legacy v1 host install and do not apply here.
 
@@ -33,6 +33,7 @@ legacy v1 host install and do not apply here.
 | Browser terminal frozen | [Terminal recovery](#the-terminal-looks-frozen--no-new-output-and-reopening-it-doesnt-help) | Browser/dashboard first; container shell only for deeper diagnosis |
 | Agent behavior/model unexpected | [Reasoning logs](#an-agent-runs-but-not-the-way-i-expect--why-did-it-do-that), [model selection](#switching-an-agents-model) | Dashboard operator |
 | Dashboard access or API startup delays | [Auth/access](#dashboard-auth-and-access-problems), [startup response](#the-api-says-service-starting-up-please-retry), [health endpoints](#health-endpoints) | Dashboard owner or deployment admin, according to the failing layer |
+| Dashboard default skin broken | [Skin rollback](#the-dashboards-default-skin-is-broken-or-unreadable) | Dashboard owner |
 | Request/effect operation stuck | [Ledger diagnosis](#the-dashboard-shows-issue-request-stuck-or-effect-ledger-op-stuck) | Dashboard evidence first; deployment admin for deeper repair |
 | Upgrade failed or Podman service will not start | [Upgrade status](#the-version-badge-says--auto-update-failed-or--auto-update-retrying), [Quadlet failure modes](#podman-quadlet-deployments-failure-modes-docker-does-not-have) | Host admin or cluster admin for the deployed runtime |
 | Intentionally erase and rebuild state | [Clean reset](#clean-reset) | Deployment admin; **destructive, back up first** |
@@ -359,7 +360,7 @@ confirming counter is `oom_kill` in `/sys/fs/cgroup/memory.events`
 
 **Access: shell inside the Hive container/pod.**
 
-Agents run in tmux sessions named `hive-<agent>` managed by Hive's agent manager. There is no v1 `AGENT_READY_MARKER` or `bin/supervisor.sh` loop: the manager drives each agent by delivering a *kick* (its next work prompt) directly into the session and, once running, auto-dismisses the CLI's own startup consent screens.
+Agents run in tmux sessions named `hive-<agent>` managed by Hive's agent manager. There is no v1 `bin/supervisor.sh` loop: the manager drives each agent by delivering a *kick* (its next work prompt) directly into the session and, once running, auto-dismisses the CLI's own startup consent screens.
 
 The login detector (`scanForLoginRequired` in `src/cmd/hive/main.go`) scans recent tmux pane output for the regexes in `governor.sensing.login_patterns`. On a match it logs `login required detected`, pauses the agent, and sends a high-priority notification telling you to attach to `hive-<agent>` and run that backend's login command. For a `claude` agent running on the operator's long-lived token (`HIVE_CLAUDE_OAUTH_TOKEN` or its `_FILE` source) the notification is titled `Claude token rejected: <agent>` instead and omits the login command, since `/login` cannot fix a rejected token; follow [Replace a Claude operator token](backend-auth-recovery-runbook.md#replace-a-claude-operator-token) in the runbook.
 
@@ -1088,6 +1089,16 @@ Two gotchas:
 The dashboard config lives under `dashboard:`. `dashboard.auth_token` protects non-public dashboard/API paths; health/liveness, snapshot/style, contribute, leaderboard, user-auth negotiation, SSO, the login provider picker (`/login`, `/login/{provider}`), and GitHub App setup paths are intentionally public in `isPublicPath`. `dashboard.authorized_users` controls direct-route user login allowlists; `dashboard.hub_proxied` means trusted hub/nginx headers identify the caller.
 
 If API calls fail, check whether the request is going through the gateway on port `3001` or directly to Hive on `3002`, then inspect the response and Hive logs. Dashboard handlers return concrete messages such as `X-Hive-Role header required`, `insufficient access`, `owner access required`, and `only the owner can back up this hive` for role/header failures.
+
+## The dashboard's default skin is broken or unreadable
+
+When the hive-wide default skin (`dashboard.skin`) renders badly or cannot be read, an owner can reset it from a terminal without editing config by hand:
+
+```bash
+hivectl skins rollback --yes
+```
+
+This clears `dashboard.skin`, so the default becomes the look derived from `dashboard.theme`; saved skin documents and the hive-wide, per-person and per-device selections under `dashboard.skins` are not changed. It needs an owner token and `--yes`. See [hivectl skins](hivectl.md#skins--validate-pack-inspect-and-preview-skin-documents).
 
 ## The API says `service starting up, please retry`
 

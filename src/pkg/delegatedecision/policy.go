@@ -30,6 +30,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/blocker"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // PolicyName is the policy identifier the audit marker carries.
@@ -200,9 +201,17 @@ const (
 	LabelDecisionNeeded = "decision-needed"
 	LabelTriageAccepted = "triage/accepted"
 	LabelFlakyTest      = "flaky-test"
-	LabelNeedsDecision  = "stage/085-needs-decision"
-	// LabelIssueNeedsDecision is the issue-side park (hivecommons/hive#15021).
-	LabelIssueNeedsDecision = "stage/045-needs-decision"
+)
+
+// The two decision parks are stage labels, so their spellings are derived
+// from the stage table (pkg/stagelabels owns the family; the consumer
+// contract test pins the derivation).
+var (
+	// LabelNeedsDecision is stage/085-needs-decision.
+	LabelNeedsDecision = stagelabels.NeedsDecision.Label()
+	// LabelIssueNeedsDecision is the issue-side park (hivecommons/hive#15021),
+	// stage/045-needs-decision.
+	LabelIssueNeedsDecision = stagelabels.IssueNeedsDecision.Label()
 )
 
 // CompetingPR is another open PR for the same work.

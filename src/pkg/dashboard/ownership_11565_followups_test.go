@@ -209,10 +209,12 @@ func TestOwnershipConfigBackedLevels11565(t *testing.T) {
 	checkOwnership11565(t, agentIssueTurn(cfg, "r"), want11565{OwnershipVerbTriage, OwnershipReasonAgentFiledUnacknowledged})
 	checkOwnership11565(t, agentIssueTurn(cfg, "x"), notYours11565)
 
-	// A repository level override alone changes nothing: the hold follows
-	// the hive-wide level.
+	// A repository held at a lower level restores TRIAGE for that repository
+	// only: the hold follows the level in force for the repository. This
+	// expected the opposite until #28676, which names it as the defect.
 	cfg = ownershipCfg11565(6, nil, config.RepoPolicy{Repo: "r", ACMMLevel: &l5})
-	checkOwnership11565(t, agentIssueTurn(cfg, "r"), notYours11565)
+	checkOwnership11565(t, agentIssueTurn(cfg, "r"), want11565{OwnershipVerbTriage, OwnershipReasonAgentFiledUnacknowledged})
+	checkOwnership11565(t, agentIssueTurn(cfg, "x"), notYours11565)
 }
 
 func TestOwnershipConfigBackedAdjudicator11565(t *testing.T) {

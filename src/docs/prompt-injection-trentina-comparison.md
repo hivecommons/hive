@@ -29,9 +29,9 @@ and make the policy deterministic so a persuaded agent cannot argue past it.
 | Forgery detection | Text that fakes the gateway's verdicts, tool-call markup, or lines aimed at "the AI" | Gap. Canaries catch planted markers only. |
 | Literal and semantic guards | Operator rules on call arguments and results, plus a judge that checks a call against a plain-English rule | Covered by containment. The policy proxy, repository allowlist, denied GitHub MCP writes and the push broker hold whatever the agent believes. |
 | Egress controls | Fetches pinned to resolved public addresses, file reads confined, credential shapes caught outbound | Mostly covered. Forced egress, the credential-free sandbox and placeholder keys. No exfil-URL check on agent-written text. |
-| Persistent blocklist | A refused source stays refused for a set time | Gap. An author whose text was withheld is not remembered. |
+| Persistent blocklist | A refused source stays refused for a set time | Partly covered. An untrusted author or thread that trips a high or critical injection block stays flagged for 30 days by default. New text is not refused outright: the classifier must clear it, or it is withheld. A restart clears the memory. See [Source memory](ioscan.md#source-memory). |
 | Operator-only allowlist | The agent cannot widen trust; each call has a floor mode | Covered. Trust tiers and the repository allowlist are operator-set. |
-| Measured corpora | Attack and benign corpora gate every image build | Partly covered. [ioscan-red-team.md](ioscan-red-team.md) measures attacks, but the benign set is small (23 cases) and does not gate releases. |
+| Measured corpora | Attack and benign corpora gate every image build | Partly covered. [ioscan-red-team.md](ioscan-red-team.md) measures attacks, but the benign set is small (38 cases) and does not gate releases. |
 | Honest known gaps | States openly that a model can launder an injection into clean prose | Partly covered. [security-model.md](security-model.md#11-what-hive-does-not-do-yet) lists gaps; the paraphrase limit now sits there too. |
 
 Not relevant to Hive: token minification, an OAuth server, the Matrix
@@ -57,8 +57,9 @@ Each item is small enough for its own issue.
 5. **MCP tool pinning.** Hash every tool definition an agent's MCP servers
    offer. Hold a new or changed one until an operator approves it. This
    needs a design issue first.
-6. **Deny memory.** Optionally refuse, for a short time, more text from a
-   source whose text was withheld at high or critical.
+6. **Deny memory.** [Source memory](ioscan.md#source-memory) already keeps a
+   flagged source on the strict path. Optionally go further and refuse, for
+   a short time, all text from it. Keep the flags across a restart.
 
 ## What scanning cannot fix
 

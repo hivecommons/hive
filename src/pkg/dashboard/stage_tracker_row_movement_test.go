@@ -47,7 +47,7 @@ func TestStageTrackerRowMovementWiring(t *testing.T) {
 		// render path: the view signature suppresses filter/sort/page changes
 		`var _stageTrackerViewSig = '';`,
 		`const viewSig = stageTrackerViewSignature(f, _stageTrackerGroup);`,
-		`const viewChanged = _stageTrackerViewSig !== '' && _stageTrackerViewSig !== viewSig;`,
+		`const viewChanged = _stageTrackerViewSig !== '' && _stageTrackerViewSig !== viewSig && !pagedByData;`,
 		`const rowOpts = { effect, hidden: document.hidden, suppress: viewChanged, reduced: stageTrackerReducedMotion() };`,
 		`const rec = stageTrackerReconcile(el, rows, rowOpts);`,
 		`stageTrackerReconcile(el, [], rowOpts);`,

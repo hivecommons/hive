@@ -163,8 +163,8 @@
        setup) open from the page itself and their stacking intent is correct. */
     .cred-dialog-overlay { z-index: 10001; }
     .gh-auth-modal { padding: var(--sp-9); max-width: 420px; width: 90%; text-align: center; }
-    .gh-auth-modal h3 { margin: var(--sp-0) var(--sp-0) var(--sp-4); font-size: var(--fs-lg); font-weight: 700; color: var(--text); }
-    .gh-auth-modal p { color: var(--muted); font-size: 0.85rem; margin: var(--sp-2) var(--sp-0); }
+    .gh-auth-modal h3 { margin: var(--sp-0) var(--sp-0) var(--sp-4); }
+    .gh-auth-modal p { color: var(--muted); margin: var(--sp-2) var(--sp-0); }
     .gh-auth-modal .device-code { font-family: var(--font-mono); font-size: var(--fs-3xl); font-weight: 800; color: var(--green); letter-spacing: 4px; padding: var(--sp-6); background: var(--green-bg); border-radius: 8px; margin: var(--sp-6) var(--sp-0); user-select: all; }
     .gh-auth-modal .gh-verify-link { display: inline-block; margin: var(--sp-5) var(--sp-0); padding: var(--sp-4) var(--sp-7); background: var(--green); color: var(--bg); text-decoration: none; border-radius: var(--r); font-weight: 600; }
     .gh-auth-modal .gh-verify-link:hover { background: color-mix(in srgb, var(--green) 85%, #fff); }
@@ -175,8 +175,8 @@
     .claude-auth-btn:hover { background: #f59e0b; }
     .claude-auth-status { font-size: 0.8rem; color: var(--muted); }
     .claude-auth-status.logged-in { color: var(--green); font-weight: 600; }
-    .gh-setup-modal h3 { margin: var(--sp-0) var(--sp-0) var(--sp-6); font-size: var(--fs-lg); font-weight: 700; color: var(--text); text-align: center; }
-    .gh-setup-modal p { color: var(--muted); font-size: 0.85rem; margin: var(--sp-4) var(--sp-0); line-height: 1.5; }
+    .gh-setup-modal h3 { margin: var(--sp-0) var(--sp-0) var(--sp-6); text-align: center; }
+    .gh-setup-modal p { color: var(--muted); margin: var(--sp-4) var(--sp-0); line-height: 1.5; }
     .gh-setup-modal .setup-option { background: var(--bg); border: 2px solid var(--line); border-radius: 8px; padding: var(--sp-6); margin: var(--sp-5) var(--sp-0); cursor: pointer; transition: border-color 0.15s; }
     .gh-setup-modal .setup-option:hover { border-color: var(--green); }
     .gh-setup-modal .setup-option h4 { margin: var(--sp-0) var(--sp-0) var(--sp-3); font-size: 0.95rem; color: var(--text); }

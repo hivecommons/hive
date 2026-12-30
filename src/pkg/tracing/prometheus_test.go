@@ -22,7 +22,8 @@ func scrape(t *testing.T, hiveID string) string {
 }
 
 // recordRequests records two requests on a hub-shaped pair of instruments,
-// plus one count on an instrument /metrics must not expose.
+// one tunnel failure and one hijacked connection on the counters /metrics
+// must also expose (#28530), plus one count on an instrument it must not.
 func recordRequests(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
@@ -36,6 +37,14 @@ func recordRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tunnelFailures, err := m.Int64Counter("hub.tunnel.failures", metric.WithDescription("Failures."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	connections, err := m.Int64Counter("hub.connections", metric.WithDescription("Connections."))
+	if err != nil {
+		t.Fatal(err)
+	}
 	other, err := m.Int64Counter("github.requests")
 	if err != nil {
 		t.Fatal(err)
@@ -46,10 +55,16 @@ func recordRequests(t *testing.T) {
 		requests.Add(ctx, 1, attrs)
 		duration.Record(ctx, d, attrs)
 	}
+	tunnelFailures.Add(ctx, 2, metric.WithAttributes(attribute.String("reason", "tunnel_offline")))
+	connections.Add(ctx, 1, metric.WithAttributes(attribute.String("method", "GET"),
+		attribute.String("route", "GET /api/tunnel")))
 	other.Add(ctx, 1, metric.WithAttributes(attribute.String("caller", "unbounded")))
 }
 
-const wantExposition = `# HELP hive_hub_request_duration_seconds Latency.
+const wantExposition = `# HELP hive_hub_connections_total Connections.
+# TYPE hive_hub_connections_total counter
+hive_hub_connections_total{hive_id="h1",method="GET",route="GET /api/tunnel"} 1
+# HELP hive_hub_request_duration_seconds Latency.
 # TYPE hive_hub_request_duration_seconds histogram
 hive_hub_request_duration_seconds_bucket{hive_id="h1",method="GET",route="GET /a\"b\\c",status_class="5xx",le="0.1"} 1
 hive_hub_request_duration_seconds_bucket{hive_id="h1",method="GET",route="GET /a\"b\\c",status_class="5xx",le="1"} 2
@@ -59,6 +74,9 @@ hive_hub_request_duration_seconds_count{hive_id="h1",method="GET",route="GET /a\
 # HELP hive_hub_requests_total Requests.
 # TYPE hive_hub_requests_total counter
 hive_hub_requests_total{hive_id="h1",method="GET",route="GET /a\"b\\c",status_class="5xx"} 2
+# HELP hive_hub_tunnel_failures_total Failures.
+# TYPE hive_hub_tunnel_failures_total counter
+hive_hub_tunnel_failures_total{hive_id="h1",reason="tunnel_offline"} 2
 `
 
 // TestPrometheus_NoCollector is the default deployment of #28204: metrics on,

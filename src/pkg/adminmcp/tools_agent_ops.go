@@ -44,6 +44,7 @@ func DefaultWriteOps() []WriteOp {
 	ops = append(ops, reviewSettingsWriteOps()...)
 	ops = append(ops, scannerSettingsWriteOps()...)
 	ops = append(ops, sessionsPublishWriteOps()...)
+	ops = append(ops, foragerLaunchWriteOps()...)
 	ops = append(ops, effectiveModelsOp{})
 	ops = append(ops, contributorQueueWriteOps()...)
 	ops = append(ops, clankerWriteOps()...)
@@ -55,6 +56,7 @@ func DefaultWriteOps() []WriteOp {
 	ops = append(ops, skinsWriteOps()...)
 	ops = append(ops, hiveRestartOp{}, hiveUpgradeOp{})
 	ops = append(ops, upgradePauseOp{}, upgradeResumeOp{})
+	ops = append(ops, feedbackReportOp{})
 	return append(ops, governorWriteOps()...)
 }
 

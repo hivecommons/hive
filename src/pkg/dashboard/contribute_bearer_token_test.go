@@ -99,3 +99,17 @@ func TestContributePageGivesVLLMKeyAsBearerToken(t *testing.T) {
 		t.Error("the vLLM choice gives the key as ANTHROPIC_API_KEY, which vLLM does not read")
 	}
 }
+
+func TestContributeHivePassesCopilotTokenOnlyToCopilotContainer(t *testing.T) {
+	script := bearerJustfilePart(t, "      PROVIDER_ENV_ARGS=()\n", "      # contributor.env has already been sourced") +
+		"\nprintf '%s\\n' \"${PROVIDER_ENV_ARGS[@]-}\"\n"
+	for backend, want := range map[string]bool{"copilot": true, "claude": false} {
+		out := bearerBash(t, script, "BACKEND="+backend, "COPILOT_GITHUB_TOKEN=made-up-copilot-token")
+		if got := strings.Contains(out, "COPILOT_GITHUB_TOKEN"); got != want {
+			t.Errorf("%s: COPILOT_GITHUB_TOKEN passed to the container = %t, want %t", backend, got, want)
+		}
+		if strings.Contains(out, "made-up-copilot-token") {
+			t.Errorf("%s: the token's value is in the runtime's arguments", backend)
+		}
+	}
+}

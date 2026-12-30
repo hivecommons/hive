@@ -227,6 +227,34 @@ type feedbackReportRequest struct {
 	Diagnostics        *feedbackDiagnostics      `json:"diagnostics,omitempty"`
 	ConsoleErrors      []feedbackConsoleError    `json:"console_errors,omitempty"`
 	FailedAPICalls     []feedbackFailedAPICall   `json:"failed_api_calls,omitempty"`
+	// CollectDiagnostics once asked the hive to fill the diagnostics itself.
+	// It is read only so requireShownFeedbackDiagnostics can refuse a request
+	// that still relies on it: the report endpoint never adds a value the
+	// request did not carry (#28867).
+	CollectDiagnostics bool `json:"collect_diagnostics,omitempty"`
+}
+
+// feedbackPrepareRequest is what POST /api/feedback/prepare accepts: the
+// form's fields without the browser-only ones (screenshots, console errors,
+// failed API calls).
+type feedbackPrepareRequest struct {
+	Title               string `json:"title"`
+	Description         string `json:"description"`
+	RequestType         string `json:"request_type"`
+	TargetRepo          string `json:"target_repo"`
+	IncludeDiagnostics  bool   `json:"include_diagnostics"`
+	IncludeProjectRepos bool   `json:"include_project_repos"`
+}
+
+// feedbackPrepareResponse is what POST /api/feedback/prepare returns.
+// Diagnostics is the exact object to show the person and, once they agree, to
+// send back to POST /api/feedback/report.
+type feedbackPrepareResponse struct {
+	OK             bool                 `json:"ok"`
+	PrefillURL     string               `json:"prefill_url"`
+	BundleMarkdown string               `json:"bundle_markdown"`
+	Diagnostics    *feedbackDiagnostics `json:"diagnostics,omitempty"`
+	Note           string               `json:"note"`
 }
 
 // feedbackReportResponse is what POST /api/feedback/report returns. Since the
@@ -264,18 +292,13 @@ func (s *Server) handleFeedbackReport(w http.ResponseWriter, r *http.Request) {
 		}
 		jsonError(w, msg, status)
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, feedbackMaxRequestBytes+1))
-	if err != nil {
-		reject("could not read request", http.StatusBadRequest, err)
-		return
-	}
-	if len(body) > feedbackMaxRequestBytes {
-		reject("request too large", http.StatusRequestEntityTooLarge, nil)
-		return
-	}
 	var req feedbackReportRequest
-	if err := json.Unmarshal(body, &req); err != nil {
-		reject("invalid JSON", http.StatusBadRequest, err)
+	if msg, status, err := decodeFeedbackBody(r, &req); msg != "" {
+		reject(msg, status, err)
+		return
+	}
+	if err := requireShownFeedbackDiagnostics(&req); err != nil {
+		reject(err.Error(), http.StatusBadRequest, err)
 		return
 	}
 	if err := validateFeedbackRequest(&req); err != nil {
@@ -308,6 +331,83 @@ func (s *Server) handleFeedbackReport(w http.ResponseWriter, r *http.Request) {
 	s.auditFromRequest(r, "feedback_submit", auditDetail("target", req.TargetRepo, "type", req.RequestType, "via", via), "")
 	resp := feedbackReportResponse{OK: true, PrefillURL: prefill, BundleURL: bundleURL, Warning: warning, BundleMarkdown: bundleMarkdown}
 	jsonResponse(w, resp)
+}
+
+// decodeFeedbackBody reads one size-capped JSON body into dst. On failure it
+// returns the message and status to refuse the request with.
+func decodeFeedbackBody(r *http.Request, dst any) (msg string, status int, err error) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, feedbackMaxRequestBytes+1))
+	if err != nil {
+		return "could not read request", http.StatusBadRequest, err
+	}
+	if len(body) > feedbackMaxRequestBytes {
+		return "request too large", http.StatusRequestEntityTooLarge, nil
+	}
+	if err := json.Unmarshal(body, dst); err != nil {
+		return "invalid JSON", http.StatusBadRequest, err
+	}
+	return "", 0, nil
+}
+
+// requireShownFeedbackDiagnostics is the consent rule of the report endpoint
+// (#28867): a stored bundle is public, so diagnostics go in only when the
+// request carries the values that were shown to the person. A flag with no
+// values is refused instead of being filled from the hive's state.
+func requireShownFeedbackDiagnostics(req *feedbackReportRequest) error {
+	if (req.IncludeDiagnostics || req.CollectDiagnostics) && !feedbackDiagnosticsHaveValues(req.Diagnostics) {
+		return errors.New("diagnostics are included only when the request carries the values the person was shown: call POST /api/feedback/prepare (admin MCP: feedback_report_prepare), show them its diagnostics object, then send that object as diagnostics; or set include_diagnostics to false and leave out collect_diagnostics")
+	}
+	req.CollectDiagnostics = false
+	return nil
+}
+
+// feedbackDiagnosticsHaveValues reports whether d carries any diagnostic
+// value. include_project_repos alone is an option, not a value.
+func feedbackDiagnosticsHaveValues(d *feedbackDiagnostics) bool {
+	if d == nil {
+		return false
+	}
+	values := *d
+	values.IncludeProjectRepos = false
+	return mustFeedbackJSON(values) != "{}"
+}
+
+// handleFeedbackPrepare serves POST /api/feedback/prepare: it builds the
+// report the form would, with the hive-side diagnostics, and returns it to the
+// caller. It stores nothing, relays nothing to the hub and creates no issue.
+func (s *Server) handleFeedbackPrepare(w http.ResponseWriter, r *http.Request) {
+	var in feedbackPrepareRequest
+	if msg, status, _ := decodeFeedbackBody(r, &in); msg != "" {
+		jsonError(w, msg, status)
+		return
+	}
+	req := feedbackReportRequest{
+		Title:              in.Title,
+		Description:        in.Description,
+		RequestType:        in.RequestType,
+		TargetRepo:         in.TargetRepo,
+		IncludeDiagnostics: in.IncludeDiagnostics,
+	}
+	if in.IncludeDiagnostics {
+		req.Diagnostics = s.collectHiveFeedbackDiagnostics(in.IncludeProjectRepos)
+	}
+	if err := validateFeedbackRequest(&req); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	sanitizeFeedbackRequest(&req)
+	ctx := s.feedbackAttributionContext(r, "")
+	req.Submitter = feedbackSubmitterIdentity{Name: ctx.SubmitterName, GitHubLogin: ctx.SubmitterLogin, Source: ctx.SubmitterSource}
+	req.HubName = ctx.HubName
+	req.HiveID = ctx.HiveID
+	markdown := buildFeedbackBundleReport(req)
+	jsonResponse(w, feedbackPrepareResponse{
+		OK:             true,
+		PrefillURL:     feedbackPrefillURL(req, "", markdown),
+		BundleMarkdown: markdown,
+		Diagnostics:    req.Diagnostics,
+		Note:           "Nothing was stored or sent and no issue was created. Show the person this report before they open prefill_url, which carries it to GitHub, or before you send diagnostics back to store a bundle.",
+	})
 }
 
 // storeFeedbackBundle persists the full diagnostic report (and screenshots) so
@@ -790,6 +890,51 @@ func feedbackRedact(s string) string {
 	s = feedbackKVPattern.ReplaceAllString(s, "$1=[REDACTED]")
 	return s
 }
+
+// collectHiveFeedbackDiagnostics builds the hive-side half of the feedback
+// diagnostics from the hive's own state (#28612): the fields the dashboard
+// form's browser collects — version, commit, release channel, ACMM level,
+// hive ID, hosted and hub-linked flags, and the agent list with backend,
+// model and state — read server-side so a caller with no browser (the admin
+// MCP) gets the same report context without typing it. Only
+// handleFeedbackPrepare calls it, and that hands the values back to the caller
+// to show the person; the report endpoint must never call it (#28867).
+// Browser-only fields (user agent, platform, language, screen and window
+// size, page) are left out, not invented. The values still pass the same
+// sanitizeFeedbackDiagnostics redaction and size limits as the form's.
+func (s *Server) collectHiveFeedbackDiagnostics(includeProjectRepos bool) *feedbackDiagnostics {
+	d := &feedbackDiagnostics{
+		Version:             versionShort,
+		Commit:              versionHash,
+		Channel:             currentReleaseChannel(),
+		IncludeProjectRepos: includeProjectRepos,
+	}
+	if s != nil && s.deps != nil && s.deps.Config != nil {
+		cfg := s.deps.Config
+		d.ACMMLevel = strconv.Itoa(detectACMMLevel(cfg))
+		d.HiveID = strings.TrimSpace(cfg.HiveID)
+		d.Hosted = s.hubProxied()
+		d.HubLinked = cfg.HubView().AutoUpgrade || cfg.HubView().NPSHubLinked()
+	}
+	if s != nil {
+		s.statusMu.RLock()
+		status := s.status
+		s.statusMu.RUnlock()
+		if status != nil {
+			d.AgentCount = len(status.Agents)
+			for _, a := range status.Agents {
+				entry := feedbackAgentDiagnostic{Name: a.Name, Backend: a.CLI, Model: a.Model, State: a.State}
+				if includeProjectRepos && s.deps != nil && s.deps.Config != nil {
+					entry.Repo = strings.Join(s.deps.Config.AgentRepoScope(a.Name), ", ")
+					entry.Org = strings.TrimSpace(s.deps.Config.Project.Org)
+				}
+				d.Agents = append(d.Agents, entry)
+			}
+		}
+	}
+	return d
+}
+
 func stripQuery(s string) string {
 	if i := strings.IndexAny(s, "?#"); i >= 0 {
 		return s[:i]

@@ -68,6 +68,17 @@ const (
 	// (a 20 s utterance is a few hundred), so hive refuses locally what
 	// Quorum would refuse anyway.
 	CompanionSegmentMaxChars = 2000
+	// CompanionSpeechPlayed and CompanionSpeechFailed are the two outcomes
+	// the companion reports for a spoken clip (quorum docs/contract.md,
+	// "Companion audio", steps 4-5): it played the clip into the call, or
+	// it could not and names why. Only a played report is success, so
+	// hive's spoken-else-chat fallback applies to every other outcome.
+	CompanionSpeechPlayed = "played"
+	CompanionSpeechFailed = "failed"
+	// CompanionSpeechReasonMaxChars is the longest reason kept from a
+	// speech report; it matches Quorum's SPEECH_REASON_MAX_CHARS, so hive
+	// truncates locally exactly where Quorum would.
+	CompanionSpeechReasonMaxChars = 200
 	// companionTitleMax bounds a companion meeting title.
 	companionTitleMax = 200
 	// companionNameMax bounds the app and host names.
@@ -199,6 +210,15 @@ type CompanionPage struct {
 	CancelSpeech *int64           `json:"cancel_speech,omitempty"`
 }
 
+// CompanionSpeechReport is Quorum's /companion/speech answer: Accepted is
+// false for an id that is not the clip in progress (already settled, timed
+// out or never fetched), which is not an error — the report simply matched
+// nothing left to settle.
+type CompanionSpeechReport struct {
+	ID       int64 `json:"id"`
+	Accepted bool  `json:"accepted"`
+}
+
 // ChunkGapError is an out-of-order chunk; Expected is the seq to send next.
 type ChunkGapError struct{ Expected int }
 
@@ -227,6 +247,13 @@ type CompanionQuorum interface {
 	// /companion/segments (QUORUM_COMPANION_TEXT_SEGMENTS). A Quorum with
 	// the feature off answers 404, which reads as ErrNotFound.
 	CompanionSegment(ctx context.Context, nativeID, channel string, seq int, seg CompanionTextSegment) (CompanionChunk, error)
+	// CompanionSpeech reports the companion's outcome of the spoken clip
+	// clipID to Quorum's /companion/speech: played settles the say it came
+	// from, failed (with a reason) makes that say answer
+	// platform_unavailable. Quorum answers 409 when the meeting is no
+	// longer live, 404 for an unknown meeting and 400 for a malformed
+	// report, mapped the same way the segments route maps them.
+	CompanionSpeech(ctx context.Context, nativeID string, clipID int64, status, reason string) (CompanionSpeechReport, error)
 }
 
 // IsCompanionChannel reports whether ch is a companion audio channel.
@@ -426,6 +453,42 @@ func (m *Manager) CompanionSegment(ctx context.Context, id, user string, asOwner
 	return cq.CompanionSegment(ctx, mt.NativeID, channel, seq, seg)
 }
 
+// CompanionSpeech relays the companion's report on spoken clip clipID to
+// Quorum's /companion/speech (hivecommons/hive#28571): after the replies
+// poll hands the window a speech clip and its play mode renders it (or
+// fails), the companion reports the outcome, because a companion say
+// settles only on that report — only a played report is success, so hive's
+// spoken-else-chat fallback applies to every other outcome. A clip the
+// companion's own barge-in trigger stopped is reported failed with reason
+// "barge_in" so that line settles too. Quorum's answer is relayed
+// unchanged: Accepted false means the id was not the clip in progress
+// (already settled, timed out or never fetched), which is not an error.
+func (m *Manager) CompanionSpeech(ctx context.Context, id, user string, asOwner bool, clipID int64, status, reason string) (CompanionSpeechReport, error) {
+	if clipID < 0 || (status != CompanionSpeechPlayed && status != CompanionSpeechFailed) {
+		return CompanionSpeechReport{}, fmt.Errorf("%w: id must be a non-negative integer and status played or failed", ErrInvalidRequest)
+	}
+	if reason != "" && status != CompanionSpeechFailed {
+		return CompanionSpeechReport{}, fmt.Errorf("%w: a reason is only valid with status failed", ErrInvalidRequest)
+	}
+	// Quorum keeps the first 200 characters of a reason, never refusing a
+	// longer one; truncate here so both sides record the same text.
+	if len(reason) > CompanionSpeechReasonMaxChars {
+		reason = reason[:CompanionSpeechReasonMaxChars]
+	}
+	mt, err := m.companionMeeting(id, user, asOwner)
+	if err != nil {
+		return CompanionSpeechReport{}, err
+	}
+	if mt.State != StateLive {
+		return CompanionSpeechReport{}, ErrNotLive
+	}
+	cq, err := m.companionQuorum()
+	if err != nil {
+		return CompanionSpeechReport{}, err
+	}
+	return cq.CompanionSpeech(ctx, mt.NativeID, clipID, status, reason)
+}
+
 // CompanionReplies returns Betty's lines for the companion window after
 // the cursor. A meeting that is no longer live answers its state, so the
 // window can close, and the lines Quorum still held when hive left (the
@@ -592,6 +655,35 @@ func (c *Client) CompanionOutbox(ctx context.Context, nativeID string, after int
 	var out CompanionPage
 	if err := json.Unmarshal(body, &out); err != nil {
 		return CompanionPage{}, fmt.Errorf("quorum companion/outbox: %w", err)
+	}
+	return out, nil
+}
+
+// CompanionSpeech posts the companion's report on one spoken clip to
+// Quorum's /companion/speech (quorum docs/contract.md, "Companion audio",
+// steps 4-5): ?id=N&status=played|failed[&reason=R]. Quorum answers 200
+// with accepted false for an id that is not the clip in progress, 409 when
+// the meeting is not live, 404 for an unknown meeting and 400 for a
+// malformed report.
+func (c *Client) CompanionSpeech(ctx context.Context, nativeID string, clipID int64, status, reason string) (CompanionSpeechReport, error) {
+	ep := c.current()
+	ctx, done := ep.bind(ctx)
+	defer done()
+	q := url.Values{"meeting_id": {nativeID}, "id": {strconv.FormatInt(clipID, 10)}, "status": {status}}
+	if reason != "" {
+		q.Set("reason", reason)
+	}
+	req, err := ep.newRequest(ctx, http.MethodPost, "/companion/speech?"+q.Encode(), nil)
+	if err != nil {
+		return CompanionSpeechReport{}, err
+	}
+	body, err := c.companionDo(req, "companion/speech")
+	if err != nil {
+		return CompanionSpeechReport{}, err
+	}
+	var out CompanionSpeechReport
+	if err := json.Unmarshal(body, &out); err != nil {
+		return CompanionSpeechReport{}, fmt.Errorf("quorum companion/speech: %w", err)
 	}
 	return out, nil
 }

@@ -72,7 +72,7 @@ summary: either `skipped: refresh-only head.` with the evidence, or
 **Post-merge backstop.** The skip only ever applies to `pull_request` runs.
 Every push to `v5` still runs the full multi-arch build: the `push` trigger
 matches every branch (`.github/workflows/docker.yml:4-15`), `v5` is in
-`LONG_LIVED` (`.github/workflows/docker.yml:157`), so `gate` decides
+`LONG_LIVED` (`.github/workflows/docker.yml:172`), so `gate` decides
 `push=true` and each `build-*` job runs on it (`.github/workflows/docker.yml:317`).
 A refresh-only PR that skipped its images is built again the moment it
 merges.

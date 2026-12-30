@@ -12,10 +12,12 @@ import (
 // Cross-repo verified close (hivecommons/crux#175).
 //
 // A Hive agent can file a finding in a repository that is a published copy of
-// a source-of-truth tree: hivecommons/crux is a synced copy of hive's
-// src/crux (src/docs/crux-publish.md). The fix then lands in the source
-// repository, merges there, and reaches the copy's default branch through its
-// sync. The agent verified that correctly, then refused to close, posting
+// a source-of-truth tree. hivecommons/crux was one, a synced copy of hive's
+// src/crux, until its mirror retired on 2026-12-14 (src/docs/crux-publish.md);
+// it carries no .hive-sync now and takes the ordinary same-repo path. For a
+// synced copy the fix lands in the source repository, merges there, and
+// reaches the copy's default branch through its sync. In hivecommons/crux#175
+// the agent verified that correctly, then refused to close, posting
 // "verified complete, closing left to a maintainer" nine times while
 // contradictory labels (has-open-pr, hive/partially-addressed, stage/stalled)
 // stayed on the issue.

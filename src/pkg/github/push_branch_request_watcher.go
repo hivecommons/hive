@@ -520,6 +520,10 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 		c.denyPushBranchRequest(path, req, fmt.Sprintf("branch %q is not a valid branch name for the push relay", req.Branch), nowFn)
 		return
 	}
+	if IsTrainPRBranch(branch) {
+		c.denyPushBranchRequest(path, req, TrainPRBranchPushRefusal(branch), nowFn)
+		return
+	}
 	if err := validatePushBranchDir(req.Dir, fileUID); err != nil {
 		c.denyPushBranchRequest(path, req, err.Error(), nowFn)
 		return

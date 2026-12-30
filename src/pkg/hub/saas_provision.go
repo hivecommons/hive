@@ -2098,7 +2098,7 @@ func authorizedUsersForHive(h *SaaSHive) string {
 		entries = append(entries, owner+":"+saasRoleOwner)
 		seen[strings.ToLower(owner)] = true
 	}
-	for _, u := range listAllSaaSUsers() {
+	for _, u := range listAllSaaSUsersCached() {
 		role, ok := u.Hives[h.ID]
 		if !ok {
 			continue
@@ -2837,7 +2837,7 @@ func deprovisionHive(h *SaaSHive, cluster *ClusterConfig, logger *slog.Logger) {
 	}
 
 	// Step 5: Remove hive from all user records (decrement quota).
-	for _, u := range listAllSaaSUsers() {
+	for _, u := range listAllSaaSUsersCached() {
 		if _, ok := u.Hives[hiveID]; ok {
 			delete(u.Hives, hiveID)
 			if err := saveSaaSUser(&u); err != nil {

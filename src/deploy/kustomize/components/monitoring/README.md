@@ -30,7 +30,7 @@ It provides:
   `kube_cronjob_status_last_successful_time` and
   `kube_pod_container_status_restarts_total` series rather than Hive's own
   `/metrics`. Without kube-state-metrics those seven alerts simply never fire;
-  the four `hive` group alerts are unaffected.
+  the seven `hive` group alerts are unaffected.
   `HiveClankerAutoscalerRestarting` additionally needs the
   [clanker autoscaler](../../../../docs/clanker-autoscaler.md) running in
   `hive-clankers` on the same cluster as this Prometheus.
@@ -94,7 +94,7 @@ a token, Hive fails closed and returns HTTP 403 Forbidden to any scraper.
 
 ## Alerts
 
-The component ships a `PrometheusRule` (`prometheusrule.yaml`) with eleven
+The component ships a `PrometheusRule` (`prometheusrule.yaml`) with fourteen
 alerts in three groups. The `hive` group uses only series Hive exports today;
 the `hive-unattended-jobs` group (#26069) uses standard kube-state-metrics
 series to turn the failed Jobs of the unattended CronJobs into alerts, and the
@@ -108,6 +108,9 @@ at the matching section below.
 | `HiveCostBurnHigh` | `increase(hive_estimated_cost_usd_total[1h])` is above the threshold | warning |
 | `HiveStageTransitionAnomalies` | `increase(hive_stage_transition_anomaly_total[30m]) > 0` | warning |
 | `HiveNotificationAuthRejected` | `hive_notification_auth_rejected == 1` for 5m | warning |
+| `HiveSSEEventsDropped` | `increase(hive_sse_events_dropped_total[30m]) > 0` | warning |
+| `HiveSSEStreamWriteErrors` | `increase(hive_sse_streams_ended_total{reason="write_error"}[30m]) > 0` | warning |
+| `HiveNotificationDeliveryFailures` | `increase(hive_notification_delivery_total{outcome=~"dropped\|queue_full"}[30m]) > 0` | warning |
 | `HiveBackupJobFailed` | a `hive-hub-backup-*` Job failed in the last hour | warning |
 | `HiveBackupStale` | `hive-hub-backup` last succeeded more than 26h ago | critical |
 | `HiveSurgeryWatchdogJobFailed` | a `hive-surgery-watchdog-*` Job failed in the last hour | critical |
@@ -168,6 +171,55 @@ and that the bot can still read the channel (see
 clears on the next poll that is not answered 401/403. Route it to a receiver that
 does not depend on the rejected bot. Only the Discord bot reports poll rejection:
 the Slack, Telegram and Matrix bots are not covered.
+
+### HiveSSEEventsDropped
+
+A subscriber to the contribute live-activity stream
+(`GET /api/contribute/events`) fell behind and the hive discarded events for
+it: its per-subscriber buffer was full, so until the dashboard reloaded, that
+client rendered stale queue data as current. The hive logs name each stream
+that fell behind (a WARN starting `subscriber fell behind; events discarded`
+with the count); `hive_sse_events_dropped_total` on `/metrics` is the running
+total. Occasional drops on a busy hive are benign — the client is told it is
+behind (a `gap` frame) and EventSource reconnects — but a hive that drops
+events steadily has subscribers that cannot keep up (slow clients, a wedged
+connection, a proxy buffering the stream despite `X-Accel-Buffering: no`).
+Check `hive_sse_subscribers` for a subscriber count that no longer matches
+real usage, and the hive logs for the same subscriber repeatedly falling
+behind. The counter is process-local and resets on restart; the alert reads
+`increase()` over 30 minutes, so a restart alone does not fire it.
+
+### HiveSSEStreamWriteErrors
+
+Contribute live-activity streams ended with a write error: the connection
+broke mid-stream (a client that went quiet without disconnecting, a proxy
+timeout, or a wedged connection the heartbeat exposed). Each end is logged at
+WARN (`[contribute-sse] stream ended`, `reason write_error`, with the
+duration) and counted in `hive_sse_streams_ended_total{reason="write_error"}`
+— a healthy hive exports that series at 0. The browser's EventSource
+reconnects on its own, so isolated write errors are routine; a hive whose
+streams keep ending this way never shows current data for long. If the ends
+cluster with short durations, suspect something between the client and the
+pod (proxy timeouts, load balancer idle limits); long durations followed by a
+burst suggest clients suspending (laptops sleeping, tabs backgrounded). The
+counter is process-local and resets on restart; the alert reads `increase()`
+over 30 minutes, so a restart alone does not fire it.
+
+### HiveNotificationDeliveryFailures
+
+Chat or notification messages were dropped for a reason other than an auth
+rejection (`HiveNotificationAuthRejected` covers that). The `outcome` label is
+`dropped` (the message exhausted its send retries or the transport refused it)
+or `queue_full` (the send queue was full at enqueue). Check the hive logs for the
+send warnings and the `notification_delivery` check on `/api/health/deep`, which
+also names the failing backend (see
+[notifications.md](../../../../docs/notifications.md#delivery-health)). The
+counter is process-local and resets on restart; the alert reads `increase()` over
+30 minutes, so a restart alone does not fire it. Route it to a receiver that does
+not depend on the failing chat channel. `poll_failed` is not alerted: it is
+visible only through the deep-health streak warning. `rate_limited` is not
+alerted either: the channel's own cooldown holds the message back (neither
+delivered nor rejected), and it does not count into the send-failure streak.
 
 ### HiveBackupJobFailed
 
@@ -295,8 +347,13 @@ alert to fire. CI runs it through `.github/workflows/prometheusrule-check.yml`.
 
 To see each alert fire on a kind cluster: scale the Deployment to 0 for
 `HiveMetricsDown`, patch the cost threshold to `> 0` for `HiveCostBurnHigh`,
-trigger a rejected transition for `HiveStageTransitionAnomalies`, and give the
-Discord bot a revoked token for `HiveNotificationAuthRejected`. For the
+trigger a rejected transition for `HiveStageTransitionAnomalies`, give the
+Discord bot a revoked token for `HiveNotificationAuthRejected`, suspend a
+`curl -N` subscriber of `/api/contribute/events` (SIGSTOP) and post
+contribute activity for `HiveSSEEventsDropped`, kill a subscriber
+mid-stream for `HiveSSEStreamWriteErrors`, and point the ntfy notification
+channel's `server` at an unreachable URL so a send fails and lands as
+`outcome="dropped"` for `HiveNotificationDeliveryFailures`. For the
 `hive-unattended-jobs` alerts (which need kube-state-metrics on the cluster):
 break the backup command for `HiveBackupJobFailed`, suspend a CronJob past its
 freshness threshold for `HiveBackupStale` / `HiveSurgeryWatchdogStale` /
@@ -324,10 +381,14 @@ Rows and the series they read (all exported by `/metrics` today):
 | PRs, reviews and rework | `hive_prs_by_model_total`, `hive_reviews_by_model_pair_total`, `hive_pr_rework_by_model` |
 | PR follow-ups | `hive_pr_followup_resumed_total`, `_deferred_total`, `_handoffs_total`, `_fallback_total`, `_skipped_total` |
 | Stage engine | `hive_stage_transition_anomaly_total`, `hive_stage_duplicate_pills_healed_total` |
+| Contribute SSE | `hive_sse_subscribers`, `hive_sse_events_dropped_total`, `hive_sse_streams_ended_total` |
 
 The cost panels are estimates (token counts times list price), not billed
 spend. The `hive_pr_followup_*` series appear only once the PR follow-up feature
-has written its counter file, so those panels stay empty until then.
+has written its counter file, so those panels stay empty until then. The
+`hive_sse_*` series are exported only by a hive serving the contribute
+dashboard (a metrics-only server without an SSE registry emits none), and
+their counters reset on restart.
 
 If your Grafana sidecar only watches its own namespace, set the sidecar's
 `searchNamespace` to include `hive` (or `ALL`).

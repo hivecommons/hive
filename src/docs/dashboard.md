@@ -127,7 +127,7 @@ The standalone Platform section is not part of the default dashboard layout. Its
 
 The light dashboard topbar keeps high-signal operational state only: project name, fleet controls, health, auth, and a compact ACMM autonomy chip such as `L5 · Semi-Autonomous`. The chip is display-only and navigates to the ACMM Eval section; changing levels remains in the existing ACMM dialog/sidebar controls.
 
-Build/version details live in the bottom-left sidebar chip. The collapsed chip shows the short SHA, release channel, and an orange `↑` marker only when an upgrade is available. Open the chip for the full commit link, channel/tracking state, compare/release-notes links, last upgrade status when reported, copy-version, and the manual upgrade action. On small screens the sidebar is reachable through the hamburger drawer, so the version menu remains available without returning the long version strip to the topbar. On phones (≤768px wide) the topbar drops the 🐛 feedback chip, which stays reachable from the drawer and the account (avatar) menu, and the ⚙ Settings chip while the account menu is shown, since it carries Settings too; on the narrowest phones (≤360px) Settings goes regardless. The Waiting on you chip shows only its dot and count (the words stay in its tooltip). If the right-hand chips still don't fit, for example while an upgrade and a provider warning both show, the strip scrolls sideways: it starts at the end, so Help and the account menu stay in view, and keeps that place as chips come and go until you swipe it.
+Build/version details live in the bottom-left sidebar chip. The collapsed chip shows the short SHA, release channel, and an orange `↑` marker only when an upgrade is available. Open the chip for the full commit link, channel/tracking state, compare/release-notes links, last upgrade status when reported, copy-version, and the manual upgrade action. On small screens the sidebar is reachable through the hamburger drawer, so the version menu remains available without returning the long version strip to the topbar. On phones (the phone tier: below 640px wide, or a coarse pointer below 820px) the topbar drops the 🐛 feedback chip, which stays reachable from the drawer and the account (avatar) menu, and the ⚙ Settings chip while the account menu is shown, since it carries Settings too; on the narrowest phones (≤360px) Settings goes regardless. The Waiting on you chip shows only its dot and count (the words stay in its tooltip). If the right-hand chips still don't fit, for example while an upgrade and a provider warning both show, the strip scrolls sideways: it starts at the end, so Help and the account menu stay in view, and keeps that place as chips come and go until you swipe it.
 
 ### System alert banners
 
@@ -272,6 +272,14 @@ Heights stay between 160px and 6000px. They are browser-local, stored per sectio
 
 There is one box and one bar per section. The section itself is the scroll box (`#<section id>`, for example `#activity-monitor-section`), so a menu or popover that must not be clipped by it is attached to the page body and positioned from the viewport. The box is the only scroll box in its section: the lists inside it — the Projects inbox list and the pill columns in its cards, the Review queue panel and the pipeline columns, the Advisory journeys list — grow to what they hold and scroll with the section, never in a fixed-height box of their own. A wheel or finger that reaches the end of a box carries on into the page, in both directions, so a section never traps the scroll at its edge.
 
+A background refresh never moves you inside a box ([#28434](https://github.com/hivecommons/hive/issues/28434)).
+At the top you stay at the top, and what is new appears there.
+Anywhere else the first row or card on screen stays where it is, and the box is scrolled by exactly what changed above it, a notice over the box included ([#28759](https://github.com/hivecommons/hive/issues/28759)).
+Near the end of a page of the activity monitor's list, the page keeps the same number of rows below you, so its end and the pager stay too; it can then hold a few rows more or fewer than the page size.
+An update that arrives while you are scrolling, or while a row menu, a text selection or a note is open in the list, is drawn as soon as you are done, or after 30 seconds.
+If the hive answers with a short or empty list, as it can while it starts, your page and place come back with the rows for up to two minutes, unless you scroll, change page or change a filter or the view first.
+Only your own click, key or scroll moves the list.
+
 **Audit log** also keeps its own resizable table inside its section, with its own saved height, see [Audit Log](#audit-log).
 
 ## One section at a time
@@ -392,6 +400,14 @@ The block hides again while that panel is on screen. It flies out of the big
 gauges into the corner when they leave the screen and simply fades out on the
 way back; with reduced motion turned on it just appears and disappears. It
 uses the same readings as the Overview gauge and makes no requests of its own.
+
+If the block is in the way, move it or fold it away. Drag it anywhere in the
+window below the navbar with the mouse or a finger, or focus its dotted handle
+and use the arrow keys; double-click the handle (or press Enter on it) to put it
+back in the corner. The arrow on its right side folds it into a slim tab on the
+right edge of the window, whose dot takes the colour of the provider with the
+least remaining; the tab opens it again. This browser remembers both choices,
+and data refreshes do not change them.
 
 ### Signed-in accounts
 
@@ -998,7 +1014,7 @@ possible security override, privilege escalation or codebase damage, and Hive
 will not merge it until a maintainer reviews it and removes the label. Trusted
 authors normally get a sentinel comment rather than the label, so their PRs are
 usually not red. The label name reaches the page through `/api/role`
-(`sentinel_label`, every role); until it is known no row is drawn red. Repository cards also show a labelled auto-merge switch: it is effectively off below L6, switching the hive to L6 turns it on for every active repo, and owners may toggle individual repos afterward.
+(`sentinel_label`, every role); until it is known no row is drawn red. Repository cards also show a labelled auto-merge switch: it is effectively off below the L6 level in force for the repository, switching the hive to L6 turns it on for every active repo except one held below L6 with `project.repo_policies[].acmm_level` ([#28676](https://github.com/hivecommons/hive/issues/28676)), and owners may toggle individual repos afterward.
 
 Actionable issue pills are grouped client-side for display only; enumeration,
 holds, filters, ranking, and agent kick behaviour are unchanged. Bands are
@@ -1146,12 +1162,13 @@ An item is your turn only when no agent lane will move it at the repository's
 current autonomy level without a human action. The decision accounts for the
 repository's effective ACMM level (the hive level, lowered by a
 repository-policy override), whether agent-filed proposals need acknowledgment
-(the self-authorization hold, resolved at the hive-wide level), the sources of
-any hold, reporter trust, which parking label an issue carries, whether an
-issue Hive verified as done could not be closed, and whether the adjudicator
-lane has already passed on a pull request. It reads only the status snapshot,
-so it never calls GitHub, and it never changes how Hive admits, routes, claims,
-reviews, merges or closes anything: it only decides what the dashboard shows.
+(the self-authorization hold, resolved at the repository's level in force),
+the sources of any hold, reporter trust, which parking label an issue carries,
+whether an issue Hive verified as done could not be closed, and whether the
+adjudicator lane has already passed on a pull request. It reads only the
+status snapshot, so it never calls GitHub, and it never changes how Hive
+admits, routes, claims, reviews, merges or closes anything: it only decides
+what the dashboard shows.
 
 **Verbs.** Exactly one of: `DECIDE` (parked for a decision), `STEER` (parked
 for direction), `SPEC` (parked until it has a spec), `REVIEW` (a person must
@@ -1780,7 +1797,7 @@ Hive-wide controls, under **Clanker-requested PRs**:
 - **Action for unapproved PRs**: `park` (the default: label, hold and one notice), `close` (one close notice, then close) or `report` (no change on GitHub; a `clanker_requested_would_close` audit entry).
 - **Approved tiers**: one checkbox per contributor trust tier for `clanker_requested_approved_tiers`. Unconfigured, `trusted`, `merger` and `advisor` are checked. A tier approves an author only with a verified GitHub login and never when the contributor is revoked.
 - **Approved accounts**: add a GitHub login and the dashboard looks up its account ID (`POST /api/clanker-requested/accounts/resolve`, owner only; an unknown login returns `404` and is not added). Each entry shows the login and the ID, and is matched on the ID, so it survives a rename.
-- **Close notice** and **Park notice** textareas (max 4000 bytes; empty uses the built-in wording) with the `{linked_issues}`, `{relay_setup_url}` and `{contribute_url}` placeholders. `{contribute_url}` renders a link to this hive's contributor page (`dashboard.public_url`, else `hub.dashboard_url`, plus `/contribute`); a line that carries it is left out when neither is set. **Preview** renders the notice with an example linked issue, the relay link and the addendum through `POST /api/clanker-requested/notice/preview` and posts nothing to GitHub. **Reset** restores the built-in wording.
+- **Close notice** and **Park notice** textareas (max 4000 bytes; empty uses the built-in wording) with the `{linked_issues}`, `{relay_setup_url}` and `{contribute_url}` placeholders. `{contribute_url}` renders a link to this hive's contributor page (`dashboard.public_url`, else `hub.dashboard_url`, plus `/contribute`); a line that carries it is left out when neither is set. **Preview** renders the notice for both cases the built-in wording splits on — a PR that links an example issue and one that links none — with the relay link and the addendum through `POST /api/clanker-requested/notice/preview`, and posts nothing to GitHub. **Reset** restores the built-in wording.
 
 Association approval (the trusted associations and trusted logins above in the same block) always applies, and PRs from the hive's App and identities, from GitHub bot accounts and through the relay are always exempt; no control removes them.
 

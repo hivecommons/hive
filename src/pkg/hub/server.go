@@ -28,6 +28,7 @@ import (
 
 	"github.com/hivecommons/crux"
 	"github.com/hivecommons/crux/openrouter"
+	"github.com/hivecommons/hive/pkg/atomicfile"
 	"github.com/hivecommons/hive/pkg/auth"
 	"github.com/hivecommons/hive/pkg/dashboard/webstatic"
 	"github.com/hivecommons/hive/pkg/delegation"
@@ -2017,6 +2018,10 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	s.mux.HandleFunc("GET /api/docs", s.serveStatic("static/api-docs.html"))
 	s.mux.HandleFunc("GET /tokens.css", s.serveStatic("static/tokens.css"))
 	s.mux.HandleFunc("GET /components.css", s.serveStatic("static/components.css"))
+	// Shared GA4 loader every hub page links instead of its own gtag
+	// snippet (#28537): it fails closed on Global Privacy Control / Do Not
+	// Track and only loads gtag.js when HIVE_HUB_GA4_MEASUREMENT_ID is set.
+	s.mux.HandleFunc("GET /analytics.js", s.handleAnalyticsJS)
 	// Hub skin engine (RFC #22969, S-32/S-45): the built-in skin catalogue
 	// and compiled skin CSS the My Hives dashboard links, plus the /skins
 	// redirect to the marketplace storefront in hivecommons/docs.
@@ -4925,11 +4930,9 @@ func (s *HubServer) handleFleetStats(w http.ResponseWriter, r *http.Request) {
 // window would reload the pre-delete registry from disk and the deleted hive
 // would reappear in "My Hives" — the in-memory removal alone is not durable.
 // Deletion is rare and user-initiated, so paying the write cost inline is fine.
-func (s *HubServer) removeRegistryEntry(id, by string) {
-	// The hive is going away, so its uncollectible-upgrade de-dup entry must go
-	// with it. An uncollectible hive is by definition never armed, so this is
-	// the ONLY path that can ever retire its entry (see forgetUncollectibleUpgrade).
-	s.forgetUncollectibleUpgrade(id)
+//
+// It reports whether the registry held the hive.
+func (s *HubServer) removeRegistryEntry(id, by string) bool {
 	s.mu.Lock()
 	removed := false
 	for i, h := range s.registry.Hives {
@@ -4939,13 +4942,10 @@ func (s *HubServer) removeRegistryEntry(id, by string) {
 			break
 		}
 	}
-	// Memory-only activity digests must not outlive the hive (#16002). Forgotten
-	// under s.mu so a heartbeat (which records under s.mu too) cannot slip a
-	// digest in between the removal and the purge (#16010).
-	s.activity.forget(id)
+	s.forgetHive(id)
 	s.mu.Unlock()
 	if !removed {
-		return
+		return false
 	}
 	if err := s.saveRegistryNow(); err != nil {
 		// The in-memory removal already happened, so the listing is correct for
@@ -4955,6 +4955,7 @@ func (s *HubServer) removeRegistryEntry(id, by string) {
 		s.requestSave()
 	}
 	s.logger.Info("audit: registry entry removed", "id", id, "by", by)
+	return true
 }
 
 // regPath returns this server's registry file path: the per-instance field
@@ -4971,8 +4972,10 @@ func (s *HubServer) regPath() string {
 	return registryPath
 }
 
-// saveRegistryNow marshals and writes the registry to disk immediately, via a
-// temp file plus atomic rename so a crash mid-write cannot truncate it.
+// saveRegistryNow marshals and writes the registry to disk immediately,
+// through pkg/atomicfile so a crash mid-write cannot truncate it and two
+// concurrent saves (the debounced save loop racing a synchronous handler
+// flush) cannot rename each other's temp file away (#16629, #17862).
 func (s *HubServer) saveRegistryNow() error {
 	s.mu.RLock()
 	data, err := json.MarshalIndent(s.registry, "", "  ")
@@ -4980,13 +4983,8 @@ func (s *HubServer) saveRegistryNow() error {
 	if err != nil {
 		return fmt.Errorf("marshal hub registry: %w", err)
 	}
-	path := s.regPath()
-	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
+	if err := atomicfile.WriteFile(s.regPath(), data, 0o644); err != nil {
 		return fmt.Errorf("write hub registry: %w", err)
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return fmt.Errorf("rename hub registry: %w", err)
 	}
 	return nil
 }
@@ -4997,29 +4995,7 @@ func (s *HubServer) handleRegistryDelete(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	id := r.PathValue("id")
-	s.forgetUncollectibleUpgrade(id)
-	s.mu.Lock()
-	removed := false
-	for i, h := range s.registry.Hives {
-		if h.ID == id {
-			s.registry.Hives = append(s.registry.Hives[:i], s.registry.Hives[i+1:]...)
-			removed = true
-			break
-		}
-	}
-	// Memory-only activity digests must not outlive the hive (#16002). Forgotten
-	// under s.mu so a heartbeat (which records under s.mu too) cannot slip a
-	// digest in between the removal and the purge (#16010).
-	s.activity.forget(id)
-	s.mu.Unlock()
-	if removed {
-		// Synchronous flush for the same durability reason as removeRegistryEntry.
-		if err := s.saveRegistryNow(); err != nil {
-			s.logger.Error("admin registry removal persist failed", "id", id, "error", err)
-			s.requestSave()
-		}
-		s.logger.Info("audit: admin removed registry entry", "id", id, "admin", primaryHubAdmin())
-	}
+	removed := s.removeRegistryEntry(id, primaryHubAdmin())
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"removed": removed, "id": id})
 }
@@ -5097,6 +5073,7 @@ func (s *HubServer) handleHubVersion(w http.ResponseWriter, r *http.Request) {
 func (s *HubServer) markStaleHives() []offlineSweepEvent {
 	now := time.Now()
 	var offline []offlineSweepEvent
+	var evicted []string
 	kept := s.registry.Hives[:0]
 	for i := range s.registry.Hives {
 		if s.registry.Hives[i].LastHeartbeat == "" {
@@ -5113,6 +5090,7 @@ func (s *HubServer) markStaleHives() []offlineSweepEvent {
 		age := now.Sub(t)
 		if age > staleRemoveAge {
 			s.logger.Info("removing stale hive", "id", s.registry.Hives[i].ID, "last_heartbeat", s.registry.Hives[i].LastHeartbeat)
+			evicted = append(evicted, s.registry.Hives[i].ID)
 			continue
 		}
 		wasOnline := s.registry.Hives[i].Online
@@ -5123,6 +5101,10 @@ func (s *HubServer) markStaleHives() []offlineSweepEvent {
 		kept = append(kept, s.registry.Hives[i])
 	}
 	s.registry.Hives = kept
+	// After the row drop: forgetHive reads the remaining rows.
+	for _, id := range evicted {
+		s.forgetHive(id)
+	}
 	return offline
 }
 
@@ -5515,10 +5497,20 @@ func (s *HubServer) StopSaveLoop() {
 }
 
 func (s *HubServer) findContributeHive() *RegistryEntry {
+	// Snapshot the candidates under the read lock and release it before the
+	// SSRF guard: isPrivateURL resolves DNS, which can block for seconds, and
+	// holding s.mu across it stalls every registry writer on the public
+	// contribute endpoints (#28662).
 	s.mu.RLock()
-	defer s.mu.RUnlock()
+	var candidates []RegistryEntry
 	for _, h := range s.registry.Hives {
-		if h.Online && h.IsPublic && h.DashboardURL != "" && !isPrivateURL(context.Background(), h.DashboardURL) && h.Owner != "" {
+		if h.Online && h.IsPublic && h.DashboardURL != "" && h.Owner != "" {
+			candidates = append(candidates, h)
+		}
+	}
+	s.mu.RUnlock()
+	for _, h := range candidates {
+		if !isPrivateURL(context.Background(), h.DashboardURL) {
 			cp := h
 			return &cp
 		}

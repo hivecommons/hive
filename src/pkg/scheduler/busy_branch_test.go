@@ -340,3 +340,23 @@ func TestRedPRFixSectionCarriesCreditRepairForHivePRsOnly(t *testing.T) {
 		}
 	}
 }
+
+// The same repair starts for the check of a repository that runs the shared
+// workflow, with the command that needs no script in that repository.
+func TestRedPRFixSectionCarriesCreditRepairForEachCheckName(t *testing.T) {
+	orig := ciFailingPath
+	ciFailingPath = filepath.Join(t.TempDir(), "ci-failing.json")
+	t.Cleanup(func() { ciFailingPath = orig })
+	for _, check := range []string{github.SquashSignoffCheck, github.AICreditCheck} {
+		for _, app := range []bool{true, false} {
+			data := fmt.Sprintf(`{"ci_failing":[{"number":7,"repo":"test-org/hive","title":"t","author":"a","app_authored":%v,"base_ref":"main","reachable_action":"push","failing_checks":[%q]}]}`, app, check)
+			if err := os.WriteFile(ciFailingPath, []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out := newScheduler().redPRFixSection("scanner")
+			if !strings.Contains(out, "#7 ") || strings.Contains(out, github.AICreditRepairNote(check, "origin", "main")) != app {
+				t.Errorf("%s, opened by the hive = %v: repair present must be %v:\n%s", check, app, app, out)
+			}
+		}
+	}
+}

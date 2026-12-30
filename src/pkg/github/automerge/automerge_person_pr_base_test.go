@@ -2,10 +2,10 @@ package automerge
 
 import (
 	"bytes"
-	"log/slog"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"

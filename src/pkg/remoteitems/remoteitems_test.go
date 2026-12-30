@@ -128,8 +128,8 @@ func TestRun_TracksMarkedOwnItemsOnly(t *testing.T) {
 	forge.items["hivecommons/docs"] = []RemoteItem{
 		{Repo: "hivecommons/docs", Number: 7, Title: "Findings", Body: "Assessment findings" + marker, URL: "https://github.com/hivecommons/docs/issues/7", Author: owner, CreatedAt: t0},
 		{Repo: "hivecommons/docs", Number: 8, IsPR: true, Body: "Fix headings\n\n---\n🐝 **Hive Agent**: `Docs Assessor` | **SHA:** `abc`", Author: owner, CreatedAt: t0},
-		{Repo: "hivecommons/docs", Number: 9, Body: "I filed this by hand", Author: owner, CreatedAt: t0},                          // no marker
-		{Repo: "hivecommons/docs", Number: 10, Body: "someone else's" + marker, Author: "other", CreatedAt: t0},                    // not ours
+		{Repo: "hivecommons/docs", Number: 9, Body: "I filed this by hand", Author: owner, CreatedAt: t0},                           // no marker
+		{Repo: "hivecommons/docs", Number: 10, Body: "someone else's" + marker, Author: "other", CreatedAt: t0},                     // not ours
 		{Repo: "hivecommons/docs", Number: 11, Body: "marker, unknown agent\n\n-- hive: agent=ghost", Author: owner, CreatedAt: t0}, // unknown agent
 	}
 	p, store := testPoller(t, forge)

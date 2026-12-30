@@ -301,6 +301,27 @@ Use these only for recurring token-only one-liners; component recipes remain pre
   `--vendor-google` aliases.
 - Behavior hooks stay in `data-*`; classes describe appearance.
 
+### Dialogs: one title, one close control, one type scale
+
+The dialog recipe is in `components.css` under "dialogs". A new dialog uses it
+and sets no font size, colour or close button of its own.
+
+| Part | Class | Type |
+| --- | --- | --- |
+| Title | `.config-title` (header bar) or `.hive-dialog-title` | `--fs-lg`, 700, `--text` |
+| Close control | `.config-close` with `aria-label`, `&times;` | `--fs-2xl`, muted |
+| Section heading | `h3` | `--fs-md`, 700, `--text` |
+| Heading below it | `h4` | `--fs-base`, 700, `--text` |
+| Body text | `.hive-dialog-body`, `p` | `--fs-base` |
+| Help under a field | `.config-help`, `.muted-xs`, `.muted-note` | `--fs-sm`, muted |
+| Buttons | `.hive-dialog-buttons` | Right-aligned: Cancel first, main action last |
+
+Escape closes every dialog: add the overlay to `hiveDismissTopOverlay`
+(`js/config-dialog.js`) — including the Skin Coach, which is registered there
+like every other overlay. `dialog_style.test.js` checks the title and
+close-control rules and the Escape registry; the heading, help-text and body
+sizes and the button order are review-enforced, not test-enforced.
+
 ### Long-content modals: `.modal-scroll` and the mobile sheet
 
 Any modal body that can run longer than the viewport (release notes / *What
@@ -339,7 +360,7 @@ the floor applies automatically. `dashboard-mobile-shots.mjs` asserts it at
 
 ### Phone tap targets: `--tap-target-touch`
 
-`--tap-target` (40px) sizes icon-only controls on desktop and the 768px tier.
+`--tap-target` (40px) sizes icon-only controls on desktop and the phone tier.
 Phone tiers that must meet the Apple HIG / WCAG 2.5.5 coarse-pointer floor
 remap it for their subtree to `--tap-target-touch` (44px, `base.css`) rather
 than hard-coding sizes: the activity monitor does this in the
@@ -464,7 +485,9 @@ and tablets. It loads `src/pkg/dashboard/static/index.html` in headless Chrome
 and 768×1024@2, plus the landscape phone viewports 844×390@3, 932×430@3,
 667×375@2 and 740×360@3, in light and dark themes, and screenshots the
 collapsed page, each section expanded, Settings, Knowledge Sources and the
-terminal dialog. Landscape phones are wider than the 768px phone breakpoint, so
+terminal dialog. Landscape phones are matched by their height and orientation
+rather than the phone tier's width arms — 844×390 and 932×430 sit past the
+coarse-pointer 820px edge, while 667×375 and 740×360 stay under it — so
 `index.html` carries a separate
 `(max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)`
 tier for them (full-width topbar with notch insets, one-row topbar, full-screen
@@ -478,7 +501,10 @@ node src/scripts/dashboard-mobile-shots.mjs --viewport 390x844 --theme dark   # 
 
 `overflow-report.json` lists findings (`viewport`, `theme`, `state`, `selector`,
 `bbox`, `kind`): `scroll-overflow`, `past-viewport`, `clipped-text` and
-`ellipsis-free-space`. The tool always exits 0 unless the harness itself fails.
+`ellipsis-free-space`. These findings are reported only. The tool exits 1 when the
+harness fails or one of its checks does: overlapping top-bar chips, the labels
+dialog, the one-section layout, the activity and preparation layouts, or a
+refresh that moves the reader (`refresh-scroll.json`).
 The non-blocking `Dashboard Mobile Shots` workflow runs it on dashboard PRs and
 uploads the screenshots and report as the `dashboard-mobile-shots` artifact.
 

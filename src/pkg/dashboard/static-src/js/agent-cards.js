@@ -508,7 +508,7 @@
        is surfaced verbatim rather than as a generic failure. */
     async function submitLoginCode(agentName) {
       if (!agentName) return;
-      const code = await hivePrompt({title: 'Submit login code', label: `Paste the authorization code for "${agentName}".\n\nIt is sent to the server and typed into the agent's terminal, so the browser terminal cannot corrupt it.`});
+      const code = await hivePrompt({title: `Sign in to ${agentName}`, confirmLabel: 'Send code', label: `Paste the authorization code for "${agentName}".\n\nHive types it into the agent's terminal for you.`});
       if (code === null) return;
       if (!code.trim()) { showToast('No code entered', 'error'); return; }
       try {

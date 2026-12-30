@@ -179,10 +179,11 @@ func personPRHeadRefusalText(branch string, number int, login string) string {
 
 // StackedOnPersonPRRefusal reports whether merging pr (or enabling
 // auto-merge on it) would write onto a person's PR branch: its base is the
-// head of a PR a person opened without merge-method/merge. A base that is
-// the repository's default branch needs no lookup. The same-author
-// exemption of PersonPRHeadRefusal applies only when sameAuthorOK is set;
-// a merge a lane asked for is refused whoever opened the stacked PR.
+// head of a PR a person opened without merge-method/merge, or a merge
+// train's own branch. A base that is the repository's default branch needs
+// no lookup. The same-author exemption of PersonPRHeadRefusal applies only
+// when sameAuthorOK is set; a merge a lane asked for is refused whoever
+// opened the stacked PR.
 func (c *Client) StackedOnPersonPRRefusal(ctx context.Context, owner, repo string, pr *gh.PullRequest, sameAuthorOK bool) (string, error) {
 	return stackedOnPersonPRCheck(c, ctx, owner, repo, pr, sameAuthorOK)
 }
@@ -194,6 +195,15 @@ func (c *Client) stackedOnPersonPRLookup(ctx context.Context, owner, repo string
 	base := strings.TrimSpace(pr.GetBase().GetRef())
 	if base == "" {
 		return "", fmt.Errorf("person's-PR check: #%d in %s/%s has no base branch", pr.GetNumber(), owner, repo)
+	}
+	// A merge onto a merge train's own branch closes the train, whoever
+	// opened the pull request stacked on it (hivecommons/hive#28351). The
+	// egress proxy refuses the same merge from a pod
+	// (laneStackedMergeRefusal); the merge relay and the automerge engine
+	// run here, in the control plane, and a train branch is never the
+	// default branch the lookup below would excuse.
+	if IsTrainPRBranch(base) {
+		return TrainBranchMergeRefusal(pr.GetNumber(), base), nil
 	}
 	// The base lives in the PR's base repository, which is owner/repo for
 	// every PR the hive merges; read it from the PR when it is there.

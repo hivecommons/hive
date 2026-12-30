@@ -2143,6 +2143,48 @@ func (p *relayLaunchPlan) chownStages(ctx context.Context, owner string, dirs []
 	return err
 }
 
+// relayLocaltimePath is the host's time zone link; tests replace it.
+var relayLocaltimePath = "/etc/localtime"
+
+// relayHostTimeZone resolves the zone name the container gets as TZ, as the
+// Justfile's HOST_TZ does (#25504): a TZ the person set wins, else the zone
+// /etc/localtime links to. A name that is not a plain zone name, or a host
+// whose zone cannot be found, gives "" and the container keeps its default.
+func relayHostTimeZone(set string) string {
+	tz := set
+	if tz == "" {
+		// Like the Justfile's `-L` test plus `readlink -f`: follow the link
+		// chain by hand so a link whose final component is missing still
+		// yields its zone name.
+		if fi, err := os.Lstat(relayLocaltimePath); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			target := relayLocaltimePath
+			for i := 0; i < 40; i++ {
+				next, err := os.Readlink(target)
+				if err != nil {
+					break
+				}
+				if !filepath.IsAbs(next) {
+					next = filepath.Join(filepath.Dir(target), next)
+				}
+				target = next
+			}
+			if _, after, ok := strings.Cut(target, "/zoneinfo/"); ok {
+				tz = after
+			}
+		}
+	}
+	tz = strings.TrimPrefix(tz, ":")
+	if tz == "" || strings.HasPrefix(tz, "/") || strings.Contains(tz, "..") {
+		return ""
+	}
+	for _, r := range tz {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_+/-", r)) {
+			return ""
+		}
+	}
+	return tz
+}
+
 // containerEnvArgs builds the -e arguments for the contributor container,
 // mirroring the Justfile's list and order: hub and backend, the instance
 // state args (the relay's status, PID record, audit and token cache live in
@@ -2198,6 +2240,11 @@ func (p *relayLaunchPlan) containerEnvArgs(ctx context.Context, stage *relayBack
 			// for claude: there it would replace the contributor's own sign-in.
 			providerNames = append([]string{"ANTHROPIC_AUTH_TOKEN"}, relayProviderEnvNames...)
 		}
+		if p.backend == "copilot" {
+			// The sign-in a review sandbox keeps (GH_TOKEN and GITHUB_TOKEN are
+			// removed from it). Only the copilot backend gets it (#28687).
+			providerNames = append([]string{"COPILOT_GITHUB_TOKEN"}, providerNames...)
+		}
 	}
 	for _, name := range providerNames {
 		if env.value(name) != "" {
@@ -2209,6 +2256,9 @@ func (p *relayLaunchPlan) containerEnvArgs(ctx context.Context, stage *relayBack
 	}
 	if v := env.value("AGENT_REASONING_EFFORT"); v != "" {
 		args = append(args, "-e=AGENT_REASONING_EFFORT="+v)
+	}
+	if tz := relayHostTimeZone(env.value("TZ")); tz != "" {
+		args = append(args, "-e=TZ="+tz)
 	}
 	for _, name := range relayLaunchEnvNames {
 		if v := env.value(name); v != "" {

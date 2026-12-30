@@ -96,7 +96,7 @@ const (
 	// the Adopt decision does; it is never implied by an Approve.
 	repoItemDecisionReauthor = "re-author"
 	// model-reply records one of the human-gate replies the repository's
-	// bound workflow model declares for the issue's current state
+	// bound workflow model declares for the item's current state
 	// (hivecommons/hive#17620, RFC phase 4): the verb rides in Reply and is
 	// recorded as `/hive <verb>`; the model's mapped label, if any, is
 	// applied. Refused on unbound repositories.
@@ -353,8 +353,13 @@ func repoItemDecisionResultWith(repoFull string, number int, itemType, decision,
 		}
 	case repoItemDecisionModelReply:
 		out.Action = rowActionDirected
-		out.Outcome = "Workflow reply recorded as `/hive " + strings.TrimSuffix(strings.TrimSpace(comment), ".") + "`; parking labels lifted, `" + label + "` applied."
-		out.Next = "The hive applies the label the model maps to this reply, if any, and carries on; nothing is merged."
+		if itemType == "pr" {
+			out.Outcome = "Workflow reply recorded as `/hive " + strings.TrimSuffix(strings.TrimSpace(comment), ".") + "` on the pull request."
+			out.Next = "The hive applies the label the model maps to this reply, if any, and carries on; nothing is merged."
+		} else {
+			out.Outcome = "Workflow reply recorded as `/hive " + strings.TrimSuffix(strings.TrimSpace(comment), ".") + "`; parking labels lifted, `" + label + "` applied."
+			out.Next = "The hive applies the label the model maps to this reply, if any, and carries on; nothing is merged."
+		}
 	case repoItemDecisionDirection:
 		out.Action = rowActionDirected
 		out.Outcome = "Direction recorded as `/hive decision`: " + strings.TrimSuffix(strings.TrimSpace(comment), ".") + "."
@@ -413,8 +418,13 @@ func repoItemDecisionResultWith(repoFull string, number int, itemType, decision,
 
 // repoItemDirectionStatusRecorded is the response status of a direction
 // recorded on an issue that was not parked: no park lifted, so it is not
-// "unparked".
-const repoItemDirectionStatusRecorded = "direction-recorded"
+// "unparked". repoItemModelReplyStatusRecorded is the same for a workflow
+// model reply recorded on a pull request: a PR is not a parked issue, so
+// the reply is recorded where the item sits and nothing was un-parked.
+const (
+	repoItemDirectionStatusRecorded  = "direction-recorded"
+	repoItemModelReplyStatusRecorded = "model-reply-recorded"
+)
 
 // handleUnparkedIssueDirection records a direction on an open issue that
 // carries no parking label (github.Client.RecordOperatorIssueDirection). The
@@ -731,10 +741,6 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 			jsonError(w, "a model reply needs the verb", http.StatusBadRequest)
 			return
 		}
-		if itemType == "pr" {
-			jsonError(w, "model replies are recorded on issues only", http.StatusBadRequest)
-			return
-		}
 		profile := s.workflowProfileForRepo(repoFull)
 		if profile == nil {
 			jsonError(w, "repository is not bound to a workflow model", http.StatusConflict)
@@ -748,16 +754,23 @@ func (s *Server) handleRepoItemDecision(w http.ResponseWriter, r *http.Request) 
 		case errors.Is(err, ghpkg.ErrIssueNotParked):
 			jsonError(w, "issue is not waiting on a decision", http.StatusConflict)
 			return
-		case errors.Is(err, ghpkg.ErrDecisionTargetIsPR):
-			jsonError(w, "this is a pull request; model replies are recorded on issues only", http.StatusBadRequest)
+		case errors.Is(err, ghpkg.ErrDirectionIssueClosed):
+			jsonError(w, "the pull request is closed, so no reply is recorded on it", http.StatusConflict)
 			return
 		case err != nil:
 			jsonError(w, err.Error(), http.StatusBadGateway)
 			return
 		}
 		s.audit.LogRecord(user, auditRepoItemDecisionModelReply, auditDetail("repo", repoFull, "number", numStr, "workflow", profile.Name+"@"+profile.Version, "reply", verb, "decision", event.Decision), "", repoFull, number)
-		jsonResponse(w, repoItemDecisionResponse{OK: true, Repo: repoFull, Number: number, Decision: decision, Status: "unparked", Label: ghpkg.HumanAckLabel,
-			Result: repoItemDecisionResult(repoFull, number, itemType, decision, event.Decision, "", ghpkg.HumanAckLabel, nil)})
+		// A pull request is not a parked issue: the reply is recorded where
+		// the item sits (hivecommons/hive#28667), so nothing was un-parked
+		// and no ack label was applied.
+		status, label := "unparked", ghpkg.HumanAckLabel
+		if itemType == "pr" {
+			status, label = repoItemModelReplyStatusRecorded, ""
+		}
+		jsonResponse(w, repoItemDecisionResponse{OK: true, Repo: repoFull, Number: number, Decision: decision, Status: status, Label: label,
+			Result: repoItemDecisionResult(repoFull, number, itemType, decision, event.Decision, "", label, nil)})
 	case repoItemDecisionReleaseFiledForHelp:
 		s.handleRepoItemReleaseFiledForHelp(ctx, w, repoFull, number, itemType, user, comment, body.Issue)
 	case repoItemDecisionGiveBackToAgents:

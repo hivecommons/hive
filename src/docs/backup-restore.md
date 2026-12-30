@@ -60,6 +60,8 @@ Use `hive-backup run -local FILE` to save an encrypted archive with hub file gap
 
 Object storage keeps separate histories for full fleet backups (`hive-hub-fleet-backup-`), backups with spoke collection failures (`hive-hub-partial-backup-`), and intentional hub-only backups (`hive-hub-only-backup-`). Each history retains up to `HIVE_BACKUP_RETENTION` archives. Archives from earlier versions remain available until that many newer full fleet backups exist. `hive-backup list` shows all histories and older archives. `hive-backup verify` checks the newest archive and reports recorded collection gaps.
 
+A run killed mid-publish (job deadline, out-of-memory kill) can leave its `hive-hub-staging-` object behind; the next run that reaches the upload step deletes staging objects more than 12 hours old, and `hive-backup list` shows any that remain, marked as staging.
+
 ### The `HIVE_BACKUP_KEY` escrow gate
 
 `HIVE_BACKUP_KEY` is required and must be an AES-256 key, 64 hex characters (deliberately independent of `/data/saas/hmac.key`, which is itself backup payload — deriving the backup key from it would make the archive undecryptable in exactly the disaster it exists for). It has **no default**: an unset key aborts the run rather than writing plaintext.
@@ -285,7 +287,7 @@ Points worth knowing before you run it:
    | different `hive-id` | different | **refuses**; `-force` overrides |
    | has a `hive-id` | no `hive-id` | **refuses** — nothing proves the archive is for this hive; `-force` overrides |
 
-   A refusal is a no-op: the destination is left byte-for-byte as it was, and no GitHub App key is written. Observed:
+   A refusal writes no config and no GitHub App key, but it is not quite a no-op: before the identity check, `restore` removes any `.hive-restore-*` staging directories inside the destination that an earlier, killed restore left behind — they hold that archive's decrypted GitHub App keys, so even a refused run cleans them. A `-dry-run` skips that sweep too and writes nothing. Each restore also holds an exclusive lock on the destination directory for its whole run, so the sweep never touches a staging directory a live restore is using. A second `restore` (or `-dry-run`) into the same destination while one is running refuses at once with `another restore into <dir> is already running; wait for it to finish, then retry (nothing was changed)`; wait for the first to finish (or stop it) and run it again. The lock is released when the process exits, so a killed restore never blocks the next one. On NFSv3 volumes `flock` is not dependable, so do not run two restores into one volume there. Observed:
 
    ```
    $ hive-backup restore -file archive.tar.gz.enc -dest ./target-other

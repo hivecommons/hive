@@ -117,6 +117,9 @@ type DerivationMode string
 const (
 	DerivationBuiltin DerivationMode = "builtin"
 	DerivationRules   DerivationMode = "rules"
+	// derivationStopped is a bound workflow that cannot be used
+	// (StoppedProfile). No model declares it: the compiler refuses it.
+	derivationStopped DerivationMode = "stopped"
 )
 
 // Derivation is how the engine maps facts to a state.

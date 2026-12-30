@@ -267,7 +267,7 @@ jobs:
           git config user.name "hive-release[bot]"
           git config user.email "hive-release@hive.kubestellar.io"
           git checkout -B "$HEAD_BRANCH"
-          git add src/Dockerfile src/Dockerfile.contributor src/deploy/ci-runners/Dockerfile src/pkg/config/dockerfile_contributor_test.go src/deploy/pi/package.json src/deploy/pi/package-lock.json
+          git add src/Dockerfile src/Dockerfile.contributor src/deploy/ci-runners/Dockerfile src/pkg/config/dockerfile_contributor_test.go src/deploy/pi/package.json src/deploy/pi/package-lock.json bin/hive.sh
           {
             echo "🌱 images: bump ${CLI} ${OLD} -> ${NEW}"
             echo

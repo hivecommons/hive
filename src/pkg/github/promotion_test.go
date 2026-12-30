@@ -343,6 +343,43 @@ func TestVerifyPromotionRequiresPullRequestOnlySource(t *testing.T) {
 	}
 }
 
+// The workflow-file fence's promotion exemption needs more than a
+// pull-request-only source: the source's protection must require at least
+// one approving review, or a workflow edit could land on the source with
+// nobody approving it and the promotion would carry it through the fence
+// (hivecommons/hive#28621). Zero approvals and an unreadable protection
+// both keep the fence; the note names which case applied.
+func TestPromotionCarriesOnlySourceRequiresAnApprovingSource(t *testing.T) {
+	prRule := func(approvals int) map[string]any {
+		return map[string]any{"type": "pull_request", "ruleset_source_type": "Repository", "ruleset_source": "o/r", "ruleset_id": 7, "parameters": map[string]any{"required_approving_review_count": approvals, "dismiss_stale_reviews_on_push": false, "require_code_owner_review": false, "require_last_push_approval": false, "required_review_thread_resolution": false}}
+	}
+	classic := func(approvals int) map[string]any {
+		return map[string]any{"required_pull_request_reviews": map[string]any{"required_approving_review_count": approvals}, "allow_force_pushes": map[string]any{"enabled": false}}
+	}
+	for _, tc := range []struct {
+		name      string
+		gh        *promotionGitHub
+		exempt    bool
+		wantNote  string
+		wantErr   bool
+		rulesHits int
+	}{
+		{name: "classic protection requiring one approval", gh: &promotionGitHub{tip: "tip1", tree: "tree1", protection: classic(1)}, exempt: true, wantNote: "the source branch main requires 1 approving review(s) (branch-protection)"},
+		{name: "classic protection requiring zero approvals", gh: &promotionGitHub{tip: "tip1", tree: "tree1", protection: classic(0)}, wantNote: "the source branch main requires no approving review (branch-protection)"},
+		{name: "ruleset requiring one approval", gh: &promotionGitHub{tip: "tip1", tree: "tree1", protectionCode: http.StatusForbidden, rules: []map[string]any{prRule(1)}}, exempt: true, wantNote: "the source branch main requires 1 approving review(s) (ruleset)", rulesHits: 1},
+		{name: "ruleset requiring zero approvals", gh: &promotionGitHub{tip: "tip1", tree: "tree1", protectionCode: http.StatusForbidden, rules: []map[string]any{prRule(0)}}, wantNote: "the source branch main requires no approving review (ruleset)", rulesHits: 1},
+		{name: "protection unreadable", gh: &promotionGitHub{tip: "tip1", tree: "tree1", protectionCode: http.StatusForbidden, rulesCode: http.StatusInternalServerError}, wantErr: true, rulesHits: 1},
+		{name: "source takes direct pushes", gh: &promotionGitHub{tip: "tip1", tree: "tree1", unprotected: true}, rulesHits: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exempt, note, err := PromotionCarriesOnlySource(context.Background(), promotionClient(t, tc.gh), "o", "r", promotionPR("tip1"), promotionRules()[0], []string{".github/workflows/build.yml"})
+			if exempt != tc.exempt || (err != nil) != tc.wantErr || note != tc.wantNote || tc.gh.rulesHits != tc.rulesHits {
+				t.Fatalf("exempt = %v, note = %q, err = %v, rules reads %d; want exempt=%v note=%q err=%v rules reads %d", exempt, note, err, tc.gh.rulesHits, tc.exempt, tc.wantNote, tc.wantErr, tc.rulesHits)
+			}
+		})
+	}
+}
+
 func promotionMergeCommit(tree string, parents ...string) map[string]any {
 	ps := []map[string]any{}
 	for _, p := range parents {

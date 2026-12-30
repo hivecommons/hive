@@ -222,15 +222,15 @@ func TestStageTrackerNewState(t *testing.T) {
 	}
 
 	notNew := map[string]StageTrackerItem{
-		"stage":    {Kind: "issue", Stage: 10},
-		"linked":   {Kind: "issue", LinkedPR: 15223},
-		"links":    {Kind: "issue", LinkedPRs: []StageTrackerLinkedPR{{Number: 15223}}},
-		"hold":     {Kind: "issue", Stage: 0, Hold: &StageTrackerHold{By: "pat"}, Modifiers: []string{modHold}},
+		"stage":  {Kind: "issue", Stage: 10},
+		"linked": {Kind: "issue", LinkedPR: 15223},
+		"links":  {Kind: "issue", LinkedPRs: []StageTrackerLinkedPR{{Number: 15223}}},
+		"hold":   {Kind: "issue", Stage: 0, Hold: &StageTrackerHold{By: "pat"}, Modifiers: []string{modHold}},
 		// A held PR is never "waiting for the stage-label pass": the hold is
 		// why it is not staged, and the row says so in the hold's own words
 		// (the blocker note names who set it) rather than promising a pass
 		// that deliberately skips it (hivecommons/hive#25848).
-		"hold pr": {Kind: "pr", Stage: 0, Hold: &StageTrackerHold{By: "pat", Source: "label"}, Modifiers: []string{modHold}},
+		"hold pr":  {Kind: "pr", Stage: 0, Hold: &StageTrackerHold{By: "pat", Source: "label"}, Modifiers: []string{modHold}},
 		"blocked":  {Kind: "issue", Stage: 0, BlockedOn: []string{"#1"}, Modifiers: []string{modBlocked}},
 		"draft":    {Kind: "pr", Stage: 0, Modifiers: []string{modDraft}},
 		"filtered": {Kind: "issue", Stage: 0, Bucket: "filtered"},

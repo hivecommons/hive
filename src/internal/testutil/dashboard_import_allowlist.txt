@@ -39,7 +39,17 @@ github.com/hivecommons/crux/forgejwt
 github.com/hivecommons/crux/kubejob
 github.com/hivecommons/crux/logread
 github.com/hivecommons/crux/logscrub
+# metricscache: the metrics collector writes the agent metrics cache through the
+# shared cross-module schema constants (path, keys, default target) the Crux
+# agent runtime reads its coverage kick preamble from, so neither side can
+# drift from the other (hivecommons/hive#28450).
+github.com/hivecommons/crux/metricscache
 github.com/hivecommons/crux/paneclass
+# proxy: the Evidence panel reads the durable write counters from the writer's
+# own WriteCountersPath instead of a private copy of the path, so moving the
+# file cannot leave the reader pointing at a stale location
+# (hivecommons/hive#28450).
+github.com/hivecommons/crux/proxy
 github.com/hivecommons/crux/sandbox
 github.com/hivecommons/crux/skillreg
 github.com/hivecommons/crux/taskmcp
@@ -57,6 +67,11 @@ github.com/hivecommons/hive/pkg/advisory
 github.com/hivecommons/hive/pkg/agentaudit
 # apphealth: the App permission preflight (#22441) uses the same table-driven requirement set and settings-URL builder the App health classifiers use, so the banner and the 412 remedy cannot drift; a leaf importing only config and github.
 github.com/hivecommons/hive/pkg/apphealth
+# appkey: the GitHub config save handler writes an App private key to the
+# resolver's own DefaultDataKeyPath instead of a bare copy of the path, so
+# moving the default cannot leave the dashboard writing a key the resolver
+# stops reading (hivecommons/hive#28450).
+github.com/hivecommons/hive/pkg/appkey
 github.com/hivecommons/hive/pkg/askai
 # atomicfile: the merged ledger persists through the one shared stdlib-only temp-file + fsync + rename write instead of its own drifted copy (hivecommons/hive#20136).
 github.com/hivecommons/hive/pkg/askpolicy
@@ -138,6 +153,11 @@ github.com/hivecommons/hive/pkg/hubbackup
 # /api/inbox* wrap the inbox service; no existing seam covers it.
 github.com/hivecommons/hive/pkg/inbox
 github.com/hivecommons/hive/pkg/inferencehealth
+# intent: the Evidence panel reads the durable intent counters from the
+# writer's own CountersPath instead of a private copy of the path, so moving
+# the file cannot leave the reader pointing at a stale location
+# (hivecommons/hive#28450).
+github.com/hivecommons/hive/pkg/intent
 github.com/hivecommons/hive/pkg/ioscan
 # pkg/keystore: every secret VALUE the dashboard writes to the data volume
 # (LiteLLM, Bob, gateway and backup keys, the Copilot login, the NPS relay

@@ -13,20 +13,30 @@ Usage: src/scripts/check-docs-citations.py [--fix] [docs-dir]
        (default docs-dir: src/docs)
 
 Generic docs citations verify existence/range, plus a lightweight content
-anchor when the citing line names a backticked symbol near the citation.
+anchor when the citing line names a backticked symbol near the citation: after
+it with a cue word (`where`, `contains`, ...), or directly before it as in
+"`Foo` are in `pkg/x.go:10-20`" / "`Foo` (`pkg/x.go:10-20`)".
 
 --fix first delegates api-reference.md and api-reference/*.md to check-api-reference-citations.sh
 --fix (route-registration aware), then re-anchors drifted generic citations by
-Go declaration (#14713). A drifted citation is rewritten only when all of these
-hold, otherwise it is left untouched and still reported as DRIFT:
-  - the cited file is a .go file;
-  - the citing line carries at least one backticked symbol anchor;
-  - the FIRST anchor names exactly one top-level declaration in that file
-    (`func X(`, `func (recv) X(`, `type X`, `const X`, `var X`);
-  - every anchor appears inside that declaration's span.
-The new range starts at the declaration and ends at the first line by which
-every anchor has appeared, so it always verifies clean under the checker and a
-second --fix run is a no-op. --fix exits non-zero while any drift remains.
+their backticked symbol anchors (#14713). A drifted citation is rewritten only
+when the cited file is a .go file, the citing line carries at least one
+backticked symbol anchor, and one of these places it:
+  - Declaration: the FIRST anchor names exactly one top-level declaration in
+    that file (`func X(`, `func (recv) X(`, `type X`, `const X`, `var X`), and
+    every anchor appears inside that declaration's span. The new range starts
+    at the declaration and ends at the first line by which every anchor has
+    appeared.
+  - Struct field: the only anchor is a bare name with no top-level declaration,
+    and exactly one line declares it as a struct field. The new range is that
+    line.
+  - Qualified name or call: the only anchor is one such as `w.fleet` or
+    `r.fleet.Restart(ctx, name)`, its last name has no top-level declaration,
+    and exactly one line contains the anchor as written, outside a comment. The
+    new range is that line.
+Anything else is left untouched and still reported as DRIFT. A rewritten
+citation always verifies clean under the checker, so a second --fix run is a
+no-op. --fix exits non-zero while any drift remains.
 """
 from __future__ import annotations
 
@@ -56,6 +66,12 @@ CITATION_RE = re.compile(
 FENCE_RE = re.compile(r"^\s*(```|~~~)")
 BACKTICK_RE = re.compile(r"`([^`\n]+)`")
 ANCHOR_SLACK_LINES = 2
+# A backticked symbol that introduces the citation, e.g.
+# ``Foo` are in `pkg/x.go:10-20``, ``Foo` (`pkg/x.go:10-20`)`` (#28471).
+LEADING_ANCHOR_RE = re.compile(
+    r"`([^`\n]+)`\s*(?:\(|(?:is|are|lives|live|defined|declared|implemented)?\s*(?:in|at|from|by)\s+(?:the\s+)?)\s*$",
+    re.IGNORECASE,
+)
 ANCHOR_CUE_RE = re.compile(r"\b(descending|looping\s+until|where|contains?|containing|shows?)\b", re.IGNORECASE)
 
 
@@ -68,6 +84,7 @@ class Citation:
     line: str
     match_end: int
     spec_start: int = -1
+    match_start: int = -1
 
 
 def parse_line_spec(spec: str) -> list[tuple[int, int]]:
@@ -120,7 +137,50 @@ def is_symbol_anchor(text: str) -> bool:
     return bool(re.search(r"[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*\s*:", token))
 
 
-def citation_anchors(line: str, match_end: int) -> list[str]:
+# `Foo`, `Foo(ctx)`, `pkg.Foo`, `Recv.Method`: a code symbol, optionally
+# qualified, optionally with a call's argument list.
+CODE_SYMBOL_RE = re.compile(r"((?:[A-Za-z_]\w*\.)*)([A-Za-z_]\w*)(?:\([^()]*\))?")
+
+
+def is_code_symbol(token: str) -> bool:
+    """True for a source identifier; False for header/value literals and config keys.
+
+    An all-lowercase dotted name (`runs.triage.enabled`) is a YAML path. Source
+    never spells it that way, so its absence from the range proves nothing.
+    """
+    match = CODE_SYMBOL_RE.fullmatch(token)
+    if not match:
+        return False
+    return not (match.group(1) and "(" not in token and token == token.lower())
+
+
+def anchor_in(anchor: str, text: str) -> bool:
+    """Whether text names anchor, literally or by its unqualified identifier.
+
+    Go declares `Runner.Step` as `func (r *Runner) Step(`, so a qualified or
+    call-form anchor also matches on the bare name as a whole word.
+    """
+    if anchor in text:
+        return True
+    match = CODE_SYMBOL_RE.fullmatch(anchor)
+    return bool(match and re.search(r"\b" + match.group(2) + r"\b", text))
+
+
+def leading_anchor(line: str, match_start: int) -> list[str]:
+    """Symbol directly introducing the citation (symbol-before-cite form)."""
+    if match_start < 0:
+        return []
+    before = line[:match_start]
+    if before.endswith("`"):
+        before = before[:-1]
+    match = LEADING_ANCHOR_RE.search(before[-160:])
+    if not match:
+        return []
+    token = match.group(1).strip()
+    return [token] if is_code_symbol(token) else []
+
+
+def citation_anchors(line: str, match_end: int, match_start: int = -1) -> list[str]:
     # Support explicit explanatory anchors that follow the citation, e.g.
     # ``path/to/file.go:10-20`, where `SymbolName` appears``. Requiring a cue
     # word keeps older prose with many unrelated backticks in range-only mode.
@@ -129,7 +189,7 @@ def citation_anchors(line: str, match_end: int) -> list[str]:
         after = after[1:]
     after = after[:240]
     if not ANCHOR_CUE_RE.search(after):
-        return []
+        return leading_anchor(line, match_start)
 
     anchors: list[str] = []
     for match in BACKTICK_RE.finditer(after):
@@ -221,7 +281,7 @@ def iter_citations(docs_dir: Path) -> list[Citation]:
                     cited_path = match.group(1)
                     if is_probably_repo_local(cited_path):
                         citations.append(
-                            Citation(doc, line_no, cited_path, match.group(2), line, match.end(), match.start(2))
+                            Citation(doc, line_no, cited_path, match.group(2), line, match.end(), match.start(2), match.start())
                         )
     return citations
 
@@ -275,6 +335,18 @@ def go_declaration_spans(lines: list[str], name: str) -> list[tuple[int, int]]:
     return spans
 
 
+def lone_anchor_line(lines: list[str], anchor: str, name: str) -> int | None:
+    """1-based line of the only struct field (bare name) or literal occurrence
+    outside a comment (qualified name or call), or None if there is not exactly one."""
+    if anchor == name:
+        # gofmt indents the fields of a top-level struct by exactly one tab.
+        field_re = re.compile(r"^\t(?:\w+,\s*)*" + re.escape(name) + r"(?:,\s*\w+)*\s+[\w*\[(]")
+        hits = [n for n, line in enumerate(lines, 1) if field_re.match(line)]
+    else:
+        hits = [n for n, line in enumerate(lines, 1) if anchor in strip_go_line_comment(line)]
+    return hits[0] if len(hits) == 1 else None
+
+
 def reanchor_go_citation(target: Path, anchors: list[str]) -> tuple[str | None, str]:
     """Compute a replacement line spec for a drifted citation, or explain why not."""
     if target.suffix != ".go":
@@ -287,6 +359,11 @@ def reanchor_go_citation(target: Path, anchors: list[str]) -> tuple[str | None, 
     with target.open("r", encoding="utf-8", errors="ignore") as fh:
         lines = fh.readlines()
     spans = go_declaration_spans(lines, name)
+    if not spans and len(anchors) == 1:
+        lone = lone_anchor_line(lines, anchors[0].strip(), name)
+        if lone is not None:
+            return f"{lone}", ""
+        return None, f"no top-level declaration of {name}, and no single line declares or contains {anchors[0]}"
     if len(spans) != 1:
         return None, f"found {len(spans)} top-level declarations of {name}, need exactly 1"
     start, end = spans[0]
@@ -294,7 +371,7 @@ def reanchor_go_citation(target: Path, anchors: list[str]) -> tuple[str | None, 
         return None, f"cannot find the end of the {name} declaration"
     new_end = start
     for anchor in anchors:
-        hit = next((n for n in range(start, end + 1) if anchor in lines[n - 1]), None)
+        hit = next((n for n in range(start, end + 1) if anchor_in(anchor, lines[n - 1])), None)
         if hit is None:
             return None, f"anchor {anchor} is not inside the {name} declaration ({start}-{end})"
         new_end = max(new_end, hit)
@@ -366,10 +443,10 @@ def verify_citations(
             drifted.append((citation, target))
             continue
 
-        anchors = citation_anchors(citation.line, citation.match_end)
+        anchors = citation_anchors(citation.line, citation.match_end, citation.match_start)
         if anchors:
             window = source_line_window(target, ranges)
-            if not any(anchor in window for anchor in anchors):
+            if not any(anchor_in(anchor, window) for anchor in anchors):
                 rel_target = target.relative_to(repo_root) if target.is_relative_to(repo_root) else target
                 if report:
                     print(
@@ -390,7 +467,7 @@ def verify_citations(
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Verify repo-local file:line citations in src/docs Markdown.")
     parser.add_argument("docs_dir", nargs="?", default=None)
-    parser.add_argument("--fix", action="store_true", help="rewrite drifted citations that can be re-anchored safely (api-reference.md routes, Go declarations)")
+    parser.add_argument("--fix", action="store_true", help="rewrite drifted citations that can be re-anchored safely (api-reference.md routes; Go declarations; a struct field, qualified name or call that exactly one line matches)")
     args = parser.parse_args(argv)
 
     script_dir = Path(__file__).resolve().parent
@@ -412,7 +489,7 @@ def main(argv: list[str]) -> int:
         rewrites: list[tuple[Citation, str]] = []
         for citation, target in drifted:
             display_doc = citation.doc.relative_to(repo_root) if citation.doc.is_relative_to(repo_root) else citation.doc
-            new_spec, reason = reanchor_go_citation(target, citation_anchors(citation.line, citation.match_end))
+            new_spec, reason = reanchor_go_citation(target, citation_anchors(citation.line, citation.match_end, citation.match_start))
             if new_spec is None or new_spec == citation.line_spec:
                 print(
                     f"UNRESOLVED {display_doc}:{citation.line_no} {citation.cited_path}:{citation.line_spec} "

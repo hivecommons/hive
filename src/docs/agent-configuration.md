@@ -1482,6 +1482,8 @@ governor:
     interval_s: 14400  # minimum spacing between suggestions (4h)
 ```
 
+With a merge, open-work or waiting target set under `governor.flow_balance.targets`, these depth rules stay silent and the [Flow panel](flow-panel.md) gives the advice instead.
+
 Owner-only API: `GET /api/flow-balance` returns the outstanding suggestion or `{"none":true}`; `POST /api/flow-balance/apply {"id":"..."}` applies it through the same cadence write path as the Governor grid, refuses a stale id with `409` and the current suggestion, and is audited as `flow_balance_apply`. The last-suggestion memory is in-process only, so a restart may let the balancer speak once more.
 
 ## ACMM levels: agent rosters as packs
@@ -1582,11 +1584,11 @@ agents:
       ref: main              # optional; branch/tag/SHA — omit for the default branch
 ```
 
-`definition_source` is `DefinitionSourceConfig` (`src/crux/config/agent_runtime.go:62`), a field on `AgentConfig` (`src/crux/config/agent_config.go:363`). `owner`, `repo`, and `path` are required for the source to be considered set (`IsSet()`, `src/crux/config/agent_runtime.go:88`); `ref` is optional and falls back to the repo's default branch. `url` is a fifth, informational-only field the dashboard import UI uses to round-trip the pasted `github.com` blob URL — it plays no part in fetching.
+`definition_source` is `DefinitionSourceConfig` (`src/crux/config/agent_runtime.go:62`), the `DefinitionSource` field (`src/crux/config/agent_config.go:292`) on `AgentConfig` (`src/crux/config/agent_config.go:104`). `owner`, `repo`, and `path` are required for the source to be considered set (`IsSet()`, `src/crux/config/agent_runtime.go:88`); `ref` is optional and falls back to the repo's default branch. `url` is a fifth, informational-only field the dashboard import UI uses to round-trip the pasted `github.com` blob URL — it plays no part in fetching.
 
 ### What it does
 
-On startup and on every config reload, `defsrc.ApplyToConfig` (`src/pkg/defsrc/defsrc.go:416`) walks every agent that has `definition_source` set, fetches the file's content from GitHub, and merges the parsed `AgentDefinition`'s operator-safe fields over the agent's baked config in place. It is wired at two call sites in `src/cmd/hive/main.go`:
+On startup and on every config reload, `defsrc.ApplyToConfig` (`src/pkg/defsrc/defsrc.go:432`) walks every agent that has `definition_source` set, fetches the file's content from GitHub, and merges the parsed `AgentDefinition`'s operator-safe fields over the agent's baked config in place. It is wired at two call sites in `src/cmd/hive/main.go`:
 
 - **Startup**, line 1363 — applied once before the first kick, so a repo edit made while the hive was down is already reflected.
 - **Config reload**, line 3299 — re-applied on every reload, before `initAgentConfigDrivenSystems`, so downstream systems see the merged config.
@@ -2000,8 +2002,8 @@ The same `reporter_trust` block carries the opt-in clanker-requested policy, whi
 | `…reporter_trust.clanker_requested_action` | `park` | Hive-wide action: `park`, `close` or `report`. There is no hive-wide `off`. |
 | `…reporter_trust.clanker_requested_approved_tiers` | `[trusted, merger, advisor]` when omitted | Contributor tiers that approve a verified, non-revoked author. `[]` means no tier approves. |
 | `…reporter_trust.clanker_requested_approved_users` | none | Approved accounts as `{id, login}`; matched on `id`, so a rename keeps the approval. |
-| `…reporter_trust.clanker_requested_close_message` | built-in wording | Close notice; `{linked_issues}`, `{relay_setup_url}` and `{contribute_url}` placeholders; max 4000 bytes. |
-| `…reporter_trust.clanker_requested_park_message` | built-in wording | Park notice; same placeholders and limit. |
+| `…reporter_trust.clanker_requested_close_message` | built-in wording | Close notice; `{linked_issues}`, `{relay_setup_url}` and `{contribute_url}` placeholders; max 4000 bytes. The built-in wording differs by whether the PR links an issue: linked, it points at the shared pool; unlinked, it asks for an issue. |
+| `…reporter_trust.clanker_requested_park_message` | built-in wording | Park notice; same placeholders, limit and two-case built-in wording. |
 | `project.repo_policies[].clanker_requested_action` | inherit | `off`, `park`, `close` or `report` for this repository; runs even while the hive-wide switch is off. |
 | `project.repo_policies[].clanker_requested_approved_tiers` | inherit | Replaces the hive-wide tier set here; `[]` means no tier approves in this repository. |
 | `project.repo_policies[].clanker_requested_approved_users` | none | Adds accounts for this repository; never removes a hive-wide one. |

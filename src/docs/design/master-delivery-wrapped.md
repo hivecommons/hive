@@ -37,7 +37,7 @@ normally while the lane was dead, and why the 44 push-reported spokes work today
 master after rotation is the lane's only irreplaceable job, and on 44 of 66
 spokes there is no delivery path.
 
-`KubectlReachable()` (`src/pkg/hub/saas_provision.go:424-432`) tests `PullOnly` first and
+`KubectlReachable()` (`src/pkg/hub/saas_provision.go:290`) tests `PullOnly` first and
 returns false unconditionally. Per the operator correction of 2026-08-14,
 `pull_only` is an **intentional architectural boundary on both clusters** — the
 hub is not meant to hold write credentials into the heartbeat-only clusters. The
@@ -776,7 +776,7 @@ attacker holding master N retains, for **every hive in the fleet**:
   `cookieMaxAgeDays` = 7 days, which is exactly why `defaultVerifyWindow` is 7
   days (`src/pkg/hub/hub_generations.go:109-118`).
 - **Fleet-wide SSO minting.** The sharpest one.
-  `SSOSigningSeedFromMaster` (`src/pkg/hub/hub_keys.go:595-597`) yields the
+  `SSOSigningSeedFromMaster` (`src/pkg/hub/hub_keys.go:629`) yields the
   Ed25519 **private** seed; its own doc comment at `:589-594` states "This is
   PRIVATE-key material: it can mint SSO tokens".
 

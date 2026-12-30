@@ -243,26 +243,23 @@ pinned:
   # v7-sync; v5 never carried them, hence the exclusion.
   install-scripts.yml: [ -v5]
   # Nightly + path-filtered Forgejo smoke (#14116). Its push/pull_request
-  # filters name v5 only: it exercises the forge.Merger against a live Forgejo
-  # and one line's coverage is enough for a shared package — v6 inherits the
-  # package through the top-ups, and v4 is feature-frozen.
-  forgejo-smoke.yml: [ -v6]
+  # filters name v5, v6 and v7: it exercises the forge.Merger against a live
+  # Forgejo, forge work lands on v6 first, and v4 is feature-frozen.
+  forgejo-smoke.yml: []
   # The Forgejo e2e (#19683) follows the smoke lane: the forge path it drives
-  # is v5 code, and v4 is feature-frozen.
-  forgejo-e2e.yml: [ -v6]
-  # The Forgejo-only hive lane (#20414) drives the forge relays, which are v5
-  # code like the e2e lane above; v4 is feature-frozen.
-  forgejo-hive-e2e.yml: [ -v6]
+  # is on every active line, and v4 is feature-frozen.
+  forgejo-e2e.yml: []
+  # The Forgejo-only hive lane (#20414) drives the forge relays, which are on
+  # every active line like the e2e lane above; v4 is feature-frozen.
+  forgejo-hive-e2e.yml: []
   # Nightly + path-filtered GitLab smoke (#22083) follows the Forgejo smoke
   # lane: it exercises the GitLab adapter's forge.Merger against a live GitLab
-  # CE container, v6 inherits the package through the top-ups, and v4 is
-  # feature-frozen.
-  gitlab-smoke.yml: [ -v6]
+  # CE container on v5, v6 and v7; v4 is feature-frozen.
+  gitlab-smoke.yml: []
   # Nightly + path-filtered Gitea smoke (#22080) follows the Forgejo and
   # GitLab smoke lanes: it exercises the Gitea adapter's forge.Merger against
-  # a live Gitea container, v6 inherits the package through the top-ups, and
-  # v4 is feature-frozen.
-  gitea-smoke.yml: [ -v6]
+  # a live Gitea container on v5, v6 and v7; v4 is feature-frozen.
+  gitea-smoke.yml: []
   # Publishes the headless Twitch streamer image (#15594) from v5 only: the
   # image is operator tooling, not a hive release channel, so it follows the
   # default branch rather than every release line; v4 is feature-frozen.
@@ -307,6 +304,14 @@ env_lists:
   # (published so the `edge` channel could be re-based on it, #7721 Phase 1);
   # since its cut it is a release line and covered without an extra.
   docker.yml LONG_LIVED: [mk, dd]
+  # dco-post-merge.yml's job matrix (#28458): the branches the hourly history
+  # monitor checks. The push trigger is asserted separately; a stale matrix
+  # fails GREEN (a push fires the run but matches no leg, and cron checks a
+  # retired line). `branch` appears exactly once, as the matrix key.
+  dco-post-merge.yml branch: []
+  # refs-sweep.yml's base branches (#28458): merged PRs on a line missing here
+  # never get their non-closing `Refs #N` swept.
+  refs-sweep.yml BASE_BRANCHES: []
 
 # MAINTAINER DECISION (#4405, answered by #8061 on 2026-09-21): `v2` is retired.
 # It was removed from `release_lines`, from every workflow that named it, and

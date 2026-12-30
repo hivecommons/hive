@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
@@ -81,19 +82,19 @@ func TestRelayWebhookSignsWithTargetHiveRelayKey(t *testing.T) {
 	if r.header.Get("X-Hub-Signature-256") != ghSig || !bytes.Equal(r.body, body) {
 		t.Fatal("GitHub's signature and body must still be forwarded unchanged")
 	}
-	ts := r.header.Get(webhookRelayTimestampHeader)
+	ts := r.header.Get(github.WebhookRelayTimestampHeader)
 	sec, err := strconv.ParseInt(ts, 10, 64)
 	if err != nil || sec < before || sec > time.Now().Unix() {
 		t.Fatalf("relay timestamp = %q, want unix seconds at relay time", ts)
 	}
-	sig := r.header.Get(webhookRelaySignatureHeader)
-	if sig == "" || sig != webhookRelaySignature("relay-key-h1", ts, "delivery-1", body) {
+	sig := r.header.Get(github.WebhookRelaySignatureHeader)
+	if sig == "" || sig != github.WebhookRelaySignature("relay-key-h1", ts, "delivery-1", body) {
 		t.Fatalf("relay signature %q does not verify with the target hive's relay key", sig)
 	}
-	if sig == webhookRelaySignature("relay-key-h2", ts, "delivery-1", body) {
+	if sig == github.WebhookRelaySignature("relay-key-h2", ts, "delivery-1", body) {
 		t.Fatal("relay signature verifies with another hive's relay key")
 	}
-	if sig == webhookRelaySignature("relay-key-h1", ts, "delivery-2", body) {
+	if sig == github.WebhookRelaySignature("relay-key-h1", ts, "delivery-2", body) {
 		t.Fatal("relay signature must bind the delivery ID")
 	}
 }
@@ -112,7 +113,7 @@ func TestRelayWebhookUnsignedForHiveWithoutRelayKey(t *testing.T) {
 	s.relayWebhookToSpoke("push", hdr, []byte(`{"repository":{"name":"widgets","full_name":"acme/widgets","owner":{"login":"acme"}}}`))
 	select {
 	case r := <-got:
-		if r.header.Get(webhookRelaySignatureHeader) != "" || r.header.Get(webhookRelayTimestampHeader) != "" {
+		if r.header.Get(github.WebhookRelaySignatureHeader) != "" || r.header.Get(github.WebhookRelayTimestampHeader) != "" {
 			t.Fatalf("hive without a relay key got relay headers: %v", r.header)
 		}
 	case <-time.After(5 * time.Second):

@@ -229,6 +229,10 @@ type Client struct {
 	// auto-close (pr_superseded_hive_autoclose.go); nil means on.
 	supersededAutoCloseMu     sync.Mutex
 	supersededAutoClosePolicy SupersededAutoClosePolicy
+	// issueRepoGate refuses issue filing and editing in a repository held
+	// at a lower ACMM level than the hive (hivecommons/hive#28677).
+	issueRepoGateMu sync.Mutex
+	issueRepoGate   func(agent, repo, kind string) error
 	// autoMergeLabel is the configured merger-queue label. Guarded because
 	// config reload re-applies it while request handlers read it.
 	autoMergeLabelMu sync.RWMutex
@@ -2393,7 +2397,11 @@ type IssueCluster struct {
 	Issues []Issue `json:"issues"`
 }
 
-var HoldLabels = []string{"hold", "on-hold", "hold/review"}
+// HoldLabels is the merge-hold set behind HasHoldLabel. The vocabulary is owned
+// by pkg/stagelabels (hivecommons/hive#28607).
+//
+// Deprecated: use stagelabels.MergeHoldLabels.
+var HoldLabels = stagelabels.MergeHoldLabels
 
 var PermanentExemptLabels = []string{"do-not-merge"}
 

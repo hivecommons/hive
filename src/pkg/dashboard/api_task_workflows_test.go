@@ -445,3 +445,48 @@ func TestTaskWorkflowCallbackResumeAndConcurrentRuns(t *testing.T) {
 		t.Fatalf("resumed run not linked: %v", got)
 	}
 }
+
+// A failed run resumes with modified params (hivecommons/hive#28787): an
+// owner may override the inputs, a merger may not, and the overrides are
+// validated against the spec exactly as a start's are.
+func TestTaskWorkflowResumeWithModifiedParams(t *testing.T) {
+	s := newTaskWorkflowTestServer(t, true)
+	if rec, _ := taskReq(t, s, http.MethodPut, "/api/task-workflows/ci", map[string]any{"yaml": apiCallbackYAML, "enabled": true}, true, nil); rec.Code != http.StatusOK {
+		t.Fatalf("save = %d", rec.Code)
+	}
+	_, out := taskReq(t, s, http.MethodPost, "/api/task-workflows/ci/tokens", map[string]any{"name": "jenkins"}, true, nil)
+	auth := map[string]string{"Authorization": "Bearer " + out["token"].(string)}
+	rec, out := taskReq(t, s, http.MethodPost, "/api/task-workflows/hooks/ci/runs", map[string]any{"params": map[string]string{"connector": "kafka"}}, false, auth)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("start = %d %v", rec.Code, out)
+	}
+	run1 := out["run_id"].(string)
+	tw, _ := s.taskWorkflows()
+	tw.Engine.Tick()
+	if rec, _ := taskReq(t, s, http.MethodPost, "/api/task-workflows/hooks/ci/runs/"+run1+"/steps/build/complete", map[string]any{"status": "failed", "result": "FAILURE"}, false, auth); rec.Code != http.StatusOK {
+		t.Fatalf("failing callback = %d", rec.Code)
+	}
+	tw.Engine.Tick()
+
+	merger := map[string]string{"X-Hive-Role": "merger"}
+	if rec, _ := taskReq(t, s, http.MethodPost, "/api/task-workflows/ci/runs/"+run1+"/resume", map[string]any{"params": map[string]string{"connector": "mq"}}, false, merger); rec.Code != http.StatusForbidden {
+		t.Fatalf("merger resume with params = %d, want 403", rec.Code)
+	}
+	if rec, _ := taskReq(t, s, http.MethodPost, "/api/task-workflows/ci/runs/"+run1+"/resume", map[string]any{"params": map[string]string{"bogus": "x"}}, true, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown param = %d, want 400", rec.Code)
+	}
+	rec, out = taskReq(t, s, http.MethodPost, "/api/task-workflows/ci/runs/"+run1+"/resume", map[string]any{"params": map[string]string{"connector": "mq"}}, true, nil)
+	if rec.Code != http.StatusAccepted || out["resumed_from"] != run1 {
+		t.Fatalf("resume with params = %d %v", rec.Code, out)
+	}
+	_, got := taskReq(t, s, http.MethodGet, "/api/task-workflows/ci/runs/"+out["run_id"].(string), nil, false, nil)
+	run := got["run"].(map[string]any)
+	if run["resumed_from"] != run1 || run["params"].(map[string]any)["connector"] != "mq" {
+		t.Fatalf("resumed run not linked with the overridden params: %v", run)
+	}
+	// A merger may still resume on the previous run's inputs.
+	rec, _ = taskReq(t, s, http.MethodPost, "/api/task-workflows/ci/runs/"+out["run_id"].(string)+"/resume", nil, false, merger)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("merger plain resume of an active run = %d, want 409 (the role check passed)", rec.Code)
+	}
+}

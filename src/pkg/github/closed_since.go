@@ -79,7 +79,9 @@ func (c *Client) ListClosedSince(ctx context.Context, repo string, since time.Ti
 				snap.State = "closed"
 			}
 			if snap.IsPR {
-				c.noteTrainPullRequest(repo, snap.Number, "", issue.GetBody())
+				// The issues feed names no head branch, so nothing here can
+				// seed the engine-vouched record; the flags stay false.
+				c.noteTrainPullRequest(repo, snap.Number, "", issue.GetBody(), false, false)
 				// The issues feed carries the merge instant, not the merger.
 				snap.MergedAt = issue.GetPullRequestLinks().GetMergedAt().Time
 				snap.Merged = !snap.MergedAt.IsZero()

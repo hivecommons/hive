@@ -25,6 +25,19 @@ const (
 	sseEventMsgStop    = "message_stop"
 	sseEventContentDlt = "content_block_delta"
 	bearerPrefix       = "Bearer "
+	// upstreamHeaderTimeout bounds the wait for the upstream's response
+	// headers, so an upstream that accepts the connection but never answers
+	// cannot pin the serving goroutine forever. It must stay generous: on the
+	// non-streaming path headers arrive only after the whole completion is
+	// generated, so this bounds time-to-headers, never a legitimate long
+	// generation. SSE-safe: on a streaming response the headers arrive as
+	// soon as generation starts, and the streamed body is never bounded.
+	upstreamHeaderTimeout = 10 * time.Minute
+	// upstreamTLSHandshakeTimeout and upstreamIdleConnTimeout mirror
+	// net/http's DefaultTransport: a stalled TLS handshake is cut, and pooled
+	// connections to the upstream are reaped when idle.
+	upstreamTLSHandshakeTimeout = 10 * time.Second
+	upstreamIdleConnTimeout     = 90 * time.Second
 )
 
 // Event represents a logged API interaction.
@@ -79,6 +92,13 @@ func New(upstreamURL string, handler EventHandler, apiKey, clientAuthToken strin
 		FlushInterval:  -1, // flush SSE chunks immediately
 		Transport: &http.Transport{
 			DisableCompression: true, // get plaintext SSE for logging
+			// Bound the outbound waits so a degraded upstream cannot wedge
+			// the process: a handshake that stalls or response headers that
+			// never arrive are cut, and idle pooled connections are reaped.
+			// None of these bounds the streamed SSE body.
+			ResponseHeaderTimeout: upstreamHeaderTimeout,
+			TLSHandshakeTimeout:   upstreamTLSHandshakeTimeout,
+			IdleConnTimeout:       upstreamIdleConnTimeout,
 		},
 	}
 

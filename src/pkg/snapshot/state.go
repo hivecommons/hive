@@ -179,6 +179,9 @@ type AgentKickEntry struct {
 	Timestamp time.Time `json:"timestamp"`
 	Agent     string    `json:"agent"`
 	Snippet   string    `json:"snippet"`
+	// Source is the kick's trigger (crux.KickRecord.Source), kept so a
+	// restore replays it onto the runtime and the sidecar wire.
+	Source string `json:"source,omitempty"`
 }
 
 func SaveState(path string, state *PersistedState, logger *slog.Logger) error {

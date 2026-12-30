@@ -186,6 +186,14 @@ func TestHandleClankerNoticePreview(t *testing.T) {
 	if !strings.HasSuffix(got["rendered"], "Be kind.") {
 		t.Fatalf("addendum did not render after the notice: %q", got["rendered"])
 	}
+	// The preview answers both cases the built-in wording splits on
+	// (hivecommons/hive#28580): with and without a linked issue.
+	if !strings.HasSuffix(got["renderedWithoutLinkedIssues"], "Be kind.") {
+		t.Fatalf("no-issue preview lacks the addendum: %q", got["renderedWithoutLinkedIssues"])
+	}
+	if strings.Contains(got["renderedWithoutLinkedIssues"], "{linked_issues}") || strings.Contains(got["renderedWithoutLinkedIssues"], "#123") {
+		t.Fatalf("no-issue preview must drop the linked-issue line: %q", got["renderedWithoutLinkedIssues"])
+	}
 
 	over := httptest.NewRequest("POST", "/api/clanker-requested/notice/preview",
 		strings.NewReader(`{"kind":"close","message":"`+strings.Repeat("x", 4001)+`"}`))

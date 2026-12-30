@@ -124,7 +124,7 @@ func (h *Handler) feed(r slog.Record) {
 	if classifierBudgetExhausted(r) {
 		return
 	}
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || workerRouteTransientFailure(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || prGateRereadTimeout(r) || forgePRStateReadTimeout(r) || forgeMergedListTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceRefusalNotReportable(r) || privateTunnelRefused(r) || hubTunnelExpectedFailure(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) || selfReportClearedSuspended(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || expectedKickPromptNotReady(r) || rateLimitedError(r) || sentinelPacingSkip(r) || workerRouteTransientFailure(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || prGateRereadTimeout(r) || forgePRStateReadTimeout(r) || forgeMergedListTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceRefusalNotReportable(r) || privateTunnelRefused(r) || hubTunnelExpectedFailure(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) || selfReportClearedSuspended(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -736,10 +736,11 @@ func appTokenRefreshTimeoutFallback(r slog.Record) bool {
 const trajectoryReviewErrorMessage = "trajectory review error"
 
 // trajectoryReviewTimeout reports whether r is that WARN caused by the
-// reviewer's LLM endpoint timing out. The review fails open (a reviewer outage
-// must not pause working agents) and runs again on the next pass, so a slow
-// operator-configured endpoint is a local condition, not a hive defect
-// (hivecommons/hive#20552). The WARN stays in local logs; non-timeout review
+// reviewer's LLM endpoint timing out or answering 502/503/504. The review
+// fails open (a reviewer outage must not pause working agents) and runs
+// again on the next pass, so a slow or unavailable operator-configured
+// endpoint is a local condition, not a hive defect (hivecommons/hive#20552,
+// hivecommons/hive#28465). The WARN stays in local logs; other review
 // failures (auth, malformed responses) stay reportable.
 func trajectoryReviewTimeout(r slog.Record) bool {
 	if r.Level != slog.LevelWarn || strings.TrimSpace(r.Message) != trajectoryReviewErrorMessage {
@@ -751,10 +752,23 @@ func trajectoryReviewTimeout(r slog.Record) bool {
 			return true
 		}
 		text := a.Value.String()
-		timedOut = isTimeoutText(text)
+		timedOut = isTimeoutText(text) || reviewerUnavailableText(text)
 		return false
 	})
 	return timedOut
+}
+
+// reviewerUnavailableText reports whether text is the trajectory reviewer
+// answering 502, 503 or 504 (crux/trajectory: "reviewer returned <code>"), a
+// transient endpoint outage that fails open and retries on the next pass
+// (hivecommons/hive#28465).
+func reviewerUnavailableText(text string) bool {
+	for _, code := range []string{"502", "503", "504"} {
+		if strings.Contains(text, "reviewer returned "+code) {
+			return true
+		}
+	}
+	return false
 }
 
 // prGateStatusPostFailedMessage is the WARN pkg/prgate logs when a commit
@@ -895,6 +909,35 @@ func canceledError(r slog.Record, bound []slog.Attr) bool {
 	}
 	r.Attrs(check)
 	return found && !other
+}
+
+// expectedKickPromptNotReady reports whether a "failed to send kick" record's
+// error is the input-prompt wait giving up ("CLI did not reach input prompt",
+// "pane not at a ready input prompt"). crux/agent already owns that
+// condition: every such kick is counted by the busy-undeliverable tracker,
+// a wedged CLI is restarted by the busy-no-activity stall (#12505, #12916),
+// and only kicks that keep failing after that restart self-report as
+// kick_failed_repeatedly (#12860) — before the restart they are a
+// dashboard/log warning only. The generic lifecycle feed would otherwise
+// file a second, ungated issue while that recovery is still working
+// (hivecommons/hive#28545); other kick send failures stay reportable.
+func expectedKickPromptNotReady(r slog.Record) bool {
+	if strings.TrimSpace(r.Message) != "failed to send kick" {
+		return false
+	}
+	notReady := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "error" {
+			text := a.Value.String()
+			if strings.Contains(text, "CLI did not reach input prompt") ||
+				strings.Contains(text, "pane not at a ready input prompt") {
+				notReady = true
+				return false
+			}
+		}
+		return true
+	})
+	return notReady
 }
 
 // expectedKickHold reports whether a "failed to send kick" record carries the

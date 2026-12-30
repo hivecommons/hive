@@ -438,6 +438,12 @@ type StageTrackerItem struct {
 	// as the ownership pass does (stageReasonFor). Not serialized: it is a
 	// property of this build's read, not of the row.
 	reasonOnOtherHead bool
+	// trainsDisabled records that auto_merge.merge_train.enabled is false on
+	// this build's configuration: no row then says it waits for a merge train
+	// slot, because nothing runs the trains that wait names
+	// (hivecommons/hive#28600). Not serialized: it is this build's
+	// configuration, not the row's.
+	trainsDisabled bool
 	// ReasonHead is the commit the stage pass read Reason on
 	// (Record.ActivityHead), "" when unrecorded. Unlike reasonOnOtherHead
 	// it survives the payload's JSON round-trip, so the rework lanes that
@@ -555,6 +561,13 @@ type StageTrackerItem struct {
 	// states (stage_tracker_merge_kinds.go). Server-side only.
 	forwardMerge, signOffRed, levelGateOnly bool
 	laneMergeKind                           askpolicy.MergeKind
+	// personMerges: the hive may not merge on the item's repository — the
+	// level in force there is below the one where the hive merges, or the
+	// repository's auto-merge switch is off (stageTrackerHumanMerges). Below
+	// that level no merge lane runs to say it, so the build states it and a
+	// ready row asks for its merge instead of joining a merge queue that
+	// never takes it (hivecommons/hive#28678). Server-side only.
+	personMerges bool
 	// Tier is the author/<tier> admission label without its prefix.
 	Tier string `json:"tier,omitempty"`
 	// Origin is the origin/<source> provenance label without its prefix:
@@ -573,6 +586,13 @@ type StageTrackerItem struct {
 	Pipeline *actortrail.Pipeline `json:"pipeline,omitempty"`
 	// Lane is the pipeline route the item is on: issue, hive or contributor.
 	Lane string `json:"lane"`
+	// Private is true when the row's repository is not in the hive's public
+	// set (HIVE_PUBLIC_REPOS or a public hive's own project repos — the same
+	// set the hub activity digest trusts, stamped by encodeStageTracker).
+	// The dashboard's "Report this row" (hivecommons/hive#28749) leaves a
+	// private repository's title and text out of the feedback form it
+	// prefills, because that report is filed in a public repository.
+	Private bool `json:"private,omitempty"`
 	// Stage is the stage number (0 = no stage known); StageSince is when
 	// the item entered it (nil when only the label is known).
 	Stage      int        `json:"stage"`
@@ -672,6 +692,12 @@ type StageTrackerItem struct {
 	// workerFinding is set by stageTrackerApplyWorkerFindings on a row no
 	// worker will be offered again: the sentence the owner is asked with.
 	workerFinding string
+	// workerUnmoved is set by the same pass on an issue row the workers'
+	// loop guard parked (simpleKeepUnmoved): workers left it without a pull
+	// request, the turns were spent and the hive asked the owner. Unlike
+	// workerFinding it does not depend on the row's stage, so the flow panel
+	// can count the park itself (hivecommons/hive#28745).
+	workerUnmoved bool
 	// takeoverDue is set by stageTrackerCoverAbandoned on a row whose worker or
 	// contributor is gone while somebody else takes it over: it asks nobody
 	// (simple_takeover.go).
@@ -1294,6 +1320,12 @@ type StageTrackerLinkedIssue struct {
 	// ("refs", "title", "mention"); the UI draws those as a soft `refs`
 	// link rather than a closing one.
 	Via string `json:"via,omitempty"`
+	// Private is true when the entry's repository is outside the public
+	// set (the parent row's own flag, stamped by encodeStageTracker): the
+	// issue lives in the PR's repository, so a linked-issue badge a menu
+	// acts on knows what "Report this row" must leave out
+	// (hivecommons/hive#28749).
+	Private bool `json:"private,omitempty"`
 }
 
 // StageTrackerLinkedPR is one covering PR nested under an issue row.
@@ -1433,6 +1465,15 @@ type StageTrackerLinkedPR struct {
 	Takeover *StageTrackerTakeover `json:"takeover,omitempty"`
 	// Supersedes mirrors the nested PR's own row field.
 	Supersedes *StageTrackerSupersedes `json:"supersedes,omitempty"`
+	// Private is true when the entry's repository is outside the public
+	// set (the parent row's own flag, stamped by encodeStageTracker). The
+	// parent's flag governs the sub-row's text: a cross-repo covering PR
+	// (the claim's PRRepo may differ from Repo, pkg/github/prclaims.go)
+	// survives only as a bare number and URL — its content is filled from
+	// a PR row in the issue's own repository alone — so the sub-row a menu
+	// acts on knows what "Report this row" must leave out
+	// (hivecommons/hive#28749).
+	Private bool `json:"private,omitempty"`
 }
 
 // StageTrackerSupersedes is the closed original a live PR replaced

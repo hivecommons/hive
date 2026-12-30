@@ -1,0 +1,1 @@
+- `hive-backup restore` now holds an exclusive lock on the destination directory, so a second restore refuses with a clear message instead of deleting the staging directory a running restore is using (#28575).

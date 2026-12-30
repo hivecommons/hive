@@ -63,11 +63,11 @@ than as a stale paragraph nobody re-reads.
 ## 1. What steps 1 and 2 settled
 
 - **The turn envelope exists and is re-entrant.** `SessionEnvelope`
-  (`src/pkg/turn/envelope.go:71`) carries messages, plan, journal, status and
-  task ref; `Runner.Step` (`src/pkg/turn/runner.go:120`) is a plain function
+  (`src/pkg/turn/types.go:61`) carries messages, plan, journal, status and
+  task ref; `Runner.Step` (`src/pkg/turn/runner.go:76`) is a plain function
   over it, returning a structured `TurnOutput`.
 - **Landed effects are protected across re-entry.**
-  `JournaledExecutor.Do` (`src/pkg/turn/runner.go:46`) persists intent, performs
+  `JournaledExecutor.Do` (`src/pkg/turn/journaled_exec.go:100`) persists intent, performs
   the effect, then persists the settlement; a re-entry that finds an `intended`
   entry reconciles instead of replaying.
 - **Persistence is atomic and scrubbed.** `FileStore.Persist`
@@ -224,7 +224,7 @@ two unwired journals. The next thing built here should reduce that number.
 The envelope hive would hand off is smaller than the RFC implies, because most
 of it already exists.
 
-**Already carried** by `SessionEnvelope` (`src/pkg/turn/envelope.go:71`):
+**Already carried** by `SessionEnvelope` (`src/pkg/turn/types.go:61`):
 `Messages` (the conversation), `Plan` with bound idempotency keys, `Journal`
 (what landed), `TaskRef` (the join to the work item), `Status`, and the
 version field that makes the format evolvable.

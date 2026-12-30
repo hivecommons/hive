@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // chatPRListCap is how many PR rows a chat answer prints before it folds the
@@ -97,6 +98,22 @@ var chatPRFillerWords = map[string]bool{
 	"on": true, "in": true, "than": true, "to": true, "still": true, "those": true,
 }
 
+// chatNamesDecisionStage reports whether word, one token of a `/prs` query,
+// names one of the two decision-park stages: the bare zero-padded number
+// ("045", "085"), a stage label at that number, or such a label truncated
+// after the number ("stage/045"). The numbers and spellings are read from
+// the stage table (pkg/stagelabels owns the family), so renumbering or
+// renaming a park there updates this parser with it.
+func chatNamesDecisionStage(word string) bool {
+	for _, s := range []stagelabels.Stage{stagelabels.IssueNeedsDecision, stagelabels.NeedsDecision} {
+		num := fmt.Sprintf("%0*d", stagelabels.NumberWidth, s.Number())
+		if word == num || strings.HasPrefix(word, stagelabels.Prefix+num) {
+			return true
+		}
+	}
+	return false
+}
+
 // parseChatPRFilter reads the remainder of a `/prs …` query. viewer is the
 // caller's login, used to resolve `mine`.
 func parseChatPRFilter(query, viewer string) chatPRFilter {
@@ -142,8 +159,7 @@ func parseChatPRFilter(query, viewer string) chatPRFilter {
 			}
 		case strings.HasPrefix(w, "review"), w == "unreviewed", w == "unapproved":
 			f.NeedsReview = true
-		case strings.HasPrefix(w, "decision"), w == "undecided", w == "045", w == "085",
-			strings.HasPrefix(w, "stage/045"), strings.HasPrefix(w, "stage/085"), w == "needs-decision":
+		case strings.HasPrefix(w, "decision"), w == "undecided", chatNamesDecisionStage(w), w == "needs-decision":
 			f.NeedsDecision = true
 		case w == "hold", w == "held", w == "holds", w == "on-hold", w == "hold/review", w == "parked":
 			f.Hold = true

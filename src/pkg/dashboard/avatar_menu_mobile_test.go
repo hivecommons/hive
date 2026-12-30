@@ -34,7 +34,7 @@ func TestNavAvatarMenuOpensOnMobile(t *testing.T) {
 	fixedRE := regexp.MustCompile(`#oc-gh-user-menu\s*\{\s*position:\s*fixed;`)
 	clipRE := regexp.MustCompile(`\.oc-topbar-right\s*\{[^}]*overflow(?:-x)?:\s*(?:hidden|auto);`)
 	for _, media := range []string{
-		`@media (max-width: 768px) {`,
+		`@media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {`,
 		`@media (max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {`,
 	} {
 		// The same media query opens several blocks across the stylesheet;

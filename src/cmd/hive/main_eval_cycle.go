@@ -602,6 +602,13 @@ func runEvalCycle(
 		ghClient.RecordAPIBudgetSkippedSteps(budgetDecision.SkippedSteps)
 	}()
 
+	// Pause archived repos, and resume unarchived ones, before anything below
+	// lists ActiveRepos. A cached wake lists nothing, so it keeps what the
+	// last reconcile pass saw; so does a cycle with no API budget to spare.
+	if ghClient != nil && cachedSnapshot == nil && source != evalSourceCached && budgetMode != github.APIBudgetCritical {
+		syncArchivedRepos(github.WithRESTCaller(ctx, "hive:archived_repos"), cfg, ghArchivedRepos{ghClient}, logger)
+	}
+
 	// CI pressure signal (#22649), observe only: probed with the optional
 	// steps so a conserving budget sheds its 2 list calls per repo.
 	if ghClient != nil && !budgetDecision.SkipOptional {
@@ -2045,6 +2052,7 @@ func runEvalCycle(
 					kickoutcome.Key{PromptHash: kickoutcome.PromptHash(msg.Message), HeadSHA: msg.HeadSHA},
 					msg.IssueRefs, deliveredAt)
 				sched.RecordSupervisorKick(msg, deliveredAt)
+				scheduler.RecordReviewerLaneKick(msg, deliveredAt)
 				// A routed fixer rebase attempt's deadline starts when a
 				// kick carrying it reaches the fixer, not when it was routed.
 				recordRebaseAttemptDeliveries(msg.Agent, msg.Message, deliveredAt, logger)

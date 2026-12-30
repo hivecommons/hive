@@ -475,7 +475,10 @@ logged `HEAD has no changes against main`. Now:
   checked-out commit, or exits `2` with the remedy (`git switch -c <branch>`,
   `hive-push-branch`, then `--head <branch>`) and writes no request.
 - The watcher refuses a head that cannot be a branch (`HEAD`, empty, a tag ref, a
-  malformed name) before any GitHub call, writes `PR head rejected: ...` to the
+  malformed name, or a merge train's own `hive-train-pr/…` branch, which only
+  the merge engine writes — a pull request opened from it would borrow the
+  train's exemptions, #28351) before any GitHub call, writes `PR head
+  rejected: ...` to the
   `.result.json`, quarantines the request as `.rejected` and logs one ERROR,
   `head is not a pushable branch, request rejected`, which the fleet report
   classifies as `pr_request_head_invalid`. `CreatePR` and the signed-commit step

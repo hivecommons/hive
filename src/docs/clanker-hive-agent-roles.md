@@ -2062,7 +2062,8 @@ ordinary `fix-pr` task at that `ready`. What decides:
   relays get first refusal for `contribute.rework_author_first_window` (10m)
   from the moment the PR was returned, and only while one of them is online.
   One kind of rework never changes hands: a PR whose failing check is
-  "Sign-off survives the squash" needs its commit messages rewritten, so it
+  "Sign-off survives the squash" or "ai-credit / No AI credit lines in
+  commits" needs its commit messages rewritten, so it
   goes only to its author's relay or, when the hive's App opened it, to the
   contributors `contribute.hive_pr_rewrite_logins` names ([#28004](https://github.com/hivecommons/hive/issues/28004)).
 - **Pacing.** One head is handed out at most once per
@@ -2701,7 +2702,9 @@ taken and when a verdict arrives, so what the list missed is refused there.
   work list and count; a row a kick handed the in-pod adjudicator is withheld
   from the farm (`in_pod_adjudicator`) for 30 minutes, renewed by each kick that
   hands it over again. With both running, the in-pod adjudicator takes the
-  oldest rows up to its cap and the farm takes the rest.
+  oldest rows up to its cap and the farm takes the rest. The hold
+  starts when the kick is delivered. A kick that was deferred or withheld holds
+  nothing.
 - Reviewer workers: a pull request under a live review claim cannot be claimed
   for adjudication, and one under adjudication cannot be claimed for review or
   offered to a relay for review.

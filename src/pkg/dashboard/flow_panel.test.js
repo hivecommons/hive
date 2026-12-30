@@ -1,0 +1,131 @@
+// The Throughput section's Flow panel (hivecommons/hive#28692):
+// static/flow-panel.js words what `flow` of /api/stage-tracker counted.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const panel = require('./static/flow-panel.js');
+
+const read = f => fs.readFileSync(path.join(__dirname, f), 'utf8');
+const answer = control => ({
+  open_issues: 31, open_prs: 53, merged: { velocity_series: [20, 22, 24] },
+  flow: { produced_series: [9, 12], control: Object.assign({
+    enabled: true, targets: {}, targets_in_force: { merges_per_hour_min: 20, merges_per_hour_max: 30, open_items_max: 110, waiting_for_person_max: 10 },
+    say: { about: 'too-much', line: 'Too much open work: 138 items against a limit of 110. Suggest running producers less often.' },
+    by_producers: 8, by_people: 4, by_unknown: 0,
+    stages: { ready: 3, working: 9, ci: 12, review: 21, merging: 4, person: 6, stuck: 2 }, open_series: [80, 84],
+    merged_recent: 9, recent_minutes: 20, merged_hour: 24, merged_average: 21.5,
+    advice: { state: 'slower', line: 'Run the producers one step less often.', limit: { stage: 'review', count: 21, line: 'Review: 21 changes are in review.' },
+      changes: [{ agent: 'quality', mode: 'busy', from: '3h', to: '4h', reason: 'x' }] },
+  }, control) },
+});
+
+test('the top level is three numbers, one sentence and one switch, with no target set', () => {
+  const v = panel.view(answer());
+  assert.deepEqual([v.produced, v.working, v.merged], ['12 per hour', '84 open', '24 per hour']);
+  assert.equal(v.mergedOutside, false);
+  assert.equal(v.say, 'Too much open work: 138 items against a limit of 110. Suggest running producers less often.');
+  assert.deepEqual(v.lines, { produced: [9, 12], working: [80, 84], merged: [20, 22, 24] });
+
+  const top = panel.markup().split('<details')[0];
+  const count = re => (top.match(re) || []).length;
+  assert.equal(count(/data-flow="say"/g), 1, 'one sentence');
+  assert.equal(count(/<p[ >]/g), 1, 'and no other text line');
+  assert.equal(count(/class="flow-big"/g), 3, 'three numbers');
+  assert.equal(count(/<fieldset/g), 1, 'one switch');
+  assert.ok(count(/<button/g) <= 1, 'at most one action');
+  assert.equal(count(/<(form|select|textarea)|type="(number|text|checkbox)"/g), 0, 'no setting');
+  assert.doesNotMatch(top, /cadence|lane|acmm|governor|bucket|github|pull request/i);
+  assert.match(panel.markup(), /<details class="flow-details"><summary>/, 'Details is closed');
+});
+
+test('the merge number is marked only outside the target', () => {
+  const outside = (merged, target) => panel.view(answer({ merged_hour: merged, targets_in_force: target })).mergedOutside;
+  const both = { merges_per_hour_min: 20, merges_per_hour_max: 30 };
+  assert.deepEqual([19, 20, 30, 31].map(n => outside(n, both)), [true, false, false, true]);
+  assert.equal(outside(0, { merges_per_hour_max: 5 }), false);
+  assert.equal(outside(99, { merges_per_hour_min: 50 }), false);
+});
+
+test('Details has the rest', () => {
+  const text = panel.view(answer()).details.join('\n');
+  assert.match(text, /8 by producers, 4 by people\./);
+  assert.match(text, /31 issues and 53 changes\. Ready 3, being worked on 9, in checks 12, in review 21, merging 4, waiting for a person 6, stuck 2\./);
+  assert.match(text, /9 in the last 20 minutes\. 21\.5 per hour on average over 24 hours\./);
+  assert.match(panel.view(answer({ average_since: '2026-12-30T14:00:00Z' })).details.join(), /on average since /);
+  assert.match(text, /What limits the flow: Review: 21/);
+  assert.match(text, /How often they would run: quality from 3h to 4h\./);
+  assert.match(panel.view(answer({ by_unknown: 1 })).details[0], /1 not known yet\.$/);
+});
+
+// The "Not moving" line (#28745): one part per reason that has rows, each
+// opening the activity monitor on them, and no line at all with none.
+test('Not moving counts what does not move, by reason', () => {
+  const nm = counts => panel.view(answer({ not_moving: counts }));
+  const sample = nm({ ready_not_merging: 9, oldest_ready: 2 * 3.6e12, conflicts: 4, failed_checks: 2, ai_credit_line: 1 });
+  assert.deepEqual(sample.notMoving.map(p => p.key), ['ready-not-merging', 'conflicts', 'failed-checks', 'ai-credit-line']);
+  assert.deepEqual(sample.notMoving.map(p => p.words),
+    ['9 ready but not merging, oldest 2 h', '4 conflicts', '2 failed checks', '1 AI credit line']);
+  assert.match(sample.details.join('\n'), /^Not moving: 9 ready but not merging, oldest 2 h\. 4 conflicts\. 2 failed checks\. 1 AI credit line\.$/m);
+
+  assert.deepEqual(nm({ ready_not_merging: 1, oldest_ready: 45 * 6e10 }).notMoving.map(p => p.words), ['1 ready but not merging, oldest 45 m']);
+  assert.deepEqual(nm({ duplicates: 1, disconnected: 2 }).notMoving.map(p => p.words),
+    ['1 duplicate change', '2 parked after workers disconnected']);
+  // A reason with 0 is not shown; with none, the line is not there.
+  for (const none of [undefined, {}, { ready_not_merging: 0, conflicts: 0 }]) {
+    const v = nm(none);
+    assert.deepEqual(v.notMoving, []);
+    assert.ok(!v.details.some(l => l.startsWith('Not moving: ')));
+  }
+  // The rows behind a number ride along, so the click can open the monitor.
+  const withRefs = nm({ conflicts: 2, refs: { conflicts: ['acme/console#4', 'acme/console#7'] } });
+  assert.deepEqual(withRefs.notMoving.map(p => p.key), ['conflicts']);
+});
+
+test('no numbers yet is a dash, never 0, and off still says how things are', () => {
+  for (const d of [null, {}, { flow: {} }]) {
+    const v = panel.view(d);
+    assert.deepEqual([v.produced, v.working, v.merged, v.say], ['– per hour', '– open', '– per hour', 'Reading the numbers…']);
+    assert.deepEqual([v.details, v.mergedOutside], [[], false]);
+  }
+  const off = panel.view(answer({ enabled: false, advice: undefined, say: { line: 'On target. Nothing needs you.' } }));
+  assert.equal(off.enabled, false);
+  assert.equal(off.say, 'On target. Nothing needs you.');
+});
+
+test('targets: empty is the default, and a wrong number is refused with a plain sentence', () => {
+  assert.deepEqual(panel.targetsOf({ merges_per_hour_min: '20', merges_per_hour_max: ' 30 ', open_items_max: '', waiting_for_person_max: '0' }).targets,
+    { merges_per_hour_min: 20, merges_per_hour_max: 30, open_items_max: 0, waiting_for_person_max: 0 });
+  for (const bad of ['-1', '2.5', 'x', '10001']) assert.match(panel.targetsOf({ open_items_max: bad }).error, /whole numbers/);
+  assert.match(panel.targetsOf({ merges_per_hour_min: '30', merges_per_hour_max: '20' }).error, /below the lower/);
+});
+
+test('the page carries the loader only, and the panel uses theme variables', () => {
+  const page = read('static/index.html');
+  assert.ok(page.includes("const FLOW_PANEL_SCRIPT = '/flow-panel.js'"));
+  assert.ok(!page.includes('.flow-numbers') && !page.includes('data-flow-line'));
+  assert.doesNotMatch(read('static/flow-panel.css'), /#[0-9a-f]{3,8}\b|rgba?\(/i);
+  assert.doesNotMatch(panel.markup(), /style=|\son[a-z]+=/);
+});
+
+test('the card is made once, first in the section, and drawn from the last answer when the script is in', () => {
+  const src = read('static-src/js/throughput.js');
+  const code = src.slice(src.indexOf("    const FLOW_PANEL_SCRIPT"), src.indexOf("    // Every stage-tracker answer and a change of the section's Repo draw it."));
+  const added = [], drawn = [];
+  let card = null, see;
+  const element = tag => ({ tag, style: {}, addEventListener(type, fn) { this['on' + type] = fn; } });
+  const counts = { parentNode: { firstChild: 'first', insertBefore(el, before) { assert.equal(before, 'first'); assert.equal(card, null); card = el; } } };
+  const document = { createElement: element, head: { appendChild: el => added.push(el) }, documentElement: { getAttribute: () => 'desktop' },
+    getElementById: id => id === 'flow-panel' ? card : counts };
+  class IntersectionObserver { constructor(fn) { see = fn; } observe() {} disconnect() {} }
+  const window = {};
+  const sync = new Function('document', 'window', 'IntersectionObserver', code + '\nreturn flowPanelSync;')(document, window, IntersectionObserver);
+  sync(null); sync({ flow: { n: 1 } }); sync({ flow: { n: 2 } });
+  assert.equal(card.style.minHeight, '11rem');
+  assert.equal(added.length, 0, 'nothing is fetched while the section is folded or off screen');
+  see([{ isIntersecting: true }]);
+  assert.deepEqual(added.map(el => el.href || el.src), ['/flow-panel.css', '/flow-panel.js']);
+  window.HiveFlowPanel = { update: (el, d) => drawn.push([el === card, d && d.flow.n]) };
+  added[1].onload();
+  assert.deepEqual(drawn, [[true, 2]]);
+});

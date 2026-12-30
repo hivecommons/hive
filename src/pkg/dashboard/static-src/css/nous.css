@@ -68,13 +68,14 @@
     .nous-config-dialog > h2 { flex: 0 0 auto; padding: var(--sp-8) var(--sp-8) var(--sp-0); }
     .nous-config-dialog > .nous-config-body { flex: 1 1 auto; min-height:0; overflow: auto; padding: var(--sp-6) var(--sp-8); }
     .nous-config-dialog > .nous-config-footer { flex: 0 0 auto; padding: var(--sp-5) var(--sp-8); border-top: 1px solid var(--border); }
-    .nous-config-dialog h2 { font-size: var(--fs-lg); margin: var(--sp-0) var(--sp-0) var(--sp-6) var(--sp-0); display: flex; align-items: center; gap: var(--sp-4); }
+    .nous-config-dialog h2 { margin: var(--sp-0) var(--sp-0) var(--sp-6) var(--sp-0); display: flex; align-items: center; gap: var(--sp-4); }
     /* Knowledge Sources dialog — a wide, fixed-height dialog with internal
        scroll (the body stays the single scroller, #11786). The two-column
        grid, section cards and form rhythm all use spacing tokens so the
        content gets breathing room instead of hugging the 960px width it
-       used to be squeezed into; the ≤768px and landscape tiers below fold
-       it to one column inside the shared full-screen sheet. */
+       used to be squeezed into; the phone tier and the landscape-phone tier
+       in responsive.css fold it to one column inside the shared full-screen
+       sheet. */
     .nous-config-dialog.kb-sources-dialog { width: min(1480px, 94vw); height: min(92vh, 1100px); }
     .nous-config-dialog.kb-sources-dialog > .nous-config-body { padding: var(--sp-6) var(--sp-9) var(--sp-9); }
     .kb-sources-intro { font-size: var(--fs-sm); color: var(--text-muted); line-height: 1.5; margin-bottom: var(--sp-8); padding: var(--sp-6) var(--sp-7); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); }
@@ -97,7 +98,7 @@
     .kb-sources-file input { font-size: var(--fs-xs); }
     .nous-config-section { margin-bottom: var(--sp-7); padding-bottom: var(--sp-6); border-bottom: 1px solid var(--border); }
     .nous-config-section:last-child { border-bottom: none; margin-bottom: var(--sp-0); padding-bottom: var(--sp-0); }
-    .nous-config-section h3 { font-size: 0.85rem; color: var(--accent); margin: 0 0 10px 0; display: flex; align-items: center; gap: var(--sp-3); }
+    .nous-config-section h3 { margin: 0 0 10px 0; display: flex; align-items: center; gap: var(--sp-3); }
     .nous-config-section label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: var(--sp-2); }
     /* nous-config inputs — shared input recipe (end of style block) */
     .nous-config-section textarea, .nous-config-section input[type="text"], .nous-config-section input[type="number"] {
@@ -164,7 +165,7 @@
     .nous-lab-dialog .nous-config-section { margin: var(--sp-0); padding: var(--sp-7); background: var(--surface); border: var(--line-width) solid var(--line-subtle); border-bottom: var(--line-width) solid var(--line-subtle); border-radius: var(--r-lg); min-width: 0; }
     .nous-lab-card-head { display: flex; flex-direction: column; gap: var(--sp-2); margin-bottom: var(--sp-6); }
     .nous-lab-eyebrow { color: var(--muted); font-size: var(--fs-2xs); font-weight: 900; letter-spacing: 0.08em; text-transform: uppercase; }
-    .nous-lab-dialog .nous-config-section h3 { font-size: var(--fs-md); margin: var(--sp-0); line-height: var(--lh-tight); }
+    .nous-lab-dialog .nous-config-section h3 { margin: var(--sp-0); line-height: var(--lh-tight); }
     .nous-lab-dialog .nous-config-section h3 .nous-lab-h3-note { font-weight: 400; color: var(--muted); font-size: var(--fs-sm); }
     .nous-lab-card-desc { margin: var(--sp-0); color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; max-width: 80ch; }
     .nous-lab-dialog .nous-config-section label { font-size: var(--fs-sm); line-height: 1.4; margin-bottom: var(--sp-3); }

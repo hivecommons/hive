@@ -67,3 +67,28 @@ func projectHiveShares(env *envFile, ordered []Profile) {
 	}
 	env.unset("HIVE_HUB_SHARES")
 }
+
+// AITool is the AI tool a hive's own profile saves: backend, model, effort.
+type AITool struct {
+	Backend, Model, Effort string
+}
+
+// SetAITool replaces the backend, model and effort saved on a hive's own
+// profile. Empty values clear them. The registration, relays, shares and
+// repository selection are left as they are.
+func (set *ProfileSet) SetAITool(name string, tool AITool) (Profile, error) {
+	target, _ := set.Find(name)
+	if target == nil {
+		return Profile{}, fmt.Errorf("%w: %q", ErrProfileNotFound, name)
+	}
+	for field, value := range map[string]string{"backend": tool.Backend, "model": tool.Model} {
+		if err := validateEnvValue(field, value); err != nil {
+			return Profile{}, err
+		}
+	}
+	if err := ValidateReasoningEffort(tool.Effort); err != nil {
+		return Profile{}, err
+	}
+	target.Backend, target.Model, target.Effort = tool.Backend, tool.Model, tool.Effort
+	return *target, nil
+}

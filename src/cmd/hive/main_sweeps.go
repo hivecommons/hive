@@ -92,7 +92,11 @@ func hivePRObservations(cfg *config.Config, actionable *github.ActionableResult,
 	all := allEscalationObservations(cfg, actionable, owners)
 	agentObs := all[:0]
 	for i, pr := range actionable.PRs.Items {
-		if isHiveAgentAuthor(cfg, pr.Author) {
+		// A merge train's own pull request is the merge engine's: it splits a
+		// red one, and a fix pushed there closes it (hivecommons/hive#28351).
+		// A person's pull request on a borrowed train branch name is an
+		// ordinary one, so it keeps its observation.
+		if hive := isHiveAgentAuthor(cfg, pr.Author); hive && !pr.IsTrainBranchPR(hive) {
 			agentObs = append(agentObs, all[i])
 		}
 	}
@@ -826,7 +830,7 @@ func deliverReEngagement(
 	if kicker == nil {
 		return false
 	}
-	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.ACMMLevelOrZero(), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
+	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.EffectiveACMMLevelForRepo(o.Repo), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
 	kick := redPRFixKickFor(o, fixer != redPRFixOwner(o.Agent), cfg.AgentPushBlocked(redPRFixOwner(o.Agent)), held)
 	if err := kicker.Kick(fixer, kick); err != nil {
 		if logger != nil {
@@ -881,7 +885,7 @@ func deliverDiagnosedFix(
 	if fixer == "" {
 		return
 	}
-	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.ACMMLevelOrZero(), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
+	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.EffectiveACMMLevelForRepo(o.Repo), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
 	kick := redPRFixKickFor(o, fixer != redPRFixOwner(o.Agent), cfg.AgentPushBlocked(redPRFixOwner(o.Agent)), held) +
 		diagnosedFixKickSection(note)
 	if err := kicker.Kick(fixer, kick); err != nil {
@@ -1028,6 +1032,9 @@ func runEscalationSweep(
 			pr = &actionable.PRs.Items[i]
 		} else {
 			pr = &actionable.PRs.Held[i-itemCount]
+		}
+		if pr.IsTrainBranchPR(isHiveAgentAuthor(cfg, pr.Author)) {
+			continue // the merge engine's own; never a fixer's or a person's
 		}
 		if pr.ReporterTrustReason != "" {
 			escalationStore.SetReporterTrustReason(o.Repo, o.Number, pr.ReporterTrustReason)
@@ -1562,7 +1569,7 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 	}
 	if cfg != nil {
 		opts.QueueOnApproveAndUnhold = func(repo string) bool {
-			return cfg.AutoMerge.QueueOnApproveAndUnholdAllowed(repo, cfg.ACMMLevel)
+			return cfg.AutoMerge.QueueOnApproveAndUnholdAllowed(repo, repoLevelPtr(cfg, repo))
 		}
 		opts.RepoOnGitHub = func(repo string) bool { return cfg.RepoOnGitHub(repo) }
 		opts.RequireCurrentBaseStrict = func(repo string) bool { return cfg.AutoMerge.RequireCurrentBaseStrictFor(repo) }
@@ -2490,7 +2497,7 @@ func labelApprovalPolicyResolver(cfg *config.Config) func(repo string) (github.L
 }
 
 var (
-	ciFailingPath      = "/var/run/hive-metrics/ci-failing.json"
+	ciFailingPath      = scheduler.CIFailingPath
 	intentVerdictsPath = "/var/run/hive-metrics/intent-verdicts.json"
 )
 
@@ -2950,7 +2957,7 @@ func installReviewRelaySettings(client *github.Client, cfg *config.Config, logge
 func installReviewVerdictSettings(client *github.Client, cfg *config.Config, logger *slog.Logger) {
 	client.SetPerspectives(reviewPerspectiveSet(cfg, logger))
 	client.SetReviewerAgentFunc(func(agent string) bool {
-		return review.ReviewCapable(reviewAgentCapability(cfg, agent), review.ReviewerAgentSet(cfg.Review.ReviewerAgents))
+		return review.ReviewsOrAdjudicates(reviewAgentCapability(cfg, agent), review.ReviewerAgentSet(cfg.Review.ReviewerAgents))
 	})
 	client.SetAgentBaseFunc(func(agent string) string {
 		return reviewAuthorBase(cfg, agent)
@@ -4635,4 +4642,14 @@ func issueReleaseVersionSource(cfg *config.Config) func(repo string) string {
 		}
 		return cfg.RepoReleaseVersionSource(repo)
 	}
+}
+
+// repoLevelPtr is the level in force for repo as the pointer form
+// QueueOnApproveAndUnholdAllowed takes; nil when the hive has no level.
+func repoLevelPtr(cfg *config.Config, repo string) *int {
+	if cfg == nil || cfg.ACMMLevel == nil {
+		return nil
+	}
+	l := cfg.EffectiveACMMLevelForRepo(repo)
+	return &l
 }

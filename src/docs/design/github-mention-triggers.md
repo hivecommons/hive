@@ -63,7 +63,7 @@ The last row is the only inbound trigger in the system, and it is not GitHub.
 - `Responder.HandleSessionEvent` acks first, resolves the target agent from
   pure config, builds a kick message with a structured header and the prompt
   text, bounds it at `responderKickLimit` (10,000 runes), and delivers it
-  through `agent.Manager.SendKick` (`src/pkg/linearagent/responder.go:130`,
+  through `agent.Manager.SendKick` (`src/pkg/linearagent/responder.go:55,130`,
   `responder.go:224`);
 - agent resolution is `SessionAgent`: the named agent, else the only
   configured agent, else an error activity naming the missing config
@@ -176,7 +176,7 @@ The header carries repo, item number, item kind (issue / PR), comment id and
 URL as structured context — the same shape the review swarm already hands its
 reviewers (`pkg/review`). The body is the human's text with the leading
 mention and any `ask <agent>` selector stripped, after the ioscan pass below.
-Delivery is `agent.Manager.SendKick` (`src/crux/agent/manager_kick.go:102`),
+Delivery is `agent.Manager.SendKick` (`src/crux/agent/manager_kick.go:119`),
 recorded in the kick history with `source=mention` so the dashboard's kick
 outcome classifier (#7421) and the agent card can say where the turn came
 from.

@@ -711,6 +711,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.CIActivity.HeldRuns = stageTrackerHeldRunsOf(activityPR, it.authorTrusted, allowed)
 		}
 		stageTrackerSetMergeKinds(&it, pr, activityPR.CIActivity, liveLabels, status.HiveID, rec)
+		// The rule's facts cannot read the repository's own level or
+		// auto-merge switch, and below the level where the hive merges no
+		// merge lane runs to state one: said here, a ready row asks for its
+		// merge instead of promising a queue that never takes it
+		// (hivecommons/hive#28678).
+		it.personMerges = s.stageTrackerHumanMerges(repoName)
 		it.laneTakesAuthor = it.laneTakesAuthor || s.mergeLaneTrustsAuthor(activityPR.Repo, pr.Author)
 		var bundle *evidence.Bundle
 		if evidenceVerifier != nil && pr.HeadSHA != "" {
@@ -1420,6 +1426,33 @@ func (s *Server) encodeStageTracker(status *StatusPayload, now time.Time, ttl ti
 	// current; the readers of the cached items act on them and do not.
 	built := resp.Items
 	s.stageTrackerShowSavedBoard(&resp)
+	// Every row — fresh or restored from the saved board — knows whether its
+	// repository is private (hivecommons/hive#28749): the same public set the
+	// hub activity digest trusts, so the row's "Report this row" form can
+	// leave a private repository's title and text out.
+	public := s.publicRepos()
+	for i := range resp.Items {
+		private := !public.allows(resp.Items[i].Repo)
+		resp.Items[i].Private = private
+		// The nested entries carry the same flag, and the parent's is the
+		// one that governs their text: a linked issue is kept only when it
+		// lives in the PR's own repository (stageTrackerPRLinkedIssues
+		// drops the rest), and a covering PR that claims the issue from
+		// another repository (the claim's PRRepo may differ from Repo,
+		// pkg/github/prclaims.go) never brings its content along — its
+		// sub-row is built as a bare number and URL, and
+		// stageTrackerResolveLinkedPRs fills every content-bearing field
+		// from a PR row keyed to the issue's own repository alone. So
+		// whatever text a sub-row holds came from the parent's repository,
+		// and "Report this row" on it leaves a private repository's text
+		// out exactly as the top-level row's does (hivecommons/hive#28749).
+		for j := range resp.Items[i].LinkedPRs {
+			resp.Items[i].LinkedPRs[j].Private = private
+		}
+		for j := range resp.Items[i].LinkedIssues {
+			resp.Items[i].LinkedIssues[j].Private = private
+		}
+	}
 	s.saveStageTrackerBoard(&resp, now)
 	resp.CacheTTLSeconds = int64(ttl / time.Second)
 	resp.Settings = s.stageTrackerSettings()

@@ -362,10 +362,19 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		swarm.selfLogins, _ = reviewDeciderLoginsFor(s.deps.Config)
 	}
 	ruleOn, ruleSettings := s.oneRuleMode() != config.OneRuleModeOff, s.oneRuleSettings()
+	// With merge trains switched off (auto_merge.merge_train.enabled: false)
+	// no row says it waits for a merge train slot: nothing runs the trains
+	// that wait names (hivecommons/hive#28600). An absent configuration keeps
+	// the setting's default: trains on.
+	trainsDisabled := false
+	if s != nil && s.deps != nil && s.deps.Config != nil {
+		trainsDisabled = !s.deps.Config.AutoMerge.MergeTrain.IsEnabled()
+	}
 	conflicts, held := make([][]string, len(resp.Items)), make([]bool, len(resp.Items))
 	for i := range resp.Items {
 		it := &resp.Items[i]
 		it.hiveID = hiveID
+		it.trainsDisabled = trainsDisabled
 		stageTrackerSetNextStep(it, now, claimStall)
 		simple, rules := stageTrackerResolveRow(*it)
 		stageTrackerApplyNoProgress(it, &simple)
@@ -864,6 +873,9 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	// merge: a row on hold or blocked goes back to Review, and one waiting for
 	// a merge train slot stays here, with the fact saying what it waits for.
 	// Read before the stage moves below: the rule counts what was contradicted.
+	// With trains disabled no row waits for a slot: the fact is never
+	// produced, so the row says what it actually waits for instead
+	// (hivecommons/hive#28600).
 	queuedButBlocked := !terminal && ready && blocked != "" && (review.State == reviewStateApproved || out.Stage == simpleStageMerge)
 	if out.Stage == simpleStageMerge && !terminal {
 		switch {
@@ -873,7 +885,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 			// Its turn has come: the train pull request carries it through
 			// the combined CI run, so it waits for no slot.
 			out.Fact = simpleFactTestingInBatch
-		case stageTrackerWaitsForTrainSlot(it), stageTrackerHoldsRefreshSlot(it):
+		case !it.trainsDisabled && (stageTrackerWaitsForTrainSlot(it) || stageTrackerHoldsRefreshSlot(it)):
 			out.Fact = simpleFactTrainSlot
 		}
 	}

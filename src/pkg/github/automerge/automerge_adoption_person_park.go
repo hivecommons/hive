@@ -18,6 +18,7 @@ import (
 
 	gh "github.com/google/go-github/v72/github"
 
+	hgithub "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine"
 )
 
@@ -39,7 +40,7 @@ func personParkCandidates(labels []string) []string {
 		if key == personParkWIPMirror {
 			continue
 		}
-		if key == stageengine.NeedsHumanLabel || key == "do-not-merge" || strings.HasPrefix(key, "do-not-merge/") {
+		if key == stageengine.NeedsHumanLabel || hgithub.IsDoNotMergeLabel(key) {
 			out = append(out, strings.TrimSpace(l))
 		}
 	}

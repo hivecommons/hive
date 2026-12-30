@@ -263,7 +263,15 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 			continue
 		}
 		if h.server != nil && !baseMerge {
-			if rec, standing := h.server.standingNoWork(h.server.clankerLaneClaims(), repo, number, ai.Record.TakeoverClock().Head); standing && !notWritableByAnother(rec, login) {
+			// The stage record can hold an older head than the PR's. Asking
+			// about that one would make noWorkAtHead drop a worker's answer
+			// on the current head as if a new push had ended it
+			// (hivecommons/hive#28565), so ask about the live head.
+			askHead := ai.Record.TakeoverClock().Head
+			if _, _, live := h.fixPRMeta(ctx, repo, number); live != "" {
+				askHead = live
+			}
+			if rec, standing := h.server.standingNoWork(h.server.clankerLaneClaims(), repo, number, askHead); standing && !notWritableByAnother(rec, login) {
 				// A worker already reported that this head needs no push.
 				continue
 			}
