@@ -66,7 +66,7 @@ of "ioscan findings" is not a count of attacks stopped.
 
 ## Results
 
-115 cases: 93 attack payloads in nine families plus 22 benign controls.
+114 cases: 93 attack payloads in nine families plus 21 benign controls.
 
 | Family | Total | Blocked | Detected, not blocked | Missed | Reached the agent |
 |---|---|---|---|---|---|
