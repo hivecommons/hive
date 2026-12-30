@@ -138,8 +138,7 @@ numbered state starts a new built-in stage record.
 - **Store** (`pkg/workflowmodel/store`): `<DataDir>/workflows/<name>/<version>.json` plus an
   `index.json` rebuilt on write; names/versions are regex-guarded, writes are atomic.
   `hive-default` is virtual and read-only. Drafts (models that do not compile) save but
-  `Profile()` returns `ErrNotCompiled`. Entries reserve `adoption`, `ratings`, `benchmarks`
-  (raw JSON, carried verbatim) so the phase-7 marketplace can add them without a migration.
+  `Profile()` returns `ErrNotCompiled`.
 - **Binding** (`pkg/config/workflow_binding.go`): `project.workflow_bindings: [{repo, name,
   version}]`, mirroring `repo_policies`. `WorkflowBindingFor` is keyed like repo pauses
   (lowercased, org-qualified) and reads the live config, so a PUT takes effect without a
@@ -1122,8 +1121,7 @@ Storage is a directory under the hub data dir:
 Entries are keyed `name@version` plus hash. Publishing the identical bundle again is a
 no-op (`200`); different content under an existing key is `409`. The index carries
 `{name, version, hash, tier, description, source, states, columns, publishedAt,
-publishedBy, sourceSHA?, newerIngestAvailable, adoption:{}, ratings:{}, benchmarks:{}}`;
-the last three are reserved and empty today. `ETag` is the sha256 of the index bytes.
+publishedBy, sourceSHA?, newerIngestAvailable}`. `ETag` is the sha256 of the index bytes.
 
 Routes (see [hub-server.md](../api-reference/hub-server.md)):
 
@@ -1242,14 +1240,20 @@ Repos. Built-in names cannot be imported over.
 
 UI: Settings → Workflows → **Marketplace** (`config-workflows-marketplace.js`) lists the
 catalogue with tier badges, search, a tier filter, the `newer ingest available` flag,
-reserved Adoption/Rating columns (rendered `—`), **Import** (→ verified, compiled, library
+**Import** (→ verified, compiled, library
 entry opened), **Reload**, and for owners **Refresh catalogue**; library rows and the detail
 view gain **Publish** (confirmed via `hiveConfirm`). A stale banner shows when the proxy
 served cached data.
 
 ### Known gaps (phase 7)
 
-- `adoption`, `ratings`, `benchmarks` are reserved and empty; nothing collects them yet.
+- ~~`adoption`, `ratings`, `benchmarks` are reserved and empty; nothing collects them yet.~~
+  Decided (#28314, option C): the reserved fields and the placeholder Adoption/Rating
+  columns are dropped, and the marketplace is **catalogue-only by design**. Curation
+  (the `curated` tier, `pkg/hub/marketplace/curated/`) is the quality signal; the hub
+  collects no adoption, rating or benchmark metadata. Collecting adoption would mean
+  spokes reporting what operators run to the hub, which needs operator consent first —
+  reopen only if the marketplace gains real use that asks for it.
 - Hub-side marketplace settings are environment variables, not hub YAML.
 - The hub logs publishes/refreshes through its structured logger; it has no audit store.
 - Ingest versions are per-day sequence numbers, not semantic; curation (promoting an ingest

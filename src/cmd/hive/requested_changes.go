@@ -8,6 +8,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/review"
 )
 
@@ -59,7 +60,7 @@ func dismissCheckedChangeRequests(ctx context.Context, cfg *config.Config, clien
 		if !ok || len(agg.RequestedChanges) == 0 {
 			continue
 		}
-		if err := client.DismissCheckedChangeRequests(ctx, pr, agg, trustedMergerFunc(cfg)); err != nil && logger != nil {
+		if err := client.DismissCheckedChangeRequests(ctx, pr, agg, automerge.NewMergerAuthorizer(cfg)); err != nil && logger != nil {
 			logger.Warn("Could not dismiss the checked change request", "repo", pr.Repo, "pr", pr.Number, "head", pr.HeadSHA, "error", err)
 		}
 	}
