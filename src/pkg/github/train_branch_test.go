@@ -1,6 +1,7 @@
 package github
 
 import (
+	"log/slog"
 	"testing"
 
 	gh "github.com/google/go-github/v72/github"
@@ -27,7 +28,7 @@ func TestIsTrainPullRequestNeedsTheRepositorysOwnTrainBranch(t *testing.T) {
 func TestWebhookCIFailureNamesATrainByItsBranch(t *testing.T) {
 	t.Cleanup(resetPRDetailCacheForTest(nil, 0))
 	t.Cleanup(ResetWebhookTrackerForTest())
-	c := NewClientForTest("http://127.0.0.1:1", "acme", []string{"widgets"}, nil)
+	c := NewClientForTest("http://127.0.0.1:1", "acme", []string{"widgets"}, slog.New(slog.DiscardHandler))
 	c.SetAppBotLogin("hive-bot[bot]")
 	for number, head := range map[int][2]string{41: {"feedface", TrainPRBranchName("main", 10)}, 42: {"c0ffee", "hive/fix"}} {
 		sharedPRDetailCache.put("acme/widgets", number, &gh.PullRequest{
