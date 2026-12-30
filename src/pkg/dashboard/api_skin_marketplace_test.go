@@ -532,6 +532,55 @@ func TestHeartbeatSkinReport(t *testing.T) {
 	}
 }
 
+// TestSkinReportUsageOptOutBlocksInstallReports: report_usage off gates the
+// direct install reports to the hub, not just the heartbeat report — an
+// opted-out hive's per-install skin ids and versions must not be recorded on
+// the hub while installs and auto-updates keep working.
+func TestSkinReportUsageOptOutBlocksInstallReports(t *testing.T) {
+	fh, hub := newFakeSkinHub(t)
+	_, pubHex := skinTestSeedPairFor(t, fh.seedHex)
+	s := skinMarketplaceServer(t, hub.URL, pubHex)
+
+	// Default (report_usage on): an install is reported to the hub.
+	if rec := skinOwnerReq(s, http.MethodPost, "/api/marketplace/skins/clubanderson/honey-amp/1.0.0/install", nil); rec.Code != http.StatusCreated {
+		t.Fatalf("install: %d %s", rec.Code, rec.Body)
+	}
+	testutil.Eventually(t, 2*time.Second, func() bool {
+		fh.mu.Lock()
+		defer fh.mu.Unlock()
+		return fh.installs == 1
+	}, "default install was never reported to the hub")
+
+	// Opt out: further installs and auto-update applies stop reporting.
+	optOut := false
+	s.deps.Config.Dashboard.Skins.ReportUsage = &optOut
+	fh.publish(skinTestDoc("1.1.0"), testSkinChannelStable)
+	if rec := skinOwnerReq(s, http.MethodPost, "/api/marketplace/skins/clubanderson/honey-amp/1.1.0/install", nil); rec.Code != http.StatusCreated {
+		t.Fatalf("opted-out install: %d %s", rec.Code, rec.Body)
+	}
+	s.deps.Config.Dashboard.Skins.AutoUpdate = config.SkinAutoUpdatePatch
+	fh.publish(skinTestDoc("1.1.1"), testSkinChannelStable)
+	s.ApplySkinUpdates(context.Background(), []spoke.HeartbeatSkinUpdate{
+		{ID: "clubanderson/honey-amp", Version: "1.1.1", Channel: testSkinChannelStable},
+	})
+	if rec, ok := s.deps.SkinLibrary.Get("clubanderson/honey-amp"); !ok || rec.Selected != "1.1.1" {
+		t.Fatalf("auto-update behind opt-out: %+v", rec)
+	}
+	// The heartbeat report stays empty for the opted-out hive.
+	if skins, applies := s.HeartbeatSkinReport(); len(skins) != 0 || len(applies) != 0 {
+		t.Fatalf("opted-out heartbeat report = %+v/%+v", skins, applies)
+	}
+	// Give the best-effort report goroutine (which must never fire) a moment,
+	// then confirm no second report reached the hub.
+	time.Sleep(250 * time.Millisecond)
+	fh.mu.Lock()
+	installs := fh.installs
+	fh.mu.Unlock()
+	if installs != 1 {
+		t.Fatalf("install reports after opt-out = %d, want 1", installs)
+	}
+}
+
 func TestSkinMarketplaceNoHubConfigured(t *testing.T) {
 	s := skinMarketplaceServer(t, "", "")
 	rec := doGet(s, "/api/marketplace/skins")
