@@ -158,3 +158,7 @@
     .tl-busy { color: var(--yellow); }
     .tl-surge { color: var(--red); }
 
+    /* The page could not load for minutes (webstatic/dashboard_script.go). */
+    #hive-dashboard-load-error { margin: auto; max-width: 440px; padding: var(--sp-8); background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: var(--r); }
+    #hive-dashboard-load-error h2 { margin: 0 0 var(--sp-4); font-size: var(--fs-lg); }
+    #hive-dashboard-load-error p { margin: 0 0 var(--sp-6); font-size: var(--fs-sm); color: var(--muted); }

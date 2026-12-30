@@ -2504,16 +2504,52 @@ BASHRC
       fi
     }
 
-    # Select the iptables binary. Both OKE and OpenShift/RHEL9 hosts run the
-    # kernel in nft mode, where the legacy `iptables` (xtables-legacy) backend
-    # cannot write the nat table the node actually consults. Prefer the explicit
-    # nft binary; fall back to plain `iptables` (which on these images is a
-    # symlink to xtables-nft-multi anyway, so it resolves to nft).
-    IPT=""
-    if command -v iptables-nft >/dev/null 2>&1; then
-      IPT="iptables-nft"
-    elif command -v iptables >/dev/null 2>&1; then
-      IPT="iptables"
+    # HIVE-IPTABLES-SELECT-BEGIN (extracted by test_entrypoint_iptables_backend.sh)
+    # hive_select_iptables <table> <binary>... prints the frontend the gate uses.
+    #
+    # OKE and OpenShift/RHEL9 run the kernel in nft mode, where legacy rules do
+    # not land in the table the node consults, so the first installed binary
+    # (nft) is kept. The one exception is gVisor (GKE Sandbox), whose netstack
+    # has no nftables: only when nft reports exactly that does the search move
+    # on, to the first candidate that can list <table> (#28117). Any other
+    # failure, such as a busy lock, keeps nft so the gate fails closed on it.
+    # If nothing works the first installed binary is printed, so the gate
+    # reports its real error. Prints nothing when none is installed.
+    # The matched text was observed on runsc release-20261228.0 with iptables
+    # 1.8.11 (#28117).
+    hive_select_iptables() {
+      _hive_sel_table="$1"
+      shift
+      _hive_sel_first=""
+      _hive_sel_found=""
+      for _hive_sel_bin in "$@"; do
+        command -v "$_hive_sel_bin" >/dev/null 2>&1 || continue
+        if _hive_sel_err="$(LC_ALL=C "$_hive_sel_bin" -w 10 -t "$_hive_sel_table" -nL 2>&1 >/dev/null)"; then
+          _hive_sel_found="$_hive_sel_bin"
+          break
+        fi
+        if [ -z "$_hive_sel_first" ]; then
+          _hive_sel_first="$_hive_sel_bin"
+          case "$_hive_sel_err" in
+            *"Failed to initialize nft: Protocol not supported"*) ;;
+            *) break ;;
+          esac
+        else
+          case "$_hive_sel_bin" in
+            *-legacy)
+              echo "[entrypoint] WARN: nftables is unsupported here and ${_hive_sel_bin} cannot list the ${_hive_sel_table} table: ${_hive_sel_err} (under gVisor, legacy iptables needs the NET_RAW capability)" >&2
+              ;;
+          esac
+        fi
+      done
+      printf '%s' "${_hive_sel_found:-$_hive_sel_first}"
+      unset _hive_sel_table _hive_sel_first _hive_sel_found _hive_sel_bin _hive_sel_err
+    }
+    # HIVE-IPTABLES-SELECT-END
+    # Plain `iptables` is a symlink to xtables-nft-multi on these images.
+    IPT="$(hive_select_iptables nat iptables-nft iptables iptables-legacy)"
+    if [ -n "$IPT" ]; then
+      echo "[entrypoint] iptables frontend: $IPT"
     fi
 
     if [ -n "$IPT" ]; then
@@ -2741,9 +2777,11 @@ for path in (os.environ.get('HIVE_UID_MAP_PERSISTED', '/data/.hive/uid-map.json'
     # reads /proc/net/tcp6), and /proc/sys is
     # read-only in most container runtimes anyway.
     #
-    # A kernel with no IPv6 stack at all (/proc/sys/net/ipv6 absent) has no
-    # IPv6 route to gate; that case passes vacuously rather than failing a
-    # container that cannot carry the traffic in the first place.
+    # A kernel with no IPv6 stack at all (neither /proc/sys/net/ipv6 nor
+    # /proc/net/if_inet6) has no IPv6 route to gate; that case passes vacuously
+    # rather than failing a container that cannot carry the traffic in the first
+    # place. Both are checked because gVisor releases from before July 2026 have
+    # an IPv6 stack but no /proc/sys/net/ipv6 (#28117).
     #
     # The SAME reasoning applies one step further in, and the stack-presence
     # check alone does not catch it (#4327 follow-up): a pod can have the IPv6
@@ -2761,7 +2799,11 @@ for path in (os.environ.get('HIVE_UID_MAP_PERSISTED', '/data/.hive/uid-map.json'
     # HAS IPv6 egress still fails closed exactly as before.
     _ip6tables_ok=false
     _ip6_routable=false
-    if [ -d /proc/sys/net/ipv6 ]; then
+    _ip6_stack=false
+    if [ -d /proc/sys/net/ipv6 ] || [ -e /proc/net/if_inet6 ]; then
+      _ip6_stack=true
+    fi
+    if [ "$_ip6_stack" = "true" ]; then
       # A global-scope address AND a default route are both required to send
       # IPv6 off-host. Prefer `ip`; fall back to /proc for minimal images.
       if command -v ip >/dev/null 2>&1; then
@@ -2769,7 +2811,7 @@ for path in (os.environ.get('HIVE_UID_MAP_PERSISTED', '/data/.hive/uid-map.json'
            && ip -6 route show default 2>/dev/null | grep -q .; then
           _ip6_routable=true
         fi
-      elif [ -r /proc/net/if_inet6 ] && [ -r /proc/net/ipv6_route ]; then
+      elif [ -r /proc/net/if_inet6 ] && grep -q . /proc/net/ipv6_route 2>/dev/null; then
         # if_inet6 scope 0x00 == global; ipv6_route holds a ::/0 default when
         # the destination prefix length field (col 2) is 00.
         if awk '$4 == "00" { found=1 } END { exit !found }' /proc/net/if_inet6 2>/dev/null \
@@ -2777,27 +2819,22 @@ for path in (os.environ.get('HIVE_UID_MAP_PERSISTED', '/data/.hive/uid-map.json'
           _ip6_routable=true
         fi
       else
-        # Neither `ip` nor the /proc files are readable, so routability cannot
-        # be determined. Assume routable and let the gate decide: an
-        # indeterminate probe must not be the thing that disables enforcement.
+        # No `ip`, and the /proc files are unreadable or ipv6_route is empty,
+        # so routability cannot be determined: gVisor serves ipv6_route empty
+        # while IPv6 egress works (#28117). Assume routable and let the gate
+        # decide: an indeterminate probe must not be what disables enforcement.
         _ip6_routable=true
       fi
     fi
-    if [ ! -d /proc/sys/net/ipv6 ]; then
+    if [ "$_ip6_stack" != "true" ]; then
       echo "[entrypoint] IPv6 stack absent from kernel — no IPv6 egress to gate"
       _ip6tables_ok=true
     elif [ "$_ip6_routable" != "true" ]; then
       echo "[entrypoint] IPv6 present but not routable (no global address and/or no default route) — no IPv6 egress to gate"
       _ip6tables_ok=true
     else
-      # Same binary-selection rationale as IPT above: prefer the explicit nft
-      # frontend on nft-mode kernels (OKE, OpenShift/RHEL9).
-      IP6T=""
-      if command -v ip6tables-nft >/dev/null 2>&1; then
-        IP6T="ip6tables-nft"
-      elif command -v ip6tables >/dev/null 2>&1; then
-        IP6T="ip6tables"
-      fi
+      # Same selection as IPT above; the IPv6 gate uses the filter table.
+      IP6T="$(hive_select_iptables filter ip6tables-nft ip6tables ip6tables-legacy)"
       if [ -n "$IP6T" ]; then
         _ip6t_err_log="${HIVE_IP6TABLES_ERR_LOG:-/var/run/hive/hive-ip6t-err.log}"
         hive_flush_ip6tables_proxy_chain() {
@@ -3002,7 +3039,7 @@ for path in (os.environ.get('HIVE_UID_MAP_PERSISTED', '/data/.hive/uid-map.json'
       # verifiable, instead of asserting a backstop that may not be loaded.
       # The Go proxy logs the unmarked dial once
       # (src/crux/proxy/github_proxy.go warnSockMarkOnce).
-      if iptables -t nat -C HIVE_PROXY -m owner --uid-owner "$PROXY_UID" -j RETURN 2>/dev/null; then
+      if "${IPT:-iptables}" -t nat -C HIVE_PROXY -m owner --uid-owner "$PROXY_UID" -j RETURN 2>/dev/null; then
         _owner_backstop="present (xt_owner loaded) — proxy dials still exempt via owner-UID"
       else
         _owner_backstop="ABSENT (no xt_owner on this kernel) — the proxy has NO self-exemption; outbound :443 from the proxy will loop back into the redirect"

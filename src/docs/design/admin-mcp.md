@@ -736,7 +736,7 @@ Phase 5 registers the fleet-level write operations under that contract:
   Unlike the endpoints above, every field of its body is a pointer, so a partial update is
   native: the op sends only the fields the caller names and never reads the section to send it
   back whole, which would overwrite a concurrent dashboard edit. Sub-objects (`severity`,
-  `backlog`, `reviewer_autoscale`, `contributor_prs`, `own_threads`, `review_bots`) are changed field by field;
+  `backlog`, `reviewer_autoscale`, `contributor_prs`, `operator_approval_labels`, `own_threads`, `review_bots`) are changed field by field;
   for `verdict_labels` and `recommendations`, which the endpoint replaces whole, the preview
   shows every key the change clears. The preview reads `settings_read` section `review` for the
   before/after, and its `ConfirmGuard` fingerprints the named fields, so a stale preview is
@@ -966,11 +966,9 @@ explicitly not to.
 
 **Cannot work**
 
-- **`POST /api/self-upgrade`.** The upgrade restarts the process serving the API the request
-  arrived on, so the call severs its own connection and cannot report its outcome. The
-  operator would be unable to distinguish a successful upgrade from a failed one. (It also
-  needs the spoke's own dashboard token to prove itself to the hub, which is a separate
-  matter.)
+- **`POST /api/self-upgrade`.** hive.upgrade covers a Podman/Quadlet hive whose host bridge is installed: there the host applies the upgrade, and version_read reports the outcome once the hive is back. On every other deployment the upgrade restarts the process serving the API the request arrived on, so the call severs its own connection and cannot report its outcome. The operator would be unable to distinguish a successful upgrade from a failed one.
+  (Off Podman it also needs the spoke's own dashboard token to prove itself to the hub,
+  which is a separate matter.)
 - **`POST /api/contribute/invite`.** `handleContributeInvite` resolves the caller's identity
   server-side via `resolveViewerUsername` and requires *that user's* contributor profile to
   hold a `trusted`, `merger` or `advisor` tier — `inviteTrustTiers`. Authority here is derived

@@ -1,0 +1,1 @@
+- In the Activity monitor's Simple view the lit chevron looks the same on every row. It was dimmed on some rows nobody was working on and bright on others, and nothing on the row said why. Who is on a row, or whom it waits for, is its face and its hover ([#28323](https://github.com/hivecommons/hive/issues/28323)).

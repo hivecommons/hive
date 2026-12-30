@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -273,8 +274,12 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 	if d := c.WritebackAllowed(repo, item, writeback.KindCIRerun, preview); !d.Allowed {
 		return CIShutdownRerunOutcome{Skipped: d.Reason}, nil
 	}
-	if c.sharedCIRerunRefused(repo) {
-		return CIShutdownRerunOutcome{Skipped: "rerun-forbidden"}, nil
+	// A head a worker called "nothing to change" is still read while the
+	// repository's refusal stands: a person may have re-run it, and the same
+	// checks failing again make it a worker's.
+	noWay := c.noWayToRerun(ctx, owner, name)
+	if noWay && !cause.workerRequested {
+		return CIShutdownRerunOutcome{Skipped: CIRerunSkippedForbidden}, nil
 	}
 	runs, inFlight, err := c.ciShutdownHeadRuns(ctx, owner, name, headSHA, cause)
 	if err != nil {
@@ -337,6 +342,16 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 		}
 		runs = rest
 	}
+	if cause.workerRequested {
+		if again := c.checksFailedAgain(ctx, owner, name, runs); len(again) > 0 {
+			NoteCIFailedAgain(repo, number, headSHA, again)
+			return CIShutdownRerunOutcome{Skipped: CIRerunSkippedFailedAgain, Detail: &CIHeadRerunDetail{Runs: again, RunID: runs[0].GetID()}}, nil
+		}
+		if noWay {
+			NoteCIRerunRefused(repo, number, headSHA, c.ciRerunNoWay(repo), runs[0].GetID())
+			return CIShutdownRerunOutcome{Skipped: CIRerunSkippedForbidden, Detail: ciHeadRerunDetail(runs)}, nil
+		}
+	}
 	var detail *CIHeadRerunDetail
 	if cause.attemptBound {
 		detail = ciHeadRerunDetail(runs)
@@ -359,16 +374,23 @@ func (c *Client) rerunRedCIHead(ctx context.Context, repo string, number int, he
 	}
 	out := CIShutdownRerunOutcome{Detail: detail}
 	for _, run := range runs {
-		if err := c.rerunSharedCIRun(WithRESTCaller(ctx, cause.caller), owner, name, run); err != nil {
+		if err := c.rerunSharedCIRun(WithRESTCaller(ctx, cause.caller), owner, name, number, run); err != nil {
+			if errors.Is(err, errCIRerunRequestLimit) {
+				out.Skipped = CIRerunSkippedExhausted
+				return out, nil
+			}
 			if isWriteForbiddenError(err) {
 				c.markSharedCIRerunForbidden(repo)
-				NoteCIRerunRefused(repo, number, headSHA)
+				NoteCIRerunRefused(repo, number, headSHA, c.ciRerunNoWay(repo), run.GetID())
 				out.Skipped = CIRerunSkippedForbidden
 				return out, nil
 			}
 			return out, fmt.Errorf("re-running run %d of %s (%s): %w", run.GetID(), repo, cause.label, err)
 		}
 		out.Rerun = true
+	}
+	if out.Rerun {
+		ClearCIRerunRefused(repo, number)
 	}
 	ciShutdownRerunMu.Lock()
 	attempt.attempts++

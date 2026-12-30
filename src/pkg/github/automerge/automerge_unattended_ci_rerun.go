@@ -245,9 +245,16 @@ func (c *Engine) rerunUnattendedCI(ctx context.Context, obs *stageObservation, v
 		obs.Reason = prstage.StageReasonCIRerunRunning
 		obs.LaneReason = obs.Reason
 		return true, ""
+	case out.Skipped == hgithub.CIRerunSkippedFailedAgain:
+		// The same checks failed again: a real failure. The row stays the red
+		// head it is, for a worker, and nobody is asked for another re-run.
+		c.clearRerunUnauthorized(ctx, obs)
+		c.info("stage labels: CI failed again after a re-run", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "checks", out.Detail.Runs)
+		return false, ""
 	case out.Skipped == hgithub.CIRerunSkippedForbidden:
 		action := fmt.Sprintf("A person with write access re-runs the failed jobs from https://github.com/%s/pull/%d/checks . "+
-			"To let the hive do it, the App owner grants the App Actions read and write and the installation owner accepts the update. "+
+			"To let the hive do it, either add the workflow .github/workflows/ci-rerun-request.yml from hivecommons/hive to this repository's default branch, "+
+			"or the App owner grants the App Actions read and write and the installation owner accepts the update. "+
 			"The hive asks GitHub again at most once an hour and does not push a commit to restart CI, because a new head voids the approvals on this one.",
 			fullRepo, obs.Number)
 		return false, c.markUnauthorized(ctx, obs.Display, obs.Owner, obs.Repo, observationPR(obs), obs.Number, obs.HeadSHA,

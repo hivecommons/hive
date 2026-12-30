@@ -195,7 +195,8 @@ func itemHistory(t *testing.T, s *Server, target string) itemHistoryBody {
 }
 
 // historyServer is a Server with an in-memory merged ledger and the given
-// cached Activity monitor body.
+// cached Activity monitor body, with the rows the hive's own readers act on
+// planted beside it the way a build leaves them.
 func historyServer(t *testing.T, trackerBody string) *Server {
 	t.Helper()
 	noAuditFiles(t)
@@ -203,6 +204,11 @@ func historyServer(t *testing.T, trackerBody string) *Server {
 	s.merged = newMergedLedger("")
 	s.mergedOnce.Do(func() {})
 	s.stageTrackerCache.body = []byte(trackerBody)
+	var seeded struct {
+		Items []StageTrackerItem `json:"items"`
+	}
+	_ = json.Unmarshal(s.stageTrackerCache.body, &seeded)
+	s.stageTrackerCache.items = seeded.Items
 	return s
 }
 

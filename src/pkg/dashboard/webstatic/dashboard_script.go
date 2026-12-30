@@ -16,36 +16,73 @@ const (
 )
 
 // This trusted inline listener is hashed with the served shell by the CSP
-// layer. It must precede the external script and work without application code,
-// including when a request reaches a replica with a different asset hash.
+// layer. It must precede the external script and work without application code.
+//
+// It acts only when the main script does not load, as in a restart or a rollout
+// where the pod asked for the script does not answer or has another build (the
+// script URL is the hash of its bytes). The shell stays on screen, the
+// upgrade animation in the top bar runs, and the page asks until one address
+// serves both a page and the script that page names. Then it reloads. The block with the
+// button is for a failure that lasts longer than giveUpMs, or a script that
+// threw twice while loading. State is kept across the reloads of one failure,
+// at most maxReloads of them, and forgotten once the script has loaded.
+//
+// The load event of an element does not reach window, only document. Listening
+// on window kept onError armed for the life of the page, and any later error in
+// a working dashboard replaced it with the block (hivecommons/hive#28278).
+//
+// hiveServedScript is also used by the main script while the page runs
+// (js/version.js).
 const dashboardScriptBootstrap = `<script>
 (function () {
-  var scriptID = 'hive-dashboard-main-script';
+  var scriptID = 'hive-dashboard-main-script', key = 'hive-load-state';
+  var giveUpMs = 300000, maxReloads = 10, maxWaitMs = 15000, askLimitMs = 10000;
+  // The upgrade animation in the top bar. Its picture for a restart is in the
+  // page (html/topbar.html), since nothing can draw it before the script runs.
+  function animate(attempt) {
+    var el = document.getElementById('oc-navbar-upgrade');
+    if (!el) return;
+    el.hidden = false;
+    el.title = 'Hive is restarting, reconnecting (attempt ' + attempt + ')';
+  }
+  // Resolves to the script of the page served now, once that script is served
+  // too; rejects while the two are not there together.
+  window.hiveServedScript = function () {
+    function ask(url, method) {
+      return fetch(url, { method: method, cache: 'no-store', signal: AbortSignal.timeout(askLimitMs) }).then(function (r) { if (!r.ok) throw r; return r; });
+    }
+    return ask('/', 'GET').then(function (r) { return r.text(); }).then(function (page) {
+      var path = /src="(\/assets\/dashboard-main\.[^"]+)"/.exec(page)[1];
+      return ask(path, 'HEAD').then(function () { return path; });
+    });
+  };
   function isMain(event) { return event.target && event.target.id === scriptID; }
   function stopListening() {
     window.removeEventListener('error', onError, true);
-    window.removeEventListener('load', onLoad, true);
+    document.removeEventListener('load', onLoad, true);
   }
-  function onLoad(event) { if (isMain(event)) stopListening(); }
-  function onError(event) {
-    var script = document.getElementById(scriptID);
-    if (!isMain(event) && !(script && event.filename === script.src)) return;
+  function onLoad(event) {
+    if (!isMain(event)) return;
     stopListening();
-    var root = document.getElementById('hive-dashboard-root');
-    if (root) { root.hidden = true; root.setAttribute('inert', ''); }
+    try { sessionStorage.removeItem(key); } catch (e) {}
+  }
+  function block() {
+    var id = 'hive-dashboard-load-error';
+    if (document.getElementById(id)) return;
     var dialog = document.createElement('dialog');
-    dialog.id = 'hive-dashboard-load-error';
+    dialog.id = id;
     dialog.setAttribute('role', 'alertdialog');
-    dialog.setAttribute('aria-labelledby', 'hive-dashboard-load-error-title');
-    dialog.setAttribute('aria-describedby', 'hive-dashboard-load-error-detail');
+    dialog.setAttribute('aria-labelledby', id + '-title');
+    dialog.setAttribute('aria-describedby', id + '-detail');
     var title = document.createElement('h2');
-    title.id = 'hive-dashboard-load-error-title';
+    title.id = id + '-title';
     title.textContent = 'Dashboard could not finish loading';
     var detail = document.createElement('p');
-    detail.id = 'hive-dashboard-load-error-detail';
-    detail.textContent = 'The application script could not be loaded. A dashboard update or connection problem may have interrupted loading. Reload to try again. If this keeps happening, contact your hive operator.';
+    detail.id = id + '-detail';
+    detail.textContent = 'A dashboard update or connection problem interrupted loading. If this keeps happening, contact your hive operator.';
     var reload = document.createElement('button');
     reload.type = 'button';
+    reload.className = 'hv-btn btn-primary';
     reload.textContent = 'Reload dashboard';
     reload.addEventListener('click', function () { window.location.reload(); });
     dialog.addEventListener('cancel', function (event) { event.preventDefault(); });
@@ -57,8 +94,42 @@ const dashboardScriptBootstrap = `<script>
     else dialog.setAttribute('open', '');
     reload.focus();
   }
+  function onError(event) {
+    var script = document.getElementById(scriptID), missing = isMain(event);
+    if (!missing && !(script && event.filename === script.src)) return;
+    stopListening();
+    var root = document.getElementById('hive-dashboard-root');
+    if (root) root.setAttribute('inert', '');
+    var state = {}, now = Date.now();
+    function save() { state.last = Date.now(); sessionStorage.setItem(key, JSON.stringify(state)); }
+    try {
+      state = JSON.parse(sessionStorage.getItem(key)) || {};
+      if (!state.since || now - state.last > giveUpMs) state = { since: now, asked: 0, reloads: 0 };
+      save();
+    } catch (e) {
+      // No memory of earlier tries: a reload by itself could go on for ever.
+      state = { since: now, asked: 0, reloads: maxReloads };
+    }
+    var threw = !missing && state.threw === script.src;
+    if (!missing) state.threw = script.src;
+    if (threw) block();
+    function retry(wait) {
+      setTimeout(function () {
+        animate(++state.asked);
+        if (Date.now() - state.since > giveUpMs) block();
+        window.hiveServedScript().then(function (path) {
+          if (state.reloads >= maxReloads || (threw && script.src.slice(-path.length) === path)) { block(); throw path; }
+          state.reloads++;
+          save();
+          window.location.reload();
+        }).catch(function () { retry(Math.min(wait * 2, maxWaitMs)); });
+      }, wait);
+    }
+    animate(state.asked + 1);
+    retry(Math.min(1000 * Math.pow(2, state.reloads), maxWaitMs));
+  }
   window.addEventListener('error', onError, true);
-  window.addEventListener('load', onLoad, true);
+  document.addEventListener('load', onLoad, true);
 })();
 </script>`
 

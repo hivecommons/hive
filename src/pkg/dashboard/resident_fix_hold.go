@@ -149,14 +149,12 @@ func (s *Server) ReserveResidentFix(repo string, number int, head, agent string)
 	// The hand-out a relay was given before a restart, off the stage record:
 	// outside the lock, as in ReviewFixerHeld. A hand-out of this process is
 	// a live dispatch and is read under the lock.
-	if holder, held := s.bookedHandoutHolder(repo, number, time.Now()); held {
-		return noop, holder, false
-	}
+	e := s.fixerStores(repo, number, fixerAsker{hiveFixer: true}, time.Now())
 
 	claims.fixerExclusionMu.Lock()
 	defer claims.fixerExclusionMu.Unlock()
 	now := time.Now()
-	if holder, held := s.workerHoldLocked(claims, repo, number, now); held {
+	if holder, held := s.hiveFixerHeldLocked(claims, e, repo, number); held {
 		return noop, holder, false
 	}
 	b := &s.residentHolds

@@ -24,6 +24,8 @@
        stack fell back to z-index:auto and the chat FAB (9000) covered the
        lowest toast's close × and text. Above the FAB and the modal chrome. */
     :root { --z-cue-flight: 10000; --z-merge-banner: 10001; }
+    /* Widest the merge toasts get; the broadcast card (kiosk.css) stays clear of it. */
+    :root { --merge-banners-w: 26rem; }
     /* HAM row left-edge tabs (traffic board). A notebook-page tab down the
        left edge of a row that the operator starred (★) or that an end-user
        customer filed. The two colours are named aliases of the existing
@@ -108,6 +110,15 @@
     .ham-health__part { border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; }
     .ham-health__part[aria-pressed="true"] { text-decoration: underline; color: var(--text); }
     .ham-health__part--attention { color: var(--status-attention); font-weight: 600; }
+    /* Produced, Moving, Merged, Net in the title bar (tracker-flow.js): numbers, then words, then lines, as the section gets wider. */
+    .dash-card-badges:has(> .ham-flow) { flex: none; }
+    .ham-flow { gap: var(--sp-4); }
+    .ham-flow > span { display: inline-flex; align-items: center; gap: var(--sp-2); }
+    .ham-flow .sparkline { margin: 0; pointer-events: none; }
+    @container hive-section (max-width: 66rem) { .ham-flow .sparkline { display: none; } }
+    @container hive-section (max-width: 52rem) { .ham-flow__word { display: none; } }
+    /* A phone has room for the title or the collapsed summary, not both. */
+    @container hive-section (max-width: 30rem) { #activity-monitor-section .dash-card-summary { display: none; } }
     .ham-your-turn-chip { color: var(--status-attention); border-color: var(--status-attention); font-weight: 600; }
     .ham-your-turn-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
     .ham-yourturn-filters { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
@@ -118,11 +129,6 @@
     .ham-meta .ham-count { color: var(--muted); }
     .ham-meta .ham-updated.ham-stale { color: var(--amber); }
     .ham-meta .ham-updated .ham-poll-failing { font-weight: 600; }
-    .ham-engine { display: inline-flex; align-items: center; gap: var(--sp-2); font-family: var(--font-mono); }
-    .ham-engine > span { padding: 0 var(--sp-1); border: var(--line-width) solid var(--line-subtle); border-radius: var(--radius-sm); }
-    .ham-engine .ham-engine-mode { color: var(--muted); }
-    .ham-engine[data-mode="enforce"] .ham-engine-mode { color: var(--status-ok); }
-    .ham-engine .ham-engine-warn { color: var(--status-error); border-color: var(--status-error); }
     .ham-pager { display: inline-flex; align-items: center; gap: var(--sp-2); }
     .ham-pager .ham-chip:disabled { opacity: 0.4; cursor: default; }
     /* The column header renders the same .ham-strip-row > .ham-strip grid the
@@ -1040,7 +1046,7 @@
        amber fill was invisible, so a stalled train's chevrons read empty
        (just the ⟳ and the actor glyph). */
     .ham-seg.active .ham-seg-t.ham-queue-stalled { color: inherit; }
-    .merge-banners { position: fixed; right: var(--sp-6); bottom: var(--sp-6); z-index: var(--z-merge-banner); display: flex; flex-direction: column; gap: var(--sp-3); max-width: min(26rem, calc(100vw - 2 * var(--sp-6))); pointer-events: none; }
+    .merge-banners { position: fixed; right: var(--sp-6); bottom: var(--sp-6); z-index: var(--z-merge-banner); display: flex; flex-direction: column; gap: var(--sp-3); max-width: min(var(--merge-banners-w), calc(100vw - 2 * var(--sp-6))); pointer-events: none; }
     .merge-banner { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-4); align-items: start; padding: var(--sp-4) var(--sp-5); border: var(--line-width) solid var(--line); border-left: 3px solid var(--green); border-radius: var(--r); background: var(--panel-strong); color: var(--text); box-shadow: var(--shadow-raised); font-size: var(--fs-sm); pointer-events: auto; position: relative; overflow: hidden; cursor: pointer; animation: merge-banner-in 220ms ease-out both; }
     .merge-banner .toast-bar { background: color-mix(in srgb, var(--green) 40%, transparent); }
     .merge-banner.merge-banner-out { animation: merge-banner-out 180ms ease-in both; }
@@ -1863,24 +1869,17 @@
     /* Beside a CI or Review ring the words have the rest of the line. */
     :is(.ham-track-state, .ham-track-state > a):has(> .ham-chevron-fit), .ham-track-state:has(> a > .ham-chevron-fit) { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
     .ham-track-state .ham-ico { flex: 0 0 auto; }
-    /* Who holds a Claimed row: the face stands after the words, a robot on the
-       corner of a clanker's (stageTrackerClaimFaceHtml). */
+    /* Who the row is with: a face after the words, the badge of its kind on the
+       corner (stageTrackerWhoFaceHtml). */
     /* Whatever follows a chevron's words (a face, the working mark, the
        security icon) stands one --ham-chevron-mark-gap after them, set once
        on .ham-strip (hivecommons/hive#27631). */
     .ham-claim-who { position: relative; flex: 0 0 auto; display: inline-flex; align-items: center; gap: var(--sp-1); margin-left: var(--ham-chevron-mark-gap); }
     .ham-claim-who > .ham-face { width: 14px; height: 14px; }
     .ham-claim-who > .ham-claim-bot { position: absolute; right: -4px; bottom: -3px; width: 9px; height: 9px; margin: 0; border-radius: var(--r-pill); background: var(--surface-0); color: var(--text); }
-    /* PR in progress and Review in the Simple row say it with the fill
-       (stageTrackerWorkState): solid while somebody is on it, with their face
-       (.ham-claim-who); dimmed, with the stage colour kept on its edges, and
-       the word "waiting" when nobody is. The words are in the text colour on
-       the dimmed fill, so they read in the dark and the light theme alike.
-       .ham-work-say is what a screen reader hears in place of the fill.
-       The fill sets only its colour, longhand: the in-flight stripes
-       (.cue-acting > .ham-strip-row .ham-seg.active) are a background-image
-       the same-specificity `background` shorthand would reset. */
-    .ham-simple .ham-seg.active.ham-work-waiting { background-color: color-mix(in srgb, var(--amber) 22%, var(--surface-2)); color: var(--text); box-shadow: inset 0 0 0 var(--line-width) var(--amber); }
+    /* The Simple row's lit chevron has one fill, whoever is on the row. Who is
+       working, or waited for, is its face (.ham-claim-who) and its hover.
+       .ham-work-say is what a screen reader hears. */
     .ham-work-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .ham-work-active::before { width: 8px; height: 8px; background: var(--green); }
     .ham-work-idle { gap: 2px; }

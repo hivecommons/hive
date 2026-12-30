@@ -251,7 +251,7 @@ func TestGateAdvisoryOptOutCoversIPv6(t *testing.T) {
 }
 
 // TestGatePassesVacuouslyWithoutIPv6Stack: a kernel with IPv6 compiled out or
-// disabled at boot (/proc/sys/net/ipv6 absent) cannot carry IPv6 traffic, so
+// disabled at boot (neither /proc/sys/net/ipv6 nor /proc/net/if_inet6) cannot carry IPv6 traffic, so
 // there is nothing to gate; requiring ip6tables there would fail containers
 // that have no bypass to close.
 func TestGatePassesVacuouslyWithoutIPv6Stack(t *testing.T) {

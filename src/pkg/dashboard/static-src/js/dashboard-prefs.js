@@ -1,20 +1,11 @@
 // ── Per-viewer dashboard preferences ────────────────────────────────
-// One small place for what the dashboard remembers on this device about
-// how a viewer left it: section heights, the boxes of the last visit, the
-// scroll place a reload returns to (hivecommons/hive#27640). Loaded before
-// the page is parsed, so a preference can shape the first paint.
-//
-//   hivePrefs.get(key, fallback)        the stored JSON value, or fallback
-//   hivePrefs.set(key, value)           store a JSON value; null removes it
-//   hivePrefs.text(key)                 the stored text as it is, '' if none
-//   hivePrefs.session.get / set / text  the same, for this tab only
-//
-// The first three keep across restarts, upgrades and browser reloads
-// (localStorage); session values last as long as the tab (sessionStorage),
-// which is right for "where was I" and wrong for a setting. Storage that is
-// denied or full (private mode, quota) never throws: get answers the
-// fallback and set answers false. Keys are the caller's; use a
-// 'hive.dashboard.' prefix and keep a version field inside the value.
+// What this device remembers of how a viewer left the dashboard
+// (hivecommons/hive#27640): hivePrefs.get(key, fallback), .set(key, value)
+// (null removes it), .text(key), and .session with the same three for this
+// tab only. Loaded before the page is parsed, so a preference can shape the
+// first paint. Storage that is denied or full never throws: get answers the
+// fallback and set answers false. Use a 'hive.dashboard.' prefix and keep a
+// version field inside the value.
 var hivePrefs = (function() {
   function make(pick) {
     function area() { try { return pick(); } catch (e) { return null; } }

@@ -90,10 +90,7 @@ func AutoAction(in Input, d Decision) (AutoActionKind, bool) {
 	if !slices.Contains(autoActionRules, d.Rule) || AutoActionHeld(in.Labels) {
 		return "", false
 	}
-	// A person's part in the pull request stays a person's, whatever fix
-	// list the plan carries beside it.
-	if in.SentinelAlert || strings.TrimSpace(in.HumanOnly) != "" || in.SecurityRequiresPerson || in.SecurityFinding ||
-		in.ReviewerRequiresHuman || in.HeadNeedsPerson() || in.Irreversible || in.RepoPaused || strings.TrimSpace(in.Question) != "" {
+	if personsPart(in) {
 		return "", false
 	}
 	// The hive's own branch: its fix lane takes the whole fix list. Somebody
@@ -111,4 +108,23 @@ func AutoAction(in Input, d Decision) (AutoActionKind, bool) {
 		return AutoActionRebase, true
 	}
 	return "", false
+}
+
+// personsPart reports a pull request part of which is a person's, whatever
+// step a plan carries beside it.
+func personsPart(in Input) bool {
+	return in.SentinelAlert || strings.TrimSpace(in.HumanOnly) != "" || in.SecurityRequiresPerson || in.SecurityFinding ||
+		in.ReviewerRequiresHuman || in.HeadNeedsPerson() || in.Irreversible || in.RepoPaused || strings.TrimSpace(in.Question) != ""
+}
+
+// OwnStep reports whether d, the plan Run made for in, only sends the item back
+// to be worked on, or takes a pull request over in the hive's own copy. The
+// hive then carries it out where "Let hive decide" would be all its owner could
+// press (hivecommons/hive#28269). A plan that approves, merges, closes, lifts a
+// label or leaves the step to a person is not one.
+func OwnStep(in Input, d Decision) bool {
+	if d.Verdict != VerdictDirection && d.Verdict != VerdictAdoptSupersede || d.KeepsPark || len(d.Refusals) > 0 || len(d.Actions) == 0 || personsPart(in) {
+		return false
+	}
+	return !slices.ContainsFunc(d.Actions, func(a Action) bool { return a.Kind != ActionCommentDecision && a.Kind != ActionAdoptSupersede })
 }

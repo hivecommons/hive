@@ -1,0 +1,1 @@
+- `hivectl relay list` and `relay status` now show the review round or parallel fix a relay still holds, and a drained relay that holds such work reports `draining (drain_requested)` instead of `idle (drained)`, so it is no longer mistaken for one that is safe to stop (#28144).

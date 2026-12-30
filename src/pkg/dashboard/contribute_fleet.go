@@ -240,6 +240,11 @@ type FleetClanker struct {
 	LastActivity       string        `json:"last_activity,omitempty"`
 	Stale              bool          `json:"stale,omitempty"`
 	CurrentTask        *WSTaskAssign `json:"current_task,omitempty"`
+	// ReviewRound: the relay reports it is running its own PR review round
+	// (hivecommons/hive#28138). Not a task of this hub's, so it is never in
+	// CurrentTask or InFlight; the page shows the relay as reviewing.
+	ReviewRound          bool   `json:"review_round,omitempty"`
+	ReviewRoundStartedAt string `json:"review_round_started_at,omitempty"`
 
 	// Prewalk*: omp prewalk's planner and executor (hivecommons/hive#21253);
 	// omitted unless the relay reported both.
@@ -262,7 +267,7 @@ type FleetClanker struct {
 
 	// IdleReason is the machine-readable reason this clanker currently has no work
 	// (#2546): one of the taskUnavailable* reasons last sent to it. Empty when the
-	// clanker is actively working (CurrentTask set) or has never been refused. It
+	// clanker is actively working (CurrentTask or ReviewRound set) or has never been refused. It
 	// lets the operator distinguish "idle: no_matching_work" from "idle:
 	// contribution_suspended" instead of an undifferentiated idle. Read-only.
 	IdleReason string `json:"idle_reason,omitempty"`
@@ -548,10 +553,14 @@ func (h *ContributeWSHub) FleetSnapshot() FleetSnapshot {
 			// stored pane is still the previous task's final screen.
 			fc.PaneTail = c.paneTailFor(task.TaskID)
 		}
+		if c.reviewRound && !fc.Stale {
+			fc.ReviewRound = true
+			fc.ReviewRoundStartedAt = c.reviewRoundAt.UTC().Format(time.RFC3339)
+		}
 		// #2546: when the clanker is NOT actively working, expose why it is idle so
 		// the operator sees "idle: no_matching_work" etc. Suppressed while a task is
 		// in flight (the reason, if any, is stale then).
-		if task == nil {
+		if task == nil && !fc.ReviewRound {
 			fc.IdleReason = c.lastIdleReason
 		}
 		fc.FleetRework = h.fleetReworkFor(c, fc.Stale, openPRs, heldFix)

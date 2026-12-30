@@ -139,7 +139,8 @@ type agentState struct {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+AdvisePath, s.handleAdvise)
-	return mux
+	mux.HandleFunc("GET "+HealthPath, handleHealth)
+	return instrumentRequests(mux)
 }
 
 // ListenAndServe binds the fixed loopback port and serves until it fails.
@@ -339,6 +340,7 @@ func (s *Server) review(ctx context.Context, agent string, rt Runtime, req Reque
 // skip records a skipped review and answers non-blocking, so the agent
 // proceeds — the reason lands in the record for the operator.
 func (s *Server) skip(agent string, base Record, reason string) Response {
+	countSkip(context.Background(), reason)
 	base.Skipped = reason
 	base.Severity = ""
 	base.Interjected = false

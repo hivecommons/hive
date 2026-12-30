@@ -49,6 +49,9 @@ type StageTrackerMergeTrainMode struct {
 	// History is the train's length over time, for the header's sparkline;
 	// absent until the engine has sampled the base.
 	History *StageTrackerTrainHistory `json:"history,omitempty"`
+	// Waiting is everything that waits to merge on the base, split into the
+	// trains it really forms, for the header above the base's line.
+	Waiting *StageTrackerMergeWaiting `json:"waiting,omitempty"`
 	// Overlap is the files more than one pull request of the base's line
 	// changes, for the header's hover; absent where the page draws no line for
 	// the base (stageTrackerLineMembers). Trains is the same for each train of

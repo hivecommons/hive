@@ -623,7 +623,7 @@ type Links struct {
 }
 
 // DefaultDocsBase is where the hive's own contributor docs live.
-const DefaultDocsBase = "https://github.com/hivecommons/hive/blob/v5/src/docs"
+const DefaultDocsBase = "https://github.com/hivecommons/hive/blob/HEAD/src/docs"
 
 // ClaimURL is the deep link into this hive's relay page for one issue:
 // <origin>/contribute?issue=<owner/name>%23<n>. The landing page reads the

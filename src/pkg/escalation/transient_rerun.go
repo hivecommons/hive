@@ -22,7 +22,9 @@ package escalation
 // TransientRerunOwed reports that the PR's red head is transient-triaged and
 // the hive has not yet re-run its failed jobs. headSHA "" means the head the
 // ledger last saw red (the merge watcher's hook knows only the PR number).
-// An escalated PR is a person's, so nothing is owed on it.
+// A re-run that was only asked of the repository's own workflow
+// (RecordTransientRerunRequested) stays owed until the failing checks have run
+// again. An escalated PR is a person's, so nothing is owed on it.
 func (s *Store) TransientRerunOwed(repo string, number int, headSHA string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -33,11 +35,42 @@ func (s *Store) TransientRerunOwed(repo string, number int, headSHA string) bool
 	if headSHA == "" {
 		headSHA = e.CurRedSHA
 	}
-	return headSHA != "" && e.TransientTriagedSHA == headSHA && e.TransientRerunSHA != headSHA
+	return headSHA != "" && e.TransientTriagedSHA == headSHA &&
+		(e.TransientRerunSHA != headSHA || e.TransientRerunSkipped == transientRerunRequested)
+}
+
+// transientRerunRequested is kept in TransientRerunSkipped while a re-run was
+// asked of the repository's own workflow and the triage still covers the head,
+// so the failed checks have not run again. ObserveRed clears it once they have.
+const transientRerunRequested = "rerun-requested"
+
+// RecordTransientRerunRequested records that the head's re-run was asked of the
+// repository's own workflow, which may refuse or lose the request
+// (hivecommons/hive#28257). It reports whether this is the first request for
+// the head, so the caller audits it once. The check and the write are one
+// locked step, so two callers cannot both read the head as unrequested.
+func (s *Store) RecordTransientRerunRequested(repo string, number int, headSHA string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.entries[Key(repo, number)]
+	first := e == nil || e.TransientRerunSHA != headSHA || e.TransientRerunSkipped != transientRerunRequested
+	if first && headSHA != "" {
+		s.recordTransientRerunOutcomeLocked(Key(repo, number), headSHA, transientRerunRequested)
+	}
+	return first
+}
+
+// noteTransientRerunAnswered ends the requested state: the head is green, or
+// its triage no longer covers the failing checks because they ran again.
+func (e *Entry) noteTransientRerunAnswered() {
+	if e.TransientRerunSkipped == transientRerunRequested {
+		e.TransientRerunSkipped = ""
+	}
 }
 
 // TransientRerunForbidden is the skip reason recorded when GitHub refused the
-// head's re-run because the hive's App may not re-run Actions jobs
+// head's re-run because the hive's App may not re-run Actions jobs, and the
+// repository's own workflow could not be asked for it or did not answer
 // (github.CIRerunSkippedForbidden).
 const TransientRerunForbidden = "rerun-forbidden"
 
@@ -83,7 +116,12 @@ func (s *Store) RecordTransientRerunOutcome(repo string, number int, headSHA, sk
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := Key(repo, number)
+	s.recordTransientRerunOutcomeLocked(Key(repo, number), headSHA, skipped)
+}
+
+// recordTransientRerunOutcomeLocked is RecordTransientRerunOutcome with s.mu
+// already held, so a caller can pair the write with its own read of the entry.
+func (s *Store) recordTransientRerunOutcomeLocked(key string, headSHA, skipped string) {
 	e := s.entries[key]
 	if e == nil {
 		e = &Entry{Machinery: MachineryVersion}
@@ -97,7 +135,7 @@ func (s *Store) RecordTransientRerunOutcome(repo string, number int, headSHA, sk
 
 // TransientRerunOutcome reports whether the head's one transient re-run is
 // spent and, if it is, why it re-ran nothing ("" when the failed jobs were
-// re-run).
+// re-run, or asked for: TransientRerunOwed is then true as well until they ran).
 func (s *Store) TransientRerunOutcome(repo string, number int, headSHA string) (spent bool, skipped string) {
 	if headSHA == "" {
 		return false, ""
@@ -107,6 +145,9 @@ func (s *Store) TransientRerunOutcome(repo string, number int, headSHA string) (
 	e := s.entries[Key(repo, number)]
 	if e == nil || e.TransientRerunSHA != headSHA {
 		return false, ""
+	}
+	if e.TransientRerunSkipped == transientRerunRequested {
+		return true, ""
 	}
 	return true, e.TransientRerunSkipped
 }

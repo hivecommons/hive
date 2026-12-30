@@ -121,6 +121,9 @@ func (s *Server) delegatedPlanFromBoard(ctx context.Context, repoFull string, nu
 		}
 		client := s.deps.GHClient
 		in.Kind = delegatedecision.KindIssue
+		// The row's own question travels with the request, as in the live
+		// gather (hivecommons/hive#27810).
+		in.Question = delegatedIssueQuestion(req)
 		in.Title, in.Body, in.Author = issue.Title, issue.Body, strings.TrimSpace(issue.Author)
 		in.Labels = append([]string(nil), issue.Labels...)
 		in.HiveAuthored = client.IsHiveAuthorLogin(in.Author)
@@ -181,6 +184,10 @@ func (s *Server) delegatedBoardPRInput(repoFull string, row ghpkg.PullRequest, r
 	in.HumanAuthor = s.delegatedHumanAuthor(in.Labels)
 	in.OwnerAuthor = s.delegatedOwnerLogin(in.Author)
 	in.TrustedAuthor = in.HiveAuthored || in.OwnerAuthor || strings.EqualFold(row.AuthorAssociation, "OWNER")
+	// The same registry read the GitHub path makes (gatherDelegatedPRFacts):
+	// a login that runs a registered relay which has proved it owns the
+	// login carries a direction to the author's own hive.
+	in.VerifiedRelayAuthor = client.IsVerifiedRelayContributorLogin(in.Author)
 	push.Fork, push.MaintainerCanModify = row.FromFork, row.MaintainerCanModify
 	s.gatherDelegatedRecordedPark(repoFull, row.Number, in.HeadSHA, in)
 

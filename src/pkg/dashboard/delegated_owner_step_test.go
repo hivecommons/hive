@@ -88,7 +88,7 @@ func TestDelegatedOwnerSteps(t *testing.T) {
 		in                 delegatedecision.Input
 	}{
 		{"hive policy", "hive-policy", decisionActionApprove, issue(func(in *delegatedecision.Input) { in.Title = "Change hive.yaml defaults" })},
-		{"owner only", "owner-only", decisionActionOpen, issue(func(in *delegatedecision.Input) { in.Title = "Rotate the deploy token" })},
+		{"owner only", "owner-only", decisionActionOwnerWillDo, issue(func(in *delegatedecision.Input) { in.Title = "Rotate the deploy token" })},
 		{"person only", delegatedecision.RuleHumanOnly, decisionActionApprove, pr(func(in *delegatedecision.Input) { in.SecurityRequiresPerson = true })},
 		{"sentinel", "sentinel-untrusted", gateActionConfirmSentinel, pr(func(in *delegatedecision.Input) { in.SentinelAlert = true })},
 		{"claim conflict", delegatedecision.RuleSameIssueClaimConflict, decisionActionApprove, pr(func(in *delegatedecision.Input) { in.ClaimConflictWith = 9 })},
@@ -158,5 +158,66 @@ func TestDelegatedCloseConfirmed(t *testing.T) {
 		if got := delegatedCloseConfirmed(chosen); got != want {
 			t.Errorf("%q: got %v", chosen, got)
 		}
+	}
+}
+
+// hivecommons/hive#27810, with #27251 as the fixture: the row asked the
+// right question ("A worker says this issue is blocked: slice 6, a Quorum
+// pod validation run … with real Discord credentials"), and the "Let hive
+// decide" dialog answered a fixed secret-rotation step that named no secret
+// and told the owner to remove labels the issue did not carry. The dialog
+// now states the item's own question, whole and uncut, says who does it, and
+// offers the four ways out.
+func TestDelegatedOwnerOnlyPlanStatesTheItemsOwnQuestion(t *testing.T) {
+	srv := newDelegatedServer(t, &repoItemDecisionMock{})
+	const question = "A worker says this issue is blocked: slice 6, a Quorum pod validation run on a real Kubernetes cluster with real Discord credentials. Say what to do next, or close it?"
+	in := delegatedecision.Input{Repo: "testorg/testrepo", Kind: delegatedecision.KindIssue, Number: 251,
+		Title: "Quorum pod validation on a real cluster", Question: question}
+	d := delegatedecision.Run(in)
+	if d.Verdict != delegatedecision.VerdictOwnerOnly || d.Rule != "owner-only" {
+		t.Fatalf("decision = %+v, want the owner-only park for the fixture", d)
+	}
+	plan := &delegatedDecisionPlan{Summary: "Leave this to the owner.", Consequences: []string{"Hive labels #251 needs-owner and holds it."}}
+	srv.delegatedPlanOwnerStep(plan, in, d)
+	if !plan.Cannot {
+		t.Fatal("the owner-only plan must be a step the hive cannot take")
+	}
+	if !strings.Contains(plan.Summary, question) {
+		t.Fatalf("summary = %q, want the item's own question, whole and uncut", plan.Summary)
+	}
+	if strings.Contains(plan.Summary, "secret") || strings.Contains(plan.Summary, "remove `") {
+		t.Fatalf("summary = %q, want no unchecked fixed sentence: the fixture names no secret and carries neither parking label", plan.Summary)
+	}
+	if plan.OwnerAction == nil || plan.OwnerAction.Label != delegatedOwnerStepDoIt || !plan.OwnerAction.Enabled {
+		t.Fatalf("owner action = %+v, want the enabled %q button", plan.OwnerAction, delegatedOwnerStepDoIt)
+	}
+	var actions []string
+	for _, a := range plan.Alternatives {
+		actions = append(actions, a.Action)
+	}
+	want := []string{decisionActionGiveBackToAgents, decisionActionHold, decisionActionCloseWontfix}
+	if len(actions) != len(want) {
+		t.Fatalf("alternatives = %v, want the other three ways out %v", actions, want)
+	}
+	for i := range want {
+		if actions[i] != want[i] || !plan.Alternatives[i].Enabled {
+			t.Fatalf("alternatives = %+v, want %q enabled at %d", plan.Alternatives, want[i], i)
+		}
+	}
+	if plan.OwnerAction.Action != decisionActionOwnerWillDo {
+		t.Fatalf("owner action = %+v, want the press to be recorded", plan.OwnerAction)
+	}
+	// The endpoint refuses a pull request, so the button is not offered there.
+	pr := in
+	pr.Kind = delegatedecision.KindPR
+	prPlan := &delegatedDecisionPlan{}
+	srv.delegatedPlanOwnerStep(prPlan, pr, d)
+	for _, a := range prPlan.Alternatives {
+		if a.Action == decisionActionGiveBackToAgents {
+			t.Fatalf("alternatives on a pull request = %+v, want no hand-over", prPlan.Alternatives)
+		}
+	}
+	if len(prPlan.Alternatives) != 2 {
+		t.Fatalf("alternatives on a pull request = %+v, want hold and close", prPlan.Alternatives)
 	}
 }

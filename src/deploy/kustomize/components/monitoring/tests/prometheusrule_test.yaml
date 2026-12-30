@@ -415,3 +415,36 @@ tests:
                 the CronJob is suspended, its Jobs are failing, or the
                 keyring Secret has drifted.
               runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivecephusagereportstale
+
+  # A clanker autoscaler restart at 31m (#28189) fires while it is inside the
+  # 15m window and clears after. A restarting worker pod must stay quiet.
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_restarts_total{namespace="hive-clankers", pod="clanker-autoscaler-7d9f8b6c5-x2k4q", container="autoscaler"}'
+        values: '0x30 1x30'
+      - series: 'kube_pod_container_status_restarts_total{namespace="hive-clankers", pod="clanker-scanner-7d9f8b6c5-q8m2z", container="autoscaler"}'
+        values: '0x30 1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: HiveClankerAutoscalerRestarting
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: HiveClankerAutoscalerRestarting
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: hive-clankers
+              pod: clanker-autoscaler-7d9f8b6c5-x2k4q
+              container: autoscaler
+            exp_annotations:
+              summary: The clanker autoscaler is restarting
+              description: >-
+                Pod clanker-autoscaler-7d9f8b6c5-x2k4q restarted in the last
+                15 minutes: its scaling loop hung and failed the liveness
+                probe, or the process died. While no rounds complete, clanker
+                worker pools do not follow demand. Check the pod's events and
+                the previous container's logs.
+              runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hiveclankerautoscalerrestarting
+      - eval_time: 55m
+        alertname: HiveClankerAutoscalerRestarting
+        exp_alerts: []

@@ -123,7 +123,7 @@ Which AI models wrote the pull requests Hive opened, how well each model's work 
 **How the numbers are worked out.**
 
 - Each row is one model. Model ids are normalised so one model gets one row: a provider prefix (`openai-codex/gpt-6.1-sol`), a `:variant` suffix (`gpt-5.6-sol:high`) and a dash between version digits (`claude-opus-5-5`) are folded into `gpt-6.1-sol`, `gpt-5.6-sol` and `claude-opus-5.5`. The backends that drove the model appear as chips under its name; hover the row to see the raw ids and how many pull requests each contributed.
-- The row's tooltip also splits the model by backend and by effort, the reasoning effort the PR's `-- hive:` signature line records (`effort=high`; **unknown** when the line has none). Each backend line and each effort line shows its pull requests (merged, open, closed without merging), how many merged first pass, and the average review rounds and fix attempts of its merged pull requests, so you can see whether one harness or effort level needed more fixing. The API returns these as the extra fields on `sources[]` and as `efforts[]` on each model.
+- The row's tooltip also splits the model by backend and by effort, the reasoning effort recorded with the PR's author in the hive's audit log, or in the PR's `-- hive:` signature line when the log has no record (`effort=high`; **unknown** when neither has one). Each backend line and each effort line shows its pull requests (merged, open, closed without merging), how many merged first pass, and the average review rounds and fix attempts of its merged pull requests, so you can see whether one harness or effort level needed more fixing. The API returns these as the extra fields on `sources[]` and as `efforts[]` on each model.
 - The bar splits a model's pull requests into merged, still open, and closed without merging.
 - A closed pull request that another pull request in the same repository carries forward with `Supersedes #N` is **moved**, not closed: the original and its replacement count as one pull request, credited to the original's model and contributor with the replacement's outcome (a chain A → B → C takes C's). A merged chain is never first pass, and its time to merge runs from the original opening. The replacement is not counted as a pull request of its own model. A replacement that is a new implementation says `Replaces #N` instead, and both are then counted on their own.
 - Hover a row to see why its closed pull requests were closed: **superseded** (it carries the `hive/superseded` label, or another pull request says `Supersedes #N` for it, but that replacement is not in view), **duplicate** (it has a `duplicate` label), or **other** (abandoned or rejected). Only **other** says something about the model. The three always add up to the closed count; the row also lists how many were **moved**, which are not in it. The API returns them as `closed_unmerged_reasons` (with `moved`) on each bucket of `/api/governor/pr-models`.
@@ -281,13 +281,74 @@ How many pull requests were opened, merged and closed over a chosen time window,
 - The default window is 24 hours. You can choose from 1 hour up to all time, and filter by repository.
 - **Measured: overlapping and solo pull requests** compares the pull requests merged in the last 14 days that changed the same code as another open one with the rest: pushed commits (heads) per pull request, sibling rebases (new heads after one changing the same lines merged), and minutes from the first head to the merge. It follows the repository filter, not the window.
 
+**Where the work went.** The first card follows the issues opened in a chosen time to where each stands now. On the left is who opened them: each agent role, Hive's own self-reports, maintainers, outside contributors. On the right is what became of them: merged, still in flight, held in review, stuck on red CI, in need of a person, or closed without a merge and why. Every issue is counted once, so both sides add up to the same total.
+
+![Where the work went, with made-up numbers](../images/throughput/where-the-work-went.png)
+
+- **Day**, **Week** and **Month** end when Hive last read the issue record, which the caption states. **Custom** takes a from and a to date, both included, in UTC, up to 180 days.
+- **All repos** opens a list to pick one or several repositories.
+- **Everyone** opens a list to pick one or several people, agent roles, the hive itself or **End users** (everybody tagged that way in Customers; their logins are not listed). The chart then shows the issues they filed, worked on or merged, and you can switch each of the three off. Worked on means that they opened a pull request for the issue. The hive has kept these names since 14 days before this version first ran, and the card says so when you look further back.
+- **All RFCs** opens a list to follow one RFC. The chart then shows every issue that is a sub-issue of it, directly or through other issues. An issue that was split has a band of its own, and its parts are counted beside it. Hive uses GitHub's sub-issue link, the parent marker in an issue that Hive split, and its own record of splits. An issue that only mentions the RFC is not counted. **Show the whole RFC** widens the time to all of its issues, up to 180 days.
+
+![The chart for two people, with made-up numbers](../images/throughput/where-the-work-went-people.png)
+
+- **By stage** shows the same issues moving from Open to Merged, and how many stopped at each step.
+- Click a source on the left to follow only its issues. Click any other band to list its issues with their age and state, and to show the open ones in the Activity monitor. Click again, or press Escape, to let go.
+- **Compare** adds the change against the period before. The earlier issues are read as they stood at the same age, because a week-old issue has had more time to merge than a new one. Hive does not know what an open issue waited for back then, so the open bands show no change of their own.
+- **Copy link** copies the address of the chart with its filters. **Download SVG** saves the picture with counts and category names only: it counts repositories and people and names neither them nor the RFC.
+- Up to five issues are listed instead of drawn. On a narrow screen the same numbers are a list of bars, and **Show as a table** lists them all.
+
+The chart is drawn from records on disk, so it is there right after a restart. The card says so when those records do not reach back to the start of the chosen time. Hive reads the issue record from GitHub once an hour, with up to 42 days of history the first time. On a very busy repository one read does not reach that far, so Hive goes on in the background, a few pages every 5 minutes. Older records may not say who filed an issue or why it closed: those issues have bands of their own until the background read has completed them. The link from an issue to its pull requests and stages is kept from 14 days before the first reading on.
+
+**Which model did the work, and what became of it.** The next card follows pull requests instead of issues, for the same time and repositories. From left to right: who opened it (an agent role, a worker, a person), which model wrote it, whether it needed rework, and where it stands now. **Reworked** means that a review asked for changes or that somebody pushed a fix after it opened.
+
+![Which model did the work, with made-up numbers](../images/throughput/flow-models.png)
+
+- Click a band to follow it through the chart. The box above the chart then says how its pull requests spread over the other columns, for example how many of one model's merged without rework.
+- The card says for how many pull requests the model and the role are known. The others stay in the chart as **Model not known** and **Workers, role not named**. Work from local sessions has no known model until Hive records it.
+- **Closed without a merge** can mean given up or turned down. Hive does not record which.
+
+**Where the time goes.** The hours that claimed issues and open pull requests spent at each stage, and what came next. The widest band is the slowest stage. Click it to read how long one stay there usually is. The time an issue waits before somebody claims it is left out, because it would hide everything else.
+
+![Where the time goes, with made-up numbers](../images/throughput/flow-stage-time.png)
+
+**What came back.** Every time a pull request fell back to an earlier stage or into a fix: from where, to where, and whether that pull request had come back before.
+
+![What came back, with made-up numbers](../images/throughput/flow-returns.png)
+
+- Hive keeps every stage change since the version that added these charts, for `dashboard.work_flow.stage_history_days` (90 by default). From before that it has only the last 8 of each item that was still in the pipeline. The card says so, because the numbers for that time are too low.
+- Hive has one stage for running checks and for waiting for a reviewer, so the chart cannot tell the two apart.
+- An item that had not moved for 31 days before the chosen time is not in either chart. Look for those in the Activity monitor.
+
+**How work ended without a merge.** Every issue and pull request that closed in the chosen time without a merge: how far it got, whether a worker had given up on it or Hive had taken it over, and why it ended. An issue closed as done without a pull request is not counted as lost.
+
+![How work ended without a merge, with made-up numbers](../images/throughput/flow-exits.png)
+
+- A pull request that somebody turned down shows as **No reason on record**, because GitHub has no reason for a closed pull request.
+- An issue and its pull request are two items, so both can appear.
+
+**When a person had to step in.** Every action of a person on an issue or pull request: where it stood, what the person did, and where it is now. It counts the buttons of this dashboard and merges under a person's account, and names nobody. Use it to see at which stage the hive needs people most.
+
+![When a person had to step in, with made-up numbers](../images/throughput/flow-people.png)
+
+- Hive does not keep what it had asked, so a security question and a simple choice cannot be told apart. **Cleared a security alert** counts only alerts that somebody confirmed as safe here.
+- Reviews and comments on GitHub are not counted.
+- Steps the hive took by itself, such as a question it decided on its own, are not a person stepping in and are not counted.
+- Hive keeps the newest 20 actions of each item, so an item people acted on more often than that is undercounted. The card says so.
+
+**Where the CI minutes go.** With [Buzzsaw](../buzzsaw-panel.md) enabled, the last card shows the CI minutes of the last 24 hours by workflow and job, and how many went to jobs that were cancelled. Other tools can add charts in the same way, see [Flow chart format](../flow-chart-format.md). The filters above do not change these charts, and each says when its numbers were read.
+
+![Where the CI minutes go, with made-up numbers](../images/throughput/flow-ci-minutes.png)
+
 **What it is good for.** Watch it over a week. If merged stays well below opened, work is piling up in review.
 
 **Example.** In 24 hours, 12 pull requests opened and 9 merged. The median time to merge is 2 hours. Review is keeping up.
 
 **When it appears.** Always. On v5 and v6 it is a top-level section of its own.
 
-**Settings that change it.** The window, repository and role controls are in the section. How far back data goes depends on how long the audit log keeps events. See [Throughput](../dashboard.md#throughput).
+**While the hive starts.** The section is there as soon as the page is. Until the hive answers it shows the last pull request counts this browser had for the same window, repository and role, marked *as of* with their time, if they are at most a week old. Without any it says that the counts are being read. The other cards come one by one, each with its own message when its data is late, and the section on screen does not wait behind the page's other requests ([#28340](https://github.com/hivecommons/hive/issues/28340)).
+
+**Settings that change it.** The window, repository and role controls are in the section. `dashboard.work_flow.windows_h` sets the windows the **Where the work went** card offers. How far back data goes depends on how long the audit log keeps events. See [Throughput](../dashboard.md#throughput).
 
 ## Tokens
 

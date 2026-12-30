@@ -34,6 +34,8 @@ func (s *Server) delegatedOwnerAction(in delegatedecision.Input, d delegatedecis
 	switch d.Rule {
 	case delegatedecision.RuleHold:
 		return decisionOption(decisionActionRelease, "Release the hold", true, "")
+	case delegatedecision.RuleOwnerQuestion:
+		return decisionOption(decisionActionDirection, "Answer the question", true, "")
 	case delegatedecision.RuleCompetingOptions, delegatedecision.RuleAdoptedSecurityFinding:
 		return decisionOption(decisionActionDirection, "Give direction", true, "")
 	case "hive-policy", delegatedecision.RuleHumanOnly, delegatedecision.RuleSameIssueClaimConflict:
@@ -86,12 +88,34 @@ func (s *Server) delegatedPlanOwnerStep(plan *delegatedDecisionPlan, in delegate
 	case d.Rule == delegatedHumanMergeRule:
 		// The merge button beside it is the step; GitHub is the other way.
 		plan.Summary = "Merge it yourself."
+	case d.Verdict == delegatedecision.VerdictOwnerOnly:
+		// The item's own question is the summary, whole: a question is never
+		// cut in the dialog (hivecommons/hive#27810). OwnerStep carries
+		// either a fixed sentence whose facts were checked (ownerAction) or
+		// the item's own words.
+		plan.Summary = strings.TrimSpace(delegatedecision.OwnerStep(d))
 	default:
 		plan.Summary = delegatedPlanPlain(delegatedecision.OwnerStep(d))
 	}
 	action := s.delegatedOwnerAction(in, d)
+	if d.Verdict == delegatedecision.VerdictOwnerOnly {
+		// Something only a person can do: the dialog says what is left in the
+		// item's own words and offers the ways out: do it, hand it to an agent
+		// (an issue only; the endpoint refuses a pull request), hold it, close
+		// without it (hivecommons/hive#27810).
+		action = decisionOption(decisionActionOwnerWillDo, delegatedOwnerStepDoIt, true, "")
+		plan.Alternatives = nil
+		if in.Kind == delegatedecision.KindIssue {
+			plan.Alternatives = append(plan.Alternatives, decisionOption(decisionActionGiveBackToAgents, "Hand it to an agent with access", true, ""))
+		}
+		plan.Alternatives = append(plan.Alternatives, decisionOption(decisionActionHold, "Hold it", true, ""), decisionOption(decisionActionCloseWontfix, "Close without it", true, ""))
+	}
 	plan.OwnerAction = &action
 }
+
+// delegatedOwnerStepDoIt labels the owner-only plan's primary button: the
+// owner takes the step it names, and the row records that.
+const delegatedOwnerStepDoIt = "I will do it"
 
 // delegatedLeftBehind lists the files a superseded pull request changed and
 // the merged one did not, so nothing it carried is lost silently. "" when

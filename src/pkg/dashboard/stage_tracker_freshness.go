@@ -31,7 +31,9 @@ import (
 // After a restart no row of the snapshot restored from disk is current until
 // this process has read it, and none offers anything. That is one fact about
 // the board, so it is said once (StageTrackerResponse.Restart) and not as a
-// "checking" word on every row (hivecommons/hive#27873).
+// "checking" word on every row (hivecommons/hive#27873). The page shows such a
+// row as the previous process last showed it while the facts of that row are
+// within these limits (stage_tracker_saved_board.go).
 //
 // The same layer drops a listed pull request a fresher record already
 // terminalled: the merged ledger is durable, so a pull request merged after
@@ -62,6 +64,9 @@ const (
 	freshnessKindReview = "review-state"
 	freshnessKindClaim  = "claim-state"
 )
+
+// freshnessKinds is every fact kind, in the order they are judged.
+var freshnessKinds = []string{freshnessKindOpen, freshnessKindCI, freshnessKindReview, freshnessKindClaim}
 
 // simpleWhyChecking is the one sentence a not-current row carries.
 const simpleWhyChecking = "The hive is reading this row's facts again"
@@ -293,7 +298,7 @@ func (f trackerFreshness) limitOfKind(kind string) time.Duration {
 // relied-on fact is within its limit or carries no observation time to
 // judge. The fact kinds are read in a fixed order so the reason is stable.
 func (f trackerFreshness) staleFact(it StageTrackerItem) (string, time.Time) {
-	for _, kind := range []string{freshnessKindOpen, freshnessKindCI, freshnessKindReview, freshnessKindClaim} {
+	for _, kind := range freshnessKinds {
 		if !reliedOnFacts(it)[kind] {
 			continue
 		}
@@ -329,6 +334,46 @@ func (f trackerFreshness) checkingKind(it StageTrackerItem) (string, time.Time) 
 	return "", time.Time{}
 }
 
+// shownByReadPRs is, by index in items, the issues this process has not read
+// since it restarted whose row may still show a status: the row is drawn from
+// the issue's open pull requests, this process has read every one of them, and
+// the issue's own facts are within their limits. Check webhooks renew the pull
+// request only, so without this the row stayed empty until the first listing
+// (hivecommons/hive#28250). An issue with a question of its own is left out:
+// nothing is asked about an issue that was not read.
+func (f trackerFreshness) shownByReadPRs(items []StageTrackerItem) map[int]bool {
+	shown := map[int]bool{}
+	if f.restoredAt.IsZero() {
+		return shown
+	}
+	read := map[string]bool{}
+	for _, it := range items {
+		if it.Kind == "pr" && it.Simple != nil {
+			kind, _ := f.checkingKind(it)
+			read[stageTrackerItemKey(it.Repo, it.Number)] = kind == ""
+		}
+	}
+	for i, it := range items {
+		if it.Kind != "issue" || it.Simple == nil || it.Simple.NeedsDecision {
+			continue
+		}
+		if kind, _ := f.staleFact(it); kind != "" {
+			continue
+		}
+		open, unread := 0, false
+		for _, lp := range it.LinkedPRs {
+			if !stageTrackerHumanGateOpenLinkedPR(lp) {
+				continue
+			}
+			open++
+			drawnElsewhere := lp.DrawnUnder != 0 && lp.DrawnUnder != it.Number
+			unread = unread || drawnElsewhere || !read[stageTrackerItemKey(it.Repo, lp.Number)]
+		}
+		shown[i] = open > 0 && !unread
+	}
+	return shown
+}
+
 // stageTrackerMarkChecking sets the chevron to "<Stage> · checking" and
 // clears the decision and its buttons. It reports whether
 // the row was about to ask (conflictRuleAskOnStaleRow).
@@ -348,8 +393,8 @@ func stageTrackerMarkChecking(it *StageTrackerItem) bool {
 
 // stageTrackerApplyFreshness marks the rows whose relied-on facts are past
 // their named maximum age, or that the restored post-restart snapshot lists
-// without this process having verified them, and returns, per item index,
-// the rules they broke. It runs after the rows are resolved and before the
+// without this process having verified them (shownByReadPRs names the
+// exception), and returns, per item index, the rules they broke. It runs after the rows are resolved and before the
 // one rule has its final word, so nothing downstream offers a decision on a
 // not-current row. In the restored window a row not read yet broke no rule:
 // the restart is why, and resp.Restart says so.
@@ -359,12 +404,13 @@ func stageTrackerApplyFreshness(resp *StageTrackerResponse) map[int][]string {
 		f.now = time.Now()
 	}
 	broke := map[int][]string{}
+	shown := f.shownByReadPRs(resp.Items)
 	for i := range resp.Items {
 		it := &resp.Items[i]
 		if it.Simple == nil {
 			continue
 		}
-		if kind, _ := f.checkingKind(*it); kind == "" {
+		if kind, _ := f.checkingKind(*it); kind == "" || shown[i] {
 			continue
 		}
 		asked := stageTrackerMarkChecking(it)

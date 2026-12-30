@@ -153,6 +153,16 @@
       ]
     },
     {
+      "id": "hive/deep-sea",
+      "version": "1.0.0",
+      "digest": "sha256:bd5cabb1d5d9806521d3518521323049e64f2989a5719c8c90d624454caacb0b",
+      "file": "hive__deep-sea.css",
+      "surfaces": [
+        "spoke",
+        "contributor"
+      ]
+    },
+    {
       "id": "hive/dungeons-and-dragons",
       "version": "1.0.0",
       "digest": "sha256:092adaa690edba224783034d5d8b39a84730aace046c2e6c18ff811714b6159c",

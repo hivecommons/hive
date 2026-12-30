@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,6 +45,11 @@ const (
 	// CIRerunSkippedForbidden is the Skipped reason when GitHub refused the
 	// re-run because the App installation lacks Actions write.
 	CIRerunSkippedForbidden = "rerun-forbidden"
+
+	// CIRerunSkippedFailedAgain is the Skipped reason of a head whose re-run
+	// failed on the same checks as the attempt before it: a real failure, which
+	// a worker fixes and no further re-run answers.
+	CIRerunSkippedFailedAgain = "failed-again"
 
 	// ciHeadRerunSettle is how long after a re-run request the head reads as
 	// waiting whatever the run listing says: GitHub's listing still shows the
@@ -403,4 +409,53 @@ func CutOffReportedAt(repo string, number int, head string) bool {
 	cutOffHeadsMu.RLock()
 	defer cutOffHeadsMu.RUnlock()
 	return strings.EqualFold(cutOffHeads[noChangeHeadKey(repo, number)], head)
+}
+
+// checksFailedAgain names the jobs that failed in the last two attempts of a
+// red run. A failure that comes back is not a flake. A run on its first attempt
+// names none, and neither does one whose jobs cannot be read: the re-run then
+// goes on as before.
+func (c *Client) checksFailedAgain(ctx context.Context, owner, repo string, runs []*gh.WorkflowRun) []string {
+	var again []string
+	for _, run := range runs {
+		attempt := run.GetRunAttempt()
+		if attempt < 2 || run.GetConclusion() != "failure" {
+			continue
+		}
+		last, err := c.failedJobNames(ctx, owner, repo, run.GetID(), attempt)
+		if err != nil || len(last) == 0 {
+			continue
+		}
+		before, err := c.failedJobNames(ctx, owner, repo, run.GetID(), attempt-1)
+		if err != nil {
+			continue
+		}
+		for _, name := range last {
+			if slices.Contains(before, name) && !slices.Contains(again, name) {
+				again = append(again, name)
+			}
+		}
+	}
+	return again
+}
+
+// failedJobNames lists the jobs that ended failure in one attempt of a run.
+func (c *Client) failedJobNames(ctx context.Context, owner, repo string, runID int64, attempt int) ([]string, error) {
+	var names []string
+	opts := &gh.ListOptions{PerPage: 100}
+	for {
+		jobs, resp, err := c.client.Actions.ListWorkflowJobsAttempt(ctx, owner, repo, runID, int64(attempt), opts)
+		if err != nil {
+			return nil, err
+		}
+		for _, j := range jobs.Jobs {
+			if j.GetConclusion() == "failure" {
+				names = append(names, j.GetName())
+			}
+		}
+		if resp == nil || resp.NextPage == 0 {
+			return names, nil
+		}
+		opts.Page = resp.NextPage
+	}
 }

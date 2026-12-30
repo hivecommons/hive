@@ -13,6 +13,7 @@ import (
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine"
+	"github.com/hivecommons/hive/pkg/tracing"
 )
 
 // metricsEnabled reports whether the /metrics Prometheus endpoint is turned on.
@@ -20,11 +21,7 @@ import (
 // opts in with HIVE_METRICS_ENABLED=1|true|yes so a scraper on the pod network
 // can collect it.
 func metricsEnabled() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("HIVE_METRICS_ENABLED"))) {
-	case "1", "true", "yes", "on":
-		return true
-	}
-	return false
+	return tracing.MetricsEnabled(os.Getenv)
 }
 
 // metricsToken returns the bearer token that guards /metrics. When set
@@ -34,7 +31,7 @@ func metricsEnabled() bool {
 // handleMetrics fails closed (403) instead of serving the cost/agent series to
 // anyone on the pod network (#3785).
 func metricsToken() string {
-	return strings.TrimSpace(os.Getenv("HIVE_METRICS_TOKEN"))
+	return tracing.MetricsToken(os.Getenv)
 }
 
 // Prometheus text-exposition endpoint for hive's ESTIMATED LLM cost.
@@ -75,6 +72,7 @@ func metricsToken() string {
 //	hive_stage_transition_anomaly_total{hive_id,kind,from,to}    — transitions the admission table rejected
 //	hive_stage_writer_writes_total{hive_id,kind,op}        — label writes by the single StageWriter
 //	hive_stage_duplicate_pills_healed_total{hive_id,kind}  — duplicate stage pills the writer removed
+//	hive_fixer_authority_disagreements_total{hive_id,caller,answer,source} — whoIsFixing against each caller's own check (#28120)
 //	hive_github_comments_total{hive_id,op}                — hive comments created / edited / suppressed
 //	hive_github_notification_<metric>_total{hive_id,producer,class} — github.notifications.shadow counters
 //	hive_github_notification_active_items{hive_id}         — items with a notification-capable write in 24h (shadow)
@@ -87,6 +85,8 @@ func metricsToken() string {
 //	hive_sse_events_dropped_total{hive_id}                 — contribute SSE events discarded for full buffers (#26075)
 //	hive_sse_streams_ended_total{hive_id,reason}           — contribute SSE streams ended, by close reason (#26075)
 //	hive_admin_mcp_tool_calls_total{hive_id,tool,outcome}  — admin MCP tools/call answered by the HTTP endpoint (#26057)
+//	hive_dashboard_requests_total{hive_id,method,route,status_class} — dashboard requests (#28204)
+//	hive_dashboard_request_duration_seconds{hive_id,method,route,status_class} — dashboard request latency histogram (#28204)
 //
 // The hive_pr_followup_* series (#9583) appear only once the PR follow-up
 // resume feature has written its counter file.
@@ -96,15 +96,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	// without a token — enabling HIVE_METRICS_ENABLED alone no longer exposes
 	// the data unauthenticated. Operators must also set HIVE_METRICS_TOKEN and
 	// configure the scraper's bearer_token to match.
-	want := metricsToken()
-	if want == "" {
-		http.Error(w, "metrics are enabled (HIVE_METRICS_ENABLED) but no HIVE_METRICS_TOKEN is configured; refusing to serve cost/agent metrics unauthenticated", http.StatusForbidden)
-		return
-	}
-	got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !secureCompare(got, want) {
-		w.Header().Set("WWW-Authenticate", `Bearer realm="hive-metrics"`)
-		http.Error(w, "metrics require a bearer token", http.StatusUnauthorized)
+	if !tracing.AuthorizeMetrics(w, r, metricsToken()) {
 		return
 	}
 
@@ -195,6 +187,8 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	writePRFollowUpMetrics(&b, hiveID, writeHeader)
 	writeTrajectoryMetrics(&b, hiveID, writeHeader)
 	writeStageEngineMetrics(&b, hiveID, writeHeader, stageengine.DefaultCounters())
+	fixerDiffs, _ := s.fixerDiffs.snapshot()
+	writeFixerAuthorityMetrics(&b, hiveID, writeHeader, fixerDiffs)
 	var stackCfg *config.Config
 	if s.deps != nil {
 		stackCfg = s.deps.Config
@@ -206,8 +200,12 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		writeGitHubNotificationMetrics(&b, hiveID, writeHeader, githubNotificationSnapshotFrom(s.deps.GHClient))
 	}
 	writeSSEMetrics(&b, hiveID, writeHeader, s.contributeHub)
+	if err := tracing.WritePrometheus(r.Context(), &b, hiveID); err != nil && s.logger != nil {
+		// The other series are still good; serve them.
+		s.logger.Warn("metrics: request metrics unavailable", "error", err)
+	}
 
-	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	w.Header().Set("Content-Type", tracing.PrometheusContentType)
 	_, _ = w.Write([]byte(b.String()))
 }
 

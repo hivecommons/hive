@@ -452,3 +452,38 @@ func TestHeldIssueKeepsItsAuthor(t *testing.T) {
 		t.Fatalf("held issue = %+v, want its reporter kept", issue)
 	}
 }
+
+// The fifth verdict is on file and approves, and the hive has not folded the
+// five into one yet: the row says "Review · passed", never a bare "5/5".
+func TestTheLastApprovalReadsReviewPassed(t *testing.T) {
+	row := func(verdicts ...string) StageTrackerItem {
+		return rowPR("adjudicating", func(it *StageTrackerItem) {
+			it.Stage = trackerNumberReviewPending
+			a := it.ReviewActivity
+			a.PerspectivesTotal, a.PerspectivesDone = 5, len(verdicts)
+			for i, v := range verdicts {
+				a.Perspectives = append(a.Perspectives, StageTrackerPerspective{Name: string(rune('a' + i)), Verdict: v})
+			}
+		})
+	}
+	eachRuleMode(t, "five approvals", row("approve", "approve", "approve", "approve", "approve"), func(s StageTrackerSimple) string {
+		if s.Stage != simpleStageReview || s.Fact != simpleFactPassed || s.NeedsDecision {
+			return "want Review · passed and no ask"
+		}
+		if strings.Contains(s.Outcome.Line, "not finished") {
+			return "the hover says the review is not finished"
+		}
+		return ""
+	})
+	for want, it := range map[string]StageTrackerItem{
+		"4/5": row("approve", "approve", "approve", "approve"),
+		"5/5": row("approve", "approve", "approve", "approve", reviewStateChangesRequested),
+	} {
+		eachRuleMode(t, want, it, func(s StageTrackerSimple) string {
+			if s.Fact != want {
+				return "want the count " + want
+			}
+			return ""
+		})
+	}
+}

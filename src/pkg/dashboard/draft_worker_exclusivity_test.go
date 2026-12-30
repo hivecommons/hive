@@ -66,7 +66,7 @@ func TestDraftWhoseIssueIsBeingWorkedIsNotHandedOut(t *testing.T) {
 	if got := hub.withoutLaneHeldFixes(map[string]fixTake{queued[0].Key(): fixTakeOwn}, queued); len(got) != 0 {
 		t.Errorf("takeable = %v, want the queued draft left out", got)
 	}
-	unlock, free := hub.lockFixersForDispatch(queued)
+	unlock, free := hub.lockFixersForDispatch(queued, fixerAsker{})
 	unlock()
 	if free {
 		t.Error("the queued draft was free to book while a relay works its issue")

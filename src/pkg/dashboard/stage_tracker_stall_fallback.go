@@ -96,7 +96,10 @@ func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload,
 	s.publishCutOffHeads(status)
 	s.recordCIHeadReruns()
 	store := s.stageStoreOrShared()
-	return s.applyStallFallbackItems(ctx, s.buildStageTracker(status, store, now).Items, store, now)
+	items := s.buildStageTracker(status, store, now).Items
+	s.readNeedsHumanMarks(ctx, items, store)
+	s.settleFixAttempts(items, store, now)
+	return s.applyStallFallbackItems(ctx, items, store, now) + s.takeLoneAsks(ctx, items, store, now)
 }
 
 // applyStallFallbackItems is applyStallFallbacks over a built item list.

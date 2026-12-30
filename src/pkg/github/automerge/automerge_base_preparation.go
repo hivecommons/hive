@@ -149,9 +149,16 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 			reason = basePreparationPrefix + "snapshot-changed"
 			return nil
 		}
-		st.Waiting[i].Created = candidate.GetCreatedAt().Time
-		st.Waiting[i].Priority = c.mergeTrainPriorityClass(owner, repo, candidate)
+		place := c.mergeOrderOf(owner, repo, candidate)
+		st.Waiting[i].Created, st.Waiting[i].Priority, st.Waiting[i].EndUser = place.Opened, place.Class, place.EndUser
 		st.Waiting[i].Ready = st.noteReady(number, head, now)
+		c.preparationMarkOutside(ctx, owner, repo, st, now)
+		// The caller's turn in the one order, read before the selection
+		// loop below: that loop deletes tickets — a head that turned
+		// conflicting after the gates above passed it, one that expired
+		// while it waited — the caller's own included, and the pass then
+		// waits behind the line instead of reading a ticket that is gone.
+		mineOrder := preparationTurn(st, st.Waiting[i]).order()
 		c.preparationOrderWaiting(st, now)
 		var yielded preparationCandidate
 		if st.Owner.Number != 0 {
@@ -236,7 +243,9 @@ func (c *Engine) admitBasePreparation(ctx context.Context, owner, repo, base str
 						reason = c.preparationWaitingBehind(ctx, owner, repo, st, candidate, next.Number)
 						break
 					}
-					if !repair && !next.Repair && c.preparationMayPass(ctx, owner, repo, base, candidate, live, lane, next.Lane) {
+					// Passing trades age for a slot that is not left idle; it
+					// does not trade what the order puts first.
+					if !repair && !next.Repair && preparationTurn(st, next).order().compareClass(mineOrder) >= 0 && c.preparationMayPass(ctx, owner, repo, base, candidate, live, lane, next.Lane) {
 						passed++
 						index++
 						continue
@@ -441,16 +450,31 @@ func (c *Engine) preparationOwnerHoldsSuccessor(ctx context.Context, owner, repo
 	// sends the front back for another refresh, so past
 	// auto_merge.merge_train.front_max_passes in a row the front merges
 	// first after all (hivecommons/hive#26258).
-	if limit := c.mergeTrainPolicyNow().FrontMaxPasses; limit <= 0 || snapshot.Owner.Passed < limit {
-		if successor, _, err := c.gh.PullRequests.Get(hgithub.WithRESTCaller(ctx, "hive:base_preparation"), owner, repo, number); err == nil &&
-			c.preparationUnrelated(ctx, owner, repo, successor, []preparationCandidate{snapshot.Owner}) {
-			return ""
+	// A merge that leaves the front as tested costs it nothing, so the limit
+	// is not asked of it (hivecommons/hive#28277).
+	limit := c.mergeTrainPolicyNow().FrontMaxPasses
+	within, harmless := limit <= 0 || snapshot.Owner.Passed < limit, c.outsideMergeIsHarmless(owner, repo)
+	if within || harmless {
+		if successor, _, err := c.gh.PullRequests.Get(hgithub.WithRESTCaller(ctx, "hive:base_preparation"), owner, repo, number); err == nil {
+			if within && c.preparationUnrelated(ctx, owner, repo, successor, []preparationCandidate{snapshot.Owner}) {
+				return ""
+			}
+			if harmless && c.preparationLeavesFrontAlone(ctx, owner, repo, number, successor.GetHead().GetSHA(), front) {
+				return ""
+			}
 		}
 	}
 	reason := preparationQueued(snapshot.Owner.Number)
 	c.info("automerge base preparation successor held", "repo", owner+"/"+repo, "base", base, "pr", number, "front", snapshot.Owner.Number,
 		"front_head", front.GetHead().GetSHA(), "reason", reason, "max_wait", preparationRefreshCoalesceMaxWait)
 	return reason
+}
+
+// preparationLeavesFrontAlone reports whether merging number at head keeps
+// front's live head as tested. The caller asked outsideMergeIsHarmless.
+func (c *Engine) preparationLeavesFrontAlone(ctx context.Context, owner, repo string, number int, head string, front *gh.PullRequest) bool {
+	return !c.preparationDisturbs(ctx, owner, repo, preparationCandidate{Number: number, Head: head},
+		[]preparationCandidate{{Number: front.GetNumber(), Head: front.GetHead().GetSHA()}})
 }
 
 func (c *Engine) forgetRejectedPreparationUpdate(owner, repo string, number int, head string) {
@@ -484,7 +508,7 @@ func preparationKeepsOwner(reason string, err error) bool {
 		return true
 	}
 	// Another lane declining authorship is not the owning lane withdrawing.
-	return reason == "not-app-authored" || reason == trustedAuthorReasonAppAuthored || reason == contributorLaneReasonAppAuthored || reason == trustedBotLaneSkipReason || reason == promotionLaneSkipReason
+	return reason == "not-app-authored" || reason == trustedAuthorReasonAppAuthored || reason == trustedAuthorReasonLeftToContributor || reason == contributorLaneReasonAppAuthored || reason == trustedBotLaneSkipReason || reason == promotionLaneSkipReason
 }
 
 // preparationKeepsTicket reports whether a waiting pull request keeps its place
@@ -547,6 +571,14 @@ func (c *Engine) observeBasePreparation(lane, owner, repo string, pr *gh.PullReq
 		// cannot release its exclusive slot while that mutation is unresolved.
 		c.info("automerge base preparation observation skipped", "repo", owner+"/"+repo, "pr", pr.GetNumber(), "reason", "refresh-mutation-unobserved")
 		return
+	}
+	if passes && c.outsideMergeIsHarmless(owner, repo) {
+		// A merge that leaves the front as tested did not pass it: the front
+		// is not refreshed again for it.
+		if front, _, err := c.gh.PullRequests.Get(hgithub.WithRESTCaller(ctx, "hive:base_preparation_settlement"), owner, repo, snapshot.Owner.Number); err == nil &&
+			c.preparationLeavesFrontAlone(ctx, owner, repo, pr.GetNumber(), pr.GetHead().GetSHA(), front) {
+			passes = false
+		}
 	}
 	yielded, tookOver, stillWaiting := false, 0, 0
 	passedFront, passedCount := 0, 0

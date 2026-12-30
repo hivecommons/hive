@@ -1,0 +1,1 @@
+- The public `/contribute` page now drops unreachable hives even when the Commons hub restarts between reachability checks ([#28124](https://github.com/hivecommons/hive/issues/28124)).

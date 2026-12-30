@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -410,6 +411,7 @@ func (s *Server) applyWebhookItemSnapshots(snaps []github.WebhookItemSnapshot) i
 		return 0
 	}
 	s.recordMergedSnapshots(snaps)
+	s.recordOpenedSnapshots(snaps)
 	s.forgetClosedSnapshots(snaps)
 	s.noteClosedSnapshots(snaps)
 	s.forgetClosedStageRecords(snaps)
@@ -544,6 +546,9 @@ func snapshotOlderThanListed(repo FrontendRepo, snap github.WebhookItemSnapshot)
 type webhookPatchEntry struct {
 	snap      github.WebhookItemSnapshot
 	appliedAt time.Time
+	// listed marks a reading ShowListedItems took from a listing that is not
+	// published yet; that listing replaces it.
+	listed bool
 }
 
 // maxWebhookPatchEntries bounds the remembered re-reads whatever the replay
@@ -636,6 +641,10 @@ func (s *Server) replayWebhookPatchesLocked(status *StatusPayload, now time.Time
 		return 0
 	}
 	s.pruneWebhookPatchesLocked(now)
+	if status.RestartRefresh == nil {
+		// The listing these readings came from is in status.
+		maps.DeleteFunc(s.webhookPatches, func(_ string, e webhookPatchEntry) bool { return e.listed })
+	}
 	changed := 0
 	for i := range status.Repos {
 		repo := &status.Repos[i]
@@ -655,7 +664,7 @@ func (s *Server) replayWebhookPatchesLocked(status *StatusPayload, now time.Time
 			listed := snap
 			listed.Patch.Issue = nil
 			n := patchFrontendRepoItem(repo, listed)
-			if n == 0 && snap.Open() {
+			if n == 0 && snap.Open() && !e.listed {
 				n = insertFrontendRepoItem(repo, snap)
 			}
 			repoChanged += n
@@ -746,7 +755,7 @@ func insertFrontendRepoItem(repo *FrontendRepo, snap github.WebhookItemSnapshot)
 			repo.NonActionablePrs = append(append([]any(nil), repo.NonActionablePrs...), github.RepoWorkPR{
 				Repo: full, Number: snap.Number, Title: snap.Title, Author: snap.Author,
 				Labels: append([]string(nil), snap.Labels...), Draft: snap.Draft,
-				AppAuthored: snap.AppAuthored, HiveAttributed: snap.HiveAttributed,
+				AppAuthored: snap.AppAuthored, HiveAttributed: snap.HiveAttributed, WorkflowOpened: snap.WorkflowOpened,
 				UpdatedAt: snap.UpdatedAt, URL: snap.URL, Bucket: bucket, Reason: webhookUnclassifiedReason,
 			})
 		}

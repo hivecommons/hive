@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -22,7 +22,7 @@ import (
 // would crash-loop on next startup.
 func (c *Config) validateSaveGuard() error {
 	if c.Project.Org == "" {
-		log.Printf("WARNING: config.Save() blocked — project.org is empty, would corrupt hive.yaml")
+		slog.Default().Warn("WARNING: config.Save() blocked — project.org is empty, would corrupt hive.yaml")
 		return fmt.Errorf("project.org is empty")
 	}
 	// Zero agents is a legitimate state when the operator deliberately deleted
@@ -37,14 +37,14 @@ func (c *Config) validateSaveGuard() error {
 	// truncated/uninitialised case this guard exists to catch. The two states
 	// are distinguishable, so distinguish them rather than rejecting both.
 	if len(c.Agents) == 0 && len(c.RemovedAgents) == 0 {
-		log.Printf("WARNING: config.Save() blocked — no agents configured and no tombstones, would corrupt hive.yaml")
+		slog.Default().Warn("WARNING: config.Save() blocked — no agents configured and no tombstones, would corrupt hive.yaml")
 		return fmt.Errorf("no agents configured")
 	}
 	// The loader drops an agent with a reserved name, so persisting one would
 	// silently lose it at the next boot.
 	for name := range c.Agents {
 		if err := ValidateAgentNameNotReserved(name); err != nil {
-			log.Printf("WARNING: config.Save() blocked — %v", err)
+			slog.Default().Warn(fmt.Sprintf("WARNING: config.Save() blocked — %v", err))
 			return err
 		}
 	}
@@ -52,7 +52,7 @@ func (c *Config) validateSaveGuard() error {
 	// will reject on the next boot. Refuse it now, while the caller can still
 	// report the error, instead of persisting a crash-loop.
 	if err := c.ValidateAgentLaunchCmds(); err != nil {
-		log.Printf("WARNING: config.Save() blocked — %v", err)
+		slog.Default().Warn(fmt.Sprintf("WARNING: config.Save() blocked — %v", err))
 		return err
 	}
 	// The Quorum pod mode's gate (#27251): while the mode is on, a write that
@@ -60,7 +60,7 @@ func (c *Config) validateSaveGuard() error {
 	// refused here, with the setting at fault named in the error, instead of
 	// being persisted as a config the next boot would reject.
 	if err := c.ValidateQuorumPodGate(); err != nil {
-		log.Printf("WARNING: config.Save() blocked — %v", err)
+		slog.Default().Warn(fmt.Sprintf("WARNING: config.Save() blocked — %v", err))
 		return err
 	}
 	return nil
@@ -157,7 +157,7 @@ func (c *Config) clearAgentFilePauseLocked(name string) error {
 	}
 	if cleared {
 		delete(c.AgentFilePauses, name)
-		log.Printf("[config] resume of agent %s cleared paused: true from %s", name, filepath.Join(dir, name+".yaml"))
+		slog.Default().Info(fmt.Sprintf("[config] resume of agent %s cleared paused: true from %s", name, filepath.Join(dir, name+".yaml")))
 	}
 	return nil
 }
@@ -293,12 +293,12 @@ func (c *Config) writeLocked() error {
 		_ = os.Remove(runtimePath) // best-effort; the retry's own error is what's recorded below
 		if retryErr := writeFileAtomic(runtimePath, data, 0o600); retryErr != nil {
 			runtimeErr = retryErr
-			log.Printf("[config] warning: failed to write PVC runtime config to %s (even after remove): %v", runtimePath, retryErr)
+			slog.Default().Warn(fmt.Sprintf("[config] warning: failed to write PVC runtime config to %s (even after remove): %v", runtimePath, retryErr))
 		} else {
-			log.Printf("[config] PVC runtime config written to %s (recovered from permission error)", runtimePath)
+			slog.Default().Info(fmt.Sprintf("[config] PVC runtime config written to %s (recovered from permission error)", runtimePath))
 		}
 	} else {
-		log.Printf("[config] PVC runtime config written to %s", runtimePath)
+		slog.Default().Info(fmt.Sprintf("[config] PVC runtime config written to %s", runtimePath))
 	}
 
 	if srcErr == nil {
@@ -321,7 +321,7 @@ func (c *Config) writeLocked() error {
 				}
 			}
 		}
-		log.Printf("[config] primary config path %s is not writable (%v) — state persisted to the PVC layers instead and will survive restarts (see RuntimeConfigFile)", c.SourcePath, srcErr)
+		slog.Default().Warn(fmt.Sprintf("[config] primary config path %s is not writable (%v) — state persisted to the PVC layers instead and will survive restarts (see RuntimeConfigFile)", c.SourcePath, srcErr))
 		return nil
 	}
 	return srcErr
@@ -422,7 +422,7 @@ func guardLivePVCPathUnderTest(current, production, label string) bool {
 	if !testing.Testing() || current != production {
 		return false
 	}
-	log.Printf("[config] test binary: refusing to write the live %s at %s — point config.%s at a temp dir to exercise it", label, current, label)
+	slog.Default().Warn(fmt.Sprintf("[config] test binary: refusing to write the live %s at %s — point config.%s at a temp dir to exercise it", label, current, label))
 	return true
 }
 
@@ -462,18 +462,18 @@ func (c *Config) syncAgentOverlayPausedLocked(name string, paused bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if !os.IsNotExist(err) {
-			log.Printf("[config] warning: could not read agent overlay %s to record its pause state: %v", path, err)
+			slog.Default().Warn(fmt.Sprintf("[config] warning: could not read agent overlay %s to record its pause state: %v", path, err))
 		}
 		return
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		log.Printf("[config] warning: could not parse agent overlay %s to record its pause state: %v", path, err)
+		slog.Default().Warn(fmt.Sprintf("[config] warning: could not parse agent overlay %s to record its pause state: %v", path, err))
 		return
 	}
 	changed, err := setOverlayPausedNode(&doc, paused)
 	if err != nil {
-		log.Printf("[config] warning: could not record pause state in agent overlay %s: %v", path, err)
+		slog.Default().Warn(fmt.Sprintf("[config] warning: could not record pause state in agent overlay %s: %v", path, err))
 		return
 	}
 	if !changed {
@@ -481,17 +481,17 @@ func (c *Config) syncAgentOverlayPausedLocked(name string, paused bool) {
 	}
 	out, err := yaml.Marshal(&doc)
 	if err != nil {
-		log.Printf("[config] warning: could not record pause state in agent overlay %s: %v", path, err)
+		slog.Default().Warn(fmt.Sprintf("[config] warning: could not record pause state in agent overlay %s: %v", path, err))
 		return
 	}
 	tmpPath := path + ".tmp"
 	if err := os.WriteFile(tmpPath, out, 0o644); err != nil {
-		log.Printf("[config] warning: could not record pause state in agent overlay %s: %v", path, err)
+		slog.Default().Warn(fmt.Sprintf("[config] warning: could not record pause state in agent overlay %s: %v", path, err))
 		return
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		os.Remove(tmpPath)
-		log.Printf("[config] warning: could not record pause state in agent overlay %s: %v", path, err)
+		slog.Default().Warn(fmt.Sprintf("[config] warning: could not record pause state in agent overlay %s: %v", path, err))
 	}
 }
 
@@ -627,13 +627,13 @@ func (c *Config) saveDashboardOverlayFor(base *contentSum) error {
 			recordOverlayHeldWrite(*base)
 		}
 		if data, rerr := os.ReadFile(DashboardOverlayFile); rerr == nil {
-			logOverlayOnce("file-save", data, "[config] WARNING: dashboard overlay %s is not valid YAML; this save leaves it as it is (fix or remove the file to let saves update it)", DashboardOverlayFile)
+			logOverlayOnce("file-save", data, slog.LevelWarn, "[config] WARNING: dashboard overlay %s is not valid YAML; this save leaves it as it is (fix or remove the file to let saves update it)", DashboardOverlayFile)
 		}
 		return nil
 	}
 	data, err := c.dashboardOverlayBytes()
 	if err != nil {
-		log.Printf("[config] warning: failed to marshal dashboard overlay: %v", err)
+		slog.Default().Warn(fmt.Sprintf("[config] warning: failed to marshal dashboard overlay: %v", err))
 		return err
 	}
 	if base != nil {
@@ -647,7 +647,7 @@ func (c *Config) saveDashboardOverlayFor(base *contentSum) error {
 	const overlayFileMode = 0o600
 	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, overlayFileMode)
 	if err != nil {
-		log.Printf("[config] warning: failed to open dashboard overlay temp file %s (dashboard saves will not survive pod restarts): %v", tmpPath, err)
+		slog.Default().Warn(fmt.Sprintf("[config] warning: failed to open dashboard overlay temp file %s (dashboard saves will not survive pod restarts): %v", tmpPath, err))
 		return err
 	}
 	// OpenFile's mode only applies on create; a leftover 0644 tmp file from a
@@ -656,27 +656,27 @@ func (c *Config) saveDashboardOverlayFor(base *contentSum) error {
 	_ = f.Chmod(overlayFileMode)
 	if _, err := f.Write(data); err != nil {
 		_ = f.Close() // best-effort cleanup; the write error is what's returned
-		log.Printf("[config] warning: failed to write dashboard overlay temp file %s (dashboard saves will not survive pod restarts): %v", tmpPath, err)
+		slog.Default().Warn(fmt.Sprintf("[config] warning: failed to write dashboard overlay temp file %s (dashboard saves will not survive pod restarts): %v", tmpPath, err))
 		return err
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close() // best-effort cleanup; the sync error is what's returned
-		log.Printf("[config] warning: failed to fsync dashboard overlay temp file %s (dashboard saves will not survive pod restarts): %v", tmpPath, err)
+		slog.Default().Warn(fmt.Sprintf("[config] warning: failed to fsync dashboard overlay temp file %s (dashboard saves will not survive pod restarts): %v", tmpPath, err))
 		return err
 	}
 	if err := f.Close(); err != nil {
-		log.Printf("[config] warning: failed to close dashboard overlay temp file %s (dashboard saves will not survive pod restarts): %v", tmpPath, err)
+		slog.Default().Warn(fmt.Sprintf("[config] warning: failed to close dashboard overlay temp file %s (dashboard saves will not survive pod restarts): %v", tmpPath, err))
 		return err
 	}
 	overlaySum := sumBytes(data)
 	recordProcessWrite(DashboardOverlayFile, overlaySum)
 	if err := os.Rename(tmpPath, DashboardOverlayFile); err != nil {
-		log.Printf("[config] warning: failed to rename dashboard overlay into place %s (dashboard saves will not survive pod restarts): %v", DashboardOverlayFile, err)
+		slog.Default().Warn(fmt.Sprintf("[config] warning: failed to rename dashboard overlay into place %s (dashboard saves will not survive pod restarts): %v", DashboardOverlayFile, err))
 		return err
 	}
 	c.recordLayerSum(DashboardOverlayFile, overlaySum)
 	clearOverlayHeldWrites()
-	log.Printf("[config] dashboard overlay written to %s (merged over the ConfigMap seed at next boot)", DashboardOverlayFile)
+	slog.Default().Info(fmt.Sprintf("[config] dashboard overlay written to %s (merged over the ConfigMap seed at next boot)", DashboardOverlayFile))
 	return nil
 }
 
@@ -767,7 +767,7 @@ func (c *Config) redactedForPersist() *Config {
 	if sealed, err := keystore.SealActive(context.Background(), cp.GitHub.Token, githubTokenAAD); err == nil {
 		cp.GitHub.Token = sealed
 	} else {
-		log.Printf("[config] warning: github.token could not be sealed for persistence; it is written as it was: %v", err)
+		slog.Default().Warn(fmt.Sprintf("[config] warning: github.token could not be sealed for persistence; it is written as it was: %v", err))
 	}
 	return &cp
 }

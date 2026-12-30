@@ -15,7 +15,8 @@ live fleet on 2026-12-22 (#26122):
 One test class per rule: single owner, lane sanity bound, hold on a bad read,
 bounded steps, utilisation, busy workers are demand (#26731), the adjudicator's
 lane, shipped defaults, "every line names its input",
-a fresh service-account token per request, and least-privilege manifests.
+a fresh service-account token per request, least-privilege manifests, and the
+liveness heartbeat (#28189).
 No network and no cluster: the hive and the Kubernetes API are fakes.
 """
 
@@ -657,6 +658,51 @@ class Utilisation(Harness):
         self.assertEqual(kube.patched, [("clanker-scanner", 44), ("clanker-reviewer", 25)],
                          "30/35 = 86% and 17/20 = 85% both meet the 85% bar")
 
+    def test_one_idle_worker_does_not_block_a_small_pool(self):
+        kube = FakeKube({"clanker-scanner": 35, "clanker-reviewer": 5})
+        self.round(kube, self.hive(reviewer=(4, 5), reviewer_lane=10))
+        self.assertIn(("clanker-reviewer", 9), kube.patched, "4 of 5 busy with 10 on offer grows by one step")
+
+    def test_two_idle_workers_block_and_the_slack_is_a_setting(self):
+        rows = {"reviewer": {"total": 5, "busy": 3, "by_transport": {}}}
+        for slack, expected in (("1", 5), ("2", 13)):
+            mod = load({"ROLES": "reviewer", "UTIL_SCALE_UP_IDLE_SLACK": slack})
+            want, _ = mod.apply_utilisation("reviewer", 5, 13, mod.role_cfg("reviewer"), rows)
+            self.assertEqual(want, expected, "slack %s" % slack)
+
+    def test_items_a_worker_holds_are_not_demand_for_more_workers(self):
+        def item(expires):
+            return {"claimed_by": "farm#1", "claim_expires_at": expires} if expires else {}
+        soon, past = "2099-01-01T00:00:00Z", "2020-01-01T00:00:00Z"
+        for items, expected in (([soon] * 4, 0), ([soon] * 4 + [None] * 3, 3), ([past, None], 2)):
+            hive = self.hive(reviewer=(4, 4), reviewer_lane=len(items))
+            hive.lanes["reviewer"]["items"] = [item(e) for e in items]
+            sig, _ = self.sense(hive)
+            self.assertEqual(sig["offerable"]["reviewer"], expected)
+            self.assertEqual(self.mod.want_for("reviewer", sig)[0], 4 + expected, "busy plus the unclaimed offers")
+
+    def test_claims_are_read_from_the_largest_page(self):
+        asked = []
+        hive = self.hive()
+
+        def record(path):
+            asked.append(path)
+            return hive(path)
+
+        self.sense(record)
+        lanes = [p for p in asked if "role-work" in p]
+        self.assertTrue(lanes)
+        for path in lanes:
+            self.assertTrue(path.endswith("&limit=200"), path)
+
+    def test_reviewer_line_names_why_the_lane_withholds(self):
+        hive = self.hive(reviewer=(0, 1), reviewer_lane=0)
+        hive.lanes["reviewer"]["withheld"] = [
+            {"reason": "review_settled"}, {"reason": "review_checks_running"}, {"reason": "review_checks_running"}]
+        kube = FakeKube({"clanker-scanner": 35, "clanker-reviewer": 1})
+        line = self.role_line(self.round(kube, hive), "reviewer")
+        self.assertIn("lane withholds review_checks_running=2, review_settled=1", line)
+
     def test_idle_capacity_is_scaled_down_only_after_the_down_streak(self):
         kube = FakeKube({"clanker-scanner": 35, "clanker-reviewer": 20})
         state = self.mod.new_state()
@@ -698,6 +744,67 @@ class Utilisation(Harness):
         self.assertIn("DECISION reviewer: scale DOWN 20 -> 18", reviewer)
         self.assertIn("busy=18; want=18", reviewer)
         self.assertEqual(kube.replicas["clanker-scanner"], 20)
+
+    def test_idle_relays_cannot_scale_below_busy_scanners(self):
+        # Four of five pods hold work. Six idle relays bring the role-wide
+        # fraction to 4/11, which would size five pods down to three.
+        rows = roster(scanner=(4, 5))
+        for row in rows:
+            row["transport"] = "external"
+        rows.extend({"role": "scanner", "transport": "relay"} for _ in range(6))
+        hive = FakeHive(status={"timestamp": FRESH, "clankerAgents": rows})
+        kube = FakeKube({"clanker-scanner": 5})
+        state = self.mod.new_state()
+        self.round(kube, hive, state, NOW)
+        log = self.round(kube, hive, state, NOW + 90)
+        self.assertEqual(kube.patched, [("clanker-scanner", 4)])
+        self.assertIn("scale-down to 3 limited to 4", self.role_line(log, "scanner"))
+
+    def test_busy_floor_cannot_force_growth_from_a_wider_roster(self):
+        # Five busy workers across the hive, but only three pods here.
+        # The floor can prevent a scale-down without overriding the up gate.
+        hive = self.hive(scanner=(5, 12), scanner_lane=0)
+        kube = FakeKube({"clanker-scanner": 3})
+        state = self.mod.new_state()
+        self.round(kube, hive, state, NOW)
+        self.round(kube, hive, state, NOW + 90)
+        self.assertEqual(kube.patched, [])
+
+    def test_finished_reviews_do_not_trigger_scale_up(self):
+        # The roster keeps a completed item for display on an idle row.
+        # Only one of three reviewers is busy, below the scale-up threshold
+        # and with more idle workers than UTIL_SCALE_UP_IDLE_SLACK lets pass.
+        rows = [
+            {"role": "reviewer", "transport": "external", "state": "idle",
+             "items": [{"kind": "review", "state": "completed"}]},
+            {"role": "reviewer", "transport": "external", "state": "idle",
+             "items": [{"kind": "review", "state": "completed"}]},
+            {"role": "reviewer", "transport": "external", "state": "reviewing",
+             "items": [{"kind": "review", "claimState": "live", "state": "working"}]},
+        ]
+        hive = FakeHive(status={"timestamp": FRESH, "clankerAgents": rows},
+                        lanes={"reviewer": {"offerable_total": 4, "generated_at": FRESH}})
+        kube = FakeKube({"clanker-reviewer": 3})
+        log = self.round(kube, hive)
+        self.assertEqual(kube.patched, [])
+        self.assertIn("BLOCKED by utilisation: 1 of 3 reviewer workers busy", self.role_line(log, "reviewer"))
+
+    def test_scanner_rework_and_review_count_in_separate_pools(self):
+        # A scanner working on a PR and a reviewer working on a PR belong
+        # to different pools, even for the same contributor.
+        rows = [
+            {"login": "alice", "role": "scanner", "transport": "relay", "state": "remediating",
+             "items": [{"kind": "fix-pr", "number": 41}]},
+            {"login": "alice", "role": "reviewer", "transport": "external", "state": "reviewing",
+             "items": [{"kind": "review", "number": 42}]},
+        ]
+        hive = FakeHive(status={"timestamp": FRESH, "clankerAgents": rows},
+                        lanes={"reviewer": {"offerable_total": 1, "generated_at": FRESH}})
+        kube = FakeKube({"clanker-scanner": 1, "clanker-reviewer": 1})
+        log = self.round(kube, hive)
+        self.assertEqual(kube.patched, [("clanker-reviewer", 2)])
+        self.assertIn("busy=1; want=1", self.role_line(log, "scanner"))
+        self.assertIn("busy=1; want=2", self.role_line(log, "reviewer"))
 
     def test_unknown_utilisation_is_said_and_not_gated(self):
         kube = FakeKube({"clanker-scanner": 20, "clanker-reviewer": 20})
@@ -1063,6 +1170,53 @@ class ShippedDefaults(unittest.TestCase):
         self.assertGreater(len(read), 20)
         for key in sorted(read):
             self.assertIn("`%s`" % key, doc, "%s is read by the script but not documented" % key)
+
+
+class Deadman(unittest.TestCase):
+    """#28189: a hung loop leaves the process Running; only a stale heartbeat
+    tells the livenessProbe to restart it."""
+
+    def autoscaler(self, **env):
+        mod = load(env)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        mod.HEARTBEAT_FILE = os.path.join(tmp.name, "heartbeat")
+        return mod
+
+    def alive_at_age(self, mod, age):
+        mod.beat()
+        with redirect_stdout(io.StringIO()):
+            return mod.alive(now=os.path.getmtime(mod.HEARTBEAT_FILE) + age)
+
+    def test_the_probe_fails_without_a_recent_heartbeat(self):
+        mod = self.autoscaler()
+        with redirect_stdout(io.StringIO()):
+            self.assertFalse(mod.alive(), "no heartbeat yet")
+        self.assertTrue(self.alive_at_age(mod, 269))
+        self.assertFalse(self.alive_at_age(mod, 271))
+
+    def test_the_limit_follows_a_long_poll_and_has_a_floor_on_a_short_one(self):
+        self.assertTrue(self.alive_at_age(self.autoscaler(POLL_INTERVAL_SECONDS="200"), 599))
+        self.assertTrue(self.alive_at_age(self.autoscaler(POLL_INTERVAL_SECONDS="10"), 269))
+
+    def test_a_request_that_ends_in_an_error_still_beats(self):
+        mod = self.autoscaler()
+        kube = mod.Kube.__new__(mod.Kube)
+        kube.ctx = None
+        kube._token = lambda: "t"
+
+        def refuse(*args, **kwargs):
+            raise urllib.error.URLError("timed out")
+
+        real = urllib.request.urlopen
+        urllib.request.urlopen = refuse
+        self.addCleanup(setattr, urllib.request, "urlopen", real)
+        for request in (lambda: mod.http_json("http://hive.invalid/api/status"),
+                        lambda: kube._request("GET", "/api")):
+            if os.path.exists(mod.HEARTBEAT_FILE):
+                os.remove(mod.HEARTBEAT_FILE)
+            self.assertRaises(urllib.error.URLError, request)
+            self.assertTrue(os.path.exists(mod.HEARTBEAT_FILE))
 
 
 class LeastPrivilege(unittest.TestCase):

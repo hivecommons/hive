@@ -62,7 +62,7 @@ func (b *boot) wireDataJanitor(start func(ctx context.Context, j *datajanitor.Ja
 		// The session prunes predate the janitor and stay on even when it
 		// is off, so turning the janitor off never re-opens that leak.
 		b.logger.Info("data janitor disabled; running session prunes on their own schedule")
-		go b.sessionPruneLoop(s.Interval)
+		spawnBackgroundLoop(b.logger, "session-prune", func() { b.sessionPruneLoop(s.Interval) })
 		return
 	}
 	start(b.ctx, j)

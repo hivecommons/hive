@@ -1,0 +1,4 @@
+- The Activity monitor no longer asks the owner about a pull request whose author the merge lane has already accepted. The row takes the lane's own answer, and one that waits for a refresh slot reads "Merge queue · waiting its turn" with no buttons (hivecommons/hive#27991).
+- A review that wants a person's sign-off is no longer read as a commit without its sign-off, which hid the question (hivecommons/hive#27991).
+- An issue's row that shows a parked pull request carries that pull request's reason and buttons instead of a bare "Review · passed" (hivecommons/hive#27991).
+- "Let hive decide" says a reviewer question was answered only when a reviewer asked one (hivecommons/hive#27991).

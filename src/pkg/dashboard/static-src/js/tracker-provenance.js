@@ -82,11 +82,19 @@
       const more = (a.head ? ' Commit ' + a.head + '.' : '') + (a.count > 1 ? ' ' + a.count + ' actions in all.' : '');
       return `<li>${stageTrackerPlanActorFace(a, esc)}<span><b>${esc(who)}</b>${did ? ' ' + esc(did) : ' worked on it'}${stageTrackerProvenanceWhenHtml(a.at, nowMs)}.${esc(more)}</span></li>`;
     }
+    // Pure: the workers' turns on a pull request, newest first, each with how it
+    // ended (hivecommons/hive#28269); '' without any.
+    function stageTrackerProvenanceAttemptsHtml(data, nowMs) {
+      const list = (data && Array.isArray(data.attempts) ? data.attempts : []).filter(a => a && a.outcome);
+      if (!list.length) return '';
+      return `<div class="ham-train-pop-length">Attempts to fix it (${list.length})</div><ul>${list.map(a => `<li><span><b>${esc(stageTrackerProvenanceName(a.login) || 'a worker')}</b>${a.model ? ' with ' + esc(a.model) : ''}: ${esc(a.outcome)}${stageTrackerProvenanceWhenHtml(a.at, nowMs)}.</span></li>`).join('')}</ul>`;
+    }
     // Pure: one item's provenance; '' when the hive knows nothing about it.
     function stageTrackerProvenanceBodyHtml(data, nowMs) {
       const actors = stageTrackerPlanClankers(data);
       return stageTrackerProvenanceOpenedHtml(data && data.opened, nowMs)
-        + (actors.length ? `<div class="ham-train-pop-length">Who has been on this</div><ul>${actors.map(a => stageTrackerProvenanceActorHtml(a, nowMs)).join('')}</ul>` : '');
+        + (actors.length ? `<div class="ham-train-pop-length">Who has been on this</div><ul>${actors.map(a => stageTrackerProvenanceActorHtml(a, nowMs)).join('')}</ul>` : '')
+        + stageTrackerProvenanceAttemptsHtml(data, nowMs);
     }
     // Pure: { repo, items: [{ kind, number }] } of an icon's key.
     function stageTrackerProvenanceParse(key) {

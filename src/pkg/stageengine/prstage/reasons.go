@@ -143,7 +143,11 @@ const (
 	// lane parks the PR for a person's merge click (hivecommons/hive#14664).
 	UnauthorizedStepMergeWorkflowPath = "merge-workflow-path"
 	TrustedAuthorReasonAppAuthored    = "trusted-author:app-authored"
-	TrustedBotLaneSkipReason          = "trusted-bot-lane"
+	// TrustedAuthorReasonLeftToContributor: the author holds the trusted
+	// role but no write access on GitHub, and the contributor lane trusts
+	// them, so that lane decides (hivecommons/hive#28162).
+	TrustedAuthorReasonLeftToContributor = "trusted-author:left-to-contributor-lane"
+	TrustedBotLaneSkipReason             = "trusted-bot-lane"
 	// PromotionLaneSkipReason: the trusted-author and contributor lanes
 	// hand a branch-promotion pull request (auto_merge.promotions) whose
 	// head tree is the source branch's to the self-authored sweep's

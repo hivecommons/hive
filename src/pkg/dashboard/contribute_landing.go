@@ -375,7 +375,23 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
    already declare. */
 .ops-grid{display:grid;grid-template-columns:340px minmax(0,1fr);gap:var(--sp-7);margin-top:var(--sp-8)}
 .ops-shell.ops-rail-collapsed .ops-grid{grid-template-columns:minmax(340px,.42fr) minmax(0,1fr)}
-@media(max-width:900px){.ops-grid,.ops-shell.ops-rail-collapsed .ops-grid{grid-template-columns:minmax(0,1fr);gap:var(--sp-7)}}
+/* A width the viewer chose for the left column. The cap is relative to the room
+   Live Activity leaves, so the middle column keeps 360px, or half on tight windows. */
+.ops-grid.ops-left-sized,.ops-shell.ops-rail-collapsed .ops-grid.ops-left-sized{grid-template-columns:min(var(--ops-left-w),max(50%% - var(--sp-8),100%% - var(--sp-8) - 360px)) minmax(0,1fr)}
+/* Its drag handle lies in the gap beside the column, outside the card region. The
+   column can be many screens tall, so the grip mark repeats down the strip.
+   Both column lines are named: for an absolutely positioned grid child an auto end
+   line is the grid's own edge, which would put the strip beside Live Activity. */
+.ops-grid{position:relative}
+.ops-left-resize{position:absolute;grid-column:1/2;grid-row:1;top:0;bottom:0;right:-16px;width:10px;z-index:2;cursor:col-resize;touch-action:none}
+.ops-left-resize::before{content:"";position:absolute;left:3px;top:0;width:3px;height:100%%;border-radius:var(--r-sm);background:repeating-linear-gradient(transparent 0 80px,var(--text-faint) 80px 124px,transparent 124px 50vh)}
+.ops-left-resize:hover::before,.ops-left-resize:focus-visible::before,.ops-left-resize.resizing::before{background:var(--cc-accent)}
+.ops-left-resize:focus{outline:none}
+@media(max-width:900px){
+  .ops-grid,.ops-shell.ops-rail-collapsed .ops-grid{grid-template-columns:minmax(0,1fr);gap:var(--sp-7)}
+  .ops-grid.ops-left-sized,.ops-shell.ops-rail-collapsed .ops-grid.ops-left-sized{grid-template-columns:minmax(0,1fr)}
+  .ops-left-resize{display:none}
+}
 .ops-card{background:var(--surface-1);border:var(--line-width) solid var(--line-subtle);border-radius:var(--r-lg);padding:var(--sp-0);overflow:hidden;box-shadow:var(--shadow-card)}
 .ops-card-head{padding:var(--sp-6) var(--sp-7);border-bottom:1px solid var(--line-strong);display:flex;align-items:center;gap:10px}
 .ops-card-head h3{font-size:.95rem;color:var(--text);margin:var(--sp-0)}
@@ -415,6 +431,9 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
    the status click handler cannot deactivate a scope chip, and vice versa. */
 .ops-filter,.ops-scope{background:var(--surface-0);border:1px solid var(--line-strong);color:var(--text-muted);font-size:.78rem;padding:var(--sp-2) var(--sp-5);border-radius:var(--r-pill);cursor:pointer;font-family:inherit}
 .ops-filter.active,.ops-scope.active{background:var(--cc-accent-fg);border-color:var(--cc-accent-fg);color:var(--surface-2)}
+/* The number on a Fleet work button (#28148). It inherits the button's own text
+   color, and the reserved width keeps the row still when a number changes. */
+.ops-chip-count{display:inline-block;min-width:3ch;margin-left:var(--sp-1);text-align:center;font-weight:700;font-variant-numeric:tabular-nums}
 /* A hairline between the status chips and the scope chips: they are two
    independent axes, and side by side with no divider they read as one row of
    mutually exclusive choices. */
@@ -1062,6 +1081,8 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-who{padding:var(--sp-4) var(--sp-7);border-bottom:1px solid var(--line-subtle);font-size:var(--fs-sm);color:var(--text-muted)}
 .cc-who[hidden],.clanker-shown[hidden]{display:none}
 .cc-who b{color:var(--text);font-weight:700;font-variant-numeric:tabular-nums}
+.cc-who-count{font-variant-numeric:tabular-nums}
+.cc-who-total,.cc-who b.cc-who-zero{color:var(--text-muted)}
 .cc-who-list{display:flex;flex-wrap:wrap;gap:var(--sp-3);margin-top:var(--sp-3)}
 .cc-army{flex-wrap:wrap;gap:var(--sp-3)}
 .cc-who button,.cc-army button{display:inline-flex;align-items:center;gap:var(--sp-3);max-width:100%%;font:inherit;color:var(--text-muted);background:none;border:1px solid var(--line-strong);border-radius:var(--r-pill);padding:var(--sp-2) var(--sp-4);cursor:pointer}
@@ -1393,6 +1414,8 @@ select.admin-act{min-width:0;max-width:100%%}
 .cc-log-body .ref.cc-log-err{color:var(--cc-red)}
 .cc-log-body .cc-loadout-model:not(:has(*)){display:inline-block;max-width:100%%;overflow-wrap:anywhere}
 .cc-log-none{color:var(--acmm-level-5)}
+.cc-log-pushed{color:var(--cc-green);font-weight:600}
+.cc-log-refused{color:var(--cc-red)}
 .cc-log-why>summary{cursor:pointer;list-style:none}
 .cc-log-why>summary::-webkit-details-marker{display:none}
 .cc-log-why-more,.cc-log-why-less{color:var(--cc-accent);text-decoration:underline;text-underline-offset:2px}
@@ -2491,6 +2514,7 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
 </div>
 </div>
 </div>
+<div class="ops-left-resize" id="ops-left-resize" role="separator" aria-orientation="vertical" aria-controls="ops-left-column" aria-label="Resize left column" tabindex="0" title="Drag to resize, double-click to reset"></div>
 <div class="ops-region" data-ops-region="main" id="ops-main-column">
 <!-- Command center: FLEET WORK (in-flight items across the hive, filterable down
      to the viewer's own) stacked above the READY-WORK QUEUE (issues waiting to be
@@ -2628,23 +2652,23 @@ Contributors subscribe to labels (e.g. <code>nvidia</code>) so matching issues a
 <div class="ops-card" data-ops-card="work">
 <div class="ops-card-head"><button type="button" class="ops-grip" data-ops-grip aria-label="Move Fleet work card" aria-pressed="false">⠿</button><h3>Fleet work</h3><span class="ops-card-count" id="work-count"></span></div>
 <div class="ops-filters" role="tablist">
-<button class="hv-btn btn-secondary btn-sm ops-filter active" data-filter="all">All</button>
-<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="active">Active</button>
-<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="new" title="Fresh work running now: an issue a contributor agent or hive agent is working on, not a PR repair or a review">New work</button>
-<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="rework" title="PR repairs running now: a contributor agent's dispatched fix-pr or rework of its own PR, or a hive agent fixing a PR at stage/070-fixing or stage/074-adopted-by-hive">Reworking PRs</button>
-<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="review" title="Review requests, including PRs a hive reviewer is reviewing now">Review requests</button>
-<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="done">Done</button>
+<button class="hv-btn btn-secondary btn-sm ops-filter active" data-filter="all">All <span class="ops-chip-count"></span></button>
+<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="active">Active <span class="ops-chip-count"></span></button>
+<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="new" title="Fresh work running now: an issue a contributor agent or hive agent is working on, not a PR repair or a review">New work <span class="ops-chip-count"></span></button>
+<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="rework" title="PR repairs running now: a contributor agent's dispatched fix-pr or rework of its own PR, or a hive agent fixing a PR at stage/070-fixing or stage/074-adopted-by-hive">Reworking PRs <span class="ops-chip-count"></span></button>
+<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="review" title="Review requests, including PRs a hive reviewer is reviewing now">Review requests <span class="ops-chip-count"></span></button>
+<button class="hv-btn btn-secondary btn-sm ops-filter" data-filter="done">Done <span class="ops-chip-count"></span></button>
 <!-- Scope chips. A SEPARATE class from .ops-filter (they share styling, not
      wiring): the status handler deactivates every .ops-filter it finds, so
      folding these in would make picking "Mine" silently clear the status
      filter. data-scope=mine stays clickable while anonymous on purpose — the
      empty state is what tells a signed-out viewer that signing in fills it. -->
 <span class="ops-filters__sep" aria-hidden="true"></span>
-<button class="ops-scope active" data-scope="all" title="Work from every connected contributor agent and every hive agent holding an issue or PR">Everyone</button>
-<button class="ops-scope" data-scope="hive" title="Only the hive's own agents, while each holds an issue or PR">Hive</button>
-<button class="ops-scope" data-scope="contributor" title="Only contributors doing ordinary contributor work. A relay acting as one of the hive's agent roles is under Acting as agent">Contributor</button>
-<button class="ops-scope" data-scope="acting" title="Only contributor relays acting as one of the hive's agent roles, such as scanner or reviewer">Acting as agent</button>
-<button class="ops-scope" data-scope="mine" title="Only the work running under your GitHub account">Mine</button>
+<button class="ops-scope active" data-scope="all" title="Work from every connected contributor agent and every hive agent holding an issue or PR">Everyone <span class="ops-chip-count"></span></button>
+<button class="ops-scope" data-scope="hive" title="Only the hive's own agents, while each holds an issue or PR">Hive <span class="ops-chip-count"></span></button>
+<button class="ops-scope" data-scope="contributor" title="Only contributors doing ordinary contributor work. A relay acting as one of the hive's agent roles is under Acting as agent">Contributor <span class="ops-chip-count"></span></button>
+<button class="ops-scope" data-scope="acting" title="Only contributor relays acting as one of the hive's agent roles, such as scanner or reviewer">Acting as agent <span class="ops-chip-count"></span></button>
+<button class="ops-scope" data-scope="mine" title="Only the work running under your GitHub account">Mine <span class="ops-chip-count"></span></button>
 </div>
 <div class="work-list" id="work-list"><div class="ops-empty">Loading work&hellip;</div></div>
 </div>
@@ -3033,6 +3057,11 @@ var OPS_RAIL_WIDTH_KEY='hive.ops.rail-width';
 var OPS_RAIL_WIDTH_MIN=300;
 var OPS_RAIL_WIDTH_STEP=20;
 var opsRailDrag=null;
+var OPS_LEFT_WIDTH_KEY='hive.ops.left-width';
+var OPS_LEFT_WIDTH_MIN=280;
+var OPS_LEFT_WIDTH_STEP=20;
+var OPS_LEFT_MIDDLE_MIN=360;
+var opsLeftDrag=null;
 var opsLayoutInit=false;
 var opsDragState=null;
 var opsKeyboardSnapshot=null;
@@ -3193,6 +3222,7 @@ function activateTab(t,push){
     // not abort fleet hydration or the SSE feed.
     try{initOpsRail();}catch(e){console.error('initOpsRail failed',e);}
     try{initOpsRailResize();}catch(e){console.error('initOpsRailResize failed',e);}
+    try{initOpsLeftResize();}catch(e){console.error('initOpsLeftResize failed',e);}
     try{initOpsCollapsiblePanels();}catch(e){console.error('initOpsCollapsiblePanels failed',e);}
     try{initOpsCardFolding();}catch(e){console.error('initOpsCardFolding failed',e);}
     // Triage ladder (#2612 part b): fetched after the tab opens so a slow GitHub
@@ -6535,10 +6565,12 @@ function clankerCardHTML(c){
   // #command-center: at-a-glance status pill (working / reviewing / idle) and a
   // stable data-clanker key so the travel animation can target this row. "review"
   // is inferred when the in-flight task carries a review-ish signal; otherwise a
-  // task in flight is "working" and no task is "idle".
+  // task in flight is "working" and no task is "idle". A relay in its own review
+  // round (#28138) is "reviewing". Same rule as clankerStatus.
   var busy=c.current_task||(c.in_flight&&c.in_flight.length);
   var st=busy?'working':'idle';
   if(c.current_task&&/review|lgtm|approve/i.test((c.current_task.kind||'')+' '+(c.current_task.title||'')))st='reviewing';
+  if(!c.current_task&&c.review_round)st='reviewing';
   var statusText=st;
   if(busy&&c.role)statusText=st+' &middot; as '+esc(c.role);
   var statusPill='<span class="clanker-status '+st+'">'+statusText+'</span>';
@@ -6582,14 +6614,17 @@ function workRepairLabel(it){
 }
 function clankerInFlightLines(c){
   var items=c.in_flight||[];
+  // #28138: the relay's own review round. The hub never assigned it, so it is
+  // not an in_flight item and names no pull request.
+  var round=c.review_round?('<div class="clanker-work">reviewing its own pull requests'+(c.review_round_started_at?(', started '+esc(rel(c.review_round_started_at))):'')+'</div>'):'';
   if(!items.length){
     // Older hubs: fall back to the single current_task line.
-    return c.current_task?('<div class="clanker-work">on '+esc(c.current_task.repo)+'#'+esc(c.current_task.number)+'</div>'):'';
+    return round+(c.current_task?('<div class="clanker-work">on '+esc(c.current_task.repo)+'#'+esc(c.current_task.number)+'</div>'):'');
   }
   // #24203: one block per item. The head is the badge, the link and the full
   // title (clamped to two lines). The meta line shows the stage, repair
   // activity and start time. The .cc-dots separators stay with their text.
-  return items.map(function(it){
+  return round+items.map(function(it){
     var rework=it.kind==='rework';
     var badge='<span class="work-kind '+(rework?'rework':'new')+'" title="'+(rework?'Repair of this contributor&rsquo;s own PR (fix-pr task or PR in a repair stage)':'Fresh work: a new issue claim or other non-repair task')+'">'+(rework?'REWORK':'NEW')+'</span>';
     var title=it.title?(' <span class="work-title" title="'+esc(it.title)+'">'+esc(it.title)+'</span>'):'';
@@ -6761,9 +6796,8 @@ onEl('clanker-list','click',function(e){
 function ccUpdateArmy(list){
   var w=0,rv=0,idle=0;
   (list||[]).forEach(function(c){
-    if(c.current_task){ if(/review|lgtm|approve/i.test((c.current_task.kind||'')+' '+(c.current_task.title||'')))rv++; else w++; }
-    else if(c.in_flight&&c.in_flight.length)w++;
-    else idle++;
+    var st=clankerStatus(c);
+    if(st==='reviewing')rv++;else if(st==='working')w++;else idle++;
   });
   var setTxt=function(id,v){var el=document.getElementById(id);if(el)el.textContent=v;};
   setTxt('cc-army-working',w);setTxt('cc-army-reviewing',rv);setTxt('cc-army-idle',idle);
@@ -6779,9 +6813,11 @@ var clankerFilter={q:'',who:'',status:'',sort:'oldest',allWho:false};
 var clankerLastList=[];
 var CLANKER_WHO_MAX=8;
 function clankerOwnerKey(c){return String(c.github_username||c.contributor_id||'').toLowerCase();}
-// Same rule as ccUpdateArmy and the status pill in clankerCardHTML.
+// Same rule as the status pill in clankerCardHTML. ccUpdateArmy counts with it.
+// review_round is the relay's own review round, which is no hub task (#28138).
 function clankerStatus(c){
   if(c.current_task)return /review|lgtm|approve/i.test((c.current_task.kind||'')+' '+(c.current_task.title||''))?'reviewing':'working';
+  if(c.review_round)return 'reviewing';
   return c.in_flight&&c.in_flight.length?'working':'idle';
 }
 function clankerHaystack(c){
@@ -6810,37 +6846,49 @@ function clankerView(list){
   if(f.sort==='name')out.sort(function(a,b){return clankerOwnerKey(a).localeCompare(clankerOwnerKey(b));});
   return out;
 }
-// clankerWhoHTML is the summary at the top of the card: how many people and
-// relays are connected, then one button per person, most relays first. Past
-// CLANKER_WHO_MAX people the rest sit behind "+N more"; the chosen person is
-// always shown.
+// clankerWhoHTML is the summary at the top of the card: how many people, relays
+// and busy relays there are, then one button per person showing busy/open
+// relays, most open relays first. Past CLANKER_WHO_MAX people the rest sit
+// behind "+N more"; the chosen person is always shown.
 function clankerWhoHTML(list){
-  var by={},people=[];
+  var by={},people=[],busy=0;
   (list||[]).forEach(function(c){
+    var isBusy=clankerStatus(c)!=='idle';
+    if(isBusy)busy++;
     var k=clankerOwnerKey(c);if(!k)return;
     if(!by[k]){by[k]={key:k,user:c.github_username||'',name:c.github_username||c.contributor_id,n:0,busy:0};people.push(by[k]);}
     by[k].n++;
-    if(clankerStatus(c)!=='idle')by[k].busy++;
+    if(isBusy)by[k].busy++;
   });
   if(!people.length)return '';
   people.sort(function(a,b){return b.n-a.n||a.key.localeCompare(b.key);});
   var shown=people.filter(function(p,i){return clankerFilter.allWho||i<CLANKER_WHO_MAX||p.key===clankerFilter.who;});
   var html=shown.map(function(p){
-    return '<button type="button" data-who="'+esc(p.key)+'" aria-pressed="false" title="'+esc(p.name)+': '+p.n+(p.n===1?' relay':' relays')+' open, '+p.busy+' busy">'+
-      (p.user?'<img src="https://avatars.githubusercontent.com/'+esc(p.user)+'" alt="">':'')+esc(p.name)+' <b>'+p.n+'</b></button>';
+    var words=esc(p.name)+': '+p.n+(p.n===1?' relay':' relays')+' open, '+p.busy+' busy';
+    return '<button type="button" data-who="'+esc(p.key)+'" aria-pressed="false" title="'+words+'" aria-label="'+words+'">'+
+      (p.user?'<img src="https://avatars.githubusercontent.com/'+esc(p.user)+'" alt="">':'')+esc(p.name)+
+      ' <span class="cc-who-count">'+(p.busy?'<b>':'<b class="cc-who-zero">')+p.busy+'</b><span class="cc-who-total">/'+p.n+'</span></span></button>';
   }).join('');
   if(people.length>CLANKER_WHO_MAX)html+='<button type="button" data-who-more="1">'+(clankerFilter.allWho?'Show fewer':'+'+(people.length-shown.length)+' more')+'</button>';
-  return '<div><b>'+people.length+'</b> '+(people.length===1?'person':'people')+', <b>'+list.length+'</b> '+(list.length===1?'relay':'relays')+'</div><div class="cc-who-list" role="group" aria-label="Show only one person&#39;s relays">'+html+'</div>';
+  return '<div><b>'+people.length+'</b> '+(people.length===1?'person':'people')+', <b>'+list.length+'</b> '+(list.length===1?'relay':'relays')+', <b>'+busy+'</b> busy</div><div class="cc-who-list" role="group" aria-label="Show only one person&#39;s relays">'+html+'</div>';
 }
 // clankerToolsSync updates everything above the list. The people buttons are
-// only rewritten when they changed, so the 4-second poll does not take
-// keyboard focus away from them.
+// rewritten only when they changed, and busy counts change often, so a rewrite
+// gives the focused button its keyboard focus back.
 var clankerWhoLast='';
 function clankerToolsSync(list){
   var who=document.getElementById('cc-who');
   if(who){
     var html=clankerWhoHTML(list);
-    if(html!==clankerWhoLast){who.innerHTML=html;clankerWhoLast=html;}
+    if(html!==clankerWhoLast){
+      var on=who.contains(document.activeElement)?document.activeElement:null;
+      who.innerHTML=html;clankerWhoLast=html;
+      if(on){
+        var back=on.hasAttribute('data-who-more')?who.querySelector('[data-who-more]'):
+          Array.from(who.querySelectorAll('[data-who]')).find(function(b){return b.getAttribute('data-who')===on.getAttribute('data-who');});
+        if(back)back.focus();
+      }
+    }
     who.hidden=!html;
   }
   document.querySelectorAll('#cc-who [data-who]').forEach(function(b){b.setAttribute('aria-pressed',b.getAttribute('data-who')===clankerFilter.who?'true':'false');});
@@ -6925,13 +6973,19 @@ function ccRenderInterestRoster(list){
   }).join('');
 }
 
+// workMatchesFilter and workMatchesScope answer for the selected buttons.
+// workInFilter and workInScope answer for any button, which is what the numbers
+// on the buttons need (#28148).
 function workMatchesFilter(w){
-  if(currentFilter==='all')return true;
-  if(currentFilter==='active')return w.status==='in-progress';
-  if(currentFilter==='new')return workIsNew(w);
-  if(currentFilter==='rework')return workIsRework(w);
-  if(currentFilter==='review')return w.status==='review'||(w.who==='hive'&&w.activity==='reviewing');
-  if(currentFilter==='done')return w.status==='done';
+  return workInFilter(w,currentFilter);
+}
+function workInFilter(w,filter){
+  if(filter==='all')return true;
+  if(filter==='active')return w.status==='in-progress';
+  if(filter==='new')return workIsNew(w);
+  if(filter==='rework')return workIsRework(w);
+  if(filter==='review')return w.status==='review'||(w.who==='hive'&&w.activity==='reviewing');
+  if(filter==='done')return w.status==='done';
   return true;
 }
 // workIsRework (#22587) selects PR repairs actively running: an in-progress row
@@ -6967,10 +7021,13 @@ function workIsNew(w){
 // keeps every row. Hive rows carry no github_username, so Mine never matches
 // one.
 function workMatchesScope(w){
-  if(currentScope==='hive')return !!w&&w.who==='hive';
-  if(currentScope==='acting')return !!w&&w.who!=='hive'&&!!String(w.role||'').trim();
-  if(currentScope==='contributor')return !!w&&w.who!=='hive'&&!String(w.role||'').trim();
-  if(currentScope!=='mine')return true;
+  return workInScope(w,currentScope);
+}
+function workInScope(w,scope){
+  if(scope==='hive')return !!w&&w.who==='hive';
+  if(scope==='acting')return !!w&&w.who!=='hive'&&!!String(w.role||'').trim();
+  if(scope==='contributor')return !!w&&w.who!=='hive'&&!String(w.role||'').trim();
+  if(scope!=='mine')return true;
   if(!ccMeUsername)return false;
   var who=w&&w.github_username;
   return !!who&&String(who).toLowerCase()===String(ccMeUsername).toLowerCase();
@@ -7000,6 +7057,31 @@ function workHiveRowHTML(w){
     '<div class="work-meta">'+statusPill(w.status)+'<span class="pill pill-idle">Hive</span>'+
     (model?(' &middot; '+model):'')+(since?(' &middot; <span title="'+esc(w.started_at)+'">started '+esc(since)+'</span>'):'')+'</div></div>';
 }
+// renderWorkCounts puts a number on every Fleet work button (#28148): how many
+// rows the list holds if that button is clicked and the other group stays as it
+// is. Done counts the completed activity rows the Done list shows, not lastWork.
+// The selector is limited to this card because the Rework queue card reuses
+// .ops-scope for a different list.
+function renderWorkCounts(){
+  var done=ccCompletedWorkItems(30);
+  function count(filter,scope){
+    var rows=filter==='done'?done:lastWork.filter(function(w){return workInFilter(w,filter);});
+    return rows.filter(function(w){return workInScope(w,scope);}).length;
+  }
+  document.querySelectorAll('[data-ops-card="work"] .ops-filter,[data-ops-card="work"] .ops-scope').forEach(function(b){
+    var n=count(b.getAttribute('data-filter')||currentFilter,b.getAttribute('data-scope')||currentScope);
+    var el=b.querySelector('.ops-chip-count');
+    if(!el||el.textContent===String(n))return;
+    el.textContent=n;
+    b.setAttribute('aria-label',b.firstChild.textContent.trim()+', '+n+(n===1?' item':' items'));
+  });
+}
+// renderWorkActivity repaints after new activity events. They change the Done
+// list, and the Done number whichever filter is selected.
+function renderWorkActivity(){
+  if(currentFilter==='done')renderWork(lastWork);
+  else renderWorkCounts();
+}
 function renderWork(list){
   lastWork=list;
   // reload bridge — overwritten by the next poll, including to empty.
@@ -7016,6 +7098,7 @@ function renderWork(list){
   // carry github_username, so "Mine + Done" is as answerable as "Mine + Active".
   shown=shown.filter(workMatchesScope);
   document.getElementById('work-count').textContent=shown.length+(shown.length===1?' item':' items');
+  if(typeof renderWorkCounts==='function')renderWorkCounts();
   var el=document.getElementById('work-list');
   if(!shown.length){
     // An empty "Mine" is the one empty state that has a cause worth naming. For
@@ -8648,7 +8731,7 @@ function opsLayoutCurrent(){var out={v:OPS_LAYOUT_VERSION,left:[],main:[],wide:[
 function opsLayoutWrite(){try{localStorage.setItem(OPS_LAYOUT_KEY,JSON.stringify(opsLayoutCurrent()));}catch(e){}opsRailWriteSlot();}
 function opsLayoutNormalize(saved){var valid=opsLayoutAllIds(),seen={},out={v:OPS_LAYOUT_VERSION,left:[],main:[],wide:[]};OPS_LAYOUT_REGIONS.forEach(function(r){var arr=saved&&Array.isArray(saved[r])?saved[r]:[];arr.forEach(function(id){if(valid.indexOf(id)<0||seen[id]||!opsLayoutRegionAllowed(id,r))return;seen[id]=true;out[r].push(id);});});OPS_LAYOUT_REGIONS.forEach(function(r){OPS_LAYOUT_TEMPLATE[r].forEach(function(id){if(!seen[id]){seen[id]=true;out[r].push(id);}});});return out;}
 function opsApplyLayout(layout){OPS_LAYOUT_REGIONS.forEach(function(r){var region=opsRegionEl(r);if(!region)return;(layout[r]||[]).forEach(function(id){var card=opsCardEl(id);if(card)region.appendChild(card);});});}
-function opsResetLayout(){try{localStorage.removeItem(OPS_LAYOUT_KEY);localStorage.removeItem(OPS_RAIL_SLOT_KEY);}catch(e){}opsApplyLayout(opsLayoutNormalize(null));opsRailPlace();opsRailWidthReset();opsLayoutAnnounce('Operations card layout reset to the default order.');}
+function opsResetLayout(){try{localStorage.removeItem(OPS_LAYOUT_KEY);localStorage.removeItem(OPS_RAIL_SLOT_KEY);}catch(e){}opsApplyLayout(opsLayoutNormalize(null));opsRailPlace();opsRailWidthReset();opsLeftWidthReset();opsLayoutAnnounce('Operations card layout reset to the default order.');}
 function opsResetCard(card){if(!card)return;if(card.getAttribute('data-ops-card')==='log'){try{localStorage.removeItem(OPS_RAIL_SLOT_KEY);}catch(e){}opsRailPlace();opsLayoutAnnounce('Live Activity returned to its default slot.');return;}var id=card.getAttribute('data-ops-card'),region=opsRegionEl(opsLayoutTemplateRegion(id));if(!region)return;var after=null,template=OPS_LAYOUT_TEMPLATE[opsLayoutTemplateRegion(id)];for(var i=0;i<template.length;i++){if(template[i]===id)break;var prev=opsCardEl(template[i]);if(prev&&prev.parentElement===region)after=prev;}if(after)after.insertAdjacentElement('afterend',card);else region.insertBefore(card,region.firstElementChild);opsLayoutWrite();opsLayoutAnnounce(opsLayoutCardName(card)+' returned to its default slot.');}
 function opsLayoutSlot(region,x,y,skip){var cards=Array.prototype.filter.call(region.querySelectorAll(':scope > '+OPS_LAYOUT_CARD_SELECTOR),function(c){return c!==skip;});if(!cards.length)return {region:region,before:null};var vertical=window.matchMedia&&matchMedia('(max-width:900px)').matches;var best=null,bestDist=Infinity;cards.forEach(function(card){var rect=card.getBoundingClientRect(),before=vertical?y<(rect.top+rect.height/2):y<(rect.top+rect.height/2);var anchor=before?rect.top:rect.bottom,dist=Math.abs(y-anchor)+Math.abs(x-(rect.left+rect.width/2));if(dist<bestDist){bestDist=dist;best={region:region,before:before?card:card.nextElementSibling};}});return best||{region:region,before:null};}
 function opsNearestRegion(x,y,card){var id=card&&card.getAttribute('data-ops-card'),regions=OPS_LAYOUT_REGIONS.map(opsRegionEl).filter(function(r){return r&&opsLayoutRegionAllowed(id,r.getAttribute('data-ops-region'));}),best=null,bestDist=Infinity;regions.forEach(function(r){var rect=r.getBoundingClientRect();var cx=Math.max(rect.left,Math.min(x,rect.right)),cy=Math.max(rect.top,Math.min(y,rect.bottom));var dx=x-cx,dy=y-cy,dist=dx*dx+dy*dy;if(dist<bestDist){bestDist=dist;best=r;}});return best||opsRegionEl('main');}
@@ -8690,6 +8773,56 @@ function initOpsRailResize(){
     var saved=opsRailWidthRead(),now=opsRailWidthClamp(saved===null?opsRailWidthDefault():saved);
     var next=opsRailWidthClamp(now+(ev.key==='ArrowLeft'?OPS_RAIL_WIDTH_STEP:-OPS_RAIL_WIDTH_STEP));
     opsRailWidthWrite(next);opsRailWidthApply(next);
+  });
+}
+// Left column width: the same handle for the other side, stored in px per browser.
+// The CSS (.ops-left-sized) applies the cap that opsLeftWidthMax mirrors, so the
+// saved value survives a small window or a wide Live Activity log.
+function opsLeftWidthMax(){
+  var grid=document.getElementById('ops-grid');if(!grid)return OPS_LEFT_WIDTH_MIN;
+  var room=grid.clientWidth,gap=parseFloat(window.getComputedStyle(grid).columnGap)||0;
+  return Math.max(0,Math.floor(Math.max(room/2-gap,room-gap-OPS_LEFT_MIDDLE_MIN)));
+}
+function opsLeftWidthNow(){var col=document.getElementById('ops-left-column');return col?Math.round(col.getBoundingClientRect().width):0;}
+function opsLeftWidthRead(){try{var w=parseInt(localStorage.getItem(OPS_LEFT_WIDTH_KEY),10);return w>=OPS_LEFT_WIDTH_MIN?w:null;}catch(e){return null;}}
+function opsLeftWidthWrite(w){try{if(w===null)localStorage.removeItem(OPS_LEFT_WIDTH_KEY);else localStorage.setItem(OPS_LEFT_WIDTH_KEY,String(Math.max(OPS_LEFT_WIDTH_MIN,w)));}catch(e){}}
+// The width to use when going from one width towards another, or null when the
+// saved or default width stays: the viewer asks for more and there is no room, or
+// a drag is back where it started, which must not shrink the column to the cap.
+function opsLeftWidthNext(from,want){var next=Math.round(Math.min(opsLeftWidthMax(),Math.max(OPS_LEFT_WIDTH_MIN,want)));return want>=from&&next<=from?null:next;}
+function opsLeftWidthAria(){
+  var handle=document.getElementById('ops-left-resize');if(!handle)return;
+  var now=opsLeftWidthNow(),max=opsLeftWidthMax();
+  handle.setAttribute('aria-valuemin',String(Math.min(OPS_LEFT_WIDTH_MIN,max,now)));
+  handle.setAttribute('aria-valuemax',String(Math.max(max,now)));
+  handle.setAttribute('aria-valuenow',String(now));
+}
+function opsLeftWidthApply(w){
+  var grid=document.getElementById('ops-grid');if(!grid)return;
+  if(w===null)grid.style.removeProperty('--ops-left-w');else grid.style.setProperty('--ops-left-w',w+'px');
+  grid.classList.toggle('ops-left-sized',w!==null);
+  opsLeftWidthAria();
+}
+function opsLeftWidthReset(){opsLeftWidthWrite(null);opsLeftWidthApply(null);}
+function initOpsLeftResize(){
+  var grid=document.getElementById('ops-grid'),handle=document.getElementById('ops-left-resize');if(!grid||!handle)return;
+  opsLeftWidthApply(opsLeftWidthRead());
+  // Collapsing or resizing Live Activity, or the window, changes the room here.
+  if(window.ResizeObserver)new window.ResizeObserver(opsLeftWidthAria).observe(grid);
+  function end(save){if(!opsLeftDrag)return;var d=opsLeftDrag;opsLeftDrag=null;handle.classList.remove('resizing');if(save&&d.width!==null)opsLeftWidthWrite(d.width);opsLeftWidthApply(opsLeftWidthRead());}
+  // preventScroll: the handle is as tall as the column, so focusing it would scroll the page.
+  handle.addEventListener('pointerdown',function(ev){if(ev.button)return;ev.preventDefault();handle.focus({preventScroll:true});opsLeftDrag={x:ev.clientX,start:opsLeftWidthNow(),width:null};handle.classList.add('resizing');try{handle.setPointerCapture(ev.pointerId);}catch(e){}});
+  handle.addEventListener('pointermove',function(ev){var d=opsLeftDrag;if(!d||ev.clientX===d.x&&d.width===null)return;d.width=opsLeftWidthNext(d.start,d.start+ev.clientX-d.x);opsLeftWidthApply(d.width===null?opsLeftWidthRead():d.width);});
+  handle.addEventListener('pointerup',function(){end(true);});
+  handle.addEventListener('pointercancel',function(){end(false);});
+  handle.addEventListener('dblclick',function(ev){ev.preventDefault();opsLeftWidthReset();});
+  handle.addEventListener('keydown',function(ev){
+    if(ev.key==='Escape'){end(false);return;}
+    if(ev.key!=='ArrowLeft'&&ev.key!=='ArrowRight')return;
+    ev.preventDefault();
+    var now=opsLeftWidthNow(),next=opsLeftWidthNext(now,now+(ev.key==='ArrowRight'?OPS_LEFT_WIDTH_STEP:-OPS_LEFT_WIDTH_STEP));
+    if(next===null)return;
+    opsLeftWidthWrite(next);opsLeftWidthApply(next);
   });
 }
 function opsStartDrag(ev,grip){if(ev.button!==undefined&&ev.button!==0)return;var card=grip.closest(OPS_LAYOUT_CARD_SELECTOR);if(!card)return;ev.preventDefault();var rect=card.getBoundingClientRect();var ghost=card.cloneNode(true);ghost.removeAttribute('id');ghost.classList.add('ops-card-ghost');ghost.style.width=rect.width+'px';ghost.style.left='0';ghost.style.top='0';ghost.style.setProperty('--ops-ghost-x',rect.left+'px');ghost.style.setProperty('--ops-ghost-y',rect.top+'px');var indicator=document.createElement('div');indicator.className='ops-drop-indicator';card.classList.add('ops-drag-source');document.body.appendChild(ghost);opsDragState={card:card,grip:grip,ghost:ghost,indicator:indicator,dx:ev.clientX-rect.left,dy:ev.clientY-rect.top,slot:null};try{grip.setPointerCapture(ev.pointerId);}catch(e){}grip.setAttribute('aria-pressed','true');opsLayoutAnnounce('Moving '+opsLayoutCardName(card)+'.');opsDragMove(ev);}
@@ -8838,10 +8971,10 @@ function ccTaskRefLink(task){
   if(!m)return '<span class="ref">'+esc(task)+'</span>';
   return ccIssueLinkHTML({repo:m[1],number:m[2]},task,'ref');
 }
-// ccFixAttemptRefs renders the task of a "finished fix attempt" entry
-// (hivecommons/hive#25795). The hub builds it as
+// ccFixAttemptRefs renders the task of a "finished fix attempt" or "failed
+// fix attempt" entry (hivecommons/hive#25795). The hub builds it as
 // "fix-pr owner/repo#N[, owner/repo#N...] (task <id>)"
-// (contribute_fixqueue.go recordFixTaskFinished); each owner/repo#N becomes a
+// (fix_task_run_log.go fixAttemptActivity); each owner/repo#N becomes a
 // link to that pull request. A task in any other shape stays plain text.
 function ccFixAttemptRefs(task){
   var m=/^fix-pr ([\w.-]+\/[\w.-]+#\d+(?:, [\w.-]+\/[\w.-]+#\d+)*) (\(task [^()]*\))$/.exec(task||'');
@@ -9030,6 +9163,18 @@ function ccCompletedLook(e){
   return {ic:l[0],verb:l[1],cls:l[2]||'',ok:false};
 }
 window.ccCompletedLook=ccCompletedLook;
+// hivecommons/hive#28095: what came of the push on an ended fix attempt, in
+// the run history's words. "pushed" says nothing about CI or a merge, so it is
+// never a check mark. Null for an entry with no push result (an older hub's);
+// a value this page does not know reads as unknown.
+function ccFixPushLook(e){
+  var v=String((e&&e.fix_push)||'');
+  if(!v)return null;
+  var looks={pushed:['⬆️','pushed','cc-log-pushed'],not_pushed:['➖','not pushed','cc-log-none'],refused:['⛔','push refused','cc-log-refused'],unknown:['❔','push unknown','ref']};
+  var l=looks[v]||looks.unknown;
+  return {ic:e.action==='failed fix attempt'?'❌':l[0],html:' <span class="'+l[2]+'">'+l[1]+'</span>'};
+}
+window.ccFixPushLook=ccFixPushLook;
 // ccLongReason renders a reason too long for one feed line: its first 120
 // characters with "show all", which opens the whole reason. ccOpenReasons
 // keeps it open when the feed is redrawn. ccNarrate calls it only for a reason
@@ -9062,7 +9207,12 @@ function ccNarrate(e){
     case 'completed': {var look=ccCompletedLook(e);ic=look.ic;body=who+' '+(look.cls?'<span class="'+look.cls+'">'+look.verb+'</span>':look.verb)+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e)+(!look.ok&&e.reason?(e.reason.length>140?ccLongReason(e,'ref'):' <span class="ref">('+esc(e.reason)+')</span>'):'')+ccDurationLine(e);} break;
     case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?(e.reason.length>140?ccLongReason(e,'ref cc-log-err'):' <span class="ref cc-log-err">('+esc(e.reason)+')</span>'):'')+ccDurationLine(e); break;
     // #25795: each PR a fix attempt names links to that pull request.
-    case 'finished fix attempt': body=who+' finished fix attempt'+(e.task?' '+ccFixAttemptRefs(e.task):''); break;
+    // #28095: then whether it pushed, why not, and how long it took.
+    case 'finished fix attempt': case 'failed fix attempt': {
+      var push=ccFixPushLook(e),whyCls=e.action==='failed fix attempt'?'ref cc-log-err':'ref';
+      if(push)ic=push.ic;
+      body=who+' '+e.action+(e.task?' '+ccFixAttemptRefs(e.task):'')+(push?push.html:'')+(e.reason?(e.reason.length>140?ccLongReason(e,whyCls):' <span class="'+whyCls+'">('+esc(e.reason)+')</span>'):'')+ccDurationLine(e);
+    } break;
     case 'promoted': body=who+' was promoted to <b>'+esc(e.task||e.role||'contributor')+'</b>'; break;
     // #21253: a mid-session change of primary model names the new model.
     case 'switched model':
@@ -9212,8 +9362,8 @@ function ccPollActivity(){
     for(var i=0;i<list.length;i++){if(ccIngestActivity(list[i]))added=true;}
     if(added)ccRebuildLogFromActivity();
     else if(!ccLogLines.length&&ccActivity.length)ccRebuildLogFromActivity();
-    // Keep the "Done" Fleet-work view current from the (now-updated) completed events.
-    if(added&&currentFilter==='done')renderWork(lastWork);
+    // Keep the "Done" Fleet-work view and number current from the (now-updated) completed events.
+    if(added)renderWorkActivity();
     // Reflect REAL connectivity: if SSE has never delivered a frame, we are running
     // on the polling fallback — say so rather than sitting on "connecting" forever.
     if(!ccSSEDelivered)ccSetLive('poll');
@@ -9232,7 +9382,7 @@ function ccOnActivity(e){
     ccRebuildLogFromActivity();
     ccMaybeAchieve(e);
     if(e.action==='picked up')ccTravel(e);
-    if(currentFilter==='done')renderWork(lastWork);
+    renderWorkActivity();
   }
 }
 
@@ -9264,7 +9414,7 @@ function ccHydrate(payload){
     // seed (no double-count of events that arrive via both paths).
     var added=false;
     payload.replay.forEach(function(e){if(ccIngestActivity(e))added=true;});
-    if(added){ccRebuildLogFromActivity();if(currentFilter==='done')renderWork(lastWork);}
+    if(added){ccRebuildLogFromActivity();renderWorkActivity();}
   }
 }
 function ccOnWallEvent(ev){
@@ -9824,13 +9974,14 @@ const d=new Date(e.timestamp);const t=d.toLocaleTimeString([],{hour:'numeric',mi
 const icons={joined:'🟢',left:'🔴','picked up':'🔧',completed:'✅',failed:'❌'};
 const verbs={joined:'entered the hive',left:'left the hive','picked up':'picked up','completed':'completed','failed':'failed'};
 const look=(e.action==='completed'&&typeof window!=='undefined'&&window.ccCompletedLook)?window.ccCompletedLook(e):null;
-const icon=look?look.ic:(icons[e.action]||'⚡');
+const push=(typeof window!=='undefined'&&window.ccFixPushLook)?window.ccFixPushLook(e):null;
+const icon=look?look.ic:push?push.ic:(icons[e.action]||'⚡');
 const verb=look?(look.cls?'<span class="'+look.cls+'">'+look.verb+'</span>':look.verb):(verbs[e.action]||e.action);
 const taskInfo=e.task?' <span class="feed-cli">'+feedEsc(e.task)+'</span>':'';
 const role=e.role?' as <span class="feed-role">'+feedEsc(e.role)+'</span>':'';
 const cliModel=feedLoadout(e,'feed-cli');
 return '<div class="feed-entry"'+(i===0&&isNew?' style="background:color-mix(in srgb,var(--cc-green) 8%%,transparent)"':'')+'>'+
-'<div class="feed-text">'+icon+' <b class="person-link" role="button" tabindex="0" data-person="'+feedEsc(e.username)+'">'+feedEsc(e.username)+'</b> '+verb+taskInfo+role+cliModel+'</div>'+
+'<div class="feed-text">'+icon+' <b class="person-link" role="button" tabindex="0" data-person="'+feedEsc(e.username)+'">'+feedEsc(e.username)+'</b> '+verb+taskInfo+(push?push.html:'')+role+cliModel+'</div>'+
 '<span class="feed-time">'+t+' '+tz+'</span></div>'
 }).join('');
 if(f.innerHTML!==html){f.innerHTML=html;if(isNew)f.scrollTop=0;}

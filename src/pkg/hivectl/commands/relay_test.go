@@ -30,6 +30,7 @@ func withRelaySeams(t *testing.T, states ...string) *relaySeams {
 	s := &relaySeams{states: states}
 	prevStatus, prevStop, prevInterval := relayInstanceStatus, relayInstanceStop, relayWatchInterval
 	prevDrain, prevResume := relayInstanceDrain, relayInstanceResume
+	prevDrainCount := relayInstanceDrainCount
 	prevPause, prevHandBack := relayInstancePause, relayInstanceHandBack
 	relayInstanceStatus = func(_ context.Context, name, hive string, instance *hivectl.ProfileStore) hivectl.RelayStatusV1 {
 		s.statusDirs = append(s.statusDirs, filepath.Dir(instance.Path()))
@@ -61,6 +62,13 @@ func withRelaySeams(t *testing.T, states ...string) *relaySeams {
 		s.controlDone = false
 		return changed, nil
 	}
+	// The count's drain records the count as the asker, as the real one does.
+	relayInstanceDrainCount = func(_ context.Context, instance *hivectl.ProfileStore) (bool, error) {
+		s.drainDirs = append(s.drainDirs, filepath.Dir(instance.Path()))
+		changed := !s.controlDone
+		s.controlDone = true
+		return changed, nil
+	}
 	relayInstancePause = func(_ context.Context, instance *hivectl.ProfileStore) (bool, error) {
 		s.pauseDirs = append(s.pauseDirs, filepath.Dir(instance.Path()))
 		changed := !s.controlDone
@@ -77,6 +85,7 @@ func withRelaySeams(t *testing.T, states ...string) *relaySeams {
 	t.Cleanup(func() {
 		relayInstanceStatus, relayInstanceStop, relayWatchInterval = prevStatus, prevStop, prevInterval
 		relayInstanceDrain, relayInstanceResume = prevDrain, prevResume
+		relayInstanceDrainCount = prevDrainCount
 		relayInstancePause, relayInstanceHandBack = prevPause, prevHandBack
 	})
 	return s
@@ -740,5 +749,20 @@ func TestRelayLaunchRunsTheCheckoutFreeLauncher(t *testing.T) {
 	err := h.run(t, "", "relay", "launch", "acme-opus")
 	if err == nil || !strings.Contains(err.Error(), "launch relay acme-opus") {
 		t.Fatalf("err = %v, want the failure wrapped with the relay's name", err)
+	}
+}
+
+func TestRelayStatusLineShowsHeldTasks(t *testing.T) {
+	n := 28128
+	got := relayStatusLine(hivectl.RelayStatusV1{
+		Name: "r", State: "draining", Reason: "drain_requested",
+		Tasks: []hivectl.RelayHeldTaskV1{
+			{ID: "pr-review-1", Role: "review_round", State: "running"},
+			{ID: "fix-1", Role: "parallel_fix", Repo: "hivecommons/hive", Number: &n, State: "running"},
+		},
+	})
+	want := "r: draining (drain_requested) · review round running · parallel fix hivecommons/hive#28128 running"
+	if got != want {
+		t.Fatalf("relayStatusLine = %q, want %q", got, want)
 	}
 }

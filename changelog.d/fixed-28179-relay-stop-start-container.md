@@ -1,0 +1,1 @@
+- Starting a container relay right after stopping it no longer fails on the old container's name: `hivectl relay stop` now returns only after the launcher's cleanup has finished, and a named relay's start waits for, or explains, a previous container that still holds the name ([#28179](https://github.com/hivecommons/hive/issues/28179)).

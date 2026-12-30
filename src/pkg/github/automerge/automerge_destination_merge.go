@@ -25,6 +25,10 @@ func (c *Engine) acquireDestinationMerge(ctx context.Context, owner, repo string
 		// is not thrown away because another lane is evaluating a PR on the
 		// same destination this instant (hivecommons/hive#26044).
 		guarded, unlock, err = c.waitDestinationMergeForOwner(ctx, owner, repo, pr.GetBase().GetRef(), number)
+	} else if errors.Is(err, hgithub.ErrDestinationMergeBusy) && c.trainPRFrontBuilds(ctx, owner, repo, pr.GetBase().GetRef(), number) {
+		// Only the front builds the train pull request, so a front that loses
+		// this instant costs the whole batch the pass (hivecommons/hive#28301).
+		guarded, unlock, err = c.waitDestinationMergeForTrain(ctx, owner, repo, pr.GetBase().GetRef(), number)
 	} else if errors.Is(err, hgithub.ErrDestinationMergeBusy) {
 		// Only the destination's name crosses this wait. Every caller reads
 		// the pull request again under the guard before it admits anything.

@@ -73,11 +73,6 @@ type Entry struct {
 	SavedAt     time.Time                  `json:"savedAt,omitzero"`
 	SavedBy     string                     `json:"savedBy,omitempty"`
 	ReadOnly    bool                       `json:"readOnly,omitempty"`
-	// Reserved for the marketplace and the benchmark / rating work (P7+):
-	// never written by the spoke store, carried verbatim across saves.
-	Adoption   json.RawMessage `json:"adoption,omitempty"`
-	Ratings    json.RawMessage `json:"ratings,omitempty"`
-	Benchmarks json.RawMessage `json:"benchmarks,omitempty"`
 }
 
 // Key is name@version.
@@ -317,7 +312,6 @@ func (s *Store) save(m *workflowmodel.Model, by string, now time.Time, mode vers
 	replaced := false
 	for i := range idx {
 		if idx[i].Name == name && idx[i].Version == version {
-			e.Adoption, e.Ratings, e.Benchmarks = idx[i].Adoption, idx[i].Ratings, idx[i].Benchmarks
 			idx[i] = e
 			replaced = true
 		}

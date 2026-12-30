@@ -1,0 +1,1 @@
+- An idle draft in another repository, or one that only links an issue the claimed issue is blocked on, no longer keeps a person's claim for as long as it is open. It follows the same 60 minutes as a draft for the issue itself, and the release comment names it ([#28256](https://github.com/hivecommons/hive/issues/28256)).

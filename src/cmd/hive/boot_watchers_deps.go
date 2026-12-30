@@ -18,7 +18,8 @@ type bootWatchersDeps struct {
 	// newConfigWatcher is config.NewWatcher. The fake records onReload and
 	// still returns a real (unstarted) watcher so SkipNext keeps working.
 	newConfigWatcher func(path string, onReload func(*config.Config), logger *slog.Logger) *config.Watcher
-	// startConfigWatcher is `go w.Start(ctx)`.
+	// startConfigWatcher runs w.Start on a named, panic-attributed
+	// goroutine (#28086).
 	startConfigWatcher func(ctx context.Context, w *config.Watcher)
 	// startAgent is the goroutine that launches an agent a reload added.
 	startAgent func(ctx context.Context, mgr crux.Runtime, name string, logger *slog.Logger)
@@ -29,19 +30,26 @@ type bootWatchersDeps struct {
 	registerGitHubHost func(host string)
 }
 
-func defaultBootWatchersDeps() bootWatchersDeps {
+// defaultBootWatchersDeps takes the daemon's logger so the loops it starts
+// are named and panic-attributed (#26055, extended to every spawn path in
+// #28086).
+func defaultBootWatchersDeps(logger *slog.Logger) bootWatchersDeps {
 	return bootWatchersDeps{
-		newConfigWatcher:   config.NewWatcher,
-		startConfigWatcher: func(ctx context.Context, w *config.Watcher) { go w.Start(ctx) },
+		newConfigWatcher: config.NewWatcher,
+		startConfigWatcher: func(ctx context.Context, w *config.Watcher) {
+			spawnBackgroundLoop(logger, "config-watcher", func() { w.Start(ctx) })
+		},
 		startAgent: func(ctx context.Context, mgr crux.Runtime, name string, logger *slog.Logger) {
-			go func() {
+			spawnBackgroundLoop(logger, "reconciled-agent-"+name, func() {
 				logger.Info("audit: starting reconciled agent", "name", name, "trigger", "config-reload")
 				if err := mgr.Start(ctx, name); err != nil {
 					logger.Warn("failed to start reconciled agent", "name", name, "error", err)
 				}
-			}()
+			})
 		},
-		refreshAgentTokens: func(ctx context.Context, mgr crux.Runtime) { go mgr.RefreshAgentTokens(ctx) },
+		refreshAgentTokens: func(ctx context.Context, mgr crux.Runtime) {
+			spawnBackgroundLoop(logger, "agent-token-refresh", func() { mgr.RefreshAgentTokens(ctx) })
+		},
 		registerGitHubHost: proxy.RegisterGitHubHost,
 	}
 }

@@ -8,7 +8,6 @@ import (
 
 	"github.com/hivecommons/hive/pkg/fixqueue"
 	"github.com/hivecommons/hive/pkg/review"
-	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // The resident fixer joins the one-fixer rule
@@ -205,15 +204,28 @@ func (s *Server) ReviewFixerHeld(repo string, number int) (string, bool) {
 	// exclusion mutex above the lane store and the hub's dispatch reads, so
 	// a claim being written or a dispatch being booked while this runs is
 	// either seen whole or not yet visible.
-	now := time.Now()
-	if holder, held := func() (string, bool) {
-		claims.fixerExclusionMu.Lock()
-		defer claims.fixerExclusionMu.Unlock()
-		return s.workerHoldLocked(claims, repo, number, now)
-	}(); held {
-		return holder, true
+	e := s.fixerStores(repo, number, fixerAsker{hiveFixer: true}, time.Now())
+	claims.fixerExclusionMu.Lock()
+	defer claims.fixerExclusionMu.Unlock()
+	return s.hiveFixerHeldLocked(claims, e, repo, number)
+}
+
+// hiveFixerHeldLocked names whoever keeps the hive's own fixer off repo#number,
+// for the plan (ReviewFixerHeld) and for the kick itself (ReserveResidentFix).
+// Callers hold fixerExclusionMu and read e's stores before they took it.
+func (s *Server) hiveFixerHeldLocked(claims *clankerLaneClaimStore, e *fixerEvidence, repo string, number int) (string, bool) {
+	holder, own := s.workerHoldLocked(claims, repo, number, e.now)
+	if !own && e.handout != nil {
+		// A hand-out the stage record booked moments ago: after a restart the
+		// relay still works its task and the fix queue has forgotten it.
+		holder, own = e.handout.Holder, true
 	}
-	return s.bookedHandoutHolder(repo, number, now)
+	e.readLive()
+	hold, held := e.whoIsFixing(repo, number, "")
+	if s.takesFixerHold(fixerCallerHive, repo, number, own, hold, held) {
+		return hold.claim.Holder, held
+	}
+	return holder, own
 }
 
 // workerHoldLocked names the lane worker or relay fixing repo#number now.
@@ -225,33 +237,6 @@ func (s *Server) workerHoldLocked(claims *clankerLaneClaimStore, repo string, nu
 	if hub := s.contributeHub; hub != nil {
 		if d, ok := hub.liveFixDispatchFor(repo, number, now); ok {
 			return hub.fixDispatchHolderClaim(d, repo, number).Holder, true
-		}
-	}
-	return "", false
-}
-
-// bookedHandoutHolder reports a relay hand-out the stage record booked
-// moments ago. Callers do not hold fixerExclusionMu.
-func (s *Server) bookedHandoutHolder(repo string, number int, now time.Time) (string, bool) {
-	hub := s.contributeHub
-	if hub == nil {
-		return "", false
-	}
-	// A hand-out the stage record booked less than
-	// contribute.rework_requeue_interval ago. The lane's claims are durable
-	// (the claim ledger), but a relay's dispatch lives in memory: after a
-	// hive restart the relay still works its task and the fix queue has
-	// forgotten it until the relay reconnects and re-adopts. The booked
-	// hand-out is on the stage record, which survives the restart, so the
-	// fixer does not kick a PR a relay was handed moments ago. It is the same
-	// interval that keeps the head from being handed to a second relay. Read
-	// after the exclusion mutex is released: the record is not part of what
-	// that mutex makes atomic, and no store lock is taken under it here.
-	if store := hub.stageStoreOrShared(); store != nil {
-		if rec, ok := store.Get(stagelabels.Key(hub.canonicalRepoKey(repo), number)); ok {
-			if age, booked := reworkHandoutAge(rec, now); booked && age < hub.reworkRequeueInterval() {
-				return reviewFixerHeldHandout, true
-			}
 		}
 	}
 	return "", false

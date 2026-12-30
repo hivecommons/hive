@@ -57,6 +57,7 @@ var residentWorkSections = []string{
 	"File-Overlap Detection",
 	"Escalated PRs",
 	"Multi-Repo Coverage",
+	"Audit Depth",
 }
 
 // workListVars are the template variables that carry the resident agent's

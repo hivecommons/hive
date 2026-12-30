@@ -72,6 +72,12 @@ func (c *Engine) readHoldProvenance(ctx context.Context, owner, repo string, num
 	}
 	actor := strings.ToLower(strings.TrimSpace(hgithub.SafeGetLogin(latest.GetActor())))
 	since := latest.GetCreatedAt().Time
+	if strings.HasSuffix(actor, "[bot]") && !strings.EqualFold(actor, appBot) {
+		// A bot that answers `/hold` set it for somebody.
+		if by, why := holdCommandBefore(comments, since); by != "" {
+			return &stagelabels.HoldProvenance{By: by, Source: stagelabels.HoldSourceLabel, Reason: why, Since: since}, notice, comments, nil
+		}
+	}
 	if actor == "" || !strings.EqualFold(actor, appBot) {
 		return &stagelabels.HoldProvenance{By: actor, Source: stagelabels.HoldSourceLabel, Since: since}, notice, comments, nil
 	}

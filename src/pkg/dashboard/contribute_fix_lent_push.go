@@ -8,6 +8,8 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/fixqueue"
+	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // A push key the hive lends to one rework task (hivecommons/hive#25022).
@@ -183,6 +185,19 @@ func (h *ContributeWSHub) fixLentPushRefusal(c *ContributorConnection, repo stri
 	rec, hasRec := h.stageStoreOrShared().Get(fixqueue.Key(repo, number))
 	if hasRec && rec.LentPushRefusedHead != "" && strings.EqualFold(rec.LentPushRefusedHead, facts.headSHA) {
 		return "refused-at-head"
+	}
+	if _, needs := h.fixNeedsWorkflows(repo, number, facts.headSHA); needs {
+		return "needs-workflow-files"
+	}
+	// A PR sent back for a base merge the App could not push because it
+	// brings in workflow files does not conflict, so readFixLentMerge does
+	// not see it, and a lent key may not push that merge either
+	// (hivecommons/hive#28230). The stage matters: a parked PR keeps the
+	// reason but may be offered for its red checks alone.
+	sentBackForWorkflows := hasRec && rec.Stage == stagelabels.ReturnedToContributor &&
+		rec.Reason == stageengineprstage.AutoMergeReasonForkWorkflowUpdate
+	if sentBackForWorkflows || (facts.mergeNeedsWorkflows && now.Sub(facts.mergeCheckedAt) < fixLentMergeCheckTTL) {
+		return "merge-needs-workflow-files"
 	}
 	if mode == config.FixLentPushFallback && !h.fixNoPusher(repo, number) &&
 		!h.fixLentPushNoWaitFor(c, login, repo, number) &&
@@ -361,7 +376,8 @@ func (h *ContributeWSHub) fixLendable(c *ContributorConnection, login, repo stri
 	now := time.Now()
 	switch h.fixLentPushRefusal(c, repo, number, now) {
 	case "":
-		return true
+		h.readFixLentMerge(repo, number)
+		return h.fixLentPushRefusal(c, repo, number, now) == ""
 	case "no-facts":
 	default:
 		return false
@@ -371,6 +387,10 @@ func (h *ContributeWSHub) fixLendable(c *ContributorConnection, login, repo stri
 		return false
 	}
 	h.fixPushLevel(h.canonicalRepoKey(repo), login)
+	if h.fixLentPushRefusal(c, repo, number, now) != "" {
+		return false
+	}
+	h.readFixLentMerge(repo, number)
 	return h.fixLentPushRefusal(c, repo, number, now) == ""
 }
 
@@ -407,6 +427,7 @@ func (h *ContributeWSHub) markFixTaskLent(c *ContributorConnection, taskID strin
 	}
 	h.fixPushFactsMu.Unlock()
 	pr.HeadSHA = nonEmptyString(head, pr.HeadSHA)
+	pr.headUnread = head == ""
 	pr.LentPush = true
 	pr.HeadRepo, pr.HeadRef = facts.headRepo, facts.headRef
 	pr.HeadSHA = nonEmptyString(pr.HeadSHA, facts.headSHA)

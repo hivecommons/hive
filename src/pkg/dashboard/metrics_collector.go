@@ -153,6 +153,8 @@ type MetricsCollector struct {
 	prIssueCachePath string
 	// issueActivityCachePath overrides issueActivityPath in tests.
 	issueActivityCachePath string
+	// issueJourneyFn stamps the issue rollup (issue_activity_rollup.go). Guarded by scopeMu.
+	issueJourneyFn func() issueJourney
 	// ciRecoveryCachePath overrides ciRecoveryPath in tests.
 	ciRecoveryCachePath string
 	// prIssueWindowStart, when set, returns the first cost-history timestamp so

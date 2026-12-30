@@ -14,6 +14,7 @@ func TestCadenceSetKindConvertsLegacyContinuousToPerMode(t *testing.T) {
 	html := indexHTML(t)
 	script := strings.Join([]string{
 		"const SECONDS_PER_HOUR = 3600;",
+		"const GOVERNOR_MODES = ['idle', 'quiet', 'busy', 'surge'];",
 		"const dirty = [];",
 		"let renderedTab = null;",
 		"const _configState = { tab: 'Cadences', data: { general: { continuous: true }, cadences: { surge: 3600, busy: 1800, quiet: 7200, idle: 900 } } };",
@@ -35,8 +36,8 @@ assertEqual('idle preserved as explicit continuous', _configState.data.cadences.
 assertEqual('quiet untouched', _configState.data.cadences.quiet, 7200);
 assertEqual('rerendered tab', renderedTab, 'Cadences');
 assertEqual('dirty writes', dirty, [
-  {section:'cadences', key:'busy', value:'continuous'},
   {section:'cadences', key:'idle', value:'continuous'},
+  {section:'cadences', key:'busy', value:'continuous'},
   {section:'general', key:'continuous', value:false},
   {section:'cadences', key:'surge', value:3600},
 ]);
@@ -51,8 +52,8 @@ assertEqual('busy idle fallback preserved continuous', _configState.data.cadence
 assertEqual('idle requested off applied', _configState.data.cadences.idle, 0);
 assertEqual('quiet still untouched after idle edit', _configState.data.cadences.quiet, 7200);
 assertEqual('idle fallback dirty writes', dirty, [
-  {section:'cadences', key:'surge', value:'continuous'},
   {section:'cadences', key:'busy', value:'continuous'},
+  {section:'cadences', key:'surge', value:'continuous'},
   {section:'general', key:'continuous', value:false},
   {section:'cadences', key:'idle', value:0},
 ]);
@@ -84,6 +85,7 @@ func TestCadenceButtonsPassModeAndKindThroughDispatcher(t *testing.T) {
 	}
 	script := strings.Join([]string{
 		"const SECONDS_PER_HOUR = 3600;",
+		"const GOVERNOR_MODES = ['idle', 'quiet', 'busy', 'surge'];",
 		"const dirty = [];",
 		"let renderedTab = null;",
 		"const _configState = { tab: 'Cadences', data: { general: { continuous: true }, cadences: { surge: 'continuous', busy: 'continuous', quiet: 7200, idle: 'continuous' } } };",
@@ -115,9 +117,9 @@ switchToPerModeCadences();
 assertEqual('switch action disables legacy flag', _configState.data.general.continuous, false);
 assertEqual('switch action preserves active rows as continuous', _configState.data.cadences, { surge: 'continuous', busy: 'continuous', quiet: 7200, idle: 'continuous' });
 assertEqual('switch action dirty writes', dirty, [
-  {section:'cadences', key:'surge', value:'continuous'},
-  {section:'cadences', key:'busy', value:'continuous'},
   {section:'cadences', key:'idle', value:'continuous'},
+  {section:'cadences', key:'busy', value:'continuous'},
+  {section:'cadences', key:'surge', value:'continuous'},
   {section:'general', key:'continuous', value:false},
 ]);
 assertEqual('rerendered tab after switch action', renderedTab, 'Cadences');
@@ -149,7 +151,7 @@ func TestCadenceLegacyToggleAndHintsShareConfigFlag(t *testing.T) {
 		`const _dirtyGeneral = (_configState.dirty && _configState.dirty.general) || {};`,
 		`: _general.enabled !== false;`,
 		`: _general.continuous === true;`,
-		`renderCadenceBuilder('quiet', c.quiet, _continuous)`,
+		`GOVERNOR_MODES.map(mode => renderCadenceBuilder(mode, c[mode], _continuous))`,
 	} {
 		if !strings.Contains(html, snippet) {
 			t.Fatalf("index.html is missing %q — cadence render state is not tied to config source of truth", snippet)
@@ -157,6 +159,7 @@ func TestCadenceLegacyToggleAndHintsShareConfigFlag(t *testing.T) {
 	}
 	script := strings.Join([]string{
 		"const SECONDS_PER_MIN = 60, SECONDS_PER_HOUR = 3600, SECONDS_PER_DAY = 86400;",
+		"const GOVERNOR_MODES = ['idle', 'quiet', 'busy', 'surge'];",
 		"const window = { _lastAgents: [{ name: 'scanner', enabled: false }] };",
 		"function esc(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;'); }",
 		"function browserTimeZone() { return 'UTC'; }",

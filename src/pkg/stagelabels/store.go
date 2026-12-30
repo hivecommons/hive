@@ -78,8 +78,8 @@ type Record struct {
 	// StallAction "needs-human" park asked about, as the dashboard's
 	// clankerLaneOutcome* value the park recorded with itself. The settled
 	// lift reads it to tell a finding a new green head answers (no work
-	// needed, unmoved, not writable) from one only a person can (superseded,
-	// blocked). Empty on every other fallback and on records written before
+	// needed, unmoved, not writable, blocked on red checks alone) from one
+	// only a person can (superseded, blocked). Empty on every other fallback and on records written before
 	// the field existed.
 	StallOutcome string `json:"stall_outcome,omitempty"`
 	// StallActionsByReason maps every reason class that has already spent
@@ -96,9 +96,9 @@ type Record struct {
 	// stage-label pass stages the issue; the dashboard ages the row from
 	// StageSinceAt so "since" restarts at the lift, not at issue creation.
 	UnblockedAt time.Time `json:"unblocked_at,omitempty"`
-	// BlockerClosedAt is when the newest closed blocker of this issue closed
-	// (NoteBlockerClosed, hivecommons/hive#26805). It outlives the stage
-	// like UnblockedAt.
+	// BlockerClosedAt is when a block here was last answered: a blocker closed
+	// (hivecommons/hive#26805), a recheck-after date passed or the hive took a
+	// step (NoteBlockerClosed). It outlives the stage like UnblockedAt.
 	BlockerClosedAt time.Time `json:"blocker_closed_at,omitempty"`
 	// Author is the item's author login, lower-cased, as the lane saw it
 	// (hivecommons/hive#12502). It lets the dashboard answer "which of this
@@ -203,6 +203,10 @@ type Record struct {
 	AdoptCopyRedHeads     []string  `json:"adopt_copy_red_heads,omitempty"`
 	AdoptReopenedAt       time.Time `json:"adopt_reopened_at,omitempty"`
 	AdoptReopenedFrom     int       `json:"adopt_reopened_from,omitempty"`
+	// CloseFirstHeld is true while a close-first close is owed: the
+	// write-back gate held it for a content reason (burst, duplicate, rate
+	// cap), so the original is still open and a later pass may ask again.
+	CloseFirstHeld bool `json:"close_first_held,omitempty"`
 	// AdoptCopyConflicting is set when the hive's copy (AdoptedBy) opened
 	// conflicting with its base because the contributor head could not be
 	// replayed onto it and the fixer's rebase-resolve episode owns the
@@ -464,6 +468,16 @@ type Record struct {
 	TrustedAuthorMergesHead string    `json:"trusted_author_merges_head,omitempty"`
 	TrustedAuthorHoldLabel  string    `json:"trusted_author_hold_label,omitempty"`
 	TrustedAuthorMergesAt   time.Time `json:"trusted_author_merges_at,omitempty"`
+	// LaneAuthorHead / LaneAuthorLane record the head whose author a merge
+	// lane accepted, and that lane; LaneAuthorAt is the pass that last said
+	// so. It is the lane's own answer to "may this author's pull request
+	// merge with nobody asked", and the Activity monitor reads it instead of
+	// working trust out again (hivecommons/hive#27991). It opens no merge
+	// gate. A new head, or no pass renewing it within LaneAuthorMaxAge,
+	// makes it stale (LaneAcceptsAuthor).
+	LaneAuthorHead string    `json:"lane_author_head,omitempty"`
+	LaneAuthorLane string    `json:"lane_author_lane,omitempty"`
+	LaneAuthorAt   time.Time `json:"lane_author_at,omitempty"`
 	// EntryCommentedTrustedMerges records whether the 085 entry comment
 	// was last rendered saying the trusted-author lane will still merge the
 	// PR (Route.TrustedAuthorMerges). The causes already explained do not
@@ -747,6 +761,20 @@ type Record struct {
 	// its head changes. omitempty, so a PR never lent persists exactly the
 	// bytes it did before.
 	LentPushRefusedHead string `json:"lent_push_refused_head,omitempty"`
+	// LentPushWorkflows is a worker's report that the fix for one head
+	// changes a workflow file, which a lent key cannot push
+	// (SetLentPushWorkflows, hivecommons/hive#28151). omitzero, as above.
+	LentPushWorkflows LentPushWorkflows `json:"lent_push_workflows,omitzero"`
+	// WorkerTakeover counts the takeovers of a head its workers gave up on
+	// (NoteWorkerTakeover, hivecommons/hive#28269). omitzero, as above.
+	WorkerTakeover WorkerTakeover `json:"worker_takeover,omitzero"`
+	// FixAttempts are the workers' turns on this pull request, over every head
+	// it had, newest last (EditFixAttempts, hivecommons/hive#28269).
+	FixAttempts []FixAttempt `json:"fix_attempts,omitempty"`
+	// RedDropped counts the red pushes cut from FixAttempts by FixAttemptsMax
+	// since the last fixed one, so the run of red commits is not capped with
+	// the list (hivecommons/hive#28269).
+	RedDropped int `json:"red_dropped,omitempty"`
 	// AuthorDirection is the hub's budget for handing a recorded author
 	// direction to the author's relay while the PR is parked at
 	// 085-needs-decision (SetAuthorDirection, hivecommons/hive#24343). It is
@@ -848,7 +876,7 @@ type Hop struct {
 }
 
 // HistoryLimit bounds Record.History so the store file stays small for an
-// item that flaps between stages.
+// item that flaps between stages. The move log (moves.go) keeps every move.
 const HistoryLimit = 8
 
 // appendHop appends h to history, dropping the oldest entries past
@@ -1004,6 +1032,10 @@ type Store struct {
 	now   func() time.Time
 	items map[string]Record
 	dirty bool
+	// moves waits for the next save to go into the move log, movesPruned is
+	// when old months were last looked for (moves.go).
+	moves       []Move
+	movesPruned time.Time
 	// seenSaved is each record's LastSeen as last written to (or read
 	// from) the file; ObserveProgress dirties the store for a LastSeen-only
 	// move once the saved value is LastSeenPersistEvery old.
@@ -1140,6 +1172,8 @@ func (s *Store) Save() error {
 	}
 	s.markSeenSaved()
 	s.dirty = false
+	s.flushMovesLocked()
+	s.dirty = len(s.moves) > 0 // the next save tries again
 	return nil
 }
 
@@ -1274,6 +1308,7 @@ func (s *Store) ObserveProgressHead(key, head string, stage Stage, reason string
 	}
 	if tr.Changed {
 		next.History = appendHop(prev.History, Hop{From: prev.Stage, Stage: stage, At: now, Reason: reason, Head: head, Regressed: tr.Regressed})
+		s.noteMoveLocked(Move{Key: key, From: prev.Stage, To: stage, At: now, Reason: reason, Regressed: tr.Regressed})
 	}
 	if !had || tr.Changed || !recordEqual(next, prev) || now.Sub(s.seenSaved[key]) >= LastSeenPersistEvery {
 		s.dirty = true
@@ -2727,6 +2762,7 @@ func (s *Store) MarkAdopted(key, head string, by int, now time.Time) {
 	}
 	r.AdoptedHead, r.AdoptedBy, r.AdoptedAt, r.AdoptCheckedAt = head, by, now, now
 	r.AdoptMode = AdoptModeSupersede
+	r.CloseFirstHeld = false
 	r.AdoptCopyConflicting = false
 	r.AdoptBlockedHead, r.AdoptBlockedBy, r.AdoptBlockedAt = "", "", time.Time{}
 	r.AuthorRepliedHead, r.AuthorRepliedAt, r.AuthorRepliedChangesBy = "", time.Time{}, ""
@@ -3352,6 +3388,7 @@ func (s *Store) MarkSuperseded(key string, by int, open bool, now time.Time) {
 		r.SupersededAt = now
 	}
 	r.SupersededBy, r.SupersededOpen = by, open
+	r.CloseFirstHeld = false
 	s.items[key] = r
 	s.dirty = true
 }
@@ -3471,7 +3508,21 @@ func (s *Store) MarkSupersededClosedFirst(key string, by int, open bool, now tim
 		r.SupersededAt = now
 	}
 	r.SupersededBy, r.SupersededOpen, r.SupersededClosedFirst = by, open, true
+	r.CloseFirstHeld = false
 	r.AdoptCopyRedHeads = nil
+	s.items[key] = r
+	s.dirty = true
+}
+
+// MarkCloseFirstHeld sets or clears the owed-close flag (CloseFirstHeld).
+func (s *Store) MarkCloseFirstHeld(key string, held bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || r.CloseFirstHeld == held {
+		return
+	}
+	r.CloseFirstHeld = held
 	s.items[key] = r
 	s.dirty = true
 }
@@ -3652,11 +3703,16 @@ func (s *Store) NoteDirection(key string, at time.Time, answered bool) bool {
 	return !next.StandingDirectionAt().Equal(before)
 }
 
-// Forget drops key (closed/merged item), lift record included.
+// Forget drops key (closed/merged item), lift record included. The item
+// leaving the pipeline is a move like any other, so it is noted before the
+// record that holds it is gone (hivecommons/hive#28364).
 func (s *Store) Forget(key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.items[key]; ok {
+	if r, ok := s.items[key]; ok {
+		if r.Stage != None {
+			s.noteMoveLocked(Move{Key: key, From: r.Stage, At: s.now(), Reason: r.Reason})
+		}
 		s.dropTombstone(key, s.now())
 		delete(s.items, key)
 		s.dirty = true
@@ -3678,6 +3734,9 @@ func (s *Store) ForgetStage(key string) {
 
 // forgetStageLocked is ForgetStage with s.mu held and the record in hand.
 func (s *Store) forgetStageLocked(key string, r Record) {
+	if r.Stage != None {
+		s.noteMoveLocked(Move{Key: key, From: r.Stage, At: s.now(), Reason: r.Reason})
+	}
 	// The answered-direction mark outlives the stage like the lift does:
 	// an issue that derives no stage for a while (likely-done, blocked)
 	// must not come back offering a direction that was already worked.
@@ -3764,6 +3823,9 @@ func (s *Store) Prune(maxAge time.Duration) int {
 			c = trustCutoff
 		}
 		if r.LastSeen.Before(c) {
+			if r.Stage != None {
+				s.noteMoveLocked(Move{Key: k, From: r.Stage, At: r.LastSeen, Reason: r.Reason})
+			}
 			s.dropTombstone(k, now)
 			delete(s.items, k)
 			delete(s.dampener, k)
@@ -3958,6 +4020,43 @@ func (r Record) TrustedAuthorMergesOn(head string, now time.Time) string {
 		return ""
 	}
 	return r.TrustedAuthorHoldLabel
+}
+
+// LaneAuthorMaxAge is how long a merge lane's word that it accepts a pull
+// request's author stands without a pass renewing it. The lanes evaluate a
+// pull request every few minutes.
+const LaneAuthorMaxAge = TrustedAuthorMergesMaxAge
+
+// NoteLaneAuthor records on an existing record whether lane accepted the
+// author of head at `at`. A refusal clears that lane's own note and leaves
+// the other lane's: the pull request merges if either accepts it.
+func (s *Store) NoteLaneAuthor(key, head, lane string, accepted bool, at time.Time) {
+	head = strings.TrimSpace(head)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || head == "" {
+		return
+	}
+	switch {
+	case !accepted && r.LaneAuthorLane != lane:
+		return
+	case !accepted:
+		r.LaneAuthorHead, r.LaneAuthorLane, r.LaneAuthorAt = "", "", time.Time{}
+	case r.LaneAcceptsAuthor(head, at) && at.Sub(r.LaneAuthorAt) < time.Minute:
+		return // renewed at most once a minute
+	default:
+		r.LaneAuthorHead, r.LaneAuthorLane, r.LaneAuthorAt = head, lane, at
+	}
+	s.items[key] = r
+	s.dirty = true
+}
+
+// LaneAcceptsAuthor reports whether a merge lane accepted the author of head
+// within LaneAuthorMaxAge of now.
+func (r Record) LaneAcceptsAuthor(head string, now time.Time) bool {
+	head = strings.TrimSpace(head)
+	return head != "" && strings.EqualFold(r.LaneAuthorHead, head) && now.Sub(r.LaneAuthorAt) <= LaneAuthorMaxAge
 }
 
 // MarkEntryCommentedTrustedMerges records whether the 085 entry comment

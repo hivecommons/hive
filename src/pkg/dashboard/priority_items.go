@@ -40,23 +40,25 @@ func (s *Server) priorityClassifier() *ghpkg.PriorityItemClassifier {
 	if !classifier.Active() {
 		return classifier
 	}
-	return classifier.WithInherited(s.stars().inheritedIndex())
+	reasons, opened := s.stars().inheritedIndex()
+	return classifier.WithInherited(reasons).WithIssueOpened(opened)
 }
 
-// setInherited replaces the index of inherited reasons. The caller must not
-// change the map afterwards.
-func (st *starStore) setInherited(index map[string][]string) {
+// setInherited replaces what pull requests take from the open issues they
+// close: the reasons, and when the oldest of them was opened. The caller must
+// not change the maps afterwards.
+func (st *starStore) setInherited(index map[string][]string, opened map[string]time.Time) {
 	st.mu.Lock()
-	st.inherited = index
+	st.inherited, st.issueOpened = index, opened
 	st.mu.Unlock()
 }
 
-// inheritedIndex returns the index the last stage-tracker build stored, or
-// nil. The caller must not change it.
-func (st *starStore) inheritedIndex() map[string][]string {
+// inheritedIndex returns the indexes the last stage-tracker build stored, or
+// nil. The caller must not change them.
+func (st *starStore) inheritedIndex() (map[string][]string, map[string]time.Time) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	return st.inherited
+	return st.inherited, st.issueOpened
 }
 
 // ownPriorityClassifier resolves hub.priority_items against the live config,
@@ -127,22 +129,40 @@ func priorityItemLabels(hub config.HubConfig) []string {
 // the order it arrived in and leaving one slot for an ordinary item after
 // every group of ordinary_after priority items, so a long list of
 // stars cannot starve the rest. With the rule off, or nothing marked, the
-// list is returned as it came.
+// list is returned as it came — except a rework row on offer past its limit,
+// which is handed out first whatever the priority-items rule says: its take
+// is due, and overdue is never a resting state (hivecommons/hive#27710).
 func (s *Server) arrangeLanePriority(items []clankerRoleWorkItem) []clankerRoleWorkItem {
 	classifier := s.priorityClassifier()
-	if !classifier.Active() || len(items) == 0 {
+	if len(items) == 0 {
 		return items
 	}
-	canonical := map[string]string{}
-	for i := range items {
-		repo := items[i].Repo
-		full, seen := canonical[repo]
-		if !seen {
-			full = s.canonicalLaneRepo(repo)
-			canonical[repo] = full
+	if classifier.Active() {
+		canonical := map[string]string{}
+		for i := range items {
+			repo := items[i].Repo
+			full, seen := canonical[repo]
+			if !seen {
+				full = s.canonicalLaneRepo(repo)
+				canonical[repo] = full
+			}
+			items[i].PriorityReasons = classifier.Reasons(items[i].Number, items[i].priorityLabels, items[i].EndUser, repo, full)
+			items[i].Priority = len(items[i].PriorityReasons) > 0
 		}
-		items[i].PriorityReasons = classifier.Reasons(items[i].Number, items[i].priorityLabels, items[i].EndUser, repo, full)
-		items[i].Priority = len(items[i].PriorityReasons) > 0
+	}
+	// Stamped after the classifier's own reasons, so the overdue mark is
+	// added to them, not written over them.
+	overdue := false
+	for i := range items {
+		if !items[i].offerOverdue {
+			continue
+		}
+		items[i].PriorityReasons = append(items[i].PriorityReasons, ghpkg.PriorityReasonOfferPastLimit)
+		items[i].Priority = true
+		overdue = true
+	}
+	if !overdue && !classifier.Active() {
+		return items
 	}
 	return ghpkg.ArrangePriorityItems(items, func(it clankerRoleWorkItem) bool { return it.Priority }, classifier.OrdinaryAfter())
 }
@@ -177,18 +197,22 @@ func (s *Server) stageTrackerApplyPriority(items []StageTrackerItem) {
 	classifier := s.ownPriorityClassifier()
 	if !classifier.Active() {
 		if s != nil {
-			s.stars().setInherited(nil)
+			s.stars().setInherited(nil, nil)
 		}
 		return
 	}
 	issueReasons := map[string][]string{}
+	issueOpened := map[string]time.Time{}
 	for i := range items {
 		items[i].PriorityReasons = classifier.Reasons(items[i].Number, items[i].Labels, items[i].EndUserIssue, items[i].Repo)
+		if items[i].Kind == "issue" && items[i].CreatedAt != nil && !items[i].CreatedAt.IsZero() {
+			issueOpened[ghpkg.PriorityItemKey(items[i].Repo, items[i].Number)] = *items[i].CreatedAt
+		}
 		if items[i].Kind == "issue" && len(items[i].PriorityReasons) > 0 {
 			issueReasons[ghpkg.PriorityItemKey(items[i].Repo, items[i].Number)] = items[i].PriorityReasons
 		}
 	}
-	inherited := map[string][]string{}
+	inherited, opened := map[string][]string{}, map[string]time.Time{}
 	for i := range items {
 		if items[i].Kind != "pr" {
 			continue
@@ -199,6 +223,10 @@ func (s *Server) stageTrackerApplyPriority(items []StageTrackerItem) {
 				continue
 			}
 			taken = ghpkg.MergePriorityReasons(taken, issueReasons[ghpkg.PriorityItemKey(items[i].Repo, li.Number)])
+			key := ghpkg.PriorityItemKey(items[i].Repo, items[i].Number)
+			if at, ok := issueOpened[ghpkg.PriorityItemKey(items[i].Repo, li.Number)]; ok && (opened[key].IsZero() || at.Before(opened[key])) {
+				opened[key] = at
+			}
 		}
 		if len(taken) == 0 {
 			continue
@@ -206,7 +234,7 @@ func (s *Server) stageTrackerApplyPriority(items []StageTrackerItem) {
 		items[i].PriorityReasons = ghpkg.MergePriorityReasons(items[i].PriorityReasons, taken)
 		inherited[ghpkg.PriorityItemKey(items[i].Repo, items[i].Number)] = taken
 	}
-	s.stars().setInherited(inherited)
+	s.stars().setInherited(inherited, opened)
 }
 
 // starRoleMaxAge bounds how long a role noted from a request stands in for a
@@ -311,7 +339,7 @@ func (st *starStore) seenRoleLocked(login string, now time.Time) string {
 func (st *starStore) KeysOf(now time.Time, counts func(login, seenRole string) bool) []string {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.load()
+	_ = st.load() // load logged it: nobody has a star yet, and the next call reads again
 	seen := map[string]struct{}{}
 	var out []string
 	for login, keys := range st.items {
