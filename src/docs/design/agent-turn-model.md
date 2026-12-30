@@ -169,7 +169,7 @@ CLI subprocess.
 | Token-usage summary | `/data/token-summary.json` | `src/pkg/tokens/collector.go:202`, `:608-611` |
 | Structured audit trail | `/data/audit.jsonl`, reloaded into a ring at boot | `src/pkg/dashboard/audit.go:23`, `loadFromDisk` `:189` |
 | Agent-name → UID allocation | durable source `/data/.hive/uid-map.json`, runtime copy `/var/run/hive/uid-map.json` | `PersistedUIDMapPath` / `UIDMapPath` `src/crux/agent/uidmap.go`; load `src/crux/agent/manager.go` |
-| Backend CLI's own session/credential files | the CLI's own `HOME` / `CODEX_HOME`, rooted at `/data/home` | per-agent `CODEX_HOME` `src/crux/agent/manager_env.go:510`, helper `src/crux/agent/manager_homes.go:56`; per-agent HOME `src/crux/agent/interactive_home.go:29`; shared `.claude` bridged by symlink `interactive_home.go:67` |
+| Backend CLI's own session/credential files | the CLI's own `HOME` / `CODEX_HOME`, rooted at `/data/home` | per-agent `CODEX_HOME` `src/crux/agent/manager_env.go:510`, helper `src/crux/agent/manager_homes.go:44`; per-agent HOME `src/crux/agent/interactive_home.go:29`; shared `.claude` bridged by symlink `interactive_home.go:67` |
 
 Two caveats on that table:
 
@@ -366,7 +366,7 @@ types it into a shell, and from then on interacts only through keystrokes in and
 rendered characters out.
 
 Hive sets `HOME` and a per-agent `CODEX_HOME`
-(`src/crux/agent/manager_env.go:510`, helper at `src/crux/agent/manager_homes.go:56`) so
+(`src/crux/agent/manager_env.go:510`, helper at `src/crux/agent/manager_homes.go:44`) so
 that each agent's CLI writes its session files somewhere hive controls the
 *location* of. That is location control, not format control: nothing in
 `src/crux/agent/` parses, writes, or migrates a backend session file.

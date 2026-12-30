@@ -37,3 +37,13 @@ src/pkg/hub/*session*.go             @clubanderson @hanthor @Danathar
 src/pkg/hub/*oauth*.go               @clubanderson @hanthor @Danathar
 src/pkg/hub/*sso*.go                 @clubanderson @hanthor @Danathar
 src/pkg/hub/*impersonat*.go          @clubanderson @hanthor @Danathar
+
+# What each workflow is pinned to do (#28638). An engine change that leaves
+# these alone moves no workflow and needs nobody; one that edits them does.
+# The boundary check reads its manifest from the PR head, so its files are
+# covered too.
+src/pkg/workflowmodel/conformance/testdata/**  @clubanderson @hanthor @Danathar
+src/pkg/workflowmodel/hivedefault/testdata/**  @clubanderson @hanthor @Danathar
+.github/workflow-boundary.json                 @clubanderson @hanthor @Danathar
+.github/scripts/workflow-boundary.py           @clubanderson @hanthor @Danathar
+.github/scripts/test-workflow-boundary.py      @clubanderson @hanthor @Danathar

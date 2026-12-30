@@ -16,9 +16,13 @@ package automerge
 // authorship. The tests-removed fence stays the contributor lane's.
 //
 // One pull request is exempt: the promotion of one protected release branch
-// into the next that carries only what the source branch already took
-// (workflowFencePromotion). Its workflow edits passed this fence on their way
-// into the source, and asking again would ask on every move of that branch.
+// into the next that carries only what the source branch already took, when
+// that source's pull-request protection requires at least one approving
+// review (workflowFencePromotion). Then its workflow edits passed this fence
+// on their way into the source, and asking again would ask on every move of
+// that branch. A source whose protection requires zero approvals — or one
+// the hive cannot read — keeps the fence: the edit could have landed on the
+// source with nobody approving it (hivecommons/hive#28621).
 //
 // Two paths need no call here because they are an owner's approval of the
 // exact head already: the queued lane merges only the head a trusted merger
@@ -28,6 +32,7 @@ package automerge
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 
 	gh "github.com/google/go-github/v72/github"
@@ -58,7 +63,8 @@ func (c *Engine) workflowFenceGate(ctx context.Context, displayRepo, owner, repo
 	if reason != contributorLaneReasonWorkflowPath {
 		return "", nil
 	}
-	if c.workflowFencePromotion(ctx, displayRepo, owner, repo, pr, files) {
+	exempt, promotionNote := c.workflowFencePromotion(ctx, displayRepo, owner, repo, pr, files)
+	if exempt {
 		return "", nil
 	}
 	verdict := c.contributorLaneVerdictFor(owner+"/"+repo, number, head)
@@ -67,7 +73,11 @@ func (c *Engine) workflowFenceGate(ctx context.Context, displayRepo, owner, repo
 		return "", nil
 	}
 	if c.markTerminalHoldLogged(owner, repo, number, head, "workflow-fence:"+reason) {
-		c.info("workflow-file fence holding merge until an owner approves this head", "repo", displayRepo, "pr", number, "head", head, "config", workflowFenceConfigKey)
+		attrs := []any{"repo", displayRepo, "pr", number, "head", head, "config", workflowFenceConfigKey}
+		if promotionNote != "" {
+			attrs = append(attrs, "promotion", promotionNote)
+		}
+		c.info("workflow-file fence holding merge until an owner approves this head", attrs...)
 	}
 	return reason, nil
 }
@@ -80,18 +90,22 @@ const botLoginSuffix = "[bot]"
 // ref in this repository and its author), the author is an App and not a
 // person, and hgithub.PromotionCarriesOnlySource proves that it brings no
 // commit and no workflow or action content the protected source branch does
-// not have. Anything unproven or unreadable keeps the fence.
-func (c *Engine) workflowFencePromotion(ctx context.Context, displayRepo, owner, repo string, pr *gh.PullRequest, files []intent.ChangedFile) bool {
+// not have, and that the source's protection requires at least one approving
+// review. Anything unproven or unreadable keeps the fence. The note names
+// which case applied — the source's approval requirement on the exempt side,
+// the zero-approval source on the held side — once per head on the exempt
+// side and for the hold log on the other.
+func (c *Engine) workflowFencePromotion(ctx context.Context, displayRepo, owner, repo string, pr *gh.PullRequest, files []intent.ChangedFile) (bool, string) {
 	rules := c.promotionBranches
 	if rules == nil {
 		rules = c.promotions
 	}
 	if rules == nil || !strings.HasSuffix(strings.ToLower(hgithub.SafeGetLogin(pr.GetUser())), botLoginSuffix) {
-		return false
+		return false, ""
 	}
 	rule, ok := hgithub.PromotionRuleFor(rules(owner+"/"+repo), owner, repo, pr)
 	if !ok {
-		return false
+		return false, ""
 	}
 	var fenced []string
 	for _, f := range files {
@@ -103,10 +117,13 @@ func (c *Engine) workflowFencePromotion(ctx context.Context, displayRepo, owner,
 	}
 	ctx, cancel := context.WithTimeout(ctx, promotionCheckTimeout)
 	defer cancel()
-	exempt, err := hgithub.PromotionCarriesOnlySource(ctx, c.gh, owner, repo, pr, rule, fenced)
+	exempt, note, err := hgithub.PromotionCarriesOnlySource(ctx, c.gh, owner, repo, pr, rule, fenced)
 	if err != nil {
-		c.warn("workflow-file fence: could not prove the promotion carries only its source branch; keeping the fence", "repo", displayRepo, "pr", pr.GetNumber(), "source", rule.Source, "target", rule.Target, "error", err)
-		return false
+		c.warn("workflow-file fence: could not prove the promotion carries only its source branch with an approving source; keeping the fence", "repo", displayRepo, "pr", pr.GetNumber(), "source", rule.Source, "target", rule.Target, "error", err)
+		return false, ""
 	}
-	return exempt
+	if exempt && c.memory().markOnce("workflow-fence:promotion-exempt:"+strings.ToLower(owner+"/"+repo)+"#"+strconv.Itoa(pr.GetNumber())+":"+strings.ToLower(strings.TrimSpace(pr.GetHead().GetSHA())), c.clock()) {
+		c.info("workflow-file fence: promotion exempt, it carries only what its source branch already took", "repo", displayRepo, "pr", pr.GetNumber(), "head", pr.GetHead().GetSHA(), "source", rule.Source, "source_approvals", note)
+	}
+	return exempt, note
 }

@@ -60,6 +60,8 @@ func (fakeWorkflowLookup) WorkflowDispatchForPR(pr github.PullRequest) (github.W
 	return github.WorkflowDispatch{}, false
 }
 
+func (fakeWorkflowLookup) WorkflowStopped(string) bool { return false }
+
 // Generic lanes never see a model-owned item; unbound repositories and
 // unowned items pass through, and the input is not mutated.
 func TestWithholdWorkflowOwned(t *testing.T) {

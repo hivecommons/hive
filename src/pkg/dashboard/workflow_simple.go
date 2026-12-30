@@ -339,41 +339,6 @@ func (s *Server) simpleTurnIsOnAnIssue(repo string, number int) bool {
 	return false
 }
 
-// simpleReturnDisconnectTurn returns the vanished-worker turn a disconnect
-// release booked on this lease's issue (contribute_flap.go), because the relay
-// came back and resumed the lease: the worker never vanished, so its flap must
-// not spend the issue's turn budget. Only the turn this lease's disconnect
-// booked is returned — the stage record's last booking must still be it, same
-// head and same instant — so a worker that really vanished inside the flap's
-// window keeps its count (the review of hivecommons/hive#27027).
-func (h *ContributeWSHub) simpleReturnDisconnectTurn(identity, taskID string) {
-	if h == nil || !h.simpleWorkflow() {
-		return
-	}
-	itemKey, bookedAt := h.takeLeaseDisconnectTurn(identity, taskID)
-	if bookedAt.IsZero() {
-		return
-	}
-	ref, ok := worksource.ParseKey(itemKey)
-	if !ok || !ref.IsGitHubIssue() {
-		return
-	}
-	h.fixQueueMu.Lock()
-	defer h.fixQueueMu.Unlock()
-	store := h.stageStoreOrShared()
-	key := stagelabels.Key(ref.Repo, ref.Number)
-	rec, ok := store.Get(key)
-	if !ok {
-		return
-	}
-	st := rec.ReworkRequeue
-	if st.Head != "" || st.Count <= 0 || !st.At.Equal(bookedAt) {
-		return
-	}
-	st.Count--
-	store.SetReworkRequeue(key, st)
-}
-
 // simpleIssueSpent reports an issue whose worker turns are spent, or whose last
 // worker said there is nothing left to do or a person has to act. Only turns
 // after the last decision a person recorded count.

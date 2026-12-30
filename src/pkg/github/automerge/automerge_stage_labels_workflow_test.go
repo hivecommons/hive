@@ -311,6 +311,39 @@ func TestEnsureStageLabelsGCRemovesStaleKeepsInUseBuiltinAndForeign(t *testing.T
 	}
 }
 
+// A workflow that stops being usable is still bound: its labels stay until it
+// is fixed, and only an unbind reclaims them.
+func TestEnsureStageLabelsKeepsAStoppedWorkflowsLabels(t *testing.T) {
+	ctx := context.Background()
+	api := &stageAPI{labels: map[string]string{}}
+	gcAPI := &workflowGCAPI{}
+	gcAPI.install(api)
+	srv := newStageAPI(t, api)
+	defer srv.Close()
+	const label = "docs/010-requested"
+	bound := workflowTestProfile(t, workflowmodel.LabelEntry{Name: label, State: "requested"})
+	current := bound
+	e, tracker, _ := newWorkflowGCEngine(t, srv.URL, func(string, string) *workflowmodel.Profile { return current }, wfstore.Open(t.TempDir()), nil)
+	for _, tc := range []struct {
+		name    string
+		profile *workflowmodel.Profile
+		deleted []string
+	}{
+		{"bound", bound, nil},
+		{"stopped", workflowmodel.StoppedProfile(bound.Name, bound.Version, wfstore.ErrNotCompiled), nil},
+		{"usable again", bound, nil},
+		{"unbound", nil, []string{label}},
+	} {
+		current = tc.profile
+		if err := e.ensureStageLabels(ctx, "acme", "widget", tracker, authorkind.DefaultNames); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(gcAPI.deleted, tc.deleted) {
+			t.Fatalf("%s: deleted %v, want %v", tc.name, gcAPI.deleted, tc.deleted)
+		}
+	}
+}
+
 func TestEnsureStageLabelsGCHonoursKnobAndSearchFailure(t *testing.T) {
 	ctx := context.Background()
 	for name, tc := range map[string]struct {

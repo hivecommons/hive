@@ -1831,6 +1831,7 @@
     .ham-seg.ham-wf-seg.done .ham-stage-ico { opacity: 0.6; }
     .ham-emoji-ico { display: inline-block; width: 12px; height: 12px; font-size: var(--fs-xs); line-height: 12px; text-align: center; font-style: normal; }
     .ham-seg.ham-wf-uncovered { background: color-mix(in srgb, var(--amber) 18%, transparent); color: var(--amber); outline: 1px dashed var(--amber); }
+    .ham-seg.ham-wf-unobserved { color: var(--text-faint); outline: 1px dashed color-mix(in srgb, var(--text-faint) 45%, transparent); }
     .ham-badge-wf-gap { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-group-dist { flex: 0 0 auto; margin-left: auto; margin-right: calc(4em + var(--sp-3)); display: inline-flex; align-items: flex-end; gap: var(--sp-1); height: 0.9em; }
     .ham-gd { display: inline-block; width: 0.45em; height: 15%; border-radius: var(--sp-1); background: color-mix(in srgb, var(--text-faint) 35%, transparent); }
@@ -31687,6 +31688,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Done and todo chevrons wear the column's icon alone (the label is
     // the header's and the hover's; in a chevron it only clipped); the
     // active one leads its word with the icon (hivecommons/hive#18033).
+    // A merged item claims nothing past its terminal column: the columns
+    // after Merged (Main CI, Release, Deploy, Done on an ingested model)
+    // draw dashed and read "not observed" on hover, never done, because
+    // the live sweep has no fact for them — pipeline.status stays
+    // unknown while only Simulate runs the post-merge observer
+    // (hivecommons/hive#28698). `item.post_merge.status` "green" is an
+    // observer's evidence that every post-merge pipeline ran, and the
+    // only thing that marks those columns done — the final terminal
+    // Done column included, which the terminal-active rule below would
+    // otherwise light a second time.
     function stageTrackerWorkflowStripItems(item, wf, stages) {
       const cur = Number(item.stage) || 0;
       const terminal = cur >= (typeof STAGE_TRACKER_TERMINAL === 'number' ? STAGE_TRACKER_TERMINAL : 110);
@@ -31694,17 +31705,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const uncovered = at < 0;
       if (uncovered) at = 0;
       const st = (stages || []).find(s => Number(s.number) === cur) || {};
+      const postMergeGreen = !!(item && item.post_merge && String(item.post_merge.status || '').trim().toLowerCase() === 'green');
       return wf.columns.map((c, i) => {
         let state = 'todo';
         if (terminal || i < at) state = 'done';
         else if (i === at) state = 'active';
-        if (terminal && c.terminal) state = 'active';
+        if (terminal && c.terminal && !(i > at && postMergeGreen)) state = 'active';
+        const unobserved = terminal && i > at && !postMergeGreen;
+        if (unobserved) state = 'todo';
         const parked = state === 'active' && !c.terminal && typeof stageTrackerParkedWord === 'function' ? stageTrackerParkedWord(item) : '';
         const word = state !== 'active' ? c.label : (uncovered ? STAGE_TRACKER_WORKFLOW_UNCOVERED_WORD : (st.short || st.label || c.label)) + (parked ? ' · ' + parked : '');
         const tip = state === 'active' && uncovered
           ? `stage/${String(cur).padStart(3, '0')} is not a state of ${wf.name}@${wf.version}; the engine leaves this item where it is.`
-          : (c.hint || c.label) + (state === 'active' && cur ? ` — stage/${String(cur).padStart(3, '0')}` : '');
-        const cls = ['ham-seg', 'ham-wf-seg', state, c.terminal ? 'cap' : '', uncovered && state === 'active' ? 'ham-wf-uncovered' : ''].filter(Boolean).join(' ');
+          : (c.hint || c.label) + (state === 'active' && cur ? ` — stage/${String(cur).padStart(3, '0')}` : '') + (unobserved ? ' — not observed: nothing reports this column for a merged pull request yet (pipeline.status is unknown)' : '');
+        const cls = ['ham-seg', 'ham-wf-seg', state, c.terminal ? 'cap' : '', uncovered && state === 'active' ? 'ham-wf-uncovered' : '', unobserved ? 'ham-wf-unobserved' : ''].filter(Boolean).join(' ');
         const ico = stageTrackerWorkflowColumnIconHtml(c, 'ham-ico ham-stage-ico');
         const inner = state === 'active' ? `${ico}<span class="ham-seg-t">${parked && typeof stageTrackerChevronFitHtml === 'function' ? stageTrackerChevronFitHtml(word, esc(word), parked) : esc(word)}</span>` : (ico || `<span class="ham-seg-t">${esc(word)}</span>`);
         return `<li class="${cls}" title="${typeof stageTrackerChevronHover === 'function' ? stageTrackerHoverAttr(stageTrackerChevronHover(word, [parked ? stageTrackerParkedLine(item) : '', tip])) : esc(tip)}">${inner}</li>`;
@@ -69002,9 +69016,16 @@ function burnAreaChart() {
         + n(c.no_decision) + ' without a matching advisor decision</div>';
     }
 
+    // Mean claim-to-close in hours (#28619): every closed bead carries it, so
+    // it stays comparable when the PR-metadata counters read zero. '–' when
+    // no bead in the arm carries a duration.
+    function kbAdvisorClaimToClose(a) {
+      return Number(a.claim_to_close_samples) > 0 ? kbAdvisorNum(a.mean_claim_to_close_hours, 1) : '–';
+    }
+
     function kbAdvisorArmRowHTML(a, note) {
       return '<tr><td>' + escapeHtml(a.arm) + (note ? ' <span class="kb-effective-meta">' + escapeHtml(note) + '</span>' : '') + '</td><td>' + escapeHtml(String(a.beads)) + '</td><td>'
-        + kbAdvisorNum(a.mean_fix_attempts, 2) + '</td><td>' + kbAdvisorNum(a.mean_ci_failure_count, 2) + '</td><td>' + kbAdvisorNum(a.mean_kicks_received, 2) + '</td></tr>';
+        + kbAdvisorNum(a.mean_fix_attempts, 2) + '</td><td>' + kbAdvisorNum(a.mean_ci_failure_count, 2) + '</td><td>' + kbAdvisorNum(a.mean_kicks_received, 2) + '</td><td>' + kbAdvisorClaimToClose(a) + '</td></tr>';
     }
 
     function kbAdvisorCardHTML(d, error, loading) {
@@ -69023,6 +69044,10 @@ function burnAreaChart() {
         + escapeHtml(String(st.max_calls_per_agent_hour == null ? '–' : st.max_calls_per_agent_hour)) + '/agent/hour'
         + (st.enabled ? '' : ' · advisor is turned off') + '</div>';
       if (st.problem) html += '<div class="kb-notice">Advisor misconfigured: ' + escapeHtml(String(st.problem)) + '</div>';
+      // A deliver arm the endpoint has been starving (#28619): calls answer
+      // 429, no completion, nothing delivered, so the comparison cannot reach
+      // a verdict. The endpoint, its quota or its key needs an operator.
+      if (d.deliver_starved) html += '<div class="kb-notice">Deliver arm starved: the model endpoint has been answering 429' + (d.starved_since ? ' since ' + escapeHtml(String(d.starved_since)) : '') + ' with no completion and nothing delivered, so no decision can deliver and the comparison cannot reach a verdict. Check the model endpoint, its quota or its key.</div>';
       html += '<div class="kb-effective-scope">' + escapeHtml(String(w.decisions || 0)) + ' decisions'
         + (w.first_decision ? ' from ' + escapeHtml(w.first_decision) + ' to ' + escapeHtml(w.last_decision || '') : '')
         + (w.rank_mode_start ? ' · rank mode since ' + escapeHtml(w.rank_mode_start) : '') + '</div>';
@@ -69041,7 +69066,7 @@ function burnAreaChart() {
           ? escapeHtml(String(closed)) + ' closed work beads, none classed into an arm yet.'
           : 'No closed work beads yet.') + '</div>';
       } else {
-        html += '<table class="kb-advisor-table"><thead><tr><th>Arm</th><th>Beads</th><th>Mean fix attempts</th><th>Mean CI failures</th><th>Mean kicks</th></tr></thead><tbody>';
+        html += '<table class="kb-advisor-table"><thead><tr><th>Arm</th><th>Beads</th><th>Mean fix attempts</th><th>Mean CI failures</th><th>Mean kicks</th><th>Mean claim→close (h)</th></tr></thead><tbody>';
         html += arms.map(a => kbAdvisorArmRowHTML(a, '')).join('');
         if (d.mixed) html += kbAdvisorArmRowHTML(d.mixed, 'in more than one arm; not comparable');
         if (d.none) html += kbAdvisorArmRowHTML(d.none, 'no advisor decision');
@@ -107320,7 +107345,16 @@ function burnAreaChart() {
         });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) { if (pre) pre.textContent = ''; showToast(d.error || 'Preview failed', 'error'); return; }
-        if (pre) pre.textContent = d.rendered || '';
+        if (pre) {
+          // The built-in wording splits on whether the PR links an issue
+          // (hivecommons/hive#28580); the preview answers both cases, and
+          // shows one rendering when they do not differ.
+          const linked = d.rendered || '';
+          const unlinked = d.renderedWithoutLinkedIssues || '';
+          pre.textContent = linked === unlinked
+            ? linked
+            : 'When the PR links an issue:\n\n' + linked + '\n\nWhen the PR links no issue:\n\n' + unlinked;
+        }
       } catch (e) {
         if (pre) pre.textContent = '';
         showToast('Preview failed: ' + e.message, 'error');

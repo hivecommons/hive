@@ -1,1 +1,0 @@
-- The Activity monitor's delayed board build no longer runs once saving the board has been turned off; in the test suite that leftover build outlived its own test and failed whichever dashboard test ran next with a data race, so CI on `v6` went red at random ([#28592](https://github.com/hivecommons/hive/issues/28592)).

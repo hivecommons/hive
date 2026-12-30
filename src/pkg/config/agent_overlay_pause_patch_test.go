@@ -164,6 +164,9 @@ func TestSyncAgentOverlayPausedLocked_Branches(t *testing.T) {
 	})
 
 	t.Run("write failure leaves the overlay intact", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("running as root: directory permissions do not block writes")
+		}
 		cfg, _, agentsDir := overlayPauseSyncConfig(t)
 		if err := os.MkdirAll(agentsDir, 0o755); err != nil {
 			t.Fatal(err)
@@ -173,15 +176,37 @@ func TestSyncAgentOverlayPausedLocked_Branches(t *testing.T) {
 		if err := os.WriteFile(p, []byte(orig), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		// A directory squatting on the temp path makes the write fail
-		// regardless of the user's privileges.
-		if err := os.MkdirAll(p+".tmp", 0o755); err != nil {
+		// A read-only overlay directory makes the temp-file creation fail
+		// regardless of the file's own permissions.
+		if err := os.Chmod(agentsDir, 0o500); err != nil {
 			t.Fatal(err)
 		}
+		defer func() { _ = os.Chmod(agentsDir, 0o755) }()
 		cfg.syncAgentOverlayPausedLocked("worker", false)
 		got, _ := os.ReadFile(p)
 		if string(got) != orig {
 			t.Errorf("overlay changed after failed write: %q", got)
+		}
+	})
+
+	t.Run("a stale fixed .tmp path no longer blocks the patch", func(t *testing.T) {
+		cfg, _, agentsDir := overlayPauseSyncConfig(t)
+		if err := os.MkdirAll(agentsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(agentsDir, "worker.yaml")
+		const orig = "model: x\npaused: true\n"
+		if err := os.WriteFile(p, []byte(orig), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// A directory squatting on the pre-atomicfile fixed temp path used
+		// to fail the whole patch; the unique temp name must ignore it.
+		if err := os.MkdirAll(p+".tmp", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cfg.syncAgentOverlayPausedLocked("worker", false)
+		if overlayPaused(t, agentsDir, "worker") {
+			t.Error("patch blocked by a stale fixed .tmp path")
 		}
 	})
 
@@ -198,8 +223,9 @@ func TestSyncAgentOverlayPausedLocked_Branches(t *testing.T) {
 		if overlayPaused(t, agentsDir, "worker") {
 			t.Error("overlay still paused")
 		}
-		if _, err := os.Stat(p + ".tmp"); !os.IsNotExist(err) {
-			t.Errorf("temp file left behind: %v", err)
+		matches, _ := filepath.Glob(filepath.Join(agentsDir, "*.tmp*"))
+		if len(matches) != 0 {
+			t.Errorf("temp file left behind: %v", matches)
 		}
 	})
 }
