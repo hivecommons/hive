@@ -10,13 +10,15 @@
 #            (sync header, ../docs/ link re-anchoring) and the KEEP
 #            scaffolding exclusions are all invisible to the count.
 #   drift    a crux-side behaviour refinement in a shared file, a shared
-#            test file edit, crux-only files (the reverse direction nothing
-#            watched before #28905) and a v6-only file are each counted and
-#            named, never fatal (exit 0).
+#            test file edit, crux-only files (the reverse direction) and a
+#            v6-only file are each counted and named, never fatal (exit 0).
 #   bound    --max-list caps the report file's lists while stdout keeps
 #            every entry.
-#   broken   a hive tree without src/scripts/crux-publish.sh (no KEEP list
-#            to read) and a usage error fail loudly; drift never does.
+#   broken   operational failures fail loudly — a hive tree without
+#            src/scripts/crux-publish.sh, a KEEP list spanning lines, a
+#            non-git tree on either side, a failed clone — as do usage
+#            errors (--max-list not a number, an unknown flag); drift
+#            never does.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -219,9 +221,55 @@ if output="$(bash "${CHECKER}" --hive "${HIVE_NOKEEP}" --crux "${CRUX_DRIFTED}" 
 fi
 grep -qF "no KEEP=(...) list found" <<< "${output}"
 
+# A KEEP list reformatted across lines would be silently truncated (only
+# the first line parsed), over-reporting scaffolding as drift: loud, not
+# quiet.
+HIVE_MULTILINE="${TMP}/hive-multiline"
+cp -a "${HIVE}" "${HIVE_MULTILINE}"
+sed -i 's/^KEEP=(\(.*\))/KEEP=(\n  \1)/' "${HIVE_MULTILINE}/src/scripts/crux-publish.sh"
+if output="$(bash "${CHECKER}" --hive "${HIVE_MULTILINE}" --crux "${CRUX_DRIFTED}" 2>&1)"; then
+  echo "a multi-line KEEP list passed unexpectedly" >&2
+  exit 1
+fi
+grep -qF "spans more than one line" <<< "${output}"
+
+# A tree git cannot read is an operational failure, not an empty answer:
+# without the check a non-git --hive silently reports v6-only: 0 and a
+# non-git --crux silently reports every count as 0.
+HIVE_NOGIT="${TMP}/hive-nogit"
+cp -a "${HIVE}" "${HIVE_NOGIT}"
+rm -rf "${HIVE_NOGIT}/.git"
+if output="$(bash "${CHECKER}" --hive "${HIVE_NOGIT}" --crux "${CRUX_DRIFTED}" 2>&1)"; then
+  echo "a non-git hive tree passed unexpectedly" >&2
+  exit 1
+fi
+grep -qF "is not a git work tree" <<< "${output}"
+
+CRUX_NOGIT="${TMP}/crux-nogit"
+cp -a "${CRUX_DRIFTED}" "${CRUX_NOGIT}"
+rm -rf "${CRUX_NOGIT}/.git"
+if output="$(bash "${CHECKER}" --hive "${HIVE}" --crux "${CRUX_NOGIT}" 2>&1)"; then
+  echo "a non-git crux tree passed unexpectedly" >&2
+  exit 1
+fi
+grep -qF "not a git work tree" <<< "${output}"
+
+# A failed clone means no measurement happened: loud, per the contract.
+if output="$(bash "${CHECKER}" --hive "${HIVE}" --crux-url "${TMP}/no-such-repo" 2>&1)"; then
+  echo "a failed clone passed unexpectedly" >&2
+  exit 1
+fi
+grep -qF "could not clone" <<< "${output}"
+
 if bash "${CHECKER}" --no-such-flag >/dev/null 2>&1; then
   echo "a usage error passed unexpectedly" >&2
   exit 1
 fi
+
+if output="$(bash "${CHECKER}" --hive "${HIVE}" --crux "${CRUX_DRIFTED}" --max-list not-a-number 2>&1)"; then
+  echo "a non-numeric --max-list passed unexpectedly" >&2
+  exit 1
+fi
+grep -qF "must be a non-negative integer" <<< "${output}"
 
 echo "crux drift report: all checks passed."

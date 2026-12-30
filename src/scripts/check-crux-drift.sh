@@ -4,20 +4,23 @@
 #
 # WHY: since the crux mirror retired (#23890 / crux#192) made
 # hivecommons/crux the source of truth, both trees stay open for change
-# ("developing Crux first is preferred but not enforced", crux README), and
-# the drift guard that used to compare them was deleted with the mirror.
-# Nothing on either side records whether a difference is a deliberate
-# divergence or a missed port: v6 silently misses source-of-truth fixes
-# (crux#260's BackgroundLoopStatus, RepeatFailureCheckShellUnavailable),
-# and hivecommons/crux plus v7 silently miss v6 behaviour fixes that add no
-# new symbol (the v7-sync backstop only sees undefined symbols, and only in
-# the v6→crux direction).
+# ("developing Crux first is preferred but not enforced", crux README).
+# hivecommons/crux has measured the delta daily since 2026-12-29: its
+# v6-drift workflow (crux#478) rewrites v6's src/crux the way the sync's
+# ports do and rows every divergent path in a crux-side tracking issue.
+# What that report cannot give the hive side is a report that lives here:
+# a v6 contributor or release cutter watching this repository sees none of
+# it. This script is the hive-side mirror of the same comparison, so the
+# drift is also measured where v6 development happens — feeding the counts
+# and file lists to .github/workflows/crux-drift-report.yml as a job
+# summary, and (scheduled lane only) as a comment on one standing hive-side
+# tracking issue that records which diverged files are deliberate and
+# which are missed ports.
 #
-# This script measures the delta instead of guessing at it. It checks out
-# both trees, normalizes the one mechanical rewrite a faithful port applies
-# — the module-path rewrite src/scripts/crux-publish.sh defines — by
-# INVERTING it on the crux side, and reports every file that still differs,
-# in both directions, as counts plus file lists.
+# It checks out both trees, normalizes the one mechanical rewrite a
+# faithful port applies — the module-path rewrite src/scripts/crux-publish.sh
+# defines — by INVERTING it on the crux side, and reports every file that
+# still differs, in both directions, as counts plus file lists.
 #
 # It is ADVISORY ON PURPOSE, mirroring the ruling recorded in
 # .github/workflows/crux-port-reminder.yml: the port lands in a different
@@ -27,14 +30,17 @@
 # (an unreadable tree, a missing go.mod, a failed clone): those mean no
 # measurement happened, which is worth being loud about. The scheduled
 # .github/workflows/crux-drift-report.yml turns the report into a job
-# summary and a comment on one standing tracking issue, so the first run
-# doubles as the missing record of which diverged files are deliberate and
-# which are missed ports.
+# summary and a comment on one standing tracking issue, which becomes the
+# hive-side record of which diverged files are deliberate and which are
+# missed ports.
 #
-# The rules it inverts are read from src/scripts/crux-publish.sh itself —
-# the KEEP list of crux-side hand-maintained scaffolding, the module paths
-# from both go.mod files, the README.md -> docs/MODULE.md mapping — so the
-# detector follows the publish rules instead of duplicating them here.
+# The rules it inverts: the KEEP list of crux-side hand-maintained
+# scaffolding is parsed out of src/scripts/crux-publish.sh, and both module
+# paths are read from the two go.mod files, so those follow the sources
+# instead of being duplicated here. The README.md -> docs/MODULE.md mapping
+# (the path move, the sync header, the ../docs/ link re-anchoring) is the
+# exception: it mirrors crux-publish.sh steps 3-4 by hand, and a publish
+# rewrite that changed it would have to change this script with it.
 #
 # Usage:
 #   src/scripts/check-crux-drift.sh [--hive <path>] [--crux <path>]
@@ -55,8 +61,8 @@
 # counts; untracked files are invisible, matching what a port would copy).
 #
 # Exit codes: 0 the comparison ran (drift or not — drift is reported, never
-# fatal); 1 operational failure (unreadable tree, missing go.mod, missing
-# KEEP list, failed clone); 2 usage error.
+# fatal); 1 operational failure (unreadable or non-git tree, missing go.mod,
+# missing or multi-line KEEP list, failed clone); 2 usage error.
 set -euo pipefail
 
 SCRIPT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -82,20 +88,42 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+case "$MAX_LIST" in
+  ''|*[!0-9]*) echo "::error::--max-list must be a non-negative integer, got '$MAX_LIST'" >&2; exit 2 ;;
+esac
+
 SRC="$HIVE/src/crux"
 PUBLISH="$HIVE/src/scripts/crux-publish.sh"
 
 [ -d "$SRC" ] || { echo "::error::$SRC not found — the v6 side must be a hive checkout" >&2; exit 1; }
 [ -f "$SRC/go.mod" ] || { echo "::error::$SRC/go.mod not found — the v6 side is not the crux module" >&2; exit 1; }
 [ -f "$PUBLISH" ] || { echo "::error file=src/scripts/crux-publish.sh::not found — the KEEP list and rewrite rules are read from it" >&2; exit 1; }
+# git ls-files decides what counts on both sides; a tree it cannot read
+# would silently compare against nothing (every count 0), so it is an
+# operational failure, not an empty answer.
+git -C "$HIVE" rev-parse --is-inside-work-tree >/dev/null 2>&1 || {
+  echo "::error::$HIVE is not a git work tree — the v6 side's tracked files cannot be listed" >&2
+  exit 1
+}
 
 # ── The KEEP list: crux-side hand-maintained scaffolding ───────────────────
 # Parsed out of crux-publish.sh so this detector follows the publish rules
 # rather than duplicating them: whatever a publish run would not touch is
-# not drift when it differs. .git never appears in ls-files; .hive-sync is
+# not drift when it differs. The parser reads the single KEEP=(...) line;
+# a list reformatted across lines would be silently truncated, so that is
+# an operational failure too. .git never appears in ls-files; .hive-sync is
 # the retired mirror's bookkeeping file and is ignored the same way.
-KEEP_RAW="$(grep -m1 -E '^KEEP=\(' "$PUBLISH" || true)"
-KEEP_RAW="${KEEP_RAW#KEEP=(}"
+KEEP_LINE="$(grep -m1 -E '^KEEP=\(' "$PUBLISH" || true)"
+if [ -z "$KEEP_LINE" ]; then
+  echo "::error file=src/scripts/crux-publish.sh::no KEEP=(...) list found — the scaffolding exclusions are unreadable, so the trees cannot be compared against a guessed rule" >&2
+  exit 1
+fi
+case "$KEEP_LINE" in
+  *\)*) ;;
+  *) echo "::error file=src/scripts/crux-publish.sh::the KEEP=(...) list spans more than one line — this parser reads a single line and the exclusions would be silently truncated; reformat the list onto one line or extend the parser" >&2
+     exit 1 ;;
+esac
+KEEP_RAW="${KEEP_LINE#KEEP=(}"
 KEEP_RAW="${KEEP_RAW%)}"
 [ -n "${KEEP_RAW// /}" ] || { echo "::error file=src/scripts/crux-publish.sh::no KEEP=(...) list found — the scaffolding exclusions are unreadable, so the trees cannot be compared against a guessed rule" >&2; exit 1; }
 KEEP="$(printf '%s\n' ".git" ".hive-sync" $KEEP_RAW | sort -u)"
@@ -130,6 +158,10 @@ else
 fi
 
 [ -f "$CRUX_REPO/go.mod" ] || { echo "::error file=$CRUX_REPO/go.mod::not found — the crux side is not the crux repository" >&2; exit 1; }
+git -C "$CRUX_REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 || {
+  echo "::error file=$CRUX_REPO::not a git work tree — the crux side's tracked files cannot be listed" >&2
+  exit 1
+}
 
 # ── The module-path rewrite, derived not hardcoded ─────────────────────────
 # crux-publish.sh step 4 rewrites OLD_MODULE (v6's nested module) to
@@ -225,9 +257,9 @@ while IFS= read -r f; do
   fi
 done < <(git -C "$CRUX_REPO" ls-files | LC_ALL=C sort)
 
-# v6-side pass: every tracked src/crux file no crux file maps to. This is
-# the direction nothing watched before #28905: a v6 change that was never
-# ported, or a file crux dropped.
+# v6-side pass: every tracked src/crux file no crux file maps to — a v6
+# change that was never ported, or a file crux dropped. crux's v6-drift
+# rows these from its side; this pass keeps the hive-side report complete.
 declare -A covered=()
 while IFS= read -r f; do
   [ -n "$f" ] || continue
