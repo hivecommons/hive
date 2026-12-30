@@ -110,6 +110,16 @@ func TestFlowControlHolds(t *testing.T) {
 	if state() != autobalance.FlowHold {
 		t.Error("Drain mode does not hold")
 	}
+	// With the one rule off there is no health line, so nothing counted the
+	// rows in work: the readings hold and say so, they do not read 0.
+	g.ProducerHold.Engaged, resp.Health = false, nil
+	got := s.flowControl(resp, status, nil, now)
+	if a := got.Advice; a == nil || a.State != autobalance.FlowHold || !strings.Contains(a.Line, "one rule") {
+		t.Errorf("no health line: advice %+v, want a hold that names the one rule", got.Advice)
+	}
+	if say := got.Say; say.About != autobalance.FlowSayUncounted || strings.Contains(say.Line+" "+say.Source, "0 rows") {
+		t.Errorf("no health line: sentence %q (about %s) with source %q, want the uncounted one", say.Line, say.About, say.Source)
+	}
 }
 
 // The cool-down is read from the audit files, so it holds after a restart and

@@ -14,12 +14,17 @@ func TestSayFlow(t *testing.T) {
 		about  string
 		line   string
 	}{
-		"nothing to do":         {func(r *FlowReadings, _ *FlowTargets) { r.Stages.Person = 0 }, FlowSayOnTarget, "On target. Nothing needs you."},
-		"a few wait":            {func(*FlowReadings, *FlowTargets) {}, FlowSayOnTarget, "On target. 3 items wait for you."},
-		"over target":           {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour = 31 }, FlowSayOver, "More than the target: 31 merged in the last hour. Nothing needs doing."},
-		"base branch":           {func(r *FlowReadings, _ *FlowTargets) { r.BaseRed = true }, FlowSayBase, ""},
-		"restart":               {func(r *FlowReadings, _ *FlowTargets) { r.StartedAt = flowNow }, FlowSaySettling, ""},
-		"not read yet":          {func(r *FlowReadings, _ *FlowTargets) { r.Stale = true }, FlowSaySettling, ""},
+		"nothing to do": {func(r *FlowReadings, _ *FlowTargets) { r.Stages.Person = 0 }, FlowSayOnTarget, "On target. Nothing needs you."},
+		"a few wait":    {func(*FlowReadings, *FlowTargets) {}, FlowSayOnTarget, "On target. 3 items wait for you."},
+		"over target":   {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour = 31 }, FlowSayOver, "More than the target: 31 merged in the last hour. Nothing needs doing."},
+		"base branch":   {func(r *FlowReadings, _ *FlowTargets) { r.BaseRed = true }, FlowSayBase, ""},
+		"restart":       {func(r *FlowReadings, _ *FlowTargets) { r.StartedAt = flowNow }, FlowSaySettling, ""},
+		"not read yet":  {func(r *FlowReadings, _ *FlowTargets) { r.Stale = true }, FlowSaySettling, ""},
+		"rule off":      {func(r *FlowReadings, _ *FlowTargets) { r.NoHealth, r.InWork, r.InWorkHourAgo = true, 0, nil }, FlowSayUncounted, "The one rule is off, so what is in work is not counted."},
+		"rule off, board dry": {func(r *FlowReadings, _ *FlowTargets) {
+			flowStarved(r)
+			r.NoHealth, r.InWork, r.InWorkHourAgo = true, 0, nil
+		}, FlowSayUncounted, "The one rule is off, so what is in work is not counted."},
 		"many wait":             {func(r *FlowReadings, _ *FlowTargets) { r.Stages.Person = 14 }, FlowSayPerson, "14 items wait for you."},
 		"merging":               {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour, r.Stages.Merging = 8, 30 }, FlowSayMerging, "Merging is the limit: 30 changes are ready but not merged yet."},
 		"review":                {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour = 8 }, FlowSayReview, "Review is the limit: 20 changes are in review."},

@@ -129,6 +129,11 @@ type FlowReadings struct {
 	Stale     bool      // the repository scan is not complete or current
 	Drain     bool      // Drain mode holds the producers
 	BaseRed   bool      // every open failure on some pull request is the base branch's own
+	// NoHealth is true when the board carries no health line, so InWork was
+	// not counted: the one rule is off and the summary that counts the rows
+	// in work never ran (decisions.one_rule.mode=off). The 0 in InWork is a
+	// placeholder then, and the rules hold rather than read an empty board.
+	NoHealth bool
 
 	MergedLastHour int
 	// InWork is how many rows the hive can still move by itself: the health
@@ -195,7 +200,8 @@ type FlowAdvice struct {
 // AdviseFlow is the whole rule table, in the order it is read:
 //
 //	restart, stale readings, Drain mode,
-//	base branch red, change inside the cool-down -> hold
+//	base branch red, no count of the work in progress
+//	(the one rule is off), change inside the cool-down -> hold
 //	too much in work, or too much waiting on a person,
 //	and producers opened it                    -> one step slower
 //	little in work, nothing ready, pipe drained,
@@ -261,6 +267,8 @@ func flowHeld(r FlowReadings) (FlowAdvice, bool) {
 		return hold("Drain mode is on, so the producers are paused.", time.Time{})
 	case r.BaseRed:
 		return hold("The base branch is failing its own checks. Fix that first: nothing can merge until it passes.", time.Time{})
+	case r.NoHealth:
+		return hold("The one rule is off, so the work in progress is not counted.", time.Time{})
 	case !r.LastChange.IsZero() && r.Now.Before(r.LastChange.Add(FlowCooldown)):
 		return hold("A cadence changed in the last hour. The effect takes that long to show.", r.LastChange.Add(FlowCooldown))
 	}

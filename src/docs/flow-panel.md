@@ -14,6 +14,7 @@ It works with nothing set and changes nothing by itself ([#28692](https://github
 
 **Working is not Open.** Working is the middle number of the Throughput menu entry and the activity monitor's *Moving*: rows that are ready for a worker, claimed, in progress, in checks, in review or about to merge.
 Open also has what is on hold, blocked, stuck or waiting for a person. It is the board pressure number, issues and changes together.
+Working is counted by [the one rule](one-decision-rule.md)'s summary of the board; with the rule off there is no count, the number shows a dash, and the sentence and the advice hold rather than read none.
 
 A "change" is a pull request or a merge request.
 The panel reads the hive's own board and history, so it says the same on every [forge](forge-app-setup.md) and shows what the hive knows there.
@@ -24,13 +25,14 @@ The sentence names one problem, the first in this list that holds.
 
 1. The base branch is failing its checks.
 2. The hive restarted less than 20 minutes ago, or is still reading the repositories.
-3. More items wait for you than the target allows.
-4. Merges are under the target, and merging, review or checks hold the most work. The largest of the three is named. When the largest is work the hive itself calls ready that is not merging, the sentence says so: "Merging is the limit: 14 changes are approved but not merging."
-5. There is too much in work.
-6. There is too little in work.
-7. Merges are under the target for another reason.
-8. Merges are over the target.
-9. On target. If a few items wait for you, it says how many.
+3. The one rule is off, so what is in work is not counted.
+4. More items wait for you than the target allows.
+5. Merges are under the target, and merging, review or checks hold the most work. The largest of the three is named. When the largest is work the hive itself calls ready that is not merging, the sentence says so: "Merging is the limit: 14 changes are approved but not merging."
+6. There is too much in work.
+7. There is too little in work.
+8. Merges are under the target for another reason.
+9. Merges are over the target.
+10. On target. If a few items wait for you, it says how many.
 
 The base branch counts as failing when a change in the primary repository fails only on checks that fail on the base too.
 The hive does not know that on every forge. Where it does not, the sentence never shows.
@@ -110,6 +112,7 @@ The rules are one function, `AdviseFlow` in `src/pkg/autobalance/flow.go`. The f
 | The hive started less than 20 minutes ago, or has not finished reading the repositories | Wait |
 | Drain mode is on | Wait |
 | Changes in the primary repository fail only on checks that are red on the base branch too | Wait, and fix the base branch first |
+| The one rule is off, so the work in progress is not counted | Wait |
 | A cadence changed in the last hour, by anyone | Wait: the effect takes that long to show |
 | Over the in-work or waiting target, but lower than an hour ago | Nothing: it is coming down |
 | Over a target, and the producers opened nothing in the last hour | Nothing: slowing them would not help |

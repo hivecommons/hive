@@ -63,6 +63,13 @@ func TestAdviseFlowRules(t *testing.T) {
 		"inside the cool-down":     {func(r *FlowReadings, _ *FlowTargets) { r.LastChange = flowNow.Add(-59 * time.Minute); r.InWork = 200 }, FlowHold, nil, "last hour"},
 		"after the cool-down":      {func(r *FlowReadings, _ *FlowTargets) { r.LastChange = flowNow.Add(-FlowCooldown); r.InWork = 200 }, FlowSlower, slower, "200 items are in work"},
 
+		"rule off": {func(r *FlowReadings, _ *FlowTargets) { r.NoHealth, r.InWork, r.InWorkHourAgo = true, 0, nil }, FlowHold, nil, "not counted"},
+		"rule off, board dry": {func(r *FlowReadings, _ *FlowTargets) {
+			flowStarved(r)
+			r.NoHealth, r.InWork, r.InWorkHourAgo = true, 0, nil
+		}, FlowHold, nil, "not counted"},
+		"rule off, over target": {func(r *FlowReadings, _ *FlowTargets) { r.NoHealth, r.InWork = true, 200 }, FlowHold, nil, "not counted"},
+
 		"at the in-work ceiling":   {func(r *FlowReadings, _ *FlowTargets) { r.InWork = 110 }, FlowSteady, nil, ""},
 		"over the in-work ceiling": {func(r *FlowReadings, _ *FlowTargets) { r.InWork = 111 }, FlowSlower, slower, "at most 110"},
 		"over, never sampled":      {func(r *FlowReadings, _ *FlowTargets) { r.InWork, r.InWorkHourAgo = 111, nil }, FlowSlower, slower, ""},

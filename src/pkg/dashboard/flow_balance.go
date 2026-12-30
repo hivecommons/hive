@@ -400,7 +400,9 @@ type StageTrackerFlowControl struct {
 	// (hivecommons/hive#28745). A reason with 0 is not shown.
 	NotMoving autobalance.FlowNotMoving `json:"not_moving"`
 	// InWork is the Working number: the health line's Moving count, which the
-	// Throughput chip shows too. Its line is flow.moving_series.
+	// Throughput chip shows too. Its line is flow.moving_series. With no
+	// health line (the one rule off) it is 0 as a placeholder, the card shows
+	// no number, and the sentence and advice hold rather than read it.
 	InWork int `json:"in_work"`
 	// OpenSeries is the open items sampled over the last day, oldest first.
 	// What is open is another fact: it holds what is on hold or blocked too.
@@ -446,6 +448,9 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 	r := autobalance.FlowReadings{
 		Now: now, StartedAt: s.startedAt, Restoring: !resp.freshness.restoredAt.IsZero(), Stale: resp.OpenCountsStaleReason != "",
 		Drain: gov.ProducerDrainActive(now), BaseRed: flowBaseRed(cfg, status),
+		// With the one rule off there is no health line, so InWork is not
+		// counted: the readings hold instead of reading 0 as a measurement.
+		NoHealth:       resp.Health == nil,
 		MergedLastHour: out.MergedHour, InWork: out.InWork, ByProducers: out.ByProducers, ByPeople: out.ByPeople,
 		Stages: out.Stages, NotMoving: out.NotMoving, LastChange: s.flowLastCadenceChange(now), Cadences: cadences, NoSingleMode: !singleMode,
 	}

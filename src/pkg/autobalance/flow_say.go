@@ -12,6 +12,7 @@ import "fmt"
 const (
 	FlowSayBase      = "base"       // the base branch fails its checks
 	FlowSaySettling  = "settling"   // a restart, or the board is still being read
+	FlowSayUncounted = "uncounted"  // the one rule is off, so what is in work is not counted
 	FlowSayPerson    = "person"     // too much waits for a person
 	FlowSayMerging   = "merging"    // merges are under target, and this stage holds the most
 	FlowSayReview    = "review"     // the same, for review
@@ -58,6 +59,8 @@ func sayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 		return FlowSentence{About: FlowSaySettling, Line: "The hive restarted a short while ago. The numbers settle within 20 minutes."}
 	case r.Restoring || r.Stale:
 		return FlowSentence{About: FlowSaySettling, Line: "The hive is still reading the repositories, so these numbers may be out of date."}
+	case r.NoHealth:
+		return FlowSentence{About: FlowSayUncounted, Line: "The one rule is off, so what is in work is not counted."}
 	case t.PersonMax > 0 && s.Person > t.PersonMax:
 		return FlowSentence{About: FlowSayPerson, Line: flowCount(s.Person, "item waits", "items wait") + " for you."}
 	case limit == FlowLimitReadyNotMerging:
@@ -133,6 +136,8 @@ func flowSource(about string, r FlowReadings, t FlowTargets) string {
 			return "The last scan of the repositories is not complete, from the hive's own scan."
 		}
 		return "The hive's own start time, " + r.StartedAt.UTC().Format("15:04") + " UTC."
+	case FlowSayUncounted:
+		return "The count of what is in work is the health line, which the one rule's summary of the board makes; the rule is off (decisions.one_rule.mode), from the hive's configuration."
 	case FlowSayPerson:
 		return fmt.Sprintf("%d rows wait for a person now, from %s. The target is at most %d.", r.Stages.Person, board, t.PersonMax)
 	case FlowSayMerging, FlowSayReview, FlowSayChecks:
