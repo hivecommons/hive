@@ -10,12 +10,30 @@ import (
 	"testing"
 )
 
+// Baselines for TestAdmissionDashboardShapeDoesNotGrow, measured at this
+// branch's v6 merge base daff635ce2 (314 / 3,247 / 1,030 — the branch itself
+// adds only a _test.go file and a src/docs/ entry, nothing the walker
+// counts). Re-pin to the current merge base whenever the base grows, so the
+// constants, the tree and the PR's verification evidence always agree.
+const (
+	baselineServerFields  = 314
+	baselineServerMethods = 3247
+	baselineRootGoFiles   = 1030
+)
+
+// packageShape is what the walker measures for one package directory.
+type packageShape struct {
+	rootGoFiles int // non-test .go files directly in the package root
+	serverField int // fields on `type Server struct` (each name in a, b int counts)
+	serverMeth  int // methods with a Server receiver in non-test root files
+}
+
 // TestAdmissionDashboardShapeDoesNotGrow is the admission test asked for by
 // hivecommons/hive#28368, modelled on the ADR-0025 single-writer guard
 // (pkg/stageengine/admission_test.go): every dashboard feature used to land
 // as new fields and methods on the one Server type in this package root,
 // with no internal boundary left to grow into. The test pins the package's
-// current shape to the baselines below and fails when any count grows:
+// current shape to the baselines above and fails when any count grows:
 //
 //   - fields on `type Server struct`;
 //   - methods with a Server receiver (pointer or value) in non-test files
@@ -27,20 +45,7 @@ import (
 // moving code out always improves the numbers and adding a subpackage costs
 // nothing. Shrinking a count below its baseline passes; lower the baseline
 // in the same PR so the ratchet only tightens. An intentional bump must
-// edit these constants, which makes the growth visible in review.
-const (
-	baselineServerFields  = 314
-	baselineServerMethods = 3245
-	baselineRootGoFiles   = 1030
-)
-
-// packageShape is what the walker measures for one package directory.
-type packageShape struct {
-	rootGoFiles int // non-test .go files directly in the package root
-	serverField int // fields on `type Server struct` (each name in a, b int counts)
-	serverMeth  int // methods with a Server receiver in non-test root files
-}
-
+// edit the baseline constants, which makes the growth visible in review.
 func TestAdmissionDashboardShapeDoesNotGrow(t *testing.T) {
 	shape := dashboardShape(t, dashboardPkgDir(t))
 	if shape.serverField > baselineServerFields {
