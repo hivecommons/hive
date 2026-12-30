@@ -208,6 +208,88 @@ func TestCVESweepDoesNotCallUnknownClean(t *testing.T) {
 	}
 }
 
+// An OSV record is third-party data: a null where a detail field belongs must
+// cost the detail, not the finding and not the whole sweep.
+func TestCVESweepToleratesNullDetailFields(t *testing.T) {
+	dir := gitCheckout(t, map[string]string{
+		"go.mod": "module example.com/m\n\ngo 1.24\n\nrequire example.org/bad v1.0.0\n",
+	})
+	osv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if id, ok := strings.CutPrefix(r.URL.Path, "/vulns/"); ok {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": id, "aliases": nil, "summary": nil, "details": nil,
+				"affected": nil, "database_specific": nil,
+			})
+			return
+		}
+		var body struct {
+			Queries []struct {
+				Package struct{ Name string }
+			}
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		results := make([]map[string]any, len(body.Queries))
+		for i, q := range body.Queries {
+			var vulns []map[string]string
+			if q.Package.Name == "example.org/bad" {
+				vulns = []map[string]string{{"id": "GHSA-one"}}
+			}
+			results[i] = map[string]any{"vulns": vulns}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
+	}))
+	defer osv.Close()
+
+	out, code := runCVESweep(t, dir, "--osv", osv.URL)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	if !strings.Contains(out, "FINDING unknown Go example.org/bad 1.0.0 [GHSA-one] fixed in NO FIX") {
+		t.Errorf("a null detail field hid the finding:\n%s", out)
+	}
+	if strings.Contains(out, "OSV NOT ASKED") {
+		t.Error("a null detail field read as a database the sweep could not ask")
+	}
+}
+
+// A record shaped so oddly that no guard knows it must fail closed - the
+// sweep says OSV was not asked and exits 3 - never a traceback and exit 1.
+func TestCVESweepFailsClosedOnARecordItCannotParse(t *testing.T) {
+	dir := gitCheckout(t, map[string]string{
+		"go.mod": "module example.com/m\n\ngo 1.24\n\nrequire example.org/bad v1.0.0\n",
+	})
+	osv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if id, ok := strings.CutPrefix(r.URL.Path, "/vulns/"); ok {
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "affected": []any{nil}})
+			return
+		}
+		var body struct {
+			Queries []struct {
+				Package struct{ Name string }
+			}
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		results := make([]map[string]any, len(body.Queries))
+		for i, q := range body.Queries {
+			var vulns []map[string]string
+			if q.Package.Name == "example.org/bad" {
+				vulns = []map[string]string{{"id": "GHSA-one"}}
+			}
+			results[i] = map[string]any{"vulns": vulns}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
+	}))
+	defer osv.Close()
+
+	out, code := runCVESweep(t, dir, "--osv", osv.URL)
+	if code != cveSweepIncomplete || !strings.Contains(out, "OSV NOT ASKED") {
+		t.Errorf("unparsable record: exit %d, want %d:\n%s", code, cveSweepIncomplete, out)
+	}
+	if strings.Contains(out, "Traceback") {
+		t.Error("a malformed record crashed the sweep instead of failing closed")
+	}
+}
+
 // A symlink committed to a repository can point anywhere in the container:
 // the sweep must not read through one, whatever it is named after.
 func TestCVESweepDoesNotReadSymlinks(t *testing.T) {
