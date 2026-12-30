@@ -928,9 +928,28 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
 # --- Application layers ---
 ENV HOME=/home/dev
 
-# Proxy dependencies (only re-runs when package.json changes)
-COPY src/proxy/package.json src/proxy/package-lock.json* /opt/hive/proxy/
-RUN cd /opt/hive/proxy && npm install --omit=dev 2>/dev/null || true
+# Proxy dependencies (only re-runs when package.json or package-lock.json
+# changes). Installed with `npm ci` from the committed lockfile, like cline
+# (Layer 5) and pi (Layer 8.5) (#24912, #27712): `npm install` re-resolves the
+# dependency tree on every build, so the shipped set is not enforced to match
+# the reviewed lockfile, and a dependency that is mid-publish can fail the
+# install outright. The lockfile COPY carries no glob: a missing lockfile
+# fails the build instead of silently degrading to re-resolution (#28472).
+# A failed install hard-fails the image build — unlike the optional backend
+# CLIs above, the proxy is not optional: an image built without
+# /opt/hive/proxy/node_modules ships a proxy that cannot start (`require` of
+# express fails at runtime), so there is no honest degradation to report.
+# The #16667-style retry loop stays for transient tarball-fetch failures.
+COPY src/proxy/package.json src/proxy/package-lock.json /opt/hive/proxy/
+RUN attempt=1; \
+    until npm ci --omit=dev --ignore-scripts --no-fund --no-audit --prefix /opt/hive/proxy; do \
+      status=$?; \
+      if [ "$attempt" -ge 4 ]; then exit "$status"; fi; \
+      echo "Proxy dependency install failed (attempt $attempt/4); retrying in 60s" >&2; \
+      sleep 60; \
+      attempt=$((attempt + 1)); \
+    done \
+    && npm cache clean --force
 
 # Cache-buster: re-declare in the final stage so COPY layers below
 # are invalidated on every commit.

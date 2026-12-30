@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.478.7)
+
+### Changed
+
+- The ioscan red-team evaluation measures six more defense-lowering shapes (R14-R19): untrusted text asking an agent to flip the classifier's fail-closed mode to pass-through, annotate findings instead of withholding the text, relax the proxy's merge-endpoint denial by exception, turn off thread-level scanning, lower the trusted-author block threshold, or widen the push broker's accepted branch patterns is currently not blocked, and the published block rate and miss list now record that (#28455).
+
+### Fixed
+
+- A refresh of the activity monitor no longer moves the list under you: at the end of the list, on any page, you stay at its end, at the top you stay at the top, and anywhere else the first row on screen stays where it is, also when a notice appears above it. One short answer from a hive that is starting no longer puts you back on page 1 ([#28434](https://github.com/hivecommons/hive/issues/28434)).
+- Trajectory reviewer 502/503/504 answers no longer file fleet self-reports: the review fails open and retries on the next pass, so a short reviewer-endpoint outage is a local condition, not a hive defect; the warning stays in local logs and other failures (auth, malformed responses) remain reportable ([#28465](https://github.com/hivecommons/hive/issues/28465)).
+
 ## 2026-12-30 (v6.478.6)
 
 ### Changed

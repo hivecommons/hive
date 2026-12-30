@@ -147,7 +147,7 @@ credentials in the Git workspace/image, or disable confinement to make it work.
 ## ClankeR
 
 ClankeR is Hive's contributor relay, not a coding launcher in Dibs. No Dibs
-dependency or generated standalone Crux mirror needs a hand-written patch.
+dependency or standalone Crux binary needs a hand-written patch.
 Install a current `crux` that exposes `cline-turn` alongside the Cline CLI:
 
 ```sh
@@ -227,7 +227,10 @@ cleanup are exercised with dummy provider data and a controlled Podman executabl
 fixture in CI. No real Podman container or authenticated Kubernetes coding Job
 was launched during integration verification.
 
-`src/crux` in Hive is canonical. After merge, the existing Crux sync publishes
-the module-path-rewritten standalone mirror. Consumers of released standalone
-Crux binaries need a normal maintainer release containing this change; do not
-patch the generated mirror or invent a release.
+[hivecommons/crux](https://github.com/hivecommons/crux) has been the source of
+truth for this adapter since the 2026-12-14 mirror retirement
+([#23890](https://github.com/hivecommons/hive/issues/23890)); the `src/crux`
+copy in Hive is the stale side of that retired mirror, and the sync that
+republished it no longer runs. Consumers of released standalone Crux binaries
+need a maintainer release of `hivecommons/crux` containing the change; do not
+patch the retired mirror or invent a release.
