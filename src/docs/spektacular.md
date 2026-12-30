@@ -161,7 +161,7 @@ documents (ADR-0021, #10293). It is the only engine-selection knob:
 - **The engine name is recorded.** It is published on the dashboard status
   card as `spektacular.engine`, stamped on every stage receipt as
   `Engine.Name` with the engine's `ContractRevision`, and stamped as the
-  imported epic's `MetaSource` (`src/pkg/dashboard/stage_leases.go:812`), so
+  imported epic's `MetaSource` (`src/pkg/dashboard/stage_leases.go:870`), so
   an epic planned by one engine is never adopted by another.
 
 Two optional engines are registered alongside the default. Each is pinned to

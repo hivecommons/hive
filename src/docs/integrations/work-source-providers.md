@@ -10,7 +10,7 @@ For example, a Linear task in team `ENG` can become work on `your-org/app`. Line
 
 A **primary** source supplies the main backlog. An **additive** source, such as run stages, appends extra work to that backlog. For example, Linear can remain primary while `run_stages: true` also offers approved plan stages.
 
-A **work source** is the Step 01 input to Hive's governor loop. The normalized record is `worksource.Issue`: it carries source type, target repo, source-native external ID, title, author, labels, assignees, priority, state, timestamps, canonical URL, tracker flag, stage, and dependency edges (`src/pkg/worksource/worksource.go:18`). The `WorkSource` interface itself has only `SourceType()` and `ListIssues(context.Context)` (`src/pkg/worksource/worksource.go:73`).
+A **work source** is the Step 01 input to Hive's governor loop. The normalized record is `worksource.Issue`: it carries source type, target repo, source-native external ID, title, author, labels, assignees, priority, state, timestamps, canonical URL, tracker flag, stage, and dependency edges (`src/pkg/worksource/worksource.go:18`). The `WorkSource` interface itself has only `SourceType()` and `ListIssues(context.Context)` (`src/pkg/worksource/worksource.go:78-84`).
 
 `governor.work_source` chooses one primary source: `github`/empty, `github_projects`, `linear`, `jira`, `gitea`, `gitlab`, or `external`. Pending run stages and Wavefront graph nodes are additive sources, not replacement primaries. `FromConfig` resolves the configured type through the primary registry (`RegisterPrimary`) and rejects unknown values, so a bad type still makes the governor fail closed.
 
@@ -34,7 +34,7 @@ Hive's change-request execution still assumes a Git forge target repository. The
 1. Add config fields under `WorkSourceConfig` in `src/pkg/config/work_sources.go` and include them in `IsZero`/validation if needed (`src/pkg/config/work_sources.go:12`).
 2. Implement a `WorkSource` in `src/pkg/worksource`, following `LinearSource`, `jiraSource`, or `githubProjectsSource` as shapes (`src/pkg/worksource/linear.go:80`, `src/pkg/worksource/jira.go:84`, `src/pkg/worksource/github_projects.go:49`).
 3. Register the adapter with `RegisterPrimary("<type>", build)` in `src/pkg/worksource/factory.go` and return a useful config error from the builder for every required field. Duplicate registrations panic, as with `RegisterAdditive`.
-4. Add dashboard settings round-trip support if operators should configure it from Settings -> Work source; the existing route is `handleGovernorWorkSourceGet`/`Put` (`src/pkg/dashboard/api_governor_features.go:723`, `src/pkg/dashboard/api_governor_features.go:737`).
+4. Add dashboard settings round-trip support if operators should configure it from Settings -> Work source; the existing route is `handleGovernorWorkSourceGet` (`src/pkg/dashboard/api_governor_features.go:1433`) and `handleGovernorWorkSourcePut` (`src/pkg/dashboard/api_governor_features.go:1450`).
 5. Add docs to [Work sources](../work-sources.md) and this guide, using source-neutral terms from [Work-source terminology](../work-source-terminology.md).
 6. Add tests mirroring the adapter's fixture style: `linear_test.go`, `jira_test.go`, `github_projects_test.go`, plus factory round-trip tests (`src/pkg/worksource/linear_test.go:124`, `src/pkg/worksource/jira_test.go:124`, `src/pkg/worksource/github_projects_test.go:109`, `src/pkg/worksource/factory_test.go:51`).
 
@@ -102,7 +102,7 @@ governor:
 
 The Linear adapter is the implementation reference for a non-GitHub work source; these details are not additional setup steps.
 
-- `LinearConfig` maps teams to target repos, optional project routing, hold labels, cycle filtering, and an optional viewer ID used by `assigned_only` (`src/pkg/worksource/linear.go:51`).
+- `LinearConfig` maps teams to target repos, optional project routing, hold labels, cycle filtering, and an optional viewer ID (`src/pkg/worksource/linear.go:70`) used by `assigned_only` (`src/pkg/config/work_sources.go:118`).
 - `linearIssuesQuery` enumerates by team and state with pagination; `linearAssignedIssuesQuery` adds assignee/delegate filters when `assigned_only` is enabled (`src/pkg/worksource/linear.go:94`, `src/pkg/worksource/linear.go:138`).
 - `ListIssues` loops teams, applies default states, filters current cycle/project/hold labels, maps Linear priority to Hive priority, records tracker status, and carries dependency edges (`src/pkg/worksource/linear.go:282`).
 - `linearGraphQL` sends one GraphQL POST with Linear's API key in `Authorization`, enforces HTTP 200, and checks top-level GraphQL errors (`src/pkg/worksource/linear.go:492`).
