@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -14,8 +15,11 @@ import (
 // TestAgentsDecodesFixture decodes the full testdata/agents.json fixture and
 // asserts every field on every entry, including the zero-value cases: an
 // agent whose config has no display name (handler falls back to Name but
-// still marshals `omitempty`, so the wire can legitimately omit it) and an
-// agent that is disabled.
+// still marshals `omitempty`, so the wire can legitimately omit it), an
+// agent that is disabled, and an unscoped agent whose repos/watchedRepos are
+// absent on the wire. quality carries the scope fields, including the
+// declared-but-not-watched case the dashboard reports separately on purpose,
+// and reviewer carries pauseOwner.
 func TestAgentsDecodesFixture(t *testing.T) {
 	fixture, err := os.ReadFile(filepath.Join("testdata", "agents.json"))
 	if err != nil {
@@ -53,13 +57,15 @@ func TestAgentsDecodesFixture(t *testing.T) {
 			Model:       "claude-opus-4-5",
 		},
 		{
-			Name:        "quality",
-			ID:          "agt_quality01",
-			DisplayName: "", // omitted on the wire; handler's Name fallback is a caller concern, not a decode concern
-			Enabled:     true,
-			Managed:     true,
-			Backend:     "copilot",
-			Model:       "gpt-5",
+			Name:         "quality",
+			ID:           "agt_quality01",
+			DisplayName:  "", // omitted on the wire; handler's Name fallback is a caller concern, not a decode concern
+			Enabled:      true,
+			Managed:      true,
+			Backend:      "copilot",
+			Model:        "gpt-5",
+			Repos:        []string{"console", "laredo/cuga-agent"},
+			WatchedRepos: []string{"console"}, // laredo/cuga-agent is declared but outside project.repos
 		},
 		{
 			Name:        "reviewer",
@@ -69,6 +75,7 @@ func TestAgentsDecodesFixture(t *testing.T) {
 			Managed:     false,
 			Backend:     "claude",
 			Model:       "claude-sonnet-4-5",
+			PauseOwner:  "operator",
 		},
 	}
 
@@ -76,7 +83,7 @@ func TestAgentsDecodesFixture(t *testing.T) {
 		t.Fatalf("got %d agents, want %d", len(got), len(want))
 	}
 	for i := range want {
-		if got[i] != want[i] {
+		if !reflect.DeepEqual(got[i], want[i]) {
 			t.Errorf("agent[%d] = %+v, want %+v", i, got[i], want[i])
 		}
 	}

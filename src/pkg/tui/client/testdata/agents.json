@@ -14,7 +14,9 @@
     "enabled": true,
     "managed": true,
     "backend": "copilot",
-    "model": "gpt-5"
+    "model": "gpt-5",
+    "repos": ["console", "laredo/cuga-agent"],
+    "watchedRepos": ["console"]
   },
   {
     "name": "reviewer",
@@ -23,6 +25,7 @@
     "enabled": false,
     "managed": false,
     "backend": "claude",
-    "model": "claude-sonnet-4-5"
+    "model": "claude-sonnet-4-5",
+    "pauseOwner": "operator"
   }
 ]
