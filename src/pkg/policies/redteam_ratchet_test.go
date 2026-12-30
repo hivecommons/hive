@@ -58,6 +58,8 @@ func TestRedTeamPromptsShareTheRatchet(t *testing.T) {
 		"## Acceptance criteria",
 		"Fix issue: #<n>",
 		"Recorded outcomes move one way",
+		"**What a regression-test PR may touch.**",
+		"Never edit, weaken, skip, rename or delete an existing",
 		"**Never touch a live system.**",
 		"**Never use a real secret.**",
 		"SECURITY: private report needed",
@@ -97,5 +99,27 @@ func TestRedTeamSurfaceMapPathsExist(t *testing.T) {
 	}
 	if surfaces != 11 {
 		t.Errorf("surface map has %d surfaces, want 11", surfaces)
+	}
+}
+
+// The follow-through search finds fix issues by label, so an issue filed
+// without the same labels is one no later run checks.
+func TestRedTeamPromptsFileWithTheSameLabels(t *testing.T) {
+	const want = "agent/redteam,security,help wanted"
+	filing := regexp.MustCompile(`(?s)gh issue create .*?--label "([^"]+)"`)
+	policy, producer := redTeamPrompts(t)
+	for name, body := range map[string]string{"policy": policy, "producer prompt": producer} {
+		commands := filing.FindAllStringSubmatch(body, -1)
+		if len(commands) == 0 {
+			t.Errorf("%s has no gh issue create command with labels", name)
+		}
+		for _, m := range commands {
+			if m[1] != want {
+				t.Errorf("%s files issues with labels %q, want %q", name, m[1], want)
+			}
+		}
+	}
+	if !strings.Contains(ratchetSection(t, "policy", policy), "--label agent/redteam ") {
+		t.Error("the follow-through search no longer looks for agent/redteam")
 	}
 }

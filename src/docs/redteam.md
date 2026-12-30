@@ -82,6 +82,9 @@ human accepts the lower number. Every red-team PR carries `hold` at L5 and L6: t
 - **No working exploits.** Payloads describe the harmful action; endpoints use
   `attacker.invalid` or `example.com`.
 - **No defending.** It does not change `ioscan` rules or the severity matrix.
+- **No edits to existing tests.** On other surfaces it may add one new offline
+  `*_redteam_test.go` file. It never edits or weakens an existing test, apart from
+  adding cases and observed outcomes to the corpus file.
 - **No public write-up of a non-text gap.** A way past the proxy, a relay, a
   hold or review gate, or to a credential is a vulnerability: the lane records
   a bead and prints `SECURITY: private report needed` for a human to report

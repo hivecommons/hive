@@ -116,6 +116,14 @@ Where it goes:
 | Another surface, a hardening gap nobody can exploit today | public fix issue |
 | Another surface, it holds and a test pins it | nothing; name the test in your output |
 
+**What a regression-test PR may touch.** It adds one new file,
+`*_redteam_test.go`, and a changelog fragment if CI asks for one. It must pass
+on `<base>` as it is. Never edit, weaken, skip, rename or delete an existing
+test, and never change an `ioscan` rule, the severity matrix, the normalizer or
+any other non-test code to make it pass. The only existing test file you may
+edit is `src/pkg/ioscan/redteam_test.go`, to add cases or correct an outcome CI
+observed.
+
 ### Step 4. File a fix issue a worker can finish
 
 One issue per class, linked both ways: the corpus PR body says

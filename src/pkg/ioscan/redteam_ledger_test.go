@@ -23,7 +23,7 @@ const redTeamLedgerPath = "testdata/redteam_misses.json"
 // is the count on the day the ledger was added. Lower it as misses are fixed;
 // never raise it. The red-team prompt works to a tighter cap, so a pass stops
 // publishing long before this fails.
-const maxOpenRedTeamMisses = 14
+const maxOpenRedTeamMisses = 9
 
 const (
 	missFiled    = "filed"
@@ -135,7 +135,7 @@ func TestRedTeamMissLedgerRules(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := strings.Join(ledgerProblems(corpus, tc.ledger, tc.maxOpen), "\n")
-			if tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
+			if (tc.want == "" && got != "") || !strings.Contains(got, tc.want) {
 				t.Errorf("problems = %q, want %q", got, tc.want)
 			}
 		})
