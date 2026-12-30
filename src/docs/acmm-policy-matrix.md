@@ -559,9 +559,15 @@ seam and teaches the live proxy to apply the repo override on matching
 repository requests so enforcement observes the decision without a restart.
 
 For the narrow L6-except-one-repo case, `project.repo_policies[].auto_merge:
-false` disables only auto-merge on that repository. Below L6, auto-merge is
-effectively off for every repo regardless of stored values. The hive-wide ACMM
-level still determines issue/PR creation authority, but merge authority is removed at
+false` disables only auto-merge on that repository. A repository held below
+the hive's level with `project.repo_policies[].acmm_level` (#28676) is the
+same decision stated as a level: every merge and hold gate — the
+`hive-merge` relay, the App self-authored sweep, the governor's merge lanes
+and the review hold — reads the level in force for the repository, so it
+does not merge by itself and its agent pull requests get the review hold,
+while issue/PR creation authority still follows the hive-wide level. Below
+the level in force, auto-merge is effectively off for every repo regardless
+of stored values, and merge authority is removed at
 the `hive-merge` relay, App self-authored sweep, and proxy direct-merge seam.
 The dashboard toggle (`POST /api/repos/auto-merge`) is gated asymmetrically:
 switching auto-merge *off* needs the same tier as pausing the repo (verified

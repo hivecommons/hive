@@ -134,9 +134,9 @@ type CommentOptions struct {
 	// HumanMerges marks a PR on a repo the hive does not merge: its
 	// auto-merge switch is off (config.RepoAutoMergeEnabled — the repo's
 	// setting, or the repo's level in force below ACMM L6). A decision
-	// that clears the PR then
-	// says a person merges it instead of promising the merge queue. False
-	// (the zero value) keeps the merge-queue wording.
+	// that clears the PR then says a person merges it instead of
+	// promising the merge queue. False (the zero value) keeps the
+	// merge-queue wording.
 	HumanMerges bool
 }
 

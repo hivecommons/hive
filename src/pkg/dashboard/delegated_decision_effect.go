@@ -226,9 +226,9 @@ func (s *Server) delegatedAuthorSilenceTimeout() time.Duration {
 // delegatedHumanMerges reports a PR on a repo the hive does not merge:
 // config.RepoAutoMergeEnabled is false (the repo's auto-merge setting, or
 // the repo's level in force below ACMM L6). It is the switch the
-// governor's merge sweep
-// reads (repoAutoMergeOff in cmd/hive/merge_eligibility.go) and the reason
-// its merge verdict gives — "auto-merge is off for this repo (…) — a
+// governor's merge sweep reads (repoAutoMergeOff in
+// cmd/hive/merge_eligibility.go) and the reason its merge verdict gives —
+// "auto-merge is off for this repo (…) — a
 // person merges it". A decision that clears such a PR must not promise a
 // merge-queue merge, and nothing is left for its stalled follow-up to wait
 // on. No config reads as the hive merging, the wording before this check.
