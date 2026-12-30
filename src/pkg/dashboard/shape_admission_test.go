@@ -48,10 +48,16 @@ import (
 // config, claim ledger, stage tracker, forge) like the neighbouring
 // clanker_adjudication_*.go handlers, following that pattern rather than a
 // subpackage move.
+//
+// baselineServerMethods was bumped 3,260 → 3,277 and baselineRootGoFiles
+// 1,039 → 1,040 for your_turn_lane.go (#28793): the adjudicator's lane over
+// the board's own asking rows sits on the role-work claim store and the board
+// build. What needs neither, the record, the check and the track record, is in
+// pkg/adjudication.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3260
-	baselineRootGoFiles   = 1039
+	baselineServerMethods = 3277
+	baselineRootGoFiles   = 1040
 )
 
 // packageShape is what the walker measures for one package directory.

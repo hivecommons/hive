@@ -300,7 +300,7 @@ func recommendationRedTeam(cfg *config.Config, agents, labels []string, title st
 
 // recommendationFacts reads everything the check needs about an item. A read
 // that fails leaves its part unset, which refuses an approval.
-func (s *Server) recommendationFacts(ctx context.Context, rec adjudication.Record, row recommendationRow) adjudication.Facts {
+func (s *Server) recommendationFacts(ctx context.Context, rec adjudication.Record, row recommendationRow) (adjudication.Facts, forge.ChangeFacts) {
 	ctx, cancel := context.WithTimeout(ctx, recommendationFactsTimeout)
 	defer cancel()
 	cfg := s.laneConfig()
@@ -309,15 +309,15 @@ func (s *Server) recommendationFacts(ctx context.Context, rec adjudication.Recor
 	if rec.Type == adjudication.TypeIssue {
 		open, title, body, err := s.recommendationReadIssue(ctx, rec.Repo, rec.ID)
 		if err != nil {
-			return f
+			return f, forge.ChangeFacts{}
 		}
 		f.Open, f.Revision = open, review.PullRequestBodyDigest(title, body)
 		f.RedTeam = recommendationRedTeam(cfg, []string{row.Origin}, row.Labels, title, nil)
-		return f
+		return f, forge.ChangeFacts{}
 	}
 	change, err := s.recommendationReadChange(ctx, rec.Repo, rec.ID)
 	if err != nil {
-		return f
+		return f, forge.ChangeFacts{}
 	}
 	f.Open, f.Revision, f.Author = change.Open, change.Head, change.Author
 	f.ChecksRead, f.Checks = change.ChecksRead, change.Checks
@@ -345,7 +345,7 @@ func (s *Server) recommendationFacts(ctx context.Context, rec adjudication.Recor
 			}
 		}
 	}
-	return f
+	return f, change
 }
 
 // recommendationAlert is the alert's reason in words, "" when there is none.
@@ -432,9 +432,8 @@ func (s *Server) handleAdjudicationRecommendation(w http.ResponseWriter, r *http
 		})
 		return
 	}
-	if rec.Recommendation == adjudication.Approve {
-		rec.Refuse(adjudication.Check(rec.Revision, s.recommendationFacts(r.Context(), rec, row)))
-	}
+	facts, change := s.recommendationFacts(r.Context(), rec, row)
+	rec.Refuse(adjudication.Check(rec.Revision, facts))
 	rec.At = mergedLedgerNow().UTC()
 	if !s.clankerLaneClaims().recordRecommendation(rec) {
 		writeWorkerRouteFailure(w, r, http.StatusServiceUnavailable, recommendationReasonNotSaved,
@@ -444,7 +443,10 @@ func (s *Server) handleAdjudicationRecommendation(w http.ResponseWriter, r *http
 	s.logger.Info("[clanker-lane] adjudication recommendation recorded",
 		"repo", rec.Repo, "id", rec.ID, "by", rec.By, "login", rec.Login, "instance", rec.Instance,
 		"recommendation", rec.Recommendation, "requested", rec.Requested, "refusals", len(rec.Refusals))
-	writeJSONStatus(w, http.StatusOK, map[string]any{"ok": true, "status": recommendationStatusRecorded, "recommendation": rec})
+	if track := s.adjudicatorTrack(); track != nil {
+		s.logTrackWrite(track.Recommended(rec, adjudicationKind(rec, row, change, facts.AuthorTrusted)))
+	}
+	writeJSONStatus(w, http.StatusOK, map[string]any{"ok": true, "status": recommendationStatusRecorded, "recommendation": rec.Show(s.adjudicatorShadow())})
 }
 
 // stageTrackerApplyRecommendations sets `recommendation` on every row that
@@ -457,6 +459,7 @@ func (s *Server) stageTrackerApplyRecommendations(items []StageTrackerItem) {
 	if claims == nil {
 		return
 	}
+	shadow := s.adjudicatorShadow()
 	for i := range items {
 		it := &items[i]
 		if it.Simple == nil || !it.Simple.NeedsDecision {
@@ -470,7 +473,8 @@ func (s *Server) stageTrackerApplyRecommendations(items []StageTrackerItem) {
 		if rec.Recommendation == adjudication.Approve {
 			rec.Refuse(adjudication.Check(rec.Revision, s.recommendationRowFacts(rec, *it)))
 		}
-		it.Recommendation = &rec
+		shown := rec.Show(shadow)
+		it.Recommendation = &shown
 	}
 }
 
