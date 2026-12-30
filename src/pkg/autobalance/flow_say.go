@@ -53,6 +53,8 @@ func SayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 		return FlowSentence{FlowSayUpgrade, "An upgrade of the hive is being applied. It restarts when it lands, and the numbers settle within 20 minutes."}
 	case t.PersonMax > 0 && s.Person > t.PersonMax:
 		return FlowSentence{FlowSayPerson, flowCount(s.Person, "item waits", "items wait") + " for you."}
+	case limit == FlowLimitReadyNotMerging:
+		return FlowSentence{FlowSayMerging, "Merging is the limit: " + flowCount(r.NotMoving.ReadyNotMerging, "change is", "changes are") + " approved but not merging."}
 	case limit == FlowLimitMerge:
 		return FlowSentence{FlowSayMerging, "Merging is the limit: " + flowCount(s.Merging, "change is", "changes are") + " ready but not merged yet."}
 	case limit == FlowLimitReview:

@@ -68,12 +68,15 @@
     // Pure: a nested PR as a row item of its own — the object every row
     // action receives (runRowAction(action, row)), so a ⋯ menu or popover
     // on a sub-row acts on THAT PR: its number, repo and head, never the
-    // parent issue's. `parent` names the issue; `siblings` the other open
+    // parent issue's — and its own privacy flag (`lp.private`, stamped by
+    // the server with the repository's), so "Report this row" on a sub-row
+    // leaves a private repository's text out. `parent` names the issue;
+    // `siblings` the other open
     // PRs under it (the superseded-by prompt pre-fills the one sibling).
     function stageTrackerLinkedPRItem(issue, lp) {
       const open = Array.isArray(issue.linked_prs) ? issue.linked_prs.filter(x => x && x.number !== lp.number && stageTrackerLinkedPROpen(x, issue)) : [];
       const canonical = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/\d+(?:[?#].*)?$/.exec(String(lp.url || ''));
-      return { repo: canonical ? canonical[1] : (lp.repo || issue.repo), number: lp.number, kind: 'pr', title: lp.title || '', url: lp.url || '', author: lp.author || '', author_kind: lp.author_kind || '',
+      return { repo: canonical ? canonical[1] : (lp.repo || issue.repo), number: lp.number, kind: 'pr', private: !!lp.private, title: lp.title || '', url: lp.url || '', author: lp.author || '', author_kind: lp.author_kind || '',
         ci_activity: lp.ci_activity || null, review_activity: lp.review_activity || null, code_activity: lp.code_activity || null, display_column: lp.display_column || 0,
         review_conversation_blocker: lp.review_conversation_blocker || '',
         state: lp.state || '', terminal_merge: !!lp.terminal_merge, merged_by: lp.merged_by || '',

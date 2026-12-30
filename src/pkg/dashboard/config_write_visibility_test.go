@@ -326,7 +326,7 @@ func TestCadenceWriteStillSurfacesFailure(t *testing.T) {
 func TestACMMFailedWriteDoesNotRender(t *testing.T) {
 	body := acmmFuncBody(t, "applyACMMPack")
 
-	errIdx := strings.Index(body, "errEl.textContent = data.error || 'Failed to apply pack';")
+	errIdx := strings.Index(body, "errEl.textContent = data.error || 'The level was not changed. Try again.';")
 	renderIdx := strings.Index(body, "window._acmmOverride = { level: confirmedLevel")
 	if errIdx < 0 {
 		t.Fatal("applyACMMPack no longer reports a failed pack apply")
