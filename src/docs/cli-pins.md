@@ -28,6 +28,19 @@ codex pins differ. Pinning is deliberate ([#2903](https://github.com/hivecommons
 a floating `@latest` makes builds non-reproducible, and the per-arch digest
 makes a tampered download fail the build instead of running.
 
+`bin/hive.sh`'s host auto-install path (`HIVE_AUTO_INSTALL=true`) carries the
+same discipline for the CLIs it installs on a host
+([#28542](https://github.com/hivecommons/hive/issues/28542)): its
+`COPILOT_VERSION`, `CLAUDE_CODE_VERSION` and `LITELLM_VERSION` equal the image
+ARGs of the same names (`cli-pin-bump.sh` moves copilot and claude together
+with the images, and `bin/test_backend_smoke.sh` section A5 fails on drift),
+`GEMINI_CLI_VERSION` is kept by hand because neither image installs a Gemini
+CLI, and every npm install runs with `--ignore-scripts` — claude-code's
+`install.cjs` is run explicitly afterwards, exactly like Layer 7. The
+auto-install also names `@github/copilot`, the package the images pin; the old
+`@github/copilot-cli` name was removed from npm, so an install of it can never
+succeed.
+
 ## The spektacular pin
 
 Each image installs spektacular exactly once, at one version that serves both

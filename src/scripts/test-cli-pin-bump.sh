@@ -99,6 +99,16 @@ v="${STUB_NPM_LOCKS:-$(jq -r '.dependencies["@earendil-works/pi-coding-agent"]' 
 printf '{"packages":{"node_modules/@earendil-works/pi-coding-agent":{"version":"%s"}}}\n' "$v" > package-lock.json
 NPM
   chmod +x "$TMP/npm-stub.sh"
+  # A miniature of the pin lines bin/hive.sh's auto-install block carries
+  # (#28542): copilot/claude track the image ARGs, gemini/litellm are
+  # hand-kept and must survive an image-pin bump untouched.
+  cat > "$TMP/hive.sh" <<'HS'
+#!/bin/bash
+COPILOT_VERSION="1.0.78"
+CLAUDE_CODE_VERSION="2.1.226"
+GEMINI_CLI_VERSION="0.70.0"
+LITELLM_VERSION="1.102.1"
+HS
 }
 
 pi_pkg_pin() { jq -r '.dependencies["@earendil-works/pi-coding-agent"]' "$TMP/pi-lock/package.json"; }
@@ -107,6 +117,7 @@ pi_lock_pin() { jq -r '.packages["node_modules/@earendil-works/pi-coding-agent"]
 run() {
   # run <args...>: the script against the fixtures; stdout to $OUT, rc in $RC
   OUT="$(HIVE_PIN_DOCKERFILE="$TMP/Dockerfile" HIVE_PIN_CONTRIB_DOCKERFILE="$TMP/Dockerfile.contributor" \
+         HIVE_PIN_HIVE_SH="$TMP/hive.sh" \
          HIVE_PIN_PI_TEST="$TMP/pi_test.go" HIVE_PIN_PI_LOCK_DIR="$TMP/pi-lock" HIVE_PIN_NPM="$TMP/npm-stub.sh" \
          STUB_NPM_FAIL="${STUB_NPM_FAIL:-}" STUB_NPM_LOCKS="${STUB_NPM_LOCKS:-}" STUB_PI_VERSION="${STUB_PI_VERSION:-}" \
          HIVE_PIN_RUNNER_DOCKERFILE="$TMP/runner.Dockerfile" HIVE_PIN_WORKDIR="$TMP/work" \
@@ -118,6 +129,7 @@ run() {
 }
 
 arg() { grep -E "^ARG $2=" "$TMP/$1" | cut -d= -f2-; }
+hive_sh_pin() { grep -E "^$2=" "$TMP/hive.sh" | cut -d= -f2- | tr -d '"'; }
 
 echo "-- list / current --"
 make_fixtures
@@ -132,6 +144,15 @@ printf 'VERSION=2.1.280\n' > "$TMP/claude.kv"
 run apply claude "$TMP/claude.kv"
 [ $RC -eq 0 ] && [ "$(arg Dockerfile CLAUDE_CODE_VERSION)" = "2.1.280" ] && [ "$(arg Dockerfile.contributor CLAUDE_CODE_VERSION)" = "2.1.280" ] \
   && pass "claude pin moves in both Dockerfiles" || fail "claude apply" "$ERR"
+[ "$(hive_sh_pin CLAUDE_CODE_VERSION)" = "2.1.280" ] \
+  && pass "claude pin also moves bin/hive.sh's host auto-install pin (#28542)" || fail "claude apply hive.sh" "$(hive_sh_pin CLAUDE_CODE_VERSION)"
+[ "$(hive_sh_pin GEMINI_CLI_VERSION)" = "0.70.0" ] && [ "$(hive_sh_pin LITELLM_VERSION)" = "1.102.1" ] \
+  && pass "claude apply leaves the hand-kept gemini/litellm hive.sh pins alone" || fail "claude apply collateral" "gemini=$(hive_sh_pin GEMINI_CLI_VERSION) litellm=$(hive_sh_pin LITELLM_VERSION)"
+printf 'VERSION=1.0.129\n' > "$TMP/copilot.kv"
+run apply copilot "$TMP/copilot.kv"
+[ $RC -eq 0 ] && [ "$(arg Dockerfile COPILOT_VERSION)" = "1.0.129" ] && [ "$(arg Dockerfile.contributor COPILOT_VERSION)" = "1.0.129" ] \
+  && [ "$(hive_sh_pin COPILOT_VERSION)" = "1.0.129" ] \
+  && pass "copilot pin moves in both Dockerfiles and bin/hive.sh" || fail "copilot apply" "$ERR"
 [ "$(arg Dockerfile TMUX_VERSION)" = "3.5a" ] && [ "$(arg Dockerfile.contributor KILO_CLI_VERSION)" = "7.5.6" ] \
   && pass "unrelated ARG lines are untouched" || fail "collateral edit"
 printf 'VERSION=0.87.1\n' > "$TMP/pi.kv"
@@ -202,6 +223,11 @@ printf 'VERSION=18.2.11\nSHA256_AMD64=%s\nSHA256_ARM64=%s\n' "$SHA256_A" "$SHA25
 run apply omp "$TMP/omp.kv"
 [ $RC -ne 0 ] && printf '%s' "$ERR" | grep -q "no 'ARG OMP_SHA256_ARM64=' line" \
   && pass "a Dockerfile that lost an expected ARG line fails loudly instead of being half-edited" || fail "missing ARG tolerated" "$ERR"
+sed -i.bak '/^CLAUDE_CODE_VERSION=/d' "$TMP/hive.sh"
+printf 'VERSION=2.1.290\n' > "$TMP/claude-missing.kv"
+run apply claude "$TMP/claude-missing.kv"
+[ $RC -ne 0 ] && printf '%s' "$ERR" | grep -q "no longer pins CLAUDE_CODE_VERSION" \
+  && pass "a bin/hive.sh that lost its pin line fails loudly instead of silently drifting from the images" || fail "missing hive.sh pin tolerated" "$ERR"
 
 echo "-- bump (resolver stubbed through HIVE_PIN_HTTP) --"
 make_fixtures
@@ -255,7 +281,8 @@ HIVE_PIN_PATCH_ELIGIBLE= run bump claude
 run bump claude
 [ $RC -eq 0 ] && [ "$OUT" = "$(printf 'OLD=2.1.226\nNEW=2.1.280\nMAJOR=false\nCHANGED=true')" ] \
   && [ "$(arg Dockerfile CLAUDE_CODE_VERSION)" = "2.1.280" ] \
-  && pass "claude is patch-eligible: a patch-only bump applies by default" || fail "claude patch-eligible" "$OUT $ERR"
+  && [ "$(hive_sh_pin CLAUDE_CODE_VERSION)" = "2.1.280" ] \
+  && pass "claude is patch-eligible: a patch-only bump applies by default (Dockerfiles and bin/hive.sh)" || fail "claude patch-eligible" "$OUT $ERR"
 make_fixtures
 STUB_CLAUDE_VERSION=2.2.0 run bump claude
 [ $RC -eq 0 ] && [ "$OUT" = "$(printf 'OLD=2.1.226\nNEW=2.2.0\nMAJOR=false\nCHANGED=true')" ] \
@@ -302,7 +329,8 @@ run bump copilot
 [ $RC -eq 0 ] && [ "$OUT" = "$(printf 'OLD=1.0.78\nNEW=1.0.117\nMAJOR=false\nCHANGED=true')" ] \
   && [ "$(arg Dockerfile COPILOT_VERSION)" = "1.0.117" ] \
   && [ "$(arg Dockerfile.contributor COPILOT_VERSION)" = "1.0.117" ] \
-  && pass "Copilot feature-bearing patch bump applies in both Dockerfiles by default" || fail "copilot patch-eligible" "$OUT $ERR"
+  && [ "$(hive_sh_pin COPILOT_VERSION)" = "1.0.117" ] \
+  && pass "Copilot feature-bearing patch bump applies in both Dockerfiles and bin/hive.sh by default" || fail "copilot patch-eligible" "$OUT $ERR"
 make_fixtures
 HIVE_PIN_PATCH_ELIGIBLE= run bump copilot
 [ $RC -eq 0 ] && [ "$OUT" = "$(printf 'OLD=1.0.78\nNEW=1.0.117\nMAJOR=false\nCHANGED=false\nSKIPPED=patch')" ] \

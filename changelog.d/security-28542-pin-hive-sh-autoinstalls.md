@@ -1,0 +1,1 @@
+- `bin/hive.sh`'s backend auto-install path (HIVE_AUTO_INSTALL) now installs pinned CLI versions with `--ignore-scripts` — copilot, claude and litellm at the same versions the images bake in, matching the documented pinning policy — and installs `@github/copilot` instead of the removed `@github/copilot-cli` package, whose install could never succeed (#28542).

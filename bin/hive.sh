@@ -55,6 +55,24 @@ OLLAMA_INSTALL_SHA256="25f64b810b947145095956533e1bdf56eacea2673c55a7e586be4515f
 #   curl -fsSL https://github.com/block/goose/releases/download/stable/download_cli.sh | sha256sum
 GOOSE_INSTALL_SHA256="ab5ae40513348ec4e6047cc7338040aab2df5246800c111d22065766ba6013f0"
 
+# ── Backend auto-install version pins (#28542) ──────────────────────────────
+# The HIVE_AUTO_INSTALL block below installs agent CLIs and Python packages
+# on the host. npm and PyPI offer no vendor-published digest to verify a
+# package against (src/docs/cli-pins.md), so — exactly like the image layers
+# in src/Dockerfile / src/Dockerfile.contributor — the pin is the version
+# spec plus --ignore-scripts: no postinstall script of whatever `latest`
+# happens to resolve to at bootstrap time runs on the host. Keep these in
+# lockstep with the image ARGs of the same name; cli-pin-bump.sh moves the
+# copilot and claude pins together with the images, and
+# bin/test_backend_smoke.sh section A5 fails on drift. GEMINI_CLI_VERSION is
+# kept by hand: neither image installs a Gemini CLI. To refresh a pin by
+# hand: npm view <package> version (or the PyPI page), then review what the
+# release ships before writing it here.
+COPILOT_VERSION="1.0.129"
+CLAUDE_CODE_VERSION="2.1.358"
+GEMINI_CLI_VERSION="0.74.1"
+LITELLM_VERSION="1.102.1"
+
 # fetch_verified <url> <expected-sha256> <dest-file>
 # Downloads url to dest and verifies its SHA-256 against the pin. Returns
 # non-zero (and removes dest) on download failure or digest mismatch, naming
@@ -365,16 +383,33 @@ install_tools() {
       info "Installing $backend CLI..."
       case "$backend" in
         copilot)
-          npm i -g @github/copilot-cli &>/dev/null && ok "copilot installed" \
-            || warn "copilot install failed — run: npm i -g @github/copilot-cli"
+          # @github/copilot, the package both images pin — the old
+          # copilot-cli name was removed from npm (registry 404, #28542), so
+          # that auto-install could never succeed. Like the image layer, no
+          # postinstall step is needed: the package declares no scripts
+          # (src/Dockerfile, #7365 note).
+          npm install -g --ignore-scripts --no-fund --no-audit \
+              "@github/copilot@${COPILOT_VERSION}" &>/dev/null \
+            && ok "copilot installed" \
+            || warn "copilot install failed — run: npm i -g @github/copilot@${COPILOT_VERSION}"
           ;;
         claude)
-          npm i -g @anthropic-ai/claude-code &>/dev/null && ok "claude installed" \
-            || warn "claude install failed — run: npm i -g @anthropic-ai/claude-code"
+          # --ignore-scripts skips claude-code's postinstall (install.cjs),
+          # which is what links the platform binary. Run the vendor's own
+          # install step explicitly afterwards, exactly as src/Dockerfile
+          # Layer 7 does — without it every invocation dies with
+          # "claude native binary not installed".
+          npm install -g --ignore-scripts --no-fund --no-audit \
+              "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" &>/dev/null \
+            && node "$(npm root -g)/@anthropic-ai/claude-code/install.cjs" &>/dev/null \
+            && ok "claude installed" \
+            || warn "claude install failed — run: npm i -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
           ;;
         gemini)
-          npm i -g @google/gemini-cli &>/dev/null && ok "gemini installed" \
-            || warn "gemini install failed — run: npm i -g @google/gemini-cli"
+          npm install -g --ignore-scripts --no-fund --no-audit \
+              "@google/gemini-cli@${GEMINI_CLI_VERSION}" &>/dev/null \
+            && ok "gemini installed" \
+            || warn "gemini install failed — run: npm i -g @google/gemini-cli@${GEMINI_CLI_VERSION}"
           ;;
         goose)
           # SECURITY (#3945): same treatment as the Ollama installer — verify
@@ -435,9 +470,11 @@ install_tools() {
         litellm)
           if ! python3 -c "import litellm" &>/dev/null 2>&1; then
             info "Installing litellm[proxy]..."
-            pip install litellm[proxy] -q \
+            # Pinned to the same version the hub image installs
+            # (LITELLM_VERSION in src/Dockerfile, #28542).
+            pip install "litellm[proxy]==${LITELLM_VERSION}" -q \
               && ok "litellm installed" \
-              || warn "litellm install failed — run: pip install litellm[proxy]"
+              || warn "litellm install failed — run: pip install litellm[proxy]==${LITELLM_VERSION}"
           else
             ok "litellm $(python3 -c 'import litellm; print(litellm.__version__)' 2>/dev/null || echo '')"
           fi
