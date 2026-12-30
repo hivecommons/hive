@@ -2573,7 +2573,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// agent PRs (manual); non-outreach L6 PRs retain their existing automerge
 	// behavior. The red-team lane is held at every level (see shouldHoldAgentPR).
 	holdLabel := func(agentName, repo string) bool {
-		return shouldHoldAgentPR(agentName, repo, b.agentMgr.GetACMMLevel(), b.cfg.AgentOwnsRepo, b.cfg.IsRedTeamAgent)
+		return shouldHoldAgentPR(agentName, repo, b.cfg.EffectiveACMMLevelForRepoAtLevel(repo, b.agentMgr.GetACMMLevel()), b.cfg.AgentOwnsRepo, b.cfg.IsRedTeamAgent)
 	}
 	selfAuthorizationHoldEnabled := b.selfAuthorizationHoldEnabled
 

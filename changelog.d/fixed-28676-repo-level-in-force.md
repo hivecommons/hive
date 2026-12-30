@@ -1,0 +1,1 @@
+- A repository lowered below L6 with `project.repo_policies[].acmm_level` no longer auto-merges and its agent pull requests get the review hold, because every merge and hold gate now reads the level in force for that repository; check overrides before upgrading ([#28676](https://github.com/hivecommons/hive/issues/28676)).
