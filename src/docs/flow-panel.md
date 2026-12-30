@@ -9,10 +9,12 @@ It works with nothing set and changes nothing by itself ([#28692](https://github
 - **Three numbers**, each with a line for the last 24 hours: **Producing** (issues opened in the last hour), **Working** (open issues and changes) and **Merging** (changes merged in the last hour). Merging is coloured only when it is outside the target.
 - **One sentence** that says how things are, such as "On target. Nothing needs you." or "Review is the limit: 21 changes are in review."
 - **One switch**: **Off** says how things are and suggests nothing. **Advise** also suggests what to change.
+- **One button**, **Request upgrade**, only when it is worth asking for one upgrade of the hive itself: the sentence names no other problem, merged fixes are not deployed, and the last upgrade is longer ago than the minimum interval. It asks the hive's own upgrade endpoint, and only the owner can press it.
 - **Details**, closed until you open it.
 
 A "change" is a pull request or a merge request.
 The panel reads the hive's own board and history, so it says the same on every [forge](forge-app-setup.md) and shows what the hive knows there.
+The running build is about the hive itself, which is published in one place, so it does not depend on where the work is.
 
 ## Which sentence shows
 
@@ -20,24 +22,33 @@ The sentence names one problem, the first in this list that holds.
 
 1. The base branch is failing its checks.
 2. The hive restarted less than 20 minutes ago, or is still reading the repositories.
-3. More items wait for you than the target allows.
-4. Merges are under the target, and merging, review or checks hold the most work. The largest of the three is named.
-5. There is too much open work.
-6. There is too little open work.
-7. Merges are under the target for another reason.
-8. Merges are over the target.
-9. On target. If a few items wait for you, it says how many.
+3. An upgrade of the hive is being applied. It restarts when it lands, and the numbers settle within 20 minutes.
+4. More items wait for you than the target allows.
+5. Merges are under the target, and merging, review or checks hold the most work. The largest of the three is named.
+6. There is too much open work.
+7. There is too little open work.
+8. Merges are under the target for another reason.
+9. Merges are over the target.
+10. On target. If a few items wait for you, it says how many.
 
 The base branch counts as failing when a change in the primary repository fails only on checks that fail on the base too.
 The hive does not know that on every forge. Where it does not, the sentence never shows.
 
 ## Details
 
-Details has what the numbers are made of, the stage that limits the flow, the full advice with how often each producer would run, and the targets.
+Details has what the numbers are made of, the stage that limits the flow, the full advice with how often each producer would run, the running build against its target, and the targets.
 
 An issue counts as a producer's when an account that is not a person opened it, or when a producer's turn named it.
 "Not known yet" is an issue the hive has not read in full.
 The average covers the last 24 hours until you press **Start the average now**.
+
+The running build says how many commits behind it is, how many of them are fixes, and when the last upgrade landed, such as "Running build is 14 commits behind, 3 of them fixes. Last upgrade 5 h ago."
+A fix is a merged change with a `fixed` or `security` changelog fragment, counted from the changelog gap between the running build and its target.
+What is not known is said as unknown, never as up to date, and while upgrades are paused by the hub it says so.
+The count is built in the background, so the first reading after a new target may say unknown.
+
+**Request upgrade** waits for the least time between two requests, six hours by default, because every restart makes the readings unreliable for about 20 minutes.
+It is the panel's one suggestion: it never shows while the sentence names another problem, and pressing it asks `POST /api/self-upgrade`, the same endpoint the version menu's upgrade uses.
 
 ## Targets
 
@@ -77,6 +88,7 @@ The rules are one function, `AdviseFlow` in `src/pkg/autobalance/flow.go`. The f
 | Situation | Advice |
 |---|---|
 | The hive started less than 20 minutes ago, or has not finished reading the repositories | Wait |
+| An upgrade of the hive itself is being applied | Wait: the restart it causes is about to change the numbers |
 | Drain mode is on | Wait |
 | Changes in the primary repository fail only on checks that are red on the base branch too | Wait, and fix the base branch first |
 | A cadence changed in the last hour, by anyone | Wait: the effect takes that long to show |

@@ -144,12 +144,13 @@ func TestBuildAutoUpdateStatusLastUpdatedAt(t *testing.T) {
 
 func TestNormalizeAutoUpdatePeriod(t *testing.T) {
 	for in, want := range map[string]string{
-		"instant": "instant",
-		"daily":   "daily",
-		"weekly":  "weekly",
-		"":        "daily",
-		"  ":      "daily",
-		"bogus":   autoUpdatePeriodUnknown,
+		"instant":  "instant",
+		"daily":    "daily",
+		"weekly":   "weekly",
+		"interval": "interval",
+		"":         "daily",
+		"  ":       "daily",
+		"bogus":    autoUpdatePeriodUnknown,
 	} {
 		if got := normalizeAutoUpdatePeriod(in); got != want {
 			t.Errorf("normalizeAutoUpdatePeriod(%q) = %q, want %q", in, got, want)

@@ -53,10 +53,20 @@ import (
 // (#28867): the store-nothing half of the feedback report reuses the form's
 // builders and the diagnostics collector in feedback.go, so it follows that
 // file's Server-method pattern rather than a subpackage move.
+//
+// baselineServerFields was bumped 314 → 315, baselineServerMethods
+// 3,256 → 3,259 and baselineRootGoFiles 1,038 → 1,039 for the Flow panel's
+// upgrade card (#28744, refs #28692): flow_upgrade.go follows the Flow
+// panel's own root-file pattern (flow_balance.go beside it), its three
+// Server methods — flowUpgradeSnapshot, flowFixesBehind and
+// fetchFlowFixesBehind — read the upgrade marker, the landed outcome, the
+// heartbeat policy and the commit-compare cache through Server state the way
+// flowControl reads the merged ledger, and its one flowUpgradeCache field
+// spaces those reads to once a minute.
 const (
-	baselineServerFields  = 314
-	baselineServerMethods = 3256
-	baselineRootGoFiles   = 1038
+	baselineServerFields  = 315
+	baselineServerMethods = 3259
+	baselineRootGoFiles   = 1039
 )
 
 // packageShape is what the walker measures for one package directory.

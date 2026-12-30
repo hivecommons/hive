@@ -142,6 +142,8 @@ func normalizeAutoUpdatePeriod(mode string) string {
 		return autoUpdatePeriodDaily
 	case autoUpdatePeriodWeekly:
 		return autoUpdatePeriodWeekly
+	case autoUpdatePeriodInterval:
+		return autoUpdatePeriodInterval
 	default:
 		return autoUpdatePeriodUnknown
 	}
@@ -340,4 +342,7 @@ const (
 	autoUpdatePeriodInstant = "instant"
 	autoUpdatePeriodDaily   = "daily"
 	autoUpdatePeriodWeekly  = "weekly"
+	// autoUpdatePeriodInterval is the hub's interval schedule (#28744): at
+	// most one upgrade per minimum number of hours, whatever the clock says.
+	autoUpdatePeriodInterval = "interval"
 )

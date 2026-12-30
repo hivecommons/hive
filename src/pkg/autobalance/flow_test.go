@@ -58,6 +58,7 @@ func TestAdviseFlowRules(t *testing.T) {
 		"restarted 20 minutes ago": {func(r *FlowReadings, _ *FlowTargets) { r.StartedAt = flowNow.Add(-FlowRestartHold) }, FlowSteady, nil, ""},
 		"board from before":        {func(r *FlowReadings, _ *FlowTargets) { r.Restoring = true; r.Open = 200 }, FlowHold, nil, "out of date"},
 		"scan incomplete":          {func(r *FlowReadings, _ *FlowTargets) { r.Stale = true; r.Open = 200 }, FlowHold, nil, "out of date"},
+		"upgrade under way":        {func(r *FlowReadings, _ *FlowTargets) { r.Upgrading = true; r.Open = 200 }, FlowHold, nil, "upgrade"},
 		"drain mode":               {func(r *FlowReadings, _ *FlowTargets) { r.Drain = true; flowStarved(r) }, FlowHold, nil, "Drain mode"},
 		"base branch red":          {func(r *FlowReadings, _ *FlowTargets) { r.BaseRed = true; flowStarved(r) }, FlowHold, nil, "base branch"},
 		"inside the cool-down":     {func(r *FlowReadings, _ *FlowTargets) { r.LastChange = flowNow.Add(-59 * time.Minute); r.Open = 200 }, FlowHold, nil, "last hour"},

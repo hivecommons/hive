@@ -12,6 +12,7 @@ import "fmt"
 const (
 	FlowSayBase      = "base"       // the base branch fails its checks
 	FlowSaySettling  = "settling"   // a restart, or the board is still being read
+	FlowSayUpgrade   = "upgrade"    // the hive's own upgrade is being applied
 	FlowSayPerson    = "person"     // too much waits for a person
 	FlowSayMerging   = "merging"    // merges are under target, and this stage holds the most
 	FlowSayReview    = "review"     // the same, for review
@@ -48,6 +49,8 @@ func SayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 		return FlowSentence{FlowSaySettling, "The hive restarted a short while ago. The numbers settle within 20 minutes."}
 	case r.Restoring || r.Stale:
 		return FlowSentence{FlowSaySettling, "The hive is still reading the repositories, so these numbers may be out of date."}
+	case r.Upgrading:
+		return FlowSentence{FlowSayUpgrade, "An upgrade of the hive is being applied. It restarts when it lands, and the numbers settle within 20 minutes."}
 	case t.PersonMax > 0 && s.Person > t.PersonMax:
 		return FlowSentence{FlowSayPerson, flowCount(s.Person, "item waits", "items wait") + " for you."}
 	case limit == FlowLimitMerge:

@@ -407,6 +407,9 @@ type StageTrackerFlowControl struct {
 	AverageSince  *time.Time `json:"average_since,omitempty"`
 
 	Advice *autobalance.FlowAdvice `json:"advice,omitempty"`
+	// Upgrade is the running build against its target, and whether the panel's
+	// one Request upgrade button may show (hivecommons/hive#28744).
+	Upgrade *StageTrackerFlowUpgrade `json:"upgrade,omitempty"`
 }
 
 // flowControl reads the board and asks the rules.
@@ -429,11 +432,13 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 	out.MergedAverage = math.Round(float64(merged(since))/math.Max(now.Sub(since).Hours(), 1)*10) / 10
 	out.ByProducers, out.ByPeople, out.ByUnknown = s.flowHistory().OpenedBy(now.Add(-time.Hour), now)
 	cadences, singleMode := flowCadences(cfg, status.Governor.Mode, now)
+	upgrade := s.flowUpgradeSnapshot(now)
 	r := autobalance.FlowReadings{
 		Now: now, StartedAt: s.startedAt, Restoring: !resp.freshness.restoredAt.IsZero(), Stale: resp.OpenCountsStaleReason != "",
 		Drain: gov.ProducerDrainActive(now), BaseRed: flowBaseRed(cfg, status),
 		MergedLastHour: out.MergedHour, Open: resp.OpenIssues + resp.OpenPRs, ByProducers: out.ByProducers, ByPeople: out.ByPeople,
 		Stages: out.Stages, LastChange: s.flowLastCadenceChange(now), Cadences: cadences, NoSingleMode: !singleMode,
+		Upgrading: upgrade != nil && upgrade.State == flowUpgradeStateUpgrading,
 	}
 	for _, sample := range samples {
 		if sample.Open == nil {
@@ -453,6 +458,12 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 	if out.Enabled {
 		advice := autobalance.AdviseFlow(r, want)
 		out.Advice = &advice
+	}
+	if upgrade != nil {
+		// The button is the panel's one suggestion, so it waits for a sentence
+		// that names no other problem.
+		upgrade.Request = upgrade.requestUpgrade(out.Say.About, now)
+		out.Upgrade = upgrade
 	}
 	return out
 }

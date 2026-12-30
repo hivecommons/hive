@@ -321,6 +321,10 @@ type Server struct {
 	merged     *MergedLedger
 	mergedOnce sync.Once
 	flow       flowHistoryOnce
+	// flowUpgrade is the Flow panel's reading of the running build against
+	// its target, rebuilt at most once a minute (flow_upgrade.go,
+	// hivecommons/hive#28744).
+	flowUpgrade flowUpgradeCache
 	// clanker is the clanker MTTR / rework ledger (clanker_resolution.go,
 	// hivecommons/hive#20604); built lazily by clankerLedger.
 	clanker     *clankerLedger

@@ -18,6 +18,7 @@ func TestSayFlow(t *testing.T) {
 		"base branch":           {func(r *FlowReadings, _ *FlowTargets) { r.BaseRed = true }, FlowSayBase, ""},
 		"restart":               {func(r *FlowReadings, _ *FlowTargets) { r.StartedAt = flowNow }, FlowSaySettling, ""},
 		"not read yet":          {func(r *FlowReadings, _ *FlowTargets) { r.Stale = true }, FlowSaySettling, ""},
+		"upgrade under way":     {func(r *FlowReadings, _ *FlowTargets) { r.Upgrading = true }, FlowSayUpgrade, "An upgrade of the hive is being applied. It restarts when it lands, and the numbers settle within 20 minutes."},
 		"many wait":             {func(r *FlowReadings, _ *FlowTargets) { r.Stages.Person = 14 }, FlowSayPerson, "14 items wait for you."},
 		"merging":               {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour, r.Stages.Merging = 8, 30 }, FlowSayMerging, "Merging is the limit: 30 changes are ready but not merged yet."},
 		"review":                {func(r *FlowReadings, _ *FlowTargets) { r.MergedLastHour = 8 }, FlowSayReview, "Review is the limit: 20 changes are in review."},
@@ -47,6 +48,7 @@ func TestSayFlow(t *testing.T) {
 func TestSayFlowOrder(t *testing.T) {
 	r, targets := flowBase()
 	r.BaseRed, r.StartedAt, r.Stages.Person, r.Open, r.MergedLastHour = true, flowNow, 40, 200, 8
+	r.Upgrading = true
 	r.Stages.Merging, r.Stages.Review, r.Stages.CI = 39, 38, 37
 	for _, step := range []struct {
 		about string
@@ -54,6 +56,7 @@ func TestSayFlowOrder(t *testing.T) {
 	}{
 		{FlowSayBase, func() { r.BaseRed = false }},
 		{FlowSaySettling, func() { r.StartedAt = flowNow.Add(-time.Hour) }},
+		{FlowSayUpgrade, func() { r.Upgrading = false }},
 		{FlowSayPerson, func() { r.Stages.Person = 0 }},
 		{FlowSayMerging, func() { r.Stages.Merging = 0 }},
 		{FlowSayReview, func() { r.Stages.Review = 0 }},

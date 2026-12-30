@@ -704,9 +704,9 @@ type HeartbeatUpgradePolicy struct {
 	// instructions from the heartbeat (spoke config auto_upgrade with no
 	// overriding SaaS record). Mutually exclusive with HubManaged.
 	SpokeManaged bool `json:"spoke_managed"`
-	// Schedule is the hub-side cadence: "instant", "daily" or "weekly". An
-	// empty stored mode is the historical instant behaviour and is reported
-	// as such rather than as unknown.
+	// Schedule is the hub-side cadence: "instant", "daily", "weekly" or
+	// "interval". An empty stored mode is the historical instant behaviour
+	// and is reported as such rather than as unknown.
 	Schedule string `json:"schedule,omitempty"`
 	// ScheduleHour is the 24h local hour at/after which scheduled daily/weekly
 	// auto-upgrades may fire. Omitted for instant/manual policies.
