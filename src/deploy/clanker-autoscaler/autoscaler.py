@@ -35,14 +35,27 @@ SCALING FORMULA (every knob is env-configurable, see clanker-autoscaler-config):
 
   every role    want = busy + ceil(lane offerable_total / <ROLE>_ITEMS_PER_REPLICA)
   reviewer      the divisor is REVIEWER_PRS_PER_REPLICA
-  adjudicator   sized on its own adjudication lane, like reviewer and scanner.
-                The stage-tracker needs_adjudication count is printed, marked
+  adjudicator   sized on the hive's own signal, GET /api/adjudicator/
+                track-record (#28822): want = ceil(waiting x turn_s /
+                target_wait_s), at least one more than now while the oldest
+                waiting item is over the target, inside the person-set
+                ADJUDICATOR_MIN/ADJUDICATOR_MAX band. Up at most doubles,
+                once every ADJUDICATOR_UP_COOLDOWN_S; down one replica at a
+                time, only after ADJUDICATOR_DOWN_IDLE_S with nothing waiting
+                and never below the turns running now. A hive that predates
+                the endpoint (HTTP 404/410) keeps the lane sizing below; any
+                other read failure holds the count where it is. The
+                stage-tracker needs_adjudication count is printed, marked
                 "seen but not used", and never sizes the pool, whatever
                 LANE_STAGE_TAKE_MAX says: it is a substring match on board
                 text and also matches pull requests already handed to a
-                person or already ruled on, while the lane counts only what a
-                worker can claim now. Created from the reviewer Deployment
-                template when absent, with ADJUDICATOR_FARM_ROLE as its role.
+                person or already ruled on. Created from the reviewer
+                Deployment template when absent, with ADJUDICATOR_FARM_ROLE
+                as its role.
+                Before that signal exists (a hive without the track record),
+                the pool is sized on its own adjudication lane, like reviewer
+                and scanner: the lane counts only what a worker can claim
+                now.
 
   busy is the role's roster rows on /api/status that hold at least one active item -
   the same figure the utilisation gate counts. An item in flight is withheld
@@ -260,10 +273,13 @@ LANE_REFUSED_STATUSES = frozenset({400, 403, 404, 409})
 # a lane that was READ; it never replaces a lane that could not be read.
 LANE_STAGE_TAKE_MAX = os.environ.get("LANE_STAGE_TAKE_MAX", "1") == "1"
 
-# want_for() outcomes: a normal decision from the role's input, or a hold round
-# that must change nothing in either direction.
+# want_for() outcomes: a normal decision from the role's input, a hold round
+# that must change nothing in either direction, or the adjudicator's signal
+# plan, whose move rules (at most double up, one at a time down) are applied
+# by decide_signal against the current count.
 MODE_LANE = "lane"
 MODE_HOLD = "hold"
+MODE_SIGNAL = "signal"
 
 # The adjudicator pool is created from the reviewer Deployment's pod template
 # the first time it is needed; its farm role comes from the env knob below.
@@ -279,6 +295,25 @@ ADJUDICATOR_FARM_ROLE_ENV = "HIVE_REVIEWER_FARM_ROLE"
 # queue (the agent's role is reviewer): that depth is the reviewer pool's work,
 # so it must never size the adjudicator pool.
 ADJUDICATION_LANE_KIND = "adjudication_queue"
+
+# Adjudicator self-tuning (#28822): the pool follows the hive's own signal,
+# GET /api/adjudicator/track-record, whose `lane` object says how many items
+# wait for a recommendation (waiting), how long the oldest of them has waited
+# (oldest_wait_s), the target wait a person set (target_wait_s), the median
+# length of a turn (turn_s) and how many turns are running now (working).
+# Wanted workers = ceil(waiting x turn_s / target_wait_s), and at least one
+# more than now while the oldest item is over the target; an up at most
+# doubles the pool, once every ADJUDICATOR_UP_COOLDOWN_S; a down removes one
+# replica at a time, only after ADJUDICATOR_DOWN_IDLE_S with nothing waiting,
+# and never below the turns running now. ADJUDICATOR_MIN and ADJUDICATOR_MAX
+# stay the person-set floor and ceiling. TARGET_WAIT_S and TURN_S are the
+# fallbacks for a signal that predates those two fields; the band, the move
+# rules and the fallbacks are never changed automatically.
+TRACK_RECORD_PATH = "/api/adjudicator/track-record"
+ADJUDICATOR_TARGET_WAIT_S = env_int("ADJUDICATOR_TARGET_WAIT_S", 300)
+ADJUDICATOR_TURN_S = env_int("ADJUDICATOR_TURN_S", 300)
+ADJUDICATOR_UP_COOLDOWN_S = env_int("ADJUDICATOR_UP_COOLDOWN_S", 120)
+ADJUDICATOR_DOWN_IDLE_S = env_int("ADJUDICATOR_DOWN_IDLE_S", 600)
 
 # Board vocabulary.
 STAGE_ACTIONABLE = "stage/010-actionable"
@@ -398,6 +433,76 @@ def hive_get(path):
             last = exc
             time.sleep(3)
     raise last
+
+
+def hive_post(path, payload):
+    """POST a JSON payload to a hive endpoint with the same token hive_get
+    reads. One try, no retry: everything the autoscaler POSTs is best-effort
+    reporting, never worth delaying a round for."""
+    req = urllib.request.Request(
+        HIVE_URL + path,
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={"Authorization": "Bearer %s" % TOKEN,
+                 "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    finally:
+        beat()
+
+
+# The last fleet-report note logged, so a persistent refusal or failure is
+# said once, not once a round. None means the last report round had nothing
+# to say.
+_fleet_report_note = [None]
+
+
+def _log_fleet_report_note(note):
+    if _fleet_report_note[0] != note:
+        _fleet_report_note[0] = note
+        if note:
+            log(note)
+
+
+def report_fleet(plan, ready):
+    """POST the worker fleet report the Flow panel's health line reads
+    (hivecommons/hive#28746): per role, how many workers the autoscaler
+    wants and how many the Deployment reports ready. Evictions are not
+    reported yet - the autoscaler has no pod read, and the report carries
+    what its sender knows, so the line simply says nothing about them.
+
+    The report is display only: a refused or failed POST never changes a
+    scaling decision. The hive drops rows the token's login may not report
+    (it must be the hive owner or hold a Clanker grant for the role) and
+    names them in dropped_roles; a caller that may report nothing is
+    refused outright. Either way the note is logged once per distinct
+    message, and cleared by the next clean round."""
+    roles = []
+    for role in sorted(plan):
+        if role not in ready:
+            continue
+        want, _reason, _mode = plan[role]
+        roles.append({"role": role, "wanted": want, "ready": ready[role]})
+    if not roles:
+        return
+    try:
+        answer = hive_post("/api/contribute/worker-fleet-report",
+                           {"roles": roles, "ttl_s": max(600, 3 * POLL)})
+    except Exception as exc:  # noqa: BLE001 - a failed report never stops scaling
+        _log_fleet_report_note(
+            "fleet report not sent (%s); the Flow panel's worker line falls "
+            "back to what the hive knows. The token's login must be the hive "
+            "owner or hold a Clanker grant for each reported role" % exc)
+        return
+    dropped = sorted((answer or {}).get("dropped_roles") or [])
+    if dropped:
+        _log_fleet_report_note(
+            "the hive dropped %s from the fleet report: the token's login may "
+            "not report them (it must be the hive owner or hold a Clanker "
+            "grant for the role)" % ", ".join(dropped))
+        return
+    _log_fleet_report_note(None)
 
 
 # ── board classification ────────────────────────────────────────────────────
@@ -520,6 +625,55 @@ def describe_read_error(exc):
     if isinstance(exc, TimeoutError) or "timed out" in str(exc).lower():
         return "listing timeout (%s)" % exc
     return str(exc) or exc.__class__.__name__
+
+
+def nonneg_int(value):
+    """A non-negative integer read from the signal, or None when the field is
+    absent or not a count. None is the caller's cue to fall back, never a 0:
+    a missing turn_s must not read as an instant turn."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not value.is_integer():
+        return None
+    return int(value) if value >= 0 else None
+
+
+def read_adjudicator_signal():
+    """Read the adjudicator's sizing signal, GET /api/adjudicator/track-record
+    (#28822). Returns the parsed lane dict, {"absent": True} when the hive
+    predates the endpoint (HTTP 404/410: the pool keeps its lane sizing), or
+    {"error": why} when the answer cannot be trusted - the round then holds
+    the count where it is, in either direction."""
+    try:
+        record = hive_get(TRACK_RECORD_PATH)
+    except urllib.error.HTTPError as exc:
+        if exc.code in (404, 410):
+            return {"absent": True}
+        return {"error": "track-record unavailable (%s)" % describe_read_error(exc)}
+    except Exception as exc:  # noqa: BLE001 - any failure is a bad read
+        return {"error": "track-record unavailable (%s)" % describe_read_error(exc)}
+    if not isinstance(record, dict):
+        return {"error": "track-record answer is not an object"}
+    lane = record.get("lane")
+    if not isinstance(lane, dict):
+        return {"error": "track-record answer carries no lane object"}
+    waiting = nonneg_int(lane.get("waiting"))
+    if waiting is None:
+        return {"error": "track-record lane carries no waiting count"}
+    out = {
+        "waiting": waiting,
+        "oldest_wait_s": nonneg_int(lane.get("oldest_wait_s")),
+        "target_wait_s": nonneg_int(lane.get("target_wait_s")),
+        "turn_s": nonneg_int(lane.get("turn_s")),
+        "working": nonneg_int(lane.get("working")),
+    }
+    # The freeze switch (#28821): hub.adjudicator_self_tuning, mirrored in the
+    # track-record answer. "off" holds the count where it is; anything else
+    # (or the field absent, on a hive without the switch) lets it move.
+    tuning = record.get("self_tuning")
+    if isinstance(tuning, str) and tuning.strip().lower() == "off":
+        out["frozen"] = True
+    return out
 
 
 def hive_health(status, status_err, now):
@@ -716,6 +870,24 @@ def sense(now=None):
         except Exception as exc:  # noqa: BLE001 - a bad read holds the role
             hold[role] = "lane %s unavailable (%s)" % (role, describe_read_error(exc))
 
+    # The adjudicator's own sizing signal (#28822). Read before the lanes:
+    # a hive that serves it sizes the adjudicator on it alone, and its lane
+    # listing is not read at all; a hive that predates it (absent) keeps the
+    # lane sizing below; a hive that cannot serve it holds the count.
+    adjudicator_signal = {"absent": True}
+    if ROLE_ADJUDICATOR in ROLES:
+        adjudicator_signal = read_adjudicator_signal()
+        if adjudicator_signal.get("absent"):
+            log("track-record answered absent (HTTP 404/410): this hive predates the adjudicator signal; the adjudicator keeps its lane sizing")
+        elif adjudicator_signal.get("error"):
+            log("%s; the adjudicator count does not change this round" % adjudicator_signal["error"])
+        else:
+            log("adjudicator sized on the track-record signal: waiting=%d oldest_wait_s=%s target_wait_s=%s turn_s=%s working=%s; its lane listing is not read"
+                % (adjudicator_signal["waiting"], adjudicator_signal["oldest_wait_s"],
+                   adjudicator_signal["target_wait_s"], adjudicator_signal["turn_s"],
+                   adjudicator_signal["working"]))
+    adjudicator_on_signal = not (adjudicator_signal.get("absent") or adjudicator_signal.get("error"))
+
     # The lane is authoritative for what reviewer, scanner and adjudicator
     # pods can claim now.
     offerable = {}
@@ -725,6 +897,12 @@ def sense(now=None):
     claimed = {}
     for role in LANE_DRIVEN_ROLES:
         if role not in ROLES:
+            continue
+        if role == ROLE_ADJUDICATOR and adjudicator_on_signal:
+            # The signal is the adjudicator's sizing input; its lane listing
+            # would be a second, unused read (#28822). A signal that could not
+            # be read holds the pool in want_for, so the lane is not read as a
+            # fallback there either: the count does not change on a bad read.
             continue
         try:
             lane = hive_get(lane_path(role))
@@ -786,6 +964,7 @@ def sense(now=None):
         "lane_reasons": lane_reasons,
         "withheld": withheld,
         "claimed": claimed,
+        "adjudicator_signal": adjudicator_signal,
         "hold": hold,
         "hive_hold": hive_hold,
         "roster": roster_from_status(status),
@@ -921,10 +1100,46 @@ def decision_note(cfg, busy, want):
     return "busy=%d; want=%d; min=%d; max=%d" % (busy, want, lo, hi)
 
 
+def adjudicator_signal_plan(signal, cfg, busy, seen):
+    """The adjudicator's wanted size from the track-record signal (#28822):
+    the formula's answer clamped to the person-set band. The move rules - at
+    least one more than now while the oldest item is over the target, at most
+    double up, one replica at a time down, only after an idle stretch - are
+    applied by decide_signal, which knows the current count."""
+    if signal.get("frozen"):
+        return None, "self-tuning frozen by the switch (#28821); count held; %s" % seen, MODE_HOLD
+    waiting = signal["waiting"]
+    oldest = signal["oldest_wait_s"] or 0
+    target, target_note = signal["target_wait_s"], "signal"
+    if not target:
+        target, target_note = ADJUDICATOR_TARGET_WAIT_S, "default"
+    turn_s, turn_note = signal["turn_s"], "signal"
+    if not turn_s:
+        turn_s, turn_note = ADJUDICATOR_TURN_S, "default"
+    working, work_note = signal["working"], "signal"
+    if working is None:
+        # A hive whose signal predates the field: the roster's busy count is
+        # the workers holding claims, which is the turns running now.
+        working, work_note = busy, "roster busy"
+    want = math.ceil(waiting * turn_s / max(target, 1)) if waiting else 0
+    want = max(want, working)  # a turn in flight keeps its worker
+    lo, hi = role_band(cfg)
+    formula = want
+    want = clamp(want, lo, hi)
+    reason = ("signal waiting=%d oldest_wait_s=%d turn_s=%d(%s) target_wait_s=%d(%s) working=%d(%s); "
+              "want=ceil(%d x %d / %d)=%d in band [%d, %d]; %s" % (
+                  waiting, oldest, turn_s, turn_note, target, target_note,
+                  working, work_note, waiting, turn_s, target, formula, lo, hi, seen))
+    return want, reason, MODE_SIGNAL
+
+
 def want_for(role, sig):
     """Return (want, reason, mode). mode == MODE_HOLD means the hive or the
     role's lane could not be read: want is None and the caller must change
-    nothing, in either direction. The reason always names the input used."""
+    nothing, in either direction. mode == MODE_SIGNAL is the adjudicator's
+    track-record plan: the want is the band-clamped formula and the caller
+    applies its move rules through decide_signal. The reason always names the
+    input used."""
     cfg = role_cfg(role)
     held = sig.get("hive_hold") or (sig.get("hold") or {}).get(role)
     if role == ROLE_REVIEWER:
@@ -983,12 +1198,26 @@ def want_for(role, sig):
         want = want_with_busy(cfg, busy, demand)
         return want, "%s; %s" % (basis, decision_note(cfg, busy, want)), MODE_LANE
     if role == ROLE_ADJUDICATOR:
-        # The lane alone sizes the pool. The stage-tracker count is a
-        # substring match on board text: it also matches pull requests already
-        # handed to a person or already ruled on, so it is printed and never
-        # used, whatever LANE_STAGE_TAKE_MAX says.
+        # The stage-tracker count is a substring match on board text: it also
+        # matches pull requests already handed to a person or already ruled
+        # on, so it is printed and never used, whatever LANE_STAGE_TAKE_MAX
+        # says.
         seen = "stage-tracker needs_adjudication=%d seen but not used" % sig["needs_adjudication"]
         busy = busy_workers(sig, role)
+        signal = sig.get("adjudicator_signal") or {}
+        if signal.get("error"):
+            # The signal could not be read: the count does not change, in
+            # either direction (#28822).
+            return None, "%s; %s" % (signal["error"], seen), MODE_HOLD
+        if not signal.get("absent"):
+            # The hive serves the signal: it alone sizes the pool. Only the
+            # hive's own health holds it beyond that - a lane listing is not
+            # read on this path and cannot hold it.
+            if sig.get("hive_hold"):
+                return None, "%s; %s" % (sig["hive_hold"], seen), MODE_HOLD
+            return adjudicator_signal_plan(signal, cfg, busy, seen)
+        # A hive that predates the signal keeps the lane sizing below. The
+        # lane alone sizes the pool.
         if held:
             return None, "%s; %s" % (held, seen), MODE_HOLD
         if role in (sig.get("refused") or ()):
@@ -1133,6 +1362,78 @@ def decide(role, current, plan, roster, state, now):
     return ACTION_DOWN, want, "  DECISION %s: scale DOWN %d -> %d (%s)" % (role, current, want, why)
 
 
+def decide_signal(role, current, plan, sig, state, now):
+    """Turn the adjudicator's signal plan into one action (#28822). The move
+    rules the issue sets, on top of the band the plan already applied: an up
+    at most doubles the pool, once every ADJUDICATOR_UP_COOLDOWN_S; a down
+    removes one replica at a time, only after ADJUDICATOR_DOWN_IDLE_S with
+    nothing waiting, and never a worker in the middle of a turn. Every line
+    names from, to and the numbers behind the change."""
+    want, reason, _ = plan
+    signal = sig.get("adjudicator_signal") or {}
+    cfg = role_cfg(role)
+    lo, hi = role_band(cfg)
+    waiting = signal.get("waiting") or 0
+    oldest = signal.get("oldest_wait_s") or 0
+    target = signal.get("target_wait_s") or ADJUDICATOR_TARGET_WAIT_S
+    working = signal.get("working")
+    if working is None:
+        working = busy_workers(sig, role)
+    changed_at = state["last_change"].get(role, 0)
+    # idle_since is when the signal last showed something waiting (or the
+    # process first saw an empty one): the idle stretch a scale-down needs.
+    idle_since = state.setdefault("idle_since", {})
+
+    notes = [reason]
+    if waiting > 0 and oldest > target:
+        # The oldest item is over the target: at least one more worker than
+        # now, whatever the formula said.
+        want = max(want, current + 1)
+        notes.append("oldest_wait_s=%d > target_wait_s=%d: at least one more than now" % (oldest, target))
+    want = clamp(want, lo, hi)
+
+    if waiting > 0 or want > current:
+        # Something waits (or the pool must grow): the idle stretch is over.
+        idle_since[role] = now
+    else:
+        # The first round that sees nothing waiting starts the stretch: ten
+        # minutes of it must be observed, not presumed from a process start.
+        idle_since.setdefault(role, now)
+
+    if want > current:
+        if want > max(2 * current, 1):
+            want = max(2 * current, 1)
+            notes.append("step-limited: at most double per decision")
+        if now - changed_at < ADJUDICATOR_UP_COOLDOWN_S:
+            return ACTION_NONE, current, "  %s: %d -> %d HELD by up-cooldown (%ds left; %s)" % (
+                role, current, want, int(ADJUDICATOR_UP_COOLDOWN_S - (now - changed_at)), "; ".join(notes))
+        state["last_change"][role] = now
+        return ACTION_UP, want, "  DECISION %s: scale UP %d -> %d (%s)" % (role, current, want, "; ".join(notes))
+
+    if want < current:
+        if waiting > 0:
+            return ACTION_NONE, current, "  %s: %d -> %d HELD: %d item(s) still waiting; a scale-down needs nothing waiting (%s)" % (
+                role, current, want, waiting, "; ".join(notes))
+        idle_for = now - idle_since[role]
+        if idle_for < ADJUDICATOR_DOWN_IDLE_S:
+            return ACTION_NONE, current, "  %s: %d -> %d HELD by idle window (%ds of %ds with nothing waiting; %s)" % (
+                role, current, want, int(idle_for), ADJUDICATOR_DOWN_IDLE_S, "; ".join(notes))
+        # One replica at a time; never below the floor, and never a worker
+        # whose turn is running (the roster's busy count can include workers
+        # outside this pool, so it is capped at what the pool holds).
+        want = max(current - 1, lo, min(working, current))
+        if want >= current:
+            return ACTION_NONE, current, "  %s: %d -> %d (no change; %d turn(s) running and a worker mid-turn is not removed; %s)" % (
+                role, current, current, working, "; ".join(notes))
+        if now - changed_at < ADJUDICATOR_DOWN_IDLE_S:
+            return ACTION_NONE, current, "  %s: %d -> %d HELD by down-cooldown (%ds left; %s)" % (
+                role, current, want, int(ADJUDICATOR_DOWN_IDLE_S - (now - changed_at)), "; ".join(notes))
+        state["last_change"][role] = now
+        return ACTION_DOWN, want, "  DECISION %s: scale DOWN %d -> %d (%s)" % (role, current, want, "; ".join(notes))
+
+    return ACTION_NONE, current, "  %s: %d -> %d (no change; %s)" % (role, current, want, "; ".join(notes))
+
+
 def _targets(ref, deployment):
     ref = ref or {}
     return ref.get("name") == deployment and str(ref.get("kind") or KIND_DEPLOYMENT) == KIND_DEPLOYMENT
@@ -1265,6 +1566,10 @@ def run_round(kube, sig, state, now, round_no=0):
             "REFUSING to manage any Deployment this round (OWNER_GUARD_STRICT=1)" if OWNER_GUARD_STRICT
             else "managing Deployments WITHOUT checking for a second scaler"))
 
+    # ready carries, per role whose Deployment was read this round, how many
+    # replicas the cluster reports ready - the figure the fleet report sends
+    # beside the want (report_fleet, hivecommons/hive#28746).
+    ready = {}
     for role in ROLES:
         deployment = "clanker-%s" % role
         want, reason, mode = plan[role]
@@ -1285,6 +1590,16 @@ def run_round(kube, sig, state, now, round_no=0):
                 if mode == MODE_HOLD:
                     log("  %s: deployment absent and round is HELD; not creating it (%s)" % (role, reason))
                     continue
+                if mode == MODE_SIGNAL:
+                    # Creation is the first move on the signal: the want is
+                    # already the formula's answer inside the person-set band,
+                    # and every later change passes through decide_signal's
+                    # move rules (at most double, one at a time down).
+                    kube.create_deployment(adjudicator_manifest(kube, want))
+                    state["last_change"][role] = now
+                    log("  DECISION %s: CREATED deployment with %d replica(s) from %s template (%s)"
+                        % (role, want, ADJUDICATOR_TEMPLATE_DEPLOYMENT, reason))
+                    continue
                 # Creation is a scale-up from zero and passes through the same
                 # rules as decide(): the utilisation gate first, then the step
                 # limit - one decision (creation included) raises a Deployment
@@ -1302,12 +1617,16 @@ def run_round(kube, sig, state, now, round_no=0):
                     % (role, want, ADJUDICATOR_TEMPLATE_DEPLOYMENT, "; ".join(notes)))
                 continue
             current = int(dep["spec"].get("replicas", 0))
+            ready[role] = int((dep.get("status") or {}).get("readyReplicas") or 0)
         except Exception as exc:  # noqa: BLE001
             log("  %s: deployment unreadable (%s); skipping role" % (role, exc))
             continue
 
         previous = (state["last_change"].get(role), state["down_streak"].get(role, 0))
-        action, target, line = decide(role, current, plan[role], sig["roster"], state, now)
+        if plan[role][2] == MODE_SIGNAL:
+            action, target, line = decide_signal(role, current, plan[role], sig, state, now)
+        else:
+            action, target, line = decide(role, current, plan[role], sig["roster"], state, now)
         if paused:
             line += " [paused, not an owner: %s]" % ", ".join(paused)
         if action in (ACTION_UP, ACTION_DOWN):
@@ -1322,6 +1641,8 @@ def run_round(kube, sig, state, now, round_no=0):
                 log("  %s: PATCH FAILED (%s); replicas left at %d. Wanted: %s" % (role, exc, current, line.strip()))
                 continue
         log(line)
+
+    report_fleet(plan, ready)
 
 
 def main():

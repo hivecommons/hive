@@ -726,7 +726,7 @@
         if (phaseInfo.phase !== 'IDLE') {
           const phaseIdx = NOUS_PHASES.indexOf(phaseInfo.phase);
           const phasePct = phaseIdx >= 0 ? Math.round(((phaseIdx + 1) / NOUS_PHASE_COUNT) * 100) : 0;
-          html += `<div style="font-size:0.72rem;color:var(--muted);margin-bottom:var(--sp-4)">`;
+          html += `<div class="muted-xs mb-4">`;
           html += `<strong>repo</strong>: ${phaseInfo.phase} (iteration ${phaseInfo.iteration})`;
           html += `<div class="nous-progress"><div class="nous-progress-fill" style="width:${phasePct}%;background:#7c3aed"></div></div>`;
           html += '</div>';
@@ -760,17 +760,17 @@
         const timeRange = ss.firstTs && ss.latestTs
           ? `${formatDashboardDate(ss.firstTs, {month:'short',day:'numeric'})} – ${formatDashboardDateTime(ss.latestTs, {month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'})}`
           : '';
-        if (timeRange) html += `<div style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-4)">${timeRange} · ${ss.recentWindow} recent samples</div>`;
+        if (timeRange) html += `<div class="muted-xs mb-4">${timeRange} · ${ss.recentWindow} recent samples</div>`;
 
         html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-4);font-size:0.78rem">';
 
         // Current values
         const cur = ss.latest || {};
         const regimeBadge = cur.mode ? `<span style="display:inline-block;padding:1px 6px;border-radius:var(--r-sm);font-size:0.7rem;background:${cur.mode==='quiet'?'#dbeafe':cur.mode==='busy'?'#fef3c7':'#fee2e2'};color:${cur.mode==='quiet'?'#1e40af':cur.mode==='busy'?'#92400e':'#991b1b'}">${cur.mode}</span>` : '';
-        html += `<div style="padding:var(--sp-4);background:var(--bg);border-radius:var(--r)"><div style="font-size:0.7rem;color:var(--muted)">Current Regime</div><div style="font-weight:600;margin-top:var(--sp-1)">${regimeBadge}</div></div>`;
-        html += `<div style="padding:var(--sp-4);background:var(--bg);border-radius:var(--r)"><div style="font-size:0.7rem;color:var(--muted)">Queue Depth</div><div style="font-weight:600;margin-top:var(--sp-1)">${cur.queue_depth != null ? cur.queue_depth : '–'}</div></div>`;
-        html += `<div style="padding:var(--sp-4);background:var(--bg);border-radius:var(--r)"><div style="font-size:0.7rem;color:var(--muted)">MTTR (avg)</div><div style="font-weight:600;margin-top:var(--sp-1)">${cur.mttr_avg != null ? cur.mttr_avg + ' min' : '–'}</div></div>`;
-        html += `<div style="padding:var(--sp-4);background:var(--bg);border-radius:var(--r)"><div style="font-size:0.7rem;color:var(--muted)">Budget Used</div><div style="font-weight:600;margin-top:var(--sp-1)">${cur.budget_pct != null ? cur.budget_pct + '%' : '–'}</div></div>`;
+        html += `<div style="padding:var(--sp-4);background:var(--bg);border-radius:var(--r)"><div class="muted-xs">Current Regime</div><div style="font-weight:600;margin-top:var(--sp-1)">${regimeBadge}</div></div>`;
+        html += `<div style="padding:var(--sp-4);background:var(--bg);border-radius:var(--r)"><div class="muted-xs">Queue Depth</div><div style="font-weight:600;margin-top:var(--sp-1)">${cur.queue_depth != null ? cur.queue_depth : '–'}</div></div>`;
+        html += `<div style="padding:var(--sp-4);background:var(--bg);border-radius:var(--r)"><div class="muted-xs">MTTR (avg)</div><div style="font-weight:600;margin-top:var(--sp-1)">${cur.mttr_avg != null ? cur.mttr_avg + ' min' : '–'}</div></div>`;
+        html += `<div style="padding:var(--sp-4);background:var(--bg);border-radius:var(--r)"><div class="muted-xs">Budget Used</div><div style="font-weight:600;margin-top:var(--sp-1)">${cur.budget_pct != null ? cur.budget_pct + '%' : '–'}</div></div>`;
         html += '</div>';
 
         // Ranges from recent window
@@ -835,7 +835,7 @@
         html += '<div class="nous-experiment-live">';
         html += `<h4>Active Experiment: ${escapeHtml(exp.id)}</h4>`;
         html += `<div class="nous-progress"><div class="nous-progress-fill" style="width:${exp.progressPct}%;background:var(--green)"></div></div>`;
-        html += `<div style="font-size:0.72rem;color:var(--muted)">${exp.progressPct}% complete — ${Math.round((exp.ttlSec - exp.elapsed) / 60)}min remaining</div>`;
+        html += `<div class="muted-xs">${exp.progressPct}% complete — ${Math.round((exp.ttlSec - exp.elapsed) / 60)}min remaining</div>`;
         html += '<div style="display:flex;gap:var(--sp-6);margin-top:var(--sp-4);font-size:var(--fs-sm)">';
         html += `<span>Queue limit: ${exp.fastFail.queueMax}</span>`;
         html += `<span>MTTR limit: ${exp.fastFail.mttrMax}min</span>`;
@@ -940,7 +940,7 @@
         for (const r of recs) {
           html += `<div style="font-size:0.78rem;padding:var(--sp-2) var(--sp-0);border-bottom:1px solid var(--border)">`;
           html += `<strong>${escapeHtml(r.var)}</strong>: ${escapeHtml(String(r.current || '?'))} → <strong>${escapeHtml(String(r.proposed))}</strong>`;
-          html += `<div style="font-size:0.7rem;color:var(--muted)">${escapeHtml(r.rationale)} (${Math.round((r.confidence || 0) * 100)}% confidence)</div>`;
+          html += `<div class="muted-xs">${escapeHtml(r.rationale)} (${Math.round((r.confidence || 0) * 100)}% confidence)</div>`;
           html += '</div>';
         }
         html += '</div>';
