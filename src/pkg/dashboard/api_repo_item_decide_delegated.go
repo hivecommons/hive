@@ -1286,6 +1286,16 @@ func (s *Server) gatherDelegatedRecordedPark(repoFull string, number int, head s
 			in.ReviewerRequiresHuman = true
 		}
 	}
+	// The adjudicator's hand-off that still stands for this head: the
+	// decider answers it in the verdict's own terms instead of directing a
+	// worker at the head (hivecommons/hive#28783). Both the GitHub gather
+	// and the board gather come through here with the labels and the head
+	// they know.
+	if in.Kind == delegatedecision.KindPR {
+		if step, confirm, standing := s.delegatedReviewerHandoff(repoFull, number, head, in.Labels); standing {
+			in.ReviewerHandoff, in.ReviewerHandoffStep, in.ReviewerHandoffConfirm = true, step, confirm
+		}
+	}
 	if rec, ok := s.stageStoreOrShared().Get(stagelabels.Key(repoFull, number)); ok && !in.AdoptedByHive {
 		// A fork head the adoption engine declined (and the hive has not
 		// adopted): the ladder must not decide an adoption it cannot take.

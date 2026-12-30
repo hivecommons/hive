@@ -615,7 +615,8 @@ func (s *Server) deliverAdjudicationOnRelease(w http.ResponseWriter, r *http.Req
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return nil, true
 	}
-	ruling := clankerLaneRuling{HeadSHA: head, ListedHead: s.adjudicationListedHead(repo, req.Number), Outcome: verdict.Outcome, Holder: holder}
+	ruling := clankerLaneRuling{HeadSHA: head, ListedHead: s.adjudicationListedHead(repo, req.Number), Outcome: verdict.Outcome, Holder: holder,
+		NextStep: adjudicationVerdictNextStep(verdict.Comment)}
 	pending, unfinished, resumed := s.pendingAdjudicationVerdict(repo, req.Number, head)
 	if resumed {
 		// An earlier verdict on this head has its comment on the pull request
