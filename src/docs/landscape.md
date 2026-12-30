@@ -329,10 +329,6 @@ or hosting layer, not a work-source orchestrator.
 persistent agents on OpenAI infrastructure with the Codex harness. Backend
 or hosting layer; Codex CLI remains a Hive backend.
 
-**[Jules Action](https://github.com/google-labs-code/jules-action)** triggers
-Google's Jules cloud agent from GitHub events. Per-repo orchestrator on
-Actions, like gh-aw; Jules itself is a possible backend.
-
 **[Omnigent](https://github.com/omnigent-ai/omnigent)** (Apache-2.0) is an
 open-source "meta-harness" over Claude Code, Codex, Cursor, Pi and others
 with policy and sandboxing. Registered as a T3 experimental CLI backend (#14094);
@@ -408,7 +404,7 @@ not an assumption that hosted services lack fleets or explicit policy.
 
 ## When to choose what
 
-- **gh-aw or Jules Action**: bounded agent jobs in a repo already on
+- **gh-aw**: bounded agent jobs in a repo already on
   Actions, no standing fleet.
 - **Agent HQ / Copilot coding agent**: the quickest hosted path for GitHub
   issues with no separate policy plane.
