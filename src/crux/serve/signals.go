@@ -25,7 +25,7 @@ func (s *Server) registerSignals(mux *http.ServeMux) {
 // outcome (when the server keeps them), then publish it. The record is
 // written first because it is the proof; the event is only a notification.
 func (s *Server) recordKickOutcome(agent string, o crux.KickOutcome) {
-	wire := api.KickOutcome{Kind: o.Kind, Reason: o.Reason, At: o.At, KickAt: o.KickAt}
+	wire := api.KickOutcome{Kind: o.Kind, Reason: o.Reason, At: o.At, KickAt: o.KickAt, Tail: o.Tail}
 	if s.KickOutcomes != nil {
 		if err := s.KickOutcomes.Save(agent, wire); err != nil {
 			s.Logger.Warn("crux serve: saving kick outcome", "agent", agent, "err", err)
@@ -56,7 +56,7 @@ func (s *Server) handleKickOutcome(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		o := saved.Outcome
 		out.Outcome = &o
-		out.SettledForLastKick = crux.KickOutcome{Kind: o.Kind, Reason: o.Reason, At: o.At, KickAt: o.KickAt}.Settled(out.LastKick)
+		out.SettledForLastKick = crux.KickOutcome{Kind: o.Kind, Reason: o.Reason, At: o.At, KickAt: o.KickAt, Tail: o.Tail}.Settled(out.LastKick)
 	case errors.Is(err, signals.ErrNotFound), errors.Is(err, signals.ErrBadRequest):
 		// No record (or a name no agent can have): only an agent the
 		// runtime holds is answered, with no outcome yet.

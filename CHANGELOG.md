@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.482.1)
+
+### Changed
+
+- The merge-hold label vocabulary now has one owner in `pkg/stagelabels` (`MergeHoldLabels`, `DecisionHoldLabels`, `IsDoNotMerge`), replacing two conflicting `HoldLabels` and hand-copied `do-not-merge` checks, so a label rename is made in one place ([#28607](https://github.com/hivecommons/hive/issues/28607)).
+- The permissions watcher no longer re-walks the entire `/data` volume every 10 seconds: each tick now walks the small credential-critical roots plus one large tree (`.cache`, `.local` and the shared repo clones, rotated round-robin), so a tick costs one tree instead of the whole volume and full coverage of the large trees completes within roots × 10 seconds while the repair latency for shared credentials is unchanged (#28608).
+- The red-team agent now follows its earlier findings through to a fix, pauses new `ioscan` cases while more than five misses are open, and rotates over eleven attack surfaces ([#28614](https://github.com/hivecommons/hive/issues/28614)). Every published miss is tracked in a tested ledger, and a red-team Clanker needs its prompt ConfigMap updated from `src/deploy/clanker-producer/prompts/redteam.md`.
+
+### Fixed
+
+- Fixed three helper programs (`hive-admin-mcp`, `hive-doctor-file` and `hive-quota-publisher`) that would have lost the ability to read gateway API keys from key files on the v7 line, where the shared agent runtime no longer reads key files unless the program supplies a reader.
+
 ## 2026-12-30 (v6.482.0)
 
 ### Added

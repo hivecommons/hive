@@ -105,6 +105,28 @@ func TestDeriveFromModelCoverage(t *testing.T) {
 	}
 }
 
+// Two workflows with the same content are still two workflows: each answers
+// under its own name.
+func TestDeriveForRepoKeepsSameContentApart(t *testing.T) {
+	profiles := map[string]*workflowmodel.Profile{}
+	for _, name := range []string{"one", "two"} {
+		m := hivedefault.Generate()
+		m.Metadata.Name = name
+		p, _, err := workflowmodel.Compile(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		profiles[name] = p
+	}
+	d := stageengine.DeriveForRepo(func(_, repo string) *workflowmodel.Profile { return profiles[repo] }, stageengine.IssueDeriver())
+	for _, name := range []string{"one", "two"} {
+		got := d.Derive(stageengine.Facts{Ref: stageengine.Ref{Repo: name, Kind: stagelabels.IssueItem}, Open: true, Issue: &stageengine.IssueFacts{Bucket: stageengine.BucketActionable}})
+		if got.ModelProfile == nil || got.ModelProfile.Name != name {
+			t.Errorf("repository %s was answered by %+v", name, got.ModelProfile)
+		}
+	}
+}
+
 // DeriveForRepo routes bound repositories through their model and leaves
 // unbound repositories on the built-in deriver, decision for decision.
 func TestDeriveForRepo(t *testing.T) {

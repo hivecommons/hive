@@ -15,6 +15,7 @@ package hivedefault
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -164,7 +165,7 @@ func Generate() *workflowmodel.Model {
 		if d.PR {
 			kinds = append(kinds, workflowmodel.KindPR)
 		}
-		st := workflowmodel.State{ID: id, Label: label(d), Owner: owner(d), Origin: workflowmodel.OriginHiveDefault, Lifecycle: workflowmodel.StateLifecycle{Column: col, Number: d.Number, Kinds: kinds, Replies: replies[d.Number]}}
+		st := workflowmodel.State{ID: id, Label: label(d), Owner: owner(d), Origin: workflowmodel.OriginHiveDefault, Lifecycle: workflowmodel.StateLifecycle{Column: col, Number: d.Number, Kinds: kinds, Replies: slices.Clone(replies[d.Number])}}
 		if d.Dwell > 0 {
 			st.Lifecycle.Waiting = []string{"stalled after " + d.Dwell.String()}
 		}
