@@ -42,7 +42,7 @@ import (
 // The method count is measured on the tree after merging v6 (which carried
 // #28612's bump) into this branch: both bumps land together here.
 //
-// baselineServerMethods was bumped 3,252 → 3,259 and baselineRootGoFiles
+// baselineServerMethods was bumped 3,252 → 3,260 and baselineRootGoFiles
 // 1,038 → 1,039 for clanker_adjudication_recommendation.go (#28737): the
 // adjudicator recommendation route and its helpers read Server state (lane
 // config, claim ledger, stage tracker, forge) like the neighbouring
@@ -50,7 +50,7 @@ import (
 // subpackage move.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3259
+	baselineServerMethods = 3260
 	baselineRootGoFiles   = 1039
 )
 

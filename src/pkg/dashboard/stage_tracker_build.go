@@ -741,7 +741,8 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.RequestedChanges = currentAggregate.RequestedChanges
 		}
 		if currentAggregate != nil && review.SameHeadSHA(currentAggregate.HeadSHA, pr.HeadSHA) {
-			it.headReviewVerdict = string(currentAggregate.Verdict)
+			headReview := recommendationReviewFacts(*currentAggregate)
+			it.headReview = &headReview
 		}
 		it.ReviewActivity = stageTrackerReviewActivity(activityPR, bundle, currentAggregate, dispatchState, status, now)
 		stageTrackerCountPerspectives(it.ReviewActivity, activityPR, bundle, currentAggregate, dispatchState, stageTrackerRepoQualifier(status), expectedPerspectives)
