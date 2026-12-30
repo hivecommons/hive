@@ -602,6 +602,13 @@ func runEvalCycle(
 		ghClient.RecordAPIBudgetSkippedSteps(budgetDecision.SkippedSteps)
 	}()
 
+	// Pause archived repos, and resume unarchived ones, before anything below
+	// lists ActiveRepos. A cached wake lists nothing, so it keeps what the
+	// last reconcile pass saw; so does a cycle with no API budget to spare.
+	if ghClient != nil && cachedSnapshot == nil && source != evalSourceCached && budgetMode != github.APIBudgetCritical {
+		syncArchivedRepos(github.WithRESTCaller(ctx, "hive:archived_repos"), cfg, ghArchivedRepos{ghClient}, logger)
+	}
+
 	// CI pressure signal (#22649), observe only: probed with the optional
 	// steps so a conserving budget sheds its 2 list calls per repo.
 	if ghClient != nil && !budgetDecision.SkipOptional {

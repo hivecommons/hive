@@ -1994,6 +1994,9 @@ type FrontendRepo struct {
 	PausedBy    string `json:"pausedBy,omitempty"`
 	PausedAt    string `json:"pausedAt,omitempty"`
 	PauseReason string `json:"pauseReason,omitempty"`
+	// Archived is set when GitHub reports the repo archived. Such a repo is
+	// also Paused, and there is nothing to resume until it is unarchived.
+	Archived bool `json:"archived,omitempty"`
 	// RedMain is the repo's red-main circuit breaker fact (#13630) and
 	// RedMainLine its card summary: "main red since <time> on <check>; fix:
 	// #N waiting on <who>". Empty while the default branch is green.

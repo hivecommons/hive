@@ -45,6 +45,17 @@ func (c *Client) NoteArchived(repo string) {
 	c.stageArchived.mark(strings.ToLower(owner + "/" + name))
 }
 
+// ForgetArchived drops repo from that cache, for a caller that has just read
+// from repository metadata that it is not archived. Without it an unarchived
+// repo stays skipped until the process restarts.
+func (c *Client) ForgetArchived(repo string) {
+	if c == nil {
+		return
+	}
+	owner, name := c.splitRepo(repo)
+	c.stageArchived.forget(strings.ToLower(owner + "/" + name))
+}
+
 // UpsertIssueMarkerComment implements gfi.Forge: it finds the first comment
 // on repo#number containing marker, edits it to body when body is non-empty
 // and differs, and — only when create is set — posts body when none exists.
