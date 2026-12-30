@@ -1,5 +1,6 @@
 workflow cncf-techdocs-assessment@curated-2026.11.4
 definition b1def4fc6f609d9059037bb04126d20cf2abddb854b9328566139bfb3e11463b
+level L6
 
 # issue
 opened                     none: workflow: not covered: cncf-techdocs-assessment@curated-2026.11.4 has no rule for this issue | labels 

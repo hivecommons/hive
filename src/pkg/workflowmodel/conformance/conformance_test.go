@@ -33,6 +33,16 @@ const (
 	testRepo  = "widgets"
 	issueNo   = 1
 	prNo      = 2
+
+	// transcriptLevel is the ACMM level every transcript's header pins as the
+	// level its script ran under. The engine itself takes no level yet, but
+	// the scripts assume L6: their pull request steps feed the engine a merge
+	// lane's reason, and merge lanes stage pull requests only at L6; below L5
+	// the label writes the transcripts record would not go through either.
+	// The level becomes an input with the evaluator (#28656); until then the
+	// header is the record of the assumption, and the scenarios at the other
+	// levels and for restricted openers (#28679) wait on it.
+	transcriptLevel = "L6"
 )
 
 // registered is every workflow this repository ships: the built-in one, the
@@ -207,7 +217,7 @@ func transcript(t *testing.T, m *workflowmodel.Model) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines := []string{"workflow " + p.Name + "@" + p.Version, "definition " + p.Hash, "", "# issue"}
+	lines := []string{"workflow " + p.Name + "@" + p.Version, "definition " + p.Hash, "level " + transcriptLevel, "", "# issue"}
 	lines = append(lines, play(t, p, stagelabels.IssueItem, issueNo, stagelabels.RoleTrusted, issueScript)...)
 	for _, role := range []stagelabels.Role{stagelabels.RoleTrusted, stagelabels.RoleNewcomer} {
 		lines = append(lines, "", "# pull request, author role "+role.Label())

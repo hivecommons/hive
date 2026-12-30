@@ -42,7 +42,12 @@ does. A model that changes either is a workflow of its own: its agent grants han
   hash of what each built-in review perspective is told to look for.
 - `src/pkg/workflowmodel/conformance` runs every shipped workflow through the engine, from a filed
   issue to a merged pull request, and compares each with its own transcript. An engine change that
-  moves a workflow fails the test that carries that workflow's name.
+  moves a workflow fails the test that carries that workflow's name. Each transcript's header names
+  the ACMM level its script ran under, L6 today: the scripts feed the engine a merge lane's reason,
+  and merge lanes stage pull requests only at L6. The level becomes a test input with the evaluator
+  ([#28656](https://github.com/hivecommons/hive/issues/28656)), which is what scenarios at the other
+  levels and for restricted openers
+  ([#28679](https://github.com/hivecommons/hive/issues/28679)) wait on.
 - `src/cmd/hive/workflow_isolation_test.go` edits one workflow and checks that hive-default stays
   byte for byte the same, and the other way round. It also runs two repositories on two workflows
   through one engine, and a broken workflow next to hive-default.
@@ -58,3 +63,28 @@ HIVE_UPDATE_GOLDEN=1 go test ./pkg/workflowmodel/hivedefault/ ./pkg/workflowmode
 
 Review the diff of every golden file: each one is a workflow whose repositories will behave
 differently.
+
+## What CI refuses
+
+`.github/workflow-boundary.json` lists the engine's files and each workflow's own. The required
+`changelog-fragment-guard` check compares a pull request with it and fails when the pull request:
+
+- changes one workflow's files together with the engine's or another workflow's;
+- changes or removes a golden file, which is a workflow's pinned behaviour.
+
+If that is what the pull request is for, name each workflow it changes in a commit trailer:
+
+```text
+Workflow-Change: hive-default
+```
+
+An engine change that moves no workflow needs no trailer. A new workflow needs an entry in the
+manifest. The trailer makes the change visible; it does not approve it. An engine change
+that leaves every golden file alone merges like any other. Code owners are asked to review a change
+to a golden file. To make a hive leave it for a person on every merge path, add the two golden
+folders, `src/pkg/workflowmodel/conformance/testdata/**` and
+`src/pkg/workflowmodel/hivedefault/testdata/**`, to the repository's list under
+[`auto_merge.human_merge_paths`](../operator-reference/README.md).
+
+This protects what the golden files hold: stages, labels and hand-outs, at ACMM level 6. Merging,
+reviews and worker lanes are not covered until scenarios for them exist.
