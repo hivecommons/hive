@@ -522,14 +522,34 @@ curl --request POST https://hive.example.com/api/task-workflows/regression/runs/
 # => 202 {"ok":true,"run_id":"r-...","resumed_from":"<run-id>","status":"running"}
 ```
 
-Steps that succeeded are carried over, marked `reused`, with the original result, so
-`{{steps.X.result}}` in later prompts is identical to the first run and the step does not run
-again (a 20 minute install is not repeated). The failed step, the steps skipped or cancelled
-behind it and every `run: always` step start again with fresh attempts. A step is reused only
-when everything it depends on is reused too. Resume uses the original run's params and spec, and
-is refused with `409` when the run is still active or succeeded, or when the workflow was saved
-again since the run (start a new run instead, because reused results belong to the old spec). It
-needs the merger or owner role and counts against the workflow's `max_active_runs`.
+Called without a body, resume uses the original run's params and spec (a body may correct the
+params; see below). Steps that succeeded are
+carried over, marked `reused`, with the original result, so `{{steps.X.result}}` in later prompts
+is identical to the first run and the step does not run again (a 20 minute install is not
+repeated). The failed step, the steps skipped or cancelled behind it and every `run: always` step
+start again with fresh attempts. A step is reused only when everything it depends on is reused
+too. Resume is refused with `409` when the run is still active or succeeded, or when the workflow
+was saved again since the run (start a new run instead, because reused results belong to the old
+spec). It needs the merger or owner role and counts against the workflow's `max_active_runs`.
+
+A run that failed on a bad input does not have to be resumed with the very params that caused
+the failure: an owner may post a `params` object whose values replace the previous run's by
+name, and the merged set is validated against `spec.params` exactly as a start's is (an unknown
+or out-of-constraint param is refused with `400`, naming the param):
+
+```bash
+curl --request POST https://hive.example.com/api/task-workflows/regression/runs/<run-id>/resume \
+  --header "Authorization: Bearer $HIVE_TOKEN" --header 'Content-Type: application/json' \
+  --data '{"params":{"build":"1.4.2-rc2"}}'
+# => 202 {"ok":true,"run_id":"r-...","resumed_from":"<run-id>","status":"running"}
+```
+
+Resuming with params needs the owner role, like starting a run with params; a merger resumes on
+the previous run's inputs. A succeeded step whose prompt reads a changed param is not reused —
+its result was produced under the old value — so it and everything downstream of it run again,
+while succeeded steps that read no changed input keep their results. The previous run, its
+attempts and its kick logs stay unchanged. On the run page, owners get a **Retry with modified
+inputs** form prefilled with the values the failed attempt ran with.
 
 ## Starting runs
 
@@ -586,10 +606,10 @@ still apply.
 - **Run page**: the steps laid out by stage (stage 1 has the steps with no dependencies, each
   later stage the steps whose dependencies are all in earlier ones), each coloured by state;
   every attempt with its agent (linked to that agent's kicks), status, duration, failure reason
-  and result, and **Kick log** for the redacted record of that kick. **Cancel run**, **Re-run**
-  and **Approve** on held steps; resume is `POST .../runs/{run}/resume` until the page gets a
-  **Resume** button. An active run refreshes itself every few seconds; secret-shaped
-  text in results and reasons is masked.
+  and result, and **Kick log** for the redacted record of that kick. **Cancel run**, **Re-run**,
+  **Resume** and **Approve** on held steps; on a failed or cancelled run, owners also get the
+  **Retry with modified inputs** form described above. An active run refreshes itself every few
+  seconds; secret-shaped text in results and reasons is masked.
 - **Settings**: every `workflow.tasks` knob, listed in
   [the user guide](../task-workflows.md#settings).
 

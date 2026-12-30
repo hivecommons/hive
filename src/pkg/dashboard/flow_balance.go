@@ -2,13 +2,18 @@ package dashboard
 
 import (
 	"fmt"
+	"math"
 	"net/http"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
 )
 
 // The deterministic auto-balancer (hivecommons/hive#22459). The rules and the
@@ -111,7 +116,10 @@ func (s *Server) reconcileFlowBalance(status *StatusPayload) {
 		return
 	}
 	gov := s.deps.Config.Governor
-	if !gov.FlowBalanceEnabled() {
+	if !gov.FlowBalanceEnabled() || gov.FlowBalance.Targets.Any() {
+		// An owner who set a target takes the Flow panel's advice. Two
+		// advisers with different rules would contradict each other.
+		s.flowBalance.settle("")
 		s.ClearSystemAlert(flowBalanceAlertID)
 		return
 	}
@@ -359,4 +367,410 @@ func suggestionActors(s *autobalance.Suggestion) string {
 		names = append(names, c.Agent)
 	}
 	return strings.Join(names, ",")
+}
+
+// The Flow panel (hivecommons/hive#28692): what the hive produces, works on
+// and merges, against the targets the owner set. The rules are
+// autobalance.AdviseFlow; this only reads the board for them.
+
+// flowRecentWindow is the panel's "just now" merge count.
+const flowRecentWindow = 20 * time.Minute
+
+// StageTrackerFlowControl is flow.control on /api/stage-tracker. The open
+// issues and pull requests, and the lines for issues opened and for merges,
+// are elsewhere on the payload and not repeated.
+type StageTrackerFlowControl struct {
+	// Enabled is false when the owner switched the advice off; Advice is then
+	// absent.
+	Enabled bool `json:"enabled"`
+	// Say is the one sentence at the top of the panel, given either way.
+	Say autobalance.FlowSentence `json:"say"`
+	// Targets are the ones the owner set, InForce those with the defaults for
+	// the rest.
+	Targets config.FlowTargetsConfig `json:"targets"`
+	InForce config.FlowTargetsConfig `json:"targets_in_force"`
+
+	ByProducers int `json:"by_producers"` // issues opened in the last hour
+	ByPeople    int `json:"by_people"`
+	ByUnknown   int `json:"by_unknown"`
+
+	Stages autobalance.FlowStages `json:"stages"`
+	// NotMoving is the work that is finished or nearly finished and does not
+	// move, by reason, counted from the same rows as Stages
+	// (hivecommons/hive#28745). A reason with 0 is not shown.
+	NotMoving autobalance.FlowNotMoving `json:"not_moving"`
+	// OpenSeries is the open items sampled over the last day, oldest first.
+	OpenSeries []float64 `json:"open_series,omitempty"`
+
+	MergedRecent  int `json:"merged_recent"`
+	RecentMinutes int `json:"recent_minutes"`
+	MergedHour    int `json:"merged_hour"`
+	// MergedAverage is merges per hour since AverageSince, the start the owner
+	// picked, or over the last 24 hours when that is absent. The default start
+	// is not sent: it moves with the clock, and a payload that differs on
+	// every build is never answered 304.
+	MergedAverage float64    `json:"merged_average"`
+	AverageSince  *time.Time `json:"average_since,omitempty"`
+
+	Advice *autobalance.FlowAdvice `json:"advice,omitempty"`
+}
+
+// flowControl reads the board and asks the rules.
+func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, samples []flowMovingSample, now time.Time) *StageTrackerFlowControl {
+	cfg := s.deps.Config
+	gov := cfg.Governor
+	targets := gov.FlowTargets()
+	since := gov.FlowAverageStart(now)
+	merged := func(from time.Time) int { return len(s.mergedLedger().Since(from, now)) }
+	out := &StageTrackerFlowControl{
+		Enabled: gov.FlowBalanceEnabled(), Targets: gov.FlowBalance.Targets, InForce: targets,
+		Stages:       flowStages(resp),
+		NotMoving:    flowNotMoving(resp, now),
+		MergedRecent: merged(now.Add(-flowRecentWindow)), RecentMinutes: int(flowRecentWindow / time.Minute), MergedHour: merged(now.Add(-time.Hour)),
+	}
+	if at := gov.FlowBalance.AverageSince; at != nil && since.Equal(*at) {
+		out.AverageSince = &since
+	}
+	// Less than an hour counts as an hour, so the first merge after a new
+	// start does not read as a rate of dozens.
+	out.MergedAverage = math.Round(float64(merged(since))/math.Max(now.Sub(since).Hours(), 1)*10) / 10
+	out.ByProducers, out.ByPeople, out.ByUnknown = s.flowHistory().OpenedBy(now.Add(-time.Hour), now)
+	cadences, singleMode := flowCadences(cfg, status.Governor.Mode, now)
+	r := autobalance.FlowReadings{
+		Now: now, StartedAt: s.startedAt, Restoring: !resp.freshness.restoredAt.IsZero(), Stale: resp.OpenCountsStaleReason != "",
+		Drain: gov.ProducerDrainActive(now), BaseRed: flowBaseRed(cfg, status),
+		MergedLastHour: out.MergedHour, Open: resp.OpenIssues + resp.OpenPRs, ByProducers: out.ByProducers, ByPeople: out.ByPeople,
+		Stages: out.Stages, NotMoving: out.NotMoving, LastChange: s.flowLastCadenceChange(now), Cadences: cadences, NoSingleMode: !singleMode,
+	}
+	for _, sample := range samples {
+		if sample.Open == nil {
+			continue
+		}
+		out.OpenSeries = append(out.OpenSeries, float64(*sample.Open))
+		// The newest sample at least an hour old is the one to compare with.
+		if !sample.At.After(now.Add(-time.Hour)) {
+			r.OpenHourAgo, r.PersonHourAgo = sample.Open, sample.Person
+		}
+	}
+	want := autobalance.FlowTargets{
+		MergesMin: targets.MergesPerHourMin, MergesMax: targets.MergesPerHourMax,
+		OpenMax: targets.OpenItemsMax, PersonMax: targets.WaitingForPersonMax,
+	}
+	out.Say = autobalance.SayFlow(r, want, out.Enabled)
+	if out.Enabled {
+		advice := autobalance.AdviseFlow(r, want)
+		out.Advice = &advice
+	}
+	return out
+}
+
+// flowStages counts the board's rows by stage: the rows the health line
+// counts, each once. A row that waits for a person or is stuck is counted
+// there whatever its column, and a held row nowhere.
+func flowStages(resp *StageTrackerResponse) autobalance.FlowStages {
+	var out autobalance.FlowStages
+	for _, i := range stageTrackerRowIndices(resp.Items) {
+		row := resp.Items[i].Simple
+		if row == nil {
+			continue
+		}
+		state := askpolicy.StateMoving
+		if row.Outcome != nil {
+			state = askpolicy.State(row.Outcome.State)
+		}
+		switch {
+		case row.Checking:
+			out.Checking++
+		case state == askpolicy.StateAsks || state == askpolicy.StateOwnerWait || state == askpolicy.StateParked:
+			out.Person++
+		case state == askpolicy.StateStuck:
+			out.Stuck++
+		case state == askpolicy.StateOutsideWait:
+			out.Outside++
+		case state == askpolicy.StateHeld || state == askpolicy.StateDone:
+		case row.Stage == simpleStageActionable:
+			out.Ready++
+		case row.Stage == simpleStageClaimed || row.Stage == simpleStagePR:
+			out.Working++
+		case row.Stage == simpleStageCI:
+			out.CI++
+		case row.Stage == simpleStageReview:
+			out.Review++
+		case row.Stage == simpleStageMerge:
+			out.Merging++
+		}
+	}
+	return out
+}
+
+// flowNotMovingRefs caps the rows one reason names, so a payload stays small
+// and the activity monitor's search stays within what one line reads.
+const flowNotMovingRefs = 50
+
+// flowNotMoving counts, from the rows of the stage tracker's own answer, the
+// work that is finished or nearly finished and does not move, by reason
+// (hivecommons/hive#28745). No second rule: a row counts once, under the
+// first reason that fits, in the order of the issue's table, and the refs it
+// names are the rows the number is made of. Rows on hold are paused on
+// purpose and rows still being checked state nothing the panel may rely on,
+// so neither counts.
+func flowNotMoving(resp *StageTrackerResponse, now time.Time) autobalance.FlowNotMoving {
+	var out autobalance.FlowNotMoving
+	count := func(reason string, it StageTrackerItem) {
+		switch reason {
+		case autobalance.FlowNotMovingReadyNotMerging:
+			out.ReadyNotMerging++
+			if age := flowReadySince(it, now); age > out.OldestReady {
+				out.OldestReady = age
+			}
+		case autobalance.FlowNotMovingAICreditLine:
+			out.AICreditLine++
+		case autobalance.FlowNotMovingFailedChecks:
+			out.FailedChecks++
+		case autobalance.FlowNotMovingConflicts:
+			out.Conflicts++
+		case autobalance.FlowNotMovingDuplicates:
+			out.Duplicates++
+		case autobalance.FlowNotMovingDisconnected:
+			out.Disconnected++
+		default:
+			return
+		}
+		if out.Refs == nil {
+			out.Refs = map[string][]string{}
+		}
+		if len(out.Refs[reason]) < flowNotMovingRefs {
+			out.Refs[reason] = append(out.Refs[reason], it.Repo+"#"+strconv.Itoa(it.Number))
+		}
+	}
+	for _, i := range stageTrackerRowIndices(resp.Items) {
+		it, row := &resp.Items[i], resp.Items[i].Simple
+		if row == nil || row.Checking {
+			continue
+		}
+		state := askpolicy.StateMoving
+		if row.Outcome != nil {
+			state = askpolicy.State(row.Outcome.State)
+		}
+		if state == askpolicy.StateHeld || state == askpolicy.StateDone {
+			continue
+		}
+		// The hive's own verdict is ready: the one rule's next step is the
+		// merge itself, and the change has been open past the wait. Not read
+		// from labels: lgtm and approved are one setup's way to merge.
+		if row.Outcome != nil && row.Outcome.Step == string(askpolicy.StepMerge) && flowReadySince(*it, now) >= autobalance.FlowReadyWait {
+			count(autobalance.FlowNotMovingReadyNotMerging, *it)
+			continue
+		}
+		// A commit credits an AI tool: a check only a message rewrite clears
+		// fails (MessageRewriteCheck — the squash sign-off check, or the
+		// sibling repositories' shared check name), and the fix lane rewrites
+		// the messages.
+		if it.Kind == "pr" && it.CIActivity != nil && github.MessageRewriteCheck(it.CIActivity.ChecksFailing) != "" {
+			count(autobalance.FlowNotMovingAICreditLine, *it)
+			continue
+		}
+		// A check fails on the head: the hive re-runs a flaky one, up to its
+		// limit, and the fix lane takes the rest.
+		if it.Kind == "pr" && it.CIActivity != nil && len(it.CIActivity.ChecksFailing) > 0 {
+			count(autobalance.FlowNotMovingFailedChecks, *it)
+			continue
+		}
+		// The head conflicts with, or is behind, its base: the update path
+		// rebases it, up to its limit.
+		if it.ConflictsWithBase {
+			count(autobalance.FlowNotMovingConflicts, *it)
+			continue
+		}
+		// Two changes for one issue: the merge queue kept both, and a person
+		// closes one.
+		if it.MergeGate != nil && it.MergeGate.DuplicateOf > 0 {
+			count(autobalance.FlowNotMovingDuplicates, *it)
+			continue
+		}
+		// Parked after workers left it without a pull request: the loop guard
+		// spent the issue's turns and asked the owner (simpleKeepUnmoved). A
+		// disconnect must not count as a failed attempt
+		// (hivecommons/hive#28632), so a number here says that rule or the
+		// park beneath it needs a look.
+		if it.Kind == "issue" && it.workerUnmoved {
+			count(autobalance.FlowNotMovingDisconnected, *it)
+		}
+	}
+	return out
+}
+
+// flowReadySince is how long a change the hive's own verdict calls ready has
+// been open: since it entered the stage it stands in, or since it was opened
+// when that is not known. 0 when neither is readable.
+func flowReadySince(it StageTrackerItem, now time.Time) time.Duration {
+	at := it.StageSince
+	if at == nil {
+		at = it.CreatedAt
+	}
+	if at == nil || at.After(now) {
+		return 0
+	}
+	return now.Sub(*at)
+}
+
+// flowBaseRed reports whether the primary repository's base branch is red: an
+// open pull request there fails only on checks the base fails too. Another
+// repository's red base stops its own merges, not the hive's flow. With no
+// primary repository named, only a hive that watches one has an answer.
+func flowBaseRed(cfg *config.Config, status *StatusPayload) bool {
+	if cfg.Project.PrimaryRepo == "" && len(status.Repos) != 1 {
+		return false
+	}
+	for _, repo := range status.Repos {
+		if cfg.Project.PrimaryRepo != "" && !sameRepoSpelling(overviewRepoName(repo), cfg.Project.PrimaryRepo) {
+			continue
+		}
+		for _, fp := range frontendRepoPRs(repo, false) {
+			if fp.pr.AllFailuresBaseRed() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// flowCadenceActions are the audit actions that move a producer's cadence.
+var flowCadenceActions = []string{"config_agent_cadences", "flow_balance_apply", "producer_hold", "producer_release"}
+
+// flowCadenceReadEvery spaces the reads of the audit files: the board is built
+// several times a minute.
+const flowCadenceReadEvery = time.Minute
+
+// flowLastCadenceChange is when a cadence last changed within the cool-down,
+// by hand or by a suggestion; zero when none did. The audit files are the
+// record: the log in memory keeps its last few hundred entries only, less than
+// an hour's on a busy hive. It is read too, for a change made since the files
+// were.
+func (s *Server) flowLastCadenceChange(now time.Time) time.Time {
+	if s.audit == nil {
+		return time.Time{}
+	}
+	since := now.Add(-autobalance.FlowCooldown)
+	latest := func(last time.Time, read func(action string) []AuditEntry) time.Time {
+		for _, action := range flowCadenceActions {
+			for _, e := range read(action) {
+				if at, err := time.Parse(time.RFC3339, e.Timestamp); err == nil && at.After(last) {
+					last = at
+				}
+			}
+		}
+		return last
+	}
+	f := &s.flow
+	f.cadenceMu.Lock()
+	defer f.cadenceMu.Unlock()
+	if age := now.Sub(f.cadenceReadAt); age < 0 || age >= flowCadenceReadEvery {
+		f.cadenceReadAt = now
+		f.cadenceChanged = latest(f.cadenceChanged, func(action string) []AuditEntry { return s.audit.ActionsWithPrefixSince(since, action, "") })
+	}
+	f.cadenceChanged = latest(f.cadenceChanged, func(action string) []AuditEntry { return s.audit.RecentWithPrefixSince(since, action) })
+	if f.cadenceChanged.Before(since) {
+		return time.Time{}
+	}
+	return f.cadenceChanged
+}
+
+// flowCadences lists the producers with the cadence each has in the governor
+// mode in force, and whether one mode is in force at all. None when modes are
+// resolved per repository: there is then no one mode to move.
+func flowCadences(cfg *config.Config, mode string, now time.Time) ([]autobalance.FlowCadence, bool) {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if _, ok := cfg.Governor.Modes[mode]; !ok || cfg.Governor.CadenceScopeMode() == config.CadenceScopePerRepo {
+		return nil, false
+	}
+	var out []autobalance.FlowCadence
+	for agent := range governorCadenceMap(cfg.Governor) {
+		if ac, ok := cfg.Agents[agent]; ok && (!ac.Enabled || ac.OnDemand) || !drainHoldsAgent(cfg, agent) {
+			continue
+		}
+		c, ok := config.ResolveModeCadence(cfg.Governor.Modes, mode, agent, cfg.BaseAgentName(agent))
+		if !ok {
+			continue
+		}
+		p := autobalance.FlowCadence{Agent: agent, Mode: mode, Cadence: c.String()}
+		if c.Mode() == config.CadenceModeInterval {
+			p.Every, _ = c.Period(now)
+		}
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Agent < out[j].Agent })
+	return out, true
+}
+
+// handleFlowBalanceSettingsPut stores what the Flow panel's controls set:
+// governor.flow_balance.enabled, governor.flow_balance.average_since and
+// governor.flow_balance.targets.merges_per_hour_min,
+// governor.flow_balance.targets.merges_per_hour_max,
+// governor.flow_balance.targets.open_items_max and
+// governor.flow_balance.targets.waiting_for_person_max. A key that is absent
+// is left alone; targets are replaced as a block; an empty average_since goes
+// back to the default window.
+func (s *Server) handleFlowBalanceSettingsPut(w http.ResponseWriter, r *http.Request) {
+	if !requireOwnerRole(w, r) {
+		return
+	}
+	if s.deps == nil || s.deps.Config == nil {
+		jsonError(w, "config unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	var body struct {
+		Enabled      *bool                     `json:"enabled"`
+		Targets      *config.FlowTargetsConfig `json:"targets"`
+		AverageSince *string                   `json:"average_since"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		jsonError(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	s.agentConfigMu.Lock()
+	defer s.agentConfigMu.Unlock()
+	fb := &s.deps.Config.Governor.FlowBalance
+	next, detail := *fb, []string{"section", "flow_balance"}
+	if body.Enabled != nil {
+		next.Enabled = body.Enabled
+		detail = append(detail, "enabled", fmt.Sprintf("%t", *body.Enabled))
+	}
+	if body.Targets != nil {
+		if err := body.Targets.Validate(); err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		detail = append(detail, "targets", auditChange(flowTargetsText(fb.Targets), flowTargetsText(*body.Targets)))
+		next.Targets = *body.Targets
+	}
+	if body.AverageSince != nil {
+		next.AverageSince = nil
+		if raw := strings.TrimSpace(*body.AverageSince); raw != "" {
+			at, err := time.Parse(time.RFC3339, raw)
+			if err != nil || at.After(time.Now()) || time.Since(at) > config.FlowAverageMaxAge {
+				jsonError(w, "average_since must be a time in the last 90 days, such as 2026-12-30T14:00:00Z", http.StatusBadRequest)
+				return
+			}
+			at = at.UTC()
+			next.AverageSince = &at
+		}
+		detail = append(detail, "average_since", strings.TrimSpace(*body.AverageSince))
+	}
+	prev := *fb
+	*fb = next
+	if status, err := s.saveConfigStrict(); err != nil {
+		*fb = prev
+		s.logger.Error("failed to persist config after flow targets update", "error", err)
+		jsonError(w, "flow settings not saved: "+err.Error(), status)
+		return
+	}
+	s.auditFromRequest(r, "config_flow_balance", auditDetail(detail...), "")
+	s.refreshAndPersist()
+	jsonResponse(w, map[string]any{"ok": true, "enabled": s.deps.Config.Governor.FlowBalanceEnabled(), "targets": fb.Targets, "average_since": fb.AverageSince})
+}
+
+// flowTargetsText is the targets in one audit value, 0 for one not set.
+func flowTargetsText(t config.FlowTargetsConfig) string {
+	return fmt.Sprintf("merges %d to %d per hour; open %d; waiting for a person %d", t.MergesPerHourMin, t.MergesPerHourMax, t.OpenItemsMax, t.WaitingForPersonMax)
 }

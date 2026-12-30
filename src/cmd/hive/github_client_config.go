@@ -302,6 +302,11 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	client.SetSupersededAutoClosePolicy(func(repo string) (bool, int) {
 		return b.cfg.Governor.AutoCloseSupersededEnabled(), b.cfg.EffectiveACMMLevelForRepo(repo)
 	})
+	// A repository held below the hive's ACMM level also limits who may file
+	// or edit issues there (hivecommons/hive#28677).
+	client.SetIssueRepoGate(func(agent, repo, kind string) error {
+		return b.cfg.IssueRepoPolicyRefusal(agent, repo, kind)
+	})
 	// Relay provenance for the clanker-requested PR parking (#10781). The
 	// ledger is read per call because the client can be configured before
 	// it is built.
@@ -479,8 +484,10 @@ func (b *boot) prRepoPolicyGate(agentName, repo string) error {
 }
 
 // selfAuthorizationHoldEnabled reports whether the self-authorization hold
-// applies to repo at the hive's current ACMM level. Shared by the client hook
-// and the self-authored auto-merge sweep so the two cannot disagree.
+// applies to repo at the ACMM level in force for the repository: the hive's
+// current level, which the repository's own acmm_level policy can only lower
+// (#28676). Shared by the client hook and the self-authored auto-merge sweep
+// so the two cannot disagree.
 func (b *boot) selfAuthorizationHoldEnabled(repo string) bool {
 	level := b.agentMgr.GetACMMLevel()
 	return b.cfg.SelfAuthorizationHoldEnabledForRepoAtLevel(repo, level)

@@ -578,7 +578,7 @@ func sentinelTrustedAuthorFunc(cfg *config.Config, ghClient *github.Client) func
 
 // mergeEligiblePath is a var (not a const) only so tests can point
 // mergeTargetEligible at a temp file; production never reassigns it.
-var mergeEligiblePath = "/var/run/hive-metrics/merge-eligible.json"
+var mergeEligiblePath = scheduler.MergeEligiblePath
 
 // acmmHoldGatedMinLevel / acmmHoldGatedMaxLevel bracket the ACMM levels whose
 // merge policy is "hold-gated" — every agent-opened PR gets the ready-for-review
@@ -809,6 +809,12 @@ func relayLaneRefusal(ctx context.Context, pr github.PullRequest, fullRepo strin
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	refusal, err := gate(ctx, fullRepo, pr.Number, pr.HeadSHA)
+	var hold *github.TrainHoldError
+	if errors.As(err, &hold) {
+		// Ready, and only waiting for the open merge train: it stays listed,
+		// and the relay keeps a request for it queued until the train is done.
+		return ""
+	}
 	if err != nil {
 		logger.Warn("merge-eligible lane gate could not evaluate PR; leaving it listed", "repo", fullRepo, "number", pr.Number, "error", err)
 		return ""
@@ -1368,7 +1374,7 @@ func handMergeVerdict(v github.MergeVerdict, repoAutoMergeOff bool) github.Merge
 
 // repoAutoMergeOffReason is the verdict reason for a PR that passes every
 // gate in a repo whose auto-merge switch is off.
-const repoAutoMergeOffReason = "auto-merge is off for this repo (its auto-merge setting, or the hive is below ACMM L6) — a person merges it"
+const repoAutoMergeOffReason = "auto-merge is off for this repo (its auto-merge setting, or the repo's level in force is below ACMM L6) — a person merges it"
 
 // reviewChangesRequestedReason is the review gate's verdict reason for a head
 // reviewChangesRequestedHead reports.

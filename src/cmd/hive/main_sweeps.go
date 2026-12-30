@@ -830,7 +830,7 @@ func deliverReEngagement(
 	if kicker == nil {
 		return false
 	}
-	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.ACMMLevelOrZero(), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
+	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.EffectiveACMMLevelForRepo(o.Repo), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
 	kick := redPRFixKickFor(o, fixer != redPRFixOwner(o.Agent), cfg.AgentPushBlocked(redPRFixOwner(o.Agent)), held)
 	if err := kicker.Kick(fixer, kick); err != nil {
 		if logger != nil {
@@ -885,7 +885,7 @@ func deliverDiagnosedFix(
 	if fixer == "" {
 		return
 	}
-	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.ACMMLevelOrZero(), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
+	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.EffectiveACMMLevelForRepo(o.Repo), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
 	kick := redPRFixKickFor(o, fixer != redPRFixOwner(o.Agent), cfg.AgentPushBlocked(redPRFixOwner(o.Agent)), held) +
 		diagnosedFixKickSection(note)
 	if err := kicker.Kick(fixer, kick); err != nil {
@@ -1569,7 +1569,7 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 	}
 	if cfg != nil {
 		opts.QueueOnApproveAndUnhold = func(repo string) bool {
-			return cfg.AutoMerge.QueueOnApproveAndUnholdAllowed(repo, cfg.ACMMLevel)
+			return cfg.AutoMerge.QueueOnApproveAndUnholdAllowed(repo, repoLevelPtr(cfg, repo))
 		}
 		opts.RepoOnGitHub = func(repo string) bool { return cfg.RepoOnGitHub(repo) }
 		opts.RequireCurrentBaseStrict = func(repo string) bool { return cfg.AutoMerge.RequireCurrentBaseStrictFor(repo) }
@@ -2497,7 +2497,7 @@ func labelApprovalPolicyResolver(cfg *config.Config) func(repo string) (github.L
 }
 
 var (
-	ciFailingPath      = "/var/run/hive-metrics/ci-failing.json"
+	ciFailingPath      = scheduler.CIFailingPath
 	intentVerdictsPath = "/var/run/hive-metrics/intent-verdicts.json"
 )
 
@@ -2957,7 +2957,7 @@ func installReviewRelaySettings(client *github.Client, cfg *config.Config, logge
 func installReviewVerdictSettings(client *github.Client, cfg *config.Config, logger *slog.Logger) {
 	client.SetPerspectives(reviewPerspectiveSet(cfg, logger))
 	client.SetReviewerAgentFunc(func(agent string) bool {
-		return review.ReviewCapable(reviewAgentCapability(cfg, agent), review.ReviewerAgentSet(cfg.Review.ReviewerAgents))
+		return review.ReviewsOrAdjudicates(reviewAgentCapability(cfg, agent), review.ReviewerAgentSet(cfg.Review.ReviewerAgents))
 	})
 	client.SetAgentBaseFunc(func(agent string) string {
 		return reviewAuthorBase(cfg, agent)
@@ -4642,4 +4642,14 @@ func issueReleaseVersionSource(cfg *config.Config) func(repo string) string {
 		}
 		return cfg.RepoReleaseVersionSource(repo)
 	}
+}
+
+// repoLevelPtr is the level in force for repo as the pointer form
+// QueueOnApproveAndUnholdAllowed takes; nil when the hive has no level.
+func repoLevelPtr(cfg *config.Config, repo string) *int {
+	if cfg == nil || cfg.ACMMLevel == nil {
+		return nil
+	}
+	l := cfg.EffectiveACMMLevelForRepo(repo)
+	return &l
 }

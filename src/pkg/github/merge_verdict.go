@@ -63,21 +63,21 @@ type MergeVerdict struct {
 	Tier   string            `json:"tier,omitempty"`
 	// HandMerge marks a PR that passes every per-PR gate but sits in a repo
 	// whose auto-merge switch is off (config.RepoAutoMergeEnabled: an owner
-	// override, or a hive below ACMM L6). No Hive sweep merges there, so the
-	// verdict is outstanding rather than eligible and only a person can land
-	// it — the dashboard's your-turn decision reads this flag. It also marks
-	// a PR that passes every per-PR gate in a repo whose auto-merge is on
-	// but whose merge relay the contributor lane refuses for a reason no Hive
-	// lane will clear (a trust or admission reason, or the lane switched off
-	// or scoped to other repos): no Hive lane merges it either. And it marks
-	// a PR the base only merges through GitHub's merge queue, or one the
-	// human-merge rule keeps for a person (a human-merge label, the
-	// human-merge-path label, or a breaking-change title); those two also
-	// leave the eligible bucket, so merge-eligible.json does not list them.
-	// In a repo whose auto-merge is off it also marks a verdict that is
-	// outstanding for a Hive-side gate, unknown because GitHub's
-	// mergeability was not read, or blocked only because CI is still pending:
-	// no sweep merges there either way.
+	// override, or the repo's level in force below ACMM L6). No Hive sweep
+	// merges there, so the verdict is outstanding rather than eligible and
+	// only a person can land it — the dashboard's your-turn decision reads
+	// this flag. It also marks a PR that passes every per-PR gate in a repo
+	// whose auto-merge is on but whose merge relay the contributor lane
+	// refuses for a reason no Hive lane will clear (a trust or admission
+	// reason, or the lane switched off or scoped to other repos): no Hive
+	// lane merges it either. And it marks a PR the base only merges through
+	// GitHub's merge queue, or one the human-merge rule keeps for a person
+	// (a human-merge label, the human-merge-path label, or a breaking-change
+	// title); those two also leave the eligible bucket, so merge-eligible.json
+	// does not list them. In a repo whose auto-merge is
+	// off it also marks a verdict that is outstanding for a Hive-side gate,
+	// unknown because GitHub's mergeability was not read, or blocked only
+	// because CI is still pending: no sweep merges there either way.
 	// Only the dashboard reads the flag itself.
 	HandMerge bool `json:"hand_merge,omitempty"`
 	// ReviewChangesRequested marks a verdict for a PR whose current head the

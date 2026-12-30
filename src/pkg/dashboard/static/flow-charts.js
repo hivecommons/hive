@@ -57,7 +57,7 @@
     var step = (width - 2 * SIDE_PX - NODE_PX) / Math.max(1, columns - 1);
     var rows = chart.columns.map(function (_, c) {
       var y = 0, col = nodesOf(chart, c, m).map(function (n) {
-        var h = m.size[n.id] * scale, slot = Math.max(h, ROW_PX), row = { node: n, h: h, y: y + (slot - h) / 2, mid: y + slot / 2 };
+        var h = m.size[n.id] * scale, slot = Math.max(h, ROW_PX), row = { node: n, h: h, y: y + (slot - h) / 2, mid: y + slot / 2, tile: slot + GAP_PX };
         y += slot + GAP_PX;
         return row;
       });
@@ -67,7 +67,7 @@
     rows.forEach(function (col, c) {
       col.rows.forEach(function (row) {
         var top = HEAD_PX + (height - col.height) / 2;
-        at[row.node.id] = { x: SIDE_PX + step * c, y: top + row.y, mid: top + row.mid, h: row.h, node: row.node, column: c, out: 0, into: 0 };
+        at[row.node.id] = { x: SIDE_PX + step * c, y: top + row.y, mid: top + row.mid, h: row.h, tile: row.tile, node: row.node, column: c, out: 0, into: 0 };
       });
     });
     var by = function (key) { return function (a, b) { return at[a[key]].column - at[b[key]].column || at[a[key]].y - at[b[key]].y; }; };
@@ -87,7 +87,7 @@
       var n = at[id], first = !n.column, part = through ? m.part[id] || 0 : m.size[id], dim = !!through && !part;
       var count = through && id !== through ? number(part) + ' of ' + number(m.size[id]) : number(m.size[id]);
       svg += '<g class="wtw-band' + (dim ? ' wtw-dim' : '') + '" data-flow-node="' + esc(id) + '" role="button" tabindex="0" aria-pressed="' + (id === through) + '" aria-label="' + esc(n.node.label + ': ' + units(chart, m.size[id]) + ', ' + share(m.size[id], m.total)) + '">' +
-        '<rect class="wtw-hit" x="' + r2(first ? 0 : n.x) + '" y="' + r2(n.mid - Math.max(n.h, ROW_PX) / 2) + '" width="' + r2(first ? SIDE_PX + NODE_PX : Math.min(SIDE_PX, step || SIDE_PX)) + '" height="' + r2(Math.max(n.h, ROW_PX)) + '" fill="transparent"/>' +
+        '<rect class="wtw-hit" data-wtw-hit="' + r2(n.tile) + '" x="' + r2(first ? 0 : n.x) + '" y="' + r2(n.mid - n.tile / 2) + '" width="' + r2(first ? SIDE_PX + NODE_PX : Math.min(SIDE_PX, step || SIDE_PX)) + '" height="' + r2(n.tile) + '" fill="transparent"/>' +
         '<rect x="' + r2(n.x) + '" y="' + r2(n.y) + '" width="' + NODE_PX + '" height="' + r2(Math.max(n.h, 1)) + '" fill="' + kit.color(n.node.tone) + '"/>' +
         kit.text(first ? n.x - LABEL_PX : n.x + NODE_PX + LABEL_PX, n.mid + 4, first ? 'end' : 'start', kit.color('text'),
           first ? esc(short(n.node.label)) + '  <tspan font-weight="600">' + count + '</tspan>' : '<tspan font-weight="600">' + count + '</tspan>  ' + esc(short(n.node.label))) + '</g>';
