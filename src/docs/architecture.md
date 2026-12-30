@@ -322,6 +322,12 @@ compares them to `internal/testutil/dashboard_import_allowlist.txt`. New
 top-level `pkg/` dependencies must route through an existing seam or be added to
 the allowlist with PR justification, while stale allowlist entries must be
 removed so the dependency surface only shrinks.
+`pkg/dashboard/shape_admission_test.go` ratchets the dashboard package root's
+own shape the same way: it pins three checked-in baselines — fields on the
+`Server` struct, methods with a `Server` receiver, and non-test `.go` files
+directly in the package root — so growth must either land in a
+`pkg/dashboard/` subpackage or arrive as a visible baseline bump in review,
+while extraction and shrinking only tighten the counts.
 
 ---
 

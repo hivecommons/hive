@@ -1,1 +1,0 @@
-- Throughput has a flow chart of every time a person had to step in: at which stage, what they did, and what became of the item. It names nobody (hivecommons/hive#28378).
