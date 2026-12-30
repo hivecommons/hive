@@ -101,7 +101,7 @@ func TestBuildModelFlow(t *testing.T) {
 		pr(6, func(p *ghpkg.PullRequest) { p.Supersedes, p.MergedAt = 5, merged; p.Rework.FirstPass = true }),
 		pr(7, func(p *ghpkg.PullRequest) { closed(p); p.Labels = []string{ghpkg.DuplicateLabel} }),
 		pr(8, func(p *ghpkg.PullRequest) {
-			p.Reverts, p.MergedAt = 2, merged.Add(time.Hour)
+			p.Reverts, p.MergedAt = "o/r#2", merged.Add(time.Hour)
 			p.Rework.FirstPass = true
 		}),
 		pr(9, func(p *ghpkg.PullRequest) { // a person's own, whatever model it claims
