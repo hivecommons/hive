@@ -580,6 +580,13 @@ type StageTrackerItem struct {
 	Pipeline *actortrail.Pipeline `json:"pipeline,omitempty"`
 	// Lane is the pipeline route the item is on: issue, hive or contributor.
 	Lane string `json:"lane"`
+	// Private is true when the row's repository is not in the hive's public
+	// set (HIVE_PUBLIC_REPOS or a public hive's own project repos — the same
+	// set the hub activity digest trusts, stamped by encodeStageTracker).
+	// The dashboard's "Report this row" (hivecommons/hive#28749) leaves a
+	// private repository's title and text out of the feedback form it
+	// prefills, because that report is filed in a public repository.
+	Private bool `json:"private,omitempty"`
 	// Stage is the stage number (0 = no stage known); StageSince is when
 	// the item entered it (nil when only the label is known).
 	Stage      int        `json:"stage"`

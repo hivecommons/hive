@@ -1426,6 +1426,14 @@ func (s *Server) encodeStageTracker(status *StatusPayload, now time.Time, ttl ti
 	// current; the readers of the cached items act on them and do not.
 	built := resp.Items
 	s.stageTrackerShowSavedBoard(&resp)
+	// Every row — fresh or restored from the saved board — knows whether its
+	// repository is private (hivecommons/hive#28749): the same public set the
+	// hub activity digest trusts, so the row's "Report this row" form can
+	// leave a private repository's title and text out.
+	public := s.publicRepos()
+	for i := range resp.Items {
+		resp.Items[i].Private = !public.allows(resp.Items[i].Repo)
+	}
 	s.saveStageTrackerBoard(&resp, now)
 	resp.CacheTTLSeconds = int64(ttl / time.Second)
 	resp.Settings = s.stageTrackerSettings()

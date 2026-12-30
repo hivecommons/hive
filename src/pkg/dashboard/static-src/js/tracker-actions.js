@@ -1299,6 +1299,9 @@
         actions = stageTrackerPhoneMenuExtras(items[0], stageTrackerActionCtx(items[0].repo), actions);
       }
       if (items.length === 1 && typeof stageTrackerMenuCopyFirst === 'function') actions = stageTrackerMenuCopyFirst(items[0], actions);
+      // "Report this row" ends the menu the way Copy link heads it: last,
+      // however the menu's list was made (hivecommons/hive#28749).
+      if (items.length === 1 && typeof stageTrackerMenuReportLast === 'function') actions = stageTrackerMenuReportLast(items[0], actions);
       if (items.length === 1 && stageTrackerMenuOffersDelegate(actions)) stageTrackerPrefetchDelegatePlan(items[0]);
       const head = items.length === 1 ? stageTrackerRefOf(items[0]) + (items[0].title ? ' · ' + items[0].title : '') : items.length + ' selected';
       const tpl = document.createElement('template');
@@ -3652,6 +3655,13 @@
           }
           showToast(items.length > 1 ? 'Copied ' + items.length + ' links' : 'Link copied', 'success');
         } catch (e) { showToast('Could not copy: ' + (e && e.message ? e.message : 'clipboard unavailable'), 'error'); }
+        return { toasts: [], pending: [] };
+      }
+      if (id === 'report') {
+        // "Report this row" (hivecommons/hive#28749) opens the Report an
+        // Issue form with the row's facts filled in; nothing is sent until
+        // the person submits the form there.
+        if (items[0] && typeof stageTrackerOpenRowReport === 'function') stageTrackerOpenRowReport(items[0]);
         return { toasts: [], pending: [] };
       }
       if (id === 'decide:adopt') {
