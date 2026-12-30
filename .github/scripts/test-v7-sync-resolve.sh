@@ -1459,25 +1459,25 @@ case_stale_pin_open_port_reused() {
         bash "$DIAG" "$d-build.log" --apply \
         > "$d.report.md" 2> "$d.err" || rc=$?
       [ "$rc" -eq "$want" ] || { echo "$email $run: want rc $want, got $rc"; cat "$d.err"; return 1; }
-      [ "$(wc -l < "$d.tools/bin/open-prs")" -eq 1 ] || { echo "$run: want one port PR"; return 1; }
+      [ "$(wc -l < "$d.tools/bin/open-prs")" -eq 1 ] || { echo "$email $run: want one port PR"; return 1; }
       [ "$(git --git-dir="$d.crux" for-each-ref 'refs/heads/v6-port-*' | wc -l)" -eq 1 ] \
-        || { echo "$run: want one port branch"; return 1; }
+        || { echo "$email $run: want one port branch"; return 1; }
       if [ "$run" = second ]; then
         [ "$(git --git-dir="$d.crux" rev-parse v6-port-missing)" = "$tip" ] \
           && ! grep -qxE 'edit|create' "$d.gh.log" \
-          || { echo "the open port PR was touched"; return 1; }
+          || { echo "$email $run: the open port PR was touched"; return 1; }
         grep -q "v0.5.0-0.20261215000000-${tip:0:12}" src/go.mod \
-          || { echo "the v7 pin is not the open port's tip"; return 1; }
-        grep -qF 'already open, reused' "$d.report.md" || { echo "the report does not say so"; return 1; }
+          || { echo "$email $run: the v7 pin is not the open port's tip"; return 1; }
+        grep -qF 'already open, reused' "$d.report.md" || { echo "$email $run: the report does not say so"; return 1; }
       fi
     done
     if [ "$email" = person@example.com ]; then
       [ "$(git --git-dir="$d.crux" rev-parse v6-port-missing)" = "$tip" ] \
-        || { echo "the run overwrote a person's commit"; return 1; }
-      [ "$(git hash-object src/go.mod)" = "$pin" ] || { echo "v7 was pinned to a person's commit"; return 1; }
-      grep -qF 'did not pin v7 to it' "$d.report.md" || { echo "the summary does not say why"; return 1; }
+        || { echo "$email: the run overwrote a person's commit"; return 1; }
+      [ "$(git hash-object src/go.mod)" = "$pin" ] || { echo "$email: v7 was pinned to a person's commit"; return 1; }
+      grep -qF 'did not pin v7 to it' "$d.report.md" || { echo "$email: the summary does not say why"; return 1; }
     else
-      ! grep -q "${tip:0:12}" src/go.mod || { echo "v7 was pinned to a forged commit"; return 1; }
+      ! grep -q "${tip:0:12}" src/go.mod || { echo "$email: v7 was pinned to a forged commit"; return 1; }
     fi
   done
 }

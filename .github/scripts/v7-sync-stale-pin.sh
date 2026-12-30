@@ -40,9 +40,10 @@
 # holds only the sync's own commits, with exactly the change this run would
 # push, the PR is reused as it is and the pin names its tip. When main has
 # moved, the sync rebuilds its own branch on the new tip before it pins; if it
-# cannot push that, v7 keeps its pin and the report says why. A branch anyone else pushed to is
-# never overwritten and never pinned: the run stops and says so, and v7 keeps
-# its pin until the port merges. Port commits that follow a failed one
+# cannot push that, v7 keeps its pin and the report says why. A branch
+# anyone else pushed to is never overwritten and never pinned: the run stops
+# and says so, and v7 keeps its pin until the port merges. Port commits that
+# follow a failed one
 # get a subject suffix, so merging a partial port cannot move the pin-to-delta
 # mapping past the failed commit. Hand ports add the same trailer, so a
 # squashed or reshaped port is not retried. Exit 3
@@ -422,12 +423,14 @@ RECIPE
 
 # --- 4. --apply: run the cycle ---------------------------------------------
 
-# write_port_outcome: the per-commit result of --apply (#27573), so a person
-# is pointed only at the commits that did not apply.
+# write_branch_kept: the report line for a port branch left alone because it
+# holds commits the sync did not write, so nothing was pushed or pinned.
 write_branch_kept() {
   echo "\`${branch}\` on \`${CRUX_REPO}\` has commits the sync did not write, so this run left it as it is, pushed nothing and did not pin v7 to it. Merge its PR, or delete the branch if it is a leftover, and the next run can go on.${pr_url:+ Open PR: ${pr_url}}"
 }
 
+# write_port_outcome: the per-commit result of --apply (#27573), so a person
+# is pointed only at the commits that did not apply.
 write_port_outcome() {
   local total=$(( ${#port_ported[@]} + ${#port_present[@]} + ${#port_recorded[@]} + ${#port_failed[@]} ))
   [ "${total}" -gt 0 ] || return 0
@@ -526,9 +529,10 @@ has_foreign_commits() {
 # branch_holds_port REPO BRANCH: the branch on the remote already carries
 # every commit this run ported, is based on main's current tip, and changes
 # exactly what this run would change, so pushing it again would only restart CI
-# and drop the PR's approval. A branch behind main is rebuilt instead: pinned as
-# it is, it would leave out what main gained since. The change is compared, not only the commit emails, because
-# v7 is pinned to the branch and an email is easy to forge.
+# and drop the PR's approval. A branch behind main is rebuilt instead: pinned
+# as it is, it would leave out what main gained since. The change is compared,
+# not only the commit emails, because v7 is pinned to the branch and an email
+# is easy to forge.
 branch_holds_port() {
   local repo="$1" remote_ref="refs/remotes/origin/$2"
   git -C "${repo}" rev-parse --verify -q "${remote_ref}" >/dev/null || return 1
