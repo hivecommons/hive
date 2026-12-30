@@ -77,29 +77,34 @@ test('row tools render without browser globals and use the same canonical star k
   assert.match(signedIn, /data-ham-star-key="owner\/repo#7" aria-pressed="true"/);
 });
 
-const STAR_STATE = 'var _hamStars = new Set(); var _hamStarsPending = Promise.resolve(); var _hamStarsWanted = new Map(); var _hamStarsSaved = []; var _hamStarsFailed = new Map();';
+const STAR_STATE = 'var _hamStars = new Set(); var _hamStarsLoaded = true; var _hamStarsPending = Promise.resolve(); var _hamStarsWanted = new Map(); var _hamStarsSaved = []; var _hamStarsFailed = new Map();';
 const SAVE_RETRY = fs.readFileSync(path.join(__dirname, 'static-src/js/save-retry.js'), 'utf8') + '\nHIVE_SAVE_RETRY_MS = [0, 0];';
 
-// A page whose star saves are answered by `reply(call)`: a status, or null for
-// a connection that drops.
+// A page whose star saves are answered by `reply(call)`: a status, null for a
+// connection that drops, or 'lost' for a save that arrives and whose answer does
+// not. `refresh` is one refresh of the page.
 function starPage(reply) {
   const calls = [];
   const saved = new Set();
   const toasts = [];
+  let reads = 0;
   const fetch = async (url, opts) => {
+    if (!opts || !opts.method) { reads++; return { ok: true, status: 200, json: async () => ({ stars: [...saved] }) }; }
     const { key, starred } = JSON.parse(opts.body);
     calls.push([key, starred]);
     const status = reply(calls.length);
     if (status === null) throw new TypeError('Failed to fetch');
+    if (status === 'lost') { if (starred) saved.add(key); else saved.delete(key); throw new TypeError('Failed to fetch'); }
     if (status !== 200) return { ok: false, status, json: async () => ({ error: 'refused' }) };
     if (starred) saved.add(key); else saved.delete(key);
     return { ok: true, status, json: async () => ({ stars: [...saved] }) };
   };
-  const page = new Function('renderStageTracker', 'fetch', 'showToast', [
-    STAR_STATE, SAVE_RETRY, fnSrc('hamStarsAdopt'), fnSrc('hamStarToggle'),
-    'return { toggle: hamStarToggle, pending: () => _hamStarsPending, stars: () => [..._hamStars], failed: () => [..._hamStarsFailed] };',
-  ].join('\n'))(() => {}, fetch, (message, kind) => toasts.push([kind, message]));
-  return { calls, toasts, failed: page.failed, stars: page.stars, pending: page.pending, click: key => page.toggle(null, { closest: () => ({ getAttribute: () => key }) }) };
+  const page = new Function('renderStageTracker', 'fetch', 'showToast', 'window', [
+    STAR_STATE, SAVE_RETRY, fnSrc('hamStarsAdopt'), fnSrc('hamStarsLoad'), fnSrc('hamStarToggle'),
+    'return { toggle: hamStarToggle, load: hamStarsLoad, pending: () => _hamStarsPending, stars: () => [..._hamStars], failed: () => [..._hamStarsFailed] };',
+  ].join('\n'))(() => {}, fetch, (message, kind) => toasts.push([kind, message]), { _hiveUser: 'viewer' });
+  const refresh = () => { page.load(); return page.pending(); };
+  return { refresh, reads: () => reads, calls, toasts, failed: page.failed, stars: page.stars, pending: page.pending, click: key => page.toggle(null, { closest: () => ({ getAttribute: () => key }) }) };
 }
 
 test('a star clicked while the hive is starting is saved without an error', async () => {
@@ -144,6 +149,56 @@ test('stars the hive never saved go back, a refused one without a retry', async 
   assert.deepStrictEqual(off.stars(), ['a/b#1'], 'a star that could not be taken off is still there');
   assert.deepStrictEqual(off.failed(), [], 'and is not marked as not saved');
   assert.deepStrictEqual(off.toasts, [['error', 'Could not take the star off a/b#1: refused']]);
+});
+
+test('a save that reached the hive although it looked failed loses its mark at the next refresh', async () => {
+  const p = starPage(() => 'lost');
+  p.click('a/b#1');
+  await p.pending();
+  assert.strictEqual(p.failed().length, 1);
+  assert.deepStrictEqual(p.stars(), []);
+  await p.refresh();
+  assert.deepStrictEqual(p.failed(), [], 'the hive has the star');
+  assert.deepStrictEqual(p.stars(), ['a/b#1']);
+  await p.refresh();
+  assert.strictEqual(p.reads(), 1, 'with no mark left the stars are not read again');
+});
+
+test('pressing the mark never removes a star the hive has', async () => {
+  // The three tries of the first save arrive, their answers do not.
+  const again = starPage(call => (call <= 3 ? 'lost' : 200));
+  again.click('a/b#1');
+  await again.pending();
+  again.click('a/b#1');
+  await again.pending();
+  assert.deepStrictEqual(again.calls.at(-1), ['a/b#1', true], 'it asks for the star again');
+  assert.deepStrictEqual(again.stars(), ['a/b#1']);
+  // Another save brings the hive's list before any refresh does.
+  const other = starPage(call => (call <= 3 ? 'lost' : 200));
+  other.click('a/b#1');
+  await other.pending();
+  other.click('a/b#2');
+  await other.pending();
+  assert.deepStrictEqual(other.stars(), ['a/b#1', 'a/b#2']);
+  assert.deepStrictEqual(other.failed(), [], 'a starred row carries no mark');
+});
+
+test('a star the hive does not have keeps its mark, and a removal that arrived shows', async () => {
+  const p = starPage(() => 400);
+  p.click('a/b#1');
+  await p.pending();
+  await p.refresh();
+  await p.refresh();
+  assert.deepStrictEqual(p.failed(), [['a/b#1', 'refused']]);
+  assert.strictEqual(p.reads(), 2, 'it is asked at every refresh while the mark stands');
+  const off = starPage(call => (call === 1 ? 200 : 'lost'));
+  off.click('a/b#1');
+  await off.pending();
+  off.click('a/b#1');
+  await off.pending();
+  assert.deepStrictEqual(off.stars(), ['a/b#1']);
+  await off.refresh();
+  assert.deepStrictEqual(off.stars(), []);
 });
 
 test('a row whose star was not saved says so, with the reason', () => {

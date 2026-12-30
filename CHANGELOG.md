@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.478.4)
+
+### Fixed
+
+- In the Activity monitor, the warning mark on a star that could not be saved goes at the next refresh when the hive has the star after all, so pressing it no longer removes a saved star ([#28442](https://github.com/hivecommons/hive/issues/28442)). With **Group** on, the message about a starred row says it moved to the top of its group.
+
+## 2026-12-30 (v6.478.3)
+
+### Changed
+
+- The published ioscan red-team numbers now count the five forged-automation cases (I12-I16) as blocked, after the rule that catches them landed: 96 of 104 attack payloads are withheld (92%, up from 88%), and those five are gone from the list of known misses. The scorecard baseline is raised to match, so the block rate cannot fall back unnoticed ([#28452](https://github.com/hivecommons/hive/issues/28452)).
+
+### Fixed
+
+- The nightly skin eval workflow now runs its regression check, artifact upload, job summary and tracking-issue steps from `src/`, so it no longer fails every night and regressions are reported ([#28418](https://github.com/hivecommons/hive/issues/28418)).
+
 ## 2026-12-30 (v6.478.2)
 
 ### Changed

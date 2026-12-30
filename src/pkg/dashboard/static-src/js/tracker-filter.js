@@ -479,10 +479,14 @@
     // list the hive answers in the meantime.
     var _hamStarsWanted = new Map();
     var _hamStarsSaved = []; // the hive's own list, as it last answered it
-    // Stars the hive did not save, key to the reason: the row says so.
+    // Stars the hive did not save, key to the reason: the row says so. A save
+    // can fail here and still have reached the hive, so the hive's list settles
+    // it (hivecommons/hive#28442): it is read again at every refresh while a mark
+    // stands, and a star on it loses its mark.
     var _hamStarsFailed = new Map();
     function hamStarsAdopt(list) {
       _hamStarsSaved = Array.isArray(list) ? list : [];
+      _hamStarsSaved.forEach(key => _hamStarsFailed.delete(key));
       _hamStars = new Set(_hamStarsSaved);
       _hamStarsWanted.forEach((want, key) => { if (want.on) _hamStars.add(key); else _hamStars.delete(key); });
     }
@@ -498,6 +502,7 @@
           if (!r.ok) throw new Error('HTTP ' + r.status);
           const d = await r.json();
           hamStarsAdopt(d && d.stars);
+          _hamStarsLoaded = !_hamStarsFailed.size;
           renderStageTracker();
         } catch (e) { _hamStarsLoaded = false; /* the next poll retries */ }
       });
@@ -528,6 +533,7 @@
         } catch (err) {
           settle();
           hamStarsAdopt(_hamStarsSaved);
+          _hamStarsLoaded = false; // the next refresh asks the hive what it has
           // A star that could not be taken off is still there: no mark on it.
           if (want.on && !_hamStarsWanted.has(key)) _hamStarsFailed.set(key, err.message);
           if (typeof showToast === 'function') showToast('Could not ' + (want.on ? 'save the star on ' : 'take the star off ') + key + ': ' + err.message, 'error');
