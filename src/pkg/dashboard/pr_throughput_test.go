@@ -555,6 +555,28 @@ func TestHandlePRThroughput(t *testing.T) {
 	}
 }
 
+// TestPRThroughputAnswersFromDiskAfterARestart: a process that has just started
+// holds nothing in memory. The counts and the chart come from the audit log on
+// disk, with no wait for a first pass (hivecommons/hive#28340).
+func TestPRThroughputAnswersFromDiskAfterARestart(t *testing.T) {
+	path := writeAuditFixture(t, t.TempDir(), prThroughputFixtureEntries(time.Now().UTC()))
+	s := prThroughputServer(t, path, &AuditLog{})
+	if n := len(s.audit.RecentWithPrefixSince(time.Time{}, "")); n != 0 {
+		t.Fatalf("setup: %d entries in memory, want none", n)
+	}
+	code, body := getPRThroughput(t, s, "")
+	if code != http.StatusOK || body.Opened == 0 || body.Merged == 0 || body.RecordedSince == "" {
+		t.Fatalf("status %d, opened %d, merged %d, recorded since %q; want the recorded counts", code, body.Opened, body.Merged, body.RecordedSince)
+	}
+	drawn := 0
+	for _, b := range body.Buckets {
+		drawn += b.Opened + b.Merged + b.Closed
+	}
+	if drawn == 0 || len(body.Series) == 0 {
+		t.Fatalf("the chart has %d events in %d buckets and %d points, want its history", drawn, len(body.Buckets), len(body.Series))
+	}
+}
+
 func TestHandlePRThroughputAllTimeUsesCounters(t *testing.T) {
 	audit := &AuditLog{}
 	audit.Log("system", ghpkg.AuditActionAgentPRCreated, "repo=o/r, number=1", "scanner")

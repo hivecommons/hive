@@ -239,7 +239,7 @@ func TestConcurrentSavesPublishWholeFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if name := e.Name(); name != StateFile && name != StateFile+".lock" {
+		if name := e.Name(); name != StateFile && name != StateFile+".lock" && name != movesDir {
 			t.Errorf("unexpected file %q left behind", name)
 		}
 	}

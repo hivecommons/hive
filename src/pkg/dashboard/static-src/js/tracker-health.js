@@ -48,6 +48,9 @@
       // Rows the hive is still checking say so when there are any
       // (hivecommons/hive#27710): nothing shown may be out of date.
       if (n(h.checking)) parts.push(part('checking', 'Checking', n(h.checking), '', false));
+      // Pull requests workers keep failing on (hivecommons/hive#28269). They are
+      // in the counts above too, so this one filters nothing.
+      if (n(h.failing)) parts.push('<span class="ham-health__part" title="Workers keep trying these and have not got them through. Each row\'s history lists the attempts.">' + n(h.failing) + (n(h.failing) === 1 ? ' PR' : ' PRs') + ' failing for over ' + n(h.failing_over_hours) + ' h</span>');
       return '<span class="ham-health" role="group" aria-label="How smoothly the hive is working">' + parts.join(sep) + '</span>';
     }
 

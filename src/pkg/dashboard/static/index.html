@@ -1569,6 +1569,7 @@
     #activity-monitor-section { overflow-anchor: none; }
     html.ham-view-pinned { overflow-anchor: none; }
     :root { --z-cue-flight: 10000; --z-merge-banner: 10001; }
+    :root { --merge-banners-w: 26rem; }
     :root {
       --ham-tab-w: 30px;
       --ham-tab-glyph-size: var(--fs-sm);
@@ -2164,7 +2165,7 @@
     .ham-preparation-list li { grid-template-columns: auto minmax(0, 1fr); }
     .ham-preparation-list .ham-merged-meta { white-space: normal; overflow-wrap: anywhere; }
     .ham-seg.active .ham-seg-t.ham-queue-stalled { color: inherit; }
-    .merge-banners { position: fixed; right: var(--sp-6); bottom: var(--sp-6); z-index: var(--z-merge-banner); display: flex; flex-direction: column; gap: var(--sp-3); max-width: min(26rem, calc(100vw - 2 * var(--sp-6))); pointer-events: none; }
+    .merge-banners { position: fixed; right: var(--sp-6); bottom: var(--sp-6); z-index: var(--z-merge-banner); display: flex; flex-direction: column; gap: var(--sp-3); max-width: min(var(--merge-banners-w), calc(100vw - 2 * var(--sp-6))); pointer-events: none; }
     .merge-banner { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-4); align-items: start; padding: var(--sp-4) var(--sp-5); border: var(--line-width) solid var(--line); border-left: 3px solid var(--green); border-radius: var(--r); background: var(--panel-strong); color: var(--text); box-shadow: var(--shadow-raised); font-size: var(--fs-sm); pointer-events: auto; position: relative; overflow: hidden; cursor: pointer; animation: merge-banner-in 220ms ease-out both; }
     .merge-banner .toast-bar { background: color-mix(in srgb, var(--green) 40%, transparent); }
     .merge-banner.merge-banner-out { animation: merge-banner-out 180ms ease-in both; }
@@ -9219,8 +9220,9 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
 
     #kiosk-cta { display: none; }
     body.kiosk-cta-on #kiosk-cta {
+      --kiosk-cta-right: calc(var(--merge-banners-w) + 2 * var(--sp-6));
       display: flex; align-items: center; gap: var(--sp-4);
-      position: fixed; right: var(--sp-6); bottom: var(--sp-6); z-index: 9000;
+      position: fixed; right: var(--kiosk-cta-right); bottom: var(--sp-6); z-index: 9000;
       padding: var(--sp-3) var(--sp-5) var(--sp-3) var(--sp-3);
       border-radius: var(--radius-lg);
       background: var(--surface-0); color: var(--text);
@@ -14202,15 +14204,22 @@ function sectionSizeMigrateLegacy() {
         setTimeout(callback, DASHBOARD_YIELD_MS);
       }
     }
+    // The next job there is a slot for. The section on screen has one more than
+    // the rest: two requests a starting hive leaves hanging would otherwise
+    // hold it back for a minute (hivecommons/hive#28340).
+    function dashboardNextBackground() {
+      const job = dashboardNextWork(_dashboardBackgroundJobs);
+      const own = !!job && typeof oneSectionWantsWork === 'function' && oneSectionWantsWork(job);
+      return _dashboardBackgroundRunning < DASHBOARD_BACKGROUND_CONCURRENCY + (own ? 1 : 0) ? job : undefined;
+    }
     function dashboardWakeBackground() {
       if (!_dashboardBackgroundReady || document.hidden || _dashboardBackgroundScheduled ||
-          _dashboardBackgroundRunning >= DASHBOARD_BACKGROUND_CONCURRENCY ||
-          !dashboardNextWork(_dashboardBackgroundJobs)) return;
+          !dashboardNextBackground()) return;
       _dashboardBackgroundScheduled = true;
       dashboardIdle(function() {
         _dashboardBackgroundScheduled = false;
         if (document.hidden) return;
-        const job = dashboardNextWork(_dashboardBackgroundJobs);
+        const job = dashboardNextBackground();
         if (!job) return;
         job.running = true;
         _dashboardBackgroundRunning++;
@@ -36298,6 +36307,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return url.toString();
     }
     // tracker url view helpers end
+    // tracker kiosk order helpers begin
+    // The broadcast view (?kiosk=1) opens in this order, so viewers see work
+    // moving rather than the oldest open rows.
+    const STAGE_TRACKER_KIOSK_SORT = 'progress';
+    // Pure: the filter as the broadcast view shows it. Only a sort named in
+    // the address (am.sort) wins; a sort saved in the browser does not.
+    function stageTrackerKioskFilter(filter, href) {
+      let p;
+      try { p = new URL(href).searchParams; } catch { p = new URLSearchParams(); }
+      if (STAGE_TRACKER_SORTS.indexOf(p.get(STAGE_TRACKER_URL_PREFIX + 'sort')) >= 0) return filter;
+      return stageTrackerNormalizeFilter(Object.assign({}, filter, { sort: STAGE_TRACKER_KIOSK_SORT, dir: p.get(STAGE_TRACKER_URL_PREFIX + 'dir') }));
+    }
+    // tracker kiosk order helpers end
     // Display playlists (hivecommons/hive#15932): a display-mode URL may
     // carry repeated `am.view` params, each a URL-encoded `am.*` query
     // string, plus `interval=Ns|Nm` (10 s–1 h, default 60 s). The playlist
@@ -36371,11 +36393,14 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const view = stageTrackerUrlView();
       if (view) _stageTrackerFilter = stageTrackerNormalizeFilter(view.filter);
       else try { _stageTrackerFilter = stageTrackerNormalizeFilter(JSON.parse(localStorage.getItem(STAGE_TRACKER_FILTER_KEY) || 'null')); } catch { _stageTrackerFilter = stageTrackerDefaultFilter(); }
+      if (window.hiveKioskMode && window.hiveKioskMode()) _stageTrackerFilter = stageTrackerKioskFilter(_stageTrackerFilter, window.location.href);
       _stageTrackerFilter.page = 1;
     }
     function stageTrackerSaveFilter() {
       const view = stageTrackerUrlView();
       if (view) { view.filter = Object.assign({}, _stageTrackerFilter); return; }
+      // The broadcast order must not become this browser's saved choice.
+      if (window.hiveKioskMode && window.hiveKioskMode()) return;
       try { const f = Object.assign({}, _stageTrackerFilter); delete f.page; localStorage.setItem(STAGE_TRACKER_FILTER_KEY, JSON.stringify(f)); } catch {}
     }
     // Repo chip / group settings and the per-repo collapsed set (localStorage).
@@ -37842,11 +37867,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const more = (a.head ? ' Commit ' + a.head + '.' : '') + (a.count > 1 ? ' ' + a.count + ' actions in all.' : '');
       return `<li>${stageTrackerPlanActorFace(a, esc)}<span><b>${esc(who)}</b>${did ? ' ' + esc(did) : ' worked on it'}${stageTrackerProvenanceWhenHtml(a.at, nowMs)}.${esc(more)}</span></li>`;
     }
+    // Pure: the workers' turns on a pull request, newest first, each with how it
+    // ended (hivecommons/hive#28269); '' without any.
+    function stageTrackerProvenanceAttemptsHtml(data, nowMs) {
+      const list = (data && Array.isArray(data.attempts) ? data.attempts : []).filter(a => a && a.outcome);
+      if (!list.length) return '';
+      return `<div class="ham-train-pop-length">Attempts to fix it (${list.length})</div><ul>${list.map(a => `<li><span><b>${esc(stageTrackerProvenanceName(a.login) || 'a worker')}</b>${a.model ? ' with ' + esc(a.model) : ''}: ${esc(a.outcome)}${stageTrackerProvenanceWhenHtml(a.at, nowMs)}.</span></li>`).join('')}</ul>`;
+    }
     // Pure: one item's provenance; '' when the hive knows nothing about it.
     function stageTrackerProvenanceBodyHtml(data, nowMs) {
       const actors = stageTrackerPlanClankers(data);
       return stageTrackerProvenanceOpenedHtml(data && data.opened, nowMs)
-        + (actors.length ? `<div class="ham-train-pop-length">Who has been on this</div><ul>${actors.map(a => stageTrackerProvenanceActorHtml(a, nowMs)).join('')}</ul>` : '');
+        + (actors.length ? `<div class="ham-train-pop-length">Who has been on this</div><ul>${actors.map(a => stageTrackerProvenanceActorHtml(a, nowMs)).join('')}</ul>` : '')
+        + stageTrackerProvenanceAttemptsHtml(data, nowMs);
     }
     // Pure: { repo, items: [{ kind, number }] } of an icon's key.
     function stageTrackerProvenanceParse(key) {
@@ -41804,6 +41837,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // shown: a batch preview would have to name which face belongs to
         // which item, and the dialog's subject is the batch, not one PR.
         clankers: plans.length === 1 ? stageTrackerPlanClankers(plans[0]) : [],
+        attempts: plans.length === 1 && Array.isArray(plans[0].attempts) ? plans[0].attempts : [],
         opened: (plans.length === 1 && plans[0].opened) || null,
         rails: STAGE_TRACKER_PLAN_RAILS,
         mergeable,
@@ -41868,7 +41902,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         .concat(['<p class="ham-plan-rails">' + esc(view.rails) + '</p>']);
       return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(view.title) + '</div>'
         + '<div class="ham-plan-subject" title="' + esc(view.subject) + '">' + esc(view.subject) + '</div>'
-        + '<div class="hive-dialog-body ham-plan-body">' + blocks + stageTrackerPlanClankersHtml(view.clankers, esc) + (typeof stageTrackerProvenanceOpenedHtml === 'function' ? stageTrackerProvenanceOpenedHtml(view.opened, Date.now()) : '') + '</div>'
+        + '<div class="hive-dialog-body ham-plan-body">' + blocks + stageTrackerPlanClankersHtml(view.clankers, esc) + (typeof stageTrackerProvenanceOpenedHtml === 'function' ? stageTrackerProvenanceOpenedHtml(view.opened, Date.now()) + stageTrackerProvenanceAttemptsHtml(view, Date.now()) : '') + '</div>'
         + '<details class="ham-plan-details" data-keep="decision-plan"><summary>Details</summary>' + details.join('') + '</details>'
         + '<div class="hive-dialog-buttons">'
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>'
@@ -47189,6 +47223,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // Rows the hive is still checking say so when there are any
       // (hivecommons/hive#27710): nothing shown may be out of date.
       if (n(h.checking)) parts.push(part('checking', 'Checking', n(h.checking), '', false));
+      // Pull requests workers keep failing on (hivecommons/hive#28269). They are
+      // in the counts above too, so this one filters nothing.
+      if (n(h.failing)) parts.push('<span class="ham-health__part" title="Workers keep trying these and have not got them through. Each row\'s history lists the attempts.">' + n(h.failing) + (n(h.failing) === 1 ? ' PR' : ' PRs') + ' failing for over ' + n(h.failing_over_hours) + ' h</span>');
       return '<span class="ham-health" role="group" aria-label="How smoothly the hive is working">' + parts.join(sep) + '</span>';
     }
 
@@ -63396,7 +63433,7 @@ function burnAreaChart() {
         <div class="prt-metric" title="Each bucket's median time-to-merge compared with the previous bucket that had TTM samples; down is better."><div class="mval">${prtTrend(m.trend && m.trend.median_time_to_merge_pct, true)}</div><div class="mlbl">TTM trend</div>${prtMetricSpark(metricSeries.ttmTrend, metricSeries.times, prtTrendColor(metricSeries.ttmTrend, true), 'TTM trend', v => `${prtFmtNumber(v)}%`, 'ttm-trend')}</div>
       </div>`;
       const breakdowns = [prtTopList('Merged by agent', dto.merged_by_agent), prtTopList('Merged by repo', dto.top_repos), prtTopList('Close reasons', dto.closed_reasons)].filter(Boolean).join('');
-      const label = prtWindowLabel(dto);
+      const label = prtWindowLabel(dto) + (dto.kept_at ? ` · as of ${formatDashboardDateTime(new Date(dto.kept_at).toISOString())}, updating…` : '');
       card.innerHTML = `<div class="prt-head"><div class="lc-window">${escapeHtml(label)}</div><div class="prt-controls collapsed-control" data-collapsed-control>${prtRepoOptions()}<button type="button" class="hv-btn btn-secondary btn-sm" data-action="exportPRThroughputCSV" title="Download bucket series as CSV">CSV</button></div></div>
         <div class="lc-fleet prt-headline sec-headline" data-collapsed-keep>
           ${prtWindowControls()}
@@ -63638,16 +63675,61 @@ function burnAreaChart() {
         let url = `/api/pr-throughput?hours=${encodeURIComponent(hours)}&role=${encodeURIComponent(role)}`;
         if (repo) url += `&repo=${encodeURIComponent(repo)}`;
         const r = await fetch(url);
-        if (!r.ok) return false; // no answer: js/one-section.js keeps saying Loading
+        if (!r.ok) { prtSayCounts(PRT_RETRY_TEXT); return false; } // no answer: js/one-section.js keeps saying Loading
         const dto = await r.json();
-        if (hours !== prtHours || repo !== prtRepo || role !== prtRole) return; // a newer selection is in flight
+        if (hours !== prtHours || repo !== prtRepo || role !== prtRole) return false; // a newer selection is in flight
         // A hive that is still starting has counted nothing, or part: the
         // cards on screen stay (refresh.js dashboardWarmupHoldPoll).
         if (typeof dashboardWarmupHoldPoll === 'function' && dashboardWarmupHoldPoll('pr-throughput:' + hours + ':' + repo + ':' + role, prtAnswerSize(dto))) return false;
         prtLast = dto;
         renderPRThroughput(dto);
-      } catch (e) { return false; /* transient — leave last render in place */ }
+        prtKeep(dto, hours, repo, role);
+      } catch (e) { prtSayCounts(PRT_RETRY_TEXT); return false; /* transient — leave last render in place */ }
     }
+
+    // The section shows as soon as the page is up, not when its first answer
+    // is in: after a restart that took minutes, and everything else in it
+    // waited too (hivecommons/hive#28340). The counts are the last ones this
+    // browser had, with their time, until the hive answers; without any, a
+    // line says what is being read. Each other card has its own state.
+    const PRT_KEPT_STORAGE_KEY = 'hive.prThroughput.last';
+    // Older than this they say nothing about today.
+    const PRT_KEPT_MAX_MS = 7 * 24 * 60 * 60 * 1000;
+    const PRT_READING_TEXT = 'Reading the pull request counts from the hive\u2019s record\u2026';
+    const PRT_RETRY_TEXT = 'The hive has not sent the pull request counts yet. The page asks again on its own.';
+    // Pure: the kept answer to show for a selection, or null.
+    function prtKeptAnswer(text, now, hours, repo, role) {
+      let kept = null;
+      try { kept = JSON.parse(text || 'null'); } catch { return null; }
+      const age = kept ? now - Number(kept.at) : NaN;
+      if (!(age >= 0 && age <= PRT_KEPT_MAX_MS) || !kept.dto || typeof kept.dto !== 'object') return null;
+      if (kept.hours !== hours || kept.repo !== repo || kept.role !== role) return null;
+      return Object.assign({}, kept.dto, { kept_at: Number(kept.at) });
+    }
+    function prtKeep(dto, hours, repo, role) {
+      try { localStorage.setItem(PRT_KEPT_STORAGE_KEY, JSON.stringify({ at: Date.now(), hours, repo, role, dto })); } catch { /* full or not allowed: the next load starts with the line */ }
+    }
+    // What stands in the counts' place while there are none.
+    function prtSayCounts(text) {
+      const card = document.getElementById('pr-throughput-card');
+      if (card && !prtLast) setIfChanged(card, `<p class="prt-caption" role="status">${esc(text)}</p>`);
+    }
+    function showPRThroughputAtOnce() {
+      const section = document.getElementById('pr-throughput-section');
+      if (!section || prtLast) return;
+      section.hidden = false;
+      if (typeof syncWorkFlow === 'function') syncWorkFlow();
+      let kept = null;
+      try { kept = prtKeptAnswer(localStorage.getItem(PRT_KEPT_STORAGE_KEY), Date.now(), prtHours, prtRepo, prtRole); } catch { /* not allowed here */ }
+      if (kept) {
+        try { renderPRThroughput(kept); prtLast = kept; } catch (e) { console.error('kept throughput counts', e); }
+        // A starting hive's empty answer must not replace them (refresh.js).
+        if (typeof dashboardWarmupHoldPoll === 'function') dashboardWarmupHoldPoll('pr-throughput:' + prtHours + ':' + prtRepo + ':' + prtRole, prtAnswerSize(kept));
+      }
+      prtSayCounts(PRT_READING_TEXT);
+    }
+    // After the rest of the page's script, whose helpers the cards use.
+    if (typeof queueMicrotask === 'function') queueMicrotask(showPRThroughputAtOnce);
 
     // Pure: what it costs when open pull requests change the same files,
     // measured on the merged ones: the ones that overlapped another open pull
@@ -86117,6 +86199,10 @@ function burnAreaChart() {
     // keeps its one place in the queue, a draw keeps the newest data.
     function oneSectionHoldsWork(job) {
       return oneSectionActive() && oneSectionGated(job.key, job.sections, oneSectionCurrentHost());
+    }
+    // Asked by the same scheduler: whether a job serves the section on screen.
+    function oneSectionWantsWork(job) {
+      return oneSectionActive() && (job.sections || []).indexOf(oneSectionCurrentHost()) >= 0;
     }
     // The same for a timer that runs its own function (js/history-sparklines.js).
     function oneSectionHoldsTimer(key) {

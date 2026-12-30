@@ -36,6 +36,7 @@ func (s *Store) undoLastMove(key string, stage Stage, reason string) bool {
 	r.Stage, r.Reason, r.LastSeen = stage, reason, now
 	r.EnteredAt, r.ReasonChangedAt = entered.At, entered.At
 	r.History = slices.Clone(r.History[:n-1])
+	s.noteMoveLocked(Move{Key: key, From: refused.Stage, To: stage, At: now, Undone: true})
 	r.RegressedFrom, r.RegressedAt = None, time.Time{}
 	if entered.Regressed {
 		r.RegressedFrom, r.RegressedAt = entered.From, entered.At

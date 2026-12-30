@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
@@ -121,6 +122,9 @@ func TestARefusedRerunIsNotACodeDecision(t *testing.T) {
 	if !s.rerunRefusedOnHead(byReason) {
 		t.Fatal("the stage pass's own reason says so too")
 	}
+	// With the retries on a worker is offered it (fork_carrier_test.go).
+	off := -1
+	s.deps = &Dependencies{Config: &config.Config{Hub: config.HubConfig{PRTakeoverLimit: &off}}}
 	if v := s.simpleReworkLaneVerdict(it, nil); v.admitted || v.withheldReason != withheldReasonRerunRefused {
 		t.Fatalf("verdict = %+v, want no worker offered", v)
 	}

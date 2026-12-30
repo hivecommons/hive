@@ -212,6 +212,10 @@ func stageTrackerWaitingFor(it StageTrackerItem, others int, now time.Time) stri
 			// (hivecommons/hive#27710).
 			return "a relay that can be handed lane rework to connect: none is connected now, and a lane worker that polls the lane can still take the row"
 		}
+		if it.PRWait.retry {
+			// Between two rounds nobody owes anything (simple_takeover.go).
+			return "its next round: " + it.PRWait.For + "; " + it.PRWait.Then
+		}
 		if reason := strings.TrimSpace(it.PRWait.For); reason != "" {
 			// The lane's or the adoption hold's reason, so the hover says
 			// why no worker is coming (hivecommons/hive#27710).
