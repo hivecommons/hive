@@ -1,1 +1,0 @@
-- The repair for commits that credit an AI tool now also starts when the failing check is `ai-credit / No AI credit lines in commits`, the name in repositories that run the shared workflow. Before, it started only for `Sign-off survives the squash` (#28766).

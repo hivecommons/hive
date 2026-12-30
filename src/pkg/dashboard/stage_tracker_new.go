@@ -65,9 +65,9 @@ type StageTrackerNew struct {
 	// Text is the row caption: "New · waiting for <mover> (next pass in Nm)".
 	Text string `json:"text"`
 	// AutoMergeOff marks a pull request on a repo whose auto-merge is off
-	// (the repo's setting, or a hive below ACMM L6): no hive pass will
-	// stage or merge it, so the narration names a person's merge instead
-	// of a stage-label pass that never comes.
+	// (the repo's setting, or the repo's level in force below ACMM L6):
+	// no hive pass will stage or merge it, so the narration names a
+	// person's merge instead of a stage-label pass that never comes.
 	AutoMergeOff bool `json:"auto_merge_off,omitempty"`
 }
 
@@ -420,9 +420,10 @@ func (s *Server) issueFilterConfig() *config.IssueFilterConfig {
 }
 
 // stageTrackerAutoMergeOffGateText is the merge gate of a 000-new pull
-// request on a repo whose auto-merge is off. Below ACMM L6 every repo
-// reads off (config.RepoAutoMergeEnabled), and the sentence says so.
-const stageTrackerAutoMergeOffGateText = "auto-merge is off for this repo (its auto-merge setting, or the hive is below ACMM L6) — a person merges it"
+// request on a repo whose auto-merge is off. Below the L6 level in force
+// for the repository every repo reads off (config.RepoAutoMergeEnabled),
+// and the sentence says so.
+const stageTrackerAutoMergeOffGateText = "auto-merge is off for this repo (its auto-merge setting, or the repo's level in force is below ACMM L6) — a person merges it"
 
 // stageTrackerAutoMergeOffNew rewrites the 000-new narration of a pull
 // request on a repo whose auto-merge is off. Every merge lane skips such a

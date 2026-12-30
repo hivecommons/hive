@@ -57,12 +57,18 @@ import (
 // state to date the cool-down across a restart. The rules themselves are in
 // pkg/autobalance.
 //
-// Merging v6 again stacked the Flow panel's three methods (#28692) on top of
-// this branch's 3,253 (#28760's handler and #28631's landing above), so the
-// constants below are measured on the merged tree (314 / 3,256 / 1,039).
+// baselineServerMethods was bumped 3,255 → 3,256 for handleFeedbackPrepare
+// (#28867): the store-nothing half of the feedback report reuses the form's
+// builders and the diagnostics collector in feedback.go, so it follows that
+// file's Server-method pattern rather than a subpackage move.
+//
+// Merging v6 again stacked the Flow panel's three methods (#28692) and v6's
+// handleFeedbackPrepare (#28867) on top of this branch's 3,253 (#28760's
+// handler and #28631's landing above), so the constants below are measured
+// on the merged tree (314 / 3,257 / 1,039).
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3256
+	baselineServerMethods = 3257
 	baselineRootGoFiles   = 1039
 )
 

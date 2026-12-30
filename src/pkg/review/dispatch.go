@@ -113,6 +113,11 @@ type AgentCapability struct {
 	// (hivecommons/hive#14685): it finishes what it has but is handed no
 	// new review, exactly as if it were paused.
 	Draining bool
+	// Adjudicates marks the adjudicator (config.AgentAdjudicates). It
+	// carries the reviewer role to reach its own lane, so without a
+	// review.reviewer_agents list that role does not make it a reviewer
+	// (hivecommons/hive#28781).
+	Adjudicates bool
 }
 
 // CapabilityFromConfig builds the dispatcher's view of one configured lane
@@ -138,6 +143,7 @@ func CapabilityFromConfig(name string, ac config.AgentConfig) AgentCapability {
 		ReviewHead:     ac.ReviewHead,
 		ReviewHeadOf:   reviewHeadBase(ac),
 		HasReviewHeads: len(ac.ReviewHeads) > 0 && !ac.IsReviewHead(),
+		Adjudicates:    config.AgentAdjudicates(name, ac),
 	}
 }
 
@@ -3042,7 +3048,15 @@ func ReviewCapable(a AgentCapability, reviewerAgents map[string]bool) bool {
 		return reviewerAgents[a.Name] || reviewerAgents[baseOf(a)] ||
 			(a.ReviewHeadOf != "" && reviewerAgents[a.ReviewHeadOf])
 	}
-	return hasReviewCapability(a)
+	return !a.Adjudicates && hasReviewCapability(a)
+}
+
+// ReviewsOrAdjudicates is ReviewCapable with the adjudicator counted in: the
+// agents whose review comment the relay takes as a reviewer's, and which open
+// pull requests never hold back. The adjudicator posts its verdict that way.
+func ReviewsOrAdjudicates(a AgentCapability, reviewerAgents map[string]bool) bool {
+	a.Adjudicates = false
+	return ReviewCapable(a, reviewerAgents)
 }
 
 // ReviewerAgentSet builds the membership set ReviewCapable consults from the
