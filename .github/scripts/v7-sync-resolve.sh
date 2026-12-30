@@ -84,6 +84,7 @@ V2_TESTS='.github/workflows/v2-tests.yml'
 GO_WORK='src/go.work'
 GO_MOD='src/go.mod'
 ALLOWLIST='src/internal/testutil/dashboard_import_allowlist.txt'
+WIRE_ALLOWLIST='src/internal/testutil/wire_contract_allowlist.txt'
 RELEASE_LINES='.github/release-lines.yml'
 SHELLCHECK_RATCHET='.shellcheck-ratchet.txt'
 GOVERNANCE='.github/scripts/integration-governance.cjs'
@@ -159,6 +160,9 @@ v7_owned() {
     # The sync's own scripts name Crux but are maintained on v6. Keeping v7's
     # hunks left v7 a stale resolver and a test that skipped its cases.
     .github/scripts/v7-sync-*.sh|.github/scripts/test-v7-sync-resolve.sh) return 1 ;;
+    # Its comments name Crux packages, but v6 maintains the list. Keeping v7's
+    # hunks dropped an entry v6 added (#28879).
+    "${WIRE_ALLOWLIST}") return 1 ;;
   esac
   # `|| true` on both: a path can exist on only one side, and pipefail would
   # otherwise surface that as the pipeline's status instead of grep's.

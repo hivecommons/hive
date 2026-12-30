@@ -36,12 +36,12 @@ check() {
 }
 contains() {
   local label="$1" haystack="$2" needle="$3"
-  if printf '%s' "$haystack" | grep -qF -- "$needle"; then pass "$label"
+  if grep -qF -- "$needle" <<<"$haystack"; then pass "$label"
   else fail "$label" "missing: '$needle'"; fi
 }
 lacks() {
   local label="$1" haystack="$2" needle="$3"
-  if printf '%s' "$haystack" | grep -qF -- "$needle"; then fail "$label" "unexpectedly present: '$needle'"
+  if grep -qF -- "$needle" <<<"$haystack"; then fail "$label" "unexpectedly present: '$needle'"
   else pass "$label"; fi
 }
 
