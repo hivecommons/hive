@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os/exec"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -89,7 +90,7 @@ func TestWorkflowDispatchProfilePin(t *testing.T) {
 	}
 	// A pin to the advisory agent is saved and flagged: never a silent
 	// pick, never a fallback.
-	rec = wfReq(s, http.MethodPut, "/api/workflows/dispatch/profiles", map[string]string{"profile": writer, "agent": "guide"}, true)
+	rec = wfReq(s, http.MethodPut, "/api/workflows/dispatch/profiles", map[string]string{"workflow": "cncf-techdocs", "profile": writer, "agent": "guide"}, true)
 	var flagged wfDispatchListing
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &flagged) != nil {
 		t.Fatalf("advisory pin: %d %s", rec.Code, rec.Body)
@@ -97,13 +98,13 @@ func TestWorkflowDispatchProfilePin(t *testing.T) {
 	if d := wfDispatchOf(t, flagged, writer); d.Agent != "" || d.Pinned != "guide" || d.Problem != `the pinned agent "guide" may not open pull requests in repo1 (mode ADVISORY)` {
 		t.Fatalf("advisory pin = %+v", d)
 	}
-	if rec = wfReq(s, http.MethodPut, "/api/workflows/dispatch/profiles", map[string]string{"profile": writer, "agent": ""}, true); rec.Code != http.StatusOK {
+	if rec = wfReq(s, http.MethodPut, "/api/workflows/dispatch/profiles", map[string]string{"workflow": "cncf-techdocs", "profile": writer, "agent": ""}, true); rec.Code != http.StatusOK {
 		t.Fatalf("clearing the advisory pin: %d %s", rec.Code, rec.Body)
 	}
 	// The owner raises the agent's mode; from here it can fill the profile.
 	cfg.Agents["guide"] = config.AgentConfig{Enabled: true, Mode: "ISSUES_AND_PRS"}
 
-	pin := map[string]string{"profile": writer, "agent": "guide"}
+	pin := map[string]string{"workflow": "cncf-techdocs", "profile": writer, "agent": "guide"}
 	if rec := wfReq(s, http.MethodPut, "/api/workflows/dispatch/profiles", pin, false); rec.Code != http.StatusForbidden {
 		t.Fatalf("non-owner pin: %d %s", rec.Code, rec.Body)
 	}
@@ -121,11 +122,14 @@ func TestWorkflowDispatchProfilePin(t *testing.T) {
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &pinned) != nil || !pinned.Changed {
 		t.Fatalf("pin: %d %s", rec.Code, rec.Body)
 	}
-	if got := cfg.Workflow.Dispatch.Profile(writer).Agent; got != "guide" {
-		t.Fatalf("workflow.dispatch.profiles.%s.agent = %q; want guide", writer, got)
+	if got := cfg.Workflow.Dispatch.Profile("cncf-techdocs", writer).Agent; got != "guide" {
+		t.Fatalf("workflow.dispatch.profiles.cncf-techdocs/%s.agent = %q; want guide", writer, got)
 	}
 	if d := wfDispatchOf(t, pinned, writer); d.Agent != "guide" || d.Pinned != "guide" || d.Source != config.WorkflowDispatchSourcePinned || d.Problem != "" {
 		t.Fatalf("pinned writer profile = %+v", d)
+	}
+	if d := wfDispatchOf(t, pinned, writer); d.Workflow != "cncf-techdocs" {
+		t.Fatalf("the listing does not say which workflow the profile belongs to: %+v", d)
 	}
 	if d := wfDispatchOf(t, list(), writer); d.Agent != "guide" {
 		t.Fatalf("the pin is not in the listing: %+v", d)
@@ -137,9 +141,148 @@ func TestWorkflowDispatchProfilePin(t *testing.T) {
 	}
 
 	// Clearing the pin returns the profile to the default pick.
-	rec = wfReq(s, http.MethodPut, "/api/workflows/dispatch/profiles", map[string]string{"profile": writer, "agent": ""}, true)
-	if rec.Code != http.StatusOK || cfg.Workflow.Dispatch.Profile(writer).Agent != "" {
+	rec = wfReq(s, http.MethodPut, "/api/workflows/dispatch/profiles", map[string]string{"workflow": "cncf-techdocs", "profile": writer, "agent": ""}, true)
+	if rec.Code != http.StatusOK || cfg.Workflow.Dispatch.Profile("cncf-techdocs", writer).Agent != "" {
 		t.Fatalf("unpin: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A pin is scoped to the workflow the body names: two workflows with a
+// profile of the same name each keep their own agent, and a pin saved with
+// no workflow (the bare profile name) applies to every workflow that has no
+// entry of its own (hivecommons/hive#28666).
+func TestWorkflowDispatchProfileWorkflowScopedPin(t *testing.T) {
+	const writer = "techdocs-writer"
+	s := workflowTestServer(t, true)
+	cfg := s.deps.Config
+	level := 5
+	cfg.ACMMLevel = &level
+	cfg.Agents["guide"] = config.AgentConfig{Enabled: true, Mode: "ISSUES_AND_PRS"}
+	if rec := wfReq(s, http.MethodPost, "/api/workflows", techdocsModel(t), true); rec.Code != http.StatusCreated {
+		t.Fatalf("save: %d %s", rec.Code, rec.Body)
+	}
+	other := techdocsModel(t)
+	other.Metadata.Name = "bluefin"
+	if rec := wfReq(s, http.MethodPost, "/api/workflows", other, true); rec.Code != http.StatusCreated {
+		t.Fatalf("save bluefin: %d %s", rec.Code, rec.Body)
+	}
+	for repo, name := range map[string]string{"repo1": "cncf-techdocs", "repo2": "bluefin"} {
+		if rec := wfReq(s, http.MethodPut, "/api/workflows/bindings", map[string]string{"repo": repo, "name": name, "version": "1"}, true); rec.Code != http.StatusOK {
+			t.Fatalf("bind %s: %d %s", repo, rec.Code, rec.Body)
+		}
+	}
+	row := func(list wfDispatchListing, repo string) WorkflowDispatchProfileStatus {
+		t.Helper()
+		for _, d := range list.Dispatch {
+			if d.Profile == writer && d.Repo == repo {
+				return d
+			}
+		}
+		t.Fatalf("no dispatch entry for %s/%s in %+v", repo, writer, list.Dispatch)
+		return WorkflowDispatchProfileStatus{}
+	}
+	list := func() wfDispatchListing {
+		t.Helper()
+		rec := wfReq(s, http.MethodGet, "/api/workflows", nil, false)
+		var out wfDispatchListing
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+			t.Fatalf("list: %d %s", rec.Code, rec.Body)
+		}
+		return out
+	}
+
+	// Both workflows dispatch the same-named profile; a pin scoped to one
+	// leaves the other on its default pick.
+	pin := map[string]string{"workflow": "cncf-techdocs", "profile": writer, "agent": "guide"}
+	rec := wfReq(s, http.MethodPut, "/api/workflows/dispatch/profiles", pin, true)
+	var saved wfDispatchListing
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &saved) != nil || !saved.Changed {
+		t.Fatalf("scoped pin: %d %s", rec.Code, rec.Body)
+	}
+	if got := cfg.Workflow.Dispatch.Profile("cncf-techdocs", writer).Agent; got != "guide" {
+		t.Fatalf("scoped pin = %q; want guide", got)
+	}
+	if got := cfg.Workflow.Dispatch.Profile("bluefin", writer).Agent; got != "" {
+		t.Fatalf("the scoped pin reached bluefin: %q", got)
+	}
+	if d := row(saved, "repo1"); d.Agent != "guide" || d.Source != config.WorkflowDispatchSourcePinned {
+		t.Fatalf("repo1 row = %+v", d)
+	}
+	if d := row(saved, "repo2"); d.Agent == "guide" || d.Pinned != "" || d.Source == config.WorkflowDispatchSourcePinned {
+		t.Fatalf("the scoped pin shows on repo2: %+v", d)
+	}
+
+	// A pin with no workflow is the bare profile name, which every workflow
+	// without an entry of its own reads.
+	bare := map[string]string{"profile": writer, "agent": "scanner"}
+	if rec = wfReq(s, http.MethodPut, "/api/workflows/dispatch/profiles", bare, true); rec.Code != http.StatusOK {
+		t.Fatalf("bare pin: %d %s", rec.Code, rec.Body)
+	}
+	if got := cfg.Workflow.Dispatch.Profile("bluefin", writer).Agent; got != "scanner" {
+		t.Fatalf("bare pin does not reach bluefin: %q", got)
+	}
+	if got := cfg.Workflow.Dispatch.Profile("cncf-techdocs", writer).Agent; got != "guide" {
+		t.Fatalf("the bare pin displaced the scoped one: %q", got)
+	}
+	if d := row(list(), "repo2"); d.Agent != "scanner" || d.Source != config.WorkflowDispatchSourcePinned {
+		t.Fatalf("repo2 row after the bare pin = %+v", d)
+	}
+
+	// Clearing from a workflow with no scoped entry of its own clears the
+	// bare pin its row shows (the picker always names the row's workflow, so
+	// a pin stored under the bare name before the scoping stays clearable),
+	// and leaves another workflow's scoped pin alone.
+	rec = wfReq(s, http.MethodPut, "/api/workflows/dispatch/profiles", map[string]string{"workflow": "bluefin", "profile": writer, "agent": ""}, true)
+	var cleared wfDispatchListing
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &cleared) != nil || !cleared.Changed {
+		t.Fatalf("clear the bare pin through bluefin: %d %s", rec.Code, rec.Body)
+	}
+	if got := cfg.Workflow.Dispatch.Profile("bluefin", writer).Agent; got != "" {
+		t.Fatalf("the bare pin survived the clear through a workflow: %q", got)
+	}
+	if got := cfg.Workflow.Dispatch.Profile("cncf-techdocs", writer).Agent; got != "guide" {
+		t.Fatalf("the clear through bluefin dropped the scoped pin: %q", got)
+	}
+	if d := row(cleared, "repo2"); d.Pinned != "" || d.Source == config.WorkflowDispatchSourcePinned {
+		t.Fatalf("repo2 row after the clear = %+v", d)
+	}
+}
+
+// A failed save rolls the pins back to exactly the entries there were: the
+// previous effective agent alone is not enough — it may come from the bare
+// entry, and writing it back under the scoped key would pin what was never
+// pinned.
+func TestWorkflowDispatchProfilePut_FailedSaveRollsBack(t *testing.T) {
+	s := workflowTestServer(t, false)
+	cfg := s.deps.Config
+	// A pin stored under the bare profile name, as before the scoping
+	// (no source path, so the pin's own save is a silent no-op).
+	if rec := wfReq(s, http.MethodPut, "/api/workflows/dispatch/profiles", map[string]string{"profile": "techdocs-drafter", "agent": "scanner"}, true); rec.Code != http.StatusOK {
+		t.Fatalf("bare pin: %d %s", rec.Code, rec.Body)
+	}
+	before := cfg.WorkflowDispatchProfilesSnapshot()
+	unwritableConfig(t, cfg)
+	// Pinning the same agent scoped to a workflow fails to persist.
+	rec := wfReq(s, http.MethodPut, "/api/workflows/dispatch/profiles", map[string]string{"workflow": "cncf-techdocs", "profile": "techdocs-drafter", "agent": "scanner"}, true)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("pin over an unwritable config: %d %s", rec.Code, rec.Body)
+	}
+	if after := cfg.WorkflowDispatchProfilesSnapshot(); !reflect.DeepEqual(after, before) {
+		t.Fatalf("a failed pin left the settings changed:\n before %+v\n after  %+v", before, after)
+	}
+	// Clearing the bare pin through a workflow fails to persist too.
+	rec = wfReq(s, http.MethodPut, "/api/workflows/dispatch/profiles", map[string]string{"workflow": "cncf-techdocs", "profile": "techdocs-drafter", "agent": ""}, true)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("clear over an unwritable config: %d %s", rec.Code, rec.Body)
+	}
+	if after := cfg.WorkflowDispatchProfilesSnapshot(); !reflect.DeepEqual(after, before) {
+		t.Fatalf("a failed clear left the settings changed:\n before %+v\n after  %+v", before, after)
+	}
+	if got := cfg.Workflow.Dispatch.Profile("cncf-techdocs", "techdocs-drafter").Agent; got != "scanner" {
+		t.Fatalf("the bare pin did not survive the failed saves: %q", got)
+	}
+	if _, scoped := cfg.Workflow.Dispatch.Profiles["cncf-techdocs/techdocs-drafter"]; scoped {
+		t.Fatalf("the rollback invented a scoped pin: %+v", cfg.Workflow.Dispatch.Profiles)
 	}
 }
 
@@ -192,12 +335,12 @@ func TestWorkflowDispatchVisibleReason(t *testing.T) {
 	annotateWorkflowDispatch(cfg, "cncf/techdocs", nil, b)
 	annotateWorkflowDispatch(cfg, "cncf/techdocs", p, nil)
 
-	res := cfg.ResolveWorkflowDispatch("techdocs-drafter", config.WorkflowDispatchNeed{Repo: "cncf/techdocs"}, true)
+	res := cfg.ResolveWorkflowDispatch("cncf-techdocs", "techdocs-drafter", config.WorkflowDispatchNeed{Repo: "cncf/techdocs"}, true)
 	sendErr := WorkflowDispatchNoAgentError(res)
 	if !errors.Is(sendErr, ErrWorkflowDispatchNoAgent) || workflowDispatchStatus(sendErr) != http.StatusConflict {
 		t.Fatalf("send error %v does not map to a conflict", sendErr)
 	}
-	for _, want := range []string{"no agent on this hive may open pull requests in cncf/techdocs; agents are advisory-only", "Settings → Repos", "workflow.dispatch.profiles.techdocs-drafter.agent"} {
+	for _, want := range []string{"no agent on this hive may open pull requests in cncf/techdocs; agents are advisory-only", "Settings → Repos", "workflow.dispatch.profiles.cncf-techdocs/techdocs-drafter.agent"} {
 		if !strings.Contains(sendErr.Error(), want) {
 			t.Errorf("send error %q does not say %q", sendErr, want)
 		}
@@ -221,9 +364,9 @@ func TestWorkflowDispatchGapUI(t *testing.T) {
 		`function renderRepoWorkflowProfileRows(repo, profiles, agents, locked)`,
 		`renderRepoWorkflowProfileRows(repo, workflowDispatchProfilesFor(bound, _workflowState.dispatch), _workflowState.agents, locked)`,
 		`data-change-action="setWorkflowProfileAgent"`,
-		`async function setWorkflowProfileAgent(profile, value)`,
+		`async function setWorkflowProfileAgent(workflow, profile, value)`,
 		`fetch('/api/workflows/dispatch/profiles', {`,
-		`body: JSON.stringify({ profile: profile, agent: agent }),`,
+		`body: JSON.stringify({ workflow: workflow, profile: profile, agent: agent }),`,
 		`function stageTrackerWorkflowGapHtml(item, workflows)`,
 		`stageTrackerWorkflowGapHtml(item, ctx.workflows)`,
 		`.ham-badge-wf-gap {`,
@@ -245,9 +388,9 @@ const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(
 		jsFunc(t, html, "stageTrackerWorkflowGapOf") + jsFunc(t, html, "stageTrackerWorkflowGapHtml") + `
 const agents = ['guide', 'reviewer', 'scanner'];
 const dispatch = [
-  { repo: 'cncf/techdocs', profile: 'techdocs-drafter', problem: 'no agent fills techdocs-drafter: this hive has no enabled writer agent' },
-  { repo: 'cncf/techdocs', profile: 'techdocs-verifier', agent: 'reviewer', source: 'fallback' },
-  { repo: 'cncf/other', profile: 'elsewhere', agent: 'scanner', source: 'fallback' },
+  { repo: 'cncf/techdocs', workflow: 'cncf-techdocs', profile: 'techdocs-drafter', problem: 'no agent fills techdocs-drafter: this hive has no enabled writer agent' },
+  { repo: 'cncf/techdocs', workflow: 'cncf-techdocs', profile: 'techdocs-verifier', agent: 'reviewer', source: 'fallback' },
+  { repo: 'cncf/other', workflow: 'bluefin', profile: 'elsewhere', agent: 'scanner', source: 'fallback' },
 ];
 const mine = workflowDispatchProfilesFor({ repo: 'CNCF/techdocs' }, dispatch);
 assert.deepStrictEqual(mine.map(d => d.profile), ['techdocs-drafter', 'techdocs-verifier']);
@@ -277,7 +420,8 @@ assert.deepStrictEqual(stale.options.filter(o => o.selected).map(o => o.value), 
 assert.ok(stale.warning.indexOf('writer') >= 0);
 
 const rows = renderRepoWorkflowProfileRows('techdocs', mine, agents, false);
-assert.ok(rows.indexOf('data-change-action="setWorkflowProfileAgent" data-arg0="techdocs-drafter" data-arg-types="s,v"') >= 0, rows);
+assert.ok(rows.indexOf('data-change-action="setWorkflowProfileAgent" data-arg0="cncf-techdocs" data-arg1="techdocs-drafter" data-arg-types="s,s,v"') >= 0, rows);
+assert.ok(rows.indexOf('workflow.dispatch.profiles.cncf-techdocs/techdocs-drafter.agent') >= 0, rows);
 assert.ok(rows.indexOf('class="rt-inherit wf-dispatch-gap" role="alert"') >= 0, rows);
 assert.strictEqual(rows.split('wf-dispatch-gap').length - 1, 1, 'only the unfilled profile warns');
 assert.ok(rows.indexOf('<select disabled') < 0);

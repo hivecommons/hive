@@ -22,6 +22,8 @@ func (s *Server) registerGovernorBoostRoutes() {
 	s.mux.HandleFunc("GET /api/governor/boost", s.handleGovernorBoostGet)
 	s.mux.HandleFunc("POST /api/governor/boost", s.handleGovernorBoostStart)
 	s.mux.HandleFunc("DELETE /api/governor/boost", s.handleGovernorBoostStop)
+	// The Flow panel's targets (flow_balance.go).
+	s.mux.HandleFunc("PUT /api/config/governor/flow-balance", s.handleFlowBalanceSettingsPut)
 }
 
 // governorBoostPayload is the boost state the API reports. Active is false,

@@ -1613,7 +1613,9 @@ const (
 // 0600: the agents whose gh calls it records cannot append to, truncate, or
 // read it (#6287). The wrappers drop per-call events into a spool the hive
 // ingests, attributing each to the uid that owns the event file.
-var tokenAccessLogPath = "/var/run/hive-metrics/token-access.jsonl"
+// A var (not const) so tests can stage a log; production is pkg/github's
+// constant, so the writer and this reader share one path (#28606).
+var tokenAccessLogPath = github.TokenAccessLogPath
 
 func (s *Server) handleTokenAccess(w http.ResponseWriter, r *http.Request) {
 	// SECURITY (#3936, CWE-284): the token-access log records every gh CLI

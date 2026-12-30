@@ -172,9 +172,19 @@ func (s *Scheduler) buildSupervisorMessage(actionable *github.ActionableResult) 
 	return b.String()
 }
 
-var mergeEligiblePath = "/var/run/hive-metrics/merge-eligible.json"
+// MergeEligiblePath and CIFailingPath are the work files cmd/hive's sweeps
+// write and the lane prompts here read back. cmd/hive initialises its own
+// copies from these constants, so writer and reader share one path
+// (hivecommons/hive#28606).
+const (
+	MergeEligiblePath = "/var/run/hive-metrics/merge-eligible.json"
+	CIFailingPath     = "/var/run/hive-metrics/ci-failing.json"
+)
 
-var ciFailingPath = "/var/run/hive-metrics/ci-failing.json"
+// Vars (not consts) only so tests can point the readers at temp files.
+var mergeEligiblePath = MergeEligiblePath
+
+var ciFailingPath = CIFailingPath
 
 func formatMergeEligibleData(data []byte, limit int) string {
 	return formatMergeEligibleDataFor(data, nil, limit, false)

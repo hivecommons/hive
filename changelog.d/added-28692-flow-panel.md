@@ -1,0 +1,1 @@
+- The Throughput section opens with a Flow panel: how much the hive produces, works on and merges, one sentence that names the one thing that matters now, and a switch for advice. It works with nothing set; targets and the numbers behind it are under Details. It changes nothing by itself ([#28692](https://github.com/hivecommons/hive/issues/28692)).
