@@ -1805,7 +1805,7 @@ type FrontendGovernor struct {
 	NextKickIn   string                          `json:"nextKickIn,omitempty"`
 	NextAgents   []string                        `json:"nextAgents,omitempty"`
 	// ProducerMaxIssues is the hive's cap on how many issues one producer
-	// turn files (governor.producer_max_issues, hivecommons/hive#28748):
+	// turn files (producer_max_issues, under governor, hivecommons/hive#28748):
 	// 0 when the hive states no number. The worker autoscaler reads it to
 	// know when to stand back from HIVE_PRODUCER_MAX_ISSUES.
 	ProducerMaxIssues int `json:"producerMaxIssues,omitempty"`

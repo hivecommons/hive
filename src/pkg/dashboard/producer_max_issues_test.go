@@ -10,7 +10,7 @@ import (
 	"github.com/hivecommons/hive/pkg/governor"
 )
 
-// governor.producer_max_issues on the producer-allowed answer
+// producer_max_issues, under governor, on the producer-allowed answer
 // (hivecommons/hive#28748): the answer every scheduled producer turn asks
 // first carries the hive's per-turn issue cap for the role, resolved with its
 // per-role override. Unset means the field is absent, which is also what a

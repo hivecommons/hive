@@ -79,8 +79,8 @@ type producerAllowedResponse struct {
 	// gates or unknown), the class Drain mode acts on.
 	QueueEffect string `json:"queue_effect,omitempty"`
 	// ProducerMaxIssues is the hive's cap on how many issues one turn of
-	// this role may file (governor.producer_max_issues, with its per-role
-	// override; hivecommons/hive#28748). The worker uses the LOWER of it
+	// this role may file (producer_max_issues, under governor, with its
+	// per-role override; hivecommons/hive#28748). The worker uses the LOWER of it
 	// and its own HIVE_PRODUCER_MAX_ISSUES, so whoever runs the machine
 	// keeps the final say. Absent (or 0) means the hive states no number
 	// and the worker's own stays the only cap — also exactly what a hive
