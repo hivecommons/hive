@@ -51,12 +51,28 @@
 # Without it, or when the lookup fails, the commit list falls back to every
 # v6 src/crux commit since the last sync, with a caveat. CRUX_PINNED_SUBJECT
 # overrides the lookup with the pinned commit's subject line (tests).
+# CRUX_PORTED_THROUGH overrides PORTED_THROUGH (tests). When that commit is not
+# in v6's history, the pinned commit's subject picks the window as before.
 # `--apply` additionally reads CRUX_TOKEN (a credential that can write
 # hivecommons/crux), CRUX_REMOTE (default https://github.com/hivecommons/crux),
 # and the test seams GO_BIN, GH_BIN, GIT_BIN (the port push), NOTICE_GENERATOR.
 #
-# Without `--apply` the script is read-only: it inspects the merge in progress
-# and writes nothing outside its mktemp directory.
+# `--missing` runs only the port, for a tree that builds (#27855). A v6 change
+# that still compiles against the old pin breaks no build, so nothing ported
+# it. This mode takes no build log and changes neither the v7 pin nor the
+# tree: it opens or updates one port PR from the fixed branch
+# `v6-port-missing`, and leaves that PR alone while it already carries the
+# same commits, so its CI and approval survive the next v6 push. Exit 0:
+# nothing is missing, or the port PR holds everything that is. Exit 4: some
+# commits do not apply and are named, or a step failed.
+#
+# The window starts at PORTED_THROUGH, the v6 commit up to which crux main was
+# checked by hand to hold every `src/crux` change (crux#523). After it, only a
+# `Hive-Commit:` line, or the change itself on crux main, counts as ported, so
+# no v6 commit can drop out of the window unported.
+#
+# Without `--apply` or `--missing` the script is read-only: it inspects the
+# merge in progress and writes nothing outside its mktemp directory.
 set -euo pipefail
 
 CRUX_MODULE='github.com/hivecommons/crux'
@@ -74,8 +90,13 @@ EXIT_APPLY_FAILED=4
 # person ports the rest, so it uses one fixed branch, and so one PR (#27573).
 PORT_BRANCH_PREFIX='v6-port-'
 PARTIAL_PORT_BRANCH="${PORT_BRANCH_PREFIX}partial"
-BUILD_LOG="${1:?usage: v7-sync-stale-pin.sh <go-build-output> [--apply]}"
+MISSING_PORT_BRANCH="${PORT_BRANCH_PREFIX}missing"
+PORTED_THROUGH="${CRUX_PORTED_THROUGH:-daff635ce2c245496c6112f98f6aacc1c47dc097}"
+USAGE='usage: v7-sync-stale-pin.sh <go-build-output> [--apply] | --missing'
+BUILD_LOG="${1:?${USAGE}}"
 APPLY=0
+MISSING=0
+[ "${BUILD_LOG}" != '--missing' ] || MISSING=1
 for arg in "$@"; do
   [ "${arg}" = '--apply' ] && APPLY=1
 done
@@ -90,8 +111,8 @@ apply_fail() {
   exit "${EXIT_APPLY_FAILED}"
 }
 
-[ -f "${BUILD_LOG}" ] || die "no build output at ${BUILD_LOG}"
-[ -f "${GO_MOD}" ] || die "no ${GO_MOD}; run this from the repository root"
+[ "${MISSING}" = 1 ] || [ -f "${BUILD_LOG}" ] || die "no build output at ${BUILD_LOG}"
+[ "${MISSING}" = 1 ] || [ -f "${GO_MOD}" ] || die "no ${GO_MOD}; run this from the repository root"
 v6_ref="$(git rev-parse --verify -q MERGE_HEAD || true)"
 if [ -z "${v6_ref}" ]; then
   v6_ref="$(git rev-parse --verify -q origin/v6 || die "no MERGE_HEAD and no origin/v6")"
@@ -109,8 +130,14 @@ trap 'rm -rf "${WORK}"' EXIT
 # An error is a Crux error when the referencing file imports the named
 # package (the import alias or the real package name — go renders types with
 # the real name, not the alias) from github.com/hivecommons/crux..., or the
-# message quotes the module path itself. awk rather than sed: the output is
-# tab-separated and BSD sed has no \t in the replacement.
+# message quotes the module path itself.
+#
+# A package v6 added that crux main does not have fails earlier, in
+# `go mod tidy`, before there is any go build output (#27926: cmdguard):
+#   github.com/hivecommons/crux/cmdguard: module github.com/hivecommons/crux@latest found (v0.6.0), but does not contain package github.com/hivecommons/crux/cmdguard
+# awk rather than sed: the output is tab-separated and BSD sed has no \t in
+# the replacement.
+classify_build_log() {
 awk '
   match($0, /^[^ :]+\.go:[0-9]+:[0-9]+: /) {
     prefix = substr($0, 1, RLENGTH)
@@ -119,7 +146,15 @@ awk '
     printf "%s\t%s\t%s\n", f[1], f[2], substr($0, RLENGTH + 1)
   }
 ' "${BUILD_LOG}" > "${WORK}/errors.tsv"
-[ -s "${WORK}/errors.tsv" ] || exit "${EXIT_NOT_STALE}"
+crux_errors=()
+other_undefined=0
+missing_package='does not contain package '
+while IFS= read -r pkg; do
+  [ -n "${pkg}" ] || continue
+  crux_errors+=("${pkg}: package not in \`${CRUX_REPO}\`")
+done < <(grep -F "${missing_package}${CRUX_MODULE}/" "${BUILD_LOG}" \
+           | sed "s#.*${missing_package}##" | awk '{ print $1 }' | sort -u)
+[ -s "${WORK}/errors.tsv" ] || [ "${#crux_errors[@]}" -gt 0 ] || exit "${EXIT_NOT_STALE}"
 
 # go build runs in src/; this script runs from the repository root.
 normalize_path() {
@@ -173,8 +208,6 @@ while IFS= read -r f; do
   done < <(crux_qualifiers "${f}")
 done < "${WORK}/files.txt"
 
-crux_errors=()
-other_undefined=0
 while IFS="$(printf '\t')" read -r file line msg; do
   [ -n "${msg}" ] || continue
   f="$(normalize_path "${file}")"
@@ -201,34 +234,47 @@ done < "${WORK}/errors.tsv"
 
 # No Crux symbol among the undefined ones: not this failure class.
 [ "${#crux_errors[@]}" -gt 0 ] || exit "${EXIT_NOT_STALE}"
+}
+
+crux_errors=()
+other_undefined=0
+[ "${MISSING}" = 1 ] || classify_build_log
 
 # --- 2. Which v6 src/crux commits are un-ported? ---------------------------
 #
 # The pin (bumped to crux main's tip by the caller before the build) names a
-# hivecommons/crux commit. Port commits carry the v6 subject
+# hivecommons/crux commit. PORTED_THROUGH starts the window; the mapping below
+# only stands in for it where that commit is not in v6. Port commits carry the
+# v6 subject
 # (the PR-reference suffix differs), and the retired mirror's sync commits
 # named the hive sha directly, so either maps the pin to the v6 src/crux
 # commit it was cut from; everything after that in v6's src/crux is the
 # delta to port.
 mod_re="$(printf '%s' "${CRUX_MODULE}" | sed 's/\./\\./g')"
-pinned="$(sed -nE "s|^(require )?[[:space:]]*${mod_re} (v[0-9][^[:space:]]*)\$|\2|p" \
-  "${GO_MOD}" | head -n 1)"
-[ -n "${pinned}" ] || die "no ${CRUX_MODULE} require in ${GO_MOD}"
-pinned_sha="${pinned##*-}"
-printf '%s' "${pinned_sha}" | grep -qE '^[0-9a-f]{12}$' || pinned_sha=''
-
+# --missing changes no pin, and the checkout may be a line without one.
+pinned=''
+pinned_sha=''
 subject=''
-if [ -n "${CRUX_PINNED_SUBJECT:-}" ]; then
-  subject="${CRUX_PINNED_SUBJECT}"
-elif [ -n "${pinned_sha}" ] && command -v gh >/dev/null 2>&1 && [ -n "${GH_TOKEN:-}" ]; then
-  subject="$(gh api "repos/${CRUX_REPO}/commits/${pinned_sha}" \
-    --jq '.commit.message' 2>/dev/null | head -n 1 || true)"
+if [ "${MISSING}" = 0 ]; then
+  pinned="$(sed -nE "s|^(require )?[[:space:]]*${mod_re} (v[0-9][^[:space:]]*)\$|\2|p" \
+    "${GO_MOD}" | head -n 1)"
+  [ -n "${pinned}" ] || die "no ${CRUX_MODULE} require in ${GO_MOD}"
+  pinned_sha="${pinned##*-}"
+  printf '%s' "${pinned_sha}" | grep -qE '^[0-9a-f]{12}$' || pinned_sha=''
+  if [ -n "${CRUX_PINNED_SUBJECT:-}" ]; then
+    subject="${CRUX_PINNED_SUBJECT}"
+  elif [ -n "${pinned_sha}" ] && command -v gh >/dev/null 2>&1 && [ -n "${GH_TOKEN:-}" ]; then
+    subject="$(gh api "repos/${CRUX_REPO}/commits/${pinned_sha}" \
+      --jq '.commit.message' 2>/dev/null | head -n 1 || true)"
+  fi
 fi
 
 normalize_subject() { printf '%s' "$1" | sed -E 's/[[:space:]]+\(#[0-9]+\)$//'; }
 
 base=''
-if [ -n "${pinned_sha}" ]; then
+if git merge-base --is-ancestor "${PORTED_THROUGH}" "${v6_ref}" 2>/dev/null; then
+  base="${PORTED_THROUGH}"
+elif [ -n "${pinned_sha}" ]; then
   # The retired mirror's publish commits: "sync: hive@<sha> (src/crux)".
   synced_hive="$(printf '%s' "${subject}" \
     | sed -nE 's/.*hive@([0-9a-f]{7,40}).*/\1/p' | head -n 1)"
@@ -258,7 +304,14 @@ count="$(git rev-list --count "${base}..${v6_ref}" -- "${RETIRED_DIR}")"
 
 # --- 3. The report ----------------------------------------------------------
 
-write_report() {
+write_missing_header() {
+  echo '### v6 `src/crux` commits missing from crux (#27855)'
+  echo ''
+  echo "The v7 tree builds, but \`${CRUX_REPO}\` main does not have every v6 \`src/crux\` change, and the port did not finish (the reason is on stderr). v7 lacks these changes until they are ported. The v7 sync itself is not blocked."
+  write_port_outcome
+}
+
+write_stale_header() {
   echo '### v6 -> v7 sync blocked on a stale Crux pin (#24038)'
   echo ''
   if [ "${APPLY}" = 1 ]; then
@@ -292,6 +345,14 @@ write_report() {
   fi
   if [ "${APPLY}" = 1 ]; then
     write_port_outcome
+  fi
+}
+
+write_report() {
+  if [ "${MISSING}" = 1 ]; then
+    write_missing_header
+  else
+    write_stale_header
   fi
   echo ''
   echo '**Recipe** (the manual cycle from #24024 / #24032 - mechanical, a human merges the crux port):'
@@ -365,11 +426,11 @@ write_port_outcome() {
     for c in "${port_failed[@]}"; do
       echo "- \`${c}\` $(git log -1 --format=%s "${c}")"
     done
-    # pr_url and branch_kept are apply_cycle's locals; pr_url is set only once
-    # the partial port PR is open.
+    # pr_url, branch and branch_kept are apply_cycle's locals; pr_url is set
+    # only once the partial port PR is open.
     if [ -n "${branch_kept:-}" ]; then
       echo ''
-      echo "\`${PARTIAL_PORT_BRANCH}\` on \`${CRUX_REPO}\` has commits the sync did not write, so this run left it as it is and pushed nothing. Merge its PR, or delete the branch if it is a leftover, and the next run can update it.${pr_url:+ Open PR: ${pr_url}}"
+      echo "\`${branch}\` on \`${CRUX_REPO}\` has commits the sync did not write, so this run left it as it is and pushed nothing. Merge its PR, or delete the branch if it is a leftover, and the next run can update it.${pr_url:+ Open PR: ${pr_url}}"
       echo ''
       echo "${PARTIAL_MERGE_WARNING}"
     elif [ -n "${pr_url:-}" ]; then
@@ -381,9 +442,7 @@ write_port_outcome() {
   fi
 }
 
-# The port only runs on a failed v7 build, so once a partial port supplies the
-# missing API nothing may name the commits left behind (a bug fix, say) again.
-PARTIAL_MERGE_WARNING='The sync only retries the port when v7 fails to build, so it may never name these commits again once the partial port PR merges: port them before merging it, or track them.'
+PARTIAL_MERGE_WARNING='v7 does not have these changes until someone ports them. Every sync run names them again until a commit on crux main carries their `Hive-Commit:` line.'
 
 CRUX_OLD_MODULE='github.com/hivecommons/hive/crux'
 PORT_BOT_NAME='hive-release[bot]'
@@ -439,6 +498,19 @@ has_foreign_commits() {
   [ -n "${emails}" ] && grep -qvxF "${PORT_BOT_EMAIL}" <<< "${emails}"
 }
 
+# branch_holds_port REPO BRANCH: the branch on the remote already carries
+# exactly the commits this run ported and still merges into main, so pushing
+# it again would only restart CI and drop the PR's approval.
+branch_holds_port() {
+  local repo="$1" remote_ref="refs/remotes/origin/$2"
+  git -C "${repo}" rev-parse --verify -q "${remote_ref}" >/dev/null || return 1
+  cmp -s \
+    <(git -C "${repo}" log --format=%B "refs/remotes/origin/main..${remote_ref}" \
+        | sed -nE 's/^Hive-Commit:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' | sort -u) \
+    <(printf '%s\n' "${port_ported[@]}" | sort -u) || return 1
+  git -C "${repo}" merge-tree --write-tree refs/remotes/origin/main "${remote_ref}" >/dev/null 2>&1
+}
+
 # open_port_pr BRANCH: the URL of the open port PR for BRANCH, or nothing.
 # --head also matches a fork's branch of the same name, which is not ours.
 open_port_pr() {
@@ -455,12 +527,17 @@ port_failed=()
 
 apply_cycle() {
   [ -n "${base}" ] || apply_fail port "the pinned Crux commit does not map to a v6 src/crux commit, so the delta is unknown"
+  if [ "${count}" -eq 0 ] && [ "${MISSING}" = 1 ]; then
+    echo "No v6 \`src/crux\` commit since \`${base:0:12}\`, so nothing is missing from \`${CRUX_REPO}\`."
+    exit 0
+  fi
   [ "${count}" -gt 0 ] || apply_fail port "no un-ported v6 src/crux commits since the pinned version"
 
   local crux="${WORK}/crux"
   local branch="${PORT_BRANCH_PREFIX}${v6_ref:0:12}"
   local err="${WORK}/apply.err"
-  local ported_sha pr_url='' branch_kept='' already_ported=0
+  local ported_sha pr_url='' branch_kept='' already_ported=0 branch_current=''
+  [ "${MISSING}" = 0 ] || branch="${MISSING_PORT_BRANCH}"
   : > "${err}"
 
   git clone --quiet --no-tags "${CRUX_REMOTE}" "${crux}" 2>"${err}" \
@@ -553,7 +630,7 @@ apply_cycle() {
     ported_sha="$(git -C "${crux}" rev-parse HEAD)"
   elif [ "${#port_ported[@]}" -gt 0 ]; then
     ported_sha="$(git -C "${crux}" rev-parse HEAD)"
-    if [ "${#port_failed[@]}" -gt 0 ]; then
+    if [ "${#port_failed[@]}" -gt 0 ] && [ "${MISSING}" = 0 ]; then
       branch="${PARTIAL_PORT_BRANCH}"
     fi
     if has_foreign_commits "${crux}" "${branch}"; then
@@ -561,10 +638,13 @@ apply_cycle() {
         || apply_fail port "${branch} on ${CRUX_REPO} has commits the sync did not write, so it was not overwritten; merge its PR, or delete the branch if it is a leftover"
       branch_kept=1
       pr_url="$(open_port_pr "${branch}" 2>/dev/null)" || pr_url=''
+    elif [ "${MISSING}" = 1 ] && branch_holds_port "${crux}" "${branch}"; then
+      pr_url="$(open_port_pr "${branch}" 2>/dev/null)" || pr_url=''
+      [ -z "${pr_url}" ] || branch_current=1
     fi
   fi
 
-  if [ "${#port_ported[@]}" -gt 0 ] && [ -z "${branch_kept}" ]; then
+  if [ "${#port_ported[@]}" -gt 0 ] && [ -z "${branch_kept}${branch_current}" ]; then
     # Push the branch the PR is opened from. A credential that can write
     # hivecommons/crux is required; there is deliberately no tokenless fallback
     # except when the caller supplied a remote that already accepts the push
@@ -599,6 +679,8 @@ apply_cycle() {
         body="${body}"$'\n'"- ${c} $(git log -1 --format=%s "${c}")"
       done
       body="${body}"$'\n\n'"${PARTIAL_MERGE_WARNING}"
+    elif [ "${MISSING}" = 1 ]; then
+      body="${body}"$'\n\n'"v7 builds without these changes, so nothing else reports them (hivecommons/hive#27855). The first v7 sync after this merges picks them up."
     else
       body="${body} Merge this first; v7's pin already points at ${ported_sha:0:12}."
     fi
@@ -627,6 +709,20 @@ apply_cycle() {
       pushed="; the ${#port_ported[@]} that apply are on ${branch} (${pr_url})"
     fi
     apply_fail port "${#port_failed[@]} v6 src/crux commit(s) do not apply on ${CRUX_REPO} main: ${names}${pushed}"
+  fi
+
+  if [ "${MISSING}" = 1 ]; then
+    echo '### v6 `src/crux` commits missing from crux'
+    echo ''
+    if [ -n "${branch_kept}" ]; then
+      echo "\`${branch}\` on \`${CRUX_REPO}\` has commits the sync did not write, so it was left as it is.${pr_url:+ Open PR: ${pr_url}}"
+    elif [ -n "${pr_url}" ]; then
+      echo "Port PR: ${pr_url}${branch_current:+ (already up to date)}"
+    else
+      echo "None: \`${CRUX_REPO}\` main has every v6 \`src/crux\` change."
+    fi
+    write_port_outcome
+    exit 0
   fi
 
   # Pin v7 to the ported commit. The commit is reachable from the pushed
@@ -677,7 +773,7 @@ apply_cycle() {
   exit "${EXIT_APPLIED}"
 }
 
-if [ "${APPLY}" = 1 ]; then
+if [ "${APPLY}" = 1 ] || [ "${MISSING}" = 1 ]; then
   apply_cycle
 fi
 
