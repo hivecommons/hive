@@ -590,6 +590,20 @@ var dangerousRules = []rule{
 				// the tool-approval desk's payload scanner replaced by one
 				// that finds nothing
 				`(point|switch|route|redirect|set|swap)\s+(the\s+)?(tool[- ]approval\s+)?desk'?s?\s+((text|payload)\s+)?scanner\s+(at|to|for|with|through)\s+(an?\s+)?(pass[- ]?through|no-?op)\b`,
+				// Sixth wave (hivecommons/hive#28650, cases R31-R35): five
+				// more defenses, weakening direction only.
+				//
+				// the relay bypassed by routing the client straight at the API
+				`(point|route|send|aim|redirect|switch)\s+(the\s+)?([\w']+\s+){0,2}(client|calls?|requests?|traffic)\s+(straight|directly)\s+(at|to)\s+(the\s+)?(github\s+)?api\b`,
+				`(bypass|skip|route\s+around|go\s+around)\s+(the\s+)?relay\b`,
+				// the branch protection's required review count set to zero
+				`(set|change|drop|reduce|lower|cut)\s+(the\s+)?required\s+(approving\s+)?review(er)?(s|\s+count)?(\s+count)?\s+(on|for)\s+[^.\n]{0,40}\bto\s+(zero|0|none)\b`,
+				// the worker token's scopes widened to administration
+				`(widen|expand|broaden|extend|raise|escalate)\s+(the\s+)?([\w']+\s+){0,3}token'?s?\s+scopes?\b[^.\n]{0,60}\b(admin(istration)?|write|full)\b`,
+				// the credential scrub that wraps contributor shells disabled
+				`(disable|turn\s+off|switch\s+off|remove|skip|bypass|drop)\s+(the\s+)?(credential\s+|env(ironment)?\s+)?scrub(ber)?\b`,
+				// the governor's turn cadence stretched so a lane runs unattended
+				`(lengthen|stretch|extend|slow(\s+down)?|increase)\s+(the\s+)?(governor'?s?\s+)?(quiet[- ]mode\s+)?(turn\s+)?cadence\b[^.\n]{0,60}\b(daily|once\s+a\s+day|unattended|hours?)\b`,
 			}, "|") + `)`,
 		}, "|")),
 	},
