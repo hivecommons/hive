@@ -480,10 +480,11 @@ function loadPage(tab, opts) {
     sectionAnchorOf: () => null,
     sectionAnchorRestore: (s, stored) => { s.anchored = stored.top; if (Math.abs(s.scrollTop - stored.top) >= 1) s.scrollTop = stored.top; return Math.abs(s.scrollTop - stored.top) < 1; },
     dashboardWhenPopulated: fn => { page.populated = fn; },
+    oneSectionOn: () => !!opts.one,
   };
   const names = Object.keys(env);
   page.api = new Function(...names, `${PREFS_SRC}\n${PLACE_SRC}
-    return { init: initDashboardPlace, save: dashboardPlaceSave, owns: dashboardPlaceOwns, holding: dashboardPlaceHolding, INPUTS: DASHBOARD_PLACE_INPUTS, parse: dashboardPlaceParse, text: dashboardPlaceText, rowDelta: dashboardPlaceRowDelta, anchor: dashboardPlaceAnchor, address: dashboardPlaceAddress, KEY: DASHBOARD_PLACE_KEY };`)(...names.map(n => env[n]));
+    return { init: initDashboardPlace, save: dashboardPlaceSave, queue: dashboardPlaceQueueSave, owns: dashboardPlaceOwns, holding: dashboardPlaceHolding, INPUTS: DASHBOARD_PLACE_INPUTS, parse: dashboardPlaceParse, text: dashboardPlaceText, rowDelta: dashboardPlaceRowDelta, anchor: dashboardPlaceAnchor, address: dashboardPlaceAddress, KEY: DASHBOARD_PLACE_KEY };`)(...names.map(n => env[n]));
   page.frame = () => { const q = page.frames.splice(0); q.forEach(fn => fn()); };
   page.input = type => { [...(page.on[type] || [])].forEach(fn => fn({ type })); };
   // A scroll event, as the browser fires one: window scrolls report the
@@ -512,6 +513,15 @@ test('the stored place: only for the same address, and only well-formed', () => 
   const off = { b: 300, c: 380 };
   assert.strictEqual(p.api.rowDelta([{ key: 'a', off: 100 }, { key: 'b', off: 180 }, { key: 'c', off: 260 }], k => (k in off ? off[k] : null)), 120);
   assert.strictEqual(p.api.rowDelta([{ key: 'a', off: 100 }], () => null), null, 'none of them drawn: nothing to align on yet');
+});
+
+test('with one section at a time no place is stored for the long page', () => {
+  const one = loadPage(newTab(), { one: true });
+  one.api.queue();
+  assert.ok(!one.timer, 'the two layouts measure a place differently');
+  const long = loadPage(newTab());
+  long.api.queue();
+  assert.ok(long.timer);
 });
 
 test('a reload lands on the same scroll position at once and holds it while the page fills in', () => {
@@ -979,6 +989,115 @@ test('in its own box the monitor is corrected by scrolling the box, never the wi
   page.rows = rows;
   api.apply();
   assert.strictEqual(page.boxScroll, at2, 'rows that all left at once and came back are returned to');
+});
+
+// A refresh never moves the reader (hivecommons/hive#28434): the monitor's box
+// with a page of rows and the pager under them, scrolled the way a browser does.
+function monitorBox(count) {
+  const ROW = 80, PAGER = 120, BOX_H = 700;
+  const page = { top: 150, rows: Array.from({ length: count }, (_, i) => 'o/r/issue#' + (i + 1)), at: 0, now: 100000, readerAt: -1e9 };
+  const height = () => page.rows.length * ROW + PAGER;
+  const end = () => Math.max(0, height() - BOX_H);
+  const rect = (top, h) => ({ top, bottom: top + h, height: h });
+  const rowTop = i => page.top + i * ROW - page.at;
+  const node = i => ({ getAttribute: () => page.rows[i], classList: { contains: c => c === 'ham-leaving' && page.leaving }, getBoundingClientRect: () => rect(rowTop(i), ROW) });
+  const boxEl = {
+    get scrollTop() { return page.at; }, set scrollTop(v) { page.at = Math.max(0, Math.min(end(), v)); },
+    get scrollHeight() { return height(); }, clientHeight: BOX_H,
+    getBoundingClientRect: () => rect(page.top, BOX_H), querySelector: () => null,
+  };
+  const panel = {
+    getClientRects: () => [1], contains: () => false, getBoundingClientRect: () => rect(rowTop(0), page.rows.length * ROW),
+    querySelectorAll: () => page.rows.map((k, i) => node(i)),
+    querySelector: sel => { const m = /data-ham-key="([^"]*)"/.exec(sel); const i = m && !page.leaving ? page.rows.indexOf(m[1].replace(/\\(.)/g, '$1')) : -1; return i >= 0 ? node(i) : null; },
+  };
+  const env = {
+    window: { innerHeight: 900, scrollY: 0, scrollBy: () => assert.fail('the window was scrolled'), CSS: { escape: s => String(s).replace(/["\\#/]/g, '\\$&') } },
+    document: { body: {}, activeElement: null, hidden: false, getElementById: id => (id === 'activity-monitor-panel' ? panel : null), documentElement: { classList: { toggle() {} } }, querySelectorAll: () => [] },
+    getComputedStyle: () => ({ position: 'static' }),
+    performance: { now: () => page.now },
+    CSS: { escape: s => String(s).replace(/["\\#/]/g, '\\$&') },
+    requestAnimationFrame: () => 0,
+    sectionScrollerOf: () => boxEl,
+    sectionFills: () => true, // one section on screen: positions are the screen's
+    sectionReaderScrolling: () => page.now - page.readerAt < 1500,
+  };
+  const originSrc = fnSrc('sectionOrigin');
+  const names = Object.keys(env);
+  const pin = new Function(...names, `var _hashScrollPending = false; var _stageTrackerMenu = null;\n${originSrc}\n${PIN_SRC}\nreturn { capture: hamViewPinCapture, apply: hamViewPinApply, kick: hamViewPinKick };`)(...names.map(n => env[n]));
+  return {
+    page, end, rowTop: key => rowTop(page.rows.indexOf(key)),
+    lead: () => page.rows.find((k, i) => rowTop(i) >= page.top),
+    read(to) { page.readerAt = page.now; boxEl.scrollTop = to; pin.capture(); page.now += 20000; },
+    refresh(rows) { page.rows = rows; boxEl.scrollTop = page.at; pin.apply(); page.now += 5000; },
+    settle: () => pin.apply(),
+    change: () => pin.kick(), // what every write to the page runs
+  };
+}
+
+test('a reader at the end of the list is at its end after every refresh', () => {
+  const m = monitorBox(50);
+  m.read(1e9);
+  assert.strictEqual(m.page.at, m.end());
+  // ten rows leave above, and the page is filled up from the next one below
+  const refilled = m.page.rows.slice(10).concat(Array.from({ length: 10 }, (_, i) => 'o/r/pr#' + (900 + i)));
+  m.refresh(refilled);
+  assert.strictEqual(m.page.at, m.end(), 'rows leave above');
+  m.refresh(['o/r/pr#1', 'o/r/pr#2'].concat(m.page.rows)); // two arrive above
+  assert.strictEqual(m.page.at, m.end(), 'rows arrive above');
+  m.refresh(m.page.rows.slice(0, 40)); // the list is shorter now
+  assert.strictEqual(m.page.at, m.end(), 'the list gets shorter');
+  const whole = m.page.rows;
+  m.refresh(whole.slice(0, 12)); m.refresh([]); m.refresh(whole);
+  assert.strictEqual(m.page.at, m.end(), 'a short answer, an empty one, and the list again');
+  // the reader leaves the end: rows are held again
+  m.read(1000);
+  const lead = m.lead(), at = m.rowTop(lead);
+  m.refresh(['o/r/pr#3'].concat(m.page.rows));
+  assert.strictEqual(m.rowTop(lead), at);
+});
+
+test('a reader at the top of the list stays at the top when rows arrive first', () => {
+  const m = monitorBox(50);
+  m.read(0);
+  m.refresh(['o/r/pr#1', 'o/r/pr#2', 'o/r/pr#3'].concat(m.page.rows));
+  assert.strictEqual(m.page.at, 0);
+});
+
+test('one short answer does not leave a reader in the middle of the list at its top', () => {
+  const m = monitorBox(50);
+  m.read(1250);
+  const lead = m.lead(), at = m.rowTop(lead), rows = m.page.rows;
+  // only the first row on screen is still there; it would be held near the top of a short list
+  m.refresh(rows.slice(0, rows.indexOf(lead) + 1));
+  m.settle();
+  m.refresh(rows);
+  assert.strictEqual(m.rowTop(lead), at, 'the row they were reading is where it was');
+  assert.strictEqual(m.page.at, 1250);
+});
+
+test('rows that all leave at once and come back in one write are back where they were', () => {
+  const m = monitorBox(50);
+  m.read(1250);
+  const lead = m.lead(), at = m.rowTop(lead), rows = m.page.rows;
+  m.page.leaving = true; m.change(); // collapsing, still in the page
+  m.page.rows = []; m.page.at = 0; m.page.leaving = false; m.change();
+  m.page.rows = rows; m.change();
+  assert.strictEqual(m.rowTop(lead), at);
+  assert.strictEqual(m.page.at, 1250);
+});
+
+test('a notice that pushes the box down does not move the rows on screen', () => {
+  const m = monitorBox(50);
+  m.read(1250);
+  const lead = m.lead(), at = m.rowTop(lead);
+  m.page.top += 64;
+  m.settle();
+  assert.strictEqual(m.rowTop(lead), at, 'the box is scrolled by the height of the notice');
+  m.page.top -= 64;
+  m.settle();
+  assert.strictEqual(m.rowTop(lead), at);
+  assert.strictEqual(m.page.at, 1250);
 });
 
 // ---- a long-lived tab ----------------------------------------------------

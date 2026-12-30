@@ -55,6 +55,10 @@ and actual-viewport `*-activity-density-viewport.png`, with
 PR head, checkout SHA and generated-asset SHA256 provenance. Activity probe
 violations fail capture after saving the results/screenshots for every viewport;
 the existing reporting-only workflow policy and permissions are unchanged.
+The same job runs `scripts/dashboard-refresh-scroll.mjs` in a Chrome of its own:
+the served page with invented data that changes on every refresh, read at the top,
+middle and end of the activity monitor and at the end of its page 2. A refresh
+that moves the reader fails the capture and is listed in `refresh-scroll.json`.
 In addition to the DOM-handler probes, real CDP mouse movement and
 ArrowDown/Enter/Space key dispatch check tooltip takeover and entry into an
 already-open decision dialog. `*-activity-decision-pointer.png` and
