@@ -19,7 +19,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	cruxconfig "github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/confighash"
 	"github.com/hivecommons/hive/crux/posture"
 	cruxruntime "github.com/hivecommons/hive/crux/runtime"
@@ -8899,7 +8898,7 @@ func resolveLiteLLMInferenceRoute(cfg *config.Config, backend, requestedModel st
 // behind it (hivecommons/hive#28487). The endpoint env vars are read per
 // call; they are set on the hive pod, so within one process the answer is as
 // stable as the boot-captured lists the closure itself uses.
-func inferenceRouteEndpointCheck(gov *cruxconfig.AgentRuntimeGovernorConfig, backend string) error {
+func inferenceRouteEndpointCheck(gov *config.AgentRuntimeGovernorConfig, backend string) error {
 	vllmEndpoints := parseEndpointList(os.Getenv("HIVE_VLLM_ENDPOINT"))
 	llmdEndpoints := parseEndpointList(envOrDefault("HIVE_LLMD_ENDPOINT", defaultLLMDEndpoint))
 	if ok, remedy := inference.RouteEndpointResolvable(gov, backend, vllmEndpoints, llmdEndpoints); !ok {
