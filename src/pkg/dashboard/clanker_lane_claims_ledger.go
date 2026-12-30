@@ -87,6 +87,10 @@ type clankerLaneClaimLedgerFile struct {
 	// Rulings are the adjudication verdicts recorded on pull request heads
 	// (clanker_adjudication_ruling.go), so a restart does not re-offer them.
 	Rulings map[string]clankerLaneRuling `json:"rulings,omitempty"`
+	// Recommendations are the adjudicator's recommendations on items that
+	// ask a person (clanker_adjudication_recommendation.go), kept with the
+	// rulings so a restart keeps them.
+	Recommendations map[string]adjudicationRecommendation `json:"recommendations,omitempty"`
 	// DeadHolders is the per-item dead-holder history (attempts and the
 	// backoff's not_before), so a restart or a sibling process applies the
 	// same backoff to an item that keeps losing its holder.
@@ -177,6 +181,7 @@ func (st *clankerLaneClaimStore) readLedgerLocked(fi os.FileInfo) {
 	st.noWork = file.NoWork
 	st.baseOffers = file.BaseOffers
 	st.rulings = file.Rulings
+	st.recommendations = file.Recommendations
 	st.publishNoWorkLocked()
 }
 
@@ -279,11 +284,12 @@ func (st *clankerLaneClaimStore) persistLocked() {
 		Settled:  settled,
 		Releases: st.releaseLog,
 		// No-progress records past retention are dropped on write.
-		NoProgress:  st.livingNoProgressLocked(st.now()),
-		NoWork:      st.noWork,
-		BaseOffers:  st.baseOffers,
-		Rulings:     st.rulings,
-		DeadHolders: st.deadHolders,
+		NoProgress:      st.livingNoProgressLocked(st.now()),
+		NoWork:          st.noWork,
+		BaseOffers:      st.baseOffers,
+		Rulings:         st.rulings,
+		Recommendations: st.recommendations,
+		DeadHolders:     st.deadHolders,
 	}, "", "  ")
 	if err != nil {
 		slog.Error("lane claim ledger marshal failed", "error", err)
