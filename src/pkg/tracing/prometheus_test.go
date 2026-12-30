@@ -22,8 +22,8 @@ func scrape(t *testing.T, hiveID string) string {
 }
 
 // recordRequests records two requests on a hub-shaped pair of instruments,
-// one tunnel failure and one hijacked connection on the hub's other two
-// exposed counters, plus one count on an instrument /metrics must not expose.
+// one tunnel failure and one hijacked connection on the counters /metrics
+// must also expose (#28530), plus one count on an instrument it must not.
 func recordRequests(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
@@ -37,7 +37,7 @@ func recordRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	failures, err := m.Int64Counter("hub.tunnel.failures", metric.WithDescription("Tunnel failures."))
+	tunnelFailures, err := m.Int64Counter("hub.tunnel.failures", metric.WithDescription("Failures."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func recordRequests(t *testing.T) {
 		requests.Add(ctx, 1, attrs)
 		duration.Record(ctx, d, attrs)
 	}
-	failures.Add(ctx, 1, metric.WithAttributes(attribute.String("reason", "tunnel_offline")))
+	tunnelFailures.Add(ctx, 2, metric.WithAttributes(attribute.String("reason", "tunnel_offline")))
 	connections.Add(ctx, 1, metric.WithAttributes(attribute.String("method", "GET"),
 		attribute.String("route", "GET /api/tunnel")))
 	other.Add(ctx, 1, metric.WithAttributes(attribute.String("caller", "unbounded")))
@@ -74,9 +74,9 @@ hive_hub_request_duration_seconds_count{hive_id="h1",method="GET",route="GET /a\
 # HELP hive_hub_requests_total Requests.
 # TYPE hive_hub_requests_total counter
 hive_hub_requests_total{hive_id="h1",method="GET",route="GET /a\"b\\c",status_class="5xx"} 2
-# HELP hive_hub_tunnel_failures_total Tunnel failures.
+# HELP hive_hub_tunnel_failures_total Failures.
 # TYPE hive_hub_tunnel_failures_total counter
-hive_hub_tunnel_failures_total{hive_id="h1",reason="tunnel_offline"} 1
+hive_hub_tunnel_failures_total{hive_id="h1",reason="tunnel_offline"} 2
 `
 
 // TestPrometheus_NoCollector is the default deployment of #28204: metrics on,

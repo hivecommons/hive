@@ -1,7 +1,7 @@
 package tracing
 
-// Prometheus exposition of the RED request instruments (#28204) and the
-// hub's tunnel-failure and connection counters (#28530).
+// Prometheus exposition of the RED request instruments and the hub's
+// tunnel-failure and connection counters (#28204, #28530).
 //
 // The hub and dashboard request instruments record through the global
 // MeterProvider, which used to exist only with an OTLP collector configured.
@@ -45,10 +45,11 @@ const (
 // allowlist because every attribute of these six is a bounded enum, which
 // does not hold for all instruments on the global MeterProvider (repository
 // names, free-text reasons). The names are the Metric* constants of pkg/hub
-// and pkg/dashboard, which import this package. The hub's tunnel-failure
-// counter carries only its fixed reason enum (gate_rejected, tunnel_offline,
-// tunnel_unreachable) and the connection counter only the method + route
-// pattern pair, so both meet the rule (#28530).
+// and pkg/dashboard, which import this package. Besides the RED pairs this
+// includes the hub's tunnel-failure and connection counters (#28530): both
+// carry only bounded enums (a fixed failure-reason set; method + route
+// pattern), and they are the series an operator scraping the hub needs to
+// see tunnels break.
 var prometheusInstruments = map[string]bool{
 	"hub.requests":               true,
 	"hub.request.duration":       true,
