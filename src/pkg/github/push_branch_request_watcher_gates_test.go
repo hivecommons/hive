@@ -245,6 +245,12 @@ func TestPushBranchRequestWatcher_PolicyDenials(t *testing.T) {
 			reason: "not a repository",
 		},
 		{
+			name:   "merge train branch",
+			setup:  func(c *Client) {},
+			req:    PushBranchRequest{Repo: "o/r", Branch: "refs/heads/hive-train-pr/v6/10", Agent: "scanner"},
+			reason: "merge train",
+		},
+		{
 			name:   "relative checkout dir",
 			setup:  func(c *Client) {},
 			req:    PushBranchRequest{Repo: "o/r", Branch: "scanner/x", Dir: "relative/checkout", Agent: "scanner"},
