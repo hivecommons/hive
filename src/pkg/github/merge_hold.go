@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // A hold stops every merge (hivecommons/hive#28402).
@@ -27,8 +29,7 @@ func (e *MergeHoldError) Error() string {
 
 // IsDoNotMergeLabel reports `do-not-merge` and every `do-not-merge/<why>`.
 func IsDoNotMergeLabel(label string) bool {
-	l := strings.ToLower(strings.TrimSpace(label))
-	return l == "do-not-merge" || strings.HasPrefix(l, "do-not-merge/")
+	return stagelabels.IsDoNotMerge(label)
 }
 
 // MergeHoldLabel returns the first of labels that holds a merge: a hold, the
