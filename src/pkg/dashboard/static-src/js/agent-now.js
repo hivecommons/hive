@@ -500,7 +500,7 @@
         const dir = sort && sort.key === c.key ? sort.dir : '';
         const aria = dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none';
         const ind = dir ? `<span class="aa-sort-ind" aria-hidden="true">${dir === 'asc' ? '▲' : '▼'}</span>` : '';
-        return `<th scope="col" class="aa-sortable" aria-sort="${aria}" role="button" tabindex="0" data-aa-sort="${c.key}" data-action="agentActivitySort" data-keydown-action="agentActivitySort" data-arg-types="e,s" data-arg1="${c.key}" data-keys="*">${c.label}${ind}</th>`;
+        return `<th scope="col" class="aa-sortable" data-ux-tier="beginner" aria-sort="${aria}" role="button" tabindex="0" data-aa-sort="${c.key}" data-action="agentActivitySort" data-keydown-action="agentActivitySort" data-arg-types="e,s" data-arg1="${c.key}" data-keys="*">${c.label} ${ind}</th>`;
       }).join('') + '</tr>';
     }
 
@@ -566,7 +566,7 @@
       </table></div>`);
       if (focused) {
         const th = el.querySelector(`th[data-aa-sort="${focused}"]`);
-        if (th && document.activeElement !== th) th.focus();
+        if (th && document.activeElement !== th) th.focus({ preventScroll: true });
       }
     }
 
