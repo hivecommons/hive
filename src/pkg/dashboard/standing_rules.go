@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -308,11 +309,11 @@ func standingRulesLevelCapped(item StageTrackerItem) bool {
 }
 
 // standingRulesTouchesAdopters reports whether the change says who is listed
-// as an adopter: an adopters.md in any case, as the merge gate's own
-// adoptersFiles rule reads it.
+// as an adopter: an adopters.md in any directory and any case, as the merge
+// gate's own adoptersFiles rule reads it.
 func standingRulesTouchesAdopters(files []string) bool {
 	for _, f := range files {
-		if strings.EqualFold(strings.TrimSpace(f), "adopters.md") {
+		if strings.EqualFold(path.Base(strings.TrimSpace(f)), "adopters.md") {
 			return true
 		}
 	}

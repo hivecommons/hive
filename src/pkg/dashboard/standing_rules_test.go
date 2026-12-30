@@ -241,6 +241,14 @@ func TestStandingRulesExclusions(t *testing.T) {
 	if got := s.standingRulesExclusions(base, operatorActionAllowCI, []string{"ADOPTERS.md"}, s.standingRulesSensitivePaths()); !got.Adopters {
 		t.Fatalf("an adopters change was not excluded: %+v", got)
 	}
+	// Any directory, as the merge gate's adoptersFiles reads it: a nested
+	// adopters.md says who is listed just as much as the root one.
+	if got := s.standingRulesExclusions(base, operatorActionAllowCI, []string{"docs/adopters.md"}, s.standingRulesSensitivePaths()); !got.Adopters {
+		t.Fatalf("a nested adopters change was not excluded: %+v", got)
+	}
+	if got := s.standingRulesExclusions(base, operatorActionApprove, []string{"docs/not-adopters.md"}, s.standingRulesSensitivePaths()); got.Adopters {
+		t.Fatalf("a file merely ending in adopters.md was excluded: %+v", got)
+	}
 }
 
 func TestStandingRulesShapeClassifiesFromFiles(t *testing.T) {
