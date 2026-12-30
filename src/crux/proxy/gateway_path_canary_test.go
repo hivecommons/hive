@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -35,6 +36,18 @@ type gatewayCanaryUpstreamRequest struct {
 type gatewayCanarySSEEvent struct {
 	Event string
 	Data  string
+}
+
+// installPlaintextSecretReader points config's secret-file reader at a plain
+// os.ReadFile passthrough for the duration of the test. Production installs
+// crux/keystore's reader through crux/agent's wiring init (crux#550); this
+// package links neither, so its canaries install the equivalent plaintext
+// passthrough keystore.ReadFile serves when no provider is active.
+func installPlaintextSecretReader(t *testing.T) {
+	t.Helper()
+	t.Cleanup(config.SetSecretFileReader(func(ctx context.Context, path string) ([]byte, error) {
+		return os.ReadFile(path)
+	}))
 }
 
 func parseGatewayCanarySSE(t *testing.T, body string) []gatewayCanarySSEEvent {
@@ -112,6 +125,7 @@ func TestGatewayPathCanary_NamedGatewayAPIKeyFileRequestShape(t *testing.T) {
 	secretsDir := t.TempDir()
 	restore := config.SetSecretFileRootsForTest(secretsDir)
 	defer restore()
+	installPlaintextSecretReader(t)
 
 	keyPath := filepath.Join(secretsDir, "corp_gateway_api_key")
 	const wantKey = "sk-corp-gateway-canary-key"
@@ -240,6 +254,7 @@ func TestGatewayPathCanary_NamedGatewayWrongKeyFails401sTheGatewayRoute(t *testi
 	secretsDir := t.TempDir()
 	restore := config.SetSecretFileRootsForTest(secretsDir)
 	defer restore()
+	installPlaintextSecretReader(t)
 
 	keyPath := filepath.Join(secretsDir, "corp_gateway_api_key")
 	if err := os.WriteFile(keyPath, []byte("sk-corp-gateway-canary-key"), 0o600); err != nil {
@@ -280,6 +295,7 @@ func TestGatewayPathCanary_StreamingNamedGatewayMapsUsageAndDeltas(t *testing.T)
 	secretsDir := t.TempDir()
 	restore := config.SetSecretFileRootsForTest(secretsDir)
 	defer restore()
+	installPlaintextSecretReader(t)
 
 	keyPath := filepath.Join(secretsDir, "corp_gateway_api_key")
 	const wantKey = "sk-corp-gateway-stream-key"

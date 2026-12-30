@@ -7,8 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strconv"
-	"sync"
 	"syscall"
 	"time"
 )
@@ -230,6 +228,48 @@ var WatchedHomeDirs = []string{
 // GooseLogsDir/WatchedHomeDirs. Production value is unchanged.
 var SharedRepoParent = "/data/home"
 
+// deferredWatchBases names the watched roots whose trees are effectively
+// unbounded — package caches and per-tool state that grow with every agent
+// and every clone on the volume. Walking all of them on every tick made each
+// tick O(total files on /data): the watcher re-stat'ed (and where needed
+// re-chowned) the entire volume every PermissionFixInterval, competing with
+// agent I/O on the same NFSv3 PVC (#28608). These roots — plus every shared
+// repo clone, ~27k paths apiece (#7087) — are instead walked ONE per tick,
+// round-robin (fixPermissionsRound), so a tick costs one large tree and full
+// coverage takes roots × PermissionFixInterval.
+//
+// Everything not listed here is walked on EVERY tick: those roots are small
+// and credential-critical (.gemini's OAuth token, .bob's state dir, .claude's
+// shared credentials), where repair latency is the reason the watcher exists
+// (#5730 recorded the fleet locking itself out between full sweeps).
+//
+// Matched by BASENAME, like bobStateDirBase, so the classification follows
+// WatchedHomeDirs when tests repoint it at a temp tree.
+var deferredWatchBases = map[string]bool{
+	".cache": true,
+	".local": true,
+}
+
+// isDeferredWatchRoot reports whether root is one of the large trees the
+// watcher walks one-per-tick instead of on every tick.
+func isDeferredWatchRoot(root string) bool {
+	return deferredWatchBases[filepath.Base(root)]
+}
+
+// deferredWatchRoots lists the roots rotated through one per tick: the large
+// watched trees named by deferredWatchBases plus every shared repo clone.
+// Never errors — an unreadable SharedRepoParent simply yields no clones,
+// matching the watcher's best-effort contract.
+func deferredWatchRoots() []string {
+	var roots []string
+	for _, root := range WatchedHomeDirs {
+		if isDeferredWatchRoot(root) {
+			roots = append(roots, root)
+		}
+	}
+	return append(roots, sharedRepoClones()...)
+}
+
 // GooseLogsDir is the rolling log directory goose 1.37 creates on startup.
 // Goose panics if this directory doesn't exist, so the watcher ensures it
 // is created at startup with correct permissions.
@@ -238,138 +278,6 @@ var SharedRepoParent = "/data/home"
 // temp tree (together with WatchedHomeDirs) to exercise ensureWatchedDirs /
 // fixPermissions / fixEntry. Production value is unchanged.
 var GooseLogsDir = "/data/home/.local/state/goose/logs/cli"
-
-// maxDedupedWarnKeys bounds the per-path failure-dedupe map. The watcher walks
-// agent workspaces whose contents churn, so without a cap a long-lived pod with
-// many transient unfixable entries would grow the map forever.
-//
-// Reaching the cap does NOT reset the map. It used to, and that defeated the
-// deduper entirely on exactly the tree it mattered most for: one agent repo
-// checkout is ~27k paths, so a map capped at 4096 was cleared on every tick and
-// every path was re-logged at WARN every PermissionFixInterval (#7087). Past the
-// cap the deduper falls back to suppressing by ERROR CLASS instead — see
-// maxDedupedWarnClasses.
-const maxDedupedWarnKeys = 4096
-
-// maxDedupedWarnClasses bounds the fallback map used once the per-path map is
-// saturated. A "class" is (operation, errno) — deliberately NOT the error text,
-// because the text embeds the path ("chown /data/…/x: operation not permitted")
-// and would therefore be as unbounded as the paths themselves. The distinct
-// (op, errno) combinations a watcher can produce is tiny, so this stays small.
-const maxDedupedWarnClasses = 64
-
-// warnDeduper suppresses repeats of an identical per-path repair failure.
-//
-// The watcher's failure arms fire on EVERY tick for a condition the watcher
-// itself cannot clear: an entry it lacks permission to chown/chmod (EPERM
-// after the entrypoint's privilege drop) triggers the same warning every
-// PermissionFixInterval, indefinitely — six WARN lines every 10 seconds
-// dominated a healthy standalone Hive's log (#4488). The deduper keeps the
-// first failure per (operation, path) at WARN and demotes identical repeats
-// to DEBUG. The entry is cleared when the repair succeeds or the path stops
-// needing one, so a NEW failure on the same path warns again; a failure whose
-// error text changes also warns again, because it is new information.
-//
-// Once more than maxDedupedWarnKeys distinct paths are failing, per-path
-// tracking is saturated and the deduper degrades to one WARN per (op, errno)
-// class rather than discarding its memory. That keeps an unfixable tree of any
-// size bounded to a handful of WARN lines total instead of one per path per
-// tick.
-type warnDeduper struct {
-	mu      sync.Mutex
-	seen    map[string]string   // (op + "\x00" + path) -> last error text
-	classes map[string]struct{} // (op + "\x00" + errno) -> already warned
-}
-
-// shouldWarn records the failure and reports whether it is new. It also reports
-// whether per-path tracking is saturated, so the caller can tell the operator
-// that further detail is being suppressed by class rather than by path.
-func (d *warnDeduper) shouldWarn(key, errText, class string) (warn, saturated bool) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.seen == nil {
-		d.seen = make(map[string]string)
-	}
-	if prev, ok := d.seen[key]; ok {
-		// Known path: warn only if this is genuinely new information.
-		if prev == errText {
-			return false, false
-		}
-		d.seen[key] = errText
-		return true, false
-	}
-	if len(d.seen) < maxDedupedWarnKeys {
-		d.seen[key] = errText
-		return true, false
-	}
-	// Saturated: we cannot afford to remember this path individually, and we
-	// must not forget the ones we already know. Suppress by class instead.
-	if d.classes == nil {
-		d.classes = make(map[string]struct{})
-	}
-	if _, ok := d.classes[class]; ok {
-		return false, true
-	}
-	if len(d.classes) < maxDedupedWarnClasses {
-		d.classes[class] = struct{}{}
-	}
-	return true, true
-}
-
-// clear forgets a key so the next failure on it warns at WARN again. Called
-// when a repair succeeds or the path no longer needs one — the condition
-// changed, so a future failure is a new finding, not a repeat.
-func (d *warnDeduper) clear(key string) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	delete(d.seen, key)
-}
-
-// dedupeKey builds the (operation, path) key. The op is part of the key so a
-// path failing both chown and chmod gets one WARN for each distinct problem.
-func dedupeKey(op, path string) string { return op + "\x00" + path }
-
-// dedupeClass builds the (operation, errno) key used once per-path tracking is
-// saturated. It unwraps to the syscall errno deliberately: err.Error() embeds
-// the offending path, so classing on the text would create one "class" per path
-// and suppress nothing. Errors that carry no errno collapse to a single
-// "unclassified" bucket, which is still bounded.
-func dedupeClass(op string, err error) string {
-	var errno syscall.Errno
-	if errors.As(err, &errno) {
-		return op + "\x00" + errno.Error()
-	}
-	return op + "\x00" + "unclassified"
-}
-
-// permWarnDedupe is the watcher's shared dedupe state. Package-level because
-// fixEntry keeps its (path, fi, logger) signature; reset by tests via
-// resetPermWarnDedupe.
-var permWarnDedupe = &warnDeduper{}
-
-// resetPermWarnDedupe restores pristine dedupe state. Tests only.
-func resetPermWarnDedupe() { permWarnDedupe = &warnDeduper{} }
-
-// warnDeduped logs a repair failure: WARN the first time this op fails on
-// this path with this error, DEBUG on identical repeats. The message text is
-// unchanged from the pre-dedupe watcher so operator greps keep working.
-func warnDeduped(logger *slog.Logger, op, msg, path string, err error) {
-	warn, saturated := permWarnDedupe.shouldWarn(dedupeKey(op, path), err.Error(), dedupeClass(op, err))
-	if warn {
-		note := "identical repeats logged at debug until this changes"
-		if saturated {
-			note = "more than " + strconv.Itoa(maxDedupedWarnKeys) +
-				" paths are failing this repair; further failures of this kind are logged at debug"
-		}
-		logger.Warn(msg,
-			"path", path,
-			"error", err,
-			"note", note,
-		)
-		return
-	}
-	logger.Debug(msg, "path", path, "error", err)
-}
 
 // StartPermissionsWatcher runs a background goroutine that periodically
 // scans WatchedHomeDirs and fixes files/directories that were created
@@ -394,10 +302,16 @@ func StartPermissionsWatcher(logger *slog.Logger) {
 // restores the package-level path seams (WatchedHomeDirs, GooseLogsDir, ...)
 // the loop was scanning. Keeping the seam per-call rather than a package-level
 // stop channel or mutable interval is what makes that hand-off race-free.
+//
+// Each tick runs the bounded sweep (fixPermissionsRound): the small
+// credential-critical roots plus ONE large tree, rotating through
+// deferredWatchRoots() so the loop never re-walks the whole volume in a
+// single tick (#28608).
 func runPermissionsWatcher(ctx context.Context, logger *slog.Logger, interval time.Duration) {
 	logger.Info("permissions watcher started",
 		"interval", interval,
 		"watched_dirs", WatchedHomeDirs,
+		"deferred_roots", deferredWatchRoots(),
 		"target_uid", DevUID,
 		"target_gid", NodeGID,
 	)
@@ -408,10 +322,10 @@ func runPermissionsWatcher(ctx context.Context, logger *slog.Logger, interval ti
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
-	for {
+	for round := 0; ; round++ {
 		select {
 		case <-ticker.C:
-			fixPermissions(logger)
+			fixPermissionsRound(logger, round)
 		case <-ctx.Done():
 			return
 		}
@@ -522,9 +436,12 @@ func sharedRepoClones() []string {
 	return repos
 }
 
-// fixPermissions walks each watched directory and fixes ownership/mode
-// on any file or directory that is wrong. It only logs when it actually
-// changes something.
+// fixPermissions walks every watched directory — the full sweep — and fixes
+// ownership/mode on any file or directory that is wrong. It only logs when it
+// actually changes something. The watcher loop does NOT call this per tick
+// (that re-walked the whole /data volume every PermissionFixInterval, #28608);
+// it is the synchronous, complete repair used by callers that need everything
+// corrected in one pass, and the deferred roots are simply all included.
 func fixPermissions(logger *slog.Logger) {
 	// Widen the shared project-repo clones so agent UIDs (group node) can
 	// write/commit/push and therefore open PRs. fixEntry already brings each
@@ -534,6 +451,39 @@ func fixPermissions(logger *slog.Logger) {
 
 	roots := append([]string{}, WatchedHomeDirs...)
 	roots = append(roots, sharedRepoClones()...)
+	walkPermissionRoots(roots, logger)
+	permUnownable.flush(logger)
+}
+
+// fixPermissionsRound is the bounded sweep the watcher loop runs each tick:
+// the small credential-critical roots plus ONE deferred root — selected
+// round-robin by round — so a tick costs one large tree instead of the whole
+// volume (#28608). Full coverage of the deferred roots takes
+// len(deferredWatchRoots()) ticks; the small roots keep their every-tick
+// repair latency, which is the reason the watcher exists. The deferred list
+// is recomputed per call (sharedRepoClones comes and goes with clones), and
+// round % len keeps the selection valid as the list grows and shrinks.
+func fixPermissionsRound(logger *slog.Logger, round int) {
+	fixModeFiles(logger)
+
+	roots := make([]string, 0, len(WatchedHomeDirs))
+	for _, root := range WatchedHomeDirs {
+		if !isDeferredWatchRoot(root) {
+			roots = append(roots, root)
+		}
+	}
+	if deferred := deferredWatchRoots(); len(deferred) > 0 {
+		roots = append(roots, deferred[round%len(deferred)])
+	}
+	walkPermissionRoots(roots, logger)
+	permUnownable.flush(logger)
+}
+
+// walkPermissionRoots walks each root and hands every entry to fixEntry. A
+// root that vanished since the list was built is (re)created through
+// ensureWatchedDirs, so a volume wiped underneath the watcher self-heals on
+// the next tick that notices.
+func walkPermissionRoots(roots []string, logger *slog.Logger) {
 	for _, root := range roots {
 		info, err := os.Stat(root)
 		if err != nil {
@@ -561,7 +511,6 @@ func fixPermissions(logger *slog.Logger) {
 			)
 		}
 	}
-	permUnownable.flush(logger)
 }
 
 // fixEntry checks a single file or directory and corrects ownership/mode

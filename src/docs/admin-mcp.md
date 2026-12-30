@@ -1309,6 +1309,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Contributors                 | `contributor.trust`, `contributor.agent_role`, `contributor.agent_role_grants`, `contributor.revoke`, `contributor.requeue`, `contributor.delete`                                                                                       |
 | Backup                       | `backup.create` (the archive itself is not returned through MCP)                                                                                                                                                                        |
 | Circuit breaker              | `circuit_breaker.engage`, `circuit_breaker.release`                                                                                                                                                                                     |
+| Feedback reports             | `feedback.report` (see [Feedback reports](#feedback-reports))                                                                                                                                                                            |
 
 `hive.restart` takes no arguments: preview with
 `{"operation":"hive.restart","args":{}}`, then confirm the returned ID. The
@@ -1594,6 +1595,48 @@ A created item that could not be given one of its labels (the `acmm` label
 when it cannot be created, or `ai-fix-requested`) names it in `labels_missing`
 rather than reporting a plain create: without `ai-fix-requested` the issue may
 never reach the work queue, so add the label by hand.
+
+### Feedback reports
+
+`feedback.report` prepares a bug report or feature request like the
+dashboard's **Report an Issue** form, for a caller already working with the
+hive over the admin MCP instead of the browser. It goes through the same
+`POST /api/feedback/report` the form uses, so the same redaction, size limits
+and attribution apply, and the dashboard form itself is unchanged.
+
+```json
+{"operation":"feedback.report","args":{"title":"Widget crashes when clicked","description":"Steps…","type":"bug"}}
+```
+
+- **The arguments** are `title` (≤ 200 characters), `description`
+  (≤ 5000 characters), `type` (`bug` or `feature`), and optionally `target`
+  (`hive` for `hivecommons/hive`, the default, or `docs` for
+  `hivecommons/docs`). `include_diagnostics` (default `true`) leaves the
+  diagnostics out when set to `false`; `include_project_repos` (default
+  `false`) opts in to each agent's project org/repos, exactly like the form's
+  optional project context.
+- **The hive collects the hive-side diagnostics itself** — version, commit,
+  release channel, ACMM level, hive ID, hosted and hub-linked flags, agent
+  count, and agents with backend, model and state — so you do not type them.
+  Browser-only fields (user agent, platform, language, screen and window
+  size, page) are left out, not invented. The preview lists every field it
+  will include and why, so you see what would be shared before anything is
+  stored; set `include_diagnostics` to `false` to send the title and
+  description only.
+- **Storing the bundle is the write.** Confirming asks the hive to store the
+  report and its diagnostics as a diagnostic bundle on the public
+  `hive-feedback` branch of the target repository with its GitHub App
+  installation token (a hub-linked hive relays it to the hub), exactly like
+  the form. Because that store is a write, the writes switch and the
+  read-write role check apply: a caller with writes turned off cannot prepare
+  a report over the admin MCP and uses the dashboard form instead. Nothing is
+  stored before you confirm.
+- **The hive never creates the issue.** The result carries `prefill_url` (the
+  prefilled `issues/new` link with the title, description, type and labels),
+  `bundle_url` when the bundle was stored, and otherwise `warning` plus
+  `bundle_markdown` — the same redacted report to paste into the issue by
+  hand. You open the link and submit the issue on GitHub as yourself; a
+  verified login is attributed, and an unverified one is never `@`-mentioned.
 
 ### The clanker-requested PR policy
 

@@ -127,7 +127,9 @@ func newPromotionSweepAPI(t *testing.T, fx *promotionSweepFixture) *httptest.Ser
 			tip := fx.tip()
 			_ = json.NewEncoder(w).Encode(map[string]any{"name": "main", "protected": true, "commit": map[string]any{"sha": tip, "commit": map[string]any{"tree": map[string]any{"sha": fx.trees[tip]}}}})
 		case r.Method == http.MethodGet && p == "/repos/acme/widget/branches/main/protection":
-			_ = json.NewEncoder(w).Encode(map[string]any{"required_pull_request_reviews": map[string]any{"required_approving_review_count": 0}, "allow_force_pushes": map[string]any{"enabled": false}})
+			// One approving review: the workflow-file fence's promotion
+			// exemption needs it (the lane itself ignores the count).
+			_ = json.NewEncoder(w).Encode(map[string]any{"required_pull_request_reviews": map[string]any{"required_approving_review_count": 1}, "allow_force_pushes": map[string]any{"enabled": false}})
 		case r.Method == http.MethodGet && p == "/repos/acme/widget/git/commits/"+fx.head:
 			tree := fx.headTree
 			if tree == "" {

@@ -25,7 +25,9 @@ const EXPORTS = ['usageMiniLeftPct', 'usageMiniStatus', 'usageMiniPickDial', 'us
   'usageMiniInView', 'usageMiniArc', 'usageMiniApply', 'usageMiniObserve', 'USAGE_MINI_VISIBLE_RATIO'];
 
 function loadMini(globals) {
-  const src = fs.readFileSync(path.join(__dirname, 'static-src/js/usage-mini.js'), 'utf8');
+  // usage-mini.js leans on usage-mini-place.js (#28602): a render is held
+  // while the block is pressed, and the block can be folded into a tab.
+  const src = ['usage-mini-place', 'usage-mini'].map((name) => fs.readFileSync(path.join(__dirname, 'static-src/js', name + '.js'), 'utf8')).join('\n');
   const ctx = vm.createContext(Object.assign({}, globals || {}));
   vm.runInContext(src + '\n' + EXPORTS.map(n => 'this.' + n + ' = ' + n + ';').join('\n'), ctx);
   return ctx;
@@ -240,14 +242,18 @@ const walk = (el, out = []) => { out.push(el); (el.children || []).forEach(c => 
 const textOf = el => walk(el).map(n => (n.children && n.children.length ? '' : (n.textContent || ''))).join('');
 
 test('renderUsageMini: one gauge per provider, number without a % sign, details only in the tooltip and aria-label', () => {
+  // The gauges are drawn into #usage-mini-gauges, the only part a refresh
+  // rebuilds; the host carries them and the drag/collapse controls (#28602).
+  const gauges = { kids: [], contains: () => false, replaceChildren(...k) { this.kids = k; } };
   const host = {
-    hidden: true, kids: [], style: { setProperty() {}, removeProperty() {} },
+    hidden: true, kids: [gauges], addEventListener() {},
+    style: { setProperty() {}, removeProperty() {} },
     classList: { add() {}, toggle() {}, contains: () => false },
     contains: () => false,
     replaceChildren(...k) { this.kids = k; },
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0, bottom: 0 }),
   };
-  const els = { 'usage-mini': host };
+  const els = { 'usage-mini': host, 'usage-mini-gauges': gauges };
   const ctx = loadMini({
     document: {
       activeElement: null,
@@ -265,8 +271,8 @@ test('renderUsageMini: one gauge per provider, number without a % sign, details 
   });
   vm.runInContext('renderUsageMini();', ctx);
   assert.equal(host.hidden, false);
-  assert.equal(host.kids.length, 2, 'Claude and Copilot only; no Fable gauge');
-  const [claude, copilot] = host.kids;
+  assert.equal(gauges.kids.length, 2, 'Claude and Copilot only; no Fable gauge');
+  const [claude, copilot] = gauges.kids;
   assert.equal(claude.dataset.provider, 'anthropic');
   assert.equal(claude.dataset.status, 'warn');
   assert.equal(claude.dataset.action, 'openSubscriptionGaugeOverview', 'click goes to the Overview usage panel');
@@ -284,9 +290,10 @@ test('renderUsageMini: one gauge per provider, number without a % sign, details 
 });
 
 test('renderUsageMini hides the block when there is nothing to show', () => {
-  const host = { hidden: false, kids: ['x'], replaceChildren(...k) { this.kids = k; } };
+  const gauges = { kids: ['x'], replaceChildren(...k) { this.kids = k; } };
+  const host = { hidden: false, kids: ['x'], addEventListener() {}, replaceChildren(...k) { this.kids = k; } };
   const ctx = loadMini({
-    document: { getElementById: id => (id === 'usage-mini' ? host : null) },
+    document: { getElementById: id => (id === 'usage-mini' ? host : id === 'usage-mini-gauges' ? gauges : null) },
     window: {},
     subscriptionGaugeOwner: () => true,
     subscriptionGaugeOverviewEnabled: () => true,
@@ -294,5 +301,5 @@ test('renderUsageMini hides the block when there is nothing to show', () => {
   });
   vm.runInContext('renderUsageMini();', ctx);
   assert.equal(host.hidden, true);
-  assert.equal(host.kids.length, 0);
+  assert.equal(gauges.kids.length, 0);
 });

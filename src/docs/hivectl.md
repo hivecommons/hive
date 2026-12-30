@@ -663,6 +663,44 @@ hivectl observe trends --range week        # or --hours 12 (1-720); not both
 hivectl observe session-taint -o json      # owner only; read-only session taint labels and would-act ring
 ```
 
+### skins — validate, pack, inspect and preview skin documents
+
+`hivectl skins` works on [skin documents](skins-format.md) (YAML or JSON). `validate`, `pack`, `schema` and `dev` run entirely on your machine: they need no server, no token and no network, so a skin author or an agent can check a document before it is ever uploaded. Only `rollback` talks to a hive.
+
+```bash
+hivectl skins validate skin.yaml                         # coded problems, or "ok"
+cat skin.yaml | hivectl skins validate --stdin
+hivectl skins pack ./skin-dir -o json                    # canonical JSON + sha256 digest
+hivectl skins schema > skin.schema.json                  # JSON Schema for editors and agents
+hivectl skins dev skin.yaml --surface hub --ff phone     # local preview on fixture data
+hivectl skins rollback --yes                             # owner only: reset the hive's default skin
+```
+
+| Command | What it does | Flags |
+| --- | --- | --- |
+| `skins validate [file]` | Parses one YAML or JSON document and runs the same Go validation the spoke and hub run on save. | `-f, --file <path>`, `--stdin` |
+| `skins pack [file\|dir]` | Validates, then prints the canonical JSON bundle and its `sha256:` digest. Given a directory, reads the first of `skin.yaml`, `skin.yml`, `skin.json` in it. | `-f, --file <path\|dir>`, `--stdin` |
+| `skins schema` | Prints the JSON Schema for skin documents, the one the Skin Studio loads from `/api/skins/schema`. | — |
+| `skins dev [file\|dir]` | Validates, compiles the skin's CSS and serves a preview page on fixture (sample) data. | `-f, --file <path\|dir>`, `--stdin`, `-p, --port` (default `8080`), `--surface`, `--ff`, `--mode`, `--no-open` |
+| `skins rollback` | Clears the hive's default skin (`dashboard.skin`) so it is derived from the `dashboard.theme` keys again. | `--yes` (required) |
+
+The document comes from the positional argument, `--file`, or `--stdin`; with none of them the command fails with a usage error (exit 2). YAML is decoded strictly: an unknown field or a second YAML document in the same file is an error.
+
+**Validation results.** In table mode (the default) `validate`, `pack` and `dev` print each problem as its code, message, field and suggested fix, then exit 2. With `-o json` (or `yaml`, `jsonl`) they print `{"ok": false, "error": "...", "problems": [{"code", "field", "message", "fix"}]}` instead and exit 0, so a script or agent reads `ok` rather than the exit code. A valid document prints `ok` (`{"ok": true}` with `-o json`). The codes are the stable `SKIN-*` codes listed in the [format reference](skins-format.md#limits-summary).
+
+**Packing.** In table mode `pack` prints the canonical JSON followed by a `# digest: sha256:...` comment line, which is not part of the JSON. To write a bundle file, use JSON output and take the `canon` field: `hivectl skins pack skin.yaml -o json | jq -r .canon > my-skin.hiveskin.json`. The JSON result also carries `skin` (the parsed canonical document) and `digest`. The digest is computed as described in [Digest](skins-format.md#digest); a document that already carries a mismatched `digest` fails validation with `SKIN-DIGEST-001`.
+
+**Previewing.** `skins dev` listens on port `--port` on all interfaces and prints `http://127.0.0.1:<port>/`. The page shows fixture data only — no hive is contacted.
+
+- `--surface` picks `spoke`, `hub`, `contributor` or `widget`; the default is the first surface in the skin's `metadata.surfaces`, else `spoke`.
+- `--ff` picks the form factor: `base` (default), `phone`, `tablet`, `desktop`, `wide` or `tv`.
+- `--mode` picks `light` or `dark`; the default is the skin's own mode from its resolved theme.
+- `--no-open` stops it printing the preview URL and watch notice at startup. It never opens a browser either way.
+
+When the document is a file (or a directory containing one), `dev` watches that file and re-reads, re-validates and recompiles it after each save, printing `Reloaded skin from <file>`; reload the browser page to see the change. A save that no longer validates prints `reload failed: ...` and the previous version stays on screen. A document read from `--stdin` is not watched. Stop the server with Ctrl+C.
+
+**Rolling back.** `skins rollback --yes` is the recovery for a hive whose selected default skin is broken or unreadable. It needs the owner role (the same as `PUT /api/config/dashboard/skin`), and it fails with exit 2 before contacting the hive when `--yes` is missing. It sets `dashboard.skin` to empty, so the default skin becomes the one derived from `dashboard.theme` (`hive/<theme>`, or `local/overrides` when theme overrides are set). Saved skin documents and the hive-wide, per-person and per-device look-layer selections under `dashboard.skins` are left unchanged; it is not an undo history, and it does not restore an earlier non-default choice. The change is saved to config and audited as `config_dashboard_skin`, and the hive's answer (the new `skin`, `skins` and `onboarding`) is printed.
+
 ### login / logout — hold a per-user session from the terminal
 
 ```bash
@@ -1699,6 +1737,13 @@ commands and, at `reasoning`, the assistant turn behind each command (see
 aligned with `HIVE_HUB`; a relay serving several hives then takes tasks from
 them in proportion to their shares. The relay reports the strategy as
 `commons_strategy` and each hive's `share` in its status file.
+`hivectl hives set <name> [--backend <b>] [--model <m>] [--effort <e>] | --clear-ai-tool` changes or
+clears the AI tool saved on a hive's own profile (feature `hives.set_ai_tool`, #28625), which wins over
+what a caller asks for when the hive's own relay starts. A new `--backend` must be a checked backend;
+the saved model and effort are dropped when the backend changes unless passed too, and `""` clears a
+value. `--clear-ai-tool` removes all three. The registration, named relays, shares and repositories are
+kept, `contributor.env` follows, and a running relay keeps its settings until it restarts. `-o json`
+prints `backend`, `model` and `effort` with the result.
 `hivectl hives relay edit <relay> [--backend <b>] [--model <m>] [--effort <e>]` changes a saved
 relay's backend, model or effort; a running relay applies it on restart. A new
 `--backend` must be a checked backend (feature `hives.relay_backend`, #24846 H24). Moving a relay
@@ -2562,7 +2607,7 @@ relay signals. The integrated TUI and Web tree adapters use this layer's diff an
 
 - Write commands take `--file <path>` or `--stdin` (JSON or YAML).
 - Destructive actions (`agent delete`, `knowledge delete`, `bead reset`,
-  `governor agent-remove`) require `--yes`.
+  `governor agent-remove`, `skins rollback`) require `--yes`.
 - Request bodies are capped at 1 MiB, measured on the JSON-encoded payload;
   oversized input is rejected before anything is sent.
 - Tokens are read from an environment variable, never passed as a flag value.
