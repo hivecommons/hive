@@ -2109,7 +2109,7 @@ same permission as Hold, audited as `repo_item_accept_triage`, a no-op when alre
 merger or owner role, applies `needs-human` and a marker comment through the review pipeline's send-to-human endpoint);
 **Open on GitHub**;
 **Copy link**;
-**Report this row** (opens the *Report an Issue* form with the row's facts filled in — see above).
+**Report this row…** (opens the *Report an Issue* form with the row's facts filled in — see above).
 
 Entries you may not use are greyed with the reason in their tooltip, never hidden.
 Confirmation and free-text input use the dashboard's own dialogs — no browser prompts.
