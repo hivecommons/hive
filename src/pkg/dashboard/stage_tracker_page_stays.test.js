@@ -37,9 +37,12 @@ const fnSrc = name => {
   }
   throw new Error('unbalanced ' + name);
 };
-// The line of renderStageTracker that writes a clamped page back to the
+// The lines of renderStageTracker that write a clamped page back to the
 // filter, as shipped: the stand-in render below runs it over the real pager.
-const CLAMP = 'if (!tv && page.page !== f.page) f.page = page.page;';
+const CLAMP = ["const clamped = !tv && page.page !== f.page;", "if (typeof stageTrackerPageKeep === 'function') stageTrackerPageKeep(clamped ? f : null, nowMs);", 'if (clamped) f.page = page.page;'].join('\n      ');
+// ...and the line before it that asks for the page the viewer had.
+const KEPT = 'f.page = stageTrackerPageKept(f, nowMs);';
+assert.ok(html.includes(KEPT), 'renderStageTracker no longer asks for the kept page with: ' + KEPT);
 assert.ok(html.includes(CLAMP), 'renderStageTracker no longer clamps the page with: ' + CLAMP);
 
 const src = [
@@ -64,13 +67,16 @@ const src = [
   'function stageTrackerApplyUrlFilter() { urlFilters++; }',
   'function stageTrackerPollOk() {} function stageTrackerPollFailed(why) { throw new Error("poll failed: " + why); } function stageTrackerTickClock() {}',
   'function dashboardSetInterval() {} function render() {}',
+  constLine('STAGE_TRACKER_PAGE_KEEP_MS'), 'let _stageTrackerPageGone = { page: 0 }; var _stageTrackerGroup = "";',
+  'const clock = { now: 1, readerAt: -1 }; const performance = { now: () => clock.now }; function sectionReaderScrolledAt() { return clock.readerAt; }',
+  fnSrc('stageTrackerViewSignature'), fnSrc('stageTrackerPageList'), fnSrc('stageTrackerPageKeep'), fnSrc('stageTrackerPageKept'),
   // Stands in for renderStageTracker: the shipped pager over the payload's
   // rows, then the shipped clamp line.
-  'function renderStageTracker(d) { if (d) _stageTracker = d; const f = _stageTrackerFilter; const tv = false; const page = stageTrackerPage(_stageTracker.items, f); ' + CLAMP + ' shown = page; }',
+  'function renderStageTracker(d) { if (d) _stageTracker = d; const f = _stageTrackerFilter; const tv = false; const nowMs = clock.now; ' + KEPT + ' const page = stageTrackerPage(_stageTracker.items, f); ' + CLAMP + ' shown = page; }',
   'async ' + fnSrc('fetchStageTracker'),
   fnSrc('stageTrackerAfterActions'), fnSrc('stageTrackerGateRefresh'),
   `return { fetchStageTracker, stageTrackerAfterActions, stageTrackerGateRefresh, size: STAGE_TRACKER_DEFAULT_PAGE_SIZE,
-    filter: () => _stageTrackerFilter, shown: () => shown, loads: () => loads, urlFilters: () => urlFilters,
+    clock, KEEP_MS: STAGE_TRACKER_PAGE_KEEP_MS, filter: () => _stageTrackerFilter, shown: () => shown, loads: () => loads, urlFilters: () => urlFilters,
     goToPage: n => { _stageTrackerFilter.page = n; renderStageTracker(); } };`,
 ].join('\n');
 
@@ -168,4 +174,25 @@ test('the first fetch of a tab still loads the saved filter and opens on page 1'
   assert.strictEqual(api.filter().kind, 'pr', 'the saved filter is loaded');
   assert.strictEqual(api.filter().page, 1, 'a reload starts at page 1');
   assert.strictEqual(api.loads(), 1);
+});
+
+test('one short answer does not put a viewer on page 2 back on page 1', async () => {
+  const after = async (change, count) => {
+    const { api, server } = load();
+    server.items = rows(api.size * 2);
+    await api.fetchStageTracker();
+    api.goToPage(2);
+    server.items = rows(count);
+    await api.fetchStageTracker();
+    assert.strictEqual(api.shown().page, 1, 'there is one page to show');
+    change(api);
+    server.items = rows(api.size * 2);
+    await api.fetchStageTracker();
+    return api.shown().page;
+  };
+  assert.strictEqual(await after(() => {}, 5), 2, 'the rows are back, and so is the page');
+  assert.strictEqual(await after(() => {}, 0), 2, 'the same after an empty answer');
+  assert.strictEqual(await after(api => { api.clock.now = 50; api.clock.readerAt = 40; }, 5), 1, 'not once the viewer has scrolled on page 1');
+  assert.strictEqual(await after(api => { api.filter().kind = 'pr'; }, 5), 1, 'not in another view of the list');
+  assert.strictEqual(await after(api => { api.clock.now += api.KEEP_MS + 1; }, 5), 1, 'not a long time later');
 });

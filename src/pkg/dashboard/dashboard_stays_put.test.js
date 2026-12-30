@@ -981,6 +981,115 @@ test('in its own box the monitor is corrected by scrolling the box, never the wi
   assert.strictEqual(page.boxScroll, at2, 'rows that all left at once and came back are returned to');
 });
 
+// A refresh never moves the reader (hivecommons/hive#28434): the monitor's box
+// with a page of rows and the pager under them, scrolled the way a browser does.
+function monitorBox(count) {
+  const ROW = 80, PAGER = 120, BOX_H = 700;
+  const page = { top: 150, rows: Array.from({ length: count }, (_, i) => 'o/r/issue#' + (i + 1)), at: 0, now: 100000, readerAt: -1e9 };
+  const height = () => page.rows.length * ROW + PAGER;
+  const end = () => Math.max(0, height() - BOX_H);
+  const rect = (top, h) => ({ top, bottom: top + h, height: h });
+  const rowTop = i => page.top + i * ROW - page.at;
+  const node = i => ({ getAttribute: () => page.rows[i], classList: { contains: c => c === 'ham-leaving' && page.leaving }, getBoundingClientRect: () => rect(rowTop(i), ROW) });
+  const boxEl = {
+    get scrollTop() { return page.at; }, set scrollTop(v) { page.at = Math.max(0, Math.min(end(), v)); },
+    get scrollHeight() { return height(); }, clientHeight: BOX_H,
+    getBoundingClientRect: () => rect(page.top, BOX_H), querySelector: () => null,
+  };
+  const panel = {
+    getClientRects: () => [1], contains: () => false, getBoundingClientRect: () => rect(rowTop(0), page.rows.length * ROW),
+    querySelectorAll: () => page.rows.map((k, i) => node(i)),
+    querySelector: sel => { const m = /data-ham-key="([^"]*)"/.exec(sel); const i = m && !page.leaving ? page.rows.indexOf(m[1].replace(/\\(.)/g, '$1')) : -1; return i >= 0 ? node(i) : null; },
+  };
+  const env = {
+    window: { innerHeight: 900, scrollY: 0, scrollBy: () => assert.fail('the window was scrolled'), CSS: { escape: s => String(s).replace(/["\\#/]/g, '\\$&') } },
+    document: { body: {}, activeElement: null, hidden: false, getElementById: id => (id === 'activity-monitor-panel' ? panel : null), documentElement: { classList: { toggle() {} } }, querySelectorAll: () => [] },
+    getComputedStyle: () => ({ position: 'static' }),
+    performance: { now: () => page.now },
+    CSS: { escape: s => String(s).replace(/["\\#/]/g, '\\$&') },
+    requestAnimationFrame: () => 0,
+    sectionScrollerOf: () => boxEl,
+    sectionFills: () => true, // one section on screen: positions are the screen's
+    sectionReaderScrolling: () => page.now - page.readerAt < 1500,
+  };
+  const originSrc = SIZE_SRC.match(/function sectionOrigin\(sec\) \{.*\}/)[0];
+  const names = Object.keys(env);
+  const pin = new Function(...names, `var _hashScrollPending = false; var _stageTrackerMenu = null;\n${originSrc}\n${PIN_SRC}\nreturn { capture: hamViewPinCapture, apply: hamViewPinApply, kick: hamViewPinKick };`)(...names.map(n => env[n]));
+  return {
+    page, end, rowTop: key => rowTop(page.rows.indexOf(key)),
+    lead: () => page.rows.find((k, i) => rowTop(i) >= page.top),
+    read(to) { page.readerAt = page.now; boxEl.scrollTop = to; pin.capture(); page.now += 20000; },
+    refresh(rows) { page.rows = rows; boxEl.scrollTop = page.at; pin.apply(); page.now += 5000; },
+    settle: () => pin.apply(),
+    change: () => pin.kick(), // what every write to the page runs
+  };
+}
+
+test('a reader at the end of the list is at its end after every refresh', () => {
+  const m = monitorBox(50);
+  m.read(1e9);
+  assert.strictEqual(m.page.at, m.end());
+  // ten rows leave above, and the page is filled up from the next one below
+  const refilled = m.page.rows.slice(10).concat(Array.from({ length: 10 }, (_, i) => 'o/r/pr#' + (900 + i)));
+  m.refresh(refilled);
+  assert.strictEqual(m.page.at, m.end(), 'rows leave above');
+  m.refresh(['o/r/pr#1', 'o/r/pr#2'].concat(m.page.rows)); // two arrive above
+  assert.strictEqual(m.page.at, m.end(), 'rows arrive above');
+  m.refresh(m.page.rows.slice(0, 40)); // the list is shorter now
+  assert.strictEqual(m.page.at, m.end(), 'the list gets shorter');
+  const whole = m.page.rows;
+  m.refresh(whole.slice(0, 12)); m.refresh([]); m.refresh(whole);
+  assert.strictEqual(m.page.at, m.end(), 'a short answer, an empty one, and the list again');
+  // the reader leaves the end: rows are held again
+  m.read(1000);
+  const lead = m.lead(), at = m.rowTop(lead);
+  m.refresh(['o/r/pr#3'].concat(m.page.rows));
+  assert.strictEqual(m.rowTop(lead), at);
+});
+
+test('a reader at the top of the list stays at the top when rows arrive first', () => {
+  const m = monitorBox(50);
+  m.read(0);
+  m.refresh(['o/r/pr#1', 'o/r/pr#2', 'o/r/pr#3'].concat(m.page.rows));
+  assert.strictEqual(m.page.at, 0);
+});
+
+test('one short answer does not leave a reader in the middle of the list at its top', () => {
+  const m = monitorBox(50);
+  m.read(1250);
+  const lead = m.lead(), at = m.rowTop(lead), rows = m.page.rows;
+  // only the first row on screen is still there; it would be held near the top of a short list
+  m.refresh(rows.slice(0, rows.indexOf(lead) + 1));
+  m.settle();
+  m.refresh(rows);
+  assert.strictEqual(m.rowTop(lead), at, 'the row they were reading is where it was');
+  assert.strictEqual(m.page.at, 1250);
+});
+
+test('rows that all leave at once and come back in one write are back where they were', () => {
+  const m = monitorBox(50);
+  m.read(1250);
+  const lead = m.lead(), at = m.rowTop(lead), rows = m.page.rows;
+  m.page.leaving = true; m.change(); // collapsing, still in the page
+  m.page.rows = []; m.page.at = 0; m.page.leaving = false; m.change();
+  m.page.rows = rows; m.change();
+  assert.strictEqual(m.rowTop(lead), at);
+  assert.strictEqual(m.page.at, 1250);
+});
+
+test('a notice that pushes the box down does not move the rows on screen', () => {
+  const m = monitorBox(50);
+  m.read(1250);
+  const lead = m.lead(), at = m.rowTop(lead);
+  m.page.top += 64;
+  m.settle();
+  assert.strictEqual(m.rowTop(lead), at, 'the box is scrolled by the height of the notice');
+  m.page.top -= 64;
+  m.settle();
+  assert.strictEqual(m.rowTop(lead), at);
+  assert.strictEqual(m.page.at, 1250);
+});
+
 // ---- a long-lived tab ----------------------------------------------------
 test('the sidebar agent tree adds its own drag listeners once, not on every redraw', () => {
   // Measured in a 53-minute soak: the page's listener count grew by about 24 a minute, two per
