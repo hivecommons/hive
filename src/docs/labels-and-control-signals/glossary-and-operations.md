@@ -170,8 +170,8 @@ Policy templates also say to respect `hold`, `on-hold`, `hold/review`, `hive-pau
 
 ## Config that changes label behavior
 
-- `github.self_authorization_hold`, `project.repo_policies[].self_authorization_hold`, and `HIVE_SELF_AUTHORIZATION_HOLD` change #5117 holds. When all are unset, the default follows the live ACMM level: on through L5, off at L6 Autonomous.
-- Hive-wide ACMM level controls level holds; per-repo ACMM overrides do not make PRs skip the level hold.
+- `github.self_authorization_hold`, `project.repo_policies[].self_authorization_hold`, and `HIVE_SELF_AUTHORIZATION_HOLD` change #5117 holds. When all are unset, the default follows the level in force for the repository: on through L5, off at L6 Autonomous (#28676).
+- The level in force for the repository controls level holds: a per-repo `acmm_level` override can only lower a repository's level, which turns the level hold on, and can never raise the level to skip the hold (#28676).
 - `governor.labels.exempt`, `governor.labels.automerge`, and `project.issue_filter.require_labels` decide exempt/admit/queue behavior.
 - `project.issue_filter.reporter_trust.*` (admission by reporter), `github.reporter_trust_hold`, `project.repo_policies[].reporter_trust_hold`, and `HIVE_REPORTER_TRUST_HOLD` (the matching merge hold) are the #9665 reporter-trust gate. Off unless `reporter_trust.enabled: true`; the hold follows that switch unless set on its own. Both are edited under **Settings → Labels** (who is trusted, which triage label) and **Settings → Repos** (the hold).
 - `planning.plan_from_label`, `planning.plan_labels`, `planning.design_labels`, and `planning.design_approved_label` control planning labels, with the L5+ planning floor.
