@@ -31,9 +31,14 @@
 //   labels-dialog.json               the Activity monitor's "All labels" dialog
 //     (#27917) at every viewport: chips of one height, content at the top,
 //     nothing past the edge, keyboard; labels-dialog-<viewport>.png shots.
+//   refresh-scroll.json              a reader at the top, middle and end of the
+//     Activity monitor and at the end of its page 2, at two desktop sizes,
+//     through refreshes with changing data (#28434): where the list was before
+//     and after each one. dashboard-refresh-scroll.mjs runs it by itself.
 //
 // General overflow findings remain reporting-only. Top-bar chip overlaps
-// (#20787), labels-dialog and preparation/activity acceptance violations exit 1;
+// (#20787), labels-dialog, preparation/activity acceptance violations and a
+// refresh that moves the reader (#28434) exit 1;
 // the existing workflow remains non-required/reporting-only.
 // Chrome missing is a local SKIP but a canonical CI failure.
 import { spawn } from 'node:child_process';
@@ -46,6 +51,7 @@ import { activityDensityFixture } from './fixtures/dashboard-activity-density.mj
 import { labelsDialogProbe } from './fixtures/dashboard-labels-dialog.mjs';
 import { oneSectionProbe } from './fixtures/dashboard-one-section.mjs';
 import { topbarChipOverlapFixture } from './fixtures/dashboard-topbar-chips.mjs';
+import { refreshScrollCheck, refreshScrollFailures } from './dashboard-refresh-scroll.mjs';
 import { waitForDashboardPaint, waitForDashboardAuth, resetDashboardFixtureOverlays } from './fixtures/dashboard-browser-readiness.mjs';
 
 const CHROME_CANDIDATES = [
@@ -271,6 +277,16 @@ async function main() {
     return;
   }
   fs.mkdirSync(opts.out, { recursive: true });
+  // In a browser of its own, finished before the one below starts.
+  let refreshScrollReport = [], refreshScrollWrong = [];
+  try {
+    refreshScrollReport = await refreshScrollCheck({ bin, root: path.join(process.cwd(), 'src/pkg/dashboard/static') });
+    refreshScrollWrong = refreshScrollFailures(refreshScrollReport);
+  } catch (err) {
+    refreshScrollWrong = [`the check did not finish: ${err.message}`];
+  }
+  fs.writeFileSync(path.join(opts.out, 'refresh-scroll.json'), JSON.stringify(refreshScrollReport, null, 2) + '\n');
+  console.log(`refresh-scroll: ${refreshScrollReport.length} refresh(es) checked, ${refreshScrollWrong.length} problem(s)`);
   fs.rmSync(PROFILE_DIR, { recursive: true, force: true });
   const chrome = spawn(bin, [
     '--headless=new',
@@ -815,10 +831,12 @@ async function main() {
   if (topbarFailures.length) console.error('Top-bar chip overlap failed: ' + topbarFailures.join(' | '));
   if (oneSectionFailures.length) console.error('One-section layout failed: ' + oneSectionFailures.join(' | '));
   if (labelsDialogFailures.length) console.error('Labels dialog layout failed: ' + labelsDialogFailures.join(' | '));
+  if (refreshScrollWrong.length) console.error('A refresh moved the reader: ' + refreshScrollWrong.join(' | '));
   if (activityFailures.length) throw new Error('Activity browser acceptance failed: ' + activityFailures.join('; '));
   if (topbarFailures.length) throw new Error('Top-bar chip overlap failed: ' + topbarFailures.join(' | '));
   if (oneSectionFailures.length) throw new Error('One-section layout failed: ' + oneSectionFailures.join(' | '));
   if (labelsDialogFailures.length) throw new Error('Labels dialog layout failed: ' + labelsDialogFailures.join(' | '));
+  if (refreshScrollWrong.length) throw new Error('A refresh moved the reader: ' + refreshScrollWrong.join(' | '));
 }
 
 main().catch((err) => {
