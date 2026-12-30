@@ -418,8 +418,8 @@ def hive_post(path, payload):
 
 
 # The last fleet-report note logged, so a persistent refusal or failure is
-# said once, not once a round (the same shape describe_read_error's callers
-# keep state by). None means the last report round had nothing to say.
+# said once, not once a round. None means the last report round had nothing
+# to say.
 _fleet_report_note = [None]
 
 

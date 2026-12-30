@@ -28678,8 +28678,20 @@
           "400": {
             "description": "A malformed report body"
           },
+          "401": {
+            "description": "No server-verified GitHub identity."
+          },
           "403": {
-            "description": "No reported role may be sent by this caller"
+            "description": "A reported role is unknown, is supervisor or is not a configured role, or no reported role may be sent by this caller; roles the caller may not report are otherwise dropped and named in dropped_roles."
+          },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
+          },
+          "500": {
+            "description": "The handler hit a bug (reason_code internal_error); the hive's log has the detail. A 500 whose body is an HTML page with no reason_code came from the hosted Ingress, not the hive."
+          },
+          "503": {
+            "description": "GitHub could not be reached to check the caller's identity (reason_code identity_unavailable); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
           }
         }
       }
