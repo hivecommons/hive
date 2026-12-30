@@ -465,7 +465,7 @@ test('the Throughput loader says when it has no answer to draw', async () => {
   const run = async (fetch, hold) => {
     let drawn = 0;
     const load = new Function('fetch', 'dashboardWarmupHoldPoll', 'draw', `let prtHours = 24, prtRepo = '', prtRole = '', prtLast; function fetchEvidenceSummary() {} function fetchBuzzsawPanel() {} function prtAnswerSize() { return 1; }
-      function renderPRThroughput() { draw(); } async ${fnSrc(js('throughput.js'), 'fetchPRThroughput')} return fetchPRThroughput;`)(fetch, () => hold, () => { drawn++; });
+      function renderPRThroughput() { draw(); } const PRT_RETRY_TEXT = ''; function prtSayCounts() {} function prtKeep() {} async ${fnSrc(js('throughput.js'), 'fetchPRThroughput')} return fetchPRThroughput;`)(fetch, () => hold, () => { drawn++; });
     return [await load(), drawn];
   };
   const ok = async () => ({ ok: true, json: async () => ({}) });
@@ -473,6 +473,71 @@ test('the Throughput loader says when it has no answer to draw', async () => {
   assert.deepEqual(await run(ok, true), [false, 0], 'the hive is still starting');
   assert.deepEqual(await run(async () => ({ ok: false }), false), [false, 0]);
   assert.deepEqual(await run(async () => { throw new Error('offline'); }, false), [false, 0]);
+});
+
+// ---- Throughput is there as soon as the page is (hivecommons/hive#28340) ----
+// The block of js/throughput.js that shows the section before any answer, with
+// its loader, on a page of three elements.
+const throughputAtOnce = (opts = {}) => {
+  const src = js('throughput.js'), from = src.indexOf('    const PRT_KEPT_STORAGE_KEY'), to = src.indexOf('    // Pure: what it costs when open');
+  assert.ok(from > 0 && to > from);
+  const els = { 'pr-throughput-section': { hidden: true }, 'pr-throughput-card': { innerHTML: '' } };
+  const store = opts.store || {}, log = { drawn: [], workFlow: 0, held: [] };
+  const api = new Function('document', 'localStorage', 'fetch', 'Date', 'log', 'queueMicrotask', 'console', `
+    let prtHours = 24, prtRepo = '', prtRole = 'merged', prtLast = null;
+    function esc(s) { return String(s); } function setIfChanged(el, h) { el.innerHTML = h; }
+    function fetchEvidenceSummary() {} function fetchBuzzsawPanel() {} function syncWorkFlow() { log.workFlow++; }
+    function dashboardWarmupHoldPoll(key, size) { log.held.push(size); return false; }
+    function renderPRThroughput(dto) { log.drawn.push(dto); }
+    ${fnSrc(src, 'prtAnswerSize')} async ${fnSrc(src, 'fetchPRThroughput')}
+    ${src.slice(from, to)}
+    return { show: showPRThroughputAtOnce, load: fetchPRThroughput, last: () => prtLast };`)(
+    { getElementById: id => els[id] || null }, { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; } },
+    opts.fetch || (() => new Promise(() => {})), { now: () => opts.now || 1000000 }, log, () => {}, { error() {} });
+  return Object.assign(api, { section: els['pr-throughput-section'], card: els['pr-throughput-card'], store, log });
+};
+const counts = { opened: 21, merged: 34, closed: 3 };
+test('Throughput shows before the hive has answered: the last counts with their time, or a line that says what is read', async () => {
+  const first = throughputAtOnce();
+  first.show();
+  assert.equal(first.section.hidden, false, 'never a blank page');
+  assert.equal(first.log.workFlow, 1, 'the chart that draws from disk does not wait for the counts');
+  assert.match(first.card.innerHTML, /Reading the pull request counts/);
+
+  const visit = throughputAtOnce({ fetch: async () => ({ ok: true, json: async () => counts }) });
+  await visit.load();
+  const again = throughputAtOnce({ store: visit.store, now: 1000000 + 3600000 });
+  again.show();
+  assert.deepEqual(again.log.drawn, [Object.assign({}, counts, { kept_at: 1000000 })]);
+  assert.deepEqual(again.log.held, [58], 'an empty answer of a starting hive is measured against them');
+  assert.equal(again.card.innerHTML, '', 'and no line beside them');
+});
+test('kept counts are for the same selection, at most a week old, and never a reason to fail', () => {
+  const at = 1000000, day = 86400000, kept = o => JSON.stringify(Object.assign({ at, hours: 24, repo: '', role: 'merged', dto: counts }, o));
+  const drawn = (text, now) => { const t = throughputAtOnce({ store: { 'hive.prThroughput.last': text }, now }); t.show(); assert.equal(t.section.hidden, false); return t.log.drawn.length; };
+  assert.equal(drawn(kept(), at + 7 * day), 1);
+  for (const [what, text, now] of [['too old', kept(), at + 7 * day + 1], ['from the future', kept(), at - 1], ['another repository', kept({ repo: 'o/r' }), at], ['another window', kept({ hours: 6 }), at], ['no counts', kept({ dto: null }), at], ['damaged', '{', at]]) assert.equal(drawn(text, now), 0, what);
+});
+test('an answer that did not come says so in the counts\' place, and leaves counts that are there', async () => {
+  for (const fetch of [async () => ({ ok: false }), async () => { throw new Error('offline'); }]) {
+    const t = throughputAtOnce({ fetch });
+    t.show();
+    assert.equal(await t.load(), false);
+    assert.match(t.card.innerHTML, /asks again on its own/);
+  }
+  const answers = [{ ok: true, json: async () => counts }, { ok: false }], t = throughputAtOnce({ fetch: async () => answers.shift() });
+  t.show(); await t.load(); t.card.innerHTML = 'the counts'; await t.load();
+  assert.equal(t.card.innerHTML, 'the counts');
+});
+test('the section on screen does not wait behind two requests that hang', async () => {
+  const p = await open({ at: '#section-pr-throughput-section' });
+  p.ready();
+  const ran = [], hang = key => p.schedule(key, () => { ran.push(key); return new Promise(() => {}); });
+  hang('stage-tracker'); hang('approvals');
+  await p.work();
+  hang('version-check'); hang('pr-throughput');
+  await p.work();
+  assert.deepEqual(ran.sort(), ['approvals', 'pr-throughput', 'stage-tracker'], 'one slot more, for the open section only');
 });
 
 test('Overview: the health line and what waits, and no grid of sections', async () => {

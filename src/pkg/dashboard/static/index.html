@@ -14201,15 +14201,22 @@ function sectionSizeMigrateLegacy() {
         setTimeout(callback, DASHBOARD_YIELD_MS);
       }
     }
+    // The next job there is a slot for. The section on screen has one more than
+    // the rest: two requests a starting hive leaves hanging would otherwise
+    // hold it back for a minute (hivecommons/hive#28340).
+    function dashboardNextBackground() {
+      const job = dashboardNextWork(_dashboardBackgroundJobs);
+      const own = !!job && typeof oneSectionWantsWork === 'function' && oneSectionWantsWork(job);
+      return _dashboardBackgroundRunning < DASHBOARD_BACKGROUND_CONCURRENCY + (own ? 1 : 0) ? job : undefined;
+    }
     function dashboardWakeBackground() {
       if (!_dashboardBackgroundReady || document.hidden || _dashboardBackgroundScheduled ||
-          _dashboardBackgroundRunning >= DASHBOARD_BACKGROUND_CONCURRENCY ||
-          !dashboardNextWork(_dashboardBackgroundJobs)) return;
+          !dashboardNextBackground()) return;
       _dashboardBackgroundScheduled = true;
       dashboardIdle(function() {
         _dashboardBackgroundScheduled = false;
         if (document.hidden) return;
-        const job = dashboardNextWork(_dashboardBackgroundJobs);
+        const job = dashboardNextBackground();
         if (!job) return;
         job.running = true;
         _dashboardBackgroundRunning++;
@@ -63304,7 +63311,7 @@ function burnAreaChart() {
         <div class="prt-metric" title="Each bucket's median time-to-merge compared with the previous bucket that had TTM samples; down is better."><div class="mval">${prtTrend(m.trend && m.trend.median_time_to_merge_pct, true)}</div><div class="mlbl">TTM trend</div>${prtMetricSpark(metricSeries.ttmTrend, metricSeries.times, prtTrendColor(metricSeries.ttmTrend, true), 'TTM trend', v => `${prtFmtNumber(v)}%`, 'ttm-trend')}</div>
       </div>`;
       const breakdowns = [prtTopList('Merged by agent', dto.merged_by_agent), prtTopList('Merged by repo', dto.top_repos), prtTopList('Close reasons', dto.closed_reasons)].filter(Boolean).join('');
-      const label = prtWindowLabel(dto);
+      const label = prtWindowLabel(dto) + (dto.kept_at ? ` · as of ${formatDashboardDateTime(new Date(dto.kept_at).toISOString())}, updating…` : '');
       card.innerHTML = `<div class="prt-head"><div class="lc-window">${escapeHtml(label)}</div><div class="prt-controls collapsed-control" data-collapsed-control>${prtRepoOptions()}<button type="button" class="hv-btn btn-secondary btn-sm" data-action="exportPRThroughputCSV" title="Download bucket series as CSV">CSV</button></div></div>
         <div class="lc-fleet prt-headline sec-headline" data-collapsed-keep>
           ${prtWindowControls()}
@@ -63546,16 +63553,61 @@ function burnAreaChart() {
         let url = `/api/pr-throughput?hours=${encodeURIComponent(hours)}&role=${encodeURIComponent(role)}`;
         if (repo) url += `&repo=${encodeURIComponent(repo)}`;
         const r = await fetch(url);
-        if (!r.ok) return false; // no answer: js/one-section.js keeps saying Loading
+        if (!r.ok) { prtSayCounts(PRT_RETRY_TEXT); return false; } // no answer: js/one-section.js keeps saying Loading
         const dto = await r.json();
-        if (hours !== prtHours || repo !== prtRepo || role !== prtRole) return; // a newer selection is in flight
+        if (hours !== prtHours || repo !== prtRepo || role !== prtRole) return false; // a newer selection is in flight
         // A hive that is still starting has counted nothing, or part: the
         // cards on screen stay (refresh.js dashboardWarmupHoldPoll).
         if (typeof dashboardWarmupHoldPoll === 'function' && dashboardWarmupHoldPoll('pr-throughput:' + hours + ':' + repo + ':' + role, prtAnswerSize(dto))) return false;
         prtLast = dto;
         renderPRThroughput(dto);
-      } catch (e) { return false; /* transient — leave last render in place */ }
+        prtKeep(dto, hours, repo, role);
+      } catch (e) { prtSayCounts(PRT_RETRY_TEXT); return false; /* transient — leave last render in place */ }
     }
+
+    // The section shows as soon as the page is up, not when its first answer
+    // is in: after a restart that took minutes, and everything else in it
+    // waited too (hivecommons/hive#28340). The counts are the last ones this
+    // browser had, with their time, until the hive answers; without any, a
+    // line says what is being read. Each other card has its own state.
+    const PRT_KEPT_STORAGE_KEY = 'hive.prThroughput.last';
+    // Older than this they say nothing about today.
+    const PRT_KEPT_MAX_MS = 7 * 24 * 60 * 60 * 1000;
+    const PRT_READING_TEXT = 'Reading the pull request counts from the hive\u2019s record\u2026';
+    const PRT_RETRY_TEXT = 'The hive has not sent the pull request counts yet. The page asks again on its own.';
+    // Pure: the kept answer to show for a selection, or null.
+    function prtKeptAnswer(text, now, hours, repo, role) {
+      let kept = null;
+      try { kept = JSON.parse(text || 'null'); } catch { return null; }
+      const age = kept ? now - Number(kept.at) : NaN;
+      if (!(age >= 0 && age <= PRT_KEPT_MAX_MS) || !kept.dto || typeof kept.dto !== 'object') return null;
+      if (kept.hours !== hours || kept.repo !== repo || kept.role !== role) return null;
+      return Object.assign({}, kept.dto, { kept_at: Number(kept.at) });
+    }
+    function prtKeep(dto, hours, repo, role) {
+      try { localStorage.setItem(PRT_KEPT_STORAGE_KEY, JSON.stringify({ at: Date.now(), hours, repo, role, dto })); } catch { /* full or not allowed: the next load starts with the line */ }
+    }
+    // What stands in the counts' place while there are none.
+    function prtSayCounts(text) {
+      const card = document.getElementById('pr-throughput-card');
+      if (card && !prtLast) setIfChanged(card, `<p class="prt-caption" role="status">${esc(text)}</p>`);
+    }
+    function showPRThroughputAtOnce() {
+      const section = document.getElementById('pr-throughput-section');
+      if (!section || prtLast) return;
+      section.hidden = false;
+      if (typeof syncWorkFlow === 'function') syncWorkFlow();
+      let kept = null;
+      try { kept = prtKeptAnswer(localStorage.getItem(PRT_KEPT_STORAGE_KEY), Date.now(), prtHours, prtRepo, prtRole); } catch { /* not allowed here */ }
+      if (kept) {
+        try { renderPRThroughput(kept); prtLast = kept; } catch (e) { console.error('kept throughput counts', e); }
+        // A starting hive's empty answer must not replace them (refresh.js).
+        if (typeof dashboardWarmupHoldPoll === 'function') dashboardWarmupHoldPoll('pr-throughput:' + prtHours + ':' + prtRepo + ':' + prtRole, prtAnswerSize(kept));
+      }
+      prtSayCounts(PRT_READING_TEXT);
+    }
+    // After the rest of the page's script, whose helpers the cards use.
+    if (typeof queueMicrotask === 'function') queueMicrotask(showPRThroughputAtOnce);
 
     // Pure: what it costs when open pull requests change the same files,
     // measured on the merged ones: the ones that overlapped another open pull
@@ -86025,6 +86077,10 @@ function burnAreaChart() {
     // keeps its one place in the queue, a draw keeps the newest data.
     function oneSectionHoldsWork(job) {
       return oneSectionActive() && oneSectionGated(job.key, job.sections, oneSectionCurrentHost());
+    }
+    // Asked by the same scheduler: whether a job serves the section on screen.
+    function oneSectionWantsWork(job) {
+      return oneSectionActive() && (job.sections || []).indexOf(oneSectionCurrentHost()) >= 0;
     }
     // The same for a timer that runs its own function (js/history-sparklines.js).
     function oneSectionHoldsTimer(key) {
