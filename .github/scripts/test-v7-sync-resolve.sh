@@ -224,6 +224,8 @@ EOF
 
   git checkout -q base
   git checkout -qb v6
+  # A ratchet entry for a script only v6 has, beside one both lines have.
+  printf 'src/crux/agent/record.sh SC2010 1\nbin/tool.sh SC2086 2\n' > .shellcheck-ratchet.txt
   # New in-tree file v7 never had: the merge has nothing to conflict with.
   cat > src/crux/agent/new.go <<'EOF'
 package agent
@@ -303,6 +305,8 @@ case_resolves() {
   grep -q 'github.com/hivecommons/crux/metricscache' src/internal/testutil/dashboard_import_allowlist.txt \
     || { echo "v6's allowlist entry added inside the Crux block was dropped"; return 1; }
   ! grep -q 'crux-sync' .github/release-lines.yml || { echo "crux-sync entry survived"; return 1; }
+  [ "$(cat .shellcheck-ratchet.txt)" = 'bin/tool.sh SC2086 2' ] \
+    || { echo "the shellcheck ratchet kept a src/crux entry or lost another"; return 1; }
   ! grep -q 'test-agent' .github/workflows/v2-tests.yml || { echo "agent shard survived"; return 1; }
   grep -q 'v6-only comment' .github/workflows/v2-tests.yml || { echo "lost v6's other change"; return 1; }
   grep -q 'crux external' .github/workflows/v2-tests.yml || { echo "lost v7's hunk"; return 1; }

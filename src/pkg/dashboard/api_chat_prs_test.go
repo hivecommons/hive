@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 func TestParseChatPRFilter(t *testing.T) {
@@ -24,6 +25,15 @@ func TestParseChatPRFilter(t *testing.T) {
 		{name: "unreviewed", query: "prs unreviewed", want: chatPRFilter{NeedsReview: true}},
 		{name: "needs decision", query: "prs: needs decision", want: chatPRFilter{NeedsDecision: true}},
 		{name: "decision stage label", query: "prs stage/085-needs-decision", want: chatPRFilter{NeedsDecision: true}},
+		// The two decision parks are read from the stage table
+		// (hivecommons/hive#28716): both full labels, their truncated
+		// number-prefix forms and their bare numbers must parse, whatever
+		// the table currently spells.
+		{name: "issue decision stage label", query: "prs " + stagelabels.IssueNeedsDecision.Label(), want: chatPRFilter{NeedsDecision: true}},
+		{name: "pr decision stage label", query: "prs " + stagelabels.NeedsDecision.Label(), want: chatPRFilter{NeedsDecision: true}},
+		{name: "decision stage truncated 045", query: "prs stage/045", want: chatPRFilter{NeedsDecision: true}},
+		{name: "decision stage truncated 085", query: "prs stage/085", want: chatPRFilter{NeedsDecision: true}},
+		{name: "decision stage bare numbers", query: "prs 045 085", want: chatPRFilter{NeedsDecision: true}},
 		{name: "hold", query: "prs: on hold", want: chatPRFilter{Hold: true}},
 		{name: "held", query: "prs held", want: chatPRFilter{Hold: true}},
 		{name: "failing ci", query: "prs: failing ci", want: chatPRFilter{FailingCI: true}},

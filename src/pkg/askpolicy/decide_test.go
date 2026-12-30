@@ -72,6 +72,9 @@ func TestDecideAsksOnlyInTheFiveCases(t *testing.T) {
 		{"human-merge kind, CI red: not yet", with(readyPR(TrustHive), func(f *Facts) { f.MergeKind, f.CI = MergeKindHumanMergePath, CIRed }), ""},
 		{"a merge kind outside the fixed list", with(readyPR(TrustHive), func(f *Facts) { f.MergeKind = MergeKind("because-i-said-so") }), ""},
 		{"trusted author pushed after a maintainer's change request (temporary)", with(readyPR(TrustTrusted), func(f *Facts) { f.PersonChangeRequest, f.PushedSinceChangeRequest = true, true }), AskPRHiveMayNotMerge},
+		{"a repository the hive does not merge on", with(readyPR(TrustHive), func(f *Facts) { f.PersonMerges = true }), AskPRHiveMayNotMerge},
+		{"a repository the hive does not merge on, a lane kind names it better", with(readyPR(TrustHive), func(f *Facts) { f.PersonMerges, f.MergeKind = true, MergeKindWorkflowFiles }), AskPRHiveMayNotMerge},
+		{"an outside contributor on a repository the hive does not merge on", with(readyPR(TrustUntrusted), func(f *Facts) { f.PersonMerges = true }), AskPRUntrustedAuthor},
 
 		// Never an ask.
 		{"ready hive pull request", readyPR(TrustHive), ""},
@@ -93,6 +96,8 @@ func TestDecideAsksOnlyInTheFiveCases(t *testing.T) {
 		{"superseded draft", with(readyPR(TrustUntrusted), func(f *Facts) { f.Superseded = true }), ""},
 		{"worker failure report on an issue", Facts{Kind: KindIssue, WorkerFailed: true}, ""},
 		{"finished branch with no pull request", Facts{Kind: KindIssue, BranchPushedNoPR: true, WorkerFailed: true}, ""},
+		{"a repository the hive does not merge on, CI red: not yet", with(readyPR(TrustHive), func(f *Facts) { f.PersonMerges, f.CI = true, CIRed }), ""},
+		{"a repository the hive does not merge on, the owner already approved", with(readyPR(TrustHive), func(f *Facts) { f.PersonMerges, f.OwnerApproved = true, true }), ""},
 
 		// A person's hold and a finished item ask nothing.
 		{"held, with a sentinel flag", with(readyPR(TrustUntrusted), func(f *Facts) { f.Held, f.SentinelFlag = true, true }), ""},
@@ -113,6 +118,30 @@ func TestDecideAsksOnlyInTheFiveCases(t *testing.T) {
 				t.Fatalf("ask %q has no reason", got.Kind)
 			}
 		})
+	}
+}
+
+// TestAPersonMergesItBelowTheMergeLevel: a ready pull request on a repository
+// the hive may not merge on asks for its merge by name instead of joining a
+// merge queue no lane would ever take (hivecommons/hive#28678).
+func TestAPersonMergesItBelowTheMergeLevel(t *testing.T) {
+	f := with(readyPR(TrustHive), func(f *Facts) { f.PersonMerges = true })
+	ask := Decide(f)
+	if ask == nil || ask.Kind != AskPRHiveMayNotMerge || ask.MergeKind != MergeKindAutoMergeOff {
+		t.Fatalf("ask = %+v, want %q with kind %q", ask, AskPRHiveMayNotMerge, MergeKindAutoMergeOff)
+	}
+	if !strings.Contains(ask.Reason, "a person merges it") || !strings.Contains(ask.Reason, "ACMM L6") {
+		t.Fatalf("the ask must say a person merges it and why: %q", ask.Reason)
+	}
+	if o := Resolve(f, nil); o.State != StateAsks {
+		t.Fatalf("state = %q (%s), want asks", o.State, o.Line())
+	}
+	if step := DefaultSettings().NextStep(f, nil); step.Kind != StepNone {
+		t.Fatalf("step = %q, want none: no merge lane is coming for it", step.Kind)
+	}
+	// The same pull request where the hive may merge waits its turn instead.
+	if o := Resolve(readyPR(TrustHive), nil); o.State != StateMoving || o.Step == nil || o.Step.Kind != StepMerge {
+		t.Fatalf("without the fact: state = %q (%s), want the merge queue", o.State, o.Line())
 	}
 }
 

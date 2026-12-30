@@ -21,6 +21,7 @@ const workList = { querySelectorAll: () => [], innerHTML: '' };
 const context = {
   currentFilter: 'all',
   currentScope: 'all',
+  workSearch: '',
   OPS_CACHE_WORK_KEY: 'work',
   ccOpsCacheWrite() {},
   ccPersonName: (u) => u,
@@ -28,7 +29,7 @@ const context = {
 };
 const functions = [
   'rel', 'ccIssueURL', 'ccIssueLinkHTML', 'workIsRework', 'workMatchesFilter',
-  'workMatchesScope', 'workInFilter', 'workInScope', 'statusPill', 'renderWork', 'clankerWorkRef',
+  'workMatchesScope', 'workInFilter', 'workInScope', 'workMatchesSearch', 'statusPill', 'renderWork', 'clankerWorkRef',
   'workRepairLabel', 'clankerInFlightLines', 'clankerReworkDetailLine',
 ];
 const esc = source.slice(source.indexOf('function esc(s)'), source.indexOf('function socialShareAbsolute('));

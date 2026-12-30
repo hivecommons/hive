@@ -20,6 +20,7 @@ const (
 	reasonChoice          = "The hive proposed a way forward and needs your choice."
 	reasonMayNotMergeLead = "Ready: the hive may not merge this kind ("
 	reasonMayNotMergeTail = ")."
+	reasonPersonMerges    = "Ready: a person merges it — auto-merge is off for this repository (its setting, or the hive is below ACMM L6)."
 	reasonFixPushed       = "A change request stands and the author pushed a fix: look again."
 )
 
@@ -143,6 +144,11 @@ func (s Settings) decidePR(f Facts) *Ask {
 		return &Ask{Kind: AskPRHiveMayNotMerge, Reason: reasonFixPushed, MergeKind: MergeKindChangeRequest, Temporary: true}
 	case f.MergeKind != "" && KnownMergeKind(f.MergeKind):
 		return &Ask{Kind: AskPRHiveMayNotMerge, Reason: reasonMayNotMergeLead + string(f.MergeKind) + reasonMayNotMergeTail, MergeKind: f.MergeKind}
+	case f.PersonMerges:
+		// Not a lane's reason: below the level where the hive merges no lane
+		// runs to give one, so the caller stated it from the repository's own
+		// level and switch. The kind is the one the lane gives where it runs.
+		return &Ask{Kind: AskPRHiveMayNotMerge, Reason: reasonPersonMerges, MergeKind: MergeKindAutoMergeOff}
 	}
 	return nil
 }

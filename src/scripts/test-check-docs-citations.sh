@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # test-check-docs-citations.sh — exercises check-docs-citations.py against
 # fixture Markdown trees with valid, missing-file, and out-of-range citations,
-# plus the --fix Go-declaration re-anchoring and its fail-closed rules (#14713).
+# plus the --fix re-anchoring (Go declarations, and a struct field or call that
+# exactly one line matches) and its fail-closed rules (#14713).
 set -u -o pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -300,6 +301,43 @@ else
   sed 's/^/      doc| /' "${DOCS}/fix-grown.md"
 fi
 rm -f "${DOCS}/fix-grown.md"
+
+cat > "${FIXTURE_SRC}/pkg/widget/fields.go" <<'EOF'
+package widget
+
+type Watch struct {
+	// nudged is set below.
+	nudged bool // at most one per kick
+	twice  int
+}
+
+type Other struct {
+	twice int
+}
+
+func (w *Watch) step() {
+	w.nudged = true
+	w.fleet.Restart(ctx)
+}
+EOF
+run_fix fix-field.md 'The loop-breaker is `nudged` (`pkg/widget/fields.go:10`).'
+if [ "$rc" -eq 0 ] && grep -qF '`pkg/widget/fields.go:5`' "${DOCS}/fix-field.md"; then
+  pass "--fix re-anchors a struct field to its declaration"
+else
+  bad "--fix should re-anchor a struct field"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+rm -f "${DOCS}/fix-field.md"
+run_fix fix-call.md 'Its action is `w.fleet.Restart(ctx)` (`pkg/widget/fields.go:3`).'
+if [ "$rc" -eq 0 ] && grep -qF '`pkg/widget/fields.go:15`' "${DOCS}/fix-call.md"; then
+  pass "--fix re-anchors a call that appears once"
+else
+  bad "--fix should re-anchor a call that appears once"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+rm -f "${DOCS}/fix-call.md"
+expect_untouched fix-two-fields.md 'The counter is `twice` (`pkg/widget/fields.go:14`).' \
+  "--fix leaves a field two structs declare untouched + DRIFT"
 
 expect_untouched fix-dup.md 'Dup is at `pkg/widget/moved.go:3`, where `Dup` is defined.' \
   "--fix leaves a citation whose anchor matches two declarations untouched + DRIFT"
