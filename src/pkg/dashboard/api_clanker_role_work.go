@@ -573,6 +573,9 @@ type clankerLaneClaimStore struct {
 	// head (clanker_adjudication_ruling.go). The adjudication lane withholds
 	// a head that carries one.
 	rulings map[string]clankerLaneRuling
+	// recommendations holds the adjudicator's newest recommendation on each
+	// item that asks a person (clanker_adjudication_recommendation.go).
+	recommendations map[string]adjudicationRecommendation
 	// path is the durable claim ledger's file (hivecommons/hive#25906): the
 	// claims, settlements and release audit are persisted there, re-read on
 	// every claim, renew and release under a file lock, so a restart (or a
