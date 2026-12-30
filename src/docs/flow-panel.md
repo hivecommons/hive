@@ -20,17 +20,22 @@ The panel reads the hive's own board and history, so it says the same on every [
 The sentence names one problem, the first in this list that holds.
 
 1. The base branch is failing its checks.
-2. The hive restarted less than 20 minutes ago, or is still reading the repositories.
-3. More items wait for you than the target allows.
-4. Merges are under the target, and merging, review or checks hold the most work. The largest of the three is named. When the largest is work the hive itself calls ready that is not merging, the sentence says so: "Merging is the limit: 14 changes are approved but not merging."
-5. There is too much open work.
-6. There is too little open work.
-7. Merges are under the target for another reason.
-8. Merges are over the target.
-9. On target. If a few items wait for you, it says how many.
+2. The hive has used up its requests to the forge. It goes on at 15:42Z.
+3. The hive restarted less than 20 minutes ago, or is still reading the repositories.
+4. More items wait for you than the target allows.
+5. Merges are under the target, and merging, review or checks hold the most work. The largest of the three is named. When the largest is work the hive itself calls ready that is not merging, the sentence says so: "Merging is the limit: 14 changes are approved but not merging."
+6. There is too much open work.
+7. There is too little open work.
+8. Merges are under the target for another reason.
+9. Merges are over the target.
+10. On target. If a few items wait for you, it says how many.
 
 The base branch counts as failing when a change in the primary repository fails only on checks that fail on the base too.
 The hive does not know that on every forge. Where it does not, the sentence never shows.
+
+The forge request budget is what the forge allows the hive to ask in the current window; on GitHub it is the API rate limit ([#28747](https://github.com/hivecommons/hive/issues/28747)).
+The sentence shows only when the budget is critical or nothing is left, and the advice holds until the window starts over — with no known end when the forge does not say when that is — so no cadence change is suggested until then.
+A forge that reports no budget shows nothing about it.
 
 While changes are ready but not merging and that is the largest hold, the panel does not advise running the producers more often: more work behind a merge path that does not take its turn is not what the flow needs.
 
@@ -45,7 +50,7 @@ An item came in when it was not on the board before, and left when it is gone, s
 An item that comes and goes between two readings is not counted.
 An hour nobody recorded stays empty, and until there are two hours in a row it says "Not enough history yet". Nothing is filled in afterwards.
 
-Details has what the numbers are made of, the stage that limits the flow, the full advice with how often each producer would run, and the targets.
+Details has what the numbers are made of, what is left of the forge's requests and when they go on again (when the forge says when), the stage that limits the flow, the full advice with how often each producer would run, and the targets.
 
 One line counts what is not moving, by reason, such as:
 
@@ -111,6 +116,7 @@ The rules are one function, `AdviseFlow` in `src/pkg/autobalance/flow.go`. The f
 | The hive started less than 20 minutes ago, or has not finished reading the repositories | Wait |
 | Drain mode is on | Wait |
 | Changes in the primary repository fail only on checks that are red on the base branch too | Wait, and fix the base branch first |
+| The hive has used up its requests to the forge | Wait until they reset |
 | A cadence changed in the last hour, by anyone | Wait: the effect takes that long to show |
 | Over the open or waiting target, but lower than an hour ago | Nothing: it is coming down |
 | Over a target, and the producers opened nothing in the last hour | Nothing: slowing them would not help |
