@@ -99,7 +99,8 @@
     .nous-config-section { margin-bottom: var(--sp-7); padding-bottom: var(--sp-6); border-bottom: 1px solid var(--border); }
     .nous-config-section:last-child { border-bottom: none; margin-bottom: var(--sp-0); padding-bottom: var(--sp-0); }
     .nous-config-section h3 { margin: 0 0 10px 0; display: flex; align-items: center; gap: var(--sp-3); }
-    .nous-config-section label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: var(--sp-2); }
+    /* .nous-config-section label — field-label recipe (components.css,
+       "dialogs"); checkbox labels keep their row look via .nous-config-check. */
     /* nous-config inputs — shared input recipe (end of style block) */
     .nous-config-section textarea, .nous-config-section input[type="text"], .nous-config-section input[type="number"] {
       width: 100%; resize: vertical;
@@ -167,8 +168,11 @@
     .nous-lab-eyebrow { color: var(--muted); font-size: var(--fs-2xs); font-weight: 900; letter-spacing: 0.08em; text-transform: uppercase; }
     .nous-lab-dialog .nous-config-section h3 { margin: var(--sp-0); line-height: var(--lh-tight); }
     .nous-lab-dialog .nous-config-section h3 .nous-lab-h3-note { font-weight: 400; color: var(--muted); font-size: var(--fs-sm); }
+    /* A note inside an uppercase field label keeps its sentence case
+       (the .settings-yaml-hint pattern). */
+    label .nous-lab-h3-note { text-transform: none; letter-spacing: normal; }
     .nous-lab-card-desc { margin: var(--sp-0); color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; max-width: 80ch; }
-    .nous-lab-dialog .nous-config-section label { font-size: var(--fs-sm); line-height: 1.4; margin-bottom: var(--sp-3); }
+    /* .nous-lab-dialog labels — field-label recipe (components.css). */
     .nous-lab-dialog .nous-config-section textarea { max-width: 100ch; min-height: 64px; line-height: 1.5; box-sizing: border-box; }
     .nous-lab-field { display: flex; flex-direction: column; min-width: 0; }
     .nous-lab-field + .nous-lab-field { margin-top: var(--sp-6); }
@@ -188,7 +192,8 @@
     .nous-lab-knobs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2) var(--sp-6); }
     .nous-lab-chips { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
     .nous-lab-dialog .nous-config-pill { margin: var(--sp-0); }
-    .nous-lab-chips-note { margin-top: var(--sp-4); font-size: var(--fs-sm); color: var(--muted); }
+    /* .nous-lab-chips-note size/colour — help-text recipe (components.css). */
+    .nous-lab-chips-note { margin-top: var(--sp-4); }
     .nous-lab-empty { padding: var(--sp-6); text-align: center; color: var(--muted); font-size: var(--fs-sm); border: var(--line-width) dashed var(--border); border-radius: var(--r); }
     .nous-lab-invariant { display: inline-block; padding: var(--sp-2) var(--sp-5); border-radius: var(--r-pill); font-size: var(--fs-sm); background: color-mix(in srgb, var(--red) 10%, transparent); color: var(--red); border: var(--line-width) solid color-mix(in srgb, var(--red) 25%, transparent); }
     .nous-lab-principles { margin-top: var(--sp-6); max-height: 240px; overflow-y: auto; border-top: var(--line-width) solid var(--line-subtle); }
@@ -209,7 +214,8 @@
     .nous-lab-dialog .nous-trust-step.current + .nous-trust-step { border-left-color: transparent; }
     .nous-lab-dialog .nous-trust-step:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); z-index: 1; }
     .nous-lab-dialog .nous-trust-step:disabled { opacity: 0.6; cursor: not-allowed; }
-    .nous-lab-trust-note { margin-top: var(--sp-5); font-size: var(--fs-sm); color: var(--muted); }
+    /* .nous-lab-trust-note size/colour — help-text recipe (components.css). */
+    .nous-lab-trust-note { margin-top: var(--sp-5); }
     /* Experiment cards (#12532) reuse the Inception campaign list look:
        .campaigns-card / .campaign-row / .campaign-pill / .campaign-row-actions. */
     .nous-exp-row .campaign-row-title { white-space: normal; overflow-wrap: anywhere; }
@@ -240,9 +246,10 @@
        slot and ✎ silently morphed an open New form into Edit (#12697). */
     .nous-exp-dialog { width: 560px; }
     .nous-exp-dialog .hive-dialog-title { margin-bottom: var(--sp-2); }
-    .nous-exp-dialog-help { font-size: var(--fs-sm); color: var(--muted); line-height: 1.45; margin-bottom: var(--sp-5); }
+    /* .nous-exp-dialog-help size/colour — help-text recipe (components.css). */
+    .nous-exp-dialog-help { line-height: 1.45; margin-bottom: var(--sp-5); }
     .nous-new-exp { display: grid; gap: var(--sp-4); margin-bottom: var(--sp-5); }
-    .nous-new-exp label { display: block; font-size: var(--fs-sm); font-weight: 600; margin-bottom: var(--sp-3); }
+    /* .nous-new-exp label — field-label recipe (components.css). */
     .nous-new-exp textarea, .nous-new-exp input[type="text"] { width: 100%; box-sizing: border-box; }
     .nous-new-exp .nous-lab-chips { margin-top: var(--sp-1); }
     .nous-new-exp-actions { display: flex; gap: var(--sp-2); justify-content: flex-end; flex-wrap: wrap; }

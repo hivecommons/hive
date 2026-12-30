@@ -445,18 +445,13 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
 }
 
 .skin-coach-tweak label {
+  /* Type from the field-label recipe (components.css, "dialogs"); the grid
+     stacks the label text above its select. */
   display: grid;
   gap: var(--sp-1, 0.25rem);
-  font-size: var(--fs-sm, 0.85rem);
 }
 
-.skin-coach-tweak select {
-  background: var(--surface-0, transparent);
-  color: var(--text);
-  border: 1px solid var(--line, var(--border));
-  border-radius: var(--r-sm, 4px);
-  padding: var(--sp-2, 0.35rem) var(--sp-3, 0.5rem);
-}
+/* .skin-coach-tweak select — input recipe (components.css, "dialogs"). */
 
 @media (max-width: 640px) {
   .skin-coach-overlay { padding: 0; align-items: stretch; }

@@ -837,15 +837,17 @@ a.nav-chip:active,
 }
 .hive-dialog-body,
 :is(.gh-auth-modal, .gh-setup-modal) p { font-size: var(--fs-base); }
-/* Help under a field reads as help: smaller and quieter than the value. */
-:is(.config-modal, .hive-dialog, .nous-config-dialog, .acmm-dialog, .gh-auth-modal) :is(.config-help, .muted-xs, .muted-note) {
+/* Help under a field reads as help: smaller and quieter than the value. The
+ * same recipe covers the per-family note classes so a dialog's help text has
+ * one size; only severity variants (warn/error) set a colour of their own. */
+:is(.config-modal, .hive-dialog, .nous-config-dialog, .acmm-dialog, .gh-auth-modal, .gh-setup-modal, .skin-coach-panel) :is(.config-help, .muted-xs, .muted-note, .dialog-note, .advisor-note, .qa-note, .am-trusted-authors-note, .cmp-note, .cmp-framework-desc, .claims-ttl-note, .nous-exp-dialog-help, .nous-lab-chips-note, .nous-lab-trust-note, .ws-wavefront-help) {
   color: var(--text-muted);
   font-size: var(--fs-sm);
 }
 /* Form controls do not inherit the page font on their own. One element of
  * specificity: enough to beat the page reset, and any class recipe still wins. */
-:where(.config-modal, .hive-dialog, .nous-config-dialog, .acmm-dialog, .gh-auth-modal) :is(input, select, textarea, button) { font-family: inherit; }
-:where(.config-modal, .hive-dialog, .nous-config-dialog, .acmm-dialog, .gh-auth-modal) :is(select, textarea, input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]))) {
+:where(.config-modal, .hive-dialog, .nous-config-dialog, .acmm-dialog, .gh-auth-modal, .gh-setup-modal, .skin-coach-panel) :is(input, select, textarea, button) { font-family: inherit; }
+:where(.config-modal, .hive-dialog, .nous-config-dialog, .acmm-dialog, .gh-auth-modal, .gh-setup-modal, .skin-coach-panel) :is(select, textarea, input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]))) {
   background: var(--surface-2);
   border: var(--line-width) solid var(--line-strong);
   border-radius: var(--r);
@@ -859,7 +861,64 @@ a.nav-chip:active,
   margin-bottom: var(--sp-5);
   padding: var(--sp-4) var(--sp-5);
 }
+/* One field-label recipe: the small capitals `.config-field label` had, the
+ * most used of the 22 measured label variants. A label that names a control
+ * carries no size, case or colour of its own. Checkbox and radio labels keep
+ * their sentence-case row look and are excluded; notes inside a label reset
+ * the case (`.settings-yaml-hint`, `.nous-lab-h3-note` already do). */
+:is(.config-field label, .hive-dialog-label, .nous-config-section label:not(.nous-config-check), .nous-new-exp label, .advisor-set-label, .qa-schedule-label, .faq-filter-label, .skin-coach-tweak label) {
+  color: var(--text-muted);
+  display: block;
+  font-size: var(--fs-xs);
+  letter-spacing: var(--tracking-eyebrow);
+  margin-bottom: var(--sp-2);
+  text-transform: uppercase;
+}
+/* One badge shape: pill, --fs-xs, semibold. Colour variants (ok/warn, role
+ * tints) only set colour; the shape never comes back per family. */
+:is(.skills-badge, .role-badge, .hub-exc-badge, .clanker-grant-chip, .ev-repo-chip, .acmm-hive-use, .acmm-recommend, .tag-chip) {
+  border-radius: var(--r-pill);
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-3);
+  white-space: nowrap;
+}
+/* One table recipe for dialog tables: cells never below --fs-sm, quiet
+ * small-capital headers with a hairline under them. Edge padding overrides
+ * (first/last column flush) stay per table. */
+:is(.qa-table, .cmp-table, .ev-grant-table, .advisor-set-table) {
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+  width: 100%;
+}
+:is(.qa-table, .cmp-table, .ev-grant-table, .advisor-set-table) th {
+  border-bottom: var(--line-width) solid var(--line-subtle);
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: var(--tracking-eyebrow);
+  padding: var(--sp-2) var(--sp-3);
+  text-align: left;
+  text-transform: uppercase;
+}
+:is(.qa-table, .cmp-table, .ev-grant-table, .advisor-set-table) td {
+  border-bottom: var(--line-width) solid var(--line-subtle);
+  padding: var(--sp-2) var(--sp-3);
+  vertical-align: top;
+}
 
+/* Eyebrow: the design system's tracked small-capital heading role, for the
+ * repeated inline "section kicker" markup in dialog templates. */
+.eyebrow {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: var(--tracking-eyebrow);
+  text-transform: uppercase;
+}
 .fs-2xs { font-size: var(--fs-2xs); }
 .fs-xs { font-size: var(--fs-xs); }
 .fs-sm { font-size: var(--fs-sm); }
