@@ -43,10 +43,11 @@
       let total = 0;
       for (const g of groups || []) { total += g.count; flat.push({ group: g }); if (!g.collapsed) for (const it of g.rows) flat.push({ group: g, item: it }); }
       const entries = flat.filter(e => e.item);
-      const at = weightOf ? stageTrackerUnitPages(entries.map(e => weightOf(e.item)), f.size) : entries.map((e, i) => ({ page: Math.floor(i / f.size) + 1, from: i + 1, to: i + 1 }));
+      let at = weightOf ? stageTrackerUnitPages(entries.map(e => weightOf(e.item)), f.size) : entries.map((e, i) => ({ page: Math.floor(i / f.size) + 1, from: i + 1, to: i + 1 }));
       const shown = at.length ? at[at.length - 1].to : 0;
+      const page = Math.min(f.page, at.length ? at[at.length - 1].page : 1);
+      if (typeof hamPageHold === 'function') at = hamPageHold(at, entries.map(e => stageTrackerItemKey(e.item)), page);
       const pages = at.length ? at[at.length - 1].page : 1;
-      const page = Math.min(f.page, pages);
       const rows = [];
       let n = 0, lastHeader = null;
       for (const e of flat) {
