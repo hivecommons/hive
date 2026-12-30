@@ -2240,6 +2240,11 @@ func (p *relayLaunchPlan) containerEnvArgs(ctx context.Context, stage *relayBack
 			// for claude: there it would replace the contributor's own sign-in.
 			providerNames = append([]string{"ANTHROPIC_AUTH_TOKEN"}, relayProviderEnvNames...)
 		}
+		if p.backend == "copilot" {
+			// The sign-in a review sandbox keeps (GH_TOKEN and GITHUB_TOKEN are
+			// removed from it). Only the copilot backend gets it (#28687).
+			providerNames = append([]string{"COPILOT_GITHUB_TOKEN"}, providerNames...)
+		}
 	}
 	for _, name := range providerNames {
 		if env.value(name) != "" {

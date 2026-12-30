@@ -42,6 +42,7 @@ const stubs = {
   renderBudgetBar: () => '',
   renderGovernorPRModelsTile: () => '',
   loadGovernorEvalHeadToHead: () => {},
+  governorEvalHeadToHeadEnabled: () => false,
   renderGovernorEvalHeadToHeadTile: () => '',
   renderReviewerAccuracyTile: () => '',
   renderCadenceMatrix: () => '',

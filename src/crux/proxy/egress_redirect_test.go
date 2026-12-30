@@ -276,24 +276,32 @@ func TestForwardPlainDirectNeverFollowsRedirects(t *testing.T) {
 	}
 }
 
-// Decision for the hostname case of dialUpstreamRaw on the chained path
-// (hivecommons/hive#19222): the upstream proxy resolves the name, so the hive
-// does not resolve it locally (that answer can differ from the proxy's under
-// split DNS, and a local check of a name someone else resolves is a TOCTOU
-// with no enforcement value). The name is handed to the upstream proxy
-// verbatim and the upstream proxy's own egress policy governs it. Literal IPs,
-// including bracketed IPv6 and v4-mapped forms, are still classified locally
-// and refused before the upstream proxy is asked.
+// Decision for the hostname case of dialUpstreamRaw on the chained path, as
+// #28742 narrowed hivecommons/hive#19222: the chained-leg destination guard
+// (chained_destination_guard.go) resolves the agent-named host locally and
+// refuses it when any answer is not globally routable or when it does not
+// resolve here at all, so only a name that classifies as routable is handed
+// on. Such a name is still handed to the upstream proxy verbatim — the proxy
+// resolves it again under its own (possibly split) DNS and its egress policy
+// governs the connection. Literal IPs, including bracketed IPv6 and
+// v4-mapped forms, are classified locally and refused before the upstream
+// proxy is asked, as they were before #28742.
 func TestDialUpstreamRawHostnameDelegatedToUpstreamProxy(t *testing.T) {
 	cp := startTestConnectProxy(t)
-	cp.refuse.Store(true) // the name does not exist; the proxy answers 502
+	cp.refuse.Store(true) // the origin is offline; the proxy answers 502
 	p := newChainedTestProxy(t, cp, []string{"internal.hive.test", "fd00::/8", "10.0.0.0/8"})
 	p.allowPrivateForward = false
+	p.chainedResolve = func(_ context.Context, host string) ([]netip.Addr, error) {
+		if host == "internal.hive.test" {
+			return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+		}
+		return nil, errors.New("no such host")
+	}
 
 	_, err := p.dialUpstreamRaw("internal.hive.test:443", 2*time.Second)
 	var denied *plainForwardDenied
 	if errors.As(err, &denied) {
-		t.Fatalf("hostname refused locally (%v); it must be delegated to the upstream proxy", err)
+		t.Fatalf("routable hostname refused locally (%v); it must be delegated to the upstream proxy", err)
 	}
 	if cp.targets.Load() != 1 {
 		t.Fatalf("upstream proxy asked %d times, want 1", cp.targets.Load())

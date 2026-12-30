@@ -302,6 +302,11 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	client.SetSupersededAutoClosePolicy(func(repo string) (bool, int) {
 		return b.cfg.Governor.AutoCloseSupersededEnabled(), b.cfg.EffectiveACMMLevelForRepo(repo)
 	})
+	// A repository held below the hive's ACMM level also limits who may file
+	// or edit issues there (hivecommons/hive#28677).
+	client.SetIssueRepoGate(func(agent, repo, kind string) error {
+		return b.cfg.IssueRepoPolicyRefusal(agent, repo, kind)
+	})
 	// Relay provenance for the clanker-requested PR parking (#10781). The
 	// ledger is read per call because the client can be configured before
 	// it is built.

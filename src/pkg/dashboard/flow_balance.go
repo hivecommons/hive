@@ -561,9 +561,11 @@ func flowNotMoving(resp *StageTrackerResponse, now time.Time) autobalance.FlowNo
 			count(autobalance.FlowNotMovingReadyNotMerging, *it)
 			continue
 		}
-		// A commit credits an AI tool: the squash sign-off check fails, and
-		// the fix lane rewrites the messages.
-		if it.Kind == "pr" && it.CIActivity != nil && github.HasSquashSignoffCheck(it.CIActivity.ChecksFailing) {
+		// A commit credits an AI tool: a check only a message rewrite clears
+		// fails (MessageRewriteCheck — the squash sign-off check, or the
+		// sibling repositories' shared check name), and the fix lane rewrites
+		// the messages.
+		if it.Kind == "pr" && it.CIActivity != nil && github.MessageRewriteCheck(it.CIActivity.ChecksFailing) != "" {
 			count(autobalance.FlowNotMovingAICreditLine, *it)
 			continue
 		}

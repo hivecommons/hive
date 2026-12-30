@@ -47,7 +47,7 @@ There are no action buttons: the hive's own paths fix every reason, so a number 
 | Reason | What it means | The hive's own path |
 |---|---|---|
 | Ready but not merging | The hive's own verdict is ready — not read from labels like `lgtm` or `approved` — and the change is still open after 15 minutes | Whatever merge path the repository uses |
-| AI credit line | A commit credits an AI tool, so the squash sign-off check fails | The fix lane rewrites the commit messages |
+| AI credit line | A commit credits an AI tool, so a check only a message rewrite clears fails | The fix lane rewrites the commit messages |
 | Failed checks | A check fails on the head | Re-run, up to 3 times per head, then the fix lane |
 | Conflicts | The head conflicts with, or is behind, its base | Update, up to 2 times per head, then the fix lane |
 | Duplicate changes | Two changes for one issue | The sweep suggests; a person closes one |

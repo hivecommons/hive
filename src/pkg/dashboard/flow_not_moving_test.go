@@ -73,6 +73,17 @@ func TestFlowNotMovingCountsEachReasonOnce(t *testing.T) {
 		t.Errorf("two reasons on one row: %+v, want it counted once as an AI credit line", got)
 	}
 
+	// The sibling repositories' shared check name counts as an AI credit line
+	// too: MessageRewriteCheck accepts both it and the squash sign-off check
+	// (hivecommons/hive#28768).
+	shared := notMovingRow(19)
+	shared.Simple.Stage, shared.Simple.Outcome = simpleStagePR, nil
+	shared.CIActivity = &StageTrackerActivity{ChecksFailing: []string{github.AICreditCheck}}
+	got = flowNotMoving(&StageTrackerResponse{Items: []StageTrackerItem{shared}}, now)
+	if got.AICreditLine != 1 || got.FailedChecks != 0 {
+		t.Errorf("shared check name: %+v, want it counted once as an AI credit line", got)
+	}
+
 	// Only the loop guard's own park counts as disconnected: a worker's
 	// standing conclusion the owner is asked about (workerFinding) is a
 	// question, not a park, so it must not land in this number
