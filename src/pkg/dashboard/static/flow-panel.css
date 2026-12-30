@@ -19,6 +19,8 @@
 .flow-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-6); margin-top: var(--sp-4); }
 .flow-form input[type="number"] { width: 6em; padding: var(--sp-2) var(--sp-3); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-0); color: var(--text); font: inherit; }
 .flow-panel p.flow-note { min-height: 1.5em; color: var(--text-muted); }
+/* The "Not moving" line: each number opens the activity monitor on its rows. */
+.flow-notmoving-part { padding: var(--sp-0); border: none; background: none; color: var(--status-info); font: inherit; font-variant-numeric: tabular-nums; text-decoration: underline; cursor: pointer; }
 /* Its height is set once by flow-panel.js, and the rows scroll inside. */
 .flow-turn { margin: var(--sp-4) var(--sp-0); }
 .flow-turn-list { margin: var(--sp-2) var(--sp-0) var(--sp-0); padding: var(--sp-0); overflow-y: auto; list-style: none; overflow-anchor: none; }
