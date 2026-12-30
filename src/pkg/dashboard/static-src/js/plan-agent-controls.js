@@ -14,11 +14,8 @@
       }
       overlay.style.display = 'flex';
       hiveRememberModalOpen(overlay);
-      overlay.innerHTML = `<div class="nous-config-dialog" style="width:680px">
-        <h2 style="font-size:1rem;margin:var(--sp-0);padding:var(--sp-8) var(--sp-8) var(--sp-6);display:flex;align-items:center;justify-content:space-between;flex-shrink:0">
-          ${title}
-          <button class="hv-btn btn-icon btn-sm" data-action="planCloseModal">✕</button>
-        </h2>
+      overlay.innerHTML = `<div class="nous-config-dialog" style="width:680px" role="dialog" aria-modal="true" aria-labelledby="plan-modal-title">
+        <div class="config-header"><h2 class="config-title" id="plan-modal-title">${title}</h2><button type="button" class="config-close" data-action="planCloseModal" aria-label="Close">&times;</button></div>
         <div class="nous-config-body modal-scroll">${bodyHtml}</div>
       </div>`;
     }
@@ -447,7 +444,7 @@
         // centered buttons, 480px max width (#1787).
         overlay.className = 'gh-auth-overlay cred-dialog-overlay';
         overlay.innerHTML = `<div class="gh-auth-modal" style="max-width:480px;text-align:left">
-          <h3 style="color:var(--amber);text-align:center">Configure LiteLLM</h3>
+          <h3 class="hive-dialog-title">Configure LiteLLM</h3>
           <p style="margin:0 0 14px;line-height:1.5">No LiteLLM gateway is configured yet. Enter the gateway URL and your API key (editable later under Settings → Model Gateways → Legacy LiteLLM endpoint).</p>
           <div class="config-field">
             <label>Endpoint URL</label>
@@ -471,9 +468,9 @@
             </div>
           </details>
           <div id="litellm-setup-result" style="display:none;font-size:var(--fs-sm);margin:0 0 10px;white-space:pre-wrap;line-height:1.4"></div>
-          <div style="display:flex;gap:var(--sp-4);justify-content:center">
-            <button class="hv-btn btn-primary hive-dialog-btn primary">Save &amp; Test</button>
+          <div class="hive-dialog-buttons">
             <button class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>
+            <button class="hv-btn btn-primary hive-dialog-btn primary">Save &amp; Test</button>
           </div></div>`;
         document.body.appendChild(overlay);
         overlay.style.display = 'flex';

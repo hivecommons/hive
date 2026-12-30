@@ -1519,7 +1519,7 @@
       overlay.className = 'gh-auth-overlay cred-dialog-overlay';
       overlay.innerHTML =
         '<div class="gh-auth-modal" style="max-width:560px;text-align:left">' +
-        '<h3 style="margin:var(--sp-0) var(--sp-0) var(--sp-4)">' + (configured ? 'Replace' : 'Set') + ' backup encryption key</h3>' +
+        '<h3 class="hive-dialog-title">' + (configured ? 'Replace' : 'Set') + ' backup encryption key</h3>' +
         '<p style="color:var(--muted);font-size:0.8rem;line-height:1.5;margin:var(--sp-0) var(--sp-0) var(--sp-4)">' +
         'Generate one with <code>openssl rand -hex 32</code> and store it outside this hive. ' +
         'Backups are encrypted with it and the key is not included in the archive, so a lost key means an unrestorable backup.' +
@@ -1532,8 +1532,8 @@
         '<input id="backup-key-input" type="password" autocomplete="off" spellcheck="false" placeholder="64 hex characters" ' +
         'style="width:100%;padding:var(--sp-4);border:1px solid var(--border);border-radius:var(--r);background:var(--bg);color:var(--fg);font-family:var(--font-mono)">' +
         '<div id="backup-key-status" style="color:var(--muted);font-size:0.8rem;min-height:20px;margin:var(--sp-3) var(--sp-0)"></div>' +
-        '<div style="display:flex;gap:var(--sp-4);justify-content:flex-end">' +
-        '<button id="backup-key-cancel" class="hv-btn btn-secondary gh-cancel btn-primary">Cancel</button>' +
+        '<div class="hive-dialog-buttons">' +
+        '<button id="backup-key-cancel" class="hv-btn btn-secondary">Cancel</button>' +
         '<button class="hv-btn btn-primary" id="backup-key-save">Save key</button>' +
         '</div></div>';
       document.body.appendChild(overlay);
