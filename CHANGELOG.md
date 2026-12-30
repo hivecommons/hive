@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.480.4)
+
+### Fixed
+
+- A daily fleet-schedule-watch now reports failing (including timed-out) scheduled runs of watched fleet workflows as one tracking issue in this repository — commented on once per new failing run and closed when a run succeeds again — so a fleet scan that fails or times out week after week no longer goes unseen: vexa's image-cve-scan failed four Mondays in a row before anyone noticed ([#28561](https://github.com/hivecommons/hive/issues/28561)).
+
+### Security
+
+- Pin simple-git to 4.0.1 or newer and @simple-git/argv-parser to 2.0.1 or newer in the cline image lockfile, clearing the four Dependabot critical/high advisories (GHSA-g4wm-2vf7-vfgr, GHSA-x6jw-m9v5-85vh, GHSA-858h-whjf-mvg5, GHSA-v5rq-49vh-5v5c) (#28570).
+
 ## 2026-12-30 (v6.480.3)
 
 ### Fixed
