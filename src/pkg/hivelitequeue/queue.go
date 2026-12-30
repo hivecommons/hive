@@ -233,7 +233,7 @@ func labelExclusion(labels []string) (reason, detail string) {
 		switch {
 		case isHoldLabel(low):
 			return ExcludeHold, l
-		case low == NeedsHumanLabel || stagelabels.StageOfLabel(low) == stagelabels.ReadyForHumanMerge:
+		case low == NeedsHumanLabel || isStageNeedsHuman(low):
 			needsHuman = l
 		case low == StageClaimedLabel || strings.HasPrefix(low, ClaimedByPrefix):
 			claimed = l
@@ -250,6 +250,14 @@ func labelExclusion(labels []string) (reason, detail string) {
 		return ExcludeStage, stage
 	}
 	return "", ""
+}
+
+// isStageNeedsHuman reports whether low spells the stage/090 park, current or
+// retired: stagelabels.StageOfLabel reads the Renames entry, so an issue
+// wearing the retired spelling still parks for a person.
+func isStageNeedsHuman(low string) bool {
+	s, ok := stagelabels.StageOfLabel(low)
+	return ok && s == stagelabels.ReadyForHumanMerge
 }
 
 // isHoldLabel mirrors github.HasHoldLabel's rules for the labels this
