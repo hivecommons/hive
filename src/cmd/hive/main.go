@@ -90,6 +90,7 @@ import (
 	"github.com/hivecommons/hive/pkg/retro"
 	"github.com/hivecommons/hive/pkg/review/autoscale"
 	"github.com/hivecommons/hive/pkg/rfccoverage"
+	"github.com/hivecommons/hive/pkg/rfcnotify"
 	"github.com/hivecommons/hive/pkg/rotation"
 	"github.com/hivecommons/hive/pkg/scheduler"
 	"github.com/hivecommons/hive/pkg/slack"
@@ -1427,6 +1428,8 @@ func (b *boot) wireBootClosures() {
 			IssueChurn: func(repo string, number int) (github.IssueChurn, bool) {
 				return getClaimLedger(b.logger).Churn(repo, number)
 			},
+			IsRFC:     rfcnotify.IsRFC,
+			RFCTitles: func() map[string]string { return trackedRFCTitles(rfcNotifyStatePath) },
 			HookFire: func(ctx context.Context, p hooks.Payload) {
 				hookDispatcher().Fire(ctx, p)
 			},

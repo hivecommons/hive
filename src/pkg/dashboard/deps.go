@@ -496,6 +496,12 @@ type Dependencies struct {
 	// repo is tried in the same spellings as IssueClaimed; a nil func means
 	// "no churn data" and disables the guard.
 	IssueChurn func(repo string, number int) (ghpkg.IssueChurn, bool)
+	// IsRFC reports an RFC issue by title and labels, and RFCTitles lists the
+	// RFC issues the hive watches by "owner/name#number"
+	// (hivecommons/hive#28299). With both nil the work flow chart offers no
+	// RFC filter.
+	IsRFC     func(title string, labels []string) bool
+	RFCTitles func() map[string]string
 	// IssueClaims is the worker-claim ledger (hivecommons/hive#8380): who is
 	// actively working an issue right now — a human session, a hub-kicked
 	// agent, a relay contributor, or an external author — ranked so a higher

@@ -58,6 +58,9 @@ type issueWithDependencies struct {
 	// SubIssuesSummary is GitHub's per-parent sub-issue progress block
 	// (total / completed); see decomposed_parents.go for what reads it.
 	SubIssuesSummary *IssueChildren `json:"sub_issues_summary,omitempty"`
+	// ParentIssueURL is the API address of the issue this one is a sub-issue
+	// of; see issueActivityParent.
+	ParentIssueURL string `json:"parent_issue_url,omitempty"`
 }
 
 // ReadIssueDependencyEvidence requires an explicit native summary. Unlike
