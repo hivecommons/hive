@@ -587,6 +587,7 @@ func TestFixTaskTerminalFrameProvenanceInActivitySnapshot(t *testing.T) {
 		t.Fatal("fix task still held after its terminal frame")
 	}
 
+	hub.fixPushChecks.Wait() // the row follows the push check (#28095)
 	hub.activityMu.Lock()
 	var snap *ActivityEntry
 	for i := range hub.activity {

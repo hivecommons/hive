@@ -1755,7 +1755,7 @@ if jq -e 'select(.method == "POST" and (.path|contains("worker-presence"))) | .b
 else
   bad "the produce worker's presence did not name the turn"
 fi
-if release_body | jq -e 'select(.role == "strategist" and .repo == "cadence:turn" and .number == 1 and .outcome == "completed" and (.reason|startswith("filed=1")) and .issues_filed == 1)' >/dev/null 2>&1; then
+if release_body | jq -e 'select(.role == "strategist" and .repo == "cadence:turn" and .number == 1 and .outcome == "completed" and (.reason|startswith("filed=1")) and .issues_filed == 1 and ((.issues // []) | length) == .issues_verified)' >/dev/null 2>&1; then
   ok "a produce turn is released as completed with the issues it filed"
 else
   bad "the produce turn was not released with its counts: $(release_body | head -1)"

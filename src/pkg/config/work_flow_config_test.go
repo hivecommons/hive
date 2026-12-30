@@ -41,3 +41,15 @@ func TestStageHistoryRetention(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkFlowFeeds(t *testing.T) {
+	if got := (*Config)(nil).WorkFlowFeeds(); got != nil {
+		t.Errorf("default = %v", got)
+	}
+	c := &Config{}
+	c.Dashboard.WorkFlow.Feeds = []string{" https://a.example/flow ", "https://a.example/flow", "ftp://b.example", "/etc/passwd", "http://", "http://c.example:8088/x?y=1", "http://d.example", "http://e.example", "http://f.example"}
+	want := []string{"https://a.example/flow", "http://c.example:8088/x?y=1", "http://d.example", "http://e.example"}
+	if got := c.WorkFlowFeeds(); !reflect.DeepEqual(got, want) {
+		t.Errorf("feeds = %v, want %v", got, want)
+	}
+}
