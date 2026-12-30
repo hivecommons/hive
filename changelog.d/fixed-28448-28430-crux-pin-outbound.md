@@ -1,1 +1,0 @@
-- Drop the getPRAuthorGraphQL outbound entry now the pinned Crux stopped sending (#28448)
