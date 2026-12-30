@@ -440,7 +440,7 @@ func issueStageDecision(in IssueStageInput, prStage func(repo string, number int
 func issueHoldLabel(in IssueStageInput) string {
 	for _, l := range in.Labels {
 		lower := strings.ToLower(strings.TrimSpace(l))
-		if lower == "do-not-merge" || strings.HasPrefix(lower, "do-not-merge/") || HasHoldLabel([]string{l}) {
+		if IsDoNotMergeLabel(lower) || HasHoldLabel([]string{l}) {
 			return lower
 		}
 	}

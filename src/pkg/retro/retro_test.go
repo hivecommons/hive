@@ -445,7 +445,7 @@ func TestLaneAdvisorArmSummaryWithoutModel(t *testing.T) {
 		}
 		if err := source.Update(b.ID, func(bd *beads.Bead) {
 			bd.Status = beads.StatusClosed
-			bd.Metadata = map[string]interface{}{"pr_ref": pr, "pr_state": "merged", "fix_attempts": itoa(fix), "kicks_received": "2"}
+			bd.Metadata = map[string]interface{}{"pr_ref": pr, "pr_state": "merged", "fix_attempts": itoa(fix), "kicks_received": "2", "claimed_at": "2026-12-01T00:00:00Z"}
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -467,7 +467,18 @@ func TestLaneAdvisorArmSummaryWithoutModel(t *testing.T) {
 		{Arm: "deliver", Beads: 1, MeanFixAttempts: 1, MeanCIFailureCount: 1, MeanKicksReceived: 2},
 		{Arm: "holdout", Beads: 2, MeanFixAttempts: 3, MeanCIFailureCount: 3, MeanKicksReceived: 2},
 	}
-	if !reflect.DeepEqual(got, want) {
+	if len(got) != len(want) {
 		t.Fatalf("summary = %+v, want %+v", got, want)
+	}
+	for i, a := range got {
+		w := want[i]
+		// The counters compare exactly; claim-to-close only loosely, since the
+		// beads close at test-run time (hivecommons/hive#28619).
+		if a.Arm != w.Arm || a.Beads != w.Beads || a.MeanFixAttempts != w.MeanFixAttempts || a.MeanCIFailureCount != w.MeanCIFailureCount || a.MeanKicksReceived != w.MeanKicksReceived {
+			t.Fatalf("summary[%d] = %+v, want %+v", i, a, w)
+		}
+		if a.ClaimToCloseSamples != w.Beads || a.MeanClaimToCloseHours <= 0 {
+			t.Fatalf("summary[%d] claim-to-close = %+v, want a sample per bead and a positive mean", i, a)
+		}
 	}
 }

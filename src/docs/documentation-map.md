@@ -215,6 +215,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 ## Workflows
 
 - [Workflows in hive](workflows/overview.md) - the three equal ways to bring a DAG into hive (DAG workflows, GitHub Actions import, Tekton import), how they relate to lifecycle models, when to use each, and which ones hive executes.
+- [Keeping one workflow's changes out of the others](workflows/isolation.md) - what belongs to a workflow and what to the shared engine, and the tests that name a workflow when a change moves it.
 - [DAG workflows](workflows/dag-workflows.md) - author a DAG of agent steps that hive runs itself: the `TaskWorkflow` spec, `depends_on` fan-out and fan-in, params and prompt templates, validation rules and limits, how a run executes, retries, timeouts and `on_failure`, and a worked example. A peer of the two import guides below.
 - [Importing GitHub Actions workflows](workflows/import-github-actions.md) - turn a repository's workflow files into a draft lifecycle model: dashboard and API, how jobs and `needs` map into the model, and a worked example.
 - [Importing Tekton pipelines](workflows/import-tekton.md) - the same for Tekton files and for a live cluster through `kubectl`: context, RBAC, `runAfter` mapping, Pipelines-as-Code triggers and a worked example.
@@ -239,7 +240,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [Telemetry agent](telemetry.md) — the L5/L6-only opt-in observability agent, ACMM level gating, and the `project_observability` opt-in flow.
 - [NPS feedback prompt](nps.md) - the dashboard's opt-in NPS question: what is collected (no user identity), how it reaches the hub (directly, or through the opt-in relay for standalone hives), why only hub admins can read it, and the `hub.nps_enabled` / `HIVE_NPS_ENABLED` switch.
 - [Operations agent](operations.md) — the L5/L6-only opt-in operational-readiness agent (health checks, SLOs, runbooks), ACMM level gating, and the `project_observability` opt-in flow.
-- [Red-team agent](redteam.md) — the L5/L6-only opt-in lane that plays a malicious contributor (human, AI, or one posing as the other) and extends the `ioscan` red-team corpus in hold-labelled PRs; refused every repository until its `repos:` scope is set.
+- [Red-team agent](redteam.md) — the L5/L6-only opt-in lane that plays a malicious contributor (human, AI, or one posing as the other) follows its findings through to a fix, and rotates over eleven attack surfaces, including the `ioscan` red-team corpus, in PRs held for a person; refused every repository until its `repos:` scope is set.
 - [Custom dashboard stylesheets](custom-stylesheets.md) — operator-supplied CSS for the dashboard and public snapshot.
 - [Branding a hive](branding.md) — persistent per-deployment name, mark, and colours via `<data>/branding/branding.json` and `custom.css` (`HIVE_BRANDING_JSON`/`HIVE_BRANDING_CSS`); distinct from the per-request `?style=` stylesheets above.
 - [Portable AgentDefinition format](../AGENT-DEFINITION.md) — standalone YAML schema for importing/exporting agent definitions.

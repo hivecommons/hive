@@ -200,7 +200,12 @@ or `do-not-merge`/`needs-human` label, a removed merger label, a missing,
 untrusted or stale queue approval, changes requested, a draft or closed PR, a
 release in progress on the repository, a human-merge-path match, a workflow or
 action change no owner approved on this head (unless a trusted merger queued
-that exact head), or a
+that exact head, or it is a branch-promotion pull request the workflow-file
+fence exempts: one a GitHub App opened that carries only what its protected
+`source` branch already took, where that `source`'s pull-request protection
+requires at least one approving review — a `source` requiring zero approvals,
+or one whose protection cannot be read, is withdrawn like any unapproved
+workflow change), or a
 breaking-change title or `auto_merge.human_merge_labels` label (such as
 `needs-owner-merge`) — Hive rechecks the entry's enqueuer and withdraws it only if it belongs to
 this App (a `Bot` enqueuer whose login matches the App's slug). Every other

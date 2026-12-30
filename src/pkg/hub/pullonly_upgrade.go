@@ -122,9 +122,8 @@ func (s *HubServer) noteUncollectibleUpgrade(hiveID, target, reason string) {
 //
 //   - when a hive is successfully armed (saas.go) — the condition has genuinely
 //     cleared;
-//   - when a hive is REMOVED (removeRegistryEntry / handleRegistryDelete in
-//     server.go). Without that second caller an entry leaked forever for every
-//     deleted hive, because a hive that is uncollectible is by definition never
+//   - when a hive is REMOVED (forgetHive in forget_hive.go). Without
+//     that second caller an entry leaked forever for every deleted hive, because a hive that is uncollectible is by definition never
 //     armed and so never reached the first caller. The population this file
 //     exists to handle — unassigned placeholders that never heartbeat — is
 //     exactly the population that could only ever be removed, so the growth was

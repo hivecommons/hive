@@ -104,6 +104,8 @@ type Profile struct {
 	// replyEffects maps state id → NormalizeReply(verb) → the transition
 	// the verb releases (replies.go). Derived; never serialised.
 	replyEffects map[string]map[string]ReplyEffect
+	// stopped is Stopped; set by StoppedProfile only.
+	stopped string
 }
 
 // Compile validates m, then checks the lifecycle half and builds the
@@ -510,6 +512,22 @@ func (c *compiler) inferred() {
 			c.warnf(CodeInferred, g.ID, "gate %q is inferred and unconfirmed", g.ID)
 		}
 	}
+}
+
+// StoppedProfile stands in for a bound workflow that is missing or does not
+// compile. It derives nothing, dispatches nothing and owns its repository's
+// items, so the repository waits for the workflow to be fixed instead of
+// following one nobody chose for it.
+func StoppedProfile(name, version string, cause error) *Profile {
+	return &Profile{Name: name, Version: version, Mode: derivationStopped, stopped: cause.Error()}
+}
+
+// Stopped reports why the workflow cannot be used; "" when it can.
+func (p *Profile) Stopped() string {
+	if p == nil {
+		return ""
+	}
+	return p.stopped
 }
 
 // StateForNumber returns the state carrying stage number n, if any.

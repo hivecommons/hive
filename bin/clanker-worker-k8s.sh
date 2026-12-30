@@ -448,10 +448,13 @@ YAML
 }
 
 emit_producer_prompts_configmap() {
+  local shipped="$BIN_DIR/../src/deploy/clanker-producer/prompts/${ROLE}.md"
   cat <<YAML
 ---
-# The role's producer prompt. REPLACE the placeholder body with the role's
-# own mandate; the entrypoint renders it with these substitutions:
+# The role's producer prompt. A role with a file in
+# src/deploy/clanker-producer/prompts/ gets that prompt; for any other role
+# REPLACE the placeholder body with the role's own mandate. The entrypoint
+# renders it with these substitutions:
 #   @@ROLE@@ @@REPOS@@ @@REPO_OF_RUN@@ @@MAX_ISSUES@@ @@USERNAME@@ @@HIVE_URL@@
 apiVersion: v1
 kind: ConfigMap
@@ -462,6 +465,13 @@ metadata:
 $(labels "    ")
 data:
   ${ROLE}.md: |
+YAML
+  if [[ -r "$shipped" ]]; then
+    # Four spaces put the file inside the block scalar; blank lines stay blank.
+    sed 's/^\(.\)/    \1/' "$shipped"
+    return 0
+  fi
+  cat <<YAML
     # ${ROLE} producer prompt - REPLACE THIS PLACEHOLDER
 
     You are the hive ${ROLE} agent running one producer turn as a Clanker.
