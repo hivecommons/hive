@@ -1454,9 +1454,12 @@ type StageTrackerLinkedPR struct {
 	// Supersedes mirrors the nested PR's own row field.
 	Supersedes *StageTrackerSupersedes `json:"supersedes,omitempty"`
 	// Private is true when the entry's repository is outside the public
-	// set (the parent row's own flag, stamped by encodeStageTracker): a
-	// covering PR is resolved against its issue's repository, so the
-	// sub-row a menu acts on knows what "Report this row" must leave out
+	// set (the parent row's own flag, stamped by encodeStageTracker). The
+	// parent's flag governs the sub-row's text: a cross-repo covering PR
+	// (the claim's PRRepo may differ from Repo, pkg/github/prclaims.go)
+	// survives only as a bare number and URL — its content is filled from
+	// a PR row in the issue's own repository alone — so the sub-row a menu
+	// acts on knows what "Report this row" must leave out
 	// (hivecommons/hive#28749).
 	Private bool `json:"private,omitempty"`
 }

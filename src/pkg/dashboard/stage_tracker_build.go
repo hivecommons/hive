@@ -1434,11 +1434,18 @@ func (s *Server) encodeStageTracker(status *StatusPayload, now time.Time, ttl ti
 	for i := range resp.Items {
 		private := !public.allows(resp.Items[i].Repo)
 		resp.Items[i].Private = private
-		// The nested entries carry the same flag: a linked issue lives in
-		// the PR's repository and a covering PR is resolved against its
-		// issue's, and both are rows a menu acts on, so "Report this row"
-		// on a sub-row leaves a private repository's text out exactly as
-		// the top-level row's does (hivecommons/hive#28749).
+		// The nested entries carry the same flag, and the parent's is the
+		// one that governs their text: a linked issue is kept only when it
+		// lives in the PR's own repository (stageTrackerPRLinkedIssues
+		// drops the rest), and a covering PR that claims the issue from
+		// another repository (the claim's PRRepo may differ from Repo,
+		// pkg/github/prclaims.go) never brings its content along — its
+		// sub-row is built as a bare number and URL, and
+		// stageTrackerResolveLinkedPRs fills every content-bearing field
+		// from a PR row keyed to the issue's own repository alone. So
+		// whatever text a sub-row holds came from the parent's repository,
+		// and "Report this row" on it leaves a private repository's text
+		// out exactly as the top-level row's does (hivecommons/hive#28749).
 		for j := range resp.Items[i].LinkedPRs {
 			resp.Items[i].LinkedPRs[j].Private = private
 		}
