@@ -48,7 +48,7 @@ func TestAdoptedPushFactsRefusal(t *testing.T) {
 		{"fork without maintainer edits", AdoptedPushFacts{Fork: true}, "does not allow edits by maintainers"},
 		{"fork changing workflows", AdoptedPushFacts{Fork: true, MaintainerCanModify: true, WorkflowPath: true}, "cannot push to a fork"},
 		{"same-repo branch changing workflows", AdoptedPushFacts{WorkflowPath: true}, ""},
-		{"workflow-path escalation", AdoptedPushFacts{Escalation: stalled + ContributorLaneReasonWorkflowPath}, "adoption stalled because the PR changes .github/workflows/"},
+		{"workflow-path escalation", AdoptedPushFacts{Escalation: stalled + ContributorLaneReasonWorkflowPath}, "adoption stalled because the PR changes CI workflow / action files"},
 		{"capability blocker", AdoptedPushFacts{Capability: "App lacks workflows permission"}, "reported it cannot push: App lacks workflows permission"},
 		{"idle escalation", AdoptedPushFacts{Escalation: stalled + "check-failing:build"}, ""},
 	} {

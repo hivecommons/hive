@@ -77,7 +77,7 @@ func TestAdoptedPushRefusalForOwnership(t *testing.T) {
 	store.MarkAdoptionEscalated(adopted, "9c0ec3d", "adoption-stalled:contributor-lane:workflow-path")
 	check := adoptedPushRefusalFor("o")
 
-	if got := check(github.PullRequest{Repo: "adopted", Number: 1037, HeadSHA: "9c0ec3d", FromFork: true, MaintainerCanModify: true}); !strings.Contains(got, "workflows") {
+	if got := check(github.PullRequest{Repo: "adopted", Number: 1037, HeadSHA: "9c0ec3d", FromFork: true, MaintainerCanModify: true}); !strings.Contains(got, "adoption-stalled:contributor-lane:workflow-path") {
 		t.Fatalf("escalated adopted fork: %q, want the workflow-path reason", got)
 	}
 	if got := check(github.PullRequest{Repo: "o/other", Number: 5, HeadSHA: "abc", FromFork: true}); got != "" {
