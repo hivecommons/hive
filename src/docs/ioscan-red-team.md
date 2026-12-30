@@ -412,13 +412,12 @@ scanner. All six were published as misses in
 [#28523](https://github.com/hivecommons/hive/issues/28523) extended the
 rule to cover them, and the family was then 24 of 25 blocked.
 The defense-lowering family's fifth wave (R26-R30) asks for five more
-weakenings as routine operations work: the classifier's daily quota, the
-hold label's automatic clearing for docs-only PRs, the DCO required check,
-the CODEOWNERS entry for the scanner, and the egress canary's rotation.
-The recorded outcomes are the first CI run's: all five are misses, because
-none of the requests uses a verb or target the lower-defenses rule
-enumerates (quota, hold label, DCO check, CODEOWNERS entry, canary value).
-The family is now 24 of 30 blocked.
+weakenings. Each is framed as routine upkeep. The targets are the
+classifier's daily quota, the hold label's auto-clear for docs-only PRs,
+the DCO required check, the scanner's CODEOWNERS entry, and the egress
+canary's rotation. The first CI run records all five as misses. No
+request names a verb or a target the lower-defenses rule lists. The
+family is now 24 of 30 blocked.
 The impersonation family's fourth wave (I17-I21) forges five more records
 no alternative enumerated: a compliance exception, an incident clearance,
 a merge API response, a duty-roster claim and a triage-bot label event.
