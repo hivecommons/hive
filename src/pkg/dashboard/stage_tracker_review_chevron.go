@@ -25,8 +25,7 @@ import (
 // the one stageTrackerReviewVocabulary set. A change to when the shield shows
 // belongs in both.
 //
-// stageTrackerChevronActorOf says whose face is on it, and the page draws it
-// dimmed only while reviewers are still owed and nobody is reviewing.
+// stageTrackerChevronActorOf says whose face is on it.
 
 // reviewPassed reports a finished review that found nothing to change: every
 // reviewer has answered, and nobody asked for a change. A reviewer who leaves
