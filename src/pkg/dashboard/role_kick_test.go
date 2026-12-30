@@ -1,11 +1,14 @@
 package dashboard
 
 import (
+	"errors"
+	"net/http"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
+	"github.com/hivecommons/hive/crux/cruxtest"
 	"github.com/hivecommons/hive/pkg/governor"
 )
 
@@ -101,16 +104,63 @@ func TestKickEndsTheLaneMinimumForAnUnpacedRole(t *testing.T) {
 	}
 }
 
-// The kick handler is what notes the kick, and only for a kick it started.
+// The kick handler is what notes the kick, and only for a kick the manager
+// accepted for delivery. The recorder runtime stands in for the agent
+// manager, so the note is read from the ledger the handler leaves behind,
+// not from the handler's own source.
 func TestDeliveredKickIsNotedAndARefusedOneIsNot(t *testing.T) {
-	s, _ := apiServer(t)
-	doPost(s, "/api/kick/scanner", map[string]string{"message": "hi"}) // no session: 400
-	if rec, _ := s.roleTurns().get("scanner"); !rec.KickedAt.IsZero() {
-		t.Fatalf("a refused kick was noted: %+v", rec)
+	s := cadenceServer(t, governor.ModeBusy)
+	rec := &cruxtest.Recorder{
+		Procs:       map[string]*crux.Process{"quality": {Name: "quality"}},
+		KickStarted: true,
 	}
-	src := readSourceFile(t, "api_agent_control.go")
-	deliver := src[strings.Index(src, "deliverKick := func("):strings.Index(src, "operatorSupplied := ")]
-	if !strings.Contains(deliver, "if started && err == nil {") || !strings.Contains(deliver, "s.noteClankerKick(name)") {
-		t.Fatal("the kick handler does not note a delivered kick for the role's Clankers")
+	s.deps.AgentMgr = rec
+
+	rec.KickErr = errors.New("agent quality has no tmux session")
+	if code := doPost(s, "/api/kick/quality", map[string]string{"message": "hi"}).Code; code != http.StatusBadRequest {
+		t.Fatalf("a refused kick answered %d, want 400", code)
+	}
+	if got, _ := s.roleTurns().get("quality"); !got.KickedAt.IsZero() {
+		t.Fatalf("a refused kick was noted: %+v", got)
+	}
+
+	rec.KickErr = nil
+	if code := doPost(s, "/api/kick/quality", map[string]string{"message": "hi"}).Code; code != http.StatusAccepted {
+		t.Fatalf("a kick the manager accepted answered %d, want 202", code)
+	}
+	got, _ := s.roleTurns().get("quality")
+	if got.KickedAt.IsZero() {
+		t.Fatal("a kick the manager accepted for delivery was not noted")
+	}
+	if !roleKickPending(got, time.Now().UTC()) {
+		t.Fatalf("the noted kick is not pending: %+v", got)
+	}
+}
+
+// A turn that was already beginning when the kick arrived does not answer
+// it: producer-allowed records the turn with the ask's own clock, which the
+// operator's click can land between. Such a turn must leave the kick pending.
+func TestATurnThatBeganBeforeAKickDoesNotUseItUp(t *testing.T) {
+	st := newRoleTurnStore(filepath.Join(t.TempDir(), roleTurnsFileName))
+	kicked := time.Now().UTC()
+	st.noteKick("quality", kicked)
+
+	rec := st.start("quality", roleTurnTransportOneShot, "alice", kicked.Add(-time.Second))
+	if rec.KickedAt.IsZero() {
+		t.Fatal("a turn that began before the kick used it up")
+	}
+	if got, _ := st.get("quality"); !roleKickPending(got, time.Now().UTC()) {
+		t.Fatalf("the kick did not survive the earlier turn: %+v", got)
+	}
+
+	rec = st.reportStarted("quality", "unrecorded-turn", roleTurnTransportOneShot, "alice", kicked.Add(-time.Second))
+	if rec.KickedAt.IsZero() {
+		t.Fatal("a reported turn that began before the kick used it up")
+	}
+
+	// A turn that starts after the kick answers it, as before.
+	rec = st.start("quality", roleTurnTransportOneShot, "alice", kicked.Add(time.Second))
+	if !rec.KickedAt.IsZero() {
+		t.Fatalf("the turn after the kick left it pending: %+v", rec)
 	}
 }

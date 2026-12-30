@@ -3138,8 +3138,10 @@ HIVE_SCANNER_ROLE=strategist bin/scanner-worker.sh run
   turn item starts the role's turn record (the answer carries its
   `turn_id`) and restarts the cadence clock, exactly as an allowed
   `producer-allowed` answer does; a claim inside the interval is refused
-  with the cadence's own reason. A second worker's claim is answered `held`,
-  by name, and the claim renews and lapses like every lane claim.
+  with the cadence's own reason — unless a dashboard kick is pending for the
+  role, which makes the turn due at once. A second worker's claim is
+  answered `held`, by name, and the claim renews and lapses like every lane
+  claim.
 - **Unpaced roles get the lane's own minimum.** A role the governor's
   cadence paces with nothing — no cadence set, an on-demand hive agent, a
   `continuous` cadence, or a class off `governor.clanker_cadence_classes` —
@@ -3149,9 +3151,11 @@ HIVE_SCANNER_ROLE=strategist bin/scanner-worker.sh run
   turn's start (whichever entry point took the turn): the listing answers
   zero items with `refusal: "cadence_lane_min_interval"` and
   `cadence.next_allowed_at`, and a claim inside the hour is refused with the
-  same sentence. A governor cadence that does pace the role (interval, times
-  or cron) always wins — the floor never holds a turn the operator's own
-  cadence has made due, so set a cadence to pace a role differently.
+  same sentence — here too a pending dashboard kick is the exception, and
+  the turn is due at once. A governor cadence that does pace the role
+  (interval, times or cron) always wins — the floor never holds a turn the
+  operator's own cadence has made due, so set a cadence to pace a role
+  differently.
 - **The release ends the turn**: the outcome becomes the turn's status and
   the optional `issues_filed` / `issues_verified` the release carries are
   recorded on the turn record, so the roster's cadence block shows the last

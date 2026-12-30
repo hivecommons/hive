@@ -250,8 +250,18 @@ func (st *roleTurnStore) start(role, transport, by string, now time.Time) roleTu
 		StartedAt: now, Status: roleTurnStatusRunning,
 		LastAskedAt: prev.LastAskedAt, LastAskedBy: prev.LastAskedBy, LastRefusal: prev.LastRefusal,
 	}
-	if transport == roleTurnTransportRelay && !prev.KickedAt.IsZero() {
-		rec.KickedAt, rec.KickUsedByRelay = prev.KickedAt, true
+	if !prev.KickedAt.IsZero() {
+		switch {
+		case now.Before(prev.KickedAt):
+			// A turn that was already beginning when the kick arrived (its
+			// ask was allowed before the kick was noted, and producer-allowed
+			// records it with the ask's own clock) does not answer the kick:
+			// the kick stays pending for the Clanker turn the operator asked
+			// for (role_kick.go).
+			rec.KickedAt, rec.KickUsedByRelay = prev.KickedAt, prev.KickUsedByRelay
+		case transport == roleTurnTransportRelay:
+			rec.KickedAt, rec.KickUsedByRelay = prev.KickedAt, true
+		}
 	}
 	st.records[role] = rec
 	st.persistLocked()
@@ -279,11 +289,17 @@ func (st *roleTurnStore) reportStarted(role, turnID, transport, by string, now t
 	if turnID == "" {
 		turnID = newRoleTurnID(role, now)
 	}
-	rec = roleTurnRecord{
+	fresh := roleTurnRecord{
 		Role: role, TurnID: turnID, Transport: transport, By: by,
 		StartedAt: now, Status: roleTurnStatusRunning, Reported: true,
 		LastAskedAt: rec.LastAskedAt, LastAskedBy: rec.LastAskedBy, LastRefusal: rec.LastRefusal,
 	}
+	if !rec.KickedAt.IsZero() && now.Before(rec.KickedAt) {
+		// A turn the worker says began before the kick was noted does not
+		// answer it, exactly as in start: the kick stays pending.
+		fresh.KickedAt, fresh.KickUsedByRelay = rec.KickedAt, rec.KickUsedByRelay
+	}
+	rec = fresh
 	st.records[role] = rec
 	st.persistLocked()
 	return rec

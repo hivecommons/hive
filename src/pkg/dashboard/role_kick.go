@@ -19,7 +19,10 @@ import (
 // nothing is running and must not start a turn hours later.
 const roleKickPendingFor = time.Hour
 
-// noteKick records that an operator kicked role at now.
+// noteKick records that an operator kicked role at now. A turn that was
+// already beginning when the kick arrived does not answer it: start and
+// reportStarted keep a kick whose time is after the turn's own start, so an
+// ask that was allowed before the kick cannot lose it.
 func (st *roleTurnStore) noteKick(role string, now time.Time) {
 	if st == nil || role == "" {
 		return
