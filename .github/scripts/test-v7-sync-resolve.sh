@@ -805,19 +805,25 @@ case_missing_ported_without_build_failure() {
     || { echo "the port PR is not named"; return 1; }
   [ "$(git hash-object src/go.mod)" = "$pin" ] || { echo "--missing changed the v7 pin"; return 1; }
 
-  # Same commits, branch still merges: neither the branch nor the PR changes,
-  # also after crux main moved.
+  # Same commits on the same crux main: neither the branch nor the PR changes.
   tip="$(git --git-dir="$d.crux" rev-parse v6-port-missing)"
-  git clone -q "$d.crux" "$d.other"
-  echo unrelated > "$d.other/unrelated.txt"
-  git -C "$d.other" add -A
-  git -C "$d.other" -c user.name=test -c user.email=test@example.com commit -qm "crux moves on"
-  git -C "$d.other" push -q origin HEAD:main
   : > "$d.gh.log"
   missing_run "$d" 0 || return 1
   [ "$(git --git-dir="$d.crux" rev-parse v6-port-missing)" = "$tip" ] \
     || { echo "an up-to-date port branch was pushed again"; return 1; }
   ! grep -qxE 'edit|create' "$d.gh.log" || { echo "an up-to-date port PR was touched"; return 1; }
+
+  # crux main moved: the branch is rebuilt on its new tip, in the same PR.
+  git clone -q "$d.crux" "$d.other"
+  echo unrelated > "$d.other/unrelated.txt"
+  git -C "$d.other" add -A
+  git -C "$d.other" -c user.name=test -c user.email=test@example.com commit -qm "crux moves on"
+  git -C "$d.other" push -q origin HEAD:main
+  missing_run "$d" 0 || return 1
+  git --git-dir="$d.crux" merge-base --is-ancestor main v6-port-missing \
+    && [ "$(git --git-dir="$d.crux" rev-list --count main..v6-port-missing)" -eq 3 ] \
+    || { echo "the port branch was not rebuilt on crux main"; return 1; }
+  [ "$(wc -l < "$d.tools/bin/open-prs")" -eq 1 ] || { echo "the rebuild opened a second PR"; return 1; }
 
   # Merged as a squash that keeps the Hive-Commit lines: nothing is missing.
   git -C "$d.other" fetch -q origin
@@ -1476,6 +1482,48 @@ case_stale_pin_open_port_reused() {
   done
 }
 
+# crux main moved while the port PR was open. The sync rebuilds its own branch
+# on the new tip and pins that; when the push is refused, v7 keeps its pin and
+# the summary says why.
+case_stale_pin_lagging_port_rebuilt() {
+  local d="$WORK/lagging" run rc want main tip pin push=git
+  stale_pin_fixture "$d" || return 1
+  cd "$d"
+  git clone -q "$d.crux" "$d.other"
+  for run in open rebuilt refused; do
+    want=3
+    if [ "$run" != open ]; then
+      echo "$run" > "$d.other/$run.txt"
+      git -C "$d.other" add -A
+      git -C "$d.other" -c user.name=test -c user.email=test@example.com commit -qm "crux gains $run"
+      git -C "$d.other" push -q origin HEAD:main
+    fi
+    if [ "$run" = refused ]; then
+      want=4
+      push="$d.tools/bin/git-push"
+      printf '#!/usr/bin/env bash\necho "stub: push refused" >&2\nexit 1\n' > "$push"
+      chmod +x "$push"
+    fi
+    pin="$(git hash-object src/go.mod)"
+    rc=0
+    CRUX_PINNED_SUBJECT=base CRUX_REMOTE="$d.crux" GIT_BIN="$push" \
+      GO_BIN="$d.tools/bin/go" GH_BIN="$d.tools/bin/gh" \
+      bash "$DIAG" "$d-build.log" --apply > "$d.report.md" 2> "$d.err" || rc=$?
+    [ "$rc" -eq "$want" ] || { echo "$run: want rc $want, got $rc"; cat "$d.err"; return 1; }
+    [ "$(wc -l < "$d.tools/bin/open-prs")" -eq 1 ] || { echo "$run: want one port PR"; return 1; }
+    [ "$run" = refused ] && break
+    main="$(git --git-dir="$d.crux" rev-parse main)"
+    tip="$(git --git-dir="$d.crux" rev-parse v6-port-missing)"
+    [ "$(git --git-dir="$d.crux" merge-base main v6-port-missing)" = "$main" ] \
+      || { echo "$run: the port branch is not based on crux main's tip"; return 1; }
+    grep -q "v0.5.0-0.20261215000000-${tip:0:12}" src/go.mod \
+      || { echo "$run: the v7 pin is not the port's tip"; return 1; }
+  done
+  [ "$(git hash-object src/go.mod)" = "$pin" ] || { echo "v7 was pinned although the rebuild was refused"; return 1; }
+  grep -q 'Stopped at port: cannot push' "$d.report.md" && grep -qF 'v7 keeps the Crux commit' "$d.report.md" \
+    || { echo "the summary does not say why"; cat "$d.report.md"; return 1; }
+}
+
 # run_already_on_main NAME DIR: --apply must find the whole window on crux
 # main: exit 3, nothing pushed.
 run_already_on_main() {
@@ -1620,6 +1668,7 @@ expect stale-pin-already-ported ok case_stale_pin_already_ported
 expect stale-pin-partly-ported ok case_stale_pin_partly_ported
 expect stale-pin-names-failed-commits ok case_stale_pin_names_failed_commits
 expect stale-pin-partial-rerun ok case_stale_pin_partial_rerun
+expect stale-pin-lagging-port-rebuilt ok case_stale_pin_lagging_port_rebuilt
 expect stale-pin-open-port-reused ok case_stale_pin_open_port_reused
 expect stale-pin-port-branch-not-overwritten ok case_stale_pin_port_branch_not_overwritten
 expect stale-pin-dependent-commits-present ok case_stale_pin_dependent_commits_present

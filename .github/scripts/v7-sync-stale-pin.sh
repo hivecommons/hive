@@ -36,9 +36,11 @@
 # that do neither are named for a person, and the ones that did apply are
 # still pushed as a (partial) port PR. Every port, complete or partial and in
 # either mode, uses that one branch, so later runs find its open PR instead of
-# opening another (#28873). While the branch holds only the sync's own commits,
-# with exactly the change this run would push, and merges cleanly, the PR is
-# reused as it is and the pin names its tip. A branch anyone else pushed to is
+# opening another (#28873). While the branch is based on crux main's tip and
+# holds only the sync's own commits, with exactly the change this run would
+# push, the PR is reused as it is and the pin names its tip. When main has
+# moved, the sync rebuilds its own branch on the new tip before it pins; if it
+# cannot push that, v7 keeps its pin and the report says why. A branch anyone else pushed to is
 # never overwritten and never pinned: the run stops and says so, and v7 keeps
 # its pin until the port merges. Port commits that follow a failed one
 # get a subject suffix, so merging a partial port cannot move the pin-to-delta
@@ -108,11 +110,13 @@ for arg in "$@"; do
 done
 
 die() { echo "v7-sync-stale-pin: $*" >&2; exit 1; }
+apply_failed=''
 # apply_fail STEP DETAIL: name the failed step, still emit the report on
 # stdout, and use the dedicated status so a caller never confuses "this is not
 # the stale-pin class" with "the port failed halfway".
 apply_fail() {
   echo "v7-sync-stale-pin: apply failed at ${1}: ${2}" >&2
+  apply_failed="${1}: ${2}"
   write_report
   exit "${EXIT_APPLY_FAILED}"
 }
@@ -360,6 +364,10 @@ write_report() {
   else
     write_stale_header
   fi
+  if [ -n "${apply_failed}" ]; then
+    echo ''
+    echo "**Stopped at ${apply_failed}.** v7 keeps the Crux commit it is pinned to now."
+  fi
   echo ''
   echo '**Recipe** (the manual cycle from #24024 / #24032 - mechanical, a human merges the crux port):'
   echo ''
@@ -516,9 +524,10 @@ has_foreign_commits() {
 }
 
 # branch_holds_port REPO BRANCH: the branch on the remote already carries
-# every commit this run ported, changes exactly what this run would change, and
-# still merges into main, so pushing it again would only restart CI and drop
-# the PR's approval. The change is compared, not only the commit emails, because
+# every commit this run ported, is based on main's current tip, and changes
+# exactly what this run would change, so pushing it again would only restart CI
+# and drop the PR's approval. A branch behind main is rebuilt instead: pinned as
+# it is, it would leave out what main gained since. The change is compared, not only the commit emails, because
 # v7 is pinned to the branch and an email is easy to forge.
 branch_holds_port() {
   local repo="$1" remote_ref="refs/remotes/origin/$2"
@@ -527,9 +536,9 @@ branch_holds_port() {
     <(git -C "${repo}" log --format=%B "refs/remotes/origin/main..${remote_ref}" \
         | sed -nE 's/^Hive-Commit:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' | sort -u) \
     <(printf '%s\n' "${port_ported[@]}" | sort -u))" ] || return 1
-  [ "$(git -C "${repo}" diff "refs/remotes/origin/main...${remote_ref}" | git patch-id --stable | cut -d' ' -f1)" \
-    = "$(git -C "${repo}" diff refs/remotes/origin/main HEAD | git patch-id --stable | cut -d' ' -f1)" ] || return 1
-  git -C "${repo}" merge-tree --write-tree refs/remotes/origin/main "${remote_ref}" >/dev/null 2>&1
+  git -C "${repo}" merge-base --is-ancestor refs/remotes/origin/main "${remote_ref}" || return 1
+  [ "$(git -C "${repo}" diff refs/remotes/origin/main "${remote_ref}" | git patch-id --stable | cut -d' ' -f1)" \
+    = "$(git -C "${repo}" diff refs/remotes/origin/main HEAD | git patch-id --stable | cut -d' ' -f1)" ]
 }
 
 # open_port_pr BRANCH: the URL of the open port PR for BRANCH, or nothing.
