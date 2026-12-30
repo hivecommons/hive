@@ -287,7 +287,7 @@ Points worth knowing before you run it:
    | different `hive-id` | different | **refuses**; `-force` overrides |
    | has a `hive-id` | no `hive-id` | **refuses** — nothing proves the archive is for this hive; `-force` overrides |
 
-   A refusal is a no-op: the destination is left byte-for-byte as it was, and no GitHub App key is written. Observed:
+   A refusal writes no config and no GitHub App key, but it is not quite a no-op: before the identity check, `restore` removes any `.hive-restore-*` staging directories inside the destination that an earlier, killed restore left behind — they hold that archive's decrypted GitHub App keys, so even a refused run cleans them. A `-dry-run` skips that sweep too and writes nothing. Observed:
 
    ```
    $ hive-backup restore -file archive.tar.gz.enc -dest ./target-other

@@ -184,6 +184,28 @@ func TestRestoreSweepsStaleStaging(t *testing.T) {
 	}
 }
 
+// TestRestoreDryRunSkipsStaleStagingSweep pins the DryRun contract: a dry run
+// writes nothing, so a stranded staging directory survives it untouched — the
+// next real restore is what sweeps it.
+func TestRestoreDryRunSkipsStaleStagingSweep(t *testing.T) {
+	sealed, _ := sealedBackupOf(t, "hive-abc123")
+	dest := t.TempDir()
+	stale := filepath.Join(dest, restoreStagingPrefix+"stranded")
+	mustWrite(t, filepath.Join(stale, "spoke", "gh-app-key.pem"), "SECRET")
+
+	res := restoreInto(t, sealed, dest, RestoreOptions{DryRun: true})
+
+	if !res.DryRun {
+		t.Fatal("DryRun = false, want the option echoed back")
+	}
+	if got := mustRead(t, filepath.Join(stale, "spoke", "gh-app-key.pem")); got != "SECRET" {
+		t.Errorf("dry run touched the stranded staging tree: %q", got)
+	}
+	if _, err := os.Stat(stale); err != nil {
+		t.Fatalf("dry run removed a stranded staging directory: %v", err)
+	}
+}
+
 // TestSweepStaleStagingSkipsNonDirectories pins the sweep's doc comment: an
 // entry under the staging prefix that is not a real directory — a stray file,
 // or a symlink standing in for one — is neither followed nor removed.

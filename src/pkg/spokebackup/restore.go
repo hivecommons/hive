@@ -81,7 +81,8 @@ type RestoreOptions struct {
 
 	// DryRun reports what WOULD be written without writing anything. The
 	// archive is still decrypted and verified, and the identity and
-	// destination checks still run.
+	// destination checks still run. The stale-staging sweep is skipped too,
+	// so a dry run leaves the destination untouched.
 	DryRun bool
 }
 
@@ -132,8 +133,11 @@ type RestoreResult struct {
 // Nothing reaches a real destination path until the archive has been verified
 // (SHA-256 manifest) AND the identity check has passed: the archive is decrypted
 // into a staging directory first, and that staging directory is removed on every
-// path out. A refused restore therefore leaves the destination byte-for-byte as
-// it was, having written no config and no GitHub App key.
+// path out. A refused restore writes no config and no GitHub App key, but it is
+// not quite byte-for-byte: stale .hive-restore-* staging directories stranded by
+// an earlier, interrupted restore are swept before the identity check runs (see
+// sweepStaleStaging), so even a refusal removes them and the decrypted GitHub
+// App keys they hold. A dry run skips the sweep and writes nothing at all.
 func Restore(key, sealed []byte, opts RestoreOptions, logger *slog.Logger) (*RestoreResult, error) {
 	if len(key) == 0 {
 		return nil, fmt.Errorf("no backup key supplied: a spoke archive cannot be opened without the key that sealed it")
@@ -152,7 +156,11 @@ func Restore(key, sealed []byte, opts RestoreOptions, logger *slog.Logger) (*Res
 		return nil, fmt.Errorf("prepare destination %s: %w", dataDir, err)
 	}
 
-	sweepStaleStaging(dataDir, logger)
+	// The sweep writes to the destination, so a dry run — whose contract is
+	// to write nothing — skips it; the next real restore sweeps instead.
+	if !opts.DryRun {
+		sweepStaleStaging(dataDir, logger)
+	}
 
 	staging, err := os.MkdirTemp(dataDir, restoreStagingPrefix)
 	if err != nil {
