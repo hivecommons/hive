@@ -6,8 +6,10 @@ package automerge
 // asserts that nothing merged, not only the reason.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -157,13 +159,22 @@ func TestPromotionWithACommitNotOnTheSourceStaysFenced(t *testing.T) {
 }
 
 // The v6 into v7 shape: the promotion branch is one merge commit of the
-// source into the target. It is exempt only while the merge is all it adds.
+// source into the target. It is exempt only while the merge is all it adds
+// and the source's protection requires at least one approving review
+// (hivecommons/hive#28621): a source that requires zero approvals, or one
+// whose protection cannot be read, waits for an owner like any other
+// workflow change.
 func TestWorkflowFenceForwardMergePromotion(t *testing.T) {
 	type repoState struct {
 		author, source, workflowAtHead string
 		protected                      bool
 		parents                        []string
 		extraOnSourceParent            bool
+		// requiredApprovals is the ruleset pull_request rule's
+		// required_approving_review_count; rulesUnreadable fails the rules
+		// read, so no protection can be told.
+		requiredApprovals int
+		rulesUnreadable   bool
 	}
 	for _, tc := range []struct {
 		name string
@@ -177,9 +188,11 @@ func TestWorkflowFenceForwardMergePromotion(t *testing.T) {
 		{name: "opened by a person", edit: func(s *repoState) { s.author = "alice" }, want: contributorLaneReasonWorkflowPath},
 		{name: "no rule for these branches", edit: func(s *repoState) { s.source = "" }, want: contributorLaneReasonWorkflowPath},
 		{name: "the source takes direct pushes", edit: func(s *repoState) { s.protected = false }, want: contributorLaneReasonWorkflowPath},
+		{name: "the source requires no approving review", edit: func(s *repoState) { s.requiredApprovals = 0 }, want: contributorLaneReasonWorkflowPath},
+		{name: "the source protection cannot be read", edit: func(s *repoState) { s.rulesUnreadable = true }, want: contributorLaneReasonWorkflowPath},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			state := repoState{author: "github-actions[bot]", source: "v6", workflowAtHead: "blob6", protected: true, parents: []string{"v7tip", "v6old"}}
+			state := repoState{author: "github-actions[bot]", source: "v6", workflowAtHead: "blob6", protected: true, parents: []string{"v7tip", "v6old"}, requiredApprovals: 1}
 			tc.edit(&state)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				reply := func(v any) { json.NewEncoder(w).Encode(v) }
@@ -191,9 +204,13 @@ func TestWorkflowFenceForwardMergePromotion(t *testing.T) {
 				case "/branches/v7":
 					reply(map[string]any{"name": "v7", "commit": map[string]any{"sha": "v7tip"}})
 				case "/rules/branches/v6":
+					if state.rulesUnreadable {
+						w.WriteHeader(http.StatusInternalServerError)
+						return
+					}
 					rules := []map[string]any{}
 					if state.protected {
-						rules = append(rules, map[string]any{"type": "pull_request", "parameters": map[string]any{"required_approving_review_count": 1}})
+						rules = append(rules, map[string]any{"type": "pull_request", "parameters": map[string]any{"required_approving_review_count": state.requiredApprovals}})
 					}
 					reply(rules)
 				case "/git/commits/head7":
@@ -241,6 +258,75 @@ func TestWorkflowFenceForwardMergePromotion(t *testing.T) {
 			reason, err := c.workflowFenceGate(context.Background(), "widget", "acme", "widget", pr, "head7")
 			if err != nil || reason != tc.want {
 				t.Fatalf("reason = %q, err = %v; want %q", reason, err, tc.want)
+			}
+		})
+	}
+}
+
+// Whichever way the fence answered a promotion, the record says which case
+// applied: the hold names a source that requires no approving review, the
+// exemption names the approval requirement it rested on
+// (hivecommons/hive#28621).
+func TestWorkflowFenceNamesThePromotionApprovalCase(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		requiredApprovals int
+		wantReason        string
+		wantLog           string
+	}{
+		{name: "held: the source requires no approving review", requiredApprovals: 0, wantReason: contributorLaneReasonWorkflowPath, wantLog: "the source branch v6 requires no approving review (ruleset)"},
+		{name: "exempt: the source requires an approving review", requiredApprovals: 1, wantLog: "the source branch v6 requires 1 approving review(s) (ruleset)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := struct {
+				requiredApprovals int
+			}{tc.requiredApprovals}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reply := func(v any) { json.NewEncoder(w).Encode(v) }
+				switch p := strings.TrimPrefix(r.URL.Path, "/repos/acme/widget"); p {
+				case "/pulls/7/files":
+					reply([]map[string]any{{"filename": fencedWorkflowFile, "status": "modified", "additions": 1}})
+				case "/branches/v6":
+					reply(map[string]any{"name": "v6", "commit": map[string]any{"sha": "v6tip"}})
+				case "/branches/v7":
+					reply(map[string]any{"name": "v7", "commit": map[string]any{"sha": "v7tip"}})
+				case "/rules/branches/v6":
+					reply([]map[string]any{{"type": "pull_request", "parameters": map[string]any{"required_approving_review_count": state.requiredApprovals}}})
+				case "/git/commits/head7":
+					reply(map[string]any{"sha": "head7", "parents": []map[string]any{{"sha": "v7tip"}, {"sha": "v6old"}}})
+				case "/compare/v6tip...v6old":
+					reply(map[string]any{"status": "behind", "ahead_by": 0, "behind_by": 2})
+				case "/contents/.github/workflows":
+					reply([]map[string]any{{"type": "file", "path": fencedWorkflowFile, "sha": "blob6"}})
+				case "/issues/7/comments", "/pulls/7/reviews":
+					reply([]any{})
+				default:
+					if strings.HasPrefix(p, "/compare/") {
+						reply(map[string]any{"status": "diverged", "ahead_by": 1})
+						return
+					}
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+			c := newAutoMergeSweepClient(srv.URL)
+			var logs bytes.Buffer
+			c.logger = slog.New(slog.NewTextHandler(&logs, nil))
+			c.contributorLanePolicy = workflowFenceOn
+			c.promotions = func(string) []config.PromotionRule {
+				return []config.PromotionRule{{Source: "v6", Target: "v7", Authors: []string{"github-actions[bot]"}, HeadRefPrefix: "sync/v6-to-v7"}}
+			}
+			pr := &gh.PullRequest{
+				Number: gh.Ptr(7), User: &gh.User{Login: gh.Ptr("github-actions[bot]")},
+				Head: &gh.PullRequestBranch{Ref: gh.Ptr("sync/v6-to-v7"), SHA: gh.Ptr("head7"), Repo: &gh.Repository{FullName: gh.Ptr("acme/widget")}},
+				Base: &gh.PullRequestBranch{Ref: gh.Ptr("v7")},
+			}
+			reason, err := c.workflowFenceGate(context.Background(), "widget", "acme", "widget", pr, "head7")
+			if err != nil || reason != tc.wantReason {
+				t.Fatalf("reason = %q, err = %v; want %q", reason, err, tc.wantReason)
+			}
+			if !strings.Contains(logs.String(), tc.wantLog) {
+				t.Fatalf("logs = %q; want the case named: %q", logs.String(), tc.wantLog)
 			}
 		})
 	}

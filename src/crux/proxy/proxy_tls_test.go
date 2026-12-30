@@ -115,8 +115,6 @@ func TestForgeCertDifferentHosts(t *testing.T) {
 
 func TestReadAgentModeFromFile(t *testing.T) {
 	dir := t.TempDir()
-	origPrefix := modeFilePrefix
-	_ = origPrefix
 
 	modePath := filepath.Join(dir, "mode-test-agent")
 	os.WriteFile(modePath, []byte("ISSUES_AND_PRS\n"), 0644)

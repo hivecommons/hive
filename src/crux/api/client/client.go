@@ -855,7 +855,7 @@ func (r *Runtime) SeedLastKick(name string, t time.Time) {
 func (r *Runtime) SeedKickHistory(name string, records []crux.KickRecord) {
 	wire := make([]api.KickRecord, 0, len(records))
 	for _, k := range records {
-		wire = append(wire, api.KickRecord{Timestamp: k.Timestamp, Agent: k.Agent, Snippet: k.Snippet})
+		wire = append(wire, api.KickRecord{Timestamp: k.Timestamp, Agent: k.Agent, Snippet: k.Snippet, Source: k.Source})
 	}
 	r.seed("SeedKickHistory", name, api.SeedRequest{KickHistory: &wire})
 }

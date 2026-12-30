@@ -617,12 +617,22 @@ type ArmSummary struct {
 	MeanFixAttempts    float64
 	MeanCIFailureCount float64
 	MeanKicksReceived  float64
+	// MeanClaimToCloseHours is the mean claim-to-close duration in hours over
+	// the arm's beads that carry one (ClaimToCloseSamples of Beads). Unlike
+	// the fix-attempt and kick counters, which need PR metadata or a timeline
+	// journey, every closed bead carries it, so it stays comparable when the
+	// other means read zero (hivecommons/hive#28619).
+	MeanClaimToCloseHours float64
+	ClaimToCloseSamples   int
 }
 
 // SummarizeArms groups records by advisor arm and averages their counters. It
 // makes no model call. Arms are ordered none, shadow, deliver, holdout, mixed.
 func SummarizeArms(records []RetroRecord) []ArmSummary {
-	type acc struct{ n, fix, ci, kicks int }
+	type acc struct {
+		n, fix, ci, kicks, durN int
+		dur                     time.Duration
+	}
 	byArm := map[string]*acc{}
 	for _, r := range records {
 		arm := firstNonEmpty(r.AdvisorArm, AdvisorArmNone)
@@ -635,6 +645,10 @@ func SummarizeArms(records []RetroRecord) []ArmSummary {
 		a.fix += r.FixAttempts
 		a.ci += r.CIFailureCount
 		a.kicks += r.KicksReceived
+		if r.ClaimToClose > 0 {
+			a.durN++
+			a.dur += r.ClaimToClose
+		}
 	}
 	var out []ArmSummary
 	for _, arm := range []string{AdvisorArmNone, AdvisorArmShadow, AdvisorArmDeliver, AdvisorArmHoldout, AdvisorArmMixed} {
@@ -643,7 +657,11 @@ func SummarizeArms(records []RetroRecord) []ArmSummary {
 			continue
 		}
 		n := float64(a.n)
-		out = append(out, ArmSummary{Arm: arm, Beads: a.n, MeanFixAttempts: float64(a.fix) / n, MeanCIFailureCount: float64(a.ci) / n, MeanKicksReceived: float64(a.kicks) / n})
+		row := ArmSummary{Arm: arm, Beads: a.n, MeanFixAttempts: float64(a.fix) / n, MeanCIFailureCount: float64(a.ci) / n, MeanKicksReceived: float64(a.kicks) / n, ClaimToCloseSamples: a.durN}
+		if a.durN > 0 {
+			row.MeanClaimToCloseHours = a.dur.Hours() / float64(a.durN)
+		}
+		out = append(out, row)
 	}
 	return out
 }
