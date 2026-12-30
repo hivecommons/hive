@@ -319,3 +319,28 @@ func TestCVESweepKeysAReportByOwnerAndName(t *testing.T) {
 		t.Log(out)
 	}
 }
+
+// Input the sweep half understands must be named for a person to read, never
+// dropped: an older lockfile format, an action pinned to a bare commit, and an
+// expiry no calendar has.
+func TestCVESweepNamesWhatItCannotRead(t *testing.T) {
+	dir := gitCheckout(t, map[string]string{
+		"pnpm-lock.yaml":   "lockfileVersion: 5.4\n\npackages:\n\n  /left/1.2.3:\n    dev: true\n",
+		"osv-scanner.toml": "[[IgnoredVulns]]\nid = \"GHSA-aaaa-bbbb-cccc\"\nignoreUntil = 2027-02-31\nreason = \"x\"\n",
+		".github/workflows/ci.yml": "jobs:\n  a:\n    steps:\n" +
+			"      - uses: acme/thing@0123456789012345678901234567890123456789\n",
+	})
+	out, code := runCVESweep(t, dir, "--inventory")
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	for _, want := range []string{
+		"UNLOCKED pnpm-lock.yaml no package found in it",
+		"UNLOCKED .github/workflows/ci.yml:4 action acme/thing@012345678901 names no release",
+		"EXCEPTION osv-scanner.toml 1 expire 2027-02-31 EXPIRED (not a real date)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+}
