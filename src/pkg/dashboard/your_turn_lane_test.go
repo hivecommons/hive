@@ -206,6 +206,10 @@ func TestYourTurnListingWaitsForAnAsk(t *testing.T) {
 	s, _ := recServer(t)
 	ytBoard(s)
 	go func() {
+		// A deliberate sequencing wait with no signal to wait on: the ask has
+		// to land after the listing starts holding it open, and the handler
+		// exposes no hook for "now waiting", so only this delay keeps the
+		// hold-open path — not the immediate empty answer — under test.
 		time.Sleep(50 * time.Millisecond)
 		ytBoard(s, ytItem(70, "pr", recHead, true))
 	}()
