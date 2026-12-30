@@ -1,0 +1,111 @@
+package scheduler
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/github"
+)
+
+// hivecommons/hive#28818: the in-pod adjudicator's kick lists the items that
+// ask a person, from the same board the external lane serves, capped per kick;
+// a delivered kick holds them from farm workers and counts the hand-out, so an
+// item is given to one adjudicator at a time, wherever it runs.
+
+func yourTurnTestItems(n int) []ReviewerLaneYourTurnItem {
+	items := make([]ReviewerLaneYourTurnItem, 0, n)
+	for i := 1; i <= n; i++ {
+		items = append(items, ReviewerLaneYourTurnItem{
+			Repo: "test-org/console", Number: 700 + i, ID: itoa(700 + i), Type: "issue",
+			Revision: "digest-" + itoa(i), Title: "Ask: which release channel?",
+			Ask: "a person must decide the release channel", State: "no check failing",
+		})
+	}
+	return items
+}
+
+// With nothing asking and nothing escalated the lane stays idle; with items
+// that ask, the kick wakes, lists them capped, and tells the adjudicator how to
+// record its answer.
+func TestReviewerLaneYourTurnKick(t *testing.T) {
+	s := reviewerTestScheduler(t, reviewerLaneMinACMMLevel, "")
+	if _, _, reason := s.reviewerLaneGate(); reason != reviewerLaneIdleNothingToAdjudicate {
+		t.Fatalf("an empty lane's reason = %q, want %q", reason, reviewerLaneIdleNothingToAdjudicate)
+	}
+	SetReviewerLaneYourTurn(func() []ReviewerLaneYourTurnItem { return yourTurnTestItems(reviewerMaxPRsPerKick + 2) })
+	t.Cleanup(func() {
+		SetReviewerLaneYourTurn(nil)
+		SetReviewerLaneYourTurnHandOut(nil)
+		resetReviewerLaneInPodOffers()
+	})
+	if _, _, reason := s.reviewerLaneGate(); reason != "" {
+		t.Fatalf("a lane with items that ask is idle: %q", reason)
+	}
+	if got := s.ReviewerLaneQueuedWork("adjudicator"); got == nil || *got != reviewerMaxPRsPerKick+2 {
+		t.Fatalf("ReviewerLaneQueuedWork = %v, want %d", got, reviewerMaxPRsPerKick+2)
+	}
+
+	msgs := s.BuildKickMessages(&github.ActionableResult{}, []string{"adjudicator"})
+	if len(msgs) != 1 || msgs[0].Agent != "adjudicator" {
+		t.Fatalf("kicks = %v, want one adjudicator kick", msgs)
+	}
+	msg := msgs[0].Message
+	for _, want := range []string{
+		"ITEMS THAT ASK A PERSON (max 3 per kick, longest asking first)",
+		"RECOMMENDATION CONTRACT",
+		"test-org/console#701 — Ask: which release channel?",
+		"the hive's facts: no check failing",
+		"recommendation-file",
+		"(none this kick — every escalated pull request is ruled on",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("the kick lost %q:\n%s", want, msg)
+		}
+	}
+	if strings.Contains(msg, "#704") || strings.Contains(msg, "#705") {
+		t.Errorf("the kick listed past its cap:\n%s", msg)
+	}
+	if strings.Count(msg, "revision to judge:") != reviewerMaxPRsPerKick {
+		t.Errorf("the kick listed %d items, want %d", strings.Count(msg, "revision to judge:"), reviewerMaxPRsPerKick)
+	}
+}
+
+// A delivered kick holds its items from farm workers and counts the hand-out;
+// nothing asking means no kick at all.
+func TestReviewerLaneYourTurnHandOutAndHold(t *testing.T) {
+	s := reviewerTestScheduler(t, reviewerLaneMinACMMLevel, "")
+	SetReviewerLaneYourTurn(func() []ReviewerLaneYourTurnItem { return yourTurnTestItems(2) })
+	handed := make([]ReviewerLaneYourTurnItem, 0, 2)
+	SetReviewerLaneYourTurnHandOut(func(items []ReviewerLaneYourTurnItem, at time.Time) { handed = append(handed, items...) })
+	t.Cleanup(func() {
+		SetReviewerLaneYourTurn(nil)
+		SetReviewerLaneYourTurnHandOut(nil)
+		resetReviewerLaneInPodOffers()
+	})
+	msgs := s.BuildKickMessages(&github.ActionableResult{}, []string{"adjudicator"})
+	if len(msgs) != 1 {
+		t.Fatalf("kicks = %d, want one", len(msgs))
+	}
+	RecordReviewerLaneKick(msgs[0], time.Now())
+	if len(handed) != 2 || handed[0].Number != 701 || handed[1].Number != 702 {
+		t.Fatalf("handed = %+v, want both items", handed)
+	}
+	if !ReviewerLaneInPodOffered("test-org/console", 701, time.Now()) || !ReviewerLaneInPodOffered("test-org/console", 702, time.Now()) {
+		t.Fatal("a delivered kick must hold its items from farm workers")
+	}
+	if ReviewerLaneInPodOffered("test-org/console", 703, time.Now()) {
+		t.Fatal("an item the kick did not list is held from farm workers")
+	}
+
+	// Nothing asking: no kick, and the hold from the earlier kick still says
+	// who has the item it handed.
+	SetReviewerLaneYourTurn(nil)
+	if _, _, reason := s.reviewerLaneGate(); reason != reviewerLaneIdleNothingToAdjudicate {
+		t.Fatalf("an empty lane's reason = %q, want %q", reason, reviewerLaneIdleNothingToAdjudicate)
+	}
+	msgs = s.BuildKickMessages(&github.ActionableResult{}, []string{"adjudicator"})
+	if len(msgs) != 0 {
+		t.Fatalf("with nothing asking the adjudicator is kicked %d times, want none", len(msgs))
+	}
+}

@@ -128,9 +128,17 @@ var reviewerLaneInPodOffers = struct {
 // adjudicator. The caller calls it once the kick was delivered: a kick that was
 // deferred, withheld or failed holds nothing (hivecommons/hive#28782). A kick
 // that is not a lane kick, a review kick to the same agent among them, holds
-// nothing either.
+// nothing either. The items that ask a person are held the same way, and their
+// hand-out is counted on the your-turn lane's track record
+// (reviewer_lane_yourturn.go) — one adjudicator at a time, wherever it runs.
 func RecordReviewerLaneKick(msg KickMessage, deliveredAt time.Time) {
 	holdReviewerLaneRows(msg.reviewerLaneRows, deliveredAt)
+	keys := make([]string, 0, len(msg.reviewerLaneYourTurnItems))
+	for _, it := range msg.reviewerLaneYourTurnItems {
+		keys = append(keys, reviewerLaneRowKey(it.Repo, it.Number))
+	}
+	holdReviewerLaneRows(keys, deliveredAt)
+	noteReviewerLaneYourTurnHandOut(msg.reviewerLaneYourTurnItems, deliveredAt)
 }
 
 // reviewerLaneKickRows are the rows a kick built now hands the in-pod

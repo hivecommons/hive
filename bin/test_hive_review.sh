@@ -250,6 +250,36 @@ else
   echo "  PASS: record_verdict does not claim the verdict was recorded"; PASS=$((PASS + 1))
 fi
 
+# --- recommendation (hivecommons/hive#28818) ---
+echo ""
+echo "--- --recommendation-file carries the adjudicator's answer ---"
+rm -rf "$REQ_DIR"; mkdir -p "$REQ_DIR"
+printf '%s' '{"type":"issue","recommendation":"needs-owner","reason":"I cannot tell.","checked":["the issue"],"revision":"digest-1"}' > "$CDIR/rec.json"
+run_script adjbot 51 --repo org/repo --recommendation-file "$CDIR/rec.json" >/dev/null || true
+REC_REQ="$(find_req adjbot || true)"
+if [ -n "$REC_REQ" ]; then
+  check "event is recommendation" "recommendation" "$(field "$REC_REQ" event)"
+  check "payload recommendation kept" "needs-owner" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["recommendation"]["recommendation"])' "$REC_REQ")"
+  check "payload revision kept" "digest-1" "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["recommendation"]["revision"])' "$REC_REQ")"
+  check "no body on a recommendation" "" "$(field "$REC_REQ" body)"
+else
+  echo "  FAIL: recommendation request not written"; FAIL=$((FAIL + 3))
+fi
+printf '%s' '{"type":"issue","recommendation":"send-back","reason":"x","revision":"d"}' > "$CDIR/rec-nonote.json"
+printf '%s' '{"type":"issue","reason":"x","revision":"d"}' > "$CDIR/rec-noreco.json"
+printf '%s' '{"type":"issue","recommendation":"approve","reason":"x"}' > "$CDIR/rec-norev.json"
+printf '%s' 'not json' > "$CDIR/rec-bad.json"
+for f in rec-nonote rec-noreco rec-norev rec-bad; do
+  check_exit "recommendation file '$f' is refused" 2 \
+    env HIVE_AGENT=x bash "$MODIFIED_SCRIPT" --repo org/repo 51 --recommendation-file "$CDIR/$f.json"
+done
+check_exit "recommendation missing file exits 2" 2 \
+  env HIVE_AGENT=x bash "$MODIFIED_SCRIPT" --repo org/repo 51 --recommendation-file "$CDIR/nope.json"
+check_exit "recommendation with --body exits 2" 2 \
+  env HIVE_AGENT=x bash "$MODIFIED_SCRIPT" --repo org/repo 51 --recommendation-file "$CDIR/rec.json" --body "hi"
+check_exit "recommendation with --verdict-file exits 2" 2 \
+  env HIVE_AGENT=x bash "$MODIFIED_SCRIPT" --repo org/repo 51 --recommendation-file "$CDIR/rec.json" --verdict-file "$CDIR/verdict.json"
+
 echo ""
 echo "=== $PASS passed, $FAIL failed ==="
 [ "$FAIL" -eq 0 ]

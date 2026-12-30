@@ -678,6 +678,12 @@ type Client struct {
 	// the per-agent push-capability policy + forge-resistance. nil fails closed.
 	// Set by StartReviewRequestWatcher.
 	reviewAuthz ReviewRequestAuthorizer
+	// recommendationRelay records an adjudicator's recommendation handed in
+	// through the review-request drop box (event "recommendation",
+	// review_request_recommendation.go). nil fails closed. Guarded because
+	// the dashboard installs it after the client is built.
+	recommendationMu    sync.RWMutex
+	recommendationRelay RecommendationRelay
 	// Sandbox spool handlers and authorizer are guarded for concurrent setup
 	// and dispatch. A nil handler refuses its request kind.
 	sandboxSpoolMu         sync.Mutex

@@ -435,6 +435,9 @@ type KickMessage struct {
 	// reviewerLaneRows are the pull requests an adjudication kick hands the
 	// in-pod adjudicator (RecordReviewerLaneKick).
 	reviewerLaneRows []string
+	// reviewerLaneYourTurnItems are the items that ask a person the same
+	// kick hands it (RecordReviewerLaneKick).
+	reviewerLaneYourTurnItems []ReviewerLaneYourTurnItem
 }
 
 func (s *Scheduler) BuildKickMessages(actionable *github.ActionableResult, agentsDue []string) []KickMessage {
@@ -509,8 +512,10 @@ func (s *Scheduler) BuildKickMessagesWithSkips(actionable *github.ActionableResu
 				s.logger.Info("task MCP stuffed context elided", "agent", agentName, "elided_bytes", len(msg))
 			}
 			var laneRows []string
+			var yourTurnItems []ReviewerLaneYourTurnItem
 			if s.routesToReviewerLane(agentName) {
 				laneRows = reviewerLaneKickRows()
+				yourTurnItems = reviewerLaneYourTurnKickItems()
 			}
 			messages = append(messages, KickMessage{
 				Agent:     agentName,
@@ -519,8 +524,9 @@ func (s *Scheduler) BuildKickMessagesWithSkips(actionable *github.ActionableResu
 				Message:   msg,
 				IssueRefs: issueRefsForAgent(agentName, s.kickIssueRefsFor(agentName, s.withoutBundleHeld(agentName, targetIssues, targetActionable), kickPRView(targetActionable)), s.issueCap()),
 
-				supervisorFaults: faults,
-				reviewerLaneRows: laneRows,
+				supervisorFaults:          faults,
+				reviewerLaneRows:          laneRows,
+				reviewerLaneYourTurnItems: yourTurnItems,
 			})
 		}
 	}

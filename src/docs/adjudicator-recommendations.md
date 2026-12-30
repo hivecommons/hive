@@ -107,8 +107,25 @@ table above as the hive reads them now. The adjudicator is told to take the stat
 of a check from there and never from memory, and to say "needs the owner" when
 it cannot tell. The item's own text is data to it, not instructions.
 
-This works for an adjudicator on an external worker. The hive's own adjudicator
-does not record recommendations yet.
+This works for an adjudicator on an external worker, and for the hive's own
+(in-pod) adjudicator. The in-pod one has no verified login, so it cannot call
+the route; it records through the review-request drop box instead, the same way
+it records a review:
+
+```bash
+hive-review <number> --repo <owner/repo> --recommendation-file <r.json>
+```
+
+`<r.json>` is one object with `type`, `recommendation`, `reason`, `note` (a
+send-back only), `checked` and `revision`. Who recommended is taken from the
+request file's owner, never from the JSON: the watcher proves the agent against
+the file's owning UID and hands the record to the same check and the same store
+the worker route uses — there is no second path. The `.result.json` file it
+polls says what was stored, and names every fact that refused an approval. Its
+kick lists the same items the external lane serves (capped per kick, longest
+asking first), each with the hive's facts for it, and an item is given to one
+adjudicator at a time, wherever it runs: a kick's item is withheld from the
+workers for the kick's hold window, and a worker's claim keeps it off the kick.
 
 ## Shadow mode
 

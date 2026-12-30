@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"net/http"
 	"path"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/hivecommons/hive/pkg/adjudication"
 	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/scheduler"
 )
 
 // The "Your turn" half of the adjudicator's lane (hivecommons/hive#28793).
@@ -49,10 +51,11 @@ const (
 )
 
 var yourTurnWithheldWords = map[string]string{
-	withheldReasonRecommended:   "The adjudicator already gave its recommendation on this version.",
-	withheldReasonChecksRunning: "Checks are still running on this version.",
-	withheldReasonReviewRunning: "The review of this version is still running.",
-	withheldReasonNoAnswer:      "Two turns on this version ended without a recommendation. It is offered again when the item changes, or in a few hours.",
+	withheldReasonRecommended:      "The adjudicator already gave its recommendation on this version.",
+	withheldReasonChecksRunning:    "Checks are still running on this version.",
+	withheldReasonReviewRunning:    "The review of this version is still running.",
+	withheldReasonNoAnswer:         "Two turns on this version ended without a recommendation. It is offered again when the item changes, or in a few hours.",
+	withheldReasonInPodAdjudicator: "The hive's own adjudicator was handed this item on its kick; it is offered here again if it records nothing within the hold window.",
 }
 
 // yourTurnRow is one item that asks, as the finished board has it.
@@ -65,6 +68,12 @@ type yourTurnRow struct {
 	// Busy is the withheld reason while the board shows checks or the review
 	// at work on this revision.
 	Busy string
+	// State is the hive's facts for the item as of the board build — its
+	// checks and its review, in one line. The in-pod adjudicator's kick
+	// carries it, so the adjudicator reads the check state from the hive's
+	// facts instead of guessing or trusting the item's own text
+	// (hivecommons/hive#28818).
+	State string
 }
 
 // adjudicatorTrack is the track record, nil when it could not be read: a
@@ -103,7 +112,7 @@ func (s *Server) yourTurnRowsOf(items []StageTrackerItem) []yourTurnRow {
 			continue
 		}
 		row := yourTurnRow{Repo: s.canonicalLaneRepo(it.Repo), ID: strconv.Itoa(it.Number), Type: recommendationType(it.Kind), Revision: recommendationRevision(it),
-			Number: it.Number, Title: it.Title, URL: it.URL, Author: it.Author, Labels: it.Labels, Ask: it.Simple.Why}
+			Number: it.Number, Title: it.Title, URL: it.URL, Author: it.Author, Labels: it.Labels, Ask: it.Simple.Why, State: yourTurnStateOf(it)}
 		key := recommendationKey(row.Repo, row.ID)
 		if seen[key] {
 			continue
@@ -120,6 +129,41 @@ func (s *Server) yourTurnRowsOf(items []StageTrackerItem) []yourTurnRow {
 		out = append(out, row)
 	}
 	return out
+}
+
+// yourTurnStateOf is the hive's facts for one asking row, as of the board
+// build: its checks and its review, in one line. The same board fields the
+// recommendation re-check reads (recommendationRowFacts) feed it, so the
+// in-pod adjudicator's kick and the record's own fact check never disagree
+// about where they each looked.
+func yourTurnStateOf(it StageTrackerItem) string {
+	var parts []string
+	if ci := it.CIActivity; ci != nil && strings.EqualFold(ci.Head, it.Head) {
+		switch {
+		case len(ci.ChecksFailing) > 0:
+			parts = append(parts, "checks failing: "+strings.Join(ci.ChecksFailing, ", "))
+		case len(ci.ChecksPending) > 0:
+			parts = append(parts, "checks waiting: "+strings.Join(ci.ChecksPending, ", "))
+		default:
+			parts = append(parts, "no check failing")
+		}
+	}
+	if it.headReview != nil {
+		switch {
+		case !it.headReview.Finished:
+			parts = append(parts, "review unfinished")
+		case it.headReview.Approved && len(it.headReview.Blocking) == 0:
+			parts = append(parts, "review approved")
+		default:
+			parts = append(parts, "review blocked by "+strings.Join(it.headReview.Blocking, ", "))
+		}
+	} else if it.ReviewActivity != nil && it.ReviewActivity.Active {
+		parts = append(parts, "review running")
+	}
+	if len(it.ChangesRequestedBy) > 0 {
+		parts = append(parts, "changes requested by "+strings.Join(it.ChangesRequestedBy, ", "))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // observeYourTurn runs at the end of every board build: it keeps the rows that
@@ -153,6 +197,12 @@ func (s *Server) observeYourTurn(resp *StageTrackerResponse, now time.Time) {
 // yourTurnRows are the rows of the latest board. It asks for a newer board, but
 // does not wait for one that is being built.
 func (s *Server) yourTurnRows(r *http.Request) []yourTurnRow {
+	return s.yourTurnRowsCtx(r.Context())
+}
+
+// yourTurnRowsCtx is yourTurnRows for a caller with no request: the in-pod
+// adjudicator's kick seam reads the same board a worker's listing does.
+func (s *Server) yourTurnRowsCtx(ctx context.Context) []yourTurnRow {
 	if s.adjudicationLaneDormantReason() != "" {
 		return nil
 	}
@@ -160,7 +210,7 @@ func (s *Server) yourTurnRows(r *http.Request) []yourTurnRow {
 	status := s.status
 	s.statusMu.RUnlock()
 	if status != nil {
-		s.stageTrackerPayloadFrom(r.Context(), status, mergedLedgerNow().UTC(), false, true)
+		s.stageTrackerPayloadFrom(ctx, status, mergedLedgerNow().UTC(), false, true)
 	}
 	if rows := s.clankerLaneClaims().yourTurn.Load(); rows != nil {
 		return *rows
@@ -172,6 +222,13 @@ func (s *Server) yourTurnRows(r *http.Request) []yourTurnRow {
 func (s *Server) yourTurnWithheld(row yourTurnRow) string {
 	if rec, ok := s.clankerLaneClaims().recommendationFor(row.Repo, row.ID); ok && rec.Stands(row.Type, row.Revision) {
 		return withheldReasonRecommended
+	}
+	// One adjudicator at a time, wherever it runs: a kick handed the item to
+	// the hive's own adjudicator within its hold window, so a farm worker
+	// waits (the same rule the escalated half of the lane applies,
+	// reviewer_lane_farm.go).
+	if scheduler.ReviewerLaneInPodOffered(row.Repo, row.Number, time.Now()) {
+		return withheldReasonInPodAdjudicator
 	}
 	if row.Busy != "" {
 		return row.Busy
@@ -187,7 +244,12 @@ func (s *Server) yourTurnWithheld(row yourTurnRow) string {
 // yourTurnOffer splits the rows into those a worker may claim, the longest
 // asking first, and those withheld.
 func (s *Server) yourTurnOffer(r *http.Request) (offer []yourTurnRow, withheld []clankerRoleWorkWithheld) {
-	for _, row := range s.yourTurnRows(r) {
+	return s.yourTurnOfferCtx(r.Context())
+}
+
+// yourTurnOfferCtx is yourTurnOffer for a caller with no request.
+func (s *Server) yourTurnOfferCtx(ctx context.Context) (offer []yourTurnRow, withheld []clankerRoleWorkWithheld) {
+	for _, row := range s.yourTurnRowsCtx(ctx) {
 		if why := s.yourTurnWithheld(row); why != "" {
 			withheld = append(withheld, clankerRoleWorkWithheld{Repo: row.Repo, Number: row.Number, Title: row.Title,
 				Reason: why, Filtered: withheldFilteredKey(why), Short: yourTurnWithheldWords[why], Detail: yourTurnWithheldWords[why]})

@@ -86,6 +86,11 @@ type ReviewRequest struct {
 	// notification, one resolvable thread per comment. A comment the diff
 	// cannot anchor is folded into Body. See review_inline_comments.go.
 	Comments []ReviewInlineComment `json:"comments,omitempty"`
+	// Recommendation carries event "recommendation": the adjudicator's
+	// recommendation on the item that asks a person
+	// (review_request_recommendation.go). Who recommended is not in it; the
+	// file's owner is the identity.
+	Recommendation *RecommendationRequest `json:"recommendation,omitempty"`
 }
 
 // ReviewResponse is written next to a consumed request as <name>.result.json.
@@ -302,6 +307,15 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	// whatever the file says (hivecommons/hive#14986).
 	if src.agent != "" {
 		req.Agent = src.agent
+	}
+
+	// A recommendation is not a review: it writes nothing to the forge, so
+	// none of the review machinery below (events, label gates, verdict
+	// routing) applies. It shares only the drop box, the shape discipline
+	// and the file-owner identity (review_request_recommendation.go).
+	if isRecommendationEvent(req.Event) {
+		c.handleRecommendationRequest(ctx, path, req, src, nowFn)
+		return
 	}
 
 	apiEvent, state, okEvent := reviewEventToAPI(req.Event)

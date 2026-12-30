@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -389,6 +390,45 @@ func (req recommendationRequest) record() adjudication.Record {
 	return rec
 }
 
+// errRecommendationNotSaved reports that the lane claim ledger stayed locked,
+// so nothing was recorded and the caller may retry.
+var errRecommendationNotSaved = errors.New("the lane claim ledger stayed locked")
+
+// adjudicationRecordRecommendation checks rec against the facts the hive
+// reads itself and stores it. This is the one path a recommendation takes:
+// the worker route and the in-pod request file (in-pod,
+// clanker_adjudication_recommendation_inpod.go) both call it, so there is no
+// second fact check and no second store. rec must already carry its identity
+// (By, Login, Instance) and have passed Validate; its Repo must be canonical.
+//
+// The answer's status is recommendationStatusNotAsking when the item does not
+// ask a person right now: nothing was recorded, and the same request again
+// will not help. err is non-nil only for a read or a save that failed; the
+// caller may retry. On success rec carries what was stored — an approval the
+// facts refused has become needs-owner with every fact named.
+func (s *Server) adjudicationRecordRecommendation(ctx context.Context, rec *adjudication.Record) (status string, err error) {
+	row, found, err := s.recommendationTrackerRow(ctx, rec.Repo, rec.ID)
+	if err != nil {
+		return "", fmt.Errorf("the stage tracker could not be read: %w", err)
+	}
+	if !found || !row.asks() || recommendationType(row.Kind) != rec.Type {
+		return recommendationStatusNotAsking, nil
+	}
+	facts, change := s.recommendationFacts(ctx, *rec, row)
+	rec.Refuse(adjudication.Check(rec.Revision, facts))
+	rec.At = mergedLedgerNow().UTC()
+	if !s.clankerLaneClaims().recordRecommendation(*rec) {
+		return "", errRecommendationNotSaved
+	}
+	s.logger.Info("[clanker-lane] adjudication recommendation recorded",
+		"repo", rec.Repo, "id", rec.ID, "by", rec.By, "login", rec.Login, "instance", rec.Instance,
+		"recommendation", rec.Recommendation, "requested", rec.Requested, "refusals", len(rec.Refusals))
+	if track := s.adjudicatorTrack(); track != nil {
+		s.logTrackWrite(track.Recommended(*rec, adjudicationKind(*rec, row, change, facts.AuthorTrusted)))
+	}
+	return "", nil
+}
+
 // handleAdjudicationRecommendation serves POST
 // /api/contribute/role-work/recommendation.
 func (s *Server) handleAdjudicationRecommendation(w http.ResponseWriter, r *http.Request) {
@@ -429,34 +469,22 @@ func (s *Server) handleAdjudicationRecommendation(w http.ResponseWriter, r *http
 	// for a change the hive read moments later — misstating a green change as
 	// unread and burning the turn that delivered it.
 	fctx := context.WithoutCancel(r.Context())
-	row, found, err := s.recommendationTrackerRow(fctx, rec.Repo, rec.ID)
-	if err != nil {
+	status, err := s.adjudicationRecordRecommendation(fctx, &rec)
+	switch {
+	case err != nil && errors.Is(err, errRecommendationNotSaved):
+		writeWorkerRouteFailure(w, r, http.StatusServiceUnavailable, recommendationReasonNotSaved,
+			"the recommendation could not be saved; send it again", "the lane claim ledger stayed locked", adjudicationReadRetry)
+	case err != nil:
 		writeWorkerRouteFailure(w, r, http.StatusServiceUnavailable, workerRouteReasonPullRequestUnreadable,
 			"the stage tracker could not be read, so nothing was recorded", err.Error(), adjudicationReadRetry)
-		return
-	}
-	if !found || !row.asks() || recommendationType(row.Kind) != rec.Type {
+	case status == recommendationStatusNotAsking:
 		writeJSONStatus(w, http.StatusConflict, map[string]any{
 			"ok": false, "status": recommendationStatusNotAsking, "repo": rec.Repo, "id": rec.ID,
 			"error": "this item does not ask a person right now, so there is nothing to recommend and nothing was recorded",
 		})
-		return
+	default:
+		writeJSONStatus(w, http.StatusOK, map[string]any{"ok": true, "status": recommendationStatusRecorded, "recommendation": rec.Show(s.adjudicatorShadow())})
 	}
-	facts, change := s.recommendationFacts(fctx, rec, row)
-	rec.Refuse(adjudication.Check(rec.Revision, facts))
-	rec.At = mergedLedgerNow().UTC()
-	if !s.clankerLaneClaims().recordRecommendation(rec) {
-		writeWorkerRouteFailure(w, r, http.StatusServiceUnavailable, recommendationReasonNotSaved,
-			"the recommendation could not be saved; send it again", "the lane claim ledger stayed locked", adjudicationReadRetry)
-		return
-	}
-	s.logger.Info("[clanker-lane] adjudication recommendation recorded",
-		"repo", rec.Repo, "id", rec.ID, "by", rec.By, "login", rec.Login, "instance", rec.Instance,
-		"recommendation", rec.Recommendation, "requested", rec.Requested, "refusals", len(rec.Refusals))
-	if track := s.adjudicatorTrack(); track != nil {
-		s.logTrackWrite(track.Recommended(rec, adjudicationKind(rec, row, change, facts.AuthorTrusted)))
-	}
-	writeJSONStatus(w, http.StatusOK, map[string]any{"ok": true, "status": recommendationStatusRecorded, "recommendation": rec.Show(s.adjudicatorShadow())})
 }
 
 // stageTrackerApplyRecommendations sets `recommendation` on every row that
