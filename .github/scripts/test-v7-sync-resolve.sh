@@ -217,6 +217,7 @@ jobs:
       - run: echo "./... (crux external)"
 EOF
   drop_crux_entry .github/release-lines.yml
+  printf '# Home (cmd/hive).\n/data/home\n' > src/internal/testutil/wire_contract_allowlist.txt
   echo "# go-module-crux-dependency" > src/docs/knowledge/go-module-crux-dependency.md
   echo "Consumes github.com/hivecommons/crux." >> src/docs/knowledge/go-module-crux-dependency.md
   pin_governance
@@ -226,6 +227,9 @@ EOF
   git checkout -qb v6
   # A ratchet entry for a script only v6 has, beside one both lines have.
   printf 'src/crux/agent/record.sh SC2010 1\nbin/tool.sh SC2086 2\n' > .shellcheck-ratchet.txt
+  # The wire-contract list as v6 has it; its comments name Crux.
+  printf '# Home (cmd/hive, crux/agent, pkg/new).\n/data/home\n/data/new\n' \
+    > src/internal/testutil/wire_contract_allowlist.txt
   # New in-tree file v7 never had: the merge has nothing to conflict with.
   cat > src/crux/agent/new.go <<'EOF'
 package agent
@@ -305,6 +309,8 @@ case_resolves() {
   grep -q 'github.com/hivecommons/crux/metricscache' src/internal/testutil/dashboard_import_allowlist.txt \
     || { echo "v6's allowlist entry added inside the Crux block was dropped"; return 1; }
   ! grep -q 'crux-sync' .github/release-lines.yml || { echo "crux-sync entry survived"; return 1; }
+  git diff --cached --quiet v6 -- src/internal/testutil/wire_contract_allowlist.txt \
+    || { echo "the wire-contract allowlist is not v6's"; return 1; }
   [ "$(cat .shellcheck-ratchet.txt)" = 'bin/tool.sh SC2086 2' ] \
     || { echo "the shellcheck ratchet kept a src/crux entry or lost another"; return 1; }
   ! grep -q 'test-agent' .github/workflows/v2-tests.yml || { echo "agent shard survived"; return 1; }
