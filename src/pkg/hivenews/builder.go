@@ -191,20 +191,25 @@ func Build(opts BuildOptions) (*Edition, error) {
 	}
 
 	// Theme sections in fixed order, then one section per repository.
-	byID := func(themeIndex int) *Section {
-		t := themes[themeIndex]
-		sec := Section{ID: t.id, Kind: SectionTheme, Title: t.title}
-		for i := range e.Stories {
-			if t.match(e.Stories[i].Items[0].Title) {
-				sec.StoryIDs = append(sec.StoryIDs, e.Stories[i].ID)
+	// Each story lands in the first theme its first item's title matches,
+	// so upkeep (the catch-all) carries only what no earlier theme caught.
+	themeStoryIDs := make([][]string, len(themes))
+	for i := range e.Stories {
+		for ti := range themes {
+			if themes[ti].match(e.Stories[i].Items[0].Title) {
+				themeStoryIDs[ti] = append(themeStoryIDs[ti], e.Stories[i].ID)
+				break
 			}
 		}
-		return &sec
 	}
-	for i := range themes {
-		if sec := byID(i); len(sec.StoryIDs) > 0 {
-			e.Sections = append(e.Sections, *sec)
+	for ti := range themes {
+		if len(themeStoryIDs[ti]) == 0 {
+			continue
 		}
+		e.Sections = append(e.Sections, Section{
+			ID: themes[ti].id, Kind: SectionTheme, Title: themes[ti].title,
+			StoryIDs: themeStoryIDs[ti],
+		})
 	}
 	for _, r := range repos {
 		sec := Section{ID: "repo-" + sectionSlug(r), Kind: SectionRepository, Title: r}

@@ -141,6 +141,11 @@ github.com/hivecommons/hive/pkg/gfi
 github.com/hivecommons/hive/pkg/github
 github.com/hivecommons/hive/pkg/governor
 github.com/hivecommons/hive/pkg/hiveadvisor
+# hivenews: the Hive News routes (/api/hive-news/*), today's on-demand front
+# page and the daily publisher wire the edition store, plain builder and
+# archive search of pkg/hivenews, a leaf that imports nothing but
+# pkg/atomicfile; no existing seam covers it (hivecommons/hive#28899).
+github.com/hivecommons/hive/pkg/hivenews
 github.com/hivecommons/hive/pkg/hivestate
 # holdguard: dashboard releases record the reviewed head in the governor's shared hold-guard ledger (hivecommons/hive#20164).
 github.com/hivecommons/hive/pkg/holdguard

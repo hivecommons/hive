@@ -103,7 +103,12 @@ func TestStoreListNewestFirstAndSkipsJunk(t *testing.T) {
 
 func TestStoreRejectsBadDatesAndOnDemand(t *testing.T) {
 	s := NewStore(t.TempDir())
-	if err := s.Publish(testEdition("30-12-2026", "✨ Story")); err == nil {
+	// Build itself rejects a non-YYYY-MM-DD date, so build a well-formed
+	// edition and corrupt its date afterwards: this exercises Publish's
+	// own gate, the one a hand-made or migrated edition file hits.
+	bad := testEdition("2026-12-30", "✨ Story")
+	bad.Date = "30-12-2026"
+	if err := s.Publish(bad); err == nil {
 		t.Fatal("Publish with non-YYYY-MM-DD date should fail")
 	}
 	onDemand := testEdition("2026-12-30", "✨ Story")
