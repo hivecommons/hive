@@ -761,11 +761,14 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	meta := c.attributionMeta(req.Agent)
 	buildBody := func(text string) string {
 		text = c.relayBody(req.Agent, text)
-		// Only a reviewer-role lane (the adjudicator is one) may carry the
-		// adjudication marker the stall fallback's needs-human lift reads:
-		// the review posts under the hive App, so any other agent's body
-		// would otherwise forge the clearance (#25831).
-		if !c.isReviewerAgent(req.Agent) {
+		// Only a reviewer-role lane may carry the adjudication marker the
+		// stall fallback's needs-human lift reads: the review posts under
+		// the hive App, so any other agent's body would otherwise forge the
+		// clearance (#25831). The adjudicator is one such lane even though
+		// it is not a review-capable agent (isReviewerAgent is false for it,
+		// hivecommons/hive#28781): its reviewer role exists to route its
+		// kick to the adjudication lane, and the marker is its verdict.
+		if !c.isReviewerAgent(req.Agent) && !c.isAdjudicationLane(req.Agent) {
 			text = quoteAdjudicationMarker(text)
 		}
 		b := leadWithDecisionQuestion(text)

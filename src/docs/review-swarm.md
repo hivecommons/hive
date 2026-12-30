@@ -603,6 +603,13 @@ An agent is considered review-capable if it is enabled, not paused, and not on-d
    and their replicas qualify; the keyword scan below is skipped entirely.
 2. **Keyword scan** — the string `review` (case-insensitive) appears in any of:
    the agent's name, `role`, `aliases`, `lane_keywords`, or `detect_keywords`.
+   An agent that works the adjudication lane never qualifies by scan: the shipped
+   `adjudicator`, or any agent whose `role` is `reviewer` and whose queue effect is
+   `resolves`, is an adjudicator, not a reviewer — its reviewer role only routes its
+   kick to the adjudication lane, so counting it as a reviewer would let review swarm
+   kicks crowd out the turns it needs for adjudication
+   ([#28781](https://github.com/hivecommons/hive/issues/28781)). Naming it in
+   `review.reviewer_agents` still makes it a reviewer.
 
 The dashboard security section (the `security` block of `GET /api/config/governor`) exposes a `reviewCapableAgents`
 count, and `GET /api/config/review` carries a `reviewer_candidates` list (name, backend,
@@ -621,6 +628,14 @@ agents:
     role: reviewer        # contains "review" → qualifies automatically
 ```
 
+A `role: reviewer` agent stays a reviewer only while its queue effect is not
+`resolves`: the `reviewer` role's default queue effect is `gates` (the review
+swarm), and a `resolves` queue effect — set explicitly, or inherited from a
+drain-lane name such as `ci-maintainer` — makes it the adjudicator instead,
+excluded from the scan above
+([#28781](https://github.com/hivecommons/hive/issues/28781)). Such an agent
+reviews only when named in `review.reviewer_agents`.
+
 Or use the explicit list to name any agent regardless of its keywords:
 
 ```yaml
@@ -632,7 +647,8 @@ review:
 
 Source: `ReviewCapable` in `src/pkg/review/dispatch.go`, which the dashboard
 (`dashboardAgentReviewCapable` in `src/pkg/dashboard/status_builder.go`), the relay and
-the merge-eligibility gate all call.
+the merge-eligibility gate all call; the adjudication-lane exclusion is
+`AgentAdjudicates` in `src/pkg/config/adjudicator_lane.go`.
 
 ## Review heads: several models per perspective
 
