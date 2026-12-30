@@ -49,8 +49,10 @@ const (
 	workflowApprovalDiffReads = 3
 )
 
-// workflowDefinitionPaths are the files that define what CI executes.
-var workflowDefinitionPaths = []string{".github/workflows/**", "**/.github/workflows/**", ".github/actions/**", "**/.github/actions/**", "action.yml", "action.yaml", "**/action.yml", "**/action.yaml"}
+// WorkflowDefinitionPaths are the files that define what CI executes. The
+// workflow-approval ask classifies with it, and so does the standing-rules
+// feed's change shape (hivecommons/hive#28824).
+var WorkflowDefinitionPaths = []string{".github/workflows/**", "**/.github/workflows/**", ".github/actions/**", "**/.github/actions/**", "action.yml", "action.yaml", "**/action.yml", "**/action.yaml"}
 
 // WorkflowApprovalDiff is what a head changes, as the ask states it.
 type WorkflowApprovalDiff struct {
@@ -100,7 +102,7 @@ func workflowApprovalDiffOf(files []intent.ChangedFile, sensitivePaths []string)
 			d.Files = append(d.Files, f.Filename)
 		}
 		for _, p := range []string{f.Filename, f.PreviousFilename} {
-			if p != "" && intent.PathMatchesAny(p, workflowDefinitionPaths) && !slices.Contains(d.WorkflowFiles, p) {
+			if p != "" && intent.PathMatchesAny(p, WorkflowDefinitionPaths) && !slices.Contains(d.WorkflowFiles, p) {
 				d.WorkflowFiles = append(d.WorkflowFiles, p)
 			}
 		}

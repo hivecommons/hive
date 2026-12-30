@@ -856,6 +856,15 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// How producers are spread over the repositories (hivecommons/hive#28991).
 	// Registered last so the api-reference citations stay put.
 	s.mux.HandleFunc("GET /api/producers/repo-weights", s.handleProducerRepoWeights)
+	// Standing rules the owner can accept (hivecommons/hive#28824). The
+	// listing is the owner's page for proposals, accepted rules and what
+	// observe mode would propose; the three mutations are the owner's
+	// accept, decline and one-click remove. Registered last so the
+	// api-reference citations stay put.
+	s.mux.HandleFunc("GET /api/adjudicator/standing-rules", s.handleStandingRulesList)
+	s.mux.HandleFunc("POST /api/adjudicator/standing-rules/{id}/accept", s.handleStandingRuleAccept)
+	s.mux.HandleFunc("POST /api/adjudicator/standing-rules/{id}/decline", s.handleStandingRuleDecline)
+	s.mux.HandleFunc("POST /api/adjudicator/standing-rules/{id}/remove", s.handleStandingRuleRemove)
 }
 
 var (

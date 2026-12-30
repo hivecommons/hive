@@ -44,6 +44,7 @@ import (
 	"github.com/hivecommons/hive/pkg/runtimeobs"
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/standingrules"
 	"github.com/hivecommons/hive/pkg/timeline"
 	"github.com/hivecommons/hive/pkg/tokens"
 	"github.com/hivecommons/hive/pkg/webassets/kioskcta"
@@ -412,8 +413,13 @@ type Server struct {
 	stallFallbackLastAt  time.Time
 	// operatorActionStore is the owner row-action ledger behind the
 	// activity monitor's ✓ badge (operator_actions.go), opened on first use.
-	operatorActionStore            *operatorActionStore
-	operatorActionsOnce            sync.Once
+	operatorActionStore *operatorActionStore
+	operatorActionsOnce sync.Once
+	// standingRulesInst is the standing-rules store behind
+	// /api/adjudicator/standing-rules (standing_rules.go), opened on first
+	// use.
+	standingRulesInst              *standingrules.Store
+	standingRulesOnce              sync.Once
 	starStoreInst, noticeStoreInst *starStore
 	starsOnce, noticesOnce         sync.Once
 	// acmmLinearBaseURL overrides the Linear GraphQL endpoint the ACMM

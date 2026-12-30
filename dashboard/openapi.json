@@ -5138,6 +5138,123 @@
         }
       }
     },
+    "/api/adjudicator/standing-rules": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "List standing rules, their states and what the bounds would propose",
+        "description": "The owner's standing-rules page (hivecommons/hive#28824). Answers the effective hub.adjudicator_self_tuning mode, every rule with its state (proposed, accepted, declined, removed, stopped) and evidence, what the bounds would propose next (the candidates observe mode lists), and how many decisions the log holds. A rule is proposed when the owner's own row decisions on one exact kind of item — same repository, same file set, same shape of change, trusted author — are at least ten, all decided the same way, spanning at least fourteen days, none taken back; at most one proposal a week, and a declined kind stays out for sixty days. The hive never adopts a rule by itself. Owner role required.",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/adjudicator/standing-rules/{id}/accept": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Accept a proposed standing rule",
+        "description": "Records the owner's acceptance of a proposed standing rule (hivecommons/hive#28824). Only this call adopts a rule; the hive never does. An accepted rule stops at the first decision that differs, never covers what always needs the owner (sentinel and protected paths, red-team items, ADOPTERS, untrusted authors, anything the ACMM level caps), and its answer is a recommendation only — the fact check still runs on every item a rule touches. Audited as standing_rule_accept. Owner role required; 404 for an unknown id, 409 when the rule is not proposed.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The rule's stable id, as the listing returns it."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/adjudicator/standing-rules/{id}/decline": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Decline a proposed standing rule",
+        "description": "Records the owner's refusal of a proposed standing rule (hivecommons/hive#28824); the kind then stays out for sixty days. Audited as standing_rule_decline. Owner role required; 404 for an unknown id, 409 when the rule is not proposed.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The rule's stable id, as the listing returns it."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/adjudicator/standing-rules/{id}/remove": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Remove an accepted standing rule",
+        "description": "Takes an accepted standing rule off with one call (hivecommons/hive#28824); the kind then stays out for sixty days. Audited as standing_rule_remove. Owner role required; 404 for an unknown id, 409 when the rule is not accepted.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The rule's stable id, as the listing returns it."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/audit": {
       "get": {
         "tags": [

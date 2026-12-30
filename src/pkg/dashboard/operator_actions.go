@@ -728,6 +728,11 @@ func (s *Server) recordOperatorAction(h http.HandlerFunc) http.HandlerFunc {
 			s.logger.Warn("operator action ledger write failed", "path", operatorActionsPath, "error", err)
 		}
 		s.adjudicatorNoteDecision(repoFull, number, a)
+		// The row the decision answered is still the pre-decision snapshot
+		// here, which is the right fact set for the standing-rules feed: it
+		// classifies the item as the person saw it (standing_rules.go,
+		// hivecommons/hive#28824).
+		s.noteStandingRuleDecision(repoFull, number, req.Action, a.Actor, outcome)
 		s.invalidateStageTrackerCache()
 	}
 }
