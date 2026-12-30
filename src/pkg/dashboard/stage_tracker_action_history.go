@@ -97,11 +97,24 @@ func actionHistoryByPerson(a OperatorAction, hiveID string) bool {
 	if a.Action == operatorActionWatch || a.Action == operatorActionUnwatch {
 		return false
 	}
+	if hiveOwnStep(a) != "" {
+		return true // not a person's, and shown: it is what became of the item
+	}
 	if a.ActorKind == actorKindHuman {
 		return true
 	}
 	// A record written before actor_kind existed, or by the hive itself.
 	return !strings.EqualFold(strings.TrimSpace(a.Actor), hiveID) && !strings.HasPrefix(a.Note, operatorActionAutoNotePrefix)
+}
+
+// hiveOwnStep is what the hive did by itself with an item it would otherwise
+// have asked about (lone_ask.go, simple_takeover.go), "" for any other record.
+func hiveOwnStep(a OperatorAction) string {
+	if kind, ok := autoActionKindOf(a); !ok || kind != autoActionKindTakeover && kind != autoActionKindDecided {
+		return ""
+	}
+	_, what, _ := strings.Cut(strings.TrimPrefix(a.Note, autoActionNotePrefix), ": ")
+	return what
 }
 
 // actionHistoryClip cuts s to limit characters, ending in "…" when cut.
@@ -132,6 +145,13 @@ func actionHistoryEntry(a OperatorAction, kind delegatedecision.Kind, before tim
 	if !known {
 		plain := delegatedecision.CapitalizeFirst(strings.ReplaceAll(a.Action, "-", " "))
 		words = actionHistoryWords{plain, plain}
+	}
+	if what := hiveOwnStep(a); what != "" {
+		words = actionHistoryWords{"The hive decided", "The hive decided"}
+		if a.Outcome == operatorActionOutcomeApplied {
+			e.Action, e.Note = words.done, actionHistoryClip(what, stageTrackerActionHistoryNoteMax)
+			return e
+		}
 	}
 	switch a.Outcome {
 	case operatorActionOutcomeFailed:

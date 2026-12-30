@@ -75,6 +75,9 @@ func clankerRosterTime(t time.Time) string {
 
 // clankerItemState is the state word one held item gives its row.
 func clankerItemState(item FrontendClankerAgentItem) string {
+	if item.Kind == clankerItemKindTurn {
+		return clankerStateProducing
+	}
 	if strings.EqualFold(strings.TrimSpace(item.State), codeStateRemediating) || item.Kind == taskKindFixPR {
 		return codeStateRemediating
 	}
@@ -246,7 +249,8 @@ func reconcileClankerRosterWithLedger(rows []FrontendClankerAgent, claims []clan
 			if !external(row) || row.Role != role || !strings.EqualFold(row.Login, login) {
 				continue
 			}
-			if clankerClaimNamesInstance(instance, row.ClaimInstance, row.Instance) {
+			if clankerClaimNamesInstance(instance, row.ClaimInstance, row.Instance) ||
+				(row.ClaimInstance == "" && clankerClaimNamesLaneWorker(instance, role, row.Instance)) {
 				pair(ci, ri)
 				break
 			}
@@ -302,6 +306,9 @@ func clankerReconcileExternalRow(row FrontendClankerAgent, claims []clankerLaneC
 			Kind:  clankerClaimKindForSource(claim.Source),
 			State: clankerStateWorking,
 		}
+		if clankerClaimRepairsPR(claim) {
+			item.Kind = taskKindFixPR
+		}
 		matched := false
 		for i, rep := range reported {
 			if rep.Number == claim.Number && sameLaneRepo(rep.Repo, claim.Repo) {
@@ -312,6 +319,11 @@ func clankerReconcileExternalRow(row FrontendClankerAgent, claims []clankerLaneC
 				matched = true
 				break
 			}
+		}
+		if clankerClaimRepairsPR(claim) {
+			// A lane worker reports every item as "working"; the claim says
+			// it is a repair.
+			item.State = codeStateRemediating
 		}
 		item.Source = clankerItemSourceLedger
 		item.ClaimState = clankerClaimStateLive
@@ -377,11 +389,14 @@ func (s *Server) clankerRosterAgents(now time.Time) []FrontendClankerAgent {
 	if s == nil {
 		return nil
 	}
-	rows := s.contributeHub.ClankerAgents(now)
-	if len(rows) == 0 {
-		return rows
-	}
-	return reconcileClankerRosterWithLedger(rows, s.clankerLaneClaims().liveClaims())
+	return s.clankerReconciledRows(s.contributeHub.ClankerAgents(now), now)
+}
+
+// clankerReconciledRows settles rows against the claim ledger and adds the
+// work the hive's ledgers know and no row shows (clanker_activity.go).
+func (s *Server) clankerReconciledRows(rows []FrontendClankerAgent, now time.Time) []FrontendClankerAgent {
+	claims := s.clankerLaneClaims().liveClaims()
+	return s.clankerRowsWithActivity(reconcileClankerRosterWithLedger(rows, claims), claims, now)
 }
 
 // ClankerRosterGroup is one "role @login xN" header of the panel: the number

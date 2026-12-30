@@ -373,6 +373,10 @@
     function oneSectionHoldsWork(job) {
       return oneSectionActive() && oneSectionGated(job.key, job.sections, oneSectionCurrentHost());
     }
+    // Asked by the same scheduler: whether a job serves the section on screen.
+    function oneSectionWantsWork(job) {
+      return oneSectionActive() && (job.sections || []).indexOf(oneSectionCurrentHost()) >= 0;
+    }
     // The same for a timer that runs its own function (js/history-sparklines.js).
     function oneSectionHoldsTimer(key) {
       return oneSectionActive() && oneSectionGated(key, ONE_SECTION_TIMERS[key], oneSectionCurrentHost());
@@ -475,6 +479,7 @@
       const stale = d.open_counts_stale_reason;
       navCountBind(STAGE_TRACKER_COUNT_BADGE_IDS, counts.badge, stale ? 'Counts stale: ' + stale + ' ' + counts.badgeTitle : counts.badgeTitle, !stale && live);
       stageTrackerRenderWaiting(d, nowMs, live);
+      stageTrackerRenderFlowBadge(d);
       oneSectionOverviewQueue();
     }
 

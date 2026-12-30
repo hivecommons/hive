@@ -26,6 +26,10 @@
     // Opened detail counts as on screen while this much of it shows.
     const SECTION_REVEAL_MIN_PX = 120;
     let _sectionInput = { at: -Infinity, touch: false, down: false };
+    // When the focus last moved, and how long after it a scroll is still the
+    // browser bringing the focused element into view.
+    let _sectionFocusAt = -Infinity;
+    const SECTION_FOCUS_SCROLL_MS = 250;
     let _sectionSizes = {};
     let _sectionBoxes = {};
     let _sectionBoxReleased = {};
@@ -293,6 +297,33 @@
     }
     // True while a section's scrolling is the reader's own (see above).
     function sectionReaderScrolling() { return sectionScrollIsReaders(_sectionInput, performance.now()); }
+    // Some scrolling reaches the page with no input before it: a scrollbar in
+    // a browser that reports no press on it, a screen reader, find in page.
+    // The browser itself only ever pulls a section up: to its top, to the end
+    // of content that got shorter, or to a place it had for a moment in
+    // between. So a scroll down is the reader's, and so is a step up of less
+    // than a screen that ends at neither. Undoing those threw a reader who
+    // had reached the end of the list back to where they started. A focus
+    // that brought its element into view is a script's, as is a place that is
+    // still being restored.
+    // Pure: from is where the section was, to where it is, max its end, view
+    // its height.
+    function sectionScrollStepIsReaders(from, to, max, view) {
+      const step = to - from;
+      if (step >= SECTION_ANCHOR_MIN_DELTA_PX) return true;
+      return -step >= SECTION_ANCHOR_MIN_DELTA_PX && -step <= view && to > 0 && to < max - SECTION_ANCHOR_MIN_DELTA_PX;
+    }
+    // For a scroll that has just happened. When the scroll is the reader's, what
+    // follows is theirs too, as after a wheel turn.
+    function sectionScrollUnseen(sec, from) {
+      if (!sec || performance.now() - _sectionFocusAt < SECTION_FOCUS_SCROLL_MS) return false;
+      if (typeof dashboardPlaceHolding === 'function' && dashboardPlaceHolding()) return false;
+      if (typeof _oneHold !== 'undefined' && _oneHold) return false;
+      if (!sectionScrollStepIsReaders(from, sec.scrollTop, sec.scrollHeight - sec.clientHeight, sec.clientHeight)) return false;
+      sectionReaderScrolledAt.at = performance.now();
+      _sectionInput = { at: sectionReaderScrolledAt.at, touch: false, down: _sectionInput.down };
+      return true;
+    }
     // True when the reader's scrolling can have gone `px` in one step. A wheel
     // or a finger moves by less than a screen between two scroll events; only
     // a key, the scrollbar or a jump they asked for goes further. A box or a
@@ -303,6 +334,9 @@
     // A section scrolled: follow the reader, undo anything else.
     function sectionScrolled(sec) {
       const held = _sectionAnchors.get(sec.id);
+      // The monitor's rows hold their own place while one is on screen.
+      const pinned = sec.id === 'activity-monitor-section' && typeof hamViewPinCurrent === 'function' ? hamViewPinCurrent() : null;
+      if (!sectionReaderScrolling()) sectionScrollUnseen(sec, pinned ? pinned.scrollY : held ? held.top : 0);
       if (sectionReaderScrolling() && (!held || sec.scrollTop > 0 || sectionReaderReached(held.top, sec.clientHeight))) {
         // The scrollbar: a smooth scroll runs on after the button is let go.
         if (_sectionInput.down) sectionReaderScrolledAt.at = _sectionInput.at = performance.now();
@@ -623,6 +657,7 @@
     function initSectionSize() {
       ['click', 'keydown', 'wheel', 'touchmove'].forEach(function(type) { window.addEventListener(type, focusActNote, { capture: true, passive: true }); });
       document.addEventListener('focusin', focusReveal);
+      document.addEventListener('focusin', function() { _sectionFocusAt = performance.now(); }, true);
       if (!sectionSizeOn()) return;
       _sectionSizes = sectionSizeParse(sectionSizeStored(SECTION_SIZE_KEY));
       _sectionBoxes = sectionFills() ? {} : sectionBoxParse(sectionSizeStored(SECTION_BOX_KEY));

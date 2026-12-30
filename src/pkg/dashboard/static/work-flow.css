@@ -20,6 +20,9 @@
 .wtw-repos { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-6); padding: var(--sp-4) var(--sp-5); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r); }
 .wtw-repos legend { color: var(--text-muted); }
 .wtw-repos label { display: inline-flex; align-items: center; gap: var(--sp-2); cursor: pointer; overflow-wrap: anywhere; }
+.wtw-rfcs { flex-direction: column; }
+.wtw-ways { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); width: var(--full-size); }
+.wtw-repos .wtw-hint { margin: var(--sp-0); width: var(--full-size); }
 .wtw-said:empty { display: none; }
 .wtw-said, .wtw-change, .wtw-tracing { margin: var(--sp-3) var(--sp-0) var(--sp-0); }
 .wtw-card[aria-busy="true"] .wtw-svg, .wtw-card[aria-busy="true"] .wtw-bars { opacity: 0.55; }
@@ -36,6 +39,7 @@
 .wtw-band:hover .wtw-ribbon, .wtw-band:focus-visible .wtw-ribbon, .wtw-band[aria-pressed="true"] .wtw-ribbon { fill-opacity: 0.72; }
 .wtw-band:focus-visible .wtw-ribbon { stroke: var(--focus, var(--status-info)); stroke-opacity: 1; stroke-width: var(--focus-ring-width); }
 .wtw-band:hover text, .wtw-band:focus-visible text, .wtw-band[aria-pressed="true"] text { text-decoration: underline; }
+.wtw-flow-spread { margin: var(--sp-2) var(--sp-0) var(--sp-0); padding: var(--sp-0); list-style: none; color: var(--text-muted); }
 .wtw-list-title { margin: var(--sp-5) var(--sp-0) var(--sp-3); font-size: var(--fs-sm); }
 .wtw-bars { margin: var(--sp-0); padding: var(--sp-0); list-style: none; display: grid; gap: var(--sp-2); }
 .wtw-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-4); width: var(--full-size); padding: var(--sp-3) var(--sp-2); border: none; border-radius: var(--r-sm); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }

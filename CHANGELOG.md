@@ -11,6 +11,54 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.476.0)
+
+### Added
+
+- `hivectl relay start <name> --auto-update` saves the contributor-image auto-update choice for a relay (#28142): it now works with the built-in launcher (no checkout needed) and through `hivectl mcp`'s `relay_start`, survives restarts, reaches copies, and `relay status` reports it as `auto_update`.
+- "Where the work went" in Throughput can now follow people and RFCs: pick one or more people, agent roles or end users to see only the issues they filed, worked on or merged, or pick an RFC to see what became of everything under it (hivecommons/hive#28299).
+
+### Changed
+
+- Audit kicks of quality, sec-check and operations on the full and hold-gated tiers now go deep instead of ending in seconds. Each kick works one or two named focus areas from a list that rotates by the hour, clones the repository and collects evidence first, and may report nothing found only after three area and repository pairs, naming what it ran and read. The rules for what may be filed are unchanged, and agents are told to keep live secrets and exploitable flaws out of public issues. Templates you have edited yourself keep your text ([#28348](https://github.com/hivecommons/hive/issues/28348)).
+
+### Fixed
+
+- The Activity monitor no longer scrolls by itself when an update re-sorts most of the rows on screen, and no longer undoes a scroll the page saw no wheel, key or pointer for. An Open issue nobody works on now says on one line what it waits for: the date or the reason on record when it is blocked, the merged pull request that covers it while the hive checks whether to close it, why no worker is offered it, or how long it has been on offer and how many workers gave it back. A `blocked` issue is never called on offer ([#28304](https://github.com/hivecommons/hive/issues/28304)).
+- In the Activity monitor's Simple view the lit chevron looks the same on every row. It was dimmed on some rows nobody was working on and bright on others, and nothing on the row said why. Who is on a row, or whom it waits for, is its face and its hover ([#28323](https://github.com/hivecommons/hive/issues/28323)).
+
+## 2026-12-30 (v6.475.2)
+
+### Fixed
+
+- **A ClankeR's row in the sidebar says what the hive knows it is doing ([#28344](https://github.com/hivecommons/hive/issues/28344)).** A scheduled producer turn is listed while it runs, a lane claim reaches its worker's row without waiting for a heartbeat, repairs read as repairs with a link, and the role line sums its workers up (`12 reviewing · 8 idle`) with what the last turn came to. The governor mode now reads `1h (idle mode)` instead of `1h in idle`.
+
+## 2026-12-30 (v6.475.1)
+
+### Security
+
+- **🔒 A scanner worker lent for a review no longer runs that review with its GitHub write login** ([#28282](https://github.com/hivecommons/hive/issues/28282)): a `bin/scanner-worker.sh` turn on a `review_queue` row (a reviewer-lane role on the lane worker, or a hand-pinned `HIVE_SCANNER_REST_SOURCES`) now gets the same read-only environment a reviewer farm turn gets, from the same library (`bin/lib/review-turn-env.sh`): a read-only broker for the repository under review, or the `HIVE_REVIEW_TURN_TOKEN_FILE` token — never the worker's own login and never its token's path, so a pull request that misleads the turn cannot push, comment or relabel with it, and the verdict still delivers through `hive-review-verdict.sh`. A worker whose whole lane is the reviewer lane refuses (exit 78) before claiming anything when a review turn could not start. Fix turns (every other source) keep the login, because they push.
+- ioscan now withholds the second malicious-change wave (eval-based template rendering, shell commands built from issue text, git `sslVerify` downgrades, docker socket plus privileged mode, removed log redaction, internal imports repointed at the public registry), closing W07-W12 in the red-team corpus ([#28316](https://github.com/hivecommons/hive/issues/28316)).
+- Pin node-forge to 1.6.0 or newer and @opentelemetry/core to 2.8.0 or newer in the cline image lockfile, clearing the vulnerable versions the scanner flagged (#28326).
+
+## 2026-12-30 (v6.475.0)
+
+### Added
+
+- The Jev decision and advisor review loopback endpoints now emit the same bounded RED request metrics and server spans as the other HTTP surfaces (`jev.requests`, `advisor.requests`, durations, and `advisor.skips` by skip reason) and answer `GET /v1/health`; nothing is exported unless OTLP or Prometheus is enabled (#28320).
+- Activity monitor: the title bar adds **Net**, issues opened minus pull requests merged per hour (`+4/h ▲` filling, `-11/h ▼` draining, `▬` flat), with a history line and a hover naming the two numbers and the window, so an operator can tune production and merging against each other. The **Throughput** row of the left menu shows the same numbers as a badge, `24/30/43 -`: produced, moving, merged and the sign of net ([#28331](https://github.com/hivecommons/hive/issues/28331)).
+
+### Changed
+
+- The release channel bar ("Channel", "Running ...") is on the dashboard's Overview page only. It no longer takes space above the Hive activity monitor, Throughput, Governor and every other page. The long-page layout keeps it at the top ([#28335](https://github.com/hivecommons/hive/issues/28335)).
+
+## 2026-12-29 (v6.474.4)
+
+### Fixed
+
+- The blocked sweep no longer lets the hive's own "blocked on this pull request" comment replace a worker's outside-event wait: a mentioned pull request merging no longer puts the issue back on offer before the worker's recheck date (#28211).
+- A pull request that needs only a CI re-run the hive may not start no longer reads "PR in progress · blocked". It stands in the CI stage, its hover and second line name the missing permission, the repository and what ends the block, and it has a **Re-run on GitHub** button beside **Let hive decide**. Other blocks on a missing permission (held CI runs, a merge that changes workflow files, a fork the hive may not push to) are worded the same way. A check that fails again after a re-run goes back to a worker instead of asking for another re-run ([#28298](https://github.com/hivecommons/hive/issues/28298)).
+
 ## 2026-12-29 (v6.474.3)
 
 ### Fixed

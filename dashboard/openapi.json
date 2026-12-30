@@ -41782,6 +41782,184 @@
         }
       }
     },
+    "/api/flow-charts": {
+      "get": {
+        "tags": [
+          "History"
+        ],
+        "summary": "Get the flow charts",
+        "description": "The Throughput section's flow charts beside \"Where the work went\", all in one shape: bands in columns and paths through them, from the hive's own records.",
+        "parameters": [
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "One of dashboard.work_flow.windows_h; default its first."
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Start of a picked range, RFC3339 or YYYY-MM-DD (UTC)."
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "End of a picked range. An instant is not included; a date takes that whole UTC day. At most 180 days after from."
+          },
+          {
+            "name": "repo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "owner/name; repeat for several. Default all."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "FlowCharts DTO",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "charts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "unit": {
+                            "type": "string"
+                          },
+                          "units": {
+                            "type": "string"
+                          },
+                          "columns": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "nodes": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "column": {
+                                  "type": "integer"
+                                },
+                                "label": {
+                                  "type": "string"
+                                },
+                                "tone": {
+                                  "type": "string"
+                                },
+                                "definition": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          },
+                          "paths": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "nodes": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "value": {
+                                  "type": "number"
+                                }
+                              }
+                            }
+                          },
+                          "headline": {
+                            "type": "string"
+                          },
+                          "caption": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string"
+                          },
+                          "coverage": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "known": {
+                                  "type": "number"
+                                },
+                                "total": {
+                                  "type": "number"
+                                },
+                                "what": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          },
+                          "notes": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "from": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "to": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "as_of": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid window, range, repository or band"
+          }
+        }
+      }
+    },
     "/api/work-flow": {
       "get": {
         "tags": [
@@ -41841,6 +42019,44 @@
               ]
             },
             "description": "Adds the period before, read as it stood at the same age."
+          },
+          {
+            "name": "person",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Keep the issues these people or agents took part in: person:<login>, role:<agent role>, hive or end-users; repeat for several, at most 20. Default all."
+          },
+          {
+            "name": "as",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "filed",
+                  "worked",
+                  "merged"
+                ]
+              }
+            },
+            "description": "How they took part: filed the issue, opened a pull request for it (worked), or merged one; repeat for several. Default all three."
+          },
+          {
+            "name": "rfc",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "owner/name#number. Keep the issues that are sub-issues of this RFC, directly or through other issues."
           }
         ],
         "responses": {
@@ -41868,6 +42084,68 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "people": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "as": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "rfc": {
+                      "type": "string"
+                    },
+                    "people_options": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "rfc_options": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          },
+                          "count": {
+                            "type": "integer"
+                          },
+                          "total": {
+                            "type": "integer"
+                          },
+                          "first_opened": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    },
+                    "rfcs_unlinked": {
+                      "type": "integer"
                     },
                     "watched": {
                       "type": "array",
@@ -42191,6 +42469,44 @@
               ]
             },
             "description": "Adds the period before, read as it stood at the same age."
+          },
+          {
+            "name": "person",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Keep the issues these people or agents took part in: person:<login>, role:<agent role>, hive or end-users; repeat for several, at most 20. Default all."
+          },
+          {
+            "name": "as",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "filed",
+                  "worked",
+                  "merged"
+                ]
+              }
+            },
+            "description": "How they took part: filed the issue, opened a pull request for it (worked), or merged one; repeat for several. Default all three."
+          },
+          {
+            "name": "rfc",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "owner/name#number. Keep the issues that are sub-issues of this RFC, directly or through other issues."
           },
           {
             "name": "band",

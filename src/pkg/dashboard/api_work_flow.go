@@ -42,10 +42,14 @@ type workFlowQuery struct {
 	From, To time.Time
 	Repos    []string
 	Compare  bool
+	People   []string
+	As       []string
+	RFC      string
 }
 
 func (q workFlowQuery) id() string {
-	return fmt.Sprintf("%d %d %d %t %s", q.Hours, q.From.Unix(), q.To.Unix(), q.Compare, strings.ToLower(strings.Join(q.Repos, ",")))
+	return fmt.Sprintf("%d %d %d %t %s %s %s %s", q.Hours, q.From.Unix(), q.To.Unix(), q.Compare, strings.ToLower(strings.Join(q.Repos, ",")),
+		strings.Join(q.People, ","), strings.Join(q.As, ","), q.RFC)
 }
 
 // registerWorkFlowRoutes registers the "Where the work went" chart and lets
@@ -54,20 +58,25 @@ func (q workFlowQuery) id() string {
 func (s *Server) registerWorkFlowRoutes() {
 	s.mux.HandleFunc("GET /api/work-flow", s.handleWorkFlow)
 	s.mux.HandleFunc("GET /api/work-flow/items", s.handleWorkFlowItems)
+	s.mux.HandleFunc("GET /api/flow-charts", s.handleFlowCharts)
 	if s.deps == nil || s.deps.MetricsCollector == nil {
 		return
 	}
 	s.deps.MetricsCollector.SetIssueJourneyProvider(func() issueJourney {
-		in := workFlowInputs{Qualify: s.mergedRepoQualifier()}
+		now := time.Now().UTC()
+		in := workFlowInputs{Qualify: s.mergedRepoQualifier(), Merged: s.mergedLedger().Since(time.Time{}, now)}
+		in.Authored, _ = s.prModelsAttributedPRs(s.lastActionableForPRModels())
 		in.PRs, in.Stage = s.workFlowHistory()
-		return func(a ghpkg.IssueActivity) (bool, string) {
+		hands := newWorkFlowHands(in)
+		return func(a ghpkg.IssueActivity) issueStamp {
 			a.Repo = in.Qualify(a.Repo)
-			return workFlowJourney(a, in)
+			return workFlowJourney(a, in, hands)
 		}
 	})
 }
 
-// parseWorkFlowQuery reads repo= (repeatable), compare=1 and either hours= or
+// parseWorkFlowQuery reads repo= and person= (repeatable), as=, rfc=,
+// compare=1 and either hours= or
 // from=/to= (parseEvidenceWindow's rules, so the section has one meaning of a
 // picked range: from is included, a date-only to is included as a whole UTC
 // day, an instant to is not).
@@ -104,7 +113,12 @@ func parseWorkFlowQuery(q url.Values, windows []int, now time.Time) (workFlowQue
 		return out, fmt.Errorf("at most %d repositories", workFlowMaxRepos)
 	}
 	slices.SortFunc(out.Repos, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
-	return out, nil
+	var err error
+	if out.People, out.As, err = parseWorkFlowPeople(q["person"], q["as"]); err != nil {
+		return out, err
+	}
+	out.RFC, err = parseWorkFlowRFC(q)
+	return out, err
 }
 
 // workFlowAsked answers the request's selection, or writes the refusal.
@@ -162,6 +176,7 @@ func (s *Server) workFlowFor(ctx context.Context, q workFlowQuery, windows []int
 	}
 	in := s.workFlowInputs(ctx, now)
 	in.Hours, in.From, in.To, in.Windows, in.Repos, in.Compare = q.Hours, q.From, q.To, windows, q.Repos, q.Compare
+	in.People, in.As, in.RFC = q.People, q.As, q.RFC
 	dto := buildWorkFlow(in)
 	// An answer that is still warming up is not kept: the next one may be whole.
 	if dto.Ready && in.BoardRead {
@@ -190,6 +205,14 @@ func (s *Server) workFlowInputs(ctx context.Context, now time.Time) workFlowInpu
 		go s.stageTrackerPayloadFrom(context.WithoutCancel(ctx), status, now, false, true)
 	}
 	in.PRs, in.Stage = s.workFlowHistory()
+	in.Authored, _ = s.prModelsAttributedPRs(s.lastActionableForPRModels())
+	in.Splits, _ = ghpkg.LoadSplitParents("") // without it GitHub's links remain
+	if s.deps != nil {
+		in.IsRFC = s.deps.IsRFC
+		if s.deps.RFCTitles != nil {
+			in.RFCs = s.deps.RFCTitles()
+		}
+	}
 	return in
 }
 

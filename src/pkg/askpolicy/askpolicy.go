@@ -292,6 +292,12 @@ type Facts struct {
 	// BranchPushedNoPR: a worker pushed a branch for the issue and no pull
 	// request exists. That is finished work to surface, not a failure.
 	BranchPushedNoPR bool
+	// DoneUnverified: a merged pull request may have finished the issue and the
+	// hive is still to check it. Nobody is offered it meanwhile.
+	DoneUnverified bool
+	// NotOffered is why no worker is offered an issue nothing else stands in
+	// the way of, "" when it is on offer.
+	NotOffered string
 	// HasOpenPR: an open pull request covers the issue; the issue follows it.
 	HasOpenPR bool
 	// OwnOpenPR is the number of the hive's own open pull request that closes

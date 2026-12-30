@@ -658,6 +658,11 @@
       const parts = [];
       (Array.isArray(group) ? group : []).forEach(function(m) {
         ((m && m.items) || []).forEach(function(it) {
+          if (it && it.kind === 'turn') {
+            if (!seen.turn) parts.push('the role\'s own turn');
+            seen.turn = true;
+            return;
+          }
           if (!it || !it.repo) return;
           const key = String(it.repo) + '#' + String(it.number || '') + ':' + String(it.kind || '');
           if (seen[key]) return;
@@ -756,15 +761,16 @@
     // the same rows read from the hub at request time (presence table, live
     // sockets, claim ledger) and is cheap enough to poll every few seconds.
     //
-    // CLANKER_ROSTER_POLL_MS is the poll interval; CLANKER_ROSTER_TIMEOUT_MS
-    // gives up on one request before the next is due; after
-    // CLANKER_ROSTER_STALE_AFTER_MS without an answer (three missed polls),
-    // or as soon as a poll fails, the rows are greyed and the panel says
-    // since when they are stale.
+    // CLANKER_ROSTER_POLL_MS is the poll interval. One request may take up to
+    // CLANKER_ROSTER_TIMEOUT_MS: a busy hive has been seen to need ten seconds,
+    // and giving up earlier threw away answers that were on their way. The
+    // rows count as old only after CLANKER_ROSTER_STALE_AFTER_MS without news
+    // from any channel, one worker heartbeat; a single failed or slow poll
+    // says nothing about the workers.
     const CLANKER_ROSTER_URL = '/api/clankers/roster';
     const CLANKER_ROSTER_POLL_MS = 5000;
-    const CLANKER_ROSTER_TIMEOUT_MS = 4000;
-    const CLANKER_ROSTER_STALE_AFTER_MS = 15000;
+    const CLANKER_ROSTER_TIMEOUT_MS = 20000;
+    const CLANKER_ROSTER_STALE_AFTER_MS = 30000;
     const CLANKER_ROSTER_TICK_MS = 1000;
     const CLANKER_ROSTER_HTTP_NOT_FOUND = 404;
     // Characters of a head shown on a row; the hover carries the whole value.
@@ -798,7 +804,7 @@
     }
 
     // A failed poll keeps the rows it had: dropping them would read as "no
-    // clankers". The freshness line and the greyed rows say they are old.
+    // clankers". The freshness line says how old they are.
     function clankerRosterNoteFailure(state, reason, nowMs) {
       state.failedAtMs = nowMs;
       state.failure = String(reason || 'the request failed');
@@ -806,17 +812,13 @@
 
     // "Now" on the hub's clock, for ages of the hub's own timestamps (since,
     // last seen, claim expiry): the answer's generated_at plus the time this
-    // tab has held it. A tab whose clock is minutes off still prints the
-    // right ages. Without a roster answer the tab's clock is all there is.
+    // tab has held it, up to the point where it counts as old: from then on the
+    // ages stand still, because "seen 3m ago" would blame the worker for a
+    // silence that is the page's own. A tab whose clock is minutes off still
+    // prints the right ages. Without a roster answer the tab's clock is all there is.
     function clankerRosterNowMs(state, nowMs) {
       if (!state || !state.receivedAtMs || !state.generatedAtMs) return nowMs;
-      return state.generatedAtMs + Math.max(0, nowMs - state.receivedAtMs);
-    }
-
-    function clankerRosterClock(ms) {
-      const d = new Date(ms);
-      const two = function(n) { return (n < 10 ? '0' : '') + n; };
-      return two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds());
+      return state.generatedAtMs + Math.min(CLANKER_ROSTER_STALE_AFTER_MS, Math.max(0, nowMs - state.receivedAtMs));
     }
 
     // A short age: 12s, 4m, 1h 5m. Never negative.
@@ -830,10 +832,10 @@
     }
 
     // What the panel says about its own data. show is false while the roster
-    // poll is not the source. stale is true when the last poll failed or the
-    // newest answer is older than staleAfterMs; the text then names the time
-    // of the last good answer instead of an age that keeps looking alive.
-    function clankerRosterFreshness(state, nowMs, staleAfterMs, clock) {
+    // poll is not the source. stale is true when the newest news is older than
+    // staleAfterMs; the text then says how old it is, once for all the rows.
+    // The rows themselves are never dimmed: old news is not an idle worker.
+    function clankerRosterFreshness(state, nowMs, staleAfterMs) {
       const out = { show: false, stale: false, failed: false, ageSec: 0, text: '' };
       if (!state || state.unsupported) return out;
       const got = Number(state.receivedAtMs) || 0;
@@ -843,18 +845,29 @@
       out.failed = failedAt > got;
       if (!got) {
         out.stale = true;
-        out.text = 'live roster unavailable, last poll failed; rows are from the last status update';
+        out.text = 'live ClankeR status could not be read; the rows are from the last status update';
         return out;
       }
       const age = Math.max(0, nowMs - got);
       out.ageSec = Math.floor(age / 1000);
-      out.stale = out.failed || age > staleAfterMs;
-      if (!out.stale) {
-        out.text = 'updated ' + out.ageSec + 's ago';
-        return out;
-      }
-      out.text = 'stale since ' + clock(got) + (out.failed ? ', last poll failed' : ', no answer for ' + clankerRosterAge(age));
+      out.stale = age > staleAfterMs;
+      out.text = out.stale
+        ? 'ClankeR status last updated ' + clankerRosterAge(age) + ' ago; the rows show that moment'
+        : 'updated ' + out.ageSec + 's ago';
       return out;
+    }
+
+    // The hive pushes the same rows with every agent-status frame. While the
+    // roster is the source, a frame is as good as an answer, so a slow or
+    // failing poll alone does not leave the panel without news. The frame's own
+    // timestamp is that of the agent snapshot, not of the rows, so the hub's
+    // clock is carried on from the last answer.
+    function clankerRosterNotePushed(state, payload, nowMs) {
+      if (!clankerRosterAgents(state) || !payload) return;
+      state.generatedAtMs += Math.max(0, nowMs - state.receivedAtMs);
+      state.receivedAtMs = nowMs;
+      state.agents = Array.isArray(payload.clankerAgents) ? payload.clankerAgents : [];
+      if (Array.isArray(state.taskAgents)) state.taskAgents = Array.isArray(payload.clankerTaskAgents) ? payload.clankerTaskAgents : [];
     }
 
     // One poll. A request that fails or times out never throws: every
@@ -885,10 +898,10 @@
     }
 
     // Once a second: keep "updated Ns ago" counting, and repaint the section
-    // the moment the rows cross into (or out of) stale so they grey without
-    // waiting for the next poll, which may never answer.
+    // the moment the rows cross into (or out of) stale, without waiting for
+    // the next poll, which may never answer.
     function ocTickClankerRosterFreshness() {
-      const fresh = clankerRosterFreshness(_clankerRoster, Date.now(), CLANKER_ROSTER_STALE_AFTER_MS, clankerRosterClock);
+      const fresh = clankerRosterFreshness(_clankerRoster, Date.now(), CLANKER_ROSTER_STALE_AFTER_MS);
       if (!fresh.show) return;
       if (fresh.stale !== _clankerRoster.shownStale) { ocUpdateSidebarAgents(); return; }
       const el = document.getElementById('oc-clanker-freshness');
@@ -985,6 +998,43 @@
       return _clankerSafeURL(item && item.url);
     }
 
+    // The role line's own answer to "what is it doing": one worker says it in
+    // full ("reviewing widgets#42 · 1m"), several are counted by state
+    // ("12 reviewing · 8 idle"), busiest first and idle last. The words are the
+    // hub's row states; a row from an older hub has none and is read from its
+    // items. nowMs is the hub's clock.
+    function _clankerRowStateWord(a) {
+      const held = Array.isArray(a && a.items) ? a.items[0] : null;
+      return String((a && a.state) || '') || (held ? String(held.state || '') || 'working' : 'idle');
+    }
+    function _clankerGroupStateText(group, nowMs) {
+      if (group.length === 1) {
+        const word = _clankerRowStateWord(group[0]);
+        const item = ((group[0] && group[0].items) || [])[0];
+        if (!item || word === 'idle') return word;
+        const ref = item.kind !== 'turn' && item.repo ? ' ' + String(item.repo).split('/').pop() + (item.number ? '#' + item.number : '') : '';
+        const since = Date.parse(String(item.since || ''));
+        return word + ref + (isNaN(since) ? '' : ' · ' + clankerRosterAge(nowMs - since));
+      }
+      const counts = {};
+      group.forEach(function(a) {
+        const word = _clankerRowStateWord(a);
+        counts[word] = (counts[word] || 0) + 1;
+      });
+      return Object.keys(counts).sort(function(x, y) {
+        return (x === 'idle') - (y === 'idle') || counts[y] - counts[x] || (x < y ? -1 : 1);
+      }).map(function(word) { return counts[word] + ' ' + word; }).join(' · ');
+    }
+    // The same line with the dot an in-pod agent row carries: running when any
+    // of the group's workers is busy, idle otherwise.
+    function _clankerGroupStateHTML(group, nowMs) {
+      const text = _clankerGroupStateText(group, nowMs);
+      const dot = group.some(function(a) { return _clankerRowStateWord(a) !== 'idle'; }) ? 'running' : 'idle';
+      return '<span class="oc-nav-role-cadence oc-nav-clanker-state" data-clanker-doing="' + dot + '">' +
+        '<span class="oc-agent-dot ' + dot + '"' + (typeof statusAttr === 'function' ? ' data-status="' + esc(statusAttr(dot)) + '"' : '') + ' aria-hidden="true"></span>' +
+        '<span class="oc-nav-role-cadence-text">' + esc(text) + '</span></span>';
+    }
+
     // One active item: repo#number, title and the state word. Titles and refs
     // are escaped exactly like the neighbouring rows; no innerHTML of server
     // text. Inline markup: it shares the instance row's line.
@@ -997,6 +1047,11 @@
       const meta = typeof _clankerItemMetaHTML === 'function'
         ? _clankerItemMetaHTML(item, typeof clankerRosterNowMs === 'function' ? clankerRosterNowMs(_clankerRoster, Date.now()) : Date.now())
         : '';
+      // A role's own turn is not an item on any repository: its state word is
+      // all there is to say.
+      if (String((item && item.kind) || '') === 'turn') {
+        return '<span class="oc-clanker-active-item"><span class="oc-clanker-item-state">' + esc(state || 'producing') + '</span>' + meta + '</span>';
+      }
       const inner = '<span class="oc-clanker-item-ref">' + esc(ref) + '</span>' +
         (title ? ' <span class="oc-clanker-item-title">' + esc(title) + '</span>' : '') +
         (state ? ' <span class="oc-clanker-item-state">' + esc(state) + '</span>' : '') + meta;
@@ -1035,7 +1090,12 @@
       const rowMeta = typeof _clankerInstanceMetaHTML === 'function'
         ? _clankerInstanceMetaHTML(instance, typeof clankerRosterNowMs === 'function' ? clankerRosterNowMs(_clankerRoster, Date.now()) : Date.now())
         : '';
-      const transportBadge = transport && transport !== 'relay'
+      // A scheduled run opens no socket and sends no heartbeat: it is listed
+      // from the hive's own record of the turn it was given.
+      const scheduledRun = rawItems.some(function(it) { return it && it.source === 'turn'; });
+      const transportBadge = scheduledRun
+        ? (id === 'scheduled run' ? '' : '<span class="oc-clanker-transport" title="A short-lived worker; listed from the turn the hive gave it, for as long as that turn runs">scheduled run</span>')
+        : transport && transport !== 'relay'
         ? '<span class="oc-clanker-transport" title="Announced over the display-only presence channel; not a live relay">' + esc(transport) + '</span>'
         : '';
       // The hub's own refusal word for this runner, verbatim: it names the
@@ -1680,22 +1740,21 @@
         if (!Object.prototype.hasOwnProperty.call(clankerCollapsed, groupKey)) clankerCollapsed[groupKey] = false;
       });
       const roleCadences = _sidebarRoleCadences();
-      // The section's own freshness: "updated Ns ago", or, when the last poll
-      // failed or no answer has come for too long, "stale since HH:MM:SS"
-      // with the rows greyed. Old rows are never shown as if they were live.
+      // The section's own freshness: "updated Ns ago", or, when no news has
+      // come for too long, how long ago it last did. Old rows are never shown
+      // as if they were live, and never drawn as if the workers had stopped.
       const rosterFresh = typeof clankerRosterFreshness === 'function'
-        ? clankerRosterFreshness(_clankerRoster, Date.now(), CLANKER_ROSTER_STALE_AFTER_MS, clankerRosterClock)
+        ? clankerRosterFreshness(_clankerRoster, Date.now(), CLANKER_ROSTER_STALE_AFTER_MS)
         : null;
       if (rosterFresh) _clankerRoster.shownStale = rosterFresh.stale;
       let freshnessHtml = '';
       if (rosterFresh && rosterFresh.show && (clankerAgents.length || taskAgents.length || rosterFresh.stale)) {
         freshnessHtml = '<div class="oc-clanker-freshness' + (rosterFresh.stale ? ' oc-clanker-freshness-stale' : '') + '" id="oc-clanker-freshness" role="status"' +
           ' title="' + esc(rosterFresh.stale
-            ? 'The rows below are the last ones the hive sent' + (_clankerRoster.failure ? ' (' + _clankerRoster.failure + ')' : '') + '. They may no longer be true.'
+            ? 'The rows below are the last ones the hive sent' + (_clankerRoster.failure ? ' (' + _clankerRoster.failure + ')' : '') + '. The page has had no newer news from the hive; this says nothing about the workers.'
             : 'Read from the hive\'s live connections, presence heartbeats and claim ledger.') + '">' +
           esc(rosterFresh.text) + '</div>';
       }
-      const clankerListStale = !!(rosterFresh && rosterFresh.show && rosterFresh.stale);
       // A task-driven row is open by default: its person heading is already
       // the fold, and the row under it is the only one that person has. A
       // saved choice still wins.
@@ -1770,6 +1829,8 @@
                 : '\nan ordinary relay role claim, not a granted agent');
             let tip = cardText
               ? cardText + caveat
+              : n === 1 && ((first && first.items) || []).some(function(it) { return it && it.source === 'turn'; })
+                ? role + ' is running a scheduled turn for ' + login
               : (external
                 ? role + ' is running as ' + (n === 1 ? 'an external worker' : 'external workers') + ' for ' + login +
                   (instance ? ' (instance ' + instance + ')' : '') +
@@ -1857,8 +1918,10 @@
               face +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
               (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
+              (isTask ? '' : _clankerGroupStateHTML(group, clankerRosterNowMs(_clankerRoster, Date.now()))) +
               drainPauseMarkerHTML(drainHeld) +
               roleCadenceMarkerHTML(roleCadence) +
+              (isTask ? '' : roleLastTurnHTML(roleCadenceFor(roleCadences, role))) +
               badge + unauthPill + '</button>' +
               authRow +
               '<div class="oc-clanker-instances' + (isCollapsed ? ' collapsed' : '') + '" id="' + esc(domKey) + '"' +
@@ -1888,12 +1951,12 @@
             const tip = role + ': ' + (scheduled ? 'runs as scheduled one-shot turns; no relay or heartbeat is connected between turns' : reason) +
               (logins.length ? '\nGranted to: ' + logins.join(', ') : '') +
               (roleCadence ? '\n' + roleCadenceTip(roleCadence) : '');
-            return '<div class="oc-nav-item oc-clanker-agent ' + (scheduled ? 'oc-clanker-scheduled' : 'oc-clanker-missing') + (roleCadenceMarkerHTML(roleCadence) ? ' has-role-cadence' : '') + '" data-clanker-unregistered="' + esc(role) + '"' +
+            return '<div class="oc-nav-item oc-clanker-agent ' + (scheduled ? 'oc-clanker-scheduled' : 'oc-clanker-missing') + (roleCadenceMarkerHTML(roleCadence) || roleLastTurnHTML(roleCadence) ? ' has-role-cadence' : '') + '" data-clanker-unregistered="' + esc(role) + '"' +
               (scheduled ? ' data-clanker-scheduled="1"' : '') +
               ' title="' + esc(tip) + '">' +
               '<span class="oc-nav-emoji" aria-hidden="true">' + (scheduled ? '🗓️' : '⚠️') + '</span>' +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">' + (scheduled ? 'scheduled turns' : 'no runner registered') + '</span></span>' +
-              roleCadenceMarkerHTML(roleCadence) + '</div>';
+              roleCadenceMarkerHTML(roleCadence) + roleLastTurnHTML(roleCadence) + '</div>';
           }).join('') + '</div>';
       }
       // The tree: three folding sections, a heading per person under the two
@@ -1926,7 +1989,7 @@
         if (users.length) {
           body.push({
             key: 'list',
-            open: '<div class="oc-clanker-agent-list' + (clankerListStale ? ' oc-clanker-stale' : '') + '" role="group" aria-label="' +
+            open: '<div class="oc-clanker-agent-list" role="group" aria-label="' +
               esc(section.id === AGENT_TREE_SECTION_TASK ? 'ClankeR sessions that take tasks' : 'Hive agents a ClankeR runs') + '">',
             close: '</div>',
             children: users,
