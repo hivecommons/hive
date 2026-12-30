@@ -570,9 +570,9 @@ func TestSkinReportUsageOptOutBlocksInstallReports(t *testing.T) {
 	if skins, applies := s.HeartbeatSkinReport(); len(skins) != 0 || len(applies) != 0 {
 		t.Fatalf("opted-out heartbeat report = %+v/%+v", skins, applies)
 	}
-	// Give the best-effort report goroutine (which must never fire) a moment,
-	// then confirm no second report reached the hub.
-	time.Sleep(250 * time.Millisecond)
+	// The direct report is gated synchronously, so calling it here proves no
+	// post is made for an opted-out hive (no sleep needed).
+	s.reportSkinInstalls(hub.URL, []spoke.HeartbeatSkinReport{{ID: "clubanderson/honey-amp", Version: "1.1.1"}}, nil)
 	fh.mu.Lock()
 	installs := fh.installs
 	fh.mu.Unlock()
