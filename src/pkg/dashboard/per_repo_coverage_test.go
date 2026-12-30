@@ -367,7 +367,7 @@ const window = { _lastStatus: { perRepoCoverage: {
 } } };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 `)
-	for _, name := range []string{"perRepoCoverageRows", "perRepoCoverageState", "perRepoCoverageValue", "perRepoCoverageSubline", "perRepoCoverageTitle", "perRepoCoverageTileHTML", "renderOverviewPerRepoCoverage"} {
+	for _, name := range []string{"perRepoCoverageRows", "perRepoCoverageState", "perRepoCoverageValue", "perRepoCoverageSubline", "perRepoCoverageTitle", "perRepoCoverageTileHTML", "perRepoCoverageStyles", "renderOverviewPerRepoCoverage"} {
 		script.WriteString(jsFunc(t, html, name))
 		script.WriteByte('\n')
 	}

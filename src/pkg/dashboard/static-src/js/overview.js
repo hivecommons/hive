@@ -876,9 +876,29 @@
       return `<div class="overview-kpi overview-kpi-coverage"${stateAttr} role="listitem" title="${esc(perRepoCoverageTitle(row))}"><span class="overview-kpi-value">${esc(perRepoCoverageValue(row))}</span><span class="overview-kpi-label">${esc(row.repo)}</span><span class="overview-kpi-subline">${esc(perRepoCoverageSubline(row))}</span>${bar}${stale}</div>`;
     }
 
+    // The section's two declarations — its spacing, and the honest cursor
+    // that says the tiles are not buttons — are mounted here rather than
+    // served in the page shell: TestDashboardScriptRealIndexShellBudget
+    // caps the shell at 1 MiB (#23619) and the base branch's own CSS had
+    // left no bytes under it, so they ride the externalized main script
+    // and are injected once, the way section-boot.js mounts its styles
+    // (#28604 moved the usage gauges' markup for the same reason). A node
+    // harness runs this renderer with no document; the guard keeps the
+    // pure render testable there.
+    function perRepoCoverageStyles() {
+      if (typeof document === 'undefined') return;
+      if (!document.getElementById('overview-perrepo-style')) {
+        const style = document.createElement('style');
+        style.id = 'overview-perrepo-style';
+        style.textContent = '.overview-perrepo { margin-top: var(--sp-4); } .overview-perrepo .overview-kpi { cursor: default; }';
+        document.head.appendChild(style);
+      }
+    }
+
     function renderOverviewPerRepoCoverage() {
       const rows = perRepoCoverageRows();
       if (!rows.length) return '';
+      perRepoCoverageStyles();
       const measured = rows.filter(r => r.coverage != null).length;
       const sub = `Quality coverage by repo · ${measured} of ${rows.length} measured · floor 85% · weakest first`;
       return `<div class="overview-perrepo" role="region" aria-label="Quality coverage by repository"><div class="overview-settings-card-title">${esc(sub)}</div><div class="overview-settings-grid" role="list">${rows.map(perRepoCoverageTileHTML).join('')}</div></div>`;
