@@ -361,7 +361,8 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   nobody has to push);
   *Review · 2/5* (the review is running, or has got this far), *Review · passed* (every reviewer has answered and none asked for changes;
   it reads the same whether the row asks you, waits for someone else or is on its way to merge),
-  *Review · changes requested* (the review's verdict asks for changes; until the hive has taken the verdicts together the row reads their count, *Review · 5/5*), *Review · fix pushed* (a change request stands and the author pushed since: its reviewer is asked to look again, unless `dismiss_stale_change_request` is on and the review found every requested point done;
+  *Review · changes requested* (the review's verdict asks for changes;
+  until the hive has taken the verdicts together the row reads their count, *Review · 5/5*), *Review · fix pushed* (a change request stands and the author pushed since: its reviewer is asked to look again, unless `dismiss_stale_change_request` is on and the review found every requested point done;
   a read that could not account for every standing request — a second maintainer's request still unanswered — keeps the ask even then, and the row's count names only the points the hive could read in full), *PR in progress · stuck: needs you* (the hive has no move left on a head that is not through its review: red or conflicting with no worker offered it again, parked by a gate before its review ended, or left by a contributor who went offline;
   this is the one state outside a finished review in which a pull request asks), *PR in progress · stuck* (a worker reported that it cannot do what is owed and nobody is offered it: the hover has the report, [#27998](https://github.com/hivecommons/hive/issues/27998);
   or, asking nothing, a row that `pr_wait` calls `stuck`, described below — a head between its retry rounds, or the hive's own draft past its idle limit — where the one rule would otherwise read it as moving or waiting outside;
@@ -601,7 +602,8 @@ on a draft, the same `contributor_grace_online`, `adoption.after_offline` or `ad
 `outside`: a bot's next run, or a step the hive already started, with `deadline` as the time the hive looks again (`hub.pr_wait_recheck`);
 for a pull request a merged one replaced, the end of the grace window, when the hive closes it.
 `hold`: a person held it, with no deadline.
-`stuck`: the hive has no worker to hand this head to now — a head its workers keep failing on, between the rounds it is [offered again](../simple-workflow.md#a-pull-request-workers-cannot-move-is-retried-not-asked-about) (the hover says how often it failed and `then` says when the next round goes on; where the retries are off, no takeover ends the wait), the hive's own draft past its idle limit whose worker turns are spent or on which a worker left a finding (offered again after the same pause where the retries are on, offered to no worker again on this head where they are off), a contributor's pull request whose adoption the engine holds (a maintainer-policy or fork hold), or a row on offer past its limit that no relay can be handed (a lane worker that polls the lane can still take it, and the offer returns when a relay connects);
+`stuck`: the hive has no worker to hand this head to now — a head its workers keep failing on, between the rounds it is [offered again](../simple-workflow.md#a-pull-request-workers-cannot-move-is-retried-not-asked-about) (the hover says how often it failed and `then` says when the next round goes on;
+where the retries are off, no takeover ends the wait), the hive's own draft past its idle limit whose worker turns are spent or on which a worker left a finding (offered again after the same pause where the retries are on, offered to no worker again on this head where they are off), a contributor's pull request whose adoption the engine holds (a maintainer-policy or fork hold), or a row on offer past its limit that no relay can be handed (a lane worker that polls the lane can still take it, and the offer returns when a relay connects);
 it has no deadline, `for` carries the reason, and the row is counted **Stuck** (not while `decisions.one_rule.mode` is `off`).
 A step still in flight on the hive's own draft past its idle limit reads `outside`, not overdue.
 `then` says what the hive does at the deadline.
@@ -616,7 +618,8 @@ A pull request a repository workflow opened under an owner's login is not that o
 
 **What happens next, and is it moving?**
 On a *PR in progress* row that asks nothing and is not on hold or blocked, `work.next` says what happens next and when, and the hover adds it as a sentence: *The hive takes it over in 3h if nothing is pushed.*, *The hive takes it over on its next sweep.*
-(past its time: due, not overdue), *The hive looks at it again in 10m.*, *A hive worker takes it in 25m.*, *It is on offer to workers now and is handed out first.* (past the offer limit: the lane leads with it, and the miss stays counted), *The hive does not take it over.*
+(past its time: due, not overdue), *The hive looks at it again in 10m.*, *A hive worker takes it in 25m.*, *It is on offer to workers now and is handed out first.*
+(past the offer limit: the lane leads with it, and the miss stays counted), *The hive does not take it over.*
 A contributor's draft that a live session holds names its takeover time too.
 `work.moving` is set on a row nobody holds whose checks or review are running on this head, or that was pushed in the last 2 hours: its chevron is not dimmed and its hover opens *Moving: checks are running on this head.*
 A draft's chevron stays *PR in progress* and shows the head's checks as a count (*PR in progress · 90/95*, `simple.checks`).
@@ -963,7 +966,9 @@ A row that cannot be drawn is shown plain (number, title, stage) and logged in t
 the other rows are not held up by it.
 After a reload the tab draws the board it kept for at most five minutes, until the first answer.
 A list less than half as long as the one on screen, from a hive that is still starting, is held back for one minute.
-While the hive restarts, the upgrade animation in the top bar runs, with the attempt count in its hover, and the page keeps what it shows. It reloads once when another build is served. A block with a Reload button appears only when the page could not load for five minutes, or its script cannot run.
+While the hive restarts, the upgrade animation in the top bar runs, with the attempt count in its hover, and the page keeps what it shows.
+It reloads once when another build is served.
+A block with a Reload button appears only when the page could not load for five minutes, or its script cannot run.
 The spoke rebuilds at most every `dashboard.stage_tracker.cache_ttl_s` (default `governor.eval_interval_s`) from its existing snapshot and sends an `ETag`.
 The browser polls every 30 seconds;
 unchanged data can return 304.
