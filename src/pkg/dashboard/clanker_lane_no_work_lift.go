@@ -201,7 +201,10 @@ func (s *Server) standingNoWork(claims *clankerLaneClaimStore, repo string, numb
 		why = "a reviewer asked for changes"
 	}
 	if why == "" {
-		if at, owed := s.noWorkReleaseAt(repo, number, rec); owed && !claims.now().Before(at) {
+		// Where failing pull requests are offered again (simple_takeover.go), that
+		// pause decides when.
+		_, retries := s.prTakeoverLimit()
+		if at, owed := s.noWorkReleaseAt(repo, number, rec); owed && !(simple && retries) && !claims.now().Before(at) {
 			if claims.expireNoWork(repo, number, rec) {
 				slog.Info("lane: nothing-to-change record expired, the pull request still needs work", "repo", repo, "pr", number, "head", rec.HeadSHA, "reports", max(rec.Reports, 1), "after", s.noWorkWindow(rec).String())
 			}

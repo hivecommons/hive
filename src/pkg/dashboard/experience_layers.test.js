@@ -160,6 +160,7 @@ function harness() {
     hiveExperienceTierLabelFixture: null,
   });
   vm.runInContext(source('experience'), ctx);
+  vm.runInContext(source('save-retry') + '\nHIVE_SAVE_RETRY_MS = [0, 0, 0];', ctx);
   vm.runInContext(source('onboarding-gate'), ctx);
   vm.runInContext(source('skin-coach'), ctx);
   const tierOption = tier => elements['xp-tier-' + tier];
@@ -586,7 +587,10 @@ async function ownerPage(server) {
   h.ctx.fetch = async (url, opts) => {
     calls.push([url, opts && opts.body]);
     if (url === '/api/banner-dismissed') {
+      const answer = server.answers && server.answers.length ? server.answers.shift() : 200;
+      if (answer === null) throw new TypeError('Failed to fetch');
       if (server.fails) return { ok: false, status: 500 };
+      if (answer !== 200) return { ok: false, status: answer, json: async () => ({ error: 'read-only users cannot dismiss banners' }) };
       server.dismissed = true;
       return { ok: true, json: async () => ({ ok: true }) };
     }
@@ -612,11 +616,36 @@ test('dismissing the description reminder hides it, and it stays hidden after a 
   assert.equal(again.reminder.hidden, true, 'nor does a reload, though there is still no description');
 });
 
-test('a dismissal the hive could not store leaves the reminder up and says so', async () => {
+const dismissals = p => p.calls.filter(c => c[0] === '/api/banner-dismissed').length;
+
+test('a dismissal clicked while the hive is starting is saved without an error', async () => {
+  const server = { missing: true, dismissed: false, answers: [503, null, 502] };
+  const p = await ownerPage(server);
+  const saving = p.h.ctx.dismissHiveDescriptionReminder();
+  assert.equal(p.reminder.hidden, true, 'it goes on the click, before the hive answers');
+  p.frame();
+  assert.equal(p.reminder.hidden, true, 'and stays away while the save is retried');
+  await saving;
+  assert.equal(dismissals(p), 4);
+  assert.equal(server.dismissed, true);
+  assert.equal(p.reminder.hidden, true);
+  assert.deepEqual(p.h.toasts.map(t => t[0]), ['info']);
+});
+
+test('a dismissal that is never saved brings the reminder back and says so once', async () => {
   const p = await ownerPage({ missing: true, dismissed: false, fails: true });
   await p.h.ctx.dismissHiveDescriptionReminder();
   assert.equal(p.reminder.hidden, false);
-  assert.equal(p.h.toasts.at(-1)[0], 'error');
+  assert.equal(dismissals(p), 4, 'the first try and three more');
+  assert.deepEqual(p.h.toasts, [['error', 'Could not dismiss this: the hive did not answer. Try again in a minute.']]);
+});
+
+test('a refused dismissal is reported at once and not sent again', async () => {
+  const p = await ownerPage({ missing: true, dismissed: false, answers: [403] });
+  await p.h.ctx.dismissHiveDescriptionReminder();
+  assert.equal(p.reminder.hidden, false);
+  assert.equal(dismissals(p), 1);
+  assert.deepEqual(p.h.toasts, [['error', 'Could not dismiss this: read-only users cannot dismiss banners']]);
 });
 
 test('the reminder goes away when a description is saved, also under an older status frame', async () => {

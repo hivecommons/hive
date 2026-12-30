@@ -506,3 +506,38 @@ func TestListIssueActivity_SaysHowFarItReaches(t *testing.T) {
 		t.Fatalf("whole listing: complete since %v (%v), want %v", got.CompleteSince, err, since)
 	}
 }
+
+// The parent link GitHub puts on a sub-issue is read from the listing itself,
+// the hive's own marker stands in where there is none, and a mention is no link
+// (hivecommons/hive#28299).
+func TestIssueActivityReadsTheParent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		row := func(n int, body, parent string) map[string]any {
+			r := map[string]any{"number": n, "title": "t", "state": "open", "body": body, "created_at": "2026-12-01T00:00:00Z", "updated_at": "2026-12-01T00:00:00Z",
+				"user": map[string]any{"login": "alice", "type": "User"}, "labels": []map[string]any{{"name": "RFC"}, {"name": "kind/bug"}}}
+			if parent != "" {
+				r["parent_issue_url"] = parent
+			}
+			return r
+		}
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			row(1, "<!-- hive:parent 5 -->", "https://api.github.com/repos/myorg/other/issues/7"),
+			row(2, "Text\n<!-- hive:parent 5 -->", ""),
+			row(3, "<!-- hive:parent myorg/other#6 -->", ""),
+			row(4, "Part of RFC #7", ""),
+		})
+	}))
+	defer srv.Close()
+	got, err := newTestClient(t, srv, "myorg", []string{"repo1"}).IssueActivitySince(context.Background(), "myorg/repo1", time.Now().Add(-time.Hour))
+	if err != nil || len(got) != 4 {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	for i, want := range []string{"myorg/other#7", "myorg/repo1#5", "myorg/other#6", ""} {
+		if got[i].Parent != want {
+			t.Errorf("#%d parent = %q, want %q", got[i].Number, got[i].Parent, want)
+		}
+	}
+	if len(got[0].Labels) != 1 || got[0].Labels[0] != "RFC" {
+		t.Errorf("labels = %v, want the RFC one", got[0].Labels)
+	}
+}

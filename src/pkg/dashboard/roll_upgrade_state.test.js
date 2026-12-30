@@ -32,6 +32,7 @@ function build() {
     const VERSION_UPGRADE_POLL_MS = 5000;
     const VERSION_ROLL_POLL_MS = 2000;
     const VERSION_ROLL_TOAST_MS = 15000;
+    var _sseWasDown = false;
     var _upgradeInProgress = false, _upgradeTargetHash = null, _versionUpgradePollTimer = null;
     function escapeHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
     function versionPolicy(v) { return v && v.upgradePolicy || null; }
@@ -49,7 +50,8 @@ function build() {
       navbarHTML: versionNavbarUpgradeHTML, beeHTML: versionBeeProgressHTML,
       reloadDeferred: versionRollReloadDeferred, demoRequested: versionDemoRequested,
       pollDelayIsFast: function(st) { versionScheduleUpgradePoll(st); return true; },
-      inProgress: function() { return _upgradeInProgress; }
+      inProgress: function() { return _upgradeInProgress; },
+      streamDown: function(down) { _sseWasDown = down; }
     };`)({
     getItem: (k) => (store.has(k) ? store.get(k) : null),
     setItem: (k, v) => store.set(k, String(v)),
@@ -182,4 +184,43 @@ test('the SIGTERM a self-upgrade causes does not replace the self-upgrade record
   assert.strictEqual(killed.phase, 'restarting');
   assert.strictEqual(killed.targetShort, 'bbbbbbb', 'a bare SIGTERM after an announce keeps the announced target');
   assert.strictEqual(killed.startedAt, T0);
+});
+
+// hivecommons/hive#28292: the animation is the one sign that an upgrade is
+// under way, so it stays from the announcement until this page is back on the
+// new build.
+test('the animation stays through draining and pulling, until the page has reconnected to the new build', () => {
+  const h = build();
+  h.fromEvent({ phase: 'announced', source: 'hub', target: NEW_BUILD.hash, processStartedAt: OLD.startedAt }, OLD, T0);
+  const server = (state, detail) => Object.assign({}, OLD, { upgradeProgress: { state, detail, target: 'bbbbbbb' } });
+  const draining = server('draining', 'draining: 2 of 9 agents in turn');
+  const st = h.reconcile(draining, T0 + 1000);
+  assert.ok(st, 'a drain is not an aborted roll');
+  assert.match(h.status(st, draining, T0 + 1000), /^draining: 2 of 9 agents in turn/);
+  assert.ok(h.reconcile(server('pulling'), T0 + 2000));
+
+  h.streamDown(true);
+  const booting = Object.assign({}, NEW_BUILD, { startupPhase: 'bootStores' });
+  assert.strictEqual(h.reconcile(booting, T0 + 3000).completedAt, 0);
+  h.streamDown(false);
+  assert.strictEqual(h.reconcile(booting, T0 + 3500).completedAt, 0, 'the new build is still starting');
+  h.streamDown(true);
+  const waiting = h.reconcile(NEW_BUILD, T0 + 4000);
+  assert.strictEqual(waiting.completedAt, 0, 'it answers, but this page is not back on it');
+  assert.strictEqual(waiting.phase, 'restarting');
+  assert.strictEqual(h.toasts.length, 0);
+  h.streamDown(false);
+  assert.strictEqual(h.reconcile(NEW_BUILD, T0 + 6000).outcome, 'upgraded');
+});
+
+test('a tab opened during a drain shows the animation; a self-upgrade\'s own pull keeps its own record', () => {
+  const h = build();
+  assert.ok(h.adoptServer(Object.assign({}, OLD, { upgradeProgress: { state: 'draining', target: 'bbbbbbb' } }), T0));
+  h.clear();
+  assert.strictEqual(h.adoptServer(Object.assign({}, OLD, { upgradeProgress: { state: 'pulling', target: 'bbbbbbb' } }), T0), null);
+});
+
+test('the page does not reload itself while a save waits for the hive', () => {
+  const src = slice('function versionReloadCheck()', '// startVersionCheck()');
+  assert.match(src, /settingsSaveWaiting\(\)[\s\S]*if \(saving \|\| versionRollReloadDeferred\(/);
 });

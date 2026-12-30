@@ -2280,8 +2280,8 @@ func runIssueUnparkSweepIfDue(ctx context.Context, ghClient *github.Client, cfg,
 	// `/hive approve` on a PR is answered with what the merge lane will do
 	// with it (hivecommons/hive#13087); the engine here only reads policy.
 	approveOpts := automerge.Options{
-		MergerAuthorizer:       trustedMergerFunc(cfg),
-		TrustedAuthorizer:      trustedAuthorFunc(cfg),
+		MergerAuthorizer:       automerge.NewMergerAuthorizer(cfg),
+		TrustedAuthorizer:      automerge.NewTrustedAuthorizer(cfg),
 		TrustedAuthorPolicy:    trustedAuthorPolicyFunc(cfg),
 		ContributorLanePolicy:  contributorLanePolicyFunc(cfg),
 		ContributorLaneVerdict: contributorLaneVerdictFunc(cfg, logger),
@@ -2342,7 +2342,7 @@ func runIssueUnparkSweepIfDue(ctx context.Context, ghClient *github.Client, cfg,
 		// `/hive decision` on a hive-authored PR at 085 (hivecommons/hive#13041)
 		// is routed to the fix lane under the automerge lane's merger trust.
 		HumanChangeRequests: review.DefaultHumanChangeRequests(),
-		TrustedMerger:       trustedMergerFunc(cfg),
+		TrustedMerger:       automerge.NewMergerAuthorizer(cfg),
 		// A PR whose verdict asks a person takes the answer whatever its
 		// stage label says.
 		PRDecisionAsked: prDecisionAskedFunc(cfg, logger),

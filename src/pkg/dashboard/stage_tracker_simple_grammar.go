@@ -104,9 +104,9 @@ func stageTrackerKeepUnmergeableOutOfReview(out *StageTrackerSimple, review Stag
 //
 // It then marks the row that waits for a security sign-off: the security
 // check flagged the head, or the review's security perspective handed it to a
-// person. The page draws a security icon after the chevron's words. Where the
-// review's verdict is the ask, the one rule later drops "passed"
-// (stageTrackerSetRowFromOutcome).
+// person. The page draws a security icon after the chevron's words. stageTrackerSettleReview
+// has the last word on both, except on a row whose chevron says something other
+// than what the review did (fix pushed, filed for help): the icon set here stays.
 //
 // It runs last, after stageTrackerKeepRedInPR, so a head with a red check is
 // never worded "passed" or marked.
@@ -142,11 +142,14 @@ func stageTrackerReviewVocabulary(it StageTrackerItem, review StageTrackerActivi
 // stageTrackerAskOnlyWhereAllowed makes the chevron the one statement of
 // whether a pull request asks. A pull request asks in these states and no
 // other: "Review · passed" (the review found nothing to change and something
-// is reserved to a person; "Review · filed for help" is that state under its
-// policy's name), "Review · fix pushed" (a person's change request stands and
-// the author has pushed since), "Review" with the security icon or the
-// reviewer's question (a security sign-off, or a verdict that a person
-// decides), and "PR in progress · stuck: needs you". The
+// is reserved to a person, also when its verdict asks one; "Review · filed
+// for help" is that state under its policy's name), "Review · changes
+// requested" (the verdict asks a person and another perspective wants changes
+// too), "Review · fix pushed" (a person's change request stands and the
+// author has pushed since), "Review" with the security icon, counted or not
+// (a security sign-off owed before the review has passed; nothing is counted
+// yet on a flagged draft, hivecommons/hive#27866), and "PR in progress ·
+// stuck: needs you". The
 // one ask ahead of all of them, "CI · held", is set after this
 // (stageTrackerApplyHeldCI). Every other ask the signals produce (a red or conflicting head no
 // worker is offered again, a gate that parked the head before its review
@@ -170,6 +173,13 @@ func stageTrackerAskOnlyWhereAllowed(it StageTrackerItem, out *StageTrackerSimpl
 	}
 	if out.Stage == simpleStageReview && out.reviewAsks && out.Fact == simpleFactChangesRequested {
 		return // the verdict asks, and another perspective wants changes too
+	}
+	if d := it.DecisionNeeded; it.WaitKind == waitKindReturnedOffline && d != nil && strings.HasPrefix(d.BlockerReason, adoptionBlockerPrefix) && !stageTrackerSentinelHeld(it) {
+		// It was sent back and its contributor is gone: it needs a push, so it
+		// is not a passed review that waits for an approval, whatever the
+		// review said (hivecommons/hive#28104).
+		out.stuckOn, out.Stage, out.Fact = out.Fact, simpleStagePR, simpleFactStuck
+		return
 	}
 	if out.Stage == simpleStageReview && out.Fact == simpleFactFiledForHelp {
 		// The review is done and the park is a named policy

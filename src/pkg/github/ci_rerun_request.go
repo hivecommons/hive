@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
@@ -66,6 +67,8 @@ type ciRerunRequestState struct {
 	refused map[string]ciRerunRequestRefusal
 	// workflow is whether "owner/repo" has the workflow, active.
 	workflow map[string]ciRerunWorkflowSeen
+	// noWay is why the last re-run in "owner/repo" could not be asked for.
+	noWay map[string]CIRerunNoWay
 	// asked is the requests made for each run attempt.
 	asked map[ciRerunAttempt]ciRerunAsk
 }
@@ -87,8 +90,9 @@ type ciRerunRequestRefusal struct {
 }
 
 type ciRerunWorkflowSeen struct {
-	installed bool
-	at        time.Time
+	// missing is why the workflow cannot be asked, "" while it can.
+	missing CIRerunNoWay
+	at      time.Time
 }
 
 type ciRerunAttempt struct {
@@ -183,7 +187,11 @@ func (c *Client) requestCIRerun(ctx context.Context, owner, repo string, number 
 		ask, asked = ciRerunAsk{}, false
 	}
 	c.sharedCIRerunMu.Unlock()
-	if !enabled || number <= 0 || run.GetHeadSHA() == "" {
+	if !enabled {
+		c.noteCIRerunNoWay(full, CIRerunNoWayRequestsOff)
+		return false, nil
+	}
+	if number <= 0 || run.GetHeadSHA() == "" {
 		return false, nil
 	}
 	if asked && now.Sub(ask.at) < ciRerunRequestAnswerWait {
@@ -193,9 +201,10 @@ func (c *Client) requestCIRerun(ctx context.Context, owner, repo string, number 
 		return true, nil
 	}
 	if ask.times >= ciRerunRequestMaxAsks {
+		c.noteCIRerunNoWay(full, CIRerunNoWayUnanswered)
 		return false, nil
 	}
-	installed, err := c.hasCIRerunWorkflow(ctx, owner, repo)
+	missing, err := c.ciRerunWorkflowMissing(ctx, owner, repo)
 	if err != nil {
 		if isWriteForbiddenError(err) {
 			return false, nil
@@ -203,7 +212,8 @@ func (c *Client) requestCIRerun(ctx context.Context, owner, repo string, number 
 		c.noteCIRerunAsk(key, now, false)
 		return false, fmt.Errorf("%w: reading the workflow in %s: %w", errCIRerunRequestRetry, full, err)
 	}
-	if !installed {
+	if missing != "" {
+		c.noteCIRerunNoWay(full, missing)
 		return false, nil
 	}
 	if run.GetRunAttempt() > ciRerunRequestMaxPerRun {
@@ -218,6 +228,7 @@ func (c *Client) requestCIRerun(ctx context.Context, owner, repo string, number 
 	}
 	if _, err := c.client.Do(ctx, req, nil); err != nil {
 		if isWriteForbiddenError(err) {
+			c.noteCIRerunNoWay(full, CIRerunNoWayRequestRefused)
 			return false, nil
 		}
 		c.noteCIRerunAsk(key, now, false)
@@ -258,35 +269,89 @@ func (c *Client) noWayToRerun(ctx context.Context, owner, repo string) bool {
 	enabled := c.ciRerunRequest.enabled
 	c.sharedCIRerunMu.Unlock()
 	if !enabled {
+		c.noteCIRerunNoWay(owner+"/"+repo, CIRerunNoWayRequestsOff)
 		return true
 	}
-	installed, err := c.hasCIRerunWorkflow(ctx, owner, repo)
+	missing, err := c.ciRerunWorkflowMissing(ctx, owner, repo)
 	if err != nil {
 		return isWriteForbiddenError(err)
 	}
-	return !installed
+	if missing != "" {
+		c.noteCIRerunNoWay(owner+"/"+repo, missing)
+	}
+	return missing != ""
 }
 
-// hasCIRerunWorkflow reports whether repo has ci-rerun-request.yml, active. A
-// read that fails is an error and is not remembered.
-func (c *Client) hasCIRerunWorkflow(ctx context.Context, owner, repo string) (bool, error) {
+// noteCIRerunNoWay keeps why the re-run could not be asked for, for the row.
+func (c *Client) noteCIRerunNoWay(repo string, why CIRerunNoWay) {
+	c.sharedCIRerunMu.Lock()
+	defer c.sharedCIRerunMu.Unlock()
+	if c.ciRerunRequest.noWay == nil {
+		c.ciRerunRequest.noWay = map[string]CIRerunNoWay{}
+	}
+	c.ciRerunRequest.noWay[repo] = why
+}
+
+func (c *Client) ciRerunNoWay(repo string) CIRerunNoWay {
+	c.sharedCIRerunMu.Lock()
+	defer c.sharedCIRerunMu.Unlock()
+	return c.ciRerunRequest.noWay[repo]
+}
+
+// ciRerunWorkflowMissing is why repo's ci-rerun-request.yml cannot be asked: it
+// is not there, or is disabled. "" means it is there and active. A read that
+// fails is an error and is not remembered.
+func (c *Client) ciRerunWorkflowMissing(ctx context.Context, owner, repo string) (CIRerunNoWay, error) {
 	full := owner + "/" + repo
 	c.sharedCIRerunMu.Lock()
 	seen, ok := c.ciRerunRequest.workflow[full]
 	c.sharedCIRerunMu.Unlock()
 	if ok && time.Since(seen.at) < ciRerunRequestWorkflowTTL {
-		return seen.installed, nil
+		return seen.missing, nil
 	}
 	wf, resp, err := c.client.Actions.GetWorkflowByFileName(ctx, owner, repo, ciRerunRequestWorkflow)
 	if err != nil && (resp == nil || resp.StatusCode != http.StatusNotFound) {
-		return false, err
+		return "", err
 	}
-	installed := err == nil && wf.GetState() == workflowStateActive
+	missing := CIRerunNoWay("")
+	switch {
+	case err != nil:
+		missing = CIRerunNoWayNoWorkflow
+	case wf.GetState() != workflowStateActive:
+		missing = CIRerunNoWayWorkflowDisabled
+	}
 	c.sharedCIRerunMu.Lock()
 	defer c.sharedCIRerunMu.Unlock()
 	if c.ciRerunRequest.workflow == nil {
 		c.ciRerunRequest.workflow = map[string]ciRerunWorkflowSeen{}
 	}
-	c.ciRerunRequest.workflow[full] = ciRerunWorkflowSeen{installed: installed, at: time.Now()}
-	return installed, nil
+	c.ciRerunRequest.workflow[full] = ciRerunWorkflowSeen{missing: missing, at: time.Now()}
+	return missing, nil
+}
+
+// RetryRefusedCIRerun asks once more for the re-run of a head the hive was
+// refused, because a person asked for it: what the hive remembers of the
+// refusal (the repository's cooldown, the requests already made, whether the
+// workflow is there) is forgotten first. The run's own bounds stay.
+func (c *Client) RetryRefusedCIRerun(ctx context.Context, repo string, number int, headSHA, author string, maxPerHead int) (CIShutdownRerunOutcome, error) {
+	if c == nil || c.client == nil {
+		return CIShutdownRerunOutcome{}, ErrNoGitHubClient
+	}
+	owner, name := c.splitRepo(repo)
+	full := owner + "/" + name
+	c.sharedCIRerunMu.Lock()
+	delete(c.sharedCIRerunForbidden, full)
+	delete(c.ciRerunRequest.refused, full)
+	delete(c.ciRerunRequest.workflow, full)
+	delete(c.ciRerunRequest.noWay, full)
+	for k := range c.ciRerunRequest.asked {
+		if k.repo == full {
+			delete(c.ciRerunRequest.asked, k)
+		}
+	}
+	c.sharedCIRerunMu.Unlock()
+	ciHeadRerunMu.Lock()
+	delete(ciHeadRerunMemos, strings.ToLower(ciShutdownRerunKey(full, number, headSHA))+"|"+ciRerunCauseNoChange.caller)
+	ciHeadRerunMu.Unlock()
+	return c.RerunNoChangeHead(ctx, full, number, headSHA, author, maxPerHead)
 }

@@ -505,16 +505,19 @@ func TestStampIssueJourneys(t *testing.T) {
 	if !r.JourneySince.IsZero() {
 		t.Fatal("stamped without a provider")
 	}
-	merged, stage := true, simpleStageReview
-	mc.SetIssueJourneyProvider(func() issueJourney { return func(ghpkg.IssueActivity) (bool, string) { return merged, stage } })
+	stamp := issueStamp{merged: true, stage: simpleStageReview, workers: []string{"role:guide"}, mergedBy: []string{workFlowPeopleHive}}
+	mc.SetIssueJourneyProvider(func() issueJourney { return func(ghpkg.IssueActivity) issueStamp { return stamp } })
 	mc.stampIssueJourneys(&r, now)
 	first := r.JourneySince
-	merged, stage = false, simpleStageOpen
+	stamp = issueStamp{stage: simpleStageOpen, workers: []string{"Role:Guide", "person:alice"}}
 	later := now.Add(30 * 24 * time.Hour)
 	r = mergeIssueActivity(r, []ghpkg.IssueActivity{{Repo: workFlowTestRepo, Number: 1, CreatedAt: now, Title: "new"}}, []string{workFlowTestRepo}, later)
 	mc.stampIssueJourneys(&r, later)
 	if a := r.Issues[key]; !a.Merged || a.Stage != simpleStageReview || a.Title != "new" || !r.JourneySince.Equal(first) || !first.Equal(now.Add(-ghpkg.IssuePRHistoryRetention())) {
 		t.Errorf("stamp = %+v since %v", a, r.JourneySince)
+	}
+	if a := r.Issues[key]; strings.Join(a.Workers, " ") != "role:guide person:alice" || strings.Join(a.MergedBy, " ") != workFlowPeopleHive || !r.PeopleSince.Equal(first) {
+		t.Errorf("people = %v, merged by %v since %v", a.Workers, a.MergedBy, r.PeopleSince)
 	}
 }
 

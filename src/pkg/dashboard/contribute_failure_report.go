@@ -63,16 +63,33 @@ const pushedBranchLookback = 24 * time.Hour
 // holder has the issue: that claim is theirs to finish. Call it with go; it
 // asks the forge.
 func (h *ContributeWSHub) openPushedBranchPR(repo string, number int, login string, since time.Time) {
+	// hivecommons/hive#28202: a temporary forge failure used to end the one
+	// try. Retry it a few times so finished work still gets its pull request.
+	for attempt := 0; ; attempt++ {
+		if !h.openPushedBranchPROnce(repo, number, login, since) || attempt >= len(pushedBranchRetryDelays) {
+			return
+		}
+		time.Sleep(pushedBranchRetryDelays[attempt])
+	}
+}
+
+// pushedBranchRetryDelays is the wait before each retry of openPushedBranchPR
+// after a forge failure; a variable so tests shorten it.
+var pushedBranchRetryDelays = []time.Duration{30 * time.Second, 2 * time.Minute, 5 * time.Minute, 15 * time.Minute}
+
+// openPushedBranchPROnce is one try of openPushedBranchPR; it reports whether
+// the forge failed in a way a later try may get past.
+func (h *ContributeWSHub) openPushedBranchPROnce(repo string, number int, login string, since time.Time) (retry bool) {
 	if h == nil || h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil || login == "" || number <= 0 {
-		return
+		return false
 	}
 	if cfg := h.server.deps.Config; cfg != nil && !cfg.RepoOnGitHub(repo) {
-		return
+		return false
 	}
 	if h.claimsEnabled() {
 		if l := h.claimsLedger(); l != nil {
 			if c, held := l.Lookup(repo, number); held && !strings.EqualFold(c.Holder, login) {
-				return
+				return false
 			}
 		}
 	}
@@ -93,9 +110,11 @@ func (h *ContributeWSHub) openPushedBranchPR(repo string, number int, login stri
 		h.logger.Warn("[contribute-ws] opened the pull request for a pushed branch without its level hold; add the hold by hand", "repo", repo, "number", number, "username", login, "branch", branch, "pr", res.URL, "error", err)
 	case err != nil:
 		h.logger.Warn("[contribute-ws] could not open the pull request for a pushed branch", "repo", repo, "number", number, "username", login, "branch", branch, "error", err)
+		return true
 	case branch != "":
 		h.logger.Info("[contribute-ws] opened the pull request for a pushed branch", "repo", repo, "number", number, "username", login, "branch", branch, "pr", res.URL)
 	}
+	return false
 }
 
 // issueAssignment is the relay session the hub last gave an issue to, and when.
@@ -170,13 +189,20 @@ func (h *ContributeWSHub) openPushedBranchPRForTask(c *ContributorConnection, ta
 // worker that did it. The ledger decides: a claim another holder took stays
 // theirs, and one that ended on purpose stays ended, as in
 // rerecordClaimForLease.
-func (h *ContributeWSHub) regrantLapsedClaim(c *ContributorConnection, task *WSTaskAssign) (claims.Claim, bool) {
+//
+// unknown is true when the hive could not tell whether the claim is the
+// worker's (the record failed), as opposed to knowing it is not
+// (hivecommons/hive#28202).
+func (h *ContributeWSHub) regrantLapsedClaim(c *ContributorConnection, task *WSTaskAssign) (claim claims.Claim, ok, unknown bool) {
 	if task.Kind != "issue" || task.ExternalID != "" || h.contributorClaimReleased(identityOf(c), claims.Key(task.Repo, task.Number)) {
-		return claims.Claim{}, false
+		return claims.Claim{}, false, false
 	}
 	res, err := h.recordContributorClaim(c, task.Repo, task.Number, true)
-	if err != nil || (res.Outcome != claims.OutcomeClaimed && res.Outcome != claims.OutcomeRenewed && res.Outcome != claims.OutcomeTakenOver) {
-		return claims.Claim{}, false
+	if err != nil {
+		return claims.Claim{}, false, true
 	}
-	return res.Claim, true
+	if res.Outcome != claims.OutcomeClaimed && res.Outcome != claims.OutcomeRenewed && res.Outcome != claims.OutcomeTakenOver {
+		return claims.Claim{}, false, false
+	}
+	return res.Claim, true, false
 }

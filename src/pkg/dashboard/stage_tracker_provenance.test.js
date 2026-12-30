@@ -202,3 +202,17 @@ test('a cell that lets the icon stand outside it does not clip it', () => {
     assert.match(rule[1], /clip-path: none;/);
   }
 });
+
+test('the workers\' attempts are listed with how each ended, in the hover and in the dialog', () => {
+  const { ctx } = page();
+  const answer = Object.assign({}, ANSWER, { attempts: [
+    { login: 'cyd', model: 'opus', at: ago(30), outcome: 'pushed, still red on <unit>' },
+    { login: 'ada', at: ago(200), outcome: 'cannot push to the branch' },
+  ] });
+  const said = text(ctx.stageTrackerProvenanceBodyHtml(answer, NOW));
+  assert.match(said, /Attempts to fix it \(2\) cyd with opus: pushed, still red on &lt;unit&gt; 30 min ago/);
+  assert.match(said, /ada : cannot push to the branch 3 h ago/);
+  const view = ctx.stageTrackerDelegatePlanView([Object.assign({ ref: 'acme/api#7', number: 7, summary: 'x' }, answer)], '', {});
+  assert.match(text(ctx.stageTrackerDelegatePlanHtml(view)), /Attempts to fix it \(2\)/);
+  assert.equal(ctx.stageTrackerProvenanceAttemptsHtml(ANSWER, NOW), '');
+});

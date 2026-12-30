@@ -672,6 +672,22 @@ type StageTrackerItem struct {
 	// workerFinding is set by stageTrackerApplyWorkerFindings on a row no
 	// worker will be offered again: the sentence the owner is asked with.
 	workerFinding string
+	// takeoverDue is set by stageTrackerCoverAbandoned on a row whose worker or
+	// contributor is gone while somebody else takes it over: it asks nobody
+	// (simple_takeover.go).
+	takeoverDue bool
+	// loneAsk is set by stageTrackerSettleLoneAsk on a row whose next step the
+	// hive takes itself on its next sweep (lone_ask.go).
+	// retryAt is when, zero for at once.
+	loneAsk bool
+	retryAt time.Time
+	// workerBlocked is what a worker said it was blocked by, in its words, when
+	// that report stands. returnedTurns is how many workers in a row took the
+	// issue and left it without a pull request.
+	workerBlocked string
+	returnedTurns int
+	// mergedCover is the merged pull request on record for the issue.
+	mergedCover string
 	// baseMergeNote says the head is on offer to its author's own relay for a
 	// base merge (clanker_lane_base_moved.go).
 	baseMergeNote string

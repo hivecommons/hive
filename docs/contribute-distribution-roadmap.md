@@ -1,6 +1,6 @@
 # Contribute-App Distribution Roadmap — apptainer/homebrew one-command install
 
-Status: Phase 2 shipped 2026-09-25 · Phase 1 tracked in #26172 · Phase 3 declined 2026-12-22 (#26086) · Owner: strategist · Refs: #6635, #6641
+Status: Phase 2 shipped 2026-09-25 · Phase 1 partly shipped (#28217), rest declined 2026-12-29 (#26172) · Phase 3 declined 2026-12-22 (#26086) · Owner: strategist · Refs: #6635, #6641
 
 Issue #6635 (castrojo) proposes collapsing the contribute on-ramp into a single
 command:
@@ -18,9 +18,9 @@ a contribution tool than the current flow.
 This document places that work on the roadmap: phases, acceptance criteria,
 and the upstream-vs-tap-repo ownership split, so each piece lands as a small
 reviewable PR instead of one ad-hoc drop. The brew install itself shipped
-2026-09-25 (homebrew-hive#1; #6635 and #6641 closed 2026-09-11); this doc now records the shipped outcome,
-the one remaining tracked phase, and the declined one, per the #26086
-decision.
+2026-09-25 (homebrew-hive#1; #6635 and #6641 closed 2026-09-11); this doc now records the shipped outcome and the
+declined work (the rest of Phase 1 per #26172, and Phase 3 per #26086); no
+phase remains tracked.
 
 ## Why this matters
 
@@ -92,30 +92,33 @@ only.
 
 ### Phase 1 — Distroless contribute container
 
-**Tracked in #26172** (opened 2026-12-22 by the #26086 decision). The
-rationale stayed live after the tap shipped: #9151 (closed 2026-09-28)
-documented the first `just contribute-tui` run silently pulling the 1.8 GiB
-hive release image (`ghcr.io/hivecommons/hive`, the bootstrap image). That pull
-is a first-run failure mode of the same contributor path but is not the image
-this phase rebuilds; Phase 1 shrinks `hive-contributor`, so it does not by
+**Dispositioned 2026-12-29 (#26172, maintainer decision: docs only, no image
+variants).** Opened 2026-12-22 by the #26086 decision. The rationale stayed
+live after the tap shipped: #9151 (closed 2026-09-28) documented the first
+`just contribute-tui` run silently pulling the 1.8 GiB hive release image
+(`ghcr.io/hivecommons/hive`, the bootstrap image). That pull is not the image
+this phase rebuilt; Phase 1 concerned `hive-contributor`, so it does not by
 itself remove that pull.
 
-New contributor image: distroless base, roughly half current size, chunked
-for delta-pull performance, reproducible builds, all in GHA.
+Original plan: distroless base, roughly half current size, chunked for
+delta-pull performance, reproducible builds, all in GHA.
 
-**Progress.** `src/Dockerfile.contributor` layers the CLIs by release
-frequency and drops duplicated binaries and install caches, and CI records the
-image size and layers on each build of it. Still open: the size target (the
-CLIs, not the base OS, are nearly all of the image, so a distroless base alone
-saves little), and reproducible builds.
+**Shipped (#28217).** Smaller updates to download: `src/Dockerfile.contributor`
+layers the CLIs by release frequency and drops duplicated binaries and install
+caches, and CI records the image size and layers on each build of it.
 
-Acceptance:
-- Image builds reproducibly in CI; multi-arch (amd64+arm64) parity with the
-  existing `hive-contributor` image.
-- The Phase 0 first-run smoke test passes against the new image.
-- Existing relay flow (`just contribute-hive`) works unchanged against the
-  new image before it becomes the default.
-- Size reduction and repro claims recorded in the PR body with measurements.
+**Declined.** The distroless base and the roughly-half size target. The
+published amd64 image is about 2361 MiB compressed and the base OS is only
+about 100 MiB of it; the agent CLIs are nearly all of the rest, so a distroless
+base saves little. Reaching half would need per-backend image variants or
+dropping backends, and neither is wanted: `hive-contributor` stays one image
+and `just contribute-hive` and the tap's digest contract are unchanged.
+Reproducible builds and a build cache more durable than Actions cache are not
+pursued under this phase; open a new issue if either is wanted on its own.
+
+The acceptance criteria that were written for the distroless rebuild no longer
+apply. The Phase 0 first-run smoke test continues to run against
+`hive-contributor` as before.
 
 ### Phase 2 — Homebrew tap GitHub Action
 

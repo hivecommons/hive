@@ -107,6 +107,7 @@ type roleTurnRecord struct {
 	TurnID         string    `json:"turn_id,omitempty"`
 	Transport      string    `json:"transport,omitempty"`
 	By             string    `json:"by,omitempty"`
+	Instance       string    `json:"instance,omitempty"` // the worker that runs it, when it said
 	StartedAt      time.Time `json:"started_at,omitzero"`
 	FinishedAt     time.Time `json:"finished_at,omitzero"`
 	Status         string    `json:"status,omitempty"`
@@ -120,6 +121,13 @@ type roleTurnRecord struct {
 	LastAskedAt time.Time `json:"last_asked_at,omitzero"`
 	LastAskedBy string    `json:"last_asked_by,omitempty"`
 	LastRefusal string    `json:"last_refusal,omitempty"`
+	// KickedAt is a manual kick of the agent that no turn has answered yet
+	// (role_kick.go). KickUsedByRelay is true once a relay of the role was
+	// handed an ordinary task because of it: that task is not the role's
+	// own turn, so the kick stays pending for a scheduled run or a lane
+	// worker, but it opens the relay's gate only once.
+	KickedAt        time.Time `json:"kicked_at,omitzero"`
+	KickUsedByRelay bool      `json:"kick_used_by_relay,omitempty"`
 }
 
 // roleTurnStore is the durable per-role turn record. It is small (one record
@@ -129,13 +137,16 @@ type roleTurnStore struct {
 	mu      sync.Mutex
 	path    string
 	records map[string]roleTurnRecord
+	// finished is each role's newest finished turn, kept while a newer one
+	// runs (lastFinished). In memory: a reload knows it from records.
+	finished map[string]roleTurnRecord
 }
 
 // newRoleTurnStore loads the ledger at path. path "" keeps the store in
 // memory. An unreadable ledger starts empty and says so in the log: the cost
 // is one early turn per role, never a refused one.
 func newRoleTurnStore(path string) *roleTurnStore {
-	st := &roleTurnStore{path: path, records: map[string]roleTurnRecord{}}
+	st := &roleTurnStore{path: path, records: map[string]roleTurnRecord{}, finished: map[string]roleTurnRecord{}}
 	if path == "" {
 		return st
 	}
@@ -154,6 +165,9 @@ func newRoleTurnStore(path string) *roleTurnStore {
 	for _, rec := range records {
 		if rec.Role != "" {
 			st.records[rec.Role] = rec
+			if !rec.FinishedAt.IsZero() {
+				st.finished[rec.Role] = rec
+			}
 		}
 	}
 	return st
@@ -243,6 +257,19 @@ func (st *roleTurnStore) start(role, transport, by string, now time.Time) roleTu
 		StartedAt: now, Status: roleTurnStatusRunning,
 		LastAskedAt: prev.LastAskedAt, LastAskedBy: prev.LastAskedBy, LastRefusal: prev.LastRefusal,
 	}
+	if !prev.KickedAt.IsZero() {
+		switch {
+		case now.Before(prev.KickedAt):
+			// A turn that was already beginning when the kick arrived (its
+			// ask was allowed before the kick was noted, and producer-allowed
+			// records it with the ask's own clock) does not answer the kick:
+			// the kick stays pending for the Clanker turn the operator asked
+			// for (role_kick.go).
+			rec.KickedAt, rec.KickUsedByRelay = prev.KickedAt, prev.KickUsedByRelay
+		case transport == roleTurnTransportRelay:
+			rec.KickedAt, rec.KickUsedByRelay = prev.KickedAt, true
+		}
+	}
 	st.records[role] = rec
 	st.persistLocked()
 	return rec
@@ -269,11 +296,17 @@ func (st *roleTurnStore) reportStarted(role, turnID, transport, by string, now t
 	if turnID == "" {
 		turnID = newRoleTurnID(role, now)
 	}
-	rec = roleTurnRecord{
+	fresh := roleTurnRecord{
 		Role: role, TurnID: turnID, Transport: transport, By: by,
 		StartedAt: now, Status: roleTurnStatusRunning, Reported: true,
 		LastAskedAt: rec.LastAskedAt, LastAskedBy: rec.LastAskedBy, LastRefusal: rec.LastRefusal,
 	}
+	if !rec.KickedAt.IsZero() && now.Before(rec.KickedAt) {
+		// A turn the worker says began before the kick was noted does not
+		// answer it, exactly as in start: the kick stays pending.
+		fresh.KickedAt, fresh.KickUsedByRelay = rec.KickedAt, rec.KickUsedByRelay
+	}
+	rec = fresh
 	st.records[role] = rec
 	st.persistLocked()
 	return rec
@@ -295,7 +328,7 @@ func (st *roleTurnStore) reportFinished(role, turnID, status string, filed, veri
 	}
 	rec.FinishedAt, rec.Status, rec.Reported = now, status, true
 	rec.IssuesFiled, rec.IssuesVerified = filed, verified
-	st.records[role] = rec
+	st.records[role], st.finished[role] = rec, rec
 	st.persistLocked()
 	return rec, true
 }
@@ -343,6 +376,7 @@ type roleTurnView struct {
 	TurnID         string `json:"turn_id,omitempty"`
 	Transport      string `json:"transport,omitempty"`
 	By             string `json:"by,omitempty"`
+	Instance       string `json:"instance,omitempty"`
 	StartedAt      string `json:"started_at,omitempty"`
 	FinishedAt     string `json:"finished_at,omitempty"`
 	Status         string `json:"status,omitempty"`
@@ -351,6 +385,9 @@ type roleTurnView struct {
 	// Reported is false when the hive only knows it allowed the turn: the
 	// worker never confirmed it (an entry point older than turn reports).
 	Reported bool `json:"reported"`
+	// Reason is what a cadence-lane worker said when it ended the turn. Set
+	// on last_finished_turn only.
+	Reason string `json:"reason,omitempty"`
 }
 
 func roleTurnViewOf(rec roleTurnRecord) *roleTurnView {
@@ -358,7 +395,7 @@ func roleTurnViewOf(rec roleTurnRecord) *roleTurnView {
 		return nil
 	}
 	v := &roleTurnView{
-		TurnID: rec.TurnID, Transport: rec.Transport, By: rec.By,
+		TurnID: rec.TurnID, Transport: rec.Transport, By: rec.By, Instance: rec.Instance,
 		StartedAt: rec.StartedAt.UTC().Format(time.RFC3339), Status: rec.Status,
 		IssuesFiled: rec.IssuesFiled, IssuesVerified: rec.IssuesVerified, Reported: rec.Reported,
 	}
@@ -393,6 +430,9 @@ type roleCadenceInfo struct {
 	// Paused reports a cadence that holds the role (pause, off, or a manual
 	// pause of the hive agent).
 	Paused bool `json:"paused"`
+	// LastFinishedTurn is the role's newest finished turn: LastTurn itself,
+	// or the one before it while LastTurn runs. Status payload only.
+	LastFinishedTurn *roleTurnView `json:"last_finished_turn,omitempty"`
 	// Due reports whether a turn may start now as far as the cadence goes.
 	// Drain mode is decided separately and wins.
 	Due bool `json:"due"`
@@ -405,6 +445,9 @@ type roleCadenceInfo struct {
 	// NextAllowedAt is when the next turn is due (RFC3339). Empty when a
 	// turn is due now, and when the role is paused (no time is known).
 	NextAllowedAt string `json:"next_allowed_at,omitempty"`
+	// KickedAt is the manual kick that made the turn due (RFC3339), when one
+	// did.
+	KickedAt string `json:"kicked_at,omitempty"`
 	// LastTurn is the role's most recent turn for this hive, if any.
 	LastTurn *roleTurnView `json:"last_turn,omitempty"`
 	// LastAskedAt is when the role last asked whether it may run.
@@ -437,7 +480,14 @@ func roleCadenceDecision(cfg *config.Config, role, mode string, last roleTurnRec
 // (precedence 1) already decided by the caller. The cadence lane holds a
 // non-producer role to its cadence whatever the class list says
 // (cadenceLaneRoleCadence); every other caller uses roleCadenceDecision.
+//
+// A pending manual kick makes a role the cadence holds due (allowKicked).
 func roleCadenceDecisionEnforced(cfg *config.Config, role, mode string, last roleTurnRecord, now time.Time, enforced bool) roleCadenceInfo {
+	return roleCadenceOfGovernor(cfg, role, mode, last, now, enforced).allowKicked(last, now)
+}
+
+// roleCadenceOfGovernor is the governor's decision before any manual kick.
+func roleCadenceOfGovernor(cfg *config.Config, role, mode string, last roleTurnRecord, now time.Time, enforced bool) roleCadenceInfo {
 	role = normalizeAgentRole(role)
 	if mode = strings.ToLower(strings.TrimSpace(mode)); mode == "" {
 		mode = config.IdleModeKey
@@ -571,7 +621,11 @@ func (h *ContributeWSHub) roleCadenceHoldsConnection(c *ContributorConnection, n
 	if role == "" {
 		return roleCadenceInfo{}, false
 	}
-	info := s.roleCadenceFor(role, now)
+	last, _ := s.roleTurns().get(role)
+	if last.KickUsedByRelay {
+		last.KickedAt = time.Time{}
+	}
+	info := roleCadenceDecision(s.laneConfig(), role, s.roleCadenceMode(), last, now)
 	return info, info.Enforced && !info.Due
 }
 
@@ -701,7 +755,9 @@ func (s *Server) clankerRoleCadences(rows []FrontendClankerAgent, now time.Time)
 	sort.Strings(names)
 	out := make([]roleCadenceInfo, 0, len(names))
 	for _, role := range names {
-		out = append(out, s.statusRoleCadence(role, now))
+		info := s.statusRoleCadence(role, now)
+		info.LastFinishedTurn = s.lastFinishedTurnView(role)
+		out = append(out, info)
 	}
 	return out
 }
@@ -733,6 +789,9 @@ type roleTurnReportRequest struct {
 	Status         string `json:"status"`
 	IssuesFiled    int    `json:"issues_filed"`
 	IssuesVerified int    `json:"issues_verified"`
+	// Instance names the worker that runs the turn, for the roster. Optional
+	// and display only; a name outside the presence alphabet is ignored.
+	Instance string `json:"instance"`
 }
 
 // roleTurnReportResponse is the answer to a turn report.
@@ -802,6 +861,10 @@ func (s *Server) handleContributeRoleTurn(w http.ResponseWriter, r *http.Request
 	switch phase {
 	case roleTurnPhaseStarted:
 		rec := s.roleTurns().reportStarted(role, turnID, roleTurnTransportOneShot, username, now)
+		if instance := strings.TrimSpace(req.Instance); externalWorkerInstanceRE.MatchString(instance) {
+			s.roleTurns().noteInstance(role, rec.TurnID, instance)
+			rec.Instance = instance
+		}
 		resp.OK, resp.Recorded, resp.Turn = true, true, roleTurnViewOf(rec)
 	case roleTurnPhaseFinished:
 		status := strings.TrimSpace(req.Status)

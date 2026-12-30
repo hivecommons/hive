@@ -253,10 +253,13 @@ applied `hive/stuck` or the park label, when a person has since given a `/hive`
 command (the command decides), or while a security flag or an unsettled
 supersession holds the pull request. A `hold` is never removed.
 
-A stale draft of the hive's own that the lane will offer to no worker again on
-this head (its turns are spent, or a worker found it cannot move it), and a
-waiting contributor pull request whose adoption the engine holds, also read
-stuck, with that reason, without going through the adjudicator. This is only how
+A stale draft of the hive's own whose turns are spent (with the
+[retries](simple-workflow.md#a-pull-request-workers-cannot-move-is-retried-not-asked-about)
+on, offered to workers again after a pause; with them off, offered to no worker
+again on this head), one that a worker reported it cannot move (offered to no
+worker again on this head either way), and a waiting contributor pull request whose adoption the
+engine holds, also read stuck, with that reason, without going through the
+adjudicator. This is only how
 the row reads
 ([hivecommons/hive#27710](https://github.com/hivecommons/hive/issues/27710)):
 no `hive/stuck` label and no notification. It is counted as **Stuck** and ends
@@ -297,10 +300,13 @@ A row that needs nothing from the owner gives him nothing to read.
 | `CI · 53/78`, `Review · 3/5`, `PR in progress · 90/95` | A progress count, where one is counted. A draft stays at "PR in progress" and shows its head's checks there. |
 | `· hold` | A person put this item on hold: its own `hold` label. A pull request never reads "hold" because the issue it closes is held or blocked; it waits for that issue, and the hover names it. |
 | `· blocked` | It waits on something named. On a pull request, for a step only the owner can take, which the second line says. |
-| `Review · passed` | Every reviewer approved, whether or not the row asks. Never when what asks is the review's own verdict: that row reads `Review`. A security icon follows when the ask is a security one. |
-| `Review` with a security icon | A security flag asks for the sign-off before the head is ready, a draft included. No merge is offered. |
+| `Review · passed` | Every reviewer has answered and none asked for changes, whether or not the row asks, and also when a reviewer says a person decides. A security icon follows when a security sign-off is what it waits for. |
+| `Review · changes requested` | The review's verdict on this head asks for changes. While the hive has not taken the verdicts together yet, a row whose verdict asks a person keeps `changes requested`; any other reads their count, `Review · 5/5`. |
+| `Review · n/5`, or bare `Review`, with a security icon | A security flag asks for the sign-off before the review has passed, a draft included; while nothing is counted yet the row reads bare `Review`. No merge is offered. |
 | `· stuck` | The stuck state. A stuck issue stands at `Actionable`, never at `Claimed`. |
 | `Claimed` | The holder commented, committed or opened a pull request inside the no-output window, or a person claimed it. |
+| `Open · blocked` | The `blocked` label keeps it from every worker, whatever a worker reported. The line says until when or for what: the marker's date and reason, or the worker's own report. |
+| `Open` | Nobody is on it and nobody is asked. The line under the title, and the hover, say what it waits for: the merged pull request that covers it while the hive checks whether to close it, *Waiting: no worker is offered it:* and the reason, or how long it has been on offer and how many workers gave it back. |
 | `Claimed · waiting` | Handed out, and no worker has shown up on it yet. |
 | `Claimed · starting` | Its worker's session is connected and has shown no comment, commit or pull request yet. |
 | `Claimed · quiet` | The same, for longer than `governor.claims.quiet_after_fraction` (default one third) of the no-output window `governor.claims.no_evidence_release_s`. |
@@ -322,8 +328,8 @@ missing, stale or another head's read `checking` and the row offers no
 approval. A row an earlier derivation resolved to "Review, passed" against
 this is counted (`passed-without-green-ci`, expected to be zero) and corrected
 in the same pass, in `report` mode too (`passed_needs_green_ci`). An ask the
-rule makes ahead of readiness (a security flag, a trust hold) stays, without
-the word "passed".
+rule makes ahead of readiness (a security flag, a trust hold) stays, and
+the chevron says how far the review has got until the review has passed.
 
 A reason to act and its buttons appear together or not at all. While the head is
 still being tested or reviewed, or an answer is being carried out, the row says
@@ -332,9 +338,23 @@ never "passed", and never a question. The hive asks a person to look at
 something it could not read only when the read has failed for 30 minutes.
 
 When a pull request needs nothing but a re-run of its checks and GitHub does not
-let the hive start one (the App has no Actions write), no worker is offered it,
-and the row says "Waiting for you: CI needs a re-run the hive is not allowed to
-start".
+let the hive start one, no worker is offered it. The row stands in the CI stage
+as "CI · needs a re-run", with **Re-run on GitHub**, which opens the failed run,
+and **Let hive decide**, which asks for the re-run once more. The dashboard does
+not press Re-run for you: its sign-in only proves who you are and holds no GitHub
+write access. When the same check fails again after a re-run, the failure is
+real: the pull request goes back to a worker as red on that check, and nobody is
+asked for another re-run.
+
+A row that stands still because the hive lacks a permission says which one, on
+which repository and what ends it, on its second line and in its chevron's
+hover: "Blocked: the hive is not allowed to re-run CI on acme/api (its GitHub App
+has read-only access to Actions there, and the repository has no re-run
+workflow). To unblock it, press Re-run on GitHub, add
+.github/workflows/ci-rerun-request.yml to its default branch, or grant the App
+Actions write." Held CI runs, a merge that changes workflow files, the hive's own
+required check and a fork the hive may not push to are worded the same way
+(`permission_block.go`).
 
 The hover of a claim says who holds it, how long ago the holder last showed
 anything (or "none yet") and when the hive takes it back. The hover of a pull
@@ -371,10 +391,12 @@ draft under a person's login (an owner's account, a maintainer's relay) is its
 author's: it waits for the author. Another contributor's relay draft follows the
 takeover clock; no takeover runs by itself on a person's own draft, or on one
 under an owner's or authorized user's login, so its row names no time (except
-where the repository opted into the person takeover timer). A hive draft that
-the lane will offer to no worker again on this head reads "stuck", with the
-lane's reason; so does a row on offer past its limit that no relay can be
-handed, with that reason.
+where the repository opted into the person takeover timer). A hive draft the
+lane is not offering to a worker on this head reads "stuck", with the lane's
+reason — where its turns are spent and the
+[retries](simple-workflow.md#a-pull-request-workers-cannot-move-is-retried-not-asked-about)
+are on, only until the pause ends and it is offered again; so does a row on
+offer past its limit that no relay can be handed, with that reason.
 
 The hive withholds the decision and its buttons when it cannot refresh a fact
 within its [age limit](dashboard-sections/activity-monitor.md#payload-freshness-and-stage-engine-reference).

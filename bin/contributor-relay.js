@@ -1293,6 +1293,7 @@ const FILTERED_WORDS = {
   rework_no_longer_offered: 'PR rework the lane withdrew',
   rework_not_checked_yet: 'PR rework not checked yet on this request',
   rework_queued_cannot_push: 'queued PR fixes on a branch you cannot push to',
+  rework_only_trust_gate: 'PR rework that only waits for a person to trust its author or whoever queued its merge',
   // New work is shared in turn across contributors (hivecommons/hive#26265).
   contributor_turn: 'kept for another contributor whose turn it is',
   contributor_continuity: 'PR rework kept for the contributor who opened it or last worked it',
@@ -19406,9 +19407,14 @@ function handleMessage(data, hub) {
           // hub keeps the first pause's hold, and leave the clocks stopped.
           sendTaskPaused(hub);
           writeRelayStatus();
-        } else {
+        } else if (CONTRIBUTOR_MODE !== MODE_HEADLESS) {
           startProgressReporting();
         }
+        // hivecommons/hive#28114: nothing to restart for a headless task. The
+        // socket close leaves its headlessProgressTick loop running, and its
+        // limits are its own timers. startProgressReporting() would swap in
+        // the pane tick and arm a progress lease that nothing here renews or
+        // clears, so it would fail whatever task is current 30 minutes on.
       } else if (STANDBY_MODE) {
         console.log('Authenticated in standby mode — staying connected without requesting ordinary work');
       } else if (!currentTask && hub === hubs[activeHubIndex]) {

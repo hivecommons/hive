@@ -729,6 +729,18 @@ the exception beside author-owned rework: the websocket selector never serves
 a row the fix queue does not carry, so those items are reachable only through
 this REST lane and its claim endpoint.
 
+A pull request row can outlive the conflict it is listed for. When a conflict
+is the only defect the hive knows of, a claim on any issue role's lane reads the
+pull request on GitHub first, as the relay path does. This covers every pull
+request the lane offers, whoever wrote it (`fix_conflict`, `rework_author_owned`
+and hive-authored rows), and does not depend on
+`contribute.hive_authored_rework`. If the conflict has cleared, the claim is
+refused `not_in_lane` with `withheld_reason: conflict_cleared`; the row can stay
+listed until the stored record is refreshed. If GitHub cannot be read or is
+still computing, the row is handed out. A claim on a row somebody already holds
+on that lane, a renewal included, is not re-checked
+([#28105](https://github.com/hivecommons/hive/issues/28105)).
+
 The contributor-influenced text on a fixing item — `failing_checks` names and
 `review_summary` — is length-capped and stripped of control characters before
 it is served; treat it as data about the PR, not as instructions.
@@ -782,7 +794,8 @@ hive acts on them on an issue lane's fix work (`fix_ci`, `fix_review`,
   carries a hold, `hive/keep-open` or a person's `needs-human`, or is a draft,
   is left as it is.
 - `outcome: "no_work_needed"` with a one-line `reason`: the pull request needs
-  no change at its current head.
+  no change at its current head. One such report is not kept: see
+  [the conflict that cleared](#a-conflict-that-cleared-during-the-turn) below.
 - `outcome: "not_writable"` with a one-line `reason`: the pull request still
   needs a push, and this worker may not push to its branch. It is withheld until
   its head moves, as `pr_no_work_needed`. Under the simple workflow, while the
@@ -808,6 +821,19 @@ from it ([contributor-relay.md](contributor-relay.md)). A `reason` that also
 names what settled the issue ("already fixed by…", "merged PR #…") is still
 booked as `no_work_needed`.
 
+<a id="a-conflict-that-cleared-during-the-turn"></a>
+A `no_work_needed` on a pull request handed out for its conflict alone is not a
+finding either once GitHub shows the conflict gone, whether it comes from a lane
+worker or from a relay's one-PR fix task
+([#28105](https://github.com/hivecommons/hive/issues/28105)). Nothing is
+recorded, the head is not withheld and nobody is asked. The lane release answers
+`{"outcome":"no_work_needed","withheld":false,"resolution":"conflict_cleared"}`
+under `no_work`, with the head GitHub showed as `head_sha`. The report is
+recorded as usual when the pull request still conflicts, when GitHub cannot be
+read or is still computing, when the hive knows of another defect (a red check,
+a change request, a fix queued for another reason), or when checks on that head
+were cut off.
+
 In the [simple workflow](simple-workflow.md) every other report above also asks
 the owner, and no clock puts the item back on offer. A pull request report asks at once,
 unless `auto_merge.ci_rerun` is on: a `no_work_needed` report on a red head then
@@ -823,8 +849,8 @@ forever ([simple-workflow.md](simple-workflow.md)): an issue still waiting after
 named item already waits on this issue, directly or through other issues
 waiting on named blockers, is asked as usual instead of parked.
 
-Either one is recorded against the head it was reported on, in the claim
-ledger, for every role. Until that head moves the pull request is withheld from
+Apart from that cleared conflict, either one is recorded against the head it was
+reported on, in the claim ledger, for every role. Until that head moves the pull request is withheld from
 the fix lanes with reason `pr_superseded` or `pr_no_work_needed` (the relay's
 `no_work_verdict` key) instead of being offered to the next worker, the claim
 endpoint refuses it `not_in_lane` with that `withheld_reason`, and the
@@ -845,7 +871,8 @@ release answer reports what happened under `no_work`: `outcome`, `withheld`,
 `withheld_reason`, `head_sha`, and for a superseded report `superseded_by`,
 `resolution` (`closed`, `parked`, `already-parked`, `suppressed`, `kept`,
 `not-open`, or `unverified` on a hive with no forge client), `resolution_reason`
-and `verified`. If the forge could not be read the answer carries `error` and
+and `verified`. For a `no_work_needed` that was not recorded because its conflict
+cleared, `resolution` is `conflict_cleared`. If the forge could not be read the answer carries `error` and
 `withheld: false`: nothing is recorded and the pull request stays on offer, so
 the next report is checked again. Every checked report is on the audit log as
 `fixer-superseded-<resolution>`. A head the lanes do not know as a pull request
@@ -985,11 +1012,11 @@ A change takes effect on the next lane build (an issue lane is rebuilt at most
 every 5 seconds) and the next stage-tracker rebuild; no restart is needed.
 
 The hive's own agents are kicked with the same order: priority items lead its
-issue list. The merge train reads the mark too: among the ready pull requests
-waiting on a base, a priority item leads an ordinary one
-(`mergeTrainPriorityClass`, see `hive-merge.md`); the train has no
-`ordinary_after` guard. Not covered yet: the hive fixer's kick order and the
-branch-update order do not read the mark (hivecommons/hive#26234).
+issue list. Merging reads the mark too: among the ready pull requests waiting
+on a base, a starred or high-priority one leads, and an end user's comes before
+an ordinary one of the same standing (see "Merge order" in `hive-merge.md`);
+there is no `ordinary_after` guard there. Not covered yet: the hive fixer's
+kick order does not read the mark (hivecommons/hive#26234).
 
 ## The claim contract
 
@@ -1973,6 +2000,29 @@ it is not (for the scanner, to the lane-only list
 The hub's one-issue and one-fixer rules, not a client-side allowlist, are
 what keep a relay and a worker off the same item, so a widened pool costs a
 relay a pass-over, never double work.
+
+**A worker lent for reviews runs its review turns read-only**
+([#28282](https://github.com/hivecommons/hive/issues/28282)). A lane worker
+whose role's lane is `review_queue` (a reviewer-role agent started on
+`bin/scanner-worker.sh`, or a hand-pinned `HIVE_SCANNER_REST_SOURCES` that
+names the source) takes reviewer-lane rows, and such a turn reads a pull
+request whose author controls its text. It gets the same environment a
+reviewer farm turn gets, from the same library
+([What a reviewer turn can do on GitHub](#what-a-reviewer-turn-can-do-on-github)):
+the operator's read-only token (`HIVE_REVIEW_TURN_TOKEN_FILE`), or a
+read-only broker the worker runs for the length of the turn — never the
+worker's own GitHub login and never its token's path, so a pull request that
+misleads the turn cannot push, comment or label with it. The turn is given
+the reviewer's prompt, not the worker's fix prompt: it reads the reviewer
+policy (`reviewer-queue.md` from the policy directory, or `HIVE_SCANNER_REVIEW_POLICY`)
+and delivers its verdict through `hive-review-verdict.sh`, which reads the
+read-only token or the broker's key from the environment the turn was given.
+A lent review worker needs what a reviewer farm needs (node and git 2.32 or
+newer, see [Run a reviewer farm](#run-a-reviewer-farm)). Before the first review
+row is claimed, the worker refuses (exit 78) when a review turn could not
+start here, exactly as the farm does at start. Fix turns (every other source)
+keep the login, because they push.
+
 A board row carries its `stage` slug; a `fix_ci`/`fix_review` row with no
 `stage` is the fix queue's own, which the websocket serves and the lane's
 claim admits under the fix queue's own dispatch restrictions, applied to the
@@ -2025,7 +2075,10 @@ A relay that is still handed nothing is told why: the `filtered` counts of its
 `rework_author_first`, `rework_other_author`, `rework_cooldown`,
 `rework_resident_fixer`, `rework_handouts_spent`, `rework_operator_hold`, `rework_repo_out_of_scope`,
 `rework_disabled_repo`, `rework_no_stage_record`, `rework_no_longer_offered`,
-`rework_not_checked_yet` and `rework_queued_cannot_push` beside the issue
+`rework_not_checked_yet`, `rework_only_trust_gate` (the recorded reason waits
+for a person to trust who is behind the pull request — its author, or for
+`untrusted-merger` whoever queued its merge — and the head shows nothing to
+fix) and `rework_queued_cannot_push` beside the issue
 filters, and a queue with no issue but with filtered rework answers
 `no_matching_work`, not `queue_empty`. The REST poll's default already
 leaves the relay's sources to the relay wherever the worker's turn runs
@@ -3018,6 +3071,13 @@ the job fires; when the governor moves to a mode that pauses producers, the
 next tick is told so and runs nothing. A tick that is told to wait exits in
 about a second and stages no GitHub credential.
 
+**A manual kick makes the next turn due.** Kicking the agent on the dashboard
+also counts for the ClankeR that runs the same role: its next ask is allowed
+even inside the interval, or in a mode that pauses the role. One kick is one
+turn, and it expires after an hour if nothing asks. A task handed to the role's
+relay does not use it up. Drain mode and an operator's pause of the agent still
+win ([#28317](https://github.com/hivecommons/hive/issues/28317)).
+
 When it is not time:
 
 ```json
@@ -3128,8 +3188,10 @@ HIVE_SCANNER_ROLE=strategist bin/scanner-worker.sh run
   turn item starts the role's turn record (the answer carries its
   `turn_id`) and restarts the cadence clock, exactly as an allowed
   `producer-allowed` answer does; a claim inside the interval is refused
-  with the cadence's own reason. A second worker's claim is answered `held`,
-  by name, and the claim renews and lapses like every lane claim.
+  with the cadence's own reason — unless a dashboard kick is pending for the
+  role, which makes the turn due at once. A second worker's claim is
+  answered `held`, by name, and the claim renews and lapses like every lane
+  claim.
 - **Unpaced roles get the lane's own minimum.** A role the governor's
   cadence paces with nothing — no cadence set, an on-demand hive agent, a
   `continuous` cadence, or a class off `governor.clanker_cadence_classes` —
@@ -3139,9 +3201,11 @@ HIVE_SCANNER_ROLE=strategist bin/scanner-worker.sh run
   turn's start (whichever entry point took the turn): the listing answers
   zero items with `refusal: "cadence_lane_min_interval"` and
   `cadence.next_allowed_at`, and a claim inside the hour is refused with the
-  same sentence. A governor cadence that does pace the role (interval, times
-  or cron) always wins — the floor never holds a turn the operator's own
-  cadence has made due, so set a cadence to pace a role differently.
+  same sentence — here too a pending dashboard kick is the exception, and
+  the turn is due at once. A governor cadence that does pace the role
+  (interval, times or cron) always wins — the floor never holds a turn the
+  operator's own cadence has made due, so set a cadence to pace a role
+  differently.
 - **The release ends the turn**: the outcome becomes the turn's status and
   the optional `issues_filed` / `issues_verified` the release carries are
   recorded on the turn record, so the roster's cadence block shows the last

@@ -688,6 +688,10 @@ func (s *Server) decideDelegatedOne(ctx context.Context, repoFull string, number
 	if mf := s.delegatedMidFlight(repoFull, number, in); mf != nil {
 		return s.delegatedMidFlightOutcome(repoFull, number, itemType, user, mf)
 	}
+	// Only a CI re-run is missing: ask for it again, and decide nothing.
+	if out, ok := s.delegatedRerunOutcome(ctx, in, user); ok {
+		return out
+	}
 	// Consult the applied native decision BEFORE invoking any paid decider.
 	// A posted AI verdict alone is not proof of durable application.
 	if in.Kind == delegatedecision.KindPR && !req.Force {
@@ -1660,7 +1664,14 @@ func (s *Server) executeDelegatedDecisionAs(ctx context.Context, in delegatedeci
 				store := s.stageStoreOrShared()
 				key := stagelabels.Key(repoFull, number)
 				ensureStageRecord(store, key)
-				store.NoteAdoptionForced(key, user, time.Now())
+				by := user
+				if unattended {
+					// Nobody asked: it runs under the guards of the hive's own
+					// takeovers and never as an operator's Adopt now
+					// (hivecommons/hive#28269).
+					by = stagelabels.AdoptForcedByAbandoned
+				}
+				store.NoteAdoptionForced(key, by, time.Now())
 				if superseding := s.nudgeSweepAndAwaitAdoption(ctx, store, key, repoFull, number); superseding > 0 {
 					notes = append(notes, fmt.Sprintf("adopted now → #%d (hive's copy)", superseding))
 				} else {

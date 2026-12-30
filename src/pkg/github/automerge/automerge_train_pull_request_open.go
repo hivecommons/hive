@@ -2,6 +2,7 @@ package automerge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -150,6 +151,11 @@ func (c *Engine) driveTrainPRs(ctx context.Context, plan *mergeTrainPlan, prs []
 // lease, so nothing the hive merges lands between its check and its merge.
 func (c *Engine) driveTrainPR(ctx context.Context, plan *mergeTrainPlan, key, full, base string) {
 	guarded, release, err := hgithub.AcquireDestinationMerge(ctx, destinationDirectory(c), full, base)
+	if errors.Is(err, hgithub.ErrDestinationMergeBusy) {
+		// Every pull request in the train, and most of the base, waits for
+		// this check.
+		guarded, release, err = c.waitDestinationMergeForTrain(ctx, plan.owner, plan.repo, base, 0)
+	}
 	if err != nil {
 		c.debug("train pull request: check deferred", "repo", plan.displayRepo, "base", base, "error", err)
 		return
@@ -167,6 +173,34 @@ func (c *Engine) driveTrainPR(ctx context.Context, plan *mergeTrainPlan, key, fu
 	if reason != "" {
 		plan.noteTrainPRDecision(base, reason)
 	}
+}
+
+// trainPRFrontBuilds reports whether number's evaluation in this pass is the
+// one that builds a train pull request: it fronts a batch of two or more on a
+// served base with no train open.
+func (c *Engine) trainPRFrontBuilds(ctx context.Context, owner, repo, base string, number int) bool {
+	g, ok := trainPRPlanFromContext(ctx).group(number)
+	return ok && g.Front() == number && c.trainPRServesBase(owner, repo, base) &&
+		c.trainPRSessionFor(trainPRSessionKey(owner, repo, base)) == nil &&
+		len(c.trainPRBatch(g, c.trainPRPolicy().batchSize(), nil)) > 1
+}
+
+// waitDestinationMergeForTrain waits for a busy destination guard as long as
+// the holder of a refresh slot does (waitDestinationMergeForOwner). number is
+// the front about to build, 0 for the check on an open train.
+func (c *Engine) waitDestinationMergeForTrain(ctx context.Context, owner, repo, base string, number int) (context.Context, func(), error) {
+	wait, poll := c.preparationOwnerLeaseWait, c.preparationOwnerLeasePoll
+	if wait <= 0 {
+		wait = preparationOwnerLeaseWaitDefault
+	}
+	if poll <= 0 {
+		poll = preparationOwnerLeasePollDefault
+	}
+	guarded, unlock, err := c.pollDestinationMerge(ctx, owner, repo, base, wait, poll)
+	if errors.Is(err, hgithub.ErrDestinationMergeBusy) {
+		c.info("train pull request: the merge guard stayed busy; tried again on a later pass", "repo", owner+"/"+repo, "base", base, "front", number, "waited", wait)
+	}
+	return guarded, unlock, err
 }
 
 // trainPRSessionGroup is the session's members as a train, for a rebuild

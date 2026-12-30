@@ -89,10 +89,17 @@ func (s *Server) mergedRepoQualifier() func(string) string {
 // recordMergedAudit is the audit log's pr_merged observer.
 func (s *Server) recordMergedAudit(e AuditEntry) {
 	entry, ok := mergedEntryFromAudit(e, s.mergedRepoQualifier())
-	if !ok {
+	if !ok || s.isTrainPullRequest(entry.Repo, entry.Number) {
 		return
 	}
 	s.mergedLedger().Record(s.enrichMergedEntry(entry), time.Now())
+}
+
+// isTrainPullRequest reports whether repo#number is a merge train's own pull
+// request. Its members are the merges; counting it too would count one train
+// of five as six.
+func (s *Server) isTrainPullRequest(repo string, number int) bool {
+	return s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.IsTrainPullRequest(repo, number)
 }
 
 // recordMergedSnapshots records every merged PR among webhook / sweep
@@ -105,7 +112,7 @@ func (s *Server) recordMergedSnapshots(snaps []github.WebhookItemSnapshot) {
 	now := mergedLedgerNow()
 	qualify := s.mergedRepoQualifier()
 	for _, snap := range snaps {
-		if !snap.IsPR || !snap.Merged || snap.Number <= 0 || snap.Repo == "" {
+		if !snap.IsPR || !snap.Merged || snap.Number <= 0 || snap.Repo == "" || s.isTrainPullRequest(snap.Repo, snap.Number) {
 			continue
 		}
 		entry := MergedLedgerEntry{Repo: qualify(snap.Repo), Number: snap.Number, Title: snap.Title, URL: snap.URL, MergedAt: snap.MergedAt}
