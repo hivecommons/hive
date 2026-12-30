@@ -120,7 +120,13 @@ hive-authored pull requests the hive escalated that carry no adjudicator
 verdict yet and that the hive's own in-pod adjudicator is not holding; a pull
 request a fixing lane, a relay, the hive's own fixer or a reviewer holds is
 withheld from the offer and the count, so the pool does not size on work
-another worker already has. The
+another worker already has. The lane also reads the level in force for each
+repository (`project.repo_policies[].acmm_level`,
+[#28677](https://github.com/hivecommons/hive/issues/28677)): a repo policy
+holding one below the level the adjudication lane requires keeps its
+needs-human queue for people, so its escalated pull requests are filtered out
+of the offer and the count alike, and a lane whose only escalations sit in
+such repositories offers nothing. The
 board's count of rows that mention adjudication is printed on the adjudicator's
 line, marked `seen but not used`, and never sizes the pool, not even with
 `LANE_STAGE_TAKE_MAX=1`: it is a substring match on board text, so it also
