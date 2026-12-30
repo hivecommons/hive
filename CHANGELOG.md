@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.479.3)
+
+### Fixed
+
+- An agent whose backend is inference-routable by name but has no resolvable endpoint (backend `vllm` with `HIVE_VLLM_ENDPOINT` unset, a model gateway with no endpoint saved) is no longer launched into a silent 502 loop: the launch is refused with an `endpoint-missing` start failure, the pane names the remedy, and any leftover routeless CLI is reaped instead of retrying against the translator forever (#28487).
+
 ## 2026-12-30 (v6.479.2)
 
 ### Security
