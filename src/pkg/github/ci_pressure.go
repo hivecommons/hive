@@ -121,6 +121,19 @@ func CIPressureBusyRepos() map[string]CIPressureStatus {
 	return out
 }
 
+// CIPressureSnapshot returns every published per-repo signal, keyed as
+// published, whatever its level: the Flow panel's worker health line
+// (hivecommons/hive#28746) sums the whole queue, not only the busy half.
+func CIPressureSnapshot() map[string]CIPressureStatus {
+	ciPressureStore.RLock()
+	defer ciPressureStore.RUnlock()
+	out := make(map[string]CIPressureStatus, len(ciPressureStore.byRepo))
+	for repo, s := range ciPressureStore.byRepo {
+		out[repo] = s
+	}
+	return out
+}
+
 // CIPressureBusyOrWorseStatus is CIPressureBusyOrWorseFor that also returns
 // the published signal, for the log lines that name the queue numbers.
 func CIPressureBusyOrWorseStatus(repo string) (CIPressureStatus, bool) {

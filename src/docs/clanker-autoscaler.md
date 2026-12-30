@@ -4,7 +4,8 @@ The clanker autoscaler is a small, stdlib-only Python process that sizes a
 fleet of ClankeR worker Deployments (`clanker-scanner`, `clanker-reviewer`,
 `clanker-architect`, ...) to the work the hive can actually hand out. It runs
 as one pod next to the workers and talks to two things: the hive's HTTP API
-(read-only) and the Kubernetes API of its own namespace.
+(it reads the board, and reports the fleet's health) and the Kubernetes API
+of its own namespace.
 
 | What | Where |
 |---|---|
@@ -290,6 +291,38 @@ With the opt-in
 [monitoring component](../deploy/kustomize/components/monitoring/README.md#hiveclankerautoscalerrestarting),
 `HiveClankerAutoscalerRestarting` alerts on those restarts and on a
 crash-loop.
+
+## Reporting the fleet's health
+
+The hive cannot know how many workers there should be, or what the cluster
+did to the ones that vanished — it never reaches into a cluster. The
+autoscaler can, so every round, after the scaling decisions, it reports what
+it knows to `POST /api/contribute/worker-fleet-report`
+([#28746](https://github.com/hivecommons/hive/issues/28746)):
+
+```json
+{"roles": [{"role": "reviewer", "wanted": 8, "ready": 6}],
+ "ttl_s": 600}
+```
+
+Per managed role whose Deployment was read that round: `wanted` (the demand
+figure the round computed) and `ready` (the Deployment's `readyReplicas`).
+Eviction reasons are not reported yet — the autoscaler has no pod read, and
+the report carries only what its sender knows, so the Flow panel's health
+line simply says nothing about them.
+
+The report is display only: it feeds the Flow panel's worker health line
+(`GET /api/flow-worker-health`), never a scaling decision, a lane claim or a
+relay. It replaces the previous report whole and lives under its TTL
+(`max(600, 3 × POLL_INTERVAL_SECONDS)`), so an autoscaler that stopped
+reporting is dropped instead of being quoted. Each reported role passes the
+same gate a worker presence heartbeat for that role passes — the token's
+login must be the hive owner (`dashboard.authorized_users`) or hold a
+`hub.clanker_agent_grants` entry for the role. Rows the login may not report
+are dropped and named in the response's `dropped_roles`; a login that may
+report nothing is refused outright. A refused or failed report is logged
+once per distinct message and retried next round; it never stops the
+scaling.
 
 ## Knobs
 
