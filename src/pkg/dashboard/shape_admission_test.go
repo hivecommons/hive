@@ -41,9 +41,16 @@ import (
 // file's contributor-page-in-the-root pattern rather than a subpackage move.
 // The method count is measured on the tree after merging v6 (which carried
 // #28612's bump) into this branch: both bumps land together here.
+//
+// baselineServerMethods was bumped 3,252 → 3,255 for the Flow panel (#28692):
+// flowControl, which reads the merged ledger, the flow history and the audit
+// log beside stageTrackerFlow; its settings route handleFlowBalanceSettingsPut;
+// and flowLastCadenceChange, which reads the same audit log through Server
+// state to date the cool-down across a restart. The rules themselves are in
+// pkg/autobalance.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3252
+	baselineServerMethods = 3255
 	baselineRootGoFiles   = 1038
 )
 
