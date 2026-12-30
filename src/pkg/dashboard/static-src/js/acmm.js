@@ -746,8 +746,8 @@
       // fight the shared class-based lock.
       overlay.innerHTML = '<div class="acmm-dialog modal-scroll">' +
         '<div class="row-between mb-5">' +
-        '<h3 style="margin:var(--sp-0);font-size:1rem;font-weight:700;color:var(--text)">' + title + '</h3>' +
-        '<button class="hv-btn btn-icon btn-sm" data-action="acmmCloseDialog">✕</button></div>' +
+        '<h2 class="config-title">' + title + '</h2>' +
+        '<button type="button" class="config-close" data-action="acmmCloseDialog" aria-label="Close">&times;</button></div>' +
         '<div>' + bodyHtml + '</div></div>';
     }
 

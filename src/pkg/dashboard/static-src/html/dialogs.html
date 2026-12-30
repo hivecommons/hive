@@ -2,7 +2,7 @@
   <div class="config-modal">
     <div class="config-header">
       <h2 class="config-title"></h2>
-      <button class="config-close" data-action="closeConfigDialog">&times;</button>
+      <button class="config-close" aria-label="Close" data-action="closeConfigDialog">&times;</button>
     </div>
     <nav class="config-tabs" id="config-tabs"></nav>
     <div class="settings-search-panel" id="settings-search-panel" role="search" aria-label="Search global settings" hidden>
@@ -29,7 +29,7 @@
   <div class="config-modal" style="max-width:800px;max-height:85vh">
     <div class="config-header">
       <h2 class="config-title">ACMM Maturity Level <span id="acmm-dialog-current" style="font-size:0.72em;font-weight:400;color:var(--muted)"></span></h2>
-      <button class="config-close" data-action="closeACMMDialog">&times;</button>
+      <button class="config-close" aria-label="Close" data-action="closeACMMDialog">&times;</button>
     </div>
     <div class="config-body modal-scroll" style="padding:var(--sp-6) var(--sp-8);overflow-y:auto;max-height:calc(85vh - 120px)">
       <p style="font-size:var(--fs-base);color:var(--muted);margin:var(--sp-0) var(--sp-0) var(--sp-6)">
@@ -45,7 +45,7 @@
   <div class="config-modal welcome-modal">
     <div class="config-header">
       <h2 class="config-title">🐝 Getting Started<span id="welcome-progress" class="welcome-progress"></span></h2>
-      <button class="config-close" data-action="closeWelcomeDialog">&times;</button>
+      <button class="config-close" aria-label="Close" data-action="closeWelcomeDialog">&times;</button>
     </div>
     <!-- Bee-to-hive banner. Markup is injected from beeStageHtml() on dialog
          open so this and the ACMM "Applying Level…" overlay stay in sync. -->

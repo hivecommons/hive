@@ -59,13 +59,21 @@ import (
 // in flow_worker_health.go, which read the roster, the lane demand and the CI
 // pressure signals the same way the presence and role-work handlers do. The
 // fleet-report store itself is package state, not a Server field, so
-// baselineServerFields does not move. Both bumps are measured on the tree
-// after merging v6 (which carried #28867's bump) into this branch: the two
-// counts add up on the merged tree.
+// baselineServerFields does not move.
+//
+// baselineRootGoFiles was bumped 1,038 → 1,039 for conn_timing.go
+// (#28863, refs #28839): the connection-level clock behind the request log's
+// queue_ms/accept_ms is plumbing for the root middleware chains that read it
+// (observeRequests in request_log.go, withServerTiming and the Start() hooks
+// in server.go), holds no Server state and exports nothing to a handler, so
+// it follows request_log.go's root middleware pattern rather than a
+// subpackage move. Both root-file bumps landed on 1,038 from opposite sides,
+// so on the tree that merges this branch with that v6 the two stack:
+// 1,038 + flow_worker_health.go + conn_timing.go = 1,040.
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3258
-	baselineRootGoFiles   = 1039
+	baselineRootGoFiles   = 1040
 )
 
 // packageShape is what the walker measures for one package directory.

@@ -1117,6 +1117,15 @@ const apiProxy = createProxyMiddleware({
       if (req.headers.upgrade) return;
       proxyReq.removeHeader('X-Hive-User');
       proxyReq.removeHeader('X-Hive-Role');
+      // hivecommons/hive#28839: the proxy's request id goes upstream so the
+      // Go request log records it as request_id and one request's records
+      // join across both logs during a slow spell; and the forward is
+      // stamped so the proxy's record carries forward_ms (its own gates and
+      // event loop, before the request left for the Go API). The id is only
+      // a join key: it is overwritten here, so a client cannot choose the
+      // value that reaches the Go API, and it grants nothing there.
+      if (req.hiveRequestId) proxyReq.setHeader('X-Hive-Request-Id', req.hiveRequestId);
+      req.hiveForwardAt = Date.now();
       // SECURITY (CWE-306, issue #7695): X-Hive-Internal is owner-equivalent on
       // the Go side, so it is injected ONLY for requests that authenticated with
       // the shared token (any method). An unauthenticated read is forwarded with
@@ -1459,6 +1468,16 @@ app.get('/{*splat}', (req, res) => {
 const server = app.listen(PROXY_PORT, () => {
   console.log(`[hive-proxy] Dashboard proxy on :${PROXY_PORT} → Go API at ${GO_API_URL}`);
 });
+
+// hivecommons/hive#28839: stamp each socket at accept, so the request record
+// of a socket's FIRST request can carry accept_ms — how long the socket had
+// been accepted before Node parsed the request. That is the gateway's half of
+// the pre-handler wait the Go request log cannot see (its duration_ms starts
+// at the handler); during a slow spell it says whether the seconds were spent
+// in front of this proxy or behind it. request_log.js records accept_ms only
+// on a socket's first request, so keep-alive reuse is not misled by the age
+// of the connection.
+server.on('connection', (socket) => { socket.hiveAcceptedAt = Date.now(); });
 
 server.on('upgrade', (req, socket, head) => {
   if (req.url.startsWith('/api/contribute/ws')) {

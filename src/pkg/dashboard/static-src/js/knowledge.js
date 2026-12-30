@@ -1648,11 +1648,8 @@
       }
       overlay.style.display = 'flex';
       hiveRememberModalOpen(overlay);
-      overlay.innerHTML = `<div class="nous-config-dialog${dialogClass}"${dialogStyle}>
-        <h2 style="font-size:1rem;margin:var(--sp-0) var(--sp-0) var(--sp-0) var(--sp-0);padding:var(--sp-8) var(--sp-8) var(--sp-6);display:flex;align-items:center;justify-content:space-between;flex-shrink:0">
-          ${title}
-          <button class="hv-btn btn-icon btn-sm" data-action="kbCloseModal">✕</button>
-        </h2>
+      overlay.innerHTML = `<div class="nous-config-dialog${dialogClass}"${dialogStyle} role="dialog" aria-modal="true" aria-labelledby="kb-modal-title">
+        <div class="config-header"><h2 class="config-title" id="kb-modal-title">${title}</h2><button type="button" class="config-close" data-action="kbCloseModal" aria-label="Close">&times;</button></div>
         <div class="nous-config-body modal-scroll">${bodyHtml}</div>
       </div>`;
     }
