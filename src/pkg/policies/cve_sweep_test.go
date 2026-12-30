@@ -111,6 +111,7 @@ func TestCVESweepReportsEveryKind(t *testing.T) {
 	dir := gitCheckout(t, map[string]string{
 		"go.mod":            "module example.com/m\n\ngo 1.24\n\nrequire (\n\texample.org/bad v1.0.0\n\texample.org/side v2.0.0 // indirect\n)\n",
 		"package-lock.json": `{"packages":{"":{},"node_modules/left":{"version":"1.2.3","dev":true}}}`,
+		"yarn.lock":         "# yarn lockfile v1\n\n'@scope/pkg@^1.0.0':\n  version \"1.2.3\"\n  resolved \"https://registry.npmjs.org/@scope/pkg/-/pkg-1.2.3.tgz#abc\"\n",
 		"Cargo.lock":        "[[package]]\nname = \"crab\"\nversion = \"0.1.0\"\nsource = \"registry+https://x\"\n",
 		"uv.lock":           "[[package]]\nname = \"snake\"\nversion = \"3.0\"\nsource = { registry = \"https://pypi.org/simple\" }\n",
 		"sub/Gemfile":       "gem 'x'\n",
@@ -124,12 +125,14 @@ func TestCVESweepReportsEveryKind(t *testing.T) {
 	})
 	osv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if id, ok := strings.CutPrefix(r.URL.Path, "/vulns/"); ok {
-			pkg, fixed, bound := "example.org/bad", "1.0.1", ""
+			pkg, fixed, bound, eco := "example.org/bad", "1.0.1", "", "Go"
 			switch id {
 			case "GO-STD":
 				pkg, fixed = "stdlib", "1.26.9"
 			case "GHSA-old":
 				pkg, fixed, bound = "example.org/side", "", "< 1.3.0"
+			case "GHSA-yarn":
+				pkg, fixed, eco = "@scope/pkg", "1.2.4", "npm"
 			}
 			events := []map[string]string{{"introduced": "0"}}
 			if fixed != "" {
@@ -138,7 +141,7 @@ func TestCVESweepReportsEveryKind(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id": id, "aliases": []string{"CVE-2026-1"}, "summary": "a flaw",
 				"affected": []any{map[string]any{
-					"package":           map[string]string{"ecosystem": "Go", "name": pkg},
+					"package":           map[string]string{"ecosystem": eco, "name": pkg},
 					"ranges":            []any{map[string]any{"type": "SEMVER", "events": events}},
 					"database_specific": map[string]string{"last_known_affected_version_range": bound},
 				}},
@@ -153,7 +156,7 @@ func TestCVESweepReportsEveryKind(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		results := make([]map[string]any, len(body.Queries))
 		for i, q := range body.Queries {
-			ids := map[string][]string{"example.org/bad": {"GHSA-one", "GO-one"}, "stdlib": {"GO-STD"}, "example.org/side": {"GHSA-old"}}[q.Package.Name]
+			ids := map[string][]string{"example.org/bad": {"GHSA-one", "GO-one"}, "stdlib": {"GO-STD"}, "example.org/side": {"GHSA-old"}, "@scope/pkg": {"GHSA-yarn"}}[q.Package.Name]
 			vulns := []map[string]string{}
 			for _, id := range ids {
 				vulns = append(vulns, map[string]string{"id": id})
@@ -170,6 +173,7 @@ func TestCVESweepReportsEveryKind(t *testing.T) {
 	}
 	for _, want := range []string{
 		"FINDING unknown Go example.org/bad 1.0.0 [CVE-2026-1 GHSA-one GO-one] fixed in 1.0.1",
+		"FINDING unknown npm @scope/pkg 1.2.3 [CVE-2026-1 GHSA-yarn] fixed in 1.2.4",
 		"go 1.24: 1 standard library advisories that no 1.24 release fixes",
 		"IMAGE Dockerfile:1 alpine:3.1",
 		"DOWNLOAD Dockerfile:3 https://dl.example.net/tool",
@@ -179,7 +183,7 @@ func TestCVESweepReportsEveryKind(t *testing.T) {
 		"UNLOCKED .github/workflows/ci.yml:5 action acme/thing@main names no release",
 		"EXCEPTION osv-scanner.toml 1 expire " + soon + " EXPIRES IN",
 		"SCANNER none",
-		"GitHub Actions=1, Go=3, PyPI=1, crates.io=1, npm=1",
+		"GitHub Actions=1, Go=3, PyPI=1, crates.io=1, npm=2",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("report lacks %q", want)
