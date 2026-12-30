@@ -658,6 +658,11 @@
       const parts = [];
       (Array.isArray(group) ? group : []).forEach(function(m) {
         ((m && m.items) || []).forEach(function(it) {
+          if (it && it.kind === 'turn') {
+            if (!seen.turn) parts.push('the role\'s own turn');
+            seen.turn = true;
+            return;
+          }
           if (!it || !it.repo) return;
           const key = String(it.repo) + '#' + String(it.number || '') + ':' + String(it.kind || '');
           if (seen[key]) return;
@@ -985,6 +990,43 @@
       return _clankerSafeURL(item && item.url);
     }
 
+    // The role line's own answer to "what is it doing": one worker says it in
+    // full ("reviewing widgets#42 · 1m"), several are counted by state
+    // ("12 reviewing · 8 idle"), busiest first and idle last. The words are the
+    // hub's row states; a row from an older hub has none and is read from its
+    // items. nowMs is the hub's clock.
+    function _clankerRowStateWord(a) {
+      const held = Array.isArray(a && a.items) ? a.items[0] : null;
+      return String((a && a.state) || '') || (held ? String(held.state || '') || 'working' : 'idle');
+    }
+    function _clankerGroupStateText(group, nowMs) {
+      if (group.length === 1) {
+        const word = _clankerRowStateWord(group[0]);
+        const item = ((group[0] && group[0].items) || [])[0];
+        if (!item || word === 'idle') return word;
+        const ref = item.kind !== 'turn' && item.repo ? ' ' + String(item.repo).split('/').pop() + (item.number ? '#' + item.number : '') : '';
+        const since = Date.parse(String(item.since || ''));
+        return word + ref + (isNaN(since) ? '' : ' · ' + clankerRosterAge(nowMs - since));
+      }
+      const counts = {};
+      group.forEach(function(a) {
+        const word = _clankerRowStateWord(a);
+        counts[word] = (counts[word] || 0) + 1;
+      });
+      return Object.keys(counts).sort(function(x, y) {
+        return (x === 'idle') - (y === 'idle') || counts[y] - counts[x] || (x < y ? -1 : 1);
+      }).map(function(word) { return counts[word] + ' ' + word; }).join(' · ');
+    }
+    // The same line with the dot an in-pod agent row carries: running when any
+    // of the group's workers is busy, idle otherwise.
+    function _clankerGroupStateHTML(group, nowMs) {
+      const text = _clankerGroupStateText(group, nowMs);
+      const dot = group.some(function(a) { return _clankerRowStateWord(a) !== 'idle'; }) ? 'running' : 'idle';
+      return '<span class="oc-nav-role-cadence oc-nav-clanker-state" data-clanker-doing="' + dot + '">' +
+        '<span class="oc-agent-dot ' + dot + '"' + (typeof statusAttr === 'function' ? ' data-status="' + esc(statusAttr(dot)) + '"' : '') + ' aria-hidden="true"></span>' +
+        '<span class="oc-nav-role-cadence-text">' + esc(text) + '</span></span>';
+    }
+
     // One active item: repo#number, title and the state word. Titles and refs
     // are escaped exactly like the neighbouring rows; no innerHTML of server
     // text. Inline markup: it shares the instance row's line.
@@ -997,6 +1039,11 @@
       const meta = typeof _clankerItemMetaHTML === 'function'
         ? _clankerItemMetaHTML(item, typeof clankerRosterNowMs === 'function' ? clankerRosterNowMs(_clankerRoster, Date.now()) : Date.now())
         : '';
+      // A role's own turn is not an item on any repository: its state word is
+      // all there is to say.
+      if (String((item && item.kind) || '') === 'turn') {
+        return '<span class="oc-clanker-active-item"><span class="oc-clanker-item-state">' + esc(state || 'producing') + '</span>' + meta + '</span>';
+      }
       const inner = '<span class="oc-clanker-item-ref">' + esc(ref) + '</span>' +
         (title ? ' <span class="oc-clanker-item-title">' + esc(title) + '</span>' : '') +
         (state ? ' <span class="oc-clanker-item-state">' + esc(state) + '</span>' : '') + meta;
@@ -1035,7 +1082,12 @@
       const rowMeta = typeof _clankerInstanceMetaHTML === 'function'
         ? _clankerInstanceMetaHTML(instance, typeof clankerRosterNowMs === 'function' ? clankerRosterNowMs(_clankerRoster, Date.now()) : Date.now())
         : '';
-      const transportBadge = transport && transport !== 'relay'
+      // A scheduled run opens no socket and sends no heartbeat: it is listed
+      // from the hive's own record of the turn it was given.
+      const scheduledRun = rawItems.some(function(it) { return it && it.source === 'turn'; });
+      const transportBadge = scheduledRun
+        ? (id === 'scheduled run' ? '' : '<span class="oc-clanker-transport" title="A short-lived worker; listed from the turn the hive gave it, for as long as that turn runs">scheduled run</span>')
+        : transport && transport !== 'relay'
         ? '<span class="oc-clanker-transport" title="Announced over the display-only presence channel; not a live relay">' + esc(transport) + '</span>'
         : '';
       // The hub's own refusal word for this runner, verbatim: it names the
@@ -1770,6 +1822,8 @@
                 : '\nan ordinary relay role claim, not a granted agent');
             let tip = cardText
               ? cardText + caveat
+              : n === 1 && ((first && first.items) || []).some(function(it) { return it && it.source === 'turn'; })
+                ? role + ' is running a scheduled turn for ' + login
               : (external
                 ? role + ' is running as ' + (n === 1 ? 'an external worker' : 'external workers') + ' for ' + login +
                   (instance ? ' (instance ' + instance + ')' : '') +
@@ -1857,8 +1911,10 @@
               face +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
               (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
+              (isTask ? '' : _clankerGroupStateHTML(group, clankerRosterNowMs(_clankerRoster, Date.now()))) +
               drainPauseMarkerHTML(drainHeld) +
               roleCadenceMarkerHTML(roleCadence) +
+              (isTask ? '' : roleLastTurnHTML(roleCadenceFor(roleCadences, role))) +
               badge + unauthPill + '</button>' +
               authRow +
               '<div class="oc-clanker-instances' + (isCollapsed ? ' collapsed' : '') + '" id="' + esc(domKey) + '"' +
@@ -1888,12 +1944,12 @@
             const tip = role + ': ' + (scheduled ? 'runs as scheduled one-shot turns; no relay or heartbeat is connected between turns' : reason) +
               (logins.length ? '\nGranted to: ' + logins.join(', ') : '') +
               (roleCadence ? '\n' + roleCadenceTip(roleCadence) : '');
-            return '<div class="oc-nav-item oc-clanker-agent ' + (scheduled ? 'oc-clanker-scheduled' : 'oc-clanker-missing') + (roleCadenceMarkerHTML(roleCadence) ? ' has-role-cadence' : '') + '" data-clanker-unregistered="' + esc(role) + '"' +
+            return '<div class="oc-nav-item oc-clanker-agent ' + (scheduled ? 'oc-clanker-scheduled' : 'oc-clanker-missing') + (roleCadenceMarkerHTML(roleCadence) || roleLastTurnHTML(roleCadence) ? ' has-role-cadence' : '') + '" data-clanker-unregistered="' + esc(role) + '"' +
               (scheduled ? ' data-clanker-scheduled="1"' : '') +
               ' title="' + esc(tip) + '">' +
               '<span class="oc-nav-emoji" aria-hidden="true">' + (scheduled ? '🗓️' : '⚠️') + '</span>' +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">' + (scheduled ? 'scheduled turns' : 'no runner registered') + '</span></span>' +
-              roleCadenceMarkerHTML(roleCadence) + '</div>';
+              roleCadenceMarkerHTML(roleCadence) + roleLastTurnHTML(roleCadence) + '</div>';
           }).join('') + '</div>';
       }
       // The tree: three folding sections, a heading per person under the two
