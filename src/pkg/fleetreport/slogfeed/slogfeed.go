@@ -736,10 +736,11 @@ func appTokenRefreshTimeoutFallback(r slog.Record) bool {
 const trajectoryReviewErrorMessage = "trajectory review error"
 
 // trajectoryReviewTimeout reports whether r is that WARN caused by the
-// reviewer's LLM endpoint timing out or answering 502/503/504. The review fails open (a reviewer outage
-// must not pause working agents) and runs again on the next pass, so a slow
-// operator-configured endpoint is a local condition, not a hive defect
-// (hivecommons/hive#20552). The WARN stays in local logs; non-timeout review
+// reviewer's LLM endpoint timing out or answering 502/503/504. The review
+// fails open (a reviewer outage must not pause working agents) and runs
+// again on the next pass, so a slow or unavailable operator-configured
+// endpoint is a local condition, not a hive defect (hivecommons/hive#20552,
+// hivecommons/hive#28465). The WARN stays in local logs; other review
 // failures (auth, malformed responses) stay reportable.
 func trajectoryReviewTimeout(r slog.Record) bool {
 	if r.Level != slog.LevelWarn || strings.TrimSpace(r.Message) != trajectoryReviewErrorMessage {
