@@ -25,24 +25,23 @@ import (
 // The compiled Profile carries the result as Dispatch (state id →
 // DispatchTarget). Which hive agent fills a profile is the hive's
 // configuration (config.WorkflowConfig.Dispatch), not the model's: a model
-// names roles, a hive names agents. The built-in hive-default model never
-// dispatches; its grants describe the fleet that already runs it.
+// names roles, a hive names agents. The convention does not apply to Hive's
+// own lifecycle or a copy of it (Model.RunsHiveLifecycle): those grants
+// describe the fleet that already runs it, so only a grant with a dispatch
+// block of its own is dispatched.
 //
 // The same holds for hive-default's grants wherever they are copied
-// unchanged (hivecommons/hive#28697). Every workflow the marketplace
-// generates from a repository's CI starts from hive-default and carries
-// its grants as they are: read as live, they handed every actionable issue
-// to `scanner`, which produces only a claim and was told not to open a
-// pull request, and hid the issue from the hive's own lanes. A grant equal
-// to one of HiveDefaultAgents, without a dispatch block, therefore never
-// dispatches; the issue is worked the way hive-default works it. Adding a
-// dispatch block, or editing the grant, makes it live. Because this is
-// decided when a model compiles, entries already published behave this way
-// without being regenerated.
-
-// hiveDefaultModelName is the built-in model (hivedefault.Name), whose
-// grants are descriptive only.
-const hiveDefaultModelName = "hive-default"
+// unchanged, in a model that is not itself a copy of the lifecycle
+// (hivecommons/hive#28697). Every workflow the marketplace generates from a
+// repository's CI starts from hive-default and carries its grants as they
+// are: read as live, they handed every actionable issue to `scanner`, which
+// produces only a claim and was told not to open a pull request, and hid
+// the issue from the hive's own lanes. A grant equal to one of
+// HiveDefaultAgents, without a dispatch block, therefore never dispatches;
+// the issue is worked the way hive-default works it. Adding a dispatch
+// block, or editing the grant, makes it live. Because this is decided when
+// a model compiles, entries already published behave this way without being
+// regenerated.
 
 // HiveDefaultAgents returns hive-default's agent grants: the fleet that
 // runs the built-in lifecycle. hivedefault.Generate declares exactly these;
@@ -155,15 +154,12 @@ func producesChange(produces []string) bool {
 func (c *compiler) dispatch() {
 	m := c.m
 	c.p.Agents = append([]AgentGrant(nil), m.Spec.Agents...)
-	if m.Metadata.Name == hiveDefaultModelName || len(m.Spec.Agents) == 0 {
-		return
-	}
 	gates := map[string]Gate{}
 	for _, g := range m.Spec.Gates {
 		gates[g.ID] = g
 	}
 	for _, a := range m.Spec.Agents {
-		if len(a.States) == 0 || describesHiveFleet(a) {
+		if len(a.States) == 0 || describesHiveFleet(a) || (c.p.HiveLifecycle && a.Dispatch == nil) {
 			continue
 		}
 		grantStates := map[string]bool{}

@@ -2742,9 +2742,12 @@ would merge on those labels within the minute and void the train
 person or another bot is outside its control and voids the train, and so
 does a person's own merge from the dashboard; a person's `/lgtm` and
 `/approve` still let Tide merge until its query excludes
-`lands-with-merge-train` (below). The merge relay is held back
-for members only: when it merges another pull request on the same base, the
-base moves and the train is rebuilt.
+`lands-with-merge-train` (below). The merge relay holds back
+a member and any other pull request that would void the train: one that
+shares a file with it or changes a build, dependency or workflow file waits,
+queued without spending an attempt, until the train has landed or closed; any
+other pull request on the base merges beside it (see *What may merge beside an
+open train*, below, [#28780](https://github.com/hivecommons/hive/issues/28780)).
 
 **Keeping Tide off the train's pull requests**
 ([#27720](https://github.com/hivecommons/hive/issues/27720)). On a
@@ -2894,6 +2897,16 @@ guard, a DCO gate that does not exclude the App's merge commits) cannot
 use the train pull request. Setting `auto_merge.train_pull_request` off
 restores the one-front-at-a-time drain; an open train pull request is
 closed with a comment that says so.
+
+**What may merge beside an open train.** A pull request that shares no file
+with the train and changes no build, dependency or workflow file. The merge
+lanes and the merge relay apply the same rule; any other pull request waits
+until the train has landed or closed, and a relayed request keeps its place
+([#28780](https://github.com/hivecommons/hive/issues/28780)). The rule is
+the hive's own and works on any forge. A merger outside the hive cannot be asked
+to wait: where Prow Tide merges on labels, its query must list
+`lands-with-merge-train` under `missingLabels`, or it merges members alone and
+closes the train. A person's own merge always goes through.
 
 **Nobody works on the train itself.** A failed check on a train kicks no agent,
 the stuck-red sweep and the fix work list leave the train out, and a push by an

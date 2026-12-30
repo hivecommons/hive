@@ -174,6 +174,9 @@ func (v *validator) checkParams() map[string]Param {
 		if utf8.RuneCountInString(p.DisplayName) > MaxNameLen {
 			v.errorf(CodeLimit, "params."+p.Name, "param %q display_name is longer than %d characters", p.Name, MaxNameLen)
 		}
+		if utf8.RuneCountInString(p.Group) > MaxNameLen {
+			v.errorf(CodeLimit, "params."+p.Name, "param %q group is longer than %d characters", p.Name, MaxNameLen)
+		}
 		v.checkParamConstraints(p)
 		out[p.Name] = p
 	}
