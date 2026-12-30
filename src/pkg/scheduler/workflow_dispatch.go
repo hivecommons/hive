@@ -45,13 +45,14 @@ import (
 type WorkflowDispatchLookup interface {
 	WorkflowDispatchForIssue(issue github.Issue) (github.WorkflowDispatch, bool)
 	WorkflowDispatchForPR(pr github.PullRequest) (github.WorkflowDispatch, bool)
+	WorkflowStopped(repo string) bool
 }
 
 // WithholdWorkflowOwned returns actionable without the issues and pull
 // requests whose bound model hands their current state to an agent
-// profile, and how many it withheld. The input is never mutated: the
-// result is a shallow copy with fresh item slices whenever anything is
-// withheld, and actionable itself otherwise.
+// profile, or whose bound workflow is stopped, and how many it withheld.
+// The input is never mutated: the result is a shallow copy with fresh item
+// slices whenever anything is withheld, and actionable itself otherwise.
 func WithholdWorkflowOwned(actionable *github.ActionableResult, lookup WorkflowDispatchLookup) (*github.ActionableResult, int) {
 	if actionable == nil || lookup == nil {
 		return actionable, 0
@@ -59,7 +60,7 @@ func WithholdWorkflowOwned(actionable *github.ActionableResult, lookup WorkflowD
 	issues := make([]github.Issue, 0, len(actionable.Issues.Items))
 	withheld := 0
 	for _, issue := range actionable.Issues.Items {
-		if _, owned := lookup.WorkflowDispatchForIssue(issue); owned {
+		if _, owned := lookup.WorkflowDispatchForIssue(issue); owned || lookup.WorkflowStopped(issue.Repo) {
 			withheld++
 			continue
 		}
@@ -68,7 +69,7 @@ func WithholdWorkflowOwned(actionable *github.ActionableResult, lookup WorkflowD
 	prs := make([]github.PullRequest, 0, len(actionable.PRs.Items))
 	prWithheld := 0
 	for _, pr := range actionable.PRs.Items {
-		if _, owned := lookup.WorkflowDispatchForPR(pr); owned {
+		if _, owned := lookup.WorkflowDispatchForPR(pr); owned || lookup.WorkflowStopped(pr.Repo) {
 			prWithheld++
 			continue
 		}
