@@ -175,6 +175,14 @@
         const still = shown.filter(a => Math.abs(shift(a)) <= HAM_VIEW_PIN_TOGETHER_PX);
         const held = shown.filter(a => Math.abs(shift(a) - shift(hit)) <= HAM_VIEW_PIN_TOGETHER_PX);
         if (still.length >= held.length) hit = still[0];
+        // Fewer than half of the rows that were on screen moved together: the
+        // update dealt the list anew, and there is no place to keep. Following
+        // the few scrolled a reader at the end of the list back up (measured:
+        // 3713 to 3478 when nine rows progressed in one update).
+        else if (stayed.length < live.length) {
+          const were = live.filter(a => a.c.top - off >= lo && a.c.top - off < hi).length;
+          if (held.length * 2 < were) return { key: hit.c.key, delta: 0 };
+        }
       }
       return { key: hit.c.key, delta: shift(hit) };
     }
@@ -432,7 +440,8 @@
       // The box scrolled with no input from the reader: the browser pulled
       // it back because the list got shorter for a moment. Not theirs, so
       // it is undone like any other shift.
-      if (box && pin && typeof sectionReaderScrolling === 'function' && !sectionReaderScrolling()) { hamViewPinForced(); return; }
+      if (box && pin && typeof sectionReaderScrolling === 'function' && !sectionReaderScrolling()
+        && !(typeof sectionScrollUnseen === 'function' && sectionScrollUnseen(hamViewPinScroller(), pin.scrollY))) { hamViewPinForced(); return; }
       if (box) { _hamViewPinLost = null; if (hamViewPinScrollPos() > 0) _hamViewPinTop = false; }
       hamViewPinCapture();
     }
@@ -486,7 +495,11 @@
       // was moved by the browser (the list got shorter for a moment, the box
       // was hidden and shown): nothing of it is netted out, it is undone.
       const boxed = !!hamViewPinScroller();
-      const readerScrolled = boxed && typeof sectionReaderScrolling === 'function' && !sectionReaderScrolling() ? 0 : hamViewPinScrollPos() - pin.scrollY;
+      // Except down: the browser never moves a box down by itself, so that is
+      // the reader's, a write to the page having come before its scroll event.
+      const byNobody = boxed && typeof sectionReaderScrolling === 'function' && !sectionReaderScrolling()
+        && !(hamViewPinScrollPos() > pin.scrollY && typeof sectionScrollUnseen === 'function' && sectionScrollUnseen(hamViewPinScroller(), pin.scrollY));
+      const readerScrolled = byNobody ? 0 : hamViewPinScrollPos() - pin.scrollY;
       const hit = hamViewPinDelta(pin.cands, key => hamViewPinRowTop(panel, key), readerScrolled, hamViewPinView());
       // In its own box, rows that all left at once (a list that came back
       // short for one poll) are remembered: if they are drawn again before the

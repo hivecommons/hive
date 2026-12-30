@@ -393,6 +393,11 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   | 4 | *Merge queue · 2nd* | The place in a train of two or more, in the header's order. A row that also waits for a refresh slot shows its place, since the place says when its turn comes |
   | 5 | *Merge queue · waiting its turn* | No place in a train, and every refresh slot of the base is in use |
 
+- **An *Open* issue nobody is asked about says what it waits for** on the line under its title and in the hover ([#28304](https://github.com/hivecommons/hive/issues/28304)).
+  *Merged #5 covers this. The hive is checking whether to close it.*
+  *On offer to workers for 3 h. 2 workers gave it back.*
+  *Waiting: no worker is offered it:* and the reason on record.
+  A blocked one reads *Open · blocked*, with *Waiting until 29 Jun 2027:* and the reason, or the worker's own report.
 - **A shield icon follows *Review · passed*, a review's count (*Review · 2/5*) and a bare *Review* while nothing is counted yet** when a security sign-off is what the row waits for: it reads *Security sign-off needed*.
   No merge is offered while the head is not ready, a draft included.
   When the review's own verdict is that a person decides, the row says that question, whole, with *High risk* when the reviewer marked it so.
