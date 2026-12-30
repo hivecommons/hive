@@ -174,16 +174,9 @@ func (s *Store) Get(name, version string) (*workflowmodel.Model, Entry, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	b, err := os.ReadFile(s.modelPath(name, version))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, Entry{}, fmt.Errorf("%w: %s@%s", ErrNotFound, name, version)
-	}
+	m, err := s.readModel(name, version)
 	if err != nil {
 		return nil, Entry{}, err
-	}
-	var m workflowmodel.Model
-	if err := json.Unmarshal(b, &m); err != nil {
-		return nil, Entry{}, fmt.Errorf("%s@%s: %w", name, version, err)
 	}
 	idx, err := s.readIndex()
 	if err != nil {
@@ -191,19 +184,44 @@ func (s *Store) Get(name, version string) (*workflowmodel.Model, Entry, error) {
 	}
 	for _, e := range idx {
 		if e.Name == name && e.Version == version {
-			return &m, e, nil
+			return m, e, nil
 		}
 	}
-	return &m, entryFor(&m, "", time.Time{}), nil
+	return m, entryFor(m, "", time.Time{}), nil
+}
+
+// readModel reads one saved model. It requires s.mu and leaves the catalogue
+// alone, so damage there does not reach a repository's workflow.
+func (s *Store) readModel(name, version string) (*workflowmodel.Model, error) {
+	b, err := os.ReadFile(s.modelPath(name, version))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("%w: %s@%s", ErrNotFound, name, version)
+	}
+	if err != nil {
+		return nil, err
+	}
+	var m workflowmodel.Model
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, fmt.Errorf("%s@%s: %w", name, version, err)
+	}
+	return &m, nil
 }
 
 // Profile returns the compiled profile for name@version; a saved draft
 // that does not compile is ErrNotCompiled.
 func (s *Store) Profile(name, version string) (*workflowmodel.Profile, error) {
-	if IsBuiltin(name) && (version == "" || version == hivedefault.Version) {
+	if IsBuiltin(name) {
+		if version != "" && version != hivedefault.Version {
+			return nil, fmt.Errorf("%w: %s@%s", ErrNotFound, name, version)
+		}
 		return hivedefault.Profile(), nil
 	}
-	m, _, err := s.Get(name, version)
+	if err := checkKey(name, version); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	m, err := s.readModel(name, version)
+	s.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}

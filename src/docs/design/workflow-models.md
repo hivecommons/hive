@@ -150,7 +150,10 @@ numbered state starts a new built-in stage record.
 - **Engine**: `stageengine.Options.WorkflowFor(owner, repo) *Profile` and `DeriveForRepo` (a
   per-profile, hash-cached deriver) route bound repositories through `DeriveFromModel`; unbound
   repositories and `workflow.enabled: false` take the builtin path unchanged. An unusable
-  binding (missing or non-compiling model) warns once and falls back.
+  binding (missing or non-compiling model) warns once and stops its own repository: nothing there
+  is staged and the hive's own agents are not kicked for its items until the model is fixed or the
+  repository is unbound. Other repositories carry on. A binding to any version of `hive-default` is
+  the built-in workflow and never stops.
 - **Tracker**: the response gains `workflows: {default: {...}, repos: {<repo>: {name, version,
   columns, numbers, error}}}` (nil when nothing is bound). The JS labels the model column,
   renders a per-row column strip by stage number, and shows an amber "Not covered" chevron for
