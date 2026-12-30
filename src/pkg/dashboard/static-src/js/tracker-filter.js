@@ -528,8 +528,9 @@
         } catch (err) {
           settle();
           hamStarsAdopt(_hamStarsSaved);
-          if (!_hamStarsWanted.has(key)) _hamStarsFailed.set(key, err.message);
-          if (typeof showToast === 'function') showToast('Could not save the star on ' + key + ': ' + err.message, 'error');
+          // A star that could not be taken off is still there: no mark on it.
+          if (want.on && !_hamStarsWanted.has(key)) _hamStarsFailed.set(key, err.message);
+          if (typeof showToast === 'function') showToast('Could not ' + (want.on ? 'save the star on ' : 'take the star off ') + key + ': ' + err.message, 'error');
         }
         renderStageTracker();
       }).catch(err => console.error('Could not render stars:', err));

@@ -136,6 +136,14 @@ test('stars the hive never saved go back, a refused one without a retry', async 
   assert.deepStrictEqual(once.failed(), [], 'trying again takes the mark off');
   await once.pending();
   assert.deepStrictEqual(once.stars(), ['a/b#1']);
+  const off = starPage(call => (call === 2 ? 400 : 200));
+  off.click('a/b#1');
+  await off.pending();
+  off.click('a/b#1');
+  await off.pending();
+  assert.deepStrictEqual(off.stars(), ['a/b#1'], 'a star that could not be taken off is still there');
+  assert.deepStrictEqual(off.failed(), [], 'and is not marked as not saved');
+  assert.deepStrictEqual(off.toasts, [['error', 'Could not take the star off a/b#1: refused']]);
 });
 
 test('a row whose star was not saved says so, with the reason', () => {

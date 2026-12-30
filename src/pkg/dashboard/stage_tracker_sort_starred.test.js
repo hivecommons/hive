@@ -26,7 +26,7 @@ function load(globals) {
   }, globals));
   for (const name of ['stageTrackerTrain', 'stageTrackerRowTrain', 'stageTrackerTrainKey', 'stageTrackerTrainOrder', 'stageTrackerTrainContiguous', 'stageTrackerOrdinal', 'stageTrackerSharedPRParent', 'stageTrackerSharedPRGroups', 'stageTrackerSharedPRRebind', 'stageTrackerSharedPRContiguous']) vm.runInContext(fn('tracker-words-core', name), ctx);
   for (const name of ['hamNotesKey', 'hamStarKey', 'stageTrackerItemStarred', 'hamStarsAdopt', 'hamStarToggle', 'stageTrackerIsReviewNote', 'stageTrackerIsStandingMeta', 'stageTrackerRowSet', 'stageTrackerPage']) vm.runInContext(fn('tracker-filter', name), ctx);
-  for (const name of ['save-retry', 'tracker-row-simple', 'tracker-preparation', 'tracker-sort-progress', 'tracker-sort-starred', 'tracker-pr-group']) vm.runInContext(source(name), ctx);
+  for (const name of ['save-retry', 'tracker-row-simple', 'tracker-preparation', 'tracker-sort-progress', 'tracker-sort-starred', 'tracker-star-show', 'tracker-pr-group']) vm.runInContext(source(name), ctx);
   return ctx;
 }
 const row = (kind, number, stage, day, extra) => Object.assign({ kind, repo: REPO, number, head: 'h' + number, base_ref: 'v6', created_at: `2026-12-${day}T00:00:00Z`, simple: { stage, needs_decision: false } }, extra);
@@ -175,9 +175,20 @@ test('a workflow model\'s section never puts an unstarred row above a starred on
   const rows = [at(1, 'o/plain'), at(2, 'o/bound'), at(3, 'o/plain'), at(4, 'o/bound')];
   const runs = app.stageTrackerWorkflowRuns(rows, {}, new Set(rows.slice(0, 2)));
   assert.equal(runs.map(r => numbers(r.rows)).join(' | '), '1 | 2,4 | 3');
-  const keys = app.stageTrackerWorkflowRunHeaderRows(rows.map(it => ({ key: app.stageTrackerItemKey(it) })), app.stageTrackerWorkflowRuns(rows, {}, new Set([rows[0], rows[1]]).add(rows[2])), []).map(r => r.key);
-  assert.equal(new Set(keys).size, keys.length, 'every header has its own key');
   assert.equal(app.stageTrackerWorkflowRuns(rows, {}).map(r => numbers(r.rows)).join(' | '), '1,3 | 2,4', 'nothing starred: as before');
+});
+
+test('a workflow model with starred and other rows heads two sections, each under its own key', () => {
+  const app = tracker();
+  app.stageTrackerWorkflowOf = (ctx, repo) => ({ name: repo });
+  app.stageTrackerWorkflowKey = wf => wf.name;
+  app.stageTrackerColumnsHeaderHtml = () => '';
+  const at = (number, repo) => ({ kind: 'issue', repo, number });
+  const rows = [at(1, 'o/a'), at(2, 'o/b'), at(3, 'o/c'), at(4, 'o/b')];
+  const runs = app.stageTrackerWorkflowRuns(rows, {}, new Set(rows.slice(0, 3)));
+  assert.equal(runs.map(r => numbers(r.rows)).join(' | '), '1 | 2 | 3 | 4');
+  const heads = app.stageTrackerWorkflowRunHeaderRows(rows.map(it => ({ key: app.stageTrackerItemKey(it) })), runs, []).map(r => r.key).filter(k => k.includes('workflow:'));
+  assert.deepEqual(heads.map(k => k.split('workflow:')[1]), ['o/b', 'o/c', 'o/b:rest']);
 });
 
 test('a row that leaves the screen on its way up is announced, one that stays is not', () => {
@@ -192,4 +203,50 @@ test('a row that leaves the screen on its way up is announced, one that stays is
   assert.equal(told.length, 0);
   for (row.at of [-900, null]) app.hamStarTellMoved(key(9));
   assert.deepEqual(told, [[key(9) + ' moved to the top.', 'Show'], [key(9) + ' moved to the top.', 'Show']]);
+});
+
+// A list of `pages` pages with the starred row on page `on` (0: on none). Like
+// the page's own, every page change puts a new filter object in place, and a
+// list that is not on screen draws nothing.
+function showPage({ pages, on, at = 1, away = false, opens = true }) {
+  const seen = { turned: [], told: [], shown: 0 };
+  let drawn = at;
+  const row = { scrollIntoView: () => { seen.shown++; } };
+  const button = { getAttribute: () => key(9), closest: () => row, focus() {} };
+  const app = load({
+    _stageTracker: { items: Array.from({ length: pages * 25 }) }, _stageTrackerFilter: { page: at },
+    oneSectionAway: () => away, ocNavigate: () => { away = !opens; },
+    hamFilter: (name, page) => {
+      seen.turned.push(page);
+      app._stageTrackerFilter = { page: away ? page : Math.min(page, pages) };
+      if (!away) drawn = app._stageTrackerFilter.page;
+    },
+    hamViewPinFree() {}, showToast: msg => seen.told.push(msg),
+    document: { querySelectorAll: () => (!away && drawn === on ? [button] : []) },
+  });
+  app.hamStarShow(key(9));
+  return Object.assign(seen, { page: app._stageTrackerFilter.page });
+}
+
+test('Show finds the row on any page, also after the reader opened another section', () => {
+  for (const at of [1, 2, 4]) {
+    const got = showPage({ pages: 4, on: 3, at });
+    assert.equal(got.shown, 1, 'from page ' + at);
+    assert.equal(got.page, 3);
+    assert.deepEqual(got.turned, [1, 2, 3]);
+  }
+  assert.deepEqual(showPage({ pages: 4, on: 2, at: 2 }).turned, [], 'no page is turned when the row is drawn');
+  const back = showPage({ pages: 4, on: 1, at: 2, away: true });
+  assert.equal(back.shown, 1);
+  assert.equal(back.page, 1);
+});
+
+test('Show always ends: a row that is not listed puts the page back and says so', () => {
+  const got = showPage({ pages: 3, on: 0, at: 2 });
+  assert.deepEqual(got.turned, [1, 2, 3, 4, 2]);
+  assert.equal(got.page, 2);
+  assert.deepEqual(got.told, [key(9) + ' is not in the list shown now.']);
+  const hidden = showPage({ pages: 3, on: 1, at: 2, away: true, opens: false });
+  assert.deepEqual(hidden.turned, [], 'a list that cannot be opened is left alone');
+  assert.equal(hidden.page, 2);
 });

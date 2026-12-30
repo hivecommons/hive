@@ -41,35 +41,3 @@
       const top = stageTrackerStarredRows(rows, data, kind, stages, stars);
       return top.size ? rows.filter(it => top.has(it)).concat(rows.filter(it => !top.has(it))) : rows;
     }
-
-    /* ---- Where a starred row went (hivecommons/hive#28425) -------------------
-       The list keeps the reader's place while rows move (tracker-view-pin.js),
-       so a row starred further down leaves the screen for the top, or for
-       another page. A toast says so and offers the way there. */
-    function hamStarButton(key) {
-      return Array.from(document.querySelectorAll('.ham-row:not(.ham-leaving) [data-ham-star-key]')).find(b => b.getAttribute('data-ham-star-key') === key) || null;
-    }
-    function hamStarOnScreen(key) {
-      const btn = hamStarButton(key), row = btn && btn.closest('.ham-row');
-      if (!row) return false;
-      const r = row.getBoundingClientRect(), view = hamViewPinView(), origin = hamViewPinOrigin();
-      return r.bottom - origin > view.top && r.top - origin < view.bottom;
-    }
-    function hamStarShow(key) {
-      const f = _stageTrackerFilter;
-      // Ungrouped the row is on page 1; grouped it leads its group.
-      for (let page = 1; !hamStarButton(key); page++) {
-        f.page = page;
-        renderStageTracker();
-        if (_stageTrackerFilter.page !== page) break;
-      }
-      const btn = hamStarButton(key);
-      if (!btn) return;
-      hamViewPinFree();
-      btn.closest('.ham-row').scrollIntoView({ block: 'center' });
-      btn.focus({ preventScroll: true });
-    }
-    function hamStarTellMoved(key) {
-      if (hamStarOnScreen(key)) return;
-      showToast(key + ' moved to the top.', 'info', { actionLabel: 'Show', onAction: () => hamStarShow(key) });
-    }

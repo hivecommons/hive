@@ -35864,8 +35864,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         } catch (err) {
           settle();
           hamStarsAdopt(_hamStarsSaved);
-          if (!_hamStarsWanted.has(key)) _hamStarsFailed.set(key, err.message);
-          if (typeof showToast === 'function') showToast('Could not save the star on ' + key + ': ' + err.message, 'error');
+          // A star that could not be taken off is still there: no mark on it.
+          if (want.on && !_hamStarsWanted.has(key)) _hamStarsFailed.set(key, err.message);
+          if (typeof showToast === 'function') showToast('Could not ' + (want.on ? 'save the star on ' : 'take the star off ') + key + ': ' + err.message, 'error');
         }
         renderStageTracker();
       }).catch(err => console.error('Could not render stars:', err));
@@ -38177,7 +38178,6 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const top = stageTrackerStarredRows(rows, data, kind, stages, stars);
       return top.size ? rows.filter(it => top.has(it)).concat(rows.filter(it => !top.has(it))) : rows;
     }
-
     /* ---- Where a starred row went (hivecommons/hive#28425) -------------------
        The list keeps the reader's place while rows move (tracker-view-pin.js),
        so a row starred further down leaves the screen for the top, or for
@@ -38191,16 +38191,28 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const r = row.getBoundingClientRect(), view = hamViewPinView(), origin = hamViewPinOrigin();
       return r.bottom - origin > view.top && r.top - origin < view.bottom;
     }
+    // Go to the starred row: ungrouped it is on page 1, grouped it leads its
+    // group, which can be on any page. Every page change puts a new filter
+    // object in _stageTrackerFilter, so it is read again each time. There are
+    // never more pages than items, so the search ends even when nothing draws.
+    const HAM_STAR_SECTION = 'activity-monitor-section';
     function hamStarShow(key) {
-      const f = _stageTrackerFilter;
-      // Ungrouped the row is on page 1; grouped it leads its group.
-      for (let page = 1; !hamStarButton(key); page++) {
-        f.page = page;
-        renderStageTracker();
-        if (_stageTrackerFilter.page !== page) break;
+      // The reader may have opened another section since the toast appeared:
+      // a list that is not on screen is not drawn.
+      const away = () => typeof oneSectionAway === 'function' && oneSectionAway(HAM_STAR_SECTION);
+      if (away()) ocNavigate(HAM_STAR_SECTION);
+      if (away()) return;
+      const from = _stageTrackerFilter.page, most = ((_stageTracker && _stageTracker.items) || []).length;
+      for (let page = 1; page <= most && !hamStarButton(key); page++) {
+        hamFilter('page', page);
+        if (_stageTrackerFilter.page !== page) break; // past the last page
       }
       const btn = hamStarButton(key);
-      if (!btn) return;
+      if (!btn) {
+        if (_stageTrackerFilter.page !== from) hamFilter('page', from);
+        showToast(key + ' is not in the list shown now.', 'info');
+        return;
+      }
       hamViewPinFree();
       btn.closest('.ham-row').scrollIntoView({ block: 'center' });
       btn.focus({ preventScroll: true });
