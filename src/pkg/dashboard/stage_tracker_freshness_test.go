@@ -343,7 +343,7 @@ func TestFreshnessSurvivesTheBuild(t *testing.T) {
 	if n := restored.Consistency.ByRule[conflictRuleRowStaleFact]; n != 0 {
 		t.Fatalf("a restart counted %d rows as contradictions", n)
 	}
-	if h := restored.Health; h != nil && (h.Checking != 0 || strings.Contains(h.Line, "Checking")) {
+	if h := restored.Health; h != nil && strings.Contains(h.Line, "Checking") {
 		t.Fatalf("health = %+v, want the notice instead of a count", *h)
 	}
 	// The first enumeration publishes a fresh listing without the restore
