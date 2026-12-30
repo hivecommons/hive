@@ -3,6 +3,8 @@ package dashboard
 import (
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 func TestStageTrackerNudgerCoalescesWithinInterval(t *testing.T) {
@@ -82,8 +84,21 @@ func TestStageTrackerETagIgnoresGeneratedAt(t *testing.T) {
 // the whole board again (hivecommons/hive#28840).
 func TestStageTrackerETagIgnoresSoakCountdown(t *testing.T) {
 	now := time.Date(2026, 10, 17, 9, 0, 0, 0, time.UTC)
-	s, _ := stageTrackerFixture(t, now)
+	s, store := stageTrackerFixture(t, now)
 	status := s.status
+	// The fixture's 095 rows (PR 102 and issue 7) entered the stage 40m
+	// ago and carry no person activity, so their quiet clock reaches
+	// PreMergeSoakDwell (45m) at now+5m: the last rebuild below (+6m58s)
+	// would legitimately gain the stalled pill and move the ETag for a
+	// reason that is not the countdown this test isolates. A person
+	// touching both rows now restarts that clock (QuietSince), keeping the
+	// dwell crossing out of the window the rebuilds walk.
+	for _, key := range []string{
+		stagelabels.Key("acme/console", 102),
+		stagelabels.Key("acme/console", 7),
+	} {
+		store.NoteActivity(key, stagelabels.Activity{At: now, Comments: -1, Reviews: -1})
+	}
 	// The fixture's clock: PR 102 went green 23m ago under a 30m window, so
 	// the deadline sits at now+7m — the rebuilds below cross the minute the
 	// caption's old " — Xm left" word would have rolled on, and the last
