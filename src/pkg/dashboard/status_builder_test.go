@@ -1452,6 +1452,34 @@ func TestBuildSecurity(t *testing.T) {
 			wantSandboxed:     3,
 			wantReviewCapable: 1,
 		},
+		{
+			// hivecommons/hive#28781: the adjudicator's reviewer role only
+			// routes its kick; with no reviewer_agents list a hive whose only
+			// role-reviewer is the adjudicator counts zero review-capable
+			// agents, so the "no review-capable agents" warning shows.
+			name: "adjudicator alone is not review-capable",
+			cfg: &config.Config{
+				AgentRuntimeConfig: config.AgentRuntimeConfig{
+					Agents: map[string]config.AgentConfig{
+						"adjudicator": {Enabled: true, Role: "reviewer"},
+					},
+				},
+			},
+			wantTotal: 1,
+		},
+		{
+			name: "adjudicator named in reviewer_agents is review-capable",
+			cfg: &config.Config{
+				AgentRuntimeConfig: config.AgentRuntimeConfig{
+					Agents: map[string]config.AgentConfig{
+						"adjudicator": {Enabled: true, Role: "reviewer"},
+					},
+				},
+				Review: config.ReviewConfig{ReviewerAgents: []string{"adjudicator"}},
+			},
+			wantTotal:         1,
+			wantReviewCapable: 1,
+		},
 	}
 
 	for _, tt := range tests {

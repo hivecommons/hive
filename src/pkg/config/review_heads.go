@@ -109,7 +109,8 @@ const reviewRoleToken = "review"
 // the enabled agent name under this config's review.reviewer_agents: a
 // listed name, a replica or review head of a listed base, or — with no list
 // — an agent whose role is reviewer, or (legacy) whose name, aliases or
-// keywords carry the review token.
+// keywords carry the review token, unless it works the adjudication lane
+// (AgentAdjudicates).
 // It mirrors review.ReviewCapable so config-time checks on review_heads see
 // the same reviewer set the planner does.
 func (c *Config) reviewerAdmitted(name string, ac AgentConfig) bool {
@@ -121,6 +122,10 @@ func (c *Config) reviewerAdmitted(name string, ac AgentConfig) bool {
 			}
 		}
 		return listed[name] || (ac.ReplicaOf != "" && listed[ac.ReplicaOf])
+	}
+	// An adjudicator is not a reviewer by role alone (hivecommons/hive#28781).
+	if AgentAdjudicates(name, ac) {
+		return false
 	}
 	// The role is decisive. A configured role that is not the agent's own
 	// name is the only thing consulted: a review role is a reviewer, any

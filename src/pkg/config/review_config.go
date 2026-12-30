@@ -2239,6 +2239,11 @@ func (c *Config) reviewerAgentConfigured() bool {
 			}
 			continue
 		}
+		// An adjudicator is not a reviewer by role alone
+		// (hivecommons/hive#28781).
+		if AgentAdjudicates(name, agent) {
+			continue
+		}
 		fields := append([]string{name, agent.Role}, agent.Aliases...)
 		fields = append(fields, agent.LaneKeywords...)
 		fields = append(fields, agent.DetectKeywords...)

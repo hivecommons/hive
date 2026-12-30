@@ -113,6 +113,11 @@ type AgentCapability struct {
 	// (hivecommons/hive#14685): it finishes what it has but is handed no
 	// new review, exactly as if it were paused.
 	Draining bool
+	// Adjudicates marks an agent that works the adjudication lane
+	// (config.AgentAdjudicates). With no review.reviewer_agents list it is
+	// not a reviewer even though its role is reviewer: the packs give it that
+	// role only to route its kick to reviewer-lane.md (hivecommons/hive#28781).
+	Adjudicates bool
 }
 
 // CapabilityFromConfig builds the dispatcher's view of one configured lane
@@ -138,6 +143,7 @@ func CapabilityFromConfig(name string, ac config.AgentConfig) AgentCapability {
 		ReviewHead:     ac.ReviewHead,
 		ReviewHeadOf:   reviewHeadBase(ac),
 		HasReviewHeads: len(ac.ReviewHeads) > 0 && !ac.IsReviewHead(),
+		Adjudicates:    config.AgentAdjudicates(name, ac),
 	}
 }
 
@@ -3031,7 +3037,8 @@ func reviewCapableAgents(opts DispatchOptions) []AgentCapability {
 // ReviewCapable reports whether one agent is a reviewer under the same rule
 // the dispatcher uses to hand out review kicks: when review.reviewer_agents
 // names lanes, membership in that set decides; otherwise the agent's role is
-// reviewer, or (legacy) its name, aliases or keywords carry the review token.
+// reviewer, or (legacy) its name, aliases or keywords carry the review token,
+// and it does not work the adjudication lane (config.AgentAdjudicates).
 // The relay uses it to
 // decide whose dispatch-less verdicts may be recorded. A replica is review-
 // capable when its base agent is a listed reviewer.
@@ -3058,6 +3065,13 @@ func ReviewerAgentSet(names []string) map[string]bool {
 }
 
 func hasReviewCapability(a AgentCapability) bool {
+	// An adjudicator carries the reviewer role only so its kick routes to the
+	// reviewer lane; review swarm kicks would take the turns it needs for
+	// adjudication (hivecommons/hive#28781). review.reviewer_agents naming it
+	// still makes it a reviewer (ReviewCapable checks the list first).
+	if a.Adjudicates {
+		return false
+	}
 	// The role is decisive. A configured role that is not the agent's own
 	// name is the only thing consulted: a review role is a reviewer, any
 	// other role is not, and a name, alias or keyword cannot change that.
