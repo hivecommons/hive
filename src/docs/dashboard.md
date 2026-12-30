@@ -1162,12 +1162,12 @@ current autonomy level without a human action. The decision accounts for the
 repository's effective ACMM level (the hive level, lowered by a
 repository-policy override), whether agent-filed proposals need acknowledgment
 (the self-authorization hold, resolved at the repository's level in force),
-the sources of
-any hold, reporter trust, which parking label an issue carries, whether an
-issue Hive verified as done could not be closed, and whether the adjudicator
-lane has already passed on a pull request. It reads only the status snapshot,
-so it never calls GitHub, and it never changes how Hive admits, routes, claims,
-reviews, merges or closes anything: it only decides what the dashboard shows.
+the sources of any hold, reporter trust, which parking label an issue carries,
+whether an issue Hive verified as done could not be closed, and whether the
+adjudicator lane has already passed on a pull request. It reads only the
+status snapshot, so it never calls GitHub, and it never changes how Hive
+admits, routes, claims, reviews, merges or closes anything: it only decides
+what the dashboard shows.
 
 **Verbs.** Exactly one of: `DECIDE` (parked for a decision), `STEER` (parked
 for direction), `SPEC` (parked until it has a spec), `REVIEW` (a person must

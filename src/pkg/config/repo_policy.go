@@ -962,10 +962,10 @@ func (c *Config) SetLabelDrivenForRepos(values map[string]*LabelDrivenRepoSettin
 
 // RepoAutoMergeEnabled resolves the effective per-repo auto-merge switch.
 // Auto-merge is fail-closed below the L6 level in force for the repository
-// (the hive's level, which the repo's own acmm_level policy can only lower,
-// #28676), regardless of the stored per-repo override. At L6, an unset repo
-// override means enabled so hives keep their prior autonomous behavior
-// until an owner switches a repo off.
+// (the hive's level, which the repo's own acmm_level policy can only
+// lower, #28676), regardless of the stored per-repo override. At L6, an
+// unset repo override means enabled so hives keep their prior autonomous
+// behavior until an owner switches a repo off.
 func (c *Config) RepoAutoMergeEnabled(repo string) bool {
 	if c == nil || c.EffectiveACMMLevelForRepo(repo) < SelfMergeMinACMMLevel {
 		return false
