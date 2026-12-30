@@ -50,6 +50,14 @@ func (s *Server) handleKick(w http.ResponseWriter, r *http.Request) {
 			// The kick reaches the hive's own agent only; a Clanker that runs
 			// the role takes its turn on its next ask (role_kick.go).
 			s.noteClankerKick(name)
+			// A reviewer-lane kick that reached the in-pod adjudicator
+			// holds the rows it handed over (hivecommons/hive#28782); this
+			// covers the manual and the first-scan-deferred kick.
+			if n, ok := s.deps.Scheduler.(interface {
+				NoteReviewerLaneKickDelivered(agentName, message string, now time.Time)
+			}); ok {
+				n.NoteReviewerLaneKickDelivered(name, kickMsg, time.Now())
+			}
 		}
 		return started, err
 	}

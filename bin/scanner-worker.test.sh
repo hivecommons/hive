@@ -1000,13 +1000,13 @@ state="$(instance case13b)"
 reset_requests
 lane <<'JSON'
 {"role":"adjudicator","lane":"adjudication_queue","total":1,"offerable_total":0,"items":[],"withheld":[
-  {"repo":"acme/widget","number":70,"reason":"in_pod_adjudicator","short":"held by the in-pod adjudicator"}
+  {"repo":"acme/widget","number":70,"reason":"in_pod_adjudicator","short":"in-pod adjudicator"}
 ]}
 JSON
 env -u HIVE_SCANNER_REST_SOURCES HIVE_SCANNER_ROLE=adjudicator \
   HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case13b/ledger" \
   "$WORKER" run --once >"$tmp/case13b/out.log" 2>&1
-if grep -q "all withheld by the hive: 1 held by the in-pod adjudicator" "$tmp/case13b/state/logs/worker.log"; then
+if grep -q "all withheld by the hive: 1 in-pod adjudicator" "$tmp/case13b/state/logs/worker.log"; then
   ok "an all-withheld lane logs the hive's withheld reason"
 else
   bad "an all-withheld lane did not name why the hive withholds its rows"

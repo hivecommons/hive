@@ -936,7 +936,7 @@ lane_items_count() {
 }
 
 # lane_withheld_summary renders the lane's withheld rows as a per-reason count
-# summary ("1 held by the in-pod adjudicator; 2 cooldown"). It prints nothing
+# summary ("1 in-pod adjudicator; 2 cooldown"). It prints nothing
 # when the lane carries no withheld rows: the caller's message is then about
 # something else (an empty lane, or a source allowlist that filtered every
 # OFFERED item — an allowlist never explains a row the hive itself withheld).

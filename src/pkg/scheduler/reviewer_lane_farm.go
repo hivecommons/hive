@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -132,15 +134,23 @@ var reviewerLaneInPodOffers = struct {
 // (NoteReviewerLaneKickDelivered), never while the kick's message is being
 // written. Entries older than the hold window are dropped here, so the
 // record never outgrows the lane.
-func noteReviewerLaneInPodOffer(now time.Time) {
-	data, err := os.ReadFile(ciFailingPath)
-	if err != nil {
-		return
-	}
-	rows := reviewerWorkRows(data)
-	sortReviewerLaneRows(rows)
-	if len(rows) > reviewerMaxPRsPerKick {
-		rows = rows[:reviewerMaxPRsPerKick]
+func noteReviewerLaneInPodOffer(message string, now time.Time) {
+	keys := reviewerLaneKickRowKeys(message)
+	if len(keys) == 0 {
+		// A kick whose work list cannot be read back (an operator template
+		// that reshapes it): fall back to the file's current top rows.
+		data, err := os.ReadFile(ciFailingPath)
+		if err != nil {
+			return
+		}
+		rows := reviewerWorkRows(data)
+		sortReviewerLaneRows(rows)
+		if len(rows) > reviewerMaxPRsPerKick {
+			rows = rows[:reviewerMaxPRsPerKick]
+		}
+		for _, row := range rows {
+			keys = append(keys, reviewerLaneRowKey(row.Repo, row.Number))
+		}
 	}
 	reviewerLaneInPodOffers.mu.Lock()
 	defer reviewerLaneInPodOffers.mu.Unlock()
@@ -149,9 +159,53 @@ func noteReviewerLaneInPodOffer(now time.Time) {
 			delete(reviewerLaneInPodOffers.at, key)
 		}
 	}
-	for _, row := range rows {
-		reviewerLaneInPodOffers.at[reviewerLaneRowKey(row.Repo, row.Number)] = now
+	for _, key := range keys {
+		reviewerLaneInPodOffers.at[key] = now
 	}
+}
+
+var reviewerLaneKickRowLine = regexp.MustCompile(`^  (\S+/\S+)#(\d+) — `)
+
+// reviewerLaneKickRowKeys returns the rows a delivered lane kick's own work
+// list names, so the hold covers what the adjudicator was handed and not what
+// the work file says by the time the kick lands (it is rewritten every eval
+// pass, and delivery can wait up to inputPromptTimeout). It reads the section
+// that opens at the "ESCALATED PRs AWAITING ADJUDICATION" line and ends at the
+// first blank line.
+func reviewerLaneKickRowKeys(message string) []string {
+	var keys []string
+	inList := false
+	for _, line := range strings.Split(message, "\n") {
+		switch {
+		case !inList:
+			inList = strings.HasPrefix(line, "ESCALATED PRs AWAITING ADJUDICATION")
+		case strings.TrimSpace(line) == "":
+			return keys
+		default:
+			if m := reviewerLaneKickRowLine.FindStringSubmatch(line); m != nil {
+				if n, err := strconv.Atoi(m[2]); err == nil {
+					keys = append(keys, reviewerLaneRowKey(m[1], n))
+				}
+			}
+		}
+	}
+	return keys
+}
+
+// isReviewerLaneKickMessage reports whether message is the lane's own kick: an
+// optional "[agent:<name>]" line, then the marker as the first line of the
+// body. Anchored, not a substring match, because a review kick to the same
+// agent embeds an untrusted PR title that could repeat the marker.
+func isReviewerLaneKickMessage(message string) bool {
+	body := message
+	if strings.HasPrefix(body, "[agent:") {
+		_, rest, ok := strings.Cut(body, "\n")
+		if !ok {
+			return false
+		}
+		body = rest
+	}
+	return strings.HasPrefix(body, reviewerLaneKickMarker)
 }
 
 // ReviewerLaneInPodOffered reports whether a kick handed repo#number to the
@@ -183,17 +237,18 @@ func resetReviewerLaneInPodOffers() {
 // outright — and a kick nobody received holds rows nobody is working, which
 // kept them from every adjudicator for the whole window.
 //
-// message must be the lane's own kick (it opens with
-// reviewerLaneKickMarker) for an agent that routes to the reviewer lane: the
+// The held rows are the ones message's work list names, not a fresh read of
+// the work file. message must be the lane's own kick (its body opens with
+// reviewerLaneKickMarker, matched anchored) for an agent that routes to the reviewer lane: the
 // in-pod adjudicator also receives review kicks (#28781), which reach the
 // same agent with a different prompt and hand the lane nothing. A kick whose
 // lane went dormant or idle before delivery records nothing.
 func (s *Scheduler) NoteReviewerLaneKickDelivered(agentName, message string, now time.Time) {
-	if !strings.Contains(message, reviewerLaneKickMarker) || !s.routesToReviewerLane(agentName) {
+	if !isReviewerLaneKickMessage(message) || !s.routesToReviewerLane(agentName) {
 		return
 	}
 	if _, _, idleReason := s.reviewerLaneGate(); idleReason != "" {
 		return
 	}
-	noteReviewerLaneInPodOffer(now)
+	noteReviewerLaneInPodOffer(message, now)
 }

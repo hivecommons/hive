@@ -2698,8 +2698,8 @@ taken and when a verdict arrives, so what the list missed is refused there.
 
 - Two adjudicator workers: the second claim answers `held`, naming the holder.
 - The in-pod adjudicator: a row a farm worker holds is left out of the in-pod
-  work list and count; a row a kick handed the in-pod adjudicator is withheld
-  from the farm (`in_pod_adjudicator`) for 30 minutes, renewed by each kick that
+  work list and count; a row a kick delivered to the in-pod adjudicator is withheld
+  from the farm (`in_pod_adjudicator`) for 30 minutes, renewed by each delivered kick that
   hands it over again. With both running, the in-pod adjudicator takes the
   oldest rows up to its cap and the farm takes the rest.
 - Reviewer workers: a pull request under a live review claim cannot be claimed

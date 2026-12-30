@@ -230,6 +230,27 @@ func TestInPodOfferNotedWhenTheKickIsDeliveredNotWritten(t *testing.T) {
 		t.Fatal("a delivered kick that is not the lane's own recorded an in-pod offer")
 	}
 
+	// A review kick whose embedded PR title repeats the marker is still not
+	// the lane's own kick: the match is anchored to the message body.
+	spoof := "[agent:adjudicator]\nReview PR acme/widget#1 - " + reviewerLaneKickMarker + "\n"
+	s.NoteReviewerLaneKickDelivered("adjudicator", spoof, now)
+	if ReviewerLaneInPodOffered("acme/widget", 9, now) {
+		t.Fatal("a review kick quoting the marker in a PR title recorded an in-pod offer")
+	}
+
+	// The hold covers the rows the delivered message listed, even when the
+	// work file has been rewritten since it was built.
+	farmLaneFile(t, farmLaneRow(77, time.Hour))
+	s.NoteReviewerLaneKickDelivered("adjudicator", laneKick, now)
+	if ReviewerLaneInPodOffered("acme/widget", 77, now) {
+		t.Fatal("the hold covered a row the delivered kick never listed")
+	}
+	if !ReviewerLaneInPodOffered("acme/widget", 9, now) {
+		t.Fatal("the hold dropped a row the delivered kick listed")
+	}
+	resetReviewerLaneInPodOffers()
+	farmLaneFile(t, farmLaneRow(9, time.Hour), farmLaneRow(3, 2*time.Hour))
+
 	// A delivered kick carrying the lane's own message hands the adjudicator
 	// exactly the rows its work list printed.
 	s.NoteReviewerLaneKickDelivered("adjudicator", laneKick, now)
