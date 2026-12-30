@@ -93,12 +93,7 @@ func stageTrackerWorkflowBlock(p *workflowmodel.Profile) StageTrackerWorkflow {
 		sort.Ints(col.Numbers)
 		out.Columns = append(out.Columns, col)
 	}
-	// hive-default's replies are dashboard action ids, not comment verbs;
-	// its block stays exactly as before.
 	for n, id := range p.StateOfNumber {
-		if p.Name == hivedefault.Name {
-			break
-		}
 		if verbs := p.RepliesForNumber(n); len(verbs) > 0 && id != "" {
 			if out.Replies == nil {
 				out.Replies = map[string][]string{}
@@ -106,21 +101,19 @@ func stageTrackerWorkflowBlock(p *workflowmodel.Profile) StageTrackerWorkflow {
 			out.Replies[strconv.Itoa(n)] = append([]string{}, verbs...)
 		}
 	}
-	if p.Name != hivedefault.Name {
-		for sid, t := range p.Dispatch {
-			st := p.States[sid]
-			if st == nil || st.Lifecycle.Number <= 0 {
-				continue
-			}
-			kinds := make([]string, 0, len(t.Kinds))
-			for _, k := range t.Kinds {
-				kinds = append(kinds, string(k))
-			}
-			if out.Dispatch == nil {
-				out.Dispatch = map[string]StageTrackerWorkflowDispatch{}
-			}
-			out.Dispatch[strconv.Itoa(st.Lifecycle.Number)] = StageTrackerWorkflowDispatch{Profile: t.Profile, State: sid, Kinds: kinds, Reply: t.Reply}
+	for sid, t := range p.Dispatch {
+		st := p.States[sid]
+		if st == nil || st.Lifecycle.Number <= 0 {
+			continue
 		}
+		kinds := make([]string, 0, len(t.Kinds))
+		for _, k := range t.Kinds {
+			kinds = append(kinds, string(k))
+		}
+		if out.Dispatch == nil {
+			out.Dispatch = map[string]StageTrackerWorkflowDispatch{}
+		}
+		out.Dispatch[strconv.Itoa(st.Lifecycle.Number)] = StageTrackerWorkflowDispatch{Profile: t.Profile, State: sid, Kinds: kinds, Reply: t.Reply}
 	}
 	return out
 }

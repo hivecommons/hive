@@ -744,7 +744,8 @@ For the curated `cncf-techdocs-assessment` model this gives, with no new field:
 Two profiles dispatched in one state, or a dispatch state outside the grant, refuse the compile
 (`duplicate-dispatch`, `unknown-state`); a dispatch reply the state does not declare is a
 `dispatch-reply-undeclared` warning. The built-in `hive-default` model never dispatches: its
-grants describe the fleet that already runs it.
+grants describe the fleet that already runs it. A copy of it (`meta.source: built-in`,
+`derivation.mode: builtin`) dispatches only from a grant with a `dispatch` block.
 
 **Deliverable.** For a profile that produces a pull request, the target also names the
 deliverable: the first pull-request state among the grant's later states, with the labels and

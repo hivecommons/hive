@@ -101,6 +101,7 @@ func (d modelDeriver) Derive(f Facts) Decision {
 		}
 		if d.p.Name != "hive-default" {
 			dec.ModelState, dec.ModelProfile = state, d.p
+			dec.StageLabel = d.p.States[state].Lifecycle.StageLabel
 		}
 		return dec
 	case workflowmodel.DerivationRules:

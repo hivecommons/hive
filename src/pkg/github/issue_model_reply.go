@@ -9,7 +9,6 @@ import (
 
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
-	"github.com/hivecommons/hive/pkg/workflowmodel/hivedefault"
 )
 
 // unparkCommandModelReply is `/hive <verb>` where <verb> is one of the
@@ -20,14 +19,11 @@ import (
 const unparkCommandModelReply unparkCommandKind = "model-reply"
 
 // modelReplyVerbs returns the verbs a bound model offers for an item wearing
-// labels, in declaration order; nil for the hive-default model, a profile
-// that is not bound, or a state that declares no replies. The state is the
+// labels, in declaration order; nil for a profile that is not bound, or a
+// state that declares no comment verbs (hive-default's never do). The state is the
 // built-in stage number the item currently carries — the model's state
 // numbers are its stage numbers (stageengine.DeriveForRepo).
 func modelReplyVerbs(profile *workflowmodel.Profile, labels []string) []string {
-	if profile == nil || profile.Name == hivedefault.Name {
-		return nil
-	}
 	return profile.RepliesForNumber(stagelabels.Current(labels).Number())
 }
 

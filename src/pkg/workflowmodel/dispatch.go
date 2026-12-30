@@ -22,12 +22,10 @@ import (
 // The compiled Profile carries the result as Dispatch (state id →
 // DispatchTarget). Which hive agent fills a profile is the hive's
 // configuration (config.WorkflowConfig.Dispatch), not the model's: a model
-// names roles, a hive names agents. The built-in hive-default model never
-// dispatches; its grants describe the fleet that already runs it.
-
-// hiveDefaultModelName is the built-in model (hivedefault.Name), whose
-// grants are descriptive only.
-const hiveDefaultModelName = "hive-default"
+// names roles, a hive names agents. The convention does not apply to Hive's
+// own lifecycle or a copy of it (Model.RunsHiveLifecycle): those grants
+// describe the fleet that already runs it, so only a grant with a dispatch
+// block of its own is dispatched.
 
 // DispatchTarget is one state in which the hive hands an item to a profile.
 type DispatchTarget struct {
@@ -113,15 +111,12 @@ func producesChange(produces []string) bool {
 func (c *compiler) dispatch() {
 	m := c.m
 	c.p.Agents = append([]AgentGrant(nil), m.Spec.Agents...)
-	if m.Metadata.Name == hiveDefaultModelName || len(m.Spec.Agents) == 0 {
-		return
-	}
 	gates := map[string]Gate{}
 	for _, g := range m.Spec.Gates {
 		gates[g.ID] = g
 	}
 	for _, a := range m.Spec.Agents {
-		if len(a.States) == 0 {
+		if len(a.States) == 0 || (c.p.HiveLifecycle && a.Dispatch == nil) {
 			continue
 		}
 		grantStates := map[string]bool{}
