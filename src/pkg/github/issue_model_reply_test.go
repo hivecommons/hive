@@ -219,6 +219,9 @@ func TestRecordOperatorIssueModelReplyRefusesUnparkedIssue(t *testing.T) {
 // nothing.
 func TestRecordOperatorPRModelReply(t *testing.T) {
 	pr := modelParkedIssue(8)
+	// The wire fixture carries no state, and the recorder refuses anything
+	// not open before it writes; say the PR is open the way GitHub would.
+	pr.State = "open"
 	pr.PullRequest = &unparkWirePRLink{URL: "https://example.test/pulls/8"}
 	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{pr}, nil)
 	c := newTestClient(t, server, "org", []string{"repo"})

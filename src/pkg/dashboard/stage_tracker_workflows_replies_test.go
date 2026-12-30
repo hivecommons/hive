@@ -174,7 +174,7 @@ assert.deepStrictEqual(stageTrackerWorkflowReplies(issue, workflows), ['approve 
 assert.deepStrictEqual(stageTrackerWorkflowReplies({ repo: 'cncf/techdocs', kind: 'issue', stage: 10 }, workflows), [], 'no replies at this state');
 assert.deepStrictEqual(stageTrackerWorkflowReplies({ repo: 'cncf/plain', kind: 'issue', stage: 45 }, workflows), [], 'hive-default offers none');
 assert.deepStrictEqual(stageTrackerWorkflowReplies({ repo: 'cncf/other', kind: 'issue', stage: 45 }, workflows), [], 'unbound');
-assert.deepStrictEqual(stageTrackerWorkflowReplies({ repo: 'cncf/techdocs', kind: 'pr', stage: 45 }, workflows), ['approve analysis', 'revise'], 'PR rows take the model verbs too (hivecommons/hive#28667)');
+assert.deepStrictEqual(stageTrackerWorkflowReplies({ repo: 'cncf/techdocs', kind: 'pr', stage: 45 }, workflows), ['approve analysis', 'revise', 'decide'], 'PR rows take the model verbs too (hivecommons/hive#28667)');
 assert.deepStrictEqual(stageTrackerWorkflowReplies({ repo: 'cncf/techdocs', kind: 'issue', stage: 45, via_pr: true }, workflows), [], 'an issue drawn through its covering PR settles on the row that leads it');
 assert.deepStrictEqual(stageTrackerWorkflowReplies(issue, null), []);
 
@@ -183,6 +183,9 @@ const plain = stageTrackerHumanGateVerbs(reasons, issue);
 assert.deepStrictEqual(plain.map(v => v.id), ['decide:delegate', 'gate:decide'], 'no model verbs → unchanged');
 const verbs = stageTrackerHumanGateVerbs(reasons, issue, stageTrackerWorkflowReplies(issue, workflows));
 assert.deepStrictEqual(verbs.map(v => v.id), ['decide:delegate', 'gate:decide', 'wf:approve analysis', 'wf:revise'], 'model verbs follow the built-ins; "decide" collides with Decide… and is dropped');
+const prItem = { repo: 'cncf/techdocs', kind: 'pr', stage: 45 };
+const prVerbs = stageTrackerHumanGateVerbs(reasons, prItem, stageTrackerWorkflowReplies(prItem, workflows));
+assert.deepStrictEqual(prVerbs.map(v => v.id), ['decide:approve', 'decide:delegate', 'gate:decide', 'wf:approve analysis', 'wf:revise'], 'a PR row offers the model verbs beside the built-in PR verbs; "decide" still collides with Decide… and is dropped');
 assert.strictEqual(verbs[2].label, 'Approve analysis');
 assert.ok(verbs[2].posts.includes('/hive approve analysis'), verbs[2].posts);
 assert.strictEqual(verbs[3].model, true);
