@@ -109,14 +109,14 @@ func runCVESweep(t *testing.T, args ...string) (string, int) {
 func TestCVESweepReportsEveryKind(t *testing.T) {
 	soon := time.Now().UTC().AddDate(0, 0, 3).Format(time.DateOnly)
 	dir := gitCheckout(t, map[string]string{
-		"go.mod":             "module example.com/m\n\ngo 1.24\n\nrequire (\n\texample.org/bad v1.0.0\n\texample.org/side v2.0.0 // indirect\n)\n",
-		"package-lock.json":  `{"packages":{"":{},"node_modules/left":{"version":"1.2.3","dev":true}}}`,
-		"Cargo.lock":         "[[package]]\nname = \"crab\"\nversion = \"0.1.0\"\nsource = \"registry+https://x\"\n",
-		"uv.lock":            "[[package]]\nname = \"snake\"\nversion = \"3.0\"\nsource = { registry = \"https://pypi.org/simple\" }\n",
-		"sub/pyproject.toml": "[project]\ndependencies = [\"x>1\"]\n",
-		"Dockerfile":         "FROM alpine:3.1 AS base\nFROM base\nRUN base=\"https://dl.example.net/tool\"; \\\n    curl -fsSL \"$base\" -o /t\n",
-		"vendor/a/a.go":      "package a\n",
-		"osv-scanner.toml":   "[[IgnoredVulns]]\nid = \"GHSA-aaaa-bbbb-cccc\"\nignoreUntil = " + soon + "\nreason = \"x\"\n",
+		"go.mod":            "module example.com/m\n\ngo 1.24\n\nrequire (\n\texample.org/bad v1.0.0\n\texample.org/side v2.0.0 // indirect\n)\n",
+		"package-lock.json": `{"packages":{"":{},"node_modules/left":{"version":"1.2.3","dev":true}}}`,
+		"Cargo.lock":        "[[package]]\nname = \"crab\"\nversion = \"0.1.0\"\nsource = \"registry+https://x\"\n",
+		"uv.lock":           "[[package]]\nname = \"snake\"\nversion = \"3.0\"\nsource = { registry = \"https://pypi.org/simple\" }\n",
+		"sub/Gemfile":       "gem 'x'\n",
+		"Dockerfile":        "FROM alpine:3.1 AS base\nFROM base\nRUN base=\"https://dl.example.net/tool\"; \\\n    curl -fsSL \"$base\" -o /t\n",
+		"vendor/a/a.go":     "package a\n",
+		"osv-scanner.toml":  "[[IgnoredVulns]]\nid = \"GHSA-aaaa-bbbb-cccc\"\nignoreUntil = " + soon + "\nreason = \"x\"\n",
 		".github/workflows/ci.yml": "jobs:\n  a:\n    steps:\n" +
 			"      - uses: actions/checkout@0123456789012345678901234567890123456789 # v4.1.0\n" +
 			"      - uses: acme/thing@main\n",
@@ -173,7 +173,7 @@ func TestCVESweepReportsEveryKind(t *testing.T) {
 		"IMAGE Dockerfile:1 alpine:3.1",
 		"DOWNLOAD Dockerfile:3 https://dl.example.net/tool",
 		"VENDORED vendor 1 files",
-		"UNLOCKED sub/pyproject.toml dependencies and no lockfile",
+		"UNLOCKED sub/Gemfile dependencies and no lockfile",
 		"UNLOCKED .github/workflows/ci.yml:5 action acme/thing@main names no release",
 		"EXCEPTION osv-scanner.toml 1 expire " + soon + " EXPIRES IN",
 		"SCANNER none",
