@@ -37,7 +37,7 @@ func TestBuildExitsFlow(t *testing.T) {
 	want := map[string]float64{
 		"Issues > Open > Neither > Duplicate":                                     1, // 3
 		"Issues > PR in progress > Neither > Duplicate":                           1, // 15
-		"Issues > CI > A worker gave up first > Not planned":                      1, // 4
+		"Issues > Review > A worker gave up first > Not planned":                  1, // 4
 		"Issues > Open > Neither > Replaced by something else":                    1, // 5
 		"Pull requests > Review > Neither > No reason on record":                  1,
 		"Pull requests > CI > The hive took it over > Replaced by something else": 1,
