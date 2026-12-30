@@ -8,6 +8,8 @@
     "cline": "3.0.77"
   },
   "overrides": {
-    "cross-spawn": "^7.1.2"
+    "cross-spawn": "^7.1.2",
+    "node-forge": "^1.6.0",
+    "@opentelemetry/core": "^2.8.0"
   }
 }
