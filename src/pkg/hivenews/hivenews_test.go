@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -172,6 +173,23 @@ func TestFrontPageIsNamedNews(t *testing.T) {
 				t.Fatalf("front page has %q", s.Headline)
 			}
 		}
+	}
+}
+
+// A day of nothing but releases still gets its edition, but a list of
+// version numbers never opens the page: no lead, no highlights.
+func TestFrontPageEmptyOnAReleaseOnlyDay(t *testing.T) {
+	in := sample()
+	in.Items = nil
+	for n := 100; n < 110; n++ {
+		in.Items = append(in.Items, item("acme/app", n, StateMerged, "release: v1.0."+strconv.Itoa(n-99)))
+	}
+	e := Build(in)
+	if e.Lead != "" || len(e.Highlights) != 0 {
+		t.Fatalf("front page = %q %v, want neither", e.Lead, e.Highlights)
+	}
+	if !slices.ContainsFunc(e.Stories, func(s Story) bool { return s.Theme == ThemeRelease }) {
+		t.Fatal("the release stories are still told in their section")
 	}
 }
 

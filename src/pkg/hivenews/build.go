@@ -421,7 +421,9 @@ func (e *Edition) frontPage() {
 	}
 	fit := slices.DeleteFunc(slices.Clone(e.Stories), func(s Story) bool { return s.rest || s.Theme == ThemeRelease })
 	if len(fit) == 0 {
-		fit = e.Stories
+		// A day of nothing but releases and rest has no story worth
+		// opening the page with; the sections below still list them.
+		return
 	}
 	e.Lead = fit[0].ID
 	used := map[string]int{}

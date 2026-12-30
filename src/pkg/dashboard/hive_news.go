@@ -153,8 +153,12 @@ func collectHiveNews(ctx context.Context, s *Server, start, end time.Time, withO
 		item := hivenews.Item{Repo: it.Repo, Number: it.Number, Title: it.Title, URL: it.URL, Labels: it.Labels}
 		switch {
 		case it.Kind == "pr" && it.UpdatedAt != nil && !it.UpdatedAt.Before(start) && !s.isTrainPullRequest(it.Repo, it.Number):
+			// An open pull request says what is open now, so its update
+			// time may pass end (publisher.go's lateAfter).
 			item.State, item.At = hivenews.StateOpen, *it.UpdatedAt
-		case it.Kind == "issue" && it.CreatedAt != nil && !it.CreatedAt.Before(start):
+		case it.Kind == "issue" && it.CreatedAt != nil && !it.CreatedAt.Before(start) && it.CreatedAt.Before(end):
+			// A reported issue is an event of the window, like a merge:
+			// one created after end belongs to the next edition.
 			item.State, item.At = hivenews.StateReported, *it.CreatedAt
 		default:
 			continue

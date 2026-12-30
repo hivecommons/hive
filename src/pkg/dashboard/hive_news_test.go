@@ -27,12 +27,14 @@ func hiveNewsFixture(t *testing.T, end time.Time) *Server {
 	s.deps = testDeps(t)
 	s.status = &StatusPayload{Repos: []FrontendRepo{{Name: "repo1", Full: "myorg/repo1"}, {Name: "repo2", Full: "myorg/repo2"}, {Name: "quiet", Full: "myorg/quiet"}}}
 	in, before := end.Add(-time.Hour), end.Add(-30*time.Hour)
+	after := end.Add(time.Hour)
 	s.stageTrackerBuildFn = func(*StatusPayload, *stagelabels.Store, time.Time) StageTrackerResponse {
 		return StageTrackerResponse{Items: []StageTrackerItem{
 			{Repo: "myorg/repo1", Number: 10, Kind: "pr", Title: "✨ Dark theme", UpdatedAt: &in},
 			{Repo: "myorg/repo1", Number: 11, Kind: "pr", Title: "✨ Not touched today", UpdatedAt: &before},
 			{Repo: "myorg/repo2", Number: 12, Kind: "issue", Title: "Secret plan", Labels: []string{"kind/bug"}, CreatedAt: &in},
 			{Repo: "myorg/repo2", Number: 13, Kind: "issue", Title: "Old report", CreatedAt: &before, UpdatedAt: &in},
+			{Repo: "myorg/repo2", Number: 14, Kind: "issue", Title: "Next day's plan", CreatedAt: &after},
 		}}
 	}
 	for _, e := range []MergedLedgerEntry{
@@ -83,6 +85,8 @@ func TestHiveNewsPublishesFromTheHivesRecords(t *testing.T) {
 		t.Fatalf("no edition served: %d", code)
 	}
 	e := news.Edition
+	// Issue 14 was created after the window's end, so it waits for the next
+	// edition instead of being told on two consecutive days.
 	if want := (hivenews.Counts{Merged: 2, Open: 1, Reported: 1}); e.Counts != want || e.GeneratedFrom != 4 {
 		t.Fatalf("counts = %+v from %d items, want %+v from 4", e.Counts, e.GeneratedFrom, want)
 	}
