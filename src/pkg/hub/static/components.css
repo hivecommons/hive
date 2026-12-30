@@ -785,6 +785,144 @@ a.nav-chip:active,
   }
 }
 
+/* ===== dialogs =====
+ * One type recipe for every dialog and Settings tab, whichever panel class
+ * draws it. A dialog uses .config-title or .hive-dialog-title for its title
+ * and .config-close for its close control, and sets no font size of its own.
+ */
+:is(.config-modal, .hive-dialog, .nous-config-dialog, .acmm-dialog, .gh-auth-modal, .gh-setup-modal, .skin-coach-panel) {
+  font-family: var(--font-ui);
+  font-size: var(--fs-base);
+}
+:is(.config-title, .hive-dialog-title),
+:is(.gh-auth-modal, .gh-setup-modal) > h3 {
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+  letter-spacing: normal;
+  line-height: var(--lh-tight);
+  text-transform: none;
+}
+/* Two classes, so a panel's own h2 margin cannot push the title off centre. */
+.config-title,
+.config-header .config-title { margin: 0; }
+.config-close {
+  background: none;
+  border: none;
+  border-radius: var(--r-sm);
+  color: var(--text-muted);
+  cursor: pointer;
+  flex: 0 0 auto;
+  font-family: var(--font-ui);
+  font-size: var(--fs-2xl);
+  line-height: 1;
+  padding: var(--sp-2) var(--sp-4);
+}
+.config-close:hover { background: var(--line-strong); color: var(--text); }
+.config-close:focus-visible { outline: var(--sp-1) solid var(--accent); outline-offset: var(--line-width); }
+:is(.config-modal, .hive-dialog, .nous-config-dialog, .acmm-dialog, .skin-coach-panel) h3:not(.hive-dialog-title) {
+  color: var(--text);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
+}
+:is(.config-modal, .nous-config-dialog, .acmm-dialog) h4:not(.section-label) {
+  color: var(--text);
+  font-size: var(--fs-base);
+  font-weight: var(--fw-bold);
+}
+.hive-dialog-body,
+:is(.gh-auth-modal, .gh-setup-modal) p { font-size: var(--fs-base); }
+/* Help under a field reads as help: smaller and quieter than the value. The
+ * same recipe covers the per-family note classes so a dialog's help text has
+ * one size; only severity variants (warn/error) set a colour of their own. */
+:is(.config-modal, .hive-dialog, .nous-config-dialog, .acmm-dialog, .gh-auth-modal, .gh-setup-modal, .skin-coach-panel) :is(.config-help, .muted-xs, .muted-note, .dialog-note, .advisor-note, .qa-note, .am-trusted-authors-note, .cmp-note, .cmp-framework-desc, .claims-ttl-note, .nous-exp-dialog-help, .nous-lab-chips-note, .nous-lab-trust-note, .ws-wavefront-help) {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+/* Form controls do not inherit the page font on their own. One element of
+ * specificity: enough to beat the page reset, and any class recipe still wins. */
+:where(.config-modal, .hive-dialog, .nous-config-dialog, .acmm-dialog, .gh-auth-modal, .gh-setup-modal, .skin-coach-panel) :is(input, select, textarea, button) { font-family: inherit; }
+:where(.config-modal, .hive-dialog, .nous-config-dialog, .acmm-dialog, .gh-auth-modal, .gh-setup-modal, .skin-coach-panel) :is(select, textarea, input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]))) {
+  background: var(--surface-2);
+  border: var(--line-width) solid var(--line-strong);
+  border-radius: var(--r);
+  color: var(--text);
+  font-size: var(--fs-base);
+  padding: var(--sp-3) var(--sp-4);
+}
+:where(.config-modal, .hive-dialog, .nous-config-dialog) fieldset {
+  border: var(--line-width) solid var(--line-subtle);
+  border-radius: var(--r);
+  margin-bottom: var(--sp-5);
+  padding: var(--sp-4) var(--sp-5);
+}
+/* One field-label recipe: the small capitals `.config-field label` had, the
+ * most used of the 22 measured label variants. A label that names a control
+ * carries no size, case or colour of its own. Checkbox and radio labels keep
+ * their sentence-case row look and are excluded; notes inside a label reset
+ * the case (`.settings-yaml-hint`, `.nous-lab-h3-note` already do). */
+:is(.config-field label, .hive-dialog-label, .nous-config-section label:not(.nous-config-check), .nous-new-exp label, .advisor-set-label, .qa-schedule-label, .faq-filter-label, .skin-coach-tweak label) {
+  color: var(--text-muted);
+  display: block;
+  font-size: var(--fs-xs);
+  letter-spacing: var(--tracking-eyebrow);
+  margin-bottom: var(--sp-2);
+  text-transform: uppercase;
+}
+/* One badge shape: pill, --fs-xs, semibold. Colour variants (ok/warn, role
+ * tints) only set colour; the shape never comes back per family. */
+:is(.skills-badge, .role-badge, .hub-exc-badge, .clanker-grant-chip, .ev-repo-chip, .acmm-hive-use, .acmm-recommend, .tag-chip) {
+  border-radius: var(--r-pill);
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-3);
+  white-space: nowrap;
+}
+/* One table recipe for dialog tables: cells never below --fs-sm, quiet
+ * small-capital headers with a hairline under them. Edge padding overrides
+ * (first/last column flush) stay per table. */
+:is(.qa-table, .cmp-table, .ev-grant-table, .advisor-set-table) {
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+  width: 100%;
+}
+:is(.qa-table, .cmp-table, .ev-grant-table, .advisor-set-table) th {
+  border-bottom: var(--line-width) solid var(--line-subtle);
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: var(--tracking-eyebrow);
+  padding: var(--sp-2) var(--sp-3);
+  text-align: left;
+  text-transform: uppercase;
+}
+:is(.qa-table, .cmp-table, .ev-grant-table, .advisor-set-table) td {
+  border-bottom: var(--line-width) solid var(--line-subtle);
+  padding: var(--sp-2) var(--sp-3);
+  vertical-align: top;
+}
+/* One what/why callout for the top of a Settings tab: the accent-tinted box
+ * the per-family inline styles drew, in tokens. `-plain` swaps the tint for
+ * the neutral surface; everything else is the same box. */
+.config-callout {
+  background: color-mix(in srgb, var(--accent) var(--component-tint-soft), transparent);
+  border: var(--line-width) solid color-mix(in srgb, var(--accent) var(--component-border), transparent);
+  border-radius: var(--r);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+  margin-bottom: var(--sp-6);
+  padding: var(--sp-4) var(--sp-5);
+}
+.config-callout-plain {
+  background: var(--surface);
+  border-color: var(--border);
+}
+
 /* ===== utilities ===== */
 /* ===== dialogs =====
  * One type recipe for every dialog and Settings tab, whichever panel class
@@ -860,6 +998,15 @@ a.nav-chip:active,
   padding: var(--sp-4) var(--sp-5);
 }
 
+/* Eyebrow: the design system's tracked small-capital heading role, for the
+ * repeated inline "section kicker" markup in dialog templates. */
+.eyebrow {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+  letter-spacing: var(--tracking-eyebrow);
+  text-transform: uppercase;
+}
 .fs-2xs { font-size: var(--fs-2xs); }
 .fs-xs { font-size: var(--fs-xs); }
 .fs-sm { font-size: var(--fs-sm); }

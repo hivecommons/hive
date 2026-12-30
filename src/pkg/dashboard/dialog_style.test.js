@@ -11,7 +11,7 @@ const src = path.join(__dirname, 'static-src');
 const read = dir => fs.readdirSync(path.join(src, dir)).map(name => [dir + '/' + name, fs.readFileSync(path.join(src, dir, name), 'utf8')]);
 const markup = [...read('js'), ...read('html')];
 const css = read('css');
-const recipe = fs.readFileSync(path.join(__dirname, 'static/components.css'), 'utf8').split('/* ===== dialogs =====')[1];
+const recipe = fs.readFileSync(path.join(__dirname, 'static/components.css'), 'utf8').split('/* ===== dialogs =====')[1].split('/* ===== utilities =====')[0];
 
 test('the recipe holds the one title and the one close control', () => {
   assert.match(recipe, /:is\(\.config-title, \.hive-dialog-title\)[^{]*\{[^}]*font-size: var\(--fs-lg\)/);
@@ -75,6 +75,25 @@ test('the recipe holds the one field label, badge shape and table sizes', () => 
   assert.match(recipe, /:is\(\.skills-badge,[^{]*\)[^{]*\{[^}]*border-radius: var\(--r-pill\)/s);
   assert.match(recipe, /:is\(\.qa-table,[^{]*\) th \{[^}]*font-size: var\(--fs-xs\)/s);
   assert.match(recipe, /:is\(\.qa-table,[^{]*\) \{[^}]*font-size: var\(--fs-sm\)/s);
+});
+
+test('the what/why callout on a Settings tab is the shared recipe', () => {
+  // The Settings templates reference the class; without a rule in the
+  // dialogs recipe the tinted box renders as plain body text.
+  assert.match(recipe, /\.config-callout \{[^}]*font-size: var\(--fs-sm\)/s);
+  assert.match(recipe, /\.config-callout \{[^}]*background:[^}]*var\(--accent\)/s);
+  assert.match(recipe, /\.config-callout-plain \{[^}]*background: var\(--surface\)/s);
+  let used = 0;
+  for (const [, text] of markup) used += (text.match(/class="[^"]*\bconfig-callout\b/g) || []).length;
+  assert.ok(used > 0, 'no Settings tab uses the callout any more');
+});
+
+test('no stylesheet part re-declares the callout box', () => {
+  for (const [name, text] of css) {
+    for (const [rule, selector] of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      assert.ok(!/\.config-callout(-plain)?\s*(,|$)/.test(selector.trim()), name + ': ' + rule.trim().slice(0, 120));
+    }
+  }
 });
 
 test('no stylesheet part sizes a field label, badge or dialog table again', () => {

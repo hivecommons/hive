@@ -785,7 +785,6 @@ a.nav-chip:active,
   }
 }
 
-/* ===== utilities ===== */
 /* ===== dialogs =====
  * One type recipe for every dialog and Settings tab, whichever panel class
  * draws it. A dialog uses .config-title or .hive-dialog-title for its title
@@ -800,7 +799,7 @@ a.nav-chip:active,
   color: var(--text);
   font-family: var(--font-ui);
   font-size: var(--fs-lg);
-  font-weight: 700;
+  font-weight: var(--fw-bold);
   letter-spacing: normal;
   line-height: var(--lh-tight);
   text-transform: none;
@@ -828,12 +827,12 @@ a.nav-chip:active,
 :is(.config-modal, .hive-dialog, .nous-config-dialog, .acmm-dialog, .skin-coach-panel) h3:not(.hive-dialog-title, .nous-reset-section h3) {
   color: var(--text);
   font-size: var(--fs-md);
-  font-weight: 700;
+  font-weight: var(--fw-bold);
 }
 :is(.config-modal, .nous-config-dialog, .acmm-dialog) h4:not(.section-label, .extension-section h4) {
   color: var(--text);
   font-size: var(--fs-base);
-  font-weight: 700;
+  font-weight: var(--fw-bold);
 }
 .hive-dialog-body,
 :is(.gh-auth-modal, .gh-setup-modal) p { font-size: var(--fs-base); }
@@ -881,7 +880,7 @@ a.nav-chip:active,
   display: inline-flex;
   align-items: center;
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   gap: var(--sp-1);
   padding: var(--sp-1) var(--sp-3);
   white-space: nowrap;
@@ -898,7 +897,7 @@ a.nav-chip:active,
   border-bottom: var(--line-width) solid var(--line-subtle);
   color: var(--text-muted);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   letter-spacing: var(--tracking-eyebrow);
   padding: var(--sp-2) var(--sp-3);
   text-align: left;
@@ -909,13 +908,31 @@ a.nav-chip:active,
   padding: var(--sp-2) var(--sp-3);
   vertical-align: top;
 }
+/* One what/why callout for the top of a Settings tab: the accent-tinted box
+ * the per-family inline styles drew, in tokens. `-plain` swaps the tint for
+ * the neutral surface; everything else is the same box. */
+.config-callout {
+  background: color-mix(in srgb, var(--accent) var(--component-tint-soft), transparent);
+  border: var(--line-width) solid color-mix(in srgb, var(--accent) var(--component-border), transparent);
+  border-radius: var(--r);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+  margin-bottom: var(--sp-6);
+  padding: var(--sp-4) var(--sp-5);
+}
+.config-callout-plain {
+  background: var(--surface);
+  border-color: var(--border);
+}
 
+/* ===== utilities ===== */
 /* Eyebrow: the design system's tracked small-capital heading role, for the
  * repeated inline "section kicker" markup in dialog templates. */
 .eyebrow {
   color: var(--text-muted);
   font-size: var(--fs-xs);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
   letter-spacing: var(--tracking-eyebrow);
   text-transform: uppercase;
 }

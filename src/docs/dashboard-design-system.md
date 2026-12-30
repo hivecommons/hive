@@ -303,8 +303,11 @@ Use these only for recurring token-only one-liners; component recipes remain pre
 
 ### Dialogs: one title, one close control, one type scale
 
-The dialog recipe is in `components.css` under "dialogs". A new dialog uses it
-and sets no font size, colour or close button of its own.
+The dialog type recipe (title, headings, labels, tables, badges, help) is in
+`components.css` under "dialogs"; the input and button rows live in
+`recipes-utilities.css` (input system) and `config-dialog.css`
+(`.hive-dialog-buttons`). A new dialog uses these recipes and sets no font
+size, colour or close button of its own.
 
 | Part | Class | Type |
 | --- | --- | --- |
@@ -313,7 +316,7 @@ and sets no font size, colour or close button of its own.
 | Section heading | `h3` | `--fs-md`, 700, `--text` |
 | Heading below it | `h4` | `--fs-base`, 700, `--text` |
 | Body text | `.hive-dialog-body`, `p` | `--fs-base` |
-| Field label | `.config-field label`, `.hive-dialog-label`, `.nous-config-section label`, `.advisor-set-label`, `.qa-schedule-label`, `.faq-filter-label`, `.skin-coach-tweak label` | `--fs-xs`, muted, small capitals (`--tracking-eyebrow`); checkbox labels excluded |
+| Field label | `.config-field label`, `.hive-dialog-label`, `.nous-config-section label`, `.nous-new-exp label`, `.advisor-set-label`, `.qa-schedule-label`, `.faq-filter-label`, `.skin-coach-tweak label` | `--fs-xs`, muted, small capitals (`--tracking-eyebrow`); checkbox labels excluded |
 | Input, dropdown | `.config-field input/select/textarea`, `.hive-dialog-input`, `.field-input`, `.nous-config-section` inputs | `--fs-base` on `--bg-soft`/`--line`, `--radius`, amber focus ring |
 | Table cells | `.qa-table`, `.cmp-table`, `.ev-grant-table`, `.advisor-set-table` `td` | `--fs-sm`, `--sp-2`/`--sp-3`, hairline under |
 | Table headers | same tables' `th` | `--fs-xs`, muted, small capitals |
@@ -323,8 +326,9 @@ and sets no font size, colour or close button of its own.
 
 Two utilities carry the remaining repeated dialog markup: `.eyebrow` (the
 type-role eyebrow above) for section kickers, and `.config-callout`
-(`-plain` for the neutral box) for the tinted what/why note at the top of a
-Settings tab. A long YAML key inside a field label wraps
+(`-plain` for the neutral box), defined in the same "dialogs" section of
+`components.css`, for the tinted what/why note at the top of a Settings tab.
+A long YAML key inside a field label wraps
 (`.settings-yaml-hint code { overflow-wrap: anywhere }`) instead of running
 over the column next to it.
 
