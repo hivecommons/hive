@@ -24,9 +24,44 @@ import (
 // temp dir so the in-memory ring is the only record.
 func useRingSupersessionAudit(t *testing.T) {
 	t.Helper()
-	orig := reviewQueueSupersessionAuditPath
-	reviewQueueSupersessionAuditPath = filepath.Join(t.TempDir(), "audit.jsonl")
-	t.Cleanup(func() { reviewQueueSupersessionAuditPath = orig })
+	restore := setReviewQueueSupersessionAuditPathForTest(filepath.Join(t.TempDir(), "audit.jsonl"))
+	t.Cleanup(restore)
+}
+
+// The supersession audit path is a package-level test seam, and background
+// goroutines keep reading it after their own test returns: the board build
+// armed by buildStageTrackerBoardSoon reads it through supersessionAuditEntries
+// after its test has finished, so a later test redirecting the seam raced it
+// under the shuffled -race suite (run 52722682994,
+// TestStageTrackerLinkedPRProgressRowsAndEvents). Redirecting the seam must be
+// safe against those lingering readers.
+func TestSupersessionAuditPathRedirectIsSafeForBackgroundReaders(t *testing.T) {
+	dir := t.TempDir()
+	restore := setReviewQueueSupersessionAuditPathForTest(filepath.Join(dir, "audit.jsonl"))
+	defer restore()
+
+	s := &Server{audit: &AuditLog{}}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			s.supersessionAuditEntries(time.Now().UTC())
+		}
+	}()
+	// Flip the seam while the background reader runs: against an unguarded
+	// var the race detector flags the read in supersessionAuditEntries
+	// versus this write.
+	for i := 0; i < 100; i++ {
+		setReviewQueueSupersessionAuditPathForTest(filepath.Join(dir, "audit.jsonl"))
+	}
+	close(stop)
+	<-done
 }
 
 func supersessionGraceDetail(repo string, pr int, issue string, closer int) string {

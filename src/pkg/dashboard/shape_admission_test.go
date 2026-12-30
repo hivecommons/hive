@@ -15,10 +15,16 @@ import (
 // adds only a _test.go file and a src/docs/ entry, nothing the walker
 // counts). Re-pin to the current merge base whenever the base grows, so the
 // constants, the tree and the PR's verification evidence always agree.
+//
+// baselineRootGoFiles was bumped 1,036 → 1,037 for metrics_forgestate.go
+// (#28531, rendered on /metrics by #28532): the /metrics writer functions
+// (metrics_stage_engine.go, metrics_admin_mcp.go, …) all live in the package
+// root, and this one follows that precedent — an intentional, review-visible
+// bump rather than a subpackage move.
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3249
-	baselineRootGoFiles   = 1036
+	baselineRootGoFiles   = 1037
 )
 
 // packageShape is what the walker measures for one package directory.
