@@ -1193,7 +1193,7 @@
     async function inboxDismissSelected() {
       const items = Array.from(_inboxSelected).map(k => { const i = k.indexOf('/'); return { source: k.slice(0, i), item_id: k.slice(i + 1) }; });
       if (!items.length) return;
-      if (!(await hiveConfirm('Mark ' + items.length + ' item' + (items.length === 1 ? '' : 's') + ' as Knowledge only? They stay searchable as facts; no RFC or dibs idea is created.', 'Knowledge only'))) return;
+      if (!(await hiveConfirm({ title: 'Keep ' + (items.length === 1 ? 'this item' : 'these ' + items.length + ' items') + ' as Knowledge only?', message: 'You and your agents can still search for ' + (items.length === 1 ? 'it' : 'them') + '. Hive does not turn ' + (items.length === 1 ? 'it' : 'them') + ' into a proposal or an idea.', confirmLabel: 'Keep as Knowledge', danger: false }))) return;
       try { const d = await inboxPostDismiss(items, false); _inboxSelected.clear(); if (d && d.waiting_transcript) showToast(d.waiting_transcript + ' item' + (d.waiting_transcript === 1 ? '' : 's') + ' will be kept once transcribed', 'success'); await fetchInbox(); }
       catch (e) { showToast('Dismiss failed: ' + e.message, 'error'); }
     }

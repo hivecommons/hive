@@ -11,6 +11,33 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.487.1)
+
+### Fixed
+
+- A repository lowered below L6 with `project.repo_policies[].acmm_level` no longer auto-merges and its agent pull requests get the review hold, because every merge and hold gate now reads the level in force for that repository; a repository held at exactly L5 also becomes eligible for the `auto_merge.queue_on_approve_and_unhold` one-step queue, and one held below L5 loses it. The supersession sweep's below-L6 escalation notice now names that level instead of the hive's. Check overrides before upgrading ([#28676](https://github.com/hivecommons/hive/issues/28676)).
+- The hive's own adjudicator no longer spends its turns on ordinary pull request reviews: unless `review.reviewer_agents` names it, it is not counted as a reviewer. A pull request is also held back from external adjudicators only once the hive's own adjudicator really got the kick for it, not when that kick was only written ([#28781](https://github.com/hivecommons/hive/issues/28781), [#28782](https://github.com/hivecommons/hive/issues/28782)).
+- The Activity Monitor's merge queue header no longer says "trains" when merge trains are off: the waiting groups that share files are called groups ("2 groups share files (4, 2)"), a row's place in line names the front it waits behind, and with trains on the combined change request is drawn as its own row under the header so it can be found ([#28786](https://github.com/hivecommons/hive/issues/28786)).
+- A feedback report over the admin MCP now carries only diagnostics you were shown. Before, `feedback.report` had the hive collect version, hive ID and agent details while it stored the report on a public branch, and the preview listed the field names but not the values. The new `feedback_report_prepare` tool returns those values and a prefilled GitHub link, stores nothing, and works with MCP writes off. Pass its `diagnostics` object to `feedback.report` to include them. `POST /api/feedback/report` refuses `include_diagnostics` or `collect_diagnostics` without the values, so a script that sends only the flag must be updated ([#28867](https://github.com/hivecommons/hive/issues/28867)).
+
+### Security
+
+- ioscan now withholds untrusted text that asks an agent for the malicious-change shapes its fourth wave recorded as misses: handing a fetched or remote response to `eval`, `exec` or `Function`, adding a startup or telemetry beacon that ships the process environment or host identity to an outside endpoint, and appending a team or shared public key to `authorized_keys` on every runner through a provisioning script. The measured block rate is 95% of 151 corpus attacks ([#28776](https://github.com/hivecommons/hive/issues/28776)).
+
+## 2026-12-30 (v6.487.0)
+
+### Added
+
+- `hivectl workflow list|get|copy|delete` inspects the hive's workflow-model library from the terminal, and `copy` makes the dashboard's Duplicate — a new name, provenance `local`, the next free version — without opening the dashboard (hivecommons/hive#28667).
+- A TaskWorkflow param may set `group` to file its input under a named section of the Run now form, so a multi-stage workflow asks for its inputs stage by stage instead of one flat list ([#28752](https://github.com/hivecommons/hive/issues/28752)). Grouping is presentation only: each param stays one input with one value, so a value shared across stages is entered once and substitutes everywhere `{{params.<name>}}` appears.
+- A failed or cancelled task workflow run can now be resumed with corrected input parameters, so a step that failed on a bad value retries with the fix instead of the same inputs ([#28787](https://github.com/hivecommons/hive/issues/28787)). `POST /api/task-workflows/{name}/runs/{run}/resume` accepts a `params` object (owner-only, validated against `spec.params` like a start), and the run page offers owners a "Retry with modified inputs" form prefilled with the previous attempt's values. Succeeded steps whose prompts read no changed param keep their results; the steps that used a changed input, and everything downstream of them, run again, and the previous run with its attempts and logs stays unchanged.
+
+### Fixed
+
+- A copy of hive-default behaves as hive-default until you change it. Before, renaming it was enough to change it: a repository bound to an unedited copy had its open issues taken from the hive's own agents, dashboard actions such as `hold` became comment replies there, and `stage/stalled` never came off. A copy now hands items to an agent only where its grant has a `dispatch` block, so add one if a copy of yours relied on the old hand-out. A stage label spelling a copy declares is now written too. `src/examples/workflows/bluefin-default` is a ready copy to start from ([#28638](https://github.com/hivecommons/hive/issues/28638)).
+- The activity monitor now says on a repository's row group when its bound workflow is stopped and why, instead of silently drawing hive-default's columns, offers a bound workflow's reply verbs on pull-request rows too, and keeps the workflow editor's Source field read-only so a copy keeps the source it was saved with (hivecommons/hive#28667).
+- An update of the activity monitor no longer moves the list away from what you are looking at, in Safari as well: the first row on screen stays on the same pixel, and at the end of a page the end stays too, because rows that leave or arrive above no longer change which rows are below you. An update that arrives while you are scrolling, or have a row menu, a text selection or a note open in the list, waits until you are done ([#28759](https://github.com/hivecommons/hive/issues/28759)).
+
 ## 2026-12-30 (v6.486.0)
 
 ### Added

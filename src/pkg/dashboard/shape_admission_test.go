@@ -70,10 +70,18 @@ import (
 // the board's own asking rows sits on the role-work claim store and the board
 // build. What needs neither, the record, the check and the track record, is in
 // pkg/adjudication.
+//
+// baselineRootGoFiles was bumped 1,038 → 1,039 for conn_timing.go
+// (#28863, refs #28839): the connection-level clock behind the request log's
+// queue_ms/accept_ms is plumbing for the root middleware chains that read it
+// (observeRequests in request_log.go, withServerTiming and the Start() hooks
+// in server.go), holds no Server state and exports nothing to a handler, so
+// it follows request_log.go's root middleware pattern rather than a
+// subpackage move.
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3281
-	baselineRootGoFiles   = 1040
+	baselineRootGoFiles   = 1041
 )
 
 // packageShape is what the walker measures for one package directory.

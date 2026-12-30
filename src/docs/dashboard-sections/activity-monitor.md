@@ -370,12 +370,13 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   *Merge queue · 2nd*, *Merge queue · testing in batch* (a member of the batch an open merge train pull request is testing now: `simple.fact` is `testing in batch`, from the row's `train_batch`, [#27656](https://github.com/hivecommons/hive/issues/27656)), *Merge queue · waiting its turn* (every refresh slot of the base is in use and the row has no place in a train of two or more;
   its hover adds where it stands among the pull requests waiting for the slot and for how long, *4th for the refresh slot on v6 · waiting 23h.*, from the row's `preparation.position` and `preparation.since`), *Soaking · 4m left*, *Merging*, *Merged*.
   A pull request row that still reads *Merge queue* alone is counted as `merge-queue-without-fact` in `consistency.by_rule`.
-  The base's line header counts everything that waits to merge on it, split into the trains its shared files form ([#28277](https://github.com/hivecommons/hive/issues/28277)): *Merge queue · 7 PRs waiting to merge · 3 of 6 refreshing · 2 trains (2, 2)*, its hover listing each train's shared files and the pull requests in no train.
+  The base's line header counts everything that waits to merge on it, split into the trains its shared files form ([#28277](https://github.com/hivecommons/hive/issues/28277)): *Merge queue · 7 PRs waiting to merge · 3 of 6 refreshing · 2 groups share files (2, 2)* with merge trains off — the groups are pull requests that share files and merge one after another, no combined branch exists — or *… · 2 trains (2, 2)* with them on ([#28786](https://github.com/hivecommons/hive/issues/28786)), its hover listing each group's or train's shared files and the pull requests in none.
+  With trains on and a batch under test the combined change request is drawn as a row of its own under the header, *Combined change request #90 · testing #7 + #8*, linked to the train pull request ([#28786](https://github.com/hivecommons/hive/issues/28786)).
   Where that payload is absent the header keeps the train's own form, counting the rows outside the train that wait for a slot on its base: *8 PRs · front #7 · 5 more waiting for a refresh slot*.
   What the server calls the row's fact (`simple.fact`: *draft*, *red*, *conflicts*, *fix owed*, *red, decision deferred*, *released to agents*, *owner must choose an option* and the like) is no longer on the chevron: the hover says it as a sentence (*A check is red.*, *The branch has conflicts.*, *A fix is owed.*, *Owner must choose an option.*)
   with the row's reason.
   *decided, still held: failure cooldown* reads *Actionable · hold*, with the reason in the hover.
-  A train member whose CI runs again reads *CI · 85/86*, and its hover says *2nd in its merge train.*
+  A train member whose CI runs again reads *CI · 85/86*, and its hover says *2nd in the merge queue, behind #6.* — the place stays, and names the front it waits behind ([#28786](https://github.com/hivecommons/hive/issues/28786)).
   When signals disagree the first of these wins: a conflict (*PR in progress*);
   the hive re-running a failed check (*CI · re-running a check*, even while the last reading of it is still red), unless a worker is on the row, the review asked for changes, the row is parked on a decision or a deferred fix, or the re-run is for another head, which read *PR in progress*;
   a red check or a fix owed (*PR in progress*);
@@ -530,9 +531,9 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   The tooltip says which.
   Under it, where the server knows, stands how long ago anything last happened on the row (the holder's last sign of life, the last push or the last progress): *2h ago*, or *active* for just now.
   Rows are sorted oldest first, with rows on hold at the end (starred rows come before both);
-  members of a merge train stay together under one *Merge train · 12 PRs · front #26031* line.
+  members of a merge train stay together under one *Merge queue · one at a time · 12 PRs · front #26031* line with trains off, *Merge train · …* with them on ([#28786](https://github.com/hivecommons/hive/issues/28786)).
   The places on their chevrons run from 1st to the count in that line, and the front is the row marked 1st.
-  A member whose CI runs again keeps its place, as it does in the train: its chevron reads *CI · 85/86* and its hover says *1st in its merge train.*;
+  A member whose CI runs again keeps its place, as it does in the train: its chevron reads *CI · 85/86* and its hover says *1st in the merge queue.*, and a member behind it *2nd in the merge queue, behind #6.* — the place stays and names the front it waits behind ([#28786](https://github.com/hivecommons/hive/issues/28786));
   one that merged, expired or is held is not counted and everyone behind it moves up.
 - **Issues fixed by one pull request** are a group, drawn like a merge train: one line for the pull request (*Pull request #26674 · fixes 10 issues*, then its title) with the one chevron strip, its age and its buttons, and a short line under it for each issue: star, repository, base, number and title.
   An issue's line carries a marker or buttons only for something of its own: its own hold, its own question, or a blocker the pull request does not share (`simple.own`).
@@ -2042,6 +2043,12 @@ The rest of the menu acts on that same item.
 For a closed issue that a pull request row only names, *Copy link* is the whole menu.
 Where the browser does not allow copying, the link opens in a small dialog to copy by hand.
 
+**Report this row…** is the last entry on every row of the board — a top-level row, a nested PR sub-row, a linked-issue badge — and never on an item the board only links to.
+It opens the dashboard's *Report an Issue* form (see [feedback.md](../feedback.md)) with the row's facts already filled in: the item (`owner/repo#N`, kind, title, link), its stage (the column name and the `stage/NNN` label), the sentence the row shows, the state and reason behind the chevron, the labels of the actions the menu offered (a disabled one with its reason), the head the lane last evaluated and the running build on that head — on the phone tier the offered actions include the sheet's own entries.
+Nothing is sent until you press **Submit** in that form; closing it sends nothing, and you can remove any fact before submitting.
+A private repository's own words stay out of the prefill: the row's `private` flag — stamped by the server from the same public set the hub activity digest trusts, on the nested sub-rows a menu can act on too — makes the title and the sentence each read *left out (private repository)* and also leaves out the reason token, the failing check names and the CI caption (all three can quote that repository's own check and workflow names), while the ref, stage, state, offered actions, head and the running build's state and counts stay, because they are the hive's own vocabulary.
+The person reporting adds what they expected the row to say, or to offer.
+
 The menu is positioned at the pointer, clamped to the viewport, uses `menu` / `menuitem` roles, moves focus with ↑ ↓ Home End, opens the *Decide…* group with → and closes it with ←, and closes on Esc, Tab, click-away, scroll or resize, returning focus to the row.
 Shift+right-click keeps the browser's own menu.
 Entries, each shown only when it applies: **Decide…** on a row waiting on a person — a PR wearing the *Needs human decision* pill at 085 on the Merge queue column (the primary case: e.g. two competing `dibs` PRs), an issue row whose one nested PR is parked there (the menu reads *Decide PR #458…* and acts on that PR, since the issue's own stage is only mirrored from it), or an issue parked at 045.
@@ -2106,7 +2113,8 @@ same permission as Hold, audited as `repo_item_accept_triage`, a no-op when alre
 **Mark needs-human…** (hidden once the chip is on;
 merger or owner role, applies `needs-human` and a marker comment through the review pipeline's send-to-human endpoint);
 **Open on GitHub**;
-**Copy link**.
+**Copy link**;
+**Report this row…** (opens the *Report an Issue* form with the row's facts filled in — see above).
 
 Entries you may not use are greyed with the reason in their tooltip, never hidden.
 Confirmation and free-text input use the dashboard's own dialogs — no browser prompts.
@@ -2522,7 +2530,7 @@ webhook-named passes run sooner, which the tooltip says.
 
 The menu exposes the action the row is asking a person to take ([#15078](https://github.com/hivecommons/hive/issues/15078)).
 Whenever a row — an issue row whose one nested PR is parked, or a PR sub-row — is in a state that asks a person for something, the ⋯ menu **leads** with the matching action(s), taken straight from the payload's `decision_needed.options`, each with its consequence as the hint;
-the generic entries (*Decide…*, *Hold*, *Refresh from GitHub*, *Mark needs-human…*, *Open on GitHub*, *Copy link*) follow under a separator, and the needs-human popover shows the same options with the consequence under each button (`ham-decision-consequences`).
+the generic entries (*Decide…*, *Hold*, *Refresh from GitHub*, *Mark needs-human…*, *Open on GitHub*, *Copy link*, *Report this row…*) follow under a separator, and the needs-human popover shows the same options with the consequence under each button (`ham-decision-consequences`).
 
 A Go table test (`TestStageTrackerNeedsHumanStatesCarryAnAction`) keeps every state `stageTrackerNeedsHuman` flags on a non-empty options list with at least one enabled action (or a disabled one whose `reason_if_disabled` is plain words), and renderer tests (`TestStageTrackerRowActionsLeadWithDecisionOptions`, `TestStageTrackerIssueRowWithNested090PRCarriesAllThree` — the issue row over its one nested 090 PR carries Approve and let hive merge, Merge PR… and Let hive decide) keep the menu leading with them.
 *Let hive decide* is on every needs-human state: where the hive cannot act it says so in plain words through the no-effect toast instead of silently recording a decision.
