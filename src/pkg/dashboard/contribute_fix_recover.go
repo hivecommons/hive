@@ -10,6 +10,7 @@ import (
 	"github.com/hivecommons/hive/pkg/fixqueue"
 	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/review"
+	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -246,13 +247,22 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 		if ai.Record.Stage != stagelabels.ReturnedToContributor {
 			continue
 		}
-		if h.reworkNeedsOnlyRerun(repo, number, ai.Record) {
+		if recorded := ai.Record.TakeoverClock().Head; recorded != "" && ai.Record.Reason == stageengineprstage.AutoMergeReasonForkWorkflowUpdate {
+			// The branch update is owed by the recorded head alone: once the
+			// PR moved, the stage pass judges the new head and nudges it if
+			// the update is still owed (hivecommons/hive#28237).
+			if _, _, live := h.fixPRMeta(ctx, repo, number); live != "" && !strings.EqualFold(live, recorded) {
+				continue
+			}
+		}
+		_, baseMerge := h.baseMergeFor(login, repo, number, ai.Record.TakeoverClock().Head)
+		if !baseMerge && h.reworkNeedsOnlyRerun(repo, number, ai.Record) {
 			// The hive's own triage says a re-run fixes this head, not a
 			// commit: no hand-out, and nothing booked
 			// (hivecommons/hive#26841).
 			continue
 		}
-		if h.server != nil {
+		if h.server != nil && !baseMerge {
 			if rec, standing := h.server.standingNoWork(h.server.clankerLaneClaims(), repo, number, ai.Record.TakeoverClock().Head); standing && !notWritableByAnother(rec, login) {
 				// A worker already reported that this head needs no push.
 				continue
@@ -274,7 +284,16 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 		}
 		// In the global queue model, push-held checks are done at dispatch time.
 		head := ai.Record.TakeoverClock().Head
-		if !h.takeFixRecovery(ai.Key, head, now) {
+		// A trust gate is no work of a worker's: only a defect on the head
+		// is, and without one nothing is booked (hivecommons/hive#28149).
+		// A base merge is work of its own.
+		defects := ""
+		if !baseMerge && fixReasonIsTrustGate(ai.Record.Reason) {
+			if defects, _ = h.fixHeadDefects(repo, number); defects == "" {
+				continue
+			}
+		}
+		if !baseMerge && !h.takeFixRecovery(ai.Key, head, now) { // a base merge has its own bound
 			continue
 		}
 		// The reason in words, as the nudge path lists it: the bare code
@@ -288,6 +307,9 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 			Summary: strings.Join(append(checks, asks...), "; "),
 			// The stage record keeps the PR's author (#24967).
 			Author: ai.Record.Author,
+		}
+		if defects != "" {
+			item.Cause.Check, item.Summary = "", defects
 		}
 		if !sched.Enqueue("", item) {
 			continue

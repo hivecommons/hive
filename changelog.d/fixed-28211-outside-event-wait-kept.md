@@ -1,0 +1,1 @@
+- The blocked sweep no longer lets the hive's own "blocked on this pull request" comment replace a worker's outside-event wait: a mentioned pull request merging no longer puts the issue back on offer before the worker's recheck date (#28211).

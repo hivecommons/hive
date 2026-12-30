@@ -1333,9 +1333,10 @@ func (s *Server) handleSessionResume(w http.ResponseWriter, r *http.Request) {
 
 // StartSessionSweeper reconciles sessions at start (hive restarted or the pod
 // was replaced) and then closes idle ones every sessionsSweepInterval until ctx
-// ends. It is a no-op loop while the feature is off.
+// ends. It is a no-op loop while the feature is off. The loop runs under the
+// named panic guard (#28086).
 func (s *Server) StartSessionSweeper(ctx context.Context) {
-	go func() {
+	spawnBackgroundLoop(s.logger, "session-sweeper", func() {
 		// A shared clone made by an earlier release has a group-writable git
 		// config and hooks: lock it now rather than on its next session start.
 		if rt, ok := s.sessionsRuntime(); ok {
@@ -1352,7 +1353,7 @@ func (s *Server) StartSessionSweeper(ctx context.Context) {
 				s.sweepSessions(now)
 			}
 		}
-	}()
+	})
 }
 
 // sweepSessions marks vanished sessions ended, closes sessions idle past the

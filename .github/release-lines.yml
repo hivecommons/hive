@@ -295,6 +295,11 @@ unpinned:
 # guard cannot tell which occurrence is the policy. Both fail rather than
 # guessing.
 env_lists:
+  # dco-squash-attribution.yml's `rules` checkout (#28286): the base branches
+  # whose own scripts judge a pull request. A release line missing here fails
+  # GREEN — the check still runs, but takes the default branch's scripts, so a
+  # pull request targeting the new line is judged by scripts one line behind.
+  dco-squash-attribution.yml RELEASE_LINES: []
   # docker.yml's gate job: only long-lived branches push to GHCR. `mk` and `dd`
   # are standing experimental branches — not release lines, but branches a hive
   # can be assigned to, so they legitimately publish a `<branch>-latest` tag.

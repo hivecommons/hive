@@ -198,3 +198,30 @@ func TestAdvisorDecisionsForRefsMatching(t *testing.T) {
 		}
 	}
 }
+
+// A bare "gh-N" that is primed in two repos is ambiguous on its own, but the
+// agent that worked the bead breaks the tie when its decisions agree on one
+// repo (#28234).
+func TestAdvisorDecisionsForRefsByAgentTiebreak(t *testing.T) {
+	s := NewAdvisorDecisionStore("")
+	s.Record(AdvisorDecisionRecord{Agent: "dev-1", Kick: "k1", Refs: []string{"hivecommons/hive#8"}, Mode: "rank", Outcome: "held-out"})
+	s.Record(AdvisorDecisionRecord{Agent: "dev-2", Kick: "k2", Refs: []string{"hivecommons/docs#8"}, Mode: "rank", Outcome: "delivered"})
+	s.Record(AdvisorDecisionRecord{Agent: "dev-3", Kick: "k3", Refs: []string{"hivecommons/hive#8", "hivecommons/docs#8"}, Mode: "rank", Outcome: "delivered"})
+
+	kicks := func(ds []AdvisorDecision) []string {
+		var out []string
+		for _, d := range ds {
+			out = append(out, d.Kick)
+		}
+		return out
+	}
+	if got := kicks(s.AdvisorDecisionsForRefsBy("Dev-1", "gh-8")); !reflect.DeepEqual(got, []string{"k1"}) {
+		t.Errorf("agent tiebreak: kicks = %v, want [k1]", got)
+	}
+	if got := kicks(s.AdvisorDecisionsForRefsBy("dev-3", "gh-8")); got != nil {
+		t.Errorf("agent still ambiguous: kicks = %v, want none", got)
+	}
+	if got := kicks(s.AdvisorDecisionsForRefsBy("", "gh-8")); got != nil {
+		t.Errorf("no agent: kicks = %v, want none", got)
+	}
+}

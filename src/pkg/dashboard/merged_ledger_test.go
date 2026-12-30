@@ -565,3 +565,31 @@ func TestMergedLedgerTodayBoundaryAgreesWithWidget(t *testing.T) {
 		t.Errorf("widget payload lacks the ledger midnight: %s", b)
 	}
 }
+
+// A merge train's own pull request is not a merge: its members are
+// (hivecommons/hive#28301).
+func TestMergedLedgerLeavesOutTheTrainPullRequest(t *testing.T) {
+	isolateMergedLedger(t)
+	s := newTestServer()
+	s.deps = testDeps(t)
+	s.deps.GHClient = github.NewClient("token", "acme", []string{"console"}, nil, "http://127.0.0.1:0")
+	s.deps.GHClient.SetOpenTrain("acme/console", "main", 90, map[int]string{21: "a", 22: "b"})
+	s.deps.GHClient.SetOpenTrain("acme/console", "main", 0, nil) // it landed
+	l := s.mergedLedger()
+	s.recordMergedSnapshots([]github.WebhookItemSnapshot{
+		{Repo: "acme/console", Number: 90, IsPR: true, Merged: true, MergedByHive: true, MergedAt: mergedTestNow},
+		{Repo: "acme/console", Number: 21, IsPR: true, Merged: true, MergedAt: mergedTestNow},
+	})
+	for _, n := range []int{90, 21, 22} {
+		s.audit.LogRecord("system", github.AuditActionPRMerged, "path="+github.PRAuditPathSweep, "governor", "acme/console", n)
+	}
+	sum := l.Summary(time.Now(), nil)
+	if sum.AllTime != 2 {
+		t.Fatalf("all_time = %d (%+v), want the two members", sum.AllTime, sum.Recent)
+	}
+	for _, e := range sum.Recent {
+		if e.Number == 90 || e.MergedBy != MergedByHive {
+			t.Fatalf("entry = %+v, want members merged by the hive only", e)
+		}
+	}
+}

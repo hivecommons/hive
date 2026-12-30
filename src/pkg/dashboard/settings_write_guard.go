@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
-	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
 // Settings write guard (hivecommons/hive#27678).
@@ -61,13 +60,6 @@ const (
 	settingsCodeNotSaved      = "settings_not_saved"
 
 	settingsRestartingMessage = "The hive is restarting. Changes cannot be saved right now."
-	settingsUpgradingMessage  = "The hive is being upgraded and is about to restart. Changes cannot be saved right now."
-
-	// settingsUpgradeBlockMax bounds how long an upgrade that is in progress
-	// keeps Settings read-only. An upgrade that has not restarted the hive
-	// by then has stalled (image still building, a roll that never came),
-	// and a stalled upgrade must not lock the operator out of Settings.
-	settingsUpgradeBlockMax = 15 * time.Minute
 
 	settingsWritePathPrefix = "/api/config/"
 	settingsHiveIDPath      = "/api/hive-id"
@@ -163,12 +155,6 @@ func settingsWriteStateFrom(ctx context.Context) *settingsWriteState {
 type settingsWriteRuntime struct {
 	mu     sync.Mutex
 	active map[*settingsWriteState]struct{}
-	// upgradeSeenAt is when this process first saw the upgrade that is
-	// blocking saves; zero while none is.
-	upgradeSeenAt time.Time
-	// upgradeSeenKey names that upgrade (target and start), so the bound
-	// starts again when another one begins.
-	upgradeSeenKey string
 }
 
 func (rt *settingsWriteRuntime) begin(st *settingsWriteState) {
@@ -339,16 +325,17 @@ type settingsWriteBlock struct {
 }
 
 // settingsWriteBlocked returns why this instance must not accept a settings
-// write, or nil when it may.
+// write, or nil when it may. An upgrade that is only announced, draining or
+// pulling its image blocks nothing (hivecommons/hive#28292): this is still the
+// only instance, and its replacement reads the config when it starts. Saves
+// pause for the swap itself, from the moment either instance can see the
+// other or this one is told to stop.
 func (s *Server) settingsWriteBlocked() *settingsWriteBlock {
 	s.servingMu.RLock()
 	shuttingDown := s.shuttingDown
 	s.servingMu.RUnlock()
 	if shuttingDown {
 		return &settingsWriteBlock{http.StatusServiceUnavailable, settingsCodeRestarting, settingsRestartingMessage}
-	}
-	if s.upgradeBlocksSettingsNow(time.Now()) {
-		return &settingsWriteBlock{http.StatusServiceUnavailable, settingsCodeRestarting, settingsUpgradingMessage}
 	}
 	if s.audit != nil {
 		if peer, alive := s.audit.otherInstance(time.Now()); alive {
@@ -366,53 +353,6 @@ func (s *Server) settingsWriteBlocked() *settingsWriteBlock {
 		}
 	}
 	return nil
-}
-
-// upgradeBlocksSettings reports whether the upgrade the dashboard is already
-// showing (an announced roll, a drain, an image being pulled, a restart) is
-// far enough along that a settings save may be lost to the restart: the
-// replacement instance can read the config before the save lands. It is the
-// only way a running instance learns of a replacement that has not started
-// yet. An upgrade older than settingsUpgradeBlockMax no longer blocks.
-func upgradeBlocksSettings(p *spoke.UpgradeProgress, now time.Time) bool {
-	if p == nil {
-		return false
-	}
-	switch p.State {
-	case spoke.UpgradeStateDraining, spoke.UpgradeStatePulling, spoke.UpgradeStateRolling:
-	default:
-		return false
-	}
-	if started, err := time.Parse(time.RFC3339, p.StartedAt); err == nil && now.Sub(started) > settingsUpgradeBlockMax {
-		return false
-	}
-	return true
-}
-
-// upgradeBlocksSettingsNow applies upgradeBlocksSettings to the upgrade the
-// dashboard is showing, and bounds it a second way: by how long this process
-// has seen that upgrade in progress. An upgrade that carries no start time
-// would otherwise block for as long as it is shown.
-func (s *Server) upgradeBlocksSettingsNow(now time.Time) bool {
-	p := s.upgradeProgress(nil, now)
-	blocks := upgradeBlocksSettings(p, now)
-	rt := s.settingsWriteRuntime()
-	if rt == nil {
-		return blocks
-	}
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
-	if !blocks {
-		rt.upgradeSeenAt, rt.upgradeSeenKey = time.Time{}, ""
-		return false
-	}
-	// The bound runs per upgrade: another upgrade (another target, or
-	// another start) gets its own, however long ago the last one was seen.
-	key := p.Target + "@" + p.StartedAt
-	if rt.upgradeSeenAt.IsZero() || rt.upgradeSeenKey != key {
-		rt.upgradeSeenAt, rt.upgradeSeenKey = now, key
-	}
-	return now.Sub(rt.upgradeSeenAt) <= settingsUpgradeBlockMax
 }
 
 // settingsWriteStatus builds the status block for the Settings page.
@@ -475,6 +415,9 @@ func (s *Server) guardSettingsWrites(next http.Handler) http.Handler {
 			return
 		}
 		if block := s.settingsWriteBlocked(); block != nil {
+			if s.logger != nil {
+				s.logger.Info("settings write refused", "method", r.Method, "path", r.URL.Path, "status", block.status, "code", block.code, "reason", block.message)
+			}
 			writeSettingsError(w, block.status, block.code, block.message, nil)
 			return
 		}

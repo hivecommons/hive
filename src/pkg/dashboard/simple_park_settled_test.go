@@ -8,6 +8,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -71,6 +72,25 @@ func TestSimpleParkIsLiftedWhenItsFindingIsGone(t *testing.T) {
 			p.it.Head, p.it.CIActivity.Head, p.pr = parkedHead, parkedHead, listedHead(parkedHead, "failure", nil, green)
 			p.report = &clankerLaneNoWork{HeadSHA: parkedHead, Outcome: clankerLaneOutcomeNoWorkNeeded, Asked: true,
 				Seen: &clankerLaneHeadSignals{Checks: []string{"success"}}}
+		}, 1},
+		{"same head, the report still stands and a person's instruction does too", func(p *settledPark) {
+			p.it.Head, p.it.CIActivity.Head, p.pr = parkedHead, parkedHead, listedHead(parkedHead, "failure", nil, green)
+			p.report = &clankerLaneNoWork{HeadSHA: parkedHead, Outcome: clankerLaneOutcomeNoWorkNeeded, Asked: true,
+				Seen: &clankerLaneHeadSignals{Checks: []string{"success"}}}
+			_ = repoItemDecisionChangeRequests().Record(review.HumanChangeRequest{Repo: "myorg/repo1", Number: 7, HeadSHA: parkedHead,
+				Source: review.HumanChangeRequestSourceDecision, SourceID: 1, Actor: "maintainer", Body: "rename it", RecordedAt: lift305StallAt.Add(-time.Hour)})
+		}, 0},
+		{"same head, a check is red", func(p *settledPark) {
+			p.it.Head, p.it.CIActivity.Head = parkedHead, parkedHead
+			p.pr = listedHead(parkedHead, "failure", []string{"unit"}, map[string]string{"unit": "failure"})
+		}, 0},
+		{"same head, the branch conflicts", func(p *settledPark) {
+			p.it.Head, p.it.CIActivity.Head, p.pr = parkedHead, parkedHead, listedHead(parkedHead, "failure", nil, green)
+			p.pr.MergeableState = "dirty"
+		}, 0},
+		{"a worker already reported on the new head", func(p *settledPark) {
+			p.pr = listedHead(movedHead, "failure", []string{"unit"}, map[string]string{"unit": "failure"})
+			p.report = &clankerLaneNoWork{HeadSHA: movedHead, Outcome: clankerLaneOutcomeUnmoved, Asked: true}
 		}, 0},
 		{"a person labeled needs-human again", func(p *settledPark) {
 			p.forge.timeline = []map[string]any{labeled("maintainer", "User", time.Hour)}
@@ -80,20 +100,22 @@ func TestSimpleParkIsLiftedWhenItsFindingIsGone(t *testing.T) {
 		}, 0},
 		{"needs-human was never the hive's", func(p *settledPark) { p.rec.StallAction = "" }, 0},
 		{"another reason of the stall ledger", func(p *settledPark) { p.rec.StallReason = "ci-in-flight:unit" }, 0},
+		// A new head with work left on it is a worker's or the review's, not a
+		// person's: the question was about the old one.
 		{"a check is red", func(p *settledPark) {
 			p.pr = listedHead(movedHead, "failure", []string{"unit"}, map[string]string{"unit": "failure"})
-		}, 0},
+		}, 1},
 		{"a check was cancelled", func(p *settledPark) {
 			p.pr = listedHead(movedHead, "failure", nil, map[string]string{"unit": "success", "semgrep": "cancelled"})
-		}, 0},
-		{"CI still runs", func(p *settledPark) { p.pr.CIChecksRunning = true }, 0},
-		{"the branch conflicts", func(p *settledPark) { p.pr.MergeableState = "dirty" }, 0},
+		}, 1},
+		{"CI still runs", func(p *settledPark) { p.pr.CIChecksRunning = true }, 1},
+		{"the branch conflicts", func(p *settledPark) { p.pr.MergeableState = "dirty" }, 1},
 		{"a reviewer asks for changes", func(p *settledPark) {
 			p.pr.Protection = &ghpkg.ProtectionFacts{ChangesRequestedBy: []string{"maintainer"}}
-		}, 0},
+		}, 1},
 		{"the hive review asks for changes", func(p *settledPark) {
 			p.it.ReviewActivity = &StageTrackerActivity{Head: movedHead, State: "changes_requested"}
-		}, 0},
+		}, 1},
 		{"a review perspective asks a person", func(p *settledPark) {
 			p.it.ReviewActivity = &StageTrackerActivity{Head: movedHead, Perspectives: []StageTrackerPerspective{{Name: "security", Verdict: "requires_human"}}}
 		}, 0},
@@ -113,6 +135,12 @@ func TestSimpleParkIsLiftedWhenItsFindingIsGone(t *testing.T) {
 		// A green head does not answer these two: only a person can.
 		{"the report asked whether to close it", func(p *settledPark) { p.rec.StallOutcome = clankerLaneOutcomeSuperseded }, 0},
 		{"the report waits on another item", func(p *settledPark) { p.rec.StallOutcome = clankerLaneOutcomeBlocked }, 0},
+		// Waiting for red checks to be fixed elsewhere is: with a new commit.
+		{"the report waited for a CI fix and the head moved", func(p *settledPark) { p.rec.StallOutcome = simpleParkBlockedOnCI }, 1},
+		{"the report waited for a CI fix and the head is the same", func(p *settledPark) {
+			p.it.Head, p.it.CIActivity.Head, p.pr = parkedHead, parkedHead, listedHead(parkedHead, "failure", nil, green)
+			p.rec.StallOutcome = simpleParkBlockedOnCI
+		}, 0},
 		{"the park predates the recorded outcome", func(p *settledPark) { p.rec.StallOutcome = "" }, 0},
 		// The excuse is for the red the label keeps red, not for any check
 		// carrying the name: a passing check of that name is counted like
@@ -129,6 +157,7 @@ func TestSimpleParkIsLiftedWhenItsFindingIsGone(t *testing.T) {
 					CIActivity: &StageTrackerActivity{Head: movedHead, State: "unknown"}},
 				rec: stagelabels.Record{StallReason: simpleUnmovedReason, StallAction: stagelabels.StallActionNeedsHuman,
 					StallOutcome: clankerLaneOutcomeNoWorkNeeded}}
+			directionStore(t)
 			tc.edit(&p)
 			s, _, _ := liftServer(t, p.forge)
 			simpleMode(s, true)
@@ -318,5 +347,30 @@ func TestSimpleParkAsksAtOnceWhenNoRerunComes(t *testing.T) {
 	}
 	if !simpleCIRerunStarted(ghpkg.PullRequest{HeadSHA: parkedHead, CIChecksRunning: true}, reported) {
 		t.Error("running checks are not seen")
+	}
+}
+
+// Only a "blocked" report on a head with nothing wrong but red checks waited
+// for CI (hivecommons/hive#27998).
+func TestSimpleParkOutcomeTellsAWaitForCI(t *testing.T) {
+	red := clankerLaneHeadSignals{Checks: []string{"failure", "unit"}}
+	conflicting, asked := red, red
+	conflicting.Conflict, asked.ChangesRequestedBy = true, []string{"ann"}
+	for name, tc := range map[string]struct {
+		outcome string
+		seen    *clankerLaneHeadSignals
+		want    string
+	}{
+		"red":                        {clankerLaneOutcomeBlocked, &red, simpleParkBlockedOnCI},
+		"red while others still ran": {clankerLaneOutcomeBlocked, &clankerLaneHeadSignals{FailedSoFar: []string{"unit"}}, simpleParkBlockedOnCI},
+		"green":                      {clankerLaneOutcomeBlocked, &clankerLaneHeadSignals{Checks: []string{"success"}}, clankerLaneOutcomeBlocked},
+		"red and conflicting":        {clankerLaneOutcomeBlocked, &conflicting, clankerLaneOutcomeBlocked},
+		"red and changes requested":  {clankerLaneOutcomeBlocked, &asked, clankerLaneOutcomeBlocked},
+		"nothing seen":               {clankerLaneOutcomeBlocked, nil, clankerLaneOutcomeBlocked},
+		"another report":             {clankerLaneOutcomeSuperseded, &red, clankerLaneOutcomeSuperseded},
+	} {
+		if got := simpleParkOutcome(clankerLaneNoWork{Outcome: tc.outcome, Seen: tc.seen}); got != tc.want {
+			t.Errorf("%s: outcome %q, want %q", name, got, tc.want)
+		}
 	}
 }

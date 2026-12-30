@@ -105,7 +105,11 @@ type Profile struct {
 	// selection lives on the profile rather than in shared shell state.
 	Effort       string       `yaml:"effort,omitempty" json:"effort,omitempty"`
 	QuotaReserve QuotaReserve `yaml:"quota_reserve,omitempty" json:"quota_reserve,omitzero"`
-	AuditLevel   string       `yaml:"audit_level,omitempty" json:"audit_level,omitempty"`
+	// AutoUpdate is this hive's own relay image auto-update choice (#28142):
+	// true keeps the contributor image current, false pins it, and nil keeps
+	// whatever the launching environment sets (HIVE_RELAY_AUTO_UPDATE).
+	AutoUpdate *bool  `yaml:"auto_update,omitempty" json:"auto_update,omitempty"`
+	AuditLevel string `yaml:"audit_level,omitempty" json:"audit_level,omitempty"`
 	// Shares is this hive's weight under the `shares` Commons strategy
 	// (#24846 H7); 0 means unset, which counts as DefaultHiveShares.
 	Shares    int                  `yaml:"shares,omitempty" json:"shares,omitempty"`
@@ -323,6 +327,7 @@ func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 		instanceName = relay.Name
 		selected.Backend, selected.Model, effort = relay.Backend, relay.Model, relay.Effort
 		selected.QuotaReserve = relay.QuotaReserve
+		selected.AutoUpdate = relay.AutoUpdate
 		budget = relay.Budget.WithModelServer(relay.ModelServer)
 		modelServer = relay.ModelServer
 		selected.Session = InstanceName(relay.Name)
@@ -395,6 +400,19 @@ func (s *ProfileStore) ProjectProfile(name string) (string, error) {
 		} else {
 			env.set(key, value)
 		}
+	}
+	// #28142: the saved auto-update choice reaches both launchers as the
+	// variable the checkout's launcher already reads. Only a saved choice is
+	// written: nil leaves the key out, so an operator's hand-set
+	// HIVE_RELAY_AUTO_UPDATE keeps governing a relay whose choice was never
+	// saved, while a saved choice (on or off) wins over it.
+	switch {
+	case selected.AutoUpdate == nil:
+		env.unset(relayAutoUpdateEnv)
+	case *selected.AutoUpdate:
+		env.set(relayAutoUpdateEnv, "1")
+	default:
+		env.set(relayAutoUpdateEnv, "0")
 	}
 	if err := instance.writeFile(instance.EnvPath(), "contributor-*.env.tmp", env.render()); err != nil {
 		return "", fmt.Errorf("write isolated launch settings: %w", err)

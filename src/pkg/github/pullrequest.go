@@ -576,7 +576,9 @@ func (c *Client) MergePRVia(ctx context.Context, repo string, number int, mergeM
 		Inputs: map[string]string{"method": mergeMethod, "expect_sha": expectSHA},
 	}
 	merge := func(ctx context.Context) (effects.Result, error) {
-		if err := VerifyDestinationMerge(ctx, c.client, owner, repo, number, expectSHA); err != nil {
+		if err := VerifyDestinationMerge(ctx, c.client, owner, repo, number, expectSHA, func(pr *gh.PullRequest) error {
+			return c.MergeHoldRefusal(pr, auditPath == PRAuditPathDashboard)
+		}); err != nil {
 			return effects.Result{}, effects.NotApplied(err)
 		}
 		// A member of an open train pull request lands through it

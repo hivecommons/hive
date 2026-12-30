@@ -30,6 +30,16 @@ func TestDelegatedPlanWordingNamesTheOptionOrLeavesTheChoice(t *testing.T) {
 		t.Errorf("refusal consequences %q", next)
 	}
 
+	// Options whose words were not read: the preview says that, not that
+	// the issue recommends none.
+	unread := delegatedecision.Input{Kind: delegatedecision.KindIssue, Number: 137,
+		Options: []delegatedecision.Option{{Label: "A", Unread: true}, {Label: "B", Unread: true}}}
+	summary, _ = delegatedPlanWording(unread, delegatedecision.Decision{Verdict: delegatedecision.VerdictRefused, Rule: delegatedecision.RuleCompetingOptions,
+		KeepsPark: true, Rationale: "the hive could not read what these options propose: A, B"})
+	if want := "Leave the choice to you: the hive could not read what these options propose: A, B."; summary != want {
+		t.Errorf("unread summary %q, want %q", summary, want)
+	}
+
 	chosen := options[1]
 	summary, next = delegatedPlanWording(in, delegatedecision.Decision{Verdict: delegatedecision.VerdictApprove, Rule: delegatedecision.RuleRecommendedOption, Option: &chosen})
 	if want := "Go with option 2: A ujust recipe — the option #920 recommends — and let the hive build it."; summary != want {

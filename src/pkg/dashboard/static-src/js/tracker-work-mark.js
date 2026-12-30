@@ -1,10 +1,9 @@
     /* ---- Is somebody on it? ------------------------------------------------
        Asked of the lit "Claimed", "PR in progress" and "Review" chevrons, and
        answered by the server's `work` field (stage_tracker_work.go) and its
-       `review` (who is reviewing). In the Simple row the answer on PR in
-       progress and Review is the chevron itself: a solid fill and the face of
-       whoever is on it, or a dimmed fill and the word "waiting"
-       (stageTrackerSimpleLabel); Claimed is solid with its holder's face. The
+       `review` (who is reviewing). In the Simple row the answer is the face of
+       whoever is on it, or is waited for, and the hover; the chevron itself
+       looks the same either way (hivecommons/hive#28323). The
        Detailed strip carries one small still mark instead: a filled dot while
        somebody is on it, pause bars when nobody is. Who, or why nobody, is
        the hover. */
@@ -19,14 +18,23 @@
     function stageTrackerParkedLine(item) {
       const word = stageTrackerParkedWord(item);
       if (word !== 'hold') return word ? String(item.simple.why || '') : '';
-      const h = item.hold || {};
+      // Who held it: the hold record, else the newest "Put on hold" of the row's
+      // history, which also has the reason given with it.
+      const put = (Array.isArray(item.action_history) ? item.action_history : []).filter(e => e && e.action === 'Put on hold' && !e.on).pop() || {};
+      const h = item.hold || { by: put.by, since: put.at, reason: put.note };
+      const why = String(h.reason || '').trim();
       const since = Date.parse(h.since || '');
       const day = !since ? '' : typeof formatDashboardDate === 'function'
         ? formatDashboardDate(since, { day: 'numeric', month: 'short', year: 'numeric' }) : new Date(since).toISOString().slice(0, 10);
       if (!h.by && !day) return 'On hold: a person parked this; the hive leaves it alone.';
-      return 'On hold' + (day ? ' since ' + day : '') + (h.by ? ' by ' + (h.by === 'hive' ? 'the hive' : String(h.by).replace(/^@/, '')) : '') + '.';
+      return 'On hold' + (day ? ' since ' + day : '') + (h.by ? ' by ' + (h.by === 'hive' ? 'the hive' : String(h.by).replace(/^@/, '')) : '') + (why ? ': ' + why.replace(/\.$/, '') : '') + '.';
     }
     // ---- who holds a Claimed row, and for how long ----
+    // What holds an item, in words, by the server's work.via / simple.actor.kind
+    // (stage_tracker_chevron_actor.go), and the badge its face wears. A session
+    // under somebody's login cannot be told from the person, so it wears theirs.
+    const STAGE_TRACKER_VIA_WORDS = { agent: 'hive agent', worker: 'ClankeR worker', relay: 'contributor relay', session: 'person, or a session under their login', person: 'person', clanker: 'clanker', you: 'person' };
+    const STAGE_TRACKER_VIA_BADGES = { agent: 'hive', worker: 'clanker', clanker: 'clanker', relay: 'relay', session: 'human', person: 'human' };
     const STAGE_TRACKER_CLAIM_KINDS = { person: 'person', clanker: 'clanker', 'hive-agent': 'hive agent' };
     // Pure: { who, kind, age }: age counts from when the claim was taken
     // (claimant.since); a renewal does not move it. null when nobody is named.
@@ -35,7 +43,9 @@
       const who = c && String((c.kind === 'hive-agent' ? c.agent || c.login : c.login) || '').replace(/^@/, '');
       if (!who) return null;
       const since = Date.parse(c.since || '');
-      return { who, kind: STAGE_TRACKER_CLAIM_KINDS[c.kind] || String(c.kind || ''), age: since ? stageTrackerShortAgo((Number(nowMs) || Date.now()) - since) : '' };
+      const actor = ((item.simple || {}).actor) || {};
+      const via = String(actor.login || '').toLowerCase() === who.toLowerCase() ? STAGE_TRACKER_VIA_WORDS[actor.kind] : '';
+      return { who, kind: via || STAGE_TRACKER_CLAIM_KINDS[c.kind] || String(c.kind || ''), age: since ? stageTrackerShortAgo((Number(nowMs) || Date.now()) - since) : '' };
     }
     // Pure: "Claimed by sam (clanker) 3h ago. No pull request yet."
     function stageTrackerClaimLine(item, nowMs) {
@@ -84,7 +94,7 @@
       return short ? `<span class="ham-chevron-fit" data-short="${esc(short)}"><span class="ham-chevron-full">${html}</span></span>` : html;
     }
     // The holder's face for the chevron: a person's or a clanker's GitHub
-    // avatar (a clanker's with the robot on its corner), the hive's own mark for its
+    // avatar with the badge of its kind on the corner, the hive's own mark for its
     // agent. The chevron's hover names them, so the face has no title.
     function stageTrackerClaimFaceHtml(item) {
       const c = item && item.claimant;
@@ -92,29 +102,44 @@
       if (!f) return '';
       return stageTrackerWhoFaceHtml({ clanker: 'clanker', 'hive-agent': 'hive' }[c.kind] || 'human', f.who, f.kind);
     }
-    // The face itself, shared by the Claimed chevron and the worker's face
-    // below. kind: 'clanker', 'hive' or 'human' — one vocabulary for both
-    // call sites, recorded on data-claim-kind; word: the kind in words.
+    // The face on a Simple row's lit chevron, whatever its stage: whoever the
+    // server names there (simple.actor), at work or waited for. '' for nobody.
+    function stageTrackerChevronFaceHtml(state) {
+      const a = (state && state.actor) || {};
+      // "You" is the reader: their own face, or a person's mark when the page
+      // does not know them.
+      const you = a.kind === 'you', me = typeof window !== 'undefined' ? window._hiveGitHubLogin : '';
+      const who = String((you ? me : a.login) || '').trim().replace(/^@/, '');
+      if (you && !who) return `<span class="ham-claim-who" data-claim-kind="human">${stageTrackerIcon('human', 'ham-ico', 'You (waiting for your decision)')}</span>`;
+      return who ? stageTrackerWhoFaceHtml(STAGE_TRACKER_VIA_BADGES[a.kind] || 'human', who, (a.waiting ? 'waiting for this ' : '') + (STAGE_TRACKER_VIA_WORDS[a.kind] || 'person')) : '';
+    }
+    // The face itself, the one component behind every chevron's. kind is its
+    // badge: 'clanker' (a worker), 'relay', 'human' or 'hive', whose mark is the
+    // face; it is recorded on data-claim-kind. word: the kind in words.
     function stageTrackerWhoFaceHtml(kind, who, word) {
       const label = who + ' (' + word + ')';
       const face = kind !== 'hive' && typeof clankerFace === 'function'
         ? clankerFace(kind, who, 'ham-claim-face', label, STAGE_TRACKER_CLAIM_FACE_PX, true).replace(/ title="[^"]*"/, '').replace(' alt=""', ' alt="' + esc(label) + '"')
         : stageTrackerIcon(kind, 'ham-ico', label);
-      return `<span class="ham-claim-who" data-claim-kind="${esc(String(kind || ''))}">${face}${kind === 'clanker' ? stageTrackerIcon('clanker', 'ham-ico ham-claim-bot', '') : ''}</span>`;
+      return `<span class="ham-claim-who" data-claim-kind="${esc(String(kind || ''))}">${face}${kind !== 'hive' ? stageTrackerIcon(kind, 'ham-ico ham-claim-bot', '') : ''}</span>`;
     }
-    // ---- working or waiting, said by the chevron itself (Simple row) ----
+    // ---- working or waiting: the Simple row's read-aloud, and its "PR waiting" word ----
     const STAGE_TRACKER_WORK_WORKING = 'working';
     const STAGE_TRACKER_WORK_WAITING = 'waiting';
+    // Nobody is named on it, and it is not idle either: its checks or a review
+    // are running, or it was just pushed (work.moving).
+    const STAGE_TRACKER_WORK_MOVING = 'moving';
     // Pure: the server's answer for this chevron, or null without the field (an
     // older server) or on a row on hold or blocked.
     function stageTrackerWorkAnswer(item, review) {
       const w = item && item.work && (review ? item.work.review : item.work);
       return !w || stageTrackerParkedWord(item) ? null : w;
     }
-    // Pure: 'working', 'waiting', or '' when there is no answer.
+    // Pure: 'working', 'moving', 'waiting', or '' when there is no answer. A
+    // finished review waits for no reviewer, so it takes no state.
     function stageTrackerWorkState(item, review) {
       const w = stageTrackerWorkAnswer(item, review);
-      return !w ? '' : w.active ? STAGE_TRACKER_WORK_WORKING : STAGE_TRACKER_WORK_WAITING;
+      return !w || (review && !w.active && w.finished) ? '' : w.active ? STAGE_TRACKER_WORK_WORKING : w.moving ? STAGE_TRACKER_WORK_MOVING : STAGE_TRACKER_WORK_WAITING;
     }
     // The face of whoever is working, as the Claimed chevron draws its holder;
     // '' when nobody is, or when the server named nobody.
@@ -124,7 +149,7 @@
       if (!who) return '';
       return stageTrackerWhoFaceHtml({ clanker: 'clanker', hive: 'hive' }[w.kind] || 'human', who, String(w.kind || 'person'));
     }
-    // Pure: what a screen reader hears in place of the fill: "Working: …" or
+    // Pure: what a screen reader hears: "Working: …" or
     // "Waiting: …" and the hover's line. '' when there is no answer.
     function stageTrackerWorkSayHtml(item, nowMs, review) {
       const state = stageTrackerWorkState(item, review);
@@ -174,19 +199,27 @@
       if (!w || stageTrackerParkedWord(item)) return '';
       const ago = at => { const ms = Date.parse(at || ''); return ms ? stageTrackerShortAgo((Number(nowMs) || Date.now()) - ms) : ''; };
       const since = ago(w.since), push = ago(w.last_push_at), progress = ago(w.last_progress_at);
-      const who = String(w.login || '') + (w.kind ? ' (' + w.kind + ')' : '');
+      const kind = STAGE_TRACKER_VIA_WORDS[w.via] || w.kind;
+      const who = String(w.login || '') + (kind ? ' (' + kind + ')' : '');
       const lasting = since && since !== 'now' ? ', for ' + since : '';
       if (review) return w.active ? 'Reviewing it now: ' + who + lasting + '.' : stageTrackerReviewIdleLine(w, since);
       const last = push ? ' Last push ' + push + ' ago.' : progress ? ' Last activity ' + progress + ' ago.' : '';
-      if (w.active) return 'Working on it now: ' + who + lasting + '.' + last;
+      // The server's sentence on what happens next and when (work.next).
+      const nextText = String(w.next || '').trim().replace(/\.$/, '');
+      const next = nextText ? ' ' + nextText.charAt(0).toUpperCase() + nextText.slice(1) + '.' : '';
+      if (w.active) return 'Working on it now: ' + who + lasting + '.' + last + next;
       const draft = (Array.isArray(item.modifiers) ? item.modifiers : []).indexOf('draft') >= 0 ? 'Draft. ' : '';
+      const moving = String(w.moving || '').trim();
+      const lead = moving ? 'Moving: ' + moving + '. ' : '';
+      // The push is already what a just-pushed row says it is moving by.
+      const tail = (moving.indexOf('pushed ') === 0 ? '' : last) + next;
       // The server names who or what it waits for (work.waiting_for); without
       // a name the general sentence stands.
       const forWhat = String(w.waiting_for || '').trim().replace(/\.$/, '');
-      if (w.idle !== 'no-push') return draft + (forWhat ? 'Waiting for ' + forWhat + '.' : 'Waiting for a worker: no one is working on this.') + last;
+      if (w.idle !== 'no-push') return lead + draft + (forWhat ? 'Waiting for ' + forWhat + '.' : 'Waiting for a worker: no one is working on this.') + tail;
       // A push made since the worker took it: held, but gone quiet.
       const moved = push && Date.parse(w.last_push_at) > Date.parse(w.since || '');
-      return draft + 'Waiting on ' + who + ': held' + (since ? ' for ' + since : '') + (moved ? '.' + last : ' with no push.');
+      return lead + draft + 'Waiting on ' + who + ': held' + (since ? ' for ' + since : '') + (moved ? '.' + tail : ' with no push.' + next);
     }
     // Pure: why nobody is reviewing, in one line.
     function stageTrackerReviewIdleLine(w, since) {
@@ -209,6 +242,8 @@
     function stageTrackerWorkMarkHtml(item, nowMs, review) {
       const line = stageTrackerWorkLine(item, nowMs, review);
       if (!line) return '';
-      const active = !!(review ? item.work.review : item.work).active;
+      // A row that is moving does not look idle.
+      const w = review ? item.work.review : item.work;
+      const active = !!(w.active || w.moving);
       return `<span class="ham-work-mark ${active ? 'ham-work-active' : 'ham-work-idle'}" role="img" aria-label="${esc(line)}"></span>`;
     }

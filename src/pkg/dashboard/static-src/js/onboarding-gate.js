@@ -330,11 +330,40 @@
     }
     function hiveRenderDescriptionPrompts(status, state) {
       var role = window._hiveRole || _onboardingGateRole;
-      var show = role === 'owner' && status && status.description_missing === true;
+      var missing = _descriptionSavedHere === null ? !!status && status.description_missing === true : !_descriptionSavedHere;
+      var show = role === 'owner' && status && missing;
       var setup = document.getElementById('onboarding-description-prompt');
       var reminder = document.getElementById('hive-description-reminder');
       if (setup) setup.hidden = !(show && state === 'gated');
-      if (reminder) reminder.hidden = !(show && state === 'open' && status.public_hive === true);
+      // Shown only once this viewer is known not to have dismissed it, so a
+      // dismissed reminder never flashes up on a reload.
+      if (reminder) reminder.hidden = !(show && state === 'open' && status.public_hive === true && _descriptionReminderDismissed === false);
+    }
+    // Whether this viewer dismissed the reminder (hivecommons/hive#28175):
+    // null until GET /api/onboarding/status answers. The status stream is the
+    // same for every viewer, so its frames say nothing about it.
+    var _descriptionReminderDismissed = null;
+    // What this tab last saved as the description, null when it saved none:
+    // it stands over a status frame built before the save.
+    var _descriptionSavedHere = null;
+    // The hive keeps the dismissal under the viewer's login, so it holds in
+    // every browser and through a restart. The reminder goes on the click; only
+    // a save that keeps failing brings it back (js/save-retry.js).
+    async function dismissHiveDescriptionReminder() {
+      _descriptionReminderDismissed = true;
+      hiveRenderDescriptionPrompts(_onboardingGateStatus, _onboardingGateState);
+      try {
+        await hiveSaveWithRetry('/api/banner-dismissed', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'hive-description' }) });
+        if (typeof showToast === 'function') showToast('Dismissed. You can add a description any time in Settings, General.', 'info');
+      } catch (e) {
+        _descriptionReminderDismissed = false;
+        hiveRenderDescriptionPrompts(_onboardingGateStatus, _onboardingGateState);
+        if (typeof showToast === 'function') showToast('Could not dismiss this: ' + e.message, 'error');
+      }
+    }
+    function hiveDescriptionSaved(value) {
+      _descriptionSavedHere = !!value;
+      hiveRenderDescriptionPrompts(_onboardingGateStatus, _onboardingGateState);
     }
 
     function hiveApplyOnboardingGate(status) {
@@ -373,6 +402,7 @@
         } else if (window._hiveRole) {
           _onboardingGateRole = window._hiveRole;
         }
+        _descriptionReminderDismissed = status.description_reminder_dismissed === true;
         hiveApplyOnboardingGate(status);
         if (_onboardingGateState === 'gated') hiveOnboardingGateRender(status);
         return status;

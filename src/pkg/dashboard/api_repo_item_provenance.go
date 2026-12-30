@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // Where an item came from, for two readers of one answer
@@ -22,6 +24,9 @@ type itemProvenance struct {
 	// of the cached plan: a contributor who just reviewed appears on the next
 	// open.
 	Clankers []delegatedActor `json:"clankers,omitempty"`
+	// Attempts are the workers' turns on a pull request that needed a push,
+	// newest first, each with how it ended (fix_attempts.go).
+	Attempts []itemAttempt `json:"attempts,omitempty"`
 }
 
 // itemOpened is the opening of an item as the board's own row records it.
@@ -43,6 +48,7 @@ func (s *Server) itemProvenanceFor(repo string, number int, now time.Time) itemP
 	return itemProvenance{
 		Opened:   s.itemOpenedOnBoard(repo, number),
 		Clankers: s.delegatedActorsCached(repo, number, now),
+		Attempts: s.itemAttemptsFor(repo, number),
 	}
 }
 
@@ -59,6 +65,30 @@ func (s *Server) itemOpenedOnBoard(repo string, number int) *itemOpened {
 		}
 	}
 	return nil
+}
+
+// stageTrackerIssueAuthorKind is the author kind of an issue row.
+func stageTrackerIssueAuthorKind(author string, human bool, isClankerOwner func(string) bool) (kind, source string) {
+	if human {
+		kind, source = authorKindHuman, authorKindSrcInfer
+	} else if strings.HasSuffix(strings.ToLower(author), botLoginSuffix) {
+		kind, source = authorKindHive, authorKindSrcInfer
+	}
+	return stageTrackerRegistryAuthorKind(kind, source, author, isClankerOwner)
+}
+
+// stageTrackerIssueOrigin is the producer an issue's labels name: the source
+// of its origin/* label, else its agent lane.
+func stageTrackerIssueOrigin(labels []string) string {
+	if l, ok := config.FirstOriginLabel(labels); ok {
+		return config.OriginSourceOf(l)
+	}
+	for _, l := range labels {
+		if canonical, ok := config.CanonicalAgentLaneLabel(l); ok {
+			return config.OriginSourceOf(canonical)
+		}
+	}
+	return ""
 }
 
 func itemOpenedFrom(it *StageTrackerItem) *itemOpened {

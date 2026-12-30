@@ -175,10 +175,16 @@ func adoptReasonForced(reason string) bool {
 }
 
 // forcedAdoptReason is the adoption reason for a forced mark recorded by
-// forcedBy: the timer's own, or an operator's.
+// forcedBy: the timer's own, the fork takeover for a branch no worker may push
+// to (hivecommons/hive#28269), or an operator's.
 func forcedAdoptReason(forcedBy string) string {
-	if forcedBy == stagelabels.AdoptForcedByPersonTimer {
+	switch forcedBy {
+	case stagelabels.AdoptForcedByPersonTimer:
 		return AdoptReasonPersonTimer
+	case stagelabels.AdoptForcedByAbandoned:
+		// The hive's own takeover, not a person's: the fork takeover's guards
+		// (forkRehomeSupersedeEligible) and maintainer_policy: never hold it.
+		return AdoptReasonForkRefusedRehome
 	}
 	return AdoptReasonOperatorForced
 }
@@ -306,7 +312,7 @@ func adoptReasonText(reason string, grace time.Duration, online bool, wait adopt
 	case AdoptReasonPushRehome:
 		return "the hive can no longer push to the contributor branch"
 	case AdoptReasonForkRefusedRehome:
-		return "the work cannot be finished on your fork's branch and no relay session of yours was reachable, so this hive took it over"
+		return "the work cannot be finished on your fork's branch and nobody who can push to it is working on it, so this hive took it over"
 	case AdoptReasonInPlaceStalled:
 		return "the review swarm's finding on this head went unaddressed past the stage dwell and the in-place fix lane only repairs CI"
 	case AdoptReasonOperatorForced:
@@ -642,7 +648,7 @@ func adoptionBodyCause(reason, forcedBy string, wait adoptionWait) string {
 	case AdoptReasonPushRehome:
 		return "adopted in place, re-homed because the contributor branch is no longer pushable"
 	case AdoptReasonForkRefusedRehome:
-		return "taken over because the branch could not be finished on the contributor's fork and the author was gone"
+		return "taken over because the branch could not be finished on the contributor's fork and nobody who can push to it was working on it"
 	case AdoptReasonInPlaceStalled:
 		return "adopted in place, re-homed because a review finding on the adopted head sat unaddressed past the stage dwell"
 	case AdoptReasonDCORehome:
@@ -1340,6 +1346,9 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 	}
 	if forced {
 		switch {
+		case reason == AdoptReasonForkRefusedRehome:
+			// No worker may push to the fork: the dashboard recorded the mark.
+			c.info("stage labels: taking over a fork no worker may push to", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "author_kind", obs.AuthorKind.String(), "head", obs.HeadSHA, "by", forcedBy)
 		case reason == AdoptReasonPersonTimer:
 			// The owner opted this repository into the timed takeover
 			// (governor.labels.stage.adoption.person_*); the timer, not an
@@ -2225,6 +2234,14 @@ func (c *Engine) settleSuperseder(ctx context.Context, store *stagelabels.Store,
 		return c.closeSupersededOriginal(ctx, store, key, obs, rec, policy, sup, now)
 	case strings.EqualFold(sup.GetState(), "closed"):
 		return c.recoverOrphanedAdoption(ctx, store, key, obs, rec, policy, now)
+	}
+	// The copy is still open and its close-first close was held by the
+	// gate's content layer only: ask again, through the gate. An original
+	// that moved past what the copy carries, or that a person has held
+	// since, stays on the keep-open path, where the merge-time close
+	// applies the divergence check.
+	if rec.CloseFirstHeld && policy.AdoptSupersedeCloseFirst && supersederCarriesHead(rec, obs, sup) && adoptionBlocked(obs.Labels) == "" && !c.isHeld(obs.Labels) {
+		return c.closeSupersededOriginalFirst(ctx, store, key, obs, policy, rec.AdoptedBy, rec.AdoptReason, rec.AdoptForcedBy, rec.AdoptDiffFence, now)
 	}
 	c.settleAdoptionCopyConflict(store, key, obs, rec, sup)
 	return 0, nil

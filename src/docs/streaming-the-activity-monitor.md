@@ -97,7 +97,7 @@ apply the overlay — the steps below are all yours to run.
 
 Every kiosk view — this stream's Activity Monitor, [Code activity](#code-activity-separate-channel)
 and the hub's [public fleet page](#the-hivecommonsfleet-broadcast) — carries a
-small pill bottom-right: "🐝 Want this for your repos?", the URL
+small pill on the bottom edge: "🐝 Want this for your repos?", the URL
 `hive.hivecommons.dev/get-started` in 24px amber, and a 110px QR code of it, so
 a viewer on a phone or a 720p transcode can get to **Request a Hive** without
 typing. It appears only with `?kiosk=1` (never in the operator dashboard,
@@ -107,8 +107,18 @@ spoke the destination and the copy are `dashboard.kiosk_cta_url` and
 are `HIVE_HUB_KIOSK_CTA_URL` and `HIVE_HUB_KIOSK_CTA_TEXT`. The QR code is
 rendered server-side (`src/pkg/webassets/kioskcta`) as an inline `data:` PNG, so
 nothing external is loaded and the pages' Content-Security-Policy is unchanged.
-In Code activity the pill sits above the reader at 85 % opacity so it does not
-obscure the code.
+On the Activity Monitor the pill sits just left of the bottom-right column the
+merge toasts use, so neither hides the other. The two views without merge
+toasts keep it in the bottom-right corner; in Code activity it sits above the
+reader at 85 % opacity so it does not obscure the code.
+
+### Order of the rows
+
+`?kiosk=1` opens in **Most progressed first**: Merge queue, Review, CI, PR in
+progress, Claimed, Actionable, Open, with rows on hold last. To stream another
+order, name it in `DASHBOARD_PATH`, for example
+`/?kiosk=1&am.sort=newest#section-activity-monitor-section`. The order saved in
+the browser's normal dashboard is neither used nor changed.
 
 ### Channel title, category, tags
 
@@ -573,7 +583,8 @@ the stream fails to reconnect five times in a row, the display reloads
 itself after 30 s, doubling on each further reload up to 10 minutes; it also
 reloads once after a hive upgrade finishes. A reload keeps the URL, so the
 view survives. The ordinary Activity Monitor and `?kiosk=1` do not dim, and
-the "updated … ago" chip behaves as before everywhere.
+the "updated … ago" chip says how old the data is, or "not updating:
+retrying", everywhere.
 
 Two wall-screen options apply only together with `display=1` and are ignored
 otherwise:

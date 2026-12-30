@@ -10,9 +10,21 @@
 # (stream-image.yml shellchecks its own supervisor scripts with the comment
 # "The supervisor scripts have no Go test lane; shellcheck them").
 #
-# This is the gate over the class. Every .sh file under bin/, dashboard/ and
-# scripts/ plus the root install.sh/uninstall.sh is shellchecked at warning
-# severity on every change to those trees (.github/workflows/shell-gate.yml).
+# This is the gate over the class. Every .sh file under bin/, dashboard/,
+# scripts/, src/scripts/ and hack/ (which joined in #28216) plus the root
+# install.sh/uninstall.sh is linted
+# by shellcheck at warning severity on every change to those trees
+# (.github/workflows/shell-gate.yml). src/scripts/ joined in #28039: its 83
+# shell scripts are production code (CI gate scripts, release tooling,
+# operator runbooks), and the "own lanes" that once justified leaving the
+# tree out were per-script at best — about 8 of them get a `bash -n` syntax
+# check inside their own workflow, which is exactly the per-lane pattern the
+# header above says this gate replaced.
+#
+# (No comment line in this file may begin with the word "shellcheck": the
+# linter reads that as the header of a shellcheck directive, cannot parse
+# the rest of the sentence as one, and fails the whole file with SC1072 +
+# SC1073 — a parse error, not a style finding.)
 # The existing findings are not fixed here — most live in production scripts
 # this lane must not rewrite — they are pinned in .shellcheck-ratchet.txt:
 #
@@ -57,19 +69,20 @@ if [ ! -f "$BASELINE" ]; then
   exit 1
 fi
 
-# Every shell script outside the Go module's own trees (src/ has its own
-# lanes), including bin/lib/ and the test suites: a broken test or library is
-# still a broken script. The scope is spelled with finds and globs, never
-# with script names: this file is a reference source for
+# Every shell script outside the Go module's own trees (src/pkg, src/cmd and
+# the other Go packages have their own lanes), including bin/lib/ and the
+# test suites in every guarded tree: a broken test or library is still a
+# broken script. The scope is spelled with finds and globs, never with
+# script names: this file is a reference source for
 # test_shell_scripts_wired.sh, and a name written here would count as that
 # script being wired.
 files=()
 shopt -s nullglob
 for f in *.sh; do files+=("$f"); done
 shopt -u nullglob
-while IFS= read -r f; do files+=("$f"); done < <(find bin dashboard scripts -name '*.sh' | sort)
+while IFS= read -r f; do files+=("$f"); done < <(find bin dashboard scripts src/scripts hack -name '*.sh' -not -path '*/node_modules/*' | sort)
 if [ "${#files[@]}" -eq 0 ]; then
-  echo "::error::no shell scripts found under bin/ dashboard/ scripts/ — passing here would assert nothing"
+  echo "::error::no shell scripts found under bin/ dashboard/ scripts/ src/scripts/ hack/ — passing here would assert nothing"
   exit 1
 fi
 echo "${#files[@]} script(s) in scope"

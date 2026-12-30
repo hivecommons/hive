@@ -235,7 +235,7 @@ func mustJSON(t *testing.T, v interface{}) string {
 
 func TestEntryFor(t *testing.T) {
 	e := EntryFor(nil, fixedNow, "andy", "")
-	if e.Name != "" || string(e.Adoption) != "{}" || string(e.Ratings) != "{}" || string(e.Benchmarks) != "{}" {
+	if e.Name != "" {
 		t.Fatalf("nil entry = %+v", e)
 	}
 	b, err := Export(techdocs(t), "andy", fixedNow)

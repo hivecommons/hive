@@ -55,10 +55,10 @@ func (c *Client) closedPRRefsInText(ctx context.Context, owner, repo, text strin
 // unparkClosedPRNote is the caution naming the closed PRs the menu's
 // recommended option relies on (hivecommons/hive#26502): approving that
 // option would follow a direction that is already gone. "" when there is no
-// recommended option or it names no closed PR. Lettered and numbered parks
-// alike: the recommended option's summary comes from optionText or its
-// numbered twin, so the caution reaches the notice on the utah#920 shape
-// too, not only the delegated preview.
+// recommended option or it names no closed PR. Lettered, numbered and
+// worker-sourced parks alike: the recommended option's summary comes from
+// optionText, its numbered twin or the worker's, so the caution reaches the
+// notice on the utah#920 shape too, not only the delegated preview.
 func (c *Client) unparkClosedPRNote(ctx context.Context, owner, repo string, m unparkMenu) string {
 	recommended := m.parkRecommended()
 	if recommended == "" {
@@ -67,6 +67,14 @@ func (c *Client) unparkClosedPRNote(ctx context.Context, owner, repo string, m u
 	summary := m.optionText[recommended]
 	if summary == "" {
 		summary = m.numberedOptionText[recommended]
+	}
+	if len(m.workerOptions) > 0 {
+		// The worker fallback supplied the options, so the recommendation
+		// names the worker's label space: take the summary from its texts
+		// outright, not as a fill-if-empty fallback — a park that names one
+		// lettered option shares its letters with the worker's list, and
+		// the caution must quote the option the decision actually offers.
+		summary = m.workerOptionText[recommended]
 	}
 	return closedPRNoteForRefs(c.closedPRRefsInText(ctx, owner, repo, summary))
 }

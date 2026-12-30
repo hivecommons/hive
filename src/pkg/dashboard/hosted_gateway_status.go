@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 )
 
@@ -25,7 +26,9 @@ import (
 // original status rides along in X-Hive-Status. A spoke the Ingress cannot
 // reach still gets the generic page. 503 is left alone: the dashboard's own
 // clients read a spoke 503 ("not enabled") by status, and the generic page's
-// retry is the right answer for a hive that is starting.
+// retry is the right answer for a hive that is starting. A settings write is
+// the exception (hivecommons/hive#28292): the page has to tell a save this
+// hive refused, and why, from a hive that did not answer.
 const (
 	// hostedGatewayPassthroughStatus is the status a spoke-answered JSON 502
 	// is sent under on a hosted request; the Ingress does not intercept it.
@@ -47,14 +50,16 @@ func (s *Server) withHostedGatewayPassthrough(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		next.ServeHTTP(&hostedGatewayStatusWriter{ResponseWriter: w}, r)
+		next.ServeHTTP(&hostedGatewayStatusWriter{ResponseWriter: w, settingsWrite: isSettingsWrite(r)}, r)
 	})
 }
 
-// hostedGatewayStatusWriter rewrites a JSON 502 to the pass-through status.
+// hostedGatewayStatusWriter rewrites a JSON 502, and a settings write's JSON
+// 503, to the pass-through status.
 type hostedGatewayStatusWriter struct {
 	http.ResponseWriter
-	wrote bool
+	wrote         bool
+	settingsWrite bool
 }
 
 func (w *hostedGatewayStatusWriter) Unwrap() http.ResponseWriter {
@@ -64,8 +69,9 @@ func (w *hostedGatewayStatusWriter) Unwrap() http.ResponseWriter {
 func (w *hostedGatewayStatusWriter) WriteHeader(status int) {
 	if !w.wrote {
 		w.wrote = true
-		if status == http.StatusBadGateway && isJSONContentType(w.Header().Get("Content-Type")) {
-			w.Header().Set(hostedGatewayOriginalStatusHeader, "502")
+		intercepted := status == http.StatusBadGateway || (w.settingsWrite && status == http.StatusServiceUnavailable)
+		if intercepted && isJSONContentType(w.Header().Get("Content-Type")) {
+			w.Header().Set(hostedGatewayOriginalStatusHeader, strconv.Itoa(status))
 			status = hostedGatewayPassthroughStatus
 		}
 	}

@@ -466,7 +466,7 @@
     function operabilityAgentStatusRow(name, status) {
       status = status || {};
       const cadences = status.cadences || {};
-      const modes = Object.keys(cadences).sort();
+      const modes = Object.keys(cadences).sort((a, b) => GOVERNOR_MODES.indexOf(a) - GOVERNOR_MODES.indexOf(b));
       let detail;
       if (!status.configured) {
         detail = 'not configured on this hive';

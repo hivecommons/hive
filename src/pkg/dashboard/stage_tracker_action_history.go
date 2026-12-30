@@ -64,6 +64,7 @@ var actionHistoryLabels = map[string]actionHistoryWords{
 	operatorActionCloseIssue:          {"Closed the issue", "Close the issue"},
 	operatorActionReleaseFiledForHelp: {"Let the filer work on it", "Let the filer work on it"},
 	operatorActionGiveBackToAgents:    {"Gave it back to agents", "Give it back to agents"},
+	operatorActionOwnerWillDo:         {"Said: I will do it", "Say: I will do it"},
 	operatorActionLetHiveDecide:       {"Let hive decide", "Let hive decide"},
 	operatorActionHold:                {"Put on hold", "Put on hold"},
 	operatorActionRelease:             {"Released hold", "Release hold"},
@@ -83,7 +84,11 @@ var actionHistoryLabels = map[string]actionHistoryWords{
 
 // actionHistoryTypedNote lists the actions whose stored note is text a
 // person typed for the item; other notes name the button they pressed.
-var actionHistoryTypedNote = []string{operatorActionGiveDirection, operatorActionMarkNeedsHuman, operatorActionReleaseClaim}
+var actionHistoryTypedNote = []string{operatorActionGiveDirection, operatorActionMarkNeedsHuman, operatorActionReleaseClaim, operatorActionHold}
+
+// actionHistoryKeptVerdicts are the verdicts that change nothing and leave the
+// step to a person.
+var actionHistoryKeptVerdicts = []string{string(delegatedecision.VerdictRecommendOnly), string(delegatedecision.VerdictOwnerOnly), string(delegatedecision.VerdictRefused)}
 
 // actionHistoryByPerson reports whether a ledger record is something a
 // person did. Following or unfollowing a pull request is a private bookmark,
@@ -92,11 +97,24 @@ func actionHistoryByPerson(a OperatorAction, hiveID string) bool {
 	if a.Action == operatorActionWatch || a.Action == operatorActionUnwatch {
 		return false
 	}
+	if hiveOwnStep(a) != "" {
+		return true // not a person's, and shown: it is what became of the item
+	}
 	if a.ActorKind == actorKindHuman {
 		return true
 	}
 	// A record written before actor_kind existed, or by the hive itself.
 	return !strings.EqualFold(strings.TrimSpace(a.Actor), hiveID) && !strings.HasPrefix(a.Note, operatorActionAutoNotePrefix)
+}
+
+// hiveOwnStep is what the hive did by itself with an item it would otherwise
+// have asked about (lone_ask.go, simple_takeover.go), "" for any other record.
+func hiveOwnStep(a OperatorAction) string {
+	if kind, ok := autoActionKindOf(a); !ok || kind != autoActionKindTakeover && kind != autoActionKindDecided {
+		return ""
+	}
+	_, what, _ := strings.Cut(strings.TrimPrefix(a.Note, autoActionNotePrefix), ": ")
+	return what
 }
 
 // actionHistoryClip cuts s to limit characters, ending in "…" when cut.
@@ -127,6 +145,13 @@ func actionHistoryEntry(a OperatorAction, kind delegatedecision.Kind, before tim
 	if !known {
 		plain := delegatedecision.CapitalizeFirst(strings.ReplaceAll(a.Action, "-", " "))
 		words = actionHistoryWords{plain, plain}
+	}
+	if what := hiveOwnStep(a); what != "" {
+		words = actionHistoryWords{"The hive decided", "The hive decided"}
+		if a.Outcome == operatorActionOutcomeApplied {
+			e.Action, e.Note = words.done, actionHistoryClip(what, stageTrackerActionHistoryNoteMax)
+			return e
+		}
 	}
 	switch a.Outcome {
 	case operatorActionOutcomeFailed:
@@ -162,6 +187,17 @@ func actionHistoryEntry(a OperatorAction, kind delegatedecision.Kind, before tim
 			e.Action, e.Note = words.asked, "no change: it would be the same decision again"
 			if !before.IsZero() {
 				e.Note = "no change: same decision as " + before.UTC().Format(noProgressDay)
+			}
+		case delegatedecision.IsCannotDecide(a.Rule):
+			// Nothing was decided or recommended: say why.
+			e.Action = words.asked
+			e.Note = "not decided: " + strings.TrimPrefix(a.Detail, delegatedecision.CannotDecidePrefix)
+		case slices.Contains(actionHistoryKeptVerdicts, a.Verdict):
+			// "A person confirms" is followed by the thing to confirm, or it
+			// is not written (hivecommons/hive#27736).
+			e.Note = "left to a person"
+			if a.Ask != "" {
+				e.Note += ": " + a.Ask
 			}
 		case kind == delegatedecision.KindIssue && a.Verdict == string(delegatedecision.VerdictApprove):
 			e.Note = "sent back to workers"
@@ -276,6 +312,19 @@ func (s *Server) recordClaimRelease(c claims.Claim, repo string, number int, by,
 	if rec, ok := s.stageStoreOrShared().Get(stagelabels.Key(repo, number)); ok {
 		a.Stage = rec.Stage.Number()
 	}
+	if err := s.operatorActions().Record(repo, number, a); err != nil && s.logger != nil {
+		s.logger.Warn("operator action ledger write failed", "path", operatorActionsPath, "error", err)
+	}
+	s.invalidateStageTrackerCache()
+}
+
+// RecordHeldByCommand remembers a `/hive hold` comment, so the row says who held
+// the item and why, as it does for a hold set on the dashboard.
+func (s *Server) RecordHeldByCommand(repo string, number int, actor, note string) {
+	if s == nil {
+		return
+	}
+	a := OperatorAction{Action: operatorActionHold, Actor: actor, ActorKind: actorKindHuman, At: time.Now().UTC(), Note: truncateOperatorNote(note), Outcome: operatorActionOutcomeApplied, Detail: "/hive hold"}
 	if err := s.operatorActions().Record(repo, number, a); err != nil && s.logger != nil {
 		s.logger.Warn("operator action ledger write failed", "path", operatorActionsPath, "error", err)
 	}

@@ -283,6 +283,35 @@ func TestTakeBlockedOwnerStepKeepsPersonOnlyBlocks(t *testing.T) {
 	}
 }
 
+// The dashboard keeps the worker's "blocked" report and parks the issue for its
+// owner on it. When the hive takes the step itself the report is answered, so the
+// lift records the time, as it does when a blocker closes. Observed 2026-12-29 on
+// hivecommons/hive#28028 (hive v6, hivecommons/hive#28042).
+func TestTakeBlockedOwnerStepAnswersTheWorkersReport(t *testing.T) {
+	s := &ownerStepServer{timeline: `[]`, failUnblocks: 1}
+	c := newOwnerStepClient(t, s.start(t))
+	reported := time.Now()
+	ask := &blockedStepAsk{step: itemblocker.HiveStepRedispatch, login: "contributor"}
+	res := BlockedIssueResult{}
+	take := func() bool {
+		return c.takeBlockedOwnerStep(context.Background(),
+			blockedIssueTarget{repo: "org/repo", number: 5, labels: []string{BlockedLabel}},
+			"redispatch", ask, &res, nil)
+	}
+	if take() {
+		t.Fatal("the step was counted although the label removal failed")
+	}
+	if at := blockerClosedAt(t, "org/repo", 5); at.After(reported) {
+		t.Fatalf("answered at %v while the block still stands", at)
+	}
+	if !take() {
+		t.Fatalf("the block was not lifted: %+v", res)
+	}
+	if at := blockerClosedAt(t, "org/repo", 5); !at.After(reported) {
+		t.Fatal("the worker's blocked report is not answered after the hive took the step")
+	}
+}
+
 // The structured marker a worker leaves wins over the reason's phrasing, and
 // a redispatch needs no pull request: lifting the block is the re-offer.
 func TestTakeBlockedOwnerStepWorkerMarkerRedispatches(t *testing.T) {

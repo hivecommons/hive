@@ -1,0 +1,1 @@
+- The AI credit matcher also recognises Cline, CodeWhale, Grok, Kiro, LiteLLM, OpenClaw, OpenHands, Qwen, Windsurf, Amazon Q, Devin and Jules by name, so a commit line crediting one of them now fails the pull request check like one crediting Claude or Copilot ([#28253](https://github.com/hivecommons/hive/issues/28253)).

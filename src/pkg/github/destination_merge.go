@@ -40,7 +40,7 @@ func DestinationMergeDirectory() string {
 	return dir
 }
 
-func VerifyDestinationMerge(ctx context.Context, client *gh.Client, owner, repo string, number int, head string) error {
+func VerifyDestinationMerge(ctx context.Context, client *gh.Client, owner, repo string, number int, head string, checks ...func(*gh.PullRequest) error) error {
 	lease, ok := ctx.Value(destinationMergeLeaseKey{}).(destinationMergeLease)
 	if !ok {
 		return nil
@@ -52,6 +52,12 @@ func VerifyDestinationMerge(ctx context.Context, client *gh.Client, owner, repo 
 	if !DestinationMergeHeld(ctx, lease.dir, owner+"/"+repo, pr.GetBase().GetRef()) ||
 		(head != "" && head != pr.GetHead().GetSHA()) {
 		return errors.New("merge head or destination changed under lease")
+	}
+	// checks read the same fresh copy, so none costs a read of its own.
+	for _, check := range checks {
+		if err := check(pr); err != nil {
+			return err
+		}
 	}
 	return nil
 }

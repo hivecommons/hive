@@ -455,7 +455,7 @@ func TestBackfillAuthorRules(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			a, rule := backfillAuthor(tc.pr, []string{"robo"})
+			a, rule := backfillAuthor("o/r", tc.pr, []string{"robo"}, nil)
 			if a.Kind != tc.kind || rule != tc.rule {
 				t.Errorf("got %s/%s, want %s/%s", a.Kind, rule, tc.kind, tc.rule)
 			}

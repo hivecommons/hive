@@ -596,6 +596,12 @@ func (r *contributorRotation) Decide(role, login string, item rotationItem, cfg 
 			// other contributor its turn back.
 			return rotationVerdict{}
 		}
+		if !res.continuity && cfg.PreferenceOnly && rank == res.rank {
+			// The round-robin is off: among equally preferred models the
+			// first to ask wins, so the kept item is not withheld from them.
+			// Grant gives the other contributor its turn back.
+			return rotationVerdict{}
+		}
 		if !res.continuity && rank > res.rank {
 			// A less preferred model waited on it, so a lapse must not let
 			// a preferred one have the item kept again.

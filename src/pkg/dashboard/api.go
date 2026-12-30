@@ -835,6 +835,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Token-metering source settings, tokens.source (api_config_tokens_source.go).
 	s.registerTokensSourceRoutes()
 	s.mux.HandleFunc("GET /api/repos/{owner}/{repo}/items/{number}/provenance", s.handleRepoItemProvenance)
+	s.registerWorkFlowRoutes()
 }
 
 var (
@@ -1704,8 +1705,9 @@ func (s *Server) handleQueuePRAutoMerge(w http.ResponseWriter, r *http.Request) 
 		jsonError(w, "GitHub client not configured", http.StatusServiceUnavailable)
 		return
 	}
-	// Match the merge sweep's trustedMergerFunc against the identity that
-	// QueuePRAutoMerge will record, rather than trusting the request role.
+	// Match the merge sweep's automerge.NewMergerAuthorizer against the
+	// identity that QueuePRAutoMerge will record, rather than trusting the
+	// request role.
 	if s.deps.Config == nil || len(s.deps.Config.Dashboard.AuthorizedUsers) == 0 {
 		jsonError(w, "dashboard.authorized_users is empty: no queued PR can merge until an owner or merger is listed", http.StatusForbidden)
 		return
@@ -1744,11 +1746,11 @@ func (s *Server) handleQueuePRAutoMerge(w http.ResponseWriter, r *http.Request) 
 	// QueuePRAutoMerge submits the App's APPROVE review: on a PR wearing the
 	// sentinel label that is an approval past a person's gate (#20605), so
 	// it is refused like merge-now and queue-merge.
-	if on, err := s.pullRequestSentinelLabels(r.Context(), repo, number); err != nil {
+	if refusal, err := s.pullRequestMergeLabelRefusal(r.Context(), repo, number); err != nil {
 		jsonError(w, "reading the pull request labels: "+err.Error(), http.StatusBadGateway)
 		return
-	} else if len(on) > 0 {
-		jsonError(w, sentinelMergeRefusal(number, on[0]), http.StatusConflict)
+	} else if refusal != "" {
+		jsonError(w, refusal, http.StatusConflict)
 		return
 	}
 	queued, err := s.deps.GHClient.QueuePRAutoMergeWithNoteResult(r.Context(), repo, number, user, "")

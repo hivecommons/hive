@@ -248,6 +248,7 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// live-config contract.
 	client.SetMentionNeutralizeFunc(b.cfg.WriteSurfaceNeutralizesMentions)
 	client.SetPRDetailTTLFunc(b.cfg.GitHubPRDetailTTL)
+	client.SetListedItemsHook(func(snaps []github.WebhookItemSnapshot) { b.dashSrv.ShowListedItems(snaps) })
 	client.SetGraphQLPRBatchConfig(
 		b.cfg.GitHubGraphQLPRBatchEnabled,
 		b.cfg.GitHubGraphQLPRBatchPageSize,
@@ -411,6 +412,11 @@ func (b *boot) applyGitHubClientConfigHooks(client *github.Client) {
 	// person's by the same registry the stage engine uses
 	// (hivecommons/hive#15469).
 	client.SetRelayKnownFunc(contributorRelayKnown)
+	// The PR decision paths' registry read is stricter than the one above:
+	// a direction queues work for the author's login, so the profile behind
+	// it must have proved it owns that login (GitHubVerifiedAt) and must not
+	// be revoked.
+	client.SetRelayVerifiedFunc(contributorRelayVerified)
 	// A registered contributor's trailer-less PR was opened outside the
 	// queue: keep it in the attributed PR history (with no model) so its
 	// merge and any later revert reach the 30d/all windows and the 14-day
@@ -701,7 +707,7 @@ func (b *boot) applyGitHubClientAgentHooks(client *github.Client) {
 	// #13085: the merge-request relay honours the review swarm's verdict hold
 	// the self-merge sweep applies (#12374), released only by a trusted
 	// merger's approving review or `/hive approve` reply.
-	client.SetMergeReviewVerdictGate(reviewVerdictHoldFunc(b.logger), trustedMergerFunc(b.cfg))
+	client.SetMergeReviewVerdictGate(reviewVerdictHoldFunc(b.logger), automerge.NewMergerAuthorizer(b.cfg))
 	// A PR read for its 085 or 070 label binds a `/hive decision` to a head
 	// the hive had already seen when it was posted: the merge lanes' durable
 	// first sightings of PR heads, never the pusher-written commit date.
@@ -738,6 +744,9 @@ func (b *boot) applyGitHubClientDashboardHooks(client *github.Client) {
 		// #18493: an observed merge or close releases the PR's topic claim.
 		if state := topicStateForTerminal(obs.State); state != "" {
 			releaseTopicClaimsForPR(b.beadStores, obs.Repo, obs.Number, state, b.logger)
+		}
+		if client.IsTrainPullRequest(obs.Repo, obs.Number) {
+			return // its members are the merges
 		}
 		recordPRTerminalObservedAudit(b.dashSrv, b.cfg.Project.Org, obs)
 		if obs.State != github.PRStateMerged {
@@ -805,6 +814,9 @@ func (b *boot) applyGitHubClientDashboardHooks(client *github.Client) {
 	// hivecommons/hive#14705: a recorded dispatched verdict frees its head,
 	// so the governor re-plans now instead of at the next eval cycle.
 	client.SetReviewVerdictHook(b.wakeForReviewVerdict)
+	// hivecommons/hive#28109: the head's last verdict goes straight to the
+	// merge lanes, not to their next pass over every pull request.
+	client.SetReviewSettledHook(b.sweepSettledReview)
 	// PR follow-up session resume (#9583, default off): remember which live
 	// CLI session authored this PR, and the PR's handoff note, so its
 	// follow-ups can resume that conversation or brief a fresh one. The

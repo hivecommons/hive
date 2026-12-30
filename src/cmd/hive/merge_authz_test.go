@@ -9,48 +9,6 @@ import (
 	hgithub "github.com/hivecommons/hive/pkg/github"
 )
 
-// TestTrustedMergerFunc covers the merger-tier gate handed to the auto-merge
-// sweep (SetMergerAuthorizer): only allowlisted users at merger tier or above
-// may queue other people's PRs. Everything ambiguous fails closed.
-func TestTrustedMergerFunc(t *testing.T) {
-	cfg := &config.Config{}
-	cfg.Dashboard.AuthorizedUsers = []string{
-		"olivia:owner",
-		"mia:merger",
-		"walt:read-write",
-		"rhea:read",
-	}
-	authz := trustedMergerFunc(cfg)
-
-	tests := []struct {
-		name  string
-		login string
-		want  bool
-	}{
-		{"merger tier allowed", "mia", true},
-		{"owner tier allowed (at least merger)", "olivia", true},
-		{"read-write tier denied", "walt", false},
-		{"read tier denied", "rhea", false},
-		{"unknown login denied", "mallory", false},
-		{"empty login denied", "", false},
-		{"whitespace login denied", "   ", false},
-		{"case-insensitive match", "MIA", true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := authz(tt.login); got != tt.want {
-				t.Errorf("trustedMergerFunc(cfg)(%q) = %v, want %v", tt.login, got, tt.want)
-			}
-		})
-	}
-
-	t.Run("nil config denies everyone", func(t *testing.T) {
-		if trustedMergerFunc(nil)("olivia") {
-			t.Error("nil config must fail closed")
-		}
-	})
-}
-
 func TestSentinelTrustedAuthorFuncReusesAutoMergeTrust(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Dashboard.AuthorizedUsers = []string{"olivia:owner", "mia:merger"}

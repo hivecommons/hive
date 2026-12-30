@@ -118,7 +118,8 @@ func (s *BeadSynthesizer) Start(ctx context.Context) {
 }
 
 // StartBackground launches the synthesis loop in a goroutine and tracks its
-// lifecycle so it can be stopped and restarted via the dashboard toggle.
+// lifecycle so it can be stopped and restarted via the dashboard toggle. The
+// loop runs under the named panic guard (#28086).
 func (s *BeadSynthesizer) StartBackground(parent context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -128,12 +129,12 @@ func (s *BeadSynthesizer) StartBackground(parent context.Context) {
 	ctx, cancel := context.WithCancel(parent)
 	s.cancel = cancel
 	s.running = true
-	go func() {
+	spawnBackgroundLoop(s.logger, "knowledge-bead-synthesizer", func() {
 		s.Start(ctx)
 		s.mu.Lock()
 		s.running = false
 		s.mu.Unlock()
-	}()
+	})
 }
 
 // Stop cancels the background synthesis loop.

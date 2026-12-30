@@ -72,8 +72,27 @@ All series carry a `hive_id` label. Cost series are **estimates** (token counts 
 | `hive_trajectory_*` | Trajectory review lane decisions: reviewed/skipped and the reasons, plus reviews that gave no verdict (`hive_trajectory_no_verdict_total{reason}`). |
 | `hive_stage_*` | Central stage engine: derivations, rejected transitions (`hive_stage_transition_anomaly_total`), writer writes and healed duplicate pills. |
 | `hive_admin_mcp_tool_calls_total{tool,outcome}` | Admin MCP `tools/call` requests answered by the HTTP endpoint, per allowlisted tool (or `unknown`) and outcome class (`success`, `invalid_request`, `forbidden`, `no_change`, `error`). The endpoint answers JSON-RPC errors with HTTP 200. An already-satisfied repository auto-merge request counts as `no_change` and logs at Info. Other tool call errors log at Warn. |
+| `hive_dashboard_requests_total{method,route,status_class}`, `hive_dashboard_request_duration_seconds{method,route,status_class}` | Dashboard requests and their latency histogram. `route` is the route pattern (`GET /api/runs/{key}`), never the concrete path; `status_class` is `1xx` to `5xx`. A stream or websocket is recorded once, when it closes. |
+| `hive_hub_requests_total{method,route,status_class}`, `hive_hub_request_duration_seconds{method,route,status_class}` | The same for the hub control plane, served by the hub's own `/metrics` (see [Scraping a hub](#scraping-a-hub)), except that the hub's WebSocket routes are not requests: they are counted only on the OTLP `hub.connections` instrument, which `/metrics` does not serve. |
 
 The authoritative list is the comment block at the top of `pkg/dashboard/metrics_prometheus.go`; `curl` the endpoint to see what your hive exports.
+
+### Request rate, errors and latency
+
+The request series ([#28204](https://github.com/hivecommons/hive/issues/28204)) are the OpenTelemetry instruments `dashboard.requests`, `dashboard.request.duration`, `hub.requests` and `hub.request.duration`. They need no OTLP collector; with one configured they go to both places. Counters restart at zero with the process. The monitoring component ships no alert on them, because a useful threshold depends on the deployment. Starting points:
+
+```promql
+# share of dashboard requests answered 5xx
+sum by (hive_id) (rate(hive_dashboard_requests_total{status_class="5xx"}[5m]))
+  / sum by (hive_id) (rate(hive_dashboard_requests_total[5m]))
+
+# 95th percentile hub latency per route
+histogram_quantile(0.95, sum by (le, route) (rate(hive_hub_request_duration_seconds_bucket[5m])))
+```
+
+### Scraping a hub
+
+A hub (`HIVE_MODE=hub`) is a separate process with its own `GET /metrics` on the hub port. It takes the same two environment variables and fails closed in the same way, but serves only the `hive_hub_*` request series. The monitoring component covers the `hive` Deployment only, so set the variables on the hub Deployment and add a scrape target for it yourself. The hub port is usually reachable from the internet: use a strong token, and one that differs from the spokes'.
 
 ## Alerts and runbooks
 
@@ -83,7 +102,7 @@ The alert rules ship with the monitoring component (`src/deploy/kustomize/compon
 
 ### Alert reference
 
-Conditions are defined in the component's `prometheusrule.yaml` ([#15438](https://github.com/hivecommons/hive/issues/15438)). The six `hive-unattended-jobs` alerts ([#26069](https://github.com/hivecommons/hive/issues/26069)) watch the unattended backup, surgery-watchdog and CephFS usage-report CronJobs through standard kube-state-metrics series (`kube_job_status_failed`, `kube_cronjob_status_last_successful_time`), not Hive's own `/metrics`; they need kube-state-metrics (bundled with kube-prometheus-stack) on the cluster and never fire without it. The two `HiveCephUsageReport*` alerts additionally need the `ceph-usage-report` CronJob (applied separately, by default to the storage cluster) on the same cluster as the monitored hive.
+Conditions are defined in the component's `prometheusrule.yaml` ([#15438](https://github.com/hivecommons/hive/issues/15438)). The six `hive-unattended-jobs` alerts ([#26069](https://github.com/hivecommons/hive/issues/26069)) watch the unattended backup, surgery-watchdog and CephFS usage-report CronJobs through standard kube-state-metrics series (`kube_job_status_failed`, `kube_cronjob_status_last_successful_time`), not Hive's own `/metrics`; they need kube-state-metrics (bundled with kube-prometheus-stack) on the cluster and never fire without it. The two `HiveCephUsageReport*` alerts additionally need the `ceph-usage-report` CronJob (applied separately, by default to the storage cluster) on the same cluster as the monitored hive. `HiveClankerAutoscalerRestarting` ([#28189](https://github.com/hivecommons/hive/issues/28189)) reads kube-state-metrics too and needs the [clanker autoscaler](clanker-autoscaler.md) on the same cluster.
 
 #### HiveMetricsDown
 
@@ -124,6 +143,10 @@ A `ceph-usage-report` Job (the daily CephFS usage report in `hive-ceph-report`) 
 #### HiveCephUsageReportStale
 
 The `ceph-usage-report` CronJob has not completed successfully in over 26 hours, so at least one daily report has been missed or has failed, and the only visibility into shared-pool fill, per-namespace usage and orphan subvolumes is silently aging. Check whether the CronJob is suspended, its Jobs are failing, or the keyring Secret has drifted; the newest stored report is in the `ceph-usage-report` ConfigMap. Fires only when the report CronJob runs on the same cluster as the monitored hive.
+
+#### HiveClankerAutoscalerRestarting
+
+The clanker autoscaler container restarted in the last 15 minutes: its scaling loop hung and failed the liveness probe, or the process died. While it is not completing rounds, the worker pools do not follow demand. Check the pod's events (`kubectl -n hive-clankers describe pod -l clanker-role=autoscaler`) and the previous container's log.
 
 ## Scraping without Prometheus Operator
 

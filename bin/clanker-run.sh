@@ -255,7 +255,9 @@ clanker_token() {
 # curl through --config on stdin, never on the command line.
 role_lane() {
   local role="$1" token body lane
-  if printf '%s\n' "$ROLE_LANE_CACHE" | grep -q "^$role:"; then
+  # A here-string, not a pipe: grep -q leaves at the first match, and under
+  # pipefail a writer killed by SIGPIPE would turn that match into a miss.
+  if grep -q "^$role:" <<<"$ROLE_LANE_CACHE"; then
     printf '%s\n' "$ROLE_LANE_CACHE" | sed -n "s/^$role://p" | tail -n 1
     return 0
   fi
@@ -298,8 +300,8 @@ worker_token_readable() {
 # question, keeps the relay.
 issue_role_on_lane() {
   local role="$1" state answer=no
-  if printf '%s\n' "$ISSUE_LANE_CACHE" | grep -q "^$role:"; then
-    printf '%s\n' "$ISSUE_LANE_CACHE" | grep -qx "$role:yes"
+  if grep -q "^$role:" <<<"$ISSUE_LANE_CACHE"; then
+    grep -qx "$role:yes" <<<"$ISSUE_LANE_CACHE"
     return
   fi
   if [[ "$ISSUE_ROLES" == "lane" && "$BACKEND" == "claude" ]] && worker_token_readable; then

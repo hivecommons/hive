@@ -34,13 +34,8 @@
     </div>
     <div class="oc-topbar-right">
       <button type="button" class="nav-chip nav-chip--icon nav-chip--action feedback-bug-btn" id="feedback-bug-btn" data-action="openFeedbackModal" data-arg0="submit" title="Report a bug or request a feature" aria-label="Report a bug or request a feature"><span class="nav-chip__icon" aria-hidden="true">🐛</span><span class="feedback-pill" id="feedback-unread-pill" hidden>0</span></button>
-      <!-- Theme control: one segmented group, two independent buttons. The
-           glyph button (#oc-theme-btn) toggles light/dark on a single click
-           and never opens the menu; the adjacent chevron button
-           (#oc-theme-menu-btn, or ArrowDown) opens the dropdown. The menu
-           carries a single light/dark switch plus the View (experience),
-           Coach and Skins entries that used to be standalone nav chips, so
-           the bar stays uncluttered. -->
+      <!-- Theme control: the glyph button toggles light/dark, the chevron button
+           (or ArrowDown) opens the menu with View, Coach and Skins. -->
       <div id="oc-theme-menu-wrap">
         <button type="button" class="nav-chip nav-chip--icon nav-chip--action layout-toggle" id="oc-theme-btn" data-ux-tier="beginner" data-action="toggleLayout" title="Switch to Dark Mode" aria-label="Switch to Dark Mode"><span class="theme-menu-glyph" aria-hidden="true">☾</span></button>
         <button type="button" class="nav-chip nav-chip--icon nav-chip--action theme-menu-open" id="oc-theme-menu-btn" data-ux-tier="beginner" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-theme-menu" title="Theme and view menu" aria-label="Theme and view menu"><span class="theme-menu-caret" aria-hidden="true">▾</span></button>
@@ -52,17 +47,10 @@
           </button>
           <div class="avatar-menu-divider"></div>
           <div class="avatar-menu-label">View and look</div>
-          <!-- View (experience) tier: all three levels stay visible at once
-               so the control reads as a choice rather than a current value.
-               The container keeps the #oc-xp-tier id (hidden until a status
-               frame resolves a layer, and hidden by the getting-started gate)
-               so the existing hide rules keep working. Each option is a
-               role="radio" button in a three-cell segmented grid; a cell never
-               grows past its third of the menu width, so a long label (the
-               "Full console" advanced name at ACMM L6) ellipsizes inside its
-               own cell instead of inking over its neighbour. The titles repeat
-               the full label for the ellipsized cases. experience.js renders
-               the selected state and the "Full console" advanced label. -->
+          <!-- View level: a role="radio" button per level in a three-cell grid. A
+               long label ellipsizes in its own cell and its title has it in full.
+               #oc-xp-tier stays hidden until a status frame resolves a layer;
+               experience.js renders the state and the "Full console" label. -->
           <div class="avatar-menu-xp" id="oc-xp-tier" hidden>
             <div class="xp-tier-segmented" role="radiogroup" aria-label="View level" aria-describedby="oc-xp-tier-caption" title="Experience layer for this hive. Layers change what you see, never what you may do.">
               <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="beginner" data-action="setExperienceTier" data-arg0="beginner" title="Beginner">Beginner</button>
@@ -86,17 +74,14 @@
       <button type="button" class="nav-chip nav-chip--action" id="oc-settings-btn" data-action="openConfigDialog" data-arg0="governor" title="Settings — governor, agents, thresholds, and all hive settings" aria-label="Settings"><span class="nav-chip__icon" aria-hidden="true">⚙</span><span class="nav-chip__label">Settings</span><span class="settings-skills-warn" id="oc-settings-skills-warn" hidden></span></button>
       <span id="dashboard-custom-style-note" class="nav-chip nav-chip--status nav-chip--neutral dashboard-custom-style-note" style="display:none" role="status"></span>
       <!-- Agent Logs hidden (redundant with per-agent output) -->
-      <button type="button" id="oc-navbar-upgrade" class="nav-chip nav-chip--status nav-chip--warn oc-navbar-upgrade" data-action="focusVersionBlock" title="Upgrade progress — jump to Version details" aria-label="Upgrade progress" hidden></button>
+      <button type="button" id="oc-navbar-upgrade" class="nav-chip nav-chip--status nav-chip--warn oc-navbar-upgrade" data-action="focusVersionBlock" title="Upgrade progress — jump to Version details" aria-label="Upgrade progress" hidden><span class="oc-version-navbar-upgrade" data-upgrade-key="target|0" role="status" aria-live="polite"><span class="oc-version-hive" data-upgrade-hive-key="target|0" aria-hidden="true"><svg viewBox="0 0 64 64" focusable="false"><path d="M32 4 56 18v28L32 60 8 46V18Z" fill="none" stroke="currentColor" stroke-width="4"/><path d="M32 4v56M8 18l48 28M56 18 8 46" fill="none" stroke="currentColor" stroke-width="2" opacity="0.38"/></svg><span class="oc-version-bee-orbit oc-version-bee--phase-a" aria-hidden="true"><span class="oc-version-bee"><svg class="oc-version-bee-glyph" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg></span></span><span class="oc-version-bee-orbit oc-version-bee--phase-b" aria-hidden="true"><span class="oc-version-bee"><svg class="oc-version-bee-glyph" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg></span></span><span class="oc-version-bee-orbit oc-version-bee--phase-c" aria-hidden="true"><span class="oc-version-bee"><svg class="oc-version-bee-glyph" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg></span></span><span class="oc-version-honey-dot"></span></span><span class="oc-version-progress-copy"><span class="oc-version-progress-title" data-upgrade-title="1">Restarting hive… </span><span class="oc-version-progress-status" data-upgrade-status="1">reconnecting</span></span></span></button>
       <span class="nav-chip nav-chip--status oc-providers-chip" id="oc-providers" data-status="warn" role="status" title="AI providers: all usable" aria-label="AI providers: all usable" hidden></span>
       <button type="button" class="nav-chip nav-chip--status subscription-gauge-chip" id="oc-subscription-gauge" data-action="openSubscriptionGaugeOverview" data-status="neutral" aria-label="Plan usage left" hidden><span class="subscription-gauge-chip__dial" aria-hidden="true"></span><span class="nav-chip__label"></span></button>
       <button type="button" class="nav-chip nav-chip--status nav-chip--attention oc-waiting-on-you" id="oc-waiting-on-you" data-action="showYourTurn" data-arg0="all" data-count="0" title="Nothing is in your turn" aria-label="0 in your turn — show in the activity monitor" hidden><span class="nav-chip__dot" aria-hidden="true">●</span> <span class="nav-chip__label">Your turn · 0</span></button>
       <button type="button" class="nav-chip nav-chip--status nav-chip--ok oc-meeting-indicator" id="oc-meeting-indicator" data-action="calendarIndicatorClick" data-target="" aria-label="Not in a meeting" hidden><span class="nav-chip__label"></span></button>
       <span class="nav-chip nav-chip--status nav-chip--ok oc-health-badge" id="oc-health"><span class="nav-chip__dot" aria-hidden="true">●</span> <span class="nav-chip__label">Health OK</span></span>
-      <!-- Help menu: mirrors the sidebar Help group (#help-nav-group) with the
-           same labels and targets. It reuses the account menu's .avatar-menu
-           dropdown. Ask Hive starts hidden and is shown by askShowHelpItems()
-           only once the Ask panel is built (ask_enabled on). It is the only
-           top bar entry to the Ask panel; the header has no Ask button. -->
+      <!-- Help menu: the same entries as the sidebar's #help-nav-group. Ask Hive
+           is shown by askShowHelpItems() once the Ask panel is built. -->
       <div id="oc-help-menu-wrap">
         <button type="button" class="nav-chip nav-chip--primary" id="welcome-topbar-btn" data-action="toggleHelpMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-help-menu" title="Help: Getting started, Ask Hive, Docs, FAQ, Report an issue" aria-label="Help menu"><span class="nav-chip__icon" aria-hidden="true">?</span><span class="nav-chip__label">Help</span><span class="nav-chip__caret" aria-hidden="true">▾</span></button>
         <div id="oc-help-menu" class="avatar-menu" role="menu" aria-label="Help" hidden>
@@ -108,10 +93,7 @@
         </div>
       </div>
       <div id="oc-gh-avatar-wrap" hidden>
-        <!-- The avatar sits inside a real <button>: iOS Safari only synthesises
-             a click from a tap on interactive elements, so a bare <img> with a
-             delegated document click handler never opened the menu on phones.
-             The button also gives the menu a keyboard-focusable trigger. -->
+        <!-- A real <button>: iOS Safari makes no click from a tap on a bare <img>. -->
         <button type="button" id="oc-gh-avatar-btn" class="oc-gh-avatar-btn" data-action="toggleGHUserMenu" aria-haspopup="menu" aria-expanded="false" aria-controls="oc-gh-user-menu" aria-label="GitHub account menu">
           <img id="oc-gh-avatar" class="nav-chip nav-chip--icon" src="" alt="" title="GitHub account menu" aria-label="GitHub account menu">
         </button>
@@ -133,10 +115,8 @@
                profile gets a menu entry instead, populated by showGHAuthState()
                once the signed-in login is known. -->
           <a href="#" id="oc-gh-menu-profile" class="avatar-menu-item" target="_blank" rel="noopener noreferrer" hidden>GitHub profile ↗</a>
-          <!-- Shortcut back to the hub's My Hives list (#9696), for users who
-               switch between several hives. Hidden until /api/config reports a
-               my_hives_url, which the server leaves empty on a standalone hive
-               with no hub link; renderMyHivesMenuItem() wires it up. -->
+          <!-- Back to the hub's My Hives list (#9696). Hidden until /api/config
+               reports a my_hives_url (renderMyHivesMenuItem). -->
           <a href="#" id="oc-gh-menu-my-hives" class="avatar-menu-item" target="_blank" rel="noopener noreferrer" hidden>My hives ↗</a>
           <a href="/api/docs" target="_blank" class="avatar-menu-item">API Docs ↗</a>
           <button class="avatar-menu-item" type="button" data-action="openFeedbackModal" data-arg0="submit">Feedback</button>

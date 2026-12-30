@@ -38,6 +38,12 @@ type bootProxyDeps struct {
 	startAdvisor func(srv *advisor.Server, logger *slog.Logger)
 }
 
+// defaultBootProxyDeps routes every loop it starts — the GitHub proxy and
+// its inference translator, the local-LiteLLM supervisor, and the jev and
+// advisor endpoints — through the panic-attributed spawn guard (#26055,
+// extended to every spawn path in #28086), using the logger bootProxy hands
+// each closure so a panic in any of them is logged with the loop's name
+// before the process dies as it always did.
 func defaultBootProxyDeps() bootProxyDeps {
 	return bootProxyDeps{
 		newGitHubProxy: proxy.NewGitHubProxy,
@@ -50,31 +56,33 @@ func defaultBootProxyDeps() bootProxyDeps {
 		clearInferenceRoute:        func(p *proxy.GitHubProxy, agentName string) { p.ClearInferenceRoute(agentName) },
 		installContextWindowLookup: installInferenceContextWindowLookup,
 		startProxy: func(p *proxy.GitHubProxy, logger *slog.Logger) {
-			go func() {
+			spawnBackgroundLoop(logger, "github-proxy", func() {
 				if err := p.Start(); err != nil {
 					logger.Error("github proxy failed", "error", err)
 				}
-			}()
-			go func() {
+			})
+			spawnBackgroundLoop(logger, "inference-translator", func() {
 				if err := p.StartInferenceTranslator(); err != nil {
 					logger.Error("inference translation server failed", "error", err)
 				}
-			}()
+			})
 		},
-		startLocalLiteLLM: func(ctx context.Context, logger *slog.Logger) { go superviseLocalLiteLLM(ctx, logger) },
+		startLocalLiteLLM: func(ctx context.Context, logger *slog.Logger) {
+			spawnBackgroundLoop(logger, "litellm-supervisor", func() { superviseLocalLiteLLM(ctx, logger) })
+		},
 		startJev: func(srv *jev.Server, logger *slog.Logger) {
-			go func() {
+			spawnBackgroundLoop(logger, "jev-decision-endpoint", func() {
 				if err := srv.ListenAndServe(); err != nil {
 					logger.Error("jev decision endpoint failed", "error", err)
 				}
-			}()
+			})
 		},
 		startAdvisor: func(srv *advisor.Server, logger *slog.Logger) {
-			go func() {
+			spawnBackgroundLoop(logger, "advisor-advise-endpoint", func() {
 				if err := srv.ListenAndServe(); err != nil {
 					logger.Error("advisor advise endpoint failed", "error", err)
 				}
-			}()
+			})
 		},
 	}
 }

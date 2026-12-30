@@ -1,7 +1,7 @@
 // The "PR in progress" and "Review" chevrons say whether somebody is on the item
 // (tracker-work-mark.js, from the server's `work` field and its `review`). In
-// the Simple row the chevron itself says it: solid with the worker's face, or
-// dimmed and reading "PR waiting" / "Review waiting", with no icon either way.
+// the Simple row the face and the hover say it, and the chevron looks the same
+// either way, with no icon.
 // The Detailed strip and the Claimed chevron keep a filled dot or pause bars.
 // The reason is the hover. Runs the shipped Simple row and Detailed strip.
 const test = require('node:test');
@@ -61,16 +61,17 @@ const cases = [
   ['held, gone quiet after a push', { active: false, idle: 'no-push', kind: 'clanker', login: 'sam', since: ago(35), last_push_at: ago(9) }, [], 'Waiting on sam (clanker): held for 35h. Last push 9h ago.'],
 ];
 
-// The Simple row says it with the fill: no dot, no bars, no column icon. A
+// The Simple row's chevron looks the same whoever is on it: no shade, no dot, no
+// bars, no column icon. A
 // screen reader hears "Working: ..." or "Waiting: ...", and the face of whoever
 // works stands after the words.
 // The face's data-claim-kind carries one vocabulary ('clanker', 'hive',
 // 'human') whichever side of the row named the person.
 const faceKind = k => ({ clanker: 'clanker', hive: 'hive' }[k] || 'human');
 function assertFill(chevron, work, line, name) {
-  const state = work.active ? 'working' : 'waiting';
-  assert.ok(!chevron.includes('ham-work-mark') && !chevron.includes('ham-work-' + (work.active ? 'waiting' : 'working')), name + ': ' + chevron);
-  assert.match(chevron, new RegExp('^<li class="ham-seg active ham-work-' + state + '"'), name);
+  assert.match(chevron, /^<li class="ham-seg active" /, name + ': one look for every row');
+  assert.ok(!chevron.includes('ham-work-mark'), name + ': ' + chevron);
+  if (work.finished && !work.active) return;
   const lead = work.active ? 'Working' : 'Waiting';
   assert.ok(chevron.includes('<span class="ham-work-say" role="img" aria-label="' + (line.startsWith(lead) ? line : lead + ': ' + line) + '"></span><span class="ham-chevron-copy">'), name + ': ' + chevron);
   assert.equal(chevron.includes('class="ham-claim-who"'), !!work.active, name + ': a face only while somebody works');
@@ -179,8 +180,7 @@ const labels = [
   ['Review · blocked', at('Review', 80, { marker: 'blocked', blocked: true, fact: 'blocked', why: 'Waiting for #4.' }, reviewWork({ active: false, idle: 'no-reviewer' })), ['Waiting for #4.']],
   ['Review · hold', at('Review', 80, { marker: 'hold', fact: 'hold' }), ['On hold: a person parked this; the hive leaves it alone.']],
   ['Merge queue', at('Merge queue', 80, {}), []],
-  ['Merge queue · waiting for a refresh slot', at('Merge queue', 80, { fact: 'waits for merge train slot' }), ['Waiting for a merge train slot.']],
-  ['Merge queue · refreshing onto v6', at('Merge queue', 80, { fact: 'refreshing onto v6' }), ['Refreshing onto v6.']],
+  ['Merge queue · waiting its turn', at('Merge queue', 80, { fact: 'waits for merge train slot' }), ['Waiting for a merge train slot.']],
 ];
 for (const [words, item, rest] of labels) {
   test('Simple: "' + words + '" for ' + JSON.stringify(item.simple) + (item.work ? ', work ' + JSON.stringify(item.work.review || item.work) : ''), () => {
@@ -215,11 +215,11 @@ test('Simple: PR in progress has exactly three texts, whatever the fact', () => 
   }
   assert.deepEqual([...seen].sort(), ['PR in progress', 'PR waiting', 'PR · hold']);
 });
-test('Simple: a finished review keeps its words, on the dimmed fill', () => {
-  for (const review of [{ active: false, idle: 'reviewed', finished: true, done: 5, total: 5 }, { active: false, idle: 'decision', finished: true }, { active: false, idle: 'reviewed' }]) {
+test('Simple: a finished review keeps its words', () => {
+  for (const review of [{ active: false, idle: 'reviewed', finished: true, done: 5, total: 5 }, { active: false, idle: 'decision', finished: true }]) {
     const chevron = lit(views.Simple(Object.assign({}, REVIEW, { simple: { stage: 'Review', fact: 'passed' }, work: { active: false, idle: 'nobody', review } })));
     assert.equal(textOf(chevron), 'Review · passed');
-    assert.match(chevron, /^<li class="ham-seg active ham-work-waiting"/);
+    assert.match(chevron, /^<li class="ham-seg active" /);
   }
 });
 test('Simple: the stage keeps its name in the payload; only the chevron reads "waiting"', () => {
@@ -227,13 +227,18 @@ test('Simple: the stage keeps its name in the payload; only the chevron reads "w
   views.Simple(item);
   assert.deepEqual(item.simple, { stage: 'PR in progress', fact: 'draft' });
 });
-test('Simple: the dimmed fill keeps the stage colour and the text colour, in tokens', () => {
+// hivecommons/hive#28323: two drafts with the same words and the same face, one
+// with its checks running and one with them done, were bright and dimmed.
+test('Simple: the lit chevron has one look, whoever is on the row and whatever it waits for', () => {
   const css = fs.readFileSync(path.join(__dirname, 'static-src/css/tracker.css'), 'utf8');
-  const waiting = css.match(/\.ham-simple \.ham-seg\.active\.ham-work-waiting \{[^}]*\}/)[0];
-  assert.match(waiting, /background-color: color-mix\(in srgb, var\(--amber\) \d+%, var\(--surface-2\)\)/);
-  assert.ok(!/background: /.test(waiting), 'longhand only, so the in-flight stripes (a background-image) survive the dimmed fill');
-  assert.match(waiting, /color: var\(--text\)/);
-  assert.match(waiting, /box-shadow: inset [^;]*var\(--amber\)/);
+  assert.ok(!/\.ham-work-(waiting|working|moving)\b/.test(css), 'no style of its own');
+  const look = (item, simple, work) => /^<li class="([^"]*)"/.exec(lit(views.Simple(Object.assign({}, item, { modifiers: ['draft'], work, simple }))))[1];
+  const draft = { stage: 'PR in progress', fact: 'draft', word: 'draft', checks: '7/7' };
+  const idle = { active: false, idle: 'nobody' };
+  for (const work of [idle, Object.assign({ moving: 'checks are running on this head' }, idle), { active: true, kind: 'clanker', login: 'sam' }, undefined]) {
+    assert.equal(look(PR, draft, work), 'ham-seg active');
+    assert.equal(look(REVIEW, { stage: 'Review', fact: '2/5' }, work && Object.assign({ review: work }, work)), 'ham-seg active');
+  }
 });
 test('Detailed: a Review track that is not lit has no mark', () => {
   const review = { active: false, idle: 'no-reviewer' };
@@ -277,6 +282,12 @@ const parkedCases = [
   ['blocked, asked', { needs_decision: true, blocked: true, fact: 'blocked', why: 'Waiting until 5 Feb 2027.' }, undefined, 'blocked', 'Waiting until 5 Feb 2027.'],
   ['held and blocked', { marker: 'hold', blocked: true, fact: 'hold', why: 'x' }, held, 'hold', 'On hold since Dec 20, 2026 by ann.'],
 ];
+test('a held row names who held it and the reason from its history', () => {
+  const row = Object.assign({}, PR, { lit: 50, simple: { stage: 'Review', marker: 'hold', fact: 'hold' }, action_history: [
+    { at: '2026-12-19T08:00:00Z', by: 'bob', action: 'Put on hold' }, { at: '2026-12-19T09:00:00Z', by: 'bob', action: 'Released hold' },
+    { at: '2026-12-20T08:00:00Z', by: 'ann', action: 'Put on hold', note: 'the counts are read first.' }] });
+  assert.equal(hoverOf(lit(views.Simple(row)))[1], 'On hold since Dec 20, 2026 by ann: the counts are read first.');
+});
 test('a row on hold or blocked says so in its lit chevron, at any stage, with no work mark', () => {
   const work = { active: true, kind: 'clanker', login: 'sam', review: { active: false, idle: 'no-reviewer' } };
   for (const [name, state, hold, word, line] of parkedCases) {
@@ -372,7 +383,7 @@ test('Simple: a worked PR or review shows the worker\'s face as Claimed shows it
     }
   }
   const unnamed = lit(views.Simple(Object.assign({}, PR, { work: { active: true, kind: 'clanker' } })));
-  assert.match(unnamed, /^<li class="ham-seg active ham-work-working"/);
+  assert.match(unnamed, /^<li class="ham-seg active"/);
   assert.ok(!unnamed.includes('ham-claim-who'), 'solid, and no invented face');
   const waiting = lit(views.Simple(Object.assign({}, PR, { work: { active: false, idle: 'no-push', kind: 'clanker', login: 'sam', since: ago(35) } })));
   assert.ok(!waiting.includes('ham-claim-who'), 'no face while it waits');
@@ -430,7 +441,7 @@ test('the Detailed strip draws the short form beside the full text; the Simple r
 const SIMPLE_LABELS = {
   Open: ['Open', 'Open · hold', 'Open · blocked'], Actionable: ['Actionable', 'Actionable · hold'], Claimed: ['Claimed · 7m', 'Claimed · starting', 'Claimed · working · updated 4m ago', 'Claimed · quiet for 25m'],
   'PR in progress': ['PR in progress', 'PR waiting', 'PR waiting · worker takes it at 16:27', 'PR · hold'], CI: ['CI · 3/12'], Review: ['Review · 2/5', 'Review', 'Review · passed', 'Review · changes requested', 'Review · not started', 'Review · blocked'],
-  'Merge queue': ['Merge queue', 'Merge queue · 2nd', 'Merge queue · testing in batch', 'Merge queue · waiting for a refresh slot', 'Merge queue · refreshing onto v6', 'Hive deciding…'],
+  'Merge queue': ['Merge queue', 'Merge queue · 2nd', 'Merge queue · testing in batch', 'Merge queue · waiting its turn', 'Hive deciding…'],
 };
 test('Simple: the lit chevron draws its full label and no icon, with and without a face', () => {
   const face = '<span class="ham-claim-who" data-claim-kind="clanker"><img class="ham-face" alt="sam (clanker)"></span>';
@@ -570,8 +581,8 @@ test('Simple: a row waiting for a refresh slot says so, and its hover says its p
   const slot = { fact: 'waits for merge train slot' };
   const waiting = at('Merge queue', 80, slot, { base_ref: 'v6', preparation: { role: 'waiting', position: 4, number: 7, since: ago(23), state: 'current' } });
   const chevron = lit(views.Simple(waiting));
-  assert.equal(textOf(chevron), 'Merge queue · waiting for a refresh slot');
-  assert.deepEqual(hoverOf(chevron), ['Merge queue · waiting for a refresh slot', 'Waiting for a merge train slot.', '4th for the refresh slot on v6 · waiting 23h.']);
+  assert.equal(textOf(chevron), 'Merge queue · waiting its turn');
+  assert.deepEqual(hoverOf(chevron), ['Merge queue · waiting its turn', 'Waiting for a merge train slot.', '4th for the refresh slot on v6 · waiting 23h.']);
   // No ticket on the row, or one that holds the slot: no line about the order.
   assert.equal(ctx.stageTrackerSimpleSlotHint(at('Merge queue', 80, slot), slot, NOW), '');
   assert.equal(ctx.stageTrackerSimpleSlotHint({ base_ref: 'v6', preparation: { role: 'owner', since: ago(1) } }, slot, NOW), '');
@@ -581,11 +592,9 @@ test('Simple: a row waiting for a refresh slot says so, and its hover says its p
   ctx.stageTrackerTrainKey = () => 't';
   try {
     ctx.stageTrackerRowTrain = () => ({ mt: { size: 1, position: 1, members: [7] } });
-    assert.equal(simpleWords(waiting), 'Merge queue · waiting for a refresh slot');
+    assert.equal(simpleWords(waiting), 'Merge queue · waiting its turn');
     ctx.stageTrackerRowTrain = () => ({ mt: { size: 3, position: 2, members: [5, 7, 9] } });
     assert.equal(simpleWords(waiting), 'Merge queue · 2nd');
-    // The row that holds the slot says so, whatever its place.
-    assert.equal(simpleWords(at('Merge queue', 80, { fact: 'refreshing onto v6' })), 'Merge queue · refreshing onto v6');
   } finally { ctx.stageTrackerRowTrain = () => null; }
 });
 test('Simple: the train header counts the rows outside the train that wait for a refresh slot on its base', () => {
@@ -608,7 +617,7 @@ test('Simple: a claim without a worker reads "Claimed · waiting" with no face, 
     const waiting = lit(views.Simple(row({ stage: 'Claimed', claim: 'waiting', why })));
     assert.equal(textOf(waiting), 'Claimed · waiting');
     assert.deepEqual(hoverOf(waiting), ['Claimed · waiting', why]);
-    assert.ok(!waiting.includes('ham-claim-who') && waiting.includes('ham-work-waiting'), waiting);
+    assert.ok(!waiting.includes('ham-claim-who') && /^<li class="ham-seg active" /.test(waiting), waiting);
     const back = lit(views.Simple(row({ stage: 'Actionable', claim: 'releasing', why })));
     assert.equal(textOf(back), 'Actionable · releasing');
     assert.ok(!back.includes('ham-claim-who'), back);
@@ -616,6 +625,32 @@ test('Simple: a claim without a worker reads "Claimed · waiting" with no face, 
     assert.ok(worked.includes('ham-claim-who') && !worked.includes('waiting'), worked);
     assert.equal(simpleWords(row({ stage: 'Claimed', claim: 'waiting', marker: 'hold' })), 'Claimed · hold');
   }
+});
+// hivecommons/hive#27710: a draft shows its checks' count, a row whose checks
+// run or that was just pushed is moving, and the hover says what happens
+// next and when.
+test('Simple: a draft shows its checks, and the hover says what happens next', () => {
+  lift('tracker-health', 'stageTrackerQuietLabel');
+  vm.runInContext(/const STAGE_TRACKER_QUIET_WORDS = [^\n]*/.exec(src('tracker-health'))[0], ctx);
+  const next = 'the hive takes it over in 10m if nothing is pushed';
+  const work = { active: false, idle: 'nobody', waiting_for: 'the author (sam) to push', next, moving: 'checks are running on this head' };
+  for (const outcome of [undefined, { state: 'moving', line: 'moving' }]) {
+    const item = Object.assign({}, PR, { modifiers: ['draft'], simple: { stage: 'PR in progress', fact: 'draft', word: 'draft', checks: '90/95', outcome }, work });
+    const moving = lit(views.Simple(item));
+    assert.equal(textOf(moving), 'PR in progress · 90/95');
+    const conflicted = Object.assign({}, item, { simple: Object.assign({}, item.simple, { word: 'conflicts' }) });
+    assert.equal(textOf(lit(views.Simple(conflicted))), 'PR in progress · conflicts', 'the count stands in for "draft" only');
+    assert.ok(/^<li class="ham-seg active" /.test(moving), moving);
+    assert.equal(ctx.stageTrackerWorkLine(item, NOW), 'Moving: checks are running on this head. Draft. Waiting for the author (sam) to push. The hive takes it over in 10m if nothing is pushed.');
+    assert.ok(moving.includes('aria-label="Moving: checks'), moving);
+    assert.ok(!lit(views.Detailed(item)).includes('ham-work-idle'), 'a moving row does not wear the pause mark');
+  }
+  const pushed = Object.assign({}, PR, { work: { active: false, idle: 'nobody', moving: 'pushed 5m ago', last_push_at: ago(0.1) } });
+  assert.equal(ctx.stageTrackerWorkLine(pushed, NOW), 'Moving: pushed 5m ago. Waiting for a worker: no one is working on this.');
+  const held = Object.assign({}, PR, { modifiers: ['draft'], work: { active: true, kind: 'clanker', login: 'sam', next } });
+  assert.equal(ctx.stageTrackerWorkLine(held, NOW), 'Working on it now: sam (clanker). The hive takes it over in 10m if nothing is pushed.');
+  // Later tests draw rows without the quiet label.
+  ctx.stageTrackerQuietLabel = undefined;
 });
 
 test('Simple: a claim whose worker is connected but has shown nothing says so, with its face', () => {
@@ -627,19 +662,19 @@ test('Simple: a claim whose worker is connected but has shown nothing says so, w
     assert.ok(hoverOf(html).includes(why) && html.includes('ham-claim-who'), html);
   }
 });
-test('Simple: PR in progress always says why, bright or dimmed, and its hover says the rest in one line', () => {
+test('Simple: PR in progress always says why, and its hover says the rest in one line', () => {
   const busy = { active: true, kind: 'clanker', login: 'sam' }, idle = { active: false };
   for (const outcome of [undefined, { state: 'moving', line: 'Waiting: a fix is owed' }]) {
     for (const word of ['fix owed', 'draft', 'conflicts', 'waiting']) {
       const html = lit(views.Simple(Object.assign({}, PR, { work: idle, simple: { stage: 'PR in progress', word, owed: 'Red: build-go.', wait: 'offered to a worker', outcome } })));
       assert.equal(textOf(html), 'PR in progress · ' + word);
       assert.equal(hoverOf(html)[1], 'Red: build-go. Offered to a worker.');
-      assert.ok(html.includes('ham-work-waiting'), html);
+      assert.ok(/^<li class="ham-seg active" /.test(html), html);
     }
     const bright = lit(views.Simple(Object.assign({}, PR, { work: busy, simple: { stage: 'PR in progress', word: 'fixing', owed: 'Red: build-go.', outcome } })));
     assert.equal(textOf(bright), 'PR in progress · fixing');
     assert.equal(hoverOf(bright)[1], 'Red: build-go. Working on it now: sam (clanker).');
-    assert.ok(bright.includes('ham-work-working') && bright.includes('ham-claim-who'), bright);
+    assert.ok(/^<li class="ham-seg active" /.test(bright) && bright.includes('ham-claim-who'), bright);
   }
   const held = Object.assign({}, PR, { work: idle, simple: { stage: 'PR in progress', marker: 'hold', fact: 'hold', outcome: { state: 'held' } } });
   assert.equal(simpleWords(held), 'PR · hold');
@@ -651,25 +686,42 @@ test('the quiet chevron says the same words from the same fields, one word at mo
   const says = state => quiet.stageTrackerQuietLabel(Object.assign({ outcome: { state: 'moving' } }, state)).words;
   for (const claim of ['waiting', 'starting', 'quiet']) assert.equal(says({ stage: 'Claimed', claim }), 'Claimed · ' + claim);
   assert.equal(says({ stage: 'Claimed' }), 'Claimed');
+  // what an Open row waits for is its line and its hover, never a chevron word (hivecommons/hive#28304)
+  const offer = quiet.stageTrackerQuietLabel({ stage: 'Open', why: 'On offer to workers for 3 h.', outcome: { state: 'moving', line: 'On offer to workers for 3 h.' } });
+  assert.equal(offer.words, 'Open');
+  assert.deepEqual(Array.from(offer.reasons), ['On offer to workers for 3 h.']);
   for (const word of ['fixing', 'conflicts', 'draft', 'fix owed', 'waiting']) assert.equal(says({ stage: 'PR in progress', word, fact: 'red' }), 'PR in progress · ' + word);
   assert.equal(says({ stage: 'PR in progress', word: 'surprise' }), 'PR in progress', 'only words of the vocabulary');
   assert.equal(says({ stage: 'PR in progress', word: 'fix owed', marker: 'hold' }), 'PR in progress · hold');
   assert.equal(says({ stage: 'PR in progress', word: 'fix owed', checking: true }), 'PR in progress · checking');
-  assert.equal(says({ stage: 'Review', outcome: { state: 'asks' } }), 'Review · passed');
+  for (const state of ['asks', 'parked', 'moving']) {
+    assert.equal(says({ stage: 'Review', fact: 'passed', outcome: { state } }), 'Review · passed', 'whatever the row waits for: ' + state);
+    assert.equal(says({ stage: 'Review', fact: 'changes requested', outcome: { state } }), 'Review · changes requested', state);
+    assert.equal(says({ stage: 'Review', fact: '5/5', outcome: { state } }), 'Review · 5/5');
+  }
+  assert.equal(says({ stage: 'CI', fact: 'needs a re-run', outcome: { state: 'waiting-for-you' } }), 'CI · needs a re-run');
 });
 
 // hivecommons/hive#27866
-test('Simple: a reason to act never stands without its buttons, and a row that waits for the reader is not dim', () => {
+test('Simple: a reason to act never stands without its buttons', () => {
   const idle = { active: false };
   const line = 'A security flag stands on this pull request.';
   const cols = ctx.stageTrackerHeadColsHtml;
   ctx.stageTrackerHeadColsHtml = (links, lead, chips) => lead + chips;
   const bare = views.Simple(Object.assign({}, PR, { work: idle, simple: { stage: 'Review', outcome: { state: 'asks', line } } }));
   assert.ok(!bare.includes('Why you'), bare);
-  const asks = views.Simple(Object.assign({}, PR, { work: { active: false, review: idle }, simple: { stage: 'Review', needs_decision: true, why: line, outcome: { state: 'asks', line, unproven: true } } }));
-  assert.ok(asks.includes('Why you') && asks.includes('Let hive decide') && !lit(asks).includes('ham-work-waiting'), asks);
+  const asks = views.Simple(Object.assign({}, PR, { work: { active: false, review: idle }, simple: { stage: 'Review', needs_decision: true, why: line, outcome: { state: 'asks', line } } }));
+  assert.ok(asks.includes('Why you') && asks.includes('Let hive decide'), asks);
   const owner = views.Simple(Object.assign({}, PR, { work: idle, simple: { stage: 'PR in progress', word: 'blocked', outcome: { state: 'waiting-for-you', line: 'Waiting for you: CI needs a re-run' } } }));
-  assert.ok(!lit(owner).includes('ham-work-waiting') && owner.includes('Waiting for you: CI needs a re-run') && !owner.includes('You: decide'), owner);
+  assert.ok(owner.includes('Waiting for you: CI needs a re-run') && !owner.includes('You: decide'), owner);
+  // Only a CI re-run is missing (hivecommons/hive#28298): the CI stage, the
+  // permission in the hover and on the second line, and two buttons.
+  const permission = 'Blocked: the hive is not allowed to re-run CI on acme/api (its GitHub App has read-only access to Actions there).';
+  const row = rerun => views.Simple(Object.assign({}, PR, { work: idle, simple: { stage: 'CI', fact: 'needs a re-run', outcome: { state: 'waiting-for-you', line: permission }, rerun } }));
+  const rerun = row({ url: 'https://github.com/acme/api/actions/runs/42', label: 'Re-run on GitHub' });
+  assert.ok(rerun.includes('<p class="ham-simple-why">' + permission), rerun);
+  assert.match(rerun, /<a class="ham-lead-act ham-simple-act" href="https:\/\/github\.com\/acme\/api\/actions\/runs\/42" target="_blank" rel="noopener noreferrer"[^>]*>Re-run on GitHub<\/a><button[^>]*>Let hive decide<\/button>/, rerun);
+  assert.ok(!/<a class="ham-lead-act/.test(row({ url: 'javascript:alert(1)', label: 'x' })), 'only a link to GitHub over https is drawn');
   ctx.stageTrackerHeadColsHtml = cols;
 });
 test('Simple: under the age stands how long ago anything happened, when the server knows', () => {
@@ -706,4 +758,36 @@ test('the menu of a blocked issue runs its approval under the name Unblock', () 
   vm.runInContext(/function stageTrackerSurfaceMenu\([^]*?\n    \}/.exec(src('tracker-health'))[0], box);
   const [unblock] = box.stageTrackerSurfaceMenu({ kind: 'issue' }, [], [{ verb: 'approve', label: 'Unblock' }]);
   assert.deepEqual([unblock.id, unblock.label, unblock.enabled], ['decide:approve', 'Unblock', true]);
+});
+
+// Owner: "Claimed · waiting" names its holder on the hover and had no face. The
+// server names whoever the row is with (simple.actor), and one component draws
+// them on every stage, with the badge of what they are.
+test('Simple: every stage draws the face and the badge of whoever the server names', () => {
+  const kinds = { worker: ['clanker', 'ClankeR worker'], relay: ['relay', 'contributor relay'], session: ['human', 'person, or a session under their login'], person: ['human', 'person'], agent: ['hive', 'hive agent'] };
+  const stages = { Claimed: { claim: 'waiting', why: 'Handed to sam; no worker has started on it yet.' }, 'PR in progress': {}, CI: { fact: '3/9' }, Review: {}, 'Merge queue': {} };
+  for (const [stage, extra] of Object.entries(stages)) {
+    for (const [kind, [badge, word]] of Object.entries(kinds)) {
+      const simple = Object.assign({ stage, needs_decision: false, actor: { login: 'sam', kind, waiting: true } }, extra);
+      const chevron = lit(views.Simple(Object.assign({}, PR, { simple, work: { active: false, idle: 'nobody', review: { active: false, idle: 'no-reviewer' } } })));
+      const face = chevron.match(/<span class="ham-claim-who"[^]*?<\/span>/g) || [];
+      assert.equal(face.length, 1, stage + ' ' + kind + ': one face: ' + chevron);
+      assert.ok(face[0].includes('data-claim-kind="' + badge + '"') && face[0].includes('data-icon="' + badge + '"'), stage + ' ' + kind + ': ' + face[0]);
+      assert.ok(face[0].includes('sam (waiting for this ' + word + ')'), stage + ' ' + kind + ': ' + face[0]);
+      assert.equal(face[0].includes('avatars.test/sam'), kind !== 'agent', stage + ' ' + kind);
+      const nobody = Object.assign({}, simple, { actor: undefined });
+      assert.ok(!lit(views.Simple(Object.assign({}, PR, { simple: nobody, work: { active: false, idle: 'nobody', review: { active: false, idle: 'no-reviewer' } } }))).includes('ham-claim-who'), stage + ': no face for nobody');
+    }
+  }
+});
+
+// "You: decide" waits for whoever reads the page: their own face, and a
+// person's mark when the page does not know them.
+test('Simple: a row that asks you wears your face', () => {
+  const row = Object.assign({}, PR, { simple: { stage: 'Review', fact: 'passed', needs_decision: true, why: 'Look.', actor: { kind: 'you', waiting: true } } });
+  const shown = () => (lit(views.Simple(row)).match(/<span class="ham-claim-who"[^]*?<\/span>/g) || []).join('');
+  ctx.window = Object.assign(ctx.window || {}, { _hiveGitHubLogin: 'ann' });
+  assert.ok(shown().includes('avatars.test/ann') && shown().includes('data-icon="human"'), shown());
+  ctx.window._hiveGitHubLogin = '';
+  assert.ok(!shown().includes('avatars.test') && shown().includes('data-icon="human"'), shown());
 });

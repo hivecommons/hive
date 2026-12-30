@@ -108,6 +108,12 @@
 //                               sent through it.
 //   HIVE_BROKER_NO_PROXY        comma-separated hosts reached directly although
 //                               a proxy is set (NO_PROXY syntax)
+//   HIVE_BROKER_TASK_KEY[_FILE] optional key every request must present, as a
+//                               bearer token or the password of basic auth.
+//                               Set by bin/reviewer-farm.sh, whose broker
+//                               listens on the host's loopback, where any local
+//                               user can connect. Unset in a pod, where the
+//                               network policy decides who can connect.
 //   HIVE_BROKER_RELAY_URL       relay role only: base URL of the relay's task
 //                               API (http://127.0.0.1:8388 in the generated
 //                               manifests; same pod, so loopback)
@@ -115,6 +121,7 @@
 // Design and threat model: src/docs/clanker-isolation.md.
 'use strict';
 
+const crypto = require('node:crypto');
 const http = require('node:http');
 const https = require('node:https');
 const fs = require('node:fs');
@@ -187,6 +194,7 @@ const STATUS_BAD_REQUEST = 400;
 const STATUS_FORBIDDEN = 403;
 const STATUS_METHOD_NOT_ALLOWED = 405;
 const STATUS_TOO_LARGE = 413;
+const STATUS_UNAUTHORIZED = 401;
 const STATUS_BAD_GATEWAY = 502;
 const STATUS_UNAVAILABLE = 503;
 
@@ -271,6 +279,20 @@ function readCredential(env, name) {
     }
   }
   return String(env[name] || '').trim();
+}
+
+// taskKeyRefused answers whether the request lacks the key this broker was
+// told to ask for. A key that is configured but unreadable refuses everything.
+function taskKeyRefused(cfg, req) {
+  if (!cfg.env.HIVE_BROKER_TASK_KEY && !cfg.env.HIVE_BROKER_TASK_KEY_FILE) return false;
+  const want = readCredential(cfg.env, 'HIVE_BROKER_TASK_KEY');
+  if (!want) return true;
+  const [scheme, value = ''] = String(req.headers.authorization || '').split(' ');
+  let got = '';
+  if (scheme.toLowerCase() === 'bearer') got = value;
+  else if (scheme.toLowerCase() === 'basic') got = Buffer.from(value, 'base64').toString('utf8').replace(/^[^:]*:/, '');
+  const digest = (text) => crypto.createHash('sha256').update(text).digest();
+  return !crypto.timingSafeEqual(digest(got), digest(want));
 }
 
 function parseBase(name, value) {
@@ -1293,6 +1315,14 @@ function createBroker(cfg, log = () => {}) {
         return;
       }
       const [family, ...rest] = target.segments;
+      if (taskKeyRefused(cfg, req)) {
+        req.resume();
+        log(`${req.method} refused: no valid task key`);
+        // git sends the key in its URL only after a basic challenge.
+        res.setHeader('www-authenticate', 'Basic realm="clanker-broker"');
+        deny(res, STATUS_UNAUTHORIZED, 'this broker needs its task key');
+        return;
+      }
       if (family === 'healthz' && rest.length === 0 && req.method === 'GET') {
         req.resume();
         const body = JSON.stringify(cfg.pushPrefix

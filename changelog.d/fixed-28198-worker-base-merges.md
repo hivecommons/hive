@@ -1,0 +1,1 @@
+- Workers no longer push a merge of the base branch into a pull request that is only behind it. The fix task and the relay's own review ask for the base only on a conflict, or when a failing check is already fixed there, so a pull request does not pay a full CI run for an update the merge lanes make when needed ([#28198](https://github.com/hivecommons/hive/issues/28198)).

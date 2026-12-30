@@ -90,6 +90,7 @@ const DEFAULT_SERVER_CAPABILITIES = [
   'repo_scope_v1',
   'quota_hold_v1',
   'busy_elsewhere_v1',
+  'review_round_v1',
   'fix_only_ready_v1',
   'eval_task_v1',
   'console_diagnostics_v1',
@@ -258,6 +259,7 @@ function newConnection() {
     ready_count: 0,
     quota_hold: null,
     busy_elsewhere: null,
+    review_round: null,
     standby: null,
     repo_scope: null,
     frames_received: [],
@@ -510,6 +512,10 @@ function handleConnection(ws, fixture) {
 
       case 'busy_elsewhere':
         conn.busy_elsewhere = { state: msg.state || null, at: new Date().toISOString() };
+        return;
+
+      case 'review_round':
+        conn.review_round = { state: msg.state || null, at: new Date().toISOString() };
         return;
 
       case 'standby_declare':
