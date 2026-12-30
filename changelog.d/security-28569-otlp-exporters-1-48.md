@@ -1,1 +1,0 @@
-- Bump the OTLP trace and metric exporters to v1.48.0, which fixes GHSA-49pp-h3pg-v763 and GHSA-fjhj-hvgg-j937 (#28569).

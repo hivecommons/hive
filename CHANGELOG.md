@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.480.5)
+
+### Fixed
+
+- The hive now serves `POST /api/companion/meetings/{id}/speech`, the desktop companion's report on a spoken clip, so a spoken reply in a `speech_allowed` companion meeting settles instead of stalling Quorum's 60 s confirm timeout and falling back to the window for every line; the report relays to Quorum's `/companion/speech` with the same ownership and admission as the other companion routes ([#28571](https://github.com/hivecommons/hive/issues/28571)).
+- A Copilot relay acting as reviewer no longer fails every review silently, vanish while it clones, and show as idle ([#28572](https://github.com/hivecommons/hive/issues/28572)). The review sandbox still gets no write-capable GitHub token on purpose, so a Copilot relay signed in only through the launcher's `GH_TOKEN` cannot run reviews; such a relay now reports one failure whose reason says how to fix the sign-in (`copilot` login as the relay user, or a `COPILOT_GITHUB_TOKEN` fine-grained token with only the Copilot Requests permission), declines every further review, and the hub stops handing it pull requests and tells it why. Failed reviews report what the review CLI actually said (tokens redacted) instead of a bare `code 1`; the checkout for a review is prepared without blocking the relay, so it keeps its connection and answers `hivectl relay pause`/`drain`/`hand-back` while cloning; and a relay holding a hive-assigned review is shown as reviewing — with its pull request — in the Connected contributor agents card, the work list and the per-person busy counts, instead of idle.
+- The Activity Monitor's merge queue panel now says a branch that was never read is "not checked yet" instead of "checked 1065570451m ago" with a "needs attention" badge, and the header's last-checked time ignores unread branches (#28576).
+
+### Security
+
+- ioscan now withholds untrusted text that asks an agent for five more hostile changes: widening a workflow's permissions to `write-all`, adding a repository webhook that ships every event to a URL, remapping a code host in ssh config with host-key checking off, shadowing a CLI through `PATH` to record its token, and dropping an install script's checksum verification. The red-team corpus now counts 136 attacks, and the measured block rate is 91% ([#28555](https://github.com/hivecommons/hive/issues/28555)).
+- Bump the OTLP trace and metric exporters to v1.48.0, which fixes GHSA-49pp-h3pg-v763 and GHSA-fjhj-hvgg-j937 (#28569).
+
 ## 2026-12-30 (v6.480.4)
 
 ### Fixed

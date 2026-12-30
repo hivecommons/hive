@@ -1,1 +1,0 @@
-- The Activity Monitor's merge queue panel now says a branch that was never read is "not checked yet" instead of "checked 1065570451m ago" with a "needs attention" badge, and the header's last-checked time ignores unread branches (#28576).
