@@ -87,10 +87,14 @@
     /* Agent activity section (#10935): one row per agent. */
     .agent-activity-scroll { width: 100%; max-width: 100%; overflow-x: auto; }
     .agent-activity-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
-    .agent-activity-table th { text-align: left; color: var(--muted); font-weight: 600; padding: var(--table-cell-pad-y) var(--table-cell-pad-x); border-bottom: var(--line-width) solid var(--line-subtle); }
-    .agent-activity-table td { padding: var(--table-cell-pad-y) var(--table-cell-pad-x); border-bottom: var(--line-width) solid var(--line-subtle); vertical-align: top; }
+    .agent-activity-table :is(th, td) { padding: var(--table-cell-pad-y) var(--table-cell-pad-x); border-bottom: var(--line-width) solid var(--line-subtle); }
+    .agent-activity-table th { text-align: left; color: var(--muted); font-weight: 600; }
+    .agent-activity-table td { vertical-align: top; }
+    .agent-activity-table th.aa-sortable { cursor: pointer; user-select: none; }
+    .agent-activity-table th.aa-sortable:hover { color: var(--text); }
+    .aa-sort-ind { color: var(--accent); }
     .agent-activity-table td.aa-name { font-weight: 600; white-space: nowrap; }
-    .agent-activity-table td.aa-state, .agent-activity-table td.aa-since { color: var(--muted); white-space: nowrap; }
+    .agent-activity-table :is(td.aa-state, td.aa-since) { color: var(--muted); white-space: nowrap; }
     .agent-activity-table td.aa-reserved { color: var(--muted); font-size: var(--fs-xs); }
     .agent-activity-table .agent-now { text-align: left; margin-top: 0; }
     .agent-activity-empty { color: var(--muted); font-size: var(--fs-sm); }

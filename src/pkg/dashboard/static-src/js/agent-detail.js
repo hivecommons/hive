@@ -941,7 +941,7 @@
           <span class="status-dot ${dotState}" data-status="${statusAttr(dotState)}"${dotTitle ? ` title="${esc(dotTitle)}"` : ''}></span>
           <span class="agent-name-big">${esc(a.displayName || a.name)}</span>${a.sandboxed ? ' ' + statusBadgeHTML('ready', 'sandboxed', 'Sandboxed runner active', 'done') : ''}${needsLoginDown ? '<span title="' + esc(needsLoginBadgeTitle(a)) + '" style="margin-left:var(--sp-3)">\uD83D\uDD11</span>' : ''}
           ${agentRunLineHtml(a)}
-          <span style="font-size:0.78rem;color:var(--muted);margin-left:auto">${stateLabel}${pauseInfoIcon(a)}</span>
+          <span class="muted-xs" style="margin-left:auto">${stateLabel}${pauseInfoIcon(a)}</span>
         </div>
         <div class="oc-detail-actions">
           ${agentIsDisabled(a)

@@ -75,6 +75,14 @@ test('the tracking issue carries the watchdog reason', async () => {
     /\n- watchdog reason: waiting on `hive-runners-oke`\n/);
 });
 
+// #28868: an LKE outage needs the mirror of the OKE advice — the runbook
+// lever that keeps new runs flowing on the healthy pool.
+test('the tracking issue says how to route runs to OKE while LKE is repaired', async () => {
+  const body = await issueBodyFor(JSON.stringify(['4/4 canary job(s) on `hive-runners-lke` not picked up by a runner within 10 minutes']));
+  assert.match(body, /To send new runs to OKE meanwhile, raise `HIVE_RUNNER_OKE_SHARE` to 100/);
+  assert.match(body, /set-share\.sh 100/);
+});
+
 test('a watchdog that died without output still opens the issue', async () => {
   assert.match(await issueBodyFor(''), /\*\*watchdog\*\*/);
 });
@@ -109,7 +117,16 @@ async function watchdogOutputs(canariesAt) {
 test('canary jobs no runner picks up are reported as a failed canary', async () => {
   const outputs = await watchdogOutputs(() => [1, 2, 3, 4].map(n => ({ name: `canary (${n})`, status: 'queued' })));
   assert.equal(outputs.canary_result, 'failure');
-  assert.match(outputs.failures, /4\/4 canary job\(s\) not picked up by a runner within 10 minutes/);
+  assert.match(outputs.failures, /4\/4 canary job\(s\) on `unknown` not picked up by a runner within 10 minutes/);
+});
+
+// #28868: the canary pickup failure is the one failure mode that always
+// names a pool (the canaries' own labels), so the tracking issue's "start
+// with the pool in the watchdog reason" must land on it.
+test('a canary pickup failure names the pool it waited for', async () => {
+  const outputs = await watchdogOutputs(() => [1, 2, 3, 4].map(n =>
+    ({ name: `canary (${n})`, status: 'queued', labels: ['hive-runners-lke'] })));
+  assert.match(outputs.failures, /4\/4 canary job\(s\) on `hive-runners-lke` not picked up by a runner within 10 minutes/);
 });
 
 test('the canary result is read after the jobs finish', async () => {
