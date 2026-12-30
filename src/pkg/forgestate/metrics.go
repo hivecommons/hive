@@ -6,8 +6,8 @@ import (
 	"sync"
 )
 
-// Metric series names. The dashboard's /metrics writer can render
-// Counters.Snapshot under these names once a reader wires it.
+// Metric series names. The dashboard's /metrics writer renders
+// Counters.Snapshot under these names (pkg/dashboard/metrics_forgestate.go).
 const (
 	MetricDrift        = "forgestate_drift"               // gauge {repo}
 	MetricStale        = "forgestate_stale"               // gauge {repo}: 1 while stale

@@ -43,6 +43,7 @@
 #   HIVE_PIN_RUNNER_DOCKERFILE   override src/deploy/ci-runners/Dockerfile (gh's GITHUB_CLI_VERSION)
 #   HIVE_PIN_PI_TEST             override src/pkg/config/dockerfile_contributor_test.go
 #   HIVE_PIN_PI_LOCK_DIR         override src/deploy/pi (the tree both images `npm ci`)
+#   HIVE_PIN_HIVE_SH             override bin/hive.sh (the host auto-install pins)
 #   HIVE_PIN_NPM                 override the npm command that rebuilds pi's lockfile (tests only)
 #   HIVE_PIN_WORKDIR             where downloads land (default: mktemp -d, removed on exit)
 #   GH_TOKEN / GITHUB_TOKEN      optional; raises the GitHub API rate limit
@@ -60,6 +61,7 @@ CONTRIB="${HIVE_PIN_CONTRIB_DOCKERFILE:-$ROOT/src/Dockerfile.contributor}"
 RUNNER="${HIVE_PIN_RUNNER_DOCKERFILE:-$ROOT/src/deploy/ci-runners/Dockerfile}"
 PI_TEST="${HIVE_PIN_PI_TEST:-$ROOT/src/pkg/config/dockerfile_contributor_test.go}"
 PI_LOCK_DIR="${HIVE_PIN_PI_LOCK_DIR:-$ROOT/src/deploy/pi}"
+HIVE_SH="${HIVE_PIN_HIVE_SH:-$ROOT/bin/hive.sh}"
 readonly PI_NPM_PACKAGE='@earendil-works/pi-coding-agent'
 
 # Every CLI this script knows. Order is the order the workflow's matrix uses.
@@ -171,6 +173,18 @@ set_arg() {
     index($0, "ARG " name "=") == 1 { print "ARG " name "=" value; next }
     { print }
   ' "$f" > "$tmp"
+  cat "$tmp" > "$f"
+  rm -f "$tmp"
+}
+
+set_hive_sh_pin() {
+  # set_hive_sh_pin <NAME> <value>: rewrite bin/hive.sh's `NAME="version"`
+  # auto-install pin (#28542) so the host bootstrap path moves with the image
+  # pins. bin/test_backend_smoke.sh section A5 fails the build on drift.
+  local f="$HIVE_SH" name="$1" value="$2" tmp
+  grep -qE "^${name}=\"[^\"]*\"" "$f" || die "$f no longer pins ${name}=\"...\"; update apply_cli"
+  tmp="$(mktemp)"
+  sed -E "s|^${name}=\"[^\"]*\"|${name}=\"${value}\"|" "$f" > "$tmp"
   cat "$tmp" > "$f"
   rm -f "$tmp"
 }
@@ -443,9 +457,17 @@ apply_cli() {
   validate_kv "$cli" "$kv"
   v="$(kv_get "$kv" VERSION)"
   case "$cli" in
-    claude)  set_arg "$DOCKERFILE" CLAUDE_CODE_VERSION "$v"; set_arg "$CONTRIB" CLAUDE_CODE_VERSION "$v" ;;
+    claude)
+      set_arg "$DOCKERFILE" CLAUDE_CODE_VERSION "$v"
+      set_arg "$CONTRIB" CLAUDE_CODE_VERSION "$v"
+      # bin/hive.sh's host auto-install pins the same version (#28542).
+      set_hive_sh_pin CLAUDE_CODE_VERSION "$v" ;;
     codex)   set_arg "$DOCKERFILE" CODEX_VERSION "$v";       set_arg "$CONTRIB" CODEX_VERSION "$v" ;;
-    copilot) set_arg "$DOCKERFILE" COPILOT_VERSION "$v";     set_arg "$CONTRIB" COPILOT_VERSION "$v" ;;
+    copilot)
+      set_arg "$DOCKERFILE" COPILOT_VERSION "$v"
+      set_arg "$CONTRIB" COPILOT_VERSION "$v"
+      # bin/hive.sh's host auto-install pins the same version (#28542).
+      set_hive_sh_pin COPILOT_VERSION "$v" ;;
     pi)
       set_arg "$DOCKERFILE" PI_VERSION "$v"
       set_arg "$CONTRIB" PI_CODING_AGENT_VERSION "$v"

@@ -42,7 +42,9 @@ Three tiers; each degrades cleanly when its prerequisites are missing:
 - **Drift checks (keyless, deterministic).** The relay's `HEADLESS_BACKENDS`
   table must agree with `KNOWN_BACKENDS` in `config/backends.conf` (previously
   kept in sync by comment only), and the claude/codex version pins must match
-  between `src/Dockerfile` and `src/Dockerfile.contributor`.
+  between `src/Dockerfile` and `src/Dockerfile.contributor`. The copilot, claude
+  and litellm pins in `bin/hive.sh`'s host auto-install must equal the image
+  `ARG`s, and the gemini pin must be present (A5).
 - **Stub wire-contract scenarios (keyless).** A stub CLI binary on `PATH`
   drives the full relay↔hub loop — handshake, `task_assign`, verdict parsing
   off one-shot output, the failure shape — with zero API spend. This tier plus

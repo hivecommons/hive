@@ -2017,6 +2017,10 @@ func NewHubServer(port int, logger *slog.Logger, gitHash, gitBranch string) *Hub
 	s.mux.HandleFunc("GET /api/docs", s.serveStatic("static/api-docs.html"))
 	s.mux.HandleFunc("GET /tokens.css", s.serveStatic("static/tokens.css"))
 	s.mux.HandleFunc("GET /components.css", s.serveStatic("static/components.css"))
+	// Shared GA4 loader every hub page links instead of its own gtag
+	// snippet (#28537): it fails closed on Global Privacy Control / Do Not
+	// Track and only loads gtag.js when HIVE_HUB_GA4_MEASUREMENT_ID is set.
+	s.mux.HandleFunc("GET /analytics.js", s.handleAnalyticsJS)
 	// Hub skin engine (RFC #22969, S-32/S-45): the built-in skin catalogue
 	// and compiled skin CSS the My Hives dashboard links, plus the /skins
 	// redirect to the marketplace storefront in hivecommons/docs.

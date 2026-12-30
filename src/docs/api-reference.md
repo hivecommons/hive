@@ -731,8 +731,8 @@ always resolved server-side from the validated token.
 | `GET` | `/api/saas/admin/fleet-app-budget` | Hub admin | Fleet GitHub App Budget ([#26148](https://github.com/hivecommons/hive/issues/26148), RFC #5691 slice 3): heartbeat-reported GitHub App installation rate-limit readings aggregated by App/installation ID, keyed by forge host; below a fifth of the hourly limit reads as `pressure`, and readings older than 30 minutes read as `stale` | `pkg/hub/saas.go:591` |
 | `POST` | `/api/route` | Hub admin | Route Recommendation ([#26148](https://github.com/hivecommons/hive/issues/26148), RFC #5691 slice 5): ranks the spokes for `{github_host, org, repo}` by charter match, org coverage, repo overlap, headroom, App budget pressure and heartbeat freshness; `status` is `recommended`, `unassigned` or `refused` (repo already claimed and `allow_shared` not set). Recommendation-only: never writes spoke config | `pkg/hub/saas.go:597` |
 | `GET` | `/metrics` | Registered only when `HIVE_METRICS_ENABLED`; requires the `HIVE_METRICS_TOKEN` bearer token (403 if the token is unset) | Prometheus request, tunnel-failure and connection metrics of the hub | `pkg/hub/metrics_prometheus.go:19` |
-| `GET` | `/fleet` | Hub handler-specific | My-Hives Fleet Page (static; data via `/api/saas/my-hives`) | `pkg/hub/server.go:2050` |
-| `GET` | `/my-hives` | Hub handler-specific | 301 redirect to `/fleet` (query preserved) | `pkg/hub/server.go:2051` |
+| `GET` | `/fleet` | Hub handler-specific | My-Hives Fleet Page (static; data via `/api/saas/my-hives`) | `pkg/hub/server.go:2054` |
+| `GET` | `/my-hives` | Hub handler-specific | 301 redirect to `/fleet` (query preserved) | `pkg/hub/server.go:2055` |
 | `POST` | `/api/shared-agent-pool/leases` | Hub handler-specific | Acquire or renew a shared CLI session lease | `pkg/hub/server.go:1943` |
 | `PUT` | `/api/shared-agent-pool/leases` | Hub handler-specific | Renew an active shared CLI session lease | `pkg/hub/server.go:1944` |
 | `DELETE` | `/api/shared-agent-pool/leases` | Hub handler-specific | Release a shared CLI session lease | `pkg/hub/server.go:1945` |
@@ -754,13 +754,13 @@ always resolved server-side from the validated token.
 | `GET` | `/learn` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:2013` |
 | `GET` | `/get-started` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:2014` |
 | `GET` | `/api/docs` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:2017` |
-| `GET` | `/api/reading-list` | Hub handler-specific | Reading List | `pkg/hub/server.go:2031` |
-| `GET` | `/reading` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:2032` |
-| `GET` | `/cncf-reference-architecture` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:2039` |
-| `GET` | `/cncf-reference-architecture/console` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:2040` |
-| `GET` | `/cncf-reference-architecture/bluefin` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:2041` |
-| `GET` | `/{$}` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:2058` |
-| `GET` | `/og-card.png` | Hub handler-specific | OGCard | `pkg/hub/server.go:2063` |
+| `GET` | `/api/reading-list` | Hub handler-specific | Reading List | `pkg/hub/server.go:2035` |
+| `GET` | `/reading` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:2036` |
+| `GET` | `/cncf-reference-architecture` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:2043` |
+| `GET` | `/cncf-reference-architecture/console` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:2044` |
+| `GET` | `/cncf-reference-architecture/bluefin` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:2045` |
+| `GET` | `/{$}` | Hub handler-specific | Static HTML page | `pkg/hub/server.go:2062` |
+| `GET` | `/og-card.png` | Hub handler-specific | OGCard | `pkg/hub/server.go:2067` |
 | `GET` | `/healthz` | Public | Hub liveness probe ([#26022](https://github.com/hivecommons/hive/issues/26022)): static — answers 200 `{"status":"ok"}` whenever the hub's HTTP server answers, and deliberately checks nothing, because a restart is the only remedy liveness has and none of the hub's failure modes is fixed by one. Unauthenticated like the spoke's public probe paths; the `hive-hub` Deployment's livenessProbe points here | `pkg/hub/probes.go` |
 | `GET` | `/readyz` | Public | Hub readiness probe ([#26022](https://github.com/hivecommons/hive/issues/26022)): 200 with `{status, customer_store, registry_save_ok_at}` when the hub can do its job, 503 `{"status":"not_ready","reasons":[…]}` when it cannot — the colony customer store must be open (not json fallback mode), the registry save loop alive (it stamps a tick every 30 s) and its most recent save attempt successful, and the process not shutting down. The `hive-hub` Deployment's readinessProbe points here; see [Hub deployment](hub-deployment.md#health-and-readiness-endpoints) | `pkg/hub/probes.go` |
-| `GET` | `/` | Public | Static asset fallback (`http.FileServerFS` over the embedded `static/` tree) for any path no other route claims | `pkg/hub/server.go:2065` |
+| `GET` | `/` | Public | Static asset fallback (`http.FileServerFS` over the embedded `static/` tree) for any path no other route claims | `pkg/hub/server.go:2069` |
