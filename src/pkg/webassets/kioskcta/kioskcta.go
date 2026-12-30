@@ -1,7 +1,7 @@
 // Package kioskcta renders the kiosk call-to-action badge (#16236) the spoke
 // dashboard and the hub Fleet activity page both inject into their served
 // document: a pill with a short line of copy, the destination URL and a QR
-// code of it, shown bottom-right only when the page is loaded with
+// code of it, shown on the bottom edge only when the page is loaded with
 // `?kiosk=1` (the headless Twitch streamer in src/deploy/stream) and not
 // `&cta=off`.
 //
