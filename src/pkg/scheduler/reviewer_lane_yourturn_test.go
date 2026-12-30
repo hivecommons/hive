@@ -109,3 +109,51 @@ func TestReviewerLaneYourTurnHandOutAndHold(t *testing.T) {
 		t.Fatalf("with nothing asking the adjudicator is kicked %d times, want none", len(msgs))
 	}
 }
+
+// One kick build reads the dashboard's your-turn offer once: the message's
+// list, the hold RecordReviewerLaneKick starts and the hand-out it counts all
+// come from that read, so a board change between two reads cannot list an
+// item the hold never covers (the review of #28889 asked for the single
+// read). A seam that answers differently on its second call would break the
+// message-to-hold pairing under the old three-read build.
+func TestReviewerLaneYourTurnOneReadPerKick(t *testing.T) {
+	s := reviewerTestScheduler(t, reviewerLaneMinACMMLevel, "")
+	first := yourTurnTestItems(2)
+	second := []ReviewerLaneYourTurnItem{{
+		Repo: "test-org/console", Number: 850, ID: "850", Type: "issue",
+		Revision: "digest-second", Title: "Ask: which release channel?",
+		Ask: "a person must decide the release channel", State: "no check failing",
+	}}
+	reads := 0
+	SetReviewerLaneYourTurn(func() []ReviewerLaneYourTurnItem {
+		reads++
+		if reads == 1 {
+			return first
+		}
+		return second
+	})
+	t.Cleanup(func() {
+		SetReviewerLaneYourTurn(nil)
+		SetReviewerLaneYourTurnHandOut(nil)
+		resetReviewerLaneInPodOffers()
+	})
+	msgs := s.BuildKickMessages(&github.ActionableResult{}, []string{"adjudicator"})
+	if len(msgs) != 1 {
+		t.Fatalf("kicks = %d, want one adjudicator kick", len(msgs))
+	}
+	if reads != 1 {
+		t.Fatalf("the kick build read the your-turn seam %d times, want one", reads)
+	}
+	msg := msgs[0].Message
+	for _, it := range msgs[0].reviewerLaneYourTurnItems {
+		if !strings.Contains(msg, "#"+itoa(it.Number)) {
+			t.Errorf("the kick holds #%d, but its message does not list it:\n%s", it.Number, msg)
+		}
+	}
+	if strings.Contains(msg, "#850") {
+		t.Errorf("the kick listed an item only a second read would have returned:\n%s", msg)
+	}
+	if got := strings.Count(msg, "revision to judge:"); got != len(msgs[0].reviewerLaneYourTurnItems) {
+		t.Errorf("the kick listed %d items, but holds %d", got, len(msgs[0].reviewerLaneYourTurnItems))
+	}
+}

@@ -484,7 +484,17 @@ func (s *Scheduler) BuildKickMessagesWithSkips(actionable *github.ActionableResu
 		targetIssues = s.deferIssuesForCIPressure(agentName, targetKey, targetIssues)
 		targetIssues = s.withoutChurnedIssues(agentName, targetIssues)
 		elideStuffed := s.dropStuffedContext(agentName)
-		msg, idleReason := s.buildAgentMessageFor(agentName, repo, s.kickIncludesRepos(agentName), targetIssues, targetActionable, elideStuffed)
+		// The your-turn offer is read once per kick build and passed in as a
+		// value: the message's list, the hold RecordReviewerLaneKick starts
+		// and the hand-out it counts all come from this one slice, so a board
+		// change between two reads cannot list an item the hold never covers.
+		// The escalated half passes its work list the same way.
+		reviewerLane := s.routesToReviewerLane(agentName)
+		var yourTurnItems []ReviewerLaneYourTurnItem
+		if reviewerLane {
+			yourTurnItems = reviewerLaneYourTurnKickItems()
+		}
+		msg, idleReason := s.buildAgentMessageFor(agentName, repo, s.kickIncludesRepos(agentName), targetIssues, targetActionable, elideStuffed, yourTurnItems)
 		if idleReason != "" {
 			skipped = append(skipped, targetKey+" ("+idleReason+")")
 			// The reviewer lane is dormant or has nothing to adjudicate
@@ -512,10 +522,8 @@ func (s *Scheduler) BuildKickMessagesWithSkips(actionable *github.ActionableResu
 				s.logger.Info("task MCP stuffed context elided", "agent", agentName, "elided_bytes", len(msg))
 			}
 			var laneRows []string
-			var yourTurnItems []ReviewerLaneYourTurnItem
-			if s.routesToReviewerLane(agentName) {
+			if reviewerLane {
 				laneRows = reviewerLaneKickRows()
-				yourTurnItems = reviewerLaneYourTurnKickItems()
 			}
 			messages = append(messages, KickMessage{
 				Agent:     agentName,
@@ -564,12 +572,18 @@ func (s *Scheduler) BuildAgentMessageFromLastActionable(agentName string) string
 		classified = s.applyRunTriage(sweepCtx, classified)
 		cancelSweep()
 	}
+	var yourTurn []ReviewerLaneYourTurnItem
 	if s.routesToReviewerLane(agentName) {
 		// A kick started by hand is sent as soon as it is built and reports no
-		// delivery here, so its rows are held at once.
+		// delivery here, so its rows are held at once — the items that ask a
+		// person with them, read once for the hold, the hand-out count and
+		// the message's list below, so all three name the same items.
+		yourTurn = reviewerLaneYourTurnKickItems()
 		holdReviewerLaneRows(reviewerLaneKickRows(), time.Now())
+		holdReviewerLaneYourTurn(yourTurn, time.Now())
 	}
-	return s.BuildAgentMessage(agentName, classified, actionable)
+	message, _ := s.buildAgentMessageFor(agentName, "", false, classified, actionable, s.dropStuffedContext(agentName), yourTurn)
+	return message
 }
 
 // buildReposSection is buildReposSectionFor with no agent: the hive-wide list.
@@ -689,8 +703,13 @@ func (s *Scheduler) kickIncludesRepos(agentName string) bool {
 // includeRepos whether the AUTHORIZED REPOS block is rendered; both are
 // semi-static and are placed by assembleKick. elideStuffed is the task MCP
 // drop_stuffed_context decision: the work lists render as refs only and the
-// MCP pointer says so.
-func (s *Scheduler) buildAgentMessageFor(agentName, repo string, includeRepos bool, issues []github.Issue, actionable *github.ActionableResult, elideStuffed bool) (message, idleReason string) {
+// MCP pointer says so. reviewerYourTurn, when present, is the your-turn
+// offer a kick build already read once for its whole turn — the reviewer
+// lane renders that slice instead of reading the dashboard's seam again, so
+// the message's list and the hold/hand-out set stay the same items; a
+// caller that passes nothing (a manual or one-off build) lets the lane read
+// the offer itself.
+func (s *Scheduler) buildAgentMessageFor(agentName, repo string, includeRepos bool, issues []github.Issue, actionable *github.ActionableResult, elideStuffed bool, reviewerYourTurn ...[]ReviewerLaneYourTurnItem) (message, idleReason string) {
 	defer func() {
 		message = s.assembleKick(kickAssembly{
 			agent:        agentName,
@@ -721,6 +740,9 @@ func (s *Scheduler) buildAgentMessageFor(agentName, repo string, includeRepos bo
 	// agent (hivecommons/hive#9477). A kick_template on a reviewer-role
 	// agent shadows the lane.
 	if strings.EqualFold(strings.TrimSpace(s.agentRole(agentName)), RoleReviewer) {
+		if len(reviewerYourTurn) > 0 {
+			return s.buildReviewerLaneMessageFor(agentName, actionable, reviewerYourTurn[0])
+		}
 		return s.buildReviewerLaneMessage(agentName, actionable)
 	}
 	// The hive-doctor role is routed the same way (hivecommons/hive#24939): a

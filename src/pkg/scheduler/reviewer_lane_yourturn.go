@@ -107,8 +107,11 @@ func reviewerLaneYourTurnCapped(items []ReviewerLaneYourTurnItem) []ReviewerLane
 }
 
 // reviewerLaneYourTurnKickItems are the items a kick built now hands the
-// in-pod adjudicator: the dashboard's offer, capped per kick. Computed beside
-// reviewerLaneKickRows in the same build pass as the message that lists them.
+// in-pod adjudicator: the dashboard's offer, capped per kick. A kick build
+// calls this once and passes the slice everywhere the items go — the
+// message's ${REVIEWER_YOUR_TURN_LIST}, the hold that withholds them from
+// farm workers and the hand-out count — so all three name the same items
+// even if the board changes mid-build.
 func reviewerLaneYourTurnKickItems() []ReviewerLaneYourTurnItem {
 	return reviewerLaneYourTurnCapped(reviewerLaneYourTurn())
 }

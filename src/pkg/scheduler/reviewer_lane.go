@@ -132,6 +132,17 @@ func reviewerLaneIdleDormant() string {
 // empty. Keeping them in code means the worst an operator can do to this
 // template is change the WORDING of a kick that was already going to be sent.
 func (s *Scheduler) reviewerLaneGate() (level int, workList, idleReason string) {
+	return s.reviewerLaneGateFor(reviewerLaneYourTurn())
+}
+
+// reviewerLaneGateFor is reviewerLaneGate with the your-turn offer passed in
+// as a value. A kick build has already read the offer once — the same read
+// that lists the items in the message and holds them from farm workers — so
+// the gate takes that slice rather than re-reading the seam: a second read
+// could let the is-there-work answer and the message's list diverge on a
+// board change between the two reads. The standalone callers above keep
+// reviewerLaneGate's own read, which no hold or list attaches to.
+func (s *Scheduler) reviewerLaneGateFor(yourTurn []ReviewerLaneYourTurnItem) (level int, workList, idleReason string) {
 	if s.cfg.ACMMLevel != nil {
 		level = *s.cfg.ACMMLevel
 	}
@@ -139,7 +150,7 @@ func (s *Scheduler) reviewerLaneGate() (level int, workList, idleReason string) 
 		return level, "", reviewerLaneIdleDormant()
 	}
 	workList = s.buildReviewerWorkList()
-	if workList == "" && len(reviewerLaneYourTurn()) == 0 {
+	if workList == "" && len(yourTurn) == 0 {
 		return level, "", reviewerLaneIdleNothingToAdjudicate
 	}
 	return level, workList, ""
@@ -222,7 +233,18 @@ func (s *Scheduler) buildReviewerMessage(agentName string, actionable *github.Ac
 // stand-down: scheduled kicks drop it (#11046), and a forced kick renders it
 // without any instruction to go and work a repo (#11045).
 func (s *Scheduler) buildReviewerLaneMessage(agentName string, actionable *github.ActionableResult) (message, idleReason string) {
-	level, workList, idleReason := s.reviewerLaneGate()
+	return s.buildReviewerLaneMessageFor(agentName, actionable, reviewerLaneYourTurnKickItems())
+}
+
+// buildReviewerLaneMessageFor renders the lane's kick from the your-turn
+// items the caller already read. The kick build reads the dashboard's seam
+// once and passes the slice here as a value — the same discipline the
+// escalated half's work list follows — so the list this message renders, the
+// hold RecordReviewerLaneKick starts and the hand-out it counts all describe
+// the same items, and a board change between two reads cannot list an item
+// the hold never covers.
+func (s *Scheduler) buildReviewerLaneMessageFor(agentName string, actionable *github.ActionableResult, yourTurn []ReviewerLaneYourTurnItem) (message, idleReason string) {
+	level, workList, idleReason := s.reviewerLaneGateFor(yourTurn)
 	switch {
 	case level < reviewerLaneMinACMMLevel:
 		return reviewerKickHeader(agentName) + fmt.Sprintf(
@@ -238,8 +260,8 @@ func (s *Scheduler) buildReviewerLaneMessage(agentName string, actionable *githu
 	}
 	// The your-turn half decides whether the escalated list dangles: a kick
 	// for items that ask a person still prints the escalated header, so its
-	// list says why it is empty instead of nothing.
-	yourTurn := reviewerLaneYourTurn()
+	// list says why it is empty instead of nothing. The items themselves are
+	// the caller's slice, read once for the whole kick build.
 	if workList == "" {
 		workList = "(none this kick: every escalated pull request is ruled on; the items that ask a person below are this kick's work)"
 	}

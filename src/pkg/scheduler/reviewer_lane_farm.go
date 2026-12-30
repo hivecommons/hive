@@ -133,12 +133,21 @@ var reviewerLaneInPodOffers = struct {
 // (reviewer_lane_yourturn.go) — one adjudicator at a time, wherever it runs.
 func RecordReviewerLaneKick(msg KickMessage, deliveredAt time.Time) {
 	holdReviewerLaneRows(msg.reviewerLaneRows, deliveredAt)
-	keys := make([]string, 0, len(msg.reviewerLaneYourTurnItems))
-	for _, it := range msg.reviewerLaneYourTurnItems {
+	holdReviewerLaneYourTurn(msg.reviewerLaneYourTurnItems, deliveredAt)
+}
+
+// holdReviewerLaneYourTurn withholds the items that ask a person from farm
+// workers and counts the hand-out on the your-turn lane's track record.
+// Scheduled kicks reach it through RecordReviewerLaneKick once delivered; a
+// kick started by hand, which reports no delivery, holds at once. Both hand
+// it the same slice the kick's message listed, read once per kick build.
+func holdReviewerLaneYourTurn(items []ReviewerLaneYourTurnItem, at time.Time) {
+	keys := make([]string, 0, len(items))
+	for _, it := range items {
 		keys = append(keys, reviewerLaneRowKey(it.Repo, it.Number))
 	}
-	holdReviewerLaneRows(keys, deliveredAt)
-	noteReviewerLaneYourTurnHandOut(msg.reviewerLaneYourTurnItems, deliveredAt)
+	holdReviewerLaneRows(keys, at)
+	noteReviewerLaneYourTurnHandOut(items, at)
 }
 
 // reviewerLaneKickRows are the rows a kick built now hands the in-pod
