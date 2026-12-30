@@ -1,0 +1,72 @@
+package dashboard
+
+import (
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+	"unicode"
+)
+
+// The Features tab's setting tooltips are written in short plain sentences
+// (#28843): a reader who has never used Hive should not meet a sentence of
+// more than 20 words. This pins that rule for every settingHelpMark tooltip
+// in static-src/js/config-features.js, the file that renders the Features
+// tab. YAML-key and skip-reason enumerations in config-help paragraphs are
+// reference lists rather than prose, so only tooltips are checked.
+
+var featuresTooltipRe = regexp.MustCompile("settingHelpMark\\('([^']*)', '([^']*)', '([^']*)', `([^`]*)`")
+
+var featuresWordRe = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9'/#.\-]*`)
+
+var featuresInterpRe = regexp.MustCompile(`\$\{[^}]*\}`)
+var featuresTagRe = regexp.MustCompile(`<[^>]*>`)
+var featuresEntityRe = regexp.MustCompile(`&[a-z]+;`)
+
+// featuresTooltipSentences splits a tooltip into sentences the way a reader
+// does: a ., ! or ? followed by whitespace and a capital letter (or an
+// opening quote, backtick or bracket) ends a sentence.
+func featuresTooltipSentences(tip string) []string {
+	clean := featuresInterpRe.ReplaceAllString(tip, " X ")
+	clean = featuresTagRe.ReplaceAllString(clean, " ")
+	clean = featuresEntityRe.ReplaceAllString(clean, " ")
+	var out []string
+	runes := []rune(clean)
+	start := 0
+	for i := 0; i < len(runes); i++ {
+		if runes[i] != '.' && runes[i] != '!' && runes[i] != '?' {
+			continue
+		}
+		j := i + 1
+		for j < len(runes) && unicode.IsSpace(runes[j]) {
+			j++
+		}
+		if j >= len(runes) || j == i+1 {
+			continue // no boundary: end of text, or no whitespace after
+		}
+		if strings.ContainsRune("\"(`", runes[j]) || unicode.IsUpper(runes[j]) {
+			out = append(out, strings.TrimSpace(string(runes[start:i])))
+			start = j
+		}
+	}
+	out = append(out, strings.TrimSpace(string(runes[start:])))
+	return out
+}
+
+func TestFeaturesTooltipSentencesAreShort(t *testing.T) {
+	src, err := os.ReadFile("static-src/js/config-features.js")
+	if err != nil {
+		t.Fatalf("reading config-features.js: %v", err)
+	}
+	marks := featuresTooltipRe.FindAllStringSubmatch(string(src), -1)
+	if len(marks) < 300 {
+		t.Fatalf("found %d settingHelpMark calls in config-features.js, want at least 300 — the tooltip regex drifted", len(marks))
+	}
+	for _, m := range marks {
+		for _, s := range featuresTooltipSentences(m[4]) {
+			if n := len(featuresWordRe.FindAllString(s, -1)); n > 20 {
+				t.Errorf("tooltip for %q has a %d-word sentence: %s", m[3], n, s)
+			}
+		}
+	}
+}
