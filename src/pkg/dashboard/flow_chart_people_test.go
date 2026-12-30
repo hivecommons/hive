@@ -15,6 +15,9 @@ func TestBuildPeopleFlow(t *testing.T) {
 	touch := func(key, action string, stage int, at time.Time) flowTouch {
 		return flowTouch{Key: key, OperatorAction: OperatorAction{Action: action, Actor: "secret-person", Stage: stage, At: at}}
 	}
+	byHive := func(key, action, note string, stage int, at time.Time) flowTouch {
+		return flowTouch{Key: key, OperatorAction: OperatorAction{Action: action, Actor: "the-hive", Stage: stage, At: at, Note: note}}
+	}
 	number := func(stage stagelabels.Stage) int {
 		for _, d := range stagelabels.Table {
 			if d.Stage == stage {
@@ -47,7 +50,12 @@ func TestBuildPeopleFlow(t *testing.T) {
 		touch("o/r#202", operatorActionWatch, 0, hour(4)),
 		touch("o/r#202", operatorActionHold, 0, hour(24*9)),
 		touch("o/other#1", operatorActionHold, 0, hour(4)),
+		// The hive's own records, not a person's: none of them may count.
+		byHive("o/r#202", operatorActionLetHiveDecide, "auto: no reviewers to ask", number(stagelabels.NeedsDecision), hour(4)),
+		byHive("o/r#202", operatorActionLetHiveDecide, "auto-action:decided: merge it", number(stagelabels.ReviewPending), hour(3)),
+		byHive("o/r#4", operatorActionHold, "", number(stagelabels.IssueNeedsDecision), hour(3)),
 	}
+	in.HiveID = "the-hive"
 	in.Repos = []string{"O/R"}
 	c := buildPeopleFlow(in)
 	checkFlow(t, c)
@@ -82,12 +90,11 @@ func TestBuildPeopleFlow(t *testing.T) {
 }
 
 // Every action the dashboard can record has a band, so that a new one is
-// noticed here and not as "Something else" on the card.
+// noticed here and not as "Something else" on the card. actionHistoryLabels is
+// the ledger's own list of recordable actions, so a newly added one fails here
+// until it has a band; following and unfollowing stay out on purpose.
 func TestPeopleFlowKnowsTheActions(t *testing.T) {
-	for _, action := range []string{operatorActionApprove, operatorActionGiveDirection, operatorActionCloseSuperseded, operatorActionWontFix, operatorActionCloseRead, operatorActionCloseIssue,
-		operatorActionReleaseFiledForHelp, operatorActionGiveBackToAgents, operatorActionOwnerWillDo, operatorActionLetHiveDecide, operatorActionHold, operatorActionRelease,
-		operatorActionAcceptTriage, operatorActionMarkNeedsHuman, operatorActionConfirmSentinel, operatorActionMergeNow, operatorActionQueueMerge, operatorActionAllowCI,
-		operatorActionReauthor, operatorActionAdopt, operatorActionAdoptNow, operatorActionReroute, operatorActionReleaseQueue, operatorActionReleaseClaim} {
+	for action := range actionHistoryLabels {
 		if _, ok := flowDidOf[action]; !ok {
 			t.Errorf("%s has no band", action)
 		}

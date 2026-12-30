@@ -318,6 +318,7 @@ The chart is drawn from records on disk, so it is there right after a restart. T
 
 - Hive keeps every stage change since the version that added these charts, for `dashboard.work_flow.stage_history_days` (90 by default). From before that it has only the last 8 of each item that was still in the pipeline. The card says so, because the numbers for that time are too low.
 - Hive has one stage for running checks and for waiting for a reviewer, so the chart cannot tell the two apart.
+- An item that had not moved for 31 days before the chosen time is not in either chart. Look for those in the Activity monitor.
 
 **How work ended without a merge.** Every issue and pull request that closed in the chosen time without a merge: how far it got, whether a worker had given up on it or Hive had taken it over, and why it ended. An issue closed as done without a pull request is not counted as lost.
 
@@ -332,6 +333,8 @@ The chart is drawn from records on disk, so it is there right after a restart. T
 
 - Hive does not keep what it had asked, so a security question and a simple choice cannot be told apart. **Cleared a security alert** counts only alerts that somebody confirmed as safe here.
 - Reviews and comments on GitHub are not counted.
+- Steps the hive took by itself, such as a question it decided on its own, are not a person stepping in and are not counted.
+- Hive keeps the newest 20 actions of each item, so an item people acted on more often than that is undercounted. The card says so.
 
 **Where the CI minutes go.** With [Buzzsaw](../buzzsaw-panel.md) enabled, the last card shows the CI minutes of the last 24 hours by workflow and job, and how many went to jobs that were cancelled. Other tools can add charts in the same way, see [Flow chart format](../flow-chart-format.md). The filters above do not change these charts, and each says when its numbers were read.
 
