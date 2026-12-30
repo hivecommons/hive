@@ -58,4 +58,21 @@ function returnsFixture() {
   };
 }
 
-module.exports = { flowChartsFixture: () => ({ charts: [modelsFixture(), stageTimeFixture(), returnsFixture()] }), modelsFixture, stageTimeFixture, returnsFixture };
+const FAR = ['Open', 'Claimed', 'PR in progress', 'CI', 'Review', 'Merge queue'].map((label, i) => node(`stage-${i}`, 1, label, 'source'));
+const BEFORE = [node('gave-up', 2, 'A worker gave up first', 'lost'), node('taken', 2, 'The hive took it over', 'waiting'), node('neither', 2, 'Neither', 'other')];
+const WHY = [node('not-planned', 3, 'Not planned', 'lost'), node('duplicate', 3, 'Duplicate', 'lost'), node('replaced', 3, 'Replaced by something else', 'other'), node('unknown', 3, 'No reason on record', 'other')];
+function exitsFixture() {
+  const rows = [['issue', 0, 2, 0, 21], ['issue', 0, 2, 1, 26], ['issue', 1, 0, 0, 7], ['issue', 2, 0, 2, 4], ['issue', 2, 2, 2, 5], ['pr', 2, 0, 3, 5], ['pr', 3, 2, 2, 12], ['pr', 3, 1, 2, 6], ['pr', 4, 2, 3, 9], ['pr', 4, 1, 1, 2], ['pr', 5, 2, 1, 3]];
+  const total = rows.reduce((n, r) => n + r[4], 0), closed = 412, known = rows.filter(r => r[3] !== 3).reduce((n, r) => n + r[4], 0), gave = rows.filter(r => r[2] === 0).reduce((n, r) => n + r[4], 0);
+  return {
+    id: 'exits', title: 'How work ended without a merge', unit: 'item', units: 'items', columns: ['What', 'Got as far as', 'Before that', 'Why it ended'],
+    nodes: [node('issue', 0, 'Issues', 'source'), node('pr', 0, 'Pull requests', 'source'), ...FAR, ...BEFORE, ...WHY],
+    paths: rows.map(([kind, far, before, why, value]) => ({ nodes: [`0:${kind}`, FAR[far].id, BEFORE[before].id, WHY[why].id], value })),
+    headline: `${total} of ${closed} issues and pull requests that closed ended without a merge, ${Math.round(total / closed * 100)}%. Most often: duplicate, 31. A worker had given up on ${gave} of them.`,
+    caption: 'Issues and pull requests that closed between 22 Dec 2026 and 29 Dec 2026 (UTC) without a merge, each counted once. An issue closed as done without a pull request is not here.',
+    source: 'GitHub\'s reason for each closed issue, the labels and links of pull requests, and the hive\'s records of worker runs and stage changes.', as_of: '2026-12-29T12:00:00Z',
+    coverage: [{ known, total, what: 'have a reason on record' }],
+  };
+}
+
+module.exports = { flowChartsFixture: () => ({ charts: [modelsFixture(), stageTimeFixture(), returnsFixture(), exitsFixture()] }), exitsFixture, modelsFixture, stageTimeFixture, returnsFixture };

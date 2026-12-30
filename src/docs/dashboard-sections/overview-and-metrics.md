@@ -319,6 +319,13 @@ The chart is drawn from records on disk, so it is there right after a restart. T
 - Hive keeps every stage change since the version that added these charts, for `dashboard.work_flow.stage_history_days` (90 by default). From before that it has only the last 8 of each item that was still in the pipeline. The card says so, because the numbers for that time are too low.
 - Hive has one stage for running checks and for waiting for a reviewer, so the chart cannot tell the two apart.
 
+**How work ended without a merge.** Every issue and pull request that closed in the chosen time without a merge: how far it got, whether a worker had given up on it or Hive had taken it over, and why it ended. An issue closed as done without a pull request is not counted as lost.
+
+![How work ended without a merge, with made-up numbers](../images/throughput/flow-exits.png)
+
+- A pull request that somebody turned down shows as **No reason on record**, because GitHub has no reason for a closed pull request.
+- An issue and its pull request are two items, so both can appear.
+
 **What it is good for.** Watch it over a week. If merged stays well below opened, work is piling up in review.
 
 **Example.** In 24 hours, 12 pull requests opened and 9 merged. The median time to merge is 2 hours. Review is keeping up.

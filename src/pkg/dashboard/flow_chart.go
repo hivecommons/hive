@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"slices"
@@ -109,6 +110,10 @@ type flowInputs struct {
 	// when on that is complete, zero without a record.
 	Moves     []stagelabels.Move
 	MovesFrom time.Time
+	// Issues is what "Where the work went" reads, Runs the worker runs since a
+	// while before From.
+	Issues workFlowInputs
+	Runs   []TaskRunRecord
 }
 
 // flowCharts is every chart in the order the section shows them.
@@ -116,6 +121,7 @@ var flowCharts = []func(flowInputs) FlowChart{
 	buildModelFlow,
 	buildStageTimeFlow,
 	buildReturnsFlow,
+	buildExitsFlow,
 }
 
 func (in flowInputs) selected(repo string) bool {
@@ -284,7 +290,7 @@ func (s *Server) handleFlowCharts(w http.ResponseWriter, r *http.Request) {
 		jsonResponse(w, c.dto)
 		return
 	}
-	in := s.flowInputs(q, now)
+	in := s.flowInputs(r.Context(), q, now)
 	dto := FlowCharts{Charts: make([]FlowChart, 0, len(flowCharts))}
 	for _, build := range flowCharts {
 		c := build(in)
@@ -299,7 +305,7 @@ func (s *Server) handleFlowCharts(w http.ResponseWriter, r *http.Request) {
 }
 
 // flowInputs gathers the records, all of them in memory or on disk.
-func (s *Server) flowInputs(q workFlowQuery, now time.Time) flowInputs {
+func (s *Server) flowInputs(ctx context.Context, q workFlowQuery, now time.Time) flowInputs {
 	in := flowInputs{Now: now, From: q.From, To: q.To, Repos: q.Repos, Qualify: s.mergedRepoQualifier()}
 	if q.Hours > 0 {
 		in.From, in.To = now.Add(-time.Duration(q.Hours)*time.Hour), now
@@ -310,5 +316,8 @@ func (s *Server) flowInputs(q workFlowQuery, now time.Time) flowInputs {
 		in.PRsFrom = cov.Since
 	}
 	in.Moves, in.MovesFrom = s.stageStoreOrShared().Moves(in.From.Add(-flowMovesBefore))
+	in.Issues = s.workFlowInputs(ctx, now)
+	// Without the runs a chart loses who gave up, not what ended.
+	in.Runs, _ = readTaskRunRecordsSince(s.effectiveModelTaskRunLogPath(), in.From.Add(-flowRunsBefore).UTC().Format(time.RFC3339))
 	return in
 }
