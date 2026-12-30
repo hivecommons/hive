@@ -1574,6 +1574,9 @@
     .agent-activity-scroll { width: 100%; max-width: 100%; overflow-x: auto; }
     .agent-activity-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
     .agent-activity-table th { text-align: left; color: var(--muted); font-weight: 600; padding: var(--table-cell-pad-y) var(--table-cell-pad-x); border-bottom: var(--line-width) solid var(--line-subtle); }
+    .agent-activity-table th.aa-sortable { cursor: pointer; user-select: none; }
+    .agent-activity-table th.aa-sortable:hover { color: var(--text); }
+    .aa-sort-ind { display: inline-block; margin-left: var(--sp-2); font-size: var(--fs-2xs); color: var(--accent); }
     .agent-activity-table td { padding: var(--table-cell-pad-y) var(--table-cell-pad-x); border-bottom: var(--line-width) solid var(--line-subtle); vertical-align: top; }
     .agent-activity-table td.aa-name { font-weight: 600; white-space: nowrap; }
     .agent-activity-table td.aa-state, .agent-activity-table td.aa-since { color: var(--muted); white-space: nowrap; }
@@ -26573,19 +26576,96 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
        sends this viewer in the status payload. */
     let _agentActivityAgents = [];
 
+    // Milliseconds since the agent's last action, or since it started when it
+    // is working with no issue or pull request yet. null when the item is not
+    // shown to this viewer or the information may be out of date.
+    function agentActivitySinceMs(a, ctx) {
+      if (ctx.outdated) return null;
+      const la = a.lastAction || null;
+      if (a.busy === 'working' && !(la && la.current) && a.lastKickAt) {
+        return ctx.hiveNowMs - Date.parse(a.lastKickAt);
+      }
+      if (la && la.at && agentNowItem(la.repo, la.number, la.action, ctx)) {
+        return ctx.hiveNowMs - Date.parse(la.at);
+      }
+      return null;
+    }
+
     // Time since the agent's last action, or since it started when it is
     // working with no issue or pull request yet. Empty when the item is not
     // shown to this viewer or the information may be out of date.
     function agentActivitySinceText(a, ctx) {
-      if (ctx.outdated) return '';
+      const ms = agentActivitySinceMs(a, ctx);
+      if (ms === null) return '';
       const la = a.lastAction || null;
-      if (a.busy === 'working' && !(la && la.current) && a.lastKickAt) {
-        return 'started ' + agentNowAgo(ctx.hiveNowMs - Date.parse(a.lastKickAt));
+      const started = a.busy === 'working' && !(la && la.current) && a.lastKickAt;
+      return (started ? 'started ' : '') + agentNowAgo(ms);
+    }
+
+    // End time (ms) of the soonest reservation shown to this viewer, or null.
+    function agentActivityReservedEnd(a, ctx) {
+      const r = agentNowReservations(a, ctx).find(r => agentNowItem(r.c.repo, r.c.issue, '', ctx));
+      return r ? r.ends : null;
+    }
+
+    // Column sort of the Activity card. null = the left menu's order.
+    // Cycle on one heading: ascending, descending, back to the menu's order.
+    let _agentActivitySort = null;
+    const AGENT_ACTIVITY_COLUMNS = [
+      { key: 'name', label: 'Agent' },
+      { key: 'state', label: 'State' },
+      { key: 'now', label: 'Now' },
+      { key: 'since', label: 'Since last action' },
+      { key: 'reserved', label: 'Reserved' },
+    ];
+
+    // Sort value of one row: a string, a number, or null for a row that shows
+    // "—" (those stay at the bottom in both directions).
+    function agentActivitySortValue(a, key, ctx) {
+      if (key === 'name') return String(a.displayName || a.name || '');
+      if (key === 'state') return agentStateText(a);
+      if (key === 'now') return String(agentNowHtml(a)).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+      if (key === 'since') return agentActivitySinceMs(a, ctx);
+      if (key === 'reserved') return agentActivityReservedEnd(a, ctx);
+      return null;
+    }
+
+    // Returns a new array; the input (already in the left menu's order) is the
+    // tie-break, so equal values keep that order.
+    function agentActivitySortRows(list, sort, ctx) {
+      if (!sort) return list;
+      const sign = sort.dir === 'desc' ? -1 : 1;
+      const rows = list.map((a, i) => ({ a, i, v: agentActivitySortValue(a, sort.key, ctx) }));
+      rows.sort((x, y) => {
+        const xn = x.v === null || x.v === '', yn = y.v === null || y.v === '';
+        if (xn || yn) return xn && yn ? x.i - y.i : (xn ? 1 : -1);
+        const c = typeof x.v === 'number' && typeof y.v === 'number'
+          ? x.v - y.v
+          : String(x.v).localeCompare(String(y.v), undefined, { sensitivity: 'base', numeric: true });
+        return c !== 0 ? sign * c : x.i - y.i;
+      });
+      return rows.map(r => r.a);
+    }
+
+    function agentActivityHeadHtml(sort) {
+      return '<tr>' + AGENT_ACTIVITY_COLUMNS.map(c => {
+        const dir = sort && sort.key === c.key ? sort.dir : '';
+        const aria = dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none';
+        const ind = dir ? `<span class="aa-sort-ind" aria-hidden="true">${dir === 'asc' ? '▲' : '▼'}</span>` : '';
+        return `<th scope="col" class="aa-sortable" aria-sort="${aria}" role="button" tabindex="0" data-aa-sort="${c.key}" data-action="agentActivitySort" data-keydown-action="agentActivitySort" data-arg-types="e,s" data-arg1="${c.key}" data-keys="*">${c.label}${ind}</th>`;
+      }).join('') + '</tr>';
+    }
+
+    function agentActivitySort(ev, key) {
+      if (ev && ev.type === 'keydown') {
+        if (ev.key !== 'Enter' && ev.key !== ' ' && ev.key !== 'Spacebar') return;
+        ev.preventDefault();
       }
-      if (la && la.at && agentNowItem(la.repo, la.number, la.action, ctx)) {
-        return agentNowAgo(ctx.hiveNowMs - Date.parse(la.at));
-      }
-      return '';
+      const cur = _agentActivitySort;
+      if (!cur || cur.key !== key) _agentActivitySort = { key, dir: 'asc' };
+      else if (cur.dir === 'asc') _agentActivitySort = { key, dir: 'desc' };
+      else _agentActivitySort = null;
+      renderAgentActivity();
     }
 
     // Every live reservation the agent holds, soonest end first.
@@ -26627,11 +26707,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         return;
       }
       const ctx = agentNowContext(Date.now());
-      const rows = list.map(a => agentActivityRowHtml(a, agentNowHtml(a), ctx)).join('');
+      const rows = agentActivitySortRows(list, _agentActivitySort, ctx)
+        .map(a => agentActivityRowHtml(a, agentNowHtml(a), ctx)).join('');
+      // The heading is rebuilt on every redraw: keep keyboard focus on it.
+      const focused = document.activeElement && el.contains(document.activeElement)
+        ? document.activeElement.getAttribute('data-aa-sort') : null;
       setIfChanged(el, `<div class="agent-activity-scroll"><table class="agent-activity-table">
-        <thead><tr><th scope="col">Agent</th><th scope="col">State</th><th scope="col">Now</th><th scope="col">Since last action</th><th scope="col">Reserved</th></tr></thead>
+        <thead>${agentActivityHeadHtml(_agentActivitySort)}</thead>
         <tbody>${rows}</tbody>
       </table></div>`);
+      if (focused) {
+        const th = el.querySelector(`th[data-aa-sort="${focused}"]`);
+        if (th && document.activeElement !== th) th.focus();
+      }
     }
 
     /* ---- Hive activity monitor (#12599) ----------------------------------
