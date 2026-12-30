@@ -206,7 +206,10 @@ func (h *ContributeWSHub) deliverFixRepoWithheldNotes(pass *selectPassState) {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), claimCommentTimeout)
-		err := commenter.CreateIssueComment(ctx, w.repo, w.number, fixRepoWithheldComment(w))
+		// The note answers the issue's own fix-repository declaration, which
+		// asked for this routing; it says why the hive cannot honour it, on
+		// the item that asked.
+		err := commenter.CreateIssueComment(ctx, w.repo, w.number, fixRepoWithheldComment(w)) // writeback:solicited the issue's own fix-repository declaration asked for this routing
 		cancel()
 		if err != nil {
 			// Roll the dedupe back so the next pass retries the note: the
