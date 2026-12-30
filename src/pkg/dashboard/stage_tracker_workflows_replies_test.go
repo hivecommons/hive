@@ -93,14 +93,26 @@ func TestRepoItemDecisionModelReply(t *testing.T) {
 	if w := postRepoItemDecision(t, srv, 7, "writer", `{"decision":"model-reply","reply":"ship it"}`); w.Code != http.StatusConflict {
 		t.Fatalf("unknown verb: code=%d body=%s", w.Code, w.Body.String())
 	}
-	if w := postRepoItemDecision(t, srv, 8, "writer", `{"decision":"model-reply","reply":"revise","type":"pr"}`); w.Code != http.StatusBadRequest {
-		t.Fatalf("pr: code=%d body=%s", w.Code, w.Body.String())
+	// A PR at one of the model's states (hivecommons/hive#28667): the reply
+	// is recorded where the item sits — the mapped label applied, one answer
+	// comment, no park lifted — instead of being refused as issues-only.
+	mock.prIssueLabels = []string{"stage/045-needs-decision"}
+	w := postRepoItemDecision(t, srv, 8, "writer", `{"decision":"model-reply","reply":"revise","type":"pr","comment":"section 2 is thin"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("pr model reply: code=%d body=%s", w.Code, w.Body.String())
 	}
-	if len(mock.added)+len(mock.comments) != 0 {
-		t.Fatalf("refusals must write nothing: added=%v comments=%v", mock.added, mock.comments)
+	if body := w.Body.String(); !strings.Contains(body, `"status":"model-reply-recorded"`) || !strings.Contains(body, "on the pull request") {
+		t.Fatalf("pr response = %s", body)
 	}
+	if added := strings.Join(mock.added, ","); !strings.Contains(added, "techdocs/analysis") {
+		t.Fatalf("pr: expected the model's label applied, got %v", mock.added)
+	}
+	if len(mock.comments) != 1 || !strings.Contains(mock.comments[0], "Workflow reply `revise` moves the item from `analysis-review` to `analysing`; `techdocs/analysis` applied.") || !strings.Contains(mock.comments[0], "hive dashboard") {
+		t.Fatalf("pr comments = %v", mock.comments)
+	}
+	mock.added, mock.comments = nil, nil
 
-	w := postRepoItemDecision(t, srv, 7, "writer", `{"decision":"model-reply","reply":"Revise","comment":"section 2 is thin"}`)
+	w = postRepoItemDecision(t, srv, 7, "writer", `{"decision":"model-reply","reply":"Revise","comment":"section 2 is thin"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("model reply: code=%d body=%s", w.Code, w.Body.String())
 	}
@@ -122,7 +134,8 @@ func TestRepoItemDecisionModelReply(t *testing.T) {
 }
 
 // The gate pill offers the model's verbs after the built-ins, each as a
-// `wf:<verb>` action that posts a model-reply decision on the issue.
+// `wf:<verb>` action that posts a model-reply decision on the item — an
+// issue or a pull request at one of the model's states.
 func TestStageTrackerHumanGateModelVerbsWiring(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
@@ -161,7 +174,8 @@ assert.deepStrictEqual(stageTrackerWorkflowReplies(issue, workflows), ['approve 
 assert.deepStrictEqual(stageTrackerWorkflowReplies({ repo: 'cncf/techdocs', kind: 'issue', stage: 10 }, workflows), [], 'no replies at this state');
 assert.deepStrictEqual(stageTrackerWorkflowReplies({ repo: 'cncf/plain', kind: 'issue', stage: 45 }, workflows), [], 'hive-default offers none');
 assert.deepStrictEqual(stageTrackerWorkflowReplies({ repo: 'cncf/other', kind: 'issue', stage: 45 }, workflows), [], 'unbound');
-assert.deepStrictEqual(stageTrackerWorkflowReplies({ repo: 'cncf/techdocs', kind: 'pr', stage: 45 }, workflows), [], 'PR rows take no model verb');
+assert.deepStrictEqual(stageTrackerWorkflowReplies({ repo: 'cncf/techdocs', kind: 'pr', stage: 45 }, workflows), ['approve analysis', 'revise', 'decide'], 'PR rows take the model verbs too (hivecommons/hive#28667)');
+assert.deepStrictEqual(stageTrackerWorkflowReplies({ repo: 'cncf/techdocs', kind: 'issue', stage: 45, via_pr: true }, workflows), [], 'an issue drawn through its covering PR settles on the row that leads it');
 assert.deepStrictEqual(stageTrackerWorkflowReplies(issue, null), []);
 
 const reasons = [{ key: 'decision', tip: 'q' }];
@@ -169,6 +183,9 @@ const plain = stageTrackerHumanGateVerbs(reasons, issue);
 assert.deepStrictEqual(plain.map(v => v.id), ['decide:delegate', 'gate:decide'], 'no model verbs → unchanged');
 const verbs = stageTrackerHumanGateVerbs(reasons, issue, stageTrackerWorkflowReplies(issue, workflows));
 assert.deepStrictEqual(verbs.map(v => v.id), ['decide:delegate', 'gate:decide', 'wf:approve analysis', 'wf:revise'], 'model verbs follow the built-ins; "decide" collides with Decide… and is dropped');
+const prItem = { repo: 'cncf/techdocs', kind: 'pr', stage: 45 };
+const prVerbs = stageTrackerHumanGateVerbs(reasons, prItem, stageTrackerWorkflowReplies(prItem, workflows));
+assert.deepStrictEqual(prVerbs.map(v => v.id), ['decide:approve', 'decide:delegate', 'gate:decide', 'wf:approve analysis', 'wf:revise'], 'a PR row offers the model verbs beside the built-in PR verbs; "decide" still collides with Decide… and is dropped');
 assert.strictEqual(verbs[2].label, 'Approve analysis');
 assert.ok(verbs[2].posts.includes('/hive approve analysis'), verbs[2].posts);
 assert.strictEqual(verbs[3].model, true);

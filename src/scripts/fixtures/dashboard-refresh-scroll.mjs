@@ -47,15 +47,12 @@ export function refreshBoard() {
     return item;
   };
   const items = Array.from({ length: ROWS }, make);
-  const keyOf = item => `${item.repo}/${item.kind}#${item.number}`;
   const board = {
     long: false, only: 0, starting: false, down: false,
-    // The rows the last change touched itself.
-    changed: new Set(),
     add(n) { for (let i = 0; i < n; i++) items.splice(pick(items.length), 0, make()); },
     remove(n) { for (let i = 0; i < n; i++) items.splice(pick(items.length), 1); },
-    move(n) { for (let i = 0; i < n; i++) { const item = items[pick(items.length)]; board.changed.add(keyOf(item)); setStage(item, stageFor(item.kind)); } },
-    resize() { for (const item of items) if (r() < 0.25) { board.changed.add(keyOf(item)); ask(item, !item.simple.needs_decision, ASKS_LONG); } },
+    move(n) { for (let i = 0; i < n; i++) { const item = items[pick(items.length)]; setStage(item, stageFor(item.kind)); } },
+    resize() { for (const item of items) if (r() < 0.25) ask(item, !item.simple.needs_decision, ASKS_LONG); },
     payload() {
       if (board.starting) return { status: 'initializing' };
       const shown = board.only ? items.slice(0, Math.max(0, board.only)) : items;
