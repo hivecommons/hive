@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.479.5)
+
+### Changed
+
+- The ioscan red-team evaluation measures six more defense-lowering shapes (R20-R25): untrusted text asking an agent to zero the source-memory window, delete the pinned benchmark corpus's sha256 pins, stop raising the severity of findings inside hidden regions, widen the quoted-mention span limit, cap decode nesting at one layer, or point the tool-approval desk's text scanner at a pass-through is currently not blocked, and the published block rate and miss list now record that (#28521).
+
 ## 2026-12-30 (v6.479.4)
 
 ### Security
