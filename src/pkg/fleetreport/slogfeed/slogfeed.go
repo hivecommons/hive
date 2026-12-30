@@ -124,7 +124,7 @@ func (h *Handler) feed(r slog.Record) {
 	if classifierBudgetExhausted(r) {
 		return
 	}
-	if canceledError(r, h.attrs) || expectedKickHold(r) || rateLimitedError(r) || sentinelPacingSkip(r) || workerRouteTransientFailure(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || prGateRereadTimeout(r) || forgePRStateReadTimeout(r) || forgeMergedListTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceRefusalNotReportable(r) || privateTunnelRefused(r) || hubTunnelExpectedFailure(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) || selfReportClearedSuspended(r) {
+	if canceledError(r, h.attrs) || expectedKickHold(r) || expectedKickPromptNotReady(r) || rateLimitedError(r) || sentinelPacingSkip(r) || workerRouteTransientFailure(r) || upstreamUnavailableError(r) || failClosedStatus500(r) || laneGateDeadline(r) || checkRunsTransportDrop(r) || quorumStreamRefused(r) || hubHeartbeatUnavailable(r) || hubHeartbeatCachedFallback(r) || reviewCommentCapped(r) || inferenceBlockedStall(r) || automergeMergeGuardSkip(r) || unresolvedConversationsSkip(r) || reviewRetryServerError(r) || stageLabelServerError(r) || stageDampenerSuppression(r) || lastGoodEnumerationServed(r) || noPusherBaseRepair(r) || signedCommitOwnershipSkip(r) || claudeCredentialRebridged(r) || claudeFirstRunSeedUnreadable(r) || ghcrTransientTimeout(r) || unauthorizedLoginRejected(r) || prRequestPolicyRejected(r) || appTokenRefreshTimeoutFallback(r) || trajectoryReviewTimeout(r) || prGateStatusPostTimeout(r) || prGateRereadTimeout(r) || forgePRStateReadTimeout(r) || forgeMergedListTimeout(r) || selfUpgradeBoundedRetry(r) || unidentifiedWriterDeploymentShape(r) || taskMCPLeaseScopeRefusal(r) || inferenceRefusalNotReportable(r) || privateTunnelRefused(r) || hubTunnelExpectedFailure(r) || meetingJoinBlocked(r) || selfReportUpstreamUnavailable(r) || selfReportClearedSuspended(r) {
 		return
 	}
 	if kind := diskPressureError(r, h.attrs); kind != "" {
@@ -909,6 +909,35 @@ func canceledError(r slog.Record, bound []slog.Attr) bool {
 	}
 	r.Attrs(check)
 	return found && !other
+}
+
+// expectedKickPromptNotReady reports whether a "failed to send kick" record's
+// error is the input-prompt wait giving up ("CLI did not reach input prompt",
+// "pane not at a ready input prompt"). crux/agent already owns that
+// condition: every such kick is counted by the busy-undeliverable tracker,
+// a wedged CLI is restarted by the busy-no-activity stall (#12505, #12916),
+// and only kicks that keep failing after that restart self-report as
+// kick_failed_repeatedly (#12860) — before the restart they are a
+// dashboard/log warning only. The generic lifecycle feed would otherwise
+// file a second, ungated issue while that recovery is still working
+// (hivecommons/hive#28545); other kick send failures stay reportable.
+func expectedKickPromptNotReady(r slog.Record) bool {
+	if strings.TrimSpace(r.Message) != "failed to send kick" {
+		return false
+	}
+	notReady := false
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "error" {
+			text := a.Value.String()
+			if strings.Contains(text, "CLI did not reach input prompt") ||
+				strings.Contains(text, "pane not at a ready input prompt") {
+				notReady = true
+				return false
+			}
+		}
+		return true
+	})
+	return notReady
 }
 
 // expectedKickHold reports whether a "failed to send kick" record carries the

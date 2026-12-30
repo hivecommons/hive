@@ -218,3 +218,51 @@ func TestGitLabGiteaForgeHostsEnforced(t *testing.T) {
 		t.Fatalf("the forwarded request changed shape:\n%s", raw)
 	}
 }
+
+// A lane cannot mint a merge train's branch name on a configured forge host
+// either: the forge spelling of POST /git/refs is allowed by the mode table
+// but never reaches the GitHub-only lane write guard, so the host-agnostic
+// train guard refuses it — and GitLab's commits endpoint, which mints the
+// named branch, too. An ordinary ref or commit forwards unchanged
+// (hivecommons/hive#28351).
+func TestForgeHostTrainNameCreationRefused(t *testing.T) {
+	const gitlabHost = "gitlab.example.test"
+	withForgeHosts(t, testForgeHost, gitlabHost)
+	p := injectionTestProxy(nil)
+	for _, tc := range []struct {
+		host string
+		line string
+		body string
+	}{
+		{testForgeHost, "POST /api/v1/repos/team/app/git/refs", `{"ref":"refs/heads/hive-train-pr/v6/10","sha":"abc"}`},
+		{testForgeHost, "POST /api/v1/repos/team/app/git/refs", `{"ref":"hive-train-pr/v6/10","sha":"abc"}`},
+		{gitlabHost, "POST /api/v4/projects/team%2Fapp/repository/commits", `{"branch":"hive-train-pr/v6/10","start_branch":"main"}`},
+	} {
+		status, raw := relayForgeRequest(t, p, tc.host, agent.ModeIssuesPRsMerge,
+			tc.line+" HTTP/1.1\r\nHost: "+tc.host+"\r\nContent-Length: "+fmt.Sprint(len(tc.body))+"\r\n\r\n"+tc.body)
+		if status != http.StatusForbidden {
+			t.Fatalf("%s %s = %d, want 403", tc.host, tc.line, status)
+		}
+		if raw != "" {
+			t.Fatalf("%s %s reached the forge:\n%s", tc.host, tc.line, raw)
+		}
+	}
+	// An ordinary ref creation and an ordinary commit forward untouched.
+	for _, tc := range []struct {
+		host string
+		line string
+		body string
+	}{
+		{testForgeHost, "POST /api/v1/repos/team/app/git/refs", `{"ref":"refs/heads/fix/10","sha":"abc"}`},
+		{gitlabHost, "POST /api/v4/projects/team%2Fapp/repository/commits", `{"branch":"fix/10","start_branch":"main"}`},
+	} {
+		status, raw := relayForgeRequest(t, p, tc.host, agent.ModeIssuesPRsMerge,
+			tc.line+" HTTP/1.1\r\nHost: "+tc.host+"\r\nContent-Length: "+fmt.Sprint(len(tc.body))+"\r\n\r\n"+tc.body)
+		if status != http.StatusOK {
+			t.Fatalf("%s %s = %d, want it forwarded", tc.host, tc.line, status)
+		}
+		if !strings.Contains(raw, tc.line) || !strings.Contains(raw, tc.body) {
+			t.Fatalf("%s %s forwarded changed shape:\n%s", tc.host, tc.line, raw)
+		}
+	}
+}

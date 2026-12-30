@@ -61,6 +61,8 @@ func invalidHeadReason(head string) string {
 		return "the agent's checkout is in detached-HEAD state, so `git rev-parse --abbrev-ref HEAD` returned the literal HEAD instead of a branch; create and push a named branch (git switch -c <name>; hive-push-branch) and request the PR with --head <name>"
 	case strings.HasPrefix(h, "refs/") && !strings.HasPrefix(h, "refs/heads/"):
 		return "only branches (refs/heads/...) can be a PR head"
+	case IsTrainPRBranch(h):
+		return "the head names a merge train's own branch (hive-train-pr/...), which only the merge engine writes; a pull request opened from it would borrow the train's exemptions, so push the work to a branch of its own (hivecommons/hive#28351)"
 	case strings.HasPrefix(h, "-"), strings.HasPrefix(h, "/"), strings.HasSuffix(h, "/"),
 		strings.HasSuffix(h, "."), strings.HasSuffix(h, ".lock"),
 		strings.Contains(h, ".."), strings.Contains(h, "//"), strings.Contains(h, "@{"),
