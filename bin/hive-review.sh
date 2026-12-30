@@ -50,7 +50,8 @@
 #   {"type":"change|issue","recommendation":"approve|send-back|hold|close|needs-owner",
 #    "reason":"one or two plain sentences","note":"send-back only: what to send the author",
 #    "checked":["what you looked at"],"revision":"the commit or issue-text digest you read"}
-# Who recommended is taken from this file's owner, never from the JSON.
+# Who recommended is taken from the owner of the drop-box request file this
+# script writes, never from the JSON.
 #
 # Review-bot threads (hivecommons/hive#7360) — the thread ids come from
 # /var/run/hive-metrics/review-threads.json, which the kick lists for you:
@@ -170,6 +171,10 @@ if [ "$EVENT" = "recommendation" ] && [ -z "$RECOMMENDATION" ]; then
 fi
 if [ -n "$RECOMMENDATION" ] && { [ -n "$VERDICT" ] || [ -n "$BODY" ] || [ -n "$COMMENTS" ] || [ -n "$THREAD" ]; }; then
   echo "hive-review: --recommendation-file carries the whole request; no --body, --verdict-file, --comments-file or --thread with it" >&2
+  exit 2
+fi
+if [ -n "$RECOMMENDATION" ] && [ "$EVENT" != "recommendation" ]; then
+  echo "hive-review: --recommendation-file carries the whole request; drop the --approve/--request-changes/--comment/--record-verdict/--resolve-thread flag, which would post a review and drop the recommendation" >&2
   exit 2
 fi
 if [ "$EVENT" = "record_verdict" ] && [ -z "$VERDICT" ]; then
