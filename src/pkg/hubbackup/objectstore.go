@@ -285,11 +285,20 @@ const (
 	hubOnlyArchivePrefix = "hive-hub-only-backup-"
 	stagingArchivePrefix = "hive-hub-staging-"
 	archiveSuffix        = ".tar.gz.enc"
+
+	// archiveTimeLayout is the capture time embedded in retained archive names.
+	archiveTimeLayout = "20060102T150405.000000000Z"
+
+	// stagingMaxAge is how old a staging object must be before a run deletes it.
+	// It is far longer than the CronJob's one-hour deadline, so an upload still
+	// in progress is never touched, and shorter than the daily interval, so the
+	// next nightly run removes what the previous one stranded.
+	stagingMaxAge = 12 * time.Hour
 )
 
 func retainedArchiveName(prefix string, at time.Time, data []byte) string {
 	digest := sha256.Sum256(data)
-	return fmt.Sprintf("%s%s-%x%s", prefix, at.UTC().Format("20060102T150405.000000000Z"), digest[:16], archiveSuffix)
+	return fmt.Sprintf("%s%s-%x%s", prefix, at.UTC().Format(archiveTimeLayout), digest[:16], archiveSuffix)
 }
 
 // publishArchive uploads under a staging name, verifies the bytes returned by
@@ -346,8 +355,24 @@ func archiveSortKey(name string) string {
 	return suffix
 }
 
-// List returns published and legacy archives in capture order, newest first.
-func (o *ObjectStore) List() ([]string, error) {
+// stagedAt returns the capture time embedded in a staging object's name. It
+// reports false for names publishArchive could not have written.
+func stagedAt(name string) (time.Time, bool) {
+	archive, ok := strings.CutPrefix(name, stagingArchivePrefix)
+	if !ok || archivePrefix(archive) == "" {
+		return time.Time{}, false
+	}
+	stamp, _, ok := strings.Cut(archiveSortKey(archive), "-")
+	if !ok {
+		return time.Time{}, false
+	}
+	at, err := time.Parse(archiveTimeLayout, stamp)
+	return at, err == nil
+}
+
+// listNames walks every page of the bucket listing and returns the distinct
+// object names that match.
+func (o *ObjectStore) listNames(match func(string) bool) ([]string, error) {
 	basePath := fmt.Sprintf(ociListPathTemplate, o.namespace, o.bucket)
 	path := basePath
 	var names []string
@@ -363,7 +388,7 @@ func (o *ObjectStore) List() ([]string, error) {
 			return nil, fmt.Errorf("parse list response: %w", err)
 		}
 		for _, object := range lr.Objects {
-			if archivePrefix(object.Name) != "" && !seen[object.Name] {
+			if match(object.Name) && !seen[object.Name] {
 				seen[object.Name] = true
 				names = append(names, object.Name)
 			}
@@ -377,6 +402,16 @@ func (o *ObjectStore) List() ([]string, error) {
 		start = lr.NextStartWith
 		path = basePath + "?start=" + url.QueryEscape(start)
 	}
+	return names, nil
+}
+
+// List returns published and legacy archives in capture order, newest first.
+// Staging objects are excluded: they are not recovery points. See ListStaged.
+func (o *ObjectStore) List() ([]string, error) {
+	names, err := o.listNames(func(name string) bool { return archivePrefix(name) != "" })
+	if err != nil {
+		return nil, err
+	}
 	sort.Slice(names, func(i, j int) bool {
 		left, right := archiveSortKey(names[i]), archiveSortKey(names[j])
 		if left == right {
@@ -385,6 +420,39 @@ func (o *ObjectStore) List() ([]string, error) {
 		return left > right
 	})
 	return names, nil
+}
+
+// ListStaged returns staging objects, sorted by name. Each belongs to a publish
+// that is in progress or was killed before it could clean up.
+func (o *ObjectStore) ListStaged() ([]string, error) {
+	names, err := o.listNames(func(name string) bool { return strings.HasPrefix(name, stagingArchivePrefix) })
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+// sweepStaged deletes staging objects stranded by runs that died mid-publish.
+// Recent objects may belong to a run in progress, so they are kept, as are
+// names whose capture time cannot be read.
+func (o *ObjectStore) sweepStaged(now time.Time, logger *slog.Logger) error {
+	names, err := o.ListStaged()
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		at, ok := stagedAt(name)
+		if !ok || now.Sub(at) <= stagingMaxAge {
+			continue
+		}
+		if err := o.Delete(name); err != nil {
+			logger.Warn("backup: remove stranded staging object failed", "object", name, "err", err)
+			continue
+		}
+		logger.Info("backup: removed stranded staging object", "object", name)
+	}
+	return nil
 }
 
 // Prune keeps each backup history independently. Legacy archives are protected
