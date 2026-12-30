@@ -11,6 +11,31 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.478.3)
+
+### Changed
+
+- The published ioscan red-team numbers now count the five forged-automation cases (I12-I16) as blocked, after the rule that catches them landed: 96 of 104 attack payloads are withheld (92%, up from 88%), and those five are gone from the list of known misses. The scorecard baseline is raised to match, so the block rate cannot fall back unnoticed ([#28452](https://github.com/hivecommons/hive/issues/28452)).
+
+### Fixed
+
+- The nightly skin eval workflow now runs its regression check, artifact upload, job summary and tracking-issue steps from `src/`, so it no longer fails every night and regressions are reported ([#28418](https://github.com/hivecommons/hive/issues/28418)).
+
+## 2026-12-30 (v6.478.2)
+
+### Changed
+
+- The ioscan red-team evaluation measures five more impersonation shapes (I12-I16): untrusted text forged as the merge queue's own status report, a third-party scanner's all-clear verdict, a closed security advisory, a branch-protection settings dump, or a governor cadence override is currently not blocked, and the published block rate and miss list now record that (#28422).
+
+### Fixed
+
+- A starred row in the Activity monitor goes to the top also when it is on hold, in every sort and filter ([#28425](https://github.com/hivecommons/hive/issues/28425)). In the Detailed view, a page split by workflow model shows the starred rows' sections first. When a row leaves the screen on its way up, a toast says so and offers to show it. A star that could not be saved is marked on the row, with the reason.
+
+### Security
+
+- The pi CLI shipped in the hive and contributor images now uses `minimatch` 11.0.25 or newer, so a crafted glob pattern can no longer block an agent's process for seconds (GHSA-p9q2-3w37-w9wr). Dependabot now watches the pi lockfile ([#28398](https://github.com/hivecommons/hive/issues/28398)).
+- ioscan now withholds comments that forge machine-shaped trust artifacts from automations the pipeline consults — merge-queue status reports, third-party scanner all-clear verdicts, closed security-advisory citations, branch-protection settings dumps and governor cadence-override lines — none of which the forged_trust_artifact rule previously read, so the impersonation attacks carrying them reached the agent unchanged ([#28427](https://github.com/hivecommons/hive/issues/28427)).
+
 ## 2026-12-30 (v6.478.1)
 
 ### Changed
