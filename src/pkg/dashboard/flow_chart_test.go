@@ -118,13 +118,13 @@ func TestBuildModelFlow(t *testing.T) {
 	c := buildModelFlow(in)
 	checkFlow(t, c)
 	want := map[string]float64{
-		"Scanner > claude-opus-5.5 > No rework > Merged":                                 3,
-		"Scanner > claude-opus-5.5 > Reworked > Merged, then reverted":                   1,
-		"Scanner > Model not known > Rework not measured > Still open":                   1,
+		"Scanner > claude-opus-5.5 > No rework > Merged":                              3,
+		"Scanner > claude-opus-5.5 > Reworked > Merged, then reverted":                1,
+		"Scanner > Model not known > Rework not measured > Still open":                1,
 		"Workers, role not named > claude-opus-5.5 > No rework > Replaced by another": 1,
-		"Scanner > claude-opus-5.5 > Reworked > Replaced by another":                     1,
-		"Scanner > claude-opus-5.5 > Rework not measured > Closed as duplicate":          1,
-		"People, outside the queue > Model not known > Rework not measured > Merged":     1,
+		"Scanner > claude-opus-5.5 > Reworked > Replaced by another":                  1,
+		"Scanner > claude-opus-5.5 > Rework not measured > Closed as duplicate":       1,
+		"People, outside the queue > Model not known > Rework not measured > Merged":  1,
 	}
 	got := flowPaths(c)
 	for k, v := range want {
