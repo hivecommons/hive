@@ -869,7 +869,7 @@
         } else {
           html += '<div style="margin-top:10px">';
           html += '<button class="hv-btn btn-primary nous-btn nous-btn-approve" data-action="nousApprove" title="Approve this experiment proposal and start running it. Nous will open the proposed repo change and measure it for the configured experiment duration.">Apply</button>';
-          html += '<button class="hv-btn btn-danger nous-btn nous-btn-reject" data-action="nousReject" title="Reject this experiment proposal: the active experiment is stopped and a pending gate, if any, is answered with abort.">Reject</button>';
+          html += '<button class="hv-btn btn-danger nous-btn nous-btn-reject" data-action="nousReject" title="Reject this experiment proposal: any active experiment is stopped and a pending gate, if any, is answered with abort.">Reject</button>';
           html += '</div>';
         }
         html += '</div>';
@@ -1145,7 +1145,11 @@
       try {
         const r = await fetch('/api/nous/abort', { method: 'POST', headers: _inceptionAuthHeaders() });
         if (!r.ok) { showToast('Reject failed: ' + (await nousErrorFrom(r, 'request rejected')), 'error'); return; }
-        showToast('Proposal rejected — the active experiment is stopped', 'success');
+        const j = await r.json();
+        if (!j.ok) { showToast(j.error || 'Reject failed', 'error'); return; }
+        // The response says what was actually stopped; a rejection with no
+        // running campaign must not claim one was (#28844).
+        showToast(j.paused ? 'Proposal rejected — the active experiment is stopped' : 'Proposal rejected', 'success');
         fetchNousStatus();
       } catch (e) { showToast('Reject failed: ' + e.message, 'error'); }
     }

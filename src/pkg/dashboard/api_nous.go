@@ -146,7 +146,7 @@ func (s *Server) handleNousApprove(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleNousAbort is POST /api/nous/abort: the owner's "stop" for the
-// Experiment Lab's Reject and Abort buttons (#28844). Before #28844 it only
+// Experiment Lab's Reject and Stop Experiment buttons (#28844). Before #28844 it only
 // wrote an audit entry and answered "aborted" — nothing read that entry, so
 // the buttons stopped nothing while their dialogs promised a withdrawn repo
 // change. It now stops what the lab runs, and says what it stopped:
@@ -193,16 +193,18 @@ func (s *Server) handleNousAbort(w http.ResponseWriter, r *http.Request) {
 	// 2. Pause the active campaign: the lab stops observing it and its
 	// scope is released until it is resumed (the same move PATCH
 	// /api/nous/campaigns/{id} {"action":"pause"} makes).
+	paused := false
 	resp := map[string]interface{}{"paused": false, "gateAborted": gateAborted}
 	if c, ok := ns.ActiveCampaign(); ok && c.Running() {
-		paused, err := ns.Campaigns().Pause(c.ID)
+		stopped, err := ns.Campaigns().Pause(c.ID)
 		if err != nil {
 			s.auditFromRequest(r, "nous_abort_failed", auditDetail("campaign", strconv.Itoa(c.ID), "error", err.Error()), "")
-			jsonError(w, "pause campaign: "+err.Error(), http.StatusInternalServerError)
+			s.nousCampaignError(w, ns, err)
 			return
 		}
+		paused = true
 		resp["paused"] = true
-		resp["campaign"] = nousCampaignToView(ns, paused)
+		resp["campaign"] = nousCampaignToView(ns, stopped)
 		s.nousSyncGoalsFromCampaigns(ns)
 		s.refreshAndPersist()
 	}
@@ -211,7 +213,7 @@ func (s *Server) handleNousAbort(w http.ResponseWriter, r *http.Request) {
 	if gateAborted {
 		detail = append(detail, "gate", NousGateAbort)
 	}
-	if resp["paused"] == true {
+	if paused {
 		detail = append(detail, "campaign", "paused")
 	} else {
 		detail = append(detail, "campaign", "none-active")
