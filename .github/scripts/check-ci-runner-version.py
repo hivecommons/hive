@@ -272,9 +272,10 @@ def render_body(verdict, pins, repo, default_branch, run_url=""):
     if base_digest_pinned:
         lines += [
             "   The current pin carries a `sha256:` digest suffix (#28477). A digest belongs to",
-            "   one tag only, so resolve the NEW tag's digest (`docker manifest inspect` prints",
-            "   it) and append it to the base image in the dispatch below and in every checked-in",
-            "   pin in step 5 — update the tag and the digest together.",
+            "   one tag only: resolve the NEW tag's digest with `docker buildx imagetools",
+            "   inspect <tag> --format '{{.Manifest.Digest}}'` (plain `docker manifest inspect`",
+            "   does not print it) and append it to the base image in the dispatch below and in",
+            "   every checked-in pin in step 5 — update the tag and the digest together.",
             "",
         ]
     lines += [

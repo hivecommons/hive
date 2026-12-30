@@ -63,14 +63,20 @@ and about 880 runs queued.
 
 1. Find the newest runner release and its base image tag
    (`summerwind/actions-runner:v<version>-ubuntu-24.04`), and pin it by the
-   digest `docker manifest inspect` prints (the tag is mutable; the `@sha256:`
-   suffix pins the multi-arch index it currently resolves to, #28477):
+   tag's multi-arch index digest (the tag is mutable; the `@sha256:` suffix
+   pins the index it currently resolves to, #28477):
 
    ```console
    gh api repos/actions/runner/releases/latest --jq .tag_name
-   docker manifest inspect summerwind/actions-runner:v<version>-ubuntu-24.04
-   # → ... Digest: sha256:<digest> ...
+   docker buildx imagetools inspect summerwind/actions-runner:v<version>-ubuntu-24.04 \
+     --format '{{.Manifest.Digest}}'
+   # → sha256:<digest>
    ```
+
+   Plain `docker manifest inspect` does not print the index digest: its JSON
+   carries only the per-platform manifests, and a pin built from one of those
+   resolves on a single architecture. `docker buildx imagetools inspect` does
+   (`src/docs/release-rollback.md` step 1 resolves digests the same way).
 
 2. Build and push the runner image on that base. This runs on a GitHub-hosted
    runner, so it works while the pool is down:
@@ -276,8 +282,9 @@ the base tag (#28477): the tag is mutable, the digest is not, so the build
 pulls exactly the image the pin was verified against. It is optional in the
 input (a bare tag still builds) but carried by the default and by the
 Dockerfile's `ARG RUNNER_BASE_IMAGE`; on a version bump, resolve the new tag's
-digest with `docker manifest inspect` and move the tag and the digest
-together — the old digest never matches the new tag.
+digest with `docker buildx imagetools inspect` (the fix steps above show the
+command) and move the tag and the digest together — the old digest never
+matches the new tag.
 
 The pushed tag is `<runner version>-<tag_suffix>`, e.g.
 `ghcr.io/hivecommons/hive-ci-runner:v2.339.1-ubuntu-24.04-toolchain-bake-3`, and

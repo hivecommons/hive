@@ -42,9 +42,10 @@
 # different image under it than the one this pin was verified against
 # (#28477). The `@sha256:` suffix pins the multi-arch index digest, the same
 # way src/Dockerfile pins its golang and node bases. When bumping the runner
-# version, resolve the NEW tag's digest (`docker manifest inspect` prints it)
-# and update the tag and the digest together — the old digest never matches
-# the new tag.
+# version, resolve the NEW tag's digest (`docker buildx imagetools inspect
+# <tag> --format '{{.Manifest.Digest}}'` prints it; plain
+# `docker manifest inspect` does not) and update the tag and the digest
+# together — the old digest never matches the new tag.
 #
 # Override if the deployment has moved on:
 #   docker build --build-arg RUNNER_BASE_IMAGE=... -f src/deploy/ci-runners/Dockerfile .
