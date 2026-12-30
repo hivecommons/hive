@@ -42,7 +42,8 @@ func TestRedTrainPullRequestIsNobodysFix(t *testing.T) {
 }
 
 // ci-failing.json, the list fix agents are kicked with, leaves a train out; a
-// fork that only borrows the branch name stays in.
+// fork that only borrows the branch name stays in, and so does a person's
+// pull request on a borrowed train branch name of the repository itself.
 func TestWriteMergeEligible_LeavesTheTrainOut(t *testing.T) {
 	useMemoryFixCIRoutes(t)
 	train := github.PullRequest{Number: 300, Repo: "widgets", Author: "hive-agent", HeadSHA: "abc", CIStatus: "failure", FailingChecks: []string{"unit"},
@@ -51,12 +52,14 @@ func TestWriteMergeEligible_LeavesTheTrainOut(t *testing.T) {
 	member.Number, member.HeadRef = 10, "fix/10"
 	fork := train
 	fork.Number, fork.FromFork = 11, true
-	failing, _ := sweepFixCILogged(t, []github.PullRequest{train, member, fork})
+	persons := train
+	persons.Number, persons.Author = 12, "octocat"
+	failing, _ := sweepFixCILoggedCfg(t, escalationTestConfig(), []github.PullRequest{train, member, fork, persons})
 	got := map[int]bool{}
 	for _, row := range failing {
 		got[row.Number] = true
 	}
-	if got[300] || !got[10] || !got[11] {
-		t.Fatalf("ci-failing rows = %v, want #10 and #11 without the train #300", got)
+	if got[300] || !got[10] || !got[11] || !got[12] {
+		t.Fatalf("ci-failing rows = %v, want #10, #11 and #12 without the train #300", got)
 	}
 }

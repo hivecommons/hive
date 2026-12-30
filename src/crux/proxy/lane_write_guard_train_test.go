@@ -48,10 +48,12 @@ func TestLaneRefCreationRefusesATrainBranch(t *testing.T) {
 	}
 }
 
-// The mode table also allows branch creation on Gitea, Forgejo and GitLab
-// hosts, which never reach the GitHub-only lane write guard: the reserved
-// train prefix is refused there by name alone, in every spelling those
-// forges take the new branch's name in (hivecommons/hive#28351).
+// The mode table also allows branch and ref creation on Gitea, Forgejo and
+// GitLab hosts, which never reach the GitHub-only lane write guard: the
+// reserved train prefix is refused there by name alone, in every spelling
+// those forges take the new branch's or ref's name in — including the forge
+// /git/refs route and GitLab's commits endpoint, which mints the named
+// branch (hivecommons/hive#28351).
 func TestLaneForgeBranchCreationRefusesATrainBranch(t *testing.T) {
 	lp := prGuardProxy(pullHiveJSON, `[]`, nil)
 	refused := func(t *testing.T, method, path, body string) (string, bool) {
@@ -68,6 +70,14 @@ func TestLaneForgeBranchCreationRefusesATrainBranch(t *testing.T) {
 		{"gitlab query parameter", "POST", "/api/v4/projects/group%2Fproj/repository/branches?branch=hive-train-pr/v6/10", `{"ref":"main"}`},
 		{"gitlab form body", "POST", "/api/v4/projects/123/repository/branches", `branch=hive-train-pr/v6/10&ref=main`},
 		{"gitea form body", "POST", "/api/v1/repos/o/r/branches", `new_branch_name=hive-train-pr/v6/10`},
+		// The forge spelling of the ref-creation path: the GitHub-only lane
+		// write guard never runs on a non-GitHub host, so this guard must
+		// take the /git/refs route itself (hivecommons/hive#28351).
+		{"forge ref creation", "POST", "/api/v1/repos/o/r/git/refs", `{"ref":"refs/heads/hive-train-pr/v6/10","sha":"abc"}`},
+		{"forge ref creation, bare spelling", "POST", "/repos/o/r/git/refs", `{"ref":"hive-train-pr/v6/10","sha":"abc"}`},
+		// GitLab mints the named branch on its commits endpoint when it does
+		// not exist yet (branch + start_branch).
+		{"gitlab commits mint", "POST", "/api/v4/projects/123/repository/commits", `{"branch":"hive-train-pr/v6/10","start_branch":"main"}`},
 	} {
 		if reason, ok := refused(t, tc.method, tc.path, tc.body); !ok || !strings.Contains(reason, "merge train") {
 			t.Fatalf("%s: refused = %v (%q), want the train refusal", tc.name, ok, reason)
@@ -86,6 +96,8 @@ func TestLaneForgeBranchCreationRefusesATrainBranch(t *testing.T) {
 	for _, tc := range []struct{ method, path, body string }{
 		{"POST", "/api/v1/repos/o/r/branches", `{"new_branch_name":"fix/10","old_ref_name":"main"}`},
 		{"POST", "/api/v4/projects/123/repository/branches", `{"branch":"fix/10","ref":"main"}`},
+		{"POST", "/api/v1/repos/o/r/git/refs", `{"ref":"refs/heads/fix/10","sha":"abc"}`},
+		{"POST", "/api/v4/projects/123/repository/commits", `{"branch":"fix/10","start_branch":"main"}`},
 		{"GET", "/api/v1/repos/o/r/branches", ""},
 		{"POST", "/api/v1/repos/o/r/branches/main", `{"new_branch_name":"hive-train-pr/v6/10"}`},
 	} {

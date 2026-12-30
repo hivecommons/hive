@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -23,11 +24,13 @@ var restGitRefsRE = regexp.MustCompile(`(?i)^(?:/api/v3|/api/v1)?/repos/([^/]+/[
 
 // forgeBranchCreateRE matches the Gitea/Forgejo branch-creation path in every
 // form the mode table lists (the /api/v1 spelling and the bare one);
-// gitlabBranchCreateRE matches GitLab's. Both are inspected for the reserved
-// train prefix on every host, not only GitHub's.
+// gitlabBranchCreateRE matches GitLab's, and gitlabCommitsRE GitLab's commit
+// endpoint, which mints the named branch when it does not exist yet. All are
+// inspected for the reserved train prefix on every host, not only GitHub's.
 var (
 	forgeBranchCreateRE  = regexp.MustCompile(`(?i)^(?:/api/v1)?/repos/[^/]+/[^/]+/branches/?$`)
 	gitlabBranchCreateRE = regexp.MustCompile(`(?i)^(?:/api/v4)?/projects/.+?/repository/branches/?$`)
+	gitlabCommitsRE      = regexp.MustCompile(`(?i)^(?:/api/v4)?/projects/.+?/repository/commits/?$`)
 )
 
 // trainBranchCandidate reports whether ref names a branch in the reserved
@@ -39,6 +42,14 @@ func trainBranchCandidate(ref string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// trainNameUnreadableText is the fail-closed refusal when a train guard could
+// not read the name a creation would mint. It names the reserved-namespace
+// rule these guards apply, not the person's-PR rule they deliberately do
+// not, so the refusal tells the agent which check actually failed.
+func trainNameUnreadableText(what, why string) string {
+	return fmt.Sprintf("write refused: could not read the %s (%s); a branch in the reserved merge-train namespace cannot be told from it, so this write fails closed. Retry shortly; if it keeps happening, report it to the operator as a hive fault", what, why)
 }
 
 // restTrainRefCreateRefusal refuses a lane's REST ref creation (POST
@@ -55,7 +66,7 @@ func restTrainRefCreateRefusal(req *http.Request) (reason string, refused, close
 		Ref string `json:"ref"`
 	}
 	if err := json.Unmarshal(body, &v); err != nil || strings.TrimSpace(v.Ref) == "" {
-		return personPRLookupFailedText("write", "the created ref", "the ref creation body names no readable ref"), true, false
+		return trainNameUnreadableText("ref the creation would mint", "the ref creation body names no readable ref"), true, false
 	}
 	if b, train := trainBranchCandidate(v.Ref); train {
 		return trainBranchRefusalText("write", "refs/heads/"+b), true, false
@@ -64,20 +75,24 @@ func restTrainRefCreateRefusal(req *http.Request) (reason string, refused, close
 }
 
 // laneBranchCreateTrainRefusal refuses a lane's creation of a branch in the
-// reserved train namespace through the branch-creation endpoints the mode
-// table allows on Gitea, Forgejo and GitLab hosts: POST
-// /repos/{owner}/{repo}/branches (new_branch_name) and POST
-// /projects/{id}/repository/branches (branch, as a body field or a query
-// parameter). Those hosts never reach laneRESTWriteRefusal — the person's-PR
-// guard is GitHub-only — so this check is name-only and needs no lookup:
-// minting the prefix is what buys a train's exemptions, whatever forge holds
-// the branch (hivecommons/hive#28351). It buffers and restores the body it
-// reads.
+// reserved train namespace on every host, through every endpoint the mode
+// table allows a branch or ref creation on that the GitHub-only
+// laneRESTWriteRefusal does not already cover: POST
+// /repos/{owner}/{repo}/branches (new_branch_name) on Gitea and Forgejo,
+// POST /repos/{owner}/{repo}/git/refs (ref) in the Gitea/Forgejo /api/v1
+// spelling, and POST /projects/{id}/repository/branches (branch, as a body
+// field or a query parameter) and POST /projects/{id}/repository/commits
+// (branch, which GitLab mints when it does not exist yet) on GitLab. Those
+// hosts never reach laneRESTWriteRefusal — the person's-PR guard is
+// GitHub-only — so this check is name-only and needs no lookup: minting the
+// prefix is what buys a train's exemptions, whatever forge holds the branch
+// (hivecommons/hive#28351). It buffers and restores the body it reads.
 func laneBranchCreateTrainRefusal(req *http.Request) (reason string, refused, closeConn bool) {
 	if req == nil || req.Method != http.MethodPost {
 		return "", false, false
 	}
-	if !forgeBranchCreateRE.MatchString(req.URL.Path) && !gitlabBranchCreateRE.MatchString(req.URL.Path) {
+	if !forgeBranchCreateRE.MatchString(req.URL.Path) && !gitlabBranchCreateRE.MatchString(req.URL.Path) &&
+		!gitlabCommitsRE.MatchString(req.URL.Path) && !restGitRefsRE.MatchString(req.URL.Path) {
 		return "", false, false
 	}
 	names := []string{req.URL.Query().Get("branch")} // GitLab takes it here too
@@ -88,11 +103,12 @@ func laneBranchCreateTrainRefusal(req *http.Request) (reason string, refused, cl
 	var v struct {
 		Branch    string `json:"branch"`          // GitLab
 		NewBranch string `json:"new_branch_name"` // Gitea / Forgejo
+		Ref       string `json:"ref"`             // ref creation, every forge
 	}
 	if err := json.Unmarshal(body, &v); err == nil {
-		names = append(names, v.Branch, v.NewBranch)
+		names = append(names, v.Branch, v.NewBranch, v.Ref)
 	} else if form, err := url.ParseQuery(string(body)); err == nil {
-		names = append(names, form.Get("branch"), form.Get("new_branch_name"))
+		names = append(names, form.Get("branch"), form.Get("new_branch_name"), form.Get("ref"))
 	}
 	for _, n := range names {
 		if b, train := trainBranchCandidate(n); train {
@@ -105,5 +121,5 @@ func laneBranchCreateTrainRefusal(req *http.Request) (reason string, refused, cl
 		}
 	}
 	// A body the guard cannot read a branch name from fails closed.
-	return personPRLookupFailedText("write", "the created branch", "the branch creation names no readable branch"), true, false
+	return trainNameUnreadableText("branch or ref the creation would mint", "the creation names no readable branch or ref"), true, false
 }

@@ -1011,11 +1011,13 @@ func (c *Client) webhookCIFailureResult(event string, p webhookEventPayload, ali
 			break
 		}
 		// The engine's record can name a train the branch test above missed,
-		// but the record is seeded from pull request bodies too, so it counts
-		// only where the hive authored the pull request: a person's pull
-		// request whose body copied the train marker must not have its
-		// failure kicks quieted (hivecommons/hive#28351).
-		ref.Train = ref.Train || (len(aliases) > 0 && ref.HiveAuthored && c.IsTrainPullRequest(aliases[0], n))
+		// but only the record the engine itself wrote counts — SetOpenTrain,
+		// or a head branch in the reserved namespace — because the broad
+		// record is seeded from pull request bodies too, and a lane authors
+		// its own pull requests: pasting the train marker into the body must
+		// not quiet a lane's own CI-failure kick any more than a person's
+		// (hivecommons/hive#28351).
+		ref.Train = ref.Train || (len(aliases) > 0 && ref.HiveAuthored && c.IsEngineTrainPullRequest(aliases[0], n))
 		if ref.Number > 0 {
 			f.PRs = append(f.PRs, ref)
 		}

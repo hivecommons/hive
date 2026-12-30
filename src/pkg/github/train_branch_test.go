@@ -7,18 +7,23 @@ import (
 	gh "github.com/google/go-github/v72/github"
 )
 
-func TestIsTrainBranchPRNeedsTheRepositorysOwnTrainBranch(t *testing.T) {
+func TestIsTrainBranchPRNeedsTheHiveOwnTrainBranch(t *testing.T) {
 	for _, tc := range []struct {
-		pr   PullRequest
-		want bool
+		pr           PullRequest
+		hiveAuthored bool
+		want         bool
 	}{
-		{PullRequest{HeadRef: TrainPRBranchName("release/1", 10)}, true},
-		{PullRequest{HeadRef: TrainPRBranchName("v6", 10), FromFork: true}, false},
-		{PullRequest{HeadRef: "fix/hive-train-pr/10"}, false},
-		{PullRequest{}, false},
+		{PullRequest{HeadRef: TrainPRBranchName("release/1", 10)}, true, true},
+		{PullRequest{HeadRef: TrainPRBranchName("v6", 10), FromFork: true}, true, false},
+		{PullRequest{HeadRef: "fix/hive-train-pr/10"}, true, false},
+		{PullRequest{}, true, false},
+		// The authorship test the webhook's Train flag also makes: a
+		// person's pull request on a borrowed train branch name of the
+		// repository itself is an ordinary one (hivecommons/hive#28351).
+		{PullRequest{HeadRef: TrainPRBranchName("v6", 10)}, false, false},
 	} {
-		if got := tc.pr.IsTrainBranchPR(); got != tc.want {
-			t.Errorf("IsTrainBranchPR(%q fork=%v) = %v, want %v", tc.pr.HeadRef, tc.pr.FromFork, got, tc.want)
+		if got := tc.pr.IsTrainBranchPR(tc.hiveAuthored); got != tc.want {
+			t.Errorf("IsTrainBranchPR(%q fork=%v, hiveAuthored=%v) = %v, want %v", tc.pr.HeadRef, tc.pr.FromFork, tc.hiveAuthored, got, tc.want)
 		}
 	}
 }
@@ -94,6 +99,49 @@ func TestWebhookCIFailureRecordedTrainStillNeedsHiveAuthorship(t *testing.T) {
 	}
 	if got := res.CIFailure.PRs[0].Train; got {
 		t.Errorf("train = %v, want false: a pull request the hive did not author is not a train", got)
+	}
+}
+
+// The record is seeded from pull request bodies, and a lane's pull request is
+// hive-authored: the marker pasted into a lane's own body must not quiet its
+// CI-failure kick either — only a record the engine itself wrote, or a head
+// branch in the reserved namespace, counts (hivecommons/hive#28351).
+func TestWebhookCIFailureRecordedTrainNeedsTheEngineOwnRecord(t *testing.T) {
+	t.Cleanup(resetPRDetailCacheForTest(nil, 0))
+	t.Cleanup(ResetWebhookTrackerForTest())
+	c := NewClientForTest("http://127.0.0.1:1", "acme", []string{"widgets"}, slog.New(slog.DiscardHandler))
+	c.SetAppBotLogin("hive-bot[bot]")
+	// The hive's own pull request, on an ordinary branch, whose body carried
+	// the train marker into the engine's broad record.
+	sharedPRDetailCache.put("acme/widgets", 46, &gh.PullRequest{
+		Number: gh.Ptr(46), State: gh.Ptr("open"), User: &gh.User{Login: gh.Ptr("hive-bot[bot]")},
+		Head: &gh.PullRequestBranch{SHA: gh.Ptr("f00dbadc"), Ref: gh.Ptr("hive-bot/fix")}, Base: &gh.PullRequestBranch{Ref: gh.Ptr("main")},
+	})
+	if !c.noteTrainPullRequest("acme/widgets", 46, "hive-bot/fix", "text\n"+trainPRBodyMark+`"v":1} -->`) {
+		t.Fatal("the record was not seeded for the test")
+	}
+	if c.IsEngineTrainPullRequest("acme/widgets", 46) {
+		t.Fatal("a body marker alone seeded the engine's own record")
+	}
+	res, err := c.HandleWebhookEvent("status", []byte(`{"sha":"f00dbadc","state":"failure","context":"ci/test","repository":{"full_name":"acme/widgets"}}`))
+	if err != nil || res.CIFailure == nil || len(res.CIFailure.PRs) != 1 {
+		t.Fatalf("result = %+v err = %v, want one pull request", res.CIFailure, err)
+	}
+	if got := res.CIFailure.PRs[0].Train; got {
+		t.Errorf("train = %v, want false: a body marker the lane itself wrote buys no train", got)
+	}
+	// The engine's own record still names the train, and so does a head
+	// branch in the reserved namespace.
+	c.SetOpenTrain("acme/widgets", "main", 46, nil)
+	if !c.IsEngineTrainPullRequest("acme/widgets", 46) {
+		t.Fatal("SetOpenTrain did not seed the engine's own record")
+	}
+	res, err = c.HandleWebhookEvent("status", []byte(`{"sha":"f00dbadc","state":"failure","context":"ci/test","repository":{"full_name":"acme/widgets"}}`))
+	if err != nil || res.CIFailure == nil || len(res.CIFailure.PRs) != 1 {
+		t.Fatalf("result = %+v err = %v, want one pull request", res.CIFailure, err)
+	}
+	if got := res.CIFailure.PRs[0].Train; !got {
+		t.Errorf("train = %v, want true: the engine's own record still names the train", got)
 	}
 }
 

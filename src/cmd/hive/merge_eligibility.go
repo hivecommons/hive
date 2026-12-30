@@ -2249,9 +2249,11 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 		}
 		verdict = handMergeVerdict(verdict, prGates.repoAutoMergeOff)
 		verdicts[github.MergeVerdictKey(pr)] = verdict
-		if pr.IsTrainBranchPR() {
+		if pr.IsTrainBranchPR(cfg != nil && isHiveAgentAuthor(cfg, pr.Author)) {
 			// The merge engine lands or splits its own train; neither work
-			// list offers it to a lane (hivecommons/hive#28351).
+			// list offers it to a lane. A person's pull request on a
+			// borrowed train branch name is an ordinary one and stays in
+			// (hivecommons/hive#28351).
 			continue
 		}
 		if intentReason != "" {

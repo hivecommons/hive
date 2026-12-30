@@ -251,9 +251,11 @@ gates are its own:
   (hivecommons/hive#28351). The egress proxy refuses the same branch with
   the same words, and so does creating the name: neither REST
   `POST /git/refs` nor GraphQL `createRef` mints a `hive-train-pr/` ref, the
-  branch-creation endpoints of Gitea, Forgejo and GitLab refuse it too, and
-  the PR relay refuses a head that names one, so no lane can borrow the
-  train's exemptions.
+  branch-creation endpoints of Gitea, Forgejo and GitLab refuse it too — as
+  does GitLab's commits endpoint, which mints the named branch, and the
+  forge spelling of `POST /git/refs`, which the GitHub-only write guard
+  never sees on a non-GitHub host — and the PR relay refuses a head that
+  names one, so no lane can borrow the train's exemptions.
 
 A rework push uses `--force-with-lease`; there is deliberately no plain
 `--force`. Git reports `(stale info)` when the checkout's view of the remote
