@@ -1,0 +1,1 @@
+- Internal: the dashboard and issue-stage hold checks now call `github.IsDoNotMergeLabel` instead of re-implementing the `do-not-merge` family test; no behaviour change.
