@@ -2838,6 +2838,7 @@ func buildReposWithForge(cfg *config.Config, actionable *github.ActionableResult
 		// paused repo keeps its card and its counts. Dropping it here would
 		// reproduce the very thing pause exists to avoid — a repo that vanishes
 		// from the operator's view and is easy to forget to bring back (#6203).
+		r.Archived = cfg.IsRepoArchived(repoName)
 		if rp, paused := cfg.RepoPauseFor(repoName); paused {
 			r.Paused = true
 			r.PausedBy = rp.By

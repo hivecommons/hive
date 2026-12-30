@@ -71,7 +71,9 @@ func repoPauseKey(org, repo string) string {
 }
 
 // RepoPauseFor returns the pause covering repo, and whether one exists. repo
-// may be given bare or org-qualified.
+// may be given bare or org-qualified. An operator's paused_repos entry wins;
+// otherwise an archived repo reports a pause recorded by the hive itself (see
+// repo_archived.go).
 func (c *Config) RepoPauseFor(repo string) (RepoPause, bool) {
 	if c == nil {
 		return RepoPause{}, false
@@ -82,15 +84,22 @@ func (c *Config) RepoPauseFor(repo string) (RepoPause, bool) {
 	}
 	repoPauseMu.RLock()
 	defer repoPauseMu.RUnlock()
-	for _, rp := range c.Project.PausedRepos {
-		if repoPauseKey(c.Project.Org, rp.Repo) == key {
-			return rp, true
-		}
+	if rp, paused := c.operatorRepoPauseLocked(key); paused {
+		return rp, true
+	}
+	if at, archived := c.archivedRepos[key]; archived {
+		return RepoPause{
+			Repo:   strings.TrimSpace(repo),
+			By:     ArchivedPauseBy,
+			At:     &at,
+			Reason: ArchivedPauseReason,
+		}, true
 	}
 	return RepoPause{}, false
 }
 
-// IsRepoPaused reports whether repo is currently operator-paused. It is the
+// IsRepoPaused reports whether repo is currently paused, by an operator or
+// because it is archived. It is the
 // single predicate every enforcement point asks — the proxy, the hive-mediated
 // PR/merge relays, work enumeration and kick assembly — so there is exactly one
 // definition of "paused" and one place to change it.
@@ -107,37 +116,37 @@ func (c *Config) PausedRepoSet() map[string]bool {
 	}
 	repoPauseMu.RLock()
 	defer repoPauseMu.RUnlock()
-	if len(c.Project.PausedRepos) == 0 {
+	if len(c.Project.PausedRepos) == 0 && len(c.archivedRepos) == 0 {
 		return nil
 	}
-	out := make(map[string]bool, len(c.Project.PausedRepos))
+	out := make(map[string]bool, len(c.Project.PausedRepos)+len(c.archivedRepos))
 	for _, rp := range c.Project.PausedRepos {
 		if key := repoPauseKey(c.Project.Org, rp.Repo); key != "" {
 			out[key] = true
 		}
 	}
+	for key := range c.archivedRepos {
+		out[key] = true
+	}
 	return out
 }
 
-// PausedRepoNames returns the paused repos as project.repos spells them, in
-// config order. Empty when nothing is paused, which is the state of every hive
-// that has never used this feature.
+// PausedRepoNames returns the paused repos as project.repos spells them:
+// operator pauses in config order, then archived repos. Empty when nothing is
+// paused or archived.
 func (c *Config) PausedRepoNames() []string {
 	if c == nil {
 		return nil
 	}
 	repoPauseMu.RLock()
 	defer repoPauseMu.RUnlock()
-	if len(c.Project.PausedRepos) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(c.Project.PausedRepos))
+	var out []string
 	for _, rp := range c.Project.PausedRepos {
 		if name := strings.TrimSpace(rp.Repo); name != "" {
 			out = append(out, name)
 		}
 	}
-	return out
+	return append(out, c.archivedUnpausedReposLocked()...)
 }
 
 // ActiveRepos returns project.repos with the paused entries removed, preserving
