@@ -877,7 +877,7 @@ The terms, in the order they are tried:
 
 The following tiles expose issue/PR splits such as `13 = 5 issues + 8 PRs`, and
 the operator glyphs between cards make the full strip read like `41 TOTAL OPEN
-28759S + 17 TOTAL OPEN PRS = 13 ACTIONABLE NOW + 4 YOUR TURN + 6 WAITING ON
+ISSUES + 17 TOTAL OPEN PRS = 13 ACTIONABLE NOW + 4 YOUR TURN + 6 WAITING ON
 SOMEONE ELSE + 13 HELD + 2 BLOCKED + 22 OUTSIDE`. The Your turn, Waiting on
 someone else and Outside terms carry a ⓘ breakdown in `/api/status` as
 `actionableNow.equation.terms[].breakdown[]`; `actionableNow.outside.breakdown[]`
