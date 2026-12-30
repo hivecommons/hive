@@ -29,7 +29,9 @@ check and a `CanMerge` ACMM gate (`AuthorizeMerge`) that a direct merge would
 need — an agent whose mode allows opening PRs but not merging them still
 cannot merge through this path.
 
-Auto-merge is effective only at L6. Below L6, stored per-repo values resolve
+Auto-merge is effective only at the L6 level in force for the repository: the
+hive's level, which a `project.repo_policies[].acmm_level` override can only
+lower (#28676). Below that level, stored per-repo values resolve
 to off; at L6, `project.repo_policies[].auto_merge: false` is also enforced
 here. A repo with that switch off may still receive Hive-opened PRs, but the
 relay refuses to merge them and reports that auto-merge is disabled for the
@@ -702,13 +704,16 @@ unchanged: it still refuses such a pull request.
 
 ### One human step at L5: approve and unhold
 
-At ACMM L5 an agent PR carries the level `hold`, and Hive cannot merge its own
-PRs below L6, so a person normally removes `hold` and then separately merges or
-queues the PR. `auto_merge.queue_on_approve_and_unhold` is a per-repo opt-in
+When the repository's level in force is ACMM L5, an agent PR carries the
+level `hold`, and Hive cannot merge its own PRs below L6, so a person normally
+removes `hold` and then separately merges or queues the PR.
+`auto_merge.queue_on_approve_and_unhold` is a per-repo opt-in
 (empty by default, so nothing changes until a repo is listed) that turns those
 two steps into one (RFC #13617 Proposal 2, #13629).
 
-For a listed repo, on a hive running at exactly L5, the queued sweep queues an
+For a listed repo whose level in force is exactly L5 — a hive running at L5,
+or a repository held at L5 on a higher-level hive through
+`project.repo_policies[].acmm_level` (#28676) — the queued sweep queues an
 open agent PR when **one trusted merger** (a `merger` or `owner` in
 `dashboard.authorized_users`) has both:
 
@@ -2742,9 +2747,12 @@ would merge on those labels within the minute and void the train
 person or another bot is outside its control and voids the train, and so
 does a person's own merge from the dashboard; a person's `/lgtm` and
 `/approve` still let Tide merge until its query excludes
-`lands-with-merge-train` (below). The merge relay is held back
-for members only: when it merges another pull request on the same base, the
-base moves and the train is rebuilt.
+`lands-with-merge-train` (below). The merge relay holds back
+a member and any other pull request that would void the train: one that
+shares a file with it or changes a build, dependency or workflow file waits,
+queued without spending an attempt, until the train has landed or closed; any
+other pull request on the base merges beside it (see *What may merge beside an
+open train*, below, [#28780](https://github.com/hivecommons/hive/issues/28780)).
 
 **Keeping Tide off the train's pull requests**
 ([#27720](https://github.com/hivecommons/hive/issues/27720)). On a
@@ -2894,6 +2902,16 @@ guard, a DCO gate that does not exclude the App's merge commits) cannot
 use the train pull request. Setting `auto_merge.train_pull_request` off
 restores the one-front-at-a-time drain; an open train pull request is
 closed with a comment that says so.
+
+**What may merge beside an open train.** A pull request that shares no file
+with the train and changes no build, dependency or workflow file. The merge
+lanes and the merge relay apply the same rule; any other pull request waits
+until the train has landed or closed, and a relayed request keeps its place
+([#28780](https://github.com/hivecommons/hive/issues/28780)). The rule is
+the hive's own and works on any forge. A merger outside the hive cannot be asked
+to wait: where Prow Tide merges on labels, its query must list
+`lands-with-merge-train` under `missingLabels`, or it merges members alone and
+closes the train. A person's own merge always goes through.
 
 **Nobody works on the train itself.** A failed check on a train kicks no agent,
 the stuck-red sweep and the fix work list leave the train out, and a push by an

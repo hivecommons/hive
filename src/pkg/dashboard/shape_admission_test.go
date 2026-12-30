@@ -57,9 +57,16 @@ import (
 // subpackage move. The method count is measured on the tree after merging v6
 // (which carried #28692's Flow panel bump) into this branch: both bumps land
 // together here.
+//
+// baselineServerMethods was bumped again 3,263 → 3,264 when merging v6
+// (which carried #28867's handleFeedbackPrepare bump, 3,255 → 3,256 on the
+// base): the store-nothing half of the feedback report reuses the form's
+// builders and the diagnostics collector in feedback.go, so it follows that
+// file's Server-method pattern rather than a subpackage move. Both bumps land
+// together in this merge.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3263
+	baselineServerMethods = 3264
 	baselineRootGoFiles   = 1039
 )
 

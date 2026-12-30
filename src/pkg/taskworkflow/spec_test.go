@@ -152,6 +152,27 @@ func TestParamDisplayName(t *testing.T) {
 	}
 }
 
+func TestParamGroup(t *testing.T) {
+	doc := func(group string) string {
+		return strings.Replace(base("    - {id: a, agent: scanner, prompt: 'go {{params.p}}'}\n"),
+			"{name: p}", "{name: p, group: '"+group+"'}", 1)
+	}
+	// The section name round-trips through Parse and stays within the same
+	// length limit as display_name.
+	name := "Install old image"
+	w := mustParse(t, doc(name))
+	if got := w.Spec.Params[0].Group; got != name {
+		t.Fatalf("Group = %q, want %q", got, name)
+	}
+	if diags := Validate(w, bobEnv()); len(diags) != 0 {
+		t.Fatalf("unexpected diagnostics: %+v", diags)
+	}
+	longest := strings.Repeat("é", MaxNameLen)
+	if diags := Validate(mustParse(t, doc(longest+"x")), bobEnv()); !hasCode(diags, CodeLimit) {
+		t.Fatalf("want limit diagnostic for long group, got %v", codes(diags))
+	}
+}
+
 func base(steps string) string {
 	return "apiVersion: workflow.hivecommons.dev/v1alpha1\nkind: TaskWorkflow\nmetadata: {name: t}\nspec:\n  params: [{name: p}]\n  pools: {bob: [bob-1, bob-2]}\n  steps:\n" + steps
 }
