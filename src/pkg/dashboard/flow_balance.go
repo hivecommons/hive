@@ -468,9 +468,15 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 	}
 	if upgrade != nil {
 		// The button is the panel's one suggestion, so it waits for a sentence
-		// that names no other problem.
-		upgrade.Request = upgrade.requestUpgrade(out.Say.About, now)
-		out.Upgrade = upgrade
+		// that names no other problem. flowUpgradeSnapshot hands every board
+		// build of one minute the same card, and the review autodecide and the
+		// stall fallback build boards beside the request handlers, so the
+		// verdict is written to a copy: two builds may classify the same
+		// snapshot at once (the -race dashboard shards failed on the shared
+		// write).
+		card := *upgrade
+		card.Request = card.requestUpgrade(out.Say.About, now)
+		out.Upgrade = &card
 	}
 	return out
 }
