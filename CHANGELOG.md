@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.479.0)
+
+### Added
+
+- A repo that GitHub reports as archived is now paused by the hive itself, so agents are not handed work they could never land there; its dashboard card says it is archived, and it resumes on its own when unarchived. Repos on other forges are not checked.
+
+### Changed
+
+- The docs citation check now verifies a backticked symbol that introduces a citation (`Foo` (`pkg/x.go:10-20`)) appears in the cited range, so symbol-before-cite drift no longer passes range-only. Qualified names match on the bare identifier, and the docs citations the rule exposed as drifted are re-anchored (#28471).
+
 ## 2026-12-30 (v6.478.9)
 
 ### Fixed
