@@ -479,6 +479,8 @@
     // list the hive answers in the meantime.
     var _hamStarsWanted = new Map();
     var _hamStarsSaved = []; // the hive's own list, as it last answered it
+    // Stars the hive did not save, key to the reason: the row says so.
+    var _hamStarsFailed = new Map();
     function hamStarsAdopt(list) {
       _hamStarsSaved = Array.isArray(list) ? list : [];
       _hamStars = new Set(_hamStarsSaved);
@@ -509,9 +511,13 @@
       const want = { on: !was };
       const settle = () => { if (_hamStarsWanted.get(key) === want) _hamStarsWanted.delete(key); };
       _hamStarsWanted.set(key, want);
+      _hamStarsFailed.delete(key);
+      const seen = typeof hamStarOnScreen === 'function' && hamStarOnScreen(key);
       if (was) _hamStars.delete(key); else _hamStars.add(key);
       let drawError = null;
       try { renderStageTracker(); } catch (err) { drawError = err; }
+      // After this frame, in which the list puts the reader's place back.
+      if (seen && !was && typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(() => { if (_hamStars.has(key)) hamStarTellMoved(key); }));
       _hamStarsPending = _hamStarsPending.then(async () => {
         try {
           if (drawError) throw drawError;
@@ -522,7 +528,8 @@
         } catch (err) {
           settle();
           hamStarsAdopt(_hamStarsSaved);
-          if (typeof showToast === 'function') showToast('Could not save star: ' + err.message, 'error');
+          if (!_hamStarsWanted.has(key)) _hamStarsFailed.set(key, err.message);
+          if (typeof showToast === 'function') showToast('Could not save the star on ' + key + ': ' + err.message, 'error');
         }
         renderStageTracker();
       }).catch(err => console.error('Could not render stars:', err));

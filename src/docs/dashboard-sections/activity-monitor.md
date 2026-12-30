@@ -845,7 +845,10 @@ The `attentionFirst` filter field (default on) drives this and has no toolbar co
 Rows you starred with ☆ lead the list, in the chosen order, and the rest follow in the same order.
 It moves on the click, and it works with filters set.
 A merge train, or the issues that share one pull request, moves as a whole when any member is starred.
-A starred row on hold is not moved up: it stays last in *Oldest first* and *Most progressed first*.
+A starred row on hold moves up too, ahead of every row that is not starred;
+among the starred rows *Oldest first* and *Most progressed first* still put it last.
+When the row leaves the screen on its way up, a toast says so and **Show** goes to it.
+A star that could not be saved shows as ⚠ on the row, with the reason in its hover; press it to try again.
 Only your own stars count, not the other reasons a row wears the **priority** chip.
 With **Group** on, starred rows lead inside their group.
 The TV display, a shared screen, ignores stars.
