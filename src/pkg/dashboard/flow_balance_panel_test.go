@@ -215,15 +215,22 @@ func TestFlowControlForgeBudget(t *testing.T) {
 		mode     github.APIBudgetMode
 		snapshot github.APIBudgetSnapshot
 		usedUp   bool
+		shaped   bool
 	}{
-		"normal":       {github.APIBudgetNormal, github.APIBudgetSnapshot{Remaining: 4900, Limit: 5000, Reset: now.Add(time.Hour)}, false},
-		"conserve":     {github.APIBudgetConserve, github.APIBudgetSnapshot{Remaining: 700, Limit: 5000, Reset: now.Add(time.Hour)}, false},
-		"critical":     {github.APIBudgetCritical, github.APIBudgetSnapshot{Remaining: 100, Limit: 5000, Reset: now.Add(time.Hour)}, true},
-		"nothing left": {github.APIBudgetNormal, github.APIBudgetSnapshot{Limit: 5000, Reset: now.Add(time.Hour)}, true},
-		"reset passed": {github.APIBudgetCritical, github.APIBudgetSnapshot{Remaining: 0, Limit: 5000, Reset: now.Add(-time.Minute)}, false},
-		"not reported": {github.APIBudgetNormal, github.APIBudgetSnapshot{}, false},
+		"normal":       {github.APIBudgetNormal, github.APIBudgetSnapshot{Remaining: 4900, Limit: 5000, Reset: now.Add(time.Hour)}, false, true},
+		"conserve":     {github.APIBudgetConserve, github.APIBudgetSnapshot{Remaining: 700, Limit: 5000, Reset: now.Add(time.Hour)}, false, true},
+		"critical":     {github.APIBudgetCritical, github.APIBudgetSnapshot{Remaining: 100, Limit: 5000, Reset: now.Add(time.Hour)}, true, true},
+		"nothing left": {github.APIBudgetNormal, github.APIBudgetSnapshot{Limit: 5000, Reset: now.Add(time.Hour)}, true, true},
+		"reset passed": {github.APIBudgetCritical, github.APIBudgetSnapshot{Remaining: 0, Limit: 5000, Reset: now.Add(-time.Minute)}, false, true},
+		"not reported": {github.APIBudgetNormal, github.APIBudgetSnapshot{}, false, false},
 	} {
 		b := flowBudgetFromSnapshot(c.mode, c.snapshot)
+		if !c.shaped {
+			if b != nil {
+				t.Errorf("%s: shaped %+v, want no budget at all", name, b)
+			}
+			continue
+		}
 		if b == nil {
 			t.Errorf("%s: no budget shaped", name)
 			continue
