@@ -21,7 +21,9 @@ import (
 // workflow row on Settings → Repos warns and offers an agent picker), the
 // stage tracker carries the same reason onto the item's row, and PUT
 // /api/workflows/dispatch/profiles saves the pick as
-// workflow.dispatch.profiles.<profile>.agent.
+// workflow.dispatch.profiles.<workflow>/<profile>.agent: a profile's agent,
+// prompt and off switch are scoped to its workflow, so two workflows with a
+// profile of the same name do not share them (hivecommons/hive#28666).
 
 // WorkflowDispatchProfileStatus is one profile of one bound repository.
 type WorkflowDispatchProfileStatus struct {
@@ -56,7 +58,7 @@ func WorkflowDispatchNoAgentError(res config.WorkflowDispatchResolution) error {
 	if problem == "" {
 		problem = "no agent fills " + res.Profile
 	}
-	return fmt.Errorf("%w: %s. %s (workflow.dispatch.profiles.%s.agent)", ErrWorkflowDispatchNoAgent, problem, workflowDispatchProblemFix, res.Profile)
+	return fmt.Errorf("%w: %s. %s (workflow.dispatch.profiles.%s.agent)", ErrWorkflowDispatchNoAgent, problem, workflowDispatchProblemFix, config.WorkflowDispatchProfileKey(res.Workflow, res.Profile))
 }
 
 // workflowDispatchProfiles resolves every profile of every bound model,
@@ -79,8 +81,8 @@ func workflowDispatchProfiles(cfg *config.Config, lookup workflowProfileLookup) 
 			st := byProfile[t.Profile]
 			if st == nil {
 				need := workflowDispatchNeed(b.Repo, t)
-				st = &WorkflowDispatchProfileStatus{Repo: b.Repo, WorkflowDispatchResolution: cfg.ResolveWorkflowDispatch(t.Profile, need, true), Candidates: cfg.WorkflowDispatchCandidates(need)}
-				st.Disabled = cfg.Workflow.Dispatch.Profile(t.Profile).Disabled
+				st = &WorkflowDispatchProfileStatus{Repo: b.Repo, WorkflowDispatchResolution: cfg.ResolveWorkflowDispatch(b.Name, t.Profile, need, true), Candidates: cfg.WorkflowDispatchCandidates(need)}
+				st.Disabled = cfg.Workflow.Dispatch.Profile(b.Name, t.Profile).Disabled
 				byProfile[t.Profile] = st
 				order = append(order, t.Profile)
 			}
@@ -106,16 +108,19 @@ func annotateWorkflowDispatch(cfg *config.Config, repo string, p *workflowmodel.
 		if !ok {
 			continue
 		}
-		res := cfg.ResolveWorkflowDispatch(d.Profile, workflowDispatchNeed(repo, t), true)
+		res := cfg.ResolveWorkflowDispatch(p.Name, d.Profile, workflowDispatchNeed(repo, t), true)
 		d.Agent, d.Problem = res.Agent, res.Problem
 		block.Dispatch[key] = d
 	}
 }
 
 // handleWorkflowDispatchProfilePut pins (agent set) or unpins (agent
-// empty) the hive agent a model profile is handed to. Owner only, audited
-// as workflow_dispatch_agent; the next scheduler pass reads the live
-// config, so no restart is needed.
+// empty) the hive agent a model profile is handed to. The pin is scoped to
+// the workflow the body names (workflow.dispatch.profiles.<workflow>/
+// <profile>.agent); an empty workflow pins the bare profile name, which every
+// workflow without an entry of its own reads. Owner only, audited as
+// workflow_dispatch_agent; the next scheduler pass reads the live config, so
+// no restart is needed.
 func (s *Server) handleWorkflowDispatchProfilePut(w http.ResponseWriter, r *http.Request) {
 	if !requireOwnerRole(w, r) {
 		return
@@ -125,39 +130,45 @@ func (s *Server) handleWorkflowDispatchProfilePut(w http.ResponseWriter, r *http
 		return
 	}
 	var body struct {
-		Profile string `json:"profile"`
-		Agent   string `json:"agent"`
+		Workflow string `json:"workflow"`
+		Profile  string `json:"profile"`
+		Agent    string `json:"agent"`
 	}
 	if err := decodeBody(r, &body); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	body.Profile, body.Agent = strings.TrimSpace(body.Profile), strings.TrimSpace(body.Agent)
+	body.Workflow, body.Profile, body.Agent = strings.TrimSpace(body.Workflow), strings.TrimSpace(body.Profile), strings.TrimSpace(body.Agent)
 	if body.Profile == "" {
-		jsonError(w, "body must be {\"profile\": \"name\", \"agent\": \"name or empty\"}", http.StatusBadRequest)
+		jsonError(w, "body must be {\"workflow\": \"name\", \"profile\": \"name\", \"agent\": \"name or empty\"}", http.StatusBadRequest)
 		return
 	}
 	cfg := s.deps.Config
-	previous := strings.TrimSpace(cfg.Workflow.Dispatch.Profile(body.Profile).Agent)
-	changed, err := cfg.SetWorkflowDispatchAgent(body.Profile, body.Agent)
+	// A failed save rolls the settings back to exactly what they were: the
+	// previous effective agent alone is not enough (it may come from the bare
+	// entry, and writing it back under the scoped key would pin what was
+	// never pinned).
+	prev := cfg.WorkflowDispatchProfilesSnapshot()
+	changed, err := cfg.SetWorkflowDispatchAgent(body.Workflow, body.Profile, body.Agent)
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	if changed {
 		if err := s.saveConfig(); err != nil {
-			_, _ = cfg.SetWorkflowDispatchAgent(body.Profile, previous)
+			cfg.RestoreWorkflowDispatchProfiles(prev)
 			jsonError(w, "save config: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
-		detail := body.Profile + " -> " + body.Agent
+		detail := config.WorkflowDispatchProfileKey(body.Workflow, body.Profile) + " -> " + body.Agent
 		if body.Agent == "" {
-			detail = body.Profile + " -> (default)"
+			detail = config.WorkflowDispatchProfileKey(body.Workflow, body.Profile) + " -> (default)"
 		}
 		s.auditFromRequest(r, "workflow_dispatch_agent", detail, body.Agent)
 	}
 	jsonResponse(w, map[string]interface{}{
 		"changed":  changed,
+		"workflow": body.Workflow,
 		"profile":  body.Profile,
 		"agent":    body.Agent,
 		"dispatch": s.workflowDispatchStatuses(),

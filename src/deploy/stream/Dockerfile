@@ -8,7 +8,9 @@
 # Base images are pinned by digest for the same supply-chain reason as
 # src/Dockerfile.contributor (#3746); the golang digest is the one
 # src/Dockerfile uses, the bookworm-slim digest the one Dockerfile.contributor
-# uses, so a refresh of either is a one-line bump in lockstep with them.
+# uses, so a refresh of either is a bump in lockstep with them — the
+# bookworm-slim digest also lives in PROBE_IMAGES in
+# .github/actions/docker-base-registry/action.yml.
 ARG BASE_REGISTRY=docker.io/library
 
 FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS authproxy
@@ -23,7 +25,7 @@ RUN go mod init hive-stream/authproxy >/dev/null 2>&1 \
  && CGO_ENABLED=0 go test -count=1 . \
  && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags='-s -w' -o /out/authproxy .
 
-FROM ${BASE_REGISTRY}/debian:bookworm-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587
+FROM ${BASE_REGISTRY}/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 ENV DEBIAN_FRONTEND=noninteractive
 # PulseAudio provides a null sink ("hive") that Chromium plays the tracker's
 # merge-zap / new-item-buzz sounds into; ffmpeg captures its monitor so the

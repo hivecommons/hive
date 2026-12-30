@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -134,7 +135,7 @@ func (c *Client) parkUnansweredNoPRIssue(ctx context.Context, in IssueStageInput
 	if err != nil {
 		return false, err
 	}
-	answerURL, noted := "", false
+	answerURL, answerBody, noted := "", "", false
 	var newest time.Time
 	for _, cm := range comments {
 		if cm == nil {
@@ -151,8 +152,9 @@ func (c *Client) parkUnansweredNoPRIssue(ctx context.Context, in IssueStageInput
 			continue
 		}
 		newest = at
-		answerURL = ""
+		answerURL, answerBody = "", ""
 		if c.isHiveAccount(cm.GetUser()) && !at.Before(rec.EnteredAt) {
+			answerBody = body
 			answerURL = cm.GetHTMLURL()
 			if answerURL == "" {
 				answerURL = "#issuecomment-" + fmt.Sprint(cm.GetID())
@@ -162,6 +164,16 @@ func (c *Client) parkUnansweredNoPRIssue(ctx context.Context, in IssueStageInput
 	if answerURL == "" {
 		// Nobody spoke, a person spoke last, or the hive's word predates
 		// this stay at 010: the scanner's move stands.
+		return false, nil
+	}
+	// An answer that says the issue waits for another item, or that lists
+	// work still to do, is not the owner's to decide: it stays at 010 for an
+	// agent (hivecommons/hive#28739).
+	if why := c.noPRAnswerLeavesAgentWork(ctx, in.Repo, in.Number, answerBody); why != "" {
+		if c.logger != nil {
+			c.logger.Debug("issue stage labels: no-PR park skipped; the hive's answer leaves work for an agent",
+				"repo", in.Repo, "issue", in.Number, "why", why)
+		}
 		return false, nil
 	}
 	note := noPRParkNote(answerURL)
@@ -206,4 +218,53 @@ func (c *Client) parkUnansweredNoPRIssue(ctx context.Context, in IssueStageInput
 		return false, err
 	}
 	return true, nil
+}
+
+// noPRWorkLeftRE matches an answer that names work still to do: a status
+// report's "Still to do", "remaining work", "what is left".
+var noPRWorkLeftRE = regexp.MustCompile(`(?i)\bstill to do\b|\bleft to do\b|\bremaining (?:work|steps?|tasks?|parts?|items?)\b|\bwhat(?:'s| is)? (?:remains|left)\b|\bwork (?:is )?(?:still )?left\b|\bthe rest (?:waits?|is waiting|still needs)\b|\bnot (?:yet )?done\b|\b(?:keep|leave) (?:this|the) issue open\b`)
+
+// noPRAnswerLeavesAgentWork says why the hive's answer body leaves the issue
+// to an agent rather than to the owner, or "" when it does not:
+//
+//   - it says the issue waits for an issue or pull request ("waits for
+//     #951"). While that item is open the issue is nobody's to decide; once
+//     it is closed the waiting work is the agent's to pick up again;
+//   - it lists work still to do ("Still to do", "the rest waits").
+//
+// A blocker whose state cannot be read counts as open: the issue is not
+// put in front of a person on a read failure, and the next check (an hour
+// on) reads it again.
+func (c *Client) noPRAnswerLeavesAgentWork(ctx context.Context, repo string, number int, body string) string {
+	if strings.TrimSpace(body) == "" {
+		return ""
+	}
+	var waits []BlockedRef
+	if refs := parseBlockedOnRefs(body); len(refs) > 0 {
+		for _, r := range refs {
+			waits = append(waits, BlockedRef{Repo: r.repo, Number: r.number}.In(repo))
+		}
+	} else {
+		waits = blockedProseRefs(repo, PlainOneLine(body, 0)).Refs
+	}
+	closed := ""
+	for _, ref := range waits {
+		if ref.Number == number && strings.EqualFold(ref.Repo, repo) {
+			continue
+		}
+		state, err := c.BlockedRefStateOf(ctx, ref)
+		if err != nil || state == BlockedRefOpen {
+			return "waits for open " + ref.String()
+		}
+		if closed == "" {
+			closed = "waited for " + ref.String() + ", now closed; the work is an agent's again"
+		}
+	}
+	if closed != "" {
+		return closed
+	}
+	if m := noPRWorkLeftRE.FindString(body); m != "" {
+		return "lists work left (" + strings.ToLower(m) + ")"
+	}
+	return ""
 }

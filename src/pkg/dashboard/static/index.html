@@ -52845,8 +52845,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Head-to-head (eval) tile (#22316/#22358): Bradley-Terry ratings per
     // model × effort × run configuration over sandboxed eval runs. The judge
     // column is shown only when the judge is enabled, and is always labelled
-    // as a separate judge score.
+    // as a separate judge score. The whole tile is gated on
+    // features.contribute_eval_enabled (#28741): while evaluation mode is off
+    // (the default) no eval task is ever handed out, so the box could only be
+    // empty — it renders nowhere and its results are never requested.
+    // governorEvalHeadToHeadEnabled prefers the status frame this render came
+    // from and falls back to window._lastStatus, which every caller has
+    // already received (renderGovernor runs from a status frame).
+    function governorEvalHeadToHeadEnabled(data) {
+      const feats = (data && data.features) || (window._lastStatus && window._lastStatus.features) || {};
+      return feats.contribute_eval_enabled === true;
+    }
     async function loadGovernorEvalHeadToHead(force) {
+      if (!governorEvalHeadToHeadEnabled()) return;
       if (govEvalH2HLoading) return;
       if (!force && govEvalH2HData) return;
       govEvalH2HLoading = true;
@@ -52862,6 +52873,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     function renderGovernorEvalHeadToHeadTile() {
+      if (!governorEvalHeadToHeadEnabled()) return '';
       const data = govEvalH2HData;
       if (!data) {
         return '<div class="gov-pr-models"><div class="gov-pr-models-head"><div><div class="gov-pr-models-title">Head-to-head (eval)</div><div class="gov-pr-model-sub">Loading evaluation results…</div></div></div></div>';
@@ -53462,7 +53474,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       loadGovernorPRModels(false, govPRModelsWindow);
       loadGovernorPRModelsSummary(false, govPRModelsWindow);
       loadReviewerAccuracy(false);
-      loadGovernorEvalHeadToHead(false);
+      // #28741: the eval tile loads (and renders, below) only while
+      // evaluation mode is switched on; data is the status frame this render
+      // came from, so a freshly toggled setting applies on the next frame.
+      const evalH2HEnabled = governorEvalHeadToHeadEnabled(data);
+      if (evalH2HEnabled) loadGovernorEvalHeadToHead(false);
       if (governorBoostNeedsRefresh()) {
         if (govBoost === null) govBoost = { unavailable: true };
         loadGovernorBoost();
@@ -53538,7 +53554,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         </div>
         ${renderBudgetBar(data.budget || {})}
         ${renderGovernorPRModelsTile()}
-        ${renderGovernorEvalHeadToHeadTile()}
+        ${evalH2HEnabled ? renderGovernorEvalHeadToHeadTile() : ''}
         ${renderReviewerAccuracyTile()}
         ${renderCadenceMatrix(cadenceMatrix, currentMode, modes)}`;
       const paint = () => { el.innerHTML = sectionCardShell({ id: 'governor', title: '🚦 Governor', gripLabel: 'Governor', panelClass: 'governor-card', settingsHtml: DASHBOARD_SECTION_CARD_CONFIG.governor.settingsHtml, summaryHtml: `${esc(currentMode)} · ${govPressure} pressure`, summaryTitle: 'Governor mode and queue pressure' }, governorBody.replace(/<div class="gov-title"[\s\S]*?<\/div>\n?/, '')); };
@@ -97563,6 +97579,7 @@ function burnAreaChart() {
       { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Event triggers', key: 'triggers', text: 'event triggers CEL scanner issue first seen issue.opened pr.opened github webhook rules repository agent priority' },
       { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Stall replan', key: 'governor.replan.enabled', text: 'stall replan approved plans architect interval threshold max replans' },
       { tab: 'Advisory', section: 'Queue health', label: 'Queue health thresholds', key: 'governor.advisory.queue_health.blocked_pr_pct', text: 'advisory queue health blocked needs human stale lane share check share thresholds' },
+      { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Forager launch button on the contributor page', key: 'dashboard.forager_launch', text: 'forager_launch forager launch in browser button contributor page contribute onboarding alpha install get forager dashboard.forager_launch' },
       { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Experiment Lab', key: 'dashboard.experiment_lab', text: 'experiment_lab Experiment Lab dashboard feature experimental planner' },
       { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Inception (spek) sessions', key: 'dashboard.sessions.enabled', text: 'sessions enabled shared cli terminal tmux ttyd inception spek replace HIVE_SESSIONS_ENABLED dashboard.sessions.enabled' },
       { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Answer the CLI startup screens', key: 'dashboard.sessions.autostart', text: 'sessions autostart auto-answer startup screens first-run trust onboarding press enter inception spek HIVE_SESSIONS_AUTOSTART dashboard.sessions.autostart' },
@@ -100205,6 +100222,14 @@ function burnAreaChart() {
       return '<div class="config-toggle"><div class="config-toggle-switch' + (on ? ' on' : '') + (locked ? ' disabled' : '') + '" role="switch" aria-checked="' + (on ? 'true' : 'false') + '"' + (locked ? ' aria-disabled="true" data-disabled="true"' : '') + ' data-action="toggleConfigSwitch" data-section="dashboard" data-key="github_sign_in"></div><span class="config-toggle-label">GitHub sign-in ' + yamlHint('dashboard.github_sign_in') + ' ' + settingHelpMark('settings', 'dashboard', 'GitHub sign-in', 'Offers the "Sign in with GitHub" device flow on the login page. On by default. When off, the login page shows a "Sign in through the hub" link instead, /api/gh-user-auth/start and /poll refuse, and hivectl login to this hive stops working. It can only be turned off when the hive has a hub sign-in link. Applies without a restart.') + note + '</span></div>';
     }
 
+    // dashboard.forager_launch (#28307): the owner's switch for the alpha
+    // "Use Forager in your browser" section on the contributor page. Off by
+    // default; the page reads the live setting, so it applies to the next
+    // page load without a restart.
+    function renderGovDashboardForagerLaunch(dash) {
+      return '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.forager_launch === true ? 'on' : '') + '" data-ux-tier="beginner" data-action="toggleConfigSwitch" data-section="dashboard" data-key="forager_launch" data-testid="forager-launch-toggle"></div><span class="config-toggle-label">Forager launch button on the contributor page (alpha) ' + yamlHint('dashboard.forager_launch') + ' ' + settingHelpMark('settings', 'dashboard', 'Forager launch button', 'Adds a &quot;Use Forager in your browser&quot; section, marked Alpha, to the Onboarding tab of the contributor page: a Launch in browser button that opens an installed Forager at this hive, and the steps to install Forager. The terminal commands stay below it. The link names only this hive: it joins, agrees to and starts nothing. Off by default; while it is off the contributor page is unchanged. Applies to the next page load without a restart. Do not turn it on yet: Forager&rsquo;s install command downloads only from a full Forager release, and the only release so far, v0.1.0-rc1, is a pre-release without the forager-web program, so the install command cannot install anything until a full Forager release with forager-web is out.') + ' <span class="text-muted">Off by default. Do not turn it on before a full Forager release with forager-web is out: until then the install command it shows cannot install anything.</span></span></div>';
+    }
+
     function renderGovDashboard(dash) {
       const bands = dash.issue_bands || {};
       const authTokenText = dash.auth_token_configured ? 'Configured — enter a new token to rotate, or save an empty value to clear.' : 'Not configured.';
@@ -100218,6 +100243,7 @@ function burnAreaChart() {
         '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.experiment_lab ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="experiment_lab"></div><span class="config-toggle-label">Experiment Lab (nous) ' + yamlHint('dashboard.experiment_lab') + ' <span class="text-muted">Adds the 🧪 Experiment Lab (nous) section and its sidebar entry on the next status refresh — no reload needed.</span></span></div>' +
         experimentLabToggleHelpHTML(currentACMMLevelForSettings(), 'dashboard') +
         '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.subscription_gauge_header ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="subscription_gauge_header"></div><span class="config-toggle-label">Also show the usage gauge in the header ' + yamlHint('dashboard.subscription_gauge_header') + ' ' + settingHelpMark('settings', 'dashboard', 'Usage gauge in the header', 'The usage fuel gauge is on the Overview by default for the owner, with a row for each provider the agents use (Claude, Copilot and others). This also shows it as a small chip in the header on every page, with the needle on the limit closest to empty. It reads the usage measurements hive already makes, so it adds no calls to any provider. Only the hive owner sees it. These are the plans this hive is signed in with, not the hive token budget. Off by default.') + '</span></div>' +
+        renderGovDashboardForagerLaunch(dash) +
         '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.hub_proxied ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="hub_proxied"></div><span class="config-toggle-label">Hub-proxied auth ' + yamlHint('dashboard.hub_proxied') + ' <span class="text-muted">Managed by hub on hosted hives.</span></span></div>' +
         renderGovDashboardGitHubSignIn(dash) +
         renderGovDashboardSessions(dash) +
@@ -111294,26 +111320,29 @@ function burnAreaChart() {
       const how = pinned ? 'pinned' : (WORKFLOW_DISPATCH_SOURCE_WORD[String(d.source || '')] || '');
       const note = warning ? '' : (agent ? 'handed to ' + agent + (how ? ' (' + how + ')' : '') : '') + (d.disabled ? ' · automatic hand-off off, manual send only' : '');
       const stalled = (Array.isArray(d.not_started) ? d.not_started : []).map(h => workflowHandoffNote(h, d.profile));
-      return { profile: String(d.profile), options, warning, note, stalled };
+      return { profile: String(d.profile), workflow: String(d.workflow || ''), options, warning, note, stalled };
     }
 
     function renderRepoWorkflowProfileRows(repo, profiles, agents, locked) {
       return (profiles || []).map(d => {
         const v = workflowDispatchProfileView(d, agents);
         const opts = v.options.map(o => `<option value="${esc(o.value)}" ${o.selected ? 'selected' : ''} ${o.disabled ? 'disabled' : ''}${o.title ? ` title="${esc(o.title)}"` : ''}>${esc(o.label)}</option>`).join('');
-        const tip = 'Which hive agent the ' + v.profile + ' profile of this workflow is handed to (workflow.dispatch.profiles.' + v.profile + '.agent). Automatic picks an agent named after the profile, then a writer, docs or feature agent, then the hive\'s standard agent for the work, and only ever an agent whose mode lets it do what the profile needs.';
+        const key = v.workflow ? v.workflow + '/' + v.profile : v.profile;
+        const tip = 'Which hive agent the ' + v.profile + ' profile of this workflow is handed to (workflow.dispatch.profiles.' + key + '.agent; the key is scoped to the workflow, so another workflow with a profile of the same name keeps its own pick). Automatic picks an agent named after the profile, then a writer, docs or feature agent, then the hive\'s standard agent for the work, and only ever an agent whose mode lets it do what the profile needs.';
         const msg = v.warning
           ? `<span class="rt-inherit wf-dispatch-gap" role="alert">${esc(v.warning)}</span>`
           : (v.note ? `<span class="rt-inherit">${esc(v.note)}</span>` : '');
         const stalled = v.stalled.map(line => `<span class="rt-inherit wf-dispatch-gap" data-wf-stalled="1" role="alert">${esc(line)}</span>`).join('');
-        return `<div class="config-list-item ld-sub wf-dispatch-profile" data-wf-profile="${esc(v.profile)}"><label class="rt-check" title="${esc(tip)}">${esc(v.profile)} agent <select ${locked ? 'disabled' : ''} data-change-action="setWorkflowProfileAgent" data-arg0="${esc(v.profile)}" data-arg-types="s,v">${opts}</select></label>${msg}${stalled}</div>`;
+        return `<div class="config-list-item ld-sub wf-dispatch-profile" data-wf-profile="${esc(v.profile)}"><label class="rt-check" title="${esc(tip)}">${esc(v.profile)} agent <select ${locked ? 'disabled' : ''} data-change-action="setWorkflowProfileAgent" data-arg0="${esc(v.workflow)}" data-arg1="${esc(v.profile)}" data-arg-types="s,s,v">${opts}</select></label>${msg}${stalled}</div>`;
       }).join('');
     }
 
     // Pins (or, with '', unpins) the agent a profile is handed to through
-    // PUT /api/workflows/dispatch/profiles (owner-only, audited). Like the
-    // binding it persists immediately; the next scheduler pass uses it.
-    async function setWorkflowProfileAgent(profile, value) {
+    // PUT /api/workflows/dispatch/profiles (owner-only, audited). The pin is
+    // scoped to the workflow the row names, so two workflows with a profile
+    // of the same name keep their own picks. Like the binding it persists
+    // immediately; the next scheduler pass uses it.
+    async function setWorkflowProfileAgent(workflow, profile, value) {
       if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')) {
         showToast('Owner role is required to pick a workflow agent.', 'error');
         renderConfigTab('Repos');
@@ -111324,7 +111353,7 @@ function burnAreaChart() {
         const res = await fetch('/api/workflows/dispatch/profiles', {
           method: 'PUT',
           headers: _inceptionAuthHeaders(),
-          body: JSON.stringify({ profile: profile, agent: agent }),
+          body: JSON.stringify({ workflow: workflow, profile: profile, agent: agent }),
         });
         if (!res.ok) throw new Error(await saveErrorMessage(res));
         workflowDispatchApply(await res.json());
