@@ -391,7 +391,10 @@ func TestDelegatedDecisionAnswersTheInPodHandoff(t *testing.T) {
 		"a person's review with the prefix":       {relayReview("maintainer", "User", delegatedOrderingHead, handoff), "fix-then-merge"},
 		"a review that opens with something else": {relayReview("hive[bot]", "Bot", delegatedOrderingHead, "Reviewer adjudication: HAND-OFF — evidence: x"), "fix-then-merge"},
 	} {
-		mock := &repoItemDecisionMock{prLabels: []string{"needs-human", "reviewer-handoff"}, prRedCI: true, prReviews: tc.prReviews}
+		// "blocked", not the mock's clean default: a clean mergeable_state
+		// asserts a green head without reading its checks, so the red CI
+		// these heads carry would never be read (delegatedHeadCI).
+		mock := &repoItemDecisionMock{prLabels: []string{"needs-human", "reviewer-handoff"}, prMergeState: "blocked", prRedCI: true, prReviews: tc.prReviews}
 		srv := newDelegatedServer(t, mock)
 		w := postDelegated(t, srv, 8, "writer", `{"type":"pr"}`, map[string]string{"X-Hive-Role": config.RoleMerger})
 		job := decodeDelegatedJob(t, w)
