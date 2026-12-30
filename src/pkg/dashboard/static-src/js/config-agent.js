@@ -263,7 +263,7 @@
           <select id="cfg-jev-mode" data-change-action="markDirty" data-arg0="general" data-arg1="jevMode" data-arg-types="s,s,v" ${g.jevReady ? '' : 'disabled'}>
             ${JEV_MODES.map(m => `<option value="${m.value}" ${(g.jevMode || '') === m.value ? 'selected' : ''}>${m.label}</option>`).join('')}
           </select>
-          ${g.jevReady ? '' : `<div style="font-size:0.7rem;color:var(--muted);margin-top:var(--sp-2)">⚠ No Jev key: set JEV_API_KEY or connect OpenRouter in Settings → Governor → Model Gateways to enable this toggle.</div>`}
+          ${g.jevReady ? '' : `<div class="muted-xs mt-2">⚠ No Jev key: set JEV_API_KEY or connect OpenRouter in Settings → Governor → Model Gateways to enable this toggle.</div>`}
         </div>
         <div class="config-field">
           <label>Explain Mode ${settingHelpMark('agent-configuration', 'explain-mode-debugging-agent-behaviour', 'Explain Mode', `Ask this agent to say WHY it made each tool call, for debugging. Reasoning is emitted on EXPLAIN: lines alongside the work — the agent still acts, it does not narrate instead. Costs extra tokens on every kick, so leave it off unless you are debugging. View the reasoning on its own with "?explain=only" on the agent's full log. "(hive default)" follows the hive-wide Default explain mode in Settings &rarr; Governor &rarr; General (or the HIVE_EXPLAIN_MODE environment variable when that is unset); "off" opts this agent out even when the hive default is on.`)}</label>
@@ -274,7 +274,7 @@
         <div class="config-field">
           <label>Repos ${settingHelpMark('agent-configuration', 'anatomy-of-an-agent', 'Repos', `Which repositories this agent serves. Leave EMPTY for the whole hive — that is the default and what every agent did before this setting existed. Naming repos here makes the agent a specialist: it is only handed work on these repos, its kick lists only these repos, and writes to any other repo are refused by the proxy and by the hive-open-pr/hive-merge/hive-open-issue relays. Use it for an agent that is only relevant to one repo — a schema-migration reviewer, an image-build auditor — so it stops costing inference and filing noise on the repos that never wanted it. Comma-separated; a bare name ("console") or an owner/name reference ("laredo/cuga-agent").`)}</label>
           <input type="text" id="cfg-agent-repos" value="${esc((g.repos || []).join(', '))}" placeholder="(empty = every repo in the hive)" data-change-action="gh39repos">
-          <div style="font-size:0.7rem;color:var(--muted);margin-top:var(--sp-2)">${(g.repos && g.repos.length) ? `🎯 scoped to ${g.repos.length} repo(s)` : 'hive-wide — serves every repo'}${(g.projectRepos && g.projectRepos.length) ? ` · this hive watches: ${esc(g.projectRepos.join(', '))}` : ''}</div>
+          <div class="muted-xs mt-2">${(g.repos && g.repos.length) ? `🎯 scoped to ${g.repos.length} repo(s)` : 'hive-wide — serves every repo'}${(g.projectRepos && g.projectRepos.length) ? ` · this hive watches: ${esc(g.projectRepos.join(', '))}` : ''}</div>
         </div>
         ${isCreate ? '' : agentGitHubCapFieldHtml(g)}
         <div class="config-field">
@@ -421,7 +421,7 @@
         'daily': 'Daily cadence (idle: 4h, quiet: 2h, busy: 1h, surge: 30m)'
       };
       const desc = templateDescriptions[templateKey] || templateKey;
-      if (!(await hiveConfirm(`Apply global cadence template "${desc}" to all configured agents across all governor modes? This replaces existing interval, schedule and on-demand cadences; continuous cadences are kept.`))) return;
+      if (!(await hiveConfirm({ title: 'Change how often every agent runs?', message: `All agents switch to "${desc}".\n\nThis replaces the times you set for each agent. Agents that run all the time (continuous) keep doing so.`, confirmLabel: 'Change all agents', danger: false }))) return;
       try {
         const res = await fetch('/api/config/governor/cadence-templates', {
           method: 'POST',
@@ -574,7 +574,7 @@
           The row buttons below are editable; choosing Off or Interval automatically switches this agent to per-mode cadences.
           <button class="hv-btn btn-secondary btn-sm cadence-legacy-action" type="button" data-action="switchToPerModeCadences">Switch to per-mode cadences</button>
         </div>` : ''}
-        <div style="font-size:0.78rem;color:var(--muted);line-height:1.55;background:color-mix(in srgb, var(--accent) 7%, transparent);border:1px solid color-mix(in srgb, var(--accent) 22%, transparent);border-radius:var(--r);padding:10px 12px;margin-bottom:14px">
+        <div class="config-callout">
           <b>What this is.</b> How often the governor kicks this agent, set separately for each queue-depth mode (idle, quiet, busy, surge).
           <b>Continuous.</b> When enabled, cadence no longer decides the next kick while the agent is in a running sequence; the next kick is scheduled from the observed session end plus the cool-down. Turning it off returns to these cadences.
           <b>Why use it.</b> It lets you run the agent slowly when there's little to do and faster when work piles up, controlling token spend.
@@ -597,7 +597,7 @@
 
     function renderAgentPipeline(p) {
       return `
-        <div style="font-size:0.78rem;color:var(--muted);line-height:1.55;background:color-mix(in srgb, var(--accent) 7%, transparent);border:1px solid color-mix(in srgb, var(--accent) 22%, transparent);border-radius:var(--r);padding:10px 12px;margin-bottom:14px">
+        <div class="config-callout">
           <b>What this is.</b> The deterministic pre-kick pipeline stages that run for this agent before the LLM is invoked.
           <b>Why use it.</b> These stages filter and classify incoming work so the agent only sees what's relevant, saving tokens and time.
           <b>Where it shows up.</b> It affects what filtering and classification happens on each kick before the model receives any work.
@@ -619,14 +619,14 @@
         `<div class="config-list-item"><span>${esc(s)}</span><button class="remove-item" data-action="removeListItem" data-section="hooks" data-key="postIdle" data-index="${i}">✕</button></div>`
       ).join('');
       return `
-        <div style="font-size:0.78rem;color:var(--muted);line-height:1.55;background:color-mix(in srgb, var(--accent) 7%, transparent);border:1px solid color-mix(in srgb, var(--accent) 22%, transparent);border-radius:var(--r);padding:10px 12px;margin-bottom:14px">
+        <div class="config-callout">
           <b>What this is.</b> Shell scripts this agent runs before each kick (pre-kick) and after it returns to idle (post-idle).
           <b>Why use it.</b> Use them for setup before work (pull code, warm caches, check prerequisites) and cleanup after (commit, notify, collect metrics).
           <b>Where it shows up.</b> Pre-kick scripts must exit 0 or the kick is skipped; post-idle scripts run once the agent goes idle.
           <b>How to configure.</b> Enter the absolute path to a shell script and add it to the pre-kick or post-idle list; they run in order.
         </div>
         <div class="config-list">
-          <label style="font-size:0.7rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:var(--sp-3);display:block">Pre-Kick Scripts ${settingHelpMark('settings', 'agent-hooks', 'Pre-Kick Scripts', `Shell scripts executed before each governor kick. Use for setup tasks like pulling latest code, clearing caches, or checking prerequisites. Scripts run in order and must exit 0 for the kick to proceed.`)}</label>
+          <label class="eyebrow mb-3 d-block">Pre-Kick Scripts ${settingHelpMark('settings', 'agent-hooks', 'Pre-Kick Scripts', `Shell scripts executed before each governor kick. Use for setup tasks like pulling latest code, clearing caches, or checking prerequisites. Scripts run in order and must exit 0 for the kick to proceed.`)}</label>
           ${preList || '<div class="fs-sm text-muted mb-3">None configured</div>'}
           <div class="config-list-add">
             <input type="text" id="cfg-pre-kick-input" placeholder="script path" title="Absolute path to a shell script to run before each kick">
@@ -634,7 +634,7 @@
           </div>
         </div>
         <div class="config-list">
-          <label style="font-size:0.7rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:var(--sp-3);display:block">Post-Idle Scripts ${settingHelpMark('settings', 'agent-hooks', 'Post-Idle Scripts', `Shell scripts executed after the agent finishes its work and returns to idle. Use for cleanup tasks like committing progress, sending notifications, or collecting metrics.`)}</label>
+          <label class="eyebrow mb-3 d-block">Post-Idle Scripts ${settingHelpMark('settings', 'agent-hooks', 'Post-Idle Scripts', `Shell scripts executed after the agent finishes its work and returns to idle. Use for cleanup tasks like committing progress, sending notifications, or collecting metrics.`)}</label>
           ${postList || '<div class="fs-sm text-muted mb-3">None configured</div>'}
           <div class="config-list-add">
             <input type="text" id="cfg-post-idle-input" placeholder="script path" title="Absolute path to a shell script to run after the agent returns to idle">
@@ -661,7 +661,7 @@
           h += `<div style="font-size:0.78rem;padding:var(--sp-3) var(--sp-4);margin-bottom:var(--sp-2);background:var(--bg);border-left:3px solid ${color};border-radius:0 4px 4px 0;display:flex;align-items:start;gap:var(--sp-4)">`;
           h += `<div style="flex:1">`;
           h += `<code class="fs-sm">${esc(r.pattern || '')}</code>`;
-          if (r.reason) h += `<div style="font-size:0.7rem;color:var(--muted);margin-top:var(--sp-1)">${esc(r.reason)}</div>`;
+          if (r.reason) h += `<div class="muted-xs mt-1">${esc(r.reason)}</div>`;
           h += '</div>';
           if (editable) {
             h += `<label style="font-size:0.7rem;display:flex;align-items:center;gap:var(--sp-2);cursor:pointer;white-space:nowrap">`;
@@ -681,7 +681,7 @@
         return h;
       }
 
-      let html = '<div style="font-size:0.78rem;color:var(--muted);line-height:1.55;background:color-mix(in srgb, var(--accent) 7%, transparent);border:1px solid color-mix(in srgb, var(--accent) 22%, transparent);border-radius:var(--r);padding:10px 12px;margin-bottom:14px"><b>What this is.</b> Allow/deny rules, layered across agent, global, and policy scopes, that gate which commands this agent may run. <b>Why use it.</b> They keep an agent inside its lane by blocking risky or out-of-scope actions before they execute. <b>Where it shows up.</b> Rules are enforced by the gh wrapper and shown here grouped by scope, indicating which actions are permitted. <b>How to configure.</b> Edit the agent-scope rules here (glob pattern plus optional reason); global and policy rules come from policy config and are read-only.</div>';
+      let html = '<div class="config-callout"><b>What this is.</b> Allow/deny rules, layered across agent, global, and policy scopes, that gate which commands this agent may run. <b>Why use it.</b> They keep an agent inside its lane by blocking risky or out-of-scope actions before they execute. <b>Where it shows up.</b> Rules are enforced by the gh wrapper and shown here grouped by scope, indicating which actions are permitted. <b>How to configure.</b> Edit the agent-scope rules here (glob pattern plus optional reason); global and policy rules come from policy config and are read-only.</div>';
       html += renderSection('Agent restrictions', 'var(--blue)', agentRules, { editable: true, icon: '🔧' });
       html += '<div style="border-top:1px solid var(--border);padding-top:var(--sp-5)">';
       html += renderSection('Global (all agents)', 'var(--red)', globalRules, { icon: '🌐' });
@@ -697,7 +697,7 @@
 
     function renderAgentChannels(channels) {
       const disabled = _configState.savingChannels ? ' disabled' : '';
-      let html = '<div style="font-size:0.78rem;color:var(--muted);line-height:1.55;background:color-mix(in srgb, var(--accent) 7%, transparent);border:1px solid color-mix(in srgb, var(--accent) 22%, transparent);border-radius:var(--r);padding:10px 12px;margin-bottom:14px"><b>What this is.</b> Governor kick channels. Only <code>kick</code> has a supported channel runtime; webhook, discord, schedule, and bead channels are not supported. <b>How to configure.</b> Add a kick channel or toggle an existing channel; with no explicit channels the agent uses governor kicks by default. <b>GitHub issue triggers.</b> To select an agent for a newly seen actionable issue, configure a top-level <code>triggers:</code> CEL rule using <code>event.kind == "issue.opened"</code> and the agent name. Signed GitHub webhooks wake evaluation through the existing GitHub App/hub relay or <code>/api/webhook/github</code> receiver. Saving a channel does not register a GitHub webhook. See <code>docs/cel-triggers.md</code> and <code>docs/operator-reference.md</code> for setup and restart semantics.</div>';
+      let html = '<div class="config-callout"><b>What this is.</b> Governor kick channels. Only <code>kick</code> has a supported channel runtime; webhook, discord, schedule, and bead channels are not supported. <b>How to configure.</b> Add a kick channel or toggle an existing channel; with no explicit channels the agent uses governor kicks by default. <b>GitHub issue triggers.</b> To select an agent for a newly seen actionable issue, configure a top-level <code>triggers:</code> CEL rule using <code>event.kind == "issue.opened"</code> and the agent name. Signed GitHub webhooks wake evaluation through the existing GitHub App/hub relay or <code>/api/webhook/github</code> receiver. Saving a channel does not register a GitHub webhook. See <code>docs/cel-triggers.md</code> and <code>docs/operator-reference.md</code> for setup and restart semantics.</div>';
       html += '<p><button class="hv-btn btn-primary btn-sm" data-action="openEventTriggerSettings">Event triggers — configure scanner / GitHub issue routing in Settings</button></p>';
       if (!channels || channels.length === 0) {
         html += '<div style="font-size:0.8rem;color:var(--muted);padding:var(--sp-6) var(--sp-0);text-align:center;border:1px dashed var(--border);border-radius:8px">No explicit channels — this agent uses governor timer kicks by default.</div>';
@@ -723,7 +723,7 @@
       html += '<div style="margin-top:var(--sp-5);padding:var(--sp-5);border:1px solid var(--border);border-radius:8px;background:var(--surface)">';
       html += '<div style="font-size:0.72rem;font-weight:600;margin-bottom:var(--sp-4);text-transform:uppercase;color:var(--muted)">+ Add Channel</div>';
       html += '<div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;align-items:end">';
-      html += '<div><label style="font-size:0.7rem;color:var(--muted)">Type</label><select id="ch-add-type" style="display:block;padding:var(--sp-3) var(--sp-4);border:1px solid var(--border);border-radius:var(--r-sm);font-size:0.78rem;background:var(--bg);color:var(--fg)" data-change-action="channelTypeChanged">'+CHANNEL_TYPES.map(t => '<option value="'+t+'">'+t+'</option>').join('')+'</select></div>';
+      html += '<div><label class="muted-xs">Type</label><select id="ch-add-type" style="display:block;padding:var(--sp-3) var(--sp-4);border:1px solid var(--border);border-radius:var(--r-sm);font-size:0.78rem;background:var(--bg);color:var(--fg)" data-change-action="channelTypeChanged">'+CHANNEL_TYPES.map(t => '<option value="'+t+'">'+t+'</option>').join('')+'</select></div>';
       html += '<div id="ch-add-fields" style="display:flex;gap:var(--sp-3);flex:1;flex-wrap:wrap"></div>';
       html += '<button class="hv-btn btn-primary btn-sm" data-action="addChannel"'+disabled+'>Add</button>';
       html += '</div></div>';
@@ -800,7 +800,7 @@
     };
 
     function renderAgentTools(tools) {
-      let html = '<div style="font-size:0.78rem;color:var(--muted);line-height:1.55;background:color-mix(in srgb, var(--accent) 7%, transparent);border:1px solid color-mix(in srgb, var(--accent) 22%, transparent);border-radius:var(--r);padding:10px 12px;margin-bottom:14px"><b>What this is.</b> The agent\'s tool-permission tier (advisory, issues-only, issues-prs, or full) plus per-tool allow/deny overrides. <b>Why use it.</b> It controls which MCP tools the agent can call, letting you grant or withhold write actions like creating PRs or merging. <b>Where it shows up.</b> When set, these declarative permissions override the Mode-based restrictions from the General tab. <b>How to configure.</b> Pick a preset, then add rules for exceptions; an explicit allow rule overrides a deny that the preset would otherwise apply.</div>';
+      let html = '<div class="config-callout"><b>What this is.</b> The agent\'s tool-permission tier (advisory, issues-only, issues-prs, or full) plus per-tool allow/deny overrides. <b>Why use it.</b> It controls which MCP tools the agent can call, letting you grant or withhold write actions like creating PRs or merging. <b>Where it shows up.</b> When set, these declarative permissions override the Mode-based restrictions from the General tab. <b>How to configure.</b> Pick a preset, then add rules for exceptions; an explicit allow rule overrides a deny that the preset would otherwise apply.</div>';
       if (!tools) {
         html += '<div style="font-size:0.8rem;color:var(--muted);padding:var(--sp-6) var(--sp-0);text-align:center;border:1px dashed var(--border);border-radius:8px">No explicit tool config — using Mode-based restrictions from the General tab. <a class="text-accent" href="#" data-action="switchConfigTab" data-arg0="General" data-prevent="1">Go to General</a></div>';
         html += '<div style="margin-top:var(--sp-5);text-align:center"><button class="hv-btn btn-primary btn-sm" data-action="enableToolsConfig">Enable Declarative Tools</button></div>';
@@ -836,7 +836,7 @@
         html += '<div style="font-size:0.78rem;padding:var(--sp-3) var(--sp-4);margin-bottom:var(--sp-2);background:var(--bg);border-left:3px solid '+color+';border-radius:0 4px 4px 0;display:flex;align-items:start;gap:var(--sp-4)">';
         html += '<span style="font-size:0.7rem;padding:1px 8px;border-radius:8px;background:'+color+';color:#fff;text-transform:uppercase;font-weight:600">'+r.action+'</span>';
         html += '<div style="flex:1"><code class="fs-sm">'+esc(r.pattern)+'</code>';
-        if (r.reason) html += '<div style="font-size:0.7rem;color:var(--muted);margin-top:var(--sp-1)">'+esc(r.reason)+'</div>';
+        if (r.reason) html += '<div class="muted-xs mt-1">'+esc(r.reason)+'</div>';
         html += '</div>';
         html += '<button class="hv-btn btn-danger" data-action="removeToolRule" data-arg0="+i+">✕</button>';
         html += '</div>';
@@ -895,7 +895,7 @@
     const CONN_TYPES = ['mcp','api','knowledge'];
 
     function renderAgentConnections(connections) {
-      let html = '<div style="font-size:0.78rem;color:var(--muted);line-height:1.55;background:color-mix(in srgb, var(--accent) 7%, transparent);border:1px solid color-mix(in srgb, var(--accent) 22%, transparent);border-radius:var(--r);padding:10px 12px;margin-bottom:14px"><b>What this is.</b> External integrations the agent can use — an MCP server, an API, or a knowledge source — each with a name, type, and URI. <b>Why use it.</b> They extend the agent beyond its built-in toolset, letting it reach services like a Jira API or a custom MCP server. <b>Where it shows up.</b> Configured connections are listed here and become available to the agent at runtime. <b>How to configure.</b> Enter a name, choose the type (mcp/api/knowledge), and provide the URI (e.g. <code>stdio:///usr/local/bin/mcp-github</code>), then add it.</div>';
+      let html = '<div class="config-callout"><b>What this is.</b> External integrations the agent can use — an MCP server, an API, or a knowledge source — each with a name, type, and URI. <b>Why use it.</b> They extend the agent beyond its built-in toolset, letting it reach services like a Jira API or a custom MCP server. <b>Where it shows up.</b> Configured connections are listed here and become available to the agent at runtime. <b>How to configure.</b> Enter a name, choose the type (mcp/api/knowledge), and provide the URI (e.g. <code>stdio:///usr/local/bin/mcp-github</code>), then add it.</div>';
       if (!connections || connections.length === 0) {
         html += '<div style="font-size:0.8rem;color:var(--muted);padding:var(--sp-6) var(--sp-0);text-align:center;border:1px dashed var(--border);border-radius:8px">No external connections configured.</div>';
       } else {
@@ -915,9 +915,9 @@
       html += '<div style="margin-top:var(--sp-5);padding:var(--sp-5);border:1px solid var(--border);border-radius:8px;background:var(--surface)">';
       html += '<div style="font-size:0.72rem;font-weight:600;margin-bottom:var(--sp-4);text-transform:uppercase;color:var(--muted)">+ Add Connection</div>';
       html += '<div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;align-items:end">';
-      html += '<div><label style="font-size:0.7rem;color:var(--muted)">Name</label><input id="conn-add-name" type="text" placeholder="jira-api" style="display:block;padding:var(--sp-3) var(--sp-4);border:1px solid var(--border);border-radius:var(--r-sm);font-size:0.78rem;background:var(--bg);color:var(--fg);min-width:100px"></div>';
-      html += '<div><label style="font-size:0.7rem;color:var(--muted)">Type</label><select id="conn-add-type" style="display:block;padding:var(--sp-3) var(--sp-4);border:1px solid var(--border);border-radius:var(--r-sm);font-size:0.78rem;background:var(--bg);color:var(--fg)">'+CONN_TYPES.map(t => '<option value="'+t+'">'+t+'</option>').join('')+'</select></div>';
-      html += '<div><label style="font-size:0.7rem;color:var(--muted)">URI</label><input id="conn-add-uri" type="text" placeholder="stdio:///usr/local/bin/mcp-github" style="display:block;padding:var(--sp-3) var(--sp-4);border:1px solid var(--border);border-radius:var(--r-sm);font-size:0.78rem;background:var(--bg);color:var(--fg);min-width:250px"></div>';
+      html += '<div><label class="muted-xs">Name</label><input id="conn-add-name" type="text" placeholder="jira-api" style="display:block;padding:var(--sp-3) var(--sp-4);border:1px solid var(--border);border-radius:var(--r-sm);font-size:0.78rem;background:var(--bg);color:var(--fg);min-width:100px"></div>';
+      html += '<div><label class="muted-xs">Type</label><select id="conn-add-type" style="display:block;padding:var(--sp-3) var(--sp-4);border:1px solid var(--border);border-radius:var(--r-sm);font-size:0.78rem;background:var(--bg);color:var(--fg)">'+CONN_TYPES.map(t => '<option value="'+t+'">'+t+'</option>').join('')+'</select></div>';
+      html += '<div><label class="muted-xs">URI</label><input id="conn-add-uri" type="text" placeholder="stdio:///usr/local/bin/mcp-github" style="display:block;padding:var(--sp-3) var(--sp-4);border:1px solid var(--border);border-radius:var(--r-sm);font-size:0.78rem;background:var(--bg);color:var(--fg);min-width:250px"></div>';
       html += '<button class="hv-btn btn-primary btn-sm" data-action="addConnection">Add</button>';
       html += '</div></div>';
       return html;
@@ -1387,7 +1387,7 @@
         <div style="display:flex;align-items:center;gap:var(--sp-4);margin-bottom:var(--sp-4);flex-shrink:0">
           <label class="fs-sm text-muted" for="prompt-history-window">Window</label>
           <select id="prompt-history-window" style="padding:var(--sp-2) var(--sp-4);background:var(--bg);border:1px solid var(--border);border-radius:var(--r);color:var(--text);font-size:var(--fs-sm)">${opts}</select>
-          <span id="prompt-history-count" style="font-size:0.7rem;color:var(--muted)"></span>
+          <span class="muted-xs" id="prompt-history-count"></span>
         </div>
         <div id="prompt-history-list" class="config-pre-fill" style="flex:1;min-height:200px;overflow-y:auto;overscroll-behavior:contain;overscroll-behavior-y:contain">
           <div style="color:var(--muted);font-style:italic;padding:var(--sp-4)">Loading prompts…</div>

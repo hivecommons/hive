@@ -301,6 +301,21 @@ func (e *Engine) admitLocked(r *Run, trig Trigger) (*Run, error) {
 // refused when the run did not fail or was cancelled, or when the workflow
 // was saved again since the run started.
 func (e *Engine) Resume(name, id string, by string) (*Run, error) {
+	return e.resume(name, id, nil, by)
+}
+
+// ResumeWithParams resumes like Resume but with modified input parameters
+// (hivecommons/hive#28787): overrides replace the previous run's values by
+// name and the merged set is validated against the spec exactly as a start's
+// is (unknown names, constraints and size refused). A succeeded step whose
+// prompt reads a param the overrides changed is not reused — its result was
+// produced under the old value — so it and everything downstream of it run
+// again; succeeded steps that read no changed param keep their results.
+func (e *Engine) ResumeWithParams(name, id string, overrides map[string]string, by string) (*Run, error) {
+	return e.resume(name, id, overrides, by)
+}
+
+func (e *Engine) resume(name, id string, overrides map[string]string, by string) (*Run, error) {
 	prev, err := e.Snapshot(name, id)
 	if err != nil {
 		return nil, err
@@ -322,10 +337,31 @@ func (e *Engine) Resume(name, id string, by string) (*Run, error) {
 	if diags := Validate(&w, e.env()); HasErrors(diags) {
 		return nil, fmt.Errorf("%w: %s", ErrInvalid, diags[0].Detail)
 	}
+	// Params start from what the previous run ran with, then the overrides
+	// replace values by name; ResolveParams re-checks the merged set against
+	// the spec the run is resumed under (it is the same spec, so this cannot
+	// change untouched values).
+	given := make(map[string]string, len(prev.Params)+len(overrides))
+	for k, v := range prev.Params {
+		given[k] = v
+	}
+	for k, v := range overrides {
+		given[k] = v
+	}
+	resolved, err := w.Spec.ResolveParams(given)
+	if err != nil {
+		return nil, err
+	}
+	changed := map[string]bool{}
+	for k, v := range resolved {
+		if prev.Params[k] != v {
+			changed[k] = true
+		}
+	}
 	now := e.now()
 	r := &Run{
 		ID: NewRunID(now), Workflow: name, Revision: prev.Revision, SpecHash: prev.SpecHash, Spec: w,
-		Params: prev.Params, Trigger: Trigger{Kind: TriggerResume, By: by, ResumedFrom: id}, Status: RunRunning,
+		Params: resolved, Trigger: Trigger{Kind: TriggerResume, By: by, ResumedFrom: id}, Status: RunRunning,
 		CreatedAt: now, StartedAt: timePtr(now), ResumedFrom: id,
 	}
 	reused := map[string]bool{}
@@ -341,8 +377,9 @@ func (e *Engine) Resume(name, id string, by string) (*Run, error) {
 		st, old := w.Step(sid), byID[sid]
 		// A step is reused only when it succeeded and everything it depends
 		// on is reused too; an always step reports the outcome, so it runs
-		// again.
-		keep := st != nil && old.Status == StepSucceeded && !st.RunsAlways()
+		// again. A step that reads a param the overrides changed also runs
+		// again: its result was produced under the old value.
+		keep := st != nil && old.Status == StepSucceeded && !st.RunsAlways() && !stepReadsParam(st, changed)
 		for _, d := range st.DependsOn {
 			keep = keep && reused[d]
 		}
@@ -356,11 +393,34 @@ func (e *Engine) Resume(name, id string, by string) (*Run, error) {
 			r.Steps = append(r.Steps, StepRun{ID: st.ID, Status: StepSucceeded, Result: old.Result, ResultTruncated: old.ResultTruncated, Reused: true, Reason: "reused from run " + id})
 			continue
 		}
-		r.Steps = append(r.Steps, StepRun{ID: st.ID, Status: StepPending})
+		sr := StepRun{ID: st.ID, Status: StepPending}
+		// An always step reruns by definition; any other succeeded step that
+		// is not reused is downstream of a changed input.
+		if old := byID[st.ID]; old.Status == StepSucceeded && !st.RunsAlways() && len(changed) > 0 {
+			sr.Reason = "runs again: an input it used changed since run " + id
+		}
+		r.Steps = append(r.Steps, sr)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.admitLocked(r, r.Trigger)
+}
+
+// stepReadsParam reports whether st's prompt substitutes one of names. A
+// step that reads a changed param must run again on a resume with modified
+// inputs; validation already guarantees a step reading another step's result
+// depends on it, so the effect carries through depends_on.
+func stepReadsParam(st *Step, names map[string]bool) bool {
+	if len(names) == 0 {
+		return false
+	}
+	refs, _ := templateRefs(st.Prompt)
+	for _, ref := range refs {
+		if ref.kind == refParam && names[ref.name] {
+			return true
+		}
+	}
+	return false
 }
 
 // ActiveRunCount is how many runs of name have not ended.

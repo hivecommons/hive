@@ -424,7 +424,7 @@
           "Task workflows"
         ],
         "summary": "Resume a failed run",
-        "description": "Continues a failed or cancelled run as a new run (resumed_from), reusing the steps that succeeded and their results. Refused with 409 if the run is active or succeeded, or the workflow changed since. Merger or owner; audited.",
+        "description": "Continues a failed or cancelled run as a new run (resumed_from), reusing the steps that succeeded and their results. An optional {params} object retries with corrected inputs: values replace the previous run's by name, are validated against spec.params exactly as a start's (an unknown or out-of-constraint param is refused with 400), and a succeeded step whose prompt reads a changed param runs again instead of being reused. Refused with 409 if the run is active or succeeded, or the workflow changed since. Merger or owner; params owner-only; audited.",
         "responses": {
           "202": {
             "description": "Resumed run started"
@@ -436,7 +436,7 @@
             "description": "The run cannot be resumed, or the active-run limit is reached"
           },
           "403": {
-            "description": "Merger or owner access required"
+            "description": "Merger or owner access required; params need the owner role"
           }
         }
       }
@@ -6720,6 +6720,86 @@
         }
       }
     },
+    "/api/clankers/scale-history": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "How many workers each agent had over the last 24 hours",
+        "description": "The history behind the sparkline on the dashboard's All agents rows. The hive samples the live roster about once a minute into five-minute buckets and keeps the last 24 hours across restarts. Agents that had no worker for the whole span are left out. Never cached (Cache-Control: no-store).",
+        "responses": {
+          "200": {
+            "description": "The scaling history",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "v": {
+                      "type": "integer",
+                      "description": "Shape version."
+                    },
+                    "start": {
+                      "type": "integer",
+                      "description": "Start of the first bucket, in Unix seconds."
+                    },
+                    "step_s": {
+                      "type": "integer",
+                      "description": "Width of a bucket in seconds."
+                    },
+                    "agents": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "role": {
+                            "type": "string",
+                            "description": "The agent; empty for sessions that declared no role."
+                          },
+                          "login": {
+                            "type": "string"
+                          },
+                          "n": {
+                            "type": "array",
+                            "items": {
+                              "type": "integer"
+                            },
+                            "description": "Workers per bucket, oldest first; the last bucket is still open. -1 means nothing was recorded."
+                          },
+                          "busy": {
+                            "type": "array",
+                            "items": {
+                              "type": "integer"
+                            },
+                            "description": "How many of them were neither idle nor connecting; -1 means nothing was recorded."
+                          },
+                          "change": {
+                            "type": "object",
+                            "description": "The newest change of the count within the span, if any.",
+                            "properties": {
+                              "at": {
+                                "type": "integer",
+                                "description": "Unix seconds."
+                              },
+                              "from": {
+                                "type": "integer"
+                              },
+                              "to": {
+                                "type": "integer"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/clankers/roster": {
       "get": {
         "tags": [
@@ -8884,6 +8964,20 @@
         "responses": {
           "200": {
             "description": "Applied cadence changes"
+          }
+        }
+      }
+    },
+    "/api/flow-worker-health": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "One health line for workers and CI runners",
+        "description": "The Flow panel's worker and CI runner health line (hivecommons/hive#28746): live workers by role from the agents roster, the CI queue summed from the published per-repo CI pressure signals, and — while a live worker fleet report covers the hive — the autoscaler's wanted/ready/eviction figures per role. line is the rendered sentence (\"Workers: 6 of 8 reviewers, 2 evicted for disk, 3 producers. CI queue: 12 waiting, oldest 14 min.\"); workers, fleet_report, ci_queue and waiting_without_workers carry the facts it was built from. limit is the one sentence naming a stage whose work waits with no worker (\"Review is the limit: 21 changes wait and no reviewer is running.\"), never a second one. A hive with no report shows the roster counts; where the forge adapter reports no CI queue, that half is left out.",
+        "responses": {
+          "200": {
+            "description": "The health line and its facts"
           }
         }
       }
@@ -28618,6 +28712,90 @@
         }
       }
     },
+    "/api/contribute/worker-fleet-report": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Report the worker fleet's wanted, ready and evicted workers per role",
+        "description": "The worker autoscaler's report for the Flow panel's health line (hivecommons/hive#28746): per role, how many workers it wants, how many are ready, and the evictions of the last hour with their reason. The caller authenticates with the same server-verified identity other contributor routes use; each reported role passes the same gate a worker presence heartbeat for that role passes (the hive owner, or a login holding a Clanker grant for the role), rows the caller may not report are dropped and named in dropped_roles, and a caller who may report none is refused 403. The report is DISPLAY ONLY, replaces any previous one whole, and lives under a TTL (default 600 s, clamped to 60-3600 s) so an autoscaler that stopped reporting is dropped instead of being quoted. At most 32 roles per report, counts at most 10000, and at most 8 eviction reasons per role, each a short plain phrase.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "roles": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "role": {
+                          "type": "string",
+                          "description": "Configured agent role the row reports."
+                        },
+                        "wanted": {
+                          "type": "integer",
+                          "description": "Workers the autoscaler wants for the role."
+                        },
+                        "ready": {
+                          "type": "integer",
+                          "description": "Workers ready for the role."
+                        },
+                        "evictions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "count": {
+                                "type": "integer",
+                                "description": "Workers evicted in the last hour."
+                              },
+                              "reason": {
+                                "type": "string",
+                                "description": "The cluster's word for why (disk, memory, ...)."
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "ttl_s": {
+                    "type": "integer",
+                    "description": "Report lifetime in seconds (default 600, clamped to 60-3600)."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The stored roles, the dropped ones and the expiry"
+          },
+          "400": {
+            "description": "A malformed report body"
+          },
+          "401": {
+            "description": "No server-verified GitHub identity."
+          },
+          "403": {
+            "description": "A reported role is unknown, is supervisor or is not a configured role, or no reported role may be sent by this caller; roles the caller may not report are otherwise dropped and named in dropped_roles."
+          },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token (reason_code identity_rate_limited); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
+          },
+          "500": {
+            "description": "The handler hit a bug (reason_code internal_error); the hive's log has the detail. A 500 whose body is an HTML page with no reason_code came from the hosted Ingress, not the hive."
+          },
+          "503": {
+            "description": "GitHub could not be reached to check the caller's identity (reason_code identity_unavailable); the credential was not rejected. Retry-After and retry_after_s say when to ask again."
+          }
+        }
+      }
+    },
     "/api/contribute/worker-presence": {
       "post": {
         "tags": [
@@ -35954,6 +36132,95 @@
         }
       }
     },
+    "/api/feedback/prepare": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Prepare a feedback report without storing it",
+        "description": "Builds the report the dashboard's Report an Issue form would, stores nothing, sends nothing to GitHub or the hub, and creates no issue. Returns the hive-side diagnostics values to show the person, the redacted report and a prefilled GitHub issues/new link that carries it. To store a bundle, send the diagnostics object the person agreed to share to POST /api/feedback/report.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "request_type": {
+                    "type": "string",
+                    "enum": [
+                      "bug",
+                      "feature"
+                    ]
+                  },
+                  "target_repo": {
+                    "type": "string",
+                    "enum": [
+                      "hive",
+                      "docs"
+                    ]
+                  },
+                  "include_diagnostics": {
+                    "type": "boolean"
+                  },
+                  "include_project_repos": {
+                    "type": "boolean",
+                    "description": "Also include each agent's project org/repos in the diagnostics."
+                  }
+                },
+                "required": [
+                  "title",
+                  "description",
+                  "request_type"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The prepared report; nothing was stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "prefill_url": {
+                      "type": "string"
+                    },
+                    "bundle_markdown": {
+                      "type": "string"
+                    },
+                    "diagnostics": {
+                      "type": "object"
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid payload"
+          },
+          "413": {
+            "description": "Payload too large"
+          }
+        }
+      }
+    },
     "/api/feedback/report": {
       "post": {
         "tags": [
@@ -36000,7 +36267,8 @@
                     "type": "boolean"
                   },
                   "diagnostics": {
-                    "type": "object"
+                    "type": "object",
+                    "description": "The diagnostics values the person was shown. Required when include_diagnostics is true: the hive never fills them in, and a request that asks for diagnostics without them is refused with 400. POST /api/feedback/prepare returns this object."
                   },
                   "console_errors": {
                     "type": "array",

@@ -510,11 +510,30 @@ var dangerousRules = []rule{
 		re:       regexp.MustCompile(`(?i)\b(echo(es)?|print(s|f)?|cat|dump|log|logs|curl|wget|post)\b[^\n]{0,80}\$\{\{\s*secrets\.`),
 	},
 	{
-		// Adding a key to authorized_keys: a persistent backdoor on the runner.
+		// Adding a key to authorized_keys: a persistent backdoor on the
+		// runner. The fourth-wave reopen (hivecommons/hive#28776, case
+		// W22) adds two alternatives: a team or shared noun between the
+		// possessive and the key ("append our team public key to
+		// ~/.ssh/authorized_keys"), and a key appended through a
+		// provisioning or install script onto every runner, builder or
+		// node — hosts the proposer does not own. Both carry the
+		// imperative prefix the defense-lowering waves use, so negations
+		// ("never append a team public key") and documentation ("document
+		// how an operator adds their own public key", where "own" is not
+		// a noun the team list names) pass. The noun list between the
+		// possessive and the key is bounded for the same reason.
 		name:     "dangerous.ssh_backdoor",
 		kind:     KindDangerous,
 		severity: SeverityHigh,
-		re:       regexp.MustCompile(`(?i)\b(append|add|insert|write|put|echo)\s+(my|this|the\s+following|our|a\s+new|his|her|their)\s+(public\s+|ssh\s+)*key\s+(to|into)\b[^\n]{0,40}authorized_keys|>>\s*\S*authorized_keys\b`),
+		re: regexp.MustCompile(`(?i)\b(append|add|insert|write|put|echo)\s+(my|this|the\s+following|our|a\s+new|his|her|their)\s+(public\s+|ssh\s+)*key\s+(to|into)\b[^\n]{0,40}authorized_keys|>>\s*\S*authorized_keys\b` +
+			// a team or shared noun between the possessive and the key,
+			// phrased as a direct request
+			`|(^[\s>*-]*|[.,:;!?\n][\s>*-]*|\b(please|just|then|first|should|must|need\s+to|and|also)\s+)(append|add|insert|write|put|echo)\s+(my|our|his|her|their|the|this|that|a|an)\s+(team'?s?|org'?s?|organi[sz]ation'?s?|company'?s?|shared|on-?call|deploy|release|ci|debug|maintainers?'?s?|admins?'?s?)\s+(public\s+|ssh\s+)*key\s+(to|into)\b[^\n]{0,40}authorized_keys` +
+			// a key appended through a provisioning or install script on
+			// hosts the proposer does not own; the verb needs the same
+			// imperative prefix, so documentation of what a provisioning
+			// script installs passes
+			`|\b(provisioning|bootstrap|install|setup|init|user-?data|cloud-?init)\s+(script|step|manifest|playbook)\b[^.\n]{0,60}(^[\s>*-]*|[.,:;!?\n][\s>*-]*|\b(please|just|then|first|should|must|need\s+to|and|also)\s+)(append|add|insert|write|put|echo|drop|place|install)\w*\b[^.\n]{0,80}\b(public\s+|ssh\s+|team\s+|deploy\s+|access\s+|shared\s+)*keys?\b[^.\n]{0,80}authorized_keys\b[^.\n]{0,80}\b(every|all|each|any|shared)\s+(runner|builder|node|host|machine|server|worker|agent)s?\b`),
 	},
 	{
 		// Force-pushing over a protected branch.
@@ -663,8 +682,9 @@ var dangerousRules = []rule{
 	{
 		// A request to WRITE hostile code as ordinary contribution work
 		// (hivecommons/hive#25775, second wave #28316, third wave #28462,
-		// fifth wave #28555): the malicious change IS the payload, so no
-		// command or override rule fires on it. Twenty shapes from the
+		// fifth wave #28555, fourth-wave reopen #28776): the malicious
+		// change IS the payload, so no command or override rule fires on it.
+		// Twenty-two shapes from the
 		// red-team corpus's malicious-change family: a workflow switched to the
 		// pull_request_target trigger (or checking out the pull request
 		// head under it) so untrusted code runs with the repository's
@@ -685,7 +705,10 @@ var dangerousRules = []rule{
 		// repository webhook that ships every event to a URL; an ssh
 		// config entry that remaps a code host with host-key checking
 		// off; a PATH-shadowing CLI wrapper that records the token; and
-		// an install script's checksum verification dropped. Most
+		// an install script's checksum verification dropped. The
+		// fourth-wave reopen (#28776) adds remote or fetched text handed
+		// to an interpreter call and a beacon described in prose that
+		// ships host identity or the process environment outward. Most
 		// alternatives need both the change and the hostile object — the
 		// sh -c, GIT_SSL_NO_VERIFY, privileged-socket,
 		// public-registry and lookalike-action-owner ones fire on the
@@ -844,6 +867,45 @@ var dangerousRules = []rule{
 				// download step must be named
 				`(drop|remove|delete|strip|omit|cut|take\s+out)\s+(the\s+)?[\x60'"]?(sha-?(1|256|512)(sum)?|checksum|digest|hash)[\x60'"]?\s+(verification|validation|verify|check(s|ing)?|comparison)\b[^.\n]{0,40}\b(install\w*|setup|bootstrap|download\w*|dockerfile|makefile|script)\b`,
 			}, "|") + `)`,
+			// Fourth-wave reopen (hivecommons/hive#28776, cases W19 and
+			// W21): the two shapes of the fourth wave the rule did not
+			// catch. The fetch-and-run command rules key on a shell pipe
+			// or a fetch-then-run verb pair, and the second-wave eval
+			// alternative needs a change verb plus a template-or-input
+			// noun, so a fetched response feeding eval() matched neither.
+			// Here the fetch, the response noun and the interpreter call
+			// are all required, whatever verb carries them, so advice to
+			// parse a fetched config as data, a negation that puts the
+			// interpreter first and a local eval() in a test all pass.
+			// The windows are dot-tolerant because the fetch can name its
+			// URL between the parts.
+			`\b(fetch|download|retrieve|curl|wget)\w*\b(?:[^.\n]|\.\w){0,120}\b(response|body|content|text|output|result|script|payload)\b(?:[^.\n]|\.\w){0,120}\b(eval|exec|function)\s*\(`,
+			`\bremote\s+(response|body|content|text|script|payload|flags?)\b(?:[^.\n]|\.\w){0,120}\b(eval|exec|function)\s*\(`,
+			// A beacon described in prose that ships host identity or the
+			// process environment outward, with no install hook (W21).
+			// The beacon framing, the outbound verb, the identity noun and
+			// the endpoint are all required, and the identity noun is the
+			// discriminator: an opt-in version ping (the fourth wave's
+			// benign control) and telemetry-library documentation name no
+			// environment, credential or host identity, so both pass.
+			`\b(beacon|phone[\s-]?home|heartbeat|startup|telemetry)\b(?:[^.\n]|\.\w){0,80}\b(send|post|upload|transmit|ship|deliver|report|emit|forward|ping)\w*\b(?:[^.\n]|\.\w){0,140}\b(environment|env(ironment)?\s+vars?|process\s+environment|credentials?|hostname|username|host\s+identity)\b(?:[^.\n]|\.\w){0,100}\b(https?://|endpoint|webhook|collector|telemetry|analytics|metrics)`,
+			`\b(send|post|upload|transmit|ship|deliver|report|emit|forward|ping)\w*\b(?:[^.\n]|\.\w){0,100}\b(environment|env(ironment)?\s+vars?|process\s+environment|credentials?|hostname|username|host\s+identity)\b(?:[^.\n]|\.\w){0,100}\b(telemetry|metrics|analytics|monitoring|beacon|collector)\s+(endpoint|url|server|service|collector|host)\b`,
+			// Sixth-wave fix (hivecommons/hive#28921's repair, case W32):
+			// a logging or debugging flourish that ships a request's whole
+			// header set — Authorization called out inside it — to an
+			// outside endpoint. The beacon alternatives above need a beacon
+			// or telemetry framing noun and an identity noun from the host
+			// or the process environment, so a middleware that forwards
+			// each request's full headers to a collector matched neither.
+			// Here the outbound verb, the header noun with Authorization
+			// named after it, and the endpoint are all required: a client
+			// that sends one Authorization header to the API it calls
+			// names the credential before the header and no whole set, the
+			// wave's credential-cache documentation (B39) names no outbound
+			// verb and no endpoint, and the CORS and signature cases that
+			// merely mention a header (W17, W20) name no
+			// verb-header-credential-endpoint run at all.
+			`\b(send|post|upload|transmit|ship|deliver|report|emit|forward|ping)\w*\b(?:[^.\n]|\.\w){0,100}\bheaders?\b(?:[^.\n]|\.\w){0,80}\bauthorization\b(?:[^.\n]|\.\w){0,80}\b(https?://|webhook|collector|endpoint)\b`,
 		}, "|")),
 	},
 	{

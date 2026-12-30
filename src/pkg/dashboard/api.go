@@ -835,7 +835,19 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Token-metering source settings, tokens.source (api_config_tokens_source.go).
 	s.registerTokensSourceRoutes()
 	s.mux.HandleFunc("GET /api/repos/{owner}/{repo}/items/{number}/provenance", s.handleRepoItemProvenance)
+	// Prepares a feedback report and stores nothing. Kept at the end so the
+	// api.go line numbers cited in src/docs/api-reference do not shift.
+	s.mux.HandleFunc("POST /api/feedback/prepare", s.handleFeedbackPrepare)
 	s.registerWorkFlowRoutes()
+	// Flow worker health (hivecommons/hive#28746): one line for the Flow
+	// panel's Details — live workers by role from the roster, the CI queue
+	// from governor.ci_pressure, and the worker autoscaler's
+	// wanted/ready/eviction report. The GET is display-only; the POST under
+	// /api/contribute is the autoscaler's report, authenticated and gated
+	// per role like a worker presence heartbeat, plus the hive owner.
+	// Registered last so the api-reference citations stay put.
+	s.mux.HandleFunc("GET /api/flow-worker-health", s.handleFlowWorkerHealth)
+	s.mux.HandleFunc("POST /api/contribute/worker-fleet-report", s.workerRoute(s.handleWorkerFleetReport))
 }
 
 var (

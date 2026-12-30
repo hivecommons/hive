@@ -1,7 +1,7 @@
     // The one-line health summary at the top of the activity monitor
     // (hivecommons/hive#27691): how smoothly the hive is working. The server
     // counts it from the same answer each row is drawn from (`health` on the
-    // tracker payload, `simple.outcome` on a row), so this file counts
+    // tracker payload, `health_group` on a row), so this file counts
     // nothing: it words the line, and each count filters the table.
     const STAGE_TRACKER_HEALTH_ASK_WORDS = [
       ['pr-security', 'security'],
@@ -11,43 +11,34 @@
       ['pr-hive-may-not-merge', 'merge is yours'],
     ];
 
-    // Whether a row belongs to one of the health counts.
+    // Whether a row belongs to one of the health counts: the server names the
+    // count each row is in (stageTrackerCountHealth), so no rule is repeated here.
     function stageTrackerHealthMatch(item, filter) {
-      const simple = item && item.simple;
-      const o = simple && simple.outcome;
-      if (filter === 'checking') return !!(simple && simple.checking);
-      if (!o) return false;
-      switch (filter) {
-        case 'moving': return o.state === 'moving';
-        case 'waiting-for-you': return o.state === 'asks' || o.state === 'waiting-for-you' || o.state === 'parked';
-        case 'waiting-outside': return o.state === 'waiting-outside';
-        case 'stuck': return o.state === 'stuck';
-      }
-      return false;
+      return !!item && !!filter && item.health_group === filter;
     }
 
-    function stageTrackerHealthHtml(h, active) {
+    // yourTurn is the number on the "Your turn" button (stageTrackerYourTurn),
+    // and pressing it here is pressing that button (hivecommons/hive#28903).
+    function stageTrackerHealthHtml(h, active, yourTurn) {
       if (!h) return '';
       const n = v => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
-      const part = (filter, label, count, extra, attention) =>
-        `<button type="button" class="ham-health__part${attention && count ? ' ham-health__part--attention' : ''}" data-ux-tier="beginner" data-action="hamFilter" data-arg0="health" data-arg1="${filter}" aria-pressed="${active === filter ? 'true' : 'false'}" title="Show only these rows; press again to show all">${label} ${count}${extra}</button>`;
+      const part = (filter, label, count, about, attention) => {
+        const turn = filter === 'your-turn';
+        const tip = (about ? about + ' ' : '') + 'Press to show only these rows; press again to show all.';
+        return `<button type="button" class="ham-health__part${attention && count ? ' ham-health__part--attention' : ''}" data-ux-tier="beginner" data-action="hamFilter" data-arg0="${turn ? 'waitingOnYou' : 'health'}" data-arg1="${turn ? 'toggle' : filter}" aria-pressed="${active === filter ? 'true' : 'false'}" title="${esc(tip)}">${label} ${count}</button>`;
+      };
+      const list = pairs => pairs.filter(p => p[1] > 0).map(p => p[0] + ' ' + p[1]).join(', ');
       const decisions = h.decisions || {};
-      const kinds = STAGE_TRACKER_HEALTH_ASK_WORDS.filter(k => n(decisions[k[0]]) > 0).map(k => k[1] + ' ' + n(decisions[k[0]]));
-      let ownerOnly = 0;
-      Object.keys(h.owner_waits || {}).forEach(k => { ownerOnly += n(h.owner_waits[k]); });
-      if (ownerOnly) kinds.push('only you can do ' + ownerOnly);
-      if (n(h.parked)) kinds.push('still parked ' + n(h.parked));
-      const breakdown = kinds.length ? ' (' + kinds.join(', ') + ')' : '';
+      const kinds = list(STAGE_TRACKER_HEALTH_ASK_WORDS.map(k => [k[1], n(decisions[k[0]])]).concat([['still parked on GitHub', n(h.parked)]]));
+      const ownerOnly = Object.keys(h.owner_waits || {}).reduce((sum, k) => sum + n(h.owner_waits[k]), 0);
+      const outside = list([['a step only you can take', ownerOnly], ['parked on GitHub with no question for you', n(h.parked_outside)]]);
       const sep = '<span class="ham-health__sep" aria-hidden="true">·</span>';
       const parts = [
-        part('moving', 'Moving', n(h.moving), '', false),
-        part('waiting-for-you', 'Waiting for you', n(h.waiting_for_you), breakdown, false),
-        part('waiting-outside', 'Waiting on something else', n(h.waiting_outside), '', false),
-        part('stuck', 'Stuck', n(h.stuck), '', true),
+        part('moving', 'Moving', n(h.moving), n(h.checking) ? 'Includes ' + n(h.checking) + ' the hive is checking again.' : '', false),
+        part('your-turn', STAGE_TRACKER_YOUR_TURN_WORD, n(yourTurn), 'Decisions that wait for you' + (kinds ? ': ' + kinds : '') + '.', false),
+        part('waiting-outside', 'Waiting on something else', n(h.waiting_outside), outside ? 'Includes: ' + outside + '.' : '', false),
+        part('stuck', 'Stuck', n(h.stuck), 'The hive ran out of steps on these.', true),
       ];
-      // Rows the hive is still checking say so when there are any
-      // (hivecommons/hive#27710): nothing shown may be out of date.
-      if (n(h.checking)) parts.push(part('checking', 'Checking', n(h.checking), '', false));
       // Pull requests workers keep failing on (hivecommons/hive#28269). They are
       // in the counts above too, so this one filters nothing.
       if (n(h.failing)) parts.push('<span class="ham-health__part" title="Workers keep trying these and have not got them through. Each row\'s history lists the attempts.">' + n(h.failing) + (n(h.failing) === 1 ? ' PR' : ' PRs') + ' failing for over ' + n(h.failing_over_hours) + ' h</span>');
@@ -70,8 +61,8 @@
       const h = d && d.health;
       const restart = stageTrackerRestartHtml(d && d.restart);
       el.hidden = !h && !restart;
-      const active = typeof _stageTrackerFilter === 'object' && _stageTrackerFilter ? String(_stageTrackerFilter.health || '') : '';
-      const html = restart || stageTrackerHealthHtml(h, active);
+      const f = (typeof _stageTrackerFilter === 'object' && _stageTrackerFilter) || {};
+      const html = restart || stageTrackerHealthHtml(h, f.waitingOnYou ? 'your-turn' : String(f.health || ''), stageTrackerYourTurn(d).count);
       if (el.innerHTML !== html) el.innerHTML = html;
     }
 
@@ -140,6 +131,8 @@
       // A draft stays at "PR in progress" and shows its checks' count there.
       else if (/^\d+\/\d+$/.test(String(state.checks || ''))) said = state.checks;
       const hover = o.line || state.why || '';
-      const seat = place && typeof stageTrackerOrdinal === 'function' ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
+      // A place in line says what it waits behind — the front of its train —
+      // never the word "train" (hivecommons/hive#28786).
+      const seat = place && typeof stageTrackerOrdinal === 'function' ? [stageTrackerOrdinal(place) + ' in the merge queue' + (place > 1 && opts.behind ? ', behind #' + opts.behind : '') + '.'] : [];
       return { words: queue || state.stage + (said ? ' · ' + said : ''), parked: said === 'hold' || said === 'blocked' ? said : '', reasons: (hover ? [hover] : []).concat(seat) };
     }

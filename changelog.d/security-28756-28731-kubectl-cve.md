@@ -1,1 +1,0 @@
-- Bump the hub image's kubectl to v1.36.8, clearing 32 of the 40 govulncheck findings in the pinned 1.36.3 binary while staying inside kubectl's one-minor version skew for the managed clusters (one on Kubernetes 1.37, the rest on 1.36); the remaining 8 findings wait on kubectl 1.38+ or an `x/net` 0.64.0 release and are tracked in #28731.

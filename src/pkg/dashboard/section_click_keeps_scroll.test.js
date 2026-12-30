@@ -475,13 +475,14 @@ for (const [what, change, held] of [
   });
 }
 
-test('the row under the pointer is the one held while the pointer is over the list', () => {
+test('the pointer resting on a row does not make a change above it move the rows at the head of the list', () => {
+  // After a wheel turn the pointer is always on some row (hivecommons/hive#28759).
   const p = monitor();
+  const lead = p.api.hamViewPinCapture().cands[0].key, before = p.off(lead);
   p.hover = 'o/r/issue#16';
   p.api.hamViewPinTurn(true);
-  const before = p.off(p.hover);
   p.update(() => { p.rows[12].h = 140; });
-  assert.strictEqual(p.off(p.hover), before);
+  assert.strictEqual(p.off(lead), before);
 });
 
 test('a reader scrolling right after a correction is not scrolled back by the next update', () => {

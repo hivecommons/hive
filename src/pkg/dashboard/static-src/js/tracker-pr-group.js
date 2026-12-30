@@ -94,10 +94,11 @@
     }
     // Pure: stageTrackerPage over entries that stand for weightOf(entry) rows.
     function stageTrackerUnitPage(rows, f, weightOf) {
-      const at = stageTrackerUnitPages(rows.map(weightOf), f.size);
+      let at = stageTrackerUnitPages(rows.map(weightOf), f.size);
+      const page = Math.min(f.page, at.length ? at[at.length - 1].page : 1);
+      if (typeof hamPageHold === 'function') at = hamPageHold(at, rows.map(stageTrackerItemKey), page);
       const last = at[at.length - 1];
       const pages = last ? last.page : 1;
-      const page = Math.min(f.page, pages);
       const here = at.filter(p => p.page === page);
       return { rows: rows.filter((r, i) => at[i].page === page), page, pages, from: here.length ? here[0].from : 0, to: here.length ? here[here.length - 1].to : 0, total: last ? last.to : 0, size: f.size };
     }

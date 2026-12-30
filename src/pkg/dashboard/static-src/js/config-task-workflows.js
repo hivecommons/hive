@@ -5,10 +5,11 @@
     // feature is off so an owner can turn it on), and, while the runner is
     // on, the task workflow list, a YAML editor with live validation, the
     // runs of a workflow, a run's DAG with step states, attempts, durations
-    // and results, run-trigger tokens, and Run, Cancel, Re-run and Approve.
-    // Starting a run on the workflow's defaults, cancelling and re-running
-    // take the merger or owner role; starting with params, saving, deleting,
-    // approving and tokens take the owner. The server checks again and
+    // and results, run-trigger tokens, and Run, Cancel, Re-run, Resume and
+    // Resume-with-modified-inputs (#28787). Starting a run on the workflow's
+    // defaults, cancelling, re-running and resuming take the merger or owner
+    // role; starting with params, resuming with modified params, saving,
+    // deleting, approving and tokens take the owner. The server checks again and
     // audits every write. An active run refreshes itself while it is shown,
     // and each attempt can load the redacted record of its kick.
     const TWF_STEP_STATES = ['pending', 'awaiting-approval', 'queued', 'dispatching', 'running', 'retry-wait', 'succeeded', 'failed', 'skipped', 'cancelled'];
@@ -247,17 +248,37 @@
       wfLibRerender();
     }
 
+    // One Run now input for a param, labelled by display_name (or name) and
+    // rendered as a select when the param declares an enum.
+    function twfParamField(p) {
+      const label = esc(p.display_name || p.name) + (p.required ? ' *' : '');
+      if (Array.isArray(p.enum) && p.enum.length) {
+        const opts = p.enum.map(v => `<option value="${esc(v)}"${v === p.default ? ' selected' : ''}>${esc(v)}</option>`).join('');
+        return `<label class="config-field">${label}<select class="twf-param" data-param="${esc(p.name)}" title="${esc(p.description || '')}">${p.default ? '' : '<option value="">(default)</option>'}${opts}</select></label>`;
+      }
+      return `<label class="config-field">${label}<input type="text" class="twf-param" data-param="${esc(p.name)}" placeholder="${esc(p.default || '')}"${p.pattern ? ` pattern="${esc(p.pattern)}"` : ''} title="${esc(p.description || '')}"></label>`;
+    }
+
+    // The Run now form's params as named sections (#28752): a param with a
+    // group renders under that group's heading, sections in first-appearance
+    // order, and params without a group share one unsectioned block at the
+    // position of the first of them. A param is still one input wherever its
+    // stages use it; {{params.<name>}} keeps substituting the same value.
+    function twfParamSections(params) {
+      const sections = [];
+      const fields = new Map();
+      for (const p of params) {
+        const g = typeof p.group === 'string' && p.group.trim() !== '' ? p.group.trim() : '';
+        if (!fields.has(g)) { fields.set(g, ''); sections.push(g); }
+        fields.set(g, fields.get(g) + twfParamField(p));
+      }
+      return sections.map(g => g === '' ? fields.get(g) : `<div class="twf-run-group"><h4 class="twf-col-head">${esc(g)}</h4>${fields.get(g)}</div>`).join('');
+    }
+
     function twfRenderRuns(owner) {
       const d = _twf.def;
       const params = (d && d.workflow && d.workflow.spec && d.workflow.spec.params) || [];
-      const paramInputs = params.map(p => {
-        const label = esc(p.display_name || p.name) + (p.required ? ' *' : '');
-        if (Array.isArray(p.enum) && p.enum.length) {
-          const opts = p.enum.map(v => `<option value="${esc(v)}"${v === p.default ? ' selected' : ''}>${esc(v)}</option>`).join('');
-          return `<label class="config-field">${label}<select class="twf-param" data-param="${esc(p.name)}" title="${esc(p.description || '')}">${p.default ? '' : '<option value="">(default)</option>'}${opts}</select></label>`;
-        }
-        return `<label class="config-field">${label}<input type="text" class="twf-param" data-param="${esc(p.name)}" placeholder="${esc(p.default || '')}"${p.pattern ? ` pattern="${esc(p.pattern)}"` : ''} title="${esc(p.description || '')}"></label>`;
-      }).join('');
+      const paramInputs = twfParamSections(params);
       const rows = (_twf.runs || []).map(r => `<tr><td><a href="#" class="wf-key" data-action="twfOpenRun" data-arg0="${esc(r.id)}" data-prevent="1">${esc(r.id)}</a></td><td>${twfState(r.status)}</td><td>${esc(r.trigger && r.trigger.kind || '')}${r.trigger && r.trigger.by ? ' <span class="text-muted">' + esc(r.trigger.by) + '</span>' : ''}</td><td>${esc(formatDashboardDateTime(r.created_at))}</td><td class="wf-num">${esc(twfDuration(r.created_at, r.finished_at))}</td></tr>`).join('');
       return '<div class="config-section" data-section="task-workflow-runs">' +
         `<div class="wf-detail-head"><h3>${esc(_twf.name)}: runs</h3><button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfShow" data-arg0="list">← Task workflows</button></div>` +
@@ -456,6 +477,45 @@
       if (d && d.run_id) await twfOpenRun(d.run_id);
     }
 
+    // The "retry with modified inputs" form on a failed or cancelled run
+    // (hivecommons/hive#28787): the inputs the previous attempt ran with,
+    // prefilled, for an owner to correct and resume. The server decides which
+    // succeeded steps keep their results (those that read no changed input).
+    function twfRenderRetryForm(owner, r) {
+      if (!owner || !r || (r.status !== 'failed' && r.status !== 'cancelled')) return '';
+      const params = (r.spec && r.spec.spec && r.spec.spec.params) || [];
+      if (!params.length) return '';
+      const prev = r.params || {};
+      const inputs = params.map(p => {
+        const label = esc(p.display_name || p.name) + (p.required ? ' *' : '');
+        const v = prev[p.name] !== undefined && prev[p.name] !== null ? prev[p.name] : (p.default || '');
+        if (Array.isArray(p.enum) && p.enum.length) {
+          const opts = p.enum.map(e => `<option value="${esc(e)}"${e === v ? ' selected' : ''}>${esc(e)}</option>`).join('');
+          return `<label class="config-field">${label}<select class="twf-retry-param" data-param="${esc(p.name)}" title="${esc(p.description || '')}">${opts}</select></label>`;
+        }
+        return `<label class="config-field">${label}<input type="text" class="twf-retry-param" data-param="${esc(p.name)}" value="${esc(v)}"${p.pattern ? ` pattern="${esc(p.pattern)}"` : ''} title="${esc(p.description || '')}"></label>`;
+      }).join('');
+      return '<div class="twf-run-form"><h4>Retry with modified inputs</h4>' +
+        '<p class="text-muted fs-sm">Resumes this run as a new linked run with the inputs below, prefilled from this attempt. Steps that already succeeded and did not use a changed input keep their results; the rest run again. This run and its attempts stay unchanged.</p>' +
+        inputs +
+        `<div class="kc-actions"><button type="button" class="hv-btn btn-primary btn-sm" data-action="twfResumeWithParams" data-ux-tier="intermediate" data-arg0="${esc(r.id)}" ${_twf.busy ? 'disabled' : ''}>Resume with these inputs</button></div></div>`;
+    }
+
+    async function twfResumeWithParams(id) {
+      if (!twfOwner()) { showToast('Owner role is required to resume with modified inputs.', 'error'); return; }
+      // Every field is sent, including unchanged ones: what the form shows is
+      // what the resumed run runs with (an emptied field sets an empty value).
+      const params = {};
+      document.querySelectorAll('.twf-retry-param').forEach(el => { params[el.getAttribute('data-param')] = el.value; });
+      _twf.busy = true; wfLibRerender();
+      try {
+        const d = await twfFetch('/api/task-workflows/' + encodeURIComponent(_twf.name) + '/runs/' + encodeURIComponent(id) + '/resume', { method: 'POST', body: JSON.stringify({ params }) });
+        showToast('Resumed as a new run with the given inputs.');
+        if (d && d.run_id) await twfOpenRun(d.run_id);
+      } catch (err) { showToast('Could not resume with these inputs: ' + err.message, 'error'); }
+      finally { _twf.busy = false; wfLibRerender(); }
+    }
+
     // The latest hive-step-progress of a running attempt.
     function twfProgressHtml(a) {
       const p = a.progress;
@@ -498,6 +558,7 @@
         (canRun && active ? `<button type="button" class="hv-btn btn-danger btn-sm" data-action="twfCancel" data-arg0="${esc(r.id)}">Cancel run</button>` : '') +
         (canRun && resumable ? `<button type="button" class="hv-btn btn-primary btn-sm" data-action="twfResume" data-ux-tier="intermediate" data-arg0="${esc(r.id)}" title="Reuse finished steps and run the rest">Resume</button>` : '') +
         (canRun && !active ? `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfRerun" data-arg0="${esc(r.id)}">Re-run</button>` : '') + '</div>' +
+        twfRenderRetryForm(owner, r) +
         twfGraphHtml(specSteps, state) + `<div class="twf-dag">${cols}</div></div>`;
     }
 
