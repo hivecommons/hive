@@ -13,7 +13,7 @@
 # This is the gate over the class. Every .sh file under bin/, dashboard/,
 # scripts/, src/scripts/ and hack/ (which joined in #28216) plus the root
 # install.sh/uninstall.sh is linted
-# by shellcheck at warning severity on every change to those trees
+# by shellcheck at warning severity on every change to a shell script
 # (.github/workflows/shell-gate.yml). src/scripts/ joined in #28039: its 83
 # shell scripts are production code (CI gate scripts, release tooling,
 # operator runbooks), and the "own lanes" that once justified leaving the
@@ -69,20 +69,29 @@ if [ ! -f "$BASELINE" ]; then
   exit 1
 fi
 
-# Every shell script outside the Go module's own trees (src/pkg, src/cmd and
-# the other Go packages have their own lanes), including bin/lib/ and the
-# test suites in every guarded tree: a broken test or library is still a
-# broken script. The scope is spelled with finds and globs, never with
-# script names: this file is a reference source for
-# test_shell_scripts_wired.sh, and a name written here would count as that
-# script being wired.
+# Every shell script in the repository, minus the written exceptions in
+# .shellcheck-exclude.txt. The scope is inverted on purpose (#28543): the old
+# enumerated list of covered trees left every unlisted tree blind until
+# someone filed an issue, three times over. A new tree now arrives covered.
+# The scope is spelled with finds and globs, never with script names: this
+# file is a reference source for the wired-or-declared inventory guard, and a
+# name written here would count as that script being wired.
+EXCLUDE="${ROOT}/.shellcheck-exclude.txt"
 files=()
-shopt -s nullglob
-for f in *.sh; do files+=("$f"); done
-shopt -u nullglob
-while IFS= read -r f; do files+=("$f"); done < <(find bin dashboard scripts src/scripts hack -name '*.sh' -not -path '*/node_modules/*' | sort)
+while IFS= read -r f; do
+  f="${f#./}"
+  skip=0
+  if [ -f "$EXCLUDE" ]; then
+    while IFS= read -r pat; do
+      case "$pat" in ''|'#'*) continue ;; esac
+      # shellcheck disable=SC2254
+      case "$f" in $pat) skip=1; break ;; esac
+    done < "$EXCLUDE"
+  fi
+  [ "$skip" -eq 1 ] || files+=("$f")
+done < <(find . \( -name .git -o -name node_modules \) -prune -o -type f -name '*.sh' -print | sort)
 if [ "${#files[@]}" -eq 0 ]; then
-  echo "::error::no shell scripts found under bin/ dashboard/ scripts/ src/scripts/ hack/ — passing here would assert nothing"
+  echo "::error::no shell scripts found in the repository — passing here would assert nothing"
   exit 1
 fi
 echo "${#files[@]} script(s) in scope"
