@@ -40,11 +40,10 @@ X-Hive-Role
 X-Hive-User
 # Shared PVC directory roots: each package joins its own names below these,
 # so the root itself is a convention rather than a single-file contract
-# (/data/agents: cmd/hive, crux, crux/agent, crux/sandbox, pkg/dashboard,
-# pkg/scheduler, pkg/tokens; /data/home: cmd/hive, crux/agent, pkg/config,
-# pkg/dashboard, pkg/rotation, pkg/tokens; /data/policies: cmd/crux, cmd/hive,
-# pkg/dashboard, pkg/scheduler; /data/skills: cmd/hive, pkg/hivectl/commands,
-# pkg/scheduler).
+# (/data/agents: cmd/hive, pkg/dashboard, pkg/scheduler, pkg/tokens;
+# /data/home: cmd/hive, pkg/config, pkg/dashboard, pkg/rotation, pkg/tokens;
+# /data/policies: cmd/crux, cmd/hive, pkg/dashboard, pkg/scheduler;
+# /data/skills: cmd/hive, pkg/hivectl/commands, pkg/scheduler).
 /data/agents
 /data/home
 /data/policies
@@ -52,7 +51,7 @@ X-Hive-User
 # Audit trail file, appended by pkg/github and pkg/compliance and read by the
 # dashboard's activity view.
 /data/audit.jsonl
-# Beads ledger directory (cmd/bd, cmd/hive, crux/agent).
+# Beads ledger directory (cmd/bd, cmd/hive).
 /data/beads
 # Legacy GitHub user token file (cmd/hive, pkg/dashboard).
 /data/gh-user-token
