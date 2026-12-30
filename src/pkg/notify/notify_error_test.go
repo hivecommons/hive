@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/crux/logscrub"
 	"github.com/hivecommons/hive/pkg/config"
@@ -21,7 +23,9 @@ func TestSendNtfyErrorStatus(t *testing.T) {
 	n := New(config.NotificationsConfig{
 		Ntfy: &config.NtfyConfig{Server: server.URL, Topic: "test"},
 	}, slog.Default())
-	n.sendNtfy("Error Test", "message", PriorityHigh)
+	if got := n.sendNtfy("Error Test", "message", PriorityHigh); got != OutcomeFailed {
+		t.Fatalf("sendNtfy(500) outcome = %q, want %q", got, OutcomeFailed)
+	}
 }
 
 func TestSendNtfySuccess(t *testing.T) {
@@ -43,7 +47,9 @@ func TestSendNtfySuccess(t *testing.T) {
 }
 
 func TestSendSlackSuccessMock(t *testing.T) {
+	var called atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called.Store(true)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
@@ -51,18 +57,27 @@ func TestSendSlackSuccessMock(t *testing.T) {
 	n := New(config.NotificationsConfig{
 		Slack: &config.SlackConfig{Webhook: server.URL},
 	}, slog.Default())
-	n.sendSlack("Test", "message")
+	if got := n.sendSlack("Test", "message"); got != OutcomeSent {
+		t.Fatalf("sendSlack outcome = %q, want %q", got, OutcomeSent)
+	}
+	if !called.Load() {
+		t.Fatal("slack webhook server received no request")
+	}
 }
 
 func TestSendSlackInvalidWebhook(t *testing.T) {
 	n := New(config.NotificationsConfig{
 		Slack: &config.SlackConfig{Webhook: "not-a-url"},
 	}, slog.Default())
-	n.sendSlack("Test", "message")
+	if got := n.sendSlack("Test", "message"); got != OutcomeFailed {
+		t.Fatalf("sendSlack(not-a-url) outcome = %q, want %q", got, OutcomeFailed)
+	}
 }
 
 func TestSendDiscordSuccess(t *testing.T) {
+	var called atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called.Store(true)
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer server.Close()
@@ -70,14 +85,21 @@ func TestSendDiscordSuccess(t *testing.T) {
 	n := New(config.NotificationsConfig{
 		Discord: &config.DiscordConfig{Webhook: server.URL},
 	}, slog.Default())
-	n.sendDiscordWebhook("Test", "message")
+	if got := n.sendDiscordWebhook("Test", "message"); got != OutcomeSent {
+		t.Fatalf("sendDiscordWebhook outcome = %q, want %q", got, OutcomeSent)
+	}
+	if !called.Load() {
+		t.Fatal("discord webhook server received no request")
+	}
 }
 
 func TestSendDiscordInvalidWebhook(t *testing.T) {
 	n := New(config.NotificationsConfig{
 		Discord: &config.DiscordConfig{Webhook: "not-a-url"},
 	}, slog.Default())
-	n.sendDiscordWebhook("Test", "message")
+	if got := n.sendDiscordWebhook("Test", "message"); got != OutcomeFailed {
+		t.Fatalf("sendDiscordWebhook(not-a-url) outcome = %q, want %q", got, OutcomeFailed)
+	}
 }
 
 func TestLogNtfyErrorDedupeWindow(t *testing.T) {
@@ -122,14 +144,18 @@ func TestSendSlackNetworkError(t *testing.T) {
 	n := New(config.NotificationsConfig{
 		Slack: &config.SlackConfig{Webhook: "http://127.0.0.1:1/slack"},
 	}, slog.Default())
-	n.sendSlack("Test", "message")
+	if got := n.sendSlack("Test", "message"); got != OutcomeFailed {
+		t.Fatalf("sendSlack(network error) outcome = %q, want %q", got, OutcomeFailed)
+	}
 }
 
 func TestSendDiscordNetworkError(t *testing.T) {
 	n := New(config.NotificationsConfig{
 		Discord: &config.DiscordConfig{Webhook: "http://127.0.0.1:1/discord"},
 	}, slog.Default())
-	n.sendDiscordWebhook("Test", "message")
+	if got := n.sendDiscordWebhook("Test", "message"); got != OutcomeFailed {
+		t.Fatalf("sendDiscordWebhook(network error) outcome = %q, want %q", got, OutcomeFailed)
+	}
 }
 
 func TestWebhookSendErrorOmitsRequestPath(t *testing.T) {
@@ -178,13 +204,13 @@ func TestSendNtfyNetworkError(t *testing.T) {
 	n := New(config.NotificationsConfig{
 		Ntfy: &config.NtfyConfig{Server: "http://127.0.0.1:1", Topic: "test"},
 	}, slog.Default())
-	n.sendNtfy("Test", "message", PriorityDefault)
+	if got := n.sendNtfy("Test", "message", PriorityDefault); got != OutcomeFailed {
+		t.Fatalf("sendNtfy(network error) outcome = %q, want %q", got, OutcomeFailed)
+	}
 }
 
 func TestSendWithHiveID(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
+	server, reqs, mu := mockServer(t)
 	defer server.Close()
 
 	n := New(config.NotificationsConfig{
@@ -192,6 +218,15 @@ func TestSendWithHiveID(t *testing.T) {
 	}, slog.Default())
 	n.SetHiveID("my-hive")
 	n.Send("Alert", "body", PriorityDefault)
+	// Send is fire-and-forget: wait for the goroutine's request to land.
+	if !waitForN(1, reqs, mu, 5*time.Second) {
+		t.Fatal("Send did not deliver a request to the ntfy server")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if title := (*reqs)[0].headers.Get("Title"); !strings.Contains(title, "[my-hive]") {
+		t.Fatalf("Title header = %q, want hive ID prefix [my-hive]", title)
+	}
 }
 
 func TestWebhookNonSuccessStatusLogsHostOnly(t *testing.T) {
