@@ -127,7 +127,7 @@ func TestAdvisorDecisionStoreLoadsRotatedBackups(t *testing.T) {
 		`not json at all`)
 	// A name matching the backup glob whose rotation stamp does not parse is
 	// not a backup and is left alone.
-	writePlain("knowledge-advisor-decisions.jsonl-notes.jsonl", `{"ts":"2026-12-21T10:00:00Z","agent":"dev","kick":"dev#9","refs":["o/r#9"],"mode":"rank","arm":"deliver","outcome":"delivered"}`)
+	writePlain("knowledge-advisor-decisions-notes.jsonl", `{"ts":"2026-12-21T10:00:00Z","agent":"dev","kick":"dev#9","refs":["o/r#9"],"mode":"rank","arm":"deliver","outcome":"delivered"}`)
 	// The active file carries the newest decisions, plus a truncated tail.
 	if err := os.WriteFile(path, []byte(
 		`{"ts":"2026-12-30T10:00:00Z","agent":"dev","kick":"dev#3","refs":["o/r#1"],"mode":"rank","arm":"holdout","outcome":"held-out"}`+"\n"+

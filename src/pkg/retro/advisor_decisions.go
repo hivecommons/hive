@@ -183,13 +183,17 @@ const advisorDecisionBackupStamp = "2006-01-02T15-04-05.000"
 // .gz suffix. A name whose timestamp does not parse is not a backup and is
 // left alone.
 func advisorDecisionBackups(path string) []string {
-	matches, err := filepath.Glob(path + "-*")
+	base := filepath.Base(path)
+	ext := filepath.Ext(base)
+	stem := base[:len(base)-len(ext)]
+	// Lumberjack puts the rotation stamp between the stem and the extension
+	// (<stem>-<stamp><ext>), so glob the stem: path+"-*" would only ever
+	// match <path>-<stamp>, a shape lumberjack never writes.
+	matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), stem+"-*"))
 	if err != nil {
 		return nil
 	}
-	base := filepath.Base(path)
-	ext := filepath.Ext(base)
-	prefix := base[:len(base)-len(ext)] + "-"
+	prefix := stem + "-"
 	type backup struct {
 		stamp time.Time
 		path  string
