@@ -1182,7 +1182,16 @@ For a matching pull request:
   holds on this lane too, on every merge path. A promotion that edits a fenced
   workflow or action file waits for an owner's approval of the head, unless the
   author is a GitHub App and the hive proves the promotion brings nothing the
-  protected `source` does not already have. Two head shapes are exempt: every
+  protected `source` does not already have, **and** `source`'s pull-request
+  protection requires at least one approving review — the classic setting's
+  `required_approving_review_count`, or the highest count the active ruleset
+  `pull_request` rules name, read live each time. That approval requirement is
+  what makes "the edit already passed this fence on its way into `source`"
+  true: a `source` configured for zero approvals lets a workflow edit land
+  with nobody approving it, and a promotion from it would carry that edit into
+  `target` past the fence, so such a source — like one whose protection cannot
+  be read — keeps the fence, and the promotion waits for an owner's approval
+  like any other workflow change. Two head shapes are exempt: every
   commit is on `source` (the `source` tip or an ancestor of it), or the only
   commit not on `source` is a two-parent merge of a `source` commit into a
   `target` commit that leaves each fenced file exactly as it is on the `source`
@@ -1190,7 +1199,10 @@ For a matching pull request:
   above has one parent, so it still matches the promotion rule but is **not**
   exempt from the fence: a workflow that opens promotions that way and touches
   workflow files needs an owner's approval of each head. A failed read keeps
-  the fence.
+  the fence. Whichever way the fence answered it says why: the hold log names
+  a source that requires no approving review, the exemption names the approval
+  requirement it rested on, and a protection read that fails is logged as its
+  own warning.
 - **The hive never writes to a promotion branch**, matched or not, and
   whether or not the promotion lane runs: every automerge lane's
   update-branch, current-base, merge-forward and merge-train steps, the hold
@@ -3288,8 +3300,9 @@ A PR is labelled only when all of these hold:
   green" means ([#28409](https://github.com/hivecommons/hive/issues/28409)).
   The same approvals release it and the same two settings scope it as on
   the contributor lane, and the one exempt promotion — a protected release
-  branch forward-merged carrying only what its source already took — is
-  exempt here too;
+  branch forward-merged carrying only what its source already took, from a
+  source whose pull-request protection requires at least one approving
+  review — is exempt here too;
 - it does not change `ADOPTERS.md`, and it is not in an `llm-d` repository.
 
 The write is recorded under the `self_satisfy_approval` write-back kind and
@@ -3616,7 +3629,16 @@ A PR merges through this tier only when all of the following hold:
   One pull request is exempt: a promotion of one protected release branch
   into the next. An `auto_merge.promotions` rule must name its source, target,
   head branch and author, an App must have opened it, and the source branch
-  must take changes only through pull requests. Every commit it brings must
+  must take changes only through pull requests **and** require at least one
+  approving review of them — the classic setting's
+  `required_approving_review_count`, or the highest count the active ruleset
+  `pull_request` rules name, read live each time. The premise of the exemption
+  is that the workflow edit already passed this fence on its way into the
+  source; a source configured for zero approvals breaks it, so such a source —
+  like one whose protection cannot be read — keeps the fence and its
+  promotions wait for an owner like any other workflow change (the promotion
+  lane itself still matches any pull-request-only protection whatever its
+  count). Every commit it brings must
   already be on the source branch, except for one merge of the source into the
   target that leaves each fenced file as it is on the source.
   One more commit, or a merge that edits such a file, and it waits for an

@@ -46,6 +46,10 @@ const (
 	CodeUnknownEvent     = "unknown-event"
 	CodeNoVersion        = "no-version"
 	CodeInferred         = "inferred-element"
+	// CodeGateNotEnforced warns that a gate declares merge rules the hive
+	// does not enforce yet: merging follows the hive-wide auto_merge and
+	// review settings (#28660).
+	CodeGateNotEnforced = "gate-not-enforced"
 	// CodeDuplicateDispatch refuses two profiles dispatched in one state;
 	// CodeDispatchReply warns that a dispatch reply is not a state reply.
 	CodeDuplicateDispatch = "duplicate-dispatch"
@@ -104,6 +108,8 @@ type Profile struct {
 	// replyEffects maps state id → NormalizeReply(verb) → the transition
 	// the verb releases (replies.go). Derived; never serialised.
 	replyEffects map[string]map[string]ReplyEffect
+	// stopped is Stopped; set by StoppedProfile only.
+	stopped string
 }
 
 // Compile validates m, then checks the lifecycle half and builds the
@@ -206,6 +212,7 @@ func (c *compiler) run() {
 	c.derivation()
 	c.dispatch()
 	c.inferred()
+	c.gatesNotEnforced()
 }
 
 // columns checks every top-level state sits in exactly one column and
@@ -510,6 +517,33 @@ func (c *compiler) inferred() {
 			c.warnf(CodeInferred, g.ID, "gate %q is inferred and unconfirmed", g.ID)
 		}
 	}
+}
+
+// gatesNotEnforced warns about every gate that asks for more than a single
+// release: nothing evaluates minApprovals yet, so merging follows the
+// hive-wide settings and the gate's own count is ignored.
+func (c *compiler) gatesNotEnforced() {
+	for _, g := range c.m.Spec.Gates {
+		if g.MinApprovals > 1 {
+			c.warnf(CodeGateNotEnforced, g.ID, "gate %q requires %d approvals, which the hive does not enforce yet; merging follows the hive-wide auto_merge and review settings", g.ID, g.MinApprovals)
+		}
+	}
+}
+
+// StoppedProfile stands in for a bound workflow that is missing or does not
+// compile. It derives nothing, dispatches nothing and owns its repository's
+// items, so the repository waits for the workflow to be fixed instead of
+// following one nobody chose for it.
+func StoppedProfile(name, version string, cause error) *Profile {
+	return &Profile{Name: name, Version: version, Mode: derivationStopped, stopped: cause.Error()}
+}
+
+// Stopped reports why the workflow cannot be used; "" when it can.
+func (p *Profile) Stopped() string {
+	if p == nil {
+		return ""
+	}
+	return p.stopped
 }
 
 // StateForNumber returns the state carrying stage number n, if any.

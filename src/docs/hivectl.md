@@ -1750,6 +1750,13 @@ commands and, at `reasoning`, the assistant turn behind each command (see
 aligned with `HIVE_HUB`; a relay serving several hives then takes tasks from
 them in proportion to their shares. The relay reports the strategy as
 `commons_strategy` and each hive's `share` in its status file.
+`hivectl hives set <name> [--backend <b>] [--model <m>] [--effort <e>] | --clear-ai-tool` changes or
+clears the AI tool saved on a hive's own profile (feature `hives.set_ai_tool`, #28625), which wins over
+what a caller asks for when the hive's own relay starts. A new `--backend` must be a checked backend;
+the saved model and effort are dropped when the backend changes unless passed too, and `""` clears a
+value. `--clear-ai-tool` removes all three. The registration, named relays, shares and repositories are
+kept, `contributor.env` follows, and a running relay keeps its settings until it restarts. `-o json`
+prints `backend`, `model` and `effort` with the result.
 `hivectl hives relay edit <relay> [--backend <b>] [--model <m>] [--effort <e>]` changes a saved
 relay's backend, model or effort; a running relay applies it on restart. A new
 `--backend` must be a checked backend (feature `hives.relay_backend`, #24846 H24). Moving a relay

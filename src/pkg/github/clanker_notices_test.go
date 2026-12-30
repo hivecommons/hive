@@ -189,7 +189,7 @@ func TestRenderClankerNoticePreview_Park(t *testing.T) {
 }
 
 func TestDefaultClankerParkMessagePlaceholder_ReplacesLabel(t *testing.T) {
-	got := defaultClankerParkMessagePlaceholder()
+	got := defaultClankerParkMessagePlaceholder(nil)
 	if strings.Contains(got, "{label}") {
 		t.Errorf("label placeholder not replaced: %s", got)
 	}
@@ -407,8 +407,9 @@ func TestRenderClankerNoticePreview_FillsContributeURL(t *testing.T) {
 	}
 }
 
-// TestClankerDefaultNotices_AskForAnIssueFirst pins the built-in wording:
-// the issue comes first, then the contributor pool, then how to join it.
+// TestClankerDefaultNotices_AskForAnIssueFirst pins the built-in wording for
+// a PR that links no issue: the issue comes first, then the contributor pool,
+// then how to join it.
 func TestClankerDefaultNotices_AskForAnIssueFirst(t *testing.T) {
 	const first = "Thanks for the pull request. **Please submit the problem or idea as an issue instead.** Once a maintainer accepts the issue, it goes into the queue to be worked on.\n\n" +
 		"Pull requests here are created by a shared pool of contributors, who are handed accepted issues to work on through the project's contributor relay. "
@@ -417,13 +418,93 @@ func TestClankerDefaultNotices_AskForAnIssueFirst(t *testing.T) {
 
 	wantClose := ClankerRequestedCloseNoticeMarker + "\n" + first +
 		"This PR didn't come through the relay, so it has been closed.\n\n" + last
-	if got := clankerCloseNotice(config.ClankerPolicy{Action: config.ClankerActionClose, ContributeURL: clankerTestContributeURL}, []int{9}); got != wantClose {
+	if got := clankerCloseNotice(config.ClankerPolicy{Action: config.ClankerActionClose, ContributeURL: clankerTestContributeURL}, nil); got != wantClose {
 		t.Errorf("close notice:\ngot:\n%s\nwant:\n%s", got, wantClose)
 	}
 
 	wantPark := ClankerRequestedNoticeMarker + "\n" + first +
 		"This PR didn't come through the relay, so it is parked with the `custom-label` label until it is resubmitted through the relay or a maintainer removes the label.\n\n" + last
-	if got := clankerParkNotice(config.ClankerPolicy{Action: config.ClankerActionPark, Label: "custom-label", ContributeURL: clankerTestContributeURL}, []int{9}); got != wantPark {
+	if got := clankerParkNotice(config.ClankerPolicy{Action: config.ClankerActionPark, Label: "custom-label", ContributeURL: clankerTestContributeURL}, nil); got != wantPark {
 		t.Errorf("park notice:\ngot:\n%s\nwant:\n%s", got, wantPark)
+	}
+}
+
+// TestClankerDefaultNotices_LinkedIssuePointsAtThePool pins the built-in
+// wording for a PR that links exactly one issue (hivecommons/hive#28580): no
+// ask for an issue, the shared pool that works on existing issues instead,
+// and no promise that the author is given that issue.
+func TestClankerDefaultNotices_LinkedIssuePointsAtThePool(t *testing.T) {
+	const first = "Thanks for the pull request. **This PR is for an existing issue (#28159), so there is no need to open a new one.** Work on existing issues goes through a shared pool of contributors: once a maintainer accepts an issue, it is handed to someone in the pool through the project's contributor relay.\n\n"
+	const last = "If you'd like to work on issues here, joining the pool is the way to do it. Start on " + clankerTestContributeLink + ": sign in with GitHub there and connect your relay. The hive hands out the issues, so you may not be given this one.\n\n" +
+		"For full instructions, see [contributor relay setup](" + clankerRelayDocURL + ")."
+
+	wantClose := ClankerRequestedCloseNoticeMarker + "\n" + first +
+		"This PR didn't come through the relay, so it has been closed.\n\n" + last
+	if got := clankerCloseNotice(config.ClankerPolicy{Action: config.ClankerActionClose, ContributeURL: clankerTestContributeURL}, []int{28159}); got != wantClose {
+		t.Errorf("close notice:\ngot:\n%s\nwant:\n%s", got, wantClose)
+	}
+
+	wantPark := ClankerRequestedNoticeMarker + "\n" + first +
+		"This PR didn't come through the relay, so it is parked with the `custom-label` label until it is resubmitted through the relay or a maintainer removes the label.\n\n" + last
+	if got := clankerParkNotice(config.ClankerPolicy{Action: config.ClankerActionPark, Label: "custom-label", ContributeURL: clankerTestContributeURL}, []int{28159}); got != wantPark {
+		t.Errorf("park notice:\ngot:\n%s\nwant:\n%s", got, wantPark)
+	}
+}
+
+// TestClankerDefaultNotices_LinkedIssuesPlural pins the plural wording for a
+// PR that links more than one issue: every issue is named and each sentence
+// reads in the plural.
+func TestClankerDefaultNotices_LinkedIssuesPlural(t *testing.T) {
+	const first = "Thanks for the pull request. **This PR is for existing issues (#12, #34), so there is no need to open new ones.** Work on existing issues goes through a shared pool of contributors: once a maintainer accepts an issue, it is handed to someone in the pool through the project's contributor relay.\n\n"
+	const last = "If you'd like to work on issues here, joining the pool is the way to do it. Start on " + clankerTestContributeLink + ": sign in with GitHub there and connect your relay. The hive hands out the issues, so you may not be given them.\n\n" +
+		"For full instructions, see [contributor relay setup](" + clankerRelayDocURL + ")."
+
+	wantClose := ClankerRequestedCloseNoticeMarker + "\n" + first +
+		"This PR didn't come through the relay, so it has been closed.\n\n" + last
+	if got := clankerCloseNotice(config.ClankerPolicy{Action: config.ClankerActionClose, ContributeURL: clankerTestContributeURL}, []int{12, 34}); got != wantClose {
+		t.Errorf("close notice:\ngot:\n%s\nwant:\n%s", got, wantClose)
+	}
+
+	wantPark := ClankerRequestedNoticeMarker + "\n" + first +
+		"This PR didn't come through the relay, so it is parked with the `custom-label` label until it is resubmitted through the relay or a maintainer removes the label.\n\n" + last
+	if got := clankerParkNotice(config.ClankerPolicy{Action: config.ClankerActionPark, Label: "custom-label", ContributeURL: clankerTestContributeURL}, []int{12, 34}); got != wantPark {
+		t.Errorf("park notice:\ngot:\n%s\nwant:\n%s", got, wantPark)
+	}
+}
+
+// TestClankerDefaultNotices_LinkedIssueNoPublicOrigin keeps the
+// contributor-page drop rule on the linked-issue wording: the line that
+// carries the placeholder goes whole, the rest of the notice stays.
+func TestClankerDefaultNotices_LinkedIssueNoPublicOrigin(t *testing.T) {
+	p := config.ClankerPolicy{Action: config.ClankerActionClose}
+	got := clankerCloseNotice(p, []int{9})
+	if strings.Contains(got, "{contribute_url}") || strings.Contains(got, "Start on") || strings.Contains(got, "you may not be given this one") {
+		t.Errorf("the contributor page line must be dropped when no public origin is known:\n%s", got)
+	}
+	if !strings.Contains(got, "This PR is for an existing issue (#9)") {
+		t.Errorf("the linked-issue opening must stay:\n%s", got)
+	}
+	if !strings.Contains(got, "[contributor relay setup]") {
+		t.Errorf("the relay setup link must stay:\n%s", got)
+	}
+}
+
+// TestRenderClankerNoticePreview_LinkedCases pins what the dashboard preview
+// renders for both cases the built-in wording splits on.
+func TestRenderClankerNoticePreview_LinkedCases(t *testing.T) {
+	linked := RenderClankerNoticePreview(config.ClankerActionClose, "", []int{123}, "", clankerTestContributeURL)
+	if !strings.Contains(linked, "This PR is for an existing issue (#123), so there is no need to open a new one.") {
+		t.Errorf("preview with a linked issue lacks the shared-pool wording:\n%s", linked)
+	}
+	if strings.Contains(linked, "submit the problem or idea as an issue") {
+		t.Errorf("preview with a linked issue must not ask for an issue:\n%s", linked)
+	}
+	unlinked := RenderClankerNoticePreview(config.ClankerActionClose, "", nil, "", clankerTestContributeURL)
+	if !strings.Contains(unlinked, "Please submit the problem or idea as an issue instead.") {
+		t.Errorf("preview with no linked issue must keep today's wording:\n%s", unlinked)
+	}
+	park := RenderClankerNoticePreview(config.ClankerActionPark, "", []int{123}, "", clankerTestContributeURL)
+	if !strings.Contains(park, "This PR is for an existing issue (#123)") || !strings.Contains(park, "parked with the `"+config.DefaultClankerRequestedLabel+"` label") {
+		t.Errorf("park preview with a linked issue must keep its parked sentence:\n%s", park)
 	}
 }
