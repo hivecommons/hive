@@ -28,7 +28,8 @@ func TestContainerEnvArgsForwardBearerTokenOnlyToLiteLLM(t *testing.T) {
 }
 
 // COPILOT_GITHUB_TOKEN is what lets a container reviewer sign in (#28687). Only
-// the copilot backend gets it, by name only; GH_TOKEN never rides along.
+// the copilot backend gets it, by name only; GH_TOKEN rides along too, and the
+// review sandbox is what removes it.
 func TestContainerEnvArgsForwardCopilotTokenOnlyToCopilot(t *testing.T) {
 	for backend, want := range map[string]bool{"copilot": true, "claude": false, "litellm": false} {
 		t.Run(backend, func(t *testing.T) {
