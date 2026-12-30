@@ -46,6 +46,11 @@ func (s *Server) handleKick(w http.ResponseWriter, r *http.Request) {
 		s.kickIntend(name, kickTriggerDashboard, kickUser)
 		started, err := s.deps.AgentMgr.SendKickAsync(name, kickMsg)
 		s.kickRefusedOnError(name, kickTriggerDashboard, kickUser, err)
+		if started && err == nil {
+			// The kick reaches the hive's own agent only; a Clanker that runs
+			// the role takes its turn on its next ask (role_kick.go).
+			s.noteClankerKick(name)
+		}
 		return started, err
 	}
 

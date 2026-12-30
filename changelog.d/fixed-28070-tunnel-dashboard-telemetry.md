@@ -1,0 +1,1 @@
+- The hub now measures and traces requests for a tunnelled hive's dashboard (route `tunnel_dashboard`), and logs and counts the ones it refuses or cannot deliver (`hub.tunnel.failures`), so an operator can tell a broken tunnel path from an unused one; a client leaving mid-response is no longer counted as a hub 5xx ([#28070](https://github.com/hivecommons/hive/issues/28070)).

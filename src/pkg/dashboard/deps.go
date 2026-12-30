@@ -71,6 +71,11 @@ type Dependencies struct {
 	// the hub's list dropped moments ago still counts as an owner
 	// (hivecommons/hive#25018). Nil falls back to dashboard.authorized_users.
 	OwnerLogin func(login string) bool
+	// MergeLaneTrustsAuthor reports whether a merge lane trusts pull requests
+	// by author in repo, by the lanes' own rule
+	// (automerge.Engine.MergeLaneTrustsAuthor). It makes no GitHub call. Nil
+	// leaves the board the lanes' per-head notes only.
+	MergeLaneTrustsAuthor func(repo, author string) bool
 	// WorkflowStore serves the workflow-model library (hivecommons/hive#17620).
 	// Nil disables the /api/workflows endpoints.
 	WorkflowStore *wfstore.Store
@@ -157,8 +162,10 @@ type Dependencies struct {
 	// (dashboard.sessions.enabled). Nil keeps the feature unavailable.
 	Sessions SessionRuntime
 	// CruxRuntimeHealth reports the agent runtime's reachability for
-	// /api/health (hivecommons/hive#14138 stage 4). nil (in-process, or a
-	// test without a runtime) leaves the field out of the body.
+	// /api/health (hivecommons/hive#14138 stage 4) and, once an outage has
+	// outlived the readiness grace window, for /api/readyz
+	// (hivecommons/hive#28024). nil (in-process, or a test without a runtime)
+	// leaves the field out of the body and readiness unchanged.
 	CruxRuntimeHealth func() CruxRuntimeHealth
 	// MutationLedgerStats reports the mutation claim ledger's load for
 	// /api/health (hivecommons/hive#26208). nil, or a nil answer (the
@@ -188,8 +195,8 @@ type Dependencies struct {
 	// misreport the fault — what is broken is a capability, not the auth.
 	GHTokenScopes ghpkg.ScopeResult
 	// StageEngineStatus reports the ADR-0025 central stage engine's mode and
-	// counters for /api/status.stageEngine and the activity tracker's
-	// status strip. nil leaves the block out of /api/status.
+	// counters for /api/status.stageEngine. nil leaves the block out of
+	// /api/status.
 	StageEngineStatus func() stageengine.Status
 	// ReviewerAutoscaleStatus reports the reviewer-lane autoscaler
 	// (hivecommons/hive#14685) for /api/status.reviewerAutoscale. nil, or a
@@ -489,6 +496,12 @@ type Dependencies struct {
 	// repo is tried in the same spellings as IssueClaimed; a nil func means
 	// "no churn data" and disables the guard.
 	IssueChurn func(repo string, number int) (ghpkg.IssueChurn, bool)
+	// IsRFC reports an RFC issue by title and labels, and RFCTitles lists the
+	// RFC issues the hive watches by "owner/name#number"
+	// (hivecommons/hive#28299). With both nil the work flow chart offers no
+	// RFC filter.
+	IsRFC     func(title string, labels []string) bool
+	RFCTitles func() map[string]string
 	// IssueClaims is the worker-claim ledger (hivecommons/hive#8380): who is
 	// actively working an issue right now — a human session, a hub-kicked
 	// agent, a relay contributor, or an external author — ranked so a higher
@@ -550,6 +563,11 @@ type Dependencies struct {
 	// then plans from the patched snapshot without re-listing. Nil leaves
 	// the governor's snapshot to the reconcile pass.
 	ApplyWebhookItems func(snaps []ghpkg.WebhookItemSnapshot)
+	// WithNewerPRs returns the given listing with the pull requests webhook
+	// deliveries have re-read since (github.WithNewerPRs), so the review queue
+	// does not wait for the evaluation cycle to end. Nil serves the last
+	// cycle's listing.
+	WithNewerPRs func(last *ghpkg.ActionableResult) *ghpkg.ActionableResult
 	// WebhookDelivery receives every verified GitHub delivery for a managed
 	// repo after the PR caches applied it: the forgestate cache patches the
 	// named item and the automerge lanes schedule a pass for the affected

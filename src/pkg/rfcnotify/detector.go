@@ -545,3 +545,16 @@ func restoreFields(cur, old *issueRecord, k Kind) {
 		cur.Held, cur.Actionable, cur.ReadyAnnounced = old.Held, old.Actionable, old.ReadyAnnounced
 	}
 }
+
+// TrackedTitles is the title of each RFC issue in d's state by key
+// ("owner/repo#n"), without RFC pull requests and records older than their
+// titles.
+func (d *Detector) TrackedTitles() map[string]string {
+	out := map[string]string{}
+	for key, r := range d.state.Issues {
+		if r != nil && !r.PR && r.Title != "" {
+			out[key] = r.Title
+		}
+	}
+	return out
+}

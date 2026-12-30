@@ -151,13 +151,13 @@ func TestGroupMergeTrains(t *testing.T) {
 			overlap:    []string{"x.go"},
 		},
 		{
-			name: "the earliest seat leads; a member back from ejection re-enters at the back",
+			name: "the oldest leads, whoever took a seat first",
 			members: []mergeTrainMember{
 				seated(mtMember(1, "clean", t0, "x.go"), time.Time{}),
 				seated(mtMember(2, "clean", t0.Add(time.Minute), "x.go"), t0.Add(10*time.Minute)),
 				seated(mtMember(3, "clean", t0.Add(2*time.Minute), "x.go"), t0.Add(5*time.Minute)),
 			},
-			want:    [][]int{{3, 2, 1}},
+			want:    [][]int{{1, 2, 3}},
 			overlap: []string{"x.go"},
 		},
 		{
@@ -898,13 +898,11 @@ func TestMergeTrainHumanMergeNeverMember(t *testing.T) {
 	if plan := plan0(c2, prs); !plan.isFront(60) {
 		t.Fatal("another lane's verdict must not evict the member from this lane's train")
 	}
-	// A clean verdict re-admits the PR — at the back: #61 and #62 hold
-	// the earlier seats (hivecommons/hive#15825).
+	// A clean verdict re-admits the PR in its place: it is the oldest
+	// (hivecommons/hive#28277).
 	c.noteMergeTrainOutcome("self", "acme", "widget", 60, "sha60", "")
-	if plan := plan0(c, prs); !plan.isFront(61) || !plan.isSibling(60) {
-		t.Fatalf("a clean verdict re-admits the PR behind the seated members: %+v", plan.groups)
-	} else if g, _ := plan.group(60); g.Position(60) != 3 {
-		t.Fatalf("re-admitted PR position = %d, want 3 (the back)", g.Position(60))
+	if plan := plan0(c, prs); !plan.isFront(60) || !plan.isSibling(61) {
+		t.Fatalf("a clean verdict re-admits the oldest PR as the front: %+v", plan.groups)
 	}
 }
 

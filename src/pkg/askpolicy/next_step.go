@@ -237,6 +237,7 @@ const (
 	whyCoveredByPR    = "an open pull request covers it"
 	whyOwnOpenPR      = "the hive's own open pull request covers it: #"
 	whyOnOffer        = "it is on offer to workers"
+	whyDoneUnverified = "the hive is checking whether a merged pull request finished it"
 )
 
 // obstacle is what stands in the item's way and the steps that answer it, in
@@ -350,6 +351,8 @@ func (s Settings) obstacleOfIssue(f Facts) obstacle {
 		return obstacle{why: whyBlocked + on, steps: []StepKind{StepWait}}
 	case f.HasOpenPR:
 		return obstacle{why: whyCoveredByPR, steps: []StepKind{StepWait}}
+	case f.DoneUnverified:
+		return obstacle{why: whyDoneUnverified, steps: []StepKind{StepWait}}
 	case f.BranchPushedNoPR:
 		// Finished work to surface. Never an offer to close.
 		return obstacle{why: whyBranchNoPR, steps: []StepKind{StepOpenPRFromBranch, StepRedispatch}}
@@ -361,6 +364,9 @@ func (s Settings) obstacleOfIssue(f Facts) obstacle {
 		return obstacle{why: whyClaimLapsed, steps: []StepKind{StepReleaseClaim, StepRedispatch}}
 	case f.WorkerFailed:
 		return obstacle{why: whyWorkerFailed, steps: []StepKind{StepRedispatch}}
+	}
+	if why := strings.TrimSpace(f.NotOffered); why != "" {
+		return obstacle{why: why, steps: []StepKind{StepWait}}
 	}
 	return obstacle{why: whyOnOffer, steps: []StepKind{StepDispatch}}
 }

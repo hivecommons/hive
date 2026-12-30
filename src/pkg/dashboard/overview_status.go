@@ -156,6 +156,7 @@ func (s *Server) statusWithOverviewBands(status *StatusPayload, now time.Time) *
 		st := s.deps.StageEngineStatus()
 		out.StageEngine = &st
 	}
+	out.FixerAuthority = s.fixerAuthorityStatus()
 	if s.deps != nil && s.deps.ReviewerAutoscaleStatus != nil {
 		if st := s.deps.ReviewerAutoscaleStatus(); st.Enabled {
 			out.ReviewerAutoscale = &st

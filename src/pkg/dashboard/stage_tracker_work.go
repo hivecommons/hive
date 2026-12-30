@@ -53,6 +53,10 @@ type StageTrackerWork struct {
 	// that holds the item without moving it. Empty when nobody does.
 	Kind  string `json:"kind,omitempty"`
 	Login string `json:"login,omitempty"`
+	// Via tells apart the ways one login can hold an item: agent, worker,
+	// relay, session or person (stage_tracker_chevron_actor.go). Empty when
+	// the hive has no record of it.
+	Via string `json:"via,omitempty"`
 	// Since is when the worker took the item, when known.
 	Since *time.Time `json:"since,omitempty"`
 	// Idle is why Active is false: nobody, or no-push.
@@ -76,6 +80,12 @@ type StageTrackerWork struct {
 	// draft ready for review" (stage_tracker_waiting_for.go). Empty when
 	// nothing recorded names it.
 	WaitingFor string `json:"waiting_for,omitempty"`
+	// Next is what happens next on the row and when, as a sentence without
+	// its full stop: "the hive takes it over in 3h if nothing is pushed".
+	// Moving is why a pull request nobody holds is not idle: its checks or a
+	// review are running, or it was just pushed (stage_tracker_work_next.go).
+	Next   string `json:"next,omitempty"`
+	Moving string `json:"moving,omitempty"`
 	// Claim is, on a claimed issue with no pull request, what the holder has
 	// shown since taking it (stage_tracker_claim_progress.go).
 	Claim *StageTrackerClaimProgress `json:"claim,omitempty"`
@@ -87,8 +97,8 @@ type StageTrackerWork struct {
 
 // stageTrackerHolder is one candidate for the item's worker.
 type stageTrackerHolder struct {
-	kind, login string
-	since       time.Time
+	kind, login, via string
+	since            time.Time
 	// live is true when a heartbeat says the worker has this item now.
 	live bool
 	// listed is true when that heartbeat is only the live roster's entry.
@@ -106,7 +116,7 @@ func stageTrackerWorkOf(it StageTrackerItem, holders []stageTrackerHolder, now t
 	push := stageTrackerLatest(now, it.lastPushAt)
 	out := &StageTrackerWork{LastPushAt: timePtr(push), LastProgressAt: timePtr(progress)}
 	name := func(h stageTrackerHolder) *StageTrackerWork {
-		out.Kind, out.Login, out.Since = h.kind, h.login, timePtr(h.since)
+		out.Kind, out.Login, out.Via, out.Since = h.kind, h.login, h.via, timePtr(h.since)
 		out.heartbeat, out.listed = h.live && !h.listed, h.live && h.listed
 		return out
 	}
@@ -124,7 +134,7 @@ func stageTrackerWorkOf(it StageTrackerItem, holders []stageTrackerHolder, now t
 	}
 	if stageTrackerPersonPushed(it) && !push.IsZero() && now.Sub(push) <= stageTrackerPersonPushFresh {
 		out.Active = true
-		return name(stageTrackerHolder{kind: workKindPerson, login: strings.TrimSpace(it.Author), since: push})
+		return name(stageTrackerHolder{kind: workKindPerson, via: actorViaPerson, login: strings.TrimSpace(it.Author), since: push})
 	}
 	out.Idle = workIdleNobody
 	return out
@@ -171,12 +181,12 @@ func (s *Server) stageTrackerHoldersOf(it StageTrackerItem, status *StatusPayloa
 		}
 	}
 	var out []stageTrackerHolder
-	add := func(kind, login string, since *time.Time, live bool) {
+	add := func(kind, via, login string, since *time.Time, live bool) {
 		login = strings.TrimSpace(login)
 		if login == "" || slices.ContainsFunc(out, func(h stageTrackerHolder) bool { return strings.EqualFold(h.login, login) }) {
 			return
 		}
-		h := stageTrackerHolder{kind: kind, login: login, live: live}
+		h := stageTrackerHolder{kind: kind, via: via, login: login, live: live}
 		if since != nil {
 			h.since = *since
 		}
@@ -186,17 +196,17 @@ func (s *Server) stageTrackerHoldersOf(it StageTrackerItem, status *StatusPayloa
 	for _, n := range numbers {
 		if h := s.stageTrackerLiveHolderOn(it.Repo, n, status); h != nil && !reviews(h.Role) && !reviews(h.Kind) {
 			before := len(out)
-			add(workKindClanker, h.Login, h.Since, true)
+			add(workKindClanker, s.stageTrackerLiveHolderVia(h), h.Login, h.Since, true)
 			if len(out) > before {
 				out[before].listed = h.Source == stageTrackerLiveHolderRosterSource
 			}
 		}
 		if w, ok := stageTrackerWorkerOn(workers, it.Repo, n); ok && !reviews(w.Agent) {
-			add(workKindHive, w.Agent, timePtr(w.At), true)
+			add(workKindHive, actorViaAgent, w.Agent, timePtr(w.At), true)
 		}
 	}
 	if r := it.Rework; r != nil && r.State == reworkStateInProgress {
-		add(workKindClanker, r.Actor, r.Since, false)
+		add(workKindClanker, "", r.Actor, r.Since, false)
 	}
 	for _, n := range numbers {
 		c := s.stageTrackerLedgerClaim(it.Repo, n)
@@ -213,7 +223,7 @@ func (s *Server) stageTrackerHoldersOf(it StageTrackerItem, status *StatusPayloa
 		// Only an agent's holder is a role word; a contributor's or a person's
 		// is their login, whatever it spells.
 		if kind != workKindHive || !reviews(c.Holder) {
-			add(kind, c.Holder, timePtr(c.ClaimedAt), false)
+			add(kind, stageTrackerClaimVia(c.Kind), c.Holder, timePtr(c.ClaimedAt), false)
 		}
 	}
 	// A claim only GitHub knows (a comment, an assignee) still names a holder,
@@ -221,7 +231,7 @@ func (s *Server) stageTrackerHoldersOf(it StageTrackerItem, status *StatusPayloa
 	if c := it.Claimant; c != nil && stageTrackerIssueWithoutPR(it) {
 		kind := map[string]string{claimantKindHiveAgent: workKindHive, claimantKindClanker: workKindClanker}[c.Kind]
 		if kind != workKindHive || !reviews(c.Agent) {
-			add(nonEmpty(kind, workKindPerson), nonEmpty(c.Login, c.Agent), c.Since, false)
+			add(nonEmpty(kind, workKindPerson), stageTrackerClaimantActorKind(c), nonEmpty(c.Login, c.Agent), c.Since, false)
 		}
 	}
 	return out

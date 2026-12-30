@@ -50,6 +50,11 @@ type delegatedDecisionPlan struct {
 	// Why is the one plain reason: "Author @Karibhou is untrusted and
 	// their clanker is offline."
 	Why string `json:"why,omitempty"`
+	// Question is what the item asks, whole; Choices is every way to answer
+	// it, the one the hive recommends marked, with its evidence
+	// (delegated_plan_choices.go).
+	Question string                `json:"question,omitempty"`
+	Choices  []delegatedPlanChoice `json:"choices,omitempty"`
 	// Cannot: the hive cannot take this step, so Summary is what the owner
 	// must do and OwnerAction is the button that does it. The dialog then
 	// offers no "Let hive do that", which would change nothing.
@@ -194,8 +199,9 @@ func (s *Server) handleRepoItemDecideDelegatedPlan(w http.ResponseWriter, r *htt
 			plan, attempts, err := s.planDelegatedDecisionWithRetry(gctx, repoFull, number, itemType, mergerRole, body)
 			// A plan that left a signal unread is good for this answer only:
 			// the next request reads it again. So is one a decision
-			// overtook while it was being read.
-			if err == nil && len(plan.unread) == 0 {
+			// overtook while it was being read, and one of a head still
+			// being checked: the board fingerprint does not see a review end.
+			if err == nil && len(plan.unread) == 0 && plan.Rule != delegatedecision.RuleMidFlight {
 				s.delegatedJobs.plans.keep(repoFull, number, epoch, key, board, plan, time.Now())
 			}
 			if err != nil {
@@ -515,7 +521,14 @@ func (s *Server) delegatedPlanFromInput(ctx context.Context, in delegatedecision
 	// The dialog's button is the confirmation: preview what it will do.
 	in.OwnerConfirmed = true
 	plan := &delegatedDecisionPlan{Repo: repoFull, Number: number, Type: itemType, Title: strings.TrimSpace(in.Title), Saw: in.Facts(), unread: unread}
+	// The guard decideDelegatedOne applies first: the preview must not
+	// promise an approval the decision will refuse (hivecommons/hive#28091).
+	if mf := s.delegatedMidFlight(repoFull, number, in); mf != nil {
+		delegatedPlanMidFlight(plan, mf)
+		return plan
+	}
 	if s.nextStepPlan(ctx, plan, in, comments) {
+		s.delegatedPlanChoose(plan, in, delegatedecision.Decision{})
 		return plan
 	}
 	if in.Kind == delegatedecision.KindIssue {
@@ -565,7 +578,11 @@ func (s *Server) delegatedPlanFromInput(ctx context.Context, in delegatedecision
 	plan.Ladder, plan.WhyNot = d.Ladder, d.Ladder.WhyNot()
 	plan.MergeableAsIs = delegatedPlanMergeableAsIs(in, d)
 	if plan.Alternatives == nil {
-		plan.Alternatives = delegatedPlanAlternatives(in, d, mergerRole)
+		var authorLabels config.AuthorLabelsConfig
+		if s.deps.Config != nil {
+			authorLabels = s.deps.Config.Governor.Labels.Author
+		}
+		plan.Alternatives = delegatedPlanAlternatives(in, d, mergerRole, authorLabels)
 	}
 	delegatedPlanGateSentinel(plan, in, d)
 	s.delegatedPlanOwnerStep(plan, in, d)
@@ -583,6 +600,7 @@ func (s *Server) delegatedPlanFromInput(ctx context.Context, in delegatedecision
 		kept = append(kept, alt)
 	}
 	plan.Alternatives = kept
+	s.delegatedPlanChoose(plan, in, d)
 	return plan
 }
 
@@ -682,6 +700,16 @@ func delegatedPlanWordingWith(in delegatedecision.Input, d delegatedecision.Deci
 		// (hivecommons/hive#15722).
 		return "Have hive's fixer " + delegatedPlanInstruction(in, delegatedecision.Decision{}) + " on " + ref + "; no action needed from you.",
 			[]string{"Hive records that instruction on " + ref + " for its fixer — the hive owns this branch now, not the contributor.", "The fixer pushes; the row updates when the swarm re-reviews."}
+	case d.Verdict == delegatedecision.VerdictDirection && d.Rule == delegatedecision.RuleTrustedAuthorChangeRequest:
+		// Rule 3 (hivecommons/hive#27736): the asker and the person a note
+		// would go to are never the same person. A change request on a
+		// trusted author's own pull request is posted by the hive itself,
+		// never addressed to its author — the owner reading this dialog.
+		return "Post the change request itself on " + ref + " — " + delegatedPlanPlain(d.Text) + ".",
+			[]string{
+				"Hive posts the change request on " + ref + " and records the direction for the author's own agent to carry; nobody is asked to approve a note to themselves.",
+				"If nothing carries it, the takeover clock takes the work over.",
+			}
 	case d.Verdict == delegatedecision.VerdictDirection:
 		return "Send " + ref + " back to its author with one instruction: " + delegatedPlanInstruction(in, d) + ".",
 			[]string{"Hive posts that instruction on " + ref + ".", "The author pushes a fix; the row updates when it lands."}
@@ -695,7 +723,11 @@ func delegatedPlanWordingWith(in delegatedecision.Input, d delegatedecision.Deci
 			// text the recommendation came from (hivecommons/hive#26502):
 			// the preview says so instead of following the older text.
 			return fmt.Sprintf("Leave the choice to you: %s.", delegatedPlanPlain(conflict)),
-				[]string{"Nothing changes; " + ref + " stays waiting for you.", "Read the later comment named above before choosing; the recommendation in the park text is the older one.", "Use Give direction to name the option the hive should build."}
+				[]string{"Nothing changes; " + ref + " stays waiting for you.", "Read the comment named above before choosing; it differs from the recommendation the hive would have followed.", "Use Give direction to name the option the hive should build."}
+		}
+		if len(delegatedecision.UnreadOptions(in.Options)) > 0 {
+			return "Leave the choice to you: " + delegatedPlanPlain(d.Rationale) + ".",
+				[]string{"Nothing changes; " + ref + " stays waiting for you.", "Read what each option proposes, then use Give direction to name the one the hive should build."}
 		}
 		return fmt.Sprintf("Leave the choice to you: %s asks a person to choose between %d options (%s) and recommends none.", ref, len(in.Options), strings.Join(labels, ", ")),
 			[]string{"Nothing changes; " + ref + " stays waiting for you.", "Use Give direction to name the option the hive should build."}
@@ -881,13 +913,13 @@ func delegatedPlanMergeableAsIs(in delegatedecision.Input, d delegatedecision.De
 // delegatedPlanAlternatives are the other buttons: approve and let hive
 // merge (queue-merge, the lead, for a merger), merge now as maintainer,
 // send back, close as superseded.
-func delegatedPlanAlternatives(in delegatedecision.Input, d delegatedecision.Decision, mergerRole bool) []StageTrackerDecisionOption {
+func delegatedPlanAlternatives(in delegatedecision.Input, d delegatedecision.Decision, mergerRole bool, authorLabels config.AuthorLabelsConfig) []StageTrackerDecisionOption {
 	if in.Kind != delegatedecision.KindPR {
 		return []StageTrackerDecisionOption{
 			decisionOption(decisionActionDirection, "Give direction", true, ""),
 		}
 	}
-	opts := delegatedHumanMergeOptions(in, in.Number, mergerRole)
+	opts := delegatedHumanMergeOptions(in, in.Number, mergerRole, authorLabels)
 	if d.Verdict == delegatedecision.VerdictApprove {
 		// The hive would approve anyway, so "Approve and let hive merge" is
 		// the primary button under another name; merge-now is the one

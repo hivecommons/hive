@@ -514,7 +514,7 @@ func TestDelegatedDecisionStuckReportsNoEffect(t *testing.T) {
 		t.Fatalf("why = %q", res.Why)
 	}
 	labels := optionLabels(res.Options)
-	for _, want := range []string{"Merge PR…", "Re-run decision", "Close as superseded", "Leave a changes-requested review on GitHub"} {
+	for _, want := range []string{"Merge PR…", "Re-run decision", "Close as superseded", "Push the change yourself if the pull request is yours, else leave a changes-requested review"} {
 		if !strings.Contains(strings.Join(labels, "|"), want) || !strings.Contains(res.Next, want) {
 			t.Fatalf("options %v / next %q missing %q", labels, res.Next, want)
 		}
@@ -1260,6 +1260,8 @@ func TestDelegatedStuckSendBackNeedsACarrier(t *testing.T) {
 		{"clanker PR", delegatedecision.Input{Kind: delegatedecision.KindPR, Labels: []string{"author/clanker"}}, true, "Send back for a new commit"},
 		{"hive-labelled PR", delegatedecision.Input{Kind: delegatedecision.KindPR, Labels: []string{"author/hive"}}, true, "Send back for a new commit"},
 		{"human-labelled PR", delegatedecision.Input{Kind: delegatedecision.KindPR, Labels: []string{"author/human"}}, false, "Send back for a new commit"},
+		{"registry-verified clanker PR", delegatedecision.Input{Kind: delegatedecision.KindPR, VerifiedRelayAuthor: true}, true, "Send back for a new commit"},
+		{"registry-verified but human-labelled PR", delegatedecision.Input{Kind: delegatedecision.KindPR, VerifiedRelayAuthor: true, Labels: []string{"author/human"}}, false, "Send back for a new commit"},
 		{"issue", delegatedecision.Input{Kind: delegatedecision.KindIssue}, true, "Give direction"},
 	}
 	for _, tc := range cases {

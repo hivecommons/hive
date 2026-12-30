@@ -10,7 +10,7 @@ import (
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
-// "PR in progress" always says why, bright (a worker on it) or dimmed, in every
+// "PR in progress" always says why, in every
 // mode of the one rule.
 func TestPRInProgressAlwaysSaysWhy(t *testing.T) {
 	pr := func(edit func(*StageTrackerItem)) StageTrackerItem {
@@ -92,5 +92,56 @@ func TestAnIssueSaysItsPullRequestsWord(t *testing.T) {
 	stageTrackerSettlePRWords(items)
 	if got := items[0].Simple; got.Word != simpleFactConflicts || got.Owed != "It conflicts with v6." {
 		t.Fatalf("the issue reads %q, %q", got.Word, got.Owed)
+	}
+}
+
+// A head no worker is offered says "stuck" with the report as its reason, on its
+// own row and on its issue's (hivecommons/hive#27998).
+func TestAPullRequestNobodyIsOfferedSaysStuck(t *testing.T) {
+	const finding = "CI is red on this head (unit). A worker found nothing it could change here: it needs a re-run."
+	row := func(edit func(*StageTrackerItem)) []StageTrackerItem {
+		pr := StageTrackerItem{Repo: "acme/api", Number: 7, Kind: "pr", BaseRef: "v6", workerFinding: finding,
+			Simple: &StageTrackerSimple{Stage: simpleStagePR, Fact: simpleFactStuck, stuckOn: simpleFactRed}}
+		edit(&pr)
+		return []StageTrackerItem{{Repo: "acme/api", Number: 5, Kind: "issue", Simple: &StageTrackerSimple{Stage: simpleStagePR, Fact: simpleFactFixOwed, PR: 7}}, pr}
+	}
+	for _, tc := range []struct {
+		name, word string
+		edit       func(*StageTrackerItem)
+	}{
+		{"nobody is offered it", simpleWordStuck, func(*StageTrackerItem) {}},
+		{"a worker is on it", simpleWordFixing, func(it *StageTrackerItem) { it.Work = &StageTrackerWork{Active: true} }},
+		{"a draft stays its author's", simpleFactDraft, func(it *StageTrackerItem) { it.Modifiers = []string{modDraft} }},
+		{"workers are offered it", simpleFactFixOwed, func(it *StageTrackerItem) { it.workerFinding = "" }},
+	} {
+		items := row(tc.edit)
+		stageTrackerSettlePRWords(items)
+		for _, it := range items {
+			if it.Simple.Word != tc.word {
+				t.Errorf("%s: the %s reads %q, want %q", tc.name, it.Kind, it.Simple.Word, tc.word)
+			}
+			if tc.word == simpleWordStuck && it.Simple.Owed != finding {
+				t.Errorf("%s: the %s's reason is %q, want the report", tc.name, it.Kind, it.Simple.Owed)
+			}
+		}
+	}
+}
+
+// A draft's CI state is always unknown, which is not a check in progress. hivecommons/hive#27894's row had the fact "not started".
+func TestADraftNeverReadsChecking(t *testing.T) {
+	for _, fact := range []string{simpleFactDraft, simpleFactNotStarted} {
+		checking := func() *StageTrackerOutcome { return &StageTrackerOutcome{Checking: true} }
+		items := []StageTrackerItem{
+			{Repo: "acme/api", Number: 5, Kind: "issue", Simple: &StageTrackerSimple{Stage: simpleStagePR, Fact: fact, PR: 7, Outcome: checking()}},
+			{Repo: "acme/api", Number: 7, Kind: "pr", Modifiers: []string{modDraft}, Simple: &StageTrackerSimple{Stage: simpleStagePR, Fact: fact, Outcome: checking()}},
+			{Repo: "acme/api", Number: 8, Kind: "pr", Simple: &StageTrackerSimple{Stage: simpleStagePR, Fact: simpleFactNotStarted, Outcome: checking()}},
+		}
+		stageTrackerSettlePRWords(items)
+		if items[0].Simple.Outcome.Checking || items[1].Simple.Outcome.Checking {
+			t.Errorf("fact %q: a draft reads checking (issue %v, pull request %v)", fact, items[0].Simple.Outcome.Checking, items[1].Simple.Outcome.Checking)
+		}
+		if !items[2].Simple.Outcome.Checking {
+			t.Errorf("fact %q: a pull request that is no draft lost its checking", fact)
+		}
 	}
 }

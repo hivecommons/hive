@@ -58,8 +58,10 @@ const CHROME_CANDIDATES = [
 const DEBUG_PORT = 9235;
 // Where the dashboard keeps "the place a reload returns to", per tab.
 const RELOAD_PLACE_KEYS = ['hive.tracker.place', 'hive.dashboard.place'];
-// One section at a time (#27845): the stored setting, and what it keeps.
-const ONE_SECTION_ON = { 'hive.dashboard.oneSection': JSON.stringify({ v: 1, on: true }) };
+// One section at a time (#27845) is what a browser with no choice stored gets
+// (#27995). The other checks here measure the long page, so they choose it.
+const ONE_SECTION_KEY = 'hive.dashboard.oneSection';
+const LONG_PAGE = JSON.stringify({ v: 1, on: false });
 const ONE_SECTION_KEPT = ['hive.dashboard.oneSectionPlaces', 'hive.dashboard.oneSectionLast'];
 const STARTUP_RETRIES = 80;
 const STARTUP_DELAY_MS = 250;
@@ -358,6 +360,10 @@ async function main() {
       if (result.result.exceptionDetails) throw new Error(result.result.exceptionDetails.exception?.description || 'evaluate failed');
       return result.result.result.value;
     };
+    const chooseLongPage = () => send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `try { localStorage.setItem(${JSON.stringify(ONE_SECTION_KEY)}, ${JSON.stringify(LONG_PAGE)}); } catch (_) {}`,
+    });
+    let longPage = await chooseLongPage();
     const renderReady = () => evaluate('(' + waitForDashboardPaint.toString() + ')({ dedicatedPreview: true })');
     const screenshot = async (file, viewportOnly = false) => {
       const readiness = await renderReady();
@@ -674,11 +680,12 @@ async function main() {
       console.log(`labels-dialog ${vp.name}: ${result.failures.length} failure(s)`);
     }
 
-    // The one-section layout, at every viewport above: the same page loaded
-    // with the setting on. Everything before and after this block runs with
-    // it off, which is the default.
+    // The one-section layout, at every viewport above: the same page in
+    // a browser that chose nothing. Everything before and after this block
+    // runs on the long page.
+    await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: longPage.result.identifier });
     const setting = await send('Page.addScriptToEvaluateOnNewDocument', {
-      source: `try { for (const key of ${JSON.stringify(ONE_SECTION_KEPT)}) localStorage.removeItem(key); for (const [key, value] of Object.entries(${JSON.stringify(ONE_SECTION_ON)})) localStorage.setItem(key, value); } catch (_) {}`,
+      source: `try { for (const key of ${JSON.stringify([ONE_SECTION_KEY, ...ONE_SECTION_KEPT])}) localStorage.removeItem(key); } catch (_) {}`,
     });
     for (const vp of viewports) {
       const landscape = vp.width > vp.height;
@@ -703,7 +710,8 @@ async function main() {
       console.log(`one-section ${vp.name}: ${result.failures.length} failure(s)`);
     }
     await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: setting.result.identifier });
-    await evaluate(`for (const key of ${JSON.stringify([...Object.keys(ONE_SECTION_ON), ...ONE_SECTION_KEPT])}) localStorage.removeItem(key); true`);
+    await evaluate(`for (const key of ${JSON.stringify(ONE_SECTION_KEPT)}) localStorage.removeItem(key); true`);
+    longPage = await chooseLongPage();
 
     // Top-bar chip overlap (#20787): no chip may cover another, and the
     // center group's chips must never be cut short, at any desktop width.

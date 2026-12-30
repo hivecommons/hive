@@ -327,7 +327,11 @@ func forgePRAdvancement(verdicts review.Artifact, verdictsKnown bool, pr github.
 // one in its place. The write-back gate's refusal comes back as a
 // suppressed outcome, not an error. Failures are logged, not swallowed: a
 // persistent one (missing forge credentials, an adapter that cannot
-// label) must be distinguishable from no work to do.
+// label) must be distinguishable from no work to do. A change request the
+// fresh read reports as closed or merged joins the quiet cases — there is
+// no open ladder to place it on, and the next enumeration no longer lists
+// it — so it is skipped, not warned about on every cycle the snapshot
+// still carries it (hivecommons/hive#28032).
 func forgePRStageEnforce(ctx context.Context, writer stageengine.StageWriter, cfg *config.Config, pr github.PullRequest, stage stagelabels.Stage, logger *slog.Logger) int {
 	owner, name, ok := strings.Cut(pr.Repo, "/")
 	if !ok {
@@ -340,6 +344,11 @@ func forgePRStageEnforce(ctx context.Context, writer stageengine.StageWriter, cf
 	want := stagelabels.Desired{Stage: stage, Role: stagelabels.RoleOf(pr.Labels), Stalled: slices.Contains(pr.Labels, stagelabels.StalledLabel)}
 	out, err := writer.Apply(ctx, ref, pr.Labels, want)
 	if err != nil {
+		if errors.Is(err, forge.ErrChangeRequestNotOpen) {
+			logger.Debug("forge PR stages: change request no longer open; nothing to stage",
+				"repo", pr.Repo, "number", pr.Number, "error", err)
+			return 0
+		}
 		logger.Warn("forge PR stages: label not applied", "repo", pr.Repo, "number", pr.Number, "error", err)
 		return 0
 	}

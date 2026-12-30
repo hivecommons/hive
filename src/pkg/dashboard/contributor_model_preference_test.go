@@ -224,3 +224,38 @@ func TestModelPreferenceWaitsOneBoundAfterATurn(t *testing.T) {
 		t.Fatalf("alice's verdict after one bound = %+v, want the item offered to her", v)
 	}
 }
+
+// With the round-robin off, an item kept for a preferred worker goes to an
+// equally preferred worker of another contributor that asks, while a less
+// preferred one still waits (#28223).
+func TestModelPreferenceKeptItemOpenToEqualRankWhenPreferenceOnly(t *testing.T) {
+	for _, preferenceOnly := range []bool{true, false} {
+		r := newContributorRotation("")
+		now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+		ask := func(login string, rank int) {
+			r.Ask(rotationAsk{Role: rotationTestRole, Worker: login + "-w1", Login: login, Rank: rank}, now)
+		}
+		decide := func(login string, rank int) rotationVerdict {
+			cfg := rotationTestSettings
+			cfg.AskerRank = rank
+			cfg.PreferenceOnly = preferenceOnly
+			return r.Decide(rotationTestRole, login, rotationTestIssue(1), cfg, now)
+		}
+		ask("bob", 0)
+		ask("carol", 0)
+		ask("alice", 2)
+		if v := decide("alice", 2); !v.Withheld || v.For != "bob" {
+			t.Fatalf("preferenceOnly=%t: setup: alice's verdict = %+v, want the item kept for bob", preferenceOnly, v)
+		}
+		v := decide("carol", 0)
+		if preferenceOnly && v.Withheld {
+			t.Fatalf("carol's verdict = %+v, want the item offered to an equally preferred worker", v)
+		}
+		if !preferenceOnly && (!v.Withheld || v.For != "bob") {
+			t.Fatalf("carol's verdict = %+v with the round-robin on, want the item kept for bob's turn", v)
+		}
+		if v := decide("alice", 2); !v.Withheld {
+			t.Fatalf("preferenceOnly=%t: alice's verdict = %+v, want the less preferred worker to wait", preferenceOnly, v)
+		}
+	}
+}

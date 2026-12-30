@@ -7,6 +7,7 @@ dashboard.onboarding.reclaim_deadline # provisioner-stamped (HIVE_PROVISIONED_AT
 dashboard.skins.lock_layout # Layouts tab disables per-device picks when set; no control to set it yet (#23021 follow-up)
 dashboard.skins.marketplace_url # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
 dashboard.skins.report_usage # TODO #23011 (Settings -> Skins tab, RFC #22969 UI wave)
+contribute.hive_pr_rewrite_logins[] # who may rewrite commit messages on a hive pull request; edited in hive.yaml, no Settings control (#28004)
 agent_sandbox.job.admission_policy # TODO #27248 (Job admission policy check; edited in hive.yaml, Settings control pending)
 agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].key # TODO #18809
 agent_sandbox.job.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[].preference.matchExpressions[].operator # TODO #18809
@@ -233,6 +234,7 @@ auto_merge.decision_gate.paths[] # credential-path PRs wait for a person's decis
 auto_merge.decision_gate.sentinel # sentinel-flagged PRs wait for a person's decision; yaml-only
 auto_merge.fork_prs.ok_to_test.app_own # the App's own fork PRs get ok-to-test too (#24266); yaml-only
 auto_merge.ci_rerun.before_asking # the hive takes a step it may take itself instead of asking the owner; on by default, set in hive.yaml, PUT /api/config/auto-merge (ci_rerun_before_asking) or the admin MCP; Settings toggle pending
+auto_merge.ci_rerun.request_workflow # the hive asks the repository's ci-rerun-request.yml workflow for a CI re-run its App is refused; on by default, set in hive.yaml, PUT /api/config/auto-merge (ci_rerun_request_workflow) or the admin MCP, no Settings control yet (#27894)
 auto_merge.branch_updates.max_per_repo_per_sweep # branch updates per lane, repository and sweep (#26219); yaml-only
 auto_merge.merge_train.front_green_within # how long a merge-train front may hold the refresh slot without merging (#26258); yaml-only
 auto_merge.merge_train.front_max_passes # unrelated pull requests that may merge past a green merge-train front in a row (#26258); yaml-only
@@ -296,6 +298,10 @@ dashboard.kick_failure_threshold # deep-health tuning knob, no Settings control 
 dashboard.matrix.enabled # experimental default-off Matrix block; gates the header tab via /api/status, no Settings control (#15862, #16042)
 dashboard.matrix.exclude_paths[] # experimental default-off Matrix block; nothing reads it yet (#15862)
 dashboard.matrix.repos[] # experimental default-off Matrix block; nothing reads it yet (#15862)
+dashboard.work_flow.cache_ttl_s # how long the Throughput chart is served before it is recomputed; tuning knob, no Settings control (#28087)
+dashboard.work_flow.feeds[] # addresses of other tools' flow charts, read hourly; set by the owner in hive.yaml, no Settings control (#28383)
+dashboard.work_flow.stage_history_days # how long every stage change is kept for the Throughput charts; retention knob, no Settings control (#28364)
+dashboard.work_flow.windows_h[] # the windows the Throughput chart offers; the card itself has the picker, no Settings control (#28087)
 dashboard.sessions.workspace_repo # Sessions workspace repo; hive.yaml/env only, Settings control pending
 data.janitor.agent_node_modules_retention_h # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
 data.janitor.cache_retention_days # data janitor knob set in hive.yaml (docs/data-janitor.md); Settings control TODO #20927
@@ -842,7 +848,6 @@ forgestate.freshness_bound_s # yaml-only until readers migrate (#13373)
 forgestate.reconcile_interval_s # yaml-only until readers migrate (#13373)
 forgestate.search_budget # yaml-only until readers migrate (#13373)
 scanner.skip_issues_with_open_pr # open-PR dispatch guard (#14799); yaml-only
-scanner.act_on_dedupe_findings # dedupe-action sweep opt-in (#26376); yaml-only
 search.enabled # portfolio search indexer (#14635); yaml-only
 search.health.security_doc_max_age # repo health score (#14638); yaml-only
 search.health.stale_after # repo health score (#14638); yaml-only

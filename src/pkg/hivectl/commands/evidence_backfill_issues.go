@@ -79,7 +79,7 @@ func issueWeeks(issues []backfillIssue, since, until time.Time, agents []string)
 		if !issue.CreatedAt.Before(since) && issue.CreatedAt.Before(until) {
 			pr := backfillPR{Body: issue.Body}
 			pr.User = issue.User
-			author, _ := backfillAuthor(pr, agents)
+			author, _ := backfillAuthor("", pr, agents, nil)
 			week := weeks[issueWeekKey(issue.CreatedAt)]
 			week.Opened[author.Kind]++
 			week.Events = append(week.Events, evidence.IssueEvent{At: issue.CreatedAt, Action: evidence.IssueActionOpened, Kind: author.Kind})

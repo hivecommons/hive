@@ -113,7 +113,7 @@
     .oc-tree-children { padding-left: var(--sp-2); }
     .oc-tree-children.collapsed { display: none; }
     .oc-nav-item .oc-agent-dot {
-      width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+      width: var(--oc-nav-dot-w); height: var(--oc-nav-dot-w); border-radius: 50%; flex-shrink: 0;
     }
     .oc-agent-dot.running { background: var(--status-ok); animation: oc-pulse 1.5s ease-in-out infinite; }
     .oc-agent-dot.idle { background: var(--status-ok); }

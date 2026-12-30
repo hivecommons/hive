@@ -44,7 +44,7 @@ SCALING FORMULA (every knob is env-configurable, see clanker-autoscaler-config):
                 worker can claim now. Created from the reviewer Deployment
                 template when absent, with ADJUDICATOR_FARM_ROLE as its role.
 
-  busy is the role's roster rows on /api/status that hold at least one item -
+  busy is the role's roster rows on /api/status that hold at least one active item -
   the same figure the utilisation gate counts. An item in flight is withheld
   from the lane, so a lane-only want shrinks the pool under the work it is
   doing (#26731: 28 items in the scanner lane, 3 on offer, 20+ claims held,
@@ -86,14 +86,18 @@ with it, in this order.
   malformed one) skips the round.
 
 2. UTILISATION (roles in UTILISATION_ROLES, from the /api/status roster):
-  busy = roster rows of the role that hold at least one item, across every
+  busy = roster rows of the role that hold at least one active item, across every
   transport; total = all roster rows of the role (rows the hub would refuse
   are left out).
   * no scale-up while busy/total < UTIL_SCALE_UP_MIN_BUSY_FRACTION: idle
-    workers exist, so more workers would not move more work;
+    workers exist, so more workers would not move more work. Up to
+    UTIL_SCALE_UP_IDLE_SLACK idle workers never block it: in a pool of a few,
+    one worker between two polls is already below the fraction;
   * when busy/total < UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION the target becomes
     ceil(current x busy/total / UTIL_TARGET_BUSY_FRACTION) if that is lower,
     and the normal down-streak and down-cooldown apply before it is acted on;
+  * scale-down keeps at least the busy count, up to the current size and
+    the role ceiling, even when the roster includes workers outside the pool;
   * a role with no roster rows has unknown utilisation and is not gated.
 
 3. BOUNDED STEPS:
@@ -109,6 +113,12 @@ with it, in this order.
     the count.
   * a round whose board read fails is skipped ENTIRELY: replicas and the
     producer cap are left exactly as they were, and the failure is logged
+
+LIVENESS:
+  the loop touches a heartbeat file after every finished request.
+  `autoscaler.py --liveness` (the Deployment's livenessProbe) fails when it is
+  older than max(3 x POLL_INTERVAL_SECONDS, 270 s), so a hung loop is
+  restarted.
 
 SINGLE OWNER:
   a Deployment has exactly one scaler. Every round the autoscaler lists the
@@ -145,6 +155,7 @@ import urllib.error
 import urllib.request
 from collections import Counter
 from datetime import datetime
+from pathlib import Path
 
 
 def env_int(name, default):
@@ -159,6 +170,14 @@ HIVE_URL = os.environ.get("HIVE_URL", "").rstrip("/")
 TOKEN = os.environ.get("HIVE_REVIEWER_TOKEN", "").strip()
 POLL = env_int("POLL_INTERVAL_SECONDS", 90)
 ROLES = [r.strip() for r in os.environ.get("ROLES", "scanner,reviewer,adjudicator").split(",") if r.strip()]
+
+# Deadman (#28189): a round that raises is logged, but one that hangs (DNS
+# resolution is outside every urlopen timeout) leaves the process alive and
+# silent. Every finished request touches this file, so a slow round is not
+# mistaken for a hung one; the floor covers one slow request on a short poll.
+HEARTBEAT_FILE = "/tmp/autoscaler-heartbeat"
+HEARTBEAT_POLLS = 3
+HEARTBEAT_FLOOR_SECONDS = 270
 
 COOLDOWN_UP = env_int("COOLDOWN_UP_SECONDS", 180)
 COOLDOWN_DOWN = env_int("COOLDOWN_DOWN_SECONDS", 600)
@@ -210,6 +229,7 @@ PERCENT = 100
 UTILISATION_ROLES = frozenset(
     r.strip() for r in os.environ.get("UTILISATION_ROLES", "scanner,reviewer").split(",") if r.strip())
 UTIL_SCALE_UP_MIN_BUSY_FRACTION = env_float("UTIL_SCALE_UP_MIN_BUSY_FRACTION", 0.85)
+UTIL_SCALE_UP_IDLE_SLACK = env_int("UTIL_SCALE_UP_IDLE_SLACK", 1)
 UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION = env_float("UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION", 0.5)
 UTIL_TARGET_BUSY_FRACTION = env_float("UTIL_TARGET_BUSY_FRACTION", 0.75)
 
@@ -311,6 +331,27 @@ def log(msg):
     print("%s [clanker-autoscaler] %s" % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), msg), flush=True)
 
 
+def beat():
+    try:
+        Path(HEARTBEAT_FILE).touch()
+    except OSError as exc:
+        log("heartbeat not written (%s)" % exc)
+
+
+def alive(now=None):
+    """The livenessProbe's verdict: has the loop made progress recently?"""
+    max_age = max(HEARTBEAT_POLLS * POLL, HEARTBEAT_FLOOR_SECONDS)
+    try:
+        age = (time.time() if now is None else now) - os.path.getmtime(HEARTBEAT_FILE)
+    except OSError as exc:
+        log("LIVENESS FAILED: no heartbeat (%s)" % exc)
+        return False
+    if age > max_age:
+        log("LIVENESS FAILED: no heartbeat for %ds (limit %ds); the loop is hung" % (age, max_age))
+        return False
+    return True
+
+
 def role_cfg(role):
     """Per-role knob lookup: <ROLE>_MIN, <ROLE>_MAX, <ROLE>_ITEMS_PER_REPLICA
     (REVIEWER_PRS_PER_REPLICA for reviewer). Hyphens in a role name (e.g.
@@ -338,8 +379,11 @@ def http_json(url, token=None, timeout=45):
     req = urllib.request.Request(url)
     if token:
         req.add_header("Authorization", "Bearer %s" % token)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    finally:
+        beat()
 
 
 def hive_get(path):
@@ -523,11 +567,50 @@ def lane_depth(lane, board_total, now):
     return depth
 
 
+# The largest page the role-work route serves. offerable_total counts the whole
+# lane, so claims must be read from as much of it as the route will list.
+LANE_PAGE_LIMIT = 200
+
+
+def lane_path(role):
+    return "/api/contribute/role-work?role=%s&limit=%d" % (role, LANE_PAGE_LIMIT)
+
+
+def claimed_items(lane, now):
+    """How many listed items a worker holds right now. The reviewer lane keeps
+    them in its listing, and in offerable_total, so their holder can renew."""
+    held = 0
+    for row in lane.get("items") or []:
+        if isinstance(row, dict) and row.get("claimed_by"):
+            expires = parse_ts(row.get("claim_expires_at"))
+            held += expires is None or expires > now
+    return held
+
+
+def waiting_depth(lane, board_total, now):
+    """The demand for more workers: what the lane offers, less what a worker
+    already holds. Those holders are counted as busy workers, so counting
+    their items here as well would size the pool at twice its work."""
+    return max(0, lane_depth(lane, board_total, now) - claimed_items(lane, now))
+
+
+def withheld_note(lane):
+    """Why the lane holds rows back, as "review_checks_running=8,
+    review_settled=3", most first; "" when it withholds none. It explains an
+    offer below the board's own count and never sizes a pool."""
+    counts = {}
+    for row in lane.get("withheld") or []:
+        if isinstance(row, dict) and row.get("reason"):
+            why = " ".join(str(row["reason"]).split())
+            counts[why] = counts.get(why, 0) + 1
+    return ", ".join("%s=%d" % kv for kv in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
 def roster_from_status(status):
     """Per-role worker counts from /api/status clankerAgents:
     {role: {"total": n, "busy": n, "by_transport": {transport: {"total", "busy"}}}}.
-    A row is busy when it reports at least one item. Rows the hub would refuse
-    (notAuthorized) are not capacity and are left out."""
+    A row is busy when it holds at least one active item. Rows the hub would
+    refuse (notAuthorized) are not capacity and are left out."""
     roster = {}
     for row in (status or {}).get("clankerAgents") or []:
         if not isinstance(row, dict) or row.get("notAuthorized"):
@@ -538,7 +621,10 @@ def roster_from_status(status):
         transport = str(row.get("transport") or "unknown")
         entry = roster.setdefault(role, {"total": 0, "busy": 0, "by_transport": {}})
         lane = entry["by_transport"].setdefault(transport, {"total": 0, "busy": 0})
-        busy = 1 if row.get("items") else 0
+        # The hive keeps completed items for display. Its reconciled row state
+        # distinguishes that history from work, including live ledger claims.
+        # Older hives without a row state still report busy via items alone.
+        busy = int(bool(row.get("items")) and row.get("state") not in ("idle", "claiming", "connecting"))
         entry["total"] += 1
         entry["busy"] += busy
         lane["total"] += 1
@@ -612,13 +698,13 @@ def sense(now=None):
         if role in (ROLE_REVIEWER, ROLE_SCANNER, ROLE_ADJUDICATOR):
             continue
         try:
-            lane = hive_get("/api/contribute/role-work?role=%s" % role)
+            lane = hive_get(lane_path(role))
             # The same read rule as reviewer and scanner: the listing must be
             # fresh and its depth plausible for this board, or the role is
-            # held. The depth sized on is the offerable one - what a worker
-            # can claim now - not the raw lane size: "total" also counts
-            # withheld rows, which no worker can ever claim.
-            lanes[role] = lane_depth(lane, board_total, now)
+            # held. The depth sized on is what waits for a worker: the
+            # offerable count less the items a worker already holds. "total"
+            # also counts withheld rows, which no worker can ever claim.
+            lanes[role] = waiting_depth(lane, board_total, now)
         except urllib.error.HTTPError as exc:
             if exc.code in LANE_REFUSED_STATUSES:
                 # A refused lane (role not runnable by a Clanker) is not a bad
@@ -635,11 +721,13 @@ def sense(now=None):
     offerable = {}
     refused = set()
     lane_reasons = {}
+    withheld = {}
+    claimed = {}
     for role in LANE_DRIVEN_ROLES:
         if role not in ROLES:
             continue
         try:
-            lane = hive_get("/api/contribute/role-work?role=%s" % role)
+            lane = hive_get(lane_path(role))
             if role == ROLE_ADJUDICATOR and lane.get("lane") != ADJUDICATION_LANE_KIND:
                 # Not the adjudication lane: its depth is another pool's work.
                 # No measurable demand, so the pool sits at its floor.
@@ -648,7 +736,9 @@ def sense(now=None):
                 offerable[role] = 0
                 refused.add(role)
                 continue
-            offerable[role] = lane_depth(lane, board_total, now)
+            offerable[role] = waiting_depth(lane, board_total, now)
+            claimed[role] = claimed_items(lane, now)
+            withheld[role] = withheld_note(lane)
             # A lane that is real but idle says why (a dormant adjudication
             # lane names the hive's level); the decision line repeats it.
             said = lane.get("reason")
@@ -694,6 +784,8 @@ def sense(now=None):
         "offerable": offerable,
         "refused": refused,
         "lane_reasons": lane_reasons,
+        "withheld": withheld,
+        "claimed": claimed,
         "hold": hold,
         "hive_hold": hive_hold,
         "roster": roster_from_status(status),
@@ -724,9 +816,12 @@ class Kube:
         req.add_header("Authorization", "Bearer %s" % self._token())
         if data is not None:
             req.add_header("Content-Type", content_type)
-        with urllib.request.urlopen(req, timeout=30, context=self.ctx) as resp:
-            payload = resp.read().decode("utf-8")
-            return json.loads(payload) if payload else {}
+        try:
+            with urllib.request.urlopen(req, timeout=30, context=self.ctx) as resp:
+                payload = resp.read().decode("utf-8")
+                return json.loads(payload) if payload else {}
+        finally:
+            beat()
 
     def deployment(self, name):
         return self._request(
@@ -802,7 +897,7 @@ def clamp_role(value, cfg):
 
 
 def busy_workers(sig, role):
-    """Workers of the role holding at least one item on the /api/status
+    """Workers of the role holding at least one active item on the /api/status
     roster - the same figure the utilisation gate counts. A role with no
     roster rows has unknown utilisation and counts 0 busy: nothing says its
     pool is mid-work."""
@@ -852,6 +947,12 @@ def want_for(role, sig):
             demand = stage_demand
         basis = "lane offerable_total=%d /%d per replica; stage-tracker needs_review=%d; took %d" % (
             lane_demand, cfg["per"], stage_demand, demand)
+        in_hand = (sig.get("claimed") or {}).get(role)
+        if in_hand:
+            basis += "; %d more offered but already claimed" % in_hand
+        held_back = (sig.get("withheld") or {}).get(role)
+        if held_back:
+            basis += "; lane withholds %s" % held_back
         want = want_with_busy(cfg, busy, demand)
         if demand > 0 and sig["velocity"] < MERGE_TARGET_PER_HR:
             want = max(want, cfg["floor"])
@@ -924,7 +1025,9 @@ def apply_utilisation(role, current, want, cfg, roster):
     busy_fraction = entry["busy"] / entry["total"]
     seen = describe_utilisation(role, entry)
     notes = []
-    if want > current and busy_fraction < UTIL_SCALE_UP_MIN_BUSY_FRACTION:
+    idle = entry["total"] - entry["busy"]
+    if (want > current and busy_fraction < UTIL_SCALE_UP_MIN_BUSY_FRACTION
+            and idle > UTIL_SCALE_UP_IDLE_SLACK):
         notes.append("scale-up to %d BLOCKED by utilisation: %s, %d%% < %d%% needed to add workers" % (
             want, seen, round(busy_fraction * PERCENT), round(UTIL_SCALE_UP_MIN_BUSY_FRACTION * PERCENT)))
         want = current
@@ -936,11 +1039,13 @@ def apply_utilisation(role, current, want, cfg, roster):
                 round(UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION * PERCENT),
                 round(UTIL_TARGET_BUSY_FRACTION * PERCENT), idle_target))
             want = idle_target
-    busy_share = int(math.ceil(current * busy_fraction))
-    if want < current and want < busy_share:
+    # Idle relays can dilute a Deployment's busy fraction. The roster does
+    # not identify its pods, so every busy worker could belong to this pool.
+    busy_floor = min(current, max(entry["busy"], math.ceil(current * busy_fraction)))
+    if want < busy_floor:
         notes.append("scale-down to %d limited to %d: %s and a busy worker is not idle capacity" % (
-            want, min(current, busy_share), seen))
-        want = min(current, busy_share)
+            want, busy_floor, seen))
+        want = busy_floor
     if not notes:
         notes.append("utilisation: %s" % seen)
     # The gate never takes a role below its floor (or keeps it there).
@@ -1223,13 +1328,14 @@ def main():
     if not HIVE_URL or not TOKEN:
         log("FATAL: HIVE_URL and HIVE_REVIEWER_TOKEN must be set")
         sys.exit(1)
+    beat()
     kube = Kube()
     log("starting: hive=%s roles=%s poll=%ds namespace=%s bp_high=%d merge_target=%d producer_caps=%d/%d shared_ci=%s" % (
         HIVE_URL, ROLES, POLL, kube.namespace, BP_HIGH_THRESHOLD, MERGE_TARGET_PER_HR,
         PRODUCER_CAP_LOW, PRODUCER_CAP_HIGH, sorted(SHARED_CI_CHECKS)))
-    log("rules: step=+max(%d, %d%%) per decision; utilisation roles=%s up>=%s down<%s target=%s; lane bound=max(%d, %sx board) ceiling %d; stale status>%ds lane>%ds; owner guard strict=%s" % (
+    log("rules: step=+max(%d, %d%%) per decision; utilisation roles=%s up>=%s (or idle<=%d) down<%s target=%s; lane bound=max(%d, %sx board) ceiling %d; stale status>%ds lane>%ds; owner guard strict=%s" % (
         SCALE_UP_MAX_STEP_REPLICAS, SCALE_UP_MAX_STEP_PERCENT, sorted(UTILISATION_ROLES),
-        UTIL_SCALE_UP_MIN_BUSY_FRACTION, UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION, UTIL_TARGET_BUSY_FRACTION,
+        UTIL_SCALE_UP_MIN_BUSY_FRACTION, UTIL_SCALE_UP_IDLE_SLACK, UTIL_SCALE_DOWN_BELOW_BUSY_FRACTION, UTIL_TARGET_BUSY_FRACTION,
         LANE_OFFERABLE_BOARD_SLACK, LANE_OFFERABLE_BOARD_FACTOR, LANE_OFFERABLE_SANE_MAX,
         STATUS_STALE_SECONDS, LANE_STALE_SECONDS, OWNER_GUARD_STRICT))
 
@@ -1250,4 +1356,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--liveness"]:
+        sys.exit(0 if alive() else 1)
     main()

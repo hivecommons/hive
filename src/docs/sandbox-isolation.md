@@ -13,6 +13,14 @@ Two halves of that target hold differently, and the difference matters:
 
 The claude-family launch path carries host-state denials for exactly this class — privilege escalation (`sudo`, `pkexec`, `doas`, `su`) and the boot/deployment tools that reach polkit without needing escalation of their own (`rpm-ostree`, `bootc`, `ostree`, `grubby`, `bootctl`, `efibootmgr`). Those denials remain only a command-list floor. On the contributor local path, Claude Code's native sandbox is now the OS-enforced write boundary around them.
 
+Since #27900, interactive Claude agents on the hub path run the same shell-aware `PreToolUse` guard as Bob (`hive-bob-guard`). It checks nested shells, `xargs`, `env` prefixes and command chains against the agent's deny rules. Hive exports `HIVE_CMD_GUARD_DENY` and pins it in the built-in Claude launcher's `--settings` so trusted project settings cannot override it. The same `--settings` pins `disableAllHooks` to `false` and `CLAUDE_CODE_SHELL_PREFIX` to empty, because Claude Code applies `--settings` over a repository's `.claude/settings.json` and `.claude/settings.local.json`, and either key could otherwise switch the hook off. These pins also override the same keys in the shared user settings and the session environment. They are not applied to an agent launched with a custom launch command.
+
+Interactive agents still load the repository's own settings, including its hooks. A project `PreToolUse` hook that returns `updatedInput` can change a command after the guard has checked it. Only `--setting-sources user` prevents that, and it also drops the repository's `CLAUDE.md`, rules, skills and `.mcp.json`, so Hive uses it only for untrusted review checkouts.
+
+Hive installs the hook in the fleet's shared Claude settings. The guard blocks direct edits to `.claude/settings.json` and commands that remove or rename the `.claude` directory. On each fresh launch, including in a reused tmux session, Hive checks the settings link. If the directory is missing, Hive recreates it with links to the shared settings and credentials. If a private file replaced the settings link, Hive moves it to `settings.json.rejected` and restores the link.
+
+Both backends check command text and file-tool paths for literal references to the shared CLI logins, `/data/secrets`, `/data/copilot-user-token` and the Hive config, including spellings with extra slashes, `.` or `..`. The guard cannot resolve symlinks, globs or paths assembled at runtime. Other hub backends rely on their sandbox and CLI deny flags.
+
 ## Which confinement is available depends on the path you are on
 
 This is the part that is easy to get wrong, because the two paths have different levers and only one of them has the Podman sandbox at all.

@@ -1,0 +1,1 @@
+- Throughput has a second flow chart: which agent role and model wrote each pull request, whether it needed rework, and whether it merged, was replaced, reverted or closed. It says for how many pull requests the model is known (hivecommons/hive#28355).

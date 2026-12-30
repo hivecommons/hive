@@ -69,7 +69,7 @@ func TestReserveResidentFixRefusesWorkersWhileKickInFlight(t *testing.T) {
 	if code != http.StatusConflict || body["status"] != "held" || body["held_by"] != "scanner" {
 		t.Fatalf("claim while the kick is in flight = %d %v, want 409 held by scanner", code, body)
 	}
-	unlock, free := hub.lockFixersForDispatch([]fixqueue.Item{{Repo: oneFixerRepo, Number: oneFixerPR, HeadSHA: "any-head"}})
+	unlock, free := hub.lockFixersForDispatch([]fixqueue.Item{{Repo: oneFixerRepo, Number: oneFixerPR, HeadSHA: "any-head"}}, fixerAsker{})
 	unlock()
 	if free {
 		t.Fatal("a relay booking was allowed while the kick is in flight")

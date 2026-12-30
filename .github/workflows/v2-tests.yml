@@ -2205,6 +2205,19 @@ jobs:
             # pkg/<name> floors across the move unchanged. The module root
             # package is keyed "crux". Every other crux/<pkg> takes the
             # default.
+
+            # ── ./deploy/... floors (#28103) ─────────────────────────────────
+            # The gate's enumeration never included ./deploy/..., so the stream
+            # authproxy (src/deploy/stream/authproxy, #15594) was never
+            # measured or floored: its tests ran only inside the stream image
+            # build (stream-image.yml), where a failure surfaces as an opaque
+            # Docker build error and no coverage number exists. Provisional
+            # floor from a static count — main()/envOr()/yesNo() are the
+            # untested residue, ~20 of ~90 statements, everything else is
+            # exercised by main_test.go — set with headroom below that
+            # estimate; raise it to what the gate's own first full run
+            # measures, per the ratchet convention above.
+            [deploy/stream/authproxy]=70
           )
 
           # Thin flag-parsing mains with no test files, wrapping packages the
@@ -2272,10 +2285,10 @@ jobs:
           if [ "$SELECTION" = partial ]; then
             PARTIAL=true
             for p in $SELECTED; do
-              case "$p" in */pkg/*|*/cmd/*|*/internal/*|*/crux|*/crux/*) ;; *) continue ;; esac
+              case "$p" in */pkg/*|*/cmd/*|*/internal/*|*/crux|*/crux/*|*/deploy/*) ;; *) continue ;; esac
               grep -Fxq "$p" ../existing-pkgs.txt && SELECTED_SCORED="$SELECTED_SCORED $p"
             done
-            echo "Partial selection: scoring only the $(wc -w <<<"$SELECTED_SCORED") selected ./pkg/..., ./cmd/..., ./internal/... and ./crux/... packages; the totals above are over the selected packages and are not comparable to the repo-wide totals."
+            echo "Partial selection: scoring only the $(wc -w <<<"$SELECTED_SCORED") selected ./pkg/..., ./cmd/..., ./internal/..., ./crux/... and ./deploy/... packages; the totals above are over the selected packages and are not comparable to the repo-wide totals."
             if [ -z "$TOTAL" ] && ! grep -q '/pkg/' <<<"$SELECTED_SCORED"; then
               TOTAL="n/a (no ./pkg/... package selected)"
             fi
@@ -2314,7 +2327,10 @@ jobs:
           # 94.9%, testutil 94.3%, tools/pricetable 91.0%,
           # tools/settingsparity 96.8%, streamdeploy has no statements — all
           # clear the 90 default, so the widened gate starts green and needs
-          # no new PKG_THRESHOLD entries. The TOTAL line remains
+          # no new PKG_THRESHOLD entries. ./deploy/... is scored for the same
+          # reason (#28103): its packages joined the shard universe and
+          # existing-pkgs.txt in the same change, and the classifier must not
+          # be the one place that still skips them. The TOTAL line remains
           # ./pkg/...-only for trend continuity.
           cat test-*.log > cover-run.log
           awk '
@@ -2324,7 +2340,7 @@ jobs:
                 }
                 $1 == "ok" || $1 == "FAIL" || $1 == "?" {
                   if (!exists[$2]) next
-                  if ($2 ~ /\/(pkg|cmd|internal)\// || $2 ~ /\/crux(\/|$)/) {
+                  if ($2 ~ /\/(pkg|cmd|internal|deploy)\// || $2 ~ /\/crux(\/|$)/) {
                     seen[$2] = 1
                     if ($1 == "ok") ok[$2] = 1
                     else if ($1 == "FAIL") fail[$2] = 1
@@ -2333,7 +2349,7 @@ jobs:
                   next
                 }
                 /^\t.*\t\tcoverage: 0\.0% of statements$/ {
-                  if (exists[$1] && ($1 ~ /\/(pkg|cmd|internal)\// || $1 ~ /\/crux(\/|$)/)) {
+                  if (exists[$1] && ($1 ~ /\/(pkg|cmd|internal|deploy)\// || $1 ~ /\/crux(\/|$)/)) {
                     seen[$1] = 1
                     no_tests[$1] = 1
                   }
@@ -2389,7 +2405,9 @@ jobs:
           # which shared the bare "settingsparity" key. The internal case sits
           # below the crux ones so a crux/internal/<pkg> path keeps its
           # "crux/"-prefixed key and can never alias a root internal/<pkg>
-          # (crux/internal/testutil vs internal/testutil). See
+          # (crux/internal/testutil vs internal/testutil). deploy packages are
+          # keyed "deploy/<path>" (#28103) so deploy/stream/authproxy can never
+          # alias a same-named package elsewhere in the tree. See
           # coverage-hourly.yml for the full rationale.
           floor_key() {
             case "$1" in
@@ -2398,6 +2416,7 @@ jobs:
               */crux/*) echo "crux/${1##*/crux/}" ;;
               */crux)   echo "crux" ;;
               */internal/*) echo "internal/${1##*/internal/}" ;;
+              */deploy/*) echo "deploy/${1##*/deploy/}" ;;
               *)        echo "${1##*/}" ;;
             esac
           }
@@ -2504,13 +2523,43 @@ jobs:
     timeout-minutes: 10
     needs: [list-packages, test-hub, test-sliced, test-rest, test-dashboard-shuffle]
     permissions:
+      actions: read
       contents: read
       issues: write
     steps:
+      # The shard logs and rerun reports let the issue name the failing tests
+      # instead of only pointing at the run (#28410). Best effort: a missing
+      # artifact must never stop the issue from being filed.
+      - name: Download shard test logs
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-shard-*
+          path: shard-logs
+          merge-multiple: false
+
+      - name: Download dashboard shuffle logs
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-dashboard-shuffle-log-*
+          path: shard-logs
+          merge-multiple: false
+
+      - name: Download flaky rerun reports
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: flaky-tests-*
+          path: flaky-reports
+          merge-multiple: false
+
       - name: Create issue for test failure
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
+            const fs = require('fs');
+            const path = require('path');
             const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const sha = context.sha.substring(0, 7);
             // The scheduled run executes on the DEFAULT branch (v4) — name the
@@ -2528,6 +2577,86 @@ jobs:
             const kind = wasCancelled ? 'cancelled (likely timed out)' : 'failure';
             const title = `[Tests] ${branch} test ${wasCancelled ? 'cancelled' : 'failure'} on ${sha}`;
 
+            // List every file under an artifact root (one directory per artifact).
+            const filesUnder = (root) => {
+              const out = [];
+              if (!fs.existsSync(root)) return out;
+              for (const dir of fs.readdirSync(root)) {
+                const full = path.join(root, dir);
+                if (!fs.statSync(full).isDirectory()) continue;
+                for (const entry of fs.readdirSync(full)) {
+                  const file = path.join(full, entry);
+                  if (fs.statSync(file).isFile()) out.push({artifact: dir, file});
+                }
+              }
+              return out;
+            };
+
+            // Tests gotestsum reran to a pass: "<pkg>.<Test>: N runs, M failures" with M < N.
+            const rerunGreen = new Set();
+            for (const {file} of filesUnder('flaky-reports')) {
+              for (const raw of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+                const m = raw.trim().match(/^(.*)\.([^.\s]+):\s+(\d+)\s+runs?,\s+(\d+)\s+failures?\s*$/);
+                if (m && Number(m[4]) < Number(m[3])) rerunGreen.add(m[2]);
+              }
+            }
+
+            // Failing tests from the shard logs: the `--- FAIL:` line plus the
+            // `file_test.go:N: message` lines printed just before it.
+            const failures = new Map();
+            for (const {artifact, file} of filesUnder('shard-logs')) {
+              if (!file.endsWith('.log')) continue;
+              const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+              const shard = artifact.replace(/^test-shard-/, '').replace(/^test-dashboard-shuffle-log-/, 'dashboard-shuffle-');
+              for (let i = 0; i < lines.length; i++) {
+                const m = lines[i].match(/^\s*--- FAIL: (\S+)/);
+                if (!m) continue;
+                const name = m[1];
+                if (!failures.has(name)) failures.set(name, {shards: new Set(), messages: []});
+                const entry = failures.get(name);
+                entry.shards.add(shard);
+                // Walk back to the previous result line, so a parent test
+                // does not borrow its subtest's message.
+                const found = [];
+                for (let j = i - 1; j >= Math.max(0, i - 3) && !/^\s*--- /.test(lines[j]); j--) {
+                  const msg = lines[j].trim();
+                  if (/^\S+\.go:\d+: /.test(msg)) found.unshift(msg.slice(0, 300));
+                }
+                for (const msg of found) {
+                  if (entry.messages.length < 2 && !entry.messages.includes(msg)) entry.messages.push(msg);
+                }
+              }
+            }
+            const MAX_LISTED = 30;
+            const failureLines = [];
+            for (const [name, entry] of [...failures.entries()].slice(0, MAX_LISTED)) {
+              const rerun = rerunGreen.has(name.split('/')[0]) || rerunGreen.has(name) ? ' — passed on gotestsum rerun' : '';
+              failureLines.push(`- \`${name}\` (shard ${[...entry.shards].join(', ')})${rerun}`);
+              for (const msg of entry.messages) failureLines.push(`  - \`${msg.replace(/`/g, "'")}\``);
+            }
+            if (failures.size > MAX_LISTED) failureLines.push(`- …and ${failures.size - MAX_LISTED} more; see the run.`);
+            const failedTests = failureLines.length > 0
+              ? `### Failing tests\n\n${failureLines.join('\n')}\n`
+              : '### Failing tests\n\nNo `--- FAIL:` line was found in the shard logs: this is likely a build, setup or infrastructure failure.\n';
+
+            // The flake signature: another v2 Tests run on the same commit passed.
+            let flakeHint = '';
+            try {
+              const sameSha = await github.rest.actions.listWorkflowRuns({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                workflow_id: 'v2-tests.yml',
+                head_sha: context.sha,
+                per_page: 20,
+              });
+              const green = sameSha.data.workflow_runs.find(r => r.id !== context.runId && r.conclusion === 'success');
+              if (green) {
+                flakeHint = `\n**Likely flake:** ${green.event} run ${green.html_url} on the same commit passed. Check the tests above before treating this as a regression.\n`;
+              }
+            } catch (e) {
+              core.warning(`Could not look up other runs on ${context.sha}: ${e.message}`);
+            }
+
             const existing = await github.rest.issues.listForRepo({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -2541,7 +2670,7 @@ jobs:
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 issue_number: dup.number,
-                body: `Another ${kind} on \`${sha}\`: ${runUrl}`,
+                body: `Another ${kind} on \`${sha}\`: ${runUrl}\n\n${failedTests}${flakeHint}`,
               });
               return;
             }
@@ -2550,10 +2679,17 @@ jobs:
               owner: context.repo.owner,
               repo: context.repo.repo,
               title,
-              body: `## Test ${wasCancelled ? 'Cancelled' : 'Failure'}\n\n- **Commit:** \`${context.sha}\`\n- **Run:** ${runUrl}\n- **Branch:** ${branch}\n\nScheduled test run was ${kind}. See the [workflow run](${runUrl}) for details.`,
+              body: `## Test ${wasCancelled ? 'Cancelled' : 'Failure'}\n\n- **Commit:** \`${context.sha}\`\n- **Run:** ${runUrl}\n- **Branch:** ${branch}\n\nScheduled test run was ${kind}. See the [workflow run](${runUrl}) for details.\n\n${failedTests}${flakeHint}`,
               labels: ['ci-failure', 'kind/bug'],
             });
 
+  # Files a ci-flake issue for every test gotestsum reran to a pass. Runs on
+  # v5/v6 pushes and on the scheduled run, whatever the other shards ended
+  # with (#28410): one red shard must not drop the flakes the green shards
+  # absorbed. A test that failed every rerun is a failure, not a flake, and is
+  # skipped below (create-issue-on-failure names it instead). PR runs stay out:
+  # a PR's own new test is not yet the base branch's flake, and fork PRs get
+  # no issues: write token.
   create-issues-on-flakes:
     if: "!inputs.integration_candidate && always() && github.event_name == 'push' && (github.ref == 'refs/heads/v5' || github.ref == 'refs/heads/v6') && needs.test-hub.result == 'success' && needs.test-sliced.result == 'success' && needs.test-rest.result == 'success' && needs.test-dashboard-shuffle.result == 'success'"
     runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
@@ -2629,6 +2765,9 @@ jobs:
               for (const rawLine of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
                 const line = rawLine.trim();
                 if (!line) continue;
+                const counts = line.match(/:\s+(\d+)\s+runs?,\s+(\d+)\s+failures?\s*$/);
+                // Failed on every run: a real failure, not a flake.
+                if (counts && Number(counts[2]) >= Number(counts[1])) continue;
                 const subject = line.replace(/:\s+\d+\s+runs?,\s+\d+\s+failures?\s*$/, '');
                 const dot = subject.lastIndexOf('.');
                 const pkg = dot > -1 ? subject.slice(0, dot) : 'package unknown';
@@ -2669,7 +2808,8 @@ jobs:
                     + `- **Test:** \`${flake.testName}\`\n`
                     + `- **Package:** \`${flake.pkg}\`\n`
                     + `- **Run:** ${runUrl}\n`
-                    + `- **Branch:** \`${branch}\`\n\n`
+                    + `- **Branch:** \`${branch}\`\n`
+                    + `- **Event:** \`${context.eventName}\`\n\n`
                     + `### Rerun report\n\n${details}\n\n`
                     + `### Tally recent failures\n\n\`\`\`sh\n${tallyCommand}\n\`\`\`\n\n`
                     + `A gotestsum rerun is not a pass. Please fix the flaky test.`,
@@ -2693,7 +2833,7 @@ jobs:
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 issue_number: existing.number,
-                body: `Flaked again on \`${branch}\`: ${runUrl}\n\n${details}\n\nTally with:\n\n\`\`\`sh\n${tallyCommand}\n\`\`\``,
+                body: `Flaked again on \`${branch}\` (${context.eventName}): ${runUrl}\n\n${details}\n\nTally with:\n\n\`\`\`sh\n${tallyCommand}\n\`\`\``,
               });
             }
 
@@ -2834,7 +2974,7 @@ jobs:
           access-key-secret: ${{ secrets.HIVE_GOCACHEPROG_RW_SECRET }}
       - name: Compile race test binaries into the remote cache
         if: steps.prepare-cgo-toolchain.outputs.toolchain-ready == 'true'
-        run: go test -race -count=1 -run '^$' ./pkg/... ./cmd/... ./internal/... ./crux/... > /dev/null
+        run: go test -race -count=1 -run '^$' ./pkg/... ./cmd/... ./internal/... ./crux/... ./deploy/... > /dev/null
 
       - name: Remote Go build cache (write, plain)
         uses: ./.github/actions/gocacheprog

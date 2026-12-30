@@ -59,7 +59,7 @@ func TestBlockedOutsideEventMarkerRoundTrip(t *testing.T) {
 	if !IsBlockedIssueReason(reasonStr) {
 		t.Fatalf("reason %q is not a blocked reason", reasonStr)
 	}
-	if reasonStr != "blocked outside-event: the first outside usage report" {
+	if reasonStr != "blocked outside-event: the first outside usage report (the hive checks again on 2027-06-15)" {
 		t.Fatalf("filtered reason = %q", reasonStr)
 	}
 	if _, _, _, ok := parseBlockedOnReason(reasonStr); ok {
@@ -71,7 +71,7 @@ func TestBlockedOutsideEventMarkerRoundTrip(t *testing.T) {
 	if _, ok := ParseBlockedArtifactReason(reasonStr); ok {
 		t.Fatalf("reason %q read as an artifact wait", reasonStr)
 	}
-	if got, ok := ParseBlockedOutsideEventReason(reasonStr); !ok || got != "the first outside usage report" {
+	if got, ok := ParseBlockedOutsideEventReason(reasonStr); !ok || got != "the first outside usage report (the hive checks again on 2027-06-15)" {
 		t.Fatalf("reason round trip = %q, %v", got, ok)
 	}
 	if got, ok := ParseBlockedOutsideEventReason(blockedFilterReason(BlockedOutsideEventMarker("", time.Time{}))); !ok || got != "" {
@@ -241,7 +241,7 @@ func TestReconcileBlockedIssuesOutsideEventRecheckAfter(t *testing.T) {
 		t.Errorf("issue 92 note = %q", note)
 	}
 	// The not-yet-due wait keeps its reason for the next enumeration.
-	if got := c.blockedReasonFor("o/r", 93, ""); got != "blocked outside-event: 3 of 12 upstream issues closing" {
+	if got := c.blockedReasonFor("o/r", 93, ""); got != "blocked outside-event: 3 of 12 upstream issues closing (the hive checks again on "+future.UTC().Format(time.DateOnly)+")" {
 		t.Fatalf("enumeration reason = %q", got)
 	}
 }

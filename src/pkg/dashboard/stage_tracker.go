@@ -15,7 +15,6 @@ import (
 	forgequeue "github.com/hivecommons/hive/pkg/forgestate"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
-	"github.com/hivecommons/hive/pkg/stageengine"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -127,9 +126,6 @@ type StageTrackerResponse struct {
 	// consolidation signal, and the merged PRs' outcomes
 	// (stage_tracker_head_overlap.go). Absent when the comparison is off.
 	HeadOverlap *StageTrackerHeadOverlapSummary `json:"head_overlap,omitempty"`
-	// Engine is the ADR-0025 central stage engine's mode and counters for
-	// the tracker's status strip; absent when the hive has no engine.
-	Engine *stageengine.Status `json:"engine,omitempty"`
 	// Workflows names the workflow model each bound repository follows and
 	// its column layout (hivecommons/hive#17620); absent when no repository
 	// is bound.
@@ -175,6 +171,9 @@ type StageTrackerResponse struct {
 	// the last few merges. Unlike RecentlyMerged it survives a roll, so it
 	// is what the "Merged" chip shows.
 	Merged StageTrackerMergedSummary `json:"merged"`
+	// Flow is what the title bar's Produced, Moving and Merged gauges add
+	// to Health and Merged (flow_history.go); absent without a snapshot.
+	Flow *StageTrackerFlow `json:"flow,omitempty"`
 	// Settings carries the operator-tunable timings the tracker's settings
 	// modal edits (hivecommons/hive#15813), so every viewer — not only the
 	// owner who may read /api/config/dashboard — sees the live values.
@@ -542,6 +541,16 @@ type StageTrackerItem struct {
 	// it drops the needs-triage chip and the triage question on a trusted
 	// author's issue (hivecommons/hive#13298).
 	authorTrusted bool
+	// needsHumanMark is who put needs-human on the row, nil while unread
+	// (stage_tracker_needs_human_mark.go).
+	needsHumanMark *needsHumanMark
+	// fromSavedBoard: the row is the previous process's, shown until this one
+	// has read it (stage_tracker_saved_board.go).
+	fromSavedBoard bool
+	// laneTakesAuthor: a merge lane accepted the author of this head
+	// (stagelabels.Record.LaneAcceptsAuthor) or trusts the author by its own
+	// rule (mergeLaneTrustsAuthor), so nobody is asked about who wrote it.
+	laneTakesAuthor bool
 	// What a pull request row knows about the merge kinds nothing else
 	// states (stage_tracker_merge_kinds.go). Server-side only.
 	forwardMerge, signOffRed, levelGateOnly bool
@@ -663,6 +672,25 @@ type StageTrackerItem struct {
 	// workerFinding is set by stageTrackerApplyWorkerFindings on a row no
 	// worker will be offered again: the sentence the owner is asked with.
 	workerFinding string
+	// takeoverDue is set by stageTrackerCoverAbandoned on a row whose worker or
+	// contributor is gone while somebody else takes it over: it asks nobody
+	// (simple_takeover.go).
+	takeoverDue bool
+	// loneAsk is set by stageTrackerSettleLoneAsk on a row whose next step the
+	// hive takes itself on its next sweep (lone_ask.go).
+	// retryAt is when, zero for at once.
+	loneAsk bool
+	retryAt time.Time
+	// workerBlocked is what a worker said it was blocked by, in its words, when
+	// that report stands. returnedTurns is how many workers in a row took the
+	// issue and left it without a pull request.
+	workerBlocked string
+	returnedTurns int
+	// mergedCover is the merged pull request on record for the issue.
+	mergedCover string
+	// baseMergeNote says the head is on offer to its author's own relay for a
+	// base merge (clanker_lane_base_moved.go).
+	baseMergeNote string
 	// baseRedWait is set by the same pass on a pull request that is red only
 	// because its base branch is: what it waits for
 	// (workflow_simple_base_red.go).
@@ -680,6 +708,22 @@ type StageTrackerItem struct {
 	// (decisionForLikelyDoneIssue) so the row the caption calls the
 	// maintainer's move carries the maintainer's lead action.
 	likelyDone bool
+	// verifyPending is set by the build on a likely-done issue whose one
+	// verification is still to come: no agent claim on it postdates the
+	// covering merge, so the verify-once kick (cmd/hive/verifyonce.go) has
+	// not made its verification yet. While it is set the row asks nobody —
+	// the hive verifies the issue against the merged diff, and the verified
+	// result closes or re-offers it (hivecommons/hive#27810). False when no
+	// claims ledger runs or the merged-PR context is missing: no
+	// verification is coming then, so the row keeps its ask.
+	verifyPending bool
+	// verifyUnchecked is how long ago the covering merge was when no agent
+	// checked the issue inside stageTrackerVerifyLimit: the row then says so
+	// and asks. "" otherwise.
+	verifyUnchecked string
+	// ownerWillDo is set when a person pressed "I will do it" and nothing
+	// newer happened (stage_tracker_owner_will_do.go).
+	ownerWillDo bool
 	// decisionRecorded is set by stageTrackerApplyRecordedDecision: a
 	// person's decision stands on this issue, so the row does not ask.
 	decisionRecorded bool
@@ -849,6 +893,9 @@ type StageTrackerItem struct {
 	// author/<kind> label says. Unexported: the adopt offering gate reads it;
 	// the row's kind, lane and actor stay as derived.
 	hiveAuthored bool
+	// workflowOpened is true when a workflow of the repository opened the PR
+	// (authorkind.WorkflowRun), whatever login it carries.
+	workflowOpened bool
 	// linkedIssueNotPlanned is true when a closing issue of the PR is closed
 	// as not planned, so the PR may be moot. Unexported: the adopt offering
 	// gate reads it and points at closing the PR instead.
@@ -1415,9 +1462,11 @@ type StageTrackerHold struct {
 }
 
 // stageTrackerHoldFrom maps the store's provenance to the payload; nil when
-// the record has none or the row no longer wears `hold`.
+// the record has none, or the row no longer wears the label it explains (a gate
+// label of the hive's own is a question, not a hold).
 func stageTrackerHoldFrom(rec stagelabels.Record, hasRec bool, labels []string) *StageTrackerHold {
-	if !hasRec || rec.Hold == nil || strings.TrimSpace(rec.Hold.By) == "" || !slices.ContainsFunc(labels, func(l string) bool { return strings.EqualFold(strings.TrimSpace(l), modHold) }) {
+	if !hasRec || rec.Hold == nil || strings.TrimSpace(rec.Hold.By) == "" || github.IsHiveGateLabel(rec.Hold.LabelOrHold()) ||
+		!slices.ContainsFunc(labels, func(l string) bool { return strings.EqualFold(strings.TrimSpace(l), rec.Hold.LabelOrHold()) }) {
 		return nil
 	}
 	h := &StageTrackerHold{By: rec.Hold.By, Source: rec.Hold.Source, Reason: rec.Hold.Reason, Issue: rec.Hold.Issue, Reporter: rec.Hold.Reporter, Association: strings.ToLower(rec.Hold.Association), Pill: rec.Hold.Pill()}

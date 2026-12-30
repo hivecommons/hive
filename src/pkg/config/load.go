@@ -192,7 +192,7 @@ func loadWithDashboardOverlay(path string, validateOpts ValidateOptions) (*Confi
 	}
 	decoded, derr := decodeDashboardOverlay(data, primaryData)
 	if derr != nil {
-		logOverlayOnce("file", data, "[config] WARNING: dashboard overlay %s is not valid YAML (%v); none of it is loaded, and saves leave the file as it is until it is fixed", DashboardOverlayFile, derr)
+		logOverlayOnce("file", data, slog.LevelWarn, "[config] WARNING: dashboard overlay %s is not valid YAML (%v); none of it is loaded, and saves leave the file as it is until it is fixed", DashboardOverlayFile, derr)
 		cfg.overlayCarry = &overlayCarryState{keepWhole: &overlayFileSum}
 		return cfg, nil // malformed overlay: fall back to seed, don't fail the reload
 	}

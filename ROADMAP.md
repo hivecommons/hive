@@ -150,23 +150,58 @@ Structural changes were gated by public
   ([#5691](https://github.com/hivecommons/hive/issues/5691),
   [RFC doc](https://github.com/hivecommons/hive/blob/v5/docs/rfc-5691-constellation.md),
   [#5796](https://github.com/hivecommons/hive/pull/5796)).
-  Of those, only phase 1 (repo-claim overlap warnings) shipped; the
-  remaining slices are enumerated with their RFC-settled shapes —
-  charters first, because a charter makes an overlap warning
-  actionable — in the constellation follow-ups tracker
-  ([#26148](https://github.com/hivecommons/hive/issues/26148)).
+  Phase 1 (repo-claim overlap warnings) shipped on v5; the five
+  remaining slices, with their RFC-settled shapes — charters first,
+  because a charter makes an overlap warning actionable — all merged
+  to v6 on 2026-12-24: spoke charters
+  ([#26196](https://github.com/hivecommons/hive/pull/26196)), fleet
+  provider headroom
+  ([#26737](https://github.com/hivecommons/hive/pull/26737)), GitHub
+  App budget visibility
+  ([#26772](https://github.com/hivecommons/hive/pull/26772)),
+  shared-credential guidance
+  ([#26658](https://github.com/hivecommons/hive/pull/26658)), and
+  route recommendations
+  ([#26849](https://github.com/hivecommons/hive/pull/26849)). The
+  follow-ups tracker
+  ([#26148](https://github.com/hivecommons/hive/issues/26148), closed
+  as completed) is preserved as the record of those shapes, and the
+  public roadmap records the direction as shipped
+  ([src/docs/roadmap.md](src/docs/roadmap.md#now)). Cooperative
+  budget negotiation stays deferred until steady-state evidence shows
+  display and stagger are insufficient
+  ([guidance](docs/constellation-github-app-budget.md)).
 - **Per-repo policy scoping.** Decided on [#6208](https://github.com/hivecommons/hive/issues/6208) (closed 2026-09-09): one repo-scoped policy model for pause ([#6211](https://github.com/hivecommons/hive/issues/6211)) and per-repo agents ([#6215](https://github.com/hivecommons/hive/issues/6215)) is accepted and shipped — see [repo pause](src/docs/repo-pause.md) and [per-repo agents](src/docs/per-repo-agents.md); per-repo ACMM levels were **not** accepted (#6111 on hold, #6235 declined). Hive-wide ACMM remains the ceiling.
-- **Commons contributor-onboarding health.** Gap, not yet a workstream —
-  the public Commons join funnel (`just contribute-tui` →
-  `contribute-setup` → join a listed hive → working relay) currently has
-  five concurrent open failures spanning that whole path, including
-  hives the Commons registry lists as online being unreachable from a
-  public client
-  ([#9244](https://github.com/hivecommons/hive/issues/9244)). This is the
-  one code path every new adopter is guaranteed to exercise first, so it
-  should be prioritized ahead of general backlog ordering rather than
-  triaged issue-by-issue; a registry reachability probe would keep
-  "online" from being self-reported.
+- **Commons contributor-onboarding health.** Named in September 2026,
+  when five failures were open at once across the public Commons join
+  funnel (`just contribute-tui` → `contribute-setup` → join a listed
+  hive → working relay), the one path every new adopter exercises first
+  ([#9244](https://github.com/hivecommons/hive/issues/9244)). Four were
+  fixed ([#9151](https://github.com/hivecommons/hive/issues/9151) in
+  [#9290](https://github.com/hivecommons/hive/pull/9290);
+  [#9232](https://github.com/hivecommons/hive/issues/9232) and
+  [#9239](https://github.com/hivecommons/hive/issues/9239) in
+  [#9252](https://github.com/hivecommons/hive/pull/9252);
+  [#9241](https://github.com/hivecommons/hive/issues/9241) in
+  [#9508](https://github.com/hivecommons/hive/pull/9508)). The fifth,
+  listed hives being unreachable from a public client
+  ([#9233](https://github.com/hivecommons/hive/issues/9233)), was closed
+  without a code change and recurred
+  ([#23490](https://github.com/hivecommons/hive/issues/23490)); the hub
+  then gained a reachability probe that hides dead hives from
+  `/contribute`
+  ([#23621](https://github.com/hivecommons/hive/pull/23621),
+  [#23632](https://github.com/hivecommons/hive/pull/23632)). The gap is
+  **not closed**: on 2026-12-29 the page still listed hive portals that
+  timed out from public clients, and the probe forgets its results when
+  the hub restarts
+  ([#28124](https://github.com/hivecommons/hive/issues/28124)).
+  Disposition
+  ([#28078](https://github.com/hivecommons/hive/issues/28078)): the
+  failures were handled one at a time rather than as a workstream, and
+  funnel health gets a standing signal — a scheduled check from outside
+  the hub ([#28125](https://github.com/hivecommons/hive/issues/28125),
+  not yet built).
 - **Backend capacity, model inventory, and placement.** The same
   multi-spoke evidence made provider quota and model availability the
   practical constraint on splitting a hive. The accepted v5 capacity RFC
@@ -176,7 +211,11 @@ Structural changes were gated by public
   placement policy
   ([#5698](https://github.com/hivecommons/hive/issues/5698),
   [RFC doc](https://github.com/hivecommons/hive/blob/v5/docs/rfc-5698-backend-capacity-model-inventory-placement.md),
-  [#5784](https://github.com/hivecommons/hive/pull/5784)).
+  [#5784](https://github.com/hivecommons/hive/pull/5784)). #5698 closed when
+  the RFC document landed. Capacity readings, hub-side aggregation and opt-in
+  failover have shipped since; tier floors, shared model inventory, placement
+  and pacing have not, and are tracked in
+  [#28191](https://github.com/hivecommons/hive/issues/28191).
 - **Capability-aware contributor task assignment.** Parked (2026-12-22,
   [#26067](https://github.com/hivecommons/hive/issues/26067)) — the design is
   written down but not adopted, and its five decisions (benchmark source and
@@ -261,8 +300,10 @@ the v5 feature freeze (2026-12-23, [#26018](https://github.com/hivecommons/hive/
 v5 → v6 movement is cherry-pick-only — see
 [v5 lifecycle](#v5-lifecycle-decided-2026-12-23) above and
 [#26399](https://github.com/hivecommons/hive/issues/26399).
-The epic tracking the whole line is
-[#7563](https://github.com/hivecommons/hive/issues/7563).
+The epic that tracked the whole line,
+[#7563](https://github.com/hivecommons/hive/issues/7563), closed as completed
+on 2026-11-14 (with the operator waiving several live exercises — see
+the release-bar note below).
 
 **Priority relative to v5 GA — resolved.** This gate is satisfied: the v5
 GA bar tracker ([#6016](https://github.com/hivecommons/hive/issues/6016))
@@ -271,8 +312,16 @@ closed on 2026-09-21 and the channel re-base shipped the same day
 the emergency-exception deviation recorded on that tracker). `v6` now
 publishes the `candidate` channel, and v6 work no longer queues behind v5 GA
 evidence. The line's own release bar is
-[`src/docs/v6-readiness.md`](https://github.com/hivecommons/hive/blob/v6/src/docs/v6-readiness.md)
-with live tracker [#7563](https://github.com/hivecommons/hive/issues/7563) §v6 readiness bar.
+[`src/docs/v6-readiness.md`](https://github.com/hivecommons/hive/blob/v6/src/docs/v6-readiness.md);
+the epic that tracked it
+([#7563](https://github.com/hivecommons/hive/issues/7563) §v6 readiness bar)
+closed as completed on 2026-11-14 with every guard-invariant conformance row
+checked and these live exercises waived by the operator ("Not exercised live,
+closing anyway per operator"): Slack, Discord reconnect, Teams / Matrix /
+Telegram, Email reply-to-act, Push / on-call. Those round-trips, and the
+GitHub Actions OIDC dispatch that was skipped as optional, are scheduled in
+[#28064](https://github.com/hivecommons/hive/issues/28064) now that `v6` owns
+the `stable` promotion.
 (Original sequencing decision: [#7577](https://github.com/hivecommons/hive/issues/7577);
 v4 freeze policy: [#6346](https://github.com/hivecommons/hive/issues/6346).)
 
@@ -348,8 +397,8 @@ line (`v5-latest`, its only channel since #25615) do not have them:
 
 Beyond the dashboard-optional theme, the line has begun accepting new
 tracks by RFC, each measured against the same readiness bar
-([#7563](https://github.com/hivecommons/hive/issues/7563) §Scope
-discipline):
+([`v6-readiness.md`](src/docs/v6-readiness.md) §4 Scope discipline, the standing
+rules since [#7563](https://github.com/hivecommons/hive/issues/7563) closed):
 
 - **Task-scoped MCP** — expose the hive's view of a task (issue, PR,
   advisory context) to contributor agents as a Model Context Protocol
@@ -463,19 +512,27 @@ discipline):
   IDE extension over the dashboard API, a subscribable calendar feed of
   scheduled kicks.
 
-With the dashboard-optional tracks merged, what *that theme* still owes is
+With the dashboard-optional tracks merged, what *that theme* still owed was
 **release-path evidence**, while the line itself stays open to new tracks
-entering via RFC (as the two above did): `v6` has published a pre-stable
-channel since 2026-09-21
-([#8060](https://github.com/hivecommons/hive/pull/8060)) — `edge` until the
-[#23260](https://github.com/hivecommons/hive/pull/23260) re-cut moved it to
-`v7`, `candidate` since — so the surfaces above reach operators tracking
-`candidate`, but `candidate` is a pre-stable build, not a stable claim. The
-line's promotion bar is
+entering via RFC (as the two above did): `v6` has published a channel since
+2026-09-21 ([#8060](https://github.com/hivecommons/hive/pull/8060)) — `edge`
+until the [#23260](https://github.com/hivecommons/hive/pull/23260) re-cut
+moved it to `v7`, `candidate` since — and after that re-cut `v6` also owns
+the soak-gated `stable`/`latest` promotion, so these surfaces reach operators
+tracking `candidate` and `stable` alike. The release-path evidence is decided:
+the line's promotion bar
 [`src/docs/v6-readiness.md`](https://github.com/hivecommons/hive/blob/v6/src/docs/v6-readiness.md)
-(live tracker: [#7563](https://github.com/hivecommons/hive/issues/7563) §v6 readiness bar):
-guard-invariant conformance rows are checked for all eight shipped
-surfaces; the per-surface live exercises remain open.
+records guard-invariant conformance rows checked for every shipped surface,
+live exercises passed with linked evidence for GitHub @-mention, GitHub
+Actions trigger (comment relay), dashboard chat, operator admin MCP, runs via
+chat and the serialized merge lane, and the other chat and escalation live
+exercises **waived by the operator at the 2026-11-14 epic close** ("Not
+exercised live, closing anyway per operator" — Slack, Discord reconnect, Teams / Matrix /
+Telegram, Email reply-to-act, Push / on-call;
+[#7563](https://github.com/hivecommons/hive/issues/7563#issuecomment-6868458831)),
+with those round-trips, plus the still-open GitHub Actions OIDC dispatch,
+scheduled in
+[#28064](https://github.com/hivecommons/hive/issues/28064).
 
 **Known gap, since closed by the re-cut: `v6` was not yet a release line
 when the dangerous part was fixed.** The silent-mismerge risk once described
@@ -493,9 +550,9 @@ release line, `release_lines` is now `[v5, v6, v7]`, and `v6` publishes
 `candidate` and owns `stable` promotion (#23193, #23216, #23260). The readiness-runbook gap is resolved
 ([#9200](https://github.com/hivecommons/hive/issues/9200), closed). The
 rollup tracker [#9227](https://github.com/hivecommons/hive/issues/9227) was
-closed 2026-10-03 as consolidated; the go/no-go on flipping the gate now
-lives on the v6 epic's GA-cut checklist
-([#7563](https://github.com/hivecommons/hive/issues/7563)).
+closed 2026-10-03 as consolidated; the go/no-go on flipping the gate was
+taken and recorded on the v6 epic's GA-cut checklist
+([#7563](https://github.com/hivecommons/hive/issues/7563), closed 2026-11-14).
 
 ## v7 — Crux Integration Line (edge only)
 
@@ -562,8 +619,10 @@ v7 adopts the same shape from here on:
 - The bar such a flip would measure, in order:
   1. **v6's own graduation holds.** v7's content is v6's content plus the
      Crux substitution, so v7 cannot graduate past a bar v6 has not itself
-     passed ([v6 readiness bar](src/docs/v6-readiness.md), live tracker
-     [#7563](https://github.com/hivecommons/hive/issues/7563)).
+     passed ([v6 readiness bar](src/docs/v6-readiness.md), which records the
+     passed live exercises, the operator's 2026-11-14 waiver, and
+     the catch-up tracker
+     [#28064](https://github.com/hivecommons/hive/issues/28064)).
   2. **The substitution is proven, not assumed.** The sync's per-run
      invariants — the tree builds and vets clean, differs from v6 only by
      the Crux rewrite, and carries a regenerated NOTICE — have held
@@ -623,7 +682,12 @@ Direction:
   ([#5691](https://github.com/hivecommons/hive/issues/5691)) and backend
   capacity/placement ([#5698](https://github.com/hivecommons/hive/issues/5698))
   workstreams are exercised by the hosted fleet before they are
-  recommended to self-hosted operators.
+  recommended to self-hosted operators. The constellation's five v6
+  slices (shipped 2026-12-24) get that exercise through the
+  hosted-fleet validation tracker
+  ([#28063](https://github.com/hivecommons/hive/issues/28063)) — one
+  live exercise per surface — before the roadmap's multi-spoke row
+  recommends them to self-hosted operators.
 - **Best-effort service, explicit expectations.** The hosted hub carries
   no SLA today; treat hosted hives as evaluation-grade unless an operator
   makes a separate commitment. Account creation is OAuth/OIDC-backed and
@@ -670,6 +734,23 @@ Positioning, recorded per the #24964 member reviews:
   labels with matching semantics, and the `human_merge_paths` names, so a
   fleet can graduate from it to full Hive; it is treated as a competitor if
   it forks labels and config instead.
+- **Parity is watched, not assumed** ([#28218](https://github.com/hivecommons/hive/issues/28218)).
+  The condition above is re-checked at each tagged hive-lite release and at
+  least once a quarter (the next check is due by 2027-03-31). A Hive
+  maintainer who does not maintain the fork runs it: compare the fork's
+  agent runner against crux, its stage-label set and meanings against Hive's
+  `stage/NNN-*` labels, and its merge-gate config key against
+  `auto_merge.human_merge_paths`, then post the result on
+  [#24964](https://github.com/hivecommons/hive/issues/24964) as one comment
+  (*parity check YYYY-MM-DD: holds*, or the contract that broke). A break is
+  filed as its own issue with the `roadmap` label, titled
+  `hive-lite parity break: <contract>` and linked from #24964, and this
+  section and the roadmap row are reworded to match until the break is
+  resolved — it is not added to #26175, which tracks proven candidates
+  only. If the fork publishes its contract surface in a machine-readable
+  form, a scripted comparison wired like the fork's regression fixtures
+  ([#26209](https://github.com/hivecommons/hive/pull/26209)) replaces the
+  manual read.
 - **One home for proven upstream candidates.** Pieces of the fork that Hive
   might want back are tracked in one place,
   [#26175](https://github.com/hivecommons/hive/issues/26175): a candidate

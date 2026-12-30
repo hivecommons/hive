@@ -38,9 +38,8 @@ type preparationCandidate struct {
 	Repair  bool      `json:"repair,omitempty"`
 	Yielded bool      `json:"yielded,omitempty"`
 	Since   time.Time `json:"since"`
-	// Created is when the pull request was opened and Priority its class
-	// from the shared priority classifier: together they are the ticket's
-	// place in the one train order (preparationTicketLess). Zero on a
+	// Created is the item's age and Priority its class (mergeOrderOf's
+	// Opened and Class): part of the ticket's place in the one order. Zero on a
 	// ticket written before hivecommons/hive#26258: such tickets keep their
 	// arrival order.
 	Created  time.Time `json:"created,omitempty"`
@@ -49,6 +48,12 @@ type preparationCandidate struct {
 	// lane does only once it is ready: the member that has been ready longest
 	// leads (hivecommons/hive#27841). It outlives an expired ticket.
 	Ready time.Time `json:"ready,omitempty"`
+	// Outside says the pull request is in no merge train: merging it leaves
+	// every other pull request in line, and every front, as tested
+	// (preparationMarkOutside, worked out each time the line is ordered).
+	Outside bool `json:"outside,omitempty"`
+	// EndUser says the item is an end user's (mergeOrderOf).
+	EndUser bool `json:"end_user,omitempty"`
 	// Passed counts the pull requests outside this front's train that
 	// merged while it held the slot with its refresh landed, each of which
 	// sent it back for another refresh, and PassedAt is when the last one

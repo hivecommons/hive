@@ -3,6 +3,7 @@ package dashboard
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/github"
@@ -21,7 +22,17 @@ func stageTrackerSetMergeKinds(it *StageTrackerItem, pr github.PullRequest, ci *
 	it.forwardMerge = !pr.FromFork && github.IsForwardMergeHead(pr.HeadRef)
 	it.signOffRed = stageTrackerSignOffRed(ci, pr.HeadSHA)
 	it.laneMergeKind = askpolicy.MergeKind(rec.MergeKindFor(pr.HeadSHA))
+	it.laneTakesAuthor = rec.LaneAcceptsAuthor(pr.HeadSHA, time.Now())
 	it.levelGateOnly = it.Hold == nil && stageTrackerLevelGateOnly(labels, hiveID)
+}
+
+// mergeLaneTrustsAuthor asks the merge lanes' own rule about a pull request's
+// author. The lanes note their answer per head as well (LaneAcceptsAuthor), but
+// a head they have not evaluated yet, or could not for as long as another merge
+// to its base was in flight, carries no note; the author is no outsider for it
+// (hivecommons/hive#28236).
+func (s *Server) mergeLaneTrustsAuthor(repo, author string) bool {
+	return s != nil && s.deps != nil && s.deps.MergeLaneTrustsAuthor != nil && author != "" && s.deps.MergeLaneTrustsAuthor(repo, author)
 }
 
 // stageTrackerSignOffWaiver is the sentence on the "dco" success status that

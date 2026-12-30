@@ -56,6 +56,8 @@ import (
 // withdraws only signals older than its last read of the issue
 // (personClaimReleaseSkew).
 //
+// An idle draft is not a pull request behind the claim (claims_idle_draft.go).
+//
 // Left alone: a claim with a pull request behind it (the same evidence that
 // keeps a session's claim, and also the claimant's open pull request that only
 // refers to the issue or that links an issue this one is blocked on:
@@ -148,29 +150,53 @@ func personClaimClock(c claims.Claim, ruleSince time.Time) time.Time {
 // of at most personClaimBlockersRead blockers, so it is asked only when the
 // claim would otherwise be released. A failed read is an error: no answer is
 // not "no pull request".
-func (h *ContributeWSHub) personOpenPullRequest(ctx context.Context, c claims.Claim) (bool, error) {
+//
+// A draft that has been idle for governor.claims.idle_draft_release_s is not
+// work any more, wherever it is and whichever of these issues it links
+// (claims_idle_draft.go): it does not count, and is named in idle.
+func (h *ContributeWSHub) personOpenPullRequest(ctx context.Context, c claims.Claim, now time.Time) (behind bool, idle idleDrafts, err error) {
 	read := h.itemActivity
 	if read == nil {
 		if h.server == nil || h.server.deps == nil || h.server.deps.GHClient == nil {
-			return false, nil
+			return false, idle, nil
 		}
 		read = h.server.deps.GHClient.IssueTimelineSince
 	}
-	openPR := func(events []ghpkg.IssueEvent) bool {
-		for _, e := range events {
-			if e.Event == "cross-referenced" && e.SourcePR > 0 && e.SourceOpen &&
-				(strings.EqualFold(e.SourceAuthor, c.Holder) || (e.SourceAuthor == "" && strings.EqualFold(e.Actor, c.Holder))) {
-				return true
-			}
-		}
-		return false
+	openPR := func(e ghpkg.IssueEvent) bool {
+		return e.Event == "cross-referenced" && e.SourcePR > 0 && e.SourceOpen &&
+			(strings.EqualFold(e.SourceAuthor, c.Holder) || (e.SourceAuthor == "" && strings.EqualFold(e.Actor, c.Holder)))
 	}
 	events, err := read(ctx, c.Repo, c.Issue, time.Time{})
 	if err != nil {
-		return false, err
+		return false, idle, err
 	}
-	if openPR(events) {
-		return true, nil
+	open := map[draftKey]bool{}
+	// add collects the claimant's open pull requests that timeline links from an
+	// issue of repo.
+	add := func(timeline []ghpkg.IssueEvent, repo string, blocker bool) {
+		for _, e := range timeline {
+			if !openPR(e) {
+				continue
+			}
+			key := draftKey{repo: repo, number: e.SourcePR}
+			if e.SourceRepo != "" && !sameRepoSpelling(e.SourceRepo, repo) {
+				key.repo = e.SourceRepo
+			}
+			if sameRepoSpelling(key.repo, c.Repo) {
+				key.repo = c.Repo
+			}
+			if !open[key] {
+				key.blocker = blocker
+				open[key] = true
+			}
+		}
+	}
+	add(events, c.Repo, false)
+	if len(open) > 0 && h.claimIdleDraftWindow() <= 0 {
+		return true, idle, nil
+	}
+	if behind, idle, err = h.idleDraftsOf(ctx, c, open, events, now); err != nil || behind {
+		return behind, idle, err
 	}
 	var blockers []ghpkg.BlockerIssue
 	for _, e := range events {
@@ -186,16 +212,21 @@ func (h *ContributeWSHub) personOpenPullRequest(ctx context.Context, c claims.Cl
 	if len(blockers) > personClaimBlockersRead {
 		blockers = blockers[:personClaimBlockersRead]
 	}
+	own := len(open)
 	for _, b := range blockers {
-		events, err := read(ctx, b.Repo, b.Number, time.Time{})
+		timeline, err := read(ctx, b.Repo, b.Number, time.Time{})
 		if err != nil {
-			return false, err
+			return false, idle, err
 		}
-		if openPR(events) {
-			return true, nil
-		}
+		add(timeline, b.Repo, true)
 	}
-	return false, nil
+	if len(open) == own {
+		return false, idle, nil
+	}
+	if h.claimIdleDraftWindow() <= 0 {
+		return true, idle, nil
+	}
+	return h.idleDraftsOf(ctx, c, open, events, now)
 }
 
 // personPRBehind reports a claim personOpenPullRequest kept, for the row.
@@ -215,7 +246,8 @@ func (h *ContributeWSHub) releaseQuietPersonClaim(ledger *claims.Ledger, c claim
 		return false
 	}
 	clock := personClaimClock(c, ledger.PersonRuleStart(now))
-	if h.claimWorkEvidence(c) {
+	draft, drafted := h.coveringDraft(c)
+	if !drafted && h.claimWorkEvidence(c) {
 		// A pull request is recorded for it: nothing to judge, and nothing to
 		// read the issue for.
 		return false
@@ -232,8 +264,10 @@ func (h *ContributeWSHub) releaseQuietPersonClaim(ledger *claims.Ledger, c claim
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), claimEvidenceReadTimeout)
-	behind, err := h.personOpenPullRequest(ctx, c)
+	behind, idle, err := h.personOpenPullRequest(ctx, c, now)
 	cancel()
+	// A recorded draft the issue's timeline did not show was not judged.
+	behind = behind || err == nil && drafted && !slices.Contains(idle.Drafts, draft)
 	if err != nil || behind {
 		// Kept: for a whole window with a pull request behind it, and until
 		// the next try when the read failed. Unknown is not a verdict.
@@ -242,6 +276,9 @@ func (h *ContributeWSHub) releaseQuietPersonClaim(ledger *claims.Ledger, c claim
 			h.logger.Warn("[claims] could not read the issue for the claimant's open pull request, keeping the claim", "issue", c.Key(), "holder", c.Holder, "error", err)
 		} else {
 			until = now.Add(window)
+			if idle.Next.After(now) && idle.Next.Before(until) {
+				until = idle.Next
+			}
 			h.workSignsMu.Lock()
 			if h.workPRBehind == nil {
 				h.workPRBehind = map[string]time.Time{}
@@ -260,6 +297,7 @@ func (h *ContributeWSHub) releaseQuietPersonClaim(ledger *claims.Ledger, c claim
 		return false
 	}
 	ledger.NoteHandedBackAt(c, decided)
+	ledger.NoteIdleDrafts(c, idle.Drafts, h.claimIdleDraftWindow())
 	h.logger.Info("[claims] person's claim released: no activity from the claimant on the issue",
 		"issue", c.Key(), "holder", c.Holder, "claimed_for", now.Sub(c.ClaimedAt).String(), "window", window.String(), "announced_before", announced)
 	if s := h.server; s != nil {
@@ -271,7 +309,7 @@ func (h *ContributeWSHub) releaseQuietPersonClaim(ledger *claims.Ledger, c claim
 				Attrs: map[string]string{"issue": strconv.Itoa(c.Issue), "holder": c.Holder, "kind": string(c.Kind)}})
 		}
 	}
-	h.withdrawPersonClaim(c, !announced && h.personClaimReleaseComments())
+	h.withdrawPersonClaim(c, idle, !announced && h.personClaimReleaseComments())
 	return true
 }
 
@@ -294,7 +332,7 @@ func (h *ContributeWSHub) personClaimReleaseComments() bool {
 // posted. A failure is logged and not retried: the ledger already remembers
 // the release, so the old signal claims nothing either way, and a comment
 // posted twice is worse than one that is missing.
-func (h *ContributeWSHub) withdrawPersonClaim(c claims.Claim, comment bool) {
+func (h *ContributeWSHub) withdrawPersonClaim(c claims.Claim, idle idleDrafts, comment bool) {
 	run := h.personClaimWithdraw
 	if run != nil {
 		// A test's stand-in runs in line, so the test reads what it did.
@@ -310,7 +348,14 @@ func (h *ContributeWSHub) withdrawPersonClaim(c claims.Claim, comment bool) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), personClaimWithdrawTimeout)
 		defer cancel()
-		if err := gh.WithdrawPersonClaim(ctx, c.Repo, c.Issue, c.Holder, c.ClaimedAt, comment); err != nil {
+		notice := ""
+		switch {
+		case comment && len(idle.Drafts)+len(idle.Elsewhere) > 0:
+			notice = ghpkg.PersonClaimReleasedForDraftsComment(c.Holder, c.ClaimedAt, idle.Drafts, idle.Elsewhere, h.claimIdleDraftWindow())
+		case comment:
+			notice = ghpkg.PersonClaimReleasedComment(c.Holder, c.ClaimedAt)
+		}
+		if err := gh.WithdrawPersonClaimNoting(ctx, c.Repo, c.Issue, c.Holder, notice); err != nil {
 			h.logger.Warn("[claims] released person's claim not finished on the issue", "issue", c.Key(), "holder", c.Holder, "error", err)
 		}
 	}()

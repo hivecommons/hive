@@ -1,0 +1,1 @@
+- "Where the work went" in Throughput can now follow people and RFCs: pick one or more people, agent roles or end users to see only the issues they filed, worked on or merged, or pick an RFC to see what became of everything under it (hivecommons/hive#28299).

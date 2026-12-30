@@ -1553,3 +1553,26 @@ test('relay role: the model routes are unchanged from the reviewer role', async 
   const refused = await call(f.broker.url, 'POST', '/model/admin/keys', { body: '{}' });
   assert.equal(refused.status, 403);
 });
+
+test('a configured task key is asked of every request, as a bearer token or a basic password', async () => {
+  const f = await fixture({ HIVE_BROKER_TASK_KEY: 'turn-key' });
+  const read = '/hive/api/contribute/pr-read?repo=acme/widget&number=7';
+  const basic = (text) => `Basic ${Buffer.from(text).toString('base64')}`;
+  for (const authorization of [undefined, 'Bearer wrong', 'Bearer', basic('review:wrong')]) {
+    const res = await call(f.broker.url, 'GET', read, { headers: authorization ? { authorization } : {} });
+    assert.equal(res.status, 401, String(authorization));
+    assert.match(res.headers['www-authenticate'], /^Basic /);
+  }
+  f.hive.seen.length = 0;
+  for (const authorization of ['Bearer turn-key', basic('review:turn-key')]) {
+    assert.equal((await call(f.broker.url, 'GET', read, { headers: { authorization } })).status, 200);
+  }
+  assert.deepEqual(f.hive.seen.map((r) => r.headers.authorization), Array(2).fill(`Bearer ${FAKE_HIVE_TOKEN}`));
+  assert.ok(!f.broker.lines.join('\n').includes('turn-key'));
+});
+
+test('a task key file that cannot be read refuses every request', async () => {
+  const f = await fixture({ HIVE_BROKER_TASK_KEY_FILE: path.join(os.tmpdir(), 'no-such-task-key') });
+  const res = await call(f.broker.url, 'GET', '/healthz', { headers: { authorization: 'Bearer ' } });
+  assert.equal(res.status, 401);
+});

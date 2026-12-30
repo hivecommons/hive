@@ -52,7 +52,8 @@ type Server struct {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+DecidePath, s.handleDecide)
-	return mux
+	mux.HandleFunc("GET "+HealthPath, handleHealth)
+	return instrumentRequests(mux)
 }
 
 // ListenAndServe binds the fixed loopback port and serves until it fails.

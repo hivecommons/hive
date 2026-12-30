@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 )
@@ -161,5 +162,70 @@ func TestReadyzIsPublic(t *testing.T) {
 	s := NewServerWithAuth(0, "secret-token", nil)
 	if !s.isPublicPath(ReadinessPath) {
 		t.Fatalf("%s is not public; an unauthenticated kubelet probe would 401 and the pod would never become Ready", ReadinessPath)
+	}
+}
+
+// TestReadyzBlocksOnSustainedCruxRuntimeOutage covers #28024: a sidecar
+// runtime that has been unreachable past the grace window makes the hive
+// functionally agent-dead, so the readiness gate must stop reporting Ready —
+// while a brief outage (a CRUX_SUPERVISE=child restart blip) must NOT flap
+// the pod out of readiness, and a recovery must clear the blocker.
+func TestReadyzBlocksOnSustainedCruxRuntimeOutage(t *testing.T) {
+	var health CruxRuntimeHealth
+	s := readinessServer()
+	s.MarkReady()
+	s.MarkServing()
+	s.MarkListenerBound()
+	s.deps.CruxRuntimeHealth = func() CruxRuntimeHealth { return health }
+
+	// Reachable runtime: no blocker, readiness unchanged.
+	health = CruxRuntimeHealth{Mode: "sidecar", Reachable: true}
+	if code, _ := probe(t, s, ReadinessPath); code != http.StatusOK {
+		t.Fatalf("%s with reachable crux runtime = %d, want 200", ReadinessPath, code)
+	}
+
+	// Fresh outage (Since just stamped): inside the grace window, so a
+	// restart blip does not flap the pod out of readiness.
+	health = CruxRuntimeHealth{Mode: "sidecar", Reachable: false, Since: time.Now()}
+	if code, _ := probe(t, s, ReadinessPath); code != http.StatusOK {
+		t.Fatalf("%s during a brief crux runtime outage = %d, want 200 (grace window)", ReadinessPath, code)
+	}
+
+	// Sustained outage (Since older than the grace window): not Ready.
+	health.Since = time.Now().Add(-cruxRuntimeUnavailableGrace - time.Second)
+	code, body := probe(t, s, ReadinessPath)
+	if code != http.StatusServiceUnavailable {
+		t.Fatalf("%s after sustained crux runtime outage = %d, want 503", ReadinessPath, code)
+	}
+	if got := readinessReasons(t, body); !strings.Contains(got, readinessCruxUnavailable) {
+		t.Errorf("sustained-outage reasons = %q, want %q", got, readinessCruxUnavailable)
+	}
+
+	// Recovery: the blocker clears and readiness returns.
+	health = CruxRuntimeHealth{Mode: "sidecar", Reachable: true}
+	if code, _ := probe(t, s, ReadinessPath); code != http.StatusOK {
+		t.Fatalf("%s after crux runtime recovery = %d, want 200", ReadinessPath, code)
+	}
+}
+
+// TestReadyzCruxRuntimeUnknownOutageAgeBlocks pins the conservative branch:
+// an unreachable runtime whose outage start is unknown (zero Since) blocks
+// readiness at once. The client stamps Since on every transition to
+// unreachable, so this cannot happen via the real hook — but if it ever does,
+// readiness must report the truth rather than wait forever.
+func TestReadyzCruxRuntimeUnknownOutageAgeBlocks(t *testing.T) {
+	s := readinessServer()
+	s.MarkReady()
+	s.MarkServing()
+	s.MarkListenerBound()
+	s.deps.CruxRuntimeHealth = func() CruxRuntimeHealth {
+		return CruxRuntimeHealth{Mode: "sidecar", Reachable: false}
+	}
+	code, body := probe(t, s, ReadinessPath)
+	if code != http.StatusServiceUnavailable {
+		t.Fatalf("%s with unreachable crux runtime and unknown outage age = %d, want 503", ReadinessPath, code)
+	}
+	if got := readinessReasons(t, body); !strings.Contains(got, readinessCruxUnavailable) {
+		t.Errorf("unknown-age reasons = %q, want %q", got, readinessCruxUnavailable)
 	}
 }

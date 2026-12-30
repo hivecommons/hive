@@ -30,7 +30,7 @@ import (
 )
 
 // RFCLabel marks an issue as an RFC regardless of its title.
-const RFCLabel = "rfc"
+const RFCLabel = github.RFCLabel
 
 // Kind is one announced transition.
 type Kind string

@@ -210,6 +210,9 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 		// takes a step it may take without a person instead of asking the
 		// owner for it (simple_auto_action.go).
 		CIRerunBeforeAsking *bool `json:"ci_rerun_before_asking"`
+		// CIRerunRequestWorkflow is the block's request_workflow key: ask the
+		// repository's own workflow for a re-run the App is refused.
+		CIRerunRequestWorkflow *bool `json:"ci_rerun_request_workflow"`
 		// RequireCurrentBaseDefault is auto_merge.require_current_base_default,
 		// the Features toggle "Merge only on current base" (#15335). Per-repo
 		// overrides travel on PUT /api/config/governor/repos.
@@ -281,7 +284,7 @@ func (s *Server) handleAutoMergePut(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ciRerun, err := updateCIRerunSettings(s.deps.Config.AutoMerge.CIRerun, body.CIRerunEnabled, body.CIRerunMaxPerHead, body.CIRerunRequiredCheckReportGrace, body.CIRerunBeforeAsking)
+	ciRerun, err := updateCIRerunSettings(s.deps.Config.AutoMerge.CIRerun, body.CIRerunEnabled, body.CIRerunMaxPerHead, body.CIRerunRequiredCheckReportGrace, body.CIRerunBeforeAsking, body.CIRerunRequestWorkflow)
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
@@ -845,6 +848,7 @@ func autoMergeSectionResponse(cfg *config.Config) map[string]interface{} {
 		"ci_rerun_max_per_head":                am.CIRerun.EffectiveMaxPerHead(),
 		"ci_rerun_required_check_report_grace": am.CIRerun.EffectiveRequiredCheckReportGrace().String(),
 		"ci_rerun_before_asking":               am.CIRerun.ActsBeforeAsking(),
+		"ci_rerun_request_workflow":            am.CIRerun.RequestsWorkflow(),
 		"merge_train": map[string]interface{}{
 			"enabled":             am.MergeTrain.IsEnabled(),
 			"max_rebase_attempts": am.MergeTrain.EffectiveMaxRebaseAttempts(),
@@ -1111,6 +1115,7 @@ func syncAutoMergePolicyToGitHubClient(cfg *config.Config, ghClient *ghpkg.Clien
 	ghClient.SetRequiredChecksForRepo(cfg.AutoMerge.RequiredCheckSetForRepo)
 	ghClient.SetMergeRequestAllowUnprotectedBaseRepos(cfg.AutoMerge.AllowUnprotectedBaseSet())
 	ghClient.SetMergeRequestNoCIAllowedRepos(cfg.AutoMerge.NoCIOKSet())
+	ghClient.SetCIRerunRequestEnabled(cfg.AutoMerge.CIRerun.RequestsWorkflow())
 	ghClient.SetHumanMergePaths(cfg.AutoMerge.HumanMergePaths)
 	// The merge-request relay holds its own copy of the pin-only exception
 	// (cmd/hive's syncAutoMergePolicyToGitHubClient installs it the same way

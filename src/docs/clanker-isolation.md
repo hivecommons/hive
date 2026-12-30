@@ -2,7 +2,10 @@
 
 A ClankeR worker runs a coding CLI, and that CLI executes commands the model
 wrote. By default the same process tree holds the worker's hive token, its
-GitHub token and its model API key, so model output can read all three.
+GitHub token and its model API key, so model output can read all three. A
+[reviewer farm turn](clanker-hive-agent-roles.md#what-a-reviewer-turn-can-do-on-github)
+is given no credential that can write and is not told where the worker's token
+is, but it runs as the same user, so a token file on disk is still readable.
 
 This page describes three **opt-in** settings for workers that run on
 Kubernetes. All are off by default; a worker that does not turn them on is
@@ -281,6 +284,8 @@ the [brokered scanner worker](#the-brokered-scanner-worker), or `relay` for the
 brokered contributor relay's task pod), `HIVE_BROKER_RELAY_URL` (relay role only,
 required: the relay's task API, e.g. `http://127.0.0.1:8388`; the broker refuses to
 start without it),
+`HIVE_BROKER_TASK_KEY` (a key every request must present; unset in a pod, set by a
+[reviewer farm](clanker-hive-agent-roles.md#what-a-reviewer-turn-can-do-on-github) for the broker it runs itself),
 `HIVE_BROKER_PUSH_PREFIX` (scanner only), `HIVE_BROKER_LISTEN_HOST` / `HIVE_BROKER_LISTEN_PORT`
 (`0.0.0.0:8377`), `HIVE_BROKER_HIVE_URL`, `HIVE_BROKER_MODEL_URL`,
 `HIVE_BROKER_MODEL_AUTH`, `HIVE_BROKER_GITHUB_API_URL`

@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hivecommons/crux"
 	"github.com/hivecommons/crux/api"
 	cruxconfig "github.com/hivecommons/crux/config"
 	cruxruntime "github.com/hivecommons/crux/runtime"
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/fleetreport"
 )
@@ -60,10 +64,11 @@ type cruxRuntimeSupervision struct {
 	clear        func(class, key string)
 }
 
-// newCruxRuntimeSupervision prepares supervision for rt under cfg. It
-// returns nil for a runtime that is not a sidecar client (in-process has
-// nothing to supervise).
-func newCruxRuntimeSupervision(cfg cruxconfig.RuntimeConfig, rt crux.Runtime, logger *slog.Logger) *cruxRuntimeSupervision {
+// newCruxRuntimeSupervision prepares supervision for rt under cfg; otel is
+// the effective otel/tracing block, propagated to the supervised child (see
+// cruxSidecarOTelEnv). It returns nil for a runtime that is not a sidecar
+// client (in-process has nothing to supervise).
+func newCruxRuntimeSupervision(cfg cruxconfig.RuntimeConfig, otel config.OTelConfig, rt crux.Runtime, logger *slog.Logger) *cruxRuntimeSupervision {
 	if cfg.Mode != cruxconfig.ModeSidecar {
 		return nil
 	}
@@ -81,9 +86,91 @@ func newCruxRuntimeSupervision(cfg cruxconfig.RuntimeConfig, rt crux.Runtime, lo
 	}
 	s := &cruxRuntimeSupervision{cfg: cfg, prober: p, logger: logger, interval: cruxRuntimeProbeInterval, probeTimeout: cruxRuntimeProbeInterval, observe: fleetreport.Observe, clear: fleetreport.Clear}
 	if cfg.Supervise == cruxconfig.SuperviseChild {
-		s.supervisor = &cruxruntime.Supervisor{Config: cfg, Logger: logger}
+		s.supervisor = &cruxruntime.Supervisor{Config: cfg, Logger: logger, Env: cruxSidecarOTelEnv(otel)}
+		if env := s.supervisor.Env; len(env) > 0 {
+			logger.Info("otel config propagated to the crux serve child via the standard OTEL_* environment", "vars", len(env))
+		}
+		// The one setting with no child-side equivalent: the child names
+		// itself (service.name "crux" by default) so its spans and metrics
+		// stay distinguishable from the hive process's in a shared
+		// collector. Say so instead of leaving the divergence silent.
+		if otel.Enabled && strings.TrimSpace(otel.ServiceName) != "" {
+			logger.Warn("otel service_name applies to the hive process only; the crux serve child keeps its own service name so its telemetry stays distinguishable", "service_name", otel.ServiceNameOrDefault())
+		}
 	}
 	return s
+}
+
+// cruxSidecarOTelEnv translates hive's effective otel block into the
+// standard OTEL_* environment the `crux serve` child's SDK reads
+// (crux/telemetry): without it the yaml block arms export only in the hive
+// process and every instrument the child carries (crux.serve.*, kick
+// outcomes, serve spans) stays on the no-op providers (#28137).
+//
+// Each entry is appended after the inherited environment and os/exec
+// deduplicates with last-wins, so a configured value overrides an
+// OTEL_* container variable exactly the way config overrides the env in
+// hive itself (pkg/tracing). Settings the operator left unset are not
+// emitted, letting the child fall back to the inherited environment — again
+// mirroring pkg/tracing, where an unset config option leaves the exporter
+// reading OTEL_EXPORTER_OTLP_*.
+//
+// service_name is deliberately not propagated (see newCruxRuntimeSupervision);
+// sample_ratio maps to the standard OTEL_TRACES_SAMPLER pair, which the Go
+// SDK applies when no explicit sampler option is set — the case in
+// crux/telemetry.
+//
+// The endpoint uses the per-signal OTEL_EXPORTER_OTLP_{TRACES,METRICS}_ENDPOINT
+// variables rather than the shared OTEL_EXPORTER_OTLP_ENDPOINT: pkg/tracing
+// installs the configured value with WithEndpointURL, which uses the URL as
+// written (no signal path appended), and only the per-signal variables carry
+// those as-is semantics — the shared one is a base URL the SDK appends
+// /v1/traces and /v1/metrics to, which would silently misroute a configured
+// endpoint that already carries its path.
+func cruxSidecarOTelEnv(cfg config.OTelConfig) []string {
+	if !cfg.Enabled {
+		return nil
+	}
+	var env []string
+	if ep := strings.TrimSpace(cfg.Endpoint); ep != "" {
+		env = append(env,
+			"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="+ep,
+			"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT="+ep)
+	}
+	if len(cfg.Headers) > 0 {
+		env = append(env, "OTEL_EXPORTER_OTLP_HEADERS="+encodeOTLPHeaders(cfg.Headers))
+	}
+	if cfg.Insecure {
+		env = append(env, "OTEL_EXPORTER_OTLP_INSECURE=true")
+	}
+	if cfg.SampleRatio > 0 {
+		env = append(env,
+			"OTEL_TRACES_SAMPLER=parentbased_traceidratio",
+			"OTEL_TRACES_SAMPLER_ARG="+strconv.FormatFloat(cfg.SampleRatio, 'g', -1, 64))
+	}
+	return env
+}
+
+// otelHeaderValueEscapes percent-encodes the bytes the
+// OTEL_EXPORTER_OTLP_HEADERS format treats as structure: the OTLP exporters
+// split the value on "," and the first "=" and url.PathUnescape each header
+// value, so a literal "%", "," or "=" in a value must arrive encoded.
+var otelHeaderValueEscapes = strings.NewReplacer("%", "%25", ",", "%2C", "=", "%3D")
+
+// encodeOTLPHeaders renders headers in the W3C Baggage-style list the OTLP
+// exporters parse from OTEL_EXPORTER_OTLP_HEADERS ("k1=v1,k2=v2"). Keys are
+// sorted so the rendering is stable.
+func encodeOTLPHeaders(headers map[string]string) string {
+	keys := make([]string, 0, len(headers))
+	for k := range headers {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, k+"="+otelHeaderValueEscapes.Replace(headers[k]))
+	}
+	return strings.Join(parts, ",")
 }
 
 // start runs the supervisor (when configured) and the probe loop until ctx

@@ -1,13 +1,14 @@
 // Browser acceptance for the one-section-at-a-time layout
 // (hivecommons/hive#27845). Serialized into the existing harness's isolated
 // file:// Chrome page only, so it must stay self-contained. The page has been
-// loaded with the setting on. Content is mock; the layout, the section
+// loaded with nothing chosen, which is this layout. Content is mock; the layout, the section
 // switch, the history and every overlay are the page's own.
 export async function oneSectionProbe({ dedicatedPreview = false } = {}) {
   if (!dedicatedPreview) throw new Error('One-section probe requires a dedicated preview page');
   const TOLERANCE_PX = 1.5;
   const MIN_SHARE = 0.4; // of the window, for the section
   const SCROLL_PX = 240;
+  const FAR_PX = 1e6;
   const failures = [], root = document.documentElement;
   const frames = async (n = 3) => { for (let i = 0; i < n; i++) await new Promise(resolve => requestAnimationFrame(resolve)); };
   const fail = (when, what) => failures.push(when + ': ' + what);
@@ -28,9 +29,14 @@ export async function oneSectionProbe({ dedicatedPreview = false } = {}) {
   // Every section the menu has: alone, filling the window, one scroll.
   const pages = oneSectionPages(), sizes = {};
   if (pages.length < 5) fail('menu', 'only ' + pages.join());
+  // Text for a screen reader, as Governor's model rows and Customers have it, below the end of the screen.
+  const deep = document.createElement('div');
+  deep.style.height = 3 * innerHeight + 'px';
+  deep.innerHTML = '<div style="height:100%"></div><span class="gov-pr-verdict-sr-only">mock</span>';
   for (const page of pages) {
     ocNavigate(page);
     await frames(2);
+    (document.getElementById(root.getAttribute('data-one-section')) || document.body).appendChild(deep);
     const list = shown();
     const host = document.getElementById(root.getAttribute('data-one-section'));
     if (list.some(el => el !== host) || list.length > 1) { fail(page, 'on screen: ' + list.map(el => el.id).join()); continue; }
@@ -47,17 +53,39 @@ export async function oneSectionProbe({ dedicatedPreview = false } = {}) {
       if (box.width < room - TOLERANCE_PX) fail(page, 'is ' + Math.round(box.width) + 'px wide of ' + room);
       if (box.left < -TOLERANCE_PX || box.right > innerWidth + TOLERANCE_PX) fail(page, 'is wider than the window');
     } else if (document.getElementById('one-section-note').hidden) fail(page, 'shows nothing and does not say so');
-    if (document.scrollingElement.scrollHeight > innerHeight + TOLERANCE_PX && getComputedStyle(root).overflowY === 'visible') fail(page, 'the page scrolls too');
+    // By script too: a focus or a scrollIntoView() moves a window that is taller than the screen (#27995).
+    window.scrollTo(0, FAR_PX);
+    if (scrollY > 0) fail(page, 'the window scrolls ' + Math.round(scrollY) + 'px into blank space');
+    window.scrollTo(0, 0);
     if ([...document.querySelectorAll('.sec-resize')].some(el => el.getClientRects().length)) fail(page, 'has a drag bar');
     if (location.hash !== '#section-' + page) fail(page, 'address is ' + location.hash);
+    const marked = [...document.querySelectorAll('.oc-nav-item.active')].map(el => el.getAttribute('data-section')).join();
+    if (marked !== page) fail(page, 'the left menu marks ' + (marked || 'nothing'));
   }
+  deep.remove();
+  // A section the skin or the view level hides leaves nothing of its menu row behind.
+  const row = document.querySelector('.oc-nav-expandable[data-nav-expandable="inbox-section"]');
+  row.querySelector('.oc-nav-item').classList.add('one-nav-off');
+  if (row.getClientRects().length) fail('menu', 'a hidden entry leaves its disclosure button');
+  row.querySelector('.oc-nav-item').classList.remove('one-nav-off');
 
-  // Overview: a tile per section, readable.
+  // Overview opens on its own content; the sections are in the left menu (#28178).
   ocNavigate('overview-section');
   await frames();
-  const tiles = [...document.querySelectorAll('#one-overview-tiles .one-tile')];
-  if (tiles.length !== pages.length - 1) fail('Overview', tiles.length + ' tiles for ' + (pages.length - 1) + ' sections');
-  if (tiles.some(t => t.scrollWidth > t.clientWidth + TOLERANCE_PX)) fail('Overview', 'a tile is cut off');
+  if (document.querySelector('#one-overview nav, .one-tile')) fail('Overview', 'lists the sections');
+  if (!document.getElementById('one-overview').getClientRects().length) fail('Overview', 'does not start with the health line');
+
+  // The line that stands in for a section and the section are never both there, wherever a skin put them.
+  const slow = document.getElementById('pr-throughput-section'), line = document.getElementById('one-section-note');
+  if (pages.includes('pr-throughput-section')) {
+    ocNavigate('pr-throughput-section');
+    line.hidden = false;
+    for (const hidden of [true, false]) {
+      slow.hidden = hidden;
+      if (slow.getClientRects().length > 0 === hidden || line.getClientRects().length > 0 !== hidden) fail('Throughput', 'the line and the section: hidden ' + hidden);
+    }
+    await frames();
+  }
 
   // Its own scroll place: back returns to it, the menu goes to the top.
   const sec = document.getElementById('activity-monitor-section');

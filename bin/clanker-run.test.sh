@@ -319,6 +319,50 @@ fi
 kill "$ci_stub_pid" 2>/dev/null || true
 wait "$ci_stub_pid" 2>/dev/null || true
 
+# ── 8b. a slow writer cannot turn a cached lane into a second read ──────────
+# Bash writes a multi-line printf one line per write(). A reader that stops at
+# the first match (grep -q) can leave before the last write, which then dies on
+# SIGPIPE, and pipefail reports the match as a miss. Slow each line down so the
+# race happens every time.
+ci_dir3="$tmp/ci-lane-3"
+mkdir -p "$ci_dir3"
+: >"$ci_dir3/paths"
+: >"$ci_dir3/port"
+python3 -I "$ci_dir/stub.py" "$ci_dir3/port" "$ci_dir3/paths" &
+ci_stub3b_pid=$!
+pids+=("$ci_stub3b_pid")
+for _ in $(seq 1 50); do [[ -s "$ci_dir3/port" ]] && break; sleep 0.1; done
+(
+  printf() {
+    if [[ "$1" == '%s\n' && $# -eq 2 && "$2" == *$'\n'* ]]; then
+      local line
+      while IFS= read -r line; do
+        builtin printf '%s\n' "$line" || return
+        sleep 0.2
+      done <<<"$2"
+    else
+      builtin printf "$@"
+    fi
+  }
+  export -f printf
+  HIVE_URL="http://127.0.0.1:$(cat "$ci_dir3/port")" HIVE_CLANKER_TOKEN=test-token \
+    HIVE_CLANKER_LANE_WORKER="$lane_stub" "$LAUNCHER" --role ci-maintainer --count 2 >/dev/null 2>&1
+) || true
+for instance in ci-maintainer-1 ci-maintainer-2; do
+  if wait_for "$(lane_record "$instance")"; then
+    pids+=("$(cat "$(lane_record "$instance")")")
+  fi
+done
+reads="$(grep -c '^GET /api/contribute/role-work?role=ci-maintainer' "$ci_dir3/paths" || true)"
+if [[ "$reads" == "1" ]]; then
+  ok "a slow writer does not repeat the lane read"
+else
+  bad "a slow writer repeated the lane read: $reads reads, want 1"
+fi
+"$LAUNCHER" --stop --role ci-maintainer --count 2 >/dev/null 2>&1
+kill "$ci_stub3b_pid" 2>/dev/null || true
+wait "$ci_stub3b_pid" 2>/dev/null || true
+
 # ── 9. a lane the hive cannot name keeps the relay fallback ────────────────
 # The lane read is best-effort: an unreachable hive (or no token) must not
 # block a start, and the role then runs the relay exactly as before.
@@ -742,7 +786,7 @@ cp "$pprompts/quality.md" "$pprompts/dedupe.md"
 cat >"$pwork/hive/bin/agent-launch.sh" <<STUB
 #!/bin/bash
 echo ran >> "$tmp/producer-turn-ran"
-echo "FILED: none"
+if [ -e "$tmp/producer-turn-output" ]; then cat "$tmp/producer-turn-output"; else echo "FILED: none"; fi
 # A turn that fails, for the turn-report test (hivecommons/hive#26195).
 if [ -e "$tmp/producer-turn-fail" ]; then exit 7; fi
 STUB
@@ -933,8 +977,32 @@ if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q '^PRODUCER_RESU
 if grep -q 'governor: mode=busy cadence=30m enforced=True turn=quality-20261222T153000-bb' <<<"$pout"; then ok "due: the log names the mode, the cadence and the turn"; else bad "due: no governor line: $pout"; fi
 if [[ "$(wc -l <"$pturns" 2>/dev/null | tr -d ' ')" == "2" ]] && ! grep -qv '^auth=yes ' "$pturns"; then ok "due: exactly two turn reports, both with the bearer token"; else bad "due: turn reports not as expected: $(cat "$pturns" 2>/dev/null)"; fi
 if [[ "$(turn_field 1 phase)" == "started" && "$(turn_field 1 turn_id)" == "quality-20261222T153000-bb" && "$(turn_field 1 role)" == "quality" ]]; then ok "due: the first report is the start of the hive's turn"; else bad "due: start report: $(sed -n 1p "$pturns" 2>/dev/null)"; fi
+if [[ -n "$(turn_field 1 instance)" ]]; then ok "due: the report names the worker, so the dashboard can list it while it runs"; else bad "due: the start report names no worker: $(sed -n 1p "$pturns" 2>/dev/null)"; fi
 if [[ "$(turn_field 2 phase)" == "finished" && "$(turn_field 2 status)" == "ok" && "$(turn_field 2 turn_id)" == "quality-20261222T153000-bb" && "$(turn_field 2 issues_filed)" == "0" && "$(turn_field 2 issues_verified)" == "0" ]]; then ok "due: the second report is the finish, with status and issues filed"; else bad "due: finish report: $(sed -n 2p "$pturns" 2>/dev/null)"; fi
 if [[ ! -e "$phome/.config/hive/role-turn-header.txt" ]]; then ok "due: the report's bearer header file is removed"; else bad "due: the report's bearer header file was left behind"; fi
+
+if [[ "$(turn_field 1 repo)" == "myorg/repo1" ]]; then ok "due: the reports name the repository the turn focuses on"; else bad "due: focus repository not reported: $(sed -n 1p "$pturns" 2>/dev/null)"; fi
+
+# What the turn opened: the issues it reports, and the pull requests its output
+# links that this contributor created since the turn began.
+pgh="$tmp/producer-gh"
+mkdir -p "$pgh"
+cat >"$pgh/gh" <<'STUB'
+#!/bin/bash
+case "$1 $2 $3" in
+  "issue view 7") echo '{}' ;;
+  "pr view https://github.com/myorg/repo1/pull/8") echo "octocat 2999-01-01T00:00:00Z" ;;
+  "pr view https://github.com/myorg/repo1/pull/9") echo "octocat 2000-01-01T00:00:00Z" ;;
+  "pr view https://github.com/myorg/repo1/pull/10") echo "somebody 2999-01-01T00:00:00Z" ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$pgh/gh"
+printf 'opened https://github.com/myorg/repo1/pull/8 after https://github.com/myorg/repo1/pull/9 and https://github.com/myorg/repo1/pull/10\nFILED: myorg/repo1#7\nFILED: myorg/repo1#404\n' >"$tmp/producer-turn-output"
+PATH="$pgh:$PATH" run_producer quality
+rm -f "$tmp/producer-turn-output"
+if [[ "$(turn_field 2 issues)" == "['myorg/repo1#7']" && "$(turn_field 2 issues_filed)" == "2" ]]; then ok "opened: the finish report names the issue that was found, and counts both"; else bad "opened: issues not as expected: $(sed -n 2p "$pturns" 2>/dev/null) $pout"; fi
+if [[ "$(turn_field 2 pulls)" == "['myorg/repo1#8']" ]]; then ok "opened: only this turn's own pull request is named, not an older or somebody else's"; else bad "opened: pulls not as expected: $(sed -n 2p "$pturns" 2>/dev/null) $pout"; fi
 
 # A failed turn is reported as it ended, and still exits 3.
 : >"$tmp/producer-turn-fail"

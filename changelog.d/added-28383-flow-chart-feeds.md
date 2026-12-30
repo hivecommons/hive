@@ -1,0 +1,1 @@
+- Another tool can now add a flow chart to Throughput: name its address in `dashboard.work_flow.feeds`. With Buzzsaw enabled, a chart shows which CI jobs the minutes of the last 24 hours went to and how many were spent on cancelled jobs (hivecommons/hive#28383).
