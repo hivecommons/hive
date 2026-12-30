@@ -378,6 +378,13 @@ func (s *Server) handleFeedbackPrepare(w http.ResponseWriter, r *http.Request) {
 		reject("invalid JSON", http.StatusBadRequest, err)
 		return
 	}
+	// The endpoint's contract defaults request_type to bug, as openapi.json
+	// and the admin MCP's FeedbackReportArgsFrom both document; the browser
+	// form always sends its own choice, and target_repo already defaults
+	// inside validateFeedbackRequest.
+	if in.RequestType == "" {
+		in.RequestType = feedbackTypeBug
+	}
 	req := feedbackReportRequest{
 		Title:               in.Title,
 		Description:         in.Description,

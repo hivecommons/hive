@@ -343,5 +343,10 @@ func adminMCPFeedbackCall(t *testing.T, h *adminmcp.Handler, body string) map[st
 	if err := json.Unmarshal([]byte(resp.Result.Content[0].Text), &out); err != nil {
 		t.Fatal(err)
 	}
+	// Every tool result rides in the data envelope (EncodeResult), the same
+	// one confirmationID digs confirmation_id out of.
+	if data, ok := out["data"].(map[string]any); ok {
+		out = data
+	}
 	return out
 }
