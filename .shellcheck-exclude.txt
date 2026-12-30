@@ -1,0 +1,4 @@
+# Shell scripts the ratchet (bin/test_shellcheck_ratchet.sh) does not lint.
+# One shell glob per line, matched against the repo-relative path; blank
+# lines and # lines are ignored. Every other .sh in the repo is in scope
+# (#28543), so an entry here needs a reason on the line above it.

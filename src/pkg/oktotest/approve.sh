@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 set -euo pipefail
 
 repo="$GITHUB_REPOSITORY"
