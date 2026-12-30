@@ -4054,7 +4054,6 @@
       font: inherit; line-height: 1; cursor: pointer;
     }
     .usage-mini__handle { cursor: grab; }
-    .usage-mini__handle:hover, .usage-mini__toggle:hover { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); }
     .usage-mini__handle:focus-visible, .usage-mini__toggle:focus-visible { outline: 2px solid var(--status-info); outline-offset: -1px; }
     .usage-mini__dot { display: none; width: var(--sp-3); height: var(--sp-3); border-radius: var(--r-pill); background: var(--status-ok); }
     .usage-mini[data-status="warn"] .usage-mini__dot { background: var(--status-warn); }
@@ -4080,7 +4079,7 @@
       border: 0; border-radius: var(--r-sm); background: transparent; color: inherit;
       font: inherit; cursor: pointer;
     }
-    .usage-mini__item:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+    .usage-mini__handle:hover, .usage-mini__toggle:hover, .usage-mini__item:hover { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); }
     .usage-mini__item:focus-visible { outline: 2px solid var(--status-info); outline-offset: 1px; }
     .usage-mini__dial { display: block; width: 44px; height: 36px; overflow: visible; }
     .usage-mini__track, .usage-mini__fill { fill: none; stroke-width: 4; stroke-linecap: round; }
@@ -12324,12 +12323,8 @@ function sectionSizeMigrateLegacy() {
       <button class="hv-btn btn-primary gh-auth-btn nav-chip nav-chip--primary" id="oc-gh-login-btn" data-action="startGHLogin" style="display:none" title="Sign in" aria-label="Sign in">Sign in</button>
     </div>
   </header>
-  <!-- Mini usage gauges (#20894): one per provider, pinned under the navbar while the Overview usage panel is off screen. Filled by js/usage-mini.js, which redraws only #usage-mini-gauges; moved and collapsed by js/usage-mini-place.js. -->
-  <div class="usage-mini usage-mini--away" id="usage-mini" role="group" aria-label="Plan usage remaining" hidden>
-    <button type="button" class="usage-mini__handle" id="usage-mini-handle" title="Drag to move, or use the arrow keys. Double-click or press Enter to put it back in the corner." aria-label="Move plan usage. Arrow keys move it, Enter puts it back in the corner."><span aria-hidden="true">⠿</span></button>
-    <div class="usage-mini__gauges" id="usage-mini-gauges"></div>
-    <button type="button" class="usage-mini__toggle" id="usage-mini-toggle" aria-expanded="true" aria-controls="usage-mini-gauges" aria-label="Collapse plan usage into a tab on the right edge"><span class="usage-mini__chevron" aria-hidden="true">›</span><span class="usage-mini__dot" aria-hidden="true"></span></button>
-  </div>
+  <!-- Mini usage gauges (#20894): one per provider, pinned under the navbar while the Overview usage panel is off screen. Empty by design: js/usage-mini-place.js mounts the controls, js/usage-mini.js the gauges. -->
+  <div class="usage-mini usage-mini--away" id="usage-mini" role="group" aria-label="Plan usage remaining" hidden></div>
 
   <div class="connection live" id="conn">
     <span class="dot-live">●</span> live
@@ -87885,6 +87880,8 @@ function burnAreaChart() {
     const USAGE_MINI_ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     const USAGE_MINI_COLLAPSE_LABEL = 'Collapse plan usage into a tab on the right edge';
     const USAGE_MINI_EXPAND_LABEL = 'Show plan usage';
+    const USAGE_MINI_HANDLE_TITLE = 'Drag to move, or use the arrow keys. Double-click or press Enter to put it back in the corner.';
+    const USAGE_MINI_HANDLE_LABEL = 'Move plan usage. Arrow keys move it, Enter puts it back in the corner.';
 
     let _usageMiniPrefs = null;
     let _usageMiniPress = null;
@@ -88087,6 +88084,50 @@ function burnAreaChart() {
       handle.addEventListener('click', (event) => { if (event.detail !== 1) usageMiniResetPlace(host); });
     }
 
+    // The drag handle, the gauges container and the collapse tab are mounted
+    // here instead of shipping in the page: the served shell has a 1 MiB
+    // budget (hivecommons/hive#23619), the block stays hidden until its first
+    // render anyway, and their labels then travel in this externalized script
+    // rather than in the shell. renderUsageMini calls this before it looks
+    // for #usage-mini-gauges; a page that already carries the controls (a
+    // test fixture) is left alone.
+    function usageMiniMount() {
+      const host = document.getElementById('usage-mini');
+      if (!host || document.getElementById('usage-mini-gauges')) return;
+      const handle = document.createElement('button');
+      handle.type = 'button';
+      handle.id = 'usage-mini-handle';
+      handle.className = 'usage-mini__handle';
+      handle.title = USAGE_MINI_HANDLE_TITLE;
+      handle.setAttribute('aria-label', USAGE_MINI_HANDLE_LABEL);
+      const grip = document.createElement('span');
+      grip.setAttribute('aria-hidden', 'true');
+      grip.textContent = '⠿';
+      handle.appendChild(grip);
+      const gauges = document.createElement('div');
+      gauges.id = 'usage-mini-gauges';
+      gauges.className = 'usage-mini__gauges';
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.id = 'usage-mini-toggle';
+      toggle.className = 'usage-mini__toggle';
+      toggle.setAttribute('aria-expanded', usageMiniCollapsed() ? 'false' : 'true');
+      toggle.setAttribute('aria-controls', 'usage-mini-gauges');
+      toggle.setAttribute('aria-label', USAGE_MINI_COLLAPSE_LABEL);
+      const chevron = document.createElement('span');
+      chevron.className = 'usage-mini__chevron';
+      chevron.setAttribute('aria-hidden', 'true');
+      chevron.textContent = '›';
+      toggle.appendChild(chevron);
+      const dot = document.createElement('span');
+      dot.className = 'usage-mini__dot';
+      dot.setAttribute('aria-hidden', 'true');
+      toggle.appendChild(dot);
+      host.appendChild(handle);
+      host.appendChild(gauges);
+      host.appendChild(toggle);
+    }
+
     // Mini usage gauges (#20894): a compact block pinned top right, just under
     // the navbar, with one horseshoe per provider the hive is signed in with.
     // The coloured arc and the number are the share LEFT, exactly as the
@@ -88278,8 +88319,12 @@ function burnAreaChart() {
 
     function renderUsageMini() {
       const host = document.getElementById('usage-mini');
+      if (!host) return;
+      // The controls and the gauges container are script-mounted (#28602):
+      // they do not ship in the page shell.
+      usageMiniMount();
       const gauges = document.getElementById('usage-mini-gauges');
-      if (!host || !gauges || usageMiniHoldRender()) return;
+      if (!gauges || usageMiniHoldRender()) return;
       usageMiniBind(host);
       const wanted = typeof subscriptionGaugeOwner === 'function' && subscriptionGaugeOwner() &&
         typeof subscriptionGaugeOverviewEnabled === 'function' && subscriptionGaugeOverviewEnabled();

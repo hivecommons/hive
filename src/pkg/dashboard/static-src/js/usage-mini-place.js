@@ -14,6 +14,8 @@
     const USAGE_MINI_ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     const USAGE_MINI_COLLAPSE_LABEL = 'Collapse plan usage into a tab on the right edge';
     const USAGE_MINI_EXPAND_LABEL = 'Show plan usage';
+    const USAGE_MINI_HANDLE_TITLE = 'Drag to move, or use the arrow keys. Double-click or press Enter to put it back in the corner.';
+    const USAGE_MINI_HANDLE_LABEL = 'Move plan usage. Arrow keys move it, Enter puts it back in the corner.';
 
     let _usageMiniPrefs = null;
     let _usageMiniPress = null;
@@ -214,5 +216,49 @@
       handle.addEventListener('keydown', usageMiniHandleKey);
       // Double-click, or Enter/Space (detail 0), puts the block back.
       handle.addEventListener('click', (event) => { if (event.detail !== 1) usageMiniResetPlace(host); });
+    }
+
+    // The drag handle, the gauges container and the collapse tab are mounted
+    // here instead of shipping in the page: the served shell has a 1 MiB
+    // budget (hivecommons/hive#23619), the block stays hidden until its first
+    // render anyway, and their labels then travel in this externalized script
+    // rather than in the shell. renderUsageMini calls this before it looks
+    // for #usage-mini-gauges; a page that already carries the controls (a
+    // test fixture) is left alone.
+    function usageMiniMount() {
+      const host = document.getElementById('usage-mini');
+      if (!host || document.getElementById('usage-mini-gauges')) return;
+      const handle = document.createElement('button');
+      handle.type = 'button';
+      handle.id = 'usage-mini-handle';
+      handle.className = 'usage-mini__handle';
+      handle.title = USAGE_MINI_HANDLE_TITLE;
+      handle.setAttribute('aria-label', USAGE_MINI_HANDLE_LABEL);
+      const grip = document.createElement('span');
+      grip.setAttribute('aria-hidden', 'true');
+      grip.textContent = '⠿';
+      handle.appendChild(grip);
+      const gauges = document.createElement('div');
+      gauges.id = 'usage-mini-gauges';
+      gauges.className = 'usage-mini__gauges';
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.id = 'usage-mini-toggle';
+      toggle.className = 'usage-mini__toggle';
+      toggle.setAttribute('aria-expanded', usageMiniCollapsed() ? 'false' : 'true');
+      toggle.setAttribute('aria-controls', 'usage-mini-gauges');
+      toggle.setAttribute('aria-label', USAGE_MINI_COLLAPSE_LABEL);
+      const chevron = document.createElement('span');
+      chevron.className = 'usage-mini__chevron';
+      chevron.setAttribute('aria-hidden', 'true');
+      chevron.textContent = '›';
+      toggle.appendChild(chevron);
+      const dot = document.createElement('span');
+      dot.className = 'usage-mini__dot';
+      dot.setAttribute('aria-hidden', 'true');
+      toggle.appendChild(dot);
+      host.appendChild(handle);
+      host.appendChild(gauges);
+      host.appendChild(toggle);
     }
 

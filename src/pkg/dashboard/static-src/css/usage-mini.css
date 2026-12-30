@@ -30,7 +30,6 @@
       font: inherit; line-height: 1; cursor: pointer;
     }
     .usage-mini__handle { cursor: grab; }
-    .usage-mini__handle:hover, .usage-mini__toggle:hover { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); }
     .usage-mini__handle:focus-visible, .usage-mini__toggle:focus-visible { outline: 2px solid var(--status-info); outline-offset: -1px; }
     .usage-mini__dot { display: none; width: var(--sp-3); height: var(--sp-3); border-radius: var(--r-pill); background: var(--status-ok); }
     .usage-mini[data-status="warn"] .usage-mini__dot { background: var(--status-warn); }
@@ -59,7 +58,8 @@
       border: 0; border-radius: var(--r-sm); background: transparent; color: inherit;
       font: inherit; cursor: pointer;
     }
-    .usage-mini__item:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+    /* One hover affordance for the whole block: a gauge, the handle, the tab. */
+    .usage-mini__handle:hover, .usage-mini__toggle:hover, .usage-mini__item:hover { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); }
     .usage-mini__item:focus-visible { outline: 2px solid var(--status-info); outline-offset: 1px; }
     .usage-mini__dial { display: block; width: 44px; height: 36px; overflow: visible; }
     .usage-mini__track, .usage-mini__fill { fill: none; stroke-width: 4; stroke-linecap: round; }

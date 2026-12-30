@@ -189,8 +189,12 @@
 
     function renderUsageMini() {
       const host = document.getElementById('usage-mini');
+      if (!host) return;
+      // The controls and the gauges container are script-mounted (#28602):
+      // they do not ship in the page shell.
+      usageMiniMount();
       const gauges = document.getElementById('usage-mini-gauges');
-      if (!host || !gauges || usageMiniHoldRender()) return;
+      if (!gauges || usageMiniHoldRender()) return;
       usageMiniBind(host);
       const wanted = typeof subscriptionGaugeOwner === 'function' && subscriptionGaugeOwner() &&
         typeof subscriptionGaugeOverviewEnabled === 'function' && subscriptionGaugeOverviewEnabled();

@@ -39,11 +39,14 @@ function element(id) {
 }
 
 // One load of the dashboard in a browser with the given storage and window.
+// The page ships only the empty #usage-mini host: the mount in
+// usage-mini-place.js builds the handle, the gauges container and the toggle,
+// which a browser finds back by the ids the mount assigned them.
 function load(store, view = { w: 1200, h: 800 }) {
   const ids = {};
-  ['usage-mini', 'usage-mini-gauges', 'usage-mini-handle', 'usage-mini-toggle', 'oc-topbar'].forEach(id => { ids[id] = element(id); });
+  ['usage-mini', 'oc-topbar'].forEach(id => { ids[id] = element(id); });
+  const built = [];
   const host = ids['usage-mini'];
-  host.children = [ids['usage-mini-handle'], ids['usage-mini-gauges'], ids['usage-mini-toggle']];
   Object.defineProperty(host, 'offsetWidth', { get: () => W });
   Object.defineProperty(host, 'offsetHeight', { get: () => H });
   host.getBoundingClientRect = () => {
@@ -65,8 +68,10 @@ function load(store, view = { w: 1200, h: 800 }) {
     document: {
       documentElement: { get clientWidth() { return view.w; }, get clientHeight() { return view.h; } },
       activeElement: null,
-      getElementById: id => ids[id] || null, querySelector: () => null,
-      createElement: () => element(''), createElementNS: () => element(''), createTextNode: text => ({ text }),
+      getElementById: id => ids[id] || built.find(el => el.id === id) || null, querySelector: () => null,
+      createElement: () => { const el = element(''); built.push(el); return el; },
+      createElementNS: () => { const el = element(''); built.push(el); return el; },
+      createTextNode: text => ({ text }),
     },
     subscriptionGaugeOwner: () => true, subscriptionGaugeOverviewEnabled: () => true,
     subscriptionGaugeCurrentModel: () => ({ shown: true, rows: [
@@ -86,8 +91,9 @@ function load(store, view = { w: 1200, h: 800 }) {
     if (!stopped && el) el.fire('click', event, false);
     return !stopped;
   };
+  const byId = id => built.find(el => el.id === id);
   return {
-    host, store, view, page, refresh, click, handle: ids['usage-mini-handle'], toggle: ids['usage-mini-toggle'], gauges: ids['usage-mini-gauges'],
+    host, store, view, page, refresh, click, handle: byId('usage-mini-handle'), toggle: byId('usage-mini-toggle'), gauges: byId('usage-mini-gauges'),
     down: (x, y) => host.fire('pointerdown', pointer(x, y)),
     move: (x, y, buttons) => win.fire('pointermove', pointer(x, y, buttons)),
     up: (x, y) => win.fire('pointerup', pointer(x, y, 0)),
@@ -110,6 +116,20 @@ test('with nothing saved the block is open in its default corner', () => {
   assert.equal(p.has('collapsed'), false);
   assert.equal(p.gauges.children.length, 2);
   assert.equal(p.host.hidden, false);
+});
+
+test('the mount builds the handle, the gauges container and the tab', () => {
+  const p = load({});
+  assert.deepEqual(p.host.children.map(c => c.id), ['usage-mini-handle', 'usage-mini-gauges', 'usage-mini-toggle']);
+  assert.equal(p.handle.className, 'usage-mini__handle');
+  assert.equal(p.handle.type, 'button');
+  assert.equal(p.handle.title, 'Drag to move, or use the arrow keys. Double-click or press Enter to put it back in the corner.');
+  assert.equal(p.handle.attrs['aria-label'], 'Move plan usage. Arrow keys move it, Enter puts it back in the corner.');
+  assert.equal(p.gauges.className, 'usage-mini__gauges');
+  assert.equal(p.toggle.type, 'button');
+  assert.equal(p.toggle.attrs['aria-expanded'], 'true');
+  assert.equal(p.toggle.attrs['aria-controls'], 'usage-mini-gauges');
+  assert.equal(p.toggle.attrs['aria-label'], 'Collapse plan usage into a tab on the right edge');
 });
 
 test('a drag moves the block and the next load restores it', () => {

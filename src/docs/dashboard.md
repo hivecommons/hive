@@ -401,12 +401,12 @@ way back; with reduced motion turned on it just appears and disappears. It
 uses the same readings as the Overview gauge and makes no requests of its own.
 
 If the block is in the way, move it or fold it away. Drag it anywhere in the
-window with the mouse or a finger, or focus its dotted handle and use the arrow
-keys; double-click the handle (or press Enter on it) to put it back in the
-corner. The arrow on its right side folds it into a slim tab on the right edge
-of the window, whose dot takes the colour of the provider with the least
-remaining; the tab opens it again. This browser remembers both choices, and data
-refreshes do not change them.
+window below the navbar with the mouse or a finger, or focus its dotted handle
+and use the arrow keys; double-click the handle (or press Enter on it) to put it
+back in the corner. The arrow on its right side folds it into a slim tab on the
+right edge of the window, whose dot takes the colour of the provider with the
+least remaining; the tab opens it again. This browser remembers both choices,
+and data refreshes do not change them.
 
 ### Signed-in accounts
 
