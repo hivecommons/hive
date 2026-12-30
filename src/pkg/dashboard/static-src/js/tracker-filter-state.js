@@ -48,6 +48,17 @@
       if (STAGE_TRACKER_GROUPS.indexOf(group) >= 0 && group !== STAGE_TRACKER_GROUP_DEFAULT) url.searchParams.set(STAGE_TRACKER_URL_PREFIX + 'group', group);
       return url.toString();
     }
+    // The broadcast view (?kiosk=1) opens in this order, so viewers see work
+    // moving rather than the oldest open rows.
+    const STAGE_TRACKER_KIOSK_SORT = 'progress';
+    // Pure: the filter as the broadcast view shows it. Only a sort named in
+    // the address (am.sort) wins; a sort saved in the browser does not.
+    function stageTrackerKioskFilter(filter, href) {
+      let p;
+      try { p = new URL(href).searchParams; } catch { p = new URLSearchParams(); }
+      if (STAGE_TRACKER_SORTS.indexOf(p.get(STAGE_TRACKER_URL_PREFIX + 'sort')) >= 0) return filter;
+      return stageTrackerNormalizeFilter(Object.assign({}, filter, { sort: STAGE_TRACKER_KIOSK_SORT, dir: p.get(STAGE_TRACKER_URL_PREFIX + 'dir') }));
+    }
     // tracker url view helpers end
     // Display playlists (hivecommons/hive#15932): a display-mode URL may
     // carry repeated `am.view` params, each a URL-encoded `am.*` query
@@ -122,11 +133,14 @@
       const view = stageTrackerUrlView();
       if (view) _stageTrackerFilter = stageTrackerNormalizeFilter(view.filter);
       else try { _stageTrackerFilter = stageTrackerNormalizeFilter(JSON.parse(localStorage.getItem(STAGE_TRACKER_FILTER_KEY) || 'null')); } catch { _stageTrackerFilter = stageTrackerDefaultFilter(); }
+      if (window.hiveKioskMode && window.hiveKioskMode()) _stageTrackerFilter = stageTrackerKioskFilter(_stageTrackerFilter, window.location.href);
       _stageTrackerFilter.page = 1;
     }
     function stageTrackerSaveFilter() {
       const view = stageTrackerUrlView();
       if (view) { view.filter = Object.assign({}, _stageTrackerFilter); return; }
+      // The broadcast order must not become this browser's saved choice.
+      if (window.hiveKioskMode && window.hiveKioskMode()) return;
       try { const f = Object.assign({}, _stageTrackerFilter); delete f.page; localStorage.setItem(STAGE_TRACKER_FILTER_KEY, JSON.stringify(f)); } catch {}
     }
     // Repo chip / group settings and the per-repo collapsed set (localStorage).

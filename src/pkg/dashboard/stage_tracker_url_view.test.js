@@ -40,17 +40,17 @@ const src = [
   'var _stageTrackerUrlView;',
   fnSrc('stageTrackerUrlView'), fnSrc('stageTrackerLoadFilter'), fnSrc('stageTrackerSaveFilter'),
   fnSrc('stageTrackerGroupSetting'), fnSrc('stageTrackerSetGroup'),
-  'return { stageTrackerFilterFromUrl, stageTrackerViewUrl, stageTrackerDefaultFilter, stageTrackerLoadFilter, stageTrackerSaveFilter, stageTrackerGroupSetting, stageTrackerSetGroup, filter: () => _stageTrackerFilter, setFilter: f => { _stageTrackerFilter = f; } };',
+  'return { stageTrackerKioskFilter, stageTrackerFilterFromUrl, stageTrackerViewUrl, stageTrackerDefaultFilter, stageTrackerLoadFilter, stageTrackerSaveFilter, stageTrackerGroupSetting, stageTrackerSetGroup, filter: () => _stageTrackerFilter, setFilter: f => { _stageTrackerFilter = f; } };',
 ].join('\n');
 
-function load(href, store) {
+function load(href, store, kiosk) {
   store = store || {};
   const writes = [];
   const localStorage = {
     getItem: k => (k in store ? store[k] : null),
     setItem(k, v) { writes.push(k); store[k] = String(v); },
   };
-  const window = { location: { href } };
+  const window = { location: { href }, hiveKioskMode: () => !!kiosk };
   const api = new Function('window', 'localStorage', 'URL', src)(window, localStorage, URL);
   return { api, store, writes };
 }
@@ -143,4 +143,37 @@ test('viewUrl round-trips through filterFromUrl, omits defaults, keeps other par
   const plain = new URL(api.stageTrackerViewUrl(BASE + '?am.kind=pr&theme=dark', api.stageTrackerDefaultFilter(), 'none'));
   assert.deepStrictEqual(Array.from(plain.searchParams.keys()), ['theme']);
   assert.strictEqual(api.stageTrackerViewUrl('not a url', f, 'none'), '');
+});
+
+test('the broadcast view opens most progressed first and never saves', () => {
+  const KEY = 'hive-activity-monitor-filter';
+  const open = (query, stored) => {
+    const t = load(BASE + '?kiosk=1' + query, stored ? { [KEY]: JSON.stringify(stored) } : {}, true);
+    t.api.stageTrackerLoadFilter();
+    return t;
+  };
+  const order = t => [t.api.filter().sort, t.api.filter().dir];
+  assert.deepStrictEqual(order(open('')), ['progress', 'desc'], 'a fresh profile');
+  assert.deepStrictEqual(order(open('&am.repo=acme/api')), ['progress', 'desc'], 'a link that names no sort');
+  assert.strictEqual(open('&am.repo=acme/api').api.filter().repo, 'acme/api');
+  assert.deepStrictEqual(order(open('&am.sort=nope')), ['progress', 'desc'], 'an unknown sort');
+  assert.deepStrictEqual(order(open('&am.dir=asc')), ['progress', 'asc']);
+  assert.deepStrictEqual(order(open('&am.sort=newest&am.dir=asc')), ['newest', 'asc'], 'a sort in the address wins');
+  assert.deepStrictEqual(order(open('&am.sort=furthest')), ['furthest', 'desc']);
+
+  // The normal dashboard's choice does not decide the stream's order, and the
+  // stream does not replace it.
+  const saved = { sort: 'newest', dir: 'asc', kind: 'pr' };
+  const t = open('', saved);
+  assert.deepStrictEqual(order(t), ['progress', 'desc']);
+  assert.strictEqual(t.api.filter().kind, 'pr', 'only the order changes');
+  t.api.stageTrackerSaveFilter();
+  assert.deepStrictEqual(t.writes, []);
+  const normal = load(BASE, t.store);
+  normal.api.stageTrackerLoadFilter();
+  assert.deepStrictEqual(order(normal), ['newest', 'asc'], 'outside the broadcast view the choice stands');
+  const fresh = load(BASE);
+  fresh.api.stageTrackerLoadFilter();
+  assert.strictEqual(fresh.api.filter().sort, 'furthest', 'the normal default is unchanged');
+  assert.strictEqual(t.api.stageTrackerKioskFilter(t.api.stageTrackerDefaultFilter(), 'not a url').sort, 'progress');
 });
