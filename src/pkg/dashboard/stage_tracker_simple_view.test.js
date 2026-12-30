@@ -9,6 +9,17 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-row-simple.js'), 'utf8');
+// Lift a single function out of a shipped source, as the single-note test
+// does: the Simple view's soak countdown must be the real page-side
+// derivation (tracker-words-stage.js), not a hand copy that can drift from
+// it (the ≥60 min "Xh Ym" branch already had).
+const fn = (file, name) => {
+  const text = fs.readFileSync(path.join(__dirname, 'static-src/js', file + '.js'), 'utf8');
+  const match = text.match(new RegExp('function ' + name + '\\([^\\n]*\\) \\{[^\\n]*\\}\\s*(?:\\n|$)'))
+    || text.match(new RegExp('function ' + name + '\\([^\\n]*\\) \\{[\\s\\S]*?\\n    \\}'));
+  assert.ok(match, name);
+  return match[0];
+};
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const NOW = Date.parse('2026-12-23T12:00:00Z');
 
@@ -25,7 +36,6 @@ function load(overrides) {
     stageTrackerItemKey: it => it.repo + '/' + it.kind + '#' + it.number,
     stageTrackerRefOf: it => it.repo + '#' + it.number,
     stageTrackerShortAgo: ms => Math.floor(ms / 86400000) + 'd',
-    stageTrackerSoakLeft: (it, nowMs) => { if (typeof nowMs !== 'number') nowMs = Date.now(); const until = (it.soak && it.soak.until && Date.parse(it.soak.until)) || (it.merge_gate && it.merge_gate.soak_until && Date.parse(it.merge_gate.soak_until)) || 0; const sec = until > 0 ? Math.floor((until - nowMs) / 1000) : 0; return sec > 0 ? ' — ' + Math.ceil(sec / 60) + 'm left' : ''; },
     stageTrackerOrdinal: n => ({ 1: '1st', 2: '2nd', 3: '3rd' }[n] || n + 'th'),
     stageTrackerIcon: key => '<svg data-icon="' + key + '"></svg>',
     stageTrackerIssueLeadIcon: () => '<svg></svg>',
@@ -46,6 +56,10 @@ function load(overrides) {
   }, overrides || {});
   ctx.renderStageTracker = () => { ctx.renders++; };
   vm.createContext(ctx);
+  // The real countdown the shipped page appends to a soaking row's words
+  // (hivecommons/hive#28840), lifted from its source so a change to the
+  // derivation fails here instead of living on as a divergent copy.
+  vm.runInContext(fn('tracker-words-stage', 'stageTrackerSoakLeft'), ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-work-mark.js'), 'utf8'), ctx);
   vm.runInContext(source, ctx);
   return ctx;

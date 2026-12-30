@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -339,6 +340,26 @@ assert.strictEqual(row.childNodes[0].nodeValue, 'Pre-merge soak');
 assert.strictEqual(row.attrs.title, 'Pre-merge soak · Admitted by the automerge lane; soaking');
 console.log('soak clock ok');
 `)
+}
+
+// TestStageTrackerSoakCaptionMatchesJS: the page appends its countdown only
+// to a caption that ends with STAGE_TRACKER_SOAK_CAPTION
+// (stageTrackerSoakCaptionLive's endsWith check), so the JS sentence must
+// stay byte-for-byte the server's stageTrackerSoakCaptionSoaking — in the
+// source and in the built page — or the tail silently stops showing while
+// each side's own tests still pass. The reserved-pod-keys guard shape
+// (TestSandboxReservedPodKeysMatchJS).
+func TestStageTrackerSoakCaptionMatchesJS(t *testing.T) {
+	want := "const STAGE_TRACKER_SOAK_CAPTION = '" + stageTrackerSoakCaptionSoaking + "';"
+	for _, name := range []string{"static-src/js/tracker-words-stage.js", "static/index.html"} {
+		src, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(src), want) {
+			t.Errorf("%s is missing %q", name, want)
+		}
+	}
 }
 
 // TestStageTrackerSoakCaptionFromDeadline (hivecommons/hive#15729): the
