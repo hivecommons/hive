@@ -56816,6 +56816,81 @@
         }
       }
     },
+    "/api/workflows/{name}/{version}/duplicate": {
+      "post": {
+        "tags": [
+          "Workflows"
+        ],
+        "summary": "Save a copy of a workflow under a new name",
+        "description": "Owner only. Copies {name}@{version} under the body's name as version 1 with provenance local and a description naming the source, and records the copy's origin in metadata.lineage: forkedFrom names the source name@version, made says the copy was forked by workflow-duplicate, and the copy inherits the source's forge, inputs and assumptions with editedSince false (hivecommons/hive#28760). The source version is untouched. Audited as workflow_duplicate.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "Name for the copy (lower-case letters, digits, dashes); must differ from the source's name"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Copy stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "$ref": "#/components/schemas/WorkflowEntry"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or unchanged name, or bad name or version"
+          },
+          "403": {
+            "description": "Not an owner"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "503": {
+            "description": "No workflow store"
+          }
+        }
+      }
+    },
     "/api/workflows/{name}/{version}/simulate": {
       "post": {
         "tags": [

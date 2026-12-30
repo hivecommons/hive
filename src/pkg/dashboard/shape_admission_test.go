@@ -32,10 +32,16 @@ import (
 // diagnostics collector reads Server state (deps.Config, hubProxied, the
 // status snapshot) like every other helper in feedback.go, following that
 // file's Server-method pattern rather than a subpackage move.
+//
+// baselineRootGoFiles was bumped 1,037 → 1,038 and baselineServerMethods
+// 3,251 → 3,252 for handleWorkflowDuplicate (#28760): the workflow lineage
+// wiring follows the api_workflows*.go family in the package root — one
+// handler method in a new api_workflows_lineage.go, whose remaining
+// helpers are package-level functions — rather than a subpackage move.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3251
-	baselineRootGoFiles   = 1037
+	baselineServerMethods = 3252
+	baselineRootGoFiles   = 1038
 )
 
 // packageShape is what the walker measures for one package directory.

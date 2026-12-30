@@ -254,3 +254,39 @@ func TestEntryFor(t *testing.T) {
 		t.Fatal("repository scope should win as source")
 	}
 }
+
+// The bundle reader accepts a model carrying the metadata.lineage block
+// (hivecommons/hive#28760): Decode is strict (DisallowUnknownFields), so
+// without the field on Metadata an entry the hub writes the block into
+// would fail to import on every hive.
+func TestDecodeAcceptsLineage(t *testing.T) {
+	m := techdocs(t)
+	m.Metadata.Lineage = &workflowmodel.Lineage{
+		Forge:       workflowmodel.LineageForge{Kind: "github", Host: "github.com"},
+		Repository:  "cncf/techdocs",
+		Commit:      "882be6f",
+		ReadAt:      "2026-12-30",
+		DerivedFrom: []workflowmodel.LineageSource{{Kind: workflowmodel.LineageKindSpec, Path: "specs/process.md"}},
+		Made:        &workflowmodel.LineageMade{How: workflowmodel.LineageHowCurated, Tool: "hand", Version: "1"},
+		Assumptions: []workflowmodel.LineageAssumption{{ID: "approvals-from-code-owners", Fact: "approvals by role", Text: "Approvals are counted from code-owner reviews", NativeOn: []string{"github"}, Elsewhere: "List the people of the role in the workflow"}},
+	}
+	b, err := Export(m, "andy", fixedNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc, err := Encode(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Decode(enc)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if err := Verify(got); err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if got.Model.Metadata.Lineage == nil || got.Model.Metadata.Lineage.Commit != "882be6f" ||
+		len(got.Model.Metadata.Lineage.Assumptions) != 1 || got.Model.Metadata.Lineage.Assumptions[0].Fact != "approvals by role" {
+		t.Fatalf("lineage lost: %+v", got.Model.Metadata.Lineage)
+	}
+}

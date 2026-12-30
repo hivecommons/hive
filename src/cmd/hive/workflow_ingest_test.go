@@ -10,7 +10,7 @@ import (
 
 func TestWorkflowRepoFilesWithoutClient(t *testing.T) {
 	fetch := workflowRepoFiles(func() *github.Client { return nil })
-	if _, _, err := fetch(context.Background(), "acme/widgets"); !errors.Is(err, errNoForgeClient) {
+	if _, _, _, err := fetch(context.Background(), "acme/widgets"); !errors.Is(err, errNoForgeClient) {
 		t.Fatalf("err = %v", err)
 	}
 }
