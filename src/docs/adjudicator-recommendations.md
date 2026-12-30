@@ -78,9 +78,11 @@ for it.
 
 The board checks a stored approval again each time it is built, with what it
 already knows: the review, a person's request for changes, red or re-running
-checks, an alert, the person-merge rule (a breaking-change title or merge label that
-arrived after the record was stored), and the level. A check that turns red
-later makes the row show `needs-owner` until it is green again.
+checks, an alert, the person-merge rule and the red-team mark (a breaking-change
+title, merge label or red-team label that arrived after the record was stored),
+the level, and whether merging by the hive is still switched on for the
+repository. A check that turns red later makes the row show `needs-owner` until
+it is green again.
 
 On a forge without a reader for these facts every approval is refused. Only
 GitHub has one today (`forge.ChangeFactsReader` in `src/pkg/forge`).

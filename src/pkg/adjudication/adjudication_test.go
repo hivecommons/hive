@@ -150,9 +150,12 @@ func TestValidate(t *testing.T) {
 }
 
 // The owner's decision (hivecommons/hive#28793, #28737): these five always need
-// the owner. The adjudicator may explain such an item, never approve it. They
-// are refusals, not flags beside an approval: do not turn one into the other
-// here without a new decision by the owner.
+// the owner. The decision is recorded in #28793 under "What it may never
+// change" and restated by #28737; the adjudicator may explain such an item,
+// never approve it. They are refusals, not flags beside an approval: do not
+// turn one into the other here without a new decision by the owner. The table
+// has six rows for the five: a workflow file and a repository's own protected
+// path are the second category's two shapes.
 func TestFiveThingsAlwaysNeedTheOwner(t *testing.T) {
 	for name, edit := range map[string]func(*Facts){
 		"sentinel alert":   func(f *Facts) { f.SecurityAlert = "changes a sensitive path" },
