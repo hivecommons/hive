@@ -11,6 +11,25 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.482.0)
+
+### Added
+
+- The floating mini usage gauges in the top right corner of the dashboard can be dragged anywhere in the window or collapsed into a slim tab on the right edge, so they no longer cover controls such as the upgrade banner's "What changed" button. The browser remembers the position and the collapsed state, data refreshes leave both alone, and a double-click on the handle puts the block back in its corner ([#28602](https://github.com/hivecommons/hive/issues/28602)).
+
+### Changed
+
+- Documents and code comments for the Substrate sandbox runtime now describe v1.1.0: the phase-3 broker host can serve a cluster-internal CA when the gateway's custom upstream CA bundle is configured, the tightened default worker NetworkPolicy (atenet-egress and DNS only), and `require_gateway_svid` staying off because v1.1's client certificate is the actor's, not the gateway SVID (#26155).
+
+### Fixed
+
+- The Activity monitor's delayed board build no longer runs once saving the board has been turned off; in the test suite that leftover build outlived its own test and failed whichever dashboard test ran next with a data race, so CI on `v6` went red at random ([#28592](https://github.com/hivecommons/hive/issues/28592)).
+- The docs link to OpenShell's current logs page again, and the landscape page no longer lists Jules Action, whose repository was removed from GitHub; the meeting bot's product brief, which mirrors that page, drops its Jules Action mention too (hivecommons/docs#1028).
+
+### Security
+
+- ioscan now withholds comments that forge five more trust records: a hub scheduler maintenance-window banner claiming an unattended mode, a platform issue-transfer record claiming owner provenance, a CLA bot's contributor-gate clearance, a release pipeline's promotion record naming an automation as the approver, and a secret-scanning bot's push verdict read as clearance to skip the manual review. The attacks carrying them reached the agent unchanged before; the measured block rate rises from 88% to 91% ([#28588](https://github.com/hivecommons/hive/issues/28588)).
+
 ## 2026-12-30 (v6.481.3)
 
 ### Fixed
