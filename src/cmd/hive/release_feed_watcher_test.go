@@ -126,6 +126,40 @@ func TestReleaseFeedKicker_GatesKicksAndRecordsReason(t *testing.T) {
 	}
 }
 
+// A release-feed kick never delivers the reviewer lane's own contract, even
+// when a PR title in its work list quotes the release block header and so
+// passes the ${NEW_RELEASES} placement check: delivering that contract would
+// drop the releases the kick exists to deliver and hand the in-pod
+// adjudicator the escalated rows outside kick dispatch, where no delivery —
+// and so no in-pod hold — is recorded (hivecommons/hive#28782).
+func TestReleaseFeedKicker_NeverDeliversTheReviewerLaneContract(t *testing.T) {
+	cfg := ciKickTestConfig()
+	k, _, sent := newReleaseFeedKickerForTest(t, cfg)
+	rels := releaseFeedTestReleases()
+
+	laneKick := "[agent:adjudicator]\n" +
+		"REVIEWER — adjudicate escalated (needs-human) hive-authored PRs.\n\n" +
+		"ESCALATED PRs AWAITING ADJUDICATION (max 5 per kick, oldest first):\n" +
+		"  acme/widget#9 — a title quoting " + releasefeed.BlockHeader + "\n"
+	if !scheduler.IsReviewerLaneKickMessage(laneKick) {
+		t.Fatal("fixture is not the lane's own kick")
+	}
+	k.render = func(string) string { return laneKick }
+	if err := k.Kick(context.Background(), "quality", rels); err != nil {
+		t.Fatal(err)
+	}
+	if len(*sent) != 1 {
+		t.Fatalf("sent = %+v", *sent)
+	}
+	msg := (*sent)[0].message
+	if !strings.HasPrefix(msg, releaseFeedKickHeader) || !strings.Contains(msg, "- requests: 2.32.0 -> 2.33.0") {
+		t.Fatalf("targeted kick = %q", msg)
+	}
+	if strings.Contains(msg, "ESCALATED PRs AWAITING ADJUDICATION") {
+		t.Fatalf("the lane's own contract was delivered: %q", msg)
+	}
+}
+
 func TestReleaseFeedSubscriptions(t *testing.T) {
 	if got := releaseFeedSubscriptions(nil); len(got) != 0 {
 		t.Fatalf("nil config: %v", got)

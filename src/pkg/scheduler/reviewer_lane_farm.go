@@ -208,6 +208,16 @@ func isReviewerLaneKickMessage(message string) bool {
 	return strings.HasPrefix(body, reviewerLaneKickMarker)
 }
 
+// IsReviewerLaneKickMessage is isReviewerLaneKickMessage for callers outside
+// this package: delivery paths that render an agent's full kick prompt
+// outside kick dispatch (the release-feed watcher) use it to tell the lane's
+// own contract from every other prompt the same agent receives, so they never
+// hand the in-pod adjudicator escalated rows where no delivery — and so no
+// in-pod hold — would be recorded (hivecommons/hive#28782).
+func IsReviewerLaneKickMessage(message string) bool {
+	return isReviewerLaneKickMessage(message)
+}
+
 // ReviewerLaneInPodOffered reports whether a kick handed repo#number to the
 // in-pod adjudicator within the hold window before now.
 func ReviewerLaneInPodOffered(repo string, number int, now time.Time) bool {

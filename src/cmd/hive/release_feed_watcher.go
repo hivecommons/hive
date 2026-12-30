@@ -12,6 +12,7 @@ import (
 	"github.com/hivecommons/hive/pkg/governor"
 	"github.com/hivecommons/hive/pkg/releasefeed"
 	"github.com/hivecommons/hive/pkg/resolve"
+	"github.com/hivecommons/hive/pkg/scheduler"
 )
 
 // releaseFeedStatePath is where the watcher keeps last-seen versions and
@@ -49,7 +50,16 @@ func (k *releaseFeedKicker) Kick(_ context.Context, agent string, releases []rel
 	if k.render != nil {
 		message = k.render(agent)
 	}
-	if !strings.Contains(message, releasefeed.BlockHeader) {
+	// The rendered prompt is sent only when it placed ${NEW_RELEASES} itself,
+	// and never when it is the reviewer lane's own contract: a lane-routed
+	// agent has no template, so its render is the lane contract, which both
+	// drops the releases this kick exists to deliver and would hand the
+	// in-pod adjudicator the escalated rows outside kick dispatch — where no
+	// delivery is recorded for the in-pod hold (hivecommons/hive#28782). The
+	// contract is told apart by its anchored marker, not by the block header
+	// alone: the lane work list embeds untrusted PR titles, and one quoting
+	// the header could otherwise pass the contract through.
+	if !strings.Contains(message, releasefeed.BlockHeader) || scheduler.IsReviewerLaneKickMessage(message) {
 		message = releaseFeedKickHeader + block
 	}
 	// Release names and URLs are upstream text an agent may quote into an
