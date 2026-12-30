@@ -38,14 +38,14 @@ package dashboard
 //
 // It is DISPLAY ONLY, exactly like worker presence: it feeds a health line,
 // grants nothing, and is never read as liveness, a claim or a relay. Each
-// reported role passes the same gate a worker presence heartbeat for that
-// role passes — the caller is the hive owner, or a verified contributor
-// identity holding a Clanker grant for the role — so a report from somebody
-// who may not send it is refused (403) rather than shaping the line. Rows
-// the caller may report are stored; rows they may not are dropped and named
-// in the response. The whole report lives under a TTL the caller asks for,
-// so an autoscaler that stopped reporting is dropped instead of being
-// stated as today's truth.
+// reported role passes the gate a worker presence heartbeat for that role
+// passes, plus the hive owner: the caller is the hive owner, or a verified
+// contributor identity holding a Clanker grant for the role — so a report
+// from somebody who may not send it is refused (403) rather than shaping
+// the line. Rows the caller may report are stored; rows they may not are
+// dropped and named in the response. The whole report lives under a TTL
+// the caller asks for, so an autoscaler that stopped reporting is dropped
+// instead of being stated as today's truth.
 //
 // The report store is package state, not a Server field: it is one
 // display-only slot with no per-server wiring (the same shape
@@ -444,7 +444,10 @@ func buildFlowWorkerHealth(in flowWorkerHealthInput) flowWorkerHealthView {
 			Roles:      in.Report.Roles,
 		}
 	}
-	if in.CI != nil {
+	// The payload half carries the same never-a-0 rule the line half
+	// applies: nothing waiting means no data, so the field is left out
+	// rather than shown as a 0.
+	if in.CI != nil && in.CI.Waiting > 0 {
 		out.CIQueue = &flowCIQueueView{
 			Waiting:    in.CI.Waiting,
 			OldestAgeS: int64(in.CI.Oldest / time.Second),

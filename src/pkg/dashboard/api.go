@@ -841,8 +841,8 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// from governor.ci_pressure, and the worker autoscaler's
 	// wanted/ready/eviction report. The GET is display-only; the POST under
 	// /api/contribute is the autoscaler's report, authenticated and gated
-	// per role exactly like a worker presence heartbeat. Registered last so
-	// the api-reference citations stay put.
+	// per role like a worker presence heartbeat, plus the hive owner.
+	// Registered last so the api-reference citations stay put.
 	s.mux.HandleFunc("GET /api/flow-worker-health", s.handleFlowWorkerHealth)
 	s.mux.HandleFunc("POST /api/contribute/worker-fleet-report", s.workerRoute(s.handleWorkerFleetReport))
 }
