@@ -147,8 +147,10 @@ func stageTrackerReviewVocabulary(it StageTrackerItem, review StageTrackerActivi
 // requested" (the verdict asks a person and another perspective wants changes
 // too), "Review · fix pushed" (a person's change request stands and the
 // author has pushed since), "Review" with the security icon, counted or not
-// (a security sign-off owed before the review has passed; nothing is counted
-// yet on a flagged draft, hivecommons/hive#27866), and "PR in progress ·
+// (a security sign-off owed before the review has passed, unless a change
+// request stands on the head: that defers the question until a new commit
+// has passed review, hivecommons/hive#28794; nothing is counted yet on a
+// flagged draft, hivecommons/hive#27866), and "PR in progress ·
 // stuck: needs you". The
 // one ask ahead of all of them, "CI · held", is set after this
 // (stageTrackerApplyHeldCI). Every other ask the signals produce (a red or conflicting head no

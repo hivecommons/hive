@@ -98,11 +98,12 @@ func (s Settings) decidePR(f Facts) *Ask {
 	g := f
 	question := PlainLogins(strings.TrimSpace(f.ReviewOwnerQuestion))
 	// A change request that stands on the current head (the hive's review, any
-	// of its perspectives, or a person with write access) answers every
-	// open question except the owner's own (question below): the item is the author's or the fixer's, and nobody
-	// is asked. A security or trust question that was open is asked again once
-	// a new commit has passed review (hivecommons/hive#28794). A person's
-	// request the author has pushed past is not standing (fixPushed below).
+	// of its perspectives, or a person with write access) answers every open
+	// question except the owner's own (question below): the item is the
+	// author's or the fixer's, and nobody is asked. A security or trust
+	// question that was open is asked again once a new commit has passed
+	// review (hivecommons/hive#28794). A person's request the author has
+	// pushed past is not standing (fixPushed below).
 	if question == "" && (f.ChangesRequested || (f.PersonChangeRequest && !f.PushedSinceChangeRequest)) && !f.Superseded {
 		return nil
 	}
