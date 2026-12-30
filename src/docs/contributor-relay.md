@@ -493,7 +493,7 @@ Presence is **display only** — with one exception. A presence record is never 
 
 ### The live roster and what a row shows
 
-The **All agents** rows are read from `GET /api/clankers/roster`, which the dashboard polls every 5 seconds on its own, apart from the status payload. The answer is built at request time from the live records: the websocket hub's connections and the tasks dispatched to each (relay rows), the presence table (external rows), the lane claim ledger, and the role turn ledger. It reads no status snapshot and calls no forge, so it stays fast while `/api/status` is slow. An instance leaves the roster when it signs off, when its heartbeat lifetime lapses, or as soon as its socket closes, and a group's `xN` is the number of rows under it. Work no connection or heartbeat shows is a row too, read from the hive's own ledgers: an open scheduled turn (one item, `kind` `turn`, `source` `turn`, no repository) and a lane claim whose worker sends no heartbeat, listed under the claim's own instance while its holder keeps renewing it. Those rows leave when the turn finishes or the claim stops being renewed, not on a sign-off or a socket close; a turn that never reports its end stops showing after 50 minutes, or 10 for one the worker never confirmed.
+The **All agents** rows are read from `GET /api/clankers/roster`, which the dashboard polls every 5 seconds on its own, apart from the status payload. The answer is built at request time from the live records: the websocket hub's connections and the tasks dispatched to each (relay rows), the presence table (external rows), the lane claim ledger, and the role turn ledger. It reads no status snapshot and calls no forge, so it stays fast while `/api/status` is slow. An instance leaves the roster when it signs off, when its heartbeat lifetime lapses, or as soon as its socket closes, and a group's `xN` is the number of rows under it. Work no connection or heartbeat shows is a row too, read from the hive's own ledgers: an open scheduled turn (one item, `kind` `turn`, `source` `turn`, no number, and as `repo` the repository the turn focuses on when its worker names one) and a lane claim whose worker sends no heartbeat, listed under the claim's own instance while its holder keeps renewing it. Those rows leave when the turn finishes or the claim stops being renewed, not on a sign-off or a socket close; a turn that never reports its end stops showing after 50 minutes, or 10 for one the worker never confirmed.
 
 A relay that connects without a role is task-driven: it takes whatever task the hive offers. Such a session holds no lane claim, so the hub's own dispatch record says what it holds. The same answer lists these sessions apart from the role rows, as `task_agents` with `task_count`, and the left menu draws them under **ClankeRs with tasks**, one heading per person. A session is listed while it is signed in and its heartbeat is current, the same rule as a role row.
 
@@ -2802,6 +2802,7 @@ Each row of the "Connected contributor agents (ClankeR)" list on `/contribute/op
 | `parallel_capacity` | Total sessions the hub will use for this relay: `max_parallel_fixes + 1` once `parallel_sessions` is advertised (clamped by `contribute.max_parallel_fixes`); `1` for a relay that advertises `fix_pr_interrupt_v1` without parallel sessions (preempt); `0` when neither is advertised — the card's setup line reads **max parallel: not advertised**. |
 | `fix_mode` | `spawn` or `preempt`, the interrupt mode that capacity implies. |
 | `in_flight[]` | One entry per work item on the connection — the primary task plus every `fix-pr` sub-session — each with `kind` (`new` or `rework`), `task_kind`, `repo`, `number`, `title`, `url`, `stage` (the item's `stage/NNN-*` label as the hive last observed it), `mode` and `started_at`. The card's "Now" block shows one item per entry: a **NEW** / **REWORK** badge, the link and the full title (wrapping to two lines), then a muted line with the stage in words (`returned to contributor`; the label slug is in its tooltip), the mode and when it started. A relay running only a boundary-dispatched fix therefore shows as *working*, not *idle*. |
+| `review_round`, `review_round_started_at` | Present while the relay reports that it is running its own PR review round ([`review_round_v1`](#a-relay-in-its-own-review-round-tells-the-hub-review_round_v1)). The card shows and counts the relay as *reviewing*, and the "Now" block says when the round started. The round is not in `in_flight[]`, because the hive never assigned it. |
 | `fix_queue_depth` | Red PRs waiting in the contributor's server-side fix queue (not dispatched). |
 | `pending_rework`, `pending_rework_prs[]` | The contributor's **open** PRs in `stage/072-returned-to-contributor` that have **not** been dispatched to them. Merged and closed PRs, PRs the hive adopted (074) and stage-store records no stage pass has seen within the `072` dwell are never listed or counted. The card's "Now" block prints one line, **⚠ N pull requests waiting for fixes → Rework queue**, whose **Rework queue** button scrolls to the Rework queue card. The PRs are not listed on the card: the list is shared between relays, so the same PR used to show under several contributors, and the Rework queue card lists each PR once. Under that line is one muted line saying why the hub has not dispatched it, and an idle relay with rework waiting renders no separate idle-reason line — the status pill already reads idle, and the rework line carries the count. |
 | `pending_rework_blocked` | Why the pending rework is not on its way to the relay right now, in the dispatcher's own order: relay offline, no `fix_pr_interrupt_v1` capability, repository scope not acknowledged, not in this hub's fix queue, an earlier fix dispatch still booked on a dropped connection, retry backoff, focus window, slots busy, or simply waiting for the relay's next `ready`. A relay held by its quota guard (its own `quota_hold` report or the hub's quota hold) is named too. The card shows it under **Relay details**, with the fix queue depth. Empty when nothing pends. |
@@ -3319,7 +3320,33 @@ Every other hub that advertises `busy_elsewhere_v1` in
   that never sends it is read as not busy elsewhere. Either way the behaviour
   is exactly what it was before.
 
-The local PR-review cycle belongs to no hive and is not reported.
+The local PR-review cycle belongs to no hive and is not reported in this frame;
+see the next section.
+
+### A relay in its own review round tells the hub (`review_round_v1`)
+
+The relay starts its [PR review cycle](#reconnecting-without-losing-in-flight-work) by
+itself, so no hub has a task or a lease for it, and the Operations card showed
+a relay that was reviewing for most of an hour as idle
+([#28138](https://github.com/hivecommons/hive/issues/28138)). Every hub that
+advertises `review_round_v1` in `auth_ok.server_capabilities` now hears about it:
+
+```jsonc
+{ "type": "review_round", "seq": 71, "state": "active", "since": "2026-12-29T14:31:33Z" }
+{ "type": "review_round", "seq": 72, "state": "clear" }
+```
+
+- The relay sends `active` when a round starts and `clear` when it ends for any
+  reason, once per connection, and restates a running round right after
+  `auth_ok`.
+- The frame names no task, repository or pull request. It is not a claim: the
+  hub still refuses a task it never leased.
+- The hub only displays it. Contributor-first coverage, offers, leases and
+  claims do not change.
+- The flag goes away with the connection, and the relay's next `ready` clears
+  it.
+- A hub that does not advertise the token never receives the frame. A relay
+  that never sends it is shown as before.
 
 ### Pausing a task and handing it back (`task_pause_v1`, `task_release_v1`)
 

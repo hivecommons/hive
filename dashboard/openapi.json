@@ -41902,6 +41902,9 @@
                               }
                             }
                           },
+                          "fixed": {
+                            "type": "boolean"
+                          },
                           "headline": {
                             "type": "string"
                           },
@@ -41921,6 +41924,9 @@
                                 },
                                 "total": {
                                   "type": "number"
+                                },
+                                "of": {
+                                  "type": "string"
                                 },
                                 "what": {
                                   "type": "string"
@@ -41955,7 +41961,7 @@
             }
           },
           "400": {
-            "description": "Invalid window, range, repository or band"
+            "description": "Invalid window, range or repository"
           }
         }
       }
