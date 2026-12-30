@@ -360,9 +360,19 @@ RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
        echo "WARN: Bob CLI download failed — skipping (backend: bob will be unavailable)"; \
      fi
 
-# Install gh CLI
+# Install gh CLI. The APT signing key is SHA-256-verified BEFORE apt trusts it
+# (issue #28540), same pattern as NODESOURCE_KEY_SHA256 above: a compromised
+# cli.github.com or a DNS/build-network MITM must not be able to swap in a key.
+# GH_APT_KEY_SHA256 is the digest of the binary keyring published at the URL
+# below; refresh with
+#   curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | sha256sum
+# after checking the key against GitHub's documented fingerprint.
+ARG GH_APT_KEY_SHA256=6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b
 RUN curl -fsSL --retry 30 --retry-delay 10 --retry-max-time 300 --retry-connrefused --retry-all-errors https://cli.github.com/packages/githubcli-archive-keyring.gpg \
-    -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
+    -o /tmp/githubcli-archive-keyring.gpg \
+  && echo "${GH_APT_KEY_SHA256}  /tmp/githubcli-archive-keyring.gpg" | sha256sum -c - \
+  && install -m 0644 /tmp/githubcli-archive-keyring.gpg /usr/share/keyrings/githubcli-archive-keyring.gpg \
+  && rm -f /tmp/githubcli-archive-keyring.gpg \
   && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
     > /etc/apt/sources.list.d/github-cli.list \
   && apt-get update && apt-get install -y gh && rm -rf /var/lib/apt/lists/*
