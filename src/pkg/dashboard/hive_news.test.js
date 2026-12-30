@@ -139,7 +139,9 @@ test('archive with no editions explains itself instead of rendering nothing', ()
 test('renderHiveNews fills the panel and refreshes the collapsed summary', () => {
   const h = harness();
   h.context._hiveNews.edition = edition();
-  h.context._hiveNews.archive = { days: [] };
+  h.context._hiveNews.archive = { days: [
+    { date: '2026-12-29', headline: '1 fix merged', items: 1, stories: 1, merged: 1, open: 0 },
+  ] };
   h.context.renderHiveNews();
   assert.match(h.panel.innerHTML, /1 fix merged in acme\/widget/);
   assert.match(h.panel.innerHTML, /hive-news-archive/);

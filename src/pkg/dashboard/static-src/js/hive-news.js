@@ -125,7 +125,7 @@
         if (day.merged) counts.push(day.merged + ' merged');
         if (day.open) counts.push(day.open + ' open');
         counts.push(day.stories + (day.stories === 1 ? ' story' : ' stories'));
-        html += '<li><button type="button" class="hive-news-archive-day" data-action="hiveNewsOpenDay" data-arg0="' + esc(day.date) + '" data-stop="1" title="Open the edition of ' + esc(day.date) + ' exactly as it was published">';
+        html += '<li><button type="button" class="hive-news-archive-day" data-ux-tier="intermediate" data-action="hiveNewsOpenDay" data-arg0="' + esc(day.date) + '" data-stop="1" title="Open the edition of ' + esc(day.date) + ' exactly as it was published">';
         html += '<span class="hive-news-archive-date">' + esc(day.date) + '</span>';
         html += '<span class="hive-news-archive-headline">' + esc(day.headline || '') + (day.late ? ' <span class="hive-news-late" title="Published late from the merge record.">late</span>' : '') + '</span>';
         html += '<span class="hive-news-archive-counts">' + esc(counts.join(' · ')) + '</span>';
@@ -151,7 +151,7 @@
       const ed = _hiveNews.edition;
       let html = '';
       if (_hiveNews.dayEdition) {
-        html += '<div class="hive-news-dayview"><button type="button" class="hv-btn btn-secondary btn-sm" data-action="hiveNewsBackToToday" data-stop="1">← Back to today</button></div>';
+        html += '<div class="hive-news-dayview"><button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="intermediate" data-action="hiveNewsBackToToday" data-stop="1">← Back to today</button></div>';
         html += hiveNewsFrontPageHTML(_hiveNews.dayEdition);
       } else {
         html += hiveNewsFrontPageHTML(ed);

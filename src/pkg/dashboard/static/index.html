@@ -11967,7 +11967,7 @@ function sectionSizeMigrateLegacy() {
       <a class="oc-nav-item" data-section="governor" data-action="ocNavigate" data-arg0="governor"><span class="oc-nav-emoji">🚦</span><span class="oc-nav-text">Governor</span><span id="governor-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0/0</span></a>
       <a class="oc-nav-item" data-section="runs-section" data-action="ocNavigate" data-arg0="runs-section"><span class="oc-nav-emoji">🏃</span><span class="oc-nav-text">Runs</span><span id="runs-sidebar-badge" class="oc-nav-count" style="display:none"></span></a>
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="pr-throughput-section" data-action="ocNavigate" data-arg0="pr-throughput-section"><span class="oc-nav-emoji">📈</span><span class="oc-nav-text">Throughput</span><span id="throughput-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden></span></a>
-      <a class="oc-nav-item" data-section="hive-news-section" data-action="ocNavigate" data-arg0="hive-news-section" title="A daily newspaper of what happened across your projects, with an archive of past days"><span class="oc-nav-emoji">📰</span><span class="oc-nav-text">Hive News</span></a>
+      <a class="oc-nav-item" data-ux-tier="intermediate" data-section="hive-news-section" data-action="ocNavigate" data-arg0="hive-news-section" title="A daily newspaper of what happened across your projects, with an archive of past days"><span class="oc-nav-emoji">📰</span><span class="oc-nav-text">Hive News</span></a>
     </div>
     <div class="oc-nav-group" id="collaborate-nav-group">
       <div class="oc-nav-label">Collaborate</div>
@@ -13099,7 +13099,7 @@ function sectionSizeMigrateLegacy() {
        GET /api/hive-news and the archive list; nothing on the page moves when
        data refreshes (issue rule 8), so it is fetched on load, never polled. -->
   <div class="mt-6 mb-8" id="hive-news-section" data-dashboard-section="hive-news-section">
-    <h2 class="section-label section-header-toggle mb-4" data-action="toggleSection" data-arg0="hive-news-section"><button type="button" class="dashboard-grip" data-dashboard-grip data-stop="1" aria-label="Move Hive News section" aria-pressed="false">⠿</button><span class="section-chevron">▼</span> 📰 Hive News</h2>
+    <h2 class="section-label section-header-toggle mb-4" data-ux-tier="intermediate" data-action="toggleSection" data-arg0="hive-news-section"><button type="button" class="dashboard-grip" data-dashboard-grip data-stop="1" aria-label="Move Hive News section" aria-pressed="false">⠿</button><span class="section-chevron">▼</span> 📰 Hive News</h2>
     <div class="section-body">
       <div id="hive-news-panel" class="hive-news-panel">
         <div class="muted-note" id="hive-news-loading">Loading today's edition…</div>
@@ -83584,7 +83584,7 @@ function burnAreaChart() {
         if (day.merged) counts.push(day.merged + ' merged');
         if (day.open) counts.push(day.open + ' open');
         counts.push(day.stories + (day.stories === 1 ? ' story' : ' stories'));
-        html += '<li><button type="button" class="hive-news-archive-day" data-action="hiveNewsOpenDay" data-arg0="' + esc(day.date) + '" data-stop="1" title="Open the edition of ' + esc(day.date) + ' exactly as it was published">';
+        html += '<li><button type="button" class="hive-news-archive-day" data-ux-tier="intermediate" data-action="hiveNewsOpenDay" data-arg0="' + esc(day.date) + '" data-stop="1" title="Open the edition of ' + esc(day.date) + ' exactly as it was published">';
         html += '<span class="hive-news-archive-date">' + esc(day.date) + '</span>';
         html += '<span class="hive-news-archive-headline">' + esc(day.headline || '') + (day.late ? ' <span class="hive-news-late" title="Published late from the merge record.">late</span>' : '') + '</span>';
         html += '<span class="hive-news-archive-counts">' + esc(counts.join(' · ')) + '</span>';
@@ -83610,7 +83610,7 @@ function burnAreaChart() {
       const ed = _hiveNews.edition;
       let html = '';
       if (_hiveNews.dayEdition) {
-        html += '<div class="hive-news-dayview"><button type="button" class="hv-btn btn-secondary btn-sm" data-action="hiveNewsBackToToday" data-stop="1">← Back to today</button></div>';
+        html += '<div class="hive-news-dayview"><button type="button" class="hv-btn btn-secondary btn-sm" data-ux-tier="intermediate" data-action="hiveNewsBackToToday" data-stop="1">← Back to today</button></div>';
         html += hiveNewsFrontPageHTML(_hiveNews.dayEdition);
       } else {
         html += hiveNewsFrontPageHTML(ed);
