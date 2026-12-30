@@ -199,6 +199,12 @@ def _retag(tag, old, new):
     return tag.replace("v" + format_version(old), "v" + format_version(new), 1)
 
 
+def _strip_digest(tag):
+    """Drop an @sha256:... pin: the digest names one manifest, so it belongs to
+    the tag it was read for and must be looked up again for any other tag."""
+    return tag.split("@", 1)[0]
+
+
 def render_body(verdict, pins, repo, default_branch, run_url=""):
     """The issue text: what is behind, why it matters, and the exact steps."""
     oldest = [pin for pin in pins if pin.version == verdict.pinned]
@@ -208,12 +214,17 @@ def render_body(verdict, pins, repo, default_branch, run_url=""):
 
     base_image = "summerwind/actions-runner:v%s-ubuntu-24.04" % latest
     if base_pin:
-        base_image = "%s:%s" % (base_pin.image, _retag(base_pin.tag, base_pin.version, verdict.latest))
+        # Retag from the tag only, never the checked-in @sha256 digest: the
+        # digest belongs to the OLD manifest and would fail the build against
+        # the new tag. Step 1 below re-reads the new tag's digest.
+        base_image = "%s:%s" % (base_pin.image,
+                                _retag(_strip_digest(base_pin.tag), base_pin.version, verdict.latest))
     base_tag = base_image.rsplit(":", 1)[1]
     image = runner_pin.image if runner_pin else "ghcr.io/%s/hive-ci-runner" % repo.split("/")[0]
     suffix = "toolchain-bake-1"
-    if runner_pin and base_pin and runner_pin.tag.startswith(base_pin.tag + "-"):
-        suffix = runner_pin.tag[len(base_pin.tag) + 1:]
+    base_tag_plain = _strip_digest(base_pin.tag) if base_pin else None
+    if runner_pin and base_tag_plain and runner_pin.tag.startswith(base_tag_plain + "-"):
+        suffix = runner_pin.tag[len(base_tag_plain) + 1:]
     new_ref = "%s:%s-%s" % (image, base_tag, suffix)
     ref_flag = " --ref %s" % default_branch if default_branch else ""
 
@@ -248,19 +259,21 @@ def render_body(verdict, pins, repo, default_branch, run_url=""):
         "## Steps",
         "",
         "1. Check that the base image for the new runner version exists (it is published shortly",
-        "   after the runner release):",
+        "   after the runner release), and note its `sha256:` index digest — the checked-in pin",
+        "   carries the digest of the OLD tag, which does not transfer:",
         "",
         "   ```console",
-        "   docker manifest inspect %s" % base_image,
+        "   docker buildx imagetools inspect %s   # prints the multi-arch index digest" % base_image,
         "   ```",
         "",
-        "2. Build and push the runner image by dispatching `%s` with the new base. The workflow"
+        "2. Build and push the runner image by dispatching `%s` with the new base, tag and"
         % IMAGE_WORKFLOW,
-        "   refuses to overwrite an existing tag, so bump `tag_suffix` if the tag is taken:",
+        "   digest together. The workflow refuses to overwrite an existing tag, so bump"
+        "   `tag_suffix` if the tag is taken:",
         "",
         "   ```console",
         "   gh workflow run %s --repo %s%s \\" % (IMAGE_WORKFLOW, repo, ref_flag),
-        "     -f runner_base_image=%s \\" % base_image,
+        "     -f runner_base_image=%s@sha256:<digest> \\" % base_image,
         "     -f tag_suffix=%s" % suffix,
         "   ```",
         "",
@@ -288,8 +301,9 @@ def render_body(verdict, pins, repo, default_branch, run_url=""):
         "",
         "5. Update the checked-in pins in one pull request: every file in the table above, plus the",
         "   `runner_base_image` default in `.github/workflows/%s` and the examples in" % IMAGE_WORKFLOW,
-        "   `%s`. Applying stale checked-in values would put the runners back on the old version."
-        % RUNBOOK,
+        "   `%s`. Update the `@sha256:` digest together with the tag wherever it appears — a stale"
+        "   digest fails the next build. Applying stale checked-in values would put the runners"
+        "   back on the old version." % RUNBOOK,
         "",
         "Runbook: `%s`, section \"%s\"." % (RUNBOOK, RUNBOOK_SECTION),
         "",

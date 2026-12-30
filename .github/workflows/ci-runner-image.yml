@@ -68,9 +68,11 @@ on:
           Base image (the ARC runner image the deployment currently runs).
           Must match the live runner version — see the Dockerfile header.
           GitHub rejects deprecated runner versions (#27017), so move this
-          forward when ci-runner-version.yml reports the pin is behind.
+          forward when ci-runner-version.yml reports the pin is behind. Keep
+          the @sha256 index digest so the build is pinned to the manifest the
+          tag pointed at when it was checked (#28477).
         required: false
-        default: summerwind/actions-runner:v2.339.1-ubuntu-24.04
+        default: summerwind/actions-runner:v2.339.1-ubuntu-24.04@sha256:2b6ab63cff4696415001c80be0aebf0f380bef07d1e04467f797eb2ea3789d51
         type: string
       tag_suffix:
         description: >-
@@ -148,9 +150,14 @@ jobs:
               echo "::error::tag suffix '$suffix' must match [A-Za-z0-9._-]+"
               exit 1 ;;
           esac
-          version="${base##*:}"
-          if [ "$version" = "$base" ] || [ -z "$version" ]; then
-            echo "::error::base image '$base' carries no tag; pin the runner version (name:vX.Y.Z-ubuntu-NN.NN)"
+          # The base may carry an @sha256 index digest (the default and the
+          # Dockerfile ARG both do, #28477): the digest pins the manifest the
+          # build pulls but is not part of the pushed tag, which names the
+          # runner version. Drop any @digest before splitting off the tag.
+          named="${base%%@*}"
+          version="${named##*:}"
+          if [ "$version" = "$named" ] || [ -z "$version" ]; then
+            echo "::error::base image '$base' carries no tag; pin the runner version (name:vX.Y.Z-ubuntu-NN.NN[@sha256:...])"
             exit 1
           fi
           tag="${version}-${suffix}"

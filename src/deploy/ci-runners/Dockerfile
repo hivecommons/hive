@@ -41,6 +41,13 @@
 # Override if the deployment has moved on:
 #   docker build --build-arg RUNNER_BASE_IMAGE=... -f src/deploy/ci-runners/Dockerfile .
 #
+# The pin carries the tag AND its multi-arch index digest (name:tag@sha256:...),
+# the same way src/Dockerfile pins its golang and node bases: a tag alone is
+# mutable, so a republished manifest under the same tag would silently change
+# what every CI runner is built from. When the runner version moves, update the
+# tag and the @sha256 digest together — `docker buildx imagetools inspect
+# summerwind/actions-runner:v<version>-ubuntu-24.04` prints the new digest.
+#
 # Keep this current with upstream actions/runner releases. Falling behind IS
 # dangerous: GitHub rejects runner versions it has deprecated, and the runner
 # scale set controller then tears the runner sets down until their spec
@@ -50,7 +57,7 @@
 # no self-hosted job starts" runbook has the upgrade steps. Moving far enough
 # that the Ubuntu RELEASE changes would also invalidate the `noble` suites
 # written below, exactly as the README's #6648 caveat warns.
-ARG RUNNER_BASE_IMAGE=summerwind/actions-runner:v2.339.1-ubuntu-24.04
+ARG RUNNER_BASE_IMAGE=summerwind/actions-runner:v2.339.1-ubuntu-24.04@sha256:2b6ab63cff4696415001c80be0aebf0f380bef07d1e04467f797eb2ea3789d51
 FROM ${RUNNER_BASE_IMAGE}
 
 ARG GITHUB_CLI_VERSION=2.108.0

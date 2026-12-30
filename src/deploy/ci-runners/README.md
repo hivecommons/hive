@@ -61,20 +61,23 @@ and about 880 runs queued.
 
 ### Fix
 
-1. Find the newest runner release and its base image tag
-   (`summerwind/actions-runner:v<version>-ubuntu-24.04`):
+1. Find the newest runner release, its base image tag
+   (`summerwind/actions-runner:v<version>-ubuntu-24.04`) and that tag's
+   multi-arch index digest. The base is pinned by tag AND digest everywhere it
+   is checked in (#28477), and the digest does not transfer to a new tag:
 
    ```console
    gh api repos/actions/runner/releases/latest --jq .tag_name
-   docker manifest inspect summerwind/actions-runner:v<version>-ubuntu-24.04
+   docker buildx imagetools inspect summerwind/actions-runner:v<version>-ubuntu-24.04   # prints the digest
    ```
 
-2. Build and push the runner image on that base. This runs on a GitHub-hosted
-   runner, so it works while the pool is down:
+2. Build and push the runner image on that base, passing the tag and digest
+   together. This runs on a GitHub-hosted runner, so it works while the pool is
+   down:
 
    ```console
    gh workflow run ci-runner-image.yml --repo hivecommons/hive \
-     -f runner_base_image=summerwind/actions-runner:v<version>-ubuntu-24.04 \
+     -f runner_base_image=summerwind/actions-runner:v<version>-ubuntu-24.04@sha256:<digest> \
      -f tag_suffix=toolchain-bake-3
    ```
 
@@ -110,7 +113,8 @@ and about 880 runs queued.
    `autoscalingrunnerset-ephemeral-storage-patch.yaml`, the
    `ARG RUNNER_BASE_IMAGE` default in `Dockerfile`, the `runner_base_image`
    default in `.github/workflows/ci-runner-image.yml`, and the examples in
-   this file.
+   this file. Update the `@sha256:` digest together with the tag everywhere it
+   appears — a digest left from the old tag fails the next build.
 
 ### Early warning
 
@@ -261,7 +265,7 @@ with the job's own `GITHUB_TOKEN`, so no personal GHCR write access is needed.
 
 ```console
 gh workflow run ci-runner-image.yml --ref v5 \
-  -f runner_base_image=summerwind/actions-runner:v2.339.1-ubuntu-24.04 \
+  -f runner_base_image=summerwind/actions-runner:v2.339.1-ubuntu-24.04@sha256:2b6ab63cff4696415001c80be0aebf0f380bef07d1e04467f797eb2ea3789d51 \
   -f tag_suffix=toolchain-bake-3
 gh run watch   # the job summary prints the pushed tag, its digest, and the apply commands
 ```
@@ -285,9 +289,12 @@ Use an immutable tag or a digest. ARC does not re-pull an unchanged tag, so
 `:latest` makes "which toolchain are the runners on?" unanswerable.
 
 If the deployed runner version has moved past the `RUNNER_BASE_IMAGE` default,
-pass the current one as `runner_base_image` — and re-read the suite caveat
-below if the Ubuntu **release** changed. The tag derives from that input, so
-it always records which runner release the image was built on.
+pass the current one as `runner_base_image`, tag and `@sha256:` index digest
+together (`docker buildx imagetools inspect <image>:<tag>` prints it) — and
+re-read the suite caveat below if the Ubuntu **release** changed. The pushed
+tag derives from that input's tag part, so it always records which runner
+release the image was built on, while the digest pins the exact manifest the
+build pulled (#28477).
 
 The workflow is a convenience, not a requirement. The same build works from a
 laptop with `docker` and GHCR write access:
@@ -295,7 +302,7 @@ laptop with `docker` and GHCR write access:
 ```console
 cd "$(git rev-parse --show-toplevel)"
 docker build -f src/deploy/ci-runners/Dockerfile \
-  --build-arg RUNNER_BASE_IMAGE=summerwind/actions-runner:v2.339.1-ubuntu-24.04 \
+  --build-arg RUNNER_BASE_IMAGE=summerwind/actions-runner:v2.339.1-ubuntu-24.04@sha256:2b6ab63cff4696415001c80be0aebf0f380bef07d1e04467f797eb2ea3789d51 \
   -t ghcr.io/hivecommons/hive-ci-runner:v2.339.1-ubuntu-24.04-toolchain-bake-3 \
   src/deploy/ci-runners
 docker push ghcr.io/hivecommons/hive-ci-runner:v2.339.1-ubuntu-24.04-toolchain-bake-3

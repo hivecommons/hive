@@ -119,6 +119,22 @@ func TestCIRunnerImageWorkflowPinsActions(t *testing.T) {
 	}
 }
 
+// The base image is pinned by tag AND index digest (#28477), but the pushed
+// tag names the runner version only. Deriving it from the whole ref (the last
+// colon-separated field) would bake the digest hex into the tag, so the
+// resolve step must drop any @sha256:... before splitting off the tag.
+func TestCIRunnerImageWorkflowDropsTheBaseDigestBeforeDerivingTheTag(t *testing.T) {
+	wf := ciRunnerImageWorkflow(t)
+	for _, want := range []string{
+		`named="${base%%@*}"`,
+		`version="${named##*:}"`,
+	} {
+		if !strings.Contains(wf, want) {
+			t.Errorf("ci-runner-image.yml must drop any @sha256 digest from the base ref before deriving the pushed tag (missing %q, #28477)", want)
+		}
+	}
+}
+
 // The README is what an operator follows; it has to point at the workflow
 // rather than only at a laptop docker build, and it has to warn about the one
 // thing a first push gets wrong by default (a private package ARC cannot pull).

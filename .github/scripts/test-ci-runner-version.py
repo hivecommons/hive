@@ -56,6 +56,11 @@ def decide(pinned, now, releases=None, lag=LAG, days=DAYS):
                         now, lag, days)
 
 
+# The Dockerfile ARG pins the base by tag AND index digest (#28477); the fake
+# digest stands in for the real multi-arch index digest.
+BASE_DIGEST = "b" * 64
+
+
 def checkout(tmp, runner="2.339.1", base="2.339.1", extra=""):
     """A minimal src/deploy/ci-runners tree; returns its root."""
     root = pathlib.Path(tmp)
@@ -74,8 +79,8 @@ def checkout(tmp, runner="2.339.1", base="2.339.1", extra=""):
         encoding="utf-8")
     (runners / "Dockerfile").write_text(
         "# ARG RUNNER_BASE_IMAGE=summerwind/actions-runner:v2.100.0-ubuntu-24.04\n"
-        "ARG RUNNER_BASE_IMAGE=summerwind/actions-runner:v%s-ubuntu-24.04\n"
-        "FROM ${RUNNER_BASE_IMAGE}\n" % base, encoding="utf-8")
+        "ARG RUNNER_BASE_IMAGE=summerwind/actions-runner:v%s-ubuntu-24.04@sha256:%s\n"
+        "FROM ${RUNNER_BASE_IMAGE}\n" % (base, BASE_DIGEST), encoding="utf-8")
     return root
 
 
@@ -219,6 +224,16 @@ class Pins(unittest.TestCase):
         self.assertEqual(pins[0].tag, "v2.339.1-ubuntu-24.04-toolchain-bake-3")
         self.assertEqual(pins[-1].image, "summerwind/actions-runner")
 
+    def test_a_digest_pinned_base_arg_is_read_like_a_tag_pin(self):
+        # #28477: the ARG default carries the base tag's index digest; the
+        # guard must still read the version off it.
+        with tempfile.TemporaryDirectory() as tmp:
+            pins = guard.read_pins(checkout(tmp))
+        base = pins[-1]
+        self.assertEqual(base.path, "src/deploy/ci-runners/Dockerfile")
+        self.assertEqual(base.version, (2, 339, 1))
+        self.assertEqual(base.tag, "v2.339.1-ubuntu-24.04@sha256:%s" % BASE_DIGEST)
+
     def test_comments_and_other_images_are_not_pins(self):
         with tempfile.TemporaryDirectory() as tmp:
             versions = {pin.version for pin in guard.read_pins(checkout(tmp))}
@@ -262,9 +277,19 @@ class IssueText(unittest.TestCase):
     def test_gives_the_exact_dispatch_command(self):
         body = self.body()
         self.assertIn("gh workflow run ci-runner-image.yml --repo hivecommons/hive --ref v6 \\", body)
-        self.assertIn("-f runner_base_image=summerwind/actions-runner:v2.339.1-ubuntu-24.04 \\", body)
+        self.assertIn("-f runner_base_image=summerwind/actions-runner:v2.339.1-ubuntu-24.04@sha256:<digest> \\", body)
         self.assertIn("-f tag_suffix=toolchain-bake-3", body)
         self.assertNotIn("--ref", self.body(branch=""))
+
+    def test_the_suggested_base_drops_the_checked_in_digest(self):
+        # #28477: the ARG pin carries the OLD tag's index digest. Carrying it
+        # onto the suggested new tag would fail the build (the digest belongs
+        # to a different manifest), so the issue must ask for a fresh digest
+        # instead of reusing the checked-in one.
+        body = self.body()
+        self.assertNotIn("@sha256:%s" % BASE_DIGEST, body)
+        self.assertIn("docker buildx imagetools inspect summerwind/actions-runner:"
+                      "v2.339.1-ubuntu-24.04", body)
 
     def test_gives_the_ghcr_tag_to_confirm(self):
         self.assertIn(
@@ -289,7 +314,9 @@ class IssueText(unittest.TestCase):
 
     def test_text_names_no_cluster_and_notifies_nobody(self):
         body = self.body()
-        self.assertNotIn("@", body)
+        # No @ mentions. The body does carry mid-token "@sha256:" digest refs
+        # (#28477); GitHub only renders a mention from an @ at word start.
+        self.assertNotRegex(body, r"(^|\s)@[A-Za-z0-9_-]")
         self.assertNotIn("--kube-context", body)
         self.assertNotIn("--context", body)
         self.assertNotIn("\u2014", body)
@@ -453,6 +480,12 @@ class CheckedInPin(unittest.TestCase):
 
     def test_the_pin_is_past_the_version_github_rejected(self):
         self.assertGreater(min(pin.version for pin in self.pins), (2, 337, 0))
+
+    def test_the_dockerfile_pin_carries_an_index_digest(self):
+        # #28477: a tag alone is mutable; the base must be pinned by its
+        # multi-arch index digest too.
+        base = next(pin for pin in self.pins if pin.path.endswith("Dockerfile"))
+        self.assertIn("@sha256:", base.tag)
 
     def test_the_image_workflow_default_matches_the_dockerfile(self):
         base = next(pin for pin in self.pins if pin.path.endswith("Dockerfile"))

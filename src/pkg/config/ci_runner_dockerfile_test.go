@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -123,6 +124,21 @@ func TestCIRunnerDockerfilePinsBaseImage(t *testing.T) {
 	if strings.Contains(dockerfile, "FROM summerwind/actions-runner:latest") ||
 		strings.Contains(dockerfile, "ARG RUNNER_BASE_IMAGE=summerwind/actions-runner:latest") {
 		t.Fatal("ci-runners/Dockerfile must not default to a floating :latest runner image")
+	}
+}
+
+// A version tag alone is mutable: the registry can serve a different manifest
+// under the same tag, silently changing what every CI runner is built from.
+// The default must carry the tag's multi-arch index digest as well (#28477),
+// the same way src/Dockerfile pins its golang and node bases.
+func TestCIRunnerDockerfilePinsBaseImageByDigest(t *testing.T) {
+	dockerfile := ciRunnerDockerfile(t)
+	arg := regexp.MustCompile(`(?m)^ARG RUNNER_BASE_IMAGE=(\S+)$`).FindStringSubmatch(dockerfile)
+	if arg == nil {
+		t.Fatal("ci-runners/Dockerfile must set ARG RUNNER_BASE_IMAGE")
+	}
+	if !strings.Contains(arg[1], "@sha256:") {
+		t.Fatalf("ci-runners/Dockerfile must pin RUNNER_BASE_IMAGE by multi-arch index digest (name:tag@sha256:...), got %q — a mutable tag lets the base image change under a pinned runner version (#28477)", arg[1])
 	}
 }
 
