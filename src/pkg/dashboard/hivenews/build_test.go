@@ -138,12 +138,22 @@ func TestBuildNamesEveryManagedRepo(t *testing.T) {
 	if len(ed.Repos) != 2 {
 		t.Fatalf("repos = %d, want 2 (every managed repository named)", len(ed.Repos))
 	}
-	quiet := ed.Repos[1]
-	if quiet.Repo != "acme/quiet-one" || !quiet.Quiet || !quiet.Private || !quiet.Managed {
-		t.Errorf("quiet repo coverage = %+v", quiet)
+	// Coverage rows are sorted by repository name, so the quiet one is not
+	// necessarily last: find it by name rather than by position.
+	var quiet *RepoCoverage
+	for i := range ed.Repos {
+		if ed.Repos[i].Repo == "acme/quiet-one" {
+			quiet = &ed.Repos[i]
+		}
+	}
+	if quiet == nil {
+		t.Fatalf("repos = %+v, want acme/quiet-one named", ed.Repos)
+	}
+	if !quiet.Quiet || !quiet.Private || !quiet.Managed {
+		t.Errorf("quiet repo coverage = %+v", *quiet)
 	}
 	if quiet.Merged != 0 || quiet.OpenPRs != 0 || quiet.IssuesOpened != 0 {
-		t.Errorf("quiet repo must have zero counts, got %+v", quiet)
+		t.Errorf("quiet repo must have zero counts, got %+v", *quiet)
 	}
 }
 

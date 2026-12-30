@@ -84,10 +84,15 @@ func (s *Service) buildDay(day time.Time, live, late bool) Edition {
 	}
 
 	// What is still open comes from the activity monitor's current list.
-	// It is today's fact (and close enough for an edition published right
-	// after its day ended); a late edition omits it entirely.
+	// It is today's fact, and it stands in for a day's end only while the
+	// edition is built close to that end: an on-time publisher looks every
+	// publishInterval, so a build later than one interval after the day
+	// ended means the hive was down when the day turned and nobody
+	// recorded what was open at the time (#28901: such an edition is built
+	// from the merge record alone). A late day is always far past that
+	// grace; today's live page is always inside it.
 	var open []OpenItem
-	if !late && s.src.OpenItems != nil {
+	if s.src.OpenItems != nil && now.Sub(windowEnd) <= publishInterval {
 		if items, ok := s.src.OpenItems(); ok {
 			open = items
 		}
