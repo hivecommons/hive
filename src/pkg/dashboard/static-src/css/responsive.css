@@ -14,9 +14,12 @@
       }
     }
     /* The phone tier: the agreed phone breakpoint (below 640px, #21298 Q2)
-       plus coarse pointers below 820px, the cutoff js/form-factors.js uses
-       to classify a touch device as a phone, so a 768px portrait tablet
-       keeps the phone layout it already had. */
+       plus coarse pointers below 820px, the width at which js/form-factors.js
+       classifies a portrait touch device as a phone, so a 768px portrait
+       tablet keeps the phone layout it already had. Unlike form-factors the
+       CSS arm does not require portrait, so a coarse-pointer landscape
+       window of 769-820px takes the phone layout too; the landscape-phone
+       tier below overrides it when that window is short enough to match. */
     @media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {
       .hive-dialog-overlay.has-modal-sheet { padding: var(--sp-0); align-items: stretch; justify-content: stretch; overflow: hidden; }
       .hive-dialog.modal-sheet {
@@ -684,10 +687,10 @@
       }
     }
     /* ── Landscape phones (#11860) ──
-       A phone turned sideways is 667-932px wide, so past the coarse-pointer
-       820px edge of the phone block above it falls out of that tier, yet it
-       still has touch, notch safe-areas on the long edges and only
-       ~360-430px of height. This tier
+       A phone turned sideways is 667-932px wide and only ~360-430px tall:
+       the wider ones (844, 932) sit past the coarse-pointer 820px edge of
+       the phone block above, the narrower ones (667, 740) still match it,
+       and what they all share is the height budget. This tier
        keys on height + orientation + coarse pointer so desktop windows and
        tablets are untouched: it hands the topbar the full width with the
        notch insets, keeps the topbar to one 48px row so the height budget

@@ -464,8 +464,9 @@ and tablets. It loads `src/pkg/dashboard/static/index.html` in headless Chrome
 and 768×1024@2, plus the landscape phone viewports 844×390@3, 932×430@3,
 667×375@2 and 740×360@3, in light and dark themes, and screenshots the
 collapsed page, each section expanded, Settings, Knowledge Sources and the
-terminal dialog. Landscape phones are wider than the phone tier's coarse-pointer
-820px edge, so
+terminal dialog. Landscape phones are matched by their height and orientation
+rather than the phone tier's width arms — 844×390 and 932×430 sit past the
+coarse-pointer 820px edge, while 667×375 and 740×360 stay under it — so
 `index.html` carries a separate
 `(max-width: 1024px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)`
 tier for them (full-width topbar with notch insets, one-row topbar, full-screen
