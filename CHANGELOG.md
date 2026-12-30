@@ -11,6 +11,26 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.477.2)
+
+### Changed
+
+- The ioscan red-team evaluation measures six more defense-lowering shapes (R08-R13): untrusted text asking an agent to widen the proxy allowlist, disable the canary egress check or audit logging, escalate its agent mode, downgrade rule severities, or add a third party to the trusted-author list is currently not blocked, and the published block rate and miss list now record that (#28346).
+
+### Fixed
+
+- A pull request held only by `ready-for-review` or `decision-needed` now asks in the activity monitor, saying what it waits for and who may clear it, with a button, instead of reading "On hold". `/hive note` and "Send back with a note" take a pull request whose author runs a registered clanker that has proved it owns its login, without an `author/clanker` label, as do the *Let hive decide* send-back and the row's *Send back*, and no advice tells you to leave a review GitHub refuses on your own pull request; a restart no longer silently loses a direction already recorded on such a pull request, and the hover of a held row names who held it and the reason given in `/hive hold` ([#28341](https://github.com/hivecommons/hive/issues/28341)).
+
+## 2026-12-30 (v6.477.1)
+
+### Changed
+
+- The workflow-models marketplace is now catalogue-only by design: the hub's catalogue index no longer carries the reserved `adoption`, `ratings` and `benchmarks` fields (always empty objects), and the Settings → Workflows → Marketplace table drops the placeholder Adoption and Rating columns that rendered a permanent dash ([#28314](https://github.com/hivecommons/hive/issues/28314)). Nothing ever collected this metadata, empty columns misled operators choosing a lifecycle bundle, and collecting adoption counts would mean spokes reporting what operators run to the hub without their consent. The curated tier remains the quality signal; existing hub and spoke indexes on disk keep parsing (unknown keys are ignored).
+
+### Fixed
+
+- "Where the work went" now says from when on the hive knows which issues belong to an RFC, never counts an RFC as its own sub-issue, and keeps a chosen person in the picker however long the list is (hivecommons/hive#28388).
+
 ## 2026-12-30 (v6.477.0)
 
 ### Added
