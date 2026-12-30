@@ -309,6 +309,17 @@ func TestStackedOnPersonPRRefusal(t *testing.T) {
 			t.Fatalf("reason=%q err=%v, want allowed", reason, err)
 		}
 	})
+	t.Run("train base refuses without a lookup", func(t *testing.T) {
+		f, c := newPersonPRFake(t)
+		train := TrainPRBranchName("main", 10)
+		reason, err := c.StackedOnPersonPRRefusal(context.Background(), "o", "r", pr(train, testHiveApp), false)
+		if err != nil || !strings.Contains(reason, "#42 is based on "+train) || !strings.Contains(reason, "merge train's own branch") {
+			t.Fatalf("reason=%q err=%v, want the train refusal naming the base", reason, err)
+		}
+		if len(f.listed) != 0 {
+			t.Fatalf("listed %v for a train base", f.listed)
+		}
+	})
 	t.Run("lookup failure is an error", func(t *testing.T) {
 		f, c := newPersonPRFake(t)
 		f.listStatus = http.StatusInternalServerError
