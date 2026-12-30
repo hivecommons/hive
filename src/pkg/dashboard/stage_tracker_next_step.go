@@ -274,16 +274,6 @@ func stageTrackerHeldAside(it StageTrackerItem) bool {
 	return stageTrackerOnHold(it) || it.Hold != nil
 }
 
-// stageTrackerLevelGateOnly reports a pull request held by nothing but the
-// hive's ready-for-review label. That label stops the merge, not the work a
-// review asks for.
-func stageTrackerLevelGateOnly(it StageTrackerItem) bool {
-	return it.Kind == "pr" && stageTrackerOnHold(it) && !stageTrackerPersonHold(it) && !slices.ContainsFunc(it.Labels, func(l string) bool {
-		_, level := stageTrackerGateLabel([]string{l})
-		return ghpkg.IsHiveGateLabel(l) && !level
-	})
-}
-
 const (
 	gateAskReview   = "Waits for a maintainer's review. Anyone with write access may release it to merge."
 	gateAskQuestion = "Waits for an answer to the hive's comment. Anyone with write access may release it."
@@ -293,11 +283,11 @@ const (
 // holds ask for the one thing left: somebody looks at it and takes the label
 // off. Approving would not, so the button is Release.
 func stageTrackerApplyGateAsk(it StageTrackerItem, review StageTrackerActivity, out *StageTrackerSimple) {
-	out.Answer = gateAskReview
-	if !stageTrackerLevelGateOnly(it) {
-		out.Answer = gateAskQuestion
+	out.Answer = gateAskQuestion
+	label, level := stageTrackerGateLabel(it.Labels)
+	if level {
+		out.Answer = gateAskReview
 	}
-	label, _ := stageTrackerGateLabel(it.Labels)
 	out.NeedsDecision, out.NoDelegate, out.gateAsk = true, true, true
 	out.Stage, out.Fact, out.Approve = simpleStageReview, "", ""
 	if review.State == reviewStateApproved {

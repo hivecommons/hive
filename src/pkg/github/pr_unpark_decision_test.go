@@ -907,7 +907,8 @@ func (s reviewOnlyStore) Forget(repo string, n int, source string, sourceID int6
 // planner then kicks the hive's fixer with the text only while the PR
 // wears 074: at 072 the fix gate reads a person-login author's branch and
 // withholds the push, which is why the decision must not hand it back. A
-// clanker PR the hive did not adopt still gets the review-side pointer.
+// clanker PR the hive did not adopt goes back to its author's own hive, as
+// "Send back with a note" on the dashboard does (hivecommons/hive#28341).
 func TestSweepIssueUnparkCommandsDecisionOnAdoptedPRRoutesHiveFixer(t *testing.T) {
 	const number = 1309
 	adoptInPlace(t, number, liveDecisionHead)
@@ -955,8 +956,8 @@ func TestSweepIssueUnparkCommandsDecisionOnAdoptedPRRoutesHiveFixer(t *testing.T
 		t.Fatalf("at 072: fix kicks = %+v, want the push withheld", p.FixKicks)
 	}
 
-	// The same comment on a clanker PR the hive did not adopt: no record,
-	// the review-side pointer as before.
+	// The same comment on a clanker PR the hive did not adopt: recorded, and
+	// returned to the contributor instead of the hive's fixer.
 	stagelabels.Shared().Forget(stagelabels.Key("org/repo", number))
 	c2, rec2 := newUnparkPRClient(t, issues, map[string]string{"maintainer": "admin"})
 	store2 := review.NewHumanChangeRequests("")
@@ -964,7 +965,9 @@ func TestSweepIssueUnparkCommandsDecisionOnAdoptedPRRoutesHiveFixer(t *testing.T
 	if err != nil {
 		t.Fatalf("un-adopted sweep: %v", err)
 	}
-	if len(result2.PRDecisions) != 0 || store2.Len() != 0 || len(prDecisionFacts(t, c2)) != 0 || !strings.Contains(strings.Join(rec2.posted[number], "\n"), "did not open this PR") {
+	facts2, reply2 := prDecisionFacts(t, c2), strings.Join(rec2.posted[number], "\n")
+	if len(result2.PRDecisions) != 1 || result2.PRDecisions[0].ToContributor != "clankerdev" || store2.Len() != 1 || len(facts2) != 1 || facts2[0].AdoptedInPlace || !facts2[0].Instruction ||
+		!strings.Contains(reply2, "clankerdev's hive") || strings.Contains(reply2, "hive's own fixer") {
 		t.Fatalf("un-adopted clanker PR: result = %+v posted = %v", result2, rec2.posted[number])
 	}
 }

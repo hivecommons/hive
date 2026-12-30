@@ -290,6 +290,9 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 			return true, nil
 		}
 		event := PullRequestDecisionEvent{Repo: displayRepo, Number: number, HeadSHA: head, Actor: actor, Decision: req.Body, Mode: string(mode), CommentURL: candidate.GetHTMLURL(), AdoptedInPlace: adopted, ParkLabelsLifted: len(lifted)}
+		if clanker && mode == prDecisionChangesRequested {
+			event.ToContributor = safeGetLogin(pr.GetUser())
+		}
 		result.PRDecisions = append(result.PRDecisions, event)
 		if opts.PRAudit != nil {
 			opts.PRAudit(event)
