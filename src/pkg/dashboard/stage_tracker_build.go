@@ -417,6 +417,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.finishedParentWhy, _ = github.FinishedParentWaits(qualifyRepo(repoName), issue.Number)
 		}
 		it.ClaimReference = issue.ClaimContext != nil && !issue.ClaimContext.MergedPR && issue.ClaimContext.Reference && issue.ClaimContext.Decision != github.ClaimDecisionReleasedRedStalePR
+		if cc := issue.ClaimContext; cc != nil && cc.MergedPR && cc.PRNumber > 0 {
+			it.mergedCover = github.BlockedRef{Repo: cc.PRRepo, Number: cc.PRNumber}.From(qualifyRepo(issue.Repo))
+		}
 		// The verify-once kick's single verification (cmd/hive/verifyonce.go):
 		// while no agent claim postdates the covering merge the hive can still
 		// verify a likely-done issue, so its row waits instead of asking
@@ -795,6 +798,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	s.applyOperatorActions(resp.Items, now)
 	s.applyAutoActions(resp.Items)
 	s.applyActionHistory(resp.Items)
+	s.applyFixAttemptHistory(resp.Items)
 	// A row the operator just closed from the dashboard leaves at once,
 	// before GitHub's list catches up (hivecommons/hive#15436).
 	resp.Items = stageTrackerDropOperatorClosed(resp.Items, now, operatorActionClosedGrace())
@@ -868,6 +872,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	// waiting on a person.
 	s.stageTrackerApplyLiveHolderPresentation(resp.Items, status, now)
 	s.stageTrackerApplyWorkerFindings(resp.Items, now)
+	s.stageTrackerCoverAbandoned(resp.Items, store, now)
 	resp.NeedsHuman, resp.OnHold, resp.WaitingOnPR = stageTrackerHumanCounts(resp.Items)
 	resp.IntegrationQueues = s.stageTrackerNativeQueues(now)
 	resp.IntegrationExecution = s.stageTrackerIntegrationExecution()

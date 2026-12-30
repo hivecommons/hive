@@ -146,9 +146,16 @@ func relayHoldingDirective(directive string) bool {
 	return false
 }
 
+// relayStateFileMaxBytes caps a read of relay-control.json or, in the
+// auto-update watcher, relay-status.json: both are small JSON objects.
+const relayStateFileMaxBytes int64 = 1 << 20
+
+// readRelayControl reads the control file without following a link or
+// blocking on a FIFO: the instance directory is writable from inside the
+// container, and the auto-update watcher reads it during the launch (#28142).
 func readRelayControl(path string) (relayControlFile, error) {
 	var control relayControlFile
-	data, err := os.ReadFile(path)
+	data, err := readStagedFile(path, relayStateFileMaxBytes)
 	if err != nil {
 		return control, err
 	}

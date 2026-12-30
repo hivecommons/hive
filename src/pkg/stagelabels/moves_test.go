@@ -172,11 +172,62 @@ func TestPrunedRecordLeaves(t *testing.T) {
 	}
 }
 
+// An item dropped by Forget — its closing PR merged, a tracker
+// autoclosed — left the pipeline too: without a move its last stage never
+// ends. An unstaged, unseen or trust item notes nothing.
+func TestForgottenItemLeaves(t *testing.T) {
+	path := filepath.Join(t.TempDir(), StateFile)
+	now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	st := NewStore(path, func() time.Time { return now })
+	st.Observe("acme/widgets#1", PRInProgress, "pr:123")
+	st.Observe(TrustPromotionKey("someone"), Actionable, "")
+	now = now.Add(time.Hour)
+	st.Forget("acme/widgets#1")
+	st.Forget("acme/widgets#2") // never seen
+	st.Forget(TrustPromotionKey("someone"))
+	if err := st.Save(); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := st.Moves(time.Time{})
+	if len(got) != 2 || got[1].To != None || got[1].From != PRInProgress || !got[1].At.Equal(now) {
+		t.Errorf("moves = %s", moveWords(got))
+	}
+}
+
 // A store without a file, as in tests and dry runs, keeps none.
 func TestMovesWithoutAFile(t *testing.T) {
 	st := NewStore("", nil)
 	st.Observe("a#1", Claimed, "")
 	if got, from := st.Moves(time.Time{}); got != nil || !from.IsZero() || len(st.moves) != 0 {
 		t.Errorf("moves = %v from %v, %d waiting", got, from, len(st.moves))
+	}
+}
+
+// A log that cannot be written costs no save, and starts whole once it can.
+func TestMovesWaitForTheLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), StateFile)
+	dir := filepath.Join(filepath.Dir(path), movesDir)
+	if err := os.WriteFile(dir, []byte("in the way"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st := NewStore(path, func() time.Time { return time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC) })
+	st.Observe("a#1", Claimed, "")
+	if err := st.Save(); err != nil {
+		t.Fatalf("the store must save: %v", err)
+	}
+	if !st.Dirty() {
+		t.Error("nothing asks for another try")
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil { // and an empty directory is no log yet
+		t.Fatal(err)
+	}
+	if err := st.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if got, began := st.Moves(time.Time{}); len(got) != 1 || began.IsZero() || st.Dirty() {
+		t.Errorf("moves = %+v from %v, dirty %v", got, began, st.Dirty())
 	}
 }

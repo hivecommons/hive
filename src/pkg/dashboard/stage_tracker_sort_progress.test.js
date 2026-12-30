@@ -100,3 +100,16 @@ test('the choice is kept in this browser, and pages cut the sorted list', () => 
   assert.match(fs.readFileSync(path.join(__dirname, 'static-src/html/tracker.html'), 'utf8'), /id="activity-monitor-sort"[^\n]*<option value="progress">Most progressed first<\/option>/);
   assert.match(source('tracker-filter-render'), /f\.sort === 'progress' \? stageTrackerProgressSort\(visible, d, f\.dir, stages\)/);
 });
+
+test('the broadcast view (?kiosk=1) lists a mixed board from the merge queue down to Open', () => {
+  const app = load();
+  app.URLSearchParams = URLSearchParams;
+  app.window.location.href = 'http://hive.test/?kiosk=1';
+  app.window.hiveKioskMode = () => true;
+  vm.runInContext(source('tracker-filter-state').match(/\/\/ tracker url view helpers begin\n([\s\S]*?)\/\/ tracker kiosk order helpers end/)[1], app);
+  app.stageTrackerLoadFilter();
+  const f = vm.runInContext('_stageTrackerFilter', app);
+  assert.equal(f.sort, 'progress');
+  const items = [row(1, 'Open', '01'), row(2, 'Review', '05'), row(3, 'Claimed', '02'), row(4, 'Merge queue', '09'), row(5, 'Actionable', '01'), row(6, 'CI', '08'), row(7, 'PR in progress', '03')];
+  assert.equal(order(app, items, f.dir), '4,2,6,7,3,5,1');
+});

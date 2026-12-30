@@ -143,8 +143,11 @@ func StepLine(s Step) string {
 	if verb == "" {
 		return s.Why
 	}
-	if s.Why == "" {
-		return verb
+	if s.Why == "" || s.Why == whyOnOffer {
+		return verb // the offer is the whole of it
+	}
+	if on, ok := strings.CutPrefix(s.Why, whyBlocked); ok && s.Kind == StepWait {
+		return "Waiting for " + on
 	}
 	return verb + ": " + s.Why
 }
