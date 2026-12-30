@@ -106,7 +106,7 @@ test('the broadcast view (?kiosk=1) lists a mixed board from the merge queue dow
   app.URLSearchParams = URLSearchParams;
   app.window.location.href = 'http://hive.test/?kiosk=1';
   app.window.hiveKioskMode = () => true;
-  vm.runInContext(source('tracker-filter-state').match(/\/\/ tracker url view helpers begin\n([\s\S]*?)\/\/ tracker url view helpers end/)[1], app);
+  vm.runInContext(source('tracker-filter-state').match(/\/\/ tracker url view helpers begin\n([\s\S]*?)\/\/ tracker kiosk order helpers end/)[1], app);
   app.stageTrackerLoadFilter();
   const f = vm.runInContext('_stageTrackerFilter', app);
   assert.equal(f.sort, 'progress');

@@ -36,6 +36,7 @@ const src = [
   constLine('STAGE_TRACKER_GROUP_KEY'), constLine('STAGE_TRACKER_GROUPS'), constLine('STAGE_TRACKER_GROUP_DEFAULT'),
   fnSrc('stageTrackerDefaultFilter'), fnSrc('stageTrackerNormalizeFilter'),
   pick('tracker url view helpers begin', 'tracker url view helpers end'),
+  pick('tracker kiosk order helpers begin', 'tracker kiosk order helpers end'),
   'var _stageTrackerFilter = stageTrackerDefaultFilter();',
   'var _stageTrackerUrlView;',
   fnSrc('stageTrackerUrlView'), fnSrc('stageTrackerLoadFilter'), fnSrc('stageTrackerSaveFilter'),

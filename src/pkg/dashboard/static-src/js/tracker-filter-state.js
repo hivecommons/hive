@@ -48,6 +48,8 @@
       if (STAGE_TRACKER_GROUPS.indexOf(group) >= 0 && group !== STAGE_TRACKER_GROUP_DEFAULT) url.searchParams.set(STAGE_TRACKER_URL_PREFIX + 'group', group);
       return url.toString();
     }
+    // tracker url view helpers end
+    // tracker kiosk order helpers begin
     // The broadcast view (?kiosk=1) opens in this order, so viewers see work
     // moving rather than the oldest open rows.
     const STAGE_TRACKER_KIOSK_SORT = 'progress';
@@ -59,7 +61,7 @@
       if (STAGE_TRACKER_SORTS.indexOf(p.get(STAGE_TRACKER_URL_PREFIX + 'sort')) >= 0) return filter;
       return stageTrackerNormalizeFilter(Object.assign({}, filter, { sort: STAGE_TRACKER_KIOSK_SORT, dir: p.get(STAGE_TRACKER_URL_PREFIX + 'dir') }));
     }
-    // tracker url view helpers end
+    // tracker kiosk order helpers end
     // Display playlists (hivecommons/hive#15932): a display-mode URL may
     // carry repeated `am.view` params, each a URL-encoded `am.*` query
     // string, plus `interval=Ns|Nm` (10 s–1 h, default 60 s). The playlist
