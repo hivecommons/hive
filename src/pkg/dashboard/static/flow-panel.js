@@ -59,6 +59,10 @@
     return parts;
   }
 
+  // Pure: where a statement is from, and when it was read. Whatever says
+  // too much, under, over or the limit goes through here.
+  function sourceOf(source, at) { return source ? source + (at ? ' Read ' + when(at) + '.' : '') : ''; }
+
   // Pure: every text of the panel for one stage-tracker answer. An answer
   // without the numbers gives dashes, never zeros.
   function view(d) {
@@ -77,9 +81,12 @@
       open: num(open) + ' items',
       merged: num(merged) + ' per hour',
       mergedOutside: known(merged) && !!(target.merges_per_hour_min && merged < target.merges_per_hour_min || target.merges_per_hour_max && merged > target.merges_per_hour_max),
+      mergedSource: has ? sourceOf(num(merged) + ' merged in the last hour, from the hive\u2019s record of merges.' + (range(target) ? ' The target is ' + range(target) + '.' : ''), d.generated_at) : '',
       say: has ? (c.say || {}).line || '' : 'Reading the numbers…',
+      source: has ? sourceOf((c.say || {}).source, d.generated_at) : '',
       notMoving: stuck,
       details: !has ? [] : [
+        (c.say || {}).source ? 'How we know: ' + sourceOf(c.say.source, d.generated_at) : '',
         'Opened in the last hour: ' + c.by_producers + ' by producers, ' + c.by_people + ' by people' + (c.by_unknown ? ', ' + c.by_unknown + ' not known yet' : '') + '.',
         open == null ? '' : 'Open now: ' + d.open_issues + ' issues and ' + d.open_prs + ' changes, also those on hold or blocked. In work ' + num(working) + ': ready ' + num(s.ready) + ', being worked on ' + num(s.working) + ', in checks ' + num(s.ci) + ', in review ' + num(s.review) + ', merging ' + num(s.merging) + '. Not in work: waiting for a person ' + num(s.person) + ', stuck ' + num(s.stuck) + '.',
         stuck.length ? notMovingPrefix + stuck.map(function (p) { return p.words; }).join('. ') + '.' : '',
@@ -203,7 +210,8 @@
     ['produced', 'working', 'open', 'merged', 'say'].forEach(function (n) { setText(card.querySelector('[data-flow="' + n + '"]'), v[n]); });
     var merged = card.querySelector('[data-flow="merged"]');
     merged.classList.toggle('is-outside', v.mergedOutside);
-    merged.title = v.targetWords ? 'Target: ' + v.targetWords + ' per hour' : '';
+    merged.title = v.mergedSource;
+    card.querySelector('[data-flow="say"]').title = v.source;
     Object.keys(v.lines).forEach(function (n) {
       var series = v.lines[n], key = series.join();
       if (st.lines[n] === key) return;

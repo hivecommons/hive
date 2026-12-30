@@ -1,6 +1,8 @@
 package autobalance
 
 import (
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -71,5 +73,30 @@ func TestSayFlowOrder(t *testing.T) {
 			}
 		}
 		step.solve()
+	}
+}
+
+// Every sentence says where it is from, with its numbers.
+func TestSayFlowHasASource(t *testing.T) {
+	code, err := os.ReadFile("flow_say.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, targets := flowBase()
+	subjects := regexp.MustCompile(`(?m)^\tFlowSay\w+\s+= "([^"]+)"`).FindAllStringSubmatch(string(code), -1)
+	if len(subjects) < 11 {
+		t.Fatalf("read %d subjects of the sentence", len(subjects))
+	}
+	for _, m := range subjects {
+		if flowSource(m[1], r, targets) == "" {
+			t.Errorf("a sentence about %q has no source", m[1])
+		}
+	}
+	r.InWork, r.InWorkHourAgo = 138, intPtr(120)
+	got := SayFlow(r, targets, true)
+	for _, want := range []string{"138 rows", "from the activity monitor", "The limit is 110", "An hour ago it was 120"} {
+		if !strings.Contains(got.Source, want) {
+			t.Errorf("source of %q = %q, want it to say %q", got.Line, got.Source, want)
+		}
 	}
 }

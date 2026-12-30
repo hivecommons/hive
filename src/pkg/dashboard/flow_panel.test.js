@@ -11,7 +11,7 @@ const answer = control => ({
   open_issues: 31, open_prs: 53, health: { moving: 49 }, merged: { velocity_series: [20, 22, 24] },
   flow: { produced_series: [9, 12], moving_series: [44, 47], control: Object.assign({
     enabled: true, targets: {}, targets_in_force: { merges_per_hour_min: 20, merges_per_hour_max: 30, in_work_max: 90, waiting_for_person_max: 10 },
-    say: { about: 'too-much', line: 'Too much in work: 138 items against a limit of 90. Suggest running producers less often.' },
+    say: { about: 'too-much', line: 'Too much in work: 138 items against a limit of 90. Suggest running producers less often.', source: '138 rows the hive can move now, from the activity monitor. The limit is 90.' },
     by_producers: 8, by_people: 4, by_unknown: 0,
     stages: { ready: 3, working: 9, ci: 12, review: 21, merging: 4, person: 6, stuck: 2 }, open_series: [80, 84],
     merged_recent: 9, recent_minutes: 20, merged_hour: 24, merged_average: 21.5,
@@ -56,7 +56,7 @@ test('Details has the rest', () => {
   assert.match(panel.view(answer({ average_since: '2026-12-30T14:00:00Z' })).details.join(), /on average since /);
   assert.match(text, /What limits the flow: Review: 21/);
   assert.match(text, /How often they would run: quality from 3h to 4h\./);
-  assert.match(panel.view(answer({ by_unknown: 1 })).details[0], /1 not known yet\.$/);
+  assert.match(panel.view(answer({ by_unknown: 1 })).details[1], /1 not known yet\.$/);
 });
 
 // The "Not moving" line (#28745): one part per reason that has rows, each
@@ -146,4 +146,18 @@ test('Working is the Throughput chip\u2019s middle number, and never what is ope
   }
   const none = answer(); delete none.health;
   assert.equal(panel.view(none).working, '– in work', 'never the open count instead');
+});
+
+test('the sentence and the coloured number say where they are from and when it was read', () => {
+  const d = Object.assign(answer(), { generated_at: '2026-12-30T21:05:00Z' }), v = panel.view(d);
+  assert.match(v.source, /^138 rows the hive can move now, from the activity monitor\. The limit is 90\. Read .+\.$/);
+  assert.equal(v.details[0], 'How we know: ' + v.source, 'without a pointer too');
+  assert.match(v.mergedSource, /^24 merged in the last hour, from the hive.s record of merges\. The target is 20 to 30\. Read /);
+});
+
+test('no comparative word on the card without a source', () => {
+  // The sentences and their sources are Go's (TestSayFlowHasASource). Here:
+  // nothing else at the top level compares.
+  const top = panel.markup().split('<details')[0];
+  assert.doesNotMatch(top, /faster|slower|above|below|usual|normal|too (much|little)|slow step|backing up/i);
 });

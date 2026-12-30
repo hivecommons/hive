@@ -30,11 +30,21 @@ const (
 type FlowSentence struct {
 	About string `json:"about"`
 	Line  string `json:"line"`
+	// Source is how the hive knows: the measure, the time it covers and the
+	// record it is from. Every sentence has one (flowSource). The page adds
+	// when it was read.
+	Source string `json:"source"`
 }
 
 // SayFlow picks the sentence. advise is false while the owner has the panel
 // off: it then says how things are and suggests nothing.
 func SayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
+	said := sayFlow(r, t, advise)
+	said.Source = flowSource(said.About, r, t)
+	return said
+}
+
+func sayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 	under := t.MergesMin > 0 && r.MergedLastHour < t.MergesMin
 	limit := ""
 	if l := flowLimit(r, t); l != nil && under {
@@ -43,33 +53,33 @@ func SayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 	s := r.Stages
 	switch {
 	case r.BaseRed:
-		return FlowSentence{FlowSayBase, "The base branch is failing its checks, so nothing can merge until that is fixed."}
+		return FlowSentence{About: FlowSayBase, Line: "The base branch is failing its checks, so nothing can merge until that is fixed."}
 	case !r.StartedAt.IsZero() && r.Now.Before(r.StartedAt.Add(FlowRestartHold)):
-		return FlowSentence{FlowSaySettling, "The hive restarted a short while ago. The numbers settle within 20 minutes."}
+		return FlowSentence{About: FlowSaySettling, Line: "The hive restarted a short while ago. The numbers settle within 20 minutes."}
 	case r.Restoring || r.Stale:
-		return FlowSentence{FlowSaySettling, "The hive is still reading the repositories, so these numbers may be out of date."}
+		return FlowSentence{About: FlowSaySettling, Line: "The hive is still reading the repositories, so these numbers may be out of date."}
 	case t.PersonMax > 0 && s.Person > t.PersonMax:
-		return FlowSentence{FlowSayPerson, flowCount(s.Person, "item waits", "items wait") + " for you."}
+		return FlowSentence{About: FlowSayPerson, Line: flowCount(s.Person, "item waits", "items wait") + " for you."}
 	case limit == FlowLimitReadyNotMerging:
-		return FlowSentence{FlowSayMerging, "Merging is the limit: " + flowCount(r.NotMoving.ReadyNotMerging, "change is", "changes are") + " approved but not merging."}
+		return FlowSentence{About: FlowSayMerging, Line: "Merging is the limit: " + flowCount(r.NotMoving.ReadyNotMerging, "change is", "changes are") + " approved but not merging."}
 	case limit == FlowLimitMerge:
-		return FlowSentence{FlowSayMerging, "Merging is the limit: " + flowCount(s.Merging, "change is", "changes are") + " ready but not merged yet."}
+		return FlowSentence{About: FlowSayMerging, Line: "Merging is the limit: " + flowCount(s.Merging, "change is", "changes are") + " ready but not merged yet."}
 	case limit == FlowLimitReview:
-		return FlowSentence{FlowSayReview, "Review is the limit: " + flowCount(s.Review, "change is", "changes are") + " in review."}
+		return FlowSentence{About: FlowSayReview, Line: "Review is the limit: " + flowCount(s.Review, "change is", "changes are") + " in review."}
 	case limit == FlowLimitCI:
-		return FlowSentence{FlowSayChecks, "Checks are the limit: " + flowCount(s.CI, "change waits", "changes wait") + " for them."}
+		return FlowSentence{About: FlowSayChecks, Line: "Checks are the limit: " + flowCount(s.CI, "change waits", "changes wait") + " for them."}
 	case t.InWorkMax > 0 && r.InWork > t.InWorkMax:
-		return FlowSentence{FlowSayTooMuch, fmt.Sprintf("Too much in work: %d items against a limit of %d.", r.InWork, t.InWorkMax) + flowNext(r, t, advise)}
+		return FlowSentence{About: FlowSayTooMuch, Line: fmt.Sprintf("Too much in work: %d items against a limit of %d.", r.InWork, t.InWorkMax) + flowNext(r, t, advise)}
 	case flowTooLittle(r, t) != "":
-		return FlowSentence{FlowSayTooLittle, "Too little in work: " + flowCount(r.InWork, "item", "items") + "." + flowNext(r, t, advise)}
+		return FlowSentence{About: FlowSayTooLittle, Line: "Too little in work: " + flowCount(r.InWork, "item", "items") + "." + flowNext(r, t, advise)}
 	case under:
-		return FlowSentence{FlowSayUnder, fmt.Sprintf("Under target: %d merged in the last hour, the target is at least %d.", r.MergedLastHour, t.MergesMin)}
+		return FlowSentence{About: FlowSayUnder, Line: fmt.Sprintf("Under target: %d merged in the last hour, the target is at least %d.", r.MergedLastHour, t.MergesMin)}
 	case t.MergesMax > 0 && r.MergedLastHour > t.MergesMax:
-		return FlowSentence{FlowSayOver, fmt.Sprintf("More than the target: %d merged in the last hour. Nothing needs doing.", r.MergedLastHour)}
+		return FlowSentence{About: FlowSayOver, Line: fmt.Sprintf("More than the target: %d merged in the last hour. Nothing needs doing.", r.MergedLastHour)}
 	case s.Person > 0:
-		return FlowSentence{FlowSayOnTarget, "On target. " + flowCount(s.Person, "item waits", "items wait") + " for you."}
+		return FlowSentence{About: FlowSayOnTarget, Line: "On target. " + flowCount(s.Person, "item waits", "items wait") + " for you."}
 	}
-	return FlowSentence{FlowSayOnTarget, "On target. Nothing needs you."}
+	return FlowSentence{About: FlowSayOnTarget, Line: "On target. Nothing needs you."}
 }
 
 // flowNext ends the sentence about the work in progress: the suggestion, or why there is
@@ -91,6 +101,52 @@ func flowNext(r FlowReadings, t FlowTargets, advise bool) string {
 	}
 	if r.InWork > t.InWorkMax && r.InWorkHourAgo != nil && r.InWork < *r.InWorkHourAgo {
 		return " It is coming down."
+	}
+	return ""
+}
+
+// flowSource says where a sentence about one of the FlowSay subjects comes
+// from. A subject without a case is a mistake TestSayFlowHasASource finds.
+func flowSource(about string, r FlowReadings, t FlowTargets) string {
+	const board = "the activity monitor"
+	merged := fmt.Sprintf("%d merged in the last hour, from the hive's record of merges.", r.MergedLastHour)
+	switch {
+	case t.MergesMin > 0 && t.MergesMax > 0:
+		merged += fmt.Sprintf(" The target is %d to %d.", t.MergesMin, t.MergesMax)
+	case t.MergesMin > 0:
+		merged += fmt.Sprintf(" The target is at least %d.", t.MergesMin)
+	case t.MergesMax > 0:
+		merged += fmt.Sprintf(" The target is at most %d.", t.MergesMax)
+	}
+	work := fmt.Sprintf("%d rows the hive can move now, from %s.", r.InWork, board)
+	if t.InWorkMax > 0 {
+		work += fmt.Sprintf(" The limit is %d.", t.InWorkMax)
+	}
+	if r.InWorkHourAgo != nil {
+		work += fmt.Sprintf(" An hour ago it was %d.", *r.InWorkHourAgo)
+	}
+	switch about {
+	case FlowSayBase:
+		return "A change in the primary repository fails only checks that fail on its base branch too, from the check results the hive read last."
+	case FlowSaySettling:
+		if r.Restoring || r.Stale {
+			return "The last scan of the repositories is not complete, from the hive's own scan."
+		}
+		return "The hive's own start time, " + r.StartedAt.UTC().Format("15:04") + " UTC."
+	case FlowSayPerson:
+		return fmt.Sprintf("%d rows wait for a person now, from %s. The target is at most %d.", r.Stages.Person, board, t.PersonMax)
+	case FlowSayMerging, FlowSayReview, FlowSayChecks:
+		s := r.Stages
+		return merged + fmt.Sprintf(" Rows at each stage now, from %s: ready %d, being worked on %d, checks %d, review %d, merging %d, a person %d, stuck %d. Approved but not merging: %d.",
+			board, s.Ready, s.Working, s.CI, s.Review, s.Merging, s.Person, s.Stuck, r.NotMoving.ReadyNotMerging)
+	case FlowSayTooMuch:
+		return work + fmt.Sprintf(" Issues opened in the last hour: %d by producers, %d by people, from the hive's record of new issues.", r.ByProducers, r.ByPeople)
+	case FlowSayTooLittle:
+		return work + fmt.Sprintf(" Too little is under %d%% of the limit. Ready for a worker: %d. ", flowFloorPct, r.Stages.Ready) + merged
+	case FlowSayUnder, FlowSayOver:
+		return merged
+	case FlowSayOnTarget:
+		return merged + " " + work + fmt.Sprintf(" %d wait for a person.", r.Stages.Person)
 	}
 	return ""
 }
