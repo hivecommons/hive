@@ -302,6 +302,13 @@ func buildRealBobStore(t *testing.T, tasks []bobTestTask, messages []bobTestMess
 	if out, err := exec.Command(node, "--no-warnings", "-e", "require('node:sqlite')").CombinedOutput(); err != nil {
 		t.Skipf("node:sqlite unavailable: %v: %s", err, out)
 	}
+	// A nil slice marshals as null, which the builder script cannot iterate.
+	if tasks == nil {
+		tasks = []bobTestTask{}
+	}
+	if messages == nil {
+		messages = []bobTestMessage{}
+	}
 	rows, err := json.Marshal(map[string]any{"tasks": tasks, "messages": messages})
 	if err != nil {
 		t.Fatal(err)
