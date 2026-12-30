@@ -53,7 +53,6 @@ func TestAdviseFlowRules(t *testing.T) {
 		says   string
 	}{
 		"inside the targets": {func(*FlowReadings, *FlowTargets) {}, FlowSteady, nil, "Within the targets"},
-		"no targets":         {func(_ *FlowReadings, t *FlowTargets) { *t = FlowTargets{} }, FlowNoTargets, nil, "Set a target"},
 
 		"restarted 19 minutes ago": {func(r *FlowReadings, _ *FlowTargets) { r.StartedAt = flowNow.Add(-19 * time.Minute); r.Open = 200 }, FlowHold, nil, "restarted"},
 		"restarted 20 minutes ago": {func(r *FlowReadings, _ *FlowTargets) { r.StartedAt = flowNow.Add(-FlowRestartHold) }, FlowSteady, nil, ""},
@@ -147,11 +146,11 @@ func TestFlowLimit(t *testing.T) {
 		stage  string
 		line   string
 	}{
-		"review":           {func(*FlowReadings) {}, FlowLimitReview, "Review: 20 pull requests are in review."},
-		"checks":           {func(r *FlowReadings) { r.Stages.CI = 30 }, FlowLimitCI, "Checks: 30 pull requests wait for checks."},
+		"review":           {func(*FlowReadings) {}, FlowLimitReview, "Review: 20 changes are in review."},
+		"checks":           {func(r *FlowReadings) { r.Stages.CI = 30 }, FlowLimitCI, "Checks: 30 changes wait for checks."},
 		"picking up":       {func(r *FlowReadings) { r.Stages.Ready = 40 }, FlowLimitClaims, "Picking up work: 40 issues wait for a free worker."},
 		"workers":          {func(r *FlowReadings) { r.Stages.Working = 40 }, FlowLimitWork, "Workers: 40 items are being worked on."},
-		"merging":          {func(r *FlowReadings) { r.Stages.Merging = 40 }, FlowLimitMerge, "Merging: 40 pull requests wait to merge."},
+		"merging":          {func(r *FlowReadings) { r.Stages.Merging = 40 }, FlowLimitMerge, "Merging: 40 changes wait to merge."},
 		"person":           {func(r *FlowReadings) { r.Stages.Person = 40 }, FlowLimitPerson, "A person's answer: 40 items wait for a person."},
 		"stuck, alone":     {func(r *FlowReadings) { r.Stages = FlowStages{Stuck: 1} }, FlowLimitStuck, "Stuck work: 1 item is stuck."},
 		"a tie goes later": {func(r *FlowReadings) { r.Stages = FlowStages{CI: 7, Review: 7, Merging: 7} }, FlowLimitMerge, ""},

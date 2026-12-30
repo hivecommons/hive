@@ -26,7 +26,7 @@ type FlowBalanceConfig struct {
 }
 
 // FlowTargetsConfig is governor.flow_balance.targets. Every target is
-// optional; 0 means not set. The keys sit under one block so a later
+// optional; 0 means the default below. The keys sit under one block so a later
 // governor.flow_balance.workflows.<name>.targets can carry the same shape for
 // one workflow.
 type FlowTargetsConfig struct {
@@ -34,12 +34,20 @@ type FlowTargetsConfig struct {
 	MergesPerHourMin int `yaml:"merges_per_hour_min,omitempty" json:"merges_per_hour_min,omitempty"`
 	MergesPerHourMax int `yaml:"merges_per_hour_max,omitempty" json:"merges_per_hour_max,omitempty"`
 	// OpenItemsMax is how many issues and pull requests may be open before
-	// producers should run less often. Unset, and with another target set, it
-	// is the governor's own surge threshold.
+	// producers should run less often.
 	OpenItemsMax int `yaml:"open_items_max,omitempty" json:"open_items_max,omitempty"`
 	// WaitingForPersonMax is how many rows may wait for a person.
 	WaitingForPersonMax int `yaml:"waiting_for_person_max,omitempty" json:"waiting_for_person_max,omitempty"`
 }
+
+// The targets of a hive that sets none, taken from what the hive that works on
+// this repository sustained over two days (hivecommons/hive#28692).
+const (
+	DefaultFlowMergesPerHourMin    = 20
+	DefaultFlowMergesPerHourMax    = 30
+	DefaultFlowOpenItemsMax        = 110
+	DefaultFlowWaitingForPersonMax = 10
+)
 
 const (
 	// FlowTargetMax bounds every flow target, so a slip of the keyboard is
@@ -65,7 +73,7 @@ func (t FlowTargetsConfig) Validate() error {
 		{"open_items_max", t.OpenItemsMax}, {"waiting_for_person_max", t.WaitingForPersonMax},
 	} {
 		if f.v < 0 || f.v > FlowTargetMax {
-			return fmt.Errorf("%s must be between 0 (not set) and %d", f.name, FlowTargetMax)
+			return fmt.Errorf("%s must be between 0 (the default) and %d", f.name, FlowTargetMax)
 		}
 	}
 	if t.MergesPerHourMax > 0 && t.MergesPerHourMax < t.MergesPerHourMin {
@@ -91,13 +99,23 @@ func (t FlowTargetsConfig) sanitised() FlowTargetsConfig {
 	return t
 }
 
-// FlowTargets is the targets in force. surge, the governor's effective surge
-// threshold, stands in for an open-items target that is not set while another
-// one is.
-func (g GovernorConfig) FlowTargets(surge int) FlowTargetsConfig {
+// FlowTargets is the targets in force: the ones set, and the defaults for the
+// rest. A default that contradicts the other end of the merge range the owner
+// set gives way, and that end is then open.
+func (g GovernorConfig) FlowTargets() FlowTargetsConfig {
 	t := g.FlowBalance.Targets.sanitised()
-	if t.Any() && t.OpenItemsMax == 0 {
-		t.OpenItemsMax = surge
+	lowSet, highSet := t.MergesPerHourMin > 0, t.MergesPerHourMax > 0
+	if !lowSet && (!highSet || t.MergesPerHourMax >= DefaultFlowMergesPerHourMin) {
+		t.MergesPerHourMin = DefaultFlowMergesPerHourMin
+	}
+	if !highSet && (!lowSet || t.MergesPerHourMin <= DefaultFlowMergesPerHourMax) {
+		t.MergesPerHourMax = DefaultFlowMergesPerHourMax
+	}
+	if t.OpenItemsMax == 0 {
+		t.OpenItemsMax = DefaultFlowOpenItemsMax
+	}
+	if t.WaitingForPersonMax == 0 {
+		t.WaitingForPersonMax = DefaultFlowWaitingForPersonMax
 	}
 	return t
 }

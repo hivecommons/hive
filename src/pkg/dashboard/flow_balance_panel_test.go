@@ -77,8 +77,14 @@ func TestFlowControlReadsTheBoard(t *testing.T) {
 
 	off := false
 	g.FlowBalance.Enabled = &off
-	if got := s.flowControl(resp, status, nil, now); got.Advice != nil || got.Enabled {
-		t.Error("advice given while it is off")
+	if got := s.flowControl(resp, status, nil, now); got.Advice != nil || got.Enabled || got.Say.Line == "" || strings.Contains(got.Say.Line, "Suggest") {
+		t.Errorf("off: advice %+v, sentence %q; want the sentence and no suggestion", got.Advice, got.Say.Line)
+	}
+
+	// A hive that set nothing is measured against the defaults.
+	g.FlowBalance = config.FlowBalanceConfig{}
+	if got := s.flowControl(resp, status, nil, now); got.Targets.Any() || got.InForce != g.FlowTargets() || got.Advice == nil || got.Say.Line == "" {
+		t.Errorf("nothing set: %+v", got)
 	}
 }
 

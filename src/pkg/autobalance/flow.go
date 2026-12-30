@@ -92,11 +92,10 @@ type FlowReadings struct {
 
 // Flow advice states.
 const (
-	FlowNoTargets = "no-targets" // nothing to compare with
-	FlowHold      = "hold"       // the readings cannot be acted on now
-	FlowSteady    = "steady"     // nothing to change
-	FlowSlower    = "slower"     // run producers less often
-	FlowFaster    = "faster"     // run producers more often
+	FlowHold   = "hold"   // the readings cannot be acted on now
+	FlowSteady = "steady" // nothing to change
+	FlowSlower = "slower" // run producers less often
+	FlowFaster = "faster" // run producers more often
 )
 
 // Limiting stages.
@@ -131,7 +130,6 @@ type FlowAdvice struct {
 
 // AdviseFlow is the whole rule table, in the order it is read:
 //
-//	no target set                              -> nothing to say
 //	restart, stale readings, Drain mode,
 //	base branch red, change inside the cool-down -> hold
 //	too much open, or too much waiting on a person,
@@ -142,9 +140,6 @@ type FlowAdvice struct {
 func AdviseFlow(r FlowReadings, t FlowTargets) FlowAdvice {
 	limit := flowLimit(r, t)
 	say := func(state, line string) FlowAdvice { return FlowAdvice{State: state, Line: line, Limit: limit} }
-	if t == (FlowTargets{}) {
-		return say(FlowNoTargets, "Set a target to get advice.")
-	}
 	if a, held := flowHeld(r); held {
 		a.Limit = limit
 		return a
@@ -194,7 +189,7 @@ func flowHeld(r FlowReadings) (FlowAdvice, bool) {
 	case r.Drain:
 		return hold("Drain mode is on, so the producers are paused.", time.Time{})
 	case r.BaseRed:
-		return hold("The base branch is failing its own checks. Fix that first: pull requests cannot merge until it passes.", time.Time{})
+		return hold("The base branch is failing its own checks. Fix that first: nothing can merge until it passes.", time.Time{})
 	case !r.LastChange.IsZero() && r.Now.Before(r.LastChange.Add(FlowCooldown)):
 		return hold("A cadence changed in the last hour. The effect takes that long to show.", r.LastChange.Add(FlowCooldown))
 	}
@@ -317,9 +312,9 @@ func flowLimit(r FlowReadings, t FlowTargets) *FlowLimit {
 	}
 	var top *FlowLimit
 	for _, c := range []FlowLimit{
-		{FlowLimitMerge, s.Merging, flowCount(s.Merging, "pull request waits", "pull requests wait") + " to merge."},
-		{FlowLimitReview, s.Review, flowCount(s.Review, "pull request is", "pull requests are") + " in review."},
-		{FlowLimitCI, s.CI, flowCount(s.CI, "pull request waits", "pull requests wait") + " for checks."},
+		{FlowLimitMerge, s.Merging, flowCount(s.Merging, "change waits", "changes wait") + " to merge."},
+		{FlowLimitReview, s.Review, flowCount(s.Review, "change is", "changes are") + " in review."},
+		{FlowLimitCI, s.CI, flowCount(s.CI, "change waits", "changes wait") + " for checks."},
 		{FlowLimitPerson, s.Person, flowCount(s.Person, "item waits", "items wait") + " for a person."},
 		{FlowLimitStuck, s.Stuck, flowCount(s.Stuck, "item is", "items are") + " stuck."},
 		{FlowLimitWork, s.Working, flowCount(s.Working, "item is", "items are") + " being worked on."},

@@ -115,8 +115,8 @@ func (s *Server) reconcileFlowBalance(status *StatusPayload) {
 	}
 	gov := s.deps.Config.Governor
 	if !gov.FlowBalanceEnabled() || gov.FlowBalance.Targets.Any() {
-		// With a target set the Flow panel gives the advice. Two advisers
-		// with different rules would contradict each other.
+		// An owner who set a target takes the Flow panel's advice. Two
+		// advisers with different rules would contradict each other.
 		s.flowBalance.settle("")
 		s.ClearSystemAlert(flowBalanceAlertID)
 		return
@@ -381,10 +381,12 @@ type StageTrackerFlowControl struct {
 	// Enabled is false when the owner switched the advice off; Advice is then
 	// absent.
 	Enabled bool `json:"enabled"`
-	// Targets are the ones set. OpenItemsMax is the one in force: the
-	// governor's surge threshold stands in while only others are set.
-	Targets      config.FlowTargetsConfig `json:"targets"`
-	OpenItemsMax int                      `json:"open_items_max,omitempty"`
+	// Say is the one sentence at the top of the panel, given either way.
+	Say autobalance.FlowSentence `json:"say"`
+	// Targets are the ones the owner set, InForce those with the defaults for
+	// the rest.
+	Targets config.FlowTargetsConfig `json:"targets"`
+	InForce config.FlowTargetsConfig `json:"targets_in_force"`
 
 	ByProducers int `json:"by_producers"` // issues opened in the last hour
 	ByPeople    int `json:"by_people"`
@@ -411,11 +413,11 @@ type StageTrackerFlowControl struct {
 func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, samples []flowMovingSample, now time.Time) *StageTrackerFlowControl {
 	cfg := s.deps.Config
 	gov := cfg.Governor
-	targets := gov.FlowTargets(effectiveModeThreshold(cfg, "surge", status.Governor.Thresholds.Surge))
+	targets := gov.FlowTargets()
 	since := gov.FlowAverageStart(now)
 	merged := func(from time.Time) int { return len(s.mergedLedger().Since(from, now)) }
 	out := &StageTrackerFlowControl{
-		Enabled: gov.FlowBalanceEnabled(), Targets: gov.FlowBalance.Targets, OpenItemsMax: targets.OpenItemsMax,
+		Enabled: gov.FlowBalanceEnabled(), Targets: gov.FlowBalance.Targets, InForce: targets,
 		Stages:       flowStages(resp),
 		MergedRecent: merged(now.Add(-flowRecentWindow)), RecentMinutes: int(flowRecentWindow / time.Minute), MergedHour: merged(now.Add(-time.Hour)),
 	}
@@ -442,11 +444,13 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 			r.OpenHourAgo, r.PersonHourAgo = sample.Open, sample.Person
 		}
 	}
+	want := autobalance.FlowTargets{
+		MergesMin: targets.MergesPerHourMin, MergesMax: targets.MergesPerHourMax,
+		OpenMax: targets.OpenItemsMax, PersonMax: targets.WaitingForPersonMax,
+	}
+	out.Say = autobalance.SayFlow(r, want, out.Enabled)
 	if out.Enabled {
-		advice := autobalance.AdviseFlow(r, autobalance.FlowTargets{
-			MergesMin: targets.MergesPerHourMin, MergesMax: targets.MergesPerHourMax,
-			OpenMax: targets.OpenItemsMax, PersonMax: targets.WaitingForPersonMax,
-		})
+		advice := autobalance.AdviseFlow(r, want)
 		out.Advice = &advice
 	}
 	return out

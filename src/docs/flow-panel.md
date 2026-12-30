@@ -1,48 +1,76 @@
 # The Flow panel
 
 The Flow panel is the first card of the dashboard's **Throughput** section.
-It shows what the hive produces, works on and merges, compares that with targets you set, and says when the producers should run more or less often.
-It changes nothing by itself ([#28692](https://github.com/hivecommons/hive/issues/28692)).
+It says whether work is flowing, and the one thing that matters now if it is not.
+It works with nothing set and changes nothing by itself ([#28692](https://github.com/hivecommons/hive/issues/28692)).
 
-## What it shows
+## What you see
 
-| Gauge | Numbers | Line |
-|---|---|---|
-| **Producing** | Issues opened in the last hour, by producers and by people | Per hour, last 24 hours |
-| **Working** | Open issues and pull requests, and how many are in checks, in review, waiting for a person or stuck | Open items, last 24 hours |
-| **Merging** | Pull requests merged in the last hour and the last 20 minutes, and the average per hour since a start you choose | Per hour, last 24 hours |
+- **Three numbers**, each with a line for the last 24 hours: **Producing** (issues opened in the last hour), **Working** (open issues and changes) and **Merging** (changes merged in the last hour). Merging is coloured only when it is outside the target.
+- **One sentence** that says how things are, such as "On target. Nothing needs you." or "Review is the limit: 21 changes are in review."
+- **One switch**: **Off** says how things are and suggests nothing. **Advise** also suggests what to change.
+- **Details**, closed until you open it.
+
+A "change" is a pull request or a merge request.
+The panel reads the hive's own board and history, so it says the same on every [forge](forge-app-setup.md) and shows what the hive knows there.
+
+## Which sentence shows
+
+The sentence names one problem, the first in this list that holds.
+
+1. The base branch is failing its checks.
+2. The hive restarted less than 20 minutes ago, or is still reading the repositories.
+3. More items wait for you than the target allows.
+4. Merges are under the target, and merging, review or checks hold the most work. The largest of the three is named.
+5. There is too much open work.
+6. There is too little open work.
+7. Merges are under the target for another reason.
+8. Merges are over the target.
+9. On target. If a few items wait for you, it says how many.
+
+The base branch counts as failing when a change in the primary repository fails only on checks that fail on the base too.
+The hive does not know that on every forge. Where it does not, the sentence never shows.
+
+## Details
+
+Details has what the numbers are made of, the stage that limits the flow, the full advice with how often each producer would run, and the targets.
 
 An issue counts as a producer's when an account that is not a person opened it, or when a producer's turn named it.
 "Not known yet" is an issue the hive has not read in full.
-
-**Limiting stage** is the stage that holds the flow back, with its number: production when the workers run out of work, otherwise the stage with the most rows.
-
 The average covers the last 24 hours until you press **Start the average now**.
 
 ## Targets
 
-All four are optional. An empty box means no target. Only the owner can change them.
+You do not have to set any. An empty box uses the default it shows. Only the owner can change them.
+
+| Key under `governor.flow_balance.targets` | Default |
+|---|---|
+| `merges_per_hour_min` | 20 |
+| `merges_per_hour_max` | 30 |
+| `open_items_max` | 110 |
+| `waiting_for_person_max` | 10 |
+
+The defaults fit a busy hive.
+On a small one, set a lower number of merges per hour, or the panel always says it is under target.
+If you set only one end of the range and the default for the other contradicts it, the other end is open.
 
 ```yaml
 governor:
   flow_balance:
-    enabled: true                 # the "Give advice" switch
+    enabled: true                 # the switch: false is Off
     targets:
-      merges_per_hour_min: 20
-      merges_per_hour_max: 30
-      open_items_max: 110
-      waiting_for_person_max: 10
+      merges_per_hour_min: 2
+      merges_per_hour_max: 5
+      open_items_max: 30
     average_since: 2026-12-30T14:00:00Z
 ```
 
-- With no target, the panel shows the gauges and [the auto-balancer](agent-configuration.md#the-deterministic-auto-balancer) works by queue depth, as before.
-- With any target, the panel gives the advice and the auto-balancer's alert stays silent, so there is one adviser.
-- Without `open_items_max`, the governor's [surge threshold](governor-thresholds.md) stands in while another target is set.
+Once you set a target, [the auto-balancer](agent-configuration.md#the-deterministic-auto-balancer)'s own alert stays silent, so there is one adviser.
 
 The panel saves through `PUT /api/config/governor/flow-balance` with any of `enabled`, `targets` and `average_since`.
 Its numbers are the `flow.control` block of `GET /api/stage-tracker`.
 
-## How it decides
+## How the advice is made
 
 The rules are one function, `AdviseFlow` in `src/pkg/autobalance/flow.go`. The first match decides.
 
@@ -50,7 +78,7 @@ The rules are one function, `AdviseFlow` in `src/pkg/autobalance/flow.go`. The f
 |---|---|
 | The hive started less than 20 minutes ago, or has not finished reading the repositories | Wait |
 | Drain mode is on | Wait |
-| Pull requests in the primary repository fail only on checks that are red on the base branch too | Wait, and fix the base branch first |
+| Changes in the primary repository fail only on checks that are red on the base branch too | Wait, and fix the base branch first |
 | A cadence changed in the last hour, by anyone | Wait: the effect takes that long to show |
 | Over the open or waiting target, but lower than an hour ago | Nothing: it is coming down |
 | Over a target, and people opened more of the new issues than the producers did | Nothing: slowing the producers would not help much |

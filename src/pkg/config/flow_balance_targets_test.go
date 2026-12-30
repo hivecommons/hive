@@ -8,16 +8,17 @@ import (
 )
 
 func TestFlowTargets(t *testing.T) {
-	const surge = 60
+	all := FlowTargetsConfig{DefaultFlowMergesPerHourMin, DefaultFlowMergesPerHourMax, DefaultFlowOpenItemsMax, DefaultFlowWaitingForPersonMax}
 	for name, c := range map[string]struct{ set, want FlowTargetsConfig }{
-		"none set stays none":             {FlowTargetsConfig{}, FlowTargetsConfig{}},
-		"open items default to surge":     {FlowTargetsConfig{MergesPerHourMin: 20}, FlowTargetsConfig{MergesPerHourMin: 20, OpenItemsMax: surge}},
-		"a set open target wins":          {FlowTargetsConfig{OpenItemsMax: 110}, FlowTargetsConfig{OpenItemsMax: 110}},
-		"an upside-down range loses top":  {FlowTargetsConfig{MergesPerHourMin: 20, MergesPerHourMax: 5, OpenItemsMax: 9}, FlowTargetsConfig{MergesPerHourMin: 20, OpenItemsMax: 9}},
-		"a value that cannot be is unset": {FlowTargetsConfig{OpenItemsMax: -4, WaitingForPersonMax: FlowTargetMax + 1}, FlowTargetsConfig{}},
+		"none set are the defaults":             {FlowTargetsConfig{}, all},
+		"a set one wins, the rest are defaults": {FlowTargetsConfig{OpenItemsMax: 40}, FlowTargetsConfig{20, 30, 40, 10}},
+		"a small hive's top drops the bottom":   {FlowTargetsConfig{MergesPerHourMax: 5}, FlowTargetsConfig{0, 5, 110, 10}},
+		"a busy hive's bottom drops the top":    {FlowTargetsConfig{MergesPerHourMin: 50}, FlowTargetsConfig{50, 0, 110, 10}},
+		"an upside-down range loses its top":    {FlowTargetsConfig{MergesPerHourMin: 25, MergesPerHourMax: 5}, FlowTargetsConfig{25, 30, 110, 10}},
+		"a value that cannot be is the default": {FlowTargetsConfig{OpenItemsMax: -4, WaitingForPersonMax: FlowTargetMax + 1}, all},
 	} {
 		g := GovernorConfig{FlowBalance: FlowBalanceConfig{Targets: c.set}}
-		if got := g.FlowTargets(surge); got != c.want {
+		if got := g.FlowTargets(); got != c.want {
 			t.Errorf("%s: %+v, want %+v", name, got, c.want)
 		}
 	}

@@ -10,50 +10,66 @@ const read = f => fs.readFileSync(path.join(__dirname, f), 'utf8');
 const answer = control => ({
   open_issues: 31, open_prs: 53, merged: { velocity_series: [20, 22, 24] },
   flow: { produced_series: [9, 12], control: Object.assign({
-    enabled: true, targets: { merges_per_hour_min: 20 }, open_items_max: 60, by_producers: 8, by_people: 4, by_unknown: 0,
+    enabled: true, targets: {}, targets_in_force: { merges_per_hour_min: 20, merges_per_hour_max: 30, open_items_max: 110, waiting_for_person_max: 10 },
+    say: { about: 'too-much', line: 'Too much open work: 138 items against a limit of 110. Suggest running producers less often.' },
+    by_producers: 8, by_people: 4, by_unknown: 0,
     stages: { ready: 3, working: 9, ci: 12, review: 21, merging: 4, person: 6, stuck: 2 }, open_series: [80, 84],
-    merged_recent: 9, recent_minutes: 20, merged_hour: 24, merged_average: 21.5, average_since: '2026-12-30T14:00:00Z',
-    advice: { state: 'slower', line: '84 items are open, the target is at most 60. Run the producers one step less often.', limit: { stage: 'review', count: 21, line: 'Review: 21 pull requests are in review.' },
+    merged_recent: 9, recent_minutes: 20, merged_hour: 24, merged_average: 21.5,
+    advice: { state: 'slower', line: 'Run the producers one step less often.', limit: { stage: 'review', count: 21, line: 'Review: 21 changes are in review.' },
       changes: [{ agent: 'quality', mode: 'busy', from: '3h', to: '4h', reason: 'x' }] },
   }, control) },
 });
 
-test('three gauges, the limiting stage and the advice, from the answer alone', () => {
+test('the top level is three numbers, one sentence and one switch, with no target set', () => {
   const v = panel.view(answer());
-  assert.equal(v.produced, '12 opened in the last hour');
-  assert.equal(v.producedBy, '8 by producers, 4 by people');
-  assert.equal(v.working, '84 open');
-  assert.equal(v.workingBy, '31 issues, 53 pull requests. Checks 12, review 21, waiting for a person 6, stuck 2');
-  assert.equal(v.merged, '24 merged in the last hour');
-  assert.match(v.mergedBy, /^9 in the last 20 minutes\. 21\.5 per hour on average since /);
-  assert.match(panel.view(answer({ average_since: undefined })).mergedBy, /21\.5 per hour on average over 24 hours$/);
-  assert.equal(v.limit, 'Limiting stage: Review: 21 pull requests are in review.');
-  assert.match(v.advice, /^Advice: 84 items are open/);
-  assert.equal(v.changes, 'How often they would run: quality from 3h to 4h.');
+  assert.deepEqual([v.produced, v.working, v.merged], ['12 per hour', '84 open', '24 per hour']);
+  assert.equal(v.mergedOutside, false);
+  assert.equal(v.say, 'Too much open work: 138 items against a limit of 110. Suggest running producers less often.');
   assert.deepEqual(v.lines, { produced: [9, 12], working: [80, 84], merged: [20, 22, 24] });
-  assert.match(panel.view(answer({ by_unknown: 1 })).producedBy, /1 not known yet$/);
+
+  const top = panel.markup().split('<details')[0];
+  const count = re => (top.match(re) || []).length;
+  assert.equal(count(/data-flow="say"/g), 1, 'one sentence');
+  assert.equal(count(/<p[ >]/g), 1, 'and no other text line');
+  assert.equal(count(/class="flow-big"/g), 3, 'three numbers');
+  assert.equal(count(/<fieldset/g), 1, 'one switch');
+  assert.ok(count(/<button/g) <= 1, 'at most one action');
+  assert.equal(count(/<(form|select|textarea)|type="(number|text|checkbox)"/g), 0, 'no setting');
+  assert.doesNotMatch(top, /cadence|lane|acmm|governor|bucket|github|pull request/i);
+  assert.match(panel.markup(), /<details class="flow-details"><summary>/, 'Details is closed');
 });
 
-test('an open-items target that is not set says which number stands in', () => {
-  assert.match(panel.view(answer()).openHint, /now 60, the governor.s surge threshold/);
-  assert.equal(panel.view(answer({ targets: { open_items_max: 60 } })).openHint, '');
+test('the merge number is marked only outside the target', () => {
+  const outside = (merged, target) => panel.view(answer({ merged_hour: merged, targets_in_force: target })).mergedOutside;
+  const both = { merges_per_hour_min: 20, merges_per_hour_max: 30 };
+  assert.deepEqual([19, 20, 30, 31].map(n => outside(n, both)), [true, false, false, true]);
+  assert.equal(outside(0, { merges_per_hour_max: 5 }), false);
+  assert.equal(outside(99, { merges_per_hour_min: 50 }), false);
 });
 
-test('no numbers yet is a dash, never 0, and an off switch says so', () => {
+test('Details has the rest', () => {
+  const text = panel.view(answer()).details.join('\n');
+  assert.match(text, /8 by producers, 4 by people\./);
+  assert.match(text, /31 issues and 53 changes\. Ready 3, being worked on 9, in checks 12, in review 21, merging 4, waiting for a person 6, stuck 2\./);
+  assert.match(text, /9 in the last 20 minutes\. 21\.5 per hour on average over 24 hours\./);
+  assert.match(panel.view(answer({ average_since: '2026-12-30T14:00:00Z' })).details.join(), /on average since /);
+  assert.match(text, /What limits the flow: Review: 21/);
+  assert.match(text, /How often they would run: quality from 3h to 4h\./);
+  assert.match(panel.view(answer({ by_unknown: 1 })).details[0], /1 not known yet\.$/);
+});
+
+test('no numbers yet is a dash, never 0, and off still says how things are', () => {
   for (const d of [null, {}, { flow: {} }]) {
     const v = panel.view(d);
-    assert.equal(v.produced, '– opened in the last hour');
-    assert.equal(v.working, '– open');
-    assert.equal(v.merged, '– merged in the last hour');
-    assert.equal(v.advice, 'Reading the numbers…');
+    assert.deepEqual([v.produced, v.working, v.merged, v.say], ['– per hour', '– open', '– per hour', 'Reading the numbers…']);
+    assert.deepEqual([v.details, v.mergedOutside], [[], false]);
   }
-  const off = panel.view(answer({ enabled: false, advice: undefined }));
-  assert.equal(off.advice, 'Advice is off.');
-  assert.equal(off.limit, '');
+  const off = panel.view(answer({ enabled: false, advice: undefined, say: { line: 'On target. Nothing needs you.' } }));
   assert.equal(off.enabled, false);
+  assert.equal(off.say, 'On target. Nothing needs you.');
 });
 
-test('targets: empty is none, and a wrong number is refused with a plain sentence', () => {
+test('targets: empty is the default, and a wrong number is refused with a plain sentence', () => {
   assert.deepEqual(panel.targetsOf({ merges_per_hour_min: '20', merges_per_hour_max: ' 30 ', open_items_max: '', waiting_for_person_max: '0' }).targets,
     { merges_per_hour_min: 20, merges_per_hour_max: 30, open_items_max: 0, waiting_for_person_max: 0 });
   for (const bad of ['-1', '2.5', 'x', '10001']) assert.match(panel.targetsOf({ open_items_max: bad }).error, /whole numbers/);
@@ -63,7 +79,7 @@ test('targets: empty is none, and a wrong number is refused with a plain sentenc
 test('the page carries the loader only, and the panel uses theme variables', () => {
   const page = read('static/index.html');
   assert.ok(page.includes("const FLOW_PANEL_SCRIPT = '/flow-panel.js'"));
-  assert.ok(!page.includes('.flow-gauge') && !page.includes('data-flow-line'));
+  assert.ok(!page.includes('.flow-numbers') && !page.includes('data-flow-line'));
   assert.doesNotMatch(read('static/flow-panel.css'), /#[0-9a-f]{3,8}\b|rgba?\(/i);
   assert.doesNotMatch(panel.markup(), /style=|\son[a-z]+=/);
 });
@@ -81,7 +97,7 @@ test('the card is made once, first in the section, and drawn from the last answe
   const window = {};
   const sync = new Function('document', 'window', 'IntersectionObserver', code + '\nreturn flowPanelSync;')(document, window, IntersectionObserver);
   sync(null); sync({ flow: { n: 1 } }); sync({ flow: { n: 2 } });
-  assert.equal(card.style.minHeight, '20rem');
+  assert.equal(card.style.minHeight, '11rem');
   assert.equal(added.length, 0, 'nothing is fetched while the section is folded or off screen');
   see([{ isIntersecting: true }]);
   assert.deepEqual(added.map(el => el.href || el.src), ['/flow-panel.css', '/flow-panel.js']);
