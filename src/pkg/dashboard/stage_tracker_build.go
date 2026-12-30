@@ -597,6 +597,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.ChangesRequestedBy = stageTrackerChangesRequestedBy(pr)
 		it.changesRequestedOnOlderCommit = prChangeRequestOnOlderCommit(pr)
 		if pr.Protection != nil && len(pr.Protection.HumanChangeRequestHeads) != 0 {
+			it.changeRequestCommitKnown = !slices.Contains(pr.Protection.HumanChangeRequestHeads, "")
 			// One current or unknown review still belongs to the author,
 			// even if a different reviewer asked for changes before the push.
 			it.changesRequestedOnOlderCommit = pr.HeadSHA != "" && !slices.ContainsFunc(pr.Protection.HumanChangeRequestHeads, func(head string) bool {
@@ -879,6 +880,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	s.stageTrackerApplyLiveHolderPresentation(resp.Items, status, now)
 	s.stageTrackerApplyWorkerFindings(resp.Items, now)
 	s.stageTrackerCoverAbandoned(resp.Items, store, now)
+	stageTrackerSettleFixOwed(resp.Items)
 	resp.NeedsHuman, resp.OnHold, resp.WaitingOnPR = stageTrackerHumanCounts(resp.Items)
 	resp.IntegrationQueues = s.stageTrackerNativeQueues(now)
 	resp.IntegrationExecution = s.stageTrackerIntegrationExecution()
