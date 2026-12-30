@@ -176,7 +176,7 @@ func (s *Server) cadenceLaneDecision(role string, now time.Time) (bool, roleCade
 		return true, cadence
 	}
 	last, _ := s.roleTurns().get(role)
-	if last.StartedAt.IsZero() {
+	if last.StartedAt.IsZero() || roleKickPending(last, now) {
 		return true, cadence
 	}
 	dueAt := last.StartedAt.Add(cadenceLaneMinTurnInterval)
