@@ -123,6 +123,35 @@ func TestYourTurnWaitsForChecksAndReview(t *testing.T) {
 	if !slices.Equal(got, []int{72}) || !slices.Equal(why, []string{withheldReasonChecksRunning, withheldReasonReviewRunning}) {
 		t.Fatalf("offered %v, withheld %v", got, why)
 	}
+	for _, w := range resp.Withheld {
+		if w.Filtered != filterExcluded || w.Short == "" || w.Short == w.Reason || w.Detail == "" {
+			t.Fatalf("withheld row does not speak the shared vocabulary: %+v", w)
+		}
+	}
+}
+
+// TestYourTurnWithheldReasonsAreRegistered pins the lane to the one registered
+// withheld vocabulary, the fixing lane's rule: every code the lane can emit has
+// its operator sentence, its tag, a short phrase in words and a relay filtered
+// key. The completeness rules over withheldReasonLabels cannot see a lane's
+// private list, which is how the four once fell through withheldFilteredKey to
+// the claimed_by_pr default and carried a full sentence where the wire
+// documents a clause.
+func TestYourTurnWithheldReasonsAreRegistered(t *testing.T) {
+	for _, reason := range yourTurnWithheldReasons {
+		if got := withheldFilteredKey(reason); got != filterExcluded {
+			t.Errorf("withheldFilteredKey(%q) = %q, want %q", reason, got, filterExcluded)
+		}
+		if short := withheldShortPhrase(AdmissionWithheldItem{Reason: reason}); short == "" || short == reason {
+			t.Errorf("reason %q short = %q, want a clause", reason, short)
+		}
+		if label := withheldReasonLabel(reason); label == "" || label == reason {
+			t.Errorf("reason %q has no operator sentence in withheldReasonLabels", reason)
+		}
+		if tag := withheldReasonTags[reason]; tag == "" {
+			t.Errorf("reason %q has no tag in withheldReasonTags", reason)
+		}
+	}
 }
 
 // A turn on such an item holds back no fixer and no reviewer, and no verdict
