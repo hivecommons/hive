@@ -65,6 +65,12 @@ const (
 	StartFailureBackendMismatch StartFailureClass = "backend-mismatch"
 	// StartFailureBinaryMissing: the backend's CLI is not on PATH.
 	StartFailureBinaryMissing StartFailureClass = "binary-missing"
+	// StartFailureEndpointMissing: the backend is inference-routable by name
+	// but the hive cannot resolve an upstream endpoint for it (backend vllm
+	// with HIVE_VLLM_ENDPOINT unset, a gateway with no endpoint saved). No
+	// route can be installed, so launching would only point the CLI at the
+	// translator to 502 forever (hivecommons/hive#28487).
+	StartFailureEndpointMissing StartFailureClass = "endpoint-missing"
 	// StartFailureNoOutput: the CLI produced no readiness marker and the
 	// diagnostic could not say why. The honest residual class — it means "we
 	// know it did not start and we do not know why", which is different from
