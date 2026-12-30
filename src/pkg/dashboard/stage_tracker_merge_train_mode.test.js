@@ -193,7 +193,7 @@ test('a batch under test is described as one, with its members, on the line and 
   const found = app.stageTrackerMergeTrainByKey(line.key);
   assert.match(app.stageTrackerMergeTrainPopHtml(found.m, found.train), /Tested together now: #7 #8</);
   const other = app.stageTrackerMergeTrainHead('acme/api', 'v6', '2 PRs · front #3', 'v6#3');
-  assert.equal(other.text, 'Merge queue · one at a time · 2 PRs · front #3');
+  assert.equal(other.text, 'Merge train · one at a time · 2 PRs · front #3');
   assert.equal(other.link, NO_LINK);
   assert.match(app.stageTrackerMergeTrainHead('acme/api', 'v6', '2 PRs · front #7', 'v6#7').text, /testing #7 \+ #8$/);
 });
@@ -268,7 +268,7 @@ test('the popover opens under its pill without scrolling the page and closes on 
   fire(listeners.document, 'pointerover', { target: trigger, pointerType: 'mouse' });
   assert.equal(open(), 1);
   const pop = body.children[0];
-  assert.match(pop.html, /Files changed by more than one PR in this train \(2\)/);
+  assert.match(pop.html, /Files changed by more than one PR in this group \(2\)/);
   assert.deepEqual(pop.style.props, { left: '40px', top: '124px' });
   assert.equal(trigger.attrs['aria-expanded'], 'true');
   assert.equal(scrolls.length, 0);
