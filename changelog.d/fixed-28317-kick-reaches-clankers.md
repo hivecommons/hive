@@ -1,1 +1,0 @@
-- **A dashboard kick now reaches the ClankeR that runs the same role ([#28317](https://github.com/hivecommons/hive/issues/28317)).** A kick used to reach only the hive's own agent, and a ClankeR of that role stayed idle until its cadence came round. It now makes the role's next ClankeR turn due, once, for up to an hour; Drain mode and a paused agent still win.
