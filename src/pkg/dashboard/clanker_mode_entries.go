@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/atomicfile"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 )
@@ -92,11 +93,7 @@ func (m *clankerModeEntries) persistLocked() {
 	if dir != "" && dir != "." {
 		_ = os.MkdirAll(dir, 0o755)
 	}
-	tmp := m.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return
-	}
-	_ = os.Rename(tmp, m.path)
+	_ = atomicfile.WriteFile(m.path, data, 0o644)
 }
 
 // EnteredAt reports when the repository last entered the action.

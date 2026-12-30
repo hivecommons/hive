@@ -28,6 +28,7 @@ import (
 
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/openrouter"
+	"github.com/hivecommons/hive/pkg/atomicfile"
 	"github.com/hivecommons/hive/pkg/auth"
 	"github.com/hivecommons/hive/pkg/dashboard/webstatic"
 	"github.com/hivecommons/hive/pkg/delegation"
@@ -4975,8 +4976,10 @@ func (s *HubServer) regPath() string {
 	return registryPath
 }
 
-// saveRegistryNow marshals and writes the registry to disk immediately, via a
-// temp file plus atomic rename so a crash mid-write cannot truncate it.
+// saveRegistryNow marshals and writes the registry to disk immediately,
+// through pkg/atomicfile so a crash mid-write cannot truncate it and two
+// concurrent saves (the debounced save loop racing a synchronous handler
+// flush) cannot rename each other's temp file away (#16629, #17862).
 func (s *HubServer) saveRegistryNow() error {
 	s.mu.RLock()
 	data, err := json.MarshalIndent(s.registry, "", "  ")
@@ -4984,13 +4987,8 @@ func (s *HubServer) saveRegistryNow() error {
 	if err != nil {
 		return fmt.Errorf("marshal hub registry: %w", err)
 	}
-	path := s.regPath()
-	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
+	if err := atomicfile.WriteFile(s.regPath(), data, 0o644); err != nil {
 		return fmt.Errorf("write hub registry: %w", err)
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		return fmt.Errorf("rename hub registry: %w", err)
 	}
 	return nil
 }

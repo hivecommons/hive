@@ -484,13 +484,7 @@ func (c *Config) syncAgentOverlayPausedLocked(name string, paused bool) {
 		slog.Default().Warn(fmt.Sprintf("[config] warning: could not record pause state in agent overlay %s: %v", path, err))
 		return
 	}
-	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, out, 0o644); err != nil {
-		slog.Default().Warn(fmt.Sprintf("[config] warning: could not record pause state in agent overlay %s: %v", path, err))
-		return
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		os.Remove(tmpPath)
+	if err := writeFileAtomic(path, out, 0o644); err != nil {
 		slog.Default().Warn(fmt.Sprintf("[config] warning: could not record pause state in agent overlay %s: %v", path, err))
 	}
 }
