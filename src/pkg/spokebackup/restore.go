@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/hivecommons/hive/pkg/hubbackup"
 	"golang.org/x/text/cases"
@@ -155,6 +156,16 @@ func Restore(key, sealed []byte, opts RestoreOptions, logger *slog.Logger) (*Res
 	if err := os.MkdirAll(dataDir, restoreDirMode); err != nil {
 		return nil, fmt.Errorf("prepare destination %s: %w", dataDir, err)
 	}
+
+	// Hold an exclusive lock on the destination for the whole restore (dry run
+	// included: its staging directory must not be swept either). A second
+	// restore into the same directory refuses here instead of sweeping, or
+	// colliding with, the first one's live staging directory (#28575).
+	unlock, err := lockRestoreDir(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 
 	// The sweep writes to the destination, so a dry run — whose contract is
 	// to write nothing — skips it; the next real restore sweeps instead.
@@ -667,6 +678,29 @@ func readHiveID(path string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(content)), nil
+}
+
+// lockRestoreDir takes a non-blocking exclusive flock(2) on the data directory
+// itself, so no lock file is left behind and a dry run still writes nothing.
+// The kernel drops the lock when the process exits, so a killed restore never
+// blocks the next one, and its stranded staging directory is then free to
+// sweep. It returns an error naming the cause when another restore holds it.
+func lockRestoreDir(dataDir string) (func(), error) {
+	f, err := os.Open(dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("lock destination %s: %w", dataDir, err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		if err == syscall.EWOULDBLOCK {
+			return nil, fmt.Errorf("another restore into %s is already running; wait for it to finish, then retry (nothing was changed)", dataDir)
+		}
+		return nil, fmt.Errorf("lock destination %s: %w", dataDir, err)
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}, nil
 }
 
 // sweepStaleStaging removes staging directories stranded by a restore that was

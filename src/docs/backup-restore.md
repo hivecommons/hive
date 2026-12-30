@@ -287,7 +287,7 @@ Points worth knowing before you run it:
    | different `hive-id` | different | **refuses**; `-force` overrides |
    | has a `hive-id` | no `hive-id` | **refuses** — nothing proves the archive is for this hive; `-force` overrides |
 
-   A refusal writes no config and no GitHub App key, but it is not quite a no-op: before the identity check, `restore` removes any `.hive-restore-*` staging directories inside the destination that an earlier, killed restore left behind — they hold that archive's decrypted GitHub App keys, so even a refused run cleans them. A `-dry-run` skips that sweep too and writes nothing. Observed:
+   A refusal writes no config and no GitHub App key, but it is not quite a no-op: before the identity check, `restore` removes any `.hive-restore-*` staging directories inside the destination that an earlier, killed restore left behind — they hold that archive's decrypted GitHub App keys, so even a refused run cleans them. A `-dry-run` skips that sweep too and writes nothing. Each restore also holds an exclusive lock on the destination directory for its whole run, so the sweep never touches a staging directory a live restore is using. A second `restore` (or `-dry-run`) into the same destination while one is running refuses at once with `another restore into <dir> is already running; wait for it to finish, then retry (nothing was changed)`; wait for the first to finish (or stop it) and run it again. The lock is released when the process exits, so a killed restore never blocks the next one. On NFSv3 volumes `flock` is not dependable, so do not run two restores into one volume there. Observed:
 
    ```
    $ hive-backup restore -file archive.tar.gz.enc -dest ./target-other

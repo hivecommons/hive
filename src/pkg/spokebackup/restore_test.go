@@ -184,6 +184,36 @@ func TestRestoreSweepsStaleStaging(t *testing.T) {
 	}
 }
 
+// TestRestoreRefusesWhileAnotherRestoreHoldsDestination: two overlapping
+// restores into one data directory (#28575). The second must refuse and leave
+// the first one's live staging directory alone; once the first finishes, a
+// restore proceeds and sweeps what is left.
+func TestRestoreRefusesWhileAnotherRestoreHoldsDestination(t *testing.T) {
+	sealed, _ := sealedBackupOf(t, "hive-abc123")
+	dest := t.TempDir()
+	live := filepath.Join(dest, restoreStagingPrefix+"live")
+	mustWrite(t, filepath.Join(live, "spoke", "gh-app-key.pem"), "SECRET")
+
+	unlock, err := lockRestoreDir(dest) // the first, still-running restore
+	if err != nil {
+		t.Fatalf("first lock: %v", err)
+	}
+
+	for _, dry := range []bool{false, true} {
+		_, err := Restore(testKey(), sealed, RestoreOptions{DataDir: dest, DryRun: dry}, testLogger())
+		if err == nil || !strings.Contains(err.Error(), "already running") {
+			t.Fatalf("dry=%v: err = %v, want an 'already running' refusal", dry, err)
+		}
+		if got := mustRead(t, filepath.Join(live, "spoke", "gh-app-key.pem")); got != "SECRET" {
+			t.Fatalf("dry=%v: live staging directory was touched: %q", dry, got)
+		}
+	}
+
+	unlock()
+	restoreInto(t, sealed, dest, RestoreOptions{})
+	assertNoStaging(t, dest)
+}
+
 // TestRestoreDryRunSkipsStaleStagingSweep pins the DryRun contract: a dry run
 // writes nothing, so a stranded staging directory survives it untouched — the
 // next real restore is what sweeps it.
