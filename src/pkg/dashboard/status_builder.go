@@ -712,10 +712,9 @@ func buildFeatures(cfg *config.Config) FrontendFeatures {
 		ExperimentLab:           enabled,
 		StrategyLab:             enabled,
 		SubscriptionGaugeHeader: cfg.Dashboard.SubscriptionGaugeHeader,
-		// HubView copy: the status payload must never read the live block
-		// mid-write. The flag hides the eval Head-to-head boxes while the
-		// feature is off (#28741).
-		ContributeEval: cfg.HubView().ContributeEvalEnabled,
+		// HubView copy, not a bare field read: the hub block is rewritten by
+		// request handlers and reloads (#27732).
+		ContributeEvalEnabled: cfg.HubView().ContributeEvalEnabled,
 	}
 }
 

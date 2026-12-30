@@ -615,18 +615,6 @@ func TestBuildFrontendStatus(t *testing.T) {
 	if payload.Features.ExperimentLab || payload.Features.StrategyLab {
 		t.Error("features.experiment_lab/strategy_lab = true by default, want false")
 	}
-	if payload.Features.ContributeEval {
-		t.Error("features.contribute_eval = true by default, want false")
-	}
-
-	// #28741: the flag mirrors hub.contribute_eval_enabled so the governor
-	// panel hides its Head-to-head (eval) tile while the feature is off.
-	cfg.Hub.ContributeEvalEnabled = true
-	payload = BuildFrontendStatus(govState, nil, statuses, cfg, nil, gov, nil, nil, nil, nil)
-	if !payload.Features.ContributeEval {
-		t.Error("features.contribute_eval = false with hub.contribute_eval_enabled on, want true")
-	}
-	cfg.Hub.ContributeEvalEnabled = false
 
 	cfg.Dashboard.ExperimentLab = true
 	payload = BuildFrontendStatus(govState, nil, statuses, cfg, nil, gov, nil, nil, nil, nil)
@@ -1717,6 +1705,36 @@ func TestBuildFeaturesSubscriptionGaugeHeader(t *testing.T) {
 	}
 	if m["subscription_gauge_header"] != true {
 		t.Fatalf("features JSON = %s, want subscription_gauge_header:true", raw)
+	}
+}
+
+// TestBuildFeaturesContributeEvalEnabled checks that the status frame carries
+// hub.contribute_eval_enabled as features.contribute_eval_enabled (#28741):
+// the Governor panel's Head-to-head (eval) tile renders, and requests its
+// results, only while the operator switched evaluation mode on.
+func TestBuildFeaturesContributeEvalEnabled(t *testing.T) {
+	if buildFeatures(nil).ContributeEvalEnabled {
+		t.Fatal("nil config reported contribute_eval_enabled = true")
+	}
+	cfg := &config.Config{}
+	if buildFeatures(cfg).ContributeEvalEnabled {
+		t.Fatal("default config reported contribute_eval_enabled = true")
+	}
+	cfg.Hub.ContributeEvalEnabled = true
+	f := buildFeatures(cfg)
+	if !f.ContributeEvalEnabled {
+		t.Fatal("contribute_eval_enabled = false with hub.contribute_eval_enabled on")
+	}
+	raw, err := json.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["contribute_eval_enabled"] != true {
+		t.Fatalf("features JSON = %s, want contribute_eval_enabled:true", raw)
 	}
 }
 

@@ -917,14 +917,19 @@
     // Head-to-head (eval) tile (#22316/#22358): Bradley-Terry ratings per
     // model × effort × run configuration over sandboxed eval runs. The judge
     // column is shown only when the judge is enabled, and is always labelled
-    // as a separate judge score. Hidden while evaluation mode is switched off
-    // (#28741): the tile renders and its endpoint is requested only when
-    // status.features.contribute_eval says the operator turned the feature on,
-    // so a hive that never enabled it shows no empty eval box.
+    // as a separate judge score. The whole tile is gated on
+    // features.contribute_eval_enabled (#28741): while evaluation mode is off
+    // (the default) no eval task is ever handed out, so the box could only be
+    // empty — it renders nowhere and its results are never requested.
+    // governorEvalHeadToHeadEnabled prefers the status frame this render came
+    // from and falls back to window._lastStatus, which every caller has
+    // already received (renderGovernor runs from a status frame).
     function governorEvalHeadToHeadEnabled(data) {
-      return !!(data && data.features && data.features.contribute_eval === true);
+      const feats = (data && data.features) || (window._lastStatus && window._lastStatus.features) || {};
+      return feats.contribute_eval_enabled === true;
     }
     async function loadGovernorEvalHeadToHead(force) {
+      if (!governorEvalHeadToHeadEnabled()) return;
       if (govEvalH2HLoading) return;
       if (!force && govEvalH2HData) return;
       govEvalH2HLoading = true;
@@ -940,6 +945,7 @@
     }
 
     function renderGovernorEvalHeadToHeadTile() {
+      if (!governorEvalHeadToHeadEnabled()) return '';
       const data = govEvalH2HData;
       if (!data) {
         return '<div class="gov-pr-models"><div class="gov-pr-models-head"><div><div class="gov-pr-models-title">Head-to-head (eval)</div><div class="gov-pr-model-sub">Loading evaluation results…</div></div></div></div>';
@@ -1540,7 +1546,11 @@
       loadGovernorPRModels(false, govPRModelsWindow);
       loadGovernorPRModelsSummary(false, govPRModelsWindow);
       loadReviewerAccuracy(false);
-      if (governorEvalHeadToHeadEnabled(data)) loadGovernorEvalHeadToHead(false);
+      // #28741: the eval tile loads (and renders, below) only while
+      // evaluation mode is switched on; data is the status frame this render
+      // came from, so a freshly toggled setting applies on the next frame.
+      const evalH2HEnabled = governorEvalHeadToHeadEnabled(data);
+      if (evalH2HEnabled) loadGovernorEvalHeadToHead(false);
       if (governorBoostNeedsRefresh()) {
         if (govBoost === null) govBoost = { unavailable: true };
         loadGovernorBoost();
@@ -1616,7 +1626,7 @@
         </div>
         ${renderBudgetBar(data.budget || {})}
         ${renderGovernorPRModelsTile()}
-        ${governorEvalHeadToHeadEnabled(data) ? renderGovernorEvalHeadToHeadTile() : ''}
+        ${evalH2HEnabled ? renderGovernorEvalHeadToHeadTile() : ''}
         ${renderReviewerAccuracyTile()}
         ${renderCadenceMatrix(cadenceMatrix, currentMode, modes)}`;
       const paint = () => { el.innerHTML = sectionCardShell({ id: 'governor', title: '🚦 Governor', gripLabel: 'Governor', panelClass: 'governor-card', settingsHtml: DASHBOARD_SECTION_CARD_CONFIG.governor.settingsHtml, summaryHtml: `${esc(currentMode)} · ${govPressure} pressure`, summaryTitle: 'Governor mode and queue pressure' }, governorBody.replace(/<div class="gov-title"[\s\S]*?<\/div>\n?/, '')); };

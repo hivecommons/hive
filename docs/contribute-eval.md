@@ -139,6 +139,13 @@ over eval entries, fixed seed), win/tie/loss counts, eval counts and pair
 counts. Configurations with fewer than 5 compared pairs are listed but
 unrated. Every response carries `source: "eval"`.
 
+Both boxes that show this table — the Operations page card and the governor
+panel tile — are hidden, and neither requests its results, while
+`hub.contribute_eval_enabled` is off: with evaluation mode off no eval task
+is ever handed out, so the table could only be empty. Recorded results are
+kept and show again when the switch is turned back on; the Settings > Hub
+switch stays visible either way.
+
 ## The optional LLM judge
 
 `POST /api/contribute/eval-judge` (owner only) runs blinded pairwise

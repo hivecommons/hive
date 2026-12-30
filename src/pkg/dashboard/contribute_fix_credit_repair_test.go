@@ -19,9 +19,9 @@ import (
 const creditRepairBot = "hive-bot[bot]"
 
 // creditRepairTask hands the reader relay org/r#7, opened by author and red on
-// the sign-off check, and returns the task it gets, or nil. named is
+// check, and returns the task it gets, or nil. named is
 // contribute.hive_pr_rewrite_logins.
-func creditRepairTask(t *testing.T, author string, access fixAccess, named []string, headRepo string, caps ...string) *WSMessage {
+func creditRepairTask(t *testing.T, check, author string, access fixAccess, named []string, headRepo string, caps ...string) *WSMessage {
 	t.Helper()
 	lp := newLentPushHub(t, config.FixLentPushAlways)
 	api := httptest.NewServer(http.NotFoundHandler())
@@ -38,7 +38,7 @@ func creditRepairTask(t *testing.T, author string, access fixAccess, named []str
 	lp.reader.capabilities = fixCaps(append([]string{capFixPRInterrupt, capFixLentPush}, caps...)...)
 	lp.hub.fixQueue().Enqueue("", fixqueue.Item{
 		Repo: "org/r", Number: 7, HeadSHA: "abc", Author: author, OpenedAt: time.Now().Add(-time.Hour),
-		Cause: fixqueue.Cause{Check: github.SquashSignoffCheck},
+		Cause: fixqueue.Cause{Check: check},
 	})
 	if msg := lp.hub.selectFixTask(lp.reader); msg != nil && msg.Type == "task_assign" {
 		return msg
@@ -76,38 +76,45 @@ func TestCreditRepairTaskGoesToTheBranchOwner(t *testing.T) {
 		{name: "another contributor's PR, lent key", author: "alice", access: fixAccessDenied, caps: able, named: named},
 		{name: "a person named like the bot", author: "hive-bot", access: fixAccessAllowed, caps: able, named: named},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			headRepo := tc.headRepo
-			if headRepo == "" {
-				headRepo = "org/r"
-			}
-			msg := creditRepairTask(t, tc.author, tc.access, tc.named, headRepo, tc.caps...)
-			if !tc.offered {
-				if msg != nil {
-					t.Fatalf("offered a repair it may not make:\n%s", msg.Prompt)
+		// This project's check and the one of the repositories that run the
+		// shared workflow lead to the same offers and the same repair.
+		for _, check := range []string{github.SquashSignoffCheck, github.AICreditCheck} {
+			t.Run(tc.name+"/"+check, func(t *testing.T) {
+				headRepo := tc.headRepo
+				if headRepo == "" {
+					headRepo = "org/r"
 				}
-				return
-			}
-			if msg == nil || len(msg.FixPRs) != 1 {
-				t.Fatal("no task")
-			}
-			pr := msg.FixPRs[0]
-			if pr.MessageRewrite != tc.rewrite || pr.BaseRef != "v6" {
-				t.Errorf("message_rewrite = %v, base_ref = %q; want %v and v6", pr.MessageRewrite, pr.BaseRef, tc.rewrite)
-			}
-			if tc.rewrite && (pr.HeadRepo != headRepo || pr.HeadRef != "feat" || pr.HeadSHA != "abc") {
-				t.Errorf("the repair names %s %s at %s, want %s feat at abc", pr.HeadRepo, pr.HeadRef, pr.HeadSHA, headRepo)
-			}
-			// A lent repair is a rewrite, so the standing rule must allow it.
-			blanket := strings.Contains(msg.Prompt, "It cannot force-push, so never rebase, squash or amend")
-			excepted := strings.Contains(msg.Prompt, "The one exception is the --drop-ai-credit run described below")
-			if pr.LentPush && (blanket == pr.MessageRewrite || excepted != pr.MessageRewrite) {
-				t.Errorf("message_rewrite = %v, but blanket rule = %v and exception = %v:\n%s", pr.MessageRewrite, blanket, excepted, msg.Prompt)
-			}
-			if !strings.Contains(msg.Prompt, tc.want) || strings.Contains(msg.Prompt, tc.not) {
-				t.Errorf("prompt must carry %q and not %q:\n%s", tc.want, tc.not, msg.Prompt)
-			}
-		})
+				msg := creditRepairTask(t, check, tc.author, tc.access, tc.named, headRepo, tc.caps...)
+				if !tc.offered {
+					if msg != nil {
+						t.Fatalf("offered a repair it may not make:\n%s", msg.Prompt)
+					}
+					return
+				}
+				if msg == nil || len(msg.FixPRs) != 1 {
+					t.Fatal("no task")
+				}
+				pr := msg.FixPRs[0]
+				if pr.MessageRewrite != tc.rewrite || pr.BaseRef != "v6" {
+					t.Errorf("message_rewrite = %v, base_ref = %q; want %v and v6", pr.MessageRewrite, pr.BaseRef, tc.rewrite)
+				}
+				if tc.rewrite && (pr.HeadRepo != headRepo || pr.HeadRef != "feat" || pr.HeadSHA != "abc") {
+					t.Errorf("the repair names %s %s at %s, want %s feat at abc", pr.HeadRepo, pr.HeadRef, pr.HeadSHA, headRepo)
+				}
+				// A lent repair is a rewrite, so the standing rule must allow it.
+				blanket := strings.Contains(msg.Prompt, "It cannot force-push, so never rebase, squash or amend")
+				excepted := strings.Contains(msg.Prompt, "The one exception is the --drop-ai-credit run described below")
+				if pr.LentPush && (blanket == pr.MessageRewrite || excepted != pr.MessageRewrite) {
+					t.Errorf("message_rewrite = %v, but blanket rule = %v and exception = %v:\n%s", pr.MessageRewrite, blanket, excepted, msg.Prompt)
+				}
+				if !strings.Contains(msg.Prompt, tc.want) || strings.Contains(msg.Prompt, tc.not) {
+					t.Errorf("prompt must carry %q and not %q:\n%s", tc.want, tc.not, msg.Prompt)
+				}
+				if !strings.Contains(msg.Prompt, github.AICreditFailure(check)+" a commit") {
+					t.Errorf("the prompt does not name the failing check %q:\n%s", check, msg.Prompt)
+				}
+			})
+		}
 	}
 }
 

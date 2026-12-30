@@ -127,7 +127,8 @@ hides the rest instead of showing a dash on every row.
 
 ## The score on each model
 
-In Governor > PRs by model, every judged model shows a line like this:
+In Governor > PRs by model and in Operations > Most effective models, every
+judged model (Good, Mixed or Poor) shows a line like this under its verdict:
 
     Score 0.51–0.63 · all of it must be above 0.44 to be Good (the cautious
     score of the other models in the same repos)

@@ -11949,7 +11949,7 @@ let clankerReviewChild = null;
 const CLANKER_REVIEW_SIGNIN_PREFIX = 'review backend cannot sign in';
 // CLANKER_REVIEW_SIGNIN_REASON is the whole reason: what is wrong and the two
 // ways to fix it, in the relay's log, the result frame and the hub's refusal.
-const CLANKER_REVIEW_SIGNIN_REASON = `${CLANKER_REVIEW_SIGNIN_PREFIX}: the review sandbox gets no GitHub token (GH_TOKEN and GITHUB_TOKEN are removed from it on purpose, because the PR author controls the text it reads). Give the relay a sign-in its review sandbox can read - run the CLI's login command once as the relay user so a saved sign-in exists, or set COPILOT_GITHUB_TOKEN for the relay to a fine-grained GitHub token with only the Copilot Requests permission - then restart the relay.`;
+const CLANKER_REVIEW_SIGNIN_REASON = `${CLANKER_REVIEW_SIGNIN_PREFIX}: the review sandbox gets no GitHub token (GH_TOKEN and GITHUB_TOKEN are removed from it on purpose, because the PR author controls the text it reads). Give the relay a sign-in its review sandbox can read - run the CLI's login command once as the relay user so a saved sign-in exists (in a container relay this only works if the sign-in is a file, not in the system keyring), or set COPILOT_GITHUB_TOKEN in the environment of the command that starts the relay (\`hivectl relay start\` or \`just contribute-hive\`; a line in contributor.env works with both - each launcher reads the file into the environment it forwards the name from) to a fine-grained GitHub token with only the Copilot Requests permission - then restart the relay.`;
 // CLANKER_REVIEW_SIGNIN_DECLINE is the task_declined reason the relay sends
 // for a review it cannot run after a sign-in failure; the hub records it and
 // stops offering reviews to that login.

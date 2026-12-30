@@ -7,10 +7,12 @@ import (
 )
 
 func TestOpsCardReorderStaticWiring(t *testing.T) {
-	// The full card inventory, including the eval card, renders only while
-	// hub.contribute_eval_enabled is on (#28741); the reorder wiring is
-	// invariant to the setting, so pin it on the page that carries every card.
-	body := renderContributePageEval(t, true)
+	// Evaluation mode on (#28741): the eval-h2h card is part of the
+	// reorderable set, but it ships only while
+	// hub.contribute_eval_enabled is on, so pin the full card list with the
+	// switch on. TestEvalHeadToHeadCardHiddenWhileEvalDisabled pins the off
+	// case.
+	body := renderContributePageEvalMode(t, true)
 
 	wantIDs := []string{"clankers", "pipeline", "mine", "assignments", "wall", "models", "eval-h2h", "contributor-outcomes", "work", "runs", "decisions", "queue", "rework", "opp", "triage"}
 	seen := map[string]int{}
