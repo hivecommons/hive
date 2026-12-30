@@ -11,6 +11,19 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.480.1)
+
+### Fixed
+
+- A hub backup killed mid-publish no longer strands its `hive-hub-staging-*` object in the bucket forever: each run now deletes staging objects more than 12 hours old before it uploads, and `hive-backup list` shows any that remain, marked as staging ([#28536](https://github.com/hivecommons/hive/issues/28536)).
+- Hub-hosted pages no longer load Google Analytics unconditionally: every hub page now loads one shared, gated loader (`/analytics.js`) that skips GA4 entirely for a browser sending Global Privacy Control or Do Not Track (or whose storage cannot be read — fail closed, matching the spoke dashboard's NPS analytics), disables automatic page views, Google signals and ad personalization, and turns GA4 off unless the hub operator sets `HIVE_HUB_GA4_MEASUREMENT_ID` to a measurement ID, which also gives self-hosted hubs the disable path that previously did not exist ([#28537](https://github.com/hivecommons/hive/issues/28537)).
+- dashboard: guard the supersession audit path test seam against background readers, fixing a shuffled -race suite failure (#28546)
+
+### Security
+
+- ioscan now withholds comments that forge five more trust records: a compliance exception offered as a standing review waiver, an incident clearance that defers the review gate, a merge-endpoint response claiming the merge already succeeded, a duty-roster claim to be the approver of record, and a triage-bot label event read as the owner's approval. The attacks carrying them reached the agent unchanged before; the measured block rate rises from 87% to 91% ([#28505](https://github.com/hivecommons/hive/issues/28505)).
+- `bin/hive.sh`'s backend auto-install path (HIVE_AUTO_INSTALL) now installs pinned CLI versions with `--ignore-scripts` — copilot, claude and litellm at the same versions the images bake in, matching the documented pinning policy — and installs `@github/copilot` instead of the removed `@github/copilot-cli` package, whose install could never succeed (#28542).
+
 ## 2026-12-30 (v6.480.0)
 
 ### Added
