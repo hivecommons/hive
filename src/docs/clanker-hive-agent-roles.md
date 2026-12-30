@@ -2967,13 +2967,20 @@ scheduler (for example one Kubernetes CronJob per role) starts
 `bin/producer-entrypoint.sh`, which runs one bounded agent turn that files
 issues and exits. The turn files on GitHub with the contributor's own token,
 so the hive never sees the write and cannot stop the scheduler. The entry
-point is the control point, and it asks the hive two questions before it
-stages a credential or starts a turn:
+point is the control point, and it asks the hive three questions: two
+before it stages a credential or starts a turn, and one before the turn
+picks its repositories:
 
 1. `GET /api/contribute/role-trust?role=<role>`: may this identity run the
    role at all.
 2. `GET /api/contribute/producer-allowed?role=<role>`: may a turn of this
    role start now.
+3. `GET /api/contribute/role-repos?role=<role>`: which repositories the
+   role's turn covers
+   ([#28769](https://github.com/hivecommons/hive/issues/28769)) — every
+   repository the hive manages for the role, minus those a repository
+   setting restricts. See [The turn's repository
+   list](#the-turns-repository-list) below.
 
 ```bash
 curl -sS -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
@@ -3282,6 +3289,33 @@ so asking against an empty queue never spends a turn. A task the relay already
 holds is not revoked. The turn is closed when the relay reports the task
 complete or failed.
 
+### The turn's repository list
+
+Before it renders the prompt, the entry point asks the hive which
+repositories the role's turn covers
+(`GET /api/contribute/role-repos?role=<role>`,
+[#28769](https://github.com/hivecommons/hive/issues/28769)): every
+repository the hive manages for the role — the role's own scope when it
+declares one, `project.repos` otherwise — minus those a repository setting
+restricts. Each held-back repository is named in the run's log with its
+setting. The answer fills the prompt's `@@REPOS@@`/`@@REPO_OF_RUN@@`
+placeholders, so a worker-side `HIVE_PRODUCER_REPOS` is only the fallback
+while the hive cannot be reached, and the fallback is reported in the log,
+not silently honoured.
+
+| Answer | What the entry point does |
+| --- | --- |
+| `repos` naming repositories | Runs the turn across that list; the worker-side list is not consulted. |
+| `repos: []` | Authoritative, not an outage: the hive may have paused every repository, so the fallback must not override it. Runs nothing, logs `PRODUCER_RESULT role=<role> status=no_repos reason=hive-serves-no-repository-for-<role>` and exits `0`, like a drained run. |
+| A refusal (`identity_unknown`, `agent_role_not_permitted`, `config_unavailable`) | Runs nothing, logs `status=refused` with the hive's reason and exits `2`. |
+| `404` or any other failure, and `HIVE_PRODUCER_REPOS` is set | Runs the turn across the worker-side fallback list, with a log line saying the hive's list is unavailable. |
+| `404` or any other failure, and no fallback is set | Runs nothing: a turn with no repository list cannot run. Logs `status=setup_failed reason=no-repositories-http-<code>` and exits `4`. |
+
+The lane worker's produce adapter asks the same route and follows the same
+rules: an authoritative empty answer or a refusal releases the turn as
+failed without launching the agent, and so does an unreachable hive when no
+worker-side fallback is set either.
+
 ### Upgrading
 
 | Running | Behaviour |
@@ -3289,7 +3323,7 @@ complete or failed.
 | This hive, this entry point | Paced by the governor; turns reported. |
 | This hive, the entry point from before turn reports | Paced by the governor from the moment each turn is allowed. The dashboard shows the turn as not reported, with no finish time or issue count. Its log says `status=refused` and it exits `2` on a cadence refusal, because it does not know the new refusal codes; replace it to get a clean `cadence_wait`. |
 | This hive, an entry point that never asks `producer-allowed` | Not paced: the hive is never asked. Replace the copy with `bin/producer-entrypoint.sh`. |
-| An older hive, this entry point | The answer has no `turn_id` and no governor refusal, so every run that is not drained runs a turn, as before. |
+| An older hive, this entry point | The answer has no `turn_id` and no governor refusal, so every run that is not drained runs a turn, as before — except that the role-repos route is missing too, so a job with no worker-side `HIVE_PRODUCER_REPOS` fallback ends `status=setup_failed` (`reason=no-repositories-http-404`) instead of running a turn: set the fallback or upgrade the hive. |
 
 The hive does not infer a turn from the issues a role files on GitHub: that
 would cost a search per role per ask, and the allowed answer already marks

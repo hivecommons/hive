@@ -248,7 +248,10 @@
 #                                across comes from the hive
 #                                (GET /api/contribute/role-repos,
 #                                hivecommons/hive#28769); when the hive
-#                                answers, this value is not consulted.
+#                                answers, this value is not consulted. With
+#                                neither the hive's answer nor this fallback
+#                                the turn is released as failed: a turn with
+#                                no repository list cannot run.
 #   HIVE_PRODUCER_MAX_ISSUES     produce turns only: the cap on issues one
 #                                turn files (default 2).
 #
@@ -1002,10 +1005,12 @@ PRODUCER_MAX_ISSUES="${HIVE_PRODUCER_MAX_ISSUES:-2}"
 # hive that cannot be reached (or one too old to serve the route), and the
 # log says so when it is used; when the hive answers, the worker-side list is
 # not consulted, so a hand-kept list can no longer silently drop managed
-# repositories. Returns 1 only when the hive authoritatively serves no
-# repository for the role (an empty answer — the hive may have paused
-# everything, so the fallback must not override it) or refuses the ask; the
-# caller then releases the turn as failed with PRODUCER_REPOS_REASON.
+# repositories. Returns 1 when the hive authoritatively serves no repository
+# for the role (an empty answer — the hive may have paused everything, so the
+# fallback must not override it), refuses the ask, or cannot be reached while
+# no worker-side fallback is set either — a turn with no repository list at
+# all cannot run, the same setup failure bin/producer-entrypoint.sh reports;
+# the caller then releases the turn as failed with PRODUCER_REPOS_REASON.
 # PRODUCER_REPOS is live for exactly the turn this call resolves: it is
 # reset to the worker-side fallback first, so the hive's previous answer
 # cannot outlive the turn it answered.
@@ -1022,12 +1027,22 @@ resolve_producer_repos() {
     code="$(http_code)"
   fi
   [[ "$code" == "200" ]] || {
-    log "produce-turn repository list unavailable from the hive (http $code); keeping the worker-side list${PRODUCER_REPOS:+: $PRODUCER_REPOS}"
-    return 0
+    if [[ -n "$PRODUCER_REPOS" ]]; then
+      log "produce-turn repository list unavailable from the hive (http $code); keeping the worker-side list: $PRODUCER_REPOS"
+      return 0
+    fi
+    PRODUCER_REPOS_REASON="the hive's repository list is unavailable (http $code) and no worker-side HIVE_PRODUCER_REPOS is set"
+    log "$PRODUCER_REPOS_REASON"
+    return 1
   }
   if ! printf '%s' "$body" | jq -e 'type == "object"' >/dev/null 2>&1; then
-    log "produce-turn repository list unreadable from the hive; keeping the worker-side list${PRODUCER_REPOS:+: $PRODUCER_REPOS}"
-    return 0
+    if [[ -n "$PRODUCER_REPOS" ]]; then
+      log "produce-turn repository list unreadable from the hive; keeping the worker-side list: $PRODUCER_REPOS"
+      return 0
+    fi
+    PRODUCER_REPOS_REASON="the hive's repository list is unreadable and no worker-side HIVE_PRODUCER_REPOS is set"
+    log "$PRODUCER_REPOS_REASON"
+    return 1
   fi
   local refusal
   refusal="$(printf '%s' "$body" | jq -r '.refusal // ""' 2>/dev/null || true)"
@@ -2207,7 +2222,9 @@ one_cycle() {
   # minus those a repository setting restricts. The worker-side list is only
   # the fallback while the hive cannot be reached. An authoritative empty
   # answer releases the turn as failed — the hive may have paused everything,
-  # and the fallback must not override it.
+  # and the fallback must not override it — and so does an unreachable hive
+  # with no worker-side fallback set: a turn with no repository list at all
+  # cannot run, the same setup failure bin/producer-entrypoint.sh reports.
   if [[ "$chosen_source" == "$TURN_SOURCE" ]]; then
     if ! resolve_producer_repos; then
       release_claim "$chosen_repo" "$chosen_number" failed "$PRODUCER_REPOS_REASON"

@@ -1960,6 +1960,33 @@ else
   bad "the fallback turn's prompt kept the hive's list: $(head -8 "$tmp/case24g/prompt.txt" | tr '\n' ' ')"
 fi
 
+# ── 24h. no list from anywhere releases the turn ────────────────────────────
+# An unreachable role-repos route with no worker-side fallback either must
+# not run a repo-less turn (hivecommons/hive#28852 review): the one-shot
+# entry point reports a named setup failure, and the lane worker releases
+# the turn as failed without launching the agent, the same release its
+# missing-prompt refusal takes. 24g left the stub with no role-repos file,
+# so the route still answers 404.
+state="$(instance case24h)"
+: >"$INVOCATIONS"
+reset_requests
+cadence_lane
+env -u HIVE_SCANNER_REST_SOURCES -u HIVE_PRODUCER_REPOS PATH="$gh_fail_dir:$PATH" STUB_OUTCOME="none" \
+  HIVE_SCANNER_ROLE=strategist HIVE_SCANNER_PRODUCER_PROMPTS_DIR="$prompts_dir" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case24h/ledger" \
+  "$WORKER" run --once >"$tmp/case24h/out.log" 2>&1 || true
+if [[ ! -s "$INVOCATIONS" ]] \
+   && release_body | jq -e 'select(.role == "strategist" and .outcome == "failed" and (.reason|contains("no worker-side HIVE_PRODUCER_REPOS is set")))' >/dev/null 2>&1; then
+  ok "an unreachable list with no fallback releases the turn as failed and launches no agent"
+else
+  bad "the no-list turn did not fail plainly: $(release_body | head -1)"
+fi
+if grep -q "repository list is unavailable (http 404) and no worker-side HIVE_PRODUCER_REPOS is set" "$tmp/case24h/out.log"; then
+  ok "the no-list release names the setup failure in the turn's log"
+else
+  bad "the no-list release is not reported: $(grep -i 'repositor' "$tmp/case24h/out.log" | head -3)"
+fi
+
 # ── 25. a fix-queue row's prompt carries its own push path ─────────────────
 # hivecommons/hive#27099 review: a fix_ci/fix_review row is a pull request
 # the fix queue returned for repair, and the turn must work on that pull

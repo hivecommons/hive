@@ -12,7 +12,8 @@
 #      worker already holds the role's due turn (status=turn_claimed), OR the
 #      hive serves no repository for the role this turn (status=no_repos)
 #   2  the hive refused the role for this identity (role-trust gate), or its
-#      producer check could not be read
+#      producer check could not be read, or it refused the turn's repository
+#      list
 #   3  the agent turn failed or hit the turn deadline
 #   4  setup failure
 #
