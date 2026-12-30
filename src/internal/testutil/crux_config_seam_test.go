@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -266,6 +267,17 @@ func exportedTopLevel(file *ast.File) []string {
 func TestCruxConfigAliasCompleteness(t *testing.T) {
 	cruxDir := filepath.Join("..", "..", "crux", "config")
 	cfgDir := filepath.Join("..", "..", "pkg", "config")
+
+	// The v7 line cuts the nested src/crux module (Crux is the external
+	// github.com/hivecommons/crux dependency there), so the v6 -> v7 sync
+	// merges carry this test into trees that have no src/crux/config to
+	// enumerate, and it failed there with "no Go files in ../../crux/config"
+	// (hivecommons/hive#28430). Skip when the nested module is absent; on
+	// this line the directory exists and the test runs unchanged. A present
+	// but empty directory still fails below.
+	if _, err := os.Stat(cruxDir); os.IsNotExist(err) {
+		t.Skipf("no nested crux module at %s: the alias seam is not enumerated on the external-module line", cruxDir)
+	}
 
 	exported := map[string]bool{}
 	for _, path := range goFilesIn(t, cruxDir) {
