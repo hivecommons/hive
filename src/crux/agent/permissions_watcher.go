@@ -230,6 +230,48 @@ var WatchedHomeDirs = []string{
 // GooseLogsDir/WatchedHomeDirs. Production value is unchanged.
 var SharedRepoParent = "/data/home"
 
+// deferredWatchBases names the watched roots whose trees are effectively
+// unbounded — package caches and per-tool state that grow with every agent
+// and every clone on the volume. Walking all of them on every tick made each
+// tick O(total files on /data): the watcher re-stat'ed (and where needed
+// re-chowned) the entire volume every PermissionFixInterval, competing with
+// agent I/O on the same NFSv3 PVC (#28608). These roots — plus every shared
+// repo clone, ~27k paths apiece (#7087) — are instead walked ONE per tick,
+// round-robin (fixPermissionsRound), so a tick costs one large tree and full
+// coverage takes roots × PermissionFixInterval.
+//
+// Everything not listed here is walked on EVERY tick: those roots are small
+// and credential-critical (.gemini's OAuth token, .bob's state dir, .claude's
+// shared credentials), where repair latency is the reason the watcher exists
+// (#5730 recorded the fleet locking itself out between full sweeps).
+//
+// Matched by BASENAME, like bobStateDirBase, so the classification follows
+// WatchedHomeDirs when tests repoint it at a temp tree.
+var deferredWatchBases = map[string]bool{
+	".cache": true,
+	".local": true,
+}
+
+// isDeferredWatchRoot reports whether root is one of the large trees the
+// watcher walks one-per-tick instead of on every tick.
+func isDeferredWatchRoot(root string) bool {
+	return deferredWatchBases[filepath.Base(root)]
+}
+
+// deferredWatchRoots lists the roots rotated through one per tick: the large
+// watched trees named by deferredWatchBases plus every shared repo clone.
+// Never errors — an unreadable SharedRepoParent simply yields no clones,
+// matching the watcher's best-effort contract.
+func deferredWatchRoots() []string {
+	var roots []string
+	for _, root := range WatchedHomeDirs {
+		if isDeferredWatchRoot(root) {
+			roots = append(roots, root)
+		}
+	}
+	return append(roots, sharedRepoClones()...)
+}
+
 // GooseLogsDir is the rolling log directory goose 1.37 creates on startup.
 // Goose panics if this directory doesn't exist, so the watcher ensures it
 // is created at startup with correct permissions.
@@ -394,10 +436,16 @@ func StartPermissionsWatcher(logger *slog.Logger) {
 // restores the package-level path seams (WatchedHomeDirs, GooseLogsDir, ...)
 // the loop was scanning. Keeping the seam per-call rather than a package-level
 // stop channel or mutable interval is what makes that hand-off race-free.
+//
+// Each tick runs the bounded sweep (fixPermissionsRound): the small
+// credential-critical roots plus ONE large tree, rotating through
+// deferredWatchRoots() so the loop never re-walks the whole volume in a
+// single tick (#28608).
 func runPermissionsWatcher(ctx context.Context, logger *slog.Logger, interval time.Duration) {
 	logger.Info("permissions watcher started",
 		"interval", interval,
 		"watched_dirs", WatchedHomeDirs,
+		"deferred_roots", deferredWatchRoots(),
 		"target_uid", DevUID,
 		"target_gid", NodeGID,
 	)
@@ -408,10 +456,10 @@ func runPermissionsWatcher(ctx context.Context, logger *slog.Logger, interval ti
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
-	for {
+	for round := 0; ; round++ {
 		select {
 		case <-ticker.C:
-			fixPermissions(logger)
+			fixPermissionsRound(logger, round)
 		case <-ctx.Done():
 			return
 		}
@@ -522,9 +570,12 @@ func sharedRepoClones() []string {
 	return repos
 }
 
-// fixPermissions walks each watched directory and fixes ownership/mode
-// on any file or directory that is wrong. It only logs when it actually
-// changes something.
+// fixPermissions walks every watched directory — the full sweep — and fixes
+// ownership/mode on any file or directory that is wrong. It only logs when it
+// actually changes something. The watcher loop does NOT call this per tick
+// (that re-walked the whole /data volume every PermissionFixInterval, #28608);
+// it is the synchronous, complete repair used by callers that need everything
+// corrected in one pass, and the deferred roots are simply all included.
 func fixPermissions(logger *slog.Logger) {
 	// Widen the shared project-repo clones so agent UIDs (group node) can
 	// write/commit/push and therefore open PRs. fixEntry already brings each
@@ -534,6 +585,39 @@ func fixPermissions(logger *slog.Logger) {
 
 	roots := append([]string{}, WatchedHomeDirs...)
 	roots = append(roots, sharedRepoClones()...)
+	walkPermissionRoots(roots, logger)
+	permUnownable.flush(logger)
+}
+
+// fixPermissionsRound is the bounded sweep the watcher loop runs each tick:
+// the small credential-critical roots plus ONE deferred root — selected
+// round-robin by round — so a tick costs one large tree instead of the whole
+// volume (#28608). Full coverage of the deferred roots takes
+// len(deferredWatchRoots()) ticks; the small roots keep their every-tick
+// repair latency, which is the reason the watcher exists. The deferred list
+// is recomputed per call (sharedRepoClones comes and goes with clones), and
+// round % len keeps the selection valid as the list grows and shrinks.
+func fixPermissionsRound(logger *slog.Logger, round int) {
+	fixModeFiles(logger)
+
+	roots := make([]string, 0, len(WatchedHomeDirs))
+	for _, root := range WatchedHomeDirs {
+		if !isDeferredWatchRoot(root) {
+			roots = append(roots, root)
+		}
+	}
+	if deferred := deferredWatchRoots(); len(deferred) > 0 {
+		roots = append(roots, deferred[round%len(deferred)])
+	}
+	walkPermissionRoots(roots, logger)
+	permUnownable.flush(logger)
+}
+
+// walkPermissionRoots walks each root and hands every entry to fixEntry. A
+// root that vanished since the list was built is (re)created through
+// ensureWatchedDirs, so a volume wiped underneath the watcher self-heals on
+// the next tick that notices.
+func walkPermissionRoots(roots []string, logger *slog.Logger) {
 	for _, root := range roots {
 		info, err := os.Stat(root)
 		if err != nil {
@@ -561,7 +645,6 @@ func fixPermissions(logger *slog.Logger) {
 			)
 		}
 	}
-	permUnownable.flush(logger)
 }
 
 // fixEntry checks a single file or directory and corrects ownership/mode
