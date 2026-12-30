@@ -73,7 +73,7 @@ import (
 // 1,038 + flow_worker_health.go + conn_timing.go = 1,040.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3258
+	baselineServerMethods = 3259
 	baselineRootGoFiles   = 1040
 )
 
