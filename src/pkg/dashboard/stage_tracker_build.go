@@ -798,6 +798,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	s.applyOperatorActions(resp.Items, now)
 	s.applyAutoActions(resp.Items)
 	s.applyActionHistory(resp.Items)
+	s.applyFixAttemptHistory(resp.Items)
 	// A row the operator just closed from the dashboard leaves at once,
 	// before GitHub's list catches up (hivecommons/hive#15436).
 	resp.Items = stageTrackerDropOperatorClosed(resp.Items, now, operatorActionClosedGrace())
@@ -871,6 +872,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	// waiting on a person.
 	s.stageTrackerApplyLiveHolderPresentation(resp.Items, status, now)
 	s.stageTrackerApplyWorkerFindings(resp.Items, now)
+	s.stageTrackerCoverAbandoned(resp.Items, store, now)
 	resp.NeedsHuman, resp.OnHold, resp.WaitingOnPR = stageTrackerHumanCounts(resp.Items)
 	resp.IntegrationQueues = s.stageTrackerNativeQueues(now)
 	resp.IntegrationExecution = s.stageTrackerIntegrationExecution()

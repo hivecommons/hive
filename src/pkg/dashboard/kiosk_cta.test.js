@@ -33,3 +33,44 @@ test('badge wiring: placeholder outside the root, hidden without the body class,
   assert.ok(html.includes('body.kiosk-cta-on #kiosk-cta {'));
   assert.ok(html.includes('body.reader-mode #kiosk-cta { position: fixed; right: var(--sp-6); bottom: var(--sp-6); z-index: 100001; opacity: .85; }'));
 });
+
+// The broadcast layout: where the shipped rules put the card and the merge
+// toasts, worked out from the stylesheet's own values.
+test('the card and the merge toasts never share a pixel at the stream sizes', () => {
+  const REM_PX = 16;
+  const SIZES = [[1920, 1080], [1280, 720]];
+  // The card as measured in Chrome with the default words.
+  const CARD_WIDTH_PX = 549;
+  const rule = selector => {
+    const at = html.indexOf(selector + ' {');
+    assert.ok(at >= 0, selector);
+    return html.slice(at, html.indexOf('}', at));
+  };
+  const decl = (body, name) => {
+    const found = body.match(new RegExp('[\\s;{]' + name + ':\\s*([^;]+);'));
+    assert.ok(found, name);
+    return found[1];
+  };
+  const card = rule('body.kiosk-cta-on #kiosk-cta');
+  const toasts = rule('.merge-banners');
+  const vars = {
+    '--sp-6': html.match(/--sp-6:\s*(\d+px)/)[1],
+    '--merge-banners-w': html.match(/--merge-banners-w:\s*([\d.]+rem);/)[1],
+    '--kiosk-cta-right': decl(card, '--kiosk-cta-right'),
+  };
+  const px = (value, width) => {
+    let v = value;
+    while (/var\(/.test(v)) v = v.replace(/var\((--[\w-]+)\)/g, (_, name) => { assert.ok(vars[name], name); return vars[name]; });
+    v = v.replace(/([\d.]+)rem/g, (_, n) => String(n * REM_PX)).replace(/([\d.]+)vw/g, (_, n) => String(n * width / 100)).replace(/px/g, '').replace(/calc/g, '').replace(/min\(/g, 'Math.min(');
+    assert.match(v, /^[\d\s.+*(),\-Mathmin]+$/);
+    return new Function('return ' + v)();
+  };
+  for (const [width] of SIZES) {
+    const cardRight = width - px(decl(card, 'right'), width);
+    const toastRight = width - px(decl(toasts, 'right'), width);
+    const toastLeft = toastRight - px(decl(toasts, 'max-width'), width);
+    assert.ok(cardRight < toastLeft, `${width}: card ends at ${cardRight}, toasts start at ${toastLeft}`);
+    assert.ok(cardRight - CARD_WIDTH_PX > 0, `${width}: the whole card is on screen`);
+    assert.strictEqual(toastRight, width - px('var(--sp-6)', width), 'the toasts keep the bottom-right corner');
+  }
+});

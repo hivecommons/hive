@@ -512,7 +512,7 @@ For an external worker the claim ledger decides what the row holds, not the work
 
 The **mismatch** chip's hover carries the hub's own sentence. A claim is paired with a row by the `claim_instance` the heartbeat names; for a worker that names none, by the farm's naming (the claim instance ends in the presence instance) and then by a claim of the same login and role on the item the heartbeat reports. A relay row is never rewritten: its items are the hub's own dispatch record.
 
-The section prints its own freshness: `updated Ns ago` while polls answer. When a poll fails, or no answer has come for 15 seconds, the rows are greyed and the line reads `stale since HH:MM:SS, last poll failed` (or `no answer for Ns`), so old rows are never shown as if they were live. A hub that does not serve the route (404) leaves the rows to the status payload, as before.
+The section prints its own freshness: `updated Ns ago`, counted from the newest poll answer or agent-status frame, whichever came last. After 30 seconds without either, the line reads `ClankeR status last updated 3m ago; the rows show that moment`, and its hover says why the last poll failed. The rows are not dimmed and their ages stand still, because old news on the page says nothing about the workers. A hub that does not serve the route (404) leaves the rows to the status payload, as before.
 
 A heartbeat may carry three optional, display-only fields for this: `phase` (`idle`, `claiming`, `reviewing`, `delivering`, `working` for a scanner turn), `claim_instance` (the instance sent on lane claims) and a per-item `head_sha`. A worker that sends none of them is listed as before.
 
