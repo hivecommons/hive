@@ -2993,11 +2993,18 @@ pull requests, why not, and its batch size.
   serves ...`. `GET /api/config/governor` carries the same as
   `auto_merge.train_pull_request_live` (`state`, `text`).
 - **The Activity Monitor's merge train header** always names the mode:
-  `Merge queue · 7 PRs waiting to merge · 3 of 6 refreshing · 2 trains (2, 2)`
-  above the base's line, `Merge train · one at a time · 3 PRs · front #7` above
-  one train of pull requests that share files, or `Merge train · tested
-  together on a temporary branch · batch of 2 · testing #7 + #8` with a
-  **combined CI run** link to the train pull request, or, on a served base
+  `Merge queue · 7 PRs waiting to merge · 3 of 6 refreshing · 2 groups share
+  files (2, 2)` above the base's line with trains off — the groups are pull
+  requests that share files and merge one after another, and no combined
+  branch exists — or `2 trains (2, 2)` with them on
+  (hivecommons/hive#28786); `Merge queue · one at a time · 3 PRs · front #7`
+  above one group of pull requests that share files with trains off, or
+  `Merge train · one at a time · 3 PRs · front #7` with them on;
+  `Merge train · tested together on a temporary branch · batch of 2 · testing
+  #7 + #8` with a **combined CI run** link to the train pull request, which
+  is also drawn as a row of its own under the header, `Combined change
+  request #90 · testing #7 + #8`, so it can be found
+  (hivecommons/hive#28786); or, on a served base
   with no batch open, `Merge train · tested together on a temporary branch ·
   no batch under test now · 3 PRs · front #7`.
   The header ends in a small sparkline of the train's length over the last

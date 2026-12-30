@@ -1,0 +1,1 @@
+- The Activity Monitor's merge queue header no longer says "trains" when merge trains are off: the waiting groups that share files are called groups ("2 groups share files (4, 2)"), a row's place in line names the front it waits behind, and with trains on the combined change request is drawn as its own row under the header so it can be found (hivecommons/hive#28786).

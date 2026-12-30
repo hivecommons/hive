@@ -155,7 +155,9 @@ mapped at the display layer.
 | Builder | Reaches | Before | After | Held by |
 |---|---|---|---|---|
 | `stageTrackerPreparationHeaderHtml` (`tracker-preparation.js`) | train header chip | the retired name, *· 3 PRs · front: #45* | *Merge train · 3 PRs · front: #45* | `stage_tracker_preparation_visual.test.js` |
-| `stageTrackerMergeWaitingWords` (`tracker-preparation.js`) | the header chip above a base's line | *Merge train · one at a time · 7 PRs · front #45* | *Merge queue · 7 PRs waiting to merge · 3 of 6 refreshing · 2 trains (2, 2)* | `stage_tracker_merge_train_mode.test.js` |
+| `stageTrackerMergeWaitingWords` (`tracker-preparation.js`) | the header chip above a base's line | *Merge train · one at a time · 7 PRs · front #45* | *Merge queue · 7 PRs waiting to merge · 3 of 6 refreshing · 2 groups share files (2, 2)* with trains off, *… · 2 trains (2, 2)* with them on (hivecommons/hive#28786) | `stage_tracker_merge_train_mode.test.js` |
+| `stageTrackerMergeTrainLead` + `stageTrackerCombinedRowHtml` (`tracker-preparation.js`) | the header chip's lead word, and the combined change request under it | *Merge train · one at a time · 3 PRs · front #7* with trains off; the train pull request only a *combined CI run* link in the header | *Merge queue · one at a time · 3 PRs · front #7* with trains off — no word the header says contains "train" — and with trains on the combined change request drawn as a row of its own, *Combined change request #90 · testing #7 + #8* (hivecommons/hive#28786) | `stage_tracker_merge_train_mode.test.js` |
+| `stageTrackerSimpleLabel` / `stageTrackerQuietLabel` seat line (`tracker-row-simple.js`, `tracker-health.js`) | the hover of a row that holds a place in line | *2nd in its merge train.* | *2nd in the merge queue, behind #6.* — the place stays and names the front it waits behind (hivecommons/hive#28786) | `stage_tracker_work_mark.test.js`, `stage_tracker_simple_view.test.js` |
 | `stageTrackerPreparationPlace` | header/node help, off-page member lines | *Preparing* / *Waiting 2nd for preparation* / *Waiting for preparation · position not yet confirmed* | *merge train · 1st of 3 · refreshing on the new base* / *merge train · 3rd of 3* / *merge train · position not yet confirmed*, with the row's own place when it has one (*merge train · 3rd, position not yet confirmed*) | same |
 | `stageTrackerPreparationCommentHtml` | row comment | *… · preparing base* | *… · refreshing on the new base* | same |
 | `stageTrackerPreparationWord` / `stageTrackerPreparationChipHtml` (`tracker-queue.js`) | fallback badge, Merge queue popover | *Preparing base* / *Waiting for preparation behind #7* | *Merge train · refreshing on the new base* / *Merge train · waiting behind #7* | `TestStageTrackerPreparationRendering` |
@@ -365,7 +367,7 @@ The fact it no longer shows is a hover line:
 - *Draft.*
 - *The decision is deferred.*
 - *Waiting for a merge train slot.*
-- *2nd in its merge train.*
+- *2nd in the merge queue, behind #6.* (hivecommons/hive#28786)
 - else the fact as a sentence
 
 The *checking* hover adds:

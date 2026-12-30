@@ -46,11 +46,11 @@ const BATCH = { repo: 'acme/api', base_ref: 'v6', mode: 'batch', text: 'tested t
 test('a base the payload does not name, or names as one at a time, reads one at a time with its count and front', () => {
   const rest = '8 PRs · front #7';
   const unnamed = head([], rest);
-  assert.equal(unnamed.text, 'Merge train · one at a time · 8 PRs · front #7');
+  assert.equal(unnamed.text, 'Merge queue · one at a time · 8 PRs · front #7');
   assert.equal(unnamed.link, NO_LINK);
   assert.equal(unnamed.spark, EMPTY_SPARK);
   assert.equal(unnamed.key, 'acme/api|v6');
-  assert.equal(load([one()]).stageTrackerMergeTrainHead('ACME/api', 'v6', rest).text, 'Merge train · one at a time · 8 PRs · front #7');
+  assert.equal(load([one()]).stageTrackerMergeTrainHead('ACME/api', 'v6', rest).text, 'Merge queue · one at a time · 8 PRs · front #7');
 });
 
 test('a batch under test names its members and links the train pull request, and only for its own base', () => {
@@ -58,7 +58,7 @@ test('a batch under test names its members and links the train pull request, and
   const batch = app.stageTrackerMergeTrainHead('acme/api', 'v6', '8 PRs · front #7');
   assert.equal(batch.text, 'Merge train · tested together on a temporary branch · batch of 2 · testing #7 + #8');
   assert.match(batch.link, /<a class="ham-train-link" href="https:\/\/github\.com\/acme\/api\/pull\/90"[^>]*>combined CI run<\/a>/);
-  assert.equal(app.stageTrackerMergeTrainHead('acme/api', 'v5', '2 PRs · front #3').text, 'Merge train · one at a time · 2 PRs · front #3');
+  assert.equal(app.stageTrackerMergeTrainHead('acme/api', 'v5', '2 PRs · front #3').text, 'Merge queue · one at a time · 2 PRs · front #3');
 });
 
 test('a base served by train pull requests with no batch open says so and keeps its count; a link that is not https is not drawn', () => {
@@ -71,7 +71,7 @@ test('a base served by train pull requests with no batch open says so and keeps 
 test('the header draws the length sparkline in a fixed-size box with the trend as a word; the box has no hover of its own', () => {
   drawn.length = 0;
   const h = head([one({ history: HISTORY })], '7 PRs · front #7');
-  assert.equal(h.text, 'Merge train · one at a time · 7 PRs · front #7');
+  assert.equal(h.text, 'Merge queue · one at a time · 7 PRs · front #7');
   assert.equal(drawn.length, 1);
   assert.deepEqual(drawn[0].values, [2, 2, 11, 5, 7], 'steps with no sample are not drawn as zero');
   assert.equal(drawn[0].el, null);
@@ -100,13 +100,13 @@ test('the box is the same two spans with no history, with only empty steps, and 
 test('the pill is a button that owns the popover, labelled with the mode, the size, the shared files and the length; the batch link sits outside it', () => {
   const app = load([one({ history: HISTORY, overlap: OVERLAP })]);
   const h = app.stageTrackerMergeTrainHead('acme/api', 'v6', '8 PRs · front #7');
-  assert.equal(h.label, 'Merge train, one at a time, 8 pull requests, 2 files changed by more than one pull request, Merge queue length over 24h: now 7, min 2, max 11, rising');
+  assert.equal(h.label, 'Merge queue, one at a time, 8 pull requests, 2 files changed by more than one pull request, Merge queue length over 24h: now 7, min 2, max 11, rising');
   const pill = app.stageTrackerMergeTrainPillHtml(h, '<svg class="icon"></svg>');
-  assert.match(pill, /^<button type="button" class="ham-train-chip ham-train-pop-trigger" data-ham-train-pop="acme\/api\|v6" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-label="Merge train, one at a time, 8 pull requests, 2 files changed by more than one pull request, [^"]*">/);
-  assert.match(pill, /<svg class="icon"><\/svg> Merge train · one at a time · 8 PRs · front #7<span class="ham-train-spark"/);
+  assert.match(pill, /^<button type="button" class="ham-train-chip ham-train-pop-trigger" data-ham-train-pop="acme\/api\|v6" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-label="Merge queue, one at a time, 8 pull requests, 2 files changed by more than one pull request, [^"]*">/);
+  assert.match(pill, /<svg class="icon"><\/svg> Merge queue · one at a time · 8 PRs · front #7<span class="ham-train-spark"/);
   assert.match(pill, /<\/button>$/);
   // Without the overlap list the label is the header's own words.
-  assert.equal(head([one()], '8 PRs · front #7').label, 'Merge train, one at a time, 8 PRs, front #7');
+  assert.equal(head([one()], '8 PRs · front #7').label, 'Merge queue, one at a time, 8 PRs, front #7');
   const batch = load([BATCH]);
   const batchPill = batch.stageTrackerMergeTrainPillHtml(batch.stageTrackerMergeTrainHead('acme/api', 'v6', NO_LINK), NO_LINK);
   assert.match(batchPill, /<\/button> <a class="ham-train-link"/, 'a link cannot sit inside a button');
@@ -115,7 +115,7 @@ test('the pill is a button that owns the popover, labelled with the mode, the si
 test('the popover leads with the length summary and lists each shared file on its own line with its pull requests, escaped', () => {
   const html = load().stageTrackerMergeTrainPopHtml(one({ history: HISTORY, overlap: OVERLAP }));
   assert.match(html, /^<div class="ham-train-pop" role="dialog" aria-label="[^"]+" tabindex="-1">/);
-  assert.match(html, /<div class="ham-train-pop-length">Merge queue length over 24h: now 7, min 2, max 11, rising · 12 merged in acme\/api in that time<\/div><div class="ham-train-pop-head">Files changed by more than one PR in this train \(2\)<\/div>/);
+  assert.match(html, /<div class="ham-train-pop-length">Merge queue length over 24h: now 7, min 2, max 11, rising · 12 merged in acme\/api in that time<\/div><div class="ham-train-pop-head">Files changed by more than one PR in this group \(2\)<\/div>/);
   const rows = html.match(/<li>.*?<\/li>/g);
   assert.deepEqual(rows, [
     '<li><code class="ham-train-pop-path">src/pkg/dashboard/stage_tracker_consistency.go</code><span class="ham-train-pop-prs">#27606 #27637 #27640</span></li>',
@@ -127,13 +127,13 @@ test('the popover leads with the length summary and lists each shared file on it
 test('the popover says when nothing is shared, caps a long list with "and N more", names unread file lists, and does not claim "none" without data', () => {
   const app = load();
   const none = app.stageTrackerMergeTrainPopHtml(one({ overlap: { members: 3, total: 0, files: [] } }));
-  assert.match(none, /Files changed by more than one PR in this train \(0\)<\/div><div class="ham-train-pop-none">These pull requests share no files\.<\/div>/);
+  assert.match(none, /Files changed by more than one PR in this group \(0\)<\/div><div class="ham-train-pop-none">These pull requests share no files\.<\/div>/);
   assert.doesNotMatch(none, /<ul|ham-train-pop-length/);
   const CAP = 30;
   const many = Array.from({ length: CAP + 5 }, (_, i) => ({ path: 'src/f' + i + '.go', prs: [1, 2] }));
   const long = app.stageTrackerMergeTrainPopHtml(one({ overlap: { members: 4, unread: [{ pr: 9, why: 'GitHub answered <404>' }], total: CAP + 12, files: many } }));
   assert.equal((long.match(/<li>/g) || []).length, CAP);
-  assert.match(long, /in this train \(42 known\)/);
+  assert.match(long, /in this group \(42 known\)/);
   assert.match(long, /<div class="ham-train-pop-more">and 12 more<\/div>/);
   assert.match(long, /Files of #9 not known: GitHub answered &lt;404&gt;\./);
   // An unread member never lets the popover say that nothing is shared.
@@ -169,19 +169,19 @@ const WAITING = { prs: 7, refreshing: [2, 5, 6], slots: 6, alone: [5, 6, 7], tra
 test('the line header counts what waits, what refreshes and the real trains; only a train of shared files is called one', () => {
   const app = load([one({ waiting: WAITING, history: HISTORY, overlap: OVERLAP, trains: [{ id: 'v6#3', overlap: { members: 2, prs: [3, 4], total: 1, files: [] } }] })]);
   const h = app.stageTrackerMergeTrainHead('acme/api', 'v6', '5 PRs · #2 re-checked before it merges · next #5');
-  assert.equal(h.text, 'Merge queue · 7 PRs waiting to merge · 3 of 6 refreshing · 2 trains (2, 2)');
-  assert.equal(h.label, 'Merge queue, 7 PRs waiting to merge, 3 of 6 refreshing, 2 trains (2, 2), ' + HISTORY.alt);
-  assert.equal(app.stageTrackerMergeTrainHead('acme/api', 'v6', '2 PRs · front #3', 'v6#3').text, 'Merge train · one at a time · 2 PRs · front #3');
+  assert.equal(h.text, 'Merge queue · 7 PRs waiting to merge · 3 of 6 refreshing · 2 groups share files (2, 2)');
+  assert.equal(h.label, 'Merge queue, 7 PRs waiting to merge, 3 of 6 refreshing, 2 groups share files (2, 2), ' + HISTORY.alt);
+  assert.equal(app.stageTrackerMergeTrainHead('acme/api', 'v6', '2 PRs · front #3', 'v6#3').text, 'Merge queue · one at a time · 2 PRs · front #3');
   const words = w => head([one({ waiting: Object.assign({}, WAITING, w) })]).text;
-  assert.equal(words({ trains: [], refreshing: [], slots: 0 }), 'Merge queue · 7 PRs waiting to merge · 0 refreshing · no trains');
-  assert.equal(words({ trains: [WAITING.trains[0]], unread: [{ pr: 9, why: 'x' }] }), 'Merge queue · 7 PRs waiting to merge · 3 of 6 refreshing · 1 train known (2)');
+  assert.equal(words({ trains: [], refreshing: [], slots: 0 }), 'Merge queue · 7 PRs waiting to merge · 0 refreshing · no groups share files');
+  assert.equal(words({ trains: [WAITING.trains[0]], unread: [{ pr: 9, why: 'x' }] }), 'Merge queue · 7 PRs waiting to merge · 3 of 6 refreshing · 1 group shares files known (2)');
 });
 
 test('the line hover lists the shared files under each train and the independent pull requests apart', () => {
   const html = load().stageTrackerMergeTrainPopHtml(one({ waiting: Object.assign({}, WAITING, { unread: [{ pr: 9, why: 'GitHub answered <404>' }] }), overlap: OVERLAP }));
   const text = html.replace(/<[^>]+>/g, '|').replace(/\|+/g, '|');
-  assert.equal(text, '|Refreshing on the new base now: #2 #5 #6|Train of 2: #2 #1 · 4 shared files|src/a.go|#1 #2|and 3 more|Train of 2: #3 #4 · 1 shared file|src/c.go|#3 #4|'
-    + 'In no train, no shared files (3)|#5 #6 #7|Files of #9 not known: GitHub answered &lt;404&gt;.|');
+  assert.equal(text, '|Refreshing on the new base now: #2 #5 #6|Group of 2: #2 #1 · 4 shared files|src/a.go|#1 #2|and 3 more|Group of 2: #3 #4 · 1 shared file|src/c.go|#3 #4|'
+    + 'In no group, no shared files (3)|#5 #6 #7|Files of #9 not known: GitHub answered &lt;404&gt;.|');
 });
 
 test('a batch under test is described as one, with its members, on the line and not on a train it takes nobody from', () => {
@@ -193,9 +193,45 @@ test('a batch under test is described as one, with its members, on the line and 
   const found = app.stageTrackerMergeTrainByKey(line.key);
   assert.match(app.stageTrackerMergeTrainPopHtml(found.m, found.train), /Tested together now: #7 #8</);
   const other = app.stageTrackerMergeTrainHead('acme/api', 'v6', '2 PRs · front #3', 'v6#3');
-  assert.equal(other.text, 'Merge train · one at a time · 2 PRs · front #3');
+  assert.equal(other.text, 'Merge queue · one at a time · 2 PRs · front #3');
   assert.equal(other.link, NO_LINK);
   assert.match(app.stageTrackerMergeTrainHead('acme/api', 'v6', '2 PRs · front #7', 'v6#7').text, /testing #7 \+ #8$/);
+});
+
+// hivecommons/hive#28786: with merge trains off, no word the header says may
+// contain "train" — the groups are groups of pull requests that share files,
+// and no combined branch exists to look for. The words checked are the ones a
+// reader sees or hears: the header's text, its label, and its popover's text
+// (markup stripped, so a class name like ham-train-chip is not "a word").
+test('with trains off, no word of the header or its popover contains "train"', () => {
+  const m = one({ waiting: WAITING, history: HISTORY, overlap: OVERLAP, trains: [{ id: 'v6#3', overlap: { members: 2, prs: [3, 4], total: 1, files: [] } }] });
+  const app = load([m]);
+  const line = app.stageTrackerMergeTrainHead('acme/api', 'v6', '5 PRs · front #2');
+  const group = app.stageTrackerMergeTrainHead('acme/api', 'v6', '2 PRs · front #3', 'v6#3');
+  const byKey = app.stageTrackerMergeTrainByKey(group.key);
+  const plain = html => String(html).replace(/<[^>]+>/g, ' ');
+  for (const words of [line.text, line.label, group.text, group.label,
+    plain(app.stageTrackerMergeTrainPillHtml(line, '<svg class="icon"></svg>')),
+    plain(app.stageTrackerMergeTrainPopHtml(m)),
+    plain(app.stageTrackerMergeTrainPopHtml(byKey.m, byKey.train)),
+    plain(app.stageTrackerMergeTrainSparkHtml(m))]) {
+    assert.doesNotMatch(words, /train/i, JSON.stringify(words));
+  }
+});
+
+// hivecommons/hive#28786: with trains on and a batch under test, the combined
+// change request is a row of its own under the header, linked and naming the
+// members it is testing — not only the header's "combined CI run" link.
+test('with trains on and a train open, the combined change request is drawn as its own row', () => {
+  const app = load([BATCH]);
+  const row = app.stageTrackerCombinedRowHtml(BATCH);
+  assert.match(row, /^<div class="ham-train-head ham-train-combined" role="row">/);
+  assert.match(row, /href="https:\/\/github\.com\/acme\/api\/pull\/90"/);
+  assert.equal((row.match(/<a class="ham-train-link"[^>]*>Combined change request #90 · testing #7 \+ #8<\/a>/) || []).length, 1);
+  assert.equal(app.stageTrackerCombinedRowHtml(one()), NO_LINK, 'trains off draws no combined row');
+  assert.equal(app.stageTrackerCombinedRowHtml(Object.assign({}, BATCH, { url: 'javascript:alert(1)' })), NO_LINK, 'a link that is not https is not drawn');
+  const waiting = Object.assign({}, BATCH, { mode: 'batch-waiting', train_pr: 0 });
+  assert.equal(app.stageTrackerCombinedRowHtml(waiting), NO_LINK, 'no batch under test draws no combined row');
 });
 
 // The popover is fixed to the viewport and appended to the body, so it
