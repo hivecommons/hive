@@ -166,6 +166,24 @@ func TestRestoreLeavesNoStagingDirectory(t *testing.T) {
 	})
 }
 
+// TestRestoreSweepsStaleStaging: a killed restore leaves its decrypted staging
+// tree behind; the next restore (even a refused one) must remove it.
+func TestRestoreSweepsStaleStaging(t *testing.T) {
+	sealed, _ := sealedBackupOf(t, "hive-abc123")
+	dest := t.TempDir()
+	stale := filepath.Join(dest, restoreStagingPrefix+"stranded")
+	mustWrite(t, filepath.Join(stale, "spoke", "gh-app-key.pem"), "SECRET")
+	mustWrite(t, filepath.Join(dest, hiveIDFile), "hive-someone-else")
+
+	if _, err := Restore(testKey(), sealed, RestoreOptions{DataDir: dest}, testLogger()); err == nil {
+		t.Fatal("expected a refusal")
+	}
+	assertNoStaging(t, dest)
+	if got := mustRead(t, filepath.Join(dest, hiveIDFile)); got != "hive-someone-else" {
+		t.Errorf("hive-id = %q, want it untouched", got)
+	}
+}
+
 func assertNoStaging(t *testing.T, dest string) {
 	t.Helper()
 	entries, err := os.ReadDir(dest)
