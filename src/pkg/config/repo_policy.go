@@ -166,15 +166,20 @@ func (c *Config) RepoPolicyFor(repo string) (RepoPolicy, bool) {
 }
 
 func (c *Config) EffectiveACMMLevelForRepo(repo string) int {
-	hive := c.ACMMLevelOrZero()
-	if hive <= 0 {
+	return c.EffectiveACMMLevelForRepoAtLevel(repo, c.ACMMLevelOrZero())
+}
+
+// EffectiveACMMLevelForRepoAtLevel is EffectiveACMMLevelForRepo for a caller
+// that holds the live hive level (the agent manager's) rather than the
+// configured one. The hive level stays the ceiling; a repo's own
+// acmm_level can only lower it. Every per-repo gate resolves its level here
+// so they cannot disagree (#28676).
+func (c *Config) EffectiveACMMLevelForRepoAtLevel(repo string, hive int) int {
+	if hive <= 0 || c == nil {
 		return hive
 	}
-	if rp, ok := c.RepoPolicyFor(repo); ok && rp.ACMMLevel != nil {
-		if *rp.ACMMLevel < hive {
-			return *rp.ACMMLevel
-		}
-		return hive
+	if rp, ok := c.RepoPolicyFor(repo); ok && rp.ACMMLevel != nil && *rp.ACMMLevel < hive {
+		return *rp.ACMMLevel
 	}
 	return hive
 }
@@ -420,7 +425,7 @@ func (c *Config) SelfAuthorizationHoldEnabledForRepoAtLevel(repo string, acmmLev
 	if rp, ok := c.RepoPolicyFor(repo); ok && rp.SelfAuthorizationHold != nil {
 		return *rp.SelfAuthorizationHold
 	}
-	return c.GitHubSelfAuthorizationHoldEnabledAtLevel(acmmLevel)
+	return c.GitHubSelfAuthorizationHoldEnabledAtLevel(c.EffectiveACMMLevelForRepoAtLevel(repo, acmmLevel))
 }
 
 // SetSelfAuthorizationHoldForRepoAndSave records, clears, and persists one
@@ -959,7 +964,7 @@ func (c *Config) SetLabelDrivenForRepos(values map[string]*LabelDrivenRepoSettin
 // override. At L6, an unset repo override means enabled so hives keep their
 // prior autonomous behavior until an owner switches a repo off.
 func (c *Config) RepoAutoMergeEnabled(repo string) bool {
-	if c == nil || c.ACMMLevelOrZero() < SelfMergeMinACMMLevel {
+	if c == nil || c.EffectiveACMMLevelForRepo(repo) < SelfMergeMinACMMLevel {
 		return false
 	}
 	rp, ok := c.RepoPolicyFor(repo)
@@ -983,7 +988,7 @@ func (c *Config) RepoAutoMergeEnabled(repo string) bool {
 // below L6 RepoAutoMergeEnabled is false for every repo, but those hives
 // are not staged, so this is narrower than !RepoAutoMergeEnabled.
 func (c *Config) RepoAutoMergeSwitchedOff(repo string) bool {
-	if c == nil || c.ACMMLevelOrZero() < SelfMergeMinACMMLevel {
+	if c == nil || c.EffectiveACMMLevelForRepo(repo) < SelfMergeMinACMMLevel {
 		return false
 	}
 	rp, ok := c.RepoPolicyFor(repo)
