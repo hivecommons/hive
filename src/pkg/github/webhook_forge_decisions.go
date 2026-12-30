@@ -48,7 +48,7 @@ func (c *Client) webhookClosedByPerson(event string, p webhookEventPayload) *Web
 		}
 		number, isPR = p.PullRequest.Number, true
 		if p.PullRequest.ClosedAt != nil {
-			at = p.PullRequest.ClosedAt.Time
+			at = *p.PullRequest.ClosedAt
 		}
 	case "issues":
 		if p.Action != "closed" || p.Issue == nil || p.Issue.PullRequest != nil || p.Issue.Number <= 0 {
@@ -56,7 +56,7 @@ func (c *Client) webhookClosedByPerson(event string, p webhookEventPayload) *Web
 		}
 		number = p.Issue.Number
 		if p.Issue.ClosedAt != nil {
-			at = p.Issue.ClosedAt.Time
+			at = *p.Issue.ClosedAt
 		}
 	default:
 		return nil
