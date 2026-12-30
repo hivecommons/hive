@@ -62,7 +62,7 @@ github.com/hivecommons/hive/pkg/acmmadvisor
 # (hivecommons/hive#23935).
 github.com/hivecommons/hive/pkg/actortrail
 # adjudication: the recommendation route (POST /api/contribute/role-work/
-# adjudication) checks an adjudicator's approve against the facts through the
+# recommendation) checks an adjudicator's approve against the facts through the
 # same fail-closed record check every reader of the record consumes; a leaf
 # importing only the standard library (hivecommons/hive#28793, #28737).
 github.com/hivecommons/hive/pkg/adjudication

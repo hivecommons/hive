@@ -33,7 +33,9 @@ merges nothing.
 | `requested`, `refusals` | Set when the hive stored `needs-owner` in place of an approval. Each refusal has a `fact` and a sentence. |
 
 The newest record on an item wins. Records are kept with the adjudication
-rulings in the hive's data directory, so a restart or an upgrade keeps them.
+rulings in the hive's data directory, so a restart or an upgrade keeps them —
+at most 500 records: past that many the oldest is dropped, so a recommendation
+on an item nobody touches can age out.
 
 A record is void as soon as the commit changes (for an issue, its text), or the
 item stops asking. A void record is not shown.
@@ -79,8 +81,9 @@ for it.
 
 The board checks a stored approval again each time it is built, with what it
 already knows: the review, a person's request for changes, red or re-running
-checks, and the level. A check that turns red later makes the row show
-`needs-owner` until it is green again.
+checks, the person-merge rule (a breaking-change title or merge label that
+arrived after the record was stored), and the level. A check that turns red
+later makes the row show `needs-owner` until it is green again.
 
 On a forge without a reader for these facts every approval is refused. Only
 GitHub has one today (`forge.ChangeFactsReader` in `src/pkg/forge`).

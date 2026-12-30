@@ -23,10 +23,11 @@ import (
 // The adjudicator's recommendation on an item that asks a person
 // (hivecommons/hive#28737, #28793, part of #28692).
 //
-// The Flow card's "Your turn" section shows, beside every item that asks a
-// person, what the adjudicator recommends, and lets a person approve the
-// recommended ones together. pkg/adjudication holds the record and the check;
-// this file keeps the record, reads the facts and serves the route.
+// The stage tracker's row shows, beside every item that asks a person, what
+// the adjudicator recommends. pkg/adjudication holds the record and the check;
+// this file keeps the record, reads the facts and serves the route. Acting on
+// the recommended items together is the Flow card's later work (#28692); no
+// frontend does it at head.
 //
 // The record is written through one route, POST
 // /api/contribute/role-work/recommendation, by a caller whose verified login
@@ -275,6 +276,24 @@ func (s *Server) recommendationLevel(f *adjudication.Facts, repo string) {
 	}
 }
 
+// recommendationPersonMerges is why a person must merge the change, "" when
+// they need not, read from whatever title and labels the caller holds: the
+// change's at record time, the board row's at read time, because a label or a
+// title marker can arrive without a new head revision.
+func recommendationPersonMerges(cfg *config.Config, title string, labels []string) string {
+	if cfg == nil {
+		return ""
+	}
+	held, why := cfg.AutoMerge.HumanMergeRule().RequiresHumanMerge(title, labels)
+	if !held {
+		return ""
+	}
+	if label, ok := strings.CutPrefix(why, "label:"); ok {
+		return "it carries the label " + label
+	}
+	return "its title marks a breaking change"
+}
+
 // recommendationFacts reads everything the check needs about an item. A read
 // that fails leaves its part unset, which refuses an approval. What the row
 // itself flags — a sentinel alert, a red-team item, a protected path, an
@@ -309,14 +328,7 @@ func (s *Server) recommendationFacts(ctx context.Context, rec adjudication.Recor
 		f.Review = recommendationReviewFacts(a)
 	}
 	f.ChangesRequestedBy = row.ChangesRequestedBy
-	if cfg != nil {
-		if held, why := cfg.AutoMerge.HumanMergeRule().RequiresHumanMerge(change.Title, change.Labels); held {
-			f.PersonMerges = "its title marks a breaking change"
-			if label, ok := strings.CutPrefix(why, "label:"); ok {
-				f.PersonMerges = "it carries the label " + label
-			}
-		}
-	}
+	f.PersonMerges = recommendationPersonMerges(cfg, change.Title, change.Labels)
 	return f
 }
 
@@ -449,13 +461,18 @@ func recommendationRevision(it StageTrackerItem) string {
 
 // recommendationRowFacts is the part of the check a board row can answer
 // again. What cannot change on one revision (its commits, files and author)
-// was settled when the record arrived.
+// was settled when the record arrived; what can change without one — a
+// person's request for changes, the checks, the review, and the person-merge
+// rule, whose label or title marker arrives without a new head — is read
+// again here. Open stays true because a closed item has no row to recheck:
+// the build drops closed issues and pull requests before this runs.
 func (s *Server) recommendationRowFacts(rec adjudication.Record, it StageTrackerItem) adjudication.Facts {
 	f := adjudication.Facts{
 		Type: rec.Type, Open: true, Revision: rec.Revision, ChecksRead: true, CommitsRead: true, PathsRead: true,
 		ChangesRequestedBy: it.ChangesRequestedBy,
 		Checks:             []adjudication.CheckResult{{State: adjudication.CheckPassed}},
 	}
+	f.PersonMerges = recommendationPersonMerges(s.laneConfig(), it.Title, it.Labels)
 	s.recommendationLevel(&f, rec.Repo)
 	if it.headReview != nil {
 		f.Review = *it.headReview
