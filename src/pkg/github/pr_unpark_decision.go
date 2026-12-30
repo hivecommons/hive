@@ -647,8 +647,16 @@ func parsePRDecisionHeadMarker(reply, liveHead string) (prDecisionMode, bool) {
 // the change-request store. If that record is missing for the live head
 // (lost data dir, a crash between record and persist, an older build that
 // recorded a different head) the decision is re-recorded from the thread,
-// silently, and the stage re-applied. A decision answered for an older head
-// is left alone: the author already pushed past it.
+// silently, and the stage re-applied. A clanker's PR the hive did not adopt
+// is re-recorded with the same routing the live path gives it
+// (tryUnparkPullRequest): the instruction is the contributor's hive's to
+// push, so the stage fact carries neither self-authorship nor an adoption.
+// Without that, the marker-carrying reply the live path posts
+// (renderPRDecisionToContributorHiveReply) kept the command answered while
+// the record that routes the fix was never rebuilt, and the maintainer's
+// instruction was silently lost with the park labels already lifted. A
+// decision answered for an older head is left alone: the author already
+// pushed past it.
 func (c *Client) reconcileAnsweredPRDecision(ctx context.Context, displayRepo, owner, repo string, number int, comments []*gh.IssueComment, opts IssueUnparkSweepOptions) (bool, error) {
 	if opts.HumanChangeRequests == nil || opts.TrustedMerger == nil {
 		return false, nil
@@ -714,7 +722,12 @@ func (c *Client) reconcileAnsweredPRDecision(ctx context.Context, displayRepo, o
 	}
 	selfAuthored := c.isHiveAccount(pr.GetUser()) || labelPresent(issueLabelNames(pr.Labels), authorkind.Hive.Label())
 	adopted := !selfAuthored && c.commentDecisionAdopted(ctx, owner, repo, number, head, pr)
-	if !selfAuthored && !adopted {
+	// The author's own hive takes the direction, exactly as the live path
+	// records it: a clanker's PR the hive did not adopt is re-recorded too,
+	// with the ToContributor semantics (no self-authorship, no adoption in
+	// the stage fact), so the instruction reaches the contributor's hive.
+	clanker := !selfAuthored && !adopted && c.prOpenedByClanker(issueLabelNames(pr.Labels), safeGetLogin(pr.GetUser()))
+	if !selfAuthored && !adopted && !clanker {
 		return false, nil
 	}
 	actor := safeGetLogin(decision.GetUser())
