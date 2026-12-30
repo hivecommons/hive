@@ -456,7 +456,8 @@
     }
     /* The governor's cadence of a Clanker-run role (hivecommons/hive#26195):
        its own line under the row, like the Drain mode marker. */
-    .oc-nav-item.has-role-cadence {
+    .oc-nav-item.has-role-cadence,
+    .oc-nav-item:has(> .oc-nav-clanker-state) {
       flex-wrap: wrap;
     }
     .oc-nav-role-cadence {
@@ -469,6 +470,8 @@
       color: var(--muted);
       font-size: var(--fs-2xs);
     }
+    /* What the row's workers are doing comes before when they next run. */
+    .oc-nav-clanker-state { order: 97; }
     .oc-nav-role-cadence.rc-paused,
     .oc-nav-role-cadence.rc-invalid {
       color: var(--yellow);

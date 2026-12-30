@@ -48,7 +48,8 @@
 # if nothing below reports back. When the hive gave a turn_id this script also
 # reports the turn's start and its end, with the issues filed, to
 #   POST /api/contribute/role-turn
-# so the dashboard shows the last turn. Reports are best effort: a failed
+# so the dashboard shows the turn while it runs, under this host's name, and
+# the last one after it. Reports are best effort: a failed
 # report never changes the exit code. A hive older than these fields returns
 # no turn_id and no governor refusal, and this script then behaves exactly as
 # it did before: every scheduled run that is not drained runs a turn.
@@ -89,8 +90,9 @@ report_turn() {
   local hdr="$CFG/role-turn-header.txt" body code
   body="$(python3 -c 'import json,sys
 print(json.dumps({"role":sys.argv[1],"turn_id":sys.argv[2],"phase":sys.argv[3],"status":sys.argv[4],
-  "issues_filed":int(sys.argv[5]),"issues_verified":int(sys.argv[6])}))' \
-    "$ROLE" "$TURN_ID" "$1" "${2:-}" "$FILED_COUNT" "$VERIFIED_COUNT" 2>/dev/null)" || return 0
+  "issues_filed":int(sys.argv[5]),"issues_verified":int(sys.argv[6]),
+  "instance":sys.argv[7]}))' \
+    "$ROLE" "$TURN_ID" "$1" "${2:-}" "$FILED_COUNT" "$VERIFIED_COUNT" "${HOSTNAME:-}" 2>/dev/null)" || return 0
   printf 'Authorization: Bearer %s\n' "$(cat "$GATE_TOKEN_FILE")" > "$hdr" 2>/dev/null || return 0
   chmod 600 "$hdr"
   code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time "$TURN_REPORT_TIMEOUT_S" \
