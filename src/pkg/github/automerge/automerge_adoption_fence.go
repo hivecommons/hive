@@ -154,9 +154,10 @@ func (c *Engine) carriedFenceDropped(ctx context.Context, displayRepo, owner, re
 
 // carriedFenceStillApplies re-runs the contributor lane's check for reason
 // against files. workflow-path holds while any changed file, or a renamed
-// file's previous path, is under the workflow / action directories;
-// tests-removed holds while the diff still trips the tests-removed fence.
-// An unknown reason always applies.
+// file's previous path, matches contributorLaneWorkflowPaths — the workflow
+// and action directories, the boundary guard's rule files, or the pinned
+// golden testdata trees (#28724); tests-removed holds while the diff still
+// trips the tests-removed fence. An unknown reason always applies.
 func carriedFenceStillApplies(reason string, files []intent.ChangedFile) bool {
 	switch reason {
 	case contributorLaneReasonWorkflowPath:

@@ -1575,7 +1575,11 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
    A PR carrying `hold`, `do-not-merge` or `do-not-merge/hold` is never
    adopted (a human parked it; one log line, the stage stays 072).
    A PR whose diff trips the contributor lane's diff fences — it touches
-   `.github/workflows/` or `.github/actions/`
+   `.github/workflows/` or `.github/actions/`, the boundary guard's rule
+   files (`.github/workflow-boundary.json`,
+   `.github/scripts/workflow-boundary.py` and its two tests), or the
+   pinned golden files under
+   `src/pkg/workflowmodel/{conformance,hivedefault}/testdata/**`
    (`contributor-lane:workflow-path`), deletes a test file, or guts tests
    (`contributor-lane:tests-removed`) — IS adopted: adoption is not a
    merge. Refusing it (hivecommons/hive#12850) left exactly the PR the
@@ -1615,7 +1619,11 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
      ([#19537](https://github.com/hivecommons/hive/issues/19537)):
      `workflow-path` holds only while a changed file (or a renamed file's
      previous path) is under `.github/workflows/` or `.github/actions/`,
-     and `tests-removed` only while the diff still trips the tests-removed
+     is a boundary-guard rule file (`.github/workflow-boundary.json`,
+     `.github/scripts/workflow-boundary.py` or one of its two tests), or
+     is a pinned golden file under
+     `src/pkg/workflowmodel/{conformance,hivedefault}/testdata/**`, and
+     `tests-removed` only while the diff still trips the tests-removed
      check. A reason the head no longer trips is dropped for that head
      (logged once per head as `carried diff fence dropped`) and the PR
      goes through the other gates; a later head that trips it again is
