@@ -226,7 +226,7 @@
       for (const it of d.items) if (stageTrackerItemKey(it) === key) return it;
       for (const it of d.items) {
         for (const li of (Array.isArray(it.linked_issues) ? it.linked_issues : [])) {
-          const issue = { repo: it.repo, number: li.number, kind: 'issue', title: li.title || '', url: li.url || '', state: li.state || '' };
+          const issue = { repo: it.repo, number: li.number, kind: 'issue', title: li.title || '', url: li.url || '', state: li.state || '', private: !!li.private };
           if (stageTrackerItemKey(issue) === key) return issue;
         }
         for (const lp of (Array.isArray(it.linked_prs) ? it.linked_prs : [])) {
@@ -239,7 +239,7 @@
     // Linked issues in a PR-only view still have their own exact target.
     function stageTrackerLinkedIssueToolsHtml(item) {
       return (Array.isArray(item.linked_issues) ? item.linked_issues : []).filter(li => li && Number(li.number) > 0 && li.state === 'open').map(li => {
-        const issue = { repo: item.repo, number: li.number, kind: 'issue' };
+        const issue = { repo: item.repo, number: li.number, kind: 'issue', private: !!li.private };
         const ref = stageTrackerRefOf(issue);
         return `<span class="ham-badge" data-ham-sub-key="${esc(stageTrackerItemKey(issue))}">Issue #${Number(li.number)} <button type="button" class="ham-kebab" aria-label="Actions for ${esc(ref)}" aria-haspopup="menu" data-action="hamRowMenu" data-arg-types="e,t" data-stop="1" data-prevent="1">⋯</button></span>`;
       }).join('');

@@ -1432,7 +1432,19 @@ func (s *Server) encodeStageTracker(status *StatusPayload, now time.Time, ttl ti
 	// leave a private repository's title and text out.
 	public := s.publicRepos()
 	for i := range resp.Items {
-		resp.Items[i].Private = !public.allows(resp.Items[i].Repo)
+		private := !public.allows(resp.Items[i].Repo)
+		resp.Items[i].Private = private
+		// The nested entries carry the same flag: a linked issue lives in
+		// the PR's repository and a covering PR is resolved against its
+		// issue's, and both are rows a menu acts on, so "Report this row"
+		// on a sub-row leaves a private repository's text out exactly as
+		// the top-level row's does (hivecommons/hive#28749).
+		for j := range resp.Items[i].LinkedPRs {
+			resp.Items[i].LinkedPRs[j].Private = private
+		}
+		for j := range resp.Items[i].LinkedIssues {
+			resp.Items[i].LinkedIssues[j].Private = private
+		}
 	}
 	s.saveStageTrackerBoard(&resp, now)
 	resp.CacheTTLSeconds = int64(ttl / time.Second)

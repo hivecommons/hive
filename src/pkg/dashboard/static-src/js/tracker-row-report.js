@@ -9,7 +9,8 @@
        form sends nothing. A private repository's title and text stay out
        unless the person puts them in (the payload's per-item `private`
        flag, stamped server-side from the same public set the hub activity
-       digest trusts). */
+       digest trusts — on a nested sub-row too, whose linked entry carries
+       the same flag). */
     // Pure: the menu entry, however the menu's list was made — the server's
     // short list (simple.surface.menu) names decisions only, and a report is
     // not one, so it is appended after that list the way Copy link is
@@ -83,10 +84,13 @@
       if (!item || typeof openFeedbackModal !== 'function') return;
       const ctx = typeof stageTrackerActionCtx === 'function' ? stageTrackerActionCtx(item.repo) : {};
       // Which actions the row's ⋯ menu offered, as that menu builds them:
-      // the row's own list with Copy link first, exactly the list the entry
-      // was picked from.
+      // the row's own list, the phone sheet's extras folded in on the phone
+      // tier, Copy link first — exactly the list the entry was picked from.
       const build = typeof stageTrackerRowMenu === 'function' ? stageTrackerRowMenu : (typeof stageTrackerRowActions === 'function' ? stageTrackerRowActions : null);
       let actions = build ? build(item, ctx) : [];
+      if (typeof stageTrackerPhoneMenuExtras === 'function' && typeof stageTrackerPhoneLayout === 'function' && stageTrackerPhoneLayout()) {
+        actions = stageTrackerPhoneMenuExtras(item, ctx, actions);
+      }
       if (typeof stageTrackerMenuCopyFirst === 'function') actions = stageTrackerMenuCopyFirst(item, actions);
       if (typeof stageTrackerMenuReportLast === 'function') actions = stageTrackerMenuReportLast(item, actions);
       const facts = stageTrackerRowReportFacts(item, actions);

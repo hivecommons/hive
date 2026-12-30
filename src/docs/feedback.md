@@ -1,6 +1,6 @@
 # Dashboard feedback
 
-The spoke dashboard has a **Feedback** button in the avatar menu, a top-bar 🐛 button, and a **Report an Issue** item in the left sidebar. Use it to report a bug or request a feature. Each submission opens a **prefilled GitHub issue** in `hivecommons/hive` (or `hivecommons/docs` when you choose **Documentation**) in a new browser tab, which **you submit on GitHub as yourself**; the hive stores the full diagnostic bundle separately and links it from the issue.
+The spoke dashboard has a **Feedback** button in the avatar menu, a top-bar 🐛 button, a **Report an Issue** item in the left sidebar, and a **Report this row…** entry at the end of every activity-monitor row's ⋯ menu (which opens the same form with that row's facts filled in — see [activity-monitor.md](dashboard-sections/activity-monitor.md)). Use it to report a bug or request a feature. Each submission opens a **prefilled GitHub issue** in `hivecommons/hive` (or `hivecommons/docs` when you choose **Documentation**) in a new browser tab, which **you submit on GitHub as yourself**; the hive stores the full diagnostic bundle separately and links it from the issue.
 
 Submissions include the title, description, feedback type, target repository, the submitting dashboard identity, and optional pasted or uploaded screenshots. Diagnostics are optional and previewed before submit. Tokens, bearer values, emails, and secret-like key/value text are redacted before sending.
 

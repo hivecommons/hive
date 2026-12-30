@@ -2038,6 +2038,12 @@ The rest of the menu acts on that same item.
 For a closed issue that a pull request row only names, *Copy link* is the whole menu.
 Where the browser does not allow copying, the link opens in a small dialog to copy by hand.
 
+**Report this row…** is the last entry on every row of the board — a top-level row, a nested PR sub-row, a linked-issue badge — and never on an item the board only links to.
+It opens the dashboard's *Report an Issue* form (see [feedback.md](../feedback.md)) with the row's facts already filled in: the item (`owner/repo#N`, kind, title, link), its stage (the column name and the `stage/NNN` label), the sentence the row shows, the state and reason behind the chevron, the labels of the actions the menu offered (a disabled one with its reason), the head the lane last evaluated and the running build on that head — on the phone tier the offered actions include the sheet's own entries.
+Nothing is sent until you press **Submit** in that form; closing it sends nothing, and you can remove any fact before submitting.
+A private repository's own words stay out of the prefill: the row's `private` flag — stamped by the server from the same public set the hub activity digest trusts, on the nested sub-rows a menu can act on too — makes the title and the sentence each read *left out (private repository)* while the ref, stage, state, reason, offered actions, head and running build stay, because they are the hive's own vocabulary.
+The person reporting adds what they expected the row to say, or to offer.
+
 The menu is positioned at the pointer, clamped to the viewport, uses `menu` / `menuitem` roles, moves focus with ↑ ↓ Home End, opens the *Decide…* group with → and closes it with ←, and closes on Esc, Tab, click-away, scroll or resize, returning focus to the row.
 Shift+right-click keeps the browser's own menu.
 Entries, each shown only when it applies: **Decide…** on a row waiting on a person — a PR wearing the *Needs human decision* pill at 085 on the Merge queue column (the primary case: e.g. two competing `dibs` PRs), an issue row whose one nested PR is parked there (the menu reads *Decide PR #458…* and acts on that PR, since the issue's own stage is only mirrored from it), or an issue parked at 045.
@@ -2102,7 +2108,8 @@ same permission as Hold, audited as `repo_item_accept_triage`, a no-op when alre
 **Mark needs-human…** (hidden once the chip is on;
 merger or owner role, applies `needs-human` and a marker comment through the review pipeline's send-to-human endpoint);
 **Open on GitHub**;
-**Copy link**.
+**Copy link**;
+**Report this row** (opens the *Report an Issue* form with the row's facts filled in — see above).
 
 Entries you may not use are greyed with the reason in their tooltip, never hidden.
 Confirmation and free-text input use the dashboard's own dialogs — no browser prompts.
@@ -2518,7 +2525,7 @@ webhook-named passes run sooner, which the tooltip says.
 
 The menu exposes the action the row is asking a person to take ([#15078](https://github.com/hivecommons/hive/issues/15078)).
 Whenever a row — an issue row whose one nested PR is parked, or a PR sub-row — is in a state that asks a person for something, the ⋯ menu **leads** with the matching action(s), taken straight from the payload's `decision_needed.options`, each with its consequence as the hint;
-the generic entries (*Decide…*, *Hold*, *Refresh from GitHub*, *Mark needs-human…*, *Open on GitHub*, *Copy link*) follow under a separator, and the needs-human popover shows the same options with the consequence under each button (`ham-decision-consequences`).
+the generic entries (*Decide…*, *Hold*, *Refresh from GitHub*, *Mark needs-human…*, *Open on GitHub*, *Copy link*, *Report this row…*) follow under a separator, and the needs-human popover shows the same options with the consequence under each button (`ham-decision-consequences`).
 
 A Go table test (`TestStageTrackerNeedsHumanStatesCarryAnAction`) keeps every state `stageTrackerNeedsHuman` flags on a non-empty options list with at least one enabled action (or a disabled one whose `reason_if_disabled` is plain words), and renderer tests (`TestStageTrackerRowActionsLeadWithDecisionOptions`, `TestStageTrackerIssueRowWithNested090PRCarriesAllThree` — the issue row over its one nested 090 PR carries Approve and let hive merge, Merge PR… and Let hive decide) keep the menu leading with them.
 *Let hive decide* is on every needs-human state: where the hive cannot act it says so in plain words through the no-effect toast instead of silently recording a decision.

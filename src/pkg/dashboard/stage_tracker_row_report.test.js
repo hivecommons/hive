@@ -29,7 +29,7 @@ const ISSUE = { repo: 'acme/api', kind: 'issue', number: 5, title: 'An issue', u
 
 // The row-menu half: the shipped menu code on rows parsed by
 // testdata/mini_dom.js, with the feedback form stubbed to a log.
-function page() {
+function page(phone) {
   const rows = `<div class="ham-row ham-simple" data-ham-key="acme/api/pr#7"><span class="ham-row-tools"><button type="button" class="ham-kebab">x</button></span><div class="ham-row-head"><a class="ham-pr-ref" href="${gh}pull/7"><span class="ham-pr-num">#7</span></a></div></div>`
     + `<div class="ham-row ham-simple" data-ham-key="acme/api/issue#5"><span class="ham-row-tools"><button type="button" class="ham-kebab">x</button></span><div class="ham-row-head"><a class="ham-ref" href="${gh}issues/5">#5</a></div></div>`
     + `<div class="ham-row" data-ham-key="acme/api/issue#3"><div class="ham-row-head"><a class="ham-ref" href="${gh}issues/3">#3</a></div></div>`;
@@ -42,14 +42,15 @@ function page() {
     esc, console, document, URL, window: { innerWidth: 1000, innerHeight: 800, addEventListener() {}, removeEventListener() {} },
     showToast: (text, kind) => log.toasts.push([text, kind]),
     openFeedbackModal: (tab, prefill) => log.reports.push([tab, prefill]),
-    _stageTracker: { items: [ROW, ISSUE] }, _stageTrackerSel: new Set(), _stageTrackerMenu: null, STAGE_TRACKER_MENU_MARGIN: 8, STAGE_TRACKER_ACTION_LABELS: { copy: 'Copy link' },
-    stageTrackerActionCtx: () => ({}), stageTrackerIsPhoneSheet: () => false, stageTrackerPhoneLayout: () => false, stageTrackerPrefetchDelegatePlan() {},
+    _stageTracker: { items: [ROW, ISSUE] }, _stageTrackerSel: new Set(), _stageTrackerMenu: null, STAGE_TRACKER_MENU_MARGIN: 8, STAGE_TRACKER_ACTION_LABELS: { copy: 'Copy link' }, STAGE_TRACKER_TERMINAL: 110,
+    stageTrackerActionCtx: () => ({}), stageTrackerIsPhoneSheet: () => false, stageTrackerPhoneLayout: () => !!phone, stageTrackerPrefetchDelegatePlan() {},
     stageTrackerRowActions: () => [{ id: 'decide:direction', label: 'Send back…', enabled: true }, { id: 'hold', label: 'Hold', enabled: true }, { id: 'decide:merge-now', label: 'Merge PR…', enabled: false, why: 'Needs the owner role' }, { id: 'copy', label: 'Copy link', enabled: true }],
   });
   const names = ['stageTrackerRefOf', 'stageTrackerItemByKey', 'stageTrackerItemsForKeys', 'stageTrackerRowMenu', 'stageTrackerMenuItemHtml', 'stageTrackerMenuHasHints', 'stageTrackerMenuTextHtml', 'stageTrackerMenuHtml', 'stageTrackerMenuPosition', 'stageTrackerMenuItems', 'stageTrackerMenuFocus', 'stageTrackerSetMenuOpen', 'stageTrackerCloseMenu', 'stageTrackerMenuOffersDelegate', 'stageTrackerOpenMenu', 'stageTrackerMenuTargets', 'hamRowMenu', 'stageTrackerCopyLink', 'runRowAction', 'stageTrackerDoAction'];
   const oneLine = /function (?:stageTrackerRefOf|stageTrackerItemKey)\([^\n]*\n|async function stageTrackerDoAction\([^\n]*\n/g;
   const lines = (actions.match(oneLine) || []).concat(src('tracker-merged').match(oneLine) || []);
-  vm.runInContext(lines.concat(names.filter(n => n !== 'stageTrackerRefOf' && n !== 'stageTrackerDoAction').map(n => fn(actions, n)), fn(src('tracker-health'), 'stageTrackerSurfaceMenu'), src('tracker-row-copy'), src('tracker-row-report')).join('\n'), ctx);
+  const layout = src('tracker-row-layout');
+  vm.runInContext(lines.concat(names.filter(n => n !== 'stageTrackerRefOf' && n !== 'stageTrackerDoAction').map(n => fn(actions, n)), fn(src('tracker-health'), 'stageTrackerSurfaceMenu'), fn(layout, 'stageTrackerLinkedPRItem'), fn(layout, 'stageTrackerLinkedPROpen'), fn(src('tracker-row-phone'), 'stageTrackerPhoneMenuExtras'), src('tracker-row-copy'), src('tracker-row-report')).join('\n'), ctx);
   const open = el => { const t = ctx.stageTrackerMenuTargets(el); ctx.stageTrackerOpenMenu(t.items, { x: 1, y: 1, restore: t.restore }); return ctx._stageTrackerMenu; };
   return { ctx, log, open, q: s => document.querySelector(s), entries: m => Array.from(m.el.querySelectorAll('.ham-menu-item')) };
 }
@@ -106,6 +107,44 @@ test('a private repository leaves its title and sentence out', () => {
   for (const line of ['Stage: CI · stage/062-ci', 'State and reason: fact “conflicts”', 'Head: abc123def4567890', 'Running build: running · 13/30 checks']) {
     assert.ok(facts.description.includes(line), 'the hive\u2019s own vocabulary stays: ' + line);
   }
+});
+
+test('a private repository\u2019s nested sub-row leaves its title and sentence out', () => {
+  const p = page();
+  // A covering PR nested under a private repository's issue, as the server
+  // stamps it: the linked entry carries the same `private` flag as its
+  // parent row, and the sub-row the menu acts on is rebuilt from it.
+  const issue = { repo: 'acme/secret', kind: 'issue', number: 11, private: true,
+    linked_prs: [{ number: 12, title: 'Secret covering PR', url: 'https://github.com/acme/secret/pull/12', caption: 'CI \u00b7 1/2', state: 'open', private: true, head: 'fff0000000000000' }] };
+  const sub = p.ctx.stageTrackerLinkedPRItem(issue, issue.linked_prs[0]);
+  assert.equal(sub.repo, 'acme/secret');
+  assert.equal(sub.private, true, 'the sub-row carries the linked entry\u2019s stamped flag');
+  const facts = p.ctx.stageTrackerRowReportFacts(sub, []);
+  assert.ok(facts.description.includes('Item: acme/secret#12 (pull request) \u2014 title left out (private repository) \u00b7 https://github.com/acme/secret/pull/12'), facts.description);
+  assert.ok(facts.description.includes('Sentence shown: left out (private repository)'), facts.description);
+  assert.ok(!facts.description.includes('Secret covering PR') && !facts.description.includes('CI \u00b7 1/2'), 'nothing of the repository\u2019s own text is prefilled');
+  assert.ok(facts.description.includes('Head: fff0000000000000'), 'the hive\u2019s own vocabulary stays');
+});
+
+test('a private repository\u2019s linked-issue badge leaves its title out', () => {
+  const p = page();
+  const pr = { repo: 'acme/secret', kind: 'pr', number: 9, private: true, title: 'Secret PR',
+    linked_issues: [{ number: 10, title: 'Secret linked issue', state: 'open', private: true }] };
+  const issue = p.ctx.stageTrackerItemByKey({ items: [pr] }, 'acme/secret/issue#10');
+  assert.ok(issue, 'the linked issue has its own row target');
+  assert.equal(issue.private, true, 'the linked-issue row carries the linked entry\u2019s stamped flag');
+  const facts = p.ctx.stageTrackerRowReportFacts(issue, []);
+  assert.ok(facts.description.includes('Item: acme/secret#10 (issue) \u2014 title left out (private repository)'), facts.description);
+  assert.ok(!facts.description.includes('Secret linked issue'), 'nothing of the repository\u2019s own text is prefilled');
+});
+
+test('on a phone the report names the actions the sheet offered', () => {
+  const p = page(true);
+  p.ctx.stageTrackerOpenRowReport(ROW);
+  assert.equal(p.log.reports.length, 1, 'one call, nothing sent');
+  const line = (p.log.reports[0][1].description.split('\n').find(l => l.startsWith('Actions offered: ')) || '');
+  assert.ok(line.includes('Select multiple rows'), 'the phone sheet\u2019s own entries are named: ' + line);
+  assert.ok(line.includes('Copy link') && line.includes('Hold'), 'the row\u2019s own entries stay: ' + line);
 });
 
 test('the report entry is never listed twice', () => {

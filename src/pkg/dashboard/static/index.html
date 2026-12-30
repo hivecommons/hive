@@ -32435,12 +32435,15 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Pure: a nested PR as a row item of its own — the object every row
     // action receives (runRowAction(action, row)), so a ⋯ menu or popover
     // on a sub-row acts on THAT PR: its number, repo and head, never the
-    // parent issue's. `parent` names the issue; `siblings` the other open
+    // parent issue's — and its own privacy flag (`lp.private`, stamped by
+    // the server with the repository's), so "Report this row" on a sub-row
+    // leaves a private repository's text out. `parent` names the issue;
+    // `siblings` the other open
     // PRs under it (the superseded-by prompt pre-fills the one sibling).
     function stageTrackerLinkedPRItem(issue, lp) {
       const open = Array.isArray(issue.linked_prs) ? issue.linked_prs.filter(x => x && x.number !== lp.number && stageTrackerLinkedPROpen(x, issue)) : [];
       const canonical = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/\d+(?:[?#].*)?$/.exec(String(lp.url || ''));
-      return { repo: canonical ? canonical[1] : (lp.repo || issue.repo), number: lp.number, kind: 'pr', title: lp.title || '', url: lp.url || '', author: lp.author || '', author_kind: lp.author_kind || '',
+      return { repo: canonical ? canonical[1] : (lp.repo || issue.repo), number: lp.number, kind: 'pr', private: !!lp.private, title: lp.title || '', url: lp.url || '', author: lp.author || '', author_kind: lp.author_kind || '',
         ci_activity: lp.ci_activity || null, review_activity: lp.review_activity || null, code_activity: lp.code_activity || null, display_column: lp.display_column || 0,
         review_conversation_blocker: lp.review_conversation_blocker || '',
         state: lp.state || '', terminal_merge: !!lp.terminal_merge, merged_by: lp.merged_by || '',
@@ -39797,7 +39800,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       for (const it of d.items) if (stageTrackerItemKey(it) === key) return it;
       for (const it of d.items) {
         for (const li of (Array.isArray(it.linked_issues) ? it.linked_issues : [])) {
-          const issue = { repo: it.repo, number: li.number, kind: 'issue', title: li.title || '', url: li.url || '', state: li.state || '' };
+          const issue = { repo: it.repo, number: li.number, kind: 'issue', title: li.title || '', url: li.url || '', state: li.state || '', private: !!li.private };
           if (stageTrackerItemKey(issue) === key) return issue;
         }
         for (const lp of (Array.isArray(it.linked_prs) ? it.linked_prs : [])) {
@@ -39810,7 +39813,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Linked issues in a PR-only view still have their own exact target.
     function stageTrackerLinkedIssueToolsHtml(item) {
       return (Array.isArray(item.linked_issues) ? item.linked_issues : []).filter(li => li && Number(li.number) > 0 && li.state === 'open').map(li => {
-        const issue = { repo: item.repo, number: li.number, kind: 'issue' };
+        const issue = { repo: item.repo, number: li.number, kind: 'issue', private: !!li.private };
         const ref = stageTrackerRefOf(issue);
         return `<span class="ham-badge" data-ham-sub-key="${esc(stageTrackerItemKey(issue))}">Issue #${Number(li.number)} <button type="button" class="ham-kebab" aria-label="Actions for ${esc(ref)}" aria-haspopup="menu" data-action="hamRowMenu" data-arg-types="e,t" data-stop="1" data-prevent="1">⋯</button></span>`;
       }).join('');
@@ -43518,7 +43521,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
        form sends nothing. A private repository's title and text stay out
        unless the person puts them in (the payload's per-item `private`
        flag, stamped server-side from the same public set the hub activity
-       digest trusts). */
+       digest trusts — on a nested sub-row too, whose linked entry carries
+       the same flag). */
     // Pure: the menu entry, however the menu's list was made — the server's
     // short list (simple.surface.menu) names decisions only, and a report is
     // not one, so it is appended after that list the way Copy link is
@@ -43592,10 +43596,13 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!item || typeof openFeedbackModal !== 'function') return;
       const ctx = typeof stageTrackerActionCtx === 'function' ? stageTrackerActionCtx(item.repo) : {};
       // Which actions the row's ⋯ menu offered, as that menu builds them:
-      // the row's own list with Copy link first, exactly the list the entry
-      // was picked from.
+      // the row's own list, the phone sheet's extras folded in on the phone
+      // tier, Copy link first — exactly the list the entry was picked from.
       const build = typeof stageTrackerRowMenu === 'function' ? stageTrackerRowMenu : (typeof stageTrackerRowActions === 'function' ? stageTrackerRowActions : null);
       let actions = build ? build(item, ctx) : [];
+      if (typeof stageTrackerPhoneMenuExtras === 'function' && typeof stageTrackerPhoneLayout === 'function' && stageTrackerPhoneLayout()) {
+        actions = stageTrackerPhoneMenuExtras(item, ctx, actions);
+      }
       if (typeof stageTrackerMenuCopyFirst === 'function') actions = stageTrackerMenuCopyFirst(item, actions);
       if (typeof stageTrackerMenuReportLast === 'function') actions = stageTrackerMenuReportLast(item, actions);
       const facts = stageTrackerRowReportFacts(item, actions);

@@ -1308,6 +1308,12 @@ type StageTrackerLinkedIssue struct {
 	// ("refs", "title", "mention"); the UI draws those as a soft `refs`
 	// link rather than a closing one.
 	Via string `json:"via,omitempty"`
+	// Private is true when the entry's repository is outside the public
+	// set (the parent row's own flag, stamped by encodeStageTracker): the
+	// issue lives in the PR's repository, so a linked-issue badge a menu
+	// acts on knows what "Report this row" must leave out
+	// (hivecommons/hive#28749).
+	Private bool `json:"private,omitempty"`
 }
 
 // StageTrackerLinkedPR is one covering PR nested under an issue row.
@@ -1447,6 +1453,12 @@ type StageTrackerLinkedPR struct {
 	Takeover *StageTrackerTakeover `json:"takeover,omitempty"`
 	// Supersedes mirrors the nested PR's own row field.
 	Supersedes *StageTrackerSupersedes `json:"supersedes,omitempty"`
+	// Private is true when the entry's repository is outside the public
+	// set (the parent row's own flag, stamped by encodeStageTracker): a
+	// covering PR is resolved against its issue's repository, so the
+	// sub-row a menu acts on knows what "Report this row" must leave out
+	// (hivecommons/hive#28749).
+	Private bool `json:"private,omitempty"`
 }
 
 // StageTrackerSupersedes is the closed original a live PR replaced
