@@ -374,7 +374,7 @@ type clankerRoleWorkWithheld struct {
 type clankerRoleWorkResponse struct {
 	// Waited is true when an empty adjudicator listing was held open for the
 	// next item (wait=<seconds>): the worker may ask again at once.
-	Waited bool `json:"waited,omitempty"`
+	Waited      bool            `json:"waited,omitempty"`
 	GeneratedAt time.Time       `json:"generated_at"`
 	Role        string          `json:"role"`
 	Lane        clankerLaneKind `json:"lane"`
