@@ -111,9 +111,36 @@ never replaces a lane that could not be read. A refused lane sizes the pool
 at its busy workers (0 busy means the floor): no new work is measurable, but
 workers holding live claims are not removed mid-item.
 
-The adjudicator is sized on its adjudication lane alone
-(`GET /api/contribute/role-work?role=adjudicator`). This needs a hive that
-serves a lane of kind `adjudication_queue`, which
+The adjudicator is sized on the hive's own signal,
+`GET /api/adjudicator/track-record` ([#28822](https://github.com/hivecommons/hive/issues/28822)):
+the count follows the work instead of a fixed ceiling. The endpoint's `lane`
+object says how many items wait for a recommendation (`waiting`), how long the
+oldest of them has waited (`oldest_wait_s`), the target wait a person set on
+the hive (`target_wait_s`), the median length of a turn (`turn_s`) and how many
+turns are running now (`working`). From it:
+
+- **Wanted workers** `ceil(waiting x turn_s / target_wait_s)`, and at least one
+  more than the current count while the oldest item is over the target.
+- **Up** at most doubles the pool, once every `ADJUDICATOR_UP_COOLDOWN_S`.
+- **Down** one replica at a time, only after `ADJUDICATOR_DOWN_IDLE_S` with
+  nothing waiting, and never below the turns running now.
+- **Floor and ceiling** stay `ADJUDICATOR_MIN` and `ADJUDICATOR_MAX`, set by a
+  person; the ceiling is a cost limit. The count moves by itself inside the
+  band, and a change to the band, the target or the move rules is never
+  automatic.
+
+Every change is logged with from, to and the numbers behind it. When the
+signal cannot be read the count does not change, in either direction; a hive
+that predates the endpoint (HTTP 404/410) instead keeps the lane sizing below.
+When the answer says the hive's adjudicator self-tuning switch is off
+(`self_tuning: "off"`, the `hub.adjudicator_self_tuning` switch of
+[#28821](https://github.com/hivecommons/hive/issues/28821)), the count is held
+where it is. A signal that predates `turn_s` or `working` falls back to
+`ADJUDICATOR_TURN_S` and the roster's busy count for them.
+
+Before that signal exists, the adjudicator is sized on its adjudication lane
+alone (`GET /api/contribute/role-work?role=adjudicator`). This needs a hive
+that serves a lane of kind `adjudication_queue`, which
 [#26217](https://github.com/hivecommons/hive/pull/26217) adds. Until such a
 hive is deployed, the pool stays at its floor (`ADJUDICATOR_MIN`) and never
 scales. That lane lists the
@@ -146,6 +173,7 @@ when the autoscaler cannot trust what it read:
 | `/api/status` unreadable (timeout, 5xx, any error) | every role |
 | `/api/status` `timestamp` older than `STATUS_STALE_SECONDS` | every role |
 | the role's lane listing fails, times out or answers 5xx | that role |
+| the adjudicator's track record fails, times out, answers 5xx or carries no usable `lane` object | the adjudicator (the count does not change; a hive that answers 404/410 has no such endpoint and keeps the lane sizing instead) |
 | the lane's `generated_at` is older than `LANE_STALE_SECONDS` | that role |
 | the lane's `offerable_total` is implausible for the board | that role |
 
@@ -357,6 +385,10 @@ start: restart the Deployment after changing one.
 | `REVIEWER_FLOOR` | `1` | Reviewers kept while work waits and the merge rate is behind `MERGE_TARGET_PER_HR`. |
 | `ADJUDICATOR_TEMPLATE_DEPLOYMENT` | `clanker-reviewer` | Deployment whose pod template `clanker-adjudicator` is created from when it does not exist. |
 | `ADJUDICATOR_FARM_ROLE` | `adjudicator` | Role the created adjudicator pods run (their `HIVE_REVIEWER_FARM_ROLE`). Keep it `adjudicator`: with `reviewer`, a Deployment labelled adjudicator runs plain review turns, so nothing is adjudicated and the pool competes with the reviewer pool. It is read only when the Deployment is created; an existing Deployment keeps the value it was created with until an operator changes it. |
+| `ADJUDICATOR_TARGET_WAIT_S` | `300` | Fallback for the signal's `target_wait_s` (how soon the oldest waiting item should have a recommendation) when the hive's answer does not carry it. The target itself is a person's setting on the hive; the autoscaler never changes it. |
+| `ADJUDICATOR_TURN_S` | `300` | Fallback for the signal's `turn_s` (median length of a turn) when the hive's answer does not carry it. |
+| `ADJUDICATOR_UP_COOLDOWN_S` | `120` | How often an up on the signal may happen: at most once per this many seconds, and at most doubling the pool each time. |
+| `ADJUDICATOR_DOWN_IDLE_S` | `600` | How long the signal must show nothing waiting before a down may happen, and how often a down may happen: one replica at a time. |
 
 **Why 24 and 24.** Both ceilings used to be set to 100. The most work the hive
 was observed handing out at once was 17 busy scanners (of 35 connected, with
