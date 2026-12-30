@@ -31,6 +31,7 @@ import urllib.error
 import urllib.request
 import warnings
 from contextlib import redirect_stdout
+from datetime import datetime, timezone
 
 import yaml
 
@@ -42,6 +43,11 @@ DOC = DEPLOY.parent / "docs" / "clanker-autoscaler.md"
 NOW = 1797944280  # 2026-12-22T12:58:00Z
 FRESH = "2026-12-22T12:57:30Z"
 STALE = "2026-12-22T12:20:00Z"
+
+
+def stamp(epoch):
+    """The ISO-Z form /api/status publishes, for an epoch second."""
+    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 # Knob values the fixtures were measured under.
 INCIDENT_ENV = {
@@ -112,16 +118,22 @@ def http_error(code):
 class FakeHive:
     """Stands in for hive_get(). Each value is a payload or an exception to raise."""
 
-    def __init__(self, stages=None, status=None, lanes=None):
+    def __init__(self, stages=None, status=None, lanes=None, track=None):
         self.stages = board() if stages is None else stages
         self.status = {"timestamp": FRESH, "clankerAgents": []} if status is None else status
         self.lanes = lanes or {}
+        # The adjudicator's track record. The default is the answer a hive that
+        # predates the signal gives: HTTP 404, so the pool keeps its lane
+        # sizing and every pre-signal fixture below still exercises it.
+        self.track = http_error(404) if track is None else track
 
     def __call__(self, path):
         if path == "/api/stage-tracker":
             answer = self.stages
         elif path == "/api/status":
             answer = self.status
+        elif path == "/api/adjudicator/track-record":
+            answer = self.track
         else:
             role = re.search(r"role=([a-z-]+)", path).group(1)
             default = {"offerable_total": 0, "total": 0, "generated_at": FRESH}
@@ -1131,6 +1143,193 @@ class AdjudicatorLane(Harness):
         mod.env_int = lambda name, default: default
         self.assertEqual(mod.role_cfg("adjudicator")["per"], int(data["ADJUDICATOR_ITEMS_PER_REPLICA"]))
         self.assertEqual(mod.role_cfg("architect")["per"], 3)
+
+
+class AdjudicatorSignal(Harness):
+    """#28822: the adjudicator pool follows the hive's own signal,
+    GET /api/adjudicator/track-record - wanted workers from the items waiting
+    and how long they have waited, not a fixed ceiling. A hive that predates
+    the endpoint keeps its lane sizing; a signal that cannot be read holds
+    the count where it is."""
+
+    roles = "adjudicator"
+    env = {"ADJUDICATOR_MIN": "1", "ADJUDICATOR_MAX": "6", "ADJUDICATOR_ITEMS_PER_REPLICA": "1"}
+
+    def signal(self, waiting=0, oldest=0, target=300, turn_s=300, working=0, **extra):
+        lane = {"waiting": waiting, "oldest_wait_s": oldest, "target_wait_s": target}
+        if turn_s is not None:
+            lane["turn_s"] = turn_s
+        if working is not None:
+            lane["working"] = working
+        record = {"ok": True, "lane": lane}
+        record.update(extra)
+        return record
+
+    def test_formula_sizes_the_pool_and_names_its_numbers(self):
+        hive = FakeHive(track=self.signal(waiting=4, oldest=120))
+        kube = FakeKube({"clanker-adjudicator": 3})
+        line = self.role_line(self.round(kube, hive), "adjudicator")
+        self.assertIn("DECISION adjudicator: scale UP 3 -> 4", line)
+        self.assertIn("signal waiting=4 oldest_wait_s=120 turn_s=300(signal) target_wait_s=300(signal) "
+                      "working=0(signal)", line)
+        self.assertIn("want=ceil(4 x 300 / 300)=4 in band [1, 6]", line)
+        self.assertEqual(kube.replicas["clanker-adjudicator"], 4)
+
+    def test_oldest_over_target_wants_one_more_than_now(self):
+        hive = FakeHive(track=self.signal(waiting=1, oldest=400))
+        kube = FakeKube({"clanker-adjudicator": 3})
+        line = self.role_line(self.round(kube, hive), "adjudicator")
+        self.assertIn("DECISION adjudicator: scale UP 3 -> 4", line)
+        self.assertIn("oldest_wait_s=400 > target_wait_s=300: at least one more than now", line)
+
+    def test_up_at_most_doubles(self):
+        hive = FakeHive(track=self.signal(waiting=9, oldest=100))
+        kube = FakeKube({"clanker-adjudicator": 2})
+        line = self.role_line(self.round(kube, hive), "adjudicator")
+        self.assertIn("DECISION adjudicator: scale UP 2 -> 4", line)
+        self.assertIn("step-limited: at most double per decision", line)
+        self.assertEqual(kube.replicas["clanker-adjudicator"], 4)
+
+    def test_up_once_every_two_minutes(self):
+        hive = FakeHive(track=self.signal(waiting=9, oldest=100))
+        state = self.mod.new_state()
+        kube = FakeKube({"clanker-adjudicator": 1})
+        self.round(kube, hive, state, NOW)
+        self.assertEqual(kube.replicas["clanker-adjudicator"], 2)
+        # One minute later: held by the up-cooldown.
+        kube2 = FakeKube({"clanker-adjudicator": 2})
+        line = self.role_line(self.round(kube2, hive, state, NOW + 60), "adjudicator")
+        self.assertIn("2 -> 4 HELD by up-cooldown (60s left", line)
+        self.assertEqual(kube2.replicas["clanker-adjudicator"], 2)
+        # Past the two minutes: the up happens.
+        kube3 = FakeKube({"clanker-adjudicator": 2})
+        line = self.role_line(self.round(kube3, hive, state, NOW + 121), "adjudicator")
+        self.assertIn("DECISION adjudicator: scale UP 2 -> 4", line)
+        self.assertEqual(kube3.replicas["clanker-adjudicator"], 4)
+
+    def test_no_down_while_items_wait(self):
+        # The formula wants fewer workers than now (turns got faster), but
+        # items still wait: the count does not shrink under waiting work.
+        hive = FakeHive(track=self.signal(waiting=1, oldest=60))
+        kube = FakeKube({"clanker-adjudicator": 5})
+        line = self.role_line(self.round(kube, hive), "adjudicator")
+        self.assertIn("5 -> 1 HELD: 1 item(s) still waiting", line)
+        self.assertEqual(kube.patched, [])
+
+    def test_down_one_at_a_time_after_ten_idle_minutes(self):
+        hive = FakeHive(track=self.signal(waiting=0))
+        state = self.mod.new_state()
+        kube = FakeKube({"clanker-adjudicator": 5})
+        # First idle round: the idle stretch starts, nothing is removed.
+        line = self.role_line(self.round(kube, hive, state, NOW), "adjudicator")
+        self.assertIn("5 -> 1 HELD by idle window (0s of 600s with nothing waiting", line)
+        # Ten minutes later: one replica, not four.
+        line = self.role_line(self.round(kube, hive, state, NOW + 601), "adjudicator")
+        self.assertIn("DECISION adjudicator: scale DOWN 5 -> 4", line)
+        self.assertEqual(kube.replicas["clanker-adjudicator"], 4)
+        # The next round is held by the down-cooldown: one per ten minutes.
+        line = self.role_line(self.round(kube, hive, state, NOW + 601), "adjudicator")
+        self.assertIn("4 -> 3 HELD by down-cooldown", line)
+        self.assertEqual(kube.replicas["clanker-adjudicator"], 4)
+
+    def test_down_never_removes_a_running_turn(self):
+        hive = FakeHive(track=self.signal(waiting=0, working=4))
+        state = self.mod.new_state()
+        kube = FakeKube({"clanker-adjudicator": 6})
+        self.round(kube, hive, state, NOW)
+        # Ten idle minutes: 6 -> 5, one replica at a time.
+        line = self.role_line(self.round(kube, hive, state, NOW + 601), "adjudicator")
+        self.assertIn("DECISION adjudicator: scale DOWN 6 -> 5", line)
+        # Ten more: 5 -> 4, still above the four turns running.
+        line = self.role_line(self.round(kube, hive, state, NOW + 1202), "adjudicator")
+        self.assertIn("DECISION adjudicator: scale DOWN 5 -> 4", line)
+        # Four turns running on four workers: the pool stops there.  The
+        # timeline has run half an hour from FRESH, past STATUS_STALE_SECONDS
+        # (1800s); the hive keeps publishing, so its snapshot is re-stamped
+        # rather than holding the round as an unhealthy hive.
+        hive.status["timestamp"] = stamp(NOW + 1803 - 30)
+        line = self.role_line(self.round(kube, hive, state, NOW + 1803), "adjudicator")
+        self.assertIn("4 -> 4 (no change;", line)
+        self.assertEqual(kube.replicas["clanker-adjudicator"], 4)
+
+    def test_unreadable_signal_holds_the_count(self):
+        for track in (TimeoutError("timed out"), http_error(500), http_error(503),
+                      {"ok": True}, {"ok": True, "lane": {}}, "not an object"):
+            for current in (1, 5):
+                hive = FakeHive(track=track)
+                kube = FakeKube({"clanker-adjudicator": current})
+                line = self.role_line(self.round(kube, hive), "adjudicator")
+                self.assertIn("HELD: no scale-up and no scale-down", line, "track %r" % (track,))
+                self.assertIn("track-record", line)
+                self.assertEqual(kube.patched, [], "track %r" % (track,))
+
+    def test_absent_endpoint_keeps_the_lane_sizing(self):
+        # HTTP 404 is a hive that predates the signal, not a bad read: the
+        # pool keeps the lane sizing it had, and the round says so.
+        hive = FakeHive(lanes={"adjudicator": {"lane": "adjudication_queue",
+                                               "offerable_total": 3, "generated_at": FRESH}})
+        sig, log = self.sense(hive)
+        self.assertIn("this hive predates the adjudicator signal", log)
+        want, reason, mode = self.mod.want_for("adjudicator", sig)
+        self.assertEqual((want, mode), (3, self.mod.MODE_LANE))
+        self.assertIn("lane offerable_total=3", reason)
+
+    def test_frozen_switch_holds_the_count(self):
+        hive = FakeHive(track=self.signal(waiting=5, oldest=900, self_tuning="off"))
+        for current in (1, 5):
+            kube = FakeKube({"clanker-adjudicator": current})
+            line = self.role_line(self.round(kube, hive), "adjudicator")
+            self.assertIn("HELD: no scale-up and no scale-down", line)
+            self.assertIn("self-tuning frozen by the switch (#28821)", line)
+            self.assertEqual(kube.patched, [])
+
+    def test_lane_listing_is_not_read_when_the_signal_is_served(self):
+        # The signal is the one input: a lane that would fail is not even
+        # fetched, so it cannot hold a round the signal answered.
+        hive = FakeHive(track=self.signal(waiting=2),
+                        lanes={"adjudicator": http_error(500)})
+        sig, log = self.sense(hive)
+        self.assertIn("its lane listing is not read", log)
+        self.assertNotIn("adjudicator", sig["hold"])
+        want, reason, mode = self.mod.want_for("adjudicator", sig)
+        self.assertEqual((want, mode), (2, self.mod.MODE_SIGNAL))
+
+    def test_missing_turn_s_and_working_fall_back(self):
+        # A signal that predates the two fields: the configured turn length
+        # and the roster's busy count stand in for them, and the line says so.
+        hive = FakeHive(
+            track=self.signal(waiting=4, turn_s=None, working=None),
+            status={"timestamp": FRESH, "clankerAgents": roster(adjudicator=(2, 3))})
+        sig, _ = self.sense(hive)
+        want, reason, mode = self.mod.want_for("adjudicator", sig)
+        self.assertEqual((want, mode), (4, self.mod.MODE_SIGNAL))
+        self.assertIn("turn_s=300(default)", reason)
+        self.assertIn("working=2(roster busy)", reason)
+
+    def test_unhealthy_hive_holds_the_signal_path(self):
+        hive = FakeHive(track=self.signal(waiting=9, oldest=900),
+                        status={"timestamp": STALE, "clankerAgents": []})
+        kube = FakeKube({"clanker-adjudicator": 1})
+        line = self.role_line(self.round(kube, hive), "adjudicator")
+        self.assertIn("HELD: no scale-up and no scale-down", line)
+        self.assertIn("hive unhealthy", line)
+        self.assertEqual(kube.patched, [])
+
+    def test_absent_deployment_is_created_at_the_signal_want(self):
+        class TemplateKube(FakeKube):
+            def deployment(self, name):
+                assert name == "clanker-reviewer", name
+                return {"spec": {"template": {
+                    "metadata": {"labels": {"clanker-role": "reviewer"}},
+                    "spec": {"containers": [{"name": "reviewer", "env": []}]}}}}
+
+        hive = FakeHive(track=self.signal(waiting=4))
+        kube = TemplateKube({})
+        log = self.round(kube, hive)
+        self.assertIn("DECISION adjudicator: CREATED deployment with 4 replica(s)", log)
+        self.assertEqual(len(kube.created), 1)
+        self.assertEqual(kube.created[0]["spec"]["replicas"], 4)
+        self.assertEqual(kube.created[0]["metadata"]["name"], "clanker-adjudicator")
 
 
 class ShippedDefaults(unittest.TestCase):

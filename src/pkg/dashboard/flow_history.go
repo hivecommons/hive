@@ -396,7 +396,7 @@ func (s *Server) stageTrackerFlow(resp *StageTrackerResponse, status *StatusPayl
 	s.recordOpenedStatus(status, now)
 	h.NoteProducerTurns(s.roleTurns().list(), now)
 	if resp.Health != nil && resp.freshness.restoredAt.IsZero() {
-		open, person := resp.OpenIssues+resp.OpenPRs, resp.Health.WaitingForYou
+		open, person := resp.OpenIssues+resp.OpenPRs, stageTrackerYourTurnCount(resp)
 		h.Sample(flowMovingSample{Moving: resp.Health.Moving, Open: &open, Person: &person}, now)
 	}
 	out := &StageTrackerFlow{WindowMinutes: int(window / time.Minute), SustainedHours: sustained,

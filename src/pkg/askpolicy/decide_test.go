@@ -346,16 +346,18 @@ func TestResolveIsExactlyOneThing(t *testing.T) {
 }
 
 func TestHealthLineCountsEveryState(t *testing.T) {
-	h := Summarise([]Outcome{
-		Resolve(readyPR(TrustHive), nil),
-		Resolve(readyPR(TrustUntrusted), nil),
-		Resolve(Facts{Kind: KindIssue, TriagePending: true}, nil),
-		Resolve(Facts{Kind: KindIssue, OwnerOnlyStep: "set the secret"}, nil),
-		Resolve(Facts{Kind: KindIssue, BlockedOn: "#3"}, nil),
-		Resolve(Facts{Kind: KindIssue, WorkerFailed: true}, Tried{StepRedispatch: DefaultRedispatchLimit, StepEscalate: DefaultEscalateLimit}),
-		Resolve(Facts{Kind: KindPR, Held: true}, nil),
-	})
-	if h.Moving != 1 || h.WaitingForYou != 3 || h.WaitingOutside != 1 || h.Stuck != 1 || h.Held != 1 {
+	outsider, triage := Resolve(readyPR(TrustUntrusted), nil), Resolve(Facts{Kind: KindIssue, TriagePending: true}, nil)
+	h := Summarise([]Row{
+		{Outcome: Resolve(readyPR(TrustHive), nil)},
+		{Checking: true},
+		{Outcome: outsider, YourTurn: true},
+		{Outcome: triage, YourTurn: true},
+		{Outcome: Resolve(Facts{Kind: KindIssue, OwnerOnlyStep: "set the secret"}, nil)},
+		{Outcome: Resolve(Facts{Kind: KindIssue, BlockedOn: "#3"}, nil)},
+		{Outcome: Resolve(Facts{Kind: KindIssue, WorkerFailed: true}, Tried{StepRedispatch: DefaultRedispatchLimit, StepEscalate: DefaultEscalateLimit})},
+		{Outcome: Resolve(Facts{Kind: KindPR, Held: true}, nil)},
+	}, []Outcome{outsider, triage})
+	if h.Moving != 2 || h.Checking != 1 || h.YourTurn != 2 || h.WaitingOutside != 2 || h.Stuck != 1 || h.Held != 1 {
 		t.Fatalf("health = %+v", h)
 	}
 	if h.Decisions[AskPRUntrustedAuthor] != 1 || h.Decisions[AskIssueTriage] != 1 || h.OwnerWaits[WaitOwnerOnlyStep] != 1 {
@@ -364,7 +366,7 @@ func TestHealthLineCountsEveryState(t *testing.T) {
 	if len(h.Decisions) != len(AskKinds) {
 		t.Fatalf("every decision kind must be present, got %v", h.Decisions)
 	}
-	const want = "Moving 1 · Waiting for you 3 (outside contributor 1, triage 1, only you can do 1) · Waiting on something else 1 · Stuck 1"
+	const want = "Moving 2 · Your turn 2 · Waiting on something else 2 · Stuck 1"
 	if h.Line != want {
 		t.Fatalf("line = %q\nwant   %q", h.Line, want)
 	}

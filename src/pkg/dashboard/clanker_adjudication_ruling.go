@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -355,42 +354,46 @@ func (s *Server) holdAdjudicatedStall(repo string, number int, head string, now 
 // The Flow panel's "Your turn" list (hivecommons/hive#28692, step 4), read from
 // the board. What a recommendation is worth is decided in pkg/autobalance.
 
-// flowYourTurn lists the rows that ask a person. It decides nothing about who
-// is asked: it takes the activity monitor's own rows (stageTrackerRowIndices)
-// and their own answer (simple.needs_decision). A row that shows a pull request
-// is decided on that pull request, as in the monitor.
-func flowYourTurn(cfg *config.Config, claims *clankerLaneClaimStore, items []StageTrackerItem) []autobalance.TurnRow {
-	key := func(kind, repo string, number int) string {
-		return strings.ToLower(repo) + "/" + kind + "#" + strconv.Itoa(number)
+// flowYourTurn is the payload's one "Your turn" list (hivecommons/hive#28903),
+// each with its flags and recommendation, in the same order. It decides nothing
+// about who is asked and leaves nothing out, so the card counts what the badge
+// counts. An issue that shows its pull request is decided on the pull request.
+func flowYourTurn(cfg *config.Config, claims *clankerLaneClaimStore, resp *StageTrackerResponse) []autobalance.TurnRow {
+	key := func(kind, repo string, number int) string { return repo + "/" + kind + "#" + strconv.Itoa(number) }
+	list := resp.YourTurn
+	if list == nil {
+		list = &resp.WaitingOnHuman
 	}
-	changes := map[string]StageTrackerItem{}
-	for _, it := range items {
-		if it.Kind == "pr" {
-			changes[key("pr", it.Repo, it.Number)] = it
-		}
+	items, listed := map[string]StageTrackerItem{}, map[string]bool{}
+	for _, it := range resp.Items {
+		items[key(it.Kind, it.Repo, it.Number)] = it
+	}
+	for _, w := range list.Items {
+		listed[key(w.Type, w.Repo, w.Number)] = true
 	}
 	rows := []autobalance.TurnRow{}
-	for _, i := range stageTrackerRowIndices(items) {
-		shown := items[i]
-		if shown.Simple == nil || !shown.Simple.NeedsDecision {
-			continue
+	for _, w := range list.Items {
+		own := key(w.Type, w.Repo, w.Number)
+		it, ok := items[own]
+		if !ok {
+			it = StageTrackerItem{Kind: w.Type, Repo: w.Repo, Number: w.Number}
 		}
-		it := shown
-		if it.Kind == "issue" && it.Simple.PR != 0 && !it.Simple.Own {
-			if change, ok := changes[key("pr", it.Repo, it.Simple.PR)]; ok {
-				it = change
+		why, under := "", ""
+		if it.Simple != nil {
+			why = it.Simple.Why
+			if at := key("pr", it.Repo, it.Simple.PR); it.Kind == "issue" && !it.Simple.Own && !listed[at] {
+				if change, ok := items[at]; ok {
+					it = change
+				}
 			}
 		}
+		if it.NestedUnder > 0 {
+			under = key("issue", it.Repo, it.NestedUnder)
+		}
 		row := flowYourTurnRow(cfg, claims, it)
-		row.Key = shown.Repo + "/" + shown.Kind + "#" + strconv.Itoa(shown.Number)
-		row.Why = shown.Simple.Why
-		row.Selectable = row.MayApproveTogether(shown.Simple.Approve == decisionActionApprove)
+		row.Key, row.Under, row.Why, row.Since = own, under, why, w.Since
 		rows = append(rows, row)
 	}
-	sort.SliceStable(rows, func(i, j int) bool {
-		a, b := rows[i].Since, rows[j].Since
-		return a != nil && (b == nil || a.Before(*b))
-	})
 	return rows
 }
 
@@ -422,6 +425,8 @@ func flowYourTurnRow(cfg *config.Config, claims *clankerLaneClaimStore, it Stage
 		}
 	}
 	row.Recommendation = flowRecommendation(claims, it, facts)
+	// The page and a bulk approval read the same answer.
+	row.Selectable = row.MayApproveTogether(it.WaitingOnYou && it.Simple != nil && it.Simple.Approve == decisionActionApprove)
 	return row
 }
 
@@ -491,15 +496,10 @@ func flowBulkApproval(s *Server, repo string, number int, itemType, decision str
 	if it.Head != strings.TrimSpace(body.Head) {
 		return "", "Not approved: there are new commits since this was judged. Look at it again.", http.StatusConflict
 	}
-	// The list's own row, so the server never allows what the page would not.
 	// A flag does not refuse: a person may tick a flagged row by hand.
-	s.stageTrackerCacheMu.Lock()
-	items := s.stageTrackerCache.items
-	s.stageTrackerCacheMu.Unlock()
-	for _, row := range flowYourTurn(s.deps.Config, s.clankerLaneClaims(), items) {
-		if row.Selectable && row.Type == autobalance.TurnChange && row.ID == strconv.Itoa(number) && strings.EqualFold(row.Repo, repo) && row.Revision == it.Head {
-			return row.Recommendation.Reason, "", 0
-		}
+	row := flowYourTurnRow(s.deps.Config, s.clankerLaneClaims(), it)
+	if !row.Selectable {
+		return "", "Not approved: the adjudicator does not recommend approving this now.", http.StatusConflict
 	}
-	return "", "Not approved: the adjudicator does not recommend approving this now.", http.StatusConflict
+	return row.Recommendation.Reason, "", 0
 }

@@ -89,10 +89,12 @@ func SettleRecommendation(rec Recommendation, f TurnFacts) (settled Recommendati
 
 // TurnRow is one item that asks.
 type TurnRow struct {
-	// Key names the activity monitor's row that asks.
-	Key  string `json:"key"`
-	Repo string `json:"repo"`
-	ID   string `json:"id"`
+	// Key names the item that asks, as the activity monitor does. Under is the
+	// issue it is drawn under, if any.
+	Key   string `json:"key"`
+	Under string `json:"under,omitempty"`
+	Repo  string `json:"repo"`
+	ID    string `json:"id"`
 	// Type is "issue" or "change", a pull request or a merge request.
 	Type          string     `json:"type"`
 	Title         string     `json:"title"`

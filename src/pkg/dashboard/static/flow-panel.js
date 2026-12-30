@@ -235,7 +235,7 @@
     t.decide.title = 'Go to this row in the activity monitor, where every choice is';
     t.decide.addEventListener('click', function () {
       var monitor = document.getElementById('activity-monitor-panel');
-      var found = monitor && typeof root.stageTrackerScrollToRow === 'function' && root.stageTrackerScrollToRow(monitor, t.key);
+      var found = monitor && typeof root.stageTrackerScrollToRow === 'function' && root.stageTrackerScrollToRow(monitor, t.key, t.row.under);
       if (!found && link.href) root.open(link.href, '_blank', 'noopener');
     });
     t.el.appendChild(t.decide);

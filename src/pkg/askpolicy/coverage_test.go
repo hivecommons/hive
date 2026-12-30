@@ -95,13 +95,15 @@ func TestOutcomeFiltersAndGrants(t *testing.T) {
 	outside := Resolve(Facts{Kind: KindIssue, BlockedOn: "#2"}, nil)
 	stuck := Resolve(Facts{Kind: KindIssue, WorkerFailed: true}, Tried{StepRedispatch: 99, StepEscalate: 99})
 	for _, tc := range []struct {
-		o      Outcome
-		filter string
-	}{{moving, FilterMoving}, {asks, FilterWaitingForYou}, {outside, FilterWaitingOutside}, {stuck, FilterStuck}} {
-		for _, f := range []string{FilterMoving, FilterWaitingForYou, FilterWaitingOutside, FilterStuck, "nothing"} {
-			if got := tc.o.Filter(f); got != (f == tc.filter) {
-				t.Errorf("outcome %q under filter %q = %v", tc.o.State, f, got)
-			}
+		row  Row
+		want Group
+	}{
+		{Row{Outcome: moving}, GroupMoving}, {Row{Outcome: asks, YourTurn: true}, GroupYourTurn},
+		{Row{Outcome: outside}, GroupWaitingOutside}, {Row{Outcome: stuck}, GroupStuck},
+		{Row{Checking: true}, GroupMoving}, {Row{}, GroupNone}, {Row{Outcome: Outcome{State: StateHeld}}, GroupHeld},
+	} {
+		if got := tc.row.Group(); got != tc.want {
+			t.Errorf("row %+v is counted under %q, want %q", tc.row, got, tc.want)
 		}
 	}
 	if Delegable(nil) || Delegable(&Ask{Kind: AskPRSecurity}) || !Delegable(&Ask{Kind: AskIssueChoice}) {
@@ -130,19 +132,12 @@ func TestOutcomeFiltersAndGrants(t *testing.T) {
 	}
 }
 
-func TestParkedIsCountedAsWaitingForYou(t *testing.T) {
-	h := Summarise([]Outcome{{State: StateParked}, Resolve(readyPR(TrustHive), nil)})
-	if h.Parked != 1 || h.WaitingForYou != 1 || h.Moving != 1 || !strings.Contains(h.Line, "still parked 1") {
+// A row parked on GitHub is your turn only when it asks something
+// (hivecommons/hive#28903).
+func TestParkedIsYourTurnOnlyWhenItAsks(t *testing.T) {
+	parked := Outcome{State: StateParked}
+	h := Summarise([]Row{{Outcome: parked, YourTurn: true}, {Outcome: parked}, {Outcome: Resolve(readyPR(TrustHive), nil)}}, []Outcome{parked})
+	if h.YourTurn != 1 || h.Parked != 1 || h.WaitingOutside != 1 || h.ParkedOutside != 1 || h.Moving != 1 {
 		t.Fatalf("health = %+v", h)
-	}
-	if !(Outcome{State: StateParked}).Filter(FilterWaitingForYou) {
-		t.Fatal("a parked row is in the waiting-for-you filter")
-	}
-	ctx := WithIntent(context.Background(), Intent{Producer: "p", Facts: Facts{Kind: KindIssue}})
-	if got, ok := IntentFrom(ctx); !ok || got.Producer != "p" {
-		t.Fatalf("intent = %+v %v", got, ok)
-	}
-	if _, ok := IntentFrom(context.Background()); ok {
-		t.Fatal("a bare context carries no intent")
 	}
 }

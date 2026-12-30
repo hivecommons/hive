@@ -47,7 +47,7 @@
     .faq-panel { background:var(--card-bg); border:1px solid var(--border); border-radius:var(--r-lg); padding:var(--sp-6); font-size:var(--fs-base); line-height:1.6; max-width:900px; }
     .faq-intro { color:var(--muted); margin:0 0 var(--sp-5); }
     .faq-filter-row { display:flex; align-items:center; gap:var(--sp-3); margin:0 0 var(--sp-6); }
-    .faq-filter-label { color:var(--muted); font-size:var(--fs-sm); font-weight:600; }
+    /* .faq-filter-label — field-label recipe (components.css, "dialogs"). */
     .faq-filter { flex:1 1 auto; min-width:0; padding:var(--sp-3) var(--sp-5); background:var(--bg); border:1px solid var(--border); border-radius:var(--r); color:var(--text); font-size:var(--fs-base); outline:none; }
     .faq-filter:focus { border-color:var(--accent); }
     .faq-filter-count { color:var(--muted); font-size:var(--fs-sm); white-space:nowrap; }

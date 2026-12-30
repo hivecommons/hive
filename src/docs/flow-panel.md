@@ -41,7 +41,7 @@ While changes are ready but not merging and that is the largest hold, the panel 
 
 ## Your turn
 
-The list has the rows the activity monitor marks as needing a decision, longest waiting first.
+The list is the one behind the "Your turn" badge of the activity monitor, so both show the same number. Longest waiting comes first.
 Each says who opened it, why it asks, how long it has waited, and what the [adjudicator](clanker-hive-agent-roles.md) recommends for its current version.
 
 - A row the adjudicator recommends approving has a checkbox. **Select all recommended** ticks those that carry no flag. **Approve** approves what is ticked, one after another, and each row shows its own result.

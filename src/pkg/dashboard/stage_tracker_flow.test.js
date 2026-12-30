@@ -16,7 +16,7 @@ function load(el, badge) {
   const ctx = { esc, sparks, document: { getElementById: id => ({ 'activity-monitor-flow': el, 'throughput-sidebar-badge': badge }[id] || null) },
     renderSparkline: (_, series, opts) => { sparks.push({ series, opts }); return '<span class="sparkline"></span>'; } };
   vm.createContext(ctx);
-  vm.runInContext(read('js/tracker-health.js') + '\n' + read('js/tracker-flow.js'), ctx);
+  vm.runInContext(read('js/tracker-waiting.js') + '\n' + read('js/tracker-health.js') + '\n' + read('js/tracker-flow.js'), ctx);
   return ctx;
 }
 const payload = over => Object.assign({

@@ -33,37 +33,41 @@ func turnClaims(t *testing.T) *clankerLaneClaimStore {
 	return st
 }
 
-// The rows are the monitor's rows that ask, no more and no fewer, and an issue
-// that shows its pull request is decided on the pull request.
-func TestFlowYourTurnIsTheMonitorsAskingRows(t *testing.T) {
-	nested := turnItem(20, false)
+// The list is the payload's one Your turn list, as long as the count on the
+// badge, whatever a wait hangs on.
+func TestFlowYourTurnIsTheOneList(t *testing.T) {
+	nested := turnItem(20, true)
 	nested.NestedUnder = 5
 	parent := turnItem(5, true)
 	parent.Kind, parent.Head, parent.Simple.PR = "issue", "", 20
-	items := []StageTrackerItem{turnItem(9, true), turnItem(3, true), turnItem(4, false), parent, nested, {Kind: "pr", Repo: "acme/console", Number: 6}}
-	rows := flowYourTurn(&config.Config{}, turnClaims(t), items)
+	resp := &StageTrackerResponse{Items: []StageTrackerItem{turnItem(9, true), turnItem(3, true), turnItem(4, false), parent, nested, {Kind: "pr", Repo: "acme/console", Number: 6}}}
+	stageTrackerAlignWaiting(resp)
+	rows := flowYourTurn(&config.Config{}, turnClaims(t), resp)
 
-	want := map[string]bool{}
-	for _, i := range stageTrackerRowIndices(items) {
-		if s := items[i].Simple; s != nil && s.NeedsDecision {
-			want[items[i].Repo+"/"+items[i].Kind+"#"+strconv.Itoa(items[i].Number)] = true
-		}
+	if len(rows) == 0 || len(rows) != stageTrackerYourTurnCount(resp) {
+		t.Fatalf("%d rows, the badge says %d", len(rows), stageTrackerYourTurnCount(resp))
 	}
-	var keys, ids []string
-	for _, r := range rows {
-		keys, ids = append(keys, r.Key), append(ids, r.ID)
-		if !want[r.Key] {
-			t.Errorf("%s does not ask in the monitor", r.Key)
+	var keys []string
+	for i, r := range rows {
+		keys = append(keys, r.Key)
+		if w := resp.YourTurn.Items[i]; r.ID != strconv.Itoa(w.Number) || r.Since != w.Since {
+			t.Errorf("row %d is %s since %v, the list has #%d since %v", i, r.Key, r.Since, w.Number, w.Since)
 		}
 		if r.Recommendation != nil || r.Selectable || r.Why == "" {
 			t.Errorf("%s: %+v, want its reason, no recommendation and no selection", r.Key, r)
 		}
 	}
-	if len(rows) != len(want) || !slices.Equal(ids, []string{"3", "9", "20"}) {
-		t.Fatalf("rows %v (ids %v), want %d with the longest waiting first and the pull request behind issue 5", keys, ids, len(want))
+	at := slices.Index(keys, "acme/console/pr#20")
+	if at < 0 || rows[at].Under != "acme/console/issue#5" || rows[at].Type != autobalance.TurnChange || rows[at].Revision != turnHead {
+		t.Errorf("rows %v, want the pull request drawn under issue 5", keys)
 	}
-	if keys[2] != "acme/console/issue#5" || rows[2].Type != autobalance.TurnChange || rows[2].Revision != turnHead {
-		t.Errorf("issue row = %+v", rows[2])
+
+	// The wait is on the issue: it is decided on the pull request it shows. A
+	// wait on something the board does not hold is still listed.
+	resp.YourTurn = &StageTrackerWaitingOnHuman{Count: 2, Items: []StageTrackerWaitingItem{{Repo: "acme/console", Number: 5, Type: "issue"}, {Repo: "acme/console", Number: 77, Type: "pr"}}}
+	rows = flowYourTurn(&config.Config{}, turnClaims(t), resp)
+	if len(rows) != 2 || rows[0].Key != "acme/console/issue#5" || rows[0].ID != "20" || rows[0].Revision != turnHead || rows[1].ID != "77" {
+		t.Errorf("rows = %+v", rows)
 	}
 }
 

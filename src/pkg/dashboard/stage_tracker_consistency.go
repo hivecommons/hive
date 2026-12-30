@@ -497,6 +497,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		}
 	}
 	stageTrackerAlignWaiting(resp)
+	stageTrackerCountHealth(resp, resp.freshness.restoredAt.IsZero())
 	stageTrackerCountBeyondDecisions(resp)
 	stageTrackerSayRestart(resp)
 	if s != nil && s.deps != nil && s.deps.Logger != nil {
