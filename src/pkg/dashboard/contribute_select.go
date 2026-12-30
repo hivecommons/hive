@@ -392,6 +392,8 @@ const (
 	// no_matching_work message already names the repositories; the count says
 	// how many items they hold.
 	filterRepoPushHold = "repo_push_hold"
+	// filterForkArchived (filterForkArchived in contribute_push_target.go):
+	// this contributor's fork of the repository is archived.
 )
 
 // taskUnavailable builds the explicit negative-ack the ready handler sends in
@@ -882,6 +884,9 @@ type selectPassState struct {
 	// retry is set by a pass that returns nil after a refusal at commit so
 	// the caller scans again.
 	retry bool
+	// skippedForkArchived counts hand-outs rolled back because the
+	// contributor's fork of the repository is archived (#28935).
+	skippedForkArchived int
 }
 
 // selectTaskPass is one selection scan. It returns nil when it dropped a
@@ -1311,6 +1316,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// The repositories skipped below because this contributor cannot push to
 	// their fork of them (contribute_repo_push_hold.go).
 	var pushHeldRepos []contributorRepoPushHold
+	// The repositories skipped because this contributor's fork of them is
+	// archived, repository to fork (contribute_push_target.go).
+	archivedForks := map[string]string{}
 	// #19052: candidates seen vs dropped per filter, so an empty candidate set
 	// can say whether the queue is empty or every item was filtered out.
 	issuesSeen := 0
@@ -1448,6 +1456,15 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 					"username", decisionUsername(c), "repo", repo.Full, "items", len(repo.ActionableIssues),
 					"hold_count", hold.Count, "held_until", hold.Until.UTC().Format(time.RFC3339))
 			}
+			continue
+		}
+		// hivecommons/hive#28935: this contributor's fork of the repository
+		// is archived, so every push to it is refused. Only this account is
+		// held out; the dispatch check below put the entry there.
+		if fork, archived := h.forkArchivedSkip(repo.Full, ownUsername, time.Now()); archived {
+			issuesSeen += len(repo.ActionableIssues)
+			filtered[filterForkArchived] += len(repo.ActionableIssues)
+			archivedForks[repo.Full] = fork
 			continue
 		}
 		repoStacking := h.relayStackingOn(repo.Full)
@@ -2030,11 +2047,17 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		// no_matching_work like any other relay with nothing to take, so an
 		// existing relay backs off as it does today and RoleCoverage stops
 		// counting it after coverageNoWorkWindow. The message says why.
-		if issuesSeen == 0 && len(pushHeldRepos) == 0 {
+		if issuesSeen == 0 && len(pushHeldRepos) == 0 && len(archivedForks) == 0 {
 			return h.taskUnavailable(taskUnavailableQueueEmpty)
 		}
 		msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
 		msg.Message = contributorRepoPushHoldIdleMessage(pushHeldRepos)
+		if forks := forkArchivedIdleMessage(archivedForks); forks != "" {
+			if msg.Message != "" {
+				msg.Message += " "
+			}
+			msg.Message += forks
+		}
 		if msg.Message == "" && filtered[filterCIPressure] > 0 {
 			msg.Message = ciPressureRelayIdleMessage
 		}
@@ -2643,6 +2666,29 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// itself carries the #2545 workspace-clone instruction (real checkout into
 	// $HIVE_WORKSPACE_DIR rather than a fork-only --clone=false).
 	canPush := chosen.forge != config.ForgeForgejo && h.contributorCanPush(chosen.repoFull, ownUsername)
+	// hivecommons/hive#28935: a contributor who cannot push to the repository
+	// pushes to their fork; when that fork is archived every push is refused
+	// and the finished fix cannot be delivered. Hand nothing out against it:
+	// roll the hand-out back and scan again, which now skips the repository
+	// for this account and offers the next candidate.
+	if !canPush && chosen.forge != config.ForgeForgejo {
+		if fork, archived := h.contributorForkArchived(context.Background(), chosen.repoFull, ownUsername); archived {
+			h.rollbackAssignment(c, taskID)
+			h.rotationRelayUngrant(c)
+			h.logger.Warn("[contribute-ws] contributor's fork is archived — not offering its repository to them",
+				"username", ownUsername, "repo", chosen.repoFull, "fork", fork, "issue", chosen.number)
+			h.recordDecision(decisionUsername(c), decisionRefused, taskID, chosen.repoFull, chosen.number,
+				"the fork "+fork+" is archived, so a push to it would be refused; to fix it, "+forkArchivedFix)
+			pass.skippedForkArchived++
+			if pass.skippedForkArchived <= maxForkArchivedRetries {
+				pass.retry = true
+				return nil
+			}
+			msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
+			msg.Message = forkArchivedIdleMessage(map[string]string{chosen.repoFull: fork})
+			return msg
+		}
+	}
 	// #8124: the guide is THIS hive's project.writing_guide, resolved here
 	// rather than inside the builder — the builder stays a pure function of task
 	// metadata, and the assigning hub is the only party that should decide how

@@ -175,6 +175,8 @@ func (f *gitHubForge) GetRepo(ctx context.Context, repo string) (*Repo, error) {
 		URL:           r.GetHTMLURL(),
 		DefaultBranch: r.GetDefaultBranch(),
 		Description:   r.GetDescription(),
+		Archived:      r.GetArchived(),
+		Parent:        r.GetParent().GetFullName(),
 	}, nil
 }
 
@@ -488,3 +490,19 @@ func (f *gitHubForge) deleteHeadBranch(ctx context.Context, owner, name, ref str
 var _ Forge = (*gitHubForge)(nil)
 var _ IssueSeam = (*gitHubForge)(nil)
 var _ Merger = (*gitHubForge)(nil)
+
+// RepoReader is the one-repo read seam: Forge.GetRepo on its own, for a
+// caller that only asks what a repository is (archived, a fork of what).
+type RepoReader interface {
+	GetRepo(ctx context.Context, repo string) (*Repo, error)
+}
+
+// GitHubRepoReader reads repositories through the GitHub adapter over an
+// existing pkg/github client, so a caller holding that client gets the same
+// forge-neutral Repo every adapter returns (hivecommons/hive#28935).
+func GitHubRepoReader(c *github.Client, org string) RepoReader {
+	if c == nil {
+		return nil
+	}
+	return &gitHubForge{client: c, org: org}
+}

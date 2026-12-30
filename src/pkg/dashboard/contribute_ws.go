@@ -24,6 +24,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/consolediag"
 	"github.com/hivecommons/hive/pkg/fixqueue"
+	"github.com/hivecommons/hive/pkg/forge"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -2008,6 +2009,14 @@ type ContributeWSHub struct {
 	fixPushFacts    map[string]fixPushFactsEntry
 	fixPushLevelsMu sync.Mutex
 	fixPushLevels   map[string]fixPushLevelEntry
+	// forkPushTargets caches whether a contributor's fork of a repository is
+	// archived, by repository and login, for forkPushTargetCacheTTL
+	// (hivecommons/hive#28935, contribute_push_target.go).
+	forkPushTargetsMu sync.Mutex
+	forkPushTargets   map[string]forkPushTargetEntry
+	// forkRepoReaderHook replaces the forge read of a contributor's fork; a
+	// test hook.
+	forkRepoReaderHook forge.RepoReader
 	// fixPushKeys holds the push keys the hub lent to fix-pr tasks, by
 	// task id (hivecommons/hive#25022). An entry lives exactly as long as
 	// its dispatch is in flight; endFixPushKey revokes its keys. It is on
