@@ -11,11 +11,14 @@ import (
 // The Features tab's setting tooltips are written in short plain sentences
 // (#28843): a reader who has never used Hive should not meet a sentence of
 // more than 20 words. This pins that rule for every settingHelpMark tooltip
-// in static-src/js/config-features.js, the file that renders the Features
-// tab: calls with a literal title, calls with a variable title (b.login, r,
-// label — a variable title does not shorten the tooltip), and the tooltips
-// routed through the train-pull-request subsection's local help(label, tip)
-// wrapper. YAML-key and skip-reason enumerations in config-help paragraphs
+// in static-src/js/config-features.js, the file that defines the Features
+// tab's own settings: calls with a literal title, calls with a variable
+// title (b.login, r, label — a variable title does not shorten the
+// tooltip), and the tooltips routed through the train-pull-request
+// subsection's local help(label, tip) wrapper. The tab also renders a few
+// sections from shared files (config-sentinel.js and siblings); their
+// tooltips belong to those files' own per-tab passes and are not checked
+// here. YAML-key and skip-reason enumerations in config-help paragraphs
 // are reference lists rather than prose, so only tooltips are checked.
 
 var featuresTooltipRe = regexp.MustCompile("settingHelpMark\\('([^']*)', '([^']*)', ('[^']*'|[^,]+), `([^`]*)`")
