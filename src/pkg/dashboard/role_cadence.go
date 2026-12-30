@@ -107,6 +107,7 @@ type roleTurnRecord struct {
 	TurnID         string    `json:"turn_id,omitempty"`
 	Transport      string    `json:"transport,omitempty"`
 	By             string    `json:"by,omitempty"`
+	Instance       string    `json:"instance,omitempty"` // the worker that runs it, when it said
 	StartedAt      time.Time `json:"started_at,omitzero"`
 	FinishedAt     time.Time `json:"finished_at,omitzero"`
 	Status         string    `json:"status,omitempty"`
@@ -136,13 +137,16 @@ type roleTurnStore struct {
 	mu      sync.Mutex
 	path    string
 	records map[string]roleTurnRecord
+	// finished is each role's newest finished turn, kept while a newer one
+	// runs (lastFinished). In memory: a reload knows it from records.
+	finished map[string]roleTurnRecord
 }
 
 // newRoleTurnStore loads the ledger at path. path "" keeps the store in
 // memory. An unreadable ledger starts empty and says so in the log: the cost
 // is one early turn per role, never a refused one.
 func newRoleTurnStore(path string) *roleTurnStore {
-	st := &roleTurnStore{path: path, records: map[string]roleTurnRecord{}}
+	st := &roleTurnStore{path: path, records: map[string]roleTurnRecord{}, finished: map[string]roleTurnRecord{}}
 	if path == "" {
 		return st
 	}
@@ -161,6 +165,9 @@ func newRoleTurnStore(path string) *roleTurnStore {
 	for _, rec := range records {
 		if rec.Role != "" {
 			st.records[rec.Role] = rec
+			if !rec.FinishedAt.IsZero() {
+				st.finished[rec.Role] = rec
+			}
 		}
 	}
 	return st
@@ -321,7 +328,7 @@ func (st *roleTurnStore) reportFinished(role, turnID, status string, filed, veri
 	}
 	rec.FinishedAt, rec.Status, rec.Reported = now, status, true
 	rec.IssuesFiled, rec.IssuesVerified = filed, verified
-	st.records[role] = rec
+	st.records[role], st.finished[role] = rec, rec
 	st.persistLocked()
 	return rec, true
 }
@@ -369,6 +376,7 @@ type roleTurnView struct {
 	TurnID         string `json:"turn_id,omitempty"`
 	Transport      string `json:"transport,omitempty"`
 	By             string `json:"by,omitempty"`
+	Instance       string `json:"instance,omitempty"`
 	StartedAt      string `json:"started_at,omitempty"`
 	FinishedAt     string `json:"finished_at,omitempty"`
 	Status         string `json:"status,omitempty"`
@@ -377,6 +385,9 @@ type roleTurnView struct {
 	// Reported is false when the hive only knows it allowed the turn: the
 	// worker never confirmed it (an entry point older than turn reports).
 	Reported bool `json:"reported"`
+	// Reason is what a cadence-lane worker said when it ended the turn. Set
+	// on last_finished_turn only.
+	Reason string `json:"reason,omitempty"`
 }
 
 func roleTurnViewOf(rec roleTurnRecord) *roleTurnView {
@@ -384,7 +395,7 @@ func roleTurnViewOf(rec roleTurnRecord) *roleTurnView {
 		return nil
 	}
 	v := &roleTurnView{
-		TurnID: rec.TurnID, Transport: rec.Transport, By: rec.By,
+		TurnID: rec.TurnID, Transport: rec.Transport, By: rec.By, Instance: rec.Instance,
 		StartedAt: rec.StartedAt.UTC().Format(time.RFC3339), Status: rec.Status,
 		IssuesFiled: rec.IssuesFiled, IssuesVerified: rec.IssuesVerified, Reported: rec.Reported,
 	}
@@ -419,6 +430,9 @@ type roleCadenceInfo struct {
 	// Paused reports a cadence that holds the role (pause, off, or a manual
 	// pause of the hive agent).
 	Paused bool `json:"paused"`
+	// LastFinishedTurn is the role's newest finished turn: LastTurn itself,
+	// or the one before it while LastTurn runs. Status payload only.
+	LastFinishedTurn *roleTurnView `json:"last_finished_turn,omitempty"`
 	// Due reports whether a turn may start now as far as the cadence goes.
 	// Drain mode is decided separately and wins.
 	Due bool `json:"due"`
@@ -741,7 +755,9 @@ func (s *Server) clankerRoleCadences(rows []FrontendClankerAgent, now time.Time)
 	sort.Strings(names)
 	out := make([]roleCadenceInfo, 0, len(names))
 	for _, role := range names {
-		out = append(out, s.statusRoleCadence(role, now))
+		info := s.statusRoleCadence(role, now)
+		info.LastFinishedTurn = s.lastFinishedTurnView(role)
+		out = append(out, info)
 	}
 	return out
 }
@@ -773,6 +789,9 @@ type roleTurnReportRequest struct {
 	Status         string `json:"status"`
 	IssuesFiled    int    `json:"issues_filed"`
 	IssuesVerified int    `json:"issues_verified"`
+	// Instance names the worker that runs the turn, for the roster. Optional
+	// and display only; a name outside the presence alphabet is ignored.
+	Instance string `json:"instance"`
 }
 
 // roleTurnReportResponse is the answer to a turn report.
@@ -842,6 +861,10 @@ func (s *Server) handleContributeRoleTurn(w http.ResponseWriter, r *http.Request
 	switch phase {
 	case roleTurnPhaseStarted:
 		rec := s.roleTurns().reportStarted(role, turnID, roleTurnTransportOneShot, username, now)
+		if instance := strings.TrimSpace(req.Instance); externalWorkerInstanceRE.MatchString(instance) {
+			s.roleTurns().noteInstance(role, rec.TurnID, instance)
+			rec.Instance = instance
+		}
 		resp.OK, resp.Recorded, resp.Turn = true, true, roleTurnViewOf(rec)
 	case roleTurnPhaseFinished:
 		status := strings.TrimSpace(req.Status)
