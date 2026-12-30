@@ -338,29 +338,29 @@ func TestSelfSatisfyAskFactsFollowsTheRule(t *testing.T) {
 		ready bool
 	}{
 		{name: "hive authored, swarm approved", facts: base, ready: true},
-		{name: "a lane takes the author", func() selfSatisfyFacts {
+		{name: "a lane takes the author", facts: func() selfSatisfyFacts {
 			f := base()
 			f.Labels = []string{stagelabels.ReviewPending.Label(), "size/M"}
 			f.LaneTakesAuthor = true
 			return f
 		}, ready: true},
-		{name: "an author no lane takes asks a person", func() selfSatisfyFacts {
+		{name: "an author no lane takes asks a person", facts: func() selfSatisfyFacts {
 			f := base()
 			f.Labels = []string{stagelabels.ReviewPending.Label(), "size/M"}
 			return f
 		}, ready: false},
-		{name: "no review evidence", func() selfSatisfyFacts {
+		{name: "no review evidence", facts: func() selfSatisfyFacts {
 			f := selfSatisfyTestFacts()
 			f.Labels = []string{"author/hive", stagelabels.AwaitingMergeAdmission.Label(), "size/M"}
 			f.VerdictResolved = false
 			return f
 		}, ready: true}, // the stage label is the historical approval evidence
-		{name: "a draft is never ready", func() selfSatisfyFacts {
+		{name: "a draft is never ready", facts: func() selfSatisfyFacts {
 			f := base()
 			f.Draft = true
 			return f
 		}, ready: false},
-		{name: "behind its base", func() selfSatisfyFacts {
+		{name: "behind its base", facts: func() selfSatisfyFacts {
 			f := base()
 			f.MergeableState = "behind"
 			return f
