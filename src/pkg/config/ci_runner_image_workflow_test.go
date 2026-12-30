@@ -119,6 +119,28 @@ func TestCIRunnerImageWorkflowPinsActions(t *testing.T) {
 	}
 }
 
+// The workflow's runner_base_image input default must be the Dockerfile's own
+// ARG default, digest included: the PR gate builds whatever the Dockerfile
+// says, and a dispatch that disagrees with it builds a different base than
+// the one the checked-in pin was verified against (#28477).
+func TestCIRunnerImageWorkflowDefaultMatchesTheDockerfile(t *testing.T) {
+	wf := ciRunnerImageWorkflow(t)
+	dockerfile := ciRunnerDockerfile(t)
+	arg := regexp.MustCompile(`(?m)^ARG RUNNER_BASE_IMAGE=(\S+)$`).FindStringSubmatch(dockerfile)
+	if arg == nil {
+		t.Fatal("ci-runners/Dockerfile must set the RUNNER_BASE_IMAGE default as a single uncommented ARG line")
+	}
+	if !strings.Contains(wf, "default: "+arg[1]+"\n") {
+		t.Fatalf("ci-runner-image.yml runner_base_image default must equal the Dockerfile's ARG RUNNER_BASE_IMAGE default %q", arg[1])
+	}
+	// The resolve step derives the pushed tag from the input; with a digest
+	// pin it must strip the @sha256 suffix first, or the pushed tag becomes
+	// the digest (#28477).
+	if !strings.Contains(wf, `version="${base%%@*}"`) {
+		t.Fatal("ci-runner-image.yml must strip a @sha256 digest suffix from the base image before deriving the pushed tag")
+	}
+}
+
 // The README is what an operator follows; it has to point at the workflow
 // rather than only at a laptop docker build, and it has to warn about the one
 // thing a first push gets wrong by default (a private package ARC cannot pull).

@@ -16,6 +16,7 @@ import (
 	"github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/gitidentity"
 	"github.com/hivecommons/hive/crux/jev"
+	"github.com/hivecommons/hive/crux/metricscache"
 )
 
 // buildCommit is the running binary's ldflags-stamped short commit, recorded
@@ -56,31 +57,15 @@ func (m *Manager) buildBootstrapPrompt(agent *AgentProcess) string {
 
 // metricsCachePath is a var (not const) so tests can point it at a temp file
 // to exercise readCoveragePreamble without a real /data volume. Production
-// value is unchanged.
-var metricsCachePath = "/data/metrics/agent-metrics-cache.json"
+// value is the shared metrics-cache contract constant (crux/metricscache),
+// the same path the dashboard's collector writes.
+var metricsCachePath = metricscache.Path
 
+// readCoveragePreamble reads the coverage kick preamble through the shared
+// metrics-cache contract parser (crux/metricscache), whose schema constants
+// the dashboard's writer also uses.
 func (m *Manager) readCoveragePreamble() string {
-	data, err := os.ReadFile(metricsCachePath)
-	if err != nil {
-		return ""
-	}
-	var metrics map[string]map[string]json.Number
-	if err := json.Unmarshal(data, &metrics); err != nil {
-		return ""
-	}
-	ci, ok := metrics["ci-maintainer"]
-	if !ok {
-		return ""
-	}
-	cov, err := ci["coverage"].Int64()
-	if err != nil {
-		return ""
-	}
-	target, err := ci["coverageTarget"].Int64()
-	if err != nil {
-		target = 91
-	}
-	return fmt.Sprintf("[COVERAGE] Current: %d%% | Target: %d%%.", cov, target)
+	return metricscache.ReadCoveragePreamble(metricsCachePath)
 }
 
 // shellEnvVar formats KEY='value' with single-quoting so values containing

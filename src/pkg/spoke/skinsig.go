@@ -36,6 +36,22 @@ const (
 // response, mirroring SigHeader for heartbeat responses.
 const SkinSigHeader = "X-Hive-Skin-Signature"
 
+// The marketplace bundle answer headers (RFC #22969 S-33): the hub's
+// marketplace download route sets them beside SkinSigHeader, and an
+// installing spoke reads them back without a second catalogue round-trip.
+// Declared here, next to the signature they travel with, and imported by
+// every writer and reader (pkg/hub skinmarket.go and skinmcp.go,
+// pkg/dashboard api_skin_marketplace.go and api_widget_skin.go) so a rename
+// cannot be CI-green on one side only (hivecommons/hive#28450).
+const (
+	// SkinDigestHeader carries the published bundle's digest.
+	SkinDigestHeader = "X-Hive-Skin-Digest"
+	// SkinChannelHeader carries the bundle's most stable release channel.
+	SkinChannelHeader = "X-Hive-Skin-Channel"
+	// SkinTierHeader carries the bundle's publish tier.
+	SkinTierHeader = "X-Hive-Skin-Tier"
+)
+
 // skinSigSep separates the domain from the body inside the signed message.
 // A NUL byte cannot appear in either the domain constants or canonical JSON
 // (which escapes control characters), so the split is unambiguous.

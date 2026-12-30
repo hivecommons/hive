@@ -199,6 +199,12 @@ def _retag(tag, old, new):
     return tag.replace("v" + format_version(old), "v" + format_version(new), 1)
 
 
+def _strip_digest(tag):
+    """Drop a `@sha256:` suffix: a digest belongs to one tag only, so it never
+    survives a version bump (#28477)."""
+    return tag.split("@", 1)[0]
+
+
 def render_body(verdict, pins, repo, default_branch, run_url=""):
     """The issue text: what is behind, why it matters, and the exact steps."""
     oldest = [pin for pin in pins if pin.version == verdict.pinned]
@@ -207,13 +213,21 @@ def render_body(verdict, pins, repo, default_branch, run_url=""):
     pinned, latest = format_version(verdict.pinned), format_version(verdict.latest)
 
     base_image = "summerwind/actions-runner:v%s-ubuntu-24.04" % latest
+    base_digest_pinned = False
     if base_pin:
-        base_image = "%s:%s" % (base_pin.image, _retag(base_pin.tag, base_pin.version, verdict.latest))
+        base_digest_pinned = "@" in base_pin.tag
+        # Retag the digest-free tag: the checked-in digest belongs to the OLD
+        # base tag and never matches the new one. The steps below tell the
+        # operator to resolve and pin the NEW tag's digest instead.
+        base_image = "%s:%s" % (base_pin.image,
+                                _retag(_strip_digest(base_pin.tag), base_pin.version, verdict.latest))
     base_tag = base_image.rsplit(":", 1)[1]
     image = runner_pin.image if runner_pin else "ghcr.io/%s/hive-ci-runner" % repo.split("/")[0]
     suffix = "toolchain-bake-1"
-    if runner_pin and base_pin and runner_pin.tag.startswith(base_pin.tag + "-"):
-        suffix = runner_pin.tag[len(base_pin.tag) + 1:]
+    if runner_pin and base_pin:
+        base_tag_plain = _strip_digest(base_pin.tag)
+        if runner_pin.tag.startswith(base_tag_plain + "-"):
+            suffix = runner_pin.tag[len(base_tag_plain) + 1:]
     new_ref = "%s:%s-%s" % (image, base_tag, suffix)
     ref_flag = " --ref %s" % default_branch if default_branch else ""
 
@@ -254,6 +268,17 @@ def render_body(verdict, pins, repo, default_branch, run_url=""):
         "   docker manifest inspect %s" % base_image,
         "   ```",
         "",
+    ]
+    if base_digest_pinned:
+        lines += [
+            "   The current pin carries a `sha256:` digest suffix (#28477). A digest belongs to",
+            "   one tag only: resolve the NEW tag's digest with `docker buildx imagetools",
+            "   inspect <tag> --format '{{.Manifest.Digest}}'` (plain `docker manifest inspect`",
+            "   does not print it) and append it to the base image in the dispatch below and in",
+            "   every checked-in pin in step 5 — update the tag and the digest together.",
+            "",
+        ]
+    lines += [
         "2. Build and push the runner image by dispatching `%s` with the new base. The workflow"
         % IMAGE_WORKFLOW,
         "   refuses to overwrite an existing tag, so bump `tag_suffix` if the tag is taken:",

@@ -33,13 +33,13 @@ Scope: freeze today's behaviour. No production code changes.
 
 - `src/pkg/stageengine/testdata/stage_goldens/*.json`: one fixture per
   lane × reason × verdict × author-kind × adoption combination reachable in
-  `ClassifyStage`/`ResolveStage` (`src/pkg/stageengine/derive_pr_classify.go:344`,
+  `ClassifyStage`/`ResolveStage` (`src/pkg/stageengine/derive_pr_classify.go:1342`,
   `src/pkg/stageengine/derive_pr_classify.go:720`), serialised as
   `[]stageObservation` → `{stage, rank, reason, role, terminal}`. Generated
   by a `go test -run TestStageGoldens -update` flag; checked in.
 - `src/pkg/github/testdata/issue_stage_goldens/*.json`: one per bucket ×
   claim kind × park label × likely-done × covering-PR stage for
-  `IssueStageFor` (`src/pkg/github/issue_stage_labels.go:205`).
+  `IssueStageFor` (`src/pkg/github/issue_stage_labels.go:420`).
 - `src/pkg/github/automerge/stage_goldens_test.go`,
   `src/pkg/github/issue_stage_goldens_test.go`: replay fixtures; fail on any
   diff.
@@ -140,7 +140,7 @@ Scope: no out-of-cycle code names a stage label.
   non-stage `needs-human` (`src/pkg/github/issue_request_label.go:75`).
 - `src/pkg/github/legacy_decision_labels.go` un-park → `Unparked`.
 - Delete `Client.ApplyStageLabel` and the stage parameter of
-  `AddLabelsFresh` (`src/pkg/github/stage_labeler.go:63`, `src/pkg/github/stage_labeler.go:114`).
+  `AddLabelsFresh` (`src/pkg/github/stage_labeler.go:196`, `src/pkg/github/stage_labeler.go:114`).
 - Vocabulary cleanup (independent of B/C): `claims.LabelClaimed` and
   `claims.LabelPRInProgress` render through `stagelabels` (kept as vars for
   callers); review dispatch uses `stagelabels.AdoptedByHive.Label()`.

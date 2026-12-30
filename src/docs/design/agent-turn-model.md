@@ -53,7 +53,7 @@ turns. `launchInTmux` creates a detached shell session
 invocation into that shell*:
 
 ```go
-m.tmuxSendLiteralForAgent(agent, fullCmd)   // src/crux/agent/manager_tmux.go:553
+m.tmuxSendLiteralForAgent(agent, fullCmd)   // src/crux/agent/manager_tmux.go:669
 time.Sleep(textToEnterDelay)
 m.tmuxSendEntersForAgent(agent)             // src/crux/agent/manager_tmux.go:558
 ```
@@ -68,15 +68,15 @@ Nothing in the kick path ever spawns a process. `deliverKickLocked`
 
 ### 1.2 A turn starts with simulated keystrokes
 
-`SendKick` (`src/crux/agent/manager_kick.go:102`) is the entry point; it delegates to
-`deliverKickLocked` (`src/crux/agent/manager_kick.go:267`), which:
+`SendKick` (`src/crux/agent/manager_kick.go:119`) is the entry point; it delegates to
+`deliverKickLocked` (`src/crux/agent/manager_kick.go:299`), which:
 
 - clears stale input with `C-c` then `C-u` (Codex uses only `C-u`; Goose skips clearing)
   (`src/crux/agent/manager_kick.go:318-330`),
 - types the prompt literally, chunked, via
-  `tmuxSendLiteralForAgent` (`src/crux/agent/manager_kick.go:365`, implementation at
-  `src/crux/agent/manager_tmux.go:553` → `tmux send-keys -l`),
-- submits with `tmuxSendEntersForAgent` (`src/crux/agent/manager_kick.go:396`).
+  `tmuxSendLiteralForAgent` (`src/crux/agent/manager_kick.go:418`, implementation at
+  `src/crux/agent/manager_tmux.go:669` → `tmux send-keys -l`),
+- submits with `tmuxSendEntersForAgent` (`src/crux/agent/manager_kick.go:448`).
 
 Pane writes return errors to the kick caller. A failed clear, prompt chunk, or
 Enter stops delivery, increments the existing undeliverable counter, and leaves
@@ -97,7 +97,7 @@ turns, so there is no exit to wait for. Turn completion is **inferred from pane
 text**, by two independent mechanisms:
 
 **The readiness gate before the next kick.**
-`waitForInputPromptForAgent` (`src/crux/agent/manager_tmux.go:496`) polls
+`waitForInputPromptForAgent` (`src/crux/agent/manager_tmux.go:549`) polls
 `captureTmuxPaneForAgent` and returns once `paneShowsInputPrompt`
 (`src/crux/agent/panesignal/panesignal.go:193`) matches a per-backend marker string. `SendKick`
 calls it at `src/crux/agent/manager_kick.go:203`. This gate is the only thing that
@@ -120,9 +120,9 @@ captured pane content to maintain `agent.LastPaneChange`
 authenticated CLI is actually doing something.
 
 Stall recovery is likewise textual: `nudgeIfKickStalled`
-(`src/crux/agent/manager_kick.go:977`) compares `paneContentHash(pane)` against
-`agent.lastInferKickPane` (`src/crux/agent/manager_kick.go:918`), and
-`paneShowsActiveWork` (`src/crux/agent/manager_kick.go:857`) matches a spinner or a
+(`src/crux/agent/manager_nudge.go:169`) compares `paneContentHash(pane)` against
+`agent.lastInferKickPane` (`src/crux/agent/manager_nudge.go:217`), and
+`paneShowsActiveWork` (`src/crux/agent/manager_kick_pane.go:115`) matches a spinner or a
 token-counter marker.
 
 ### 1.4 Scheduling: one shared ticker, not a per-turn continuation
@@ -130,18 +130,18 @@ token-counter marker.
 **Correction to the task framing: `src/crux/agent/scheduler.go` does not exist.**
 Kick *timing* lives in `pkg/governor`; kick *text* is built in `pkg/scheduler`.
 
-- `Governor.agentsDueForKick` (`src/pkg/governor/governor.go:887`) compares
+- `Governor.agentsDueForKick` (`src/pkg/governor/governor.go:961`) compares
   `now - LastKick` against each agent's configured cadence
   (`AgentCadence`, `src/pkg/governor/governor.go:25`).
-- `Governor.Evaluate` (`src/pkg/governor/governor.go:377`) calls it at
+- `Governor.Evaluate` (`src/pkg/governor/governor.go:435`) calls it at
   `src/pkg/governor/governor.go:485` and returns the due list.
 - The driving loop is a single ticker in `main`:
-  `deps.newTicker(initialEvalInterval)` at `src/cmd/hive/main.go:5772`, loop at
-  `src/cmd/hive/main.go:6112`, evaluation via `deps.runEval` at
-  `src/cmd/hive/main.go:5956` (`runEvalCycle`, `src/cmd/hive/main_eval_cycle.go:471`),
-  message assembly via `sched.BuildKickMessagesWithSkips` at `src/cmd/hive/main_eval_cycle.go:1107`
-  (`src/pkg/scheduler/kickmessage.go:261`), and delivery via
-  `agentMgr.SendKick` wired into `dispatchAgentKicks` at `src/cmd/hive/main_eval_cycle.go:1593`.
+  `deps.newTicker(initialEvalInterval)` at `src/cmd/hive/main.go:7569`, loop at
+  `src/cmd/hive/main.go:7980`, evaluation via `deps.runEval` at
+  `src/cmd/hive/main.go:7806` (`runEvalCycle`, `src/cmd/hive/main_eval_cycle.go:530`),
+  message assembly via `sched.BuildKickMessagesWithSkips` at `src/cmd/hive/main_eval_cycle.go:1351`
+  (`src/pkg/scheduler/kickmessage.go:445`), and delivery via
+  `agentMgr.SendKick` wired into `dispatchAgentKicks` at `src/cmd/hive/main_eval_cycle.go:1974`.
 
 This matters for the RFC: the scheduler is already **stateless with respect to
 turns**. It does not hold a continuation, does not await turn *N* before
@@ -289,7 +289,7 @@ apply.
 4. `tmux kill-session` (`src/crux/agent/manager_restart.go:614`).
 
 The replacement CLI starts with **no prompt at all** in the default case.
-`buildBootstrapPrompt` (`src/crux/agent/manager_env.go:19`) unconditionally returns `""`
+`buildBootstrapPrompt` (`src/crux/agent/manager_env.go:47`) unconditionally returns `""`
 (`src/crux/agent/manager_env.go:27`), with the reasoning recorded inline: the
 governor's first eval cycle kicks all due agents with fully substituted
 templates, whereas sending a boot prompt here leaked unsubstituted `${ISSUE_LIST}`
@@ -297,7 +297,7 @@ placeholders to the agent (`src/crux/agent/manager_env.go:20-25`).
 
 So a restarted agent sits idle at its input prompt until the shared governor
 ticker (§1.4) next finds it due. Only the explicit override paths supply text
-directly: `RestartWithBootstrap` (`src/crux/agent/manager_restart.go:286`) sets
+directly: `RestartWithBootstrap` (`src/crux/agent/manager_restart.go:337`) sets
 `BootstrapOverride`, and `RestartThenSendKick`
 (`src/crux/agent/manager_restart.go:383`) is documented as restarting "with a clean
 slate". Whichever path runs, delivery is gated on the new pane reaching its
@@ -331,8 +331,8 @@ literal CLI UI chrome — `"Login expired"`, `"Please run /login"`
 (`src/crux/watchdog/classify.go:99-104`), `"[Next]"`, `"Choose an accent"`
 (`src/crux/watchdog/classify.go:110-119`).
 
-Its action is `r.fleet.Restart(ctx, name)` (`src/crux/watchdog/reconciler.go:661`,
-via `planRestartLocked` at `:576` and `restartDetached` at `:657`) — i.e.
+Its action is `r.fleet.Restart(ctx, name)` (`src/crux/watchdog/reconciler.go:764`,
+via `planRestartLocked` at `:679` and `restartDetached` at `:760`) — i.e.
 exactly the destructive path in §3.
 
 **What the watchdog does about lost in-process state: nothing, and by design it
@@ -423,7 +423,7 @@ rather than a new one to invent.
 
 This is the load-bearing constraint behind all of the above and is worth
 isolating. Turn completion (§1.3), liveness classification (§4), stall
-detection (`src/crux/agent/manager_kick.go:977`), auth failure
+detection (`src/crux/agent/manager_nudge.go:169`), auth failure
 (`src/crux/watchdog/classify.go:99-104`), quota exhaustion
 (`src/crux/agent/manager.go:351`), and even whether a surviving CLI can be
 adopted (`src/crux/agent/manager_tmux.go:441`) are all decided by matching substrings
@@ -547,9 +547,9 @@ Things this spike did not establish, and what would settle each.
    Settling it requires per-backend version-pinned testing against the actual
    binaries, since an undocumented on-disk format is not a contract.
 2. **Should the manager-side nudge and restart counters join the persisted
-   envelope?** `tokenRestartAttempts` (`src/crux/agent/manager.go:322`),
-   `transientNudgesThisKick` (`src/crux/agent/manager.go:389`), and
-   `stallNudgeSent` (`src/crux/agent/manager.go:372`) are loop-breakers that
+   envelope?** `tokenRestartAttempts` (`src/crux/agent/manager.go:355`),
+   `transientNudgesThisKick` (`src/crux/agent/manager.go:440`), and
+   `stallNudgeSent` (`src/crux/agent/manager.go:409`) are loop-breakers that
    reset to zero on restart, while the watchdog's equivalent ladder is
    deliberately persisted (`src/crux/watchdog/reconciler.go:401-402`). Whether the
    difference is intentional (these counters are per-launch by design, and a

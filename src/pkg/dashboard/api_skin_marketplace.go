@@ -307,8 +307,8 @@ func (s *Server) fetchHubSkinBundle(ctx context.Context, base, owner, slug, vers
 	}
 	return body, skinBundleMeta{
 		Signature: resp.Header.Get(skinsig.SkinSigHeader),
-		Channel:   resp.Header.Get("X-Hive-Skin-Channel"),
-		Tier:      resp.Header.Get("X-Hive-Skin-Tier"),
+		Channel:   resp.Header.Get(skinsig.SkinChannelHeader),
+		Tier:      resp.Header.Get(skinsig.SkinTierHeader),
 	}, http.StatusOK, nil
 }
 

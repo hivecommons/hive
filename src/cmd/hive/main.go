@@ -34,6 +34,7 @@ import (
 	"github.com/hivecommons/hive/crux/upstreamproxy"
 	"github.com/hivecommons/hive/crux/watchdog"
 	"github.com/hivecommons/hive/crux/watsonx"
+	"github.com/hivecommons/hive/internal/wirecontract"
 	"github.com/hivecommons/hive/pkg/advisor"
 	"github.com/hivecommons/hive/pkg/advisory"
 	"github.com/hivecommons/hive/pkg/beads"
@@ -8104,8 +8105,11 @@ func curatorConfigFromHive(c config.KnowledgeCurator) knowledge.CuratorConfig {
 	}
 }
 
-// hiveIDFilePath is the persistent file where the Hive ID is stored across restarts.
-var hiveIDFilePath = "/data/hive-id"
+// hiveIDFilePath is the persistent file where the Hive ID is stored across
+// restarts: the shared wire contract constant (internal/wirecontract), the
+// same one the dashboard's rename handler and the OpenBao keystore read. A
+// var only so tests can point it at a temp file.
+var hiveIDFilePath = wirecontract.HiveIDFile
 
 func loadOrGenerateHiveID(logger *slog.Logger) string {
 	if envID := os.Getenv("HIVE_ID"); envID != "" {

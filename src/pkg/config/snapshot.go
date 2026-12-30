@@ -33,6 +33,9 @@ func (c *Config) Snapshot() (*Config, error) {
 		return nil, err
 	}
 	out.SourcePath = c.SourcePath
+	repoPauseMu.RLock()
+	out.archivedRepos = c.archivedRepos
+	repoPauseMu.RUnlock()
 	out.ReviewerAutoscaleActive = c.ReviewerAutoscaleActive
 	out.ReviewerAutoscaleActiveAgent = c.ReviewerAutoscaleActiveAgent
 	out.ScannerAutoscaleActive = c.ScannerAutoscaleActive
@@ -61,5 +64,11 @@ func (c *Config) ReplaceFromReload(next *Config) {
 	defer hubWriteMu.Unlock()
 	hubMu.Lock()
 	defer hubMu.Unlock()
+	repoPauseMu.Lock()
+	defer repoPauseMu.Unlock()
+	// Observed from GitHub rather than read from the file, so a reload must
+	// not forget it.
+	archived := c.archivedRepos
 	*c = *next
+	c.archivedRepos = archived
 }

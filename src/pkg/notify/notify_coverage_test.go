@@ -72,8 +72,9 @@ func TestSendNtfy_ErrorStatus(t *testing.T) {
 		},
 	}
 	n := New(cfg, logger)
-	// Should not panic on error status
-	n.sendNtfy("title", "message", PriorityHigh)
+	if got := n.sendNtfy("title", "message", PriorityHigh); got != OutcomeFailed {
+		t.Fatalf("sendNtfy(500) outcome = %q, want %q", got, OutcomeFailed)
+	}
 }
 
 // ---------------------------------------------------------------------------
