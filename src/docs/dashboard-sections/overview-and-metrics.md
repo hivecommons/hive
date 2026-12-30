@@ -326,6 +326,13 @@ The chart is drawn from records on disk, so it is there right after a restart. T
 - A pull request that somebody turned down shows as **No reason on record**, because GitHub has no reason for a closed pull request.
 - An issue and its pull request are two items, so both can appear.
 
+**When a person had to step in.** Every action of a person on an issue or pull request: where it stood, what the person did, and where it is now. It counts the buttons of this dashboard and merges under a person's account, and names nobody. Use it to see at which stage the hive needs people most.
+
+![When a person had to step in, with made-up numbers](../images/throughput/flow-people.png)
+
+- Hive does not keep what it had asked, so a security question and a simple choice cannot be told apart. **Cleared a security alert** counts only alerts that somebody confirmed as safe here.
+- Reviews and comments on GitHub are not counted.
+
 **What it is good for.** Watch it over a week. If merged stays well below opened, work is piling up in review.
 
 **Example.** In 24 hours, 12 pull requests opened and 9 merged. The median time to merge is 2 hours. Review is keeping up.

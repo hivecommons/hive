@@ -114,6 +114,8 @@ type flowInputs struct {
 	// while before From.
 	Issues workFlowInputs
 	Runs   []TaskRunRecord
+	// Touches is what people did from the dashboard.
+	Touches []flowTouch
 }
 
 // flowCharts is every chart in the order the section shows them.
@@ -122,6 +124,7 @@ var flowCharts = []func(flowInputs) FlowChart{
 	buildStageTimeFlow,
 	buildReturnsFlow,
 	buildExitsFlow,
+	buildPeopleFlow,
 }
 
 func (in flowInputs) selected(repo string) bool {
@@ -319,5 +322,6 @@ func (s *Server) flowInputs(ctx context.Context, q workFlowQuery, now time.Time)
 	in.Issues = s.workFlowInputs(ctx, now)
 	// Without the runs a chart loses who gave up, not what ended.
 	in.Runs, _ = readTaskRunRecordsSince(s.effectiveModelTaskRunLogPath(), in.From.Add(-flowRunsBefore).UTC().Format(time.RFC3339))
+	in.Touches = s.flowTouches()
 	return in
 }

@@ -75,4 +75,19 @@ function exitsFixture() {
   };
 }
 
-module.exports = { flowChartsFixture: () => ({ charts: [modelsFixture(), stageTimeFixture(), returnsFixture(), exitsFixture()] }), exitsFixture, modelsFixture, stageTimeFixture, returnsFixture };
+function peopleFixture() {
+  const stood = [...['Open', 'Claimed', 'CI', 'Review', 'Merge queue'].map((label, i) => node(`stage-${i}`, 0, label, 'source')), node('person', 0, 'Needs a person', 'waiting'), node('unknown', 0, 'Stage not on record', 'other')];
+  const did = [node('merged', 1, 'Merged it', 'good'), node('approved', 1, 'Approved it', 'good'), node('safe', 1, 'Cleared a security alert', 'good'), node('directed', 1, 'Gave a direction', 'source'), node('hive', 1, 'Let the hive decide', 'source'), node('moved', 1, 'Handed the work over', 'waiting'), node('held', 1, 'Held or released it', 'waiting'), node('closed', 1, 'Closed it', 'lost')];
+  const now = [node('merged', 2, 'Merged', 'good'), node('open', 2, 'Still open', 'waiting'), node('closed', 2, 'Closed, no merge on record', 'lost')];
+  const rows = [[4, 0, 0, 38], [3, 0, 0, 12], [6, 0, 0, 9], [5, 1, 0, 17], [5, 1, 1, 5], [5, 2, 0, 4], [5, 3, 0, 9], [5, 3, 1, 6], [0, 3, 1, 4], [5, 4, 0, 21], [5, 4, 1, 8], [0, 4, 2, 7], [1, 5, 0, 6], [2, 5, 0, 5], [0, 6, 1, 5], [3, 6, 0, 3], [0, 7, 2, 6], [5, 7, 2, 4]];
+  const total = rows.reduce((n, r) => n + r[3], 0);
+  return {
+    id: 'people', title: 'When a person had to step in', unit: 'action', units: 'actions', columns: ['Where it stood', 'What the person did', 'Where it is now'], nodes: [...stood, ...did, ...now],
+    paths: rows.map(([a, b, c, value]) => ({ nodes: [stood[a].id, did[b].id, now[c].id], value })),
+    headline: `People stepped in ${total} times, on 143 issues and pull requests. Most often they merged it: 59.`,
+    caption: 'Every action of a person on an issue or pull request between 22 Dec 2026 and 29 Dec 2026 (UTC), from this dashboard or by merging on GitHub. Reviews and comments on GitHub are not here. The hive does not keep what it had asked, so a security question and a simple choice cannot be told apart.',
+    source: 'The dashboard\'s record of actions, and the hive\'s list of merged pull requests.', as_of: '2026-12-29T12:00:00Z', coverage: [{ known: total - 9, total, what: 'have the stage on record' }],
+  };
+}
+
+module.exports = { flowChartsFixture: () => ({ charts: [modelsFixture(), stageTimeFixture(), returnsFixture(), exitsFixture(), peopleFixture()] }), peopleFixture, exitsFixture, modelsFixture, stageTimeFixture, returnsFixture };
