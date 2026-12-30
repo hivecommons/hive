@@ -1,1 +1,0 @@
-- A repo that GitHub reports as archived is now paused by the hive itself, so agents are not handed work they could never land there; its dashboard card says it is archived, and it resumes on its own when unarchived. Repos on other forges are not checked.
