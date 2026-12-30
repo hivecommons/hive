@@ -47,6 +47,29 @@ func TestWebhookCIFailureNamesATrainByItsBranch(t *testing.T) {
 	}
 }
 
+// A fork that borrows the train name is not a train, whatever login opened
+// it: the branch test asks for a head branch of the repository itself, the
+// same way IsTrainBranchPR does (hivecommons/hive#28351).
+func TestWebhookCIFailureIgnoresAForkThatBorrowsTheTrainName(t *testing.T) {
+	t.Cleanup(resetPRDetailCacheForTest(nil, 0))
+	t.Cleanup(ResetWebhookTrackerForTest())
+	c := NewClientForTest("http://127.0.0.1:1", "acme", []string{"widgets"}, slog.New(slog.DiscardHandler))
+	c.SetAppBotLogin("hive-bot[bot]")
+	sharedPRDetailCache.put("acme/widgets", 44, &gh.PullRequest{
+		Number: gh.Ptr(44), State: gh.Ptr("open"), User: &gh.User{Login: gh.Ptr("hive-bot[bot]")},
+		Head: &gh.PullRequestBranch{SHA: gh.Ptr("deadbee"), Ref: gh.Ptr(TrainPRBranchName("main", 10)),
+			Repo: &gh.Repository{FullName: gh.Ptr("hive-bot/widgets")}},
+		Base: &gh.PullRequestBranch{Ref: gh.Ptr("main"), Repo: &gh.Repository{FullName: gh.Ptr("acme/widgets")}},
+	})
+	res, err := c.HandleWebhookEvent("status", []byte(`{"sha":"deadbee","state":"failure","context":"ci/test","repository":{"full_name":"acme/widgets"}}`))
+	if err != nil || res.CIFailure == nil || len(res.CIFailure.PRs) != 1 {
+		t.Fatalf("result = %+v err = %v, want one pull request", res.CIFailure, err)
+	}
+	if got := res.CIFailure.PRs[0].Train; got {
+		t.Errorf("train = %v, want false: a fork that borrows the train name is an ordinary pull request", got)
+	}
+}
+
 // The engine's record of trains is seeded from pull request bodies too, so a
 // person's pull request whose body copied the train marker lands in it. That
 // record alone must not quiet the failure kicks of a pull request the hive

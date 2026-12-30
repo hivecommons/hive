@@ -1003,7 +1003,11 @@ func (c *Client) webhookCIFailureResult(event string, p webhookEventPayload, ali
 			ref.BaseRef = pr.GetBase().GetRef()
 			ref.HiveAuthored = c.IsHiveAuthorLogin(ref.Author)
 			ref.Draft = pr.GetDraft()
-			ref.Train = ref.HiveAuthored && IsTrainPRBranch(pr.GetHead().GetRef())
+			// A train is recognised by its head branch in the repository
+			// itself, the same test IsTrainBranchPR makes: a fork that
+			// borrows the name is an ordinary pull request
+			// (hivecommons/hive#28351).
+			ref.Train = ref.HiveAuthored && !pullRequestIsFromFork(pr) && IsTrainPRBranch(pr.GetHead().GetRef())
 			break
 		}
 		// The engine's record can name a train the branch test above missed,

@@ -3,6 +3,7 @@ package proxy
 import (
 	"io"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -44,6 +45,63 @@ func TestLaneRefCreationRefusesATrainBranch(t *testing.T) {
 	}
 	if _, refused, _ := lp.laneRESTWriteRefusal(restReq("POST", "/repos/o/r/git/refs", `{"ref":"refs/heads/hive-train-pr/v6/10","sha":"abc"}`), internalCallerName); refused {
 		t.Fatal("the hive's own ref creation was refused")
+	}
+}
+
+// The mode table also allows branch creation on Gitea, Forgejo and GitLab
+// hosts, which never reach the GitHub-only lane write guard: the reserved
+// train prefix is refused there by name alone, in every spelling those
+// forges take the new branch's name in (hivecommons/hive#28351).
+func TestLaneForgeBranchCreationRefusesATrainBranch(t *testing.T) {
+	lp := prGuardProxy(pullHiveJSON, `[]`, nil)
+	refused := func(t *testing.T, method, path, body string) (string, bool) {
+		t.Helper()
+		reason, refused, _ := laneBranchCreateTrainRefusal(restReq(method, path, body))
+		return reason, refused
+	}
+	for _, tc := range []struct {
+		name, method, path, body string
+	}{
+		{"gitea json", "POST", "/api/v1/repos/o/r/branches", `{"new_branch_name":"hive-train-pr/v6/10","old_ref_name":"main"}`},
+		{"bare spelling", "POST", "/repos/o/r/branches", `{"new_branch_name":"hive-train-pr/v6/10"}`},
+		{"gitlab json", "POST", "/api/v4/projects/123/repository/branches", `{"branch":"hive-train-pr/v6/10","ref":"main"}`},
+		{"gitlab query parameter", "POST", "/api/v4/projects/group%2Fproj/repository/branches?branch=hive-train-pr/v6/10", `{"ref":"main"}`},
+		{"gitlab form body", "POST", "/api/v4/projects/123/repository/branches", `branch=hive-train-pr/v6/10&ref=main`},
+		{"gitea form body", "POST", "/api/v1/repos/o/r/branches", `new_branch_name=hive-train-pr/v6/10`},
+	} {
+		if reason, ok := refused(t, tc.method, tc.path, tc.body); !ok || !strings.Contains(reason, "merge train") {
+			t.Fatalf("%s: refused = %v (%q), want the train refusal", tc.name, ok, reason)
+		}
+	}
+	// The body the guard reads is restored, so the write forwards unchanged.
+	req := restReq("POST", "/api/v1/repos/o/r/branches", `{"new_branch_name":"hive-train-pr/v6/10","old_ref_name":"main"}`)
+	if _, ok, _ := laneBranchCreateTrainRefusal(req); !ok {
+		t.Fatal("the train branch creation was not refused")
+	}
+	if fwd, _ := io.ReadAll(req.Body); string(fwd) != `{"new_branch_name":"hive-train-pr/v6/10","old_ref_name":"main"}` {
+		t.Fatalf("body not restored: %q", fwd)
+	}
+	// An ordinary branch is created without a single lookup, on either
+	// forge, and a read or another path is not the guard's to judge.
+	for _, tc := range []struct{ method, path, body string }{
+		{"POST", "/api/v1/repos/o/r/branches", `{"new_branch_name":"fix/10","old_ref_name":"main"}`},
+		{"POST", "/api/v4/projects/123/repository/branches", `{"branch":"fix/10","ref":"main"}`},
+		{"GET", "/api/v1/repos/o/r/branches", ""},
+		{"POST", "/api/v1/repos/o/r/branches/main", `{"new_branch_name":"hive-train-pr/v6/10"}`},
+	} {
+		if reason, ok := refused(t, tc.method, tc.path, tc.body); ok {
+			t.Fatalf("%s %s: refused with %q, want it left alone", tc.method, tc.path, reason)
+		}
+	}
+	if got := atomic.LoadInt32(&lp.restCalls); got != 0 {
+		t.Fatalf("an ordinary branch creation made %d lookups", got)
+	}
+	// A body the guard cannot read a branch name from fails closed.
+	if reason, ok := refused(t, "POST", "/api/v1/repos/o/r/branches", `{`); !ok || !strings.Contains(reason, "fails closed") {
+		t.Fatalf("unreadable body: refused = %v (%q), want fail-closed", ok, reason)
+	}
+	if reason, ok := refused(t, "POST", "/api/v4/projects/123/repository/branches", `{"ref":"main"}`); !ok || !strings.Contains(reason, "fails closed") {
+		t.Fatalf("nameless body: refused = %v (%q), want fail-closed", ok, reason)
 	}
 }
 

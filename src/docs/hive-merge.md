@@ -2828,7 +2828,11 @@ members close their issues.
   starts splitting once every check of the train has finished, not at the
   first red one. Prow's `tide` status is not waited for: it stays pending on a
   train, which never gets the labels Tide wants
-  ([#28351](https://github.com/hivecommons/hive/issues/28351)). After `max_builds` (default 8) builds the train
+  ([#28351](https://github.com/hivecommons/hive/issues/28351)). A blocking
+  state that names no completed failing check — its red entries hold only
+  merge gates such as `tide`, or a required check that never reported — is a
+  wait, not a verdict: it is bounded by the proof timeout below rather than
+  bisected under an invented name. After `max_builds` (default 8) builds the train
   gives the base back to the one-front-at-a-time drain for an hour.
 - An outside merge that moves the base voids the proof; the train pull
   request is closed and rebuilt from the new tip. The branch's own tip is
@@ -2872,9 +2876,12 @@ the train. A merge onto a train branch is refused the same way — the merge
 relay and the automerge engine refuse it beside the stacked person's-PR rule,
 and the egress proxy already refused it in a pod — and so is minting the name:
 neither REST `POST /git/refs` nor GraphQL `createRef` creates a
-`hive-train-pr/` ref, and the PR relay refuses a head that names one, so a
-lane cannot open a pull request that borrows the train's exemptions. The fix
-belongs on the member's own branch
+`hive-train-pr/` ref, the branch-creation endpoints of Gitea, Forgejo and
+GitLab refuse it too — those hosts never reach the GitHub-only write guard —
+and the PR relay refuses a head that names one, so a lane cannot open a pull
+request that borrows the train's exemptions. A train is told by its head
+branch in the repository itself, so a fork that borrows the name is an
+ordinary pull request. The fix belongs on the member's own branch
 ([#28351](https://github.com/hivecommons/hive/issues/28351)).
 
 **What is counted.** Each member is one merge by the hive in the audit log, the

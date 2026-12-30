@@ -250,7 +250,8 @@ gates are its own:
   the fix belongs on the branch of the pull request that caused the failure
   (hivecommons/hive#28351). The egress proxy refuses the same branch with
   the same words, and so does creating the name: neither REST
-  `POST /git/refs` nor GraphQL `createRef` mints a `hive-train-pr/` ref, and
+  `POST /git/refs` nor GraphQL `createRef` mints a `hive-train-pr/` ref, the
+  branch-creation endpoints of Gitea, Forgejo and GitLab refuse it too, and
   the PR relay refuses a head that names one, so no lane can borrow the
   train's exemptions.
 
