@@ -15,6 +15,8 @@
   var TARGET_MAX = 10000; // config.FlowTargetMax
   var LINE_W = 240, LINE_H = 28;
   var UNKNOWN = '–';
+  // The Details line the panel builds from flow.control.not_moving (#28745).
+  var notMovingPrefix = 'Not moving: ';
 
   function known(v) { return typeof v === 'number' && isFinite(v); }
   function num(v) { return known(v) ? String(v) : UNKNOWN; }
@@ -38,6 +40,33 @@
     var left = 'Forge requests: ' + num(b.remaining) + ' of ' + num(b.limit) + ' left';
     var at = b.reset_at ? new Date(b.reset_at) : null;
     return at && !isNaN(at) ? left + '. They go on at ' + when(b.reset_at) + '.' : left + '.';
+}
+
+  // Pure: a duration the server sends as nanoseconds, in the panel's words:
+  // "45 m", "2 h", "3 d". "" with none or 0.
+  function age(ns) {
+    var minutes = Math.floor(Number(ns) / 6e10);
+    if (!isFinite(minutes) || minutes <= 0) return '';
+    if (minutes < 60) return minutes + ' m';
+    var hours = Math.floor(minutes / 60);
+    if (hours < 48) return hours + ' h';
+    return Math.floor(hours / 24) + ' d';
+  }
+
+  // Pure: the "Not moving" line's parts, in the order the panel words them
+  // (#28745). A reason with 0 is not shown; with none, the line is not there.
+  // Each part opens the activity monitor on the rows behind its number.
+  function notMoving(nm) {
+    if (!nm) return [];
+    var n = function (k) { return Number(nm[k]) || 0; };
+    var parts = [];
+    if (n('ready_not_merging')) parts.push({ key: 'ready-not-merging', words: n('ready_not_merging') + ' ready but not merging' + (age(nm.oldest_ready) ? ', oldest ' + age(nm.oldest_ready) : '') });
+    if (n('conflicts')) parts.push({ key: 'conflicts', words: n('conflicts') + (n('conflicts') === 1 ? ' conflict' : ' conflicts') });
+    if (n('failed_checks')) parts.push({ key: 'failed-checks', words: n('failed_checks') + (n('failed_checks') === 1 ? ' failed check' : ' failed checks') });
+    if (n('ai_credit_line')) parts.push({ key: 'ai-credit-line', words: n('ai_credit_line') + (n('ai_credit_line') === 1 ? ' AI credit line' : ' AI credit lines') });
+    if (n('duplicates')) parts.push({ key: 'duplicates', words: n('duplicates') + (n('duplicates') === 1 ? ' duplicate change' : ' duplicate changes') });
+    if (n('disconnected')) parts.push({ key: 'disconnected', words: n('disconnected') + (n('disconnected') === 1 ? ' parked after a worker disconnected' : ' parked after workers disconnected') });
+    return parts;
   }
 
   // Pure: every text of the panel for one stage-tracker answer. An answer
@@ -48,15 +77,18 @@
     var open = has && known(d.open_issues) && known(d.open_prs) ? d.open_issues + d.open_prs : null;
     var merged = has ? c.merged_hour : null;
     var changes = ((advice && advice.changes) || []).map(function (x) { return x.agent + ' from ' + x.from + ' to ' + x.to; }).join(', ');
+    var stuck = notMoving(c.not_moving);
     return {
       produced: num(opened) + ' per hour',
       working: num(open) + ' open',
       merged: num(merged) + ' per hour',
       mergedOutside: known(merged) && !!(target.merges_per_hour_min && merged < target.merges_per_hour_min || target.merges_per_hour_max && merged > target.merges_per_hour_max),
       say: has ? (c.say || {}).line || '' : 'Reading the numbers…',
+      notMoving: stuck,
       details: !has ? [] : [
         'Opened in the last hour: ' + c.by_producers + ' by producers, ' + c.by_people + ' by people' + (c.by_unknown ? ', ' + c.by_unknown + ' not known yet' : '') + '.',
         open == null ? '' : 'Open now: ' + d.open_issues + ' issues and ' + d.open_prs + ' changes. Ready ' + num(s.ready) + ', being worked on ' + num(s.working) + ', in checks ' + num(s.ci) + ', in review ' + num(s.review) + ', merging ' + num(s.merging) + ', waiting for a person ' + num(s.person) + ', stuck ' + num(s.stuck) + '.',
+        stuck.length ? notMovingPrefix + stuck.map(function (p) { return p.words; }).join('. ') + '.' : '',
         'Merged: ' + c.merged_recent + ' in the last ' + c.recent_minutes + ' minutes. ' + c.merged_average + ' per hour on average ' + (c.average_since ? 'since ' + when(c.average_since) : 'over 24 hours') + '.',
         budgetLine(c.forge_budget),
         advice && advice.limit ? 'What limits the flow: ' + advice.limit.line : '',
@@ -126,9 +158,25 @@
     setText(card.querySelector('[data-flow-note]'), st.said || (st.owner ? 'An empty box uses the default it shows.' : 'Only the owner can change this.'));
   }
 
+  // Each number of the "Not moving" line opens the activity monitor on the
+  // rows behind it, the same way the health line's counts do. No button here
+  // fixes anything: the hive's own paths own every reason, so the number only
+  // says where to look (#28745).
+  function showInMonitor(card, key) {
+    var refs = ((card._flow && card._flow.notMovingRefs) || {})[key] || [];
+    if (!refs.length || typeof root.ocNavigate !== 'function' || typeof root.hamFilter !== 'function') return;
+    root.ocNavigate('activity-monitor-section');
+    root.hamFilter('reset');
+    root.hamFilter('q', refs.join(' '));
+  }
+
   function build(card) {
     card.innerHTML = markup();
     card._flow = { lines: {}, dirty: false, busy: false, said: '', owner: false, saved: null };
+    card.querySelector('[data-flow-details]').addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-flow-notmoving]') : null;
+      if (b) showInMonitor(card, b.getAttribute('data-flow-notmoving'));
+    });
     var form = card.querySelector('form');
     form.addEventListener('input', function () { card._flow.dirty = true; });
     form.addEventListener('submit', function (e) {
@@ -170,10 +218,32 @@
     if (st.details !== text) {
       st.details = text;
       details.textContent = '';
-      v.details.forEach(function (line) { var p = document.createElement('p'); p.textContent = line; details.appendChild(p); });
+      v.details.forEach(function (line) {
+        var p = document.createElement('p');
+        if (line.indexOf(notMovingPrefix) === 0) {
+          p.className = 'flow-notmoving';
+          p.appendChild(document.createTextNode(notMovingPrefix));
+          v.notMoving.forEach(function (part, i) {
+            if (i) p.appendChild(document.createTextNode('. '));
+            var b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'flow-notmoving-part';
+            b.setAttribute('data-flow-notmoving', part.key);
+            b.textContent = part.words;
+            p.appendChild(b);
+          });
+          p.appendChild(document.createTextNode('.'));
+        } else {
+          p.textContent = line;
+        }
+        details.appendChild(p);
+      });
     }
+    var nm = (d && d.flow && d.flow.control && d.flow.control.not_moving) || {};
+    st.notMovingRefs = v.notMoving.length ? nm.refs || {} : {};
     st.owner = root._hiveRole === 'owner';
-    card.querySelectorAll('input, button').forEach(function (el) { el.disabled = !st.owner; });
+    // The "Not moving" numbers only open the monitor: anybody may press them.
+    card.querySelectorAll('input, button').forEach(function (el) { el.disabled = !st.owner && !el.hasAttribute('data-flow-notmoving'); });
     // The boxes follow the hive until somebody types in them. An answer built
     // before a save still has the old targets, so the saved ones stand until
     // an answer agrees.
@@ -196,7 +266,7 @@
     note(card);
   }
 
-  var api = { view: view, targetsOf: targetsOf, update: update, markup: markup };
+  var api = { view: view, notMoving: notMoving, targetsOf: targetsOf, update: update, markup: markup };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.HiveFlowPanel = api;
 })(typeof window !== 'undefined' ? window : this);

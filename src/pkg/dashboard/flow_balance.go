@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -394,6 +395,10 @@ type StageTrackerFlowControl struct {
 	ByUnknown   int `json:"by_unknown"`
 
 	Stages autobalance.FlowStages `json:"stages"`
+	// NotMoving is the work that is finished or nearly finished and does not
+	// move, by reason, counted from the same rows as Stages
+	// (hivecommons/hive#28745). A reason with 0 is not shown.
+	NotMoving autobalance.FlowNotMoving `json:"not_moving"`
 	// OpenSeries is the open items sampled over the last day, oldest first.
 	OpenSeries []float64 `json:"open_series,omitempty"`
 
@@ -425,6 +430,7 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 	out := &StageTrackerFlowControl{
 		Enabled: gov.FlowBalanceEnabled(), Targets: gov.FlowBalance.Targets, InForce: targets,
 		Stages:       flowStages(resp),
+		NotMoving:    flowNotMoving(resp, now),
 		MergedRecent: merged(now.Add(-flowRecentWindow)), RecentMinutes: int(flowRecentWindow / time.Minute), MergedHour: merged(now.Add(-time.Hour)),
 	}
 	if at := gov.FlowBalance.AverageSince; at != nil && since.Equal(*at) {
@@ -440,7 +446,7 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 		Now: now, StartedAt: s.startedAt, Restoring: !resp.freshness.restoredAt.IsZero(), Stale: resp.OpenCountsStaleReason != "",
 		Drain: gov.ProducerDrainActive(now), BaseRed: flowBaseRed(cfg, status), Budget: out.Budget,
 		MergedLastHour: out.MergedHour, Open: resp.OpenIssues + resp.OpenPRs, ByProducers: out.ByProducers, ByPeople: out.ByPeople,
-		Stages: out.Stages, LastChange: s.flowLastCadenceChange(now), Cadences: cadences, NoSingleMode: !singleMode,
+		Stages: out.Stages, NotMoving: out.NotMoving, LastChange: s.flowLastCadenceChange(now), Cadences: cadences, NoSingleMode: !singleMode,
 	}
 	for _, sample := range samples {
 		if sample.Open == nil {
@@ -532,6 +538,117 @@ func flowStages(resp *StageTrackerResponse) autobalance.FlowStages {
 		}
 	}
 	return out
+}
+
+// flowNotMovingRefs caps the rows one reason names, so a payload stays small
+// and the activity monitor's search stays within what one line reads.
+const flowNotMovingRefs = 50
+
+// flowNotMoving counts, from the rows of the stage tracker's own answer, the
+// work that is finished or nearly finished and does not move, by reason
+// (hivecommons/hive#28745). No second rule: a row counts once, under the
+// first reason that fits, in the order of the issue's table, and the refs it
+// names are the rows the number is made of. Rows on hold are paused on
+// purpose and rows still being checked state nothing the panel may rely on,
+// so neither counts.
+func flowNotMoving(resp *StageTrackerResponse, now time.Time) autobalance.FlowNotMoving {
+	var out autobalance.FlowNotMoving
+	count := func(reason string, it StageTrackerItem) {
+		switch reason {
+		case autobalance.FlowNotMovingReadyNotMerging:
+			out.ReadyNotMerging++
+			if age := flowReadySince(it, now); age > out.OldestReady {
+				out.OldestReady = age
+			}
+		case autobalance.FlowNotMovingAICreditLine:
+			out.AICreditLine++
+		case autobalance.FlowNotMovingFailedChecks:
+			out.FailedChecks++
+		case autobalance.FlowNotMovingConflicts:
+			out.Conflicts++
+		case autobalance.FlowNotMovingDuplicates:
+			out.Duplicates++
+		case autobalance.FlowNotMovingDisconnected:
+			out.Disconnected++
+		default:
+			return
+		}
+		if out.Refs == nil {
+			out.Refs = map[string][]string{}
+		}
+		if len(out.Refs[reason]) < flowNotMovingRefs {
+			out.Refs[reason] = append(out.Refs[reason], it.Repo+"#"+strconv.Itoa(it.Number))
+		}
+	}
+	for _, i := range stageTrackerRowIndices(resp.Items) {
+		it, row := &resp.Items[i], resp.Items[i].Simple
+		if row == nil || row.Checking {
+			continue
+		}
+		state := askpolicy.StateMoving
+		if row.Outcome != nil {
+			state = askpolicy.State(row.Outcome.State)
+		}
+		if state == askpolicy.StateHeld || state == askpolicy.StateDone {
+			continue
+		}
+		// The hive's own verdict is ready: the one rule's next step is the
+		// merge itself, and the change has been open past the wait. Not read
+		// from labels: lgtm and approved are one setup's way to merge.
+		if row.Outcome != nil && row.Outcome.Step == string(askpolicy.StepMerge) && flowReadySince(*it, now) >= autobalance.FlowReadyWait {
+			count(autobalance.FlowNotMovingReadyNotMerging, *it)
+			continue
+		}
+		// A commit credits an AI tool: a check only a message rewrite clears
+		// fails (MessageRewriteCheck — the squash sign-off check, or the
+		// sibling repositories' shared check name), and the fix lane rewrites
+		// the messages.
+		if it.Kind == "pr" && it.CIActivity != nil && ghpkg.MessageRewriteCheck(it.CIActivity.ChecksFailing) != "" {
+			count(autobalance.FlowNotMovingAICreditLine, *it)
+			continue
+		}
+		// A check fails on the head: the hive re-runs a flaky one, up to its
+		// limit, and the fix lane takes the rest.
+		if it.Kind == "pr" && it.CIActivity != nil && len(it.CIActivity.ChecksFailing) > 0 {
+			count(autobalance.FlowNotMovingFailedChecks, *it)
+			continue
+		}
+		// The head conflicts with, or is behind, its base: the update path
+		// rebases it, up to its limit.
+		if it.ConflictsWithBase {
+			count(autobalance.FlowNotMovingConflicts, *it)
+			continue
+		}
+		// Two changes for one issue: the merge queue kept both, and a person
+		// closes one.
+		if it.MergeGate != nil && it.MergeGate.DuplicateOf > 0 {
+			count(autobalance.FlowNotMovingDuplicates, *it)
+			continue
+		}
+		// Parked after workers left it without a pull request: the loop guard
+		// spent the issue's turns and asked the owner (simpleKeepUnmoved). A
+		// disconnect must not count as a failed attempt
+		// (hivecommons/hive#28632), so a number here says that rule or the
+		// park beneath it needs a look.
+		if it.Kind == "issue" && it.workerUnmoved {
+			count(autobalance.FlowNotMovingDisconnected, *it)
+		}
+	}
+	return out
+}
+
+// flowReadySince is how long a change the hive's own verdict calls ready has
+// been open: since it entered the stage it stands in, or since it was opened
+// when that is not known. 0 when neither is readable.
+func flowReadySince(it StageTrackerItem, now time.Time) time.Duration {
+	at := it.StageSince
+	if at == nil {
+		at = it.CreatedAt
+	}
+	if at == nil || at.After(now) {
+		return 0
+	}
+	return now.Sub(*at)
 }
 
 // flowBaseRed reports whether the primary repository's base branch is red: an

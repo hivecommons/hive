@@ -1561,8 +1561,8 @@
     async function kbAutoMemoryReview(slug, state, sourceLayer) {
       if (!sourceLayer) return;
       const question = state === 'approved'
-        ? 'Approve "' + slug + '"? It was written by an agent, and once approved it is injected into the kicks of every agent whose scope includes it.'
-        : 'Discard "' + slug + '"? It is marked deprecated, no agent receives it, and the drain will not re-draft it.';
+        ? { title: 'Approve "' + slug + '"?', message: 'An agent wrote this. Once you approve it, every agent working on this topic reads it before it starts.', confirmLabel: 'Approve', danger: false }
+        : { title: 'Discard "' + slug + '"?', message: 'No agent will read it, and Hive will not suggest it again.', confirmLabel: 'Discard', danger: true };
       if (!(await hiveConfirm(question))) return;
       try {
         const r = await fetch('/api/knowledge/entry/' + encodeURIComponent(slug) + '/state', {
@@ -1810,7 +1810,7 @@
 
     async function kbDelete(slug, sourceLayer, layer) {
       const request = _kbFactRequest;
-      if (!(await hiveConfirm('Delete fact "' + slug + '" from ' + layer + '?'))) return;
+      if (!(await hiveConfirm({ title: 'Delete "' + slug + '"?', message: 'This removes the fact from ' + layer + '. Agents stop reading it.', confirmLabel: 'Delete fact', danger: true }))) return;
       try {
         const r = await fetch('/api/knowledge/' + encodeURIComponent(sourceLayer) + '/' + encodeURIComponent(slug), { method: 'DELETE' });
         if (!r.ok) { const e = await r.json(); await hiveAlert(e.error || 'Failed to delete'); return; }
@@ -1826,7 +1826,7 @@
     }
 
     async function kbPromote(slug, fromLayer, toLayer) {
-      const reason = await hivePrompt({title: 'Promote to ' + toLayer, label: 'Reason for promoting to ' + toLayer + ':', defaultValue: 'Useful for the broader team'});
+      const reason = await hivePrompt({title: 'Share with ' + toLayer + '?', label: 'More agents and people will see this fact. Why should they?', defaultValue: 'Useful for the broader team', confirmLabel: 'Share'});
       if (reason === null) return;
       try {
         const r = await fetch('/api/knowledge/promote', {
@@ -1976,9 +1976,9 @@
         await hiveAlert('"' + name + '" is a built-in layer, not a removable channel.');
         return;
       }
-      if (!await hiveConfirm('Remove channel "' + name + '"? It stops feeding agents. By default the imported files stay on disk (you can re-add the channel later).', 'Remove channel')) return;
+      if (!await hiveConfirm({ title: 'Remove "' + name + '"?', message: 'Agents stop reading from it. Next, you choose whether to keep its files.', confirmLabel: 'Remove', danger: true })) return;
       // Offer the destructive option separately, defaulting to keep-files.
-      const purge = await hiveConfirm('Also DELETE the imported files permanently? This cannot be undone.\n\nOK = delete files · Cancel = keep files on disk', 'Delete files?');
+      const purge = await hiveConfirm({ title: 'Delete its files too?', message: 'Keep the files if you may want to add "' + name + '" again later. Deleted files cannot be brought back.', confirmLabel: 'Delete files', cancelLabel: 'Keep files', danger: true });
       try {
         // Resolve the channel name → on-disk path from the channels list.
         const listR = await fetch('/api/knowledge/channels');
@@ -2380,7 +2380,7 @@
     }
 
     async function kbRemoveGitSource(url, subpath) {
-      if (!(await hiveConfirm('Remove git source ' + url + (subpath ? ' (' + subpath + ')' : '') + '?'))) return;
+      if (!(await hiveConfirm({ title: 'Stop using this repository?', message: 'Agents stop reading facts from ' + url + (subpath ? ' (' + subpath + ')' : '') + '. The repository itself does not change.', confirmLabel: 'Stop using it', danger: true }))) return;
       try {
         const r = await fetch('/api/knowledge/git-sources', {
           method: 'DELETE', headers: _inceptionAuthHeaders(),
@@ -2411,7 +2411,7 @@
     }
 
     async function kbRemoveSub(url) {
-      if (!(await hiveConfirm('Remove subscription to ' + url + '?'))) return;
+      if (!(await hiveConfirm({ title: 'Stop following this source?', message: 'Agents no longer get new facts from ' + url + '.', confirmLabel: 'Stop following', danger: true }))) return;
       try {
         const r = await fetch('/api/knowledge/subscriptions', {
           method: 'DELETE', headers: _inceptionAuthHeaders(),
@@ -2521,7 +2521,7 @@
     }
 
     async function kbDeleteDoc(slug) {
-      if (!(await hiveConfirm('Delete document "' + slug + '" and all extracted facts?'))) return;
+      if (!(await hiveConfirm({ title: 'Delete "' + slug + '"?', message: 'This deletes the document and every fact Hive took from it.', confirmLabel: 'Delete document', danger: true }))) return;
       try {
         const r = await fetch('/api/knowledge/documents/' + encodeURIComponent(slug), { method: 'DELETE' });
         if (!r.ok) { await hiveAlert('Delete failed'); return; }
@@ -3271,7 +3271,7 @@
     }
     async function kbPlaudDisconnect(name) {
       const label = kbAuthLabel(name);
-      if (!(await hiveConfirm('Sign out of ' + label + '? Synced recordings stay in the vault until you remove the connector.'))) return;
+      if (!(await hiveConfirm({ title: 'Sign out of ' + label + '?', message: 'Hive stops fetching new recordings. The ones it already has stay until you remove the connection.', confirmLabel: 'Sign out', danger: true }))) return;
       try {
         const r = await fetch('/api/knowledge/connectors/' + encodeURIComponent(name) + '/auth/disconnect', { method: 'POST' });
         const data = await r.json().catch(() => ({}));
