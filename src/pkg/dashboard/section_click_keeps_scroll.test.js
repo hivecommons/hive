@@ -657,7 +657,7 @@ test('no script moves the focus or the scroll in a way that can carry the reader
   const bad = [];
   // Where scrolling to the top is the point: the left menu, and the pin that keeps the list there.
   // One section at a time: an agent the reader opened, and a section they have not scrolled yet.
-  const TOP_OK = { 'one-section.js': ['oneSectionShow', 'oneSectionPlaceRestore'], 'section-size.js': ['sectionToTop'], 'tracker-view-pin.js': ['hamViewPinToTop', 'hamViewPinApply'] };
+  const TOP_OK = { 'one-section.js': ['oneSectionShow', 'oneSectionPlaceRestore'], 'section-size.js': ['sectionToTop'], 'tracker-view-pin.js': ['hamViewPinToTop', 'hamViewPinHoldTop', 'hamViewPinApply'] };
   const strip = s => s.replace(/^\s*\/\/.*$/gm, '');
   const markup = fs.readdirSync(path.join(__dirname, 'static-src/html')).map(f => ['html/' + f, fs.readFileSync(path.join(__dirname, 'static-src/html', f), 'utf8')]);
   for (const f of fs.readdirSync(dir).filter(x => x.endsWith('.js'))) {

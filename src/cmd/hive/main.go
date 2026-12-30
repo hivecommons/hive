@@ -2282,7 +2282,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	for _, name := range b.cfg.Governor.ClearInvalidInferenceLaunchCmds(b.cfg.Agents) {
 		b.logger.Warn("cleared invalid inference launch_cmd; inference and gateway backends launch through claude", "agent", name)
 	}
-	rtCfg := cruxconfig.RuntimeConfigFromEnv()
+	rtCfg := config.RuntimeConfigFromEnv()
 	rossoDecision, err := decideRossoctl(b.cfg.Rossoctl, rtCfg.Backend, os.Getenv)
 	if err != nil {
 		b.logger.Error("rossoctl backend is enabled but cannot be configured", "error", err)
@@ -2327,7 +2327,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// endpoint instead of the Set* calls below; serve it before the runtime
 	// starts dialing. Failing to bind is as fatal as no runtime: the runtime
 	// would otherwise run with every capability reporting unavailable.
-	if rtCfg.Mode == cruxconfig.ModeSidecar {
+	if rtCfg.Mode == config.ModeSidecar {
 		if err := deps.startHiveCallback(b.ctx, b.hiveCallbackCapabilities(), b.logger); err != nil {
 			b.logger.Error("hive callback endpoint unavailable", "error", err)
 			deps.exit(1)
@@ -4652,7 +4652,7 @@ func (b *boot) bootPoliciesWith(deps bootPoliciesDeps) {
 func (b *boot) bootWatchers() { b.bootWatchersWith(defaultBootWatchersDeps(b.logger)) }
 
 func syncForgeCredentialEnv(cfg *config.Config) {
-	cruxconfig.AddExtraCredentialEnvVars(slices.Concat(
+	config.AddExtraCredentialEnvVars(slices.Concat(
 		cfg.GitLab.Credentials().EnvNames(),
 		cfg.Gitea.Credentials().EnvNames(),
 		cfg.Forgejo.Credentials().EnvNames(),
@@ -4667,7 +4667,7 @@ func syncGatewayCredentialEnv(cfg *config.Config) {
 	for _, gw := range cfg.Governor.Gateways {
 		names = append(names, gw.APIKeyEnv)
 	}
-	cruxconfig.AddExtraCredentialEnvVars(names...)
+	config.AddExtraCredentialEnvVars(names...)
 }
 
 // bootWatchersWith is bootWatchers with its long-lived effects injected; see

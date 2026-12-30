@@ -13,7 +13,6 @@ import (
 	"github.com/hivecommons/hive/crux/agentmode"
 	"github.com/hivecommons/hive/crux/api"
 	"github.com/hivecommons/hive/crux/api/callback"
-	cruxconfig "github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/effects"
 	"github.com/hivecommons/hive/crux/pushbroker"
 
@@ -65,7 +64,7 @@ type sidecarHost struct {
 	explainMode   func() string
 	autoMerge     func(string) bool
 	kickLogSource func() string
-	sandboxConfig *cruxconfig.AgentSandboxConfig
+	sandboxConfig *config.AgentSandboxConfig
 	deadOwner     *bool
 
 	// Call-shaped setters, served to the runtime by the inference-route and
@@ -327,13 +326,13 @@ func (h *sidecarHost) SetExplainModeDefaultResolver(fn func() string) {
 func (h *sidecarHost) SetAdvisorEnabledResolver(func(string) bool) {
 	h.inProcessOnly("SetAdvisorEnabledResolver")
 }
-func (h *sidecarHost) SetAdvisorRolesResolver(func() map[string]cruxconfig.ModelRole) {
+func (h *sidecarHost) SetAdvisorRolesResolver(func() map[string]config.ModelRole) {
 	h.inProcessOnly("SetAdvisorRolesResolver")
 }
 func (h *sidecarHost) SetRepeatFailureEnabledResolver(func() bool) {
 	h.inProcessOnly("SetRepeatFailureEnabledResolver")
 }
-func (h *sidecarHost) SetRepeatFailureConfigResolver(func() *cruxconfig.RepeatFailureConfig) {
+func (h *sidecarHost) SetRepeatFailureConfigResolver(func() *config.RepeatFailureConfig) {
 	h.inProcessOnly("SetRepeatFailureConfigResolver")
 }
 func (h *sidecarHost) SetInferenceEndpointChecker(func(string) error) {
@@ -345,7 +344,7 @@ func (h *sidecarHost) SetRepoAutoMergeEnabledResolver(fn func(string) bool) {
 func (h *sidecarHost) SetKickLogSourceResolver(fn func() string) {
 	h.setPolicy("SetKickLogSourceResolver", func() { h.kickLogSource = fn })
 }
-func (h *sidecarHost) SetSandboxConfig(cfg cruxconfig.AgentSandboxConfig) {
+func (h *sidecarHost) SetSandboxConfig(cfg config.AgentSandboxConfig) {
 	h.setPolicy("SetSandboxConfig", func() { h.sandboxConfig = &cfg })
 }
 func (h *sidecarHost) SetDeadSessionRecoveryOwner(ownedElsewhere bool) {
