@@ -452,6 +452,7 @@ var (
 	ResolveReasoningEffort          = cruxconfig.ResolveReasoningEffort
 	RuntimeConfigFromEnv            = cruxconfig.RuntimeConfigFromEnv
 	SetOpenShellPreflight           = cruxconfig.SetOpenShellPreflight
+	SetSecretFileReader             = cruxconfig.SetSecretFileReader
 	SetSubstratePreflight           = cruxconfig.SetSubstratePreflight
 	SubstratePreflightWarnings      = cruxconfig.SubstratePreflightWarnings
 	UsesKiroAPIKey                  = cruxconfig.UsesKiroAPIKey
