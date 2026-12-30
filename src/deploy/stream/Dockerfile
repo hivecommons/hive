@@ -23,7 +23,7 @@ RUN go mod init hive-stream/authproxy >/dev/null 2>&1 \
  && CGO_ENABLED=0 go test -count=1 . \
  && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags='-s -w' -o /out/authproxy .
 
-FROM ${BASE_REGISTRY}/debian:bookworm-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587
+FROM ${BASE_REGISTRY}/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 ENV DEBIAN_FRONTEND=noninteractive
 # PulseAudio provides a null sink ("hive") that Chromium plays the tracker's
 # merge-zap / new-item-buzz sounds into; ffmpeg captures its monitor so the

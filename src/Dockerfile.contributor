@@ -3,7 +3,11 @@
 #
 # Base image is pinned by digest (multi-arch index, covers amd64+arm64) for
 # supply-chain safety (issue #3746) so a compromised/republished bookworm-slim
-# tag cannot silently change what CI builds. To refresh after a legitimate
+# tag cannot silently change what CI builds. Dependabot's docker updater
+# cannot resolve the ${BASE_REGISTRY} ARG prefix on the FROM line below (it
+# stopped proposing digest bumps when #13229 added the prefix on 2026-10-20,
+# which is how the previous pin accrued 27 fixable HIGH CVEs, #28732), so this
+# digest is refreshed BY HAND. To refresh after a legitimate
 # Debian security update, resolve the current index digest with:
 #   TOK=$(curl -s "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/debian:pull" | jq -r .token)
 #   curl -sI -H "Authorization: Bearer $TOK" \
@@ -52,7 +56,7 @@ RUN --mount=type=cache,id=hive-go-build,target=/tmp/gobuild \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -o /hive-doctor-file ./cmd/hive-doctor-file && \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -o /crux ./crux/cmd/crux
 
-FROM ${BASE_REGISTRY}/debian:bookworm-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587
+FROM ${BASE_REGISTRY}/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
 ARG NODE_MAJOR=24
 
