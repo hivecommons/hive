@@ -892,7 +892,12 @@ reviewable_rows() {
 jittered() {
   local base="$1" jitter="$2"
   if (( jitter > 0 )); then
-    base=$((base + RANDOM % (jitter + 1)))
+    # Called through $(...), where some bash builds hand every subshell the
+    # same RANDOM state, so each call would return the same value. Mix in
+    # the subshell pid and the clock so consecutive waits still differ.
+    local us="${EPOCHREALTIME:-0}"
+    us="${us//[^0-9]/}"
+    base=$((base + (RANDOM + ${BASHPID:-$$} + 10#${us: -6:6}) % (jitter + 1)))
   fi
   printf '%s' "$base"
 }
