@@ -2,7 +2,6 @@ package agent
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/hivecommons/hive/crux"
@@ -71,7 +70,7 @@ func (m *Manager) SyncModeFiles(level int) {
 				"converse_configured", converseConfigured,
 				"overlay_file", agent.Config.SourceFile())
 		}
-		modeFile := filepath.Join(agentStateDir, ".hive-mode-"+name)
+		modeFile := ModeFilePath(name)
 		if err := writeAgentStateFile(modeFile, []byte(mode.String())); err != nil {
 			m.logger.Warn("SyncModeFiles: write failed", "file", modeFile, "error", err)
 		}
@@ -103,7 +102,7 @@ func (m *Manager) agentCapabilities(agent *AgentProcess) AgentCapabilities {
 // a cleared `converse` actually revokes: leaving a stale file behind would keep
 // granting the capability after the operator turned it off.
 func (m *Manager) writeAgentCapsFile(name string, caps AgentCapabilities) {
-	capsFile := filepath.Join(agentStateDir, ".hive-caps-"+name)
+	capsFile := CapsFilePath(name)
 	if err := writeAgentStateFile(capsFile, []byte(caps.String())); err != nil {
 		m.logger.Warn("caps file write failed", "file", capsFile, "error", err)
 	}
