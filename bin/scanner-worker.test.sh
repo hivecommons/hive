@@ -1895,6 +1895,57 @@ else
   bad "the fallback is not reported: $(grep -i 'repositor' "$tmp/case24f/out.log" | head -3)"
 fi
 
+# ── 24g. a hive answer must not outlive its turn ───────────────────────────
+# run_loop reuses one process for turn after turn, so the hive's list for one
+# turn must not become the next turn's fallback (hivecommons/hive#28852
+# review): after a turn served from the hive, a later turn the hive cannot
+# answer falls back to the worker-side HIVE_PRODUCER_REPOS again, not to the
+# earlier hive answer. The worker runs without --once so both turns happen
+# in one process, exactly as a long-lived deployment runs them.
+cat >"$repos_answer" <<'JSON'
+{"role":"strategist","repos":["acme/hive","acme/crux"]}
+JSON
+state="$(instance case24g)"
+: >"$INVOCATIONS"
+reset_requests
+cadence_lane
+env -u HIVE_SCANNER_REST_SOURCES PATH="$gh_fail_dir:$PATH" STUB_OUTCOME="filed acme/hive#7" STUB_PROMPT_DUMP="$tmp/case24g/prompt.txt" \
+  HIVE_SCANNER_ROLE=strategist HIVE_SCANNER_PRODUCER_PROMPTS_DIR="$prompts_dir" \
+  HIVE_PRODUCER_REPOS="handkept/one" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case24g/ledger" \
+  "$WORKER" run >"$tmp/case24g/out.log" 2>&1 &
+worker24g=$!
+# Turn one takes the hive's list…
+for _ in $(seq 1 150); do
+  grep -q 'produce-turn repositories from the hive: acme/hive,acme/crux' "$tmp/case24g/out.log" && break
+  sleep 0.1
+done
+# …then the hive stops answering before the next turn comes around.
+rm -f "$repos_answer"
+for _ in $(seq 1 150); do
+  grep -q 'keeping the worker-side list: handkept/one' "$tmp/case24g/out.log" && break
+  sleep 0.1
+done
+for _ in $(seq 1 150); do
+  grep -q 'You are the strategist producer. Repositories: handkept/one.' "$tmp/case24g/prompt.txt" && break
+  sleep 0.1
+done
+HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case24g/ledger" \
+  "$WORKER" stop >"$tmp/case24g/stop.log" 2>&1 || true
+wait "$worker24g" 2>/dev/null || true
+if grep -q 'produce-turn repositories from the hive: acme/hive,acme/crux' "$tmp/case24g/out.log" \
+   && grep -q 'repository list unavailable from the hive (http 404); keeping the worker-side list: handkept/one' "$tmp/case24g/out.log"; then
+  ok "a later unreachable hive falls back to the worker-side list, not the earlier hive answer"
+else
+  bad "the second turn did not fall back to the worker-side list: $(grep -i 'repositor' "$tmp/case24g/out.log" | head -4)"
+fi
+if grep -q 'You are the strategist producer. Repositories: handkept/one.' "$tmp/case24g/prompt.txt" \
+   && ! grep -q 'acme/hive,acme/crux' "$tmp/case24g/prompt.txt"; then
+  ok "the fallback turn's prompt carries the worker-side repositories"
+else
+  bad "the fallback turn's prompt kept the hive's list: $(head -8 "$tmp/case24g/prompt.txt" | tr '\n' ' ')"
+fi
+
 # ── 25. a fix-queue row's prompt carries its own push path ─────────────────
 # hivecommons/hive#27099 review: a fix_ci/fix_review row is a pull request
 # the fix queue returned for repair, and the turn must work on that pull

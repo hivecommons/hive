@@ -987,7 +987,12 @@ TURN_SOURCE="cadence"
 # The prompts directory a produce turn renders its template from, the same
 # contract bin/producer-entrypoint.sh reads.
 PRODUCER_PROMPTS_DIR="${HIVE_SCANNER_PRODUCER_PROMPTS_DIR:-${HIVE_PRODUCER_PROMPTS_DIR:-/opt/clanker-prompts}}"
-PRODUCER_REPOS="${HIVE_PRODUCER_REPOS:-}"
+# The worker-side fallback list is read from the environment once and kept
+# apart from the live value below: run_loop reuses this process for turn
+# after turn, so the hive's answer for one turn must never become a later
+# turn's "worker-side" fallback (hivecommons/hive#28852 review).
+PRODUCER_REPOS_FALLBACK="${HIVE_PRODUCER_REPOS:-}"
+PRODUCER_REPOS="$PRODUCER_REPOS_FALLBACK"
 PRODUCER_MAX_ISSUES="${HIVE_PRODUCER_MAX_ISSUES:-2}"
 
 # resolve_producer_repos sets the produce turn's repository list from the
@@ -1001,9 +1006,13 @@ PRODUCER_MAX_ISSUES="${HIVE_PRODUCER_MAX_ISSUES:-2}"
 # repository for the role (an empty answer — the hive may have paused
 # everything, so the fallback must not override it) or refuses the ask; the
 # caller then releases the turn as failed with PRODUCER_REPOS_REASON.
+# PRODUCER_REPOS is live for exactly the turn this call resolves: it is
+# reset to the worker-side fallback first, so the hive's previous answer
+# cannot outlive the turn it answered.
 PRODUCER_REPOS_REASON=""
 resolve_producer_repos() {
   local body code hive_repos
+  PRODUCER_REPOS="$PRODUCER_REPOS_FALLBACK"
   if [[ -n "${HIVE_SCANNER_ROLE_REPOS_FILE:-}" ]]; then
     body="$(cat "$HIVE_SCANNER_ROLE_REPOS_FILE" 2>/dev/null || true)"
     code=200
