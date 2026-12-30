@@ -53,6 +53,10 @@ func (c *Client) holdIssueByCommand(ctx context.Context, displayRepo, owner, rep
 	}
 	notifyItemRefresh(owner+"/"+repo, number, issue.IsPullRequest())
 	result.Replies++
+	// displayRepo, not owner+"/"+repo: RecordHeldByCommand keys the
+	// operator-action ledger by the string the dashboard reads it back with
+	// (the row's own repo name), which diverges on an org-shorthand repo.
+	result.Held = append(result.Held, IssueUnparkEvent{Repo: displayRepo, Number: number, Actor: actor, Decision: command.Decision})
 	if c.logger != nil {
 		c.logger.Info("item held by maintainer command",
 			"repo", displayRepo, "item", number, "actor", actor, "label", label, "note", command.Decision)

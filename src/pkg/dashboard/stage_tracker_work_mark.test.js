@@ -282,6 +282,12 @@ const parkedCases = [
   ['blocked, asked', { needs_decision: true, blocked: true, fact: 'blocked', why: 'Waiting until 5 Feb 2027.' }, undefined, 'blocked', 'Waiting until 5 Feb 2027.'],
   ['held and blocked', { marker: 'hold', blocked: true, fact: 'hold', why: 'x' }, held, 'hold', 'On hold since Dec 20, 2026 by ann.'],
 ];
+test('a held row names who held it and the reason from its history', () => {
+  const row = Object.assign({}, PR, { lit: 50, simple: { stage: 'Review', marker: 'hold', fact: 'hold' }, action_history: [
+    { at: '2026-12-19T08:00:00Z', by: 'bob', action: 'Put on hold' }, { at: '2026-12-19T09:00:00Z', by: 'bob', action: 'Released hold' },
+    { at: '2026-12-20T08:00:00Z', by: 'ann', action: 'Put on hold', note: 'the counts are read first.' }] });
+  assert.equal(hoverOf(lit(views.Simple(row)))[1], 'On hold since Dec 20, 2026 by ann: the counts are read first.');
+});
 test('a row on hold or blocked says so in its lit chevron, at any stage, with no work mark', () => {
   const work = { active: true, kind: 'clanker', login: 'sam', review: { active: false, idle: 'no-reviewer' } };
   for (const [name, state, hold, word, line] of parkedCases) {
