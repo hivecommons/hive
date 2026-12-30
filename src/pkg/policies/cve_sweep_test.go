@@ -76,6 +76,9 @@ func TestSecCheckPromptsShareTheCVESweep(t *testing.T) {
 
 func gitCheckout(t *testing.T, files map[string]string) string {
 	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not found")
+	}
 	dir := t.TempDir()
 	for name, body := range files {
 		path := filepath.Join(dir, name)
@@ -96,6 +99,9 @@ func gitCheckout(t *testing.T, files map[string]string) string {
 
 func runCVESweep(t *testing.T, args ...string) (string, int) {
 	t.Helper()
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not found")
+	}
 	cmd := exec.Command("python3", append([]string{cveSweepScript}, args...)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil && cmd.ProcessState == nil {
@@ -400,6 +406,63 @@ func TestCVESweepKeysAReportByOwnerAndName(t *testing.T) {
 		if !strings.Contains(string(body), module) {
 			t.Errorf("the saved report of %s holds no finding of its own", repo)
 		}
+	}
+	if t.Failed() {
+		t.Log(out)
+	}
+}
+
+// A repository the sweep cannot clone is named NOT SWEPT, the sweep keeps
+// going with the rest, the exit code says the answer is incomplete, and the
+// failure is never remembered as a result: a failure must not read as clean.
+func TestCVESweepNamesARepositoryItCouldNotClone(t *testing.T) {
+	root := t.TempDir()
+	src := gitCheckout(t, map[string]string{"go.mod": "module example.com/m\n\ngo 1.24\n"})
+	if out, err := exec.Command("git", "-C", src,
+		"-c", "user.email=sec-check@test", "-c", "user.name=sec-check",
+		"commit", "-q", "-m", "init").CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v\n%s", err, out)
+	}
+	// org/there clones from this bare repository; org/gone has no origin at all.
+	bare := filepath.Join(root, "org", "there.git")
+	if err := os.MkdirAll(filepath.Dir(bare), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "clone", "-q", "--bare", src, bare).CombinedOutput(); err != nil {
+		t.Fatalf("git clone --bare: %v\n%s", err, out)
+	}
+	osv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Queries []struct {
+				Package struct{ Name string }
+			}
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		results := make([]map[string]any, len(body.Queries))
+		for i := range results {
+			results[i] = map[string]any{"vulns": []map[string]string{}}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
+	}))
+	defer osv.Close()
+
+	work := t.TempDir()
+	out, code := runCVESweep(t, "--repos", "org/gone,org/there", "--work", work,
+		"--osv", osv.URL, "--origin", "file://"+root)
+	if code != cveSweepIncomplete {
+		t.Errorf("exit %d, want %d:\n%s", code, cveSweepIncomplete, out)
+	}
+	for _, want := range []string{
+		"NOT SWEPT org/gone",
+		"SWEPT org/there",
+		"COVERAGE: 1 of 2 repositories swept; NOT SWEPT: org/gone",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(work, "org", "gone.txt")); !os.IsNotExist(err) {
+		t.Error("a repository that was not swept is remembered as swept")
 	}
 	if t.Failed() {
 		t.Log(out)
