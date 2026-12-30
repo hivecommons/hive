@@ -2062,7 +2062,8 @@ ordinary `fix-pr` task at that `ready`. What decides:
   relays get first refusal for `contribute.rework_author_first_window` (10m)
   from the moment the PR was returned, and only while one of them is online.
   One kind of rework never changes hands: a PR whose failing check is
-  "Sign-off survives the squash" needs its commit messages rewritten, so it
+  "Sign-off survives the squash" or "ai-credit / No AI credit lines in
+  commits" needs its commit messages rewritten, so it
   goes only to its author's relay or, when the hive's App opened it, to the
   contributors `contribute.hive_pr_rewrite_logins` names ([#28004](https://github.com/hivecommons/hive/issues/28004)).
 - **Pacing.** One head is handed out at most once per

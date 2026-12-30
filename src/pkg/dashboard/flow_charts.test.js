@@ -95,3 +95,15 @@ test('a chart from another tool says that the filters do not reach it, and long 
   assert.match(html, /a job with a name that is muc\u2026/);
   assert.ok(fc.detailHtml(chart, long.id, false).includes(long.label));
 });
+
+test('every band is easy to hit: at least a name high, and its area meets its neighbour\'s (hivecommons/hive#28767)', () => {
+  for (const chart of flowChartsFixture().charts) for (const through of ['', chart.nodes[0].id]) {
+    const hits = [...fc.chartSvg(chart, WIDTH, through).matchAll(/data-flow-node="(\d+):.*?class="wtw-hit" data-wtw-hit="([\d.]+)" x="[\d.]+" y="([\d.-]+)"/g)].map(m => ({ column: m[1], h: Number(m[2]), y: Number(m[3]) }));
+    assert.ok(hits.length > 3);
+    hits.forEach((hit, i) => {
+      assert.ok(hit.h >= 20, chart.id);
+      const last = hits[i - 1];
+      if (last && last.column === hit.column) assert.ok(Math.abs(last.y + last.h - hit.y) < 0.02, chart.id + ' band ' + i);
+    });
+  }
+});

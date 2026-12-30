@@ -56,6 +56,14 @@ type WorkflowDispatch struct {
 // Ref is the item's "owner/repo#N" reference.
 func (d WorkflowDispatch) Ref() string { return fmt.Sprintf("%s#%d", d.Repo, d.Number) }
 
+// WorkflowName is the name part of the bound model (Model is name@version):
+// the workflow a dispatch profile's settings and a hand-off's idempotency key
+// are scoped to (hivecommons/hive#28666). Empty when Model is empty.
+func (d WorkflowDispatch) WorkflowName() string {
+	name, _, _ := strings.Cut(d.Model, "@")
+	return name
+}
+
 // WorkflowModelFor returns the compiled model bound to repo ("owner/repo" or
 // a bare name in the client's org), or nil when the repository is unbound,
 // workflow models are off, or the binding is the built-in hive-default.

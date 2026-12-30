@@ -31,6 +31,11 @@ func boolPtr(v bool) *bool { return &v }
 // at its current head with only the merge left.
 const selfSatisfyTestStage = "stage/080-awaiting-merge-admission"
 
+// selfSatisfyTestNow is the fixed clock every self-satisfy engine test runs
+// under (newSelfSatisfyEngine); the lane-author record tests note their
+// records at the same instant so they read as fresh.
+var selfSatisfyTestNow = time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+
 func TestSelfSatisfySkipReasonEligibilityMatrix(t *testing.T) {
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	old := now.Add(-time.Hour)
@@ -354,10 +359,10 @@ func numberFromCheckRunsPath(path string, specs map[int]selfSatisfyPRSpec) int {
 	return 0
 }
 
-func newSelfSatisfyEngine(t *testing.T, specs []selfSatisfyPRSpec, policy SelfSatisfyPolicy) (*Engine, *selfSatisfyTransport, *selfSatisfyAPI, *[]SelfSatisfyEvent) {
+func newSelfSatisfyEngine(t *testing.T, specs []selfSatisfyPRSpec, policy SelfSatisfyPolicy, extra ...func(*Options)) (*Engine, *selfSatisfyTransport, *selfSatisfyAPI, *[]SelfSatisfyEvent) {
 	t.Helper()
 	hgithub.ResetREST404NegativeCacheForTest()
-	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	now := selfSatisfyTestNow
 	api := &selfSatisfyAPI{specs: map[int]selfSatisfyPRSpec{}, heads: map[int]string{}}
 	for _, s := range specs {
 		if s.CreatedAt.IsZero() {
@@ -377,12 +382,16 @@ func newSelfSatisfyEngine(t *testing.T, specs []selfSatisfyPRSpec, policy SelfSa
 	client.SetAppBotLogin(testHiveAppBotLogin)
 	transport := &selfSatisfyTransport{client: client, repos: []string{"acme/widget"}}
 	events := &[]SelfSatisfyEvent{}
-	engine := New(transport, Options{
+	opts := Options{
 		MinHeadAge:        0,
 		Now:               func() time.Time { return now },
 		SelfSatisfyPolicy: func() SelfSatisfyPolicy { return policy },
 		SelfSatisfyAudit:  func(e SelfSatisfyEvent) { *events = append(*events, e) },
-	})
+	}
+	for _, edit := range extra {
+		edit(&opts)
+	}
+	engine := New(transport, opts)
 	return engine, transport, api, events
 }
 

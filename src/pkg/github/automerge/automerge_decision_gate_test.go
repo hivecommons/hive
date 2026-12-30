@@ -55,7 +55,9 @@ type decisionFront struct {
 	mu          sync.Mutex
 	files       []string
 	filesStatus int
-	reviews     []map[string]any
+	// patches, when set for a file, is the diff the files API serves for it.
+	patches map[string]string
+	reviews []map[string]any
 }
 
 func newDecisionFront(t *testing.T, backend string, f *decisionFront) *httptest.Server {
@@ -76,7 +78,11 @@ func newDecisionFront(t *testing.T, backend string, f *decisionFront) *httptest.
 			}
 			files := []map[string]any{}
 			for _, name := range f.files {
-				files = append(files, map[string]any{"filename": name, "status": "modified", "additions": 1})
+				file := map[string]any{"filename": name, "status": "modified", "additions": 1}
+				if patch, ok := f.patches[name]; ok {
+					file["patch"] = patch
+				}
+				files = append(files, file)
 			}
 			json.NewEncoder(w).Encode(files)
 		case r.Method == http.MethodGet && r.URL.Path == "/repos/acme/widget/pulls/7/reviews":

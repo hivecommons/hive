@@ -39,18 +39,27 @@ import (
 // handleContributeLanding's page (contribute_landing.go), so its template
 // pieces, link builder and the one foragerLaunchEnabled reader follow that
 // file's contributor-page-in-the-root pattern rather than a subpackage move.
+// The method count is measured on the tree after merging v6 (which carried
+// #28612's bump) into this branch: both bumps land together here.
 //
-// baselineServerMethods was bumped 3,252 → 3,259 and baselineRootGoFiles
+// baselineServerMethods was bumped 3,252 → 3,255 for the Flow panel (#28692):
+// flowControl, which reads the merged ledger, the flow history and the audit
+// log beside stageTrackerFlow; its settings route handleFlowBalanceSettingsPut;
+// and flowLastCadenceChange, which reads the same audit log through Server
+// state to date the cool-down across a restart. The rules themselves are in
+// pkg/autobalance.
+//
+// baselineServerMethods was bumped 3,255 → 3,262 and baselineRootGoFiles
 // 1,038 → 1,039 for clanker_adjudication_recommendation.go (#28737): the
 // adjudicator recommendation route and its helpers read Server state (lane
 // config, claim ledger, stage tracker, forge) like the neighbouring
 // clanker_adjudication_*.go handlers, following that pattern rather than a
 // subpackage move. Both counts are measured on the tree after merging v6
-// (which carried #28631's bumps) into this branch: both bumps land together
+// (which carried #28692's bump) into this branch: both bumps land together
 // here.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3259
+	baselineServerMethods = 3262
 	baselineRootGoFiles   = 1039
 )
 

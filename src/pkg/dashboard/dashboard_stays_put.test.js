@@ -999,66 +999,179 @@ test('in its own box the monitor is corrected by scrolling the box, never the wi
 // with a page of rows and the pager under them, scrolled the way a browser does.
 function monitorBox(count) {
   const ROW = 80, PAGER = 120, BOX_H = 700;
-  const page = { top: 150, rows: Array.from({ length: count }, (_, i) => 'o/r/issue#' + (i + 1)), at: 0, now: 100000, readerAt: -1e9 };
-  const height = () => page.rows.length * ROW + PAGER;
+  const page = { top: 150, rows: Array.from({ length: count }, (_, i) => 'o/r/issue#' + (i + 1)), at: 0, now: 100000, readerAt: -1e9, tall: {} };
+  const foot = { style: { marginBottom: '' } };
+  const rowH = k => page.tall[k] || ROW;
+  const height = () => page.rows.reduce((a, k) => a + rowH(k), 0) + PAGER + (parseInt(foot.style.marginBottom, 10) || 0);
   const end = () => Math.max(0, height() - BOX_H);
   const rect = (top, h) => ({ top, bottom: top + h, height: h });
-  const rowTop = i => page.top + i * ROW - page.at;
-  const node = i => ({ getAttribute: () => page.rows[i], classList: { contains: c => c === 'ham-leaving' && page.leaving }, getBoundingClientRect: () => rect(rowTop(i), ROW) });
+  const rowTop = i => page.top + page.rows.slice(0, i).reduce((a, k) => a + rowH(k), 0) - page.at;
+  const node = i => ({ getAttribute: () => page.rows[i], classList: { contains: c => c === 'ham-leaving' && page.leaving }, getBoundingClientRect: () => rect(rowTop(i), rowH(page.rows[i])) });
   const boxEl = {
     get scrollTop() { return page.at; }, set scrollTop(v) { page.at = Math.max(0, Math.min(end(), v)); },
     get scrollHeight() { return height(); }, clientHeight: BOX_H,
     getBoundingClientRect: () => rect(page.top, BOX_H), querySelector: () => null,
   };
   const panel = {
-    getClientRects: () => [1], contains: () => false, getBoundingClientRect: () => rect(rowTop(0), page.rows.length * ROW),
+    getClientRects: () => [1], contains: () => false, getBoundingClientRect: () => rect(rowTop(0), height() - PAGER),
     querySelectorAll: () => page.rows.map((k, i) => node(i)),
     querySelector: sel => { const m = /data-ham-key="([^"]*)"/.exec(sel); const i = m && !page.leaving ? page.rows.indexOf(m[1].replace(/\\(.)/g, '$1')) : -1; return i >= 0 ? node(i) : null; },
   };
   const env = {
     window: { innerHeight: 900, scrollY: 0, scrollBy: () => assert.fail('the window was scrolled'), CSS: { escape: s => String(s).replace(/["\\#/]/g, '\\$&') } },
-    document: { body: {}, activeElement: null, hidden: false, getElementById: id => (id === 'activity-monitor-panel' ? panel : null), documentElement: { classList: { toggle() {} } }, querySelectorAll: () => [] },
+    document: { body: {}, activeElement: null, hidden: false, getElementById: id => (id === 'activity-monitor-panel' ? panel : id === 'activity-monitor-meta-foot' ? foot : null), documentElement: { classList: { toggle() {} } }, querySelectorAll: () => [] },
     getComputedStyle: () => ({ position: 'static' }),
     performance: { now: () => page.now },
     CSS: { escape: s => String(s).replace(/["\\#/]/g, '\\$&') },
     requestAnimationFrame: () => 0,
+    setTimeout: fn => { page.timers.push(fn); return page.timers.length; },
+    stageTrackerDraw: d => { page.drawn.push(d); },
+    renderStageTracker: () => { page.drawn.push('again'); },
+    sectionReaderScrolledAt: () => page.readerAt,
     sectionScrollerOf: () => boxEl,
     sectionFills: () => true, // one section on screen: positions are the screen's
     sectionReaderScrolling: () => page.now - page.readerAt < 1500,
   };
+  page.timers = []; page.drawn = [];
   const originSrc = fnSrc('sectionOrigin');
   const names = Object.keys(env);
-  const pin = new Function(...names, `var _hashScrollPending = false; var _stageTrackerMenu = null;\n${originSrc}\n${PIN_SRC}\nreturn { capture: hamViewPinCapture, apply: hamViewPinApply, kick: hamViewPinKick };`)(...names.map(n => env[n]));
+  const pin = new Function(...names, `var _hashScrollPending = false; var _stageTrackerMenu = null; var _stageTracker = null;\n${originSrc}\n${PIN_SRC}\nreturn { capture: hamViewPinCapture, apply: hamViewPinApply, kick: hamViewPinKick, begin: hamUpdateBegin, end: hamUpdateEnd, waits: hamUpdateWaits, take: hamUpdateTake,
+    pageBegin: hamPageBegin, pageDrawn: hamPageDrawn, pageHold: hamPageHold, menu: m => { _stageTrackerMenu = m; } };`)(...names.map(n => env[n]));
   return {
-    page, end, rowTop: key => rowTop(page.rows.indexOf(key)),
+    page, pin, foot, end, rowTop: key => rowTop(page.rows.indexOf(key)),
     lead: () => page.rows.find((k, i) => rowTop(i) >= page.top),
     read(to) { page.readerAt = page.now; boxEl.scrollTop = to; pin.capture(); page.now += 20000; },
     refresh(rows) { page.rows = rows; boxEl.scrollTop = page.at; pin.apply(); page.now += 5000; },
+    // An update as renderStageTracker runs it: this page of `list` is dealt,
+    // drawn and put back, in one task.
+    update(list, size) {
+      pin.pageBegin('list', 1);
+      const at = pin.pageHold(list.map((k, i) => ({ page: Math.floor(i / size) + 1 })), list, 1);
+      const rows = list.filter((k, i) => at[i].page === 1);
+      const mark = pin.begin();
+      page.rows = rows; boxEl.scrollTop = page.at; // the browser pulls the box back
+      pin.end(mark);
+      pin.pageDrawn('list', 1, rows.length === list.length, rows);
+    },
     settle: () => pin.apply(),
     change: () => pin.kick(), // what every write to the page runs
   };
 }
 
-test('a reader at the end of the list is at its end after every refresh', () => {
-  const m = monitorBox(50);
+// hivecommons/hive#28759: at the end of a page the rows on screen and the end both stay.
+const board = n => Array.from({ length: n }, (_, i) => 'o/r/issue#' + (i + 1));
+function atEnd() {
+  const m = monitorBox(50), all = board(140);
+  m.pin.pageDrawn('list', 1, false, m.page.rows);
   m.read(1e9);
   assert.strictEqual(m.page.at, m.end());
-  // ten rows leave above, and the page is filled up from the next one below
-  const refilled = m.page.rows.slice(10).concat(Array.from({ length: 10 }, (_, i) => 'o/r/pr#' + (900 + i)));
-  m.refresh(refilled);
-  assert.strictEqual(m.page.at, m.end(), 'rows leave above');
-  m.refresh(['o/r/pr#1', 'o/r/pr#2'].concat(m.page.rows)); // two arrive above
-  assert.strictEqual(m.page.at, m.end(), 'rows arrive above');
-  m.refresh(m.page.rows.slice(0, 40)); // the list is shorter now
-  assert.strictEqual(m.page.at, m.end(), 'the list gets shorter');
-  const whole = m.page.rows;
-  m.refresh(whole.slice(0, 12)); m.refresh([]); m.refresh(whole);
-  assert.strictEqual(m.page.at, m.end(), 'a short answer, an empty one, and the list again');
-  // the reader leaves the end: rows are held again
-  m.read(1000);
-  const lead = m.lead(), at = m.rowTop(lead);
-  m.refresh(['o/r/pr#3'].concat(m.page.rows));
-  assert.strictEqual(m.rowTop(lead), at);
+  const lead = m.lead();
+  return { m, all, lead, off: m.rowTop(lead) };
+}
+
+test('at the end of the page, rows that leave, arrive or change places above move neither the rows on screen nor the end', () => {
+  const { m, all, lead, off } = atEnd();
+  const still = (list, why) => {
+    m.update(list, 50); m.page.now += 5000;
+    assert.strictEqual(m.rowTop(lead), off, why + ': the first row on screen');
+    assert.strictEqual(m.page.at, m.end(), why + ': the end');
+  };
+  let list = all.slice(10);
+  still(list, 'ten rows left above');
+  list = ['o/r/pr#1', 'o/r/pr#2', 'o/r/pr#3'].concat(list);
+  still(list, 'three arrived above');
+  list = list.slice(5, 20).reverse().concat(list.slice(0, 5), list.slice(20));
+  still(list, 'twenty changed places above');
+  still(list.filter((k, i) => i % 7 || i > 25), 'some more left');
+});
+
+test('a row above that gets taller does not move the rows on screen', () => {
+  const { m, all, lead, off } = atEnd();
+  m.page.tall['o/r/issue#4'] = 116;
+  m.update(all, 50);
+  assert.strictEqual(m.rowTop(lead), off);
+});
+
+test('the first row on screen leaves: the next one that is left stays where it was', () => {
+  const m = monitorBox(50);
+  m.read(1250);
+  const lead = m.lead(), next = m.page.rows[m.page.rows.indexOf(lead) + 1], off = m.rowTop(next);
+  m.update(m.page.rows.filter(k => k !== lead), 50);
+  assert.strictEqual(m.rowTop(next), off);
+});
+
+test('a list that gets too short to hold the rows gets blank room, not a jump, and gives it back', () => {
+  const m = monitorBox(20);
+  m.read(1e9);
+  const lead = m.lead(), off = m.rowTop(lead), rows = m.page.rows;
+  m.update(rows.slice(0, 18), 50); // the last two left, on screen
+  assert.strictEqual(m.rowTop(lead), off);
+  assert.strictEqual(m.foot.style.marginBottom, '160px');
+  m.update(rows, 50);
+  assert.strictEqual(m.rowTop(lead), off);
+  m.read(400);
+  m.update(rows.slice(0, 19), 50);
+  assert.strictEqual(m.foot.style.marginBottom, '', 'away from the end there is none');
+});
+
+test('right after a wheel turn too: a box the browser pulled back during a draw is put back', () => {
+  const m = monitorBox(20);
+  m.read(1e9);
+  const lead = m.lead(), off = m.rowTop(lead);
+  m.page.readerAt = m.page.now - 300;
+  m.update(m.page.rows.slice(0, 18), 50);
+  assert.strictEqual(m.rowTop(lead), off);
+});
+
+test('while the reader is scrolling no update is drawn and nothing is scrolled; the newest one is drawn after', () => {
+  const m = monitorBox(50);
+  m.read(1250);
+  m.page.readerAt = m.page.now;
+  assert.strictEqual(m.pin.waits({ n: 1 }, false, false), true);
+  assert.strictEqual(m.pin.waits({ n: 2 }, false, false), true);
+  assert.strictEqual(m.pin.waits(undefined, true, false), true, 'a redraw without new data waits as well');
+  const at = m.page.at;
+  m.page.rows = m.page.rows.slice(3); m.settle();
+  assert.strictEqual(m.page.at, at, 'whatever else changes, their scrolling is not written over');
+  m.page.timers.shift()();
+  assert.deepStrictEqual(m.page.drawn, [], 'still scrolling');
+  m.page.now += 250;
+  m.page.timers.shift()();
+  assert.deepStrictEqual(m.page.drawn, [{ n: 2 }]);
+  assert.strictEqual(m.pin.waits({ n: 3 }, false, true), false, 'what the reader asks for is drawn at once');
+  assert.deepStrictEqual(m.pin.take(undefined, true), { n: 2 }, 'and draws what was waiting');
+});
+
+test('an open row menu keeps an update waiting, not the answer to a click, and not for good', () => {
+  const m = monitorBox(50);
+  m.read(1250);
+  m.pin.menu({ items: [{}, {}] });
+  assert.strictEqual(m.pin.waits(undefined, false, false), false);
+  assert.strictEqual(m.pin.waits({ n: 1 }, false, false), true);
+  assert.strictEqual(m.pin.waits(undefined, false, false), false, 'a click is answered');
+  assert.strictEqual(m.pin.take(undefined, false), undefined, 'with the rows as they are');
+  m.pin.menu(null);
+  assert.deepStrictEqual(m.pin.take(undefined, false), { n: 1 }, 'and the update that waited is not lost');
+  m.pin.menu({ items: [{}, {}] });
+  assert.strictEqual(m.pin.waits({ n: 1 }, false, false), true);
+  m.page.now += 31000;
+  assert.strictEqual(m.pin.waits({ n: 2 }, false, false), false);
+});
+
+test('which rows a page holds: dealt as always away from its edges, held at them', () => {
+  const { pin } = monitorBox(1), keys = board(30);
+  const deal = list => list.map((k, i) => ({ page: Math.floor(i / 10) + 1 }));
+  const on = (list, hold, page) => { const at = pin.pageHold(deal(list), list, page, hold); return list.filter((k, i) => at[i].page === page); };
+  const near = (page, over) => Object.assign({ page, last: false, keys: keys.slice(page * 10 - 10, page * 10), lead: keys[page * 10 - 4], shown: keys.slice(page * 10 - 4, page * 10), nearStart: false, nearEnd: true }, over);
+  assert.deepStrictEqual(on(keys.slice(3), near(1), 1), keys.slice(3, 10), 'three left above: no others are brought in below the reader');
+  assert.deepStrictEqual(on(['x', 'y'].concat(keys), near(1), 1), ['x', 'y'].concat(keys.slice(0, 10)), 'two arrived above: none is pushed out');
+  assert.deepStrictEqual(on(keys.slice(3), near(1, { nearEnd: false }), 1), keys.slice(3, 13), 'the end is far below: dealt as always');
+  assert.deepStrictEqual(on(keys.filter(k => k !== keys[8]), near(1), 1), keys.slice(0, 11).filter(k => k !== keys[8]), 'one left on screen: the next one takes the free place');
+  const top = near(2, { lead: keys[10], shown: keys.slice(10, 15), nearStart: true, nearEnd: false });
+  assert.deepStrictEqual(on(keys.slice(2), top, 2)[0], keys[10], 'the start of page 2 stays when rows leave page 1');
+  assert.deepStrictEqual(on(['x'].concat(keys), top, 2)[0], keys[10], 'and when one arrives there');
+  assert.deepStrictEqual(on(keys.slice(20), near(1), 1), keys.slice(20), 'none of the rows on screen is left: dealt as always');
+  assert.deepStrictEqual(on(keys.slice(2), near(3, { last: true, nearEnd: true }), 3), keys.slice(22), 'nothing is held back on the last page');
 });
 
 test('a reader at the top of the list stays at the top when rows arrive first', () => {

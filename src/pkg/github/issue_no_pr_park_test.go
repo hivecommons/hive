@@ -2,6 +2,7 @@ package github
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"strings"
 	"testing"
@@ -296,5 +297,65 @@ func TestSweepBurstHoldsDoNotWarn(t *testing.T) {
 				t.Fatalf("policy hold must still warn:\n%s", got)
 			}
 		})
+	}
+}
+
+// An issue the hive said waits for another open item, or whose hive answer
+// lists work still to do, is not parked for the owner with "close it" as the
+// default: it stays at 010, an agent's (hivecommons/hive#28739,
+// Danathar/tududi#958 and #960, Danathar/arch-bootc#889). Once the item it
+// waited for closes, it stays the agent's.
+func TestNoPRParkSkipsAnswersThatLeaveAgentWork(t *testing.T) {
+	now := stageNow()
+	for _, tc := range []struct {
+		name   string
+		answer string
+		// closeBlocker closes #951 as a merged pull request before the
+		// second pass.
+		closeBlocker bool
+	}{
+		{name: "waits for an open PR", answer: "Diagnosis: this waits for #951, then port it or take it with #960."},
+		{name: "the rest waits for an open PR", answer: "Part one is in. The rest waits for [#951](https://github.com/acme/widgets/pull/951)."},
+		{name: "the PR it waited for merged", answer: "Diagnosis: this waits for #951, then port it.", closeBlocker: true},
+		{name: "status report with work left", answer: "## Status\n\nDone: the image builds.\n\n## Still to do\n\n1. Sign it.\n2. Publish it."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newIssueStageServer(t)
+			c := noPRClient(t, fake)
+			store := stagelabels.NewStore("", func() time.Time { return now })
+			noPRSweep(t, fake, c, store, now)
+			fake.mu.Lock()
+			fake.commentObjs = map[int][]map[string]any{834: {noPRComment(noPRHiveBot, "Bot", tc.answer, now.Add(time.Hour), 1)}}
+			fake.pullRequests = map[int]string{951: ""}
+			fake.mu.Unlock()
+
+			for i, at := range []time.Duration{26 * time.Hour, 28 * time.Hour} {
+				if i == 1 && tc.closeBlocker {
+					fake.mu.Lock()
+					fake.closed[951] = "completed"
+					fake.pullRequests[951] = now.Add(27 * time.Hour).UTC().Format(time.RFC3339)
+					fake.mu.Unlock()
+				}
+				res := noPRSweep(t, fake, c, store, now.Add(at), stagelabels.Actionable.Label())
+				fake.mu.Lock()
+				posted, labels := append([]string(nil), fake.commentBodies[834]...), append([]string(nil), fake.added[834]...)
+				fake.mu.Unlock()
+				if res.NoPRParked != 0 || len(posted) != 0 || labelPresent(labels, c.needsDecisionLabel()) {
+					t.Fatalf("pass %d parked for a person: result %+v, posted %q, added %v", i+1, res, posted, labels)
+				}
+				if rec, _ := store.Get(stagelabels.Key("acme/widgets", 834)); rec.Stage != stagelabels.Actionable {
+					t.Fatalf("pass %d: stage = %v, want 010 (an agent's)", i+1, rec.Stage)
+				}
+			}
+		})
+	}
+}
+
+func TestNoPRAnswerLeavesAgentWorkOwnersCallStillParks(t *testing.T) {
+	c := &Client{}
+	for _, body := range []string{noPRDiagnosis, "No code change can fix this; owner's call.", ""} {
+		if why := c.noPRAnswerLeavesAgentWork(context.Background(), "acme/widgets", 834, body); why != "" {
+			t.Errorf("noPRAnswerLeavesAgentWork(%q) = %q, want \"\" (the owner decides)", body, why)
+		}
 	}
 }
