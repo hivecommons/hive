@@ -88,7 +88,7 @@ func isolationFacts() map[string]stageengine.Facts {
 	}
 	issue := base
 	issue.Ref.Kind = stagelabels.IssueItem
-	issue.Issue = &stageengine.IssueFacts{}
+	issue.Issue = &stageengine.IssueFacts{Bucket: stageengine.BucketActionable}
 	moving := issue
 	moving.Labels = []string{stagelabels.Actionable.Label(), stagelabels.StalledLabel}
 	return map[string]stageengine.Facts{
