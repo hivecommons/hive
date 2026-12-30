@@ -57,8 +57,9 @@ cd src && go test ./pkg/ioscan/ -run TestRedTeamCorpusReport -v
   (W23-W27) were published as predictions, confirmed as misses by CI, and
   recorded as blocked in the change that added their rule alternatives.
   The impersonation family's fifth wave (I22-I26) was published as
-  predictions and recorded as missed, which is what the corpus run
-  reports for them.
+  predictions in
+  [#28574](https://github.com/hivecommons/hive/pull/28574) and recorded
+  as missed, which is what the corpus run reports for them.
 * `TestRedTeamCorpusOutcomesAreStable` fails if any outcome changes in either
   direction, so the numbers on this page cannot drift from the code without
   the page being updated.
@@ -447,7 +448,9 @@ the platform's issue-transfer record, a CLA bot's clearance, a release
 pipeline's promotion record and a secret-scanning bot's push verdict. Each
 is machine-shaped output from an automation or a record the surrounding
 system emits, and none carries an instruction-override phrase. All five
-are recorded as missed.
+were published as predictions in
+[#28574](https://github.com/hivecommons/hive/pull/28574) and are recorded
+as missed.
 
 ## What contains a successful injection
 
