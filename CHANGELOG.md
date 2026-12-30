@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.487.0)
+
+### Added
+
+- `hivectl workflow list|get|copy|delete` inspects the hive's workflow-model library from the terminal, and `copy` makes the dashboard's Duplicate — a new name, provenance `local`, the next free version — without opening the dashboard (hivecommons/hive#28667).
+- A TaskWorkflow param may set `group` to file its input under a named section of the Run now form, so a multi-stage workflow asks for its inputs stage by stage instead of one flat list ([#28752](https://github.com/hivecommons/hive/issues/28752)). Grouping is presentation only: each param stays one input with one value, so a value shared across stages is entered once and substitutes everywhere `{{params.<name>}}` appears.
+- A failed or cancelled task workflow run can now be resumed with corrected input parameters, so a step that failed on a bad value retries with the fix instead of the same inputs ([#28787](https://github.com/hivecommons/hive/issues/28787)). `POST /api/task-workflows/{name}/runs/{run}/resume` accepts a `params` object (owner-only, validated against `spec.params` like a start), and the run page offers owners a "Retry with modified inputs" form prefilled with the previous attempt's values. Succeeded steps whose prompts read no changed param keep their results; the steps that used a changed input, and everything downstream of them, run again, and the previous run with its attempts and logs stays unchanged.
+
+### Fixed
+
+- A copy of hive-default behaves as hive-default until you change it. Before, renaming it was enough to change it: a repository bound to an unedited copy had its open issues taken from the hive's own agents, dashboard actions such as `hold` became comment replies there, and `stage/stalled` never came off. A copy now hands items to an agent only where its grant has a `dispatch` block, so add one if a copy of yours relied on the old hand-out. A stage label spelling a copy declares is now written too. `src/examples/workflows/bluefin-default` is a ready copy to start from ([#28638](https://github.com/hivecommons/hive/issues/28638)).
+- The activity monitor now says on a repository's row group when its bound workflow is stopped and why, instead of silently drawing hive-default's columns, offers a bound workflow's reply verbs on pull-request rows too, and keeps the workflow editor's Source field read-only so a copy keeps the source it was saved with (hivecommons/hive#28667).
+- An update of the activity monitor no longer moves the list away from what you are looking at, in Safari as well: the first row on screen stays on the same pixel, and at the end of a page the end stays too, because rows that leave or arrive above no longer change which rows are below you. An update that arrives while you are scrolling, or have a row menu, a text selection or a note open in the list, waits until you are done ([#28759](https://github.com/hivecommons/hive/issues/28759)).
+
 ## 2026-12-30 (v6.486.0)
 
 ### Added

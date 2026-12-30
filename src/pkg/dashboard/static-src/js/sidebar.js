@@ -585,7 +585,7 @@
     }
 
     async function ocAddSidebarGroup() {
-      const name = await hivePrompt({title: 'Group name', label: 'Group name:'});
+      const name = await hivePrompt({title: 'New group', label: 'Name for the group in the left menu', confirmLabel: 'Add group'});
       if (!name || !name.trim()) return;
       const groups = _sidebarReadLayout() || [];
       groups.push({ name: name.trim(), agents: [] });
@@ -606,7 +606,7 @@
     }
 
     async function ocRenameSidebarGroup(oldName) {
-      const newName = await hivePrompt({title: 'Rename group', label: 'Rename group:', defaultValue: oldName});
+      const newName = await hivePrompt({title: 'Rename group', label: 'New name', defaultValue: oldName, confirmLabel: 'Rename'});
       if (!newName || !newName.trim() || newName.trim() === oldName) return;
       const groups = _sidebarReadLayout() || [];
       const group = groups.find(g => g.name === oldName);
