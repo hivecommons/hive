@@ -353,7 +353,7 @@ else
        "add or raise the cross-spawn override in src/deploy/cline/package.json"
 fi
 
-# --- 10. The dashboard proxy must install from the committed lockfile (#28472) -
+# --- 10. The dashboard proxy must install from the committed lockfile (#28472) ----
 # The proxy terminates the dashboard's API traffic, so it is not an optional
 # backend whose absence can be reported at launch: `npm install`
 # re-resolution shipped whatever the registry served that day, and the old
@@ -362,7 +362,7 @@ fi
 # lockfile COPY must name package-lock.json without a glob (a glob makes the
 # lockfile an optional build input), and the install must not swallow
 # failures. The proxy layer exists only in src/Dockerfile.
-floating_proxy="$(grep -nE '(cd|prefix[ =])/opt/hive/proxy' "$DOCKERFILE" | grep 'npm install' || true)"
+floating_proxy="$(grep -nE '(cd[[:space:]]+|prefix[ =])/opt/hive/proxy' "$DOCKERFILE" | grep 'npm install' || true)"
 if [ -n "$floating_proxy" ]; then
   fail "src/Dockerfile installs the proxy via fresh npm install resolution" \
        "found: $floating_proxy"
@@ -375,7 +375,7 @@ if grep -q 'COPY src/proxy/package.json src/proxy/package-lock.json /opt/hive/pr
   pass "src/Dockerfile installs the proxy from the committed lockfile"
 else
   fail "src/Dockerfile installs the proxy from the committed lockfile" \
-       "expected the glob-free COPY of src/proxy/package*.json and 'npm ci --omit=dev ... --prefix /opt/hive/proxy'"
+       "expected the COPY of src/proxy/package.json and src/proxy/package-lock.json (no glob) and 'npm ci --omit=dev ... --prefix /opt/hive/proxy'"
 fi
 
 swallowed_proxy="$(grep -nE '^[[:space:]]*RUN .*/opt/hive/proxy' "$DOCKERFILE" | grep -E '2>/dev/null|\|[[:space:]]*true' || true)"
@@ -396,7 +396,7 @@ else
   fail "Cline install retry behavior"
 fi
 
-# --- 10. The host CLI must not pipe a fetched script into a root shell (#28310)
+# --- 11. The host CLI must not pipe a fetched script into a root shell (#28310)
 # bin/hive.sh's own SETUP text used to bootstrap with
 # `curl .../hive/main/install.sh | sudo bash`: mutable main-branch content
 # straight into a root shell — no pin, no checksum, no review — the exact
