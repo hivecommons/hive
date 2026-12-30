@@ -1243,7 +1243,7 @@ func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseW
 		jsonError(w, "pull request is already closed", http.StatusConflict)
 		return
 	case errors.Is(err, ghpkg.ErrPullRequestNotHiveAuthored):
-		jsonError(w, "the hive did not open this pull request, so it cannot carry a direction to its author; leave a changes-requested review instead", http.StatusConflict)
+		jsonError(w, "the hive did not open this pull request, so it cannot carry a direction to its author; push the change yourself if the pull request is yours, else leave a changes-requested review", http.StatusConflict)
 		return
 	case errors.Is(err, ghpkg.ErrPullRequestHeadUnknown):
 		jsonError(w, "could not read the pull request head; leave a changes-requested review instead", http.StatusBadGateway)
