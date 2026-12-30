@@ -564,7 +564,10 @@ func TestStageTrackerEndpoint(t *testing.T) {
 	if pr102.Stage != 95 || pr102.Lane != laneHive || pr102.AuthorKind != authorKindHive || pr102.AuthorKindSource != authorKindSrcLabel || pr102.Tier != "trusted" {
 		t.Fatalf("pr102 = %+v", pr102)
 	}
-	if pr102.Caption != "Admitted by the automerge lane; soaking — 7m left" || pr102.Actor != "automerge lane" || len(pr102.Modifiers) != 0 {
+	// The caption carries no countdown — the page appends " — 7m left" from
+	// Soak.Until (stageTrackerSoakCaptionLive) so the serialized body stays
+	// byte-stable while the window runs (hivecommons/hive#28840).
+	if pr102.Caption != "Admitted by the automerge lane; soaking" || pr102.Actor != "automerge lane" || len(pr102.Modifiers) != 0 {
 		t.Fatalf("pr102 caption=%q actor=%q mods=%v", pr102.Caption, pr102.Actor, pr102.Modifiers)
 	}
 	// The record's deadline (green 23m ago + 30m) → 7m from now; the 40m-old

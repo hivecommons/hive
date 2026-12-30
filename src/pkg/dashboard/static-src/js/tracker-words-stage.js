@@ -216,6 +216,42 @@
       return ' — ' + (min >= 60 ? Math.floor(min / 60) + 'h' + (min % 60 ? (min % 60) + 'm' : '') : min + 'm') + ' left';
     }
 
+    // The 095 caption exactly as the server ships it while the window runs
+    // (stageTrackerSoakCaptionSoaking, stage_tracker_caption.go): without
+    // its countdown, because the caption is serialized into the ETag-hashed
+    // body and a now-derived word would move the ETag on every rebuild
+    // (hivecommons/hive#28840). stageTrackerSoakCaptionLive appends the
+    // countdown the page works out from the same end time the headline
+    // uses, so the sentence reads as it always did.
+    const STAGE_TRACKER_SOAK_CAPTION = 'Admitted by the automerge lane; soaking';
+    // Pure: the 095 caption with its countdown restored — "Admitted by the
+    // automerge lane; soaking — 12m left". Matches the row's caption, the
+    // issue caption that embeds it ("Covered by PR #102 — …") and the
+    // nested linked_prs copy (an issue row carries no clock of its own, so
+    // its covering PR's serves); a caption that already carries a tail —
+    // an older server's "soaking — 12m left" — is left alone.
+    function stageTrackerSoakCaptionLive(item) {
+      const cap = String((item && item.caption) || '');
+      if (!cap || !cap.endsWith(STAGE_TRACKER_SOAK_CAPTION)) return cap;
+      let left = stageTrackerSoakLeft(item);
+      if (!left && Array.isArray(item.linked_prs)) {
+        for (const lp of item.linked_prs) { left = stageTrackerSoakLeft(lp); if (left) break; }
+      }
+      return left ? cap + left : cap;
+    }
+    // Destructive, once per payload: give every 095 caption its countdown
+    // back. Runs where the payload arrives, before the note pass, so the
+    // event line keeps refreshing the words in place under an unchanged
+    // note_changed_at instead of opening a new note (hivecommons/hive#15729).
+    function stageTrackerSoakCaptionsLive(d) {
+      if (!d || !Array.isArray(d.items)) return;
+      for (const it of d.items) {
+        if (!it) continue;
+        if (it.caption) it.caption = stageTrackerSoakCaptionLive(it);
+        for (const lp of (Array.isArray(it.linked_prs) ? it.linked_prs : [])) if (lp && lp.caption) lp.caption = stageTrackerSoakCaptionLive(lp);
+      }
+    }
+
     /* ---- Merge gate (hivecommons/hive#15073) --------------------------------
        Pure helpers over the payload's merge_gate {state, reason,
        sweep_running, last_sweep_at, next_sweep_at, soak_until}: the

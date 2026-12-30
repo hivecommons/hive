@@ -3,9 +3,6 @@ package dashboard
 import (
 	"testing"
 	"time"
-
-	"github.com/hivecommons/hive/pkg/github"
-	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 func TestStageTrackerNudgerCoalescesWithinInterval(t *testing.T) {
@@ -58,27 +55,11 @@ func TestStageTrackerETagIgnoresGeneratedAt(t *testing.T) {
 	now := time.Date(2026, 10, 17, 9, 0, 0, 0, time.UTC)
 	s, _ := stageTrackerFixture(t, now)
 	status := s.status
-	// Drop the pre-merge-soak rows (PR 102 and issue 7, which mirrors it):
-	// their caption's minute word legitimately counts down with now, so
-	// they would move the ETag for a reason other than generated_at
-	// (TestStageTrackerETagIgnoresSoakCountdown covers them).
-	repo := status.Repos[0]
-	var prs []any
-	for _, raw := range repo.OpenPrs {
-		if pr, ok := raw.(FrontendPR); ok && pr.Number == 102 {
-			continue
-		}
-		prs = append(prs, raw)
-	}
-	var issues []any
-	for _, raw := range repo.ActionableIssues {
-		if is, ok := raw.(github.Issue); ok && is.Number == 7 {
-			continue
-		}
-		issues = append(issues, raw)
-	}
-	repo.OpenPrs, repo.ActionableIssues = prs, issues
-	status.Repos[0] = repo
+	// The board keeps its soaking rows (PR 102 at 095 and issue 7, which
+	// mirrors it): nothing they ship is derived from now while the window
+	// runs, so generated_at is the only thing that could move the ETag
+	// (TestStageTrackerETagIgnoresSoakCountdown rebuilds them across the
+	// window's minute boundaries).
 	_, etag1, at1, fresh1 := s.stageTrackerPayload(status, now)
 	s.invalidateStageTrackerCache()
 	later := now.Add(7 * time.Second)
@@ -94,31 +75,46 @@ func TestStageTrackerETagIgnoresGeneratedAt(t *testing.T) {
 // TestStageTrackerETagIgnoresSoakCountdown: the board's soak rows (PR 102
 // at 095 and issue 7, which mirrors it) must not move the ETag while their
 // window runs. The payload ships the soak's end (soak.until /
-// merge_gate.soak_until) and no seconds-left field, so a rebuild seconds
-// later — nothing else having happened — answers 304 to the poll that
-// revalidates, not the whole board again (hivecommons/hive#28840).
+// merge_gate.soak_until), no seconds-left field, and a caption with no
+// countdown in it — so rebuilds that cross the window's minute boundaries,
+// and sit inside its final minute where a seconds-precision word would
+// move every rebuild, still answer 304 to the poll that revalidates, not
+// the whole board again (hivecommons/hive#28840).
 func TestStageTrackerETagIgnoresSoakCountdown(t *testing.T) {
 	now := time.Date(2026, 10, 17, 9, 0, 0, 0, time.UTC)
-	s, store := stageTrackerFixture(t, now)
-	// Park the deadline mid-minute (6m30s left): the caption's minute word
-	// ("soaking — 6m left") then holds across the two builds, so the only
-	// thing that could move the ETag is a shipped countdown.
-	store.NoteSoak(stagelabels.Key("acme/console", 102), "abc102", now.Add(-23*time.Minute-30*time.Second), 30*time.Minute)
+	s, _ := stageTrackerFixture(t, now)
 	status := s.status
+	// The fixture's clock: PR 102 went green 23m ago under a 30m window, so
+	// the deadline sits at now+7m — the rebuilds below cross the minute the
+	// caption's old " — Xm left" word would have rolled on, and the last
+	// one lands inside the final minute, where the word had seconds
+	// precision and moved on every rebuild.
 	_, etag1, _, fresh1 := s.stageTrackerPayload(status, now)
 	if !fresh1 {
 		t.Fatal("first call must rebuild")
 	}
 	pr := trackerItem(t, StageTrackerResponse{Items: s.stageTrackerCache.items}, "pr", 102)
-	if pr.Soak == nil || !pr.Soak.Until.After(now) {
+	if pr.Soak == nil || !pr.Soak.Until.Equal(now.Add(7*time.Minute)) {
 		t.Fatalf("fixture must carry a soaking PR 102 with a live deadline: %+v", pr.Soak)
 	}
-	s.invalidateStageTrackerCache()
-	_, etag2, _, fresh2 := s.stageTrackerPayload(status, now.Add(7*time.Second))
-	if !fresh2 {
-		t.Fatal("second call must rebuild")
+	if pr.Caption != stageTrackerSoakCaptionSoaking {
+		t.Fatalf("PR 102 caption = %q, want the countdown-free soaking sentence", pr.Caption)
 	}
-	if etag1 != etag2 {
-		t.Fatalf("ETag moved while the soak counted down: %q vs %q", etag1, etag2)
+	rebuilds := []time.Duration{45 * time.Second, 6*time.Minute + 58*time.Second}
+	etags := []string{etag1}
+	for _, d := range rebuilds {
+		at := now.Add(d)
+		if !pr.Soak.Until.After(at) {
+			t.Fatalf("rebuild at +%v must sit inside the soak window (deadline %v)", d, pr.Soak.Until)
+		}
+		s.invalidateStageTrackerCache()
+		etag, _, fresh := s.stageTrackerPayload(status, at)
+		if !fresh {
+			t.Fatalf("rebuild at +%v must rebuild", d)
+		}
+		etags = append(etags, etag)
+	}
+	if etags[0] != etags[1] || etags[1] != etags[2] {
+		t.Fatalf("ETag moved while the soak counted down: %q vs %q vs %q", etags[0], etags[1], etags[2])
 	}
 }

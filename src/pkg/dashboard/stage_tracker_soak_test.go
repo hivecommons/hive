@@ -150,6 +150,9 @@ func TestStageTrackerSoakNode(t *testing.T) {
 		`data-ham-soak="1"`, `data-ham-soak-tip="${esc(info.soak)}"`,
 		`if (n.getAttribute('data-ham-soak') === '1') { stageTrackerSoakTick(n, nowMs); continue; }`,
 		`const clock = stageTrackerSoakClock(src, item, nowMs);`,
+		// The 095 caption gets its countdown back where the payload arrives,
+		// before any reader of item.caption (#28840).
+		`typeof stageTrackerSoakCaptionsLive === 'function') stageTrackerSoakCaptionsLive(data);`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html missing soak-clock wiring %q", want)
@@ -177,7 +180,11 @@ func TestStageTrackerSoakNode(t *testing.T) {
 		stageTrackerMergeGateInfoJS(t, html)+"\n"+
 		jsFunc(t, html, "stageTrackerMergeGateWordHtml")+"\n"+
 		jsFunc(t, html, "stageTrackerGateCueHtml")+"\n"+
-		jsFunc(t, html, "stageTrackerGateCountdownSync")+"\n"+`
+		jsFunc(t, html, "stageTrackerGateCountdownSync")+"\n"+
+		jsConstLine(t, html, "STAGE_TRACKER_SOAK_CAPTION")+"\n"+
+		jsFunc(t, html, "stageTrackerSoakLeft")+"\n"+
+		jsFunc(t, html, "stageTrackerSoakCaptionLive")+"\n"+
+		jsFunc(t, html, "stageTrackerSoakCaptionsLive")+"\n"+`
 const assert = require('assert');
 const now = Date.parse('2026-10-28T20:30:00Z');
 const iso = ms => new Date(ms).toISOString();
@@ -260,27 +267,56 @@ assert.strictEqual(wordNode.textContent, 'Mergeable ');
 assert.ok(li.attrs.title.startsWith('Soaking — Head abc1234 sat 30 minutes without new commits — soaked since ' + ends + '. Mergeable — merging now.'), li.attrs.title);
 // Short / long forms.
 assert.deepStrictEqual([stageTrackerSoakLeftText(45000), stageTrackerSoakLeftText(750000), stageTrackerSoakLeftText(3900000), stageTrackerSoakLeftText(0)], ['45s', '12m 30s', '1h 05m', '']);
+
+// The 095 caption's countdown is the page's, not the payload's (#28840):
+// the server ships the countdown-free constant, the page appends the time
+// left from the same end time the headline uses — for the PR row, the
+// issue caption that embeds it and the nested linked_prs copy.
+Date.now = () => now;
+assert.strictEqual(STAGE_TRACKER_SOAK_CAPTION, 'Admitted by the automerge lane; soaking');
+const soakCap = { repo: 'hivecommons/hive', number: 15174, kind: 'pr', stage: 95, caption: 'Admitted by the automerge lane; soaking', soak: soaking.soak, merge_gate: soaking.merge_gate };
+assert.strictEqual(stageTrackerSoakCaptionLive(soakCap), 'Admitted by the automerge lane; soaking — 13m left');
+// Past the window the server's sentence already says so; no append, and
+// a caption from an older server (countdown shipped) is left alone.
+const doneCap = Object.assign({}, soakCap, { caption: 'Admitted by the automerge lane; soak complete — merges on the next pass', soak: Object.assign({}, soaking.soak, { until: iso(now - 60000) }) });
+assert.strictEqual(stageTrackerSoakCaptionLive(doneCap), 'Admitted by the automerge lane; soak complete — merges on the next pass');
+assert.strictEqual(stageTrackerSoakCaptionLive(Object.assign({}, soakCap, { caption: 'Admitted by the automerge lane; soaking — 12m left' })), 'Admitted by the automerge lane; soaking — 12m left');
+// An unrelated caption never gains a tail.
+assert.strictEqual(stageTrackerSoakCaptionLive({ caption: 'Covered by PR #5 — soaking' }), 'Covered by PR #5 — soaking');
+// An issue row carries no clock of its own; its covering PR's serves.
+const issueCap = { repo: 'hivecommons/hive', number: 9, kind: 'issue', stage: 95, caption: 'Covered by PR #15174 — Admitted by the automerge lane; soaking', linked_prs: [soakCap] };
+assert.strictEqual(stageTrackerSoakCaptionLive(issueCap), 'Covered by PR #15174 — Admitted by the automerge lane; soaking — 13m left');
+// The payload pass walks rows and their nested linked_prs, once.
+const board = { items: [Object.assign({}, soakCap), Object.assign({}, issueCap, { linked_prs: [Object.assign({}, soakCap)] }), { caption: 'Covered by PR #5 — soaking' }] };
+stageTrackerSoakCaptionsLive(board);
+assert.strictEqual(board.items[0].caption, 'Admitted by the automerge lane; soaking — 13m left');
+assert.strictEqual(board.items[1].caption, 'Covered by PR #15174 — Admitted by the automerge lane; soaking — 13m left');
+assert.strictEqual(board.items[1].linked_prs[0].caption, 'Admitted by the automerge lane; soaking — 13m left');
+assert.strictEqual(board.items[2].caption, 'Covered by PR #5 — soaking');
 console.log('soak clock ok');
 `)
 }
 
 // TestStageTrackerSoakCaptionFromDeadline (hivecommons/hive#15729): the
-// 095 caption counts down from the record's soak deadline at request
-// time — a sweep that re-reads the same reason moves nothing — never says
-// "0s left", and the note's age is the stage entry while soaking and the
-// deadline once the soak is complete. A record written before the
-// deadline existed still reads its `soaking(remaining=…)` reason aged
-// from the sweep that wrote it.
+// 095 caption is worked out from the record's soak deadline — a sweep
+// that re-reads the same reason moves nothing — and never says "0s left".
+// While the window runs it is the countdown-free constant (the page
+// appends " — Xm left" from the same deadline, stageTrackerSoakCaptionLive,
+// so the serialized body keeps its ETag, hivecommons/hive#28840); past it,
+// "soak complete — merges on the next pass". The note's age is the stage
+// entry while soaking and the deadline once the soak is complete. A
+// record written before the deadline existed still reads its
+// `soaking(remaining=…)` reason aged from the sweep that wrote it.
 func TestStageTrackerSoakCaptionFromDeadline(t *testing.T) {
 	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
 	entered := now.Add(-40 * time.Minute)
 	rec := stagelabels.Record{Stage: stagelabels.PreMergeSoak, Reason: "contributor-lane:soaking", EnteredAt: entered, ReasonChangedAt: entered, LastSeen: now.Add(-30 * time.Second),
 		SoakHead: "abc", SoakStartedAt: now.Add(-20 * time.Minute), SoakWindowSeconds: 1800}
-	if got := stageTrackerSoakCaption(rec, now); got != "Admitted by the automerge lane; soaking — 10m left" {
+	if got := stageTrackerSoakCaption(rec, now); got != "Admitted by the automerge lane; soaking" {
 		t.Fatalf("caption = %q", got)
 	}
-	if left := stageTrackerSoakRemaining(rec, now); left != 10*time.Minute {
-		t.Fatalf("remaining = %v", left)
+	if until, ok := stageTrackerSoakUntil(rec); !ok || !until.Equal(now.Add(10*time.Minute)) {
+		t.Fatalf("deadline = %v ok=%v, want 10m from now", until, ok)
 	}
 	if at := stageTrackerNoteChangedAt(rec, now); !at.Equal(entered) {
 		t.Fatalf("note changed at %v, want stage entry %v", at, entered)
@@ -291,17 +327,19 @@ func TestStageTrackerSoakCaptionFromDeadline(t *testing.T) {
 	if a, b := stageTrackerNoteChangedAt(rec, now), stageTrackerNoteChangedAt(later, now); !a.Equal(b) {
 		t.Fatalf("a re-read moved the note's age: %v → %v", a, b)
 	}
-	if got := stageTrackerSoakCaption(later, now.Add(time.Minute)); got != "Admitted by the automerge lane; soaking — 9m left" {
+	// A minute later the caption is the same stable sentence: the countdown
+	// lives in the page, not in the serialized body.
+	if got := stageTrackerSoakCaption(later, now.Add(time.Minute)); got != "Admitted by the automerge lane; soaking" {
 		t.Fatalf("a minute later: %q", got)
 	}
-	// At and past the deadline: never "0s left"; the note changed at the deadline.
+	// At and past the deadline: the sentence flips, once; the note changed at the deadline.
 	deadline := rec.SoakStartedAt.Add(30 * time.Minute)
 	for _, at := range []time.Time{deadline, deadline.Add(90 * time.Second)} {
 		if got := stageTrackerSoakCaption(rec, at); got != "Admitted by the automerge lane; soak complete — merges on the next pass" {
 			t.Fatalf("at %v: %q", at, got)
 		}
-		if left := stageTrackerSoakRemaining(rec, at); left != 0 {
-			t.Fatalf("at %v: remaining = %v", at, left)
+		if until, ok := stageTrackerSoakUntil(rec); !ok || !until.Equal(deadline) {
+			t.Fatalf("at %v: deadline = %v ok=%v, want %v", at, until, ok, deadline)
 		}
 		if got := stageTrackerNoteChangedAt(rec, at); !got.Equal(deadline) {
 			t.Fatalf("at %v: note changed at %v, want the deadline %v", at, got, deadline)
@@ -324,7 +362,7 @@ func TestStageTrackerSoakCaptionFromDeadline(t *testing.T) {
 	}
 	// Legacy record: the remaining in the reason, aged from the sweep.
 	legacy := stagelabels.Record{Stage: stagelabels.PreMergeSoak, Reason: "contributor-lane:soaking(remaining=12m0s)", EnteredAt: entered, LastSeen: now.Add(-5 * time.Minute)}
-	if got := stageTrackerSoakCaption(legacy, now); got != "Admitted by the automerge lane; soaking — 7m left" {
+	if got := stageTrackerSoakCaption(legacy, now); got != "Admitted by the automerge lane; soaking" {
 		t.Fatalf("legacy caption = %q", got)
 	}
 	if got := stageTrackerSoakCaption(legacy, now.Add(8*time.Minute)); got != "Admitted by the automerge lane; soak complete — merges on the next pass" {
