@@ -1208,6 +1208,10 @@ type FrontendOverviewCoverage struct {
 	Target   int    `json:"target"`
 	Source   string `json:"source"`
 	Repo     string `json:"repo,omitempty"`
+	// Status names the badge's degraded state ("unknown", "stale" or
+	// "unreadable") when the badge could be read but carried no coverage
+	// percentage (#28644). Empty means Coverage holds a real reading.
+	Status string `json:"status,omitempty"`
 }
 
 // FrontendPerRepoCoverage is one watched repo's row of the per-repo quality
@@ -5958,7 +5962,7 @@ func (s *Server) attachOverviewKPI(e *TrendHistoryEntry, status *StatusPayload, 
 	e.OverviewBlocked = part.prs.blocked
 	e.OverviewOutside = max(0, e.OverviewOpenIssues+e.OverviewOpenPRs-e.OverviewActionable-e.OverviewYourTurn-e.OverviewWaiting-e.OverviewHeld-e.OverviewBlocked)
 	e.OverviewCardSamples = s.overviewCardSamples(status, now)
-	if status.OverviewCoverage != nil {
+	if status.OverviewCoverage != nil && status.OverviewCoverage.Status == "" {
 		e.OverviewCoverageOK = true
 		e.OverviewCoverage = status.OverviewCoverage.Coverage
 	}

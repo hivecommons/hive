@@ -750,12 +750,27 @@
 
     function overviewCoverageInfo() {
       const info = window._lastStatus?.overviewCoverage;
+      if (!info) return null;
+      const target = Number(info?.target);
+      const goal = Number.isFinite(target) && target > 0 ? target : 100;
+      // A degraded badge reading (#28644) keeps its tile with the badge's own
+      // status ("unknown"/"stale") instead of a percentage, so a lost
+      // measurement is visible rather than the tile silently disappearing.
+      const status = String(info?.status || '').trim();
+      if (status) {
+        return {
+          status,
+          coverage: null,
+          target: goal,
+          source: String(info?.source || 'coverage badge'),
+          repo: String(info?.repo || '').trim()
+        };
+      }
       const coverage = Number(info?.coverage);
       if (!Number.isFinite(coverage)) return null;
-      const target = Number(info?.target);
       return {
         coverage,
-        target: Number.isFinite(target) && target > 0 ? target : 100,
+        target: goal,
         source: String(info?.source || 'coverage badge'),
         repo: String(info?.repo || '').trim()
       };
@@ -763,6 +778,7 @@
 
     function overviewCoverageState(info) {
       if (!info) return 'danger';
+      if (info.status) return info.status === 'stale' ? 'warn' : 'danger';
       if (info.coverage >= info.target) return 'success';
       return info.coverage >= info.target - 5 ? 'warn' : 'danger';
     }
@@ -776,7 +792,10 @@
     function overviewCoverageInfoHTML(info) {
       const source = info?.source || 'coverage badge';
       const repo = info?.repo ? ` for ${info.repo}` : '';
-      const tip = `${source}${repo}. Coverage at or above goal is an ACMM Level 3→4 readiness signal.`;
+      const degraded = info?.status
+        ? ` The badge currently reports "${info.status}": no fresh coverage measurement is available, so no percentage is shown.`
+        : ' Coverage at or above goal is an ACMM Level 3→4 readiness signal.';
+      const tip = `${source}${repo}.${degraded}`;
       return `<span class="config-info overview-term-info" tabindex="0" data-action="gh3" data-stop="1" aria-describedby="overview-coverage-tip" aria-label="Test coverage details">ⓘ<span id="overview-coverage-tip" class="config-tooltip" role="tooltip">${esc(tip)}</span></span>`;
     }
 
@@ -789,18 +808,22 @@
       if (!info) return null;
       const state = overviewCoverageState(info);
       const repo = info.repo || 'primary repo';
+      // A degraded reading shows the badge's status word as the value and no
+      // progress bar; rawValue stays undefined so the KPI history never
+      // samples a fabricated 0 (#28644).
+      const degraded = Boolean(info.status);
       return {
         key: 'test-coverage',
         field: 'overviewCoverage',
         label: 'Test coverage',
-        value: `${info.coverage}%`,
-        rawValue: info.coverage,
+        value: degraded ? info.status : `${info.coverage}%`,
+        rawValue: degraded ? undefined : info.coverage,
         color: overviewCoverageColor(state),
         state,
         tip: `${info.source} for ${repo}. Click to open the quality agent card.`,
         subline: `goal ${esc(String(info.target))}% · ${esc(repo)}`,
         infoHTML: overviewCoverageInfoHTML(info),
-        barHTML: overviewCoverageBar(info)
+        barHTML: degraded ? '' : overviewCoverageBar(info)
       };
     }
 

@@ -278,6 +278,23 @@ chmod 600 "$GH_CACHE"
 export HIVE_AGENT_TOKEN_CACHE="$GH_CACHE"
 unset GH_TOKEN GITHUB_TOKEN || true
 
+# The agent's plain `gh` must just work (hivecommons/hive#28668): contributor
+# shells are credential-scrubbed, so the launcher, not the prompt, supplies the
+# token. A `gh` shim first on PATH reads the token file and runs the next `gh`
+# (the image's wrapper) with it for that one call, scrub bypassed. The turn's
+# prompt never names a token variable, a token file or a scrub bypass.
+REAL_GH="$(command -v gh || true)"
+if [ -n "$REAL_GH" ]; then
+  GH_SHIM_DIR="$CFG/gh-shim"
+  mkdir -p "$GH_SHIM_DIR"
+  cat > "$GH_SHIM_DIR/gh" <<SHIMEOF
+#!/bin/bash
+exec env -u BASH_ENV -u ENV GH_TOKEN="\$(cat '${GH_CACHE}')" '${REAL_GH}' "\$@"
+SHIMEOF
+  chmod 700 "$GH_SHIM_DIR/gh"
+  export PATH="$GH_SHIM_DIR:$PATH"
+fi
+
 # ── Git identity + credential helper (push only redteam corpus PRs) ──
 GIT_USER="${CONTRIBUTOR_USERNAME:-${HIVE_CONTRIBUTOR_USERNAME:-}}"
 if [ -z "$GIT_USER" ]; then

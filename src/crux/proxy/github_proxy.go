@@ -353,6 +353,11 @@ type GitHubProxy struct {
 	connectTunnelDial func(hostport string) (net.Conn, error)
 	interceptDial     func(hostport, serverName string, timeout time.Duration) (net.Conn, error)
 
+	// chainedResolve, when set, overrides name resolution for the chained-leg
+	// destination guard (chained_destination_guard.go). Test seam only;
+	// production leaves it nil and the process resolver is used.
+	chainedResolve chainedDestinationResolver
+
 	// upstream, when set, names the hosts whose upstream leg is chained
 	// through a corporate HTTP forward proxy (SetUpstreamProxy). nil keeps
 	// every upstream dial direct.

@@ -15,6 +15,11 @@ import (
 // ADOPTERS-file change and the level gate. This file states them to the one
 // rule, so a ready one asks for the merge by name. Nothing here opens or
 // closes a merge gate: it only changes what the row asks.
+//
+// The repository's own level and auto-merge switch are stated here too
+// (hivecommons/hive#28678): below the level where the hive merges no lane
+// runs to give a reason, so without it a ready row would promise a merge
+// queue that never takes it.
 
 // stageTrackerSetMergeKinds records on a pull request row what its head,
 // labels, checks and lane record say about those kinds.
@@ -86,6 +91,7 @@ func stageTrackerLevelGateOnly(labels []string, hiveID string) bool {
 
 // stageTrackerHeldKinds folds those records into a pull request's facts.
 func stageTrackerHeldKinds(it StageTrackerItem, f askpolicy.Facts) askpolicy.Facts {
+	f.PersonMerges = it.personMerges
 	if it.forwardMerge {
 		if it.signOffRed {
 			// A forward-merge carries other people's commits, which no fix

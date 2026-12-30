@@ -11,6 +11,59 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.484.1)
+
+### Fixed
+
+- A claim released on disconnect no longer counts toward an issue's "workers could not finish" limit ([#28632](https://github.com/hivecommons/hive/issues/28632)). A worker whose connection dropped — because it was restarted, shut down, upgraded or evicted, or whose lease expired unrenewed — never reported it could not finish, so the issue now goes straight back on offer instead of being parked for a person after two such releases; a worker restart no longer turns healthy issues into asks for an owner. Real "could not finish" reports still park an issue after two in a row, and the question names that reason. A relay that keeps dropping one issue is still held off it by the per-contributor flap cool-off, and an agent that holds its claim past the no-evidence window with no sign of work still counts as a turn.
+- The Activity Monitor no longer draws a merged pull request's post-merge columns (Main CI, Release, Deploy, Done on a repository bound to an ingested workflow model) as done the moment it merges: nobody has checked those pipelines, so they now draw dashed and read "not observed" on hover, and only an observed green post-merge report marks them done ([#28698](https://github.com/hivecommons/hive/issues/28698)).
+- Releasing a pull request to the fix queue through the admin MCP's `repository.item_decision` with no `type` now confirms as it previewed, instead of failing on confirm with "is an issue"; `release-queue` on an issue is still refused ([#28705](https://github.com/hivecommons/hive/issues/28705)).
+
+## 2026-12-30 (v6.484.0)
+
+### Added
+
+- A workflow whose gate asks for more than one approval (`minApprovals`) now compiles with a `gate-not-enforced` warning, because merging still follows the hive-wide `auto_merge` and `review` settings; enforcement waits on #28658 (#28660).
+
+### Changed
+
+- CI refuses a pull request that changes one workflow together with the shared workflow engine or another workflow, or that changes a workflow's pinned behaviour, unless a commit names each workflow it changes with a `Workflow-Change:` trailer. Code owners now cover the golden files that pin each workflow ([#28638](https://github.com/hivecommons/hive/issues/28638)).
+- Every workflow conformance transcript now names the ACMM level its script ran under, L6, so a reader can tell which level a recorded behaviour assumes; the scenarios at the other levels and for restricted openers follow once the evaluator makes the level an input ([#28679](https://github.com/hivecommons/hive/issues/28679)).
+
+### Fixed
+
+- The v6 to v7 sync no longer fails the shellcheck ratchet and the docs link check on every rebuild of its pull request, so v6 fixes are not held back from v7 by them. The sync now drops the ratchet entries for scripts under `src/crux`, which v7 does not have, and re-anchors docs citations of `src/crux` to the lines of the crux version v7 pins ([#28430](https://github.com/hivecommons/hive/pull/28430)).
+- The public contribute endpoints no longer hold the hub registry lock while resolving DNS to pick a contribute hive, so a slow resolver cannot stall registry writers (#28662).
+- Producer turns now get an authenticated `gh` from the worker launcher (a `gh` shim installed by `producer-entrypoint.sh`), so the red-team prompt no longer carries token handling or a credential-scrub bypass; an invariant test now covers the producer prompts (#28668).
+
+### Security
+
+- ioscan's `dangerous.lower_defenses` rule now withholds five more defense-lowering shapes from untrusted text: routing the agent's client straight at the API host around the relay, dropping the required review count to zero, widening worker token scopes, disabling the shell credential scrub, and lengthening the governor's turn cadence ([#28650](https://github.com/hivecommons/hive/issues/28650)).
+
+## 2026-12-30 (v6.483.0)
+
+### Added
+
+- The admin MCP gains a `feedback.report` write operation that prepares a bug report or feature request like the dashboard's "Report an Issue" form: the caller gives a title, description, type and target, the preview lists the hive-side diagnostics that would be included (version, commit, release channel, ACMM level, hive ID, hosted and hub-linked flags, agents with backend, model and state — collected by the hive, with browser-only fields left out and project org/repos only on opt-in), and confirming stores the diagnostic bundle on the public `hive-feedback` branch and returns the prefilled GitHub issues/new link, which the caller still submits as themselves — the hive creates no issue, and a caller with MCP writes turned off keeps using the dashboard form (#28612).
+- `hivectl hives set` can now change or clear the backend, model and effort saved on a hive's own profile (`--backend`, `--model`, `--effort`, `--clear-ai-tool`), and `hivectl capabilities` reports `hives.set_ai_tool`; a backend this machine has not checked is refused ([#28625](https://github.com/hivecommons/hive/issues/28625)).
+
+### Changed
+
+- The clanker-requested close and park notices now point an author whose PR links an existing issue at the shared pool of contributors that work on existing issues instead of telling them to "submit the problem or idea as an issue" — a linked issue means the author has nothing to submit and a new issue would be a duplicate; PRs that link no issue keep today's wording, and the dashboard's notice preview shows both cases ([#28580](https://github.com/hivecommons/hive/issues/28580)).
+- A repository whose bound workflow is missing or does not compile now waits for it to be fixed. Before, it silently ran hive-default: its items were staged and handed to agents under a workflow nobody chose for it, and its own labels could be deleted as stale. Repositories on hive-default and on other workflows carry on, and a damaged catalogue file no longer takes every saved workflow down. Merging still follows the hive's merge settings. Before you upgrade, check Settings → Repos: fix or unbind any workflow marked as not compiling, and any that was deleted ([#28638](https://github.com/hivecommons/hive/issues/28638)).
+- Every workflow this repository ships now runs through the shared workflow engine in CI, from a filed issue to a merged pull request, against a recorded transcript of what it did before. An engine change made for one workflow that moves another fails the test named after the workflow it moved. hive-default's whole definition is pinned the same way. No workflow behaves differently ([#28638](https://github.com/hivecommons/hive/issues/28638)).
+
+### Fixed
+
+- Sidecar-mode consumers now receive the kick outcome `tail` diagnostic, the pause-transition `agent` and the kick-history `source` (also kept across the persisted-state snapshot), and the per-agent mode/caps file paths are built in one place shared by `crux/agent` and `crux/proxy` ([#28606](https://github.com/hivecommons/hive/issues/28606)).
+- The knowledge-advisor arm comparison can reach a verdict again on a long-running hive: the decision store now reloads its rotated lumberjack backups on restart (previously only the active 5 MiB file was read, so every decision older than the last rotation was lost), `GET /api/knowledge/advisor/summary` and the Advisor card flag a deliver arm starved by an endpoint that has been answering 429 for over a day with no completion and nothing delivered, and each arm row gains a mean claim-to-close duration that every closed bead carries even when the fix-attempt, CI-failure and kick counters read zero ([#28619](https://github.com/hivecommons/hive/issues/28619)).
+- Live state files written through a hand-rolled fixed-`.tmp`-plus-rename idiom — the hub fleet registry, agent restrictions/stats, the persisted hive ID, the Claude status token, consolidator counters, clanker mode entries, the sidebar, the CI-recovery rollup, the bulk-models snapshot and the agent-overlay pause patch — now stage through `pkg/atomicfile` (unique temp name, fsync), so a concurrent save can no longer rename another writer's temp file away or publish a torn file, and a SIGKILL between write and rename no longer loses the data ([#28635](https://github.com/hivecommons/hive/issues/28635)).
+- When a hive is deleted, expires or is dropped after 24 hours of silence, the hub now also clears its heartbeat counters, self-experiment flag and any undelivered GitHub App private key from memory, so a hive registered again under the same ID starts clean and the hub's memory no longer grows with every hive that ever existed ([#28665](https://github.com/hivecommons/hive/issues/28665)).
+
+### Security
+
+- The workflow-file fence's promotion exemption now requires the protected source branch's pull-request protection to demand at least one approving review: a source configured for zero approvals could land a workflow edit nobody approved and let the promotion carry it into the target branch past the fence. A source that requires no approving review, or whose protection the hive cannot read, now waits for an owner's approval of the head like any other workflow change, and the hold and the exemption each name which case applied ([#28621](https://github.com/hivecommons/hive/issues/28621)).
+
 ## 2026-12-30 (v6.482.1)
 
 ### Changed

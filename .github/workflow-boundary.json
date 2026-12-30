@@ -1,0 +1,35 @@
+{
+  "_comment": "Which files are the engine every workflow runs on (core) and which belong to one workflow. Read by .github/scripts/workflow-boundary.py. A file matching a workflow's pattern is that workflow's even where a core pattern also matches; Go tests are neither. `**` matches any depth, `*` stays within one path segment.",
+  "core": [
+    "src/pkg/stageengine/**",
+    "src/pkg/stagelabels/**",
+    "src/pkg/workflowmodel/**",
+    "src/pkg/config/workflow_binding.go",
+    "src/pkg/config/workflow_dispatch*.go",
+    "src/pkg/config/workflow_mode.go",
+    "src/pkg/github/stage_model_owned.go",
+    "src/pkg/github/workflow_dispatch.go",
+    "src/pkg/github/issue_model_reply.go",
+    "src/pkg/github/item_model_reply.go",
+    "src/pkg/github/automerge/automerge_stage_labels*.go",
+    "src/pkg/scheduler/workflow_dispatch*.go",
+    "src/pkg/dashboard/stage_tracker_workflows.go",
+    "src/pkg/dashboard/workflow_simple*.go",
+    "src/cmd/hive/stage_engine.go",
+    "src/cmd/hive/workflow_dispatch*.go"
+  ],
+  "workflows": {
+    "hive-default": [
+      "src/pkg/workflowmodel/hivedefault/**",
+      "src/pkg/workflowmodel/conformance/testdata/hive-default@*"
+    ],
+    "cncf-techdocs-assessment": [
+      "src/pkg/hub/marketplace/curated/cncf-techdocs-assessment*.yaml",
+      "src/pkg/workflowmodel/conformance/testdata/cncf-techdocs-assessment@*"
+    ],
+    "bluefin-default": [
+      "src/examples/workflows/bluefin-default/**",
+      "src/pkg/workflowmodel/conformance/testdata/bluefin-default@*"
+    ]
+  }
+}

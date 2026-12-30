@@ -39,10 +39,24 @@ import (
 // diagnostics collector reads Server state (deps.Config, hubProxied, the
 // status snapshot) like every other helper in feedback.go, following that
 // file's Server-method pattern rather than a subpackage move.
+//
+// baselineRootGoFiles was bumped 1,037 → 1,038 and baselineServerMethods
+// 3,251 → 3,252 for contribute_forager_launch.go (#28631, refs #28307): the
+// contributor page's off-by-default Forager launch section renders inside
+// handleContributeLanding's page (contribute_landing.go), so its template
+// pieces, link builder and the one foragerLaunchEnabled reader follow that
+// file's contributor-page-in-the-root pattern rather than a subpackage move.
+// The method count is measured on the tree after merging v6 (which carried
+// #28612's bump) into this branch: both bumps land together here.
+//
+// baselineRootGoFiles was bumped 1,038 → 1,039 merging v6 into #28738: this
+// branch's per_repo_coverage.go and v6's contribute_forager_launch.go
+// (#28631) each raised the same 1,037 → 1,038 on their own side, so the
+// merged tree carries both files and the count is 1,039.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3251
-	baselineRootGoFiles   = 1038
+	baselineServerMethods = 3252
+	baselineRootGoFiles   = 1039
 )
 
 // packageShape is what the walker measures for one package directory.
