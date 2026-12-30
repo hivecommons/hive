@@ -1,1 +1,0 @@
-- `hivectl hives set` can now change or clear the backend, model and effort saved on a hive's own profile (`--backend`, `--model`, `--effort`, `--clear-ai-tool`), and `hivectl capabilities` reports `hives.set_ai_tool`; a backend this machine has not checked is refused ([#28625](https://github.com/hivecommons/hive/issues/28625)).

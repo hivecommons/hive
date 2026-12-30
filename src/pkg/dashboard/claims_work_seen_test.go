@@ -19,6 +19,9 @@ func stubItemActivity(h *ContributeWSHub, events ...ghpkg.IssueEvent) {
 	h.itemActivity = func(context.Context, string, int, time.Time) ([]ghpkg.IssueEvent, error) { return events, nil }
 }
 
+// Two real "could not finish" reports in a row still park the issue for the
+// owner, with the last worker's own words in the question
+// (hivecommons/hive#28632: only reports count, never a disconnect release).
 func TestTwoWorkersWithoutAPullRequestAskTheOwner(t *testing.T) {
 	fake := &stallFallbackGH{}
 	s, hub, it := issueFindingServer(t, fake)
@@ -28,16 +31,18 @@ func TestTwoWorkersWithoutAPullRequestAskTheOwner(t *testing.T) {
 	hub.idleCompletions[key] = idleCompletionRecord{RecordedAt: time.Now(), Reason: "the test environment is missing"}
 	hub.completedMu.Unlock()
 	now := time.Now()
-	hub.simpleBookVanishedTurn(key, now)
+	// The funnel a task_failed or idle no-PR completion books its turn
+	// through (bookReclaimCooldown in simple mode).
+	hub.simpleBookIssueTurn(key, now)
 	if hub.simpleIssueSpent(key, now) {
 		t.Fatal("one worker is not a loop")
 	}
-	hub.simpleBookVanishedTurn(key, now)
+	hub.simpleBookIssueTurn(key, now)
 	s.applyStallFallbackItems(context.Background(), []StageTrackerItem{it}, s.stageStore, now)
 	items := []StageTrackerItem{it}
 	s.stageTrackerApplyWorkerFindings(items, now)
 	row, _ := stageTrackerResolveRow(items[0])
-	if len(fake.record()) != 2 || !row.NeedsDecision || !strings.Contains(row.Why, "2 workers in a row left this without a pull request. The last one said: the test environment is missing.") {
+	if len(fake.record()) != 2 || !row.NeedsDecision || !strings.Contains(row.Why, "2 workers in a row could not finish this. The last one said: the test environment is missing.") {
 		t.Fatalf("writes = %v row = %+v", fake.record(), row)
 	}
 }

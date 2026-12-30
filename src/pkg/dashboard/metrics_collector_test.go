@@ -523,29 +523,36 @@ func TestMetricsCollector_CollectCoverage_RepoScheme_NoClient(t *testing.T) {
 
 func TestParseCoverageBadge(t *testing.T) {
 	cases := []struct {
-		body string
-		want int
-		ok   bool
+		body   string
+		want   int
+		ok     bool
+		status string
 	}{
-		{`{"schemaVersion":1,"label":"coverage","message":"85%","color":"green"}`, 85, true},
-		{`{"message":"85.7%"}`, 85, true},
-		{`{"message":"0%"}`, 0, true},
-		{`{"message":"n/a"}`, 0, false},
-		{`<svg><text>coverage</text><text>98.5%</text></svg>`, 98, true},
+		{`{"schemaVersion":1,"label":"coverage","message":"85%","color":"green"}`, 85, true, ""},
+		{`{"message":"85.7%"}`, 85, true, ""},
+		{`{"message":"0%"}`, 0, true, ""},
+		{`{"message":"n/a"}`, 0, false, coverageStatusUnreadable},
+		// The pipeline's own degraded tokens pass through as the status
+		// (#28644): quality-report.py renders "unknown" when no fresh
+		// measurement exists and "stale" when the newest one is too old.
+		{`{"schemaVersion":1,"label":"coverage","message":"unknown","color":"lightgrey"}`, 0, false, coverageStatusUnknown},
+		{`{"schemaVersion":1,"label":"coverage","message":"stale","color":"orange"}`, 0, false, coverageStatusStale},
+		{`{"message":" Unknown "}`, 0, false, coverageStatusUnknown},
+		{`<svg><text>coverage</text><text>98.5%</text></svg>`, 98, true, ""},
 		// The real shape: the gradient's y2="100%" attribute comes before the
 		// text. Read the raw markup and a 98.5% repo reports 100 (observed).
-		{octocovBadgeSVG, 98, true},
-		{`<svg><linearGradient y2="100%"/><text>coverage</text><text>0%</text></svg>`, 0, true},
-		{`<svg><linearGradient y2="100%"/><text>coverage</text><text>unknown</text></svg>`, 0, false},
-		{`coverage: 100%`, 100, true},
-		{`coverage: 250%`, 0, false},
-		{`not a badge`, 0, false},
-		{``, 0, false},
+		{octocovBadgeSVG, 98, true, ""},
+		{`<svg><linearGradient y2="100%"/><text>coverage</text><text>0%</text></svg>`, 0, true, ""},
+		{`<svg><linearGradient y2="100%"/><text>coverage</text><text>unknown</text></svg>`, 0, false, coverageStatusUnreadable},
+		{`coverage: 100%`, 100, true, ""},
+		{`coverage: 250%`, 0, false, coverageStatusUnreadable},
+		{`not a badge`, 0, false, coverageStatusUnreadable},
+		{``, 0, false, coverageStatusUnreadable},
 	}
 	for _, c := range cases {
-		got, ok := parseCoverageBadge(c.body)
-		if got != c.want || ok != c.ok {
-			t.Errorf("parseCoverageBadge(%q) = %d,%v want %d,%v", c.body, got, ok, c.want, c.ok)
+		got, ok, status := parseCoverageBadge(c.body)
+		if got != c.want || ok != c.ok || status != c.status {
+			t.Errorf("parseCoverageBadge(%q) = %d,%v,%q want %d,%v,%q", c.body, got, ok, status, c.want, c.ok, c.status)
 		}
 	}
 }
@@ -583,7 +590,7 @@ func TestMetricsCollector_CoverageTargetConfigurable(t *testing.T) {
 	if got := mc.collectCoverage(context.Background())["coverageTarget"]; got != 75 {
 		t.Errorf("configured coverageTarget = %v, want 75", got)
 	}
-	if got := qualityCoverageMetrics(50, true, mc.effectiveCoverageTarget())["coverageTarget"]; got != 75 {
+	if got := qualityCoverageMetrics(50, true, "", mc.effectiveCoverageTarget())["coverageTarget"]; got != 75 {
 		t.Errorf("quality coverageTarget = %v, want 75", got)
 	}
 

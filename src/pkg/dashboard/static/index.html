@@ -1831,6 +1831,7 @@
     .ham-seg.ham-wf-seg.done .ham-stage-ico { opacity: 0.6; }
     .ham-emoji-ico { display: inline-block; width: 12px; height: 12px; font-size: var(--fs-xs); line-height: 12px; text-align: center; font-style: normal; }
     .ham-seg.ham-wf-uncovered { background: color-mix(in srgb, var(--amber) 18%, transparent); color: var(--amber); outline: 1px dashed var(--amber); }
+    .ham-seg.ham-wf-unobserved { color: var(--text-faint); outline: 1px dashed color-mix(in srgb, var(--text-faint) 45%, transparent); }
     .ham-badge-wf-gap { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-group-dist { flex: 0 0 auto; margin-left: auto; margin-right: calc(4em + var(--sp-3)); display: inline-flex; align-items: flex-end; gap: var(--sp-1); height: 0.9em; }
     .ham-gd { display: inline-block; width: 0.45em; height: 15%; border-radius: var(--sp-1); background: color-mix(in srgb, var(--text-faint) 35%, transparent); }
@@ -31687,6 +31688,16 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Done and todo chevrons wear the column's icon alone (the label is
     // the header's and the hover's; in a chevron it only clipped); the
     // active one leads its word with the icon (hivecommons/hive#18033).
+    // A merged item claims nothing past its terminal column: the columns
+    // after Merged (Main CI, Release, Deploy, Done on an ingested model)
+    // draw dashed and read "not observed" on hover, never done, because
+    // the live sweep has no fact for them — pipeline.status stays
+    // unknown while only Simulate runs the post-merge observer
+    // (hivecommons/hive#28698). `item.post_merge.status` "green" is an
+    // observer's evidence that every post-merge pipeline ran, and the
+    // only thing that marks those columns done — the final terminal
+    // Done column included, which the terminal-active rule below would
+    // otherwise light a second time.
     function stageTrackerWorkflowStripItems(item, wf, stages) {
       const cur = Number(item.stage) || 0;
       const terminal = cur >= (typeof STAGE_TRACKER_TERMINAL === 'number' ? STAGE_TRACKER_TERMINAL : 110);
@@ -31694,17 +31705,20 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const uncovered = at < 0;
       if (uncovered) at = 0;
       const st = (stages || []).find(s => Number(s.number) === cur) || {};
+      const postMergeGreen = !!(item && item.post_merge && String(item.post_merge.status || '').trim().toLowerCase() === 'green');
       return wf.columns.map((c, i) => {
         let state = 'todo';
         if (terminal || i < at) state = 'done';
         else if (i === at) state = 'active';
-        if (terminal && c.terminal) state = 'active';
+        if (terminal && c.terminal && !(i > at && postMergeGreen)) state = 'active';
+        const unobserved = terminal && i > at && !postMergeGreen;
+        if (unobserved) state = 'todo';
         const parked = state === 'active' && !c.terminal && typeof stageTrackerParkedWord === 'function' ? stageTrackerParkedWord(item) : '';
         const word = state !== 'active' ? c.label : (uncovered ? STAGE_TRACKER_WORKFLOW_UNCOVERED_WORD : (st.short || st.label || c.label)) + (parked ? ' · ' + parked : '');
         const tip = state === 'active' && uncovered
           ? `stage/${String(cur).padStart(3, '0')} is not a state of ${wf.name}@${wf.version}; the engine leaves this item where it is.`
-          : (c.hint || c.label) + (state === 'active' && cur ? ` — stage/${String(cur).padStart(3, '0')}` : '');
-        const cls = ['ham-seg', 'ham-wf-seg', state, c.terminal ? 'cap' : '', uncovered && state === 'active' ? 'ham-wf-uncovered' : ''].filter(Boolean).join(' ');
+          : (c.hint || c.label) + (state === 'active' && cur ? ` — stage/${String(cur).padStart(3, '0')}` : '') + (unobserved ? ' — not observed: nothing reports this column for a merged pull request yet (pipeline.status is unknown)' : '');
+        const cls = ['ham-seg', 'ham-wf-seg', state, c.terminal ? 'cap' : '', uncovered && state === 'active' ? 'ham-wf-uncovered' : '', unobserved ? 'ham-wf-unobserved' : ''].filter(Boolean).join(' ');
         const ico = stageTrackerWorkflowColumnIconHtml(c, 'ham-ico ham-stage-ico');
         const inner = state === 'active' ? `${ico}<span class="ham-seg-t">${parked && typeof stageTrackerChevronFitHtml === 'function' ? stageTrackerChevronFitHtml(word, esc(word), parked) : esc(word)}</span>` : (ico || `<span class="ham-seg-t">${esc(word)}</span>`);
         return `<li class="${cls}" title="${typeof stageTrackerChevronHover === 'function' ? stageTrackerHoverAttr(stageTrackerChevronHover(word, [parked ? stageTrackerParkedLine(item) : '', tip])) : esc(tip)}">${inner}</li>`;
@@ -55793,12 +55807,27 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     function overviewCoverageInfo() {
       const info = window._lastStatus?.overviewCoverage;
+      if (!info) return null;
+      const target = Number(info?.target);
+      const goal = Number.isFinite(target) && target > 0 ? target : 100;
+      // A degraded badge reading (#28644) keeps its tile with the badge's own
+      // status ("unknown"/"stale") instead of a percentage, so a lost
+      // measurement is visible rather than the tile silently disappearing.
+      const status = String(info?.status || '').trim();
+      if (status) {
+        return {
+          status,
+          coverage: null,
+          target: goal,
+          source: String(info?.source || 'coverage badge'),
+          repo: String(info?.repo || '').trim()
+        };
+      }
       const coverage = Number(info?.coverage);
       if (!Number.isFinite(coverage)) return null;
-      const target = Number(info?.target);
       return {
         coverage,
-        target: Number.isFinite(target) && target > 0 ? target : 100,
+        target: goal,
         source: String(info?.source || 'coverage badge'),
         repo: String(info?.repo || '').trim()
       };
@@ -55806,6 +55835,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
 
     function overviewCoverageState(info) {
       if (!info) return 'danger';
+      if (info.status) return info.status === 'stale' ? 'warn' : 'danger';
       if (info.coverage >= info.target) return 'success';
       return info.coverage >= info.target - 5 ? 'warn' : 'danger';
     }
@@ -55819,7 +55849,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function overviewCoverageInfoHTML(info) {
       const source = info?.source || 'coverage badge';
       const repo = info?.repo ? ` for ${info.repo}` : '';
-      const tip = `${source}${repo}. Coverage at or above goal is an ACMM Level 3→4 readiness signal.`;
+      const degraded = info?.status
+        ? ` The badge currently reports "${info.status}": no fresh coverage measurement is available, so no percentage is shown.`
+        : ' Coverage at or above goal is an ACMM Level 3→4 readiness signal.';
+      const tip = `${source}${repo}.${degraded}`;
       return `<span class="config-info overview-term-info" tabindex="0" data-action="gh3" data-stop="1" aria-describedby="overview-coverage-tip" aria-label="Test coverage details">ⓘ<span id="overview-coverage-tip" class="config-tooltip" role="tooltip">${esc(tip)}</span></span>`;
     }
 
@@ -55832,18 +55865,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (!info) return null;
       const state = overviewCoverageState(info);
       const repo = info.repo || 'primary repo';
+      // A degraded reading shows the badge's status word as the value and no
+      // progress bar; rawValue stays undefined so the KPI history never
+      // samples a fabricated 0 (#28644).
+      const degraded = Boolean(info.status);
       return {
         key: 'test-coverage',
         field: 'overviewCoverage',
         label: 'Test coverage',
-        value: `${info.coverage}%`,
-        rawValue: info.coverage,
+        value: degraded ? info.status : `${info.coverage}%`,
+        rawValue: degraded ? undefined : info.coverage,
         color: overviewCoverageColor(state),
         state,
         tip: `${info.source} for ${repo}. Click to open the quality agent card.`,
         subline: `goal ${esc(String(info.target))}% · ${esc(repo)}`,
         infoHTML: overviewCoverageInfoHTML(info),
-        barHTML: overviewCoverageBar(info)
+        barHTML: degraded ? '' : overviewCoverageBar(info)
       };
     }
 
@@ -97342,6 +97379,7 @@ function burnAreaChart() {
       { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Event triggers', key: 'triggers', text: 'event triggers CEL scanner issue first seen issue.opened pr.opened github webhook rules repository agent priority' },
       { tab: 'Features', section: 'Work intake & issue lifecycle', label: 'Stall replan', key: 'governor.replan.enabled', text: 'stall replan approved plans architect interval threshold max replans' },
       { tab: 'Advisory', section: 'Queue health', label: 'Queue health thresholds', key: 'governor.advisory.queue_health.blocked_pr_pct', text: 'advisory queue health blocked needs human stale lane share check share thresholds' },
+      { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Forager launch button on the contributor page', key: 'dashboard.forager_launch', text: 'forager_launch forager launch in browser button contributor page contribute onboarding alpha install get forager dashboard.forager_launch' },
       { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Experiment Lab', key: 'dashboard.experiment_lab', text: 'experiment_lab Experiment Lab dashboard feature experimental planner' },
       { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Inception (spek) sessions', key: 'dashboard.sessions.enabled', text: 'sessions enabled shared cli terminal tmux ttyd inception spek replace HIVE_SESSIONS_ENABLED dashboard.sessions.enabled' },
       { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Answer the CLI startup screens', key: 'dashboard.sessions.autostart', text: 'sessions autostart auto-answer startup screens first-run trust onboarding press enter inception spek HIVE_SESSIONS_AUTOSTART dashboard.sessions.autostart' },
@@ -99984,6 +100022,14 @@ function burnAreaChart() {
       return '<div class="config-toggle"><div class="config-toggle-switch' + (on ? ' on' : '') + (locked ? ' disabled' : '') + '" role="switch" aria-checked="' + (on ? 'true' : 'false') + '"' + (locked ? ' aria-disabled="true" data-disabled="true"' : '') + ' data-action="toggleConfigSwitch" data-section="dashboard" data-key="github_sign_in"></div><span class="config-toggle-label">GitHub sign-in ' + yamlHint('dashboard.github_sign_in') + ' ' + settingHelpMark('settings', 'dashboard', 'GitHub sign-in', 'Offers the "Sign in with GitHub" device flow on the login page. On by default. When off, the login page shows a "Sign in through the hub" link instead, /api/gh-user-auth/start and /poll refuse, and hivectl login to this hive stops working. It can only be turned off when the hive has a hub sign-in link. Applies without a restart.') + note + '</span></div>';
     }
 
+    // dashboard.forager_launch (#28307): the owner's switch for the alpha
+    // "Use Forager in your browser" section on the contributor page. Off by
+    // default; the page reads the live setting, so it applies to the next
+    // page load without a restart.
+    function renderGovDashboardForagerLaunch(dash) {
+      return '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.forager_launch === true ? 'on' : '') + '" data-ux-tier="beginner" data-action="toggleConfigSwitch" data-section="dashboard" data-key="forager_launch" data-testid="forager-launch-toggle"></div><span class="config-toggle-label">Forager launch button on the contributor page (alpha) ' + yamlHint('dashboard.forager_launch') + ' ' + settingHelpMark('settings', 'dashboard', 'Forager launch button', 'Adds a &quot;Use Forager in your browser&quot; section, marked Alpha, to the Onboarding tab of the contributor page: a Launch in browser button that opens an installed Forager at this hive, and the steps to install Forager. The terminal commands stay below it. The link names only this hive: it joins, agrees to and starts nothing. Off by default; while it is off the contributor page is unchanged. Applies to the next page load without a restart. Do not turn it on yet: Forager&rsquo;s install command downloads only from a full Forager release, and the only release so far, v0.1.0-rc1, is a pre-release without the forager-web program, so the install command cannot install anything until a full Forager release with forager-web is out.') + ' <span class="text-muted">Off by default. Do not turn it on before a full Forager release with forager-web is out: until then the install command it shows cannot install anything.</span></span></div>';
+    }
+
     function renderGovDashboard(dash) {
       const bands = dash.issue_bands || {};
       const authTokenText = dash.auth_token_configured ? 'Configured — enter a new token to rotate, or save an empty value to clear.' : 'Not configured.';
@@ -99997,6 +100043,7 @@ function burnAreaChart() {
         '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.experiment_lab ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="experiment_lab"></div><span class="config-toggle-label">Experiment Lab (nous) ' + yamlHint('dashboard.experiment_lab') + ' <span class="text-muted">Adds the 🧪 Experiment Lab (nous) section and its sidebar entry on the next status refresh — no reload needed.</span></span></div>' +
         experimentLabToggleHelpHTML(currentACMMLevelForSettings(), 'dashboard') +
         '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.subscription_gauge_header ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="subscription_gauge_header"></div><span class="config-toggle-label">Also show the usage gauge in the header ' + yamlHint('dashboard.subscription_gauge_header') + ' ' + settingHelpMark('settings', 'dashboard', 'Usage gauge in the header', 'The usage fuel gauge is on the Overview by default for the owner, with a row for each provider the agents use (Claude, Copilot and others). This also shows it as a small chip in the header on every page, with the needle on the limit closest to empty. It reads the usage measurements hive already makes, so it adds no calls to any provider. Only the hive owner sees it. These are the plans this hive is signed in with, not the hive token budget. Off by default.') + '</span></div>' +
+        renderGovDashboardForagerLaunch(dash) +
         '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.hub_proxied ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="hub_proxied"></div><span class="config-toggle-label">Hub-proxied auth ' + yamlHint('dashboard.hub_proxied') + ' <span class="text-muted">Managed by hub on hosted hives.</span></span></div>' +
         renderGovDashboardGitHubSignIn(dash) +
         renderGovDashboardSessions(dash) +
