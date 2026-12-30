@@ -924,6 +924,138 @@
       }
     }
 
+    // ── Scale sparklines: how each Clanker agent got to its ×N ───────────
+    // (hivecommons/hive#28700). The roster says how many instances an agent
+    // holds NOW; GET /api/clankers/scale-history serves the hub's recorded
+    // 24-hour steps per person+role group (instances, busy instances),
+    // sampled every half minute and persisted across restarts. This poll is
+    // slow (a minute) on purpose: the rows keep their own fast roster poll,
+    // and a refresh here repaints ONLY the sparklines — rows are not
+    // rebuilt, expanded rows stay expanded, focus and layout stay put.
+    const CLANKER_SCALE_URL = '/api/clankers/scale-history';
+    const CLANKER_SCALE_POLL_MS = 60000;
+    const CLANKER_SCALE_WINDOW_MS = 24 * 60 * 60 * 1000;
+    const CLANKER_SPARK_W = 56;
+    const CLANKER_SPARK_H = 14;
+    // groups is null until the first answer. version bumps on every answer,
+    // so the paint pass can skip sparklines it already painted.
+    const _clankerScale = { groups: null, version: 0, inFlight: false };
+
+    // The server's series key: role + NUL + lowercased login. The rows carry
+    // role and login as data attributes (an attribute value cannot hold the
+    // NUL — the HTML parser rewrites it), so the key is rebuilt here.
+    function clankerScaleKey(role, login) {
+      return String(role == null ? '' : role) + '\u0000' + String(login == null ? '' : login).toLowerCase();
+    }
+
+    // The served points as {ms, n, b} oldest first, with the live current
+    // count as a final step so the line ends at now. A group whose current
+    // count moved since the last sample gets its step at now: the sampler
+    // records the exact time within half a minute.
+    function clankerSparklineSteps(hist, nowMs) {
+      const raw = Array.isArray(hist && hist.points) ? hist.points : [];
+      const pts = [];
+      raw.forEach(function(p) {
+        const ms = Date.parse(String((p && p.t) || ''));
+        if (!isNaN(ms)) pts.push({ ms: ms, n: Number(p && p.n) || 0, b: Number(p && p.b) || 0 });
+      });
+      if (!pts.length) return pts;
+      const cur = Number(hist.current);
+      if (Number.isFinite(cur) && pts[pts.length - 1].n !== cur) {
+        pts.push({ ms: nowMs, n: cur, b: pts[pts.length - 1].b });
+      }
+      return pts;
+    }
+
+    // The sparkline SVG: a step line of the instance count over the last 24
+    // hours, ending at now on the right, scaled to the group's own maximum
+    // so a ×2 and a ×30 agent are both readable, with the busy instances
+    // shaded under the line. A group that never moved draws one flat step.
+    // The markup itself is the charts builder's (hiveStepSpark, js/charts.js):
+    // chart SVG belongs there, not in the sidebar (TestSVGRatchet).
+    function clankerSparklineSVG(hist, nowMs) {
+      const pts = clankerSparklineSteps(hist, nowMs);
+      if (!pts.length || typeof hiveStepSpark !== 'function') return '';
+      return hiveStepSpark(pts, {
+        width: CLANKER_SPARK_W,
+        height: CLANKER_SPARK_H,
+        windowMs: CLANKER_SCALE_WINDOW_MS,
+        endMs: nowMs,
+        max: Math.max(Number(hist.max) || 0, Number(hist.current) || 0),
+        ariaLabel: 'instances over the past 24 hours',
+      });
+    }
+
+    // The hover: the current count, the 24-hour minimum and maximum, and
+    // the time and size of the last change — the numbers a 56-pixel line
+    // cannot say out loud.
+    function clankerSparklineTitle(hist, nowMs) {
+      const parts = ['now ×' + (Number(hist.current) || 0),
+        '24h min ×' + (Number(hist.min) || 0) + ', max ×' + (Number(hist.max) || 0)];
+      const ch = hist && hist.last_change;
+      if (ch && Number(ch.to) !== Number(ch.from)) {
+        const at = Date.parse(String(ch.at || ''));
+        const when = isNaN(at) ? '' : ' ' + clankerRosterAge(nowMs - at) + ' ago';
+        parts.push('last change' + when + ': ×' + (Number(ch.from) || 0) + ' → ×' + (Number(ch.to) || 0));
+      }
+      return parts.join('\n');
+    }
+
+    // Repaints every sparkline the tree holds whose data version moved, and
+    // nothing else: the rows, their expansion, the focus and the layout are
+    // the tree patcher's, and this pass touches only the spark containers'
+    // contents. A row the patcher rebuilt arrives with no version and is
+    // repainted; a row that stayed is skipped.
+    function ocPaintClankerSparklines() {
+      const tree = typeof document !== 'undefined' && typeof document.getElementById === 'function'
+        ? document.getElementById('oc-agent-tree') : null;
+      if (!tree || typeof tree.querySelectorAll !== 'function') return;
+      tree.querySelectorAll('.oc-clanker-spark').forEach(function(el) {
+        if (el._ocSparkVersion === _clankerScale.version) return;
+        el._ocSparkVersion = _clankerScale.version;
+        const hist = _clankerScale.groups
+          ? _clankerScale.groups[clankerScaleKey(el.getAttribute('data-spark-role'), el.getAttribute('data-spark-login'))] : null;
+        if (!hist) {
+          // No history yet (a hub younger than the feature, or a group the
+          // sampler has not seen): the space stays empty but keeps its
+          // width, so the rows line up.
+          el.innerHTML = '';
+          el.removeAttribute('title');
+          return;
+        }
+        el.innerHTML = clankerSparklineSVG(hist, Date.now());
+        el.setAttribute('title', clankerSparklineTitle(hist, Date.now()));
+      });
+    }
+
+    // One poll. A failed request keeps the last history: an unreadable
+    // series is better drawn stale than dropped, and the sparkline is
+    // history, not live state. Never throws.
+    async function ocPollClankerScale() {
+      const state = _clankerScale;
+      if (state.inFlight) return;
+      state.inFlight = true;
+      try {
+        const resp = await fetch(CLANKER_SCALE_URL, { cache: 'no-store' });
+        if (resp.ok) {
+          const payload = await resp.json();
+          state.groups = payload && payload.groups && typeof payload.groups === 'object' ? payload.groups : {};
+          state.version++;
+          ocPaintClankerSparklines();
+        }
+      } catch (_) { /* the next poll retries */ }
+      finally { state.inFlight = false; }
+    }
+
+    // Started once from the page bootstrap, beside the roster poll. A hidden
+    // tab does not poll; it asks again the moment it is shown.
+    function ocStartClankerScalePoll() {
+      const every = dashboardSetInterval;
+      const visible = function() { return typeof document === 'undefined' || document.visibilityState !== 'hidden'; };
+      ocPollClankerScale();
+      every('clanker-scale-poll', function() { if (visible()) ocPollClankerScale(); }, CLANKER_SCALE_POLL_MS);
+    }
+
     // The detail behind one held item: the head it is at, how long the
     // instance has had it, and the state of the claim behind it. Each part
     // appears only when the hub sent it, so a row from an older hub is
@@ -1924,6 +2056,12 @@
               '<span class="oc-clanker-arrow" aria-hidden="true">▼</span>' +
               face +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
+              // The 24-hour scale sparkline (hivecommons/hive#28700): a fixed
+              // slot on the row's line, before the ×N count, painted in place
+              // by ocPaintClankerSparklines() so a history refresh never
+              // rebuilds the row. A task-driven group's series is keyed by
+              // the empty role the server sees, not the row's 'task' label.
+              '<span class="oc-clanker-spark" data-spark-role="' + esc(isTask ? '' : role) + '" data-spark-login="' + esc(login) + '"></span>' +
               (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
               (isTask ? '' : _clankerGroupStateHTML(group, clankerRosterNowMs(_clankerRoster, Date.now()))) +
               drainPauseMarkerHTML(drainHeld) +
@@ -2034,6 +2172,10 @@
       const drainRowsChanged = rowsDrained !== _drainRowsDrained;
       _drainRowsDrained = rowsDrained;
       ocRefreshDrainState(drainRowsChanged);
+      // Rows the patcher rebuilt (a count moved, a row came or went) arrive
+      // with unpainted sparklines; the version check makes this a no-op for
+      // every row that stayed.
+      ocPaintClankerSparklines();
       ocUpdateSidebarDoctors();
       if (typeof navGroupsRefresh === 'function') navGroupsRefresh();
     }

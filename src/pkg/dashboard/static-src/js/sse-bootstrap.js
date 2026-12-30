@@ -303,6 +303,10 @@
     // The "All agents" clanker rows have their own short poll, so they stay
     // current (and say so when they are not) while a status read is slow.
     if (typeof ocStartClankerRosterPoll === 'function') ocStartClankerRosterPoll();
+    // The rows' scale sparklines have their own slow poll (a minute): the
+    // history changes rarely, and its refresh repaints only the sparklines
+    // (hivecommons/hive#28700).
+    if (typeof ocStartClankerScalePoll === 'function') ocStartClankerScalePoll();
     dashboardSetInterval('sse-watchdog', function() { sseWatchdogTick(false); }, SSE_WATCHDOG_TICK_MS);
     document.addEventListener('visibilitychange', function() {
       if (document.visibilityState === 'visible') sseWatchdogTick(true);

@@ -200,6 +200,18 @@
     /* Instance count on a person+role row that collapsed N relay instances
        into one line. The per-instance relay ids stay in the row's hover. */
     .oc-clanker-count { flex-shrink: 0; margin-left: var(--sp-1); color: var(--muted); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
+    /* 24-hour scale sparkline on a person+role row
+       (hivecommons/hive#28700): a fixed slot beside the agent name, before
+       the ×N count. The name (flex: 1, basis 0) and the count (shrink 0)
+       never give way, so in a narrow menu the sparkline is the FIRST thing
+       to shrink — down to nothing — before either of them. An agent with no
+       history yet keeps the empty slot, so the rows line up. The SVG is
+       js/charts.js' hiveStepSpark: these rules only scope its hc styling
+       down to row size. */
+    .oc-clanker-spark { flex: 0 1 56px; min-width: 0; height: 14px; margin-left: var(--sp-1); overflow: hidden; display: inline-flex; align-items: center; cursor: inherit; }
+    .oc-clanker-spark .hc-svg { width: 100%; height: 100%; display: block; }
+    .oc-clanker-spark .hc-line { stroke-width: 1; vector-effect: non-scaling-stroke; }
+    .oc-clanker-spark .hc-area-fill { fill-opacity: 0.35; }
     /* Expandable person+role row: a real button so Enter/Space work, styled
        like the neighbouring nav rows. The arrow follows the same collapsed
        convention as .oc-tree-toggle. */

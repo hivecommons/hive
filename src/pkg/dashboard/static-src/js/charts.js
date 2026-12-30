@@ -464,4 +464,56 @@
       window.hiveChart = hiveChart;
       window.hiveChartKinds = HC_KINDS.slice();
       window.hiveChartVersion = HC_VERSION;
+
+      // ── step spark: a chart small enough to sit inside a menu row ──
+      // A row-sized two-series step sparkline for the left menu's Clanker
+      // rows (hivecommons/hive#28700): a step line of the instance count
+      // over a time window, ending at endMs on the right, with the busy
+      // instances filled under it, both scaled to the series' own maximum.
+      // Not one of the twelve widget kinds: it renders no "Show data" table
+      // (it decorates a row that already carries its numbers in a hover),
+      // but it keeps the chart contract that matters here — an SVG styled
+      // only by the hc classes, role="img" and an aria-label — so the
+      // sidebar needs no chart markup of its own (TestSVGRatchet).
+      // steps are {ms, n, b} oldest first; opts are width, height,
+      // windowMs, endMs, max (a floor for the scale, e.g. a live count
+      // newer than the steps) and ariaLabel.
+      function hcStepSpark(steps, opts) {
+        opts = opts || {};
+        if (!Array.isArray(steps) || steps.length < 1) return '';
+        var w = opts.width || HC_DEFAULT_W;
+        var h = Math.max(opts.height || HC_DEFAULT_H, HC_MIN_H);
+        var windowMs = opts.windowMs > 0 ? opts.windowMs : 1;
+        var endMs = opts.endMs != null ? opts.endMs : hcNum(steps[steps.length - 1].ms);
+        var maxN = Math.max(1, hcNum(opts.max));
+        var i;
+        for (i = 0; i < steps.length; i++) maxN = Math.max(maxN, hcNum(steps[i].n));
+        // One pixel of headroom top and bottom: a flat line at the maximum
+        // stays a line, not a filled edge.
+        var y = function (n) { return h - 1 - (hcNum(n) / maxN) * (h - 2); };
+        var x = function (ms) {
+          return Math.max(0, Math.min(w, ((hcNum(ms) - (endMs - windowMs)) / windowMs) * w));
+        };
+        var f = function (v) { return (Math.round(v * 10) / 10).toFixed(1); };
+        var x0 = f(x(steps[0].ms));
+        var line = 'M' + x0 + ',' + f(y(steps[0].n));
+        // The busy area runs from the baseline up to the busy steps and
+        // back down at the right edge, so it reads as the filled part under
+        // the line. A series that was never busy draws no area at all, not
+        // a one-pixel sliver.
+        var busy = 'M' + x0 + ',' + h + ' L' + x0 + ',' + f(y(steps[0].b));
+        var anyBusy = hcNum(steps[0].b) > 0;
+        for (i = 1; i < steps.length; i++) {
+          var px = f(x(steps[i].ms));
+          line += 'H' + px + 'V' + f(y(steps[i].n));
+          busy += 'H' + px + 'V' + f(y(steps[i].b));
+          if (hcNum(steps[i].b) > 0) anyBusy = true;
+        }
+        line += 'H' + w;
+        busy += 'H' + w + 'V' + h + ' Z';
+        return hcSvgOpen(w, h, opts.ariaLabel || 'step sparkline', ' preserveAspectRatio="none"') +
+          (anyBusy ? '<path class="hc-area-fill" d="' + busy + '"/>' : '') +
+          '<path class="hc-line" d="' + line + '"/></svg>';
+      }
+      window.hiveStepSpark = hcStepSpark;
     })();

@@ -3589,6 +3589,15 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 	// trend instead of flattening it. Bound to ctx so it shuts down cleanly with
 	// the rest of the background loops (no goroutine leak). See contribute_metrics.go.
 	deps.startContributeMetrics(b.ctx, b.dashSrv)
+	// Per-agent scale history behind the "All agents" sparklines
+	// (hivecommons/hive#28700): the dashboard samples each Clanker group's
+	// instance count every half minute and keeps a 24-hour step series on the
+	// /data PVC, so the left menu can show how an agent scaled even across a
+	// restart or upgrade. Bound to ctx so it shuts down cleanly with the rest
+	// of the background loops. See clanker_scale_history.go.
+	if deps.startClankerScaleHistory != nil {
+		deps.startClankerScaleHistory(b.ctx, b.dashSrv)
+	}
 	// Compliance posture checks (#11079): a pass every
 	// compliance.posture_checks.interval while a framework is selected, with
 	// the history persisted on the /data PVC.

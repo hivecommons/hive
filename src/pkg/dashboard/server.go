@@ -784,6 +784,15 @@ type Server struct {
 	contributeMetricsOnce sync.Once
 	contributeMetrics     *metricsStore
 
+	// clankerScale holds the persistent per-group (person+role) instance
+	// counts behind the "All agents" sparklines (hivecommons/hive#28700):
+	// how many runners each Clanker agent held over the last 24 hours and
+	// how many of them were busy. Lazily built via clankerScaleHistoryStore()
+	// so the zero-value Server needs no constructor change; the sampler loop
+	// is started by StartClankerScaleHistory(ctx). See clanker_scale_history.go.
+	clankerScaleOnce sync.Once
+	clankerScale     *clankerScaleStore
+
 	// contributePRLink is the live, best-effort PR→issue link projection behind the
 	// Operations triage view + queue PR badges (#2612 part c). It memoises "does a
 	// Fixes/Closes PR exist for owner/repo#number, open or merged?" behind a short
@@ -2456,6 +2465,10 @@ func (s *Server) registerCoreRoutes() {
 	}
 	s.mux.HandleFunc("GET /api/status", s.handleStatus)
 	s.mux.HandleFunc("GET /api/clankers/roster", s.handleClankerRoster)
+	// Per-group 24-hour scale history behind the roster rows' sparklines
+	// (hivecommons/hive#28700): same authentication as the roster, its own
+	// slow poll so a refresh repaints only the sparklines.
+	s.mux.HandleFunc("GET /api/clankers/scale-history", s.handleClankerScaleHistory)
 	s.mux.HandleFunc("GET /api/status/summary", s.handleStatusSummary)
 	s.mux.HandleFunc("GET /api/onboarding/status", s.handleOnboardingStatus)
 	s.mux.HandleFunc("GET /api/experience/layers", s.handleExperienceLayers)
