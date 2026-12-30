@@ -432,6 +432,9 @@
       _coachProposal = null;
       overlay.classList.remove('hidden');
       overlay.hidden = false;
+      // Registers with the shared Escape/LIFO machinery (config-dialog.js):
+      // hiveDismissTopOverlay closes the coach with every other dialog.
+      hiveRememberModalOpen(overlay);
       hiveSkinCoachRender();
       var close = document.getElementById('skin-coach-close');
       if (close) close.focus({ preventScroll: true });

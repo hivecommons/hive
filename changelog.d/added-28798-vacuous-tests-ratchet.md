@@ -1,1 +1,0 @@
-- Added a `vacuous-tests-ratchet` CI gate that fails a PR adding a Go test which asserts nothing; existing offenders are grandfathered in `src/.vacuous-tests-baseline.txt` and deliberate smoke tests take a `// vacuous: <reason>` marker (#28798).
