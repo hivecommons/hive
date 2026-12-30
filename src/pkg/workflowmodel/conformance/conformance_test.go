@@ -25,8 +25,11 @@ import (
 const (
 	// updateGoldenEnv rewrites the transcripts instead of comparing.
 	updateGoldenEnv = "HIVE_UPDATE_GOLDEN"
-	// exampleWorkflows are the shipped example workflows, laid out as the
-	// store lays them out: <name>/<version>.json.
+	// exampleWorkflows is where an example workflow would ship, laid out as
+	// the store lays them out: <name>/<version>.json under
+	// src/examples/workflows/. No example ships today, so the glob matches
+	// nothing; the first one that lands there is picked up and needs a
+	// transcript like every other workflow.
 	exampleWorkflows = "../../../examples/workflows/*/*.json"
 
 	testOwner = "acme"
@@ -36,7 +39,8 @@ const (
 )
 
 // registered is every workflow this repository ships: the built-in one, the
-// curated marketplace models and the examples.
+// curated marketplace models and the examples, if the repository ships any
+// (none ship today; see exampleWorkflows).
 func registered(t *testing.T) map[string]*workflowmodel.Model {
 	t.Helper()
 	out := map[string]*workflowmodel.Model{}
