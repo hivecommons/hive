@@ -1,1 +1,0 @@
-- The flow charts in Throughput no longer jump up and down when the mouse leaves a selected lane: the box above each chart keeps one size, following a lane moves nothing around it, and thin lanes are easier to hit. A list that goes away at the bottom of the page keeps the chart standing there while the pointer crosses the lanes (hivecommons/hive#28767).

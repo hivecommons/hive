@@ -63,7 +63,7 @@ func TestDecidePRCard090UnknownVerdictAutoMergeOff22405(t *testing.T) {
 	// unknown verdict in an off repo): it stays your turn as a hand merge
 	// through the read failure.
 	hand := &github.MergeVerdict{State: github.MergeVerdictUnknown, HandMerge: true,
-		Reason: cardTest22405UnknownReason + "; CI pending; auto-merge is off for this repo (its auto-merge setting, or the hive is below ACMM L6) — a person merges it"}
+		Reason: cardTest22405UnknownReason + "; CI pending; auto-merge is off for this repo (its auto-merge setting, or the repo's level in force is below ACMM L6) — a person merges it"}
 	o, got = cardTest22405Card(t, pr, hand)
 	if !o.YourTurn || o.ReasonCode != OwnershipReasonHandMerge {
 		t.Fatalf("hand-merge verdict: ownership %+v, want your turn as %s", o, OwnershipReasonHandMerge)

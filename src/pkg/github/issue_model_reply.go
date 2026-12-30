@@ -9,7 +9,6 @@ import (
 
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
-	"github.com/hivecommons/hive/pkg/workflowmodel/hivedefault"
 )
 
 // unparkCommandModelReply is `/hive <verb>` where <verb> is one of the
@@ -20,14 +19,11 @@ import (
 const unparkCommandModelReply unparkCommandKind = "model-reply"
 
 // modelReplyVerbs returns the verbs a bound model offers for an item wearing
-// labels, in declaration order; nil for the hive-default model, a profile
-// that is not bound, or a state that declares no replies. The state is the
+// labels, in declaration order; nil for a profile that is not bound, or a
+// state that declares no comment verbs (hive-default's never do). The state is the
 // built-in stage number the item currently carries — the model's state
 // numbers are its stage numbers (stageengine.DeriveForRepo).
 func modelReplyVerbs(profile *workflowmodel.Profile, labels []string) []string {
-	if profile == nil || profile.Name == hivedefault.Name {
-		return nil
-	}
 	return profile.RepliesForNumber(stagelabels.Current(labels).Number())
 }
 
@@ -127,9 +123,13 @@ func renderModelReplyAccepted(actor, decision string, eff workflowmodel.ReplyEff
 
 // RecordOperatorIssueModelReply is RecordOperatorIssueDecision for a model
 // reply chosen in the dashboard (hivecommons/hive#17620): verb must be one
-// of the replies profile declares for the issue's current state, else
+// of the replies profile declares for the item's current state, else
 // ErrUnknownModelReply. profile nil or hive-default is the same error — the
-// dashboard offers model verbs only for bound repositories.
+// dashboard offers model verbs only for bound repositories. On a parked
+// issue the park labels come off as for `/hive approve`; on a pull request
+// (hivecommons/hive#28667) the reply is recorded where the item sits, as
+// the sweep's comment path (tryItemModelReply) records `/hive <verb>`: the
+// mapped label is applied and the reply answered, no park label touched.
 func (c *Client) RecordOperatorIssueModelReply(ctx context.Context, repo string, number int, actor, verb, text string, profile *workflowmodel.Profile) (IssueUnparkEvent, error) {
 	if c == nil || c.client == nil {
 		return IssueUnparkEvent{}, ErrNoGitHubClient
@@ -149,13 +149,16 @@ func (c *Client) RecordOperatorIssueModelReply(ctx context.Context, repo string,
 	if err != nil {
 		return IssueUnparkEvent{}, fmt.Errorf("reading %s#%d before reply: %w", repo, number, err)
 	}
-	if issue.IsPullRequest() {
-		return IssueUnparkEvent{}, ErrDecisionTargetIsPR
-	}
 	labels := issueLabelNames(issue.Labels)
 	eff, ok := modelReplyEffect(profile, labels, verb)
 	if !ok {
 		return IssueUnparkEvent{}, ErrUnknownModelReply
+	}
+	if issue.IsPullRequest() {
+		if issue.GetState() != "open" {
+			return IssueUnparkEvent{}, fmt.Errorf("recording a model reply on %s#%d: %w", repo, number, ErrDirectionIssueClosed)
+		}
+		return c.applyOperatorPRModelReply(ctx, owner, name, number, labels, actor, eff, text)
 	}
 	if !hasIssueParkingLabel(labels) {
 		return IssueUnparkEvent{}, ErrIssueNotParked
@@ -165,6 +168,31 @@ func (c *Client) RecordOperatorIssueModelReply(ctx context.Context, repo string,
 		notifyIssueUnparked(event)
 	}
 	return event, err
+}
+
+// applyOperatorPRModelReply records a dashboard-chosen model reply on a pull
+// request: the label the model maps to the reply's transition (if any) is
+// applied and the reply is answered in one comment, exactly what
+// tryItemModelReply does for a `/hive <verb>` comment on a PR. A PR is not a
+// parked issue, so no park label is lifted and nothing is un-parked.
+func (c *Client) applyOperatorPRModelReply(ctx context.Context, owner, repo string, number int, labels []string, actor string, eff workflowmodel.ReplyEffect, text string) (IssueUnparkEvent, error) {
+	applied, err := c.applyModelReplyLabel(ctx, owner, repo, number, labels, eff)
+	if err != nil {
+		return IssueUnparkEvent{}, err
+	}
+	decision := eff.Verb
+	if t := strings.TrimSpace(text); t != "" {
+		decision += ": " + t
+	}
+	body := renderItemModelReplyAccepted(actor, decision, eff, applied) + "\n\n_Recorded from the hive dashboard._"
+	if err := c.postUnparkReply(ctx, owner, repo, number, operatorDecisionMarkerID, body); err != nil {
+		return IssueUnparkEvent{}, err
+	}
+	event := IssueUnparkEvent{Repo: owner + "/" + repo, Number: number, Actor: actor, Decision: decision}
+	if c.logger != nil {
+		c.logger.Info("workflow model reply recorded", "repo", event.Repo, "pr", number, "actor", actor, "reply", eff.Verb, "to", eff.To, "label", applied)
+	}
+	return event, nil
 }
 
 // modelReplyEffect resolves verb against the replies the model offers for

@@ -49,9 +49,14 @@ import (
 // now carries the Flow panel itself, #28719) into this branch: the forge
 // request budget this stack adds is free functions and payload fields, no
 // Server methods, so the count does not move.
+//
+// baselineServerMethods was bumped 3,255 → 3,256 for handleFeedbackPrepare
+// (#28867): the store-nothing half of the feedback report reuses the form's
+// builders and the diagnostics collector in feedback.go, so it follows that
+// file's Server-method pattern rather than a subpackage move.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3255
+	baselineServerMethods = 3256
 	baselineRootGoFiles   = 1038
 )
 
