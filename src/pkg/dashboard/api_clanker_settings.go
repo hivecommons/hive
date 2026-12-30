@@ -221,13 +221,16 @@ func (s *Server) handleClankerNoticePreview(w http.ResponseWriter, r *http.Reque
 		jsonError(w, "kind must be close or park", http.StatusBadRequest)
 		return
 	}
-	// One example linked issue, so the operator sees the rendered reminder.
+	// Both cases the built-in wording splits on (hivecommons/hive#28580): a
+	// PR that links an example issue, and one that links none, so the operator
+	// sees each wording that would be posted.
 	contributeURL := ""
 	if s != nil && s.deps != nil && s.deps.Config != nil {
 		contributeURL = s.deps.Config.ClankerContributeURL()
 	}
 	rendered := github.RenderClankerNoticePreview(config.ClankerAction(kind), body.Message, []int{123}, body.Addendum, contributeURL)
-	jsonResponse(w, map[string]any{"rendered": rendered})
+	renderedWithoutLinkedIssues := github.RenderClankerNoticePreview(config.ClankerAction(kind), body.Message, nil, body.Addendum, contributeURL)
+	jsonResponse(w, map[string]any{"rendered": rendered, "renderedWithoutLinkedIssues": renderedWithoutLinkedIssues})
 }
 
 // clankerRTSnapshot is the hive-wide clanker policy as the audit records it:

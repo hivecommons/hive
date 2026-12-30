@@ -78,6 +78,13 @@ set -euo pipefail
 CRUX_MODULE='github.com/hivecommons/crux'
 CRUX_REPO='hivecommons/crux'
 RETIRED_DIR='src/crux'
+# What a port carries: src/crux and the two sandbox admission policies, which
+# must be byte-identical to crux's kubejob/testdata copies (#27734, #27855).
+PORT_PATHS=(
+  "${RETIRED_DIR}"
+  src/deploy/k8s/sandbox-job-admission.yaml
+  src/deploy/k8s/sandbox-job-copy-admission.yaml
+)
 GO_MOD='src/go.mod'
 NOTICE='NOTICE'
 # Named exit statuses so the caller can tell "report", "not this class",
@@ -289,7 +296,7 @@ elif [ -n "${pinned_sha}" ]; then
         base="${sha}"
         break
       fi
-    done < <(git log --format='%H %s' "${v6_ref}" -- "${RETIRED_DIR}")
+    done < <(git log --format='%H %s' "${v6_ref}" -- "${PORT_PATHS[@]}")
   fi
 fi
 base_note=''
@@ -300,14 +307,14 @@ if [ -z "${base}" ]; then
   base_note='The pinned Crux commit could not be mapped to a v6 `src/crux` commit, so the list above is every v6 `src/crux` commit since the last sync; entries already ported to `hivecommons/crux` are harmless to re-check.'
 fi
 
-count="$(git rev-list --count "${base}..${v6_ref}" -- "${RETIRED_DIR}")"
+count="$(git rev-list --count "${base}..${v6_ref}" -- "${PORT_PATHS[@]}")"
 
 # --- 3. The report ----------------------------------------------------------
 
 write_missing_header() {
   echo '### v6 `src/crux` commits missing from crux (#27855)'
   echo ''
-  echo "The v7 tree builds, but \`${CRUX_REPO}\` main does not have every v6 \`src/crux\` change, and the port did not finish (the reason is on stderr). v7 lacks these changes until they are ported. The v7 sync itself is not blocked."
+  echo "The v7 tree builds, but \`${CRUX_REPO}\` main does not have every v6 \`src/crux\` or sandbox admission policy change, and the port did not finish (the reason is on stderr). v7 lacks these changes until they are ported. The v7 sync itself is not blocked."
   write_port_outcome
 }
 
@@ -337,7 +344,7 @@ write_stale_header() {
   else
     echo "**v6 \`src/crux\` commits since the pinned version (${count})** - the delta to port:"
     echo ''
-    git log --format='- `%h` %s' --reverse "${base}..${v6_ref}" -- "${RETIRED_DIR}"
+    git log --format='- `%h` %s' --reverse "${base}..${v6_ref}" -- "${PORT_PATHS[@]}"
   fi
   if [ -n "${base_note}" ]; then
     echo ''
@@ -374,10 +381,12 @@ commit_port() {
 # repeat from here through `fi` for each v6 commit
 c="$(git rev-parse <v6-sha>)"
 git show --format= --no-renames --binary "$c" -- src/crux \
+    src/deploy/k8s/sandbox-job-admission.yaml src/deploy/k8s/sandbox-job-copy-admission.yaml \
   | sed -e 's#a/src/crux/README\.md#a/docs/MODULE.md#g' \
         -e 's#b/src/crux/README\.md#b/docs/MODULE.md#g' \
         -e 's#a/src/crux/#a/#g' \
         -e 's#b/src/crux/#b/#g' \
+        -e 's#\([ab]\)/src/deploy/k8s/\(sandbox-job[a-z-]*admission\.yaml\)#\1/kubejob/testdata/\2#g' \
         -e 's#github.com/hivecommons/hive/crux#github.com/hivecommons/crux#g' \
   > /tmp/crux-port.patch
 # only a clean apply is committed: after a failed one the trailer would stop
@@ -456,13 +465,15 @@ NOTICE_GENERATOR="${NOTICE_GENERATOR:-src/scripts/generate-notice.sh}"
 # rewrite_patch FILE: the mechanical port of a v6 src/crux patch - path
 # rewrite from src/crux/<path> to the crux repo root and module-path rewrite,
 # which the reminder and the retired mirror describe. README.md lands at
-# docs/MODULE.md, exactly as src/scripts/crux-publish.sh places it.
+# docs/MODULE.md, exactly as src/scripts/crux-publish.sh places it. The two
+# sandbox admission policies land in kubejob/testdata.
 rewrite_patch() {
   sed -i.bak \
     -e 's#a/src/crux/README\.md#a/docs/MODULE.md#g' \
     -e 's#b/src/crux/README\.md#b/docs/MODULE.md#g' \
     -e 's#a/src/crux/#a/#g' \
     -e 's#b/src/crux/#b/#g' \
+    -e 's#\([ab]\)/src/deploy/k8s/\(sandbox-job[a-z-]*admission\.yaml\)#\1/kubejob/testdata/\2#g' \
     -e "s#${CRUX_OLD_MODULE}#${CRUX_MODULE}#g" \
     "$1"
   rm -f -- "$1.bak"
@@ -484,7 +495,7 @@ undoes_after_later() {
     else
       [ "${c}" != "${want}" ] || return 1
     fi
-  done < <(git rev-list --no-merges "${base}..${v6_ref}" -- "${RETIRED_DIR}")
+  done < <(git rev-list --no-merges "${base}..${v6_ref}" -- "${PORT_PATHS[@]}")
   return 1
 }
 
@@ -569,10 +580,10 @@ apply_cycle() {
   local c patch subj when
   while IFS= read -r c; do
     patch="${WORK}/${c}.patch"
-    git show --format= --no-renames --binary "${c}" -- "${RETIRED_DIR}" > "${patch}" \
+    git show --format= --no-renames --binary "${c}" -- "${PORT_PATHS[@]}" > "${patch}" \
       || apply_fail port "cannot compute the src/crux patch of v6 ${c:0:12}"
     [ ! -s "${patch}" ] || rewrite_patch "${patch}"
-  done < <(git rev-list --no-merges "${base}..${v6_ref}" -- "${RETIRED_DIR}")
+  done < <(git rev-list --no-merges "${base}..${v6_ref}" -- "${PORT_PATHS[@]}")
 
   while IFS= read -r c; do
     [ -n "${c}" ] || continue
@@ -618,7 +629,7 @@ apply_cycle() {
         port_failed+=("${c}")
       fi
     fi
-  done < <(git rev-list --reverse --no-merges "${base}..${v6_ref}" -- "${RETIRED_DIR}")
+  done < <(git rev-list --reverse --no-merges "${base}..${v6_ref}" -- "${PORT_PATHS[@]}")
 
   echo "v7-sync-stale-pin: ${#port_ported[@]} ported, ${#port_present[@]} already present, ${#port_recorded[@]} recorded by Hive-Commit, ${#port_failed[@]} do not apply" >&2
 

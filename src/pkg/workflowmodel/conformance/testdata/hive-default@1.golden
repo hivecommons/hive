@@ -1,0 +1,42 @@
+workflow hive-default@1
+definition 83be67c9655ffca21c77216fa1a44e4337914f9d82c444d6b776f1d8d38ae48a
+
+# issue
+opened                     010-actionable: actionable | labels stage/010-actionable
+waits for triage           015-triage-needed: triage needed: carries needs-triage | labels needs-triage, stage/015-triage-needed
+accepted                   010-actionable: actionable | labels needs-triage, stage/010-actionable, triage/accepted
+claimed                    020-claimed: live issue claim | labels needs-triage, stage/020-claimed, triage/accepted
+parked for a person        045-needs-decision: held for a person:  | labels needs-triage, stage/045-needs-decision, triage/accepted
+answered                   020-claimed: live issue claim | labels needs-triage, stage/020-claimed, triage/accepted
+covered by a pull request  040-covered-by-pr: open PR covers it | labels needs-triage, stage/040-covered-by-pr, triage/accepted
+closed                     none: closed | labels needs-triage, triage/accepted
+
+# pull request, author role role/trusted
+draft opened               none: draft | labels Docs analysis, author/human, role/trusted
+verified                   none: draft | labels Docs analysis, author/human, role/trusted, verified
+ready, checks running      050-review-pending: check-pending | labels Docs analysis, author/human, role/trusted, stage/050-review-pending, verified
+checks green, no review    050-review-pending: contributor-lane:no-verdict | labels Docs analysis, author/human, role/trusted, stage/050-review-pending, verified
+changes requested          071-needs-author: changes-requested | labels Docs analysis, author/human, role/trusted, stage/071-needs-author, verified
+fixed and approved         none:  | labels Docs analysis, author/human, role/trusted, stage/071-needs-author, verified
+a check goes red           071-needs-author: check-failing:ci | labels Docs analysis, author/human, role/trusted, stage/071-needs-author, verified
+conflicts with its base    071-needs-author: conflicting | labels Docs analysis, author/human, role/trusted, stage/071-needs-author, verified
+conflict solved            none:  | labels Docs analysis, author/human, role/trusted, stage/071-needs-author, verified
+parked for a person        085-needs-decision: label:needs-human | labels Docs analysis, author/human, role/trusted, stage/085-needs-decision, verified
+answered                   none:  | labels Docs analysis, author/human, role/trusted, stage/085-needs-decision, verified
+past every merge gate      100-merge-queue: merge-queue-required | labels Docs analysis, author/human, role/trusted, stage/100-merge-queue, verified
+merged                     none:  | labels Docs analysis, author/human, role/trusted, verified
+
+# pull request, author role role/newcomer
+draft opened               none: draft | labels Docs analysis, author/human, role/newcomer
+verified                   none: draft | labels Docs analysis, author/human, role/newcomer, verified
+ready, checks running      050-review-pending: check-pending | labels Docs analysis, author/human, role/newcomer, stage/050-review-pending, verified
+checks green, no review    050-review-pending: contributor-lane:no-verdict | labels Docs analysis, author/human, role/newcomer, stage/050-review-pending, verified
+changes requested          071-needs-author: changes-requested | labels Docs analysis, author/human, role/newcomer, stage/071-needs-author, verified
+fixed and approved         090-ready-for-human-merge: untrusted-author-role | labels Docs analysis, author/human, role/newcomer, stage/090-ready-for-human-merge, verified
+a check goes red           071-needs-author: check-failing:ci | labels Docs analysis, author/human, role/newcomer, stage/071-needs-author, verified
+conflicts with its base    071-needs-author: conflicting | labels Docs analysis, author/human, role/newcomer, stage/071-needs-author, verified
+conflict solved            090-ready-for-human-merge: untrusted-author-role | labels Docs analysis, author/human, role/newcomer, stage/090-ready-for-human-merge, verified
+parked for a person        085-needs-decision: label:needs-human | labels Docs analysis, author/human, role/newcomer, stage/085-needs-decision, verified
+answered                   090-ready-for-human-merge: untrusted-author-role | labels Docs analysis, author/human, role/newcomer, stage/090-ready-for-human-merge, verified
+past every merge gate      100-merge-queue: merge-queue-required | labels Docs analysis, author/human, role/newcomer, stage/100-merge-queue, verified
+merged                     none:  | labels Docs analysis, author/human, role/newcomer, verified

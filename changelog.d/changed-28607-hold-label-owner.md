@@ -1,0 +1,1 @@
+- The merge-hold label vocabulary now has one owner in `pkg/stagelabels` (`MergeHoldLabels`, `DecisionHoldLabels`, `IsDoNotMerge`), replacing two conflicting `HoldLabels` and hand-copied `do-not-merge` checks, so a label rename is made in one place ([#28607](https://github.com/hivecommons/hive/issues/28607)).

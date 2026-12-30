@@ -1078,8 +1078,7 @@ func prNeverMerges(pr *gh.PullRequest) bool {
 // `do-not-merge` or any `do-not-merge/*` spelling. The forge lane reads the
 // same vocabulary as the GitHub claim scan (hivecommons/hive#25907).
 func IsNeverMergeLabel(name string) bool {
-	lower := strings.ToLower(strings.TrimSpace(name))
-	return lower == "do-not-merge" || strings.HasPrefix(lower, "do-not-merge/")
+	return stagelabels.IsDoNotMerge(name)
 }
 
 // claimsFromPR parses the issue claims a single PR makes, applying the three

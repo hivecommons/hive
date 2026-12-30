@@ -983,6 +983,14 @@ func (c *Engine) trainPRMemberEligible(ctx context.Context, plan *mergeTrainPlan
 	} else if reason != "" {
 		return false, reason, nil
 	}
+	// The train pull request carries the member's diff onto the base, so a
+	// workflow edit still needs its owner's approval here, one withdrawn
+	// since the lane read it included.
+	if reason, err := c.workflowFenceGate(ctx, plan.displayRepo, plan.owner, plan.repo, pr, m.Head); err != nil {
+		return false, "", err
+	} else if reason != "" {
+		return false, reason, nil
+	}
 	if plan.lane == stageLaneSelf {
 		// The self-authored lane asks the approval desk after the
 		// current-base gate, so a member that waited there was never put

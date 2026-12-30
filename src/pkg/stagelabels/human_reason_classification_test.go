@@ -162,7 +162,7 @@ var holdLabelClasses = map[string]reasonClass{
 // TestHoldLabelsClassify pins the hold-class park vocabulary: every label
 // in HoldLabels carries exactly one RFC class.
 func TestHoldLabelsClassify(t *testing.T) {
-	for _, l := range HoldLabels {
+	for _, l := range DecisionHoldLabels {
 		class, ok := holdLabelClasses[l]
 		if !ok {
 			t.Errorf("hold label %q has no RFC class; a hold-class park is a 085 entry reason and must classify", l)
@@ -173,7 +173,7 @@ func TestHoldLabelsClassify(t *testing.T) {
 		}
 	}
 	for l := range holdLabelClasses {
-		if !slices.Contains(HoldLabels, l) {
+		if !slices.Contains(DecisionHoldLabels, l) {
 			t.Errorf("%q is classified but not in HoldLabels; remove the stale entry", l)
 		}
 	}
