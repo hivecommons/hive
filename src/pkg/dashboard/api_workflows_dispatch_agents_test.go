@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os/exec"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -225,6 +226,63 @@ func TestWorkflowDispatchProfileWorkflowScopedPin(t *testing.T) {
 	}
 	if d := row(list(), "repo2"); d.Agent != "scanner" || d.Source != config.WorkflowDispatchSourcePinned {
 		t.Fatalf("repo2 row after the bare pin = %+v", d)
+	}
+
+	// Clearing from a workflow with no scoped entry of its own clears the
+	// bare pin its row shows (the picker always names the row's workflow, so
+	// a pin stored under the bare name before the scoping stays clearable),
+	// and leaves another workflow's scoped pin alone.
+	rec = wfReq(s, http.MethodPut, "/api/workflows/dispatch/profiles", map[string]string{"workflow": "bluefin", "profile": writer, "agent": ""}, true)
+	var cleared wfDispatchListing
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &cleared) != nil || !cleared.Changed {
+		t.Fatalf("clear the bare pin through bluefin: %d %s", rec.Code, rec.Body)
+	}
+	if got := cfg.Workflow.Dispatch.Profile("bluefin", writer).Agent; got != "" {
+		t.Fatalf("the bare pin survived the clear through a workflow: %q", got)
+	}
+	if got := cfg.Workflow.Dispatch.Profile("cncf-techdocs", writer).Agent; got != "guide" {
+		t.Fatalf("the clear through bluefin dropped the scoped pin: %q", got)
+	}
+	if d := row(cleared, "repo2"); d.Pinned != "" || d.Source == config.WorkflowDispatchSourcePinned {
+		t.Fatalf("repo2 row after the clear = %+v", d)
+	}
+}
+
+// A failed save rolls the pins back to exactly the entries there were: the
+// previous effective agent alone is not enough — it may come from the bare
+// entry, and writing it back under the scoped key would pin what was never
+// pinned.
+func TestWorkflowDispatchProfilePut_FailedSaveRollsBack(t *testing.T) {
+	s := workflowTestServer(t, false)
+	cfg := s.deps.Config
+	// A pin stored under the bare profile name, as before the scoping
+	// (no source path, so the pin's own save is a silent no-op).
+	if rec := wfReq(s, http.MethodPut, "/api/workflows/dispatch/profiles", map[string]string{"profile": "techdocs-drafter", "agent": "scanner"}, true); rec.Code != http.StatusOK {
+		t.Fatalf("bare pin: %d %s", rec.Code, rec.Body)
+	}
+	before := cfg.WorkflowDispatchProfilesSnapshot()
+	unwritableConfig(t, cfg)
+	// Pinning the same agent scoped to a workflow fails to persist.
+	rec := wfReq(s, http.MethodPut, "/api/workflows/dispatch/profiles", map[string]string{"workflow": "cncf-techdocs", "profile": "techdocs-drafter", "agent": "scanner"}, true)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("pin over an unwritable config: %d %s", rec.Code, rec.Body)
+	}
+	if after := cfg.WorkflowDispatchProfilesSnapshot(); !reflect.DeepEqual(after, before) {
+		t.Fatalf("a failed pin left the settings changed:\n before %+v\n after  %+v", before, after)
+	}
+	// Clearing the bare pin through a workflow fails to persist too.
+	rec = wfReq(s, http.MethodPut, "/api/workflows/dispatch/profiles", map[string]string{"workflow": "cncf-techdocs", "profile": "techdocs-drafter", "agent": ""}, true)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("clear over an unwritable config: %d %s", rec.Code, rec.Body)
+	}
+	if after := cfg.WorkflowDispatchProfilesSnapshot(); !reflect.DeepEqual(after, before) {
+		t.Fatalf("a failed clear left the settings changed:\n before %+v\n after  %+v", before, after)
+	}
+	if got := cfg.Workflow.Dispatch.Profile("cncf-techdocs", "techdocs-drafter").Agent; got != "scanner" {
+		t.Fatalf("the bare pin did not survive the failed saves: %q", got)
+	}
+	if _, scoped := cfg.Workflow.Dispatch.Profiles["cncf-techdocs/techdocs-drafter"]; scoped {
+		t.Fatalf("the rollback invented a scoped pin: %+v", cfg.Workflow.Dispatch.Profiles)
 	}
 }
 

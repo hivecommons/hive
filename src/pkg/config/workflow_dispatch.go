@@ -22,7 +22,7 @@ import (
 //	  dispatch:
 //	    enabled: true                 # default
 //	    profiles:
-//	      cncf-techdocs/techdocs-drafter:
+//	      cncf-techdocs-assessment/techdocs-drafter:
 //	        agent: writer             # default: an agent named after the profile, else writer/docs/feature,
 //	                                  # else the hive's issue worker (scanner) or, for a reviewing profile, the reviewer,
 //	                                  # else any agent that may do what the profile needs
@@ -164,12 +164,13 @@ func (c WorkflowDispatchConfig) Profile(workflow, name string) WorkflowDispatchP
 	if c.Profiles == nil {
 		return WorkflowDispatchProfile{}
 	}
+	name = strings.TrimSpace(name)
 	if workflow = strings.TrimSpace(workflow); workflow != "" {
-		if set, ok := c.Profiles[workflow+"/"+strings.TrimSpace(name)]; ok {
+		if set, ok := c.Profiles[WorkflowDispatchProfileKey(workflow, name)]; ok {
 			return set
 		}
 	}
-	return c.Profiles[strings.TrimSpace(name)]
+	return c.Profiles[name]
 }
 
 // WorkflowDispatchAgent resolves the hive agent that fills a model profile
@@ -326,9 +327,14 @@ func (c *Config) WorkflowDispatchAgentChoices() []string {
 // <profile>.agent, scoped to that workflow; an empty workflow writes the bare
 // workflow.dispatch.profiles.<profile>.agent, which every workflow without an
 // entry of its own reads. Clearing a scoped pin leaves a bare entry, if there
-// is one, applying again. The profile's other settings are kept. A non-empty
-// agent must be one of WorkflowDispatchAgentChoices. It reports whether
-// anything changed; the caller saves the config.
+// is one, applying again; clearing when the workflow has no scoped entry
+// clears the bare entry, since that is the pin the workflow's row shows (the
+// dashboard's picker always names the row's workflow, so a pin stored under
+// the bare name before the scoping stays clearable). The profile's other
+// settings are kept. A non-empty agent must be one of
+// WorkflowDispatchAgentChoices. It reports whether anything changed; the
+// caller saves the config (WorkflowDispatchProfilesSnapshot puts the previous
+// settings back when the save fails).
 func (c *Config) SetWorkflowDispatchAgent(workflow, profile, agent string) (bool, error) {
 	if c == nil {
 		return false, fmt.Errorf("nil config")
@@ -347,6 +353,14 @@ func (c *Config) SetWorkflowDispatchAgent(workflow, profile, agent string) (bool
 	workflowDispatchMu.Lock()
 	defer workflowDispatchMu.Unlock()
 	cur := c.Workflow.Dispatch.Profiles[key]
+	if agent == "" && workflow != "" {
+		if _, scoped := c.Workflow.Dispatch.Profiles[key]; !scoped {
+			// No scoped entry: the pin this workflow's row shows is the bare
+			// entry's (a scoped entry would have hidden it), so clearing it
+			// clears that.
+			key, cur = profile, c.Workflow.Dispatch.Profiles[profile]
+		}
+	}
 	if strings.TrimSpace(cur.Agent) == agent {
 		return false, nil
 	}
@@ -366,4 +380,43 @@ func (c *Config) SetWorkflowDispatchAgent(workflow, profile, agent string) (bool
 	}
 	c.Workflow.Dispatch.Profiles = next
 	return true, nil
+}
+
+// WorkflowDispatchProfilesSnapshot is a copy of the profile settings map, for
+// RestoreWorkflowDispatchProfiles: a caller that changes a pin through
+// SetWorkflowDispatchAgent and then fails to persist the config puts the
+// snapshot back, so the in-memory settings are what they were, entry for
+// entry (the effective agent alone is not enough: it may come from the bare
+// entry, and writing it back under the scoped key would pin what was never
+// pinned).
+func (c *Config) WorkflowDispatchProfilesSnapshot() map[string]WorkflowDispatchProfile {
+	if c == nil {
+		return nil
+	}
+	workflowDispatchMu.RLock()
+	defer workflowDispatchMu.RUnlock()
+	out := make(map[string]WorkflowDispatchProfile, len(c.Workflow.Dispatch.Profiles))
+	for k, v := range c.Workflow.Dispatch.Profiles {
+		out[k] = v
+	}
+	return out
+}
+
+// RestoreWorkflowDispatchProfiles puts a WorkflowDispatchProfilesSnapshot
+// back, copy on write like SetWorkflowDispatchAgent: a config save marshals
+// the map without the lock.
+func (c *Config) RestoreWorkflowDispatchProfiles(prev map[string]WorkflowDispatchProfile) {
+	if c == nil {
+		return
+	}
+	workflowDispatchMu.Lock()
+	defer workflowDispatchMu.Unlock()
+	next := make(map[string]WorkflowDispatchProfile, len(prev))
+	for k, v := range prev {
+		next[k] = v
+	}
+	if len(next) == 0 {
+		next = nil
+	}
+	c.Workflow.Dispatch.Profiles = next
 }

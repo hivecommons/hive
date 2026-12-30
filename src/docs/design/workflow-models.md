@@ -766,7 +766,7 @@ workflow:
   dispatch:
     enabled: true            # default; dispatch also needs workflow.enabled
     profiles:
-      cncf-techdocs/techdocs-drafter:
+      cncf-techdocs-assessment/techdocs-drafter:
         agent: writer        # default below
         prompt_template: ""  # default: the built-in prompt
       techdocs-verifier:     # bare name: every workflow without its own entry

@@ -353,6 +353,32 @@ func TestWorkflowDispatchProfileWorkflowScoping(t *testing.T) {
 	if got := c.Workflow.Dispatch.Profile("elsewhere", "reviewer"); got.Agent != "quality" {
 		t.Fatalf("unpin dropped the bare entry: %+v", got)
 	}
+
+	// Clearing from a workflow with no scoped entry of its own clears the
+	// bare pin its row shows: the picker always names the row's workflow, so
+	// a pin stored under the bare name before the scoping stays clearable.
+	if changed, err = c.SetWorkflowDispatchAgent("elsewhere", "reviewer", ""); err != nil || !changed {
+		t.Fatalf("clear the bare pin through a workflow without its own entry: %v %v", changed, err)
+	}
+	if _, exists := c.Workflow.Dispatch.Profiles["reviewer"]; exists {
+		t.Fatalf("clearing through a workflow left the bare entry: %+v", c.Workflow.Dispatch.Profiles)
+	}
+	if _, exists := c.Workflow.Dispatch.Profiles["cncf-techdocs/reviewer"]; !exists {
+		t.Fatalf("clearing the bare entry dropped another workflow's scoped one: %+v", c.Workflow.Dispatch.Profiles)
+	}
+	// A scoped entry with no pin of its own (only other settings) hides the
+	// bare entry from its workflow but does not make a clear reach through
+	// to it: other workflows still read the bare pin.
+	c.Workflow.Dispatch.Profiles = map[string]WorkflowDispatchProfile{
+		"reviewer":               {Agent: "quality"},
+		"cncf-techdocs/reviewer": {Disabled: true},
+	}
+	if changed, err = c.SetWorkflowDispatchAgent("cncf-techdocs", "reviewer", ""); err != nil || changed {
+		t.Fatalf("clearing a scoped entry that pins nothing: %v %v", changed, err)
+	}
+	if got := c.Workflow.Dispatch.Profile("elsewhere", "reviewer"); got.Agent != "quality" {
+		t.Fatalf("clearing a pinless scoped entry dropped the bare entry: %+v", got)
+	}
 }
 
 // advisoryFleet is the roster of hivecommons/hive#18749: every agent runs

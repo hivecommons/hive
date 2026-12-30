@@ -421,7 +421,8 @@ may do the work:
 The first of these that names an enabled agent with those rights is the one kicked (a replica
 is never chosen: its base agent is):
 
-1. the pin, `workflow.dispatch.profiles.<profile>.agent`. A pin that names no enabled agent,
+1. the pin, `workflow.dispatch.profiles.<workflow>/<profile>.agent`, falling back to the bare
+   `workflow.dispatch.profiles.<profile>.agent` when the workflow has no entry of its own. A pin that names no enabled agent,
    or an agent without the rights the profile needs, stops the hand-off and is shown as a
    problem; it never falls through to another agent;
 2. an agent named after the profile (`techdocs-drafter`);

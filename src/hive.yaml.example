@@ -1888,7 +1888,7 @@ nous:
 #     enabled: true          # default; also needs enabled: true above
 #     profiles:              # keys are <workflow>/<profile>, scoped to that workflow (#28666);
 #                            # a bare <profile> key applies to every workflow without its own entry
-#       cncf-techdocs/techdocs-drafter:
+#       cncf-techdocs-assessment/techdocs-drafter:
 #         agent: writer      # default: an agent named after the profile, else role writer, docs, feature
 #         prompt_template: ""  # default: the built-in dispatch prompt
 #       techdocs-verifier:

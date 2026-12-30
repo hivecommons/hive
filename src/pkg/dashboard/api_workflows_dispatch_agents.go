@@ -144,7 +144,11 @@ func (s *Server) handleWorkflowDispatchProfilePut(w http.ResponseWriter, r *http
 		return
 	}
 	cfg := s.deps.Config
-	previous := strings.TrimSpace(cfg.Workflow.Dispatch.Profile(body.Workflow, body.Profile).Agent)
+	// A failed save rolls the settings back to exactly what they were: the
+	// previous effective agent alone is not enough (it may come from the bare
+	// entry, and writing it back under the scoped key would pin what was
+	// never pinned).
+	prev := cfg.WorkflowDispatchProfilesSnapshot()
 	changed, err := cfg.SetWorkflowDispatchAgent(body.Workflow, body.Profile, body.Agent)
 	if err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
@@ -152,7 +156,7 @@ func (s *Server) handleWorkflowDispatchProfilePut(w http.ResponseWriter, r *http
 	}
 	if changed {
 		if err := s.saveConfig(); err != nil {
-			_, _ = cfg.SetWorkflowDispatchAgent(body.Workflow, body.Profile, previous)
+			cfg.RestoreWorkflowDispatchProfiles(prev)
 			jsonError(w, "save config: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
