@@ -646,6 +646,9 @@ code{background:var(--surface-0);padding:var(--sp-1) var(--sp-4);border-radius:v
 .verdict-good .effective-verdict-why{color:var(--cc-green)}
 .verdict-mixed .effective-verdict-why{color:var(--cc-amber,var(--text-muted))}
 .verdict-poor .effective-verdict-why{color:var(--cc-red,var(--text-muted))}
+.verdict-good .effective-verdict-score b{color:var(--cc-green)}
+.verdict-mixed .effective-verdict-score b{color:var(--cc-amber,var(--text-muted))}
+.verdict-poor .effective-verdict-score b{color:var(--cc-red,var(--text-muted))}
 .effective-verdict-head{color:var(--text-muted);font-size:var(--fs-xs);text-transform:uppercase;letter-spacing:.06em;padding:var(--sp-1) 0}
 .effective-verdict-row{display:flex;flex-wrap:wrap;gap:var(--sp-1) var(--sp-4);justify-content:space-between;padding:var(--sp-2) 0;border-top:1px solid var(--border)}
 .effective-verdict-nums{display:flex;gap:var(--sp-4);font-variant-numeric:tabular-nums;color:var(--text-muted);font-size:var(--fs-xs)}
@@ -3788,8 +3791,10 @@ function renderEffectiveVerdicts(d){
       var why=r.verdict_why||{};
       if(why.text)tip+='\n'+why.text+(why.data?'\n'+why.data:'');
       var whyHtml=why.short?'<div class="effective-sub effective-verdict-why"><b>'+esc(v[1])+':</b> '+esc(why.short)+'</div>':'';
+      // The score the verdict compares, and what it must beat, as on Governor.
+      var scoreHtml=why.score_text?'<div class="effective-sub effective-verdict-score"><b>'+esc(why.score_text)+'</b>'+(why.good_needs?' &middot; '+esc(why.good_needs):'')+'</div>':'';
       var numbers=why.short?(r.numbers||''):(r.reason||'');
-      return '<div class="effective-verdict-row" title="'+esc(tip)+'"><div><b>'+esc(heading)+'</b> <span class="effective-sub">'+esc(r.setup||'unknown')+'</span>'+whyHtml+'<div class="effective-sub effective-verdict-config">'+esc(r.configuration||'configuration unknown')+'</div>'+(numbers?'<div class="effective-sub">'+esc(numbers)+'</div>':'')+effectiveVerdictBreakdown(r)+'</div><div class="effective-verdict-nums">'+cols.map(function(c){return '<span>'+esc(effectiveVerdictValue(r,c))+' '+esc(effectiveVerdictColumns[c])+'</span>';}).join('')+'</div></div>';
+      return '<div class="effective-verdict-row" title="'+esc(tip)+'"><div><b>'+esc(heading)+'</b> <span class="effective-sub">'+esc(r.setup||'unknown')+'</span>'+whyHtml+scoreHtml+'<div class="effective-sub effective-verdict-config">'+esc(r.configuration||'configuration unknown')+'</div>'+(numbers?'<div class="effective-sub">'+esc(numbers)+'</div>':'')+effectiveVerdictBreakdown(r)+'</div><div class="effective-verdict-nums">'+cols.map(function(c){return '<span>'+esc(effectiveVerdictValue(r,c))+' '+esc(effectiveVerdictColumns[c])+'</span>';}).join('')+'</div></div>';
     }).join('')+'</div>';
   });
   mount.innerHTML='<p class="ops-note effective-verdicts-note">Verdicts against this hive&rsquo;s baseline, the same as Governor &rsaquo; PRs by model: <b>Good</b> and <b>Poor</b> are clearly above or below it, <b>Mixed</b> is not clearly different, and a model under '+Number(d.min_merged_prs||5)+' merged PRs is <b>Not enough data</b>. The table below keeps every column and control.</p>'+html;
