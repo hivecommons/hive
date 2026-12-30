@@ -1,0 +1,1 @@
+- `hivectl workflow list|get|copy|delete` inspects the hive's workflow-model library from the terminal, and `copy` makes the dashboard's Duplicate — a new name, provenance `local`, the next free version — without opening the dashboard (hivecommons/hive#28667).
