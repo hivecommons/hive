@@ -619,9 +619,9 @@ func formatRedPRFixDataWithTopics(data []byte, agent string, signals []github.CI
 		}
 		if len(pr.FailingChecks) > 0 {
 			b.WriteString(fmt.Sprintf("    failing: %s\n", strings.Join(pr.FailingChecks, ", ")))
-			if github.HasSquashSignoffCheck(pr.FailingChecks) && pr.AppAuthored && !pr.PersonAuthored && !pr.Adopted {
+			if check := github.MessageRewriteCheck(pr.FailingChecks); check != "" && pr.AppAuthored && !pr.PersonAuthored && !pr.Adopted {
 				// The hive's own branch (hivecommons/hive#28004).
-				b.WriteString("    sign-off: " + github.AICreditRepairNote("origin", pr.BaseRef) + "\n")
+				b.WriteString("    sign-off: " + github.AICreditRepairNote(check, "origin", pr.BaseRef) + "\n")
 			}
 		}
 		if excerpt := strings.TrimSpace(pr.Excerpt); excerpt != "" {
