@@ -268,7 +268,7 @@ func (s *Server) gatherDelegatedPRFacts(ctx context.Context, repoFull string, nu
 	// The board's plan reads nothing from the forge, so it leaves such a
 	// head to this read; the live decision is the one that acts.
 	if !in.ReviewerHandoff && stageTrackerHasLabel(in.Labels, ownershipLabelReviewerHandoff) {
-		if step, ok := s.delegatedRelayedReviewerHandoff(ctx, client, repoFull, number, in.HeadSHA); ok {
+		if step, ok := delegatedRelayedReviewerHandoff(ctx, s.logger, client, repoFull, number, in.HeadSHA); ok {
 			in.ReviewerHandoff, in.ReviewerHandoffStep, in.ReviewerHandoffConfirm = true, step, false
 		}
 	}
