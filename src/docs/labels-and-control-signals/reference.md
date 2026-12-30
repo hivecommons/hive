@@ -1024,7 +1024,7 @@ Same exempt behavior as `do-not-merge`; wins over required-label admission. Defa
 
 **Release or override.** Remove the label from the item, or remove it from the list on **Settings → Labels → Exempt labels (deny-list)** / `governor.labels.exempt`.
 
-**Configuration and implementation.** `governor.labels.exempt` (`src/pkg/config/governor_config.go:390`, where `LabelsConfig` appears; `src/pkg/config/defaults.go:369-375`)
+**Configuration and implementation.** `governor.labels.exempt` (`src/pkg/config/governor_config.go:403`, where `LabelsConfig` appears; `src/pkg/config/defaults.go:369-375`)
 
 #### `hive:unauthorized`
 
@@ -1090,7 +1090,7 @@ Queue label for human/owner merge action; the sweep also requires its normal aut
 
 **Release or override.** Remove label; head changes can de-queue
 
-**Configuration and implementation.** `governor.labels.automerge`, default `lgtm` (`src/pkg/config/governor_config.go:390-398`, where `LabelsConfig` appears; `src/pkg/config/dashboard_config.go:307`, where `DefaultAutoMergeLabel` appears; `src/pkg/github/automerge/automerge_sweep_loop.go:13-82`)
+**Configuration and implementation.** `governor.labels.automerge`, default `lgtm` (`src/pkg/config/governor_config.go:403-411`, where `LabelsConfig` appears; `src/pkg/config/dashboard_config.go:307`, where `DefaultAutoMergeLabel` appears; `src/pkg/github/automerge/automerge_sweep_loop.go:13-82`)
 
 #### `lands-with-merge-train`
 
