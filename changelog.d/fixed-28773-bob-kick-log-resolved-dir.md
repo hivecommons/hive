@@ -1,0 +1,1 @@
+- The kick log for an IBM Bob agent now finds Bob's record of the conversation even when the agent's work directory is reached through a symbolic link, instead of falling back to the terminal scrollback ([#28773](https://github.com/hivecommons/hive/issues/28773)).
