@@ -206,12 +206,16 @@
        never give way, so in a narrow menu the sparkline is the FIRST thing
        to shrink — down to nothing — before either of them. An agent with no
        history yet keeps the empty slot, so the rows line up. The SVG is
-       js/charts.js' hiveStepSpark: these rules only scope its hc styling
-       down to row size. */
-    .oc-clanker-spark { flex: 0 1 56px; min-width: 0; height: 14px; margin-left: var(--sp-1); overflow: hidden; display: inline-flex; align-items: center; cursor: inherit; }
-    .oc-clanker-spark .hc-svg { width: 100%; height: 100%; display: block; }
-    .oc-clanker-spark .hc-line { stroke-width: 1; vector-effect: non-scaling-stroke; }
-    .oc-clanker-spark .hc-area-fill { fill-opacity: 0.35; }
+       js/charts.js' hiveStepSpark and sizes itself (width="100%",
+       height=14, viewBox 56×14, preserveAspectRatio="none"); the row is the
+       flex context that centers it and .hc-svg is display: block globally,
+       so the only rule the spark needs beyond the slot is scoping the chart
+       stroke down to one pixel. Keep these rules small: the served shell
+       has a 1 MiB budget (TestDashboardScriptRealIndexShellBudget) and this
+       table was within ~160 bytes of it — size the SVG in charts.js, not
+       here. */
+    .oc-clanker-spark { flex: 0 1 56px; min-width: 0; margin-left: var(--sp-1); }
+    .oc-clanker-spark .hc-line { stroke-width: 1; }
     /* Expandable person+role row: a real button so Enter/Space work, styled
        like the neighbouring nav rows. The arrow follows the same collapsed
        convention as .oc-tree-toggle. */

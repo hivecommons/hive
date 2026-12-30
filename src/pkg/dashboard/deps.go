@@ -21,6 +21,7 @@ import (
 	"github.com/hivecommons/hive/pkg/convergence/outcome"
 	"github.com/hivecommons/hive/pkg/convergence/proof"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
+	"github.com/hivecommons/hive/pkg/dashboard/scalehist"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/github/automerge"
@@ -82,6 +83,11 @@ type Dependencies struct {
 	// SkinLibrary is the installed-skin store behind the marketplace install,
 	// rollback and auto-update routes (RFC #22969 S-38). Nil disables them.
 	SkinLibrary *skinlib.Store
+	// ClankerScaleHistory is the per-group 24-hour Clanker scale series
+	// behind the "All agents" sparklines (hivecommons/hive#28700), mirrored
+	// to the /data PVC so the history survives a restart. Nil (as in tests
+	// and stripped-down servers) serves an empty history: no groups.
+	ClankerScaleHistory *scalehist.Store
 	// WorkflowRepoFiles fetches a repository's default-branch CI definition
 	// files (repo-relative slash path -> contents) and the ref read, for
 	// POST /api/workflows/ingest. Nil disables ingest from a repository.

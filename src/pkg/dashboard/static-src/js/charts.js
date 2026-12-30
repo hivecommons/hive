@@ -511,7 +511,14 @@
         }
         line += 'H' + w;
         busy += 'H' + w + 'V' + h + ' Z';
-        return hcSvgOpen(w, h, opts.ariaLabel || 'step sparkline', ' preserveAspectRatio="none"') +
+        // Unlike the widget charts, the spark sizes itself by attributes —
+        // width 100% of the row slot (which flex may shrink below w), fixed
+        // height h, viewBox w×h, stretching with preserveAspectRatio="none"
+        // — because the slot's CSS rule only budgets the flex sizing: the
+        // served shell's 1 MiB budget leaves no room for a sizing rule in
+        // sidebar.css (TestDashboardScriptRealIndexShellBudget).
+        return '<svg class="hc-svg" width="100%" height="' + h + '" viewBox="0 0 ' + w + ' ' + h +
+          '" role="img" aria-label="' + hcEsc(opts.ariaLabel || 'step sparkline') + '" preserveAspectRatio="none">' +
           (anyBusy ? '<path class="hc-area-fill" d="' + busy + '"/>' : '') +
           '<path class="hc-line" d="' + line + '"/></svg>';
       }

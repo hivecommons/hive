@@ -34,11 +34,15 @@ type pvcPersister interface{ EnablePersistence(path string) }
 // is unset, and the cached-actionable read. Collector construction and the
 // refreshDashboard closure run for real.
 type bootCollectorsDeps struct {
-	startTokenCollector      func(c *tokens.Collector, stop <-chan struct{})
-	startCollector           func(ctx context.Context, name string, c ctxCollector)
-	enablePersistence        func(name string, p pvcPersister, path string)
-	lookupTokenLogin         func(token, apiURL string) (string, error)
-	startContributeMetrics   func(ctx context.Context, srv *dashboard.Server)
+	startTokenCollector    func(c *tokens.Collector, stop <-chan struct{})
+	startCollector         func(ctx context.Context, name string, c ctxCollector)
+	enablePersistence      func(name string, p pvcPersister, path string)
+	lookupTokenLogin       func(token, apiURL string) (string, error)
+	startContributeMetrics func(ctx context.Context, srv *dashboard.Server)
+	// startClankerScaleHistory runs the per-group scale sampler for the
+	// "All agents" sparklines (hivecommons/hive#28700). Nil by default: the
+	// generic defaults cannot reach the deps-held store, so bootCollectors
+	// itself wires the real loop (and tests leave it nil to start nothing).
 	startClankerScaleHistory func(ctx context.Context, srv *dashboard.Server)
 	startCompliancePosture   func(ctx context.Context, srv *dashboard.Server)
 	readLastActionable       func() ([]byte, error)
@@ -72,11 +76,10 @@ func defaultBootCollectorsDeps(logger *slog.Logger) bootCollectorsDeps {
 			}
 			return botUser.Login, nil
 		},
-		startContributeMetrics:   func(ctx context.Context, srv *dashboard.Server) { srv.StartContributeMetrics(ctx) },
-		startClankerScaleHistory: func(ctx context.Context, srv *dashboard.Server) { srv.StartClankerScaleHistory(ctx) },
-		startCompliancePosture:   func(ctx context.Context, srv *dashboard.Server) { srv.StartCompliancePosture(ctx) },
-		readLastActionable:       func() ([]byte, error) { return os.ReadFile(lastActionablePath) },
-		savedBoardPath:           savedBoardPath,
+		startContributeMetrics: func(ctx context.Context, srv *dashboard.Server) { srv.StartContributeMetrics(ctx) },
+		startCompliancePosture: func(ctx context.Context, srv *dashboard.Server) { srv.StartCompliancePosture(ctx) },
+		readLastActionable:     func() ([]byte, error) { return os.ReadFile(lastActionablePath) },
+		savedBoardPath:         savedBoardPath,
 		startDataJanitor: func(ctx context.Context, j *datajanitor.Janitor) {
 			spawnBackgroundLoop(logger, "data-janitor", func() { j.Start(ctx) })
 		},

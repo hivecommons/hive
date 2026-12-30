@@ -47,6 +47,7 @@ import (
 	"github.com/hivecommons/hive/pkg/convergence/outcome"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
+	"github.com/hivecommons/hive/pkg/dashboard/scalehist"
 	"github.com/hivecommons/hive/pkg/dashchat"
 	"github.com/hivecommons/hive/pkg/defsrc"
 	"github.com/hivecommons/hive/pkg/discord"
@@ -1223,6 +1224,15 @@ func (b *boot) wireBootClosures() {
 		return resolveSpokeDashboardURL(b.cfg, func() string { return spoke.SpokeServedHost(b.ctx) })
 	}
 
+	// Per-group 24-hour Clanker scale series behind the "All agents"
+	// sparklines (hivecommons/hive#28700): the store is built once here —
+	// before both the dashboard's Dependencies (which serve it) and
+	// bootCollectors (whose sampler loop records into it) — and restores any
+	// prior series from the /data PVC, so the history survives a restart or
+	// rolling upgrade. See pkg/dashboard/scalehist.
+	b.clankerScale = scalehist.New(scalehist.File(), b.logger)
+	b.clankerScale.Load()
+
 	b.dashboardDependencies = func() *dashboard.Dependencies {
 		var auditLedger *mutation.Ledger
 		var auditJournal *mutation.Journal
@@ -1240,6 +1250,7 @@ func (b *boot) wireBootClosures() {
 			MergeLaneTrustsAuthor: mergeLaneTrustsAuthorFunc(b.cfg, b.currentGitHubClient),
 			WorkflowStore:         wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
 			SkinLibrary:           skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
+			ClankerScaleHistory:   b.clankerScale,
 			WorkflowRepoFiles:     workflowRepoFiles(func() *github.Client { return b.ghClient }),
 			WorkflowItemSnapshot: func(ctx context.Context, repo string, number int) (github.WorkflowItemSnapshot, error) {
 				return b.ghClient.WorkflowItemSnapshot(ctx, repo, number)
@@ -3429,7 +3440,20 @@ func (b *boot) bootStores() {
 // bootCollectors starts the token, metrics, fleet-stats, activity and
 // repo-cost collectors, defines refreshDashboard, and restores the cached
 // actionable result into b.lastActionable.
-func (b *boot) bootCollectors() { b.bootCollectorsWith(defaultBootCollectorsDeps(b.logger)) }
+func (b *boot) bootCollectors() {
+	deps := defaultBootCollectorsDeps(b.logger)
+	// The per-group scale sampler records into the store the dashboard's
+	// Dependencies already serve (b.clankerScale, built in
+	// wireBootClosures), which the generic defaults cannot reach: wire the
+	// real loop here, under the daemon's named panic guard like every other
+	// collector, counting the roster through the dashboard's extractor.
+	deps.startClankerScaleHistory = func(ctx context.Context, srv *dashboard.Server) {
+		spawnBackgroundLoop(b.logger, "clanker-scale-history", func() {
+			scalehist.Run(ctx, b.clankerScale, dashboard.NewClankerScaleRoster(srv))
+		})
+	}
+	b.bootCollectorsWith(deps)
+}
 
 // bootCollectorsWith is bootCollectors with its goroutines, PVC persistence,
 // and GitHub lookups injected; see bootCollectorsDeps.
@@ -3594,7 +3618,8 @@ func (b *boot) bootCollectorsWith(deps bootCollectorsDeps) {
 	// instance count every half minute and keeps a 24-hour step series on the
 	// /data PVC, so the left menu can show how an agent scaled even across a
 	// restart or upgrade. Bound to ctx so it shuts down cleanly with the rest
-	// of the background loops. See clanker_scale_history.go.
+	// of the background loops. See pkg/dashboard/scalehist and
+	// bootCollectors, which wires this dep.
 	if deps.startClankerScaleHistory != nil {
 		deps.startClankerScaleHistory(b.ctx, b.dashSrv)
 	}

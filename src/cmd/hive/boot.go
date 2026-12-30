@@ -23,6 +23,7 @@ import (
 	"github.com/hivecommons/hive/pkg/convergence/publish"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
+	"github.com/hivecommons/hive/pkg/dashboard/scalehist"
 	"github.com/hivecommons/hive/pkg/dashchat"
 	"github.com/hivecommons/hive/pkg/datajanitor"
 	"github.com/hivecommons/hive/pkg/defsrc"
@@ -209,6 +210,11 @@ type boot struct {
 	// (hivecommons/hive#22386). Buffered to avoid blocking the GitHub relay.
 	agentActivityCh chan struct{}
 	dataJanitor     *datajanitor.Janitor // set by wireDataJanitor; nil until bootCollectors
+	// clankerScale is the per-group 24-hour Clanker scale series behind the
+	// "All agents" sparklines (hivecommons/hive#28700), built in
+	// wireBootClosures, served through the dashboard's Dependencies and
+	// sampled by the loop bootCollectors starts.
+	clankerScale *scalehist.Store
 	// taskEngine is nil unless workflow.tasks.enabled; it is published to the sandbox relay after the runner starts.
 	taskEngine                    atomic.Pointer[taskworkflow.Engine]
 	writeback                     *writeback.Gate

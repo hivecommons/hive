@@ -383,7 +383,7 @@ does for `crux.AuditSink`.
 - **Decision events** leave through a `DecisionSink` interface Hive implements,
   which is the only way a decision crosses the module boundary, so it adds no
   new trust path: it is the same direction as `AuditSink` and
-  `SetWriteRefusedAuditFunc` (`src/cmd/hive/main.go:5142-5145`).
+  `SetWriteRefusedAuditFunc` (`src/cmd/hive/main.go:5167-5170`).
 - The evaluator never receives a credential and never mints. Minting stays with
   the existing `TokenScoper` seam.
 

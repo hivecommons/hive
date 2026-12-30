@@ -369,10 +369,8 @@
     .oc-clanker-agent { cursor: default; }
     .oc-clanker-owner { color: var(--muted); font-size: var(--fs-2xs); }
     .oc-clanker-count { flex-shrink: 0; margin-left: var(--sp-1); color: var(--muted); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; }
-    .oc-clanker-spark { flex: 0 1 56px; min-width: 0; height: 14px; margin-left: var(--sp-1); overflow: hidden; display: inline-flex; align-items: center; cursor: inherit; }
-    .oc-clanker-spark .hc-svg { width: 100%; height: 100%; display: block; }
-    .oc-clanker-spark .hc-line { stroke-width: 1; vector-effect: non-scaling-stroke; }
-    .oc-clanker-spark .hc-area-fill { fill-opacity: 0.35; }
+    .oc-clanker-spark { flex: 0 1 56px; min-width: 0; margin-left: var(--sp-1); }
+    .oc-clanker-spark .hc-line { stroke-width: 1; }
     .oc-clanker-group { display: flex; flex-direction: column; }
     .oc-nav-item[data-agent-nav] .oc-nav-text, .oc-clanker-agent .oc-nav-text { color: var(--text); font-weight: var(--fw-semibold); }
     .oc-clanker-agent .oc-clanker-owner { font-weight: 400; }
@@ -14060,7 +14058,14 @@ function sectionSizeMigrateLegacy() {
         }
         line += 'H' + w;
         busy += 'H' + w + 'V' + h + ' Z';
-        return hcSvgOpen(w, h, opts.ariaLabel || 'step sparkline', ' preserveAspectRatio="none"') +
+        // Unlike the widget charts, the spark sizes itself by attributes —
+        // width 100% of the row slot (which flex may shrink below w), fixed
+        // height h, viewBox w×h, stretching with preserveAspectRatio="none"
+        // — because the slot's CSS rule only budgets the flex sizing: the
+        // served shell's 1 MiB budget leaves no room for a sizing rule in
+        // sidebar.css (TestDashboardScriptRealIndexShellBudget).
+        return '<svg class="hc-svg" width="100%" height="' + h + '" viewBox="0 0 ' + w + ' ' + h +
+          '" role="img" aria-label="' + hcEsc(opts.ariaLabel || 'step sparkline') + '" preserveAspectRatio="none">' +
           (anyBusy ? '<path class="hc-area-fill" d="' + busy + '"/>' : '') +
           '<path class="hc-line" d="' + line + '"/></svg>';
       }

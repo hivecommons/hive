@@ -35,6 +35,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/dashboard/scalehist"
 )
 
 // The one-word row states. A relay's come from its dispatch record, an
@@ -471,4 +473,80 @@ func (s *Server) clankerRoster(now time.Time) ClankerRosterResponse {
 func (s *Server) handleClankerRoster(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSONStatus(w, http.StatusOK, s.clankerRoster(time.Now()))
+}
+
+// ── Scale sparklines: the roster extractor and handler ──────────────────────
+//
+// The per-group 24-hour scale series behind the "All agents" sparklines
+// (hivecommons/hive#28700) lives in pkg/dashboard/scalehist, wired into the
+// dashboard through the small extractor type below — the shape
+// shape_admission_test.go prescribes (#28368): the Server monolith itself
+// gains no field, method or file for the feature. The daemon's boot holds
+// the store (Dependencies.ClankerScaleHistory), starts the sampler loop
+// (scalehist.Run) and passes it the extractor (NewClankerScaleRoster).
+
+// clankerScaleRowBusy reports whether a roster row state counts as work. The
+// six busy words (clanker_roster.go, clanker_activity.go) are the shaded part
+// of the sparkline; idle and connecting are not work.
+func clankerScaleRowBusy(state string) bool {
+	switch state {
+	case clankerStateWorking, clankerStateReviewing, clankerStateClaiming,
+		clankerStateDelivering, clankerStateProducing, codeStateRemediating:
+		return true
+	}
+	return false
+}
+
+// clankerScaleRoster adapts the roster reads into the per-group sample the
+// scale-history series keys on: one entry per person+role group (a
+// task-driven session declares no role, so its key is the empty role),
+// carrying the live instance count and how many of them were busy.
+type clankerScaleRoster struct{ s *Server }
+
+// ScaleGroups implements scalehist.Groups over the same roster read the
+// endpoint serves, so a sparkline can never disagree with its row.
+func (r clankerScaleRoster) ScaleGroups(now time.Time) map[string]scalehist.Point {
+	if r.s == nil {
+		return nil
+	}
+	agents, taskAgents := r.s.clankerRosterBoth(now)
+	count := func(rows []FrontendClankerAgent, out map[string]scalehist.Point) {
+		for _, a := range rows {
+			key := scalehist.Key(a.Role, a.Login)
+			p := out[key]
+			p.N++
+			if clankerScaleRowBusy(a.State) {
+				p.B++
+			}
+			out[key] = p
+		}
+	}
+	out := make(map[string]scalehist.Point)
+	count(agents, out)
+	count(taskAgents, out)
+	return out
+}
+
+// NewClankerScaleRoster returns the roster extractor the daemon's sampler
+// loop counts through (scalehist.Run): the scale-history counterpart of the
+// roster read, kept narrow so Server's own shape stays flat.
+func NewClankerScaleRoster(s *Server) scalehist.Groups { return clankerScaleRoster{s} }
+
+// clankerScaleHistoryHandler serves GET /api/clankers/scale-history: the
+// per-group 24-hour scale history behind the left menu's sparklines. A
+// dashboard read behind the same authentication as the roster, never cached,
+// read-only (the series is written only by the sampler loop). The store is
+// read from the Dependencies at request time because core routes register
+// before the dependencies attach; a server built without one serves an
+// honest empty window.
+func clankerScaleHistoryHandler(roster clankerScaleRoster) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		var store *scalehist.Store
+		if roster.s != nil && roster.s.deps != nil {
+			store = roster.s.deps.ClankerScaleHistory
+		}
+		now := time.Now()
+		writeJSONStatus(w, http.StatusOK, store.Response(now, roster.ScaleGroups(now)))
+	}
 }
