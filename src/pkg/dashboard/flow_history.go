@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
-	"github.com/hivecommons/hive/pkg/dashboard/agentscale"
+	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	"github.com/hivecommons/hive/pkg/github"
 )
 
@@ -241,7 +241,7 @@ type flowHistoryOnce struct {
 	history *flowHistory
 	// agentScale is the left menu's history of how many workers each agent
 	// had. It is a day of samples kept beside the merged ledger too.
-	agentScale agentscale.Recorder
+	agentScale collect.AgentScaleRecorder
 }
 
 // flowHistory returns the server's flow history, loading it on first use:

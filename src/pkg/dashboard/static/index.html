@@ -20635,7 +20635,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // touches one only when its own chart changed.
     //
     // The history is GET /api/clankers/scale-history (pkg/dashboard/
-    // agentscale): five-minute buckets, -1 where the hive recorded nothing.
+    // collect/agent_scale.go): five-minute buckets, -1 where the hive recorded nothing.
     // The last bucket always shows the roster's live count, so the line ends
     // at the number printed beside it.
     const AGENT_SCALE_URL = '/api/clankers/scale-history';
@@ -20724,19 +20724,21 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return day(at) === day(new Date(nowMs)) ? time : day(at) + ' ' + time;
     }
 
-    // "scanner replicas over 24h: now 30 (16 busy), min 20, max 30, last
-    // change 10:48 26 to 30". A history younger than a day says since when.
+    // "scanner, last 24 hours: 30 workers now (16 busy), lowest 20, highest
+    // 30. Last change at 10:48, from 26 to 30." A history younger than a day
+    // says since when.
     function agentScaleText(name, series, live, state, nowMs) {
-      const lead = name + ' replicas over 24h: ';
-      const now = live ? 'now ' + live.n + ' (' + live.busy + ' busy)' : '';
-      if (!series) return lead + (now ? now + ', ' : '') + (state.byKey ? 'no history yet' : 'history not loaded');
+      const lead = name + ', last 24 hours: ';
+      const count = function(n) { return n + (n === 1 ? ' worker' : ' workers') + ' now'; };
+      const now = live ? count(live.n) + ' (' + live.busy + ' busy)' : '';
+      if (!series) return lead + (now ? now + '. ' : '') + (state.byKey ? 'No history yet.' : 'The history has not loaded yet.');
       const known = series.n.filter(function(v) { return v !== null; });
       const first = series.n.findIndex(function(v) { return v !== null; });
       const c = series.change;
-      return lead + (now || 'now ' + known[known.length - 1]) +
-        ', min ' + Math.min.apply(null, known) + ', max ' + Math.max.apply(null, known) +
-        (c ? ', last change ' + (c.at ? agentScaleTime(c.at, nowMs) : 'just now') + ' ' + c.from + ' to ' + c.to : ', no change') +
-        (first > 0 ? ', recorded since ' + agentScaleTime(state.start + first * state.stepSec, nowMs) : '');
+      return lead + (now || count(known[known.length - 1])) +
+        ', lowest ' + Math.min.apply(null, known) + ', highest ' + Math.max.apply(null, known) + '. ' +
+        (c ? 'Last change ' + (c.at ? 'at ' + agentScaleTime(c.at, nowMs) : 'just now') + ', from ' + c.from + ' to ' + c.to + '.' : 'No change.') +
+        (first > 0 ? ' The history starts at ' + agentScaleTime(state.start + first * state.stepSec, nowMs) + '.' : '');
     }
 
     // Fills every box under tree. An agent without a history keeps its empty

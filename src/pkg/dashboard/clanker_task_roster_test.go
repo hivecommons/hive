@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/pkg/dashboard/agentscale"
+	"github.com/hivecommons/hive/pkg/dashboard/collect"
 )
 
 // taskRelay registers a relay connection that declared no role, the way a
@@ -259,7 +259,7 @@ func TestClankerRosterFeedsTheScaleHistory(t *testing.T) {
 	now := time.Now()
 	taskRelay(s, "conn-a", "alice", "c-alice", now, now)
 	rosterRelay(s, "conn-scanner", "scanner", now)
-	s.clankerRosterBoth(now.Add(-agentscale.WarmUp))
+	s.clankerRosterBoth(now.Add(-collect.AgentScaleWarmUp))
 	s.clankerRosterBoth(now)
 
 	_, pattern := s.mux.Handler(httptest.NewRequest(http.MethodGet, "/api/clankers/scale-history", nil))

@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hivecommons/hive/pkg/dashboard/agentscale"
+	"github.com/hivecommons/hive/pkg/dashboard/collect"
 )
 
 // ClankerTaskDrivenRole is the name RoleBreakdown counts role-less
@@ -155,12 +155,12 @@ func (s *Server) clankerRosterBoth(now time.Time) (agents, taskAgents []Frontend
 
 // agentScaleRows is the live roster as the scale history samples it. A worker
 // is busy unless it is idle or still connecting.
-func agentScaleRows(lists ...[]FrontendClankerAgent) []agentscale.Row {
-	var rows []agentscale.Row
+func agentScaleRows(lists ...[]FrontendClankerAgent) []collect.AgentScaleRow {
+	var rows []collect.AgentScaleRow
 	for _, list := range lists {
 		for _, a := range list {
 			busy := a.State != "" && a.State != clankerStateIdle && a.State != clankerStateConnecting
-			rows = append(rows, agentscale.Row{Role: a.Role, Login: a.Login, Busy: busy})
+			rows = append(rows, collect.AgentScaleRow{Role: a.Role, Login: a.Login, Busy: busy})
 		}
 	}
 	return rows

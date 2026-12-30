@@ -168,28 +168,28 @@ test('the last bucket is the live count, and the words say what the chart shows'
   const live = { name: 'scanner', n: 30, busy: 16 };
   const entry = { n: [20, 26, 30, 30], busy: [5, 6, 7, 8], change: { at: at('10:48'), from: 26, to: 30 } };
   assert.equal(text('scanner', series(entry, live), live, state, NOW),
-    'scanner replicas over 24h: now 30 (16 busy), min 20, max 30, last change 10:48 26 to 30');
+    'scanner, last 24 hours: 30 workers now (16 busy), lowest 20, highest 30. Last change at 10:48, from 26 to 30.');
   assert.equal(series(entry, live).busy[3], 16);
   assert.equal(entry.busy[3], 8, 'the answer itself is not changed');
 
   // The menu sees a change before the history does.
   const fewer = { name: 'scanner', n: 12, busy: 0 };
-  assert.match(text('scanner', series(entry, fewer), fewer, state, NOW), /now 12 \(0 busy\), min 12, max 30, last change just now 30 to 12$/);
+  assert.match(text('scanner', series(entry, fewer), fewer, state, NOW), /12 workers now \(0 busy\), lowest 12, highest 30\. Last change just now, from 30 to 12\.$/);
   // After a restart the last bucket has no reading: nothing changed that anyone saw.
   const gap = Object.assign({}, entry, { n: [20, 26, 30, -1] });
-  assert.match(text('scanner', series(gap, fewer), fewer, state, NOW), /last change 10:48 26 to 30$/);
+  assert.match(text('scanner', series(gap, fewer), fewer, state, NOW), /Last change at 10:48, from 26 to 30\.$/);
 
   const young = { n: [-1, -1, 1, 1], busy: [-1, -1, 0, 0] };
   const single = { name: 'quality', n: 1, busy: 0 };
   assert.equal(text('quality', series(young, single), single, state, NOW),
-    'quality replicas over 24h: now 1 (0 busy), min 1, max 1, no change, recorded since 11:50');
+    'quality, last 24 hours: 1 worker now (0 busy), lowest 1, highest 1. No change. The history starts at 11:50.');
   const yesterday = Object.assign({}, entry, { change: { at: at('13:00') - 86400, from: 1, to: 2 } });
-  assert.match(text('scanner', series(yesterday, live), live, state, NOW), /last change 12-29 13:00 1 to 2/);
+  assert.match(text('scanner', series(yesterday, live), live, state, NOW), /Last change at 12-29 13:00, from 1 to 2\./);
 
   assert.equal(series(undefined, single), null);
   assert.equal(series({ n: [-1, -1], busy: [-1, -1] }, single), null);
-  assert.match(text('quality', null, single, state, NOW), /now 1 \(0 busy\), no history yet$/);
-  assert.match(text('quality', null, single, { byKey: null }, NOW), /history not loaded$/);
+  assert.match(text('quality', null, single, state, NOW), /1 worker now \(0 busy\)\. No history yet\.$/);
+  assert.match(text('quality', null, single, { byKey: null }, NOW), /The history has not loaded yet\.$/);
 });
 
 test('a new history repaints the charts and leaves every row, open or closed, alone', async () => {
@@ -205,7 +205,7 @@ test('a new history repaints the charts and leaves every row, open or closed, al
   assert.match(open.src, /scanner <span class="oc-clanker-owner">@Alice<\/span><\/span><span class="oc-scale-spark" data-agent-scale="scanner:alice"><\/span><\/span><span class="oc-clanker-count">×3<\/span>/);
   const box = p.box('scanner:alice');
   assert.equal(box.innerHTML, '', 'before the first answer the box is empty');
-  assert.match(box.attrs.title, /now 3 \(2 busy\), history not loaded/);
+  assert.match(box.attrs.title, /3 workers now \(2 busy\)\. The history has not loaded yet/);
   assert.equal(box.vars['--oc-scale-name'], '5.6ch', 'the room the name needs, which decides when the chart goes');
 
   p.answer = history([
@@ -216,7 +216,7 @@ test('a new history repaints the charts and leaves every row, open or closed, al
   assert.deepEqual(p.fetches, ['/api/clankers/scale-history']);
   assert.equal(line(box.innerHTML), 'M0 9H36V5H54V1H72');
   assert.equal(box.attrs['aria-label'], box.attrs.title);
-  assert.match(p.box(':alice').attrs.title, /^task replicas/, 'a session without a role has its own history');
+  assert.match(p.box(':alice').attrs.title, /^task, last 24 hours: /, 'a session without a role has its own history');
   assert.equal(p.box('quality:alice').innerHTML, '', 'an agent without a history keeps an empty box');
 
   // The same answer again touches nothing, not even the chart.
@@ -234,7 +234,7 @@ test('a new history repaints the charts and leaves every row, open or closed, al
   // A menu render whose row did change draws the chart in the same pass.
   p.win._lastClankerAgents = workers('scanner', 4, 4);
   p.api.render();
-  assert.match(p.box('scanner:alice').attrs.title, /now 4 \(4 busy\), min 1, max 4, last change just now 3 to 4/);
+  assert.match(p.box('scanner:alice').attrs.title, /4 workers now \(4 busy\), lowest 1, highest 4\. Last change just now, from 3 to 4/);
   assert.match(p.tree.all().map(el => el.src).join(''), /aria-expanded="true"[^>]*aria-controls="oc-clanker-instances-scanner-Alice"/);
 });
 
