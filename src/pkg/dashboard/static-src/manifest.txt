@@ -42,7 +42,6 @@ css/meeting-drafts.css
 css/calendar.css
 css/meeting-attendee.css
 css/customers.css
-css/hive-news.css
 css/graphcanvas.css
 css/email-in.css
 css/sections-collapse.css

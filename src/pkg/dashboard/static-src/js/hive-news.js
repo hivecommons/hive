@@ -10,11 +10,26 @@
     const HIVE_NEWS_STATES = Object.freeze({ merged: 'finished', open: 'being worked on', reported: 'reported' });
     // shown is the date on the page; follow is true while it is the newest.
     var _hiveNews = { archive: [], shown: '', follow: true, seq: 0, nextAt: '' };
+    // The stylesheet is a served file of its own, like the Flow panel's
+    // (#28792): the 1 MiB initial-HTML budget (#23619) has no room for a
+    // section's CSS inline, so the sheet is added when the news first loads.
+    const HIVE_NEWS_STYLE = '/hive-news.css';
+    var _hiveNewsStyleAsked = false;
+    function hiveNewsStyle() {
+      if (_hiveNewsStyleAsked) return;
+      _hiveNewsStyleAsked = true;
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = HIVE_NEWS_STYLE;
+      document.head.appendChild(link);
+    }
 
     function hiveNewsPlural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
     // Noon, so that no time zone turns the edition's date into the day before.
+    // Dates go through the shared dashboard timezone helper so an edition
+    // follows the display timezone the reader picked, like every other date.
     function hiveNewsDate(date, options) {
-      return new Date(date + 'T12:00:00').toLocaleDateString(undefined, options || { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+      return formatDashboardDateTime(date + 'T12:00:00', options || { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
     }
     function hiveNewsShortRepo(repo) { return String(repo || '').split('/').pop(); }
     function hiveNewsHref(url) { return /^https?:\/\//i.test(String(url || '')) ? String(url) : ''; }
@@ -162,6 +177,7 @@
 
     // The newest edition. A reader who opened a past day keeps it.
     async function hiveNewsLoad() {
+      hiveNewsStyle();
       const seq = _hiveNews.seq;
       let body;
       try { body = await hiveNewsFetch('/api/news'); } catch (err) {

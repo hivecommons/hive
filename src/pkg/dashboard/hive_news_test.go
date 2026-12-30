@@ -168,7 +168,10 @@ let draws = 0;
 const host = { _h: '', get innerHTML() { return this._h; }, set innerHTML(v) { this._h = v; draws++; } };
 els['hive-news'] = host; els['hive-news-section'] = { hidden: false };
 const nav = { hidden: false };
-global.document = { getElementById: id => els[id] || null, querySelector: () => nav };
+// hiveNewsStyle adds /hive-news.css through createElement/head; the stub
+// records the ask so the test can pin that the sheet is requested once.
+const made = [];
+global.document = { getElementById: id => els[id] || null, querySelector: () => nav, createElement: () => ({ set rel(v) { this._r = v; }, set href(v) { this._h = v; } }), head: { appendChild: n => made.push(n) } };
 global.formatDashboardDateTime = v => String(v);
 global.refreshSectionCardShell = () => {}; global.showToast = m => { throw new Error(m); };
 const summaries = {}; global.setSectionSummary = (id, t) => { summaries[id] = t; };
@@ -184,6 +187,8 @@ global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { e
 `+block+`
 (async () => {
   await hiveNewsLoad();
+  assert.equal(made.length, 1, 'the news stylesheet is asked for once');
+  assert.equal(made[0]._h, '/hive-news.css', 'the stylesheet is the served hive-news sheet');
   const out = host.innerHTML;
   assert.ok(out.includes('Generated from 9 items at c'), 'the edition says what it was made from');
   assert.ok(out.includes('s0 &lt;b&gt;') && !out.includes('<b>'), 'text is escaped');
