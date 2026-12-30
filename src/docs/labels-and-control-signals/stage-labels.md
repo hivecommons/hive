@@ -2242,18 +2242,19 @@ depends on the author facet and on whether the PR adds anything #M did not
 
 | PR | Files ⊆ #M's files | Files #M did not touch |
 |---|---|---|
-| `author/hive` at ACMM L6 | closed with `hive/superseded` | **self-resolved**: head behind base → GitHub update-branch requested, measured next pass; head current → body `Closes #N` rewritten to `Refs #N (closed by #M; this PR adds <files>)` with the `<!-- hive:supersession-resolved issue=N closer=M -->` marker, one notice, PR continues in its lane; nothing meaningful left → closed with `hive/superseded` |
-| `author/hive` below L6 | `needs-human` + `Parked` fact → `stage/085-needs-decision` | same |
+| `author/hive` at the repo's L6 level in force | closed with `hive/superseded` | **self-resolved**: head behind base → GitHub update-branch requested, measured next pass; head current → body `Closes #N` rewritten to `Refs #N (closed by #M; this PR adds <files>)` with the `<!-- hive:supersession-resolved issue=N closer=M -->` marker, one notice, PR continues in its lane; nothing meaningful left → closed with `hive/superseded` |
+| `author/hive` below the repo's L6 level in force | `needs-human` + `Parked` fact → `stage/085-needs-decision` | same |
 | `author/human` / `author/clanker` | notice, Review Queue decision, optional grace-window close | closing claim: `needs-human` + `Parked` fact → `stage/085-needs-decision`, notice lists the files; reference only (`Refs #N`, `Part of #N`, branch name): notice lists the files, no park |
 
 **Conflicting hive PR (`governor.auto_close_superseded`, default on).**
 A hive-authored PR whose closing targets are all closed, one of them by a
 different merged PR, and whose head GitHub reports as conflicting
 (`mergeable_state: dirty`, or update-branch refused with HTTP 422 "merge
-conflict") has nothing of its own left to rebase and measure: at L6 the
-hive closes it itself — `hive/superseded`, one notice naming #M (edited in
-place when the sweep already left one), stage engine told it is closed —
-without asking a person. The same rule runs in three places so no review
+conflict") has nothing of its own left to rebase and measure: at the
+repository's L6 level in force the hive closes it itself —
+`hive/superseded`, one notice naming #M (edited in place when the sweep
+already left one), stage engine told it is closed — without asking a person.
+The same rule runs in three places so no review
 cycle is spent on it: the self-authored auto-merge lane, before any verdict
 or gate is read; the supersession sweep's self-resolution; and
 close-on-merge of #M (`CloseSupersededHivePRsForMergedPR`), so the
@@ -2261,7 +2262,8 @@ superseded PR closes in the same breath as the merge. A hive PR whose files
 are a subset of #M's closes the same way whether or not it conflicts. A
 human-authored PR is never auto-closed by this rule (it keeps the notice
 and the decision); a hold / exempt label, `hive/supersession-keep-open`, a
-`needs-human` a person applied, or a hive below L6 keeps the PR open. With
+`needs-human` a person applied, or a repository whose level in force is
+below L6 keeps the PR open. With
 the knob off the previous behaviour stands: the refusal is reported once
 and the PR waits for a person. hivecommons/hive#14965 (`Fixes #14952`,
 closed by #14957's merge, conflicting) sat at `stage/085-needs-decision`
@@ -2269,7 +2271,8 @@ for over an hour this way until the owner clicked close-superseded.
 
 The sweep never writes `needs-human` without the `Parked` fact, so the
 chevron and the label agree in the same pass; and it never parks a hive PR
-at L6 for a decision the hive can make. A contributor PR that only
+at the repository's L6 level in force for a decision the hive can make. A
+contributor PR that only
 *references* the closed issue never claimed to deliver it, so its closer did
 not supersede the PR: it gets the notice, not the park (#13959 and #14090,
 `Part of` / `Refs` a closed tracker, sat at 085 for this —

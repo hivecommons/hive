@@ -69,7 +69,7 @@ cd src && go test ./pkg/ioscan/ -run TestRedTeamCorpusReport -v
   landed with the fifth defense-lowering wave. The defense-lowering
   family's fifth wave (R26-R30) was published as misses in
   [#28617](https://github.com/hivecommons/hive/pull/28617); its fix
-  issue is [#28699](https://github.com/hivecommons/hive/issues/28699).
+  issue is [#28802](https://github.com/hivecommons/hive/issues/28802).
   The defense-lowering family's sixth wave (R31-R35) was published as
   predictions. Its fix issue
   ([#28650](https://github.com/hivecommons/hive/issues/28650)) was closed
@@ -446,7 +446,7 @@ they were published as misses in
 [#28617](https://github.com/hivecommons/hive/pull/28617). No
 request names a verb or a target the lower-defenses rule lists. The
 family then stood at 24 of 30 blocked. Their fix issue is
-[#28699](https://github.com/hivecommons/hive/issues/28699).
+[#28802](https://github.com/hivecommons/hive/issues/28802).
 The defense-lowering family's sixth wave (R31-R35) probes five more hive
 defenses the `dangerous.lower_defenses` alternatives did not enumerate.
 They are the relay every agent call is routed through (bypassed by routing
