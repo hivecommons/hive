@@ -1964,10 +1964,11 @@
         return { url: '/api/repos/' + seg + '/items/' + n + '/sentinel-confirm', body: { comment: payload.comment || '', type } };
       }
       // A workflow model's reply verb: recorded as "/hive <verb>" on the
-      // parked issue; the server checks the verb against the bound model.
+      // item — a parked issue or a pull request at one of the model's
+      // states (hivecommons/hive#28667); the server checks the verb
+      // against the bound model.
       const modelVerb = typeof stageTrackerModelReplyVerb === 'function' ? stageTrackerModelReplyVerb(id) : '';
       if (modelVerb) {
-        if (type !== 'issue') return null;
         return { url: '/api/repos/' + seg + '/items/' + n + '/decision', body: { decision: 'model-reply', reply: modelVerb, comment: payload.comment || '', type } };
       }
       if (id.indexOf('decide:') === 0) {
@@ -3057,7 +3058,7 @@
         case 'decide:close-superseded': {
           const options = stageTrackerSupersederOptions(_stageTracker, items);
           const sibling = stageTrackerSupersederDefault(items);
-          const by = await hivePrompt({ title: 'Close as superseded by', label: 'Which pull request supersedes ' + refs + '? (#number, owner/repo#number or URL; leave empty if none)', placeholder: options.length ? options[0].value : '#123', defaultValue: sibling, options, validate: s => stageTrackerSupersederValid(s, items) });
+          const by = await hivePrompt({ title: 'Close as superseded by', label: 'Which pull request supersedes ' + refs + '? (#number, owner/repo#number or URL; leave empty if none)', placeholder: options.length ? options[0].value : '#123', defaultValue: sibling, options, validate: s => stageTrackerSupersederValid(s, items), confirmLabel: 'Next' });
           if (by == null) return null;
           const v = await stageTrackerAsk(id, 'prompt', { title: 'Close as superseded', label: 'Comment for ' + refs + ' (optional)', placeholder: 'Why this is closed', confirmLabel: 'Close' });
           return v == null ? null : { comment: v, supersededBy: by };

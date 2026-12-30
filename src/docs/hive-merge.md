@@ -29,7 +29,9 @@ check and a `CanMerge` ACMM gate (`AuthorizeMerge`) that a direct merge would
 need — an agent whose mode allows opening PRs but not merging them still
 cannot merge through this path.
 
-Auto-merge is effective only at L6. Below L6, stored per-repo values resolve
+Auto-merge is effective only at the L6 level in force for the repository: the
+hive's level, which a `project.repo_policies[].acmm_level` override can only
+lower (#28676). Below that level, stored per-repo values resolve
 to off; at L6, `project.repo_policies[].auto_merge: false` is also enforced
 here. A repo with that switch off may still receive Hive-opened PRs, but the
 relay refuses to merge them and reports that auto-merge is disabled for the
@@ -702,13 +704,16 @@ unchanged: it still refuses such a pull request.
 
 ### One human step at L5: approve and unhold
 
-At ACMM L5 an agent PR carries the level `hold`, and Hive cannot merge its own
-PRs below L6, so a person normally removes `hold` and then separately merges or
-queues the PR. `auto_merge.queue_on_approve_and_unhold` is a per-repo opt-in
+When the repository's level in force is ACMM L5, an agent PR carries the
+level `hold`, and Hive cannot merge its own PRs below L6, so a person normally
+removes `hold` and then separately merges or queues the PR.
+`auto_merge.queue_on_approve_and_unhold` is a per-repo opt-in
 (empty by default, so nothing changes until a repo is listed) that turns those
 two steps into one (RFC #13617 Proposal 2, #13629).
 
-For a listed repo, on a hive running at exactly L5, the queued sweep queues an
+For a listed repo whose level in force is exactly L5 — a hive running at L5,
+or a repository held at L5 on a higher-level hive through
+`project.repo_policies[].acmm_level` (#28676) — the queued sweep queues an
 open agent PR when **one trusted merger** (a `merger` or `owner` in
 `dashboard.authorized_users`) has both:
 
@@ -3006,11 +3011,18 @@ pull requests, why not, and its batch size.
   serves ...`. `GET /api/config/governor` carries the same as
   `auto_merge.train_pull_request_live` (`state`, `text`).
 - **The Activity Monitor's merge train header** always names the mode:
-  `Merge queue · 7 PRs waiting to merge · 3 of 6 refreshing · 2 trains (2, 2)`
-  above the base's line, `Merge train · one at a time · 3 PRs · front #7` above
-  one train of pull requests that share files, or `Merge train · tested
-  together on a temporary branch · batch of 2 · testing #7 + #8` with a
-  **combined CI run** link to the train pull request, or, on a served base
+  `Merge queue · 7 PRs waiting to merge · 3 of 6 refreshing · 2 groups share
+  files (2, 2)` above the base's line with trains off — the groups are pull
+  requests that share files and merge one after another, and no combined
+  branch exists — or `2 trains (2, 2)` with them on
+  (hivecommons/hive#28786); `Merge queue · one at a time · 3 PRs · front #7`
+  above one group of pull requests that share files with trains off, or
+  `Merge train · one at a time · 3 PRs · front #7` with them on;
+  `Merge train · tested together on a temporary branch · batch of 2 · testing
+  #7 + #8` with a **combined CI run** link to the train pull request, which
+  is also drawn as a row of its own under the header, `Combined change
+  request #90 · testing #7 + #8`, so it can be found
+  (hivecommons/hive#28786); or, on a served base
   with no batch open, `Merge train · tested together on a temporary branch ·
   no batch under test now · 3 PRs · front #7`.
   The header ends in a small sparkline of the train's length over the last
@@ -3045,14 +3057,16 @@ pull requests, why not, and its batch size.
   their sizes. A train is a group of pull requests that share files, directly
   or through another member, and so merge one after another. A pull request that
   shares no file is in no train. The hover lists the shared files under each
-  train and then the pull requests in none; `merge_train_modes[].waiting` in
+  group — a train, with merge trains on — and then the pull requests in
+  none (hivecommons/hive#28786); `merge_train_modes[].waiting` in
   `GET /api/stage-tracker` carries the same (`prs`, `refreshing`, `slots`,
   `trains`, `alone`, `unread`).
 - **The header's pill is a button.** Hover, keyboard focus or a tap opens one
   popover: the length summary on top, then "Files changed by more than one
-  PR in this train (N)" with one file per line, its full path and the pull
-  requests that change it, "and N more" past 30, or "No file is changed by
-  more than one PR in this train." The popover is fixed to the viewport, so
+  PR in this group (N)" with trains off or "… in this train (N)" with them
+  on, with one file per line, its full path and the pull requests that
+  change it, "and N more" past 30, or "These pull requests share no files."
+  (hivecommons/hive#28786). The popover is fixed to the viewport, so
   it moves nothing on the page; its list scrolls inside it; Escape, a scroll
   of the page, a resize or a press away closes it. Before this, the page
   showed how many files a train's pull requests share and never which: the

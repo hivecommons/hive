@@ -7,7 +7,7 @@ import (
 )
 
 // TestPlainWordsHumanMergesNoMergeQueuePromise: an approval on a PR whose
-// repo's auto-merge is off (the repo's setting, or a hive below ACMM L6)
+// repo's auto-merge is off (the repo's setting, or the repo's level in force below ACMM L6)
 // must not promise a merge-queue merge or a deadline — a person merges it,
 // and the hive has nothing left to wait for. With auto-merge on the
 // wording is unchanged.
@@ -23,7 +23,7 @@ func TestPlainWordsHumanMergesNoMergeQueuePromise(t *testing.T) {
 	}
 	for _, want := range []string{
 		"**Hive decided:** Approved for merge.",
-		"**What happens next:** A person merges this PR — auto-merge is off for this repo (its auto-merge setting, or the hive is below ACMM L6), so the hive will not merge it and has nothing left to do here.",
+		"**What happens next:** A person merges this PR — auto-merge is off for this repo (its auto-merge setting, or the repo's level in force is below ACMM L6), so the hive will not merge it and has nothing left to do here.",
 		"Merge it by hand on GitHub (or Merge now, for a maintainer) once its checks are green; approving again does not help.",
 	} {
 		if !strings.Contains(off, want) {

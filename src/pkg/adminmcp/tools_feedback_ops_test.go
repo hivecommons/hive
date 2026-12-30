@@ -12,6 +12,7 @@ func TestFeedbackReportOpPreviewBuildsFormRequest(t *testing.T) {
 		"title":       "Dashboard widget crashes",
 		"description": "The widget crashes when clicked.",
 		"type":        "bug",
+		"diagnostics": map[string]any{"version": "1.2.3", "include_project_repos": false},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -26,17 +27,19 @@ func TestFeedbackReportOpPreviewBuildsFormRequest(t *testing.T) {
 	if body["title"] != "Dashboard widget crashes" || body["request_type"] != "bug" || body["target_repo"] != "hive" {
 		t.Fatalf("body = %+v", body)
 	}
-	if body["include_diagnostics"] != true || body["collect_diagnostics"] != true {
+	if _, has := body["collect_diagnostics"]; has || body["include_diagnostics"] != true {
 		t.Fatalf("body = %+v", body)
 	}
-	diag, _ := body["diagnostics"].(map[string]any)
-	if diag == nil || diag["include_project_repos"] != false {
-		t.Fatalf("diagnostics = %+v", diag)
+	// The preview shows the same values the request sends.
+	for name, holder := range map[string]map[string]any{"body": body, "details": preview.Details} {
+		if diag, _ := holder["diagnostics"].(map[string]any); diag["version"] != "1.2.3" {
+			t.Fatalf("%s diagnostics = %+v", name, holder["diagnostics"])
+		}
 	}
 	// The preview must tell the caller the hive never creates the issue and
-	// name the hive-side diagnostics it will include.
+	// adds no diagnostics of its own.
 	joined := strings.Join(preview.Effects, "\n")
-	if !strings.Contains(joined, "the hive never creates the issue") || !strings.Contains(joined, "agents with backend, model and state") {
+	if !strings.Contains(joined, "the hive never creates the issue") || !strings.Contains(joined, "The hive adds no others.") {
 		t.Fatalf("effects = %+v", preview.Effects)
 	}
 	if _, ok := preview.Details["diagnostics_fields"]; !ok {
@@ -49,12 +52,12 @@ func TestFeedbackReportOpPreviewBuildsFormRequest(t *testing.T) {
 
 func TestFeedbackReportOpPreviewVariants(t *testing.T) {
 	preview, err := (feedbackReportOp{}).Preview(context.Background(), map[string]any{
-		"title":                 "Docs search box",
-		"description":           "Add a search box.",
-		"type":                  "feature",
-		"target":                "docs",
-		"include_diagnostics":   false,
-		"include_project_repos": true,
+		"title":               "Docs search box",
+		"description":         "Add a search box.",
+		"type":                "feature",
+		"target":              "docs",
+		"include_diagnostics": false,
+		"diagnostics":         map[string]any{"version": "1.2.3"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -87,6 +90,12 @@ func TestFeedbackReportOpRefusesBadArgs(t *testing.T) {
 		{"title": "t", "description": "d", "type": "complaint"},
 		{"title": "t", "description": "d", "type": "bug", "target": "hub"},
 		{"title": "t", "description": "d", "type": "bug", "screenshots": []any{}},
+		{"title": "t", "description": "d", "type": "bug", "include_diagnostics": true},
+		{"title": "t", "description": "d", "type": "bug", "include_diagnostics": "false", "diagnostics": map[string]any{"version": "1"}},
+		{"title": "t", "description": "d", "type": "bug", "diagnostics": map[string]any{}},
+		{"title": "t", "description": "d", "type": "bug", "diagnostics": map[string]any{"include_project_repos": true}},
+		{"title": "t", "description": "d", "type": "bug", "diagnostics": "yes"},
+		{"title": "t", "description": "d", "type": "bug", "diagnostics": map[string]any{"browser_user_agent": "invented"}},
 	} {
 		if _, err := (feedbackReportOp{}).Preview(context.Background(), args); err == nil {
 			t.Errorf("%v was accepted", args)
@@ -114,7 +123,27 @@ func TestFeedbackReportOpPreviewAndConfirmThroughHandler(t *testing.T) {
 	if len(p.requests) != 1 || p.requests[0].Method != http.MethodPost || p.requests[0].Path != "/api/feedback/report" {
 		t.Fatalf("requests = %+v", p.requests)
 	}
-	if got := compactJSON(p.requests[0].Body); !strings.Contains(got, `"collect_diagnostics":true`) || !strings.Contains(got, `"request_type":"feature"`) {
+	if got := compactJSON(p.requests[0].Body); !strings.Contains(got, `"include_diagnostics":false`) || !strings.Contains(got, `"request_type":"feature"`) {
 		t.Fatalf("confirmed body = %s", got)
+	}
+}
+
+func TestFeedbackPrepareBody(t *testing.T) {
+	body, err := FeedbackPrepareBody(map[string]any{"title": "t", "description": "d", "type": "bug"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body["request_type"] != "bug" || body["target_repo"] != "hive" || body["include_diagnostics"] != true || body["include_project_repos"] != false {
+		t.Fatalf("body = %+v", body)
+	}
+	for _, args := range []map[string]any{
+		{"description": "d", "type": "bug"},
+		{"title": "t", "description": "d", "type": "bug", "include_diagnostics": "no"},
+		{"title": "t", "description": "d", "type": "bug", "include_project_repos": 1},
+		{"title": "t", "description": "d", "type": "bug", "diagnostics": map[string]any{}},
+	} {
+		if _, err := FeedbackPrepareBody(args); err == nil {
+			t.Errorf("%v was accepted", args)
+		}
 	}
 }

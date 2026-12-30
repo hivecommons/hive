@@ -638,7 +638,7 @@
     }
 
     const NOUS_CAMPAIGN_ACTION_CONFIRM = {
-      archive: 'Archive this experiment? It stops observing and its results become read-only under Previous experiments.',
+      archive: { title: 'Archive this experiment?', message: 'It stops running. You can still read its results under Previous experiments.', confirmLabel: 'Archive', danger: false },
     };
 
     async function nousCampaignAction(id, action) {
@@ -1136,7 +1136,7 @@
 
     async function nousReject() {
       if (!experimentLabEnabled()) return;
-      if (!(await hiveConfirm('Reject this experiment proposal?'))) return;
+      if (!(await hiveConfirm({ title: 'Reject this experiment?', message: 'Hive records that you turned it down.', confirmLabel: 'Reject', danger: true }))) return;
       try {
         const r = await fetch('/api/nous/abort', { method: 'POST', headers: _inceptionAuthHeaders() });
         if (!r.ok) { showToast('Reject failed: ' + (await nousErrorFrom(r, 'request rejected')), 'error'); return; }
@@ -1147,7 +1147,7 @@
 
     async function nousAbort() {
       if (!experimentLabEnabled()) return;
-      if (!(await hiveConfirm('Abort the active experiment? Its proposed repo change will be withdrawn.'))) return;
+      if (!(await hiveConfirm({ title: 'Stop the running experiment?', message: 'Hive records that you stopped it.', confirmLabel: 'Stop experiment', danger: true }))) return;
       try {
         const r = await fetch('/api/nous/abort', { method: 'POST', headers: _inceptionAuthHeaders() });
         if (!r.ok) { showToast('Abort failed: ' + (await nousErrorFrom(r, 'request rejected')), 'error'); return; }
@@ -1329,7 +1329,7 @@
           h += '<div class="nous-config-principle-row">';
           h += `<span class="conf">${conf}%</span>`;
           h += `<span class="text">${escapeHtml(p.text || p.id)}</span>`;
-          h += `<button class="del-btn" data-action="deleteNousPrinciple" data-arg0="${escapeHtml(p.id)}" title="Invalidate this principle">✕</button>`;
+          h += `<button class="del-btn" data-action="deleteNousPrinciple" data-arg0="${escapeHtml(p.id)}" title="Remove this lesson">✕</button>`;
           h += '</div>';
         }
         h += '</div>';
@@ -1467,7 +1467,7 @@
 
     async function deleteNousPrinciple(id) {
       if (!experimentLabEnabled()) return;
-      if (!(await hiveConfirm('Invalidate this principle? It will be removed from the store.'))) return;
+      if (!(await hiveConfirm({ title: 'Remove this lesson?', message: 'Agents stop using it. You cannot undo this.', confirmLabel: 'Remove lesson', danger: true }))) return;
       try {
         const r = await fetch('/api/nous/principles/' + encodeURIComponent(id), { method: 'DELETE' });
         const j = await r.json();
