@@ -107,7 +107,10 @@ func (s *Server) lastFinishedTurnView(role string) *roleTurnView {
 		return view
 	}
 	for _, rel := range s.clankerLaneClaims().Releases() {
-		if normalizeAgentRole(rel.Role) == role && clankerCadenceTurnIs(rel.Repo, rel.Number) && !rel.At.Before(rec.StartedAt) {
+		// The release that ended this turn: a later one belongs to a turn
+		// after it, whose worker may have vanished without finishing it.
+		if normalizeAgentRole(rel.Role) == role && clankerCadenceTurnIs(rel.Repo, rel.Number) &&
+			!rel.At.Before(rec.StartedAt) && !rel.At.After(rec.FinishedAt) {
 			view.Reason = strings.TrimSpace(rel.Reason)
 		}
 	}

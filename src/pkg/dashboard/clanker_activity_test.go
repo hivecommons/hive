@@ -155,6 +155,20 @@ func TestCadenceLaneTurnReadsAsATurnAndKeepsItsReason(t *testing.T) {
 	if done == nil || done.Status != "no_work_needed" || done.Reason != "every direction is covered" {
 		t.Fatalf("last finished turn = %+v, want the outcome and the reason", done)
 	}
+	// The next turn's worker vanishes: its release is not this turn's reason.
+	claims := s.clankerLaneClaims()
+	claims.mu.Lock()
+	unlockLedger := claims.lockLedgerLocked()
+	claims.recordReleaseLocked(clankerLaneReleaseRecord{Role: "strategist", Repo: clankerCadenceTurnRepo, Number: clankerCadenceTurnNumber,
+		Reason: clankerLaneReleaseHolderAbsent, At: time.Now().Add(time.Minute)})
+	claims.persistLocked()
+	if unlockLedger != nil {
+		unlockLedger()
+	}
+	claims.mu.Unlock()
+	if done := s.lastFinishedTurnView("strategist"); done == nil || done.Reason != "every direction is covered" {
+		t.Fatalf("last finished turn = %+v, want its own reason, not a later release's", done)
+	}
 	if s.lastFinishedTurnView("quality") != nil {
 		t.Fatal("a role with no finished turn has one")
 	}
