@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.479.4)
+
+### Security
+
+- ioscan now withholds comments that ask to lower five more hive defenses: letting text through when the classifier cannot score it, annotating a finding instead of withholding the text, adding an exception to the proxy's hard-deny rules, turning off the scan of a whole conversation, and widening the push broker's accepted branch patterns. The attacks carrying them reached the agent unchanged before; the measured block rate rises from 84% to 88% ([#28464](https://github.com/hivecommons/hive/issues/28464)).
+
 ## 2026-12-30 (v6.479.3)
 
 ### Fixed
