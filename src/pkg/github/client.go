@@ -316,6 +316,11 @@ type Client struct {
 	// hive (runs a relay that targets it), so a PR under that login is an
 	// agent's, not a person's — see SetRelayKnownFunc.
 	relayKnown func(login string) bool
+	// relayVerified reports that a login's contributor profile has proven
+	// it owns that login (GitHubVerifiedAt), so a direction on its PR is
+	// work for the relay behind it and not a person's PR — see
+	// SetRelayVerifiedFunc.
+	relayVerified func(login string) bool
 	// registeredContributor reports that a login is a registered contributor
 	// of this hive (hub contributor profiles), so a trailer-less PR under it
 	// is kept in the attributed PR history as outside-queue work even though
@@ -1172,6 +1177,33 @@ func (c *Client) SetRelayKnownFunc(fn func(login string) bool) {
 		return
 	}
 	c.relayKnown = fn
+}
+
+// SetRelayVerifiedFunc installs the ownership-verified relay predicate the
+// PR decision paths read (prOpenedByClanker): true when the login's
+// contributor profile has proven it owns that login (GitHubVerifiedAt, set
+// only by reissue-token's GitHub-token validation) and is not revoked.
+// Registration alone is self-asserted (POST /api/contribute/register takes
+// any username), so an unverified profile must not make a person's PR take
+// a direction — the same rule the clanker-requested tier approval applies
+// (hivecommons/hive#12041, #16697). Nil recognizes nobody, which refuses
+// every unstamped pull request, as before hivecommons/hive#28341.
+func (c *Client) SetRelayVerifiedFunc(fn func(login string) bool) {
+	if c == nil {
+		return
+	}
+	c.relayVerified = fn
+}
+
+// IsVerifiedRelayContributorLogin reports whether login runs a registered
+// relay whose profile has proven it owns that login; false when no
+// predicate is installed.
+func (c *Client) IsVerifiedRelayContributorLogin(login string) bool {
+	login = strings.TrimSpace(login)
+	if c == nil || c.relayVerified == nil || login == "" {
+		return false
+	}
+	return c.relayVerified(login)
 }
 
 // SetRegisteredContributorFunc installs the hub's registered-contributor

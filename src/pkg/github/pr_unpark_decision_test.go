@@ -323,6 +323,81 @@ func TestSweepIssueUnparkCommandsReconcilesAnsweredDecisionAfterRestart(t *testi
 	})
 }
 
+// The restart reconcile must rebuild a direction recorded on a clanker's PR
+// the hive did not adopt, not only one on the hive's own or an adopted PR:
+// the live path answers those with the marker-carrying contributor reply
+// (renderPRDecisionToContributorHiveReply), so a reconcile that still
+// required self-authorship or an adoption would leave the command answered,
+// the park labels lifted, and the maintainer's instruction lost — the record
+// that routes the fix to the contributor's hive never rebuilt
+// (hivecommons/hive#28343's review). The re-record keeps the ToContributor
+// semantics: the stage fact carries neither self-authorship nor an adoption.
+func TestSweepIssueUnparkCommandsReconcilesAnsweredDecisionOnClankerPR(t *testing.T) {
+	const number = 15159
+	const body = "/hive decision make CI green"
+	replyFor := func(author string) unparkWireComment {
+		return unparkWireComment{ID: 9001, Body: unparkReplyMarkerPrefix + "4343 -->\n" + renderPRDecisionToContributorHiveReply("maintainer", liveDecisionHead, author, "make CI green"), User: wireUser{Login: "hive[bot]"}, CreatedAt: unparkNow(), UpdatedAt: unparkNow()}
+	}
+	for _, tc := range []struct {
+		name     string
+		author   string
+		labels   []string
+		verified func(login string) bool
+		want     bool
+	}{
+		{"stamped author/clanker", "clankerdev", []string{PRNeedsDecisionStageLabel, "author/clanker"}, nil, true},
+		{"a registry login that proved it owns the account", "relayer", []string{PRNeedsDecisionStageLabel}, func(login string) bool { return login == "relayer" }, true},
+		{"a person's pull request", "someperson", []string{PRNeedsDecisionStageLabel}, func(login string) bool { return login == "relayer" }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key := stagelabels.Key("org/repo", number)
+			stagelabels.Shared().Forget(key)
+			t.Cleanup(func() { stagelabels.Shared().Forget(key) })
+			issues := []unparkWireIssue{parkedPR(number, tc.author, tc.labels, humanComment(4343, "maintainer", body), replyFor(tc.author))}
+			c, rec := newUnparkPRClient(t, issues, map[string]string{"maintainer": "admin"})
+			if tc.verified != nil {
+				c.SetRelayVerifiedFunc(tc.verified)
+			}
+			store := review.NewHumanChangeRequests("")
+			result, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{HumanChangeRequests: store, TrustedMerger: trustedMergerSet("maintainer")})
+			if err != nil {
+				t.Fatalf("sweep: %v", err)
+			}
+			if len(rec.posted[number]) != 0 || len(result.PRDecisions) != 0 {
+				t.Fatalf("reconciliation replied again: posted=%v decisions=%+v", rec.posted[number], result.PRDecisions)
+			}
+			req, ok := store.For("org/repo", number, liveDecisionHead)
+			if ok != tc.want {
+				t.Fatalf("re-recorded = %+v, %v, want %v", req, ok, tc.want)
+			}
+			facts := prDecisionFacts(t, c)
+			if (len(facts) == 1) != tc.want {
+				t.Fatalf("stage facts = %+v, want one: %v", facts, tc.want)
+			}
+			if !tc.want {
+				return
+			}
+			if req.SourceID != 4343 || req.Kind != review.HumanChangeRequestKindChanges || req.Body != "make CI green" {
+				t.Fatalf("re-recorded = %+v", req)
+			}
+			if facts[0] != (stageengine.PRDecisionFact{Head: liveDecisionHead, By: "maintainer", Instruction: true}) {
+				t.Fatalf("stage facts = %+v, want the contributor's routing: no self-authorship, no adoption", facts)
+			}
+			// Idempotent: the record now stands, so the next sweep is a no-op.
+			c2, rec2 := newUnparkPRClient(t, issues, map[string]string{"maintainer": "admin"})
+			if tc.verified != nil {
+				c2.SetRelayVerifiedFunc(tc.verified)
+			}
+			if _, err := c2.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{HumanChangeRequests: store, TrustedMerger: trustedMergerSet("maintainer")}); err != nil {
+				t.Fatal(err)
+			}
+			if len(rec2.posted[number]) != 0 || len(prDecisionFacts(t, c2)) != 0 || store.Len() != 1 {
+				t.Fatalf("second reconciliation acted: posted=%v store=%d", rec2.posted[number], store.Len())
+			}
+		})
+	}
+}
+
 func TestParsePRDecisionHeadMarker(t *testing.T) {
 	head := liveDecisionHead
 	cases := []struct {
@@ -907,7 +982,8 @@ func (s reviewOnlyStore) Forget(repo string, n int, source string, sourceID int6
 // planner then kicks the hive's fixer with the text only while the PR
 // wears 074: at 072 the fix gate reads a person-login author's branch and
 // withholds the push, which is why the decision must not hand it back. A
-// clanker PR the hive did not adopt still gets the review-side pointer.
+// clanker PR the hive did not adopt goes back to its author's own hive, as
+// "Send back with a note" on the dashboard does (hivecommons/hive#28341).
 func TestSweepIssueUnparkCommandsDecisionOnAdoptedPRRoutesHiveFixer(t *testing.T) {
 	const number = 1309
 	adoptInPlace(t, number, liveDecisionHead)
@@ -955,8 +1031,8 @@ func TestSweepIssueUnparkCommandsDecisionOnAdoptedPRRoutesHiveFixer(t *testing.T
 		t.Fatalf("at 072: fix kicks = %+v, want the push withheld", p.FixKicks)
 	}
 
-	// The same comment on a clanker PR the hive did not adopt: no record,
-	// the review-side pointer as before.
+	// The same comment on a clanker PR the hive did not adopt: recorded, and
+	// returned to the contributor instead of the hive's fixer.
 	stagelabels.Shared().Forget(stagelabels.Key("org/repo", number))
 	c2, rec2 := newUnparkPRClient(t, issues, map[string]string{"maintainer": "admin"})
 	store2 := review.NewHumanChangeRequests("")
@@ -964,7 +1040,9 @@ func TestSweepIssueUnparkCommandsDecisionOnAdoptedPRRoutesHiveFixer(t *testing.T
 	if err != nil {
 		t.Fatalf("un-adopted sweep: %v", err)
 	}
-	if len(result2.PRDecisions) != 0 || store2.Len() != 0 || len(prDecisionFacts(t, c2)) != 0 || !strings.Contains(strings.Join(rec2.posted[number], "\n"), "did not open this PR") {
+	facts2, reply2 := prDecisionFacts(t, c2), strings.Join(rec2.posted[number], "\n")
+	if len(result2.PRDecisions) != 1 || result2.PRDecisions[0].ToContributor != "clankerdev" || store2.Len() != 1 || len(facts2) != 1 || facts2[0].AdoptedInPlace || !facts2[0].Instruction ||
+		!strings.Contains(reply2, "clankerdev's hive") || strings.Contains(reply2, "hive's own fixer") {
 		t.Fatalf("un-adopted clanker PR: result = %+v posted = %v", result2, rec2.posted[number])
 	}
 }

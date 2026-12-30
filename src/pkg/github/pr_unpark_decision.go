@@ -180,7 +180,9 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 	adopted := !selfAuthored && c.commentDecisionAdopted(ctx, owner, repo, number, head, pr)
 
 	reply := ""
-	recordsDecision := command.Kind == unparkCommandDecision && head != "" && (selfAuthored || adopted || prDecisionModeFor(command) == prDecisionApprove)
+	// The author's own hive takes the direction, as with "Send back with a note".
+	clanker := !selfAuthored && !adopted && c.prOpenedByClanker(issueLabelNames(pr.Labels), safeGetLogin(pr.GetUser()))
+	recordsDecision := command.Kind == unparkCommandDecision && head != "" && (selfAuthored || adopted || clanker || prDecisionModeFor(command) == prDecisionApprove)
 	if recordsDecision {
 		// since is when the live head is known to have been the PR's head
 		// before the command: the hive's first sighting of the head on a PR
@@ -288,6 +290,9 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 			return true, nil
 		}
 		event := PullRequestDecisionEvent{Repo: displayRepo, Number: number, HeadSHA: head, Actor: actor, Decision: req.Body, Mode: string(mode), CommentURL: candidate.GetHTMLURL(), AdoptedInPlace: adopted, ParkLabelsLifted: len(lifted)}
+		if clanker && mode == prDecisionChangesRequested {
+			event.ToContributor = safeGetLogin(pr.GetUser())
+		}
 		result.PRDecisions = append(result.PRDecisions, event)
 		if opts.PRAudit != nil {
 			opts.PRAudit(event)
@@ -297,6 +302,9 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 		reply = renderPRDecisionReply(actor, head, mode)
 		if adopted && mode == prDecisionChangesRequested {
 			reply = renderPRDecisionAdoptedReply(actor, head, req.Body)
+		}
+		if clanker && mode == prDecisionChangesRequested {
+			reply = renderPRDecisionToContributorHiveReply(actor, head, safeGetLogin(pr.GetUser()), req.Body)
 		}
 		if mode == prDecisionApprove && prMergeableStateDirty(pr) {
 			// The approval overrides the swarm's reject / changes_requested
@@ -308,7 +316,7 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 	case command.Kind == unparkCommandDecision && selfAuthored:
 		reply = renderPRDecisionNoHeadReply()
 	case command.Kind == unparkCommandDecision:
-		reply = renderPRDecisionNotHiveAuthoredReply(head)
+		reply = renderPRDecisionNotHiveAuthoredReply(head, strings.EqualFold(actor, safeGetLogin(pr.GetUser())))
 	case command.Kind == unparkCommandApprove && selfAuthored:
 		release, err := c.releaseHiveNeedsHumanOnPR(ctx, owner, repo, number, issueLabelNames(pr.Labels))
 		if err != nil {
@@ -639,8 +647,16 @@ func parsePRDecisionHeadMarker(reply, liveHead string) (prDecisionMode, bool) {
 // the change-request store. If that record is missing for the live head
 // (lost data dir, a crash between record and persist, an older build that
 // recorded a different head) the decision is re-recorded from the thread,
-// silently, and the stage re-applied. A decision answered for an older head
-// is left alone: the author already pushed past it.
+// silently, and the stage re-applied. A clanker's PR the hive did not adopt
+// is re-recorded with the same routing the live path gives it
+// (tryUnparkPullRequest): the instruction is the contributor's hive's to
+// push, so the stage fact carries neither self-authorship nor an adoption.
+// Without that, the marker-carrying reply the live path posts
+// (renderPRDecisionToContributorHiveReply) kept the command answered while
+// the record that routes the fix was never rebuilt, and the maintainer's
+// instruction was silently lost with the park labels already lifted. A
+// decision answered for an older head is left alone: the author already
+// pushed past it.
 func (c *Client) reconcileAnsweredPRDecision(ctx context.Context, displayRepo, owner, repo string, number int, comments []*gh.IssueComment, opts IssueUnparkSweepOptions) (bool, error) {
 	if opts.HumanChangeRequests == nil || opts.TrustedMerger == nil {
 		return false, nil
@@ -706,7 +722,12 @@ func (c *Client) reconcileAnsweredPRDecision(ctx context.Context, displayRepo, o
 	}
 	selfAuthored := c.isHiveAccount(pr.GetUser()) || labelPresent(issueLabelNames(pr.Labels), authorkind.Hive.Label())
 	adopted := !selfAuthored && c.commentDecisionAdopted(ctx, owner, repo, number, head, pr)
-	if !selfAuthored && !adopted {
+	// The author's own hive takes the direction, exactly as the live path
+	// records it: a clanker's PR the hive did not adopt is re-recorded too,
+	// with the ToContributor semantics (no self-authorship, no adoption in
+	// the stage fact), so the instruction reaches the contributor's hive.
+	clanker := !selfAuthored && !adopted && c.prOpenedByClanker(issueLabelNames(pr.Labels), safeGetLogin(pr.GetUser()))
+	if !selfAuthored && !adopted && !clanker {
 		return false, nil
 	}
 	actor := safeGetLogin(decision.GetUser())
@@ -1199,7 +1220,12 @@ func renderPRDecisionNoHeadReply() string {
 	return "I could not read this PR's head commit, so the decision was not routed. Leave a *changes requested* review with the same text and the hive will pick it up on its next pass."
 }
 
-func renderPRDecisionNotHiveAuthoredReply(head string) string {
+// renderPRDecisionNotHiveAuthoredReply answers a direction the hive cannot carry.
+// own is a commenter who opened the PR: GitHub lets nobody review their own.
+func renderPRDecisionNotHiveAuthoredReply(head string, own bool) string {
+	if own {
+		return fmt.Sprintf("`/hive decision <text>` routes a fix to the hive's own author agent, and the hive did not open this PR, so it will not push to it. It is your own pull request, which GitHub lets you neither approve nor request changes on: push the change to its branch. To let it merge as-is, reply `/hive decision approve`. See <%s>.", maintainerCommandsDocURL)
+	}
 	return fmt.Sprintf("`/hive decision <text>` routes a fix to the hive's own author agent, and the hive did not open this PR, so it will not push to it. Leave a **changes requested** review instead and the author is nudged with your text. To let it merge as-is, **Approve** %s or reply `/hive decision approve`. See <%s>.",
 		prHeadRef(head), maintainerCommandsDocURL)
 }
@@ -1338,4 +1364,4 @@ func renderPRApproveLever(head string) string {
 
 // prChangesRequestedLeverNotHiveAuthored is the help line for sending a PR
 // the hive did not open back to its author.
-const prChangesRequestedLeverNotHiveAuthored = "- Leave a **changes requested** review and the author is nudged with your text; the hive does not push to a PR it did not open.\n"
+const prChangesRequestedLeverNotHiveAuthored = "- Leave a **changes requested** review and the author is nudged with your text; the hive does not push to a PR it did not open. On your own pull request, where GitHub allows no such review, push the change yourself.\n"
