@@ -33,7 +33,10 @@ func relayPeerConn(hub *ContributeWSHub, id string, profile *ContributorProfile,
 func TestContributeRelayPeers(t *testing.T) {
 	setupContributeEnv(t)
 	s := NewServer(0, slog.Default())
-	s.contributeHub = NewContributeWSHub(slog.Default(), s)
+	// registerContributeRoutes closes any existing hub and starts a fresh one,
+	// so register first and seed connections on the hub it leaves behind.
+	s.registerContributeRoutes()
+	t.Cleanup(func() { s.contributeHub.Close() })
 	relayPeerConn(s.contributeHub, "c1",
 		&ContributorProfile{GitHubUsername: "alice", ContributorID: "c-alice"},
 		[]string{"ext-exec/flue", "run-stage"})
@@ -42,7 +45,6 @@ func TestContributeRelayPeers(t *testing.T) {
 	relayPeerConn(s.contributeHub, "c2",
 		&ContributorProfile{ContributorID: "c-bob"}, nil)
 	relayPeerConn(s.contributeHub, "c3", nil, []string{"run-stage"})
-	s.registerContributeRoutes()
 
 	req := httptest.NewRequest(http.MethodGet, "/api/contribute/relay-peers", nil)
 	w := httptest.NewRecorder()
@@ -65,12 +67,17 @@ func TestContributeRelayPeers(t *testing.T) {
 		{Name: "c-bob"},
 		{Capabilities: []string{"run-stage"}},
 	}
-	for i, w := range want {
-		if resp.Peers[i].Name != w.Name {
-			t.Errorf("peers[%d].name = %q, want %q", i, resp.Peers[i].Name, w.Name)
-		}
-		if strings.Join(resp.Peers[i].Capabilities, ",") != strings.Join(w.Capabilities, ",") {
-			t.Errorf("peers[%d].capabilities = %v, want %v", i, resp.Peers[i].Capabilities, w.Capabilities)
+	// The hub walks a map, so row order is unspecified: match by name.
+	got := map[string]string{}
+	for _, p := range resp.Peers {
+		got[p.Name] = strings.Join(p.Capabilities, ",")
+	}
+	for _, w := range want {
+		caps, ok := got[w.Name]
+		if !ok {
+			t.Errorf("no row named %q in %+v", w.Name, resp.Peers)
+		} else if caps != strings.Join(w.Capabilities, ",") {
+			t.Errorf("row %q capabilities = %q, want %v", w.Name, caps, w.Capabilities)
 		}
 	}
 	// The answer is the projection, not the fleet: no other top-level key may
