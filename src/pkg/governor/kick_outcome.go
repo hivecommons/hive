@@ -25,7 +25,7 @@ package governor
 
 import "time"
 
-// Outcome kinds. These mirror pkg/agent's KickOutcome* strings byte for byte;
+// Outcome kinds. These mirror crux's KickOutcome* strings (crux/kick.go) byte for byte;
 // the packages share no import edge, so the strings are the contract.
 const (
 	KickOutcomeQuestion  = "question"

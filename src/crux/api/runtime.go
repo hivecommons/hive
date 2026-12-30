@@ -569,6 +569,7 @@ type KickOutcome struct {
 	Reason string    `json:"reason,omitempty"`
 	At     time.Time `json:"at"`
 	KickAt time.Time `json:"kickAt"`
+	Tail   string    `json:"tail,omitempty"`
 }
 
 // PauseTransition mirrors crux.PauseTransitionEvent.

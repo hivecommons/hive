@@ -26,6 +26,18 @@ import (
 // this at the per-run temp tree. Production value is unchanged.
 var agentStateDir = "/tmp"
 
+// ModeFilePath is the per-agent enforcement-mode file crux/proxy reads on the
+// request path. Mirrors bin/gh-wrapper.sh, which hardcodes /tmp/.hive-mode-<agent>.
+func ModeFilePath(name string) string {
+	return filepath.Join(agentStateDir, ".hive-mode-"+name)
+}
+
+// CapsFilePath is the per-agent capability file crux/proxy reads on the
+// request path. Mirrors bin/gh-wrapper.sh's /tmp/.hive-caps-<agent> reads.
+func CapsFilePath(name string) string {
+	return filepath.Join(agentStateDir, ".hive-caps-"+name)
+}
+
 const (
 	claudeInferenceSettingsPath = "/tmp/.claude-inference-settings.json"
 	claudeInferenceHomePrefix   = "/tmp/.claude-inference-home-"
