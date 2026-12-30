@@ -59,8 +59,10 @@ permissions:
   # comment. Both are read-only on fork PRs and those steps are skipped there.
   # PR-tree code does run in this workflow: the guard steps below execute
   # shell, python3 and node scripts from the PR's own tree (the changelog
-  # and api-reference shell checks, #28638's workflow-boundary python, the
-  # comments .cjs) with this job's token. The mitigations: the checkout sets
+  # and api-reference shell checks, #28638's workflow-boundary unit test,
+  # the comments .cjs) with this job's token. The boundary judge itself runs
+  # the base branch's manifest and script (#28724), so a PR cannot change
+  # the rules that judge it. The mitigations: the checkout sets
   # persist-credentials: false so nothing lands in .git/config, fork PRs get
   # a read-only token, and no step exports a secret into a PR-tree script's
   # environment.
@@ -186,6 +188,17 @@ jobs:
       # move a workflow's pinned behaviour, without naming the workflow in a
       # `Workflow-Change:` commit trailer. It sits in this job because this
       # context is required. Pure git and python3.
+      #
+      # The guard judges the pull request it runs on, so its rules cannot
+      # come from that pull request's head (#28724). The unit test below
+      # still runs the PR's own copies — it validates the PR's changes to
+      # the guard and judges nothing — but the guard itself runs from a
+      # trusted tree: the base branch's manifest and script, extracted under
+      # RUNNER_TEMP with their relative layout so the script finds the
+      # manifest next to itself. A PR that edits either to exempt itself is
+      # still judged by the base branch's rules, and the workflow-file fence
+      # holds every PR that changes the manifest, the script or the test for
+      # a person on every merge path.
       - name: A change to one workflow stays in that workflow, or names the others
         if: ${{ steps.sync_branch.outputs.skip != 'true' }}
         env:
@@ -193,7 +206,11 @@ jobs:
         run: |
           set -euo pipefail
           python3 .github/scripts/test-workflow-boundary.py
-          python3 .github/scripts/workflow-boundary.py "origin/${BASE_REF}"
+          trusted="${RUNNER_TEMP}/workflow-boundary"
+          mkdir -p "${trusted}/.github/scripts"
+          git show "origin/${BASE_REF}:.github/workflow-boundary.json" > "${trusted}/.github/workflow-boundary.json"
+          git show "origin/${BASE_REF}:.github/scripts/workflow-boundary.py" > "${trusted}/.github/scripts/workflow-boundary.py"
+          python3 "${trusted}/.github/scripts/workflow-boundary.py" "origin/${BASE_REF}"
 
       # docs/README.md must link every top-level docs/*.md page. The Go test
       # TestRepoDocsIndexListsEveryPage (src/pkg/config/docs_index_completeness_test.go)

@@ -143,10 +143,21 @@ func contributorLaneAssociationTrusted(pr *gh.PullRequest) bool {
 	return contributorLaneTrustedAssociations[strings.ToUpper(strings.TrimSpace(pr.GetAuthorAssociation()))]
 }
 
-// contributorLaneWorkflowPaths are CI definitions a contributor PR must not
-// touch for unattended merge: changing them changes what "CI green" means.
+// contributorLaneWorkflowPaths are the files a contributor PR must not touch
+// for unattended merge: CI workflow and action definitions, because changing
+// them changes what "CI green" means, and — since #28724 — the workflow
+// boundary guard's own rules (.github/workflow-boundary.json, its script and
+// its test) and the pinned workflow files under the two golden testdata
+// trees, because a PR that edits those changes the rules that judge it or
+// moves a workflow's pinned behaviour. The same fence, releases and scope
+// cover every entry.
 var contributorLaneWorkflowPaths = []string{
 	".github/workflows/**", "**/.github/workflows/**", ".github/actions/**",
+	".github/workflow-boundary.json",
+	".github/scripts/workflow-boundary.py",
+	".github/scripts/test-workflow-boundary.py",
+	"src/pkg/workflowmodel/conformance/testdata/**",
+	"src/pkg/workflowmodel/hivedefault/testdata/**",
 }
 
 // contributorLaneTestPaths, contributorLaneTestDeletionFloor and
