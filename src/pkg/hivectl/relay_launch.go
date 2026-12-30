@@ -2143,6 +2143,36 @@ func (p *relayLaunchPlan) chownStages(ctx context.Context, owner string, dirs []
 	return err
 }
 
+// relayLocaltimePath is the host's time zone link; tests replace it.
+var relayLocaltimePath = "/etc/localtime"
+
+// relayHostTimeZone resolves the zone name the container gets as TZ, as the
+// Justfile's HOST_TZ does (#25508): a TZ the person set wins, else the zone
+// /etc/localtime links to. A name that is not a plain zone name, or a host
+// whose zone cannot be found, gives "" and the container keeps its default.
+func relayHostTimeZone(set string) string {
+	tz := set
+	if tz == "" {
+		if _, err := os.Lstat(relayLocaltimePath); err == nil {
+			if target, err := filepath.EvalSymlinks(relayLocaltimePath); err == nil {
+				if _, after, ok := strings.Cut(target, "/zoneinfo/"); ok {
+					tz = after
+				}
+			}
+		}
+	}
+	tz = strings.TrimPrefix(tz, ":")
+	if tz == "" || strings.HasPrefix(tz, "/") || strings.Contains(tz, "..") {
+		return ""
+	}
+	for _, r := range tz {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_+/-", r)) {
+			return ""
+		}
+	}
+	return tz
+}
+
 // containerEnvArgs builds the -e arguments for the contributor container,
 // mirroring the Justfile's list and order: hub and backend, the instance
 // state args (the relay's status, PID record, audit and token cache live in
@@ -2209,6 +2239,9 @@ func (p *relayLaunchPlan) containerEnvArgs(ctx context.Context, stage *relayBack
 	}
 	if v := env.value("AGENT_REASONING_EFFORT"); v != "" {
 		args = append(args, "-e=AGENT_REASONING_EFFORT="+v)
+	}
+	if tz := relayHostTimeZone(env.value("TZ")); tz != "" {
+		args = append(args, "-e=TZ="+tz)
 	}
 	for _, name := range relayLaunchEnvNames {
 		if v := env.value(name); v != "" {
