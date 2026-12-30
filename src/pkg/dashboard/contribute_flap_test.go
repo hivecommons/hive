@@ -14,6 +14,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/worksource"
 )
 
 // hivecommons/hive#13579: a contributor relay handed #13579 dropped its
@@ -58,6 +59,52 @@ func TestContributorDisconnect_ReleasesIssueClaim(t *testing.T) {
 	}
 	if lease.claimedBy != "" || !lease.claimExpiresAt.IsZero() || lease.claimPosted {
 		t.Fatalf("lease still mirrors a released claim: by=%q until=%v posted=%v", lease.claimedBy, lease.claimExpiresAt, lease.claimPosted)
+	}
+}
+
+// hivecommons/hive#28632: a worker restart drops each claim within minutes,
+// and the claim is released on disconnect. Nobody worked on the issue, so
+// the releases must not count toward the "workers left without a pull
+// request" limit: after two of them the issue is back on offer (the second
+// cycle re-assigns it), not parked for a person.
+func TestContributorDisconnect_ReleasesDoNotSpendTheIssueTurns(t *testing.T) {
+	shortDisconnectGrace(t, 0)
+	hub, s, l := claimsHub(t)
+	drainGraceBookings(t, hub)
+	simpleMode(s, true)
+	hub.stageStore = stagelabels.NewStore("", nil)
+	s.stageStore = hub.stageStore
+	hub.stageStore.Observe(stagelabels.Key("myorg/repo1", 7), stagelabels.Actionable, "")
+	setStatusIssues(s, intgIssue(7, "healthy", "someone", nil))
+	const key = "myorg/repo1#7"
+	now := time.Now()
+	for i, id := range []string{"c-one", "c-two"} {
+		c := &ContributorConnection{
+			profile:  &ContributorProfile{GitHubUsername: id, ContributorID: id, TrustTier: "contributor"},
+			lastPong: now,
+		}
+		msg := hub.selectTask(c)
+		if msg == nil || msg.Number != 7 {
+			t.Fatalf("assignment %d = %+v, want issue #7 back on offer", i+1, msg)
+		}
+		if _, ok := l.Lookup("myorg/repo1", 7); !ok {
+			t.Fatalf("cycle %d: claim not recorded on assignment", i+1)
+		}
+		task := &WSTaskAssign{TaskID: msg.TaskID, Repo: "myorg/repo1", Number: 7, Key: key}
+		c.mu.Lock()
+		c.currentTask = nil
+		c.mu.Unlock()
+		hub.bookAbandonmentAfterGrace(c, task, now.Add(-time.Minute))
+		if _, ok := l.Lookup("myorg/repo1", 7); ok {
+			t.Fatalf("cycle %d: disconnect release left the claim live", i+1)
+		}
+	}
+	if hub.simpleIssueSpent(key, now) {
+		t.Fatal("two disconnect releases must not spend the issue's turns")
+	}
+	rec, _ := hub.stageStoreOrShared().Get(stagelabels.Key("myorg/repo1", 7))
+	if got := rec.ReworkRequeue.Count; got != 0 {
+		t.Fatalf("two disconnect releases booked %d turns, want 0", got)
 	}
 }
 
@@ -428,12 +475,13 @@ func TestContributorFlap_ResumeReassertsIssueClaim(t *testing.T) {
 	}
 }
 
-// The review of hivecommons/hive#27027: a disconnect release that survives the
-// grace window books a vanished-worker turn, and the lease-bound resume
-// re-asserts the claim. A relay that drops, resumes and drops again must not
-// spend the issue's two-turn budget alone: the resume returns the turn its
-// disconnect booked, so one relay is one turn no matter how often it flaps.
-func TestAFlapThatResumesIsOneTurn(t *testing.T) {
+// hivecommons/hive#28632: a disconnect release that survives the grace
+// window releases the claim but books no worker turn — the relay went away,
+// it did not run and report it could not finish. A relay that drops, resumes
+// its lease and drops again therefore spends none of the issue's turn
+// budget, and the issue stays on offer instead of counting flaps towards
+// Needs decision.
+func TestAFlapThatResumesIsNoTurn(t *testing.T) {
 	shortDisconnectGrace(t, 0)
 	s, ts := setupWSTest(t)
 	t.Cleanup(ts.Close)
@@ -443,7 +491,7 @@ func TestAFlapThatResumesIsOneTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	deps.IssueClaims = l
-	deps.GHAppAuth = newSucceedingAppAuth(t, "ghs_flap_one_turn")
+	deps.GHAppAuth = newSucceedingAppAuth(t, "ghs_flap_no_turn")
 	s.deps = deps
 	s.contributeHub.server = s
 	simpleMode(s, true)
@@ -458,8 +506,12 @@ func TestAFlapThatResumesIsOneTurn(t *testing.T) {
 		rec, _ := hub.stageStoreOrShared().Get(stagelabels.Key("myorg/repo1", issue))
 		return rec.ReworkRequeue.Count
 	}
+	released := func() bool {
+		_, ok := l.Lookup("myorg/repo1", issue)
+		return !ok
+	}
 
-	conn, reg := registerAndAuth(t, s, ts, "flap-one-turn-user")
+	conn, reg := registerAndAuth(t, s, ts, "flap-no-turn-user")
 	conn.WriteJSON(WSMessage{Type: "ready", Seq: 1})
 	assign := readMsg(t, conn)
 	if assign.Type != "task_assign" || assign.Number != issue {
@@ -474,10 +526,13 @@ func TestAFlapThatResumesIsOneTurn(t *testing.T) {
 	}}}
 	s.statusMu.Unlock()
 
-	// Drop one: the socket closes, and with no grace window the release and
-	// its turn are booked at once.
+	// Drop one: the socket closes, and with no grace window the release is
+	// booked at once — and books no turn.
 	conn.Close()
-	waitFor(t, func() bool { return turns() == 1 }, "the first drop to book one turn")
+	waitFor(t, released, "the first drop to release the claim")
+	if got := turns(); got != 0 {
+		t.Fatalf("the first drop booked %d turns, want 0", got)
+	}
 
 	// The relay redials under the same registration and resumes its lease,
 	// exactly as contributor-relay.js does after a 1006.
@@ -495,12 +550,21 @@ func TestAFlapThatResumesIsOneTurn(t *testing.T) {
 		Repo: assign.Repo, Number: assign.Number, Kind: "issue", Title: assign.Title,
 		Status: "working",
 	})
-	waitFor(t, func() bool { return turns() == 0 }, "the resume to return the turn its disconnect booked")
+	waitFor(t, func() bool {
+		_, ok := l.Lookup("myorg/repo1", issue)
+		return ok
+	}, "the resume to re-assert the claim")
+	if got := turns(); got != 0 {
+		t.Fatalf("the resume booked %d turns, want 0", got)
+	}
 
 	// Drop two: the same relay, on the same lease, drops again.
 	conn2.Close()
-	waitFor(t, func() bool { return turns() == 1 }, "the second drop to book the turn again")
-	if got := turns(); got != 1 {
-		t.Fatalf("a relay that dropped, resumed and dropped again counted %d turns, want 1", got)
+	waitFor(t, released, "the second drop to release the claim again")
+	if got := turns(); got != 0 {
+		t.Fatalf("a relay that dropped, resumed and dropped again counted %d turns, want 0", got)
+	}
+	if hub.simpleIssueSpent(worksource.Ref{Repo: "myorg/repo1", Number: issue}.Key(), time.Now()) {
+		t.Fatal("a flap that resumes must not spend the issue's turns")
 	}
 }
