@@ -32,9 +32,14 @@ import (
 // diagnostics collector reads Server state (deps.Config, hubProxied, the
 // status snapshot) like every other helper in feedback.go, following that
 // file's Server-method pattern rather than a subpackage move.
+//
+// baselineServerMethods was bumped 3,251 → 3,253 for the Flow panel (#28692):
+// flowControl, which reads the merged ledger, the flow history and the audit
+// log beside stageTrackerFlow, and its settings route
+// handleFlowBalanceSettingsPut. The rules themselves are in pkg/autobalance.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3251
+	baselineServerMethods = 3253
 	baselineRootGoFiles   = 1037
 )
 

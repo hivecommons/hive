@@ -1,0 +1,18 @@
+/* The Throughput section's Flow panel, loaded with flow-panel.js. Tokens
+   only, so every skin and both modes retint it. */
+.flow-panel { margin-bottom: var(--sp-6); font-size: var(--fs-sm); color: var(--text); }
+.flow-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-4); }
+.flow-title { margin: var(--sp-0); font-size: var(--fs-md); }
+.flow-panel label { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.flow-gauges { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--sp-5); margin: var(--sp-4) var(--sp-0); }
+.flow-gauge { padding: var(--sp-4) var(--sp-5); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r); }
+.flow-gauge h4 { margin: var(--sp-0); color: var(--text-muted); font-size: var(--fs-sm); font-weight: var(--fw-semibold); }
+.flow-big { font-size: var(--fs-lg); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
+/* Room for two lines each, so a longer number does not move what is below. */
+.flow-small { min-height: 3em; color: var(--text-muted); }
+.flow-line { height: 28px; overflow: hidden; }
+.flow-line svg { display: block; width: var(--full-size); }
+.flow-panel p { margin: var(--sp-2) var(--sp-0) var(--sp-0); }
+.flow-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-6); margin-top: var(--sp-4); }
+.flow-form input[type="number"] { width: 6em; padding: var(--sp-2) var(--sp-3); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-0); color: var(--text); font: inherit; }
+p.flow-note { min-height: 1.5em; color: var(--text-muted); }
