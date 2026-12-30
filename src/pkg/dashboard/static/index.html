@@ -5662,6 +5662,7 @@
     .twf-diag-error strong { color: var(--status-error); }
     .twf-diag-warning strong { color: var(--status-warn); }
     .twf-run-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-3); margin: var(--sp-3) var(--sp-0); }
+    .twf-run-group .config-field { margin: var(--sp-0); }
     .twf-token-new { border: var(--line-width) solid var(--status-warn); border-radius: var(--r-sm); padding: var(--sp-3); margin: var(--sp-3) var(--sp-0); }
     .twf-token-secret { display: block; overflow-wrap: anywhere; font-family: var(--font-mono); }
     .twf-state { display: inline-block; border-radius: var(--r-pill); padding: var(--sp-0) var(--sp-2); font-size: var(--fs-xs); font-weight: 700; border: var(--line-width) solid var(--border); color: var(--muted); white-space: nowrap; }
@@ -5684,7 +5685,7 @@
     .twf-node-retry-wait, .twf-node-awaiting-approval { border-color: var(--status-warn); }
     .twf-node-skipped, .twf-node-cancelled { opacity: .6; }
     .twf-graph { display: flex; align-items: flex-start; gap: var(--sp-2); overflow-x: auto; padding: var(--sp-2) var(--sp-0); }
-    .twf-gcol { list-style: none; margin: var(--sp-0); padding: var(--sp-0); display: flex; flex-direction: column; gap: var(--sp-2); }
+    .twf-gcol, .twf-run-group { list-style: none; display: flex; flex-direction: column; gap: var(--sp-2); }
     .twf-garrow { color: var(--muted); align-self: center; }
     .twf-gnode { display: flex; flex-direction: column; background: var(--panel-strong); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-xs); min-width: 8rem; }
     .twf-gid { font-weight: 700; overflow-wrap: anywhere; }
@@ -5698,7 +5699,7 @@
     .twf-prompt pre, .twf-result pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; }
     .twf-node-head { display: flex; justify-content: space-between; gap: var(--sp-2); align-items: center; }
     .twf-attempts { list-style: none; padding: var(--sp-0); margin: var(--sp-2) var(--sp-0); font-size: var(--fs-xs); }
-    .twf-result pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; font-size: var(--fs-xs); }
+    .twf-result pre { max-height: 12rem; font-size: var(--fs-xs); }
     .wf-ed { display: flex; flex-direction: column; gap: var(--sp-2); min-height: 32rem; height: calc(100vh - 22rem); }
     .wf-ed-toolbar { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; padding: var(--sp-2) var(--sp-3); background: var(--panel); border: var(--line-width) solid var(--border); border-radius: var(--r-sm); }
     .wf-ed-title { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); font-weight: 700; margin-right: var(--sp-2); }
@@ -47652,6 +47653,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Hidden until the first payload, as the menu's other x/y badges are.
     // Also called while the monitor is away (js/one-section.js).
     function stageTrackerRenderFlowBadge(d) {
+      if (typeof flowPanelSync === 'function') flowPanelSync(d);
       const el = document.getElementById('throughput-sidebar-badge');
       const badge = stageTrackerFlowBadge(d);
       if (!el || !badge) return;
@@ -63995,6 +63997,7 @@ function burnAreaChart() {
       const section = document.getElementById('pr-throughput-section');
       if (!section || prtLast) return;
       section.hidden = false;
+      if (typeof flowPanelSync === 'function') flowPanelSync(typeof _stageTracker === 'undefined' ? null : _stageTracker);
       if (typeof syncWorkFlow === 'function') syncWorkFlow();
       let kept = null;
       try { kept = prtKeptAnswer(localStorage.getItem(PRT_KEPT_STORAGE_KEY), Date.now(), prtHours, prtRepo, prtRole); } catch { /* not allowed here */ }
@@ -64030,6 +64033,54 @@ function burnAreaChart() {
       const tip = 'A measurement of merged pull requests, kept for 14 days. Overlapping: it changed the same code as another open pull request. A head is one pushed commit the hive saw; a sibling rebase is a new head after a pull request changing the same lines merged.';
       return `<div class="prt-sla-head" title="${esc(tip)}"><strong>Measured: overlapping and solo pull requests</strong></div>${lines}`;
     }
+    // The Flow panel (hivecommons/hive#28692) is a script and a stylesheet of
+    // its own too. It draws the stage-tracker answers the page already reads,
+    // whichever section is open.
+    const FLOW_PANEL_SCRIPT = '/flow-panel.js';
+    const FLOW_PANEL_STYLE = '/flow-panel.css';
+    // The card's height from the first paint, so nothing below it moves when it
+    // fills.
+    const FLOW_PANEL_HEIGHT = '11rem';
+    let _flowPanelLast = null, _flowPanelAsked = false;
+    function flowPanelCard() {
+      const card = document.getElementById('flow-panel');
+      const counts = card ? null : document.getElementById('pr-throughput-card');
+      if (!counts || !counts.parentNode) return card;
+      const made = document.createElement('div');
+      made.id = 'flow-panel';
+      made.className = 'prt-card advisory-subsection-card flow-panel';
+      made.style.minHeight = FLOW_PANEL_HEIGHT;
+      made.textContent = 'Reading what the hive produces, works on and merges…';
+      counts.parentNode.insertBefore(made, counts.parentNode.firstChild);
+      return made;
+    }
+    function flowPanelSync(d) {
+      if (d && d.flow) _flowPanelLast = d;
+      const card = flowPanelCard();
+      if (!card) return;
+      if (window.HiveFlowPanel) { window.HiveFlowPanel.update(card, _flowPanelLast); return; }
+      if (_flowPanelAsked) return;
+      _flowPanelAsked = true;
+      const load = () => {
+        const style = document.createElement('link');
+        style.rel = 'stylesheet';
+        style.href = FLOW_PANEL_STYLE;
+        document.head.appendChild(style);
+        const script = document.createElement('script');
+        script.src = FLOW_PANEL_SCRIPT;
+        script.addEventListener('load', () => flowPanelSync(null));
+        script.addEventListener('error', () => { card.textContent = 'The Flow panel could not be loaded. Reload the page to try again.'; });
+        document.head.appendChild(script);
+      };
+      if (typeof IntersectionObserver === 'undefined') { load(); return; }
+      const seen = new IntersectionObserver(entries => {
+        if (!entries.some(e => e.isIntersecting)) return;
+        seen.disconnect();
+        load();
+      });
+      seen.observe(card);
+    }
+
     // Every stage-tracker answer and a change of the section's Repo draw it.
     function prtOverlapSync(data) {
       const el = document.getElementById('pr-overlap-measure');
@@ -114776,17 +114827,37 @@ function burnAreaChart() {
       wfLibRerender();
     }
 
+    // One Run now input for a param, labelled by display_name (or name) and
+    // rendered as a select when the param declares an enum.
+    function twfParamField(p) {
+      const label = esc(p.display_name || p.name) + (p.required ? ' *' : '');
+      if (Array.isArray(p.enum) && p.enum.length) {
+        const opts = p.enum.map(v => `<option value="${esc(v)}"${v === p.default ? ' selected' : ''}>${esc(v)}</option>`).join('');
+        return `<label class="config-field">${label}<select class="twf-param" data-param="${esc(p.name)}" title="${esc(p.description || '')}">${p.default ? '' : '<option value="">(default)</option>'}${opts}</select></label>`;
+      }
+      return `<label class="config-field">${label}<input type="text" class="twf-param" data-param="${esc(p.name)}" placeholder="${esc(p.default || '')}"${p.pattern ? ` pattern="${esc(p.pattern)}"` : ''} title="${esc(p.description || '')}"></label>`;
+    }
+
+    // The Run now form's params as named sections (#28752): a param with a
+    // group renders under that group's heading, sections in first-appearance
+    // order, and params without a group share one unsectioned block at the
+    // position of the first of them. A param is still one input wherever its
+    // stages use it; {{params.<name>}} keeps substituting the same value.
+    function twfParamSections(params) {
+      const sections = [];
+      const fields = new Map();
+      for (const p of params) {
+        const g = typeof p.group === 'string' && p.group.trim() !== '' ? p.group.trim() : '';
+        if (!fields.has(g)) { fields.set(g, ''); sections.push(g); }
+        fields.set(g, fields.get(g) + twfParamField(p));
+      }
+      return sections.map(g => g === '' ? fields.get(g) : `<div class="twf-run-group"><h4 class="twf-col-head">${esc(g)}</h4>${fields.get(g)}</div>`).join('');
+    }
+
     function twfRenderRuns(owner) {
       const d = _twf.def;
       const params = (d && d.workflow && d.workflow.spec && d.workflow.spec.params) || [];
-      const paramInputs = params.map(p => {
-        const label = esc(p.display_name || p.name) + (p.required ? ' *' : '');
-        if (Array.isArray(p.enum) && p.enum.length) {
-          const opts = p.enum.map(v => `<option value="${esc(v)}"${v === p.default ? ' selected' : ''}>${esc(v)}</option>`).join('');
-          return `<label class="config-field">${label}<select class="twf-param" data-param="${esc(p.name)}" title="${esc(p.description || '')}">${p.default ? '' : '<option value="">(default)</option>'}${opts}</select></label>`;
-        }
-        return `<label class="config-field">${label}<input type="text" class="twf-param" data-param="${esc(p.name)}" placeholder="${esc(p.default || '')}"${p.pattern ? ` pattern="${esc(p.pattern)}"` : ''} title="${esc(p.description || '')}"></label>`;
-      }).join('');
+      const paramInputs = twfParamSections(params);
       const rows = (_twf.runs || []).map(r => `<tr><td><a href="#" class="wf-key" data-action="twfOpenRun" data-arg0="${esc(r.id)}" data-prevent="1">${esc(r.id)}</a></td><td>${twfState(r.status)}</td><td>${esc(r.trigger && r.trigger.kind || '')}${r.trigger && r.trigger.by ? ' <span class="text-muted">' + esc(r.trigger.by) + '</span>' : ''}</td><td>${esc(formatDashboardDateTime(r.created_at))}</td><td class="wf-num">${esc(twfDuration(r.created_at, r.finished_at))}</td></tr>`).join('');
       return '<div class="config-section" data-section="task-workflow-runs">' +
         `<div class="wf-detail-head"><h3>${esc(_twf.name)}: runs</h3><button type="button" class="hv-btn btn-secondary btn-sm" data-action="twfShow" data-arg0="list">← Task workflows</button></div>` +

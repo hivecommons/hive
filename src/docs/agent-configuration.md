@@ -1482,6 +1482,8 @@ governor:
     interval_s: 14400  # minimum spacing between suggestions (4h)
 ```
 
+With a merge, open-work or waiting target set under `governor.flow_balance.targets`, these depth rules stay silent and the [Flow panel](flow-panel.md) gives the advice instead.
+
 Owner-only API: `GET /api/flow-balance` returns the outstanding suggestion or `{"none":true}`; `POST /api/flow-balance/apply {"id":"..."}` applies it through the same cadence write path as the Governor grid, refuses a stale id with `409` and the current suggestion, and is audited as `flow_balance_apply`. The last-suggestion memory is in-process only, so a restart may let the balancer speak once more.
 
 ## ACMM levels: agent rosters as packs

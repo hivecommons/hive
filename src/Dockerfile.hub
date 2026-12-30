@@ -53,8 +53,10 @@ RUN GIT_HASH=$(git -C /repo rev-parse HEAD 2>/dev/null || echo "unknown") && \
 # image could change with no diff in this repo. Every other FROM here was
 # already digest-pinned; this was the last tag-only one. Digest resolved from
 # docker.io/library/alpine:3.24 (an OCI index, so it stays multi-arch — the
-# amd64/arm64 hub builds both still work).
-FROM ${BASE_REGISTRY}/alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6 AS runtime
+# amd64/arm64 hub builds both still work). Digest refreshed 2026-12-30 for the
+# OpenSSL/BusyBox/musl/zlib CVE respins (#28733); the `apk upgrade` below
+# picks up the fixes the new digest does not yet carry.
+FROM ${BASE_REGISTRY}/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
 ARG TARGETARCH
 # kubectl stays on the 1.36 minor (#28731): kubectl supports API servers one
 # minor either side, and the hosted clusters run Kubernetes 1.36 and 1.37
@@ -64,17 +66,15 @@ ARG TARGETARCH
 ARG KUBECTL_VERSION=v1.36.8
 ARG KUBECTL_SHA256_AMD64=ce77dd448bc306a1dee7b5913fa805b2dd1d6039340b8032b17be1b1c0c79f4d
 ARG KUBECTL_SHA256_ARM64=3ad73beb978d0457a1f5368c79dd8bbc0b2205bce24ed74c7a14c305bb7b7beb
-# #28731: upgrade BEFORE apk add. The base digest above is pinned on purpose
-# (#3843), but Alpine publishes fixed packages to the v3.24 repository long
-# before it respins the image tag — the current 3.24.4 tag still ships
-# busybox 1.37.0-r31 and libcrypto3 3.5.9-r0, both with HIGH CVEs the
-# repository already carries fixes for — so the pinned base layers age into
-# findings between respins. Upgrading every installed package at build time
-# keeps the OS layer current against the live repository on each rebuild of
-# the branch. image-cve-scan.yml gates this: it fails on any fixed
+# CVE respins reach the v3.24 package repos before (and between) Alpine
+# re-pushing the 3.24 tag, so a freshly resolved digest alone still ships
+# stale OpenSSL/BusyBox/musl/zlib (#28733). Upgrade every installed package
+# to the repo's current build; --no-cache leaves no index behind.
+# image-cve-scan.yml (#28731) gates this: it fails on any fixed
 # HIGH/CRITICAL finding in the published image that .github/trivy-ignore.yaml
 # does not carry a reviewed, expiring entry for.
-RUN apk upgrade --no-cache && apk add --no-cache ca-certificates curl && \
+RUN apk upgrade --no-cache
+RUN apk add --no-cache ca-certificates curl && \
     ARCH="${TARGETARCH:-$(uname -m)}" && \
     case "$ARCH" in \
       amd64|x86_64) KUBECTL_ARCH=amd64; KUBECTL_SHA256="$KUBECTL_SHA256_AMD64" ;; \
