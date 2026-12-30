@@ -599,7 +599,23 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 			if s.contributeHub != nil {
 				it.returnedTurns = s.contributeHub.simpleReturnedTurns(worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key(), now)
 			}
-			if s.contributeHub == nil || !waits && !asked || issueVerifiedDone(*it) || !s.simpleReworkUnheld(*it, now) {
+			if s.contributeHub == nil || issueVerifiedDone(*it) {
+				continue
+			}
+			key := worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key()
+			rec, standing := s.contributeHub.simpleIssueFinding(key, now)
+			// The loop guard's own park (simpleKeepUnmoved): workers left the
+			// issue without a pull request, the turns were spent and the hive
+			// asked the owner. The row carries the park whatever stage it
+			// stands in — asking moves an issue to 045, where a row that is
+			// not partly done no longer shows a sentence — so it is read
+			// before the waits gate: the flow panel counts these rows as not
+			// moving, parked after workers disconnected
+			// (hivecommons/hive#28745).
+			if standing && rec.Unmoved && s.simpleReworkUnheld(*it, now) {
+				it.workerUnmoved = true
+			}
+			if !waits && !asked || !s.simpleReworkUnheld(*it, now) {
 				continue
 			}
 			// A "blocked" report on an issue the board already shows waiting for
@@ -607,7 +623,7 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 			// issue again when that is done (hivecommons/hive#27312). The same
 			// goes for an outside event, which nobody in the project can bring
 			// about (hivecommons/hive#27483).
-			if rec, ok := s.contributeHub.simpleIssueFinding(worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key(), now); ok && (waits || rec.saysDone()) && !rec.waitsOnItsBlocker(it.Labels, now) &&
+			if standing && (waits || rec.saysDone()) && !rec.waitsOnItsBlocker(it.Labels, now) &&
 				!(rec.Blocked && stageTrackerBlockedOnOpenItem(*it) && !stageTrackerBlockedWaitOverdue(*it, now)) &&
 				!(rec.Blocked && it.BlockedOutsideReason != "" && !stageTrackerOutsideWaitOverdue(*it, now)) {
 				finding, done = rec.workerQuestion(it.Labels, now), rec.saysDone()

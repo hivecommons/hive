@@ -421,7 +421,7 @@
         'daily': 'Daily cadence (idle: 4h, quiet: 2h, busy: 1h, surge: 30m)'
       };
       const desc = templateDescriptions[templateKey] || templateKey;
-      if (!(await hiveConfirm(`Apply global cadence template "${desc}" to all configured agents across all governor modes? This replaces existing interval, schedule and on-demand cadences; continuous cadences are kept.`))) return;
+      if (!(await hiveConfirm({ title: 'Change how often every agent runs?', message: `All agents switch to "${desc}".\n\nThis replaces the times you set for each agent. Agents that run all the time (continuous) keep doing so.`, confirmLabel: 'Change all agents', danger: false }))) return;
       try {
         const res = await fetch('/api/config/governor/cadence-templates', {
           method: 'POST',

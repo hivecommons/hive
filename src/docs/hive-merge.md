@@ -3011,11 +3011,18 @@ pull requests, why not, and its batch size.
   serves ...`. `GET /api/config/governor` carries the same as
   `auto_merge.train_pull_request_live` (`state`, `text`).
 - **The Activity Monitor's merge train header** always names the mode:
-  `Merge queue · 7 PRs waiting to merge · 3 of 6 refreshing · 2 trains (2, 2)`
-  above the base's line, `Merge train · one at a time · 3 PRs · front #7` above
-  one train of pull requests that share files, or `Merge train · tested
-  together on a temporary branch · batch of 2 · testing #7 + #8` with a
-  **combined CI run** link to the train pull request, or, on a served base
+  `Merge queue · 7 PRs waiting to merge · 3 of 6 refreshing · 2 groups share
+  files (2, 2)` above the base's line with trains off — the groups are pull
+  requests that share files and merge one after another, and no combined
+  branch exists — or `2 trains (2, 2)` with them on
+  (hivecommons/hive#28786); `Merge queue · one at a time · 3 PRs · front #7`
+  above one group of pull requests that share files with trains off, or
+  `Merge train · one at a time · 3 PRs · front #7` with them on;
+  `Merge train · tested together on a temporary branch · batch of 2 · testing
+  #7 + #8` with a **combined CI run** link to the train pull request, which
+  is also drawn as a row of its own under the header, `Combined change
+  request #90 · testing #7 + #8`, so it can be found
+  (hivecommons/hive#28786); or, on a served base
   with no batch open, `Merge train · tested together on a temporary branch ·
   no batch under test now · 3 PRs · front #7`.
   The header ends in a small sparkline of the train's length over the last
@@ -3050,14 +3057,16 @@ pull requests, why not, and its batch size.
   their sizes. A train is a group of pull requests that share files, directly
   or through another member, and so merge one after another. A pull request that
   shares no file is in no train. The hover lists the shared files under each
-  train and then the pull requests in none; `merge_train_modes[].waiting` in
+  group — a train, with merge trains on — and then the pull requests in
+  none (hivecommons/hive#28786); `merge_train_modes[].waiting` in
   `GET /api/stage-tracker` carries the same (`prs`, `refreshing`, `slots`,
   `trains`, `alone`, `unread`).
 - **The header's pill is a button.** Hover, keyboard focus or a tap opens one
   popover: the length summary on top, then "Files changed by more than one
-  PR in this train (N)" with one file per line, its full path and the pull
-  requests that change it, "and N more" past 30, or "No file is changed by
-  more than one PR in this train." The popover is fixed to the viewport, so
+  PR in this group (N)" with trains off or "… in this train (N)" with them
+  on, with one file per line, its full path and the pull requests that
+  change it, "and N more" past 30, or "These pull requests share no files."
+  (hivecommons/hive#28786). The popover is fixed to the viewport, so
   it moves nothing on the page; its list scrolls inside it; Escape, a scroll
   of the page, a resize or a press away closes it. Before this, the page
   showed how many files a train's pull requests share and never which: the

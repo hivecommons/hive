@@ -11,6 +11,15 @@ Commit: 9d24274b7b3622148ba66739ee4bd1c0952b4501 (main after #82 and #83; the ne
 
 The files are verbatim except the import paths, which point at this directory.
 Do not edit them here: change buzzsaw, then re-copy and bump the commit above.
+Upstream files the table does not list are deliberately not copied: buzzsaw's
+own `_test.go` files (currently `internal/mergeq/fake/fake_test.go`) would be
+dead weight here, because `testdata/` is invisible to the go tool, so a
+`_test.go` beside the copy never compiles or runs.
+
+`src/scripts/check-buzzsaw-pin.sh` verifies the listed files against this pin
+on every pull request that touches them, and the scheduled
+`.github/workflows/buzzsaw-pin-check.yml` reports when buzzsaw has moved past
+the commit above, so the re-copy is prompted instead of remembered.
 
 Why a copy: buzzsaw's suite lives under `internal/` and targets Go 1.24, Hive
 targets Go 1.26, so a shared module costs more than it saves today (decision in

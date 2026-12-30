@@ -244,6 +244,45 @@ func TestLaneReleaseOnAnIssueIsBooked(t *testing.T) {
 	}
 }
 
+// The flow panel's "parked after workers disconnected" number counts the
+// loop guard's own parks (simpleKeepUnmoved). Asking moves an issue to 045,
+// where a row that is not partly done carries no sentence, so the park is
+// marked on the row whatever stage it stands in; a worker's own standing
+// conclusion is a question, not a park, and must not carry it
+// (hivecommons/hive#28745).
+func TestTheRowsCarryingTheLoopGuardPark(t *testing.T) {
+	fake := &stallFallbackGH{}
+	s, hub, it := issueFindingServer(t, fake)
+	const key = "myorg/repo1#7"
+	now := time.Now()
+	parked := it
+	parked.Stage = stagelabels.IssueNeedsDecision.Number()
+	hub.completedMu.Lock()
+	hub.noWorkVerdicts[key] = noWorkVerdictRecord{RecordedAt: now.Add(-time.Hour), NeedsDecision: true, Unmoved: true,
+		ParkedAt: now.Add(-time.Hour), Reason: "3 workers in a row could not finish this."}
+	hub.completedMu.Unlock()
+	items := []StageTrackerItem{parked}
+	s.stageTrackerApplyWorkerFindings(items, now)
+	if !items[0].workerUnmoved {
+		t.Fatal("a row the loop guard parked does not carry the park")
+	}
+	if items[0].workerFinding != "" {
+		t.Fatalf("row = %+v, want no sentence on a row that is not partly done", items[0])
+	}
+	asked := it
+	hub.completedMu.Lock()
+	hub.noWorkVerdicts[key] = noWorkVerdictRecord{RecordedAt: now.Add(-time.Hour), NeedsDecision: true, Reason: "which of the two endpoints should go?"}
+	hub.completedMu.Unlock()
+	items = []StageTrackerItem{asked}
+	s.stageTrackerApplyWorkerFindings(items, now)
+	if items[0].workerUnmoved {
+		t.Fatal("a worker's own standing conclusion carried the loop guard's park")
+	}
+	if items[0].workerFinding == "" {
+		t.Fatal("the worker's conclusion lost its sentence")
+	}
+}
+
 func TestPartialHoldEndsOnlyWithoutALiveHolder(t *testing.T) {
 	s := newQueueServer(t, statusWith("acme/repo"))
 	hub := s.contributeHub

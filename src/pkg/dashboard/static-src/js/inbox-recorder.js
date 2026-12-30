@@ -757,7 +757,7 @@
     function inboxRecRetry() { if (_inboxRec && _inboxRec.uploader) _inboxRec.uploader.retryNow(); }
     async function inboxRecAbort() {
       if (!_inboxRec) return;
-      if (!(await hiveConfirm('Discard this recording? Nothing of it is kept.', 'Discard'))) return;
+      if (!(await hiveConfirm({ title: 'Discard this recording?', message: 'It is deleted now. You cannot get it back.', confirmLabel: 'Discard recording', danger: true }))) return;
       await _inboxRec.abort();
       inboxRecWakeLock(false);
       _inboxRec = null;
@@ -768,7 +768,7 @@
     // still open on the hive (another tab or device stopped sending), so a
     // new one can start.
     async function inboxRecFinishEarlier(id) {
-      if (!(await hiveConfirm('Finish the earlier recording with what the hive received so far? If it is still running in another tab or device, that recording stops there.', 'Finish it'))) return;
+      if (!(await hiveConfirm({ title: 'Finish the earlier recording?', message: 'Hive saves what it has received so far. If you are still recording in another tab or on another device, that recording stops.', confirmLabel: 'Finish and save', danger: false }))) return;
       try {
         const r = await fetch('/api/inbox/recordings/' + encodeURIComponent(id) + '/finalize', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
         const data = await r.json().catch(() => ({}));
