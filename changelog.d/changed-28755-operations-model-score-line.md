@@ -1,1 +1,0 @@
-- Operations > Most effective models now shows each Good, Mixed or Poor model's score and the number it must beat, the same line as Governor > PRs by model (#28755).

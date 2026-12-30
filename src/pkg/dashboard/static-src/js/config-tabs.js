@@ -1951,7 +1951,7 @@
     async function hiveSkinTabDelete() {
       const id = (this && this.dataset && this.dataset.skinId) || '';
       if (!id) return;
-      if (!(await hiveConfirm('Delete the skin "' + id + '"?\n\nEvery selection that names it falls back to the default look.'))) return;
+      if (!(await hiveConfirm({ title: 'Delete the skin "' + id + '"?', message: 'Anyone using it goes back to the default look.', confirmLabel: 'Delete skin', danger: true }))) return;
       try {
         const res = await fetch('/api/skins/document?id=' + encodeURIComponent(id), { method: 'DELETE', headers: _inceptionAuthHeaders() });
         const data = await res.json().catch(() => ({}));
@@ -3468,7 +3468,7 @@
           <div class="mb-4">${picker}</div>
           <div style="display:flex;gap:var(--sp-4);margin-top:var(--sp-2)">
             <button class="hv-btn btn-primary" data-action="orStartFlow">Generate QR</button>
-            <button class="hv-btn btn-primary" data-action="closeOpenRouterFund">Cancel</button>
+            <button class="hv-btn btn-secondary" data-action="closeOpenRouterFund">Cancel</button>
           </div>
           <div class="mt-5" id="or-qr-area"></div>
           <div id="or-status" style="margin-top:var(--sp-4);font-size:0.78rem"></div>

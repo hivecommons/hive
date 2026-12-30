@@ -14,7 +14,7 @@ import (
 // are what the classifier writes for them.
 func TestBandAndOwnershipForPRsThatNeedAPerson(t *testing.T) {
 	const queued = "lgtm"
-	offReason := "auto-merge is off for this repo (its auto-merge setting, or the hive is below ACMM L6) — a person merges it"
+	offReason := "auto-merge is off for this repo (its auto-merge setting, or the repo's level in force is below ACMM L6) — a person merges it"
 	person := func(n int, labels ...string) github.PullRequest {
 		pr := personPR11565(labels...)
 		pr.Number = n

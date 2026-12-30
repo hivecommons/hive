@@ -1,1 +1,0 @@
-- The activity monitor now says on a repository's row group when its bound workflow is stopped and why, instead of silently drawing hive-default's columns, offers a bound workflow's reply verbs on pull-request rows too, and keeps the workflow editor's Source field read-only so a copy keeps the source it was saved with (hivecommons/hive#28667).

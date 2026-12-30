@@ -338,17 +338,10 @@ body.onboarding-just-opened #hive-dashboard-root > [data-dashboard-section] {
 
 .skin-coach-head h2 {
   margin: 0;
-  font-size: var(--fs-xl, 1.3rem);
 }
 
 .skin-coach-close {
   margin-left: auto;
-  background: none;
-  border: 0;
-  color: var(--muted);
-  font-size: var(--fs-xl);
-  line-height: 1;
-  cursor: pointer;
 }
 
 .skin-coach-body {
