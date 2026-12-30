@@ -152,13 +152,19 @@ func (h *sidecarHost) dispatch(ev api.Event) {
 	case api.EventKickOutcome:
 		var o api.KickOutcome
 		if kick != nil && decode(&o) {
-			kick(ev.Agent, crux.KickOutcome{Kind: o.Kind, Reason: o.Reason, At: o.At, KickAt: o.KickAt})
+			kick(ev.Agent, crux.KickOutcome{Kind: o.Kind, Reason: o.Reason, At: o.At, KickAt: o.KickAt, Tail: o.Tail})
 		}
 	case api.EventPauseTransition:
 		var p api.PauseTransition
 		if pause != nil && decode(&p) {
+			// The payload carries the agent; an older server names it only on
+			// the event envelope.
+			agent := p.Agent
+			if agent == "" {
+				agent = ev.Agent
+			}
 			pause(crux.PauseTransitionEvent{
-				Agent: ev.Agent, Paused: p.Paused, Trigger: p.Trigger, Reason: p.Reason, By: p.By, At: p.At,
+				Agent: agent, Paused: p.Paused, Trigger: p.Trigger, Reason: p.Reason, By: p.By, At: p.At,
 				Causation: crux.PauseCausation{Depth: p.Causation.Depth, HookName: p.Causation.HookName, OriginTransition: p.Causation.OriginTransition},
 			})
 		}
