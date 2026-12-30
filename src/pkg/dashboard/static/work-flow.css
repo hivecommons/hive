@@ -17,12 +17,12 @@
 .wtw-tools { margin: var(--sp-4) var(--sp-0) var(--sp-0); }
 .wtw-tools select { border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-0); color: var(--text); font: inherit; padding: var(--sp-2) var(--sp-3); }
 .wtw-pick { margin: var(--sp-4) var(--sp-0) var(--sp-0); }
-.wtw-repos { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-6); padding: var(--sp-4) var(--sp-5); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r); }
-.wtw-repos legend { color: var(--text-muted); }
-.wtw-repos label { display: inline-flex; align-items: center; gap: var(--sp-2); cursor: pointer; overflow-wrap: anywhere; }
+.wtw-choices { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-6); padding: var(--sp-4) var(--sp-5); border: var(--line-width) solid var(--line-subtle); border-radius: var(--r); }
+.wtw-choices legend { color: var(--text-muted); }
+.wtw-choices label { display: inline-flex; align-items: center; gap: var(--sp-2); cursor: pointer; overflow-wrap: anywhere; }
 .wtw-rfcs { flex-direction: column; }
 .wtw-ways { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); width: var(--full-size); }
-.wtw-repos .wtw-hint { margin: var(--sp-0); width: var(--full-size); }
+.wtw-choices .wtw-hint { margin: var(--sp-0); width: var(--full-size); }
 .wtw-said:empty { display: none; }
 .wtw-said, .wtw-change, .wtw-tracing { margin: var(--sp-3) var(--sp-0) var(--sp-0); }
 .wtw-card[aria-busy="true"] .wtw-svg, .wtw-card[aria-busy="true"] .wtw-bars { opacity: 0.55; }
