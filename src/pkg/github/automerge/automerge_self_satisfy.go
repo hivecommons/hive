@@ -383,9 +383,15 @@ func (c *Engine) laneAdmittedAuthor(owner, repo string, number int, head, author
 			}
 		}
 	}
+	// The lane author rule's trusted-author clause reads the write
+	// permission the hive client already knows (KnownReviewRepoWriter, the
+	// same reader the board's wiring passes); the engine reaches it through
+	// its transport, which is that client in production. A transport without
+	// the method leaves the clause off: the per-head and registry-tier paths
+	// still admit, and the pass refuses more, never less.
 	var knownWriter func(repo, login string) bool
-	if c.gh != nil {
-		knownWriter = c.gh.KnownReviewRepoWriter
+	if kw, ok := c.transport.(interface{ KnownReviewRepoWriter(repo, login string) bool }); ok {
+		knownWriter = kw.KnownReviewRepoWriter
 	}
 	return c.MergeLaneTrustsAuthor(owner+"/"+repo, author, knownWriter)
 }
