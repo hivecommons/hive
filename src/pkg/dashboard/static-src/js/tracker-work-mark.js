@@ -18,12 +18,16 @@
     function stageTrackerParkedLine(item) {
       const word = stageTrackerParkedWord(item);
       if (word !== 'hold') return word ? String(item.simple.why || '') : '';
-      const h = item.hold || {};
+      // Who held it: the hold record, else the newest "Put on hold" of the row's
+      // history, which also has the reason given with it.
+      const put = (Array.isArray(item.action_history) ? item.action_history : []).filter(e => e && e.action === 'Put on hold' && !e.on).pop() || {};
+      const h = item.hold || { by: put.by, since: put.at, reason: put.note };
+      const why = String(h.reason || '').trim();
       const since = Date.parse(h.since || '');
       const day = !since ? '' : typeof formatDashboardDate === 'function'
         ? formatDashboardDate(since, { day: 'numeric', month: 'short', year: 'numeric' }) : new Date(since).toISOString().slice(0, 10);
       if (!h.by && !day) return 'On hold: a person parked this; the hive leaves it alone.';
-      return 'On hold' + (day ? ' since ' + day : '') + (h.by ? ' by ' + (h.by === 'hive' ? 'the hive' : String(h.by).replace(/^@/, '')) : '') + '.';
+      return 'On hold' + (day ? ' since ' + day : '') + (h.by ? ' by ' + (h.by === 'hive' ? 'the hive' : String(h.by).replace(/^@/, '')) : '') + (why ? ': ' + why.replace(/\.$/, '') : '') + '.';
     }
     // ---- who holds a Claimed row, and for how long ----
     // What holds an item, in words, by the server's work.via / simple.actor.kind

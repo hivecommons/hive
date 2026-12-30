@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	"github.com/hivecommons/hive/pkg/github"
 	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
@@ -42,15 +43,16 @@ func delegatedHumanMergeReason(in delegatedecision.Input, req delegatedDecisionR
 }
 
 // delegatedHumanMergeOptions are the answer's buttons: the two merge
-// actions (merger / owner only; "Approve and let hive merge" leads), then send back (hive-authored PRs only:
-// a direction has no agent to carry it on a person's PR) and close.
-func delegatedHumanMergeOptions(in delegatedecision.Input, number int, mergerRole bool) []StageTrackerDecisionOption {
+// actions (merger / owner only; "Approve and let hive merge" leads), then send back (on a PR
+// a direction can reach — the hive's own, or a clanker's the registry
+// vouches for; a person's PR has no agent to carry it) and close.
+func delegatedHumanMergeOptions(in delegatedecision.Input, number int, mergerRole bool, authorLabels config.AuthorLabelsConfig) []StageTrackerDecisionOption {
 	ref := "#" + strconv.Itoa(number)
 	mergeNow := decisionOption(decisionActionMergeNow, decisionMergeNowLabel, mergerRole, decisionWhyMergerRole)
 	mergeNow.Consequence = "merges " + ref + " now via hive's identity, attributed to you"
 	queue := decisionOption(decisionActionQueueMerge, decisionQueueMergeLabel, mergerRole, decisionWhyMergerRole)
 	queue.Consequence = "records your approval; hive merges " + ref + " on its next merge pass once CI is green and the head has soaked"
-	direction := decisionOption(decisionActionDirection, "Send back for a new commit", in.HiveAuthored, decisionWhyNoDirectionCarrier)
+	direction := decisionOption(decisionActionDirection, "Send back for a new commit", delegatedecision.DirectionCarrier(in, authorLabels.Names()), decisionWhyNoDirectionCarrier)
 	closeSup := decisionOption(decisionActionCloseSuperseded, "Close as superseded", true, "")
 	return []StageTrackerDecisionOption{queue, mergeNow, direction, closeSup}
 }
@@ -59,8 +61,10 @@ func delegatedHumanMergeOptions(in delegatedecision.Input, number int, mergerRol
 const decisionWhyMergerRole = "merger role required"
 
 // decisionWhyNoDirectionCarrier is why send back is greyed on a PR the
-// hive cannot direct.
-const decisionWhyNoDirectionCarrier = "The hive did not open this PR, so it cannot carry a direction to its author; leave a changes-requested review on GitHub"
+// hive cannot direct. The advice names both roads: GitHub refuses a review
+// on the operator's own pull request, so an author reading it is sent to
+// their branch, not to a review GitHub will not take.
+const decisionWhyNoDirectionCarrier = "The hive did not open this PR, so it cannot carry a direction to its author; push the change yourself if the pull request is yours, else leave a changes-requested review"
 
 // delegatedHumanMergeGated reports whether a 090 PR is held by a gate — an
 // open sentinel alert or a hold-class label (hivecommons/hive#17327). The
@@ -107,7 +111,11 @@ func (s *Server) delegatedHumanMergeOutcome(repoFull string, number int, itemTyp
 	if repoName == "" {
 		repoName = repoFull
 	}
-	options := delegatedHumanMergeOptions(in, number, mergerRole)
+	var authorLabels config.AuthorLabelsConfig
+	if s.deps.Config != nil {
+		authorLabels = s.deps.Config.Governor.Labels.Author
+	}
+	options := delegatedHumanMergeOptions(in, number, mergerRole, authorLabels)
 	d := delegatedecision.Decision{
 		Verdict:   delegatedecision.VerdictRecommendOnly,
 		Rule:      delegatedHumanMergeRule,

@@ -386,7 +386,7 @@ func stageTrackerDecidedDirection(it StageTrackerItem, d *StageTrackerDecided, a
 	}
 	next := ""
 	if !reached {
-		next = "no agent carries a direction on this PR; leave a changes-requested review on GitHub"
+		next = "no agent carries a direction on this PR; push the change yourself if the pull request is yours, else leave a changes-requested review"
 	}
 	d.Title = stageTrackerDecidedTitle(d, "direction given", next, now)
 	return d

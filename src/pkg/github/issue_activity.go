@@ -70,11 +70,11 @@ func issueActivityKeepsLabel(name string) bool {
 	return config.IsOriginLabel(name) || config.IsAgentLaneLabel(name) ||
 		strings.EqualFold(strings.TrimSpace(name), DuplicateLabel) ||
 		strings.EqualFold(strings.TrimSpace(name), SupersededLabel) ||
-		strings.EqualFold(strings.TrimSpace(name), rfcLabel)
+		strings.EqualFold(strings.TrimSpace(name), RFCLabel)
 }
 
-// rfcLabel marks an RFC (rfcnotify.RFCLabel, a package that imports this one).
-const rfcLabel = "rfc"
+// RFCLabel marks an issue as an RFC regardless of its title.
+const RFCLabel = "rfc"
 
 var issueActivityParentURL = regexp.MustCompile(`/repos/([^/]+/[^/]+)/issues/(\d+)$`)
 

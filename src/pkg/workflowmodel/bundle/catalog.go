@@ -1,7 +1,6 @@
 package bundle
 
 import (
-	"encoding/json"
 	"time"
 )
 
@@ -24,18 +23,10 @@ type IndexEntry struct {
 	// NewerIngestAvailable is set on curated entries when a later
 	// ingested-unreviewed version of the same name exists.
 	NewerIngestAvailable bool `json:"newerIngestAvailable"`
-	// Reserved for later phases; always present (empty objects) so clients
-	// can bind to them now.
-	Adoption   json.RawMessage `json:"adoption"`
-	Ratings    json.RawMessage `json:"ratings"`
-	Benchmarks json.RawMessage `json:"benchmarks"`
 }
 
 // Key is `name@version`.
 func (e IndexEntry) Key() string { return e.Name + "@" + e.Version }
-
-// EmptyObject is the JSON value of the reserved fields.
-var EmptyObject = json.RawMessage(`{}`)
 
 // Index is the catalogue index document.
 type Index struct {
@@ -49,9 +40,6 @@ func EntryFor(b *Bundle, publishedAt time.Time, publishedBy, sourceSHA string) I
 		PublishedAt: publishedAt.UTC(),
 		PublishedBy: publishedBy,
 		SourceSHA:   sourceSHA,
-		Adoption:    EmptyObject,
-		Ratings:     EmptyObject,
-		Benchmarks:  EmptyObject,
 	}
 	if b == nil || b.Model == nil {
 		return e
