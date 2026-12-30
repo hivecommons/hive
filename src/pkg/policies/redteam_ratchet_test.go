@@ -2,6 +2,7 @@ package policies
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -75,11 +76,29 @@ func TestRedTeamPromptsShareTheRatchet(t *testing.T) {
 	}
 }
 
+// externalCruxDir returns the directory of the external Crux module, or "" when
+// this tree has src/crux. The v7 line has no src/crux: it was moved out to
+// github.com/hivecommons/crux, which v7 requires as a module.
+func externalCruxDir(t *testing.T, repoRoot string) string {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(repoRoot, "src", "crux")); err == nil {
+		return ""
+	}
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/hivecommons/crux").Output()
+	dir := strings.TrimSpace(string(out))
+	if err != nil || dir == "" {
+		t.Fatalf("no src/crux here, and the external Crux module cannot be located: %v", err)
+	}
+	return dir
+}
+
 // A surface map that names files the tree no longer has sends the agent
-// nowhere, so every path in the map must exist.
+// nowhere, so every path in the map must exist. On v7 a src/crux path is looked
+// up in the external Crux module.
 func TestRedTeamSurfaceMapPathsExist(t *testing.T) {
 	policy, _ := redTeamPrompts(t)
 	repoRoot := filepath.Join("..", "..", "..")
+	cruxDir := externalCruxDir(t, repoRoot)
 	codeSpan := regexp.MustCompile("`([^`]+)`")
 	surfaces := 0
 	for _, line := range strings.Split(ratchetSection(t, "policy", policy), "\n") {
@@ -92,7 +111,11 @@ func TestRedTeamSurfaceMapPathsExist(t *testing.T) {
 			if m[1] == "pull_request_target" {
 				continue
 			}
-			if _, err := os.Stat(filepath.Join(repoRoot, m[1])); err != nil {
+			path := filepath.Join(repoRoot, m[1])
+			if rel, ok := strings.CutPrefix(m[1], "src/crux/"); ok && cruxDir != "" {
+				path = filepath.Join(cruxDir, rel)
+			}
+			if _, err := os.Stat(path); err != nil {
 				t.Errorf("surface map names %s, which does not exist", m[1])
 			}
 		}

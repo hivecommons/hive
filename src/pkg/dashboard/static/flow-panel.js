@@ -32,6 +32,16 @@
     return low && high ? low + ' to ' + high : low ? 'at least ' + low : high ? 'at most ' + high : '';
   }
 
+  // Pure: the Details line about the forge request budget, what is left and
+  // when it resets (left out when the forge does not say); "" when the forge
+  // reports none.
+  function budgetLine(b) {
+    if (!b) return '';
+    var left = 'Forge requests: ' + num(b.remaining) + ' of ' + num(b.limit) + ' left';
+    var at = b.reset_at ? new Date(b.reset_at) : null;
+    return at && !isNaN(at) ? left + '. They go on at ' + when(b.reset_at) + '.' : left + '.';
+  }
+
   // Pure: a duration the server sends as nanoseconds, in the panel's words:
   // "45 m", "2 h", "3 d". "" with none or 0.
   function age(ns) {
@@ -80,6 +90,7 @@
         open == null ? '' : 'Open now: ' + d.open_issues + ' issues and ' + d.open_prs + ' changes. Ready ' + num(s.ready) + ', being worked on ' + num(s.working) + ', in checks ' + num(s.ci) + ', in review ' + num(s.review) + ', merging ' + num(s.merging) + ', waiting for a person ' + num(s.person) + ', stuck ' + num(s.stuck) + '.',
         stuck.length ? notMovingPrefix + stuck.map(function (p) { return p.words; }).join('. ') + '.' : '',
         'Merged: ' + c.merged_recent + ' in the last ' + c.recent_minutes + ' minutes. ' + c.merged_average + ' per hour on average ' + (c.average_since ? 'since ' + when(c.average_since) : 'over 24 hours') + '.',
+        budgetLine(c.forge_budget),
         advice && advice.limit ? 'What limits the flow: ' + advice.limit.line : '',
         advice ? advice.line + (advice.until ? ' Until ' + when(advice.until) + '.' : '') : '',
         changes ? 'How often they would run: ' + changes + '.' : '',

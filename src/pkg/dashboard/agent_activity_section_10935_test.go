@@ -39,6 +39,7 @@ func TestAgentActivityRows(t *testing.T) {
 		jsFunc(t, html, "agentNowLineHtml"),
 		jsFunc(t, html, "agentNowStateOf"),
 		jsFunc(t, html, "agentStateText"),
+		jsFunc(t, html, "agentActivitySinceMs"),
 		jsFunc(t, html, "agentActivitySinceText"),
 		jsFunc(t, html, "agentActivityReservationsHtml"),
 		jsFunc(t, html, "agentActivityRowHtml"),

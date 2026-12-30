@@ -356,13 +356,13 @@
         ).join('');
 
         const knowledgeNotes = (p.agents || []).filter(a => a.knowledgeUse).map(a =>
-          `<div style="font-size:0.7rem;color:var(--muted);padding:var(--sp-1) var(--sp-0)">
+          `<div class="muted-xs" style="padding:var(--sp-1) var(--sp-0)">
             <span style="font-weight:600">${esc(a.emoji || '')} ${esc(a.displayName || a.name)}</span>: ${esc(a.knowledgeUse || '').substring(0, 120)}${(a.knowledgeUse || '').length > 120 ? '…' : ''}
           </div>`
         ).join('');
 
         const interactionNotes = (p.agents || []).filter(a => a.interactions).map(a =>
-          `<div style="font-size:0.7rem;color:var(--muted);padding:var(--sp-1) var(--sp-0)">
+          `<div class="muted-xs" style="padding:var(--sp-1) var(--sp-0)">
             <span style="font-weight:600">${esc(a.emoji || '')} ${esc(a.displayName || a.name)}</span>: ${esc(a.interactions || '')}
           </div>`
         ).join('');
@@ -372,15 +372,15 @@
             <span style="font-size:var(--fs-2xl);font-weight:800;color:${color};min-width:32px">L${p.level}</span>
             <div style="flex:1">
               <div style="font-weight:700;font-size:0.9rem">${esc(p.name)} ${isCurrent ? '<span style="font-size:0.7rem;background:' + color + ';color:#fff;padding:var(--sp-1) var(--sp-4);border-radius:8px;margin-left:var(--sp-3)">CURRENT</span>' : ''}</div>
-              <div style="font-size:0.78rem;color:var(--muted);margin-top:var(--sp-1)">${esc(p.description || '')}</div>
+              <div class="muted-xs mt-1">${esc(p.description || '')}</div>
               ${p.level === guide.level ? '<div class="mt-2 fs-sm"><a class="text-accent" href="' + guide.url + '" target="_blank" rel="noopener">Read the Level 6 operating guide ↗</a> before switching: unattended merging needs real required checks and a tested merge stop.</div>' : ''}
             </div>
             <div style="text-align:right;min-width:80px">
-              <div style="font-size:0.7rem;color:var(--muted)">${p.agentCount} agent${p.agentCount !== 1 ? 's' : ''}</div>
+              <div class="muted-xs">${p.agentCount} agent${p.agentCount !== 1 ? 's' : ''}</div>
               ${!isCurrent && p.level > 0 ? '<button class="hv-btn btn-primary btn-sm" data-action="applyACMMPack" data-arg0="' + p.level + '" data-arg-types="j" style="margin-top:var(--sp-2);padding:6px 14px;background:' + color + ';color:#fff;border:none;border-radius:var(--r);font-size:var(--fs-sm);font-weight:600;cursor:pointer">Apply</button>' : ''}
             </div>
           </div>
-          ${p.governor ? '<div style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-3)"><span style="font-weight:600">Governor:</span> ' + esc(p.governor.modes || 'none') + ' · <span style="font-weight:600">Merge:</span> ' + esc(p.governor.mergePolicy || 'manual') + '</div>' : ''}
+          ${p.governor ? '<div class="muted-xs mb-3"><span style="font-weight:600">Governor:</span> ' + esc(p.governor.modes || 'none') + ' · <span style="font-weight:600">Merge:</span> ' + esc(p.governor.mergePolicy || 'manual') + '</div>' : ''}
           ${agentList ? '<details class="mt-3"><summary style="font-size:var(--fs-sm);font-weight:600;cursor:pointer;color:var(--fg)">Agents (' + p.agentCount + ')</summary><div style="margin-top:var(--sp-3);padding-left:var(--sp-2)">' + agentList + '</div></details>' : ''}
           ${interactionNotes ? '<details class="mt-2"><summary style="font-size:0.72rem;font-weight:600;cursor:pointer;color:var(--muted)">How the agents work together</summary><div style="margin-top:var(--sp-2);padding-left:var(--sp-2)">' + interactionNotes + '</div></details>' : ''}
           ${knowledgeNotes ? '<details class="mt-2"><summary style="font-size:0.72rem;font-weight:600;cursor:pointer;color:var(--muted)">What the agents look up in Knowledge</summary><div style="margin-top:var(--sp-2);padding-left:var(--sp-2)">' + knowledgeNotes + '</div></details>' : ''}

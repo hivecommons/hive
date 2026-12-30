@@ -13,7 +13,9 @@ controllerServiceAccount:
   namespace: arc-systems
 githubConfigSecret: hive-github-token
 githubConfigUrl: https://github.com/hivecommons/hive
-maxRunners: 600
+# The nodes are shared with other services. 25 nodes fit 150 runner pods by
+# ephemeral-storage requests; 100 is 4 a node and leaves over half the CPU.
+maxRunners: 100
 minRunners: 4
 runnerScaleSetName: hive-runners-oke
 template:
