@@ -220,6 +220,11 @@ github.com/hivecommons/hive/pkg/rotation
 github.com/hivecommons/hive/pkg/runtimeobs
 github.com/hivecommons/hive/pkg/scheduler
 github.com/hivecommons/hive/pkg/search
+# sentinel: the standing-rules feed reads the sentinel's own sensitive-path
+# list (DefaultSensitivePaths) so a rule can never be proposed for a path the
+# sentinel watches and the exclusion cannot drift from the watcher's list
+# (hivecommons/hive#28824).
+github.com/hivecommons/hive/pkg/sentinel
 # skinlib: the verified-install store behind the marketplace install, rollback
 # and auto-update routes (RFC #22969 S-38); a leaf importing only the skin
 # document package and pkg/spoke, wired through Dependencies.SkinLibrary.
@@ -238,6 +243,11 @@ github.com/hivecommons/hive/pkg/stageengine
 github.com/hivecommons/hive/pkg/stagelabels
 github.com/hivecommons/hive/pkg/stallfallback
 github.com/hivecommons/hive/pkg/standby
+# standingrules: the /api/adjudicator/standing-rules routes read the pure
+# standing-rules store the self-tuning adjudicator is built on (bounds,
+# proposals, accepted rules); the package imports nothing from hive beyond
+# the standard library (hivecommons/hive#28824).
+github.com/hivecommons/hive/pkg/standingrules
 github.com/hivecommons/hive/pkg/taskworkflow
 github.com/hivecommons/hive/pkg/terminalassert
 github.com/hivecommons/hive/pkg/timeline

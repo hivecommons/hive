@@ -41,7 +41,12 @@ func TestBoundsNeedTenDecisions(t *testing.T) {
 	if got := st.Candidates(day0.Add(30 * 24 * time.Hour)); len(got) != 0 {
 		t.Fatalf("9 decisions proposed %d rules; the bound is 10", len(got))
 	}
-	decide(t, st, workflowFacts, "allow-ci", 1)
+	// The tenth decision, on a new item at the every-second-day cadence:
+	// the latest decision on a ref counts once, so re-deciding one of the
+	// nine would leave the kind at nine deciding items.
+	if err := st.Record(Decision{Facts: workflowFacts, Number: 109, Action: "allow-ci", Actor: "owner", ActorTrusted: true, At: day0.Add(9 * 48 * time.Hour)}); err != nil {
+		t.Fatalf("record the tenth decision: %v", err)
+	}
 	if got := st.Candidates(day0.Add(30 * 24 * time.Hour)); len(got) != 1 {
 		t.Fatalf("10 decisions proposed %d rules, want 1", len(got))
 	}

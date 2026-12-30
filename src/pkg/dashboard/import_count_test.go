@@ -194,7 +194,13 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// repository gets, served by GET /api/producers/repo-weights and the
 	// producer-allowed turn answer so the panel and the focus order cannot
 	// drift (hivecommons/hive#28991).
-	const maxDashboardInternalImports = 112
+	// Then pkg/sentinel and pkg/standingrules for
+	// the standing-rules feed and store behind the owner's
+	// /api/adjudicator/standing-rules routes: the feed reads the sentinel's
+	// own DefaultSensitivePaths so a rule can never cover a watched path,
+	// and the pure store (a leaf importing nothing from the hive) holds the
+	// bounds, proposals and accepted rules (hivecommons/hive#28824).
+	const maxDashboardInternalImports = 114
 
 	entries, err := os.ReadDir(".")
 	if err != nil {
