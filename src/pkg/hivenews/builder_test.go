@@ -7,18 +7,6 @@ import (
 	"time"
 )
 
-func buildItems(titles ...string) []Item {
-	items := make([]Item, len(titles))
-	for i, title := range titles {
-		items[i] = Item{
-			Repo: "org/hive", Number: i + 1, Kind: KindMerged, Title: title,
-			At:     time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC),
-			Author: "worker", AuthorKind: AuthorAgent,
-		}
-	}
-	return items
-}
-
 func TestBuildDeterministic(t *testing.T) {
 	// The same input, in a different order, gives the same stories in the
 	// same order (#28899's determinism clause).
