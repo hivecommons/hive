@@ -393,6 +393,10 @@
        bound repository's group header, its own column header, and the
        "Not covered" chevron for a stage the model has no state for. */
     .ham-wf-badge { flex: 0 0 auto; font-family: var(--font-mono); font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.02em; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); white-space: nowrap; color: var(--indigo); background: color-mix(in srgb, var(--indigo) 12%, transparent); border: 1px solid color-mix(in srgb, var(--indigo) 40%, transparent); }
+    /* A bound repository whose model does not resolve or compile wears the
+       stopped notice in the warn tint, not the model badge's indigo
+       (hivecommons/hive issue 28667). */
+    .ham-wf-badge.ham-wf-stopped { color: var(--status-warn); background: color-mix(in srgb, var(--status-warn) 12%, transparent); border-color: color-mix(in srgb, var(--status-warn) 40%, transparent); }
     .ham-wf-cols { position: static; }
     .ham-wf-cols .ham-wf-col { color: var(--indigo); }
     /* Model chevrons wear the column's stage icon (hivecommons/hive issue 18033):

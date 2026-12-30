@@ -1964,10 +1964,11 @@
         return { url: '/api/repos/' + seg + '/items/' + n + '/sentinel-confirm', body: { comment: payload.comment || '', type } };
       }
       // A workflow model's reply verb: recorded as "/hive <verb>" on the
-      // parked issue; the server checks the verb against the bound model.
+      // item — a parked issue or a pull request at one of the model's
+      // states (hivecommons/hive#28667); the server checks the verb
+      // against the bound model.
       const modelVerb = typeof stageTrackerModelReplyVerb === 'function' ? stageTrackerModelReplyVerb(id) : '';
       if (modelVerb) {
-        if (type !== 'issue') return null;
         return { url: '/api/repos/' + seg + '/items/' + n + '/decision', body: { decision: 'model-reply', reply: modelVerb, comment: payload.comment || '', type } };
       }
       if (id.indexOf('decide:') === 0) {

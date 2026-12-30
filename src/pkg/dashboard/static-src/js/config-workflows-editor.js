@@ -961,7 +961,7 @@
         body = '<h4>Model</h4>' +
           wfEdField('Name', wfEdText('metadata.name', (m.metadata || {}).name, dis + ' pattern="[a-z0-9][a-z0-9._-]*"'), 'lower-case, digits, dots, dashes') +
           wfEdField('Description', `<textarea rows="3" data-change-action="wfEdFieldSet" data-arg0="spec.meta.description" data-arg-types="s,v" ${dis}>${wfEdEscText(meta.description || '')}</textarea>`) +
-          wfEdField('Source', wfEdSelectHtml('wfEdFieldSet', 'spec.meta.source', meta.source || 'hand', ['hand', 'spec', 'github-actions', 'tekton', 'issue-templates', 'built-in'], dis)) +
+          wfEdField('Source', `<input type="text" value="${esc(meta.source || 'hand')}" readonly>`, 'where the model came from; a copy keeps its original source, which decides whether it still behaves as hive-default') +
           wfEdField('Provenance', `<input type="text" value="${esc(meta.provenance || 'local')}" readonly>`, 'set by the store on save') +
           wfEdField('Version', `<input type="text" value="${esc(st.source ? st.source.version : (meta.version || ''))}" readonly>`, 'Save assigns the next free integer') +
           wfEdField('Derivation', wfEdSelectHtml('wfEdFieldSet', 'spec.derivation.mode', (spec.derivation || {}).mode || 'builtin', WF_ED_DERIVATIONS, dis), 'builtin = hive\u2019s stage engine by number; rules = spec.derivation.rules') +
