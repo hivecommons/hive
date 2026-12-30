@@ -191,7 +191,7 @@ func decodeRepoItemDecision(r io.Reader, body *repoItemDecisionRequest) (msg str
 		return "", true
 	}
 	if field, found := strings.CutPrefix(err.Error(), repoItemDecisionUnknownFieldPrefix); found {
-		return "unknown field " + field + ": this endpoint acts at once and has no such option, so nothing was done. Known fields: decision, comment, type, superseded_by, force, to, reply, issue, override_reason, override_review_ids, head, chosen", false
+		return "unknown field " + field + ": this endpoint acts at once and has no such option, so nothing was done. Known fields: decision, comment, type, superseded_by, force, to, reply, issue, override_reason, override_review_ids, head, bulk, chosen", false
 	}
 	return "invalid request body: " + err.Error(), false
 }
@@ -1277,7 +1277,7 @@ func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseW
 		jsonError(w, "pull request is already closed", http.StatusConflict)
 		return
 	case errors.Is(err, ghpkg.ErrApprovalTargetChanged):
-		jsonError(w, "Not approved: there are new commits since this was judged. Look at it again.", http.StatusConflict)
+		jsonError(w, flowApprovalMovedHead, http.StatusConflict)
 		return
 	case errors.Is(err, ghpkg.ErrPullRequestNotHiveAuthored):
 		jsonError(w, "the hive did not open this pull request, so it cannot carry a direction to its author; push the change yourself if the pull request is yours, else leave a changes-requested review", http.StatusConflict)

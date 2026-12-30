@@ -46646,7 +46646,7 @@
             "description": "Repository write permission required"
           },
           "409": {
-            "description": "The issue is not parked for a decision, the pull request has newer commits than head, or the adjudicator does not recommend a bulk approval"
+            "description": "The issue is not parked for a decision, the pull request has newer commits than head, the item is no longer on the board, or the adjudicator does not recommend a bulk approval"
           },
           "502": {
             "description": "GitHub mutation failed"

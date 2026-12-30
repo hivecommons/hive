@@ -144,6 +144,10 @@
     return ticked.flags !== v.flags && v.flags ? 'Not selected any more: look at its flags again.' : '';
   }
 
+  // Pure: whether Select all recommended ticks the row: only what the
+  // adjudicator recommends and nothing flags is ticked for you.
+  function selectAllTicks(v) { return v.selectable && !v.flagged; }
+
   // Pure: what one approval of several sends. The revision is the one shown
   // when it was ticked, and the hive refuses any other.
   function approval(row, revision, bulk) {
@@ -209,7 +213,7 @@
     var approve = card.querySelector('[data-turn-approve]'), all = card.querySelector('[data-turn-all]');
     setText(approve, n ? 'Approve ' + n : 'Approve');
     approve.disabled = !n || st.approving;
-    all.disabled = st.approving || !st.turn.some(function (t) { return t.view.selectable && !t.view.flagged && !t.done; });
+    all.disabled = st.approving || !st.turn.some(function (t) { return selectAllTicks(t.view) && !t.done; });
   }
 
   // One row, made once. A refresh changes its texts only.
@@ -351,7 +355,7 @@
     card.querySelector('[data-turn-approve]').addEventListener('click', function () { approveTicked(card); });
     card.querySelector('[data-turn-all]').addEventListener('click', function () {
       card._flow.turn.forEach(function (t) {
-        if (!t.view.selectable || t.view.flagged || t.box.disabled) return;
+        if (!selectAllTicks(t.view) || t.box.disabled) return;
         t.box.checked = true;
         t.ticked = tick(t.view);
       });
@@ -431,7 +435,7 @@
     note(card);
   }
 
-  var api = { turnView: turnView, untick: untick, approval: approval, view: view, notMoving: notMoving, targetsOf: targetsOf, update: update, markup: markup };
+  var api = { turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, notMoving: notMoving, targetsOf: targetsOf, update: update, markup: markup };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.HiveFlowPanel = api;
 })(typeof window !== 'undefined' ? window : this);

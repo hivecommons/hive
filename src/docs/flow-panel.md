@@ -144,5 +144,6 @@ To act on the advice, change the producers' cadences in **Settings → Governor*
 
 ## What it does not do
 
-It does not merge, approve, label, pause or change autonomy, and it does not decide how many workers run.
+The advice and the auto-balancer do not merge, approve, label, pause or change autonomy, and they do not decide how many workers run.
 The [worker autoscaler](clanker-autoscaler.md) does that, and has its own merge target for the per-turn issue limit.
+The [Your turn](#your-turn) list is the one exception: its **Approve** records the approvals you give it, and nothing is approved without your click.

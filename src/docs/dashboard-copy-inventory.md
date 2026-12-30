@@ -329,7 +329,7 @@ nothing.
 
 The *Your turn* half of the Flow card (`static/flow-panel.js`, the row above), moved out of the table because its copy outgrew the row:
 
-- A row says *Adjudicator: needs the owner. It recommends closing this. Its comment says why.* or *Waiting for the adjudicator.*, with *Select all recommended* (hover *Ticks what the adjudicator recommends and nothing flags*), *Approve 3* and *Decide* (hover *Go to this row in the activity monitor, where every choice is*).
+- A row says *Adjudicator: needs the owner. It recommends closing this. Its comment says why.* or *Adjudicator: needs the owner. Only a person can do the next step. Its comment names it.* or *Waiting for the adjudicator.*, with *Select all recommended* (hover *Ticks what the adjudicator recommends and nothing flags*), *Approve 3* and *Decide* (hover *Go to this row in the activity monitor, where every choice is*).
 - The verdict is *approve*, *send it back*, *hold* or *needs the owner*.
 - About the author: *rita, not trusted · waiting 2 h* (or *min*, *days*).
 - Flags: *Security finding*, *Workflow files*, *Protected files*, *ADOPTERS*, *Red team*, *Author not trusted*.

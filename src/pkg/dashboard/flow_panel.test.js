@@ -170,6 +170,14 @@ test('a tick holds for the version and the flags it was given for', () => {
   assert.equal(panel.untick({ revision: 'abc', flags: 'Workflow files' }, panel.turnView(turnRow({ flags: ['Workflow files'] }), 0)), '', 'ticked by hand with the flag in view');
 });
 
+test('Select all recommended ticks what the adjudicator recommends and nothing flags', () => {
+  const ticks = over => panel.selectAllTicks(panel.turnView(turnRow(over), 0));
+  assert.equal(ticks({}), true, 'recommended, no flag');
+  assert.equal(ticks({ selectable: false }), false, 'not recommended');
+  assert.equal(ticks({ flags: ['Security finding'] }), false, 'a flagged row is never ticked for you');
+  assert.equal(ticks({ flags: ['Workflow files'], selectable: false }), false);
+});
+
 test('Your turn says nothing before the hive sent it, and an empty list is a list', () => {
   assert.equal(panel.view(answer()).turn, null);
   assert.deepEqual(panel.view(answer({ your_turn: [] })).turn, []);

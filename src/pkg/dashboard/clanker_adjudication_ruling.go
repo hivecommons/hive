@@ -448,7 +448,7 @@ func flowRecommendation(claims *clankerLaneClaimStore, it StageTrackerItem, fact
 			Recommendation: autobalance.RecommendOwner, Reason: said[rec.Outcome], Revision: rec.HeadSHA, By: rec.Holder, At: rec.At,
 		}, autobalance.TurnFacts{
 			Revision: it.Head, ReviewFinished: facts.ReviewFinished, ChangeRequest: facts.StandingChangeRequest(), ChecksGreen: facts.CI == askpolicy.CIGreen,
-			AICredit: it.CIActivity != nil && slices.ContainsFunc(it.CIActivity.ChecksFailing, github.IsMessageRewriteCheck),
+			AICredit: it.CIActivity != nil && slices.ContainsFunc(it.CIActivity.ChecksFailing, github.IsAICreditCheck),
 		})
 		if !stands {
 			return nil
@@ -476,6 +476,11 @@ type approvalPin struct{ Head, Bulk, Adjudicated string }
 // flowBulkMaxLen bounds the name of one press of the Approve button.
 const flowBulkMaxLen = 40
 
+// flowApprovalMovedHead is the one refusal for an approval whose item has
+// newer commits than the head the person judged, shared by the single
+// approval's 409 and the bulk path's.
+const flowApprovalMovedHead = "Not approved: there are new commits since this was judged. Look at it again."
+
 // flowBulkApproval checks an approval that is one of several given at once.
 // The page selects the rows, so the server asks again: each must be one the
 // adjudicator recommends approving, at the revision it judged. It returns the
@@ -494,7 +499,7 @@ func flowBulkApproval(s *Server, repo string, number int, itemType, decision str
 		return "", "Not approved: it is no longer on the board.", http.StatusConflict
 	}
 	if it.Head != strings.TrimSpace(body.Head) {
-		return "", "Not approved: there are new commits since this was judged. Look at it again.", http.StatusConflict
+		return "", flowApprovalMovedHead, http.StatusConflict
 	}
 	// A flag does not refuse: a person may tick a flagged row by hand.
 	row := flowYourTurnRow(s.deps.Config, s.clankerLaneClaims(), it)
