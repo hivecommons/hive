@@ -103,12 +103,8 @@ const adjudicationConfirmSetting = "hub.clanker_adjudicator_lifts_needs_human"
 // `resolves`. The second arm is what lets a renamed or user-added adjudicator
 // get the lane; an agent that merely carries the reviewer role with the
 // default `gates` effect (the review swarm's reviewer) keeps the review queue.
-func agentAdjudicates(cfg *config.Config, name string, agent config.AgentConfig) bool {
-	if normalizeAgentRole(name) == clankerAdjudicatorAgentName {
-		return true
-	}
-	return normalizeAgentRole(agent.Role) == scheduler.RoleReviewer &&
-		cfg.AgentQueueEffect(name) == config.QueueEffectResolves
+func agentAdjudicates(name string, agent config.AgentConfig) bool {
+	return config.AgentAdjudicates(name, agent)
 }
 
 // adjudicationLaneDormantReason is non-empty while the hive's level keeps the
