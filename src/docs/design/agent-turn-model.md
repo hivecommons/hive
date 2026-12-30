@@ -135,7 +135,7 @@ Kick *timing* lives in `pkg/governor`; kick *text* is built in `pkg/scheduler`.
   (`AgentCadence`, `src/pkg/governor/governor.go:25`).
 - `Governor.Evaluate` (`src/pkg/governor/governor.go:441`) delegates to
   `EvaluateWithRepoDepths` (`src/pkg/governor/governor.go:455`), which computes
-  the due list at `src/pkg/governor/governor.go:555` and returns it.
+  the due list at `src/pkg/governor/governor.go:561` and returns it.
 - The driving loop is a single ticker in `main`:
   `deps.newTicker(initialEvalInterval)` at `src/cmd/hive/main.go:7580`, loop at
   `src/cmd/hive/main.go:7991`, evaluation via `deps.runEval` at
