@@ -37849,11 +37849,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const more = (a.head ? ' Commit ' + a.head + '.' : '') + (a.count > 1 ? ' ' + a.count + ' actions in all.' : '');
       return `<li>${stageTrackerPlanActorFace(a, esc)}<span><b>${esc(who)}</b>${did ? ' ' + esc(did) : ' worked on it'}${stageTrackerProvenanceWhenHtml(a.at, nowMs)}.${esc(more)}</span></li>`;
     }
+    // Pure: the workers' turns on a pull request, newest first, each with how it
+    // ended (hivecommons/hive#28269); '' without any.
+    function stageTrackerProvenanceAttemptsHtml(data, nowMs) {
+      const list = (data && Array.isArray(data.attempts) ? data.attempts : []).filter(a => a && a.outcome);
+      if (!list.length) return '';
+      return `<div class="ham-train-pop-length">Attempts to fix it (${list.length})</div><ul>${list.map(a => `<li><span><b>${esc(stageTrackerProvenanceName(a.login) || 'a worker')}</b>${a.model ? ' with ' + esc(a.model) : ''}: ${esc(a.outcome)}${stageTrackerProvenanceWhenHtml(a.at, nowMs)}.</span></li>`).join('')}</ul>`;
+    }
     // Pure: one item's provenance; '' when the hive knows nothing about it.
     function stageTrackerProvenanceBodyHtml(data, nowMs) {
       const actors = stageTrackerPlanClankers(data);
       return stageTrackerProvenanceOpenedHtml(data && data.opened, nowMs)
-        + (actors.length ? `<div class="ham-train-pop-length">Who has been on this</div><ul>${actors.map(a => stageTrackerProvenanceActorHtml(a, nowMs)).join('')}</ul>` : '');
+        + (actors.length ? `<div class="ham-train-pop-length">Who has been on this</div><ul>${actors.map(a => stageTrackerProvenanceActorHtml(a, nowMs)).join('')}</ul>` : '')
+        + stageTrackerProvenanceAttemptsHtml(data, nowMs);
     }
     // Pure: { repo, items: [{ kind, number }] } of an icon's key.
     function stageTrackerProvenanceParse(key) {
@@ -41811,6 +41819,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // shown: a batch preview would have to name which face belongs to
         // which item, and the dialog's subject is the batch, not one PR.
         clankers: plans.length === 1 ? stageTrackerPlanClankers(plans[0]) : [],
+        attempts: plans.length === 1 && Array.isArray(plans[0].attempts) ? plans[0].attempts : [],
         opened: (plans.length === 1 && plans[0].opened) || null,
         rails: STAGE_TRACKER_PLAN_RAILS,
         mergeable,
@@ -41875,7 +41884,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         .concat(['<p class="ham-plan-rails">' + esc(view.rails) + '</p>']);
       return '<div id="hive-dialog-title" class="hive-dialog-title">' + esc(view.title) + '</div>'
         + '<div class="ham-plan-subject" title="' + esc(view.subject) + '">' + esc(view.subject) + '</div>'
-        + '<div class="hive-dialog-body ham-plan-body">' + blocks + stageTrackerPlanClankersHtml(view.clankers, esc) + (typeof stageTrackerProvenanceOpenedHtml === 'function' ? stageTrackerProvenanceOpenedHtml(view.opened, Date.now()) : '') + '</div>'
+        + '<div class="hive-dialog-body ham-plan-body">' + blocks + stageTrackerPlanClankersHtml(view.clankers, esc) + (typeof stageTrackerProvenanceOpenedHtml === 'function' ? stageTrackerProvenanceOpenedHtml(view.opened, Date.now()) + stageTrackerProvenanceAttemptsHtml(view, Date.now()) : '') + '</div>'
         + '<details class="ham-plan-details" data-keep="decision-plan"><summary>Details</summary>' + details.join('') + '</details>'
         + '<div class="hive-dialog-buttons">'
         + '<button type="button" class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>'
@@ -47196,6 +47205,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // Rows the hive is still checking say so when there are any
       // (hivecommons/hive#27710): nothing shown may be out of date.
       if (n(h.checking)) parts.push(part('checking', 'Checking', n(h.checking), '', false));
+      // Pull requests workers keep failing on (hivecommons/hive#28269). They are
+      // in the counts above too, so this one filters nothing.
+      if (n(h.failing)) parts.push('<span class="ham-health__part" title="Workers keep trying these and have not got them through. Each row\'s history lists the attempts.">' + n(h.failing) + (n(h.failing) === 1 ? ' PR' : ' PRs') + ' failing for over ' + n(h.failing_over_hours) + ' h</span>');
       return '<span class="ham-health" role="group" aria-label="How smoothly the hive is working">' + parts.join(sep) + '</span>';
     }
 

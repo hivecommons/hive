@@ -116,6 +116,10 @@ type clankerLaneNoWork struct {
 	// (worker_finding.go).
 	EarlierCannotPush []string `json:"earlier_cannot_push,omitempty"`
 	TurnsSpent        bool     `json:"turns_spent,omitempty"`
+	// TakenOver: the hive offered the head to other workers after the report
+	// (simple_takeover.go). It then binds its reporters alone, until the turns
+	// are spent again.
+	TakenOver bool `json:"taken_over,omitempty"`
 }
 
 // withheldReason is the lane's named reason for a head under this record.
@@ -253,7 +257,8 @@ func (st *clankerLaneClaimStore) noWorkAtHead(repo string, number int, currentHe
 // current head carries a recorded nothing-to-push outcome.
 func (s *Server) laneNoWorkWithheld(claims *clankerLaneClaimStore, repo string, number int, head, title, url string) (clankerRoleWorkWithheld, bool) {
 	rec, ok := s.standingNoWork(claims, repo, number, head)
-	if !ok {
+	if !ok || rec.TakenOver && !rec.TurnsSpent {
+		// Taken over: only its reporters are refused it (ownCannotPushRefusal).
 		return clankerRoleWorkWithheld{}, false
 	}
 	detail := rec.detail()
@@ -430,6 +435,7 @@ func (s *Server) recordLaneNoWorkOutcome(ctx context.Context, role, repo string,
 	out["withheld"] = claims.recordNoWork(repo, req.Number, rec)
 	if out["withheld"] == true {
 		out["withheld_reason"] = rec.withheldReason()
+		s.closeFixAttempt(repo, req.Number, rec.HeadSHA, laneClaimHolderLogin(holder), outcome, rec.Reason, time.Now())
 	}
 	return out
 }

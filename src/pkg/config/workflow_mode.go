@@ -109,6 +109,37 @@ func (h HubConfig) EffectivePRWaitRecheck() time.Duration {
 	return parseDurationOr(h.PRWaitRecheck, DefaultPRWaitRecheck)
 }
 
+const (
+	// DefaultPRTakeoverLimit is hub.pr_takeover_limit.
+	DefaultPRTakeoverLimit = 1
+	// DefaultPRRetryPauseMax is hub.pr_retry_pause_max.
+	DefaultPRRetryPauseMax = 6 * time.Hour
+)
+
+// EffectivePRTakeoverLimit resolves hub.pr_takeover_limit. on is false when it
+// is negative: no pull request is offered again, and its owner is asked.
+func (h HubConfig) EffectivePRTakeoverLimit() (limit int, on bool) {
+	if h.PRTakeoverLimit == nil {
+		return DefaultPRTakeoverLimit, true
+	}
+	return max(*h.PRTakeoverLimit, 0), *h.PRTakeoverLimit >= 0
+}
+
+// EffectivePRRetryPauseMax resolves hub.pr_retry_pause_max.
+func (h HubConfig) EffectivePRRetryPauseMax() time.Duration {
+	return parseDurationOr(h.PRRetryPauseMax, DefaultPRRetryPauseMax)
+}
+
+// PRRetryPause is how long the hive waits before round (1 is the first one that
+// waits) of offering a failing pull request again.
+func (h HubConfig) PRRetryPause(round int) time.Duration {
+	pause, longest := h.EffectivePRWaitRecheck(), h.EffectivePRRetryPauseMax()
+	for ; round > 1 && pause < longest; round-- {
+		pause *= 2
+	}
+	return min(pause, longest)
+}
+
 // OfferView is the config the offer and withhold rules read. In detailed mode
 // it is c itself. In simple mode it is a shallow copy with the existing
 // settings that keep work from a worker switched to their off values: the

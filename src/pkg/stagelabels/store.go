@@ -765,6 +765,16 @@ type Record struct {
 	// changes a workflow file, which a lent key cannot push
 	// (SetLentPushWorkflows, hivecommons/hive#28151). omitzero, as above.
 	LentPushWorkflows LentPushWorkflows `json:"lent_push_workflows,omitzero"`
+	// WorkerTakeover counts the takeovers of a head its workers gave up on
+	// (NoteWorkerTakeover, hivecommons/hive#28269). omitzero, as above.
+	WorkerTakeover WorkerTakeover `json:"worker_takeover,omitzero"`
+	// FixAttempts are the workers' turns on this pull request, over every head
+	// it had, newest last (EditFixAttempts, hivecommons/hive#28269).
+	FixAttempts []FixAttempt `json:"fix_attempts,omitempty"`
+	// RedDropped counts the red pushes cut from FixAttempts by FixAttemptsMax
+	// since the last fixed one, so the run of red commits is not capped with
+	// the list (hivecommons/hive#28269).
+	RedDropped int `json:"red_dropped,omitempty"`
 	// AuthorDirection is the hub's budget for handing a recorded author
 	// direction to the author's relay while the PR is parked at
 	// 085-needs-decision (SetAuthorDirection, hivecommons/hive#24343). It is
