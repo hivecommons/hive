@@ -1294,6 +1294,7 @@ The audit log cannot tell an assistant-mediated write from a dashboard action.
 | Review settings              | `review.settings`                                                                                                                                                                                                                       |
 | Scanner settings             | `scanner.settings`, `scanner.dedupe_findings` |
 | Session publishing           | `sessions.publish` |
+| Contributor page Forager section | `dashboard.forager_launch` |
 | PR notifications             | `pr_events_set` (owner only), `pr_prefs_set`, `pr_follow_set` (see [Operator PR notifications](#operator-pr-notifications)) |
 | Model effectiveness rank     | `dashboard.effective_models` |
 | Advisor lane                 | `advisor.settings`, `advisor.agent`, `advisor.roles`                                                                                                                                                                                    |
@@ -2100,6 +2101,27 @@ Publish specs from sessions.
 - The endpoint records a `config_dashboard_settings` audit entry naming you
   and `sessions.publish`. This operation publishes, merges, approves and
   closes nothing itself.
+
+`dashboard.forager_launch` turns `dashboard.forager_launch` on or off through the
+same owner-only `PUT /api/config/dashboard` endpoint as Settings → Dashboard →
+Forager launch button on the contributor page.
+
+- Pass `{"enabled": true}` or `{"enabled": false}`. Only `{"forager_launch":...}`
+  is sent; every other dashboard setting keeps its value. A request that matches
+  the saved value is refused as no change.
+- On shows the alpha **Use Forager in your browser** section on the contributor
+  page's Onboarding tab, above the terminal commands; off (the default) leaves the
+  page exactly as it was. The link names only the hive, so it changes no access.
+- Do not turn it on yet: Forager's install command downloads only from a full
+  Forager release, and the only release so far, v0.1.0-rc1, is a pre-release
+  without `forager-web`, so the command cannot install anything until a full
+  release with `forager-web` is out. The preview says so.
+- The preview reads `settings_read` section `dashboard` (`forager_launch`), the
+  same value the dashboard shows. `write_confirm` refuses if it changed after the
+  preview, then reads it back.
+- The endpoint records a `config_dashboard_settings` audit entry naming you and
+  `forager_launch`. This operation publishes, merges, approves and closes nothing
+  itself.
 
 `governor.general_settings` changes the governor settings on Settings →
 General through `PUT /api/config/governor/general-advanced`, the endpoint that

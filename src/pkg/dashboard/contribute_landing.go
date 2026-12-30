@@ -266,7 +266,18 @@ func (s *Server) handleContributeLanding(w http.ResponseWriter, r *http.Request)
 	modelNotice := s.contributeModelNotice()
 	onboardingModelNoticeHTML := fmtLiteral(contributeModelNoticeHTML(modelNotice, "onboarding-accepted-models"))
 	opsModelNoticeHTML := fmtLiteral(contributeModelNoticeHTML(modelNotice, "ops-accepted-models"))
-	fmt.Fprintf(&page, strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(`<!DOCTYPE html>
+	// {{FORAGER_LAUNCH_SECTION}} / {{ONBOARDING_STEPS_HEADING}}
+	// (hivecommons/hive#28307): the alpha "Use Forager in your browser"
+	// section, only while dashboard.forager_launch is on. Off, the section is
+	// empty and the heading stays "How it works", so the page is byte for byte
+	// what it was before the setting existed.
+	foragerSectionHTML := ""
+	stepsHeading := contributeStepsHeading
+	if s.foragerLaunchEnabled() {
+		foragerSectionHTML = fmtLiteral(contributeForagerLaunchHTML(foragerLaunchLink(foragerHiveAddress(wsProto, host))))
+		stepsHeading = contributeStepsHeadingForager
+	}
+	fmt.Fprintf(&page, strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(`<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Contribute to %s</title>
 <!-- #4549 theme FOUC guard. Runs BEFORE the stylesheet below is parsed, so a
      visitor who pinned a theme never sees a frame of the other one. Kept to the
@@ -1790,9 +1801,9 @@ select.admin-act{min-width:0;max-width:100%%}
 <div class="stat"><div class="stat-num" style="color:var(--cc-accent)">%d</div><div class="stat-label">Total</div></div>
 %s
 </div>
-{{ACCEPTED_MODELS_ONBOARDING}}
+{{ACCEPTED_MODELS_ONBOARDING}}{{FORAGER_LAUNCH_SECTION}}
 <div class="steps">
-<h3>How it works</h3>
+<h3>{{ONBOARDING_STEPS_HEADING}}</h3>
 <!-- #2548 Branded client entry points: a find-by-SIGHT tile grid. Rendered by
      JS from the CLIENTS metadata (inline SVG emblems, all CSP-safe). Clicking a
      tile drives the existing #cli-select below, so the copy-block logic is
@@ -10047,7 +10058,7 @@ function ccLoadVersion(){
 }
 ccLoadVersion();
 </script>
-</body></html>`, "{{HIVE_BRANCH}}", upstreamBranch()), "{{HIVE_HUB_PROXIED}}", hubProxiedJS), "{{KNOWLEDGE_STATE_PROTOCOL_VERSION}}", knowledgeStateProtocolVersionJS), "{{DASHBOARD_ASSET_LINKS}}", contributeDashboardAssetLinksHTML), "{{CONTRIBUTOR_THEME_LINK}}", themeHeadHTML), "{{ACCEPTED_MODELS_ONBOARDING}}", onboardingModelNoticeHTML), "{{ACCEPTED_MODELS_OPERATIONS}}", opsModelNoticeHTML), projectName, webstatic.MichromaFontFaceCSS, "", customStyleHeadHTML, projectName, len(profiles), tierBoxes.String(), hubURL, hubURLJS, projectNameJS, tierTableRows, customStyleNoticeHTML)
+</body></html>`, "{{HIVE_BRANCH}}", upstreamBranch()), "{{HIVE_HUB_PROXIED}}", hubProxiedJS), "{{KNOWLEDGE_STATE_PROTOCOL_VERSION}}", knowledgeStateProtocolVersionJS), "{{DASHBOARD_ASSET_LINKS}}", contributeDashboardAssetLinksHTML), "{{CONTRIBUTOR_THEME_LINK}}", themeHeadHTML), "{{ACCEPTED_MODELS_ONBOARDING}}", onboardingModelNoticeHTML), "{{ACCEPTED_MODELS_OPERATIONS}}", opsModelNoticeHTML), "{{FORAGER_LAUNCH_SECTION}}", foragerSectionHTML), "{{ONBOARDING_STEPS_HEADING}}", stepsHeading), projectName, webstatic.MichromaFontFaceCSS, "", customStyleHeadHTML, projectName, len(profiles), tierBoxes.String(), hubURL, hubURLJS, projectNameJS, tierTableRows, customStyleNoticeHTML)
 	webstatic.ApplyDocumentScriptSrcElem(w, page.Bytes())
 	_, _ = w.Write(page.Bytes())
 }
