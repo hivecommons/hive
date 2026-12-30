@@ -19,6 +19,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/hivecommons/hive/pkg/discord/rest"
 )
 
 // TypeDiscord is the connector type for Discord meetings: finished
@@ -29,7 +31,10 @@ const TypeDiscord = "discord"
 
 // Discord endpoints. Variables so tests point them at a fake server.
 var (
-	discordAPIBase = "https://discord.com/api/v10"
+	// discordAPIBase is the shared Discord REST base URL
+	// (pkg/discord/rest, #28451), kept as a variable so tests can point it
+	// at a fake server.
+	discordAPIBase = rest.APIBase
 	discordWebBase = "https://discord.com"
 	// discordCDNHosts are the hosts attachment URLs may point at. Only these
 	// are fetched (transcripts) or handed to the browser (audio), and never
@@ -40,8 +45,6 @@ var (
 const (
 	// discordLabel is the human name used in headings and messages.
 	discordLabel = "Discord"
-	// discordUserAgent follows the format the Discord API requires of bots.
-	discordUserAgent = "DiscordBot (https://github.com/hivecommons/hive, 5)"
 	// discordPageSize is the messages page size (API maximum).
 	discordPageSize = 100
 	// discordMaxScanMessages bounds how many messages one recordings channel
@@ -287,22 +290,26 @@ func (c *discordConnector) get(ctx context.Context, token, apiPath string, q url
 		link += "?" + q.Encode()
 	}
 	h := http.Header{}
-	h.Set("Authorization", "Bot "+token)
-	h.Set("User-Agent", discordUserAgent)
-	for attempt := 0; ; attempt++ {
+	// The bot-token Authorization header and the User-Agent Discord requires
+	// of bots, as every hive Discord client sends them (#28451).
+	rest.Authorize(h, token)
+	attempt := func() rest.Attempt {
 		resp, err := c.http.Get(ctx, link, h)
 		if err == nil {
-			return resp.Body, nil
+			return rest.Attempt{Status: resp.StatusCode, Body: resp.Body}
 		}
 		var se *StatusError
-		if errors.As(err, &se) && se.StatusCode == http.StatusTooManyRequests && attempt < discordRateLimitRetries {
-			if serr := c.sleep(ctx, discordRetryAfter(se.Body)); serr != nil {
-				return nil, serr
-			}
-			continue
+		if errors.As(err, &se) {
+			return rest.Attempt{Status: se.StatusCode, Body: []byte(se.Body), Err: err}
 		}
-		return nil, discordAuthError(err)
+		return rest.Attempt{Err: err}
 	}
+	a := rest.Do(rest.RateLimit{Retries: discordRateLimitRetries, MaxWait: discordRateLimitMaxWait, DefaultWait: discordRateLimitDefaultWait}, attempt,
+		func(d time.Duration) error { return c.sleep(ctx, d) })
+	if a.Err != nil {
+		return nil, discordAuthError(a.Err)
+	}
+	return a.Body, nil
 }
 
 // getObject is get plus object decoding.
@@ -327,19 +334,11 @@ func (c *discordConnector) getArray(ctx context.Context, token, apiPath string, 
 	return arr, nil
 }
 
-// discordRetryAfter reads retry_after (seconds, fractional) from a 429 body.
+// discordRetryAfter reads retry_after (seconds, fractional) from a 429 body,
+// defaulting to discordRateLimitDefaultWait and capped at
+// discordRateLimitMaxWait, through the shared parser (#28451).
 func discordRetryAfter(body string) time.Duration {
-	var m struct {
-		RetryAfter float64 `json:"retry_after"`
-	}
-	if err := json.Unmarshal([]byte(body), &m); err != nil || m.RetryAfter <= 0 {
-		return discordRateLimitDefaultWait
-	}
-	d := time.Duration(m.RetryAfter * float64(time.Second))
-	if d > discordRateLimitMaxWait {
-		d = discordRateLimitMaxWait
-	}
-	return d
+	return rest.RetryAfter([]byte(body), "", discordRateLimitDefaultWait, discordRateLimitMaxWait)
 }
 
 // discordErrorCode reads the JSON error code of a Discord error body.
@@ -801,7 +800,7 @@ func (c *discordConnector) fetchAttachment(ctx context.Context, a discordAttachm
 		return "", err
 	}
 	h := http.Header{}
-	h.Set("User-Agent", discordUserAgent)
+	h.Set("User-Agent", rest.UserAgent)
 	resp, err := c.http.Get(ctx, a.URL, h)
 	if err != nil {
 		return "", err

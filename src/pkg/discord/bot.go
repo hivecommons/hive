@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"math/rand"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,12 +17,13 @@ import (
 	"github.com/hivecommons/hive/crux/logscrub"
 	"github.com/hivecommons/hive/pkg/chat"
 	"github.com/hivecommons/hive/pkg/deliveryhealth"
+	"github.com/hivecommons/hive/pkg/discord/rest"
 	"github.com/hivecommons/hive/pkg/ioscan"
 	"github.com/hivecommons/hive/pkg/prosefilter"
 )
 
 const (
-	discordAPIBase        = "https://discord.com/api/v10"
+	discordAPIBase        = rest.APIBase
 	discordSuppressEmbeds = 1 << 2
 
 	httpTimeoutS  = 10
@@ -460,58 +460,46 @@ func (b *Bot) do(method, url string, payload, out any) error {
 		// through here: apply the shared outbound dash rule (#19103).
 		data, _ = prosefilter.SanitizeJSON(data, discordProseKeys)
 	}
-	for attempt := 0; ; attempt++ {
+	attempt := func() rest.Attempt {
 		var body io.Reader
 		if data != nil {
 			body = bytes.NewReader(data)
 		}
 		req, err := http.NewRequest(method, url, body)
 		if err != nil {
-			return err
+			return rest.Attempt{Err: err}
 		}
-		req.Header.Set("Authorization", "Bot "+b.token)
+		// The bot-token Authorization header and the User-Agent Discord
+		// requires of bots, as every hive Discord client sends them (#28451).
+		rest.Authorize(req.Header, b.token)
 		if data != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
 		resp, err := b.client.Do(req)
 		if err != nil {
-			return fmt.Errorf("discord send: %w", err)
+			return rest.Attempt{Err: fmt.Errorf("discord send: %w", err)}
 		}
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 		_ = resp.Body.Close()
-
-		if resp.StatusCode == http.StatusTooManyRequests && attempt < maxRateLimitRetries {
-			rateLimitSleep(retryAfter(resp, raw))
-			continue
+		return rest.Attempt{Status: resp.StatusCode, Body: raw, RetryAfterHeader: resp.Header.Get("Retry-After")}
+	}
+	a := rest.Do(rest.RateLimit{Retries: maxRateLimitRetries, MaxWait: maxRetryAfter, DefaultWait: time.Second}, attempt,
+		func(d time.Duration) error {
+			rateLimitSleep(d)
+			return nil
+		})
+	if a.Err != nil {
+		return a.Err
+	}
+	if a.Status >= 400 {
+		return fmt.Errorf("discord API %d: %s", a.Status, string(a.Body))
+	}
+	if out != nil && len(bytes.TrimSpace(a.Body)) > 0 {
+		if err := json.Unmarshal(a.Body, out); err != nil {
+			return fmt.Errorf("discord response: %w", err)
 		}
-		if resp.StatusCode >= 400 {
-			return fmt.Errorf("discord API %d: %s", resp.StatusCode, string(raw))
-		}
-		if out != nil && len(bytes.TrimSpace(raw)) > 0 {
-			if err := json.Unmarshal(raw, out); err != nil {
-				return fmt.Errorf("discord response: %w", err)
-			}
-		}
-		return nil
 	}
-}
-
-// retryAfter reads Discord's 429 wait from the JSON body, then the
-// Retry-After header, defaulting to one second, capped at maxRetryAfter.
-func retryAfter(resp *http.Response, body []byte) time.Duration {
-	wait := time.Second
-	var rl struct {
-		RetryAfter float64 `json:"retry_after"`
-	}
-	if json.Unmarshal(body, &rl) == nil && rl.RetryAfter > 0 {
-		wait = time.Duration(rl.RetryAfter * float64(time.Second))
-	} else if secs, err := strconv.ParseFloat(strings.TrimSpace(resp.Header.Get("Retry-After")), 64); err == nil && secs > 0 {
-		wait = time.Duration(secs * float64(time.Second))
-	}
-	if wait > maxRetryAfter {
-		wait = maxRetryAfter
-	}
-	return wait
+	return nil
 }
 
 func (b *discordBackend) SetTopic(topic string) error {
@@ -540,7 +528,7 @@ func (b *discordBackend) setChannelTopic(topic string) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bot "+b.token)
+	rest.Authorize(req.Header, b.token)
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := b.client.Do(req)
@@ -583,16 +571,7 @@ func (b *discordBackend) responseError(resp *http.Response) error {
 // response shape) and falling back to the Retry-After header. Zero means no
 // usable hint.
 func discordRetryAfter(body []byte, header string) time.Duration {
-	var parsed struct {
-		RetryAfter float64 `json:"retry_after"`
-	}
-	if err := json.Unmarshal(body, &parsed); err == nil && parsed.RetryAfter > 0 {
-		return time.Duration(parsed.RetryAfter * float64(time.Second))
-	}
-	if seconds, err := strconv.ParseFloat(strings.TrimSpace(header), 64); err == nil && seconds > 0 {
-		return time.Duration(seconds * float64(time.Second))
-	}
-	return 0
+	return rest.RetryAfter(body, header, 0, 0)
 }
 
 func (b *discordBackend) Listen(ctx context.Context, deliver func(chat.Message)) {
@@ -737,7 +716,7 @@ func (b *discordBackend) fetchMessages(ctx context.Context, after string) ([]dis
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bot "+b.token)
+	rest.Authorize(req.Header, b.token)
 
 	resp, err := b.client.Do(req)
 	if err != nil {
