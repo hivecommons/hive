@@ -3,6 +3,7 @@ package scheduler
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -176,7 +177,7 @@ func TestInPodOfferHoldsOnlyItsOwnRowsForTheWindow(t *testing.T) {
 		t.Fatal("a row is held before any kick offered it")
 	}
 	SetReviewerLaneFarmClaimed(func(_ string, number int) bool { return number == 2 })
-	noteReviewerLaneInPodOffer(now)
+	noteReviewerLaneInPodOffer(laneKickMessage(t), now)
 	want := map[int]bool{1: true, 2: false, 3: true, 4: true, 5: false}
 	for number, held := range want {
 		if got := ReviewerLaneInPodOffered("Acme/Widget", number, now.Add(time.Minute)); got != held {
@@ -192,16 +193,47 @@ func TestInPodOfferHoldsOnlyItsOwnRowsForTheWindow(t *testing.T) {
 	// A later kick drops expired entries and records its own.
 	later := now.Add(2 * ReviewerLaneInPodHoldWindow)
 	SetReviewerLaneFarmClaimed(func(_ string, number int) bool { return number != 5 })
-	noteReviewerLaneInPodOffer(later)
+	noteReviewerLaneInPodOffer(laneKickMessage(t), later)
 	reviewerLaneInPodOffers.mu.Lock()
 	n := len(reviewerLaneInPodOffers.at)
 	reviewerLaneInPodOffers.mu.Unlock()
 	if n != 1 || !ReviewerLaneInPodOffered("acme/widget", 5, later) {
 		t.Fatalf("after a later kick the record holds %d rows, want only #5", n)
 	}
+	// A delivered stand-down holds nothing even when the work file has grown
+	// rows since the message was built (hivecommons/hive#28782).
+	farmLaneFile(t, farmLaneRow(6, time.Hour), farmLaneRow(7, 2*time.Hour))
+	noteReviewerLaneInPodOffer(reviewerKickHeader("adjudicator")+
+		"ESCALATED PRs AWAITING ADJUDICATION: (none)\n"+
+		"Nothing to adjudicate — stand down this kick. Do NOT go hunting for other work.\n", later)
+	if ReviewerLaneInPodOffered("acme/widget", 6, later) || ReviewerLaneInPodOffered("acme/widget", 7, later) {
+		t.Fatal("a delivered stand-down held rows the adjudicator was told not to work")
+	}
+
+	// A kick whose work list cannot be read back (an operator template that
+	// reshaped it) falls back to the file's current top rows.
+	noteReviewerLaneInPodOffer("[agent:adjudicator]\nan operator-reshaped contract", later)
+	if !ReviewerLaneInPodOffered("acme/widget", 6, later) || !ReviewerLaneInPodOffered("acme/widget", 7, later) {
+		t.Fatal("a kick whose list cannot be read back did not fall back to the file's top rows")
+	}
+
 	// An unreadable work file records nothing and does not panic.
 	ciFailingPath = filepath.Join(t.TempDir(), "missing.json")
-	noteReviewerLaneInPodOffer(later)
+	noteReviewerLaneInPodOffer("", later)
+}
+
+// laneKickMessage renders the work-list section of a lane kick the way
+// buildReviewerMessage does, from the CURRENT work file: the header line the
+// delivered-rows parser anchors on, then formatReviewerWorkList's capped,
+// farm-claim-filtered rows.
+func laneKickMessage(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(ciFailingPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("ESCALATED PRs AWAITING ADJUDICATION (max %d per kick, oldest first):\n%s",
+		reviewerMaxPRsPerKick, formatReviewerWorkList(data))
 }
 
 // The hold is recorded when a kick is DELIVERED to the lane's agent, not when
@@ -266,11 +298,37 @@ func TestInPodOfferNotedWhenTheKickIsDeliveredNotWritten(t *testing.T) {
 		t.Fatal("a delivered kick over an idle lane recorded an in-pod offer")
 	}
 
+	// A stand-down delivered after the lane refilled holds nothing: the hold
+	// must not fall back to the work file's current rows when the message
+	// told the adjudicator not to work (hivecommons/hive#28782).
+	farmLaneFile(t)
+	standDown, idle := s.buildReviewerLaneMessage("adjudicator", &github.ActionableResult{})
+	if idle == "" || !strings.Contains(standDown, "(none)") {
+		t.Fatalf("an empty lane must render a stand-down, got idle=%q:\n%s", idle, standDown)
+	}
+	farmLaneFile(t, farmLaneRow(11, time.Hour))
+	s.NoteReviewerLaneKickDelivered("adjudicator", standDown, now)
+	if ReviewerLaneInPodOffered("acme/widget", 11, now) {
+		t.Fatal("a delivered stand-down held rows the adjudicator was told not to work")
+	}
+
 	// Below the lane's ACMM gate a delivered kick records nothing either.
 	dormant := reviewerTestScheduler(t, 4, "")
 	farmLaneFile(t, farmLaneRow(9, time.Hour))
 	dormant.NoteReviewerLaneKickDelivered("adjudicator", laneKick, now)
 	if ReviewerLaneInPodOffered("acme/widget", 9, now) {
 		t.Fatal("a delivered kick below the lane's ACMM gate recorded an in-pod offer")
+	}
+
+	// A stand-down built while the lane was dormant holds nothing when the
+	// gate opened before delivery: the dormant rendering names no rows, and
+	// the hold must not fall back to the work file's current rows.
+	dormantStandDown := dormant.buildReviewerMessage("adjudicator", &github.ActionableResult{})
+	if !strings.Contains(dormantStandDown, "REVIEWER LANE DORMANT") {
+		t.Fatalf("a below-gate lane must render the dormant notice:\n%s", dormantStandDown)
+	}
+	s.NoteReviewerLaneKickDelivered("adjudicator", dormantStandDown, now)
+	if ReviewerLaneInPodOffered("acme/widget", 9, now) {
+		t.Fatal("a delivered dormant stand-down held rows the adjudicator was told not to work")
 	}
 }

@@ -132,11 +132,18 @@ var reviewerLaneInPodOffers = struct {
 // adjudicator: the first reviewerMaxPRsPerKick of its work list, the same
 // rows formatReviewerWorkList prints. It runs when a kick is DELIVERED
 // (NoteReviewerLaneKickDelivered), never while the kick's message is being
-// written. Entries older than the hold window are dropped here, so the
-// record never outgrows the lane.
+// written. A delivered stand-down records nothing (see
+// isReviewerLaneStandDownMessage). Entries older than the hold window are
+// dropped here, so the record never outgrows the lane.
 func noteReviewerLaneInPodOffer(message string, now time.Time) {
 	keys := reviewerLaneKickRowKeys(message)
 	if len(keys) == 0 {
+		// A delivered stand-down handed the adjudicator nothing, so it holds
+		// nothing — even when the work file has grown rows since the message
+		// was built.
+		if isReviewerLaneStandDownMessage(message) {
+			return
+		}
 		// A kick whose work list cannot be read back (an operator template
 		// that reshapes it): fall back to the file's current top rows.
 		data, err := os.ReadFile(ciFailingPath)
@@ -208,6 +215,23 @@ func isReviewerLaneKickMessage(message string) bool {
 	return strings.HasPrefix(body, reviewerLaneKickMarker)
 }
 
+// reviewerLaneStandDownPhrase is the sentence both compiled-in stand-down
+// renderings carry (reviewer_lane.go: the dormant-below-ACMM notice and the
+// empty-lane "(none)" notice). The work contract never contains it.
+const reviewerLaneStandDownPhrase = "stand down this kick"
+
+// isReviewerLaneStandDownMessage reports whether message is one of the lane's
+// stand-down renderings. Matched case-insensitively: the dormant notice opens
+// a sentence with it ("… close any PR. Stand down this kick.") and the
+// empty-lane one runs it mid-sentence ("Nothing to adjudicate — stand down
+// this kick."). A delivered stand-down holds nothing even when the work file
+// was rewritten between build and delivery (hivecommons/hive#28782): falling
+// back to the file's current rows there would withhold rows the adjudicator
+// was told NOT to work.
+func isReviewerLaneStandDownMessage(message string) bool {
+	return strings.Contains(strings.ToLower(message), reviewerLaneStandDownPhrase)
+}
+
 // IsReviewerLaneKickMessage is isReviewerLaneKickMessage for callers outside
 // this package: delivery paths that render an agent's full kick prompt
 // outside kick dispatch (the release-feed watcher) use it to tell the lane's
@@ -252,7 +276,9 @@ func resetReviewerLaneInPodOffers() {
 // reviewerLaneKickMarker, matched anchored) for an agent that routes to the reviewer lane: the
 // in-pod adjudicator also receives review kicks (#28781), which reach the
 // same agent with a different prompt and hand the lane nothing. A kick whose
-// lane went dormant or idle before delivery records nothing.
+// lane went dormant or idle before delivery records nothing, and so does a
+// delivered stand-down even when the lane refilled before the kick landed
+// (isReviewerLaneStandDownMessage).
 func (s *Scheduler) NoteReviewerLaneKickDelivered(agentName, message string, now time.Time) {
 	if !isReviewerLaneKickMessage(message) || !s.routesToReviewerLane(agentName) {
 		return
