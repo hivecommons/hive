@@ -23,7 +23,12 @@ review perspectives, worker lanes, cadences and role policies are still settings
   hash of what each built-in review perspective is told to look for.
 - `src/pkg/workflowmodel/conformance` runs every shipped workflow through the engine, from a filed
   issue to a merged pull request, and compares each with its own transcript. An engine change that
-  moves a workflow fails the test that carries that workflow's name.
+  moves a workflow fails the test that carries that workflow's name. Each transcript's header names
+  the ACMM level its script ran under, L6 today: the scripts feed the engine a merge lane's reason,
+  and merge lanes stage pull requests only at L6. The level becomes a test input with the evaluator
+  ([#28656](https://github.com/hivecommons/hive/issues/28656)), which is what scenarios at the other
+  levels and for restricted openers
+  ([#28679](https://github.com/hivecommons/hive/issues/28679)) wait on.
 - `src/cmd/hive/workflow_isolation_test.go` edits one workflow and checks that hive-default stays
   byte for byte the same, and the other way round. It also runs two repositories on two workflows
   through one engine, and a broken workflow next to hive-default.
