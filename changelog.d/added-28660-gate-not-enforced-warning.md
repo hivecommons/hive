@@ -1,0 +1,1 @@
+- A workflow whose gate asks for more than one approval (`minApprovals`) now compiles with a `gate-not-enforced` warning, because merging still follows the hive-wide `auto_merge` and `review` settings; enforcement waits on #28658 (#28660).
