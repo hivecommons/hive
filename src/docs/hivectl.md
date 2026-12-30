@@ -377,6 +377,19 @@ hivectl bead reset --agent quality --reason "replace stale findings" --yes
 
 **Reset closes work; it does not delete the ledger.** An owner may reset one agent's store with `--agent`, or every initialized agent store by omitting it. In those stores, open, in-progress and blocked beads become closed with the reason and timestamps; already closed records stay closed. The response reports closed counts. List the beads again to check the result, especially after an all-store reset: individual store failures are logged server-side, so a response is not a guarantee every store was reset. This does not close linked GitHub issues or change knowledge entries.
 
+### workflow — workflow models
+
+Inspect the hive's workflow-model library and make a copy from the terminal — until now a copy could be made only in the dashboard or through the API. Reads are open to any dashboard user; `copy` and `delete` need the owner role the API already enforces, and `delete` asks for `--yes`.
+
+`copy` makes the same copy the dashboard's Duplicate button makes: a new name, provenance `local`, the next free version, and the origin named in the description. The model's `source` is kept exactly as the original's — it records where the model came from, and the editor shows it read-only for the same reason as Provenance: a value the model carries, not one a person picks. It does not decide how a copy behaves; only the model actually named `hive-default` is the built-in one, and a copy under a new name is an ordinary model whose behaviour is set by its content and its `derivation.mode`.
+
+```bash
+hivectl workflow list                       # the catalogue: hive-default included
+hivectl workflow get cncf-techdocs 1 -o json
+hivectl workflow copy hive-default 1 my-lifecycle
+hivectl workflow delete my-lifecycle 2 --yes
+```
+
 ### governor — scheduler configuration
 
 Read `governor get` before applying configuration. The `*-set` commands write the supplied configuration; agent add/remove changes the configured fleet. The server needs a writable policy directory, and some writes need a reload or restart as described [above](#running-against-a-local-hive).
