@@ -10,8 +10,9 @@ import (
 )
 
 // A fix-pr task for a pull request whose commits credit an AI tool
-// (hivecommons/hive#28004). The check that fails, SquashSignoffCheck, reads
-// commit messages, so the only repair is to rewrite them, and only the owner
+// (hivecommons/hive#28004). The check that fails, SquashSignoffCheck or
+// AICreditCheck (github.IsMessageRewriteCheck), reads commit messages, so the
+// only repair is to rewrite them, and only the owner
 // of a branch may do that: its author, or, for a pull request the hive's App
 // opened, a contributor contribute.hive_pr_rewrite_logins names.
 
@@ -52,16 +53,16 @@ func (h *ContributeWSHub) fixMayRewriteMessages(login, author string) bool {
 // login may not do, so another contributor's relay would spend the task for
 // nothing. An unknown author keeps the item offered as before.
 func (h *ContributeWSHub) fixNeedsBranchOwner(it fixqueue.Item, login, author string) bool {
-	return github.IsSquashSignoffCheck(it.Cause.Check) && strings.TrimSpace(author) != "" &&
+	return github.IsMessageRewriteCheck(it.Cause.Check) && strings.TrimSpace(author) != "" &&
 		!h.fixMayRewriteMessages(login, author)
 }
 
 // noteMessageRewrite fills the repair fields of a pull request whose failing
-// check is SquashSignoffCheck. It runs after a lent task was marked. The repair
+// check needs a message rewrite. It runs after a lent task was marked. The repair
 // needs a relay that knows the command, the branch and its base and, for the
 // hive's own pull request, a branch in the repository itself.
 func (h *ContributeWSHub) noteMessageRewrite(ctx context.Context, c *ContributorConnection, login string, pr *WSFixPR) {
-	if !github.HasSquashSignoffCheck(pr.FailingChecks) {
+	if github.MessageRewriteCheck(pr.FailingChecks) == "" {
 		return
 	}
 	if pr.BaseRef == "" {
@@ -90,28 +91,30 @@ func (h *ContributeWSHub) noteMessageRewrite(ctx context.Context, c *Contributor
 }
 
 // fixPRCreditRepairInstruction is the paragraph of the fix-pr prompt for a
-// pull request whose failing check is SquashSignoffCheck, or "". login is the
+// pull request whose failing check needs a message rewrite, or "". login is the
 // contributor the task goes to, so the default branch can tell the branch's
 // own owner from a relay that may not rewrite somebody else's branch.
 func fixPRCreditRepairInstruction(pr WSFixPR, login string) string {
-	if !github.HasSquashSignoffCheck(pr.FailingChecks) {
+	check := github.MessageRewriteCheck(pr.FailingChecks)
+	if check == "" {
 		return ""
 	}
+	failure := github.AICreditFailure(check)
 	name := fmt.Sprintf("%s#%d", pr.Repo, pr.Number)
 	source := "https://github.com/" + pr.Repo
 	switch {
 	case pr.MessageRewrite:
-		return fmt.Sprintf("\nFor %s: if the log of \"%s\" says ai-attribution, a commit on the PR credits an AI tool and no new commit can clear it. Before anything else, run once from the checkout:\n\n    $HIVE_FIX_PUSH --pr %s --drop-ai-credit\n\n"+
-			"It takes those lines out of the commit messages, checks that nothing else changed and pushes the result; files, authors and sign-offs stay. This is the only rewrite allowed on this branch, and only through this command. If it reports a refusal, do not work around it: end the run and quote its message.\n", name, github.SquashSignoffCheck, name)
+		return fmt.Sprintf("\nFor %s: %s a commit on the PR credits an AI tool and no new commit can clear it. Before anything else, run once from the checkout:\n\n    $HIVE_FIX_PUSH --pr %s --drop-ai-credit\n\n"+
+			"It takes those lines out of the commit messages, checks that nothing else changed and pushes the result; files, authors and sign-offs stay. This is the only rewrite allowed on this branch, and only through this command. If it reports a refusal, do not work around it: end the run and quote its message.\n", name, failure, name)
 	case pr.RerouteFrom != "":
-		return "\nFor " + name + ", on a replacement branch of your own only, before you open its PR: " + github.AICreditRepairNote(source, pr.BaseRef) +
+		return "\nFor " + name + ", on a replacement branch of your own only, before you open its PR: " + github.AICreditRepairNote(check, source, pr.BaseRef) +
 			". Those message lines are the one change you may make to the original author's commits; their authorship and Signed-off-by stay.\n"
 	case strings.TrimSpace(pr.Author) != "" && strings.EqualFold(strings.TrimSpace(pr.Author), strings.TrimSpace(login)):
 		// The branch is this contributor's own, but the relay cannot rewrite
 		// it here: it lacks the repair command, or the hive could not lend a
 		// key for the branch. The owner can still repair it by hand.
-		return fmt.Sprintf("\nFor %s: if the log of \"%s\" says ai-attribution, a commit credits an AI tool and no new commit can clear it. This branch is yours, but this relay cannot rewrite it: push nothing for it and end the run saying that the lines have to be removed by hand — %s.\n", name, github.SquashSignoffCheck, github.AICreditRepairNote(source, pr.BaseRef))
+		return fmt.Sprintf("\nFor %s: %s a commit credits an AI tool and no new commit can clear it. This branch is yours, but this relay cannot rewrite it: push nothing for it and end the run saying that the lines have to be removed by hand — %s.\n", name, failure, github.AICreditRepairNote(check, source, pr.BaseRef))
 	default:
-		return fmt.Sprintf("\nFor %s: if the log of \"%s\" says ai-attribution, a commit credits an AI tool and no new commit can clear it: only a rewrite of the commit messages repairs it, and this task may not rewrite that branch. Push nothing for it and end the run saying that the author has to remove the lines.\n", name, github.SquashSignoffCheck)
+		return fmt.Sprintf("\nFor %s: %s a commit credits an AI tool and no new commit can clear it: only a rewrite of the commit messages repairs it, and this task may not rewrite that branch. Push nothing for it and end the run saying that the author has to remove the lines.\n", name, failure)
 	}
 }
