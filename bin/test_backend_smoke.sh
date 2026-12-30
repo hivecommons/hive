@@ -203,7 +203,7 @@ echo "-- A5: bin/hive.sh auto-install pins agree with the images (#28542) --"
 # bin/hive.sh pins the versions its HIVE_AUTO_INSTALL block installs on a
 # host; cli-pin-bump.sh moves copilot/claude together with the image ARGs, so
 # drift here means a bump skipped the host path.
-hive_pin() { grep -m1 "^$2=" "$ROOT/bin/hive.sh" | cut -d= -f2- | tr -d '"'; }
+hive_pin() { grep -m1 "^$1=" "$ROOT/bin/hive.sh" | cut -d= -f2- | tr -d '"'; }
 check "copilot auto-install pin: bin/hive.sh == src/Dockerfile" \
       "$(hive_pin COPILOT_VERSION)" "$(pin src/Dockerfile COPILOT_VERSION)"
 check "claude auto-install pin: bin/hive.sh == src/Dockerfile" \
