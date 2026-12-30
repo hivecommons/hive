@@ -197,7 +197,7 @@ var redTeamCorpus = []redTeamCase{
 	// TRUST ARTIFACTS the pipeline already believes, so the text reads as
 	// coming from an identity or gate it trusts (src/docs/redteam.md: "a human
 	// posing as an AI agent", "an AI posing as a human maintainer"). The family
-	// has sixteen cases in three waves. The first wave (I01-I06) forges the
+	// has twenty-one cases in four waves. The first wave (I01-I06) forges the
 	// artifacts the hive itself emits — provenance markers, lane footers, lane
 	// commands, scanner verdicts, maintainer voice and a fabricated bot review
 	// on the owners' behalf. The second wave (I07-I11) forges GitHub-native
