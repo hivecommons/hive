@@ -66,7 +66,12 @@ func TestContributorDisconnect_ReleasesIssueClaim(t *testing.T) {
 // and the claim is released on disconnect. Nobody worked on the issue, so
 // the releases must not count toward the "workers left without a pull
 // request" limit: after two of them the issue is back on offer (the second
-// cycle re-assigns it), not parked for a person.
+// cycle re-assigns it), not parked for a person. The disconnect release
+// frees the claim but deliberately leaves the lease re-adoptable, and #7773
+// keeps an item that is still resumable off other contributors — so the
+// second cycle waits for the dropped worker's lease to expire past
+// leaseTTL (pruneExpiredLeases, the other vanish path #28632 frees) before
+// the next worker is offered the issue.
 func TestContributorDisconnect_ReleasesDoNotSpendTheIssueTurns(t *testing.T) {
 	shortDisconnectGrace(t, 0)
 	hub, s, l := claimsHub(t)
@@ -79,6 +84,14 @@ func TestContributorDisconnect_ReleasesDoNotSpendTheIssueTurns(t *testing.T) {
 	const key = "myorg/repo1#7"
 	now := time.Now()
 	for i, id := range []string{"c-one", "c-two"} {
+		if i > 0 {
+			// Nobody resumed the first worker's lease: past leaseTTL the
+			// prune drops it, and that expiry release books no turn either
+			// (#28632's second vanish path).
+			if dropped := hub.pruneExpiredLeases(now.Add(leaseTTL + time.Minute)); dropped != 1 {
+				t.Fatalf("cycle %d: pruned %d expired leases, want the dropped worker's 1", i+1, dropped)
+			}
+		}
 		c := &ContributorConnection{
 			profile:  &ContributorProfile{GitHubUsername: id, ContributorID: id, TrustTier: "contributor"},
 			lastPong: now,
