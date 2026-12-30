@@ -64,11 +64,12 @@ jobs:
         with:
           name: skin-eval-results
           path: |
-            skin-eval-results.json
-            skin-eval-summary.md
+            src/skin-eval-results.json
+            src/skin-eval-summary.md
           if-no-files-found: ignore
 
       - name: Publish summary to job summary
+        working-directory: src
         if: always()
         run: |
           if [ -f skin-eval-summary.md ]; then
@@ -80,6 +81,7 @@ jobs:
 
       - name: Check for regression
         id: regression
+        working-directory: src
         run: |
           set -euo pipefail
           go run ./cmd/skin-eval check
@@ -87,6 +89,7 @@ jobs:
 
       - name: Create or update tracking issue on regression
         if: failure() && steps.regression.outcome == 'failure' && github.event_name == 'schedule' && !inputs.dry_run
+        working-directory: src
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
