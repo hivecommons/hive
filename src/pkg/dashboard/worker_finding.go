@@ -514,6 +514,19 @@ func (h *ContributeWSHub) simpleKeepUnmoved(itemKey, finding string, now time.Ti
 	h.simpleForgetCounts(itemKey)
 }
 
+// simpleReturnedTurns is how many workers in a row left the issue without a pull
+// request since a person last decided on it.
+func (h *ContributeWSHub) simpleReturnedTurns(itemKey string, now time.Time) int {
+	decided := h.simpleDecidedAtKey(itemKey)
+	h.completedMu.Lock()
+	streak := h.noPRStreaks[itemKey]
+	h.completedMu.Unlock()
+	if streak.LastAt.Before(decided) || now.Sub(streak.LastAt) >= noPRStreakResetAfter {
+		return 0
+	}
+	return streak.Count
+}
+
 // issueVerifiedDone reports an issue whose row already asks to close it on
 // evidence the hive checked itself.
 func issueVerifiedDone(it StageTrackerItem) bool {
@@ -572,6 +585,9 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 			// Asking the owner moves the issue to 045; on a partly done one the
 			// question stays "is anything left?".
 			asked := it.Stage == stagelabels.IssueNeedsDecision.Number() && issuePartlyDone(it.Labels)
+			if s.contributeHub != nil {
+				it.returnedTurns = s.contributeHub.simpleReturnedTurns(worksource.Ref{Repo: s.canonicalLaneRepo(it.Repo), Number: it.Number}.Key(), now)
+			}
 			if s.contributeHub == nil || !waits && !asked || issueVerifiedDone(*it) || !s.simpleReworkUnheld(*it, now) {
 				continue
 			}
@@ -585,6 +601,9 @@ func (s *Server) stageTrackerApplyWorkerFindings(items []StageTrackerItem, now t
 				!(rec.Blocked && it.BlockedOutsideReason != "" && !stageTrackerOutsideWaitOverdue(*it, now)) {
 				finding, done = rec.workerQuestion(it.Labels, now), rec.saysDone()
 				it.remainderDone = done && issuePartlyDone(it.Labels)
+				if rec.Blocked {
+					it.workerBlocked = workerFindingText(rec.Reason)
+				}
 			}
 		}
 		if finding == "" {

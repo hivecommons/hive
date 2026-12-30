@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-30 (v6.475.2)
+
+### Fixed
+
+- **A ClankeR's row in the sidebar says what the hive knows it is doing ([#28344](https://github.com/hivecommons/hive/issues/28344)).** A scheduled producer turn is listed while it runs, a lane claim reaches its worker's row without waiting for a heartbeat, repairs read as repairs with a link, and the role line sums its workers up (`12 reviewing · 8 idle`) with what the last turn came to. The governor mode now reads `1h (idle mode)` instead of `1h in idle`.
+
 ## 2026-12-30 (v6.475.1)
 
 ### Security
