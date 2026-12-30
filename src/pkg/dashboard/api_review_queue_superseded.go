@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
@@ -24,16 +25,48 @@ const (
 )
 
 // reviewQueueSupersessionAuditPath is where the queue scans the on-disk audit
-// log; "" means the production path. Tests point it at a temp dir.
+// log; "" means the production path. Tests point it at a temp dir. Like the
+// audit log path, it is read by background goroutines that outlive their own
+// test — the board build armed by buildStageTrackerBoardSoon reads it through
+// supersessionAuditEntries after its test has returned. Every access therefore
+// goes through reviewQueueSupersessionAuditPathValue and
+// setReviewQueueSupersessionAuditPathForTest, which guard it with
+// reviewQueueSupersessionAuditPathMu: a bare read racing a later test's
+// redirect is a data race under the shuffled -race suite (run 52722682994,
+// TestStageTrackerLinkedPRProgressRowsAndEvents).
 var reviewQueueSupersessionAuditPath = ""
+
+var reviewQueueSupersessionAuditPathMu sync.RWMutex
+
+// reviewQueueSupersessionAuditPathValue returns the current audit scan path.
+func reviewQueueSupersessionAuditPathValue() string {
+	reviewQueueSupersessionAuditPathMu.RLock()
+	defer reviewQueueSupersessionAuditPathMu.RUnlock()
+	return reviewQueueSupersessionAuditPath
+}
+
+// setReviewQueueSupersessionAuditPathForTest points the queue's audit scan at
+// path and returns a func that restores the previous path.
+func setReviewQueueSupersessionAuditPathForTest(path string) func() {
+	reviewQueueSupersessionAuditPathMu.Lock()
+	prev := reviewQueueSupersessionAuditPath
+	reviewQueueSupersessionAuditPath = path
+	reviewQueueSupersessionAuditPathMu.Unlock()
+	return func() {
+		reviewQueueSupersessionAuditPathMu.Lock()
+		reviewQueueSupersessionAuditPath = prev
+		reviewQueueSupersessionAuditPathMu.Unlock()
+	}
+}
 
 func (s *Server) supersessionAuditEntries(now time.Time) []AuditEntry {
 	if s == nil || s.audit == nil {
 		return nil
 	}
 	since := now.Add(-supersessionAuditLookback)
-	if s.audit.HasOnDiskLog(reviewQueueSupersessionAuditPath) {
-		return s.audit.ActionsWithPrefixSince(since, supersessionAuditPrefix, reviewQueueSupersessionAuditPath)
+	path := reviewQueueSupersessionAuditPathValue()
+	if s.audit.HasOnDiskLog(path) {
+		return s.audit.ActionsWithPrefixSince(since, supersessionAuditPrefix, path)
 	}
 	return s.audit.RecentWithPrefixSince(since, supersessionAuditPrefix)
 }
