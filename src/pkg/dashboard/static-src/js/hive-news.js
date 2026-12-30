@@ -28,7 +28,7 @@
         return '<li>' + (href ? '<a href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">' + text + '</a>' : text)
           + ' <span class="news-state">' + esc(HIVE_NEWS_STATES[it.state] || it.state) + '</span></li>';
       });
-      return '<details class="news-items"><summary>Read the ' + (rows.length === 1 ? 'item' : rows.length + ' items') + ' behind this story</summary><ul>' + rows.join('') + '</ul></details>';
+      return '<details class="news-items" data-keep="news:items:' + esc(story.id) + '"><summary>Read the ' + (rows.length === 1 ? 'item' : rows.length + ' items') + ' behind this story</summary><ul>' + rows.join('') + '</ul></details>';
     }
 
     function hiveNewsStoryHTML(story, titles, place) {
@@ -50,7 +50,7 @@
         const cards = function(list) { return '<div class="news-grid">' + list.map(function(id) { return hiveNewsStoryHTML(byId[id], titles); }).join('') + '</div>'; };
         const rest = ids.slice(HIVE_NEWS_THEME_STORIES);
         return '<section class="news-section"><h3 class="news-section-title">' + esc(t.title) + '</h3>' + cards(ids.slice(0, HIVE_NEWS_THEME_STORIES))
-          + (rest.length ? '<details class="news-more"><summary>Show ' + hiveNewsPlural(rest.length, 'more story', 'more stories') + '</summary>' + cards(rest) + '</details>' : '') + '</section>';
+          + (rest.length ? '<details class="news-more" data-keep="news:more:' + esc(t.theme) + '"><summary>Show ' + hiveNewsPlural(rest.length, 'more story', 'more stories') + '</summary>' + cards(rest) + '</details>' : '') + '</section>';
       }).join('');
     }
 
@@ -100,8 +100,8 @@
           + '<span class="news-day-date">' + esc(hiveNewsDate(line.date, { weekday: 'short', day: 'numeric' })) + '</span><span class="news-day-head">' + esc(line.headline) + '</span></button></li>';
       };
       return years.map(function(y) {
-        return '<details' + open(y.key) + '><summary>' + esc(y.key) + '</summary>' + y.months.map(function(m) {
-          return '<details class="news-month"' + open(m.key) + '><summary>' + esc(hiveNewsDate(m.key + '-01', { month: 'long' })) + '</summary><ul>' + m.days.map(day).join('') + '</ul></details>';
+        return '<details data-keep="news:archive:' + y.key + '"' + open(y.key) + '><summary>' + esc(y.key) + '</summary>' + y.months.map(function(m) {
+          return '<details class="news-month" data-keep="news:archive:' + m.key + '"' + open(m.key) + '><summary>' + esc(hiveNewsDate(m.key + '-01', { month: 'long' })) + '</summary><ul>' + m.days.map(day).join('') + '</ul></details>';
         }).join('') + '</details>';
       }).join('');
     }
