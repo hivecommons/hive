@@ -46,7 +46,9 @@ import (
 // and flowLastCadenceChange, which reads the same audit log through Server
 // state to date the cool-down across a restart. The rules themselves are in
 // pkg/autobalance. The count is measured on the tree after merging v6 (which
-// carried #28631's bump) into this branch: both bumps land together here.
+// now carries the Flow panel itself, #28719) into this branch: the forge
+// request budget this stack adds is free functions and payload fields, no
+// Server methods, so the count does not move.
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3255

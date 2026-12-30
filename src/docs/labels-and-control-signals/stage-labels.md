@@ -367,7 +367,12 @@ This happens once the issue is `stage/stalled` at 010, and only when all of thes
 - nothing claims or covers it, it is not held, and it delegates no work;
 - the newest comment on it is the hive's own agent speaking, after the issue
   reached 010. The hive's bookkeeping comments (status card, menus, notes) do
-  not count, and a person's later comment leaves it alone.
+  not count, and a person's later comment leaves it alone;
+- the hive's answer leaves the decision with the owner: it neither says the
+  issue waits for another issue or pull request nor lists work still to do.
+  An answer that waits on another item or leaves work undone keeps the issue
+  at 010 for an agent, re-checked on the usual hourly pass; once an item it
+  waited for closes, the work is an agent's again (hivecommons/hive#28739).
 
 The sweep posts a note linking that answer, with `Option A: close it` and
 `Option B: keep it open` with instructions. It then parks the issue the way
@@ -583,15 +588,25 @@ conflict reason and the contributor lane's soak — and
 
 The entry comments are posted once per stage visit (a flip 085 ↔ 090 is a
 new visit) and never as a GitHub review: the hive does not approve on a
-maintainer's behalf. Two paths still write Prow's `lgtm` and `approved`
-labels under the hive's account, both started by a person: the auto-merge
-queue, which an *Approve and let hive merge* starts and which has written
-both labels since [#25635](https://github.com/hivecommons/hive/issues/25635)
-with no OWNERS check, and — on a Prow-managed repository with
+maintainer's behalf. Three paths write Prow's `lgtm` and `approved` labels
+under the hive's account. Two of them are started by a person: the
+auto-merge queue, which an *Approve and let hive merge* starts and which
+has written both labels since
+[#25635](https://github.com/hivecommons/hive/issues/25635) with no OWNERS
+check, and — on a Prow-managed repository with
 `review.operator_approval_labels.label_write` on, the owner's confirmation
 of that mechanism — a person's dashboard approval, where the hive writes
 the labels itself only for an approver its checks take
-([#27979](https://github.com/hivecommons/hive/issues/27979)). Outside
+([#27979](https://github.com/hivecommons/hive/issues/27979)). The third
+needs no person to start anything: the [merge-gate self-satisfaction pass](../hive-merge.md#prow-merge-gate-self-satisfaction-lgtm--approved),
+run in the auto-merge sweep, labels a PR whose own state is ready through
+the one rule the Activity Monitor row reads — the hive's own, a trusted
+author's, or an author a merge lane has admitted for that head (its per-PR
+admission, or the lane author rule's trust), so a contributor-lane PR whose
+swarm review approves the head is labelled with nobody starting anything,
+and with `merge_gate_self_satisfy_stage_050: true` (default off) one still
+sitting at `stage/050-review-pending` too
+([#28600](https://github.com/hivecommons/hive/issues/28600)). Outside
 those, prow/tide see nothing until a person acts. The 090
 comment's closing line asks for `/lgtm` `/approve` only when the PR wears
 one of Prow's plugin labels (`approved`, `size/*`, `do-not-merge/*`,

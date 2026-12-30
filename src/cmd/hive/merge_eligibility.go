@@ -578,7 +578,7 @@ func sentinelTrustedAuthorFunc(cfg *config.Config, ghClient *github.Client) func
 
 // mergeEligiblePath is a var (not a const) only so tests can point
 // mergeTargetEligible at a temp file; production never reassigns it.
-var mergeEligiblePath = "/var/run/hive-metrics/merge-eligible.json"
+var mergeEligiblePath = scheduler.MergeEligiblePath
 
 // acmmHoldGatedMinLevel / acmmHoldGatedMaxLevel bracket the ACMM levels whose
 // merge policy is "hold-gated" — every agent-opened PR gets the ready-for-review

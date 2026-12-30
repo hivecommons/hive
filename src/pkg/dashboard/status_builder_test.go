@@ -1708,6 +1708,36 @@ func TestBuildFeaturesSubscriptionGaugeHeader(t *testing.T) {
 	}
 }
 
+// TestBuildFeaturesContributeEvalEnabled checks that the status frame carries
+// hub.contribute_eval_enabled as features.contribute_eval_enabled (#28741):
+// the Governor panel's Head-to-head (eval) tile renders, and requests its
+// results, only while the operator switched evaluation mode on.
+func TestBuildFeaturesContributeEvalEnabled(t *testing.T) {
+	if buildFeatures(nil).ContributeEvalEnabled {
+		t.Fatal("nil config reported contribute_eval_enabled = true")
+	}
+	cfg := &config.Config{}
+	if buildFeatures(cfg).ContributeEvalEnabled {
+		t.Fatal("default config reported contribute_eval_enabled = true")
+	}
+	cfg.Hub.ContributeEvalEnabled = true
+	f := buildFeatures(cfg)
+	if !f.ContributeEvalEnabled {
+		t.Fatal("contribute_eval_enabled = false with hub.contribute_eval_enabled on")
+	}
+	raw, err := json.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["contribute_eval_enabled"] != true {
+		t.Fatalf("features JSON = %s, want contribute_eval_enabled:true", raw)
+	}
+}
+
 // TestBuildLaneQueueDepthsCountsReviewerPRs pins hivecommons/hive#22933: the
 // reviewer lane owes PULL REQUEST reviews, so its depth must not be read off
 // the issue list (which left it at 0 while green PRs waited).

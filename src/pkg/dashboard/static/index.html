@@ -52613,8 +52613,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // Head-to-head (eval) tile (#22316/#22358): Bradley-Terry ratings per
     // model × effort × run configuration over sandboxed eval runs. The judge
     // column is shown only when the judge is enabled, and is always labelled
-    // as a separate judge score.
+    // as a separate judge score. The whole tile is gated on
+    // features.contribute_eval_enabled (#28741): while evaluation mode is off
+    // (the default) no eval task is ever handed out, so the box could only be
+    // empty — it renders nowhere and its results are never requested.
+    // governorEvalHeadToHeadEnabled prefers the status frame this render came
+    // from and falls back to window._lastStatus, which every caller has
+    // already received (renderGovernor runs from a status frame).
+    function governorEvalHeadToHeadEnabled(data) {
+      const feats = (data && data.features) || (window._lastStatus && window._lastStatus.features) || {};
+      return feats.contribute_eval_enabled === true;
+    }
     async function loadGovernorEvalHeadToHead(force) {
+      if (!governorEvalHeadToHeadEnabled()) return;
       if (govEvalH2HLoading) return;
       if (!force && govEvalH2HData) return;
       govEvalH2HLoading = true;
@@ -52630,6 +52641,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     }
 
     function renderGovernorEvalHeadToHeadTile() {
+      if (!governorEvalHeadToHeadEnabled()) return '';
       const data = govEvalH2HData;
       if (!data) {
         return '<div class="gov-pr-models"><div class="gov-pr-models-head"><div><div class="gov-pr-models-title">Head-to-head (eval)</div><div class="gov-pr-model-sub">Loading evaluation results…</div></div></div></div>';
@@ -53230,7 +53242,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       loadGovernorPRModels(false, govPRModelsWindow);
       loadGovernorPRModelsSummary(false, govPRModelsWindow);
       loadReviewerAccuracy(false);
-      loadGovernorEvalHeadToHead(false);
+      // #28741: the eval tile loads (and renders, below) only while
+      // evaluation mode is switched on; data is the status frame this render
+      // came from, so a freshly toggled setting applies on the next frame.
+      const evalH2HEnabled = governorEvalHeadToHeadEnabled(data);
+      if (evalH2HEnabled) loadGovernorEvalHeadToHead(false);
       if (governorBoostNeedsRefresh()) {
         if (govBoost === null) govBoost = { unavailable: true };
         loadGovernorBoost();
@@ -53306,7 +53322,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         </div>
         ${renderBudgetBar(data.budget || {})}
         ${renderGovernorPRModelsTile()}
-        ${renderGovernorEvalHeadToHeadTile()}
+        ${evalH2HEnabled ? renderGovernorEvalHeadToHeadTile() : ''}
         ${renderReviewerAccuracyTile()}
         ${renderCadenceMatrix(cadenceMatrix, currentMode, modes)}`;
       const paint = () => { el.innerHTML = sectionCardShell({ id: 'governor', title: '🚦 Governor', gripLabel: 'Governor', panelClass: 'governor-card', settingsHtml: DASHBOARD_SECTION_CARD_CONFIG.governor.settingsHtml, summaryHtml: `${esc(currentMode)} · ${govPressure} pressure`, summaryTitle: 'Governor mode and queue pressure' }, governorBody.replace(/<div class="gov-title"[\s\S]*?<\/div>\n?/, '')); };
@@ -111120,26 +111136,29 @@ function burnAreaChart() {
       const how = pinned ? 'pinned' : (WORKFLOW_DISPATCH_SOURCE_WORD[String(d.source || '')] || '');
       const note = warning ? '' : (agent ? 'handed to ' + agent + (how ? ' (' + how + ')' : '') : '') + (d.disabled ? ' · automatic hand-off off, manual send only' : '');
       const stalled = (Array.isArray(d.not_started) ? d.not_started : []).map(h => workflowHandoffNote(h, d.profile));
-      return { profile: String(d.profile), options, warning, note, stalled };
+      return { profile: String(d.profile), workflow: String(d.workflow || ''), options, warning, note, stalled };
     }
 
     function renderRepoWorkflowProfileRows(repo, profiles, agents, locked) {
       return (profiles || []).map(d => {
         const v = workflowDispatchProfileView(d, agents);
         const opts = v.options.map(o => `<option value="${esc(o.value)}" ${o.selected ? 'selected' : ''} ${o.disabled ? 'disabled' : ''}${o.title ? ` title="${esc(o.title)}"` : ''}>${esc(o.label)}</option>`).join('');
-        const tip = 'Which hive agent the ' + v.profile + ' profile of this workflow is handed to (workflow.dispatch.profiles.' + v.profile + '.agent). Automatic picks an agent named after the profile, then a writer, docs or feature agent, then the hive\'s standard agent for the work, and only ever an agent whose mode lets it do what the profile needs.';
+        const key = v.workflow ? v.workflow + '/' + v.profile : v.profile;
+        const tip = 'Which hive agent the ' + v.profile + ' profile of this workflow is handed to (workflow.dispatch.profiles.' + key + '.agent; the key is scoped to the workflow, so another workflow with a profile of the same name keeps its own pick). Automatic picks an agent named after the profile, then a writer, docs or feature agent, then the hive\'s standard agent for the work, and only ever an agent whose mode lets it do what the profile needs.';
         const msg = v.warning
           ? `<span class="rt-inherit wf-dispatch-gap" role="alert">${esc(v.warning)}</span>`
           : (v.note ? `<span class="rt-inherit">${esc(v.note)}</span>` : '');
         const stalled = v.stalled.map(line => `<span class="rt-inherit wf-dispatch-gap" data-wf-stalled="1" role="alert">${esc(line)}</span>`).join('');
-        return `<div class="config-list-item ld-sub wf-dispatch-profile" data-wf-profile="${esc(v.profile)}"><label class="rt-check" title="${esc(tip)}">${esc(v.profile)} agent <select ${locked ? 'disabled' : ''} data-change-action="setWorkflowProfileAgent" data-arg0="${esc(v.profile)}" data-arg-types="s,v">${opts}</select></label>${msg}${stalled}</div>`;
+        return `<div class="config-list-item ld-sub wf-dispatch-profile" data-wf-profile="${esc(v.profile)}"><label class="rt-check" title="${esc(tip)}">${esc(v.profile)} agent <select ${locked ? 'disabled' : ''} data-change-action="setWorkflowProfileAgent" data-arg0="${esc(v.workflow)}" data-arg1="${esc(v.profile)}" data-arg-types="s,s,v">${opts}</select></label>${msg}${stalled}</div>`;
       }).join('');
     }
 
     // Pins (or, with '', unpins) the agent a profile is handed to through
-    // PUT /api/workflows/dispatch/profiles (owner-only, audited). Like the
-    // binding it persists immediately; the next scheduler pass uses it.
-    async function setWorkflowProfileAgent(profile, value) {
+    // PUT /api/workflows/dispatch/profiles (owner-only, audited). The pin is
+    // scoped to the workflow the row names, so two workflows with a profile
+    // of the same name keep their own picks. Like the binding it persists
+    // immediately; the next scheduler pass uses it.
+    async function setWorkflowProfileAgent(workflow, profile, value) {
       if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')) {
         showToast('Owner role is required to pick a workflow agent.', 'error');
         renderConfigTab('Repos');
@@ -111150,7 +111169,7 @@ function burnAreaChart() {
         const res = await fetch('/api/workflows/dispatch/profiles', {
           method: 'PUT',
           headers: _inceptionAuthHeaders(),
-          body: JSON.stringify({ profile: profile, agent: agent }),
+          body: JSON.stringify({ workflow: workflow, profile: profile, agent: agent }),
         });
         if (!res.ok) throw new Error(await saveErrorMessage(res));
         workflowDispatchApply(await res.json());
