@@ -17,9 +17,9 @@
       const descriptionOwner = dashboardRoleAtLeast(window._hiveRole || 'read', 'owner');
       return `
         <h3 style="margin:var(--sp-0) var(--sp-0) var(--sp-2);font-size:0.9rem;color:var(--text)">Governor</h3>
-        <p style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:14px">General hive instance settings. The governor's controls — agents, thresholds, budget, notifications, and more — live in the tabs above.</p>
+        <p style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:14px">The basics of this hive. Everything else is in the tabs above.</p>
         <div class="config-field">
-          <label>Hive ID ${settingHelpMark('settings', 'general', 'Hive ID', `Unique identifier for this hive instance. Stamped into beads and available as \${HIVE_ID} in agent CLAUDE.md templates. Persists across container restarts.`)}</label>
+          <label>Hive ID ${settingHelpMark('settings', 'general', 'Hive ID', `This hive's own name. It never changes on its own. Agent instructions can use it as \${HIVE_ID}.`)}</label>
           <div style="display:flex;gap:var(--sp-4);align-items:center">
             <input type="text" id="cfg-hive-id" value="${esc(currentId)}" placeholder="hive-xxxxxxxx" style="flex:1" ${hiveIdEditable ? '' : 'readonly disabled'} data-input-action="markDirty" data-arg0="general" data-arg1="hiveId" data-arg-types="s,s,v">
             ${hiveIdEditable ? '<button class="hv-btn btn-primary btn-sm" data-action="saveHiveId">Save</button>' : '<span style="font-size:0.7rem;color:var(--muted);white-space:nowrap">&#128274; Hub-managed</span>'}
@@ -27,7 +27,7 @@
           <span style="font-size:0.65rem;color:var(--muted);margin-top:var(--sp-2);display:block">${hiveIdEditable ? 'Format: hive-adjective-noun (e.g. hive-bold-hawk). Lowercase letters, digits and hyphens only. Changes take effect immediately.' : esc(hiveIdLockReason)}</span>
         </div>
         <div class="config-field" data-setting-key="project.description">
-          <label for="cfg-hive-description">Description ${yamlHint('project.description')} ${settingHelpMark('settings', 'general', 'Description', `One line of plain text that a hub lists next to this hive's name, so contributors can see what it works on. At most 200 characters, no markup or links. Clear the field and save to remove it from the listing. Owner only.`)}</label>
+          <label for="cfg-hive-description">Description ${yamlHint('project.description')} ${settingHelpMark('settings', 'general', 'Description', `One line that tells people what this hive works on. It is shown next to the hive's name in the public list. At most 200 characters, no links. Leave it empty to show nothing. Only the owner can change it.`)}</label>
           <div class="cfg-desc-row">
             <input type="text" id="cfg-hive-description" value="${esc(genAdv.description || '')}" maxlength="200" placeholder="What this hive works on" ${descriptionOwner ? '' : 'readonly disabled'}>
             ${descriptionOwner ? '<button class="hv-btn btn-primary btn-sm" data-ux-tier="beginner" data-action="saveHiveDescription">Save</button>' : '<span class="cfg-desc-owner-note">&#128274; Owner only</span>'}
@@ -35,22 +35,22 @@
           <span id="cfg-hive-description-error" class="cfg-desc-error" role="alert" hidden></span>
         </div>
         <div class="config-field" data-setting-key="acmm_level">
-          <label>Maturity Level ${settingHelpMark('agent-configuration', 'acmm-levels-agent-rosters-as-packs', 'Maturity Level', `ACMM (AI Codebase Maturity Model) level — controls which agents run and how autonomous they are, from advisory-only (L1) to autonomous (L6).`)}</label>
+          <label>Maturity Level ${settingHelpMark('agent-configuration', 'acmm-levels-agent-rosters-as-packs', 'Maturity Level', `How much Hive may do without asking you. At L1 agents only give advice. At L6 they also merge changes on their own. ACMM stands for AI Codebase Maturity Model.`)}</label>
           <div style="display:flex;gap:10px;align-items:center">
             <span style="display:inline-block;padding:3px 12px;border-radius:var(--r-pill);font-size:var(--fs-sm);font-weight:700;background:color-mix(in srgb, var(--amber) 14%, transparent);border:1px solid color-mix(in srgb, var(--amber) 45%, transparent);color:var(--amber)">${currentACMMLevel > 0 ? acmmLevelLabel(currentACMMLevel) : 'Not set'}</span>
             <button class="hv-btn btn-secondary btn" data-action="gh41" title="Open the ACMM maturity level selector">Change&hellip;</button>
           </div>
-          <span style="font-size:0.65rem;color:var(--muted);margin-top:var(--sp-2);display:block">Each level applies a curated agent pack. Change&hellip; opens the level selector.</span>
+          <span style="font-size:0.65rem;color:var(--muted);margin-top:var(--sp-2);display:block">Each level comes with its own set of agents. Press Change&hellip; to compare the levels.</span>
           <div class="mt-4">${securityPostureStripHtml()}</div>
         </div>
         <div class="config-field" style="margin-top:14px">
-          <label>Eval interval (seconds) ${yamlHint('governor.eval_interval_s')} ${settingHelpMark('settings', 'general', 'Eval interval (seconds)', `How often the governor evaluates the hive (sensing, mode ladder, agent kicks). Default 300. Lower = more responsive, more API calls.`)}</label>
+          <label>Eval interval (seconds) ${yamlHint('governor.eval_interval_s')} ${settingHelpMark('settings', 'general', 'Eval interval (seconds)', `How often Hive looks for new work and starts agents, in seconds. The default is 300 (5 minutes). A lower number reacts faster but uses more of your GitHub API limit.`)}</label>
           <input type="number" min="10" max="86400" value="${evalInterval || ''}" placeholder="300" data-change-action="gh70" style="width:140px">
           <span style="font-size:0.65rem;color:var(--muted);margin-top:var(--sp-2);display:block">Applies from the next eval cycle.</span>
         </div>
         ${renderGovApiBudgetPacing(genAdv)}
         <div class="config-field" style="margin-top:14px">
-          <label>Default explain mode ${yamlHint('governor.explain_mode')} ${settingHelpMark('agent-configuration', 'fleet-wide-default', 'Default explain mode', `Hive-wide default for agents that leave their own Explain Mode unset. Asks agents to say WHY they made each tool call, on EXPLAIN: lines alongside the work &mdash; they still act, they do not narrate instead. Costs extra tokens on every kick, so leave it off unless you are debugging. An agent with its own explicit value, including &quot;off&quot;, keeps it. Takes precedence over the HIVE_EXPLAIN_MODE deployment environment variable.`)}</label>
+          <label>Default explain mode ${yamlHint('governor.explain_mode')} ${settingHelpMark('agent-configuration', 'fleet-wide-default', 'Default explain mode', `Asks agents to write down why they do each step, on lines that start with EXPLAIN:. This costs extra tokens every time an agent runs, so turn it on only to find out what went wrong. An agent with its own Explain Mode setting keeps it. This setting wins over the HIVE_EXPLAIN_MODE environment variable.`)}</label>
           <select data-change-action="gh75" style="width:320px">
             ${HIVE_EXPLAIN_MODES.map(m => `<option value="${m.value}" ${explainMode === m.value ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
           </select>
@@ -58,7 +58,7 @@
         </div>
         <div class="config-toggle" style="margin-top:14px">
           <div class="config-toggle-switch ${attribOn ? 'on' : ''}" data-action="toggleAttributionTrailer" data-arg-types="t"></div>
-          <span class="config-toggle-label">Show attribution trailer on PRs/issues ${settingHelpMark('settings', 'general', 'Show attribution trailer on PRs/issues', `Append attribution trailer (agent, backend, model) to agent-created PRs and issues &mdash; audit log always records regardless. Hive-wide: one setting for all agents.`)}</span>
+          <span class="config-toggle-label">Show attribution trailer on PRs/issues ${settingHelpMark('settings', 'general', 'Show attribution trailer on PRs/issues', `Adds a line to each PR and issue an agent creates, saying which agent and which AI model wrote it. The audit log always records this, even when the line is off. One setting for all agents.`)}</span>
         </div>
         ${renderGovWriteForFloorTier(genAdv)}
         <div class="config-toggle mt-5" data-setting-key="project.plain_text_agent_footer">
@@ -114,7 +114,7 @@
       return `
         <div class="config-toggle mt-4">
           <div class="config-toggle-switch ${on ? 'on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" ${action}></div>
-          <span class="config-toggle-label">Pace GitHub API calls over the rate-limit window ${yamlHint('governor.api_budget_pacing')} ${settingHelpMark('settings', 'general', 'Pace GitHub API calls over the rate-limit window', `Off by default. When on, the hive measures how fast its own loops spend the GitHub API budget. If that rate would use up the calls left above the reserve (github.api_reserve) before the rate-limit window resets, the eval interval and the sweep intervals are lengthened so the budget lasts until the reset. It never shortens an interval and never goes past the max eval interval. Webhook and review wakes still run at once. Owner only; applies from the next eval cycle.`)}</span>
+          <span class="config-toggle-label">Pace GitHub API calls over the rate-limit window ${yamlHint('governor.api_budget_pacing')} ${settingHelpMark('settings', 'general', 'Pace GitHub API calls over the rate-limit window', `GitHub limits how many requests Hive can make each hour. When this is on, Hive checks less often if it is about to run out. It keeps a few requests spare (github.api_reserve). Hive still reacts at once to news from GitHub. Off by default. Only the owner can change it.`)}</span>
         </div>
         <div class="config-help" id="gov-api-budget-pacing-state">${apiBudgetPacingStateHtml(genAdv.api_budget_pacing_state)}</div>`;
     }
@@ -123,7 +123,7 @@
     // of the general-advanced settings (the same block /api/status serves).
     function apiBudgetPacingStateHtml(st) {
       if (!st) return '';
-      if (!st.enabled) return 'Pacing is off: the loop runs at its usual interval.';
+      if (!st.enabled) return 'Off: Hive checks at its usual pace.';
       const head = st.active ? `Pacing now: interval stretched &times;${esc(String(st.factor))}.` : 'Pacing is on and not stretching.';
       const interval = st.effective_interval_s ? ` Eval interval now ${esc(String(st.effective_interval_s))}s.` : '';
       const burn = ` The hive's own loops use about ${esc(String(st.burn_per_min || 0))} GitHub calls a minute.`;
@@ -152,16 +152,16 @@
         <div class="card-inset mt-5">
           <div class="settings-subsection-title">Eval loop pacing</div>
           <div class="config-field-row">
-            ${num('eval_interval_max_s', 'Max eval interval (seconds)', 'governor.eval_interval_max_s', 'Cap when API budget mode stretches evals.', 'Upper bound on the eval interval after the API-budget stretch and the webhook interval are applied. Must be at least the eval interval. Default 1800.')}
-            ${num('eval_interval_webhook_s', 'Webhook eval interval (seconds)', 'governor.eval_interval_webhook_s', 'Base interval while GitHub webhooks are healthy.', 'While signed GitHub webhooks keep arriving the base eval interval rises to this value, because webhooks already trigger the work polling would find. Capped by the max eval interval. Default 900.')}
+            ${num('eval_interval_max_s', 'Max eval interval (seconds)', 'governor.eval_interval_max_s', 'The longest Hive may wait between two checks.', 'Hive sometimes checks less often to save GitHub requests. It never waits longer than this. It must be at least the eval interval. The default is 1800 seconds (30 minutes).')}
+            ${num('eval_interval_webhook_s', 'Webhook eval interval (seconds)', 'governor.eval_interval_webhook_s', 'How often Hive checks while GitHub is sending it news.', 'GitHub can tell Hive about changes as they happen (webhooks). While that works, Hive does not need to check as often. The default is 900 seconds (15 minutes).')}
           </div>
           <div class="config-field-row">
-            ${num('webhook_wake_debounce_s', 'Webhook wake debounce (seconds)', 'governor.webhook_wake_debounce_s', 'How long a verified webhook delivery waits for more before it wakes an early eval cycle.', 'A verified GitHub webhook that changes a PR or issue schedules an early eval cycle; deliveries arriving within this window are coalesced into that one cycle, which re-enriches only the items the webhooks marked dirty. Default 10.')}
-            ${num('webhook_wake_min_gap_s', 'Webhook wake minimum gap (seconds)', 'governor.webhook_wake_min_gap_s', 'Shortest gap between two webhook-triggered eval cycles.', 'Caps how often webhook deliveries can wake the loop: a wake that would land sooner than this after the previous webhook-triggered cycle is deferred to the gap. Default 30.')}
+            ${num('webhook_wake_debounce_s', 'Webhook wake debounce (seconds)', 'governor.webhook_wake_debounce_s', 'How long Hive collects news from GitHub before it reacts.', 'When a PR or issue changes, Hive waits this long for more changes and then handles them together. The default is 10 seconds.')}
+            ${num('webhook_wake_min_gap_s', 'Webhook wake minimum gap (seconds)', 'governor.webhook_wake_min_gap_s', 'The shortest time between two early checks.', 'Stops a burst of changes from making Hive check all the time. The next early check waits until this much time has passed. The default is 30 seconds.')}
           </div>
           <div class="config-field-row">
-            ${num('conserve_interval_multiplier', 'Conserve-mode multiplier', 'governor.conserve_interval_multiplier', 'Eval interval multiplier in API budget conserve mode.', 'When remaining GitHub API quota drops below the reserve, the eval interval is multiplied by this factor. Default 2.')}
-            ${num('optional_sweep_every_n_cycles', 'Optional sweeps every N cycles', 'governor.optional_sweep_every_n_cycles', 'Run optional sweeps every Nth normal cycle (1 = every cycle).', 'The optional enrichment steps of an eval cycle run only on every Nth cycle while the API budget is normal; in conserve or critical mode they are skipped regardless. Default 1, every cycle.')}
+            ${num('conserve_interval_multiplier', 'Conserve-mode multiplier', 'governor.conserve_interval_multiplier', 'How much slower Hive checks when GitHub requests run low.', 'When few GitHub requests are left, the time between checks is multiplied by this number. The default is 2: Hive checks half as often.')}
+            ${num('optional_sweep_every_n_cycles', 'Optional sweeps every N cycles', 'governor.optional_sweep_every_n_cycles', 'Do the optional extra checks every Nth time (1 = every time).', 'Some checks are nice to have but not needed every time. A higher number runs them less often and saves GitHub requests. Hive skips them when requests run low. The default is 1.')}
           </div>
           <div class="config-field-row">
             ${num('provider_budget_probe_interval_s', 'Provider spend-limit probe (seconds)', 'governor.provider_budget.probe_interval_s', 'How long a provider spending-limit refusal suppresses kicks before one cycle probes again.', 'After the inference provider refuses on a spending limit, kicks are withheld; once the last refusal is older than this, one cycle&#39;s kicks go through to test whether the provider serves again. Shorter recovers sooner but burns a run on a still-clipped provider. Default 1800.')}
@@ -399,9 +399,9 @@
       }).join('');
       const sandboxNote = sec.agentSandboxEnabled
         ? `${sec.sandboxedAgents || 0}/${sec.totalAgents || agents.length} agents sandboxed`
-        : 'Sandbox global gate is off — per-agent opt-ins are staged but not active.';
+        : 'Sandboxing is off for the whole hive. Agents set to run in a sandbox (a separate, locked-down space) do not use it yet.';
       return `
-        <p class="fs-sm text-muted mb-4">Managed agents. Click name to configure.</p>
+        <p class="fs-sm text-muted mb-4">The agents in this hive. Click a name to change its settings.</p>
         ${drainControlHtml()}
         <div style="font-size:0.72rem;color:var(--muted);margin-bottom:10px">${esc(sandboxNote)}</div>
         ${govBulkToolbarHtml()}
@@ -416,7 +416,7 @@
         </div>
         <div class="config-section mt-6">
           <h3>Backend placement policy</h3>
-          <p class="text-muted fs-base">Restrict which CLI or inference backends agents may use. Deny wins over allow; an empty allow list permits every supported backend.</p>
+          <p class="text-muted fs-base">Choose which AI tools agents may use. If a tool is on both lists, it is blocked. If the allowed list is empty, every tool that is not blocked is allowed.</p>
           <div class="config-field-row">
             <div class="config-field"><label>Allowed backends ${yamlHint('backends.allow[]')}</label><textarea rows="4" placeholder="copilot&#10;claude" data-change-action="markBackendsPolicy" data-arg0="allow" data-arg-types="s,v">${esc((backendPolicy.allow || []).join('\n'))}</textarea></div>
             <div class="config-field"><label>Denied backends ${yamlHint('backends.deny[]')}</label><textarea rows="4" placeholder="codex" data-change-action="markBackendsPolicy" data-arg0="deny" data-arg-types="s,v">${esc((backendPolicy.deny || []).join('\n'))}</textarea></div>
@@ -567,7 +567,7 @@
         ['open_to_merge_h', 'Open → merge', 'Hours from the issue opening on GitHub to the fixing PR merging.'],
       ];
       return `<div class="config-field mb-7">
-          <label>Delivery SLA targets (hours) ${settingHelpMark('operator-reference/sweeps-and-operations', 'delivery-sla', 'Delivery SLA targets', `Per-span budgets the Throughput section's Delivery SLA tiles and sparklines are coloured against: green within target, amber up to ${PRT_SLA_WARN_RATIO}× target, red beyond. 0 restores the default (${defaults.start_to_pr_h} / ${defaults.pr_to_merge_h} / ${defaults.open_to_merge_h} h).`)}</label>
+          <label>Delivery SLA targets (hours) ${settingHelpMark('operator-reference/sweeps-and-operations', 'delivery-sla', 'Delivery SLA targets', `How many hours each step should take. In the Throughput section a step is green when it is on time, amber up to ${PRT_SLA_WARN_RATIO} times the target, and red after that. Enter 0 to go back to the default (${defaults.start_to_pr_h} / ${defaults.pr_to_merge_h} / ${defaults.open_to_merge_h} h).`)}</label>
           <div class="config-field-row">${fields.map(([key, label, tip]) => {
             const v = dirty[key] !== undefined ? dirty[key] : (eff[key] !== undefined ? eff[key] : defaults[key]);
             return `<div class="config-field" data-setting-key="sla.targets.${esc(key)}"><label for="cfg-sla-${esc(key)}" title="${esc(tip)}">${esc(label)}</label><input type="number" min="0" max="8760" step="0.5" id="cfg-sla-${esc(key)}" value="${esc(String(v))}" data-input-action="markDirty" data-arg0="sla" data-arg1="${esc(key)}" data-arg-types="s,s,N" data-setting-path="sla.targets.${esc(key)}" aria-label="${esc(label)} target in hours"></div>`;
@@ -635,14 +635,14 @@
         : '';
       return `
         <div class="config-field mb-7">
-          <label>Cadence mode scope ${settingHelpMark('governor-thresholds', '', 'Cadence mode scope', `Aggregate preserves the current one-mode behavior. Per repo computes each successfully scanned repo's mode from its own actionable queue; hive-wide agents continue using the aggregate mode.`)} ${yamlHint('governor.cadence_scope')}</label>
+          <label>Cadence mode scope ${settingHelpMark('governor-thresholds', '', 'Cadence mode scope', `Agents run more often when more work is waiting. Aggregate counts the work in all repos together. Per repo counts each repo on its own, so a busy repo does not speed up a quiet one. Agents that serve the whole hive always use the total.`)} ${yamlHint('governor.cadence_scope')}</label>
           <select id="cfg-cadence-scope" data-change-action="markDirty" data-arg0="cadence-scope" data-arg1="cadenceScope" data-arg-types="s,s,v">
             ${[['aggregate', 'Aggregate (default)'], ['per_repo', 'Per repo']]
               .map(([v, label]) => `<option value="${v}" ${activeScope === v ? 'selected' : ''}>${label}</option>`).join('')}
           </select>
         </div>
         <div class="config-field mb-7">
-          <label>Multi-repo threshold scaling ${settingHelpMark('governor-thresholds', '', 'Multi-repo threshold scaling', `How issue/PR thresholds scale as repo count grows. Square-root is recommended for large hives.`)} ${yamlHint('governor.threshold_scaling')}</label>
+          <label>Multi-repo threshold scaling ${settingHelpMark('governor-thresholds', '', 'Multi-repo threshold scaling', `More repos means more work is normal. This raises the limits below as you add repos. Pick Square-root if you have many repos.`)} ${yamlHint('governor.threshold_scaling')}</label>
           <select id="cfg-threshold-scaling" data-change-action="markDirty" data-arg0="threshold-scaling" data-arg1="thresholdScaling" data-arg-types="s,s,v" ${activeScope === 'per_repo' ? 'disabled style="opacity:0.6"' : ''}>
             ${[['linear', 'Linear'], ['sqrt', 'Square-root (default)'], ['none', 'None']]
               .map(([v, label]) => `<option value="${v}" ${activeScaling === v ? 'selected' : ''}>${label}</option>`).join('')}
@@ -650,10 +650,10 @@
           ${activeScope === 'per_repo' ? '<p style="font-size:var(--fs-sm);color:var(--muted);margin:var(--sp-3) var(--sp-0) var(--sp-0)">Scaling is ignored when cadence mode scope is per repo.</p>' : ''}
         </div>
         <div class="config-field mb-7">
-          <label>Coverage goal (%) ${settingHelpMark('governor-thresholds', '', 'Coverage goal', `Test-coverage percentage the quality card, ci-maintainer bar, agent coverage preamble, and ACMM L6 gate measure against (1-100, default 91).`)}</label>
+          <label>Coverage goal (%) ${settingHelpMark('governor-thresholds', '', 'Coverage goal', `How much of your code should be covered by tests, in percent. Agents are told to aim for it, and level 6 needs it. The default is 91.`)}</label>
           <input type="number" min="1" max="100" id="cfg-coverage-target" value="${activeCoverageTarget}" data-input-action="markDirty" data-arg0="coverage-target" data-arg1="coverageTarget" data-arg-types="s,s,N">
         </div>
-        <p class="fs-sm text-muted mb-7">Drag the handles to set issue-count thresholds for governor mode transitions.</p>
+        <p class="fs-sm text-muted mb-7">Hive has four speeds: idle, quiet, busy and surge. Drag a handle to choose how many waiting issues move it to the next speed.</p>
         ${effNote}
         ${scalingSummary ? `<p class="fs-sm text-muted mb-4" id="thresh-scaling-summary"><strong>${scalingSummary}</strong></p>` : ''}
         <div class="thresh-bar-wrap">
@@ -3463,8 +3463,8 @@
     function renderWatchdogSection(w) {
       if (!w) return '';
       const modes = [
-        ['observe', 'Observe', 'Watch and report only. Publishes conditions and records what it WOULD have done, but never restarts or pauses an agent.'],
-        ['heal', 'Heal', 'Full self-healing. Restarts dead agents with backoff, and pauses an agent that will not recover.'],
+        ['observe', 'Observe', 'Only watches. It writes down what it would have done, but never restarts or pauses an agent.'],
+        ['heal', 'Heal', 'Fixes stuck agents. It restarts them, waiting longer after each try, and pauses an agent that does not recover.'],
         ['off', 'Off', 'The watchdog does not run at all.'],
       ];
       const mode = w.mode || 'observe';
@@ -3489,7 +3489,7 @@
 
       const observeBanner = mode === 'observe' && !w.paused ? `
         <div style="border:1px solid var(--line);border-left:3px solid var(--accent);padding:8px 10px;margin-bottom:10px;font-size:var(--fs-sm);color:var(--muted)">
-          <strong class="text-default">Observe only — no agent is being restarted or paused.</strong>
+          <strong class="text-default">Watching only. No agent is restarted or paused.</strong>
           Conditions below and <code>watchdog-*-observed</code> entries in the Audit Log show what healing WOULD have done. Review those, then switch to Heal.
         </div>` : '';
 
@@ -3498,30 +3498,30 @@
       return `
         <h4 style="margin:18px 0 8px">Agent Watchdog</h4>
         <p style="font-size:var(--fs-sm);color:var(--muted);margin:0 0 10px">
-          Observes each agent's actual terminal rather than its configured state, and can restart agents that are running but dead.
+          The watchdog looks at each agent's terminal to see if it is really working. It can restart an agent that is stuck.
         </p>
         <p class="config-help">YAML keys: <code>governor.watchdog.enabled</code>, <code>governor.watchdog.mode</code>, <code>governor.watchdog.auth_probe</code>, <code>governor.watchdog.probe_interval_s</code>, <code>governor.watchdog.liveness.login_streak</code>, <code>governor.watchdog.liveness.shell_prompt_after</code>, <code>governor.watchdog.liveness.stuck_overlay_after</code>, <code>governor.watchdog.readiness.no_production_for</code>, <code>governor.watchdog.restart.backoff[]</code>, <code>governor.watchdog.restart.crash_loop_after</code>, <code>governor.watchdog.restart.healthy_reset</code>.</p>
         ${pausedBanner}${healBanner}${observeBanner}
         ${renderWatchdogActivityShell()}
         <div class="config-field-row">
           <div class="config-field" data-setting-key="governor.watchdog.mode">
-            <label>Mode ${settingHelpMark('agent-watchdog', 'configuration', 'Mode', `How much authority the watchdog has over your agents. Start in Observe, read the Audit Log, then move to Heal.`)}</label>
+            <label>Mode ${settingHelpMark('agent-watchdog', 'configuration', 'Mode', `What the watchdog may do. Start with Observe and read the Audit log for a few days. If you agree with what it reports, switch to Heal.`)}</label>
             <select data-change-action="markDirty" data-arg0="health" data-arg1="watchdogMode" data-arg-types="s,s,s">${opts}</select>
             <div id="watchdog-promotion-hint" style="font-size:0.7rem;margin-top:var(--sp-2);min-height:1em"></div>
           </div>
           <div class="config-field" data-setting-key="governor.watchdog.probe_interval_s">
-            <label>Probe interval (sec) ${settingHelpMark('agent-watchdog', 'configuration', 'Probe interval (sec)', `Minimum seconds between watchdog sweeps. Each sweep captures one terminal per agent, so this is the main throttle on its cost.`)}</label>
+            <label>Probe interval (sec) ${settingHelpMark('agent-watchdog', 'configuration', 'Probe interval (sec)', `How many seconds the watchdog waits between two looks at your agents. A lower number notices problems sooner but uses more computing power.`)}</label>
             <input type="number" min="30" max="86400" value="${esc(String(w.probeIntervalS || 300))}" data-change-action="markDirty" data-arg0="health" data-arg1="watchdogProbeIntervalS" data-arg-types="s,s,N">
           </div>
         </div>
         <div style="font-size:0.7rem;color:var(--muted);margin:-4px 0 12px;line-height:1.5">${modeHelp}</div>
         <div class="config-field-row">
           <div class="config-field">
-            <label>Give up after (failed restarts) ${settingHelpMark('agent-watchdog', 'configuration', 'Give up after (failed restarts)', `How many consecutive failed restarts before the watchdog stops trying and pauses the agent for a human. Restarting forever is never the answer.`)}</label>
+            <label>Give up after (failed restarts) ${settingHelpMark('agent-watchdog', 'configuration', 'Give up after (failed restarts)', `After this many failed restarts in a row, the watchdog pauses the agent and waits for you.`)}</label>
             <input type="number" min="1" max="50" value="${esc(String(w.crashLoopAfter || 5))}" data-change-action="markDirty" data-arg0="health" data-arg1="watchdogCrashLoopAfter" data-arg-types="s,s,N">
           </div>
           <div class="config-field">
-            <label>Healthy reset window ${settingHelpMark('agent-watchdog', 'configuration', 'Healthy reset window', `How long an agent must stay continuously healthy before its failure count clears. One good check is not enough — that would let a flapping agent launder its record.`)}</label>
+            <label>Healthy reset window ${settingHelpMark('agent-watchdog', 'configuration', 'Healthy reset window', `How long an agent must work without a problem before its failed restarts are forgotten.`)}</label>
             <input type="text" placeholder="30m" value="${esc(w.healthyReset || '30m')}" data-change-action="markDirty" data-arg0="health" data-arg1="watchdogHealthyReset" data-arg-types="s,s,s">
           </div>
         </div>

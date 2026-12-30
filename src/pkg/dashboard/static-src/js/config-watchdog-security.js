@@ -225,7 +225,7 @@
         <h4 style="margin:18px 0 8px">Escalation Breaker</h4>
         <div class="fs-sm text-muted">Loading…</div>`;
       const enabled = !e.disabled;
-      const tip = 'When an agent hits this many consecutive red attempts, Hive escalates to a human. Disable only in test environments.';
+      const tip = 'When an agent fails its checks this many times in a row, Hive stops it and asks a person for help. Turn this off only on a test hive.';
       return `
         <h4 style="margin:18px 0 8px">Escalation Breaker</h4>
         <div class="config-toggle">
