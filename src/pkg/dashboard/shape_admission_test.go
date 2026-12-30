@@ -94,10 +94,18 @@ import (
 // already on both sides): 3,281 + the two route handlers in
 // flow_worker_health.go = 3,283 methods, and 1,041 + flow_worker_health.go
 // = 1,042 root files. baselineServerFields does not move.
+//
+// baselineServerMethods was bumped 3,283 → 3,289 and baselineRootGoFiles
+// 1,042 → 1,043 for adjudicator_forge_decisions.go (#28820): the track
+// record's forge legs — a person's merge, close, maintainer command and
+// change request, and a merged revert's targets — read Server state (the
+// merged ledger, the webhook result, the shared stores) like the neighbouring
+// clanker_adjudication_*.go handlers, following that pattern rather than a
+// subpackage move.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3283
-	baselineRootGoFiles   = 1042
+	baselineServerMethods = 3289
+	baselineRootGoFiles   = 1043
 )
 
 // packageShape is what the walker measures for one package directory.
