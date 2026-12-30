@@ -172,3 +172,27 @@ test('run page: graph, failure details, structured result, and Resume on a faile
   win._hiveRole = 'merger';
   assert.ok(!api.twfRenderRun(false).includes('twfResume'), 'succeeded run is not resumable');
 });
+
+test('run page: owner may retry a failed run with modified inputs, prefilled from the attempt', () => {
+  const api = load();
+  win._hiveRole = 'owner';
+  const failedRun = Object.assign({}, run, {
+    status: 'failed',
+    params: { build: HOSTILE },
+    spec: { spec: { params: [{ name: 'build', required: true }, { name: 'channel', enum: ['stable', 'beta'] }], steps: [{ id: 'deploy', prompt: 'Deploy {{params.build}}' }] } },
+    steps: [{ id: 'deploy', status: 'failed', reason: 'reported-failed', attempts: [{ n: 1, agent: 'a', status: 'failed', reason: 'no-report' }] }],
+  });
+  api._twf.run = failedRun; api._twf.name = 'regression';
+  const html = api.twfRenderRun(true);
+  assert.ok(html.includes('data-action="twfResumeWithParams" data-ux-tier="intermediate" data-arg0="r-1"'), 'retry action offered');
+  assert.ok(html.includes(`class="twf-retry-param" data-param="build" value="${esc(HOSTILE)}"`), 'text input prefilled with the previous value, escaped');
+  assert.ok(html.includes('<select class="twf-retry-param" data-param="channel"') && html.includes('<option value="stable"'), 'enum renders a select');
+  assert.ok(!html.includes('<img'), 'no raw markup');
+  win._hiveRole = 'merger';
+  assert.ok(!api.twfRenderRun(false).includes('twfResumeWithParams'), 'merger gets no retry form');
+  win._hiveRole = 'owner';
+  api._twf.run = Object.assign({}, failedRun, { status: 'succeeded' });
+  assert.ok(!api.twfRenderRun(true).includes('twfResumeWithParams'), 'succeeded run has no retry form');
+  api._twf.run = Object.assign({}, failedRun, { params: {} });
+  assert.ok(api.twfRenderRun(true).includes('twfResumeWithParams'), 'retry form still renders while params are unset');
+});
