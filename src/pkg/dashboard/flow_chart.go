@@ -242,6 +242,12 @@ type flowChartsCache struct {
 	byID map[string]flowChartsCached
 }
 
+// throughputFlowCaches is the answers of the section's flow charts.
+type throughputFlowCaches struct {
+	workFlowCache
+	charts flowChartsCache
+}
+
 type flowChartsCached struct {
 	at  time.Time
 	dto FlowCharts
@@ -260,10 +266,10 @@ func (s *Server) handleFlowCharts(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	s.flowCharts.mu.Lock()
-	defer s.flowCharts.mu.Unlock()
+	s.workFlow.charts.mu.Lock()
+	defer s.workFlow.charts.mu.Unlock()
 	id := q.id()
-	if c, ok := s.flowCharts.byID[id]; ok && now.Sub(c.at) < cfg.WorkFlowCacheTTL() {
+	if c, ok := s.workFlow.charts.byID[id]; ok && now.Sub(c.at) < cfg.WorkFlowCacheTTL() {
 		jsonResponse(w, c.dto)
 		return
 	}
@@ -274,10 +280,10 @@ func (s *Server) handleFlowCharts(w http.ResponseWriter, r *http.Request) {
 		c.From, c.To, c.AsOf = &in.From, &in.To, &in.Now
 		dto.Charts = append(dto.Charts, c)
 	}
-	if s.flowCharts.byID == nil || len(s.flowCharts.byID) >= flowCacheMax {
-		s.flowCharts.byID = map[string]flowChartsCached{}
+	if s.workFlow.charts.byID == nil || len(s.workFlow.charts.byID) >= flowCacheMax {
+		s.workFlow.charts.byID = map[string]flowChartsCached{}
 	}
-	s.flowCharts.byID[id] = flowChartsCached{at: now, dto: dto}
+	s.workFlow.charts.byID[id] = flowChartsCached{at: now, dto: dto}
 	jsonResponse(w, dto)
 }
 
