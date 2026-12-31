@@ -511,9 +511,32 @@ func (t *Tracker) Active(repo string, threshold time.Duration, now time.Time) *F
 	key := repoKey(repo)
 	t.mu.RLock()
 	defer t.mu.RUnlock()
+	return t.fact(repo, key, threshold, now)
+}
+
+// Current returns repo's red-main fact as the last observation read it, with
+// no threshold: the longest-red required check, however recently it turned
+// red. nil when main is green. The breaker's own consumers keep Active; this
+// is the reading a base that has just turned red already has, so the Flow
+// panel can name the likely cause at once (hivecommons/hive#28743).
+func (t *Tracker) Current(repo string) *Fact {
+	if t == nil {
+		return nil
+	}
+	key := repoKey(repo)
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.fact(repo, key, 0, time.Time{})
+}
+
+// fact returns the longest-red required check that has been red for MORE
+// than threshold — any age when threshold is zero, so now is then unread —
+// or nil when every tracked check is younger or none is. The caller holds
+// mu.
+func (t *Tracker) fact(repo, key string, threshold time.Duration, now time.Time) *Fact {
 	var best *Fact
 	for check, e := range t.repos[key] {
-		if now.Sub(e.since) <= threshold {
+		if threshold > 0 && now.Sub(e.since) <= threshold {
 			continue
 		}
 		if best != nil && (best.Since.Before(e.since) || (best.Since.Equal(e.since) && best.Check < check)) {

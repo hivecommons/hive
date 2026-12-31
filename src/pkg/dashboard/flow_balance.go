@@ -470,7 +470,7 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 	cadences, singleMode := flowCadences(cfg, status.Governor.Mode, now)
 	upgrade := s.flowUpgradeSnapshot(now)
 	out.Budget = flowForgeBudget(s.deps)
-	baseRed := readFlowBaseRedBoard(s.deps, cfg, status, now)
+	baseRed := readFlowBaseRedBoard(s.deps, cfg, status)
 	if baseRed != nil {
 		out.BaseRed = baseRed.detail
 	}

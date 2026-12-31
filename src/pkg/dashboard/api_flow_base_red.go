@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
@@ -50,7 +49,7 @@ func (s *Server) handleFlowBaseRedStartFix(w http.ResponseWriter, r *http.Reques
 	s.statusMu.RLock()
 	status := s.status
 	s.statusMu.RUnlock()
-	board := readFlowBaseRedBoard(s.deps, s.deps.Config, status, time.Now().UTC())
+	board := readFlowBaseRedBoard(s.deps, s.deps.Config, status)
 	if board == nil || board.detail == nil || len(board.clusters) == 0 {
 		jsonError(w, "the base branch is not failing its checks", http.StatusConflict)
 		return

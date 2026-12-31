@@ -135,8 +135,8 @@ type FlowBaseRed struct {
 	Repo string `json:"repo"`
 	// Checks are the checks failing on the base, sorted.
 	Checks []string `json:"checks,omitempty"`
-	// Since is when the oldest of them was first seen red on the base, when
-	// the hive has watched it long enough to say.
+	// Since is when the oldest of them was first seen red on the base, from
+	// the first sweep that read it red.
 	Since *time.Time `json:"since,omitempty"`
 	// Suspect is the likely cause as the panel words it, "#123", and
 	// SuspectURL where it is, "" when the cause is not known.

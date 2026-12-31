@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/config"
@@ -40,7 +39,7 @@ type flowBaseRedBoard struct {
 // readFlowBaseRedBoard reads the current payload. The primary repository rule
 // is the sentence's own: another repository's red base stops its own merges,
 // not the hive's flow.
-func readFlowBaseRedBoard(deps *Dependencies, cfg *config.Config, status *StatusPayload, now time.Time) *flowBaseRedBoard {
+func readFlowBaseRedBoard(deps *Dependencies, cfg *config.Config, status *StatusPayload) *flowBaseRedBoard {
 	if cfg == nil || status == nil {
 		return nil
 	}
@@ -85,7 +84,7 @@ func readFlowBaseRedBoard(deps *Dependencies, cfg *config.Config, status *Status
 			sort.Ints(prs)
 		}
 		detail := &autobalance.FlowBaseRed{Repo: full, Checks: slices.Sorted(maps.Keys(baseRed))}
-		flowBaseRedFillFix(deps, detail, full, detail.Checks, status, now)
+		flowBaseRedFillFix(deps, detail, status)
 		board = &flowBaseRedBoard{detail: detail, clusters: clusters, runRead: runRead}
 		break
 	}
@@ -93,16 +92,18 @@ func readFlowBaseRedBoard(deps *Dependencies, cfg *config.Config, status *Status
 }
 
 // flowBaseRedFillFix adds what the hive knows beyond the checks' names: how
-// long the base has been red and the likely cause (the red-main fact, when
-// the breaker has tripped) and the fix under way (the fact's tracking issue
-// and fix pull request, an open [shared-ci] tracker the sweep remembers, or
-// a pull request labelled fixes-main on the board). Everything is optional:
-// a field the hive does not know is left out, never guessed. The labelled
+// long the base has been red and the likely cause (the red-main fact as the
+// last sweep observed it — no waiting for the breaker that pauses pull
+// requests, so a base that has just turned red is dated and its cause named
+// at once) and the fix under way (the fact's tracking issue and fix pull
+// request, an open [shared-ci] tracker the sweep remembers, or a pull
+// request labelled fixes-main on the board). Everything is optional: a
+// field the hive does not know is left out, never guessed. The labelled
 // pull request is read from the board alone, so it is known with no client;
 // the red-main fact and the shared-ci tracker need the client's memory.
-func flowBaseRedFillFix(deps *Dependencies, detail *autobalance.FlowBaseRed, full string, checks []string, status *StatusPayload, now time.Time) {
+func flowBaseRedFillFix(deps *Dependencies, detail *autobalance.FlowBaseRed, status *StatusPayload) {
 	if deps != nil && deps.GHClient != nil {
-		if fact := deps.GHClient.RedMainFact(full, now); fact != nil {
+		if fact := deps.GHClient.RedMainCause(detail.Repo); fact != nil {
 			detail.Since = &fact.Since
 			if fact.Suspect > 0 {
 				detail.Suspect = "#" + strconv.Itoa(fact.Suspect)
@@ -115,8 +116,8 @@ func flowBaseRedFillFix(deps *Dependencies, detail *autobalance.FlowBaseRed, ful
 			}
 		}
 		if detail.Fix == nil || detail.Fix.Issue == 0 {
-			for _, check := range checks {
-				if n := deps.GHClient.OpenSharedCITracker(full, check); n != 0 {
+			for _, check := range detail.Checks {
+				if n := deps.GHClient.OpenSharedCITracker(detail.Repo, check); n != 0 {
 					if detail.Fix == nil {
 						detail.Fix = &autobalance.FlowBaseRedFix{}
 					}

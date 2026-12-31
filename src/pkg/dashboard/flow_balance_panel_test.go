@@ -161,19 +161,19 @@ func TestFlowBaseRed(t *testing.T) {
 	at := func(repo string, pr github.PullRequest) *StatusPayload {
 		return &StatusPayload{Repos: []FrontendRepo{{Name: repo, Full: "acme/" + repo, OpenPrs: []any{pr}}}}
 	}
-	if readFlowBaseRedBoard(nil, cfg, at("console", red), mergedTestNow) == nil {
+	if readFlowBaseRedBoard(nil, cfg, at("console", red)) == nil {
 		t.Error("a red base on the primary repository is not seen")
 	}
-	if readFlowBaseRedBoard(nil, cfg, at("console", own), mergedTestNow) != nil || readFlowBaseRedBoard(nil, cfg, at("docs", red), mergedTestNow) != nil {
+	if readFlowBaseRedBoard(nil, cfg, at("console", own)) != nil || readFlowBaseRedBoard(nil, cfg, at("docs", red)) != nil {
 		t.Error("a pull request's own failure, or another repository, counts as the base")
 	}
 	cfg.Project.PrimaryRepo = ""
-	if readFlowBaseRedBoard(nil, cfg, at("docs", red), mergedTestNow) == nil {
+	if readFlowBaseRedBoard(nil, cfg, at("docs", red)) == nil {
 		t.Error("the only repository is the primary one, named or not")
 	}
 	two := at("docs", red)
 	two.Repos = append(two.Repos, FrontendRepo{Name: "console", Full: "acme/console"})
-	if readFlowBaseRedBoard(nil, cfg, two, mergedTestNow) != nil {
+	if readFlowBaseRedBoard(nil, cfg, two) != nil {
 		t.Error("with no primary repository named, one of several holds the whole hive")
 	}
 }
@@ -412,7 +412,7 @@ func TestFlowBaseRedBoard(t *testing.T) {
 		return &StatusPayload{Repos: []FrontendRepo{{Name: "console", Full: "acme/console", OpenPrs: open}}}
 	}
 
-	board := readFlowBaseRedBoard(nil, cfg, at(red, own), mergedTestNow)
+	board := readFlowBaseRedBoard(nil, cfg, at(red, own))
 	if board == nil || board.detail == nil {
 		t.Fatal("a red base on the primary repository is not seen")
 	}
@@ -430,7 +430,7 @@ func TestFlowBaseRedBoard(t *testing.T) {
 
 	// A pull request labelled fixes-main is a fix under way: the button
 	// hides, and no client was needed to know it.
-	board = readFlowBaseRedBoard(nil, cfg, at(red, labeled), mergedTestNow)
+	board = readFlowBaseRedBoard(nil, cfg, at(red, labeled))
 	if board.detail.Fix == nil || board.detail.Fix.PR != 3 || board.detail.Fix.PRURL != "https://github.test/acme/console/pull/3" {
 		t.Fatalf("fix = %+v, want the labelled pull request", board.detail.Fix)
 	}
@@ -445,7 +445,7 @@ func TestFlowBaseRedBoard(t *testing.T) {
 	s.deps.GHClient.ObserveRedMain("acme/console", "main", map[string]redmain.RedRun{"build": {
 		URL: "run", SHA: "abc1234", CompletedAt: t0, TrackingIssue: 77, Suspect: 123, SuspectURL: "https://github.test/acme/console/pull/123",
 	}}, t0)
-	board = readFlowBaseRedBoard(s.deps, cfg, at(red, own), mergedTestNow)
+	board = readFlowBaseRedBoard(s.deps, cfg, at(red, own))
 	if board.detail.Since == nil || !board.detail.Since.Equal(t0) {
 		t.Fatalf("since = %v, want the run's completion %v", board.detail.Since, t0)
 	}
@@ -456,11 +456,27 @@ func TestFlowBaseRedBoard(t *testing.T) {
 		t.Fatalf("fix = %+v, want the tracking issue #77", board.detail.Fix)
 	}
 
+	// A base that has just turned red is dated and its cause named at once:
+	// the board's reading does not wait for the six-hour breaker that pauses
+	// pull requests (hivecommons/hive#28743).
+	s.deps.GHClient = github.NewClientForTest("http://127.0.0.1:1", "acme", []string{"console"}, s.deps.Logger)
+	fresh := mergedTestNow.Add(-10 * time.Minute)
+	s.deps.GHClient.ObserveRedMain("acme/console", "main", map[string]redmain.RedRun{"build": {
+		URL: "run", SHA: "abc1234", CompletedAt: fresh, Suspect: 321, SuspectURL: "https://github.test/acme/console/pull/321",
+	}}, fresh)
+	board = readFlowBaseRedBoard(s.deps, cfg, at(red, own))
+	if board.detail.Since == nil || !board.detail.Since.Equal(fresh) {
+		t.Fatalf("since = %v, want the fresh run's completion %v", board.detail.Since, fresh)
+	}
+	if board.detail.Suspect != "#321" || board.detail.SuspectURL != "https://github.test/acme/console/pull/321" {
+		t.Fatalf("suspect = %q %q, want the fresh cause named at once", board.detail.Suspect, board.detail.SuspectURL)
+	}
+
 	// Another repository's red base, or none at all, is no board.
-	if board = readFlowBaseRedBoard(nil, cfg, &StatusPayload{Repos: []FrontendRepo{{Name: "docs", Full: "acme/docs", OpenPrs: []any{red}}}}, mergedTestNow); board != nil {
+	if board = readFlowBaseRedBoard(nil, cfg, &StatusPayload{Repos: []FrontendRepo{{Name: "docs", Full: "acme/docs", OpenPrs: []any{red}}}}); board != nil {
 		t.Error("another repository counts as the base")
 	}
-	if board = readFlowBaseRedBoard(nil, cfg, &StatusPayload{Repos: []FrontendRepo{{Name: "console", Full: "acme/console", OpenPrs: []any{own}}}}, mergedTestNow); board != nil {
+	if board = readFlowBaseRedBoard(nil, cfg, &StatusPayload{Repos: []FrontendRepo{{Name: "console", Full: "acme/console", OpenPrs: []any{own}}}}); board != nil {
 		t.Error("a pull request's own failure counts as the base")
 	}
 }
@@ -575,7 +591,7 @@ func TestFlowBaseRedStartFix(t *testing.T) {
 	s.statusMu.RLock()
 	st := s.status
 	s.statusMu.RUnlock()
-	if board := readFlowBaseRedBoard(s.deps, deps.Config, st, mergedTestNow); board == nil || board.detail.Fix == nil || board.detail.Fix.Issue != 77 {
+	if board := readFlowBaseRedBoard(s.deps, deps.Config, st); board == nil || board.detail.Fix == nil || board.detail.Fix.Issue != 77 {
 		t.Fatalf("board after the click = %+v, want the tracker #77 as the fix under way", board.detail)
 	}
 

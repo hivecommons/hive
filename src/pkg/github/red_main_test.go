@@ -94,6 +94,12 @@ func TestSweepRedMainDetectsAndClears(t *testing.T) {
 	if f := c.RedMainFact("widget", completed.Add(6*time.Hour-time.Second)); f != nil {
 		t.Fatalf("tripped before the threshold: %+v", f)
 	}
+	// The Flow panel's reading has no threshold: the cause the first sweep
+	// resolved is named at once, not six hours later
+	// (hivecommons/hive#28743).
+	if cause := c.RedMainCause("widget"); cause == nil || cause.Check != "unit" || cause.Suspect != 123 || !cause.Since.Equal(completed) {
+		t.Fatalf("RedMainCause = %+v, want the fact the first sweep already resolved", cause)
+	}
 	f := c.RedMainFact("widget", completed.Add(6*time.Hour+time.Second))
 	if f == nil {
 		t.Fatal("not tripped after the threshold")
@@ -123,6 +129,9 @@ func TestSweepRedMainDetectsAndClears(t *testing.T) {
 	}
 	if f := c.RedMainFact("widget", completed.Add(8*time.Hour)); f != nil {
 		t.Fatalf("green main still tripped: %+v", f)
+	}
+	if f := c.RedMainCause("widget"); f != nil {
+		t.Fatalf("green main still carries a cause: %+v", f)
 	}
 }
 

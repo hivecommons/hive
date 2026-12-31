@@ -143,6 +143,25 @@ func (c *Client) RedMainFact(repo string, now time.Time) *redmain.Fact {
 	return fact
 }
 
+// RedMainCause returns repo's red-main fact as the last sweep observed it,
+// with no breaker threshold: the Flow panel names the likely cause of a base
+// that has just turned red, while the breaker that pauses pull requests
+// waits its own threshold (hivecommons/hive#28743).
+func (c *Client) RedMainCause(repo string) *redmain.Fact {
+	if c == nil {
+		return nil
+	}
+	key := c.redMainRepoKey(repo)
+	fact := c.redMainTracker().Current(key)
+	if fact == nil {
+		return nil
+	}
+	c.redMainMu.Lock()
+	fact.FixPRs = append([]redmain.FixPR(nil), c.redMain.fixes[strings.ToLower(key)]...)
+	c.redMainMu.Unlock()
+	return fact
+}
+
 // RedMainSweepResult summarizes one SweepRedMain pass.
 type RedMainSweepResult struct {
 	Repos   int
