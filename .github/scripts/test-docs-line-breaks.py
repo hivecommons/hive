@@ -52,6 +52,25 @@ class Check(unittest.TestCase):
         text = FILLER * 3 + "\n| " + "x" * tool.TABLE_ROW_MAX + " |"
         self.assertEqual([p.split(":")[1] for p in tool.problems("a.md", text)], ["1", "2"])
 
+    def test_inventory_rejects_copy_tables_and_multiple_labels_on_one_line(self):
+        text = (
+            "## Totals\n"
+            "| | Before | After |\n"
+            "|---|---:|---:|\n"
+            "| Total | 2 | 1 |\n"
+            "## Settings\n"
+            "| Label | Help text |\n"
+            "### Merge train\n"
+            "- **After** — *Next to merge* / *In merge queue*\n"
+            "- **Before** — *Merge gate* (from `builder`)\n"
+            "  *Merge train* (from [the old view](old.md))\n"
+        )
+        problems = list(tool.problems(tool.COPY_INVENTORY, text))
+        self.assertEqual(len(problems), 2)
+        self.assertIn(":6: use a component heading", problems[0])
+        self.assertIn(":8: put each emphasized copy label", problems[1])
+        self.assertEqual(list(tool.problems("other.md", text)), [])
+
     def test_the_pages_pass(self):
         for page in tool.PAGES:
             self.assertEqual(list(tool.problems(page, tool.read(os.path.join(ROOT, page)))), [])
