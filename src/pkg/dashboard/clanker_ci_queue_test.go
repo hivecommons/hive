@@ -14,6 +14,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // CI Clanker lane tests (clankerLaneCIQueue). Each test drives the real
@@ -783,4 +784,25 @@ func TestCIQueueSkipsHeldPersonAuthoredPR(t *testing.T) {
 		map[string]any{"role": "ci-maintainer", "repo": "myorg/repo1", "number": 2}); rec.Code != http.StatusConflict {
 		t.Fatalf("claim of a held person PR = %d %s, want 409", rec.Code, rec.Body.String())
 	}
+}
+
+// A held red contributor PR the hive adopted in place (stage 074) is the hive's
+// fix lane's branch, so the CI lane keeps offering it, as the ci-failing.json
+// PersonAuthored stamp does (hivecommons/hive#29094).
+func TestCIQueueOffersHeldAdoptedPersonPR(t *testing.T) {
+	now := time.Now()
+	adopted := ciQueueRedPR(29099, now.Add(-time.Hour))
+	adopted.Author = "carol"
+	stagelabels.Shared().MarkAdoptedInPlace(stagelabels.Key("myorg/repo1", adopted.Number), adopted.HeadSHA, "test", now)
+	s := ciQueueTestServer(t, adopted)
+	s.deps.Scheduler = metricsSchedulerStub{actionable: &ghpkg.ActionableResult{
+		PRs: ghpkg.PRResult{Held: []ghpkg.PullRequest{adopted}},
+	}}
+	resp := ciQueueList(t, s, "alice")
+	for _, item := range resp.Items {
+		if item.Number == adopted.Number {
+			return
+		}
+	}
+	t.Fatalf("held adopted person PR not offered: %+v", resp.Items)
 }

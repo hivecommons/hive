@@ -224,7 +224,8 @@ func (s *Server) clankerCIQueueCandidatesFrom(actionable *ghpkg.ActionableResult
 			// stay offered — a hold-gated PR keeps its CI enrichment on Held
 			// precisely so a red held PR can still be repaired
 			// (hivecommons/hive#7438).
-			if held && clankerCIQueuePersonAuthored(pr) {
+			repo := ghpkg.ReviewQueueFullRepo(pr.Repo, org)
+			if held && clankerCIQueuePersonAuthored(pr, repo) {
 				continue
 			}
 			// A red the hive has already triaged as not fixable by a push
@@ -233,7 +234,6 @@ func (s *Server) clankerCIQueueCandidatesFrom(actionable *ghpkg.ActionableResult
 			if clankerCIQueueExclusion(pr) != "" {
 				continue
 			}
-			repo := ghpkg.ReviewQueueFullRepo(pr.Repo, org)
 			// The hive's own fixer already holds a pending fix on this head:
 			// offering it would let a Clanker and the hive push competing
 			// fixes to one branch. The claim store cannot see the hive
@@ -269,10 +269,18 @@ func (s *Server) clankerCIQueueCandidatesFrom(actionable *ghpkg.ActionableResult
 // clankerCIQueuePersonAuthored reports whether pr was opened by a person
 // rather than the hive or a bot account: not App-authored, not
 // hive-attributed, not attributed to a hive agent, and not a non-human
-// author. It mirrors the ci-failing.json producer's PersonAuthored stamp
-// (hiveAuthoredPR in merge_eligibility.go) so this lane and the FIX-BEFORE-NEW
-// block agree on whose held PR is whose (hivecommons/hive#29094).
-func clankerCIQueuePersonAuthored(pr ghpkg.PullRequest) bool {
+// author, and not adopted in place (stage 074: the hive's fix lane owns that
+// branch). It mirrors the ci-failing.json producer's PersonAuthored stamp
+// (!adopted && !hiveAuthoredPR && !AuthorNonHuman in merge_eligibility.go) so
+// this lane and the FIX-BEFORE-NEW block agree on whose held PR is whose
+// (hivecommons/hive#29094). repo is the canonical owner/name the stage store
+// is keyed by.
+func clankerCIQueuePersonAuthored(pr ghpkg.PullRequest, repo string) bool {
+	if store := stagelabels.Shared(); store != nil && repo != "" {
+		if rec, ok := store.Get(stagelabels.Key(repo, pr.Number)); ok && rec.AdoptedInPlace() {
+			return false
+		}
+	}
 	if pr.AppAuthored || pr.HiveAttributed || strings.TrimSpace(pr.HiveAgent) != "" || pr.AuthorNonHuman {
 		return false
 	}
