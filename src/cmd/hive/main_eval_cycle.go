@@ -497,36 +497,6 @@ func actionableAfterGitHubEnumerate(cfg *config.Config, actionable *github.Actio
 	return actionable, true
 }
 
-// markConfiguredReposStale flags every configured repo the result does not
-// already cover as stale, with a zero count entry so the repo still appears.
-func markConfiguredReposStale(actionable *github.ActionableResult, repos []string) {
-	if actionable == nil {
-		return
-	}
-	if actionable.TotalByRepo == nil {
-		actionable.TotalByRepo = map[string]github.RepoCounts{}
-	}
-	for _, repo := range repos {
-		if _, ok := actionable.TotalByRepo[repo]; !ok {
-			actionable.TotalByRepo[repo] = github.RepoCounts{}
-		}
-	}
-	actionable.MarkAllStale()
-}
-
-func tokensForBackend(summary *tokens.AggregateSummary, backend string) int64 {
-	if summary == nil {
-		return 0
-	}
-	var total int64
-	for _, sess := range summary.Sessions {
-		if strings.EqualFold(sess.Backend, backend) {
-			total += sess.TotalTokens
-		}
-	}
-	return total
-}
-
 func runEvalCycle(
 	ctx context.Context,
 	cfg *config.Config,
@@ -939,6 +909,11 @@ func runEvalCycle(
 		// for a process that is exiting. Leave the last complete set in place.
 		logger.Info("eval cycle abandoned after merge-eligible pass: context done", "error", ctx.Err())
 		return
+	}
+	// Before the verdicts are published: a stall the hive re-runs itself asks
+	// nobody (hivecommons/hive#29015).
+	if ghClient != nil {
+		rerunStalledChecks(ctx, cfg, ghClient, actionable, mergeVerdicts, escalatedPRs, logger)
 	}
 	// Kept for the snapshots refreshDashboard rebuilds between eval cycles
 	// (config reload, dashboard mutations, rescan), so a hand-merge PR's

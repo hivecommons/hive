@@ -10,12 +10,14 @@ import (
 // CI needs a person to press a button (hivecommons/hive#26368,
 // hivecommons/hive#26370, hivecommons/hive#26444).
 //
-// Two re-runs are on unless switched off. One is the re-run before_asking
-// allows, described below. The other is the red runs on a head a worker
+// Three re-runs are on unless switched off. One is the re-run before_asking
+// allows, described below. Another is the red runs on a head a worker
 // reported as needing no change. The worker asked for that re-run and may not
 // press the button itself, so with it off the report could only end in a
-// question to a person (hivecommons/hive#27632). `enabled: false` turns both
-// off.
+// question to a person (hivecommons/hive#27632). The last is the one re-run
+// of a job GitHub left reporting unfinished on the hive's own pull request
+// (github.RerunStalledCheck, hivecommons/hive#29015), bounded by MaxPerHead
+// like the rest. `enabled: false` turns all of them off.
 //
 // The other re-runs are an opt-in. On, the hive also re-runs, through the Actions API and
 // a bounded number of times per head, the runs of an optional check that timed out (and
