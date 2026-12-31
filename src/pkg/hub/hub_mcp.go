@@ -413,6 +413,23 @@ type hubMCPRegistryHive struct {
 	HeartbeatAgeSeconds *int64   `json:"heartbeat_age_seconds"`
 }
 
+// livePrivateSaaSHiveIDs returns the IDs of the hosted hives whose SaaS
+// record is private now. A registry row carries the SaaS visibility only as
+// of its last heartbeat; the public rule takes the stricter of the two, so a
+// hive made private is hidden at once on every surface (#23626). hives comes
+// from listSaaSHives, which reads the SaaS store: call it without s.mu.
+// Moved out of server.go so that file keeps shrinking (go-file-size-ratchet);
+// three of its four callers are the hub MCP readers below.
+func livePrivateSaaSHiveIDs(hives []SaaSHive) map[string]bool {
+	private := make(map[string]bool)
+	for _, h := range hives {
+		if !h.IsPublic {
+			private[h.ID] = true
+		}
+	}
+	return private
+}
+
 // hubMCPRegistry lists the rows GET /api/registry already serves to anyone
 // (publicRegistryHivesLocked), hosted and self-hosted alike, ordered by ID.
 // The caller's own private hives are not added: listing is not access.

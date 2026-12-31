@@ -4235,21 +4235,6 @@ func (s *HubServer) consumePendingGitHubAppConfig(hiveID string) *HeartbeatGitHu
 	return cfg
 }
 
-// livePrivateSaaSHiveIDs returns the IDs of the hosted hives whose SaaS
-// record is private now. A registry row carries the SaaS visibility only as
-// of its last heartbeat; the public rule takes the stricter of the two, so a
-// hive made private is hidden at once on every surface (#23626). hives comes
-// from listSaaSHives, which reads the SaaS store: call it without s.mu.
-func livePrivateSaaSHiveIDs(hives []SaaSHive) map[string]bool {
-	private := make(map[string]bool)
-	for _, h := range hives {
-		if !h.IsPublic {
-			private[h.ID] = true
-		}
-	}
-	return private
-}
-
 // sweepStaleHives drops rows past staleRemoveAge and refreshes the stored
 // Online flag, so the public rule reads current rows.
 func (s *HubServer) sweepStaleHives() {
