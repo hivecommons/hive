@@ -1017,8 +1017,12 @@ nothing.
   (*app: 3 problems fixed about “settings”*),
   its counts,
   *Why it matters*,
-  and *Generated from 490 items at …*.
-  New (hivecommons/hive#28901)
+  *Generated from 490 items at …*,
+  and the search box over every stored edition
+  (*Search every edition…*,
+  its result count,
+  *No story in any edition matches.*).
+  New (hivecommons/hive#28901, search hivecommons/hive#28899)
 - **Words** — one story ≤ 60 + the quoted titles
 - **Held by** — `TestHiveNewsPage`, `TestBuildGroupsByTopicAndAcrossProjects`
 

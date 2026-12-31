@@ -91,3 +91,20 @@
 .news-day[aria-current] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 @container (min-width: 64rem) { .news-page { grid-template-columns: minmax(0, 1fr) 17rem; } }
 @container (max-width: 34rem) { .news-masthead { grid-template-columns: minmax(0, 1fr); } .news-title { font-size: var(--fs-2xl); } }
+
+/* Search over every edition (hivecommons/hive#28899): one box above the
+   page, its results between the box and the paper. Tokens only, so every
+   skin and both modes retint it; resting the pointer changes colour only. */
+.hive-news-search-row { display: flex; align-items: center; gap: var(--sp-3); margin: 0 0 var(--sp-5); }
+.hive-news-search-label { color: var(--muted); font-size: var(--fs-sm); font-weight: 600; }
+.hive-news-search { flex: 1 1 auto; min-width: 0; padding: var(--sp-3) var(--sp-5); background: var(--bg); border: 1px solid var(--border); border-radius: var(--r); color: var(--text); font-size: var(--fs-base); outline: none; }
+.hive-news-search:focus { border-color: var(--accent); }
+.hive-news-search-count { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
+.hive-news-results { margin: 0 0 var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-2); }
+.hive-news-result { display: flex; gap: var(--sp-4); align-items: flex-start; width: 100%; box-sizing: border-box; text-align: left; padding: var(--sp-4) var(--sp-5); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); color: var(--text); font: inherit; cursor: pointer; }
+.hive-news-result:hover { border-color: var(--accent); }
+.hive-news-result-date { flex: 0 0 auto; color: var(--muted); font-size: var(--fs-sm); min-width: 6.5em; }
+.hive-news-result-body { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+.hive-news-result-headline { font-weight: 600; }
+.hive-news-result-snippet { color: var(--muted); font-size: var(--fs-sm); }
+.hive-news-result-names { color: var(--muted); font-size: var(--fs-xs); }

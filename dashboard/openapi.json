@@ -40609,6 +40609,68 @@
         }
       }
     },
+    "/api/news/search": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Search every Hive News edition",
+        "description": "Stories from every stored edition that match the query. A story matches when every term appears somewhere in it: the headline, the summary, the why-it-matters line, an item's title, its repository or its number (42 and #42 both match item 42). Results are newest edition first, at most 50, and each carries its edition date and story id so it opens the story in its edition. 404 while dashboard.news.enabled is off.",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string"
+                    },
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "edition_date": {
+                            "type": "string"
+                          },
+                          "story_id": {
+                            "type": "string"
+                          },
+                          "headline": {
+                            "type": "string"
+                          },
+                          "snippet": {
+                            "type": "string"
+                          },
+                          "matched_names": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/search": {
       "get": {
         "tags": [
