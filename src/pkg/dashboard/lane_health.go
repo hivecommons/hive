@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -52,16 +53,24 @@ type LaneHealthRow struct {
 	Detail string `json:"detail,omitempty"`
 }
 
+// laneHealthLatch is the Server's handle on the provider lane-health latch:
+// the monitor plus the mutex guarding its lazy construction, so the server
+// struct carries one field instead of three (hivecommons/hive#29294).
+type laneHealthLatch struct {
+	mu      sync.Mutex
+	monitor *lanehealth.Monitor
+}
+
 // laneHealthMonitor returns the server's lane-health latch, building it on
 // first use so a Server assembled without one (tests, embedded hives)
 // still observes lanes.
 func (s *Server) laneHealthMonitor() *lanehealth.Monitor {
-	s.laneHealthMu.Lock()
-	defer s.laneHealthMu.Unlock()
-	if s.laneHealth == nil {
-		s.laneHealth = lanehealth.NewMonitor()
+	s.laneHealth.mu.Lock()
+	defer s.laneHealth.mu.Unlock()
+	if s.laneHealth.monitor == nil {
+		s.laneHealth.monitor = lanehealth.NewMonitor()
 	}
-	return s.laneHealth
+	return s.laneHealth.monitor
 }
 
 // laneHealthObservations reads every configured, enabled agent lane's
