@@ -84,12 +84,19 @@ func workflowStopSets(p *workflowmodel.Profile) []flowStopSet {
 	}
 	out := make([]flowStopSet, 0, len(p.Columns)-1)
 	for _, c := range p.Columns[:len(p.Columns)-1] {
-		set := flowStopSet{key: c.ID, label: c.Label, numbers: append([]int{}, c.Numbers...)}
-		for _, n := range c.Numbers {
-			if name := simpleStageFor(n, false); !slices.Contains(set.stages, name) {
-				set.stages = append(set.stages, name)
+		// A column carries no numbers of its own: they are the stage
+		// numbers of its states (stageTrackerWorkflowBlock reads them the
+		// same way).
+		set := flowStopSet{key: c.ID, label: c.Label, numbers: []int{}}
+		for _, id := range c.States {
+			if st := p.States[id]; st != nil && st.Lifecycle.Number > 0 {
+				set.numbers = append(set.numbers, st.Lifecycle.Number)
+				if name := simpleStageFor(st.Lifecycle.Number, false); !slices.Contains(set.stages, name) {
+					set.stages = append(set.stages, name)
+				}
 			}
 		}
+		sort.Ints(set.numbers)
 		out = append(out, set)
 	}
 	return out
@@ -242,8 +249,8 @@ func flowStopRows(resp *StageTrackerResponse) []flowStopRow {
 // (hivecommons/hive#28911).
 func flowAgeClock(now time.Time) time.Time { return now.Truncate(time.Hour) }
 
-// flowStay is one stay that ended: how long it was and when.
-type flowStay struct {
+// flowEndedStay is one stay that ended: how long it was and when.
+type flowEndedStay struct {
 	minutes float64
 	at      time.Time
 }
@@ -251,7 +258,7 @@ type flowStay struct {
 // flowStayRead is what the record's stay lines say, per board column.
 type flowStayRead struct {
 	// ended are the stays that ended at each column.
-	ended map[string][]flowStay
+	ended map[string][]flowEndedStay
 	// began are the times stands began at each column.
 	began map[string][]time.Time
 	// intoWork / outOfWork are the times items came into and left work: a
@@ -297,7 +304,7 @@ func flowReadStays(lines []autobalance.FlowLine) flowStayRead {
 		}
 	}
 	working := flowWorkingStages()
-	out := flowStayRead{ended: map[string][]flowStay{}, began: map[string][]time.Time{}, workedBefore: map[string]bool{}}
+	out := flowStayRead{ended: map[string][]flowEndedStay{}, began: map[string][]time.Time{}, workedBefore: map[string]bool{}}
 	for key, events := range byKey {
 		sort.SliceStable(events, func(i, j int) bool { return events[i].at.Before(events[j].at) })
 		prev, known := "", false
@@ -305,7 +312,7 @@ func flowReadStays(lines []autobalance.FlowLine) flowStayRead {
 			switch {
 			case e.isStay:
 				if minutes := e.at.Sub(e.since).Minutes(); minutes >= 0 {
-					out.ended[e.stage] = append(out.ended[e.stage], flowStay{minutes: minutes, at: e.at})
+					out.ended[e.stage] = append(out.ended[e.stage], flowEndedStay{minutes: minutes, at: e.at})
 				}
 				if known {
 					// The next stand began where this one ended.
@@ -368,8 +375,8 @@ func flowStopHolds(set flowStopSet, r flowStopRow) bool {
 
 // flowStopStays pools the stays that ended at any of the stop's columns,
 // since the given time.
-func flowStopStays(read flowStayRead, set flowStopSet, since time.Time) []flowStay {
-	var out []flowStay
+func flowStopStays(read flowStayRead, set flowStopSet, since time.Time) []flowEndedStay {
+	var out []flowEndedStay
 	for _, stage := range set.stages {
 		for _, stay := range read.ended[stage] {
 			if !stay.at.Before(since) {
@@ -498,7 +505,7 @@ func flowStops(sets []flowStopSet, rows []flowStopRow, read flowStayRead, report
 
 // flowMedianMinutes is the median of the stays' lengths, said from
 // flowStopMinStays of them on.
-func flowMedianMinutes(stays []flowStay) (*float64, int) {
+func flowMedianMinutes(stays []flowEndedStay) (*float64, int) {
 	if len(stays) < flowStopMinStays {
 		return nil, 0
 	}
