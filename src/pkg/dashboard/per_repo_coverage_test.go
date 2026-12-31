@@ -778,7 +778,7 @@ func TestPerRepoContractDocument(t *testing.T) {
 	valid := `{"version":1,"percent":82.4,"basis":"statement","tool":"go test -cover","timestamp":"2026-12-30T12:00:00Z"}`
 	if doc, ok := perRepoContractDocument([]byte(valid)); !ok {
 		t.Fatalf("valid contract rejected: %s", valid)
-	} else if doc.Percent != 82.4 || doc.Tool != "go test -cover" || doc.Basis != "statement" {
+	} else if doc.Percent == nil || *doc.Percent != 82.4 || doc.Tool != "go test -cover" || doc.Basis != "statement" {
 		t.Errorf("parsed contract = %+v", doc)
 	} else if doc.Measured.IsZero() || !doc.Measured.Equal(time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)) {
 		t.Errorf("contract timestamp = %v, want the parsed measurement time", doc.Measured)
@@ -795,6 +795,8 @@ func TestPerRepoContractDocument(t *testing.T) {
 		"percent over 100":     `{"version":1,"percent":150,"basis":"line","tool":"t","timestamp":"2026-12-30T12:00:00Z"}`,
 		"percent negative":     `{"version":1,"percent":-1,"basis":"line","tool":"t","timestamp":"2026-12-30T12:00:00Z"}`,
 		"percent not a number": `{"version":1,"percent":true,"basis":"line","tool":"t","timestamp":"2026-12-30T12:00:00Z"}`,
+		"percent null":         `{"version":1,"percent":null,"basis":"line","tool":"t","timestamp":"2026-12-30T12:00:00Z"}`,
+		"percent missing":      `{"version":1,"basis":"line","tool":"t","timestamp":"2026-12-30T12:00:00Z"}`,
 		"basis unknown":        `{"version":1,"percent":1,"basis":"mutant","tool":"t","timestamp":"2026-12-30T12:00:00Z"}`,
 		"basis missing":        `{"version":1,"percent":1,"tool":"t","timestamp":"2026-12-30T12:00:00Z"}`,
 		"tool empty":           `{"version":1,"percent":1,"basis":"line","tool":"  ","timestamp":"2026-12-30T12:00:00Z"}`,

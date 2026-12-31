@@ -383,7 +383,7 @@ func (mc *MetricsCollector) perRepoContractEntry(ctx context.Context, owner, rep
 	// The source names the contract and the tool that measured it, so the
 	// dashboard's source tooltip surfaces both: which pipeline answered and
 	// what measured the figure.
-	entry := perRepoMeasuredEntry(doc.Percent, doc.Measured,
+	entry := perRepoMeasuredEntry(*doc.Percent, doc.Measured,
 		fmt.Sprintf("%s from the %s branch (%s)", perRepoCoverageContractPath, perRepoCoverageContractBranch, doc.Tool),
 		fmt.Sprintf("%s basis, published by the repo itself", doc.Basis))
 	return entry, true
@@ -391,10 +391,12 @@ func (mc *MetricsCollector) perRepoContractEntry(ctx context.Context, owner, rep
 
 // perRepoCoverageContract is the hive-coverage.json document
 // (src/docs/coverage-contract.md): the validated form this collector reads.
-// Measured holds the parsed timestamp; zero when absent.
+// Measured holds the parsed timestamp; zero when absent. Percent is a pointer
+// so a null or missing field stays distinct from a real 0.0 — both unmarshal
+// to a zero float, which would pass the bounds check as a guessed figure.
 type perRepoCoverageContract struct {
 	Version   float64   `json:"version"`
-	Percent   float64   `json:"percent"`
+	Percent   *float64  `json:"percent"`
 	Basis     string    `json:"basis"`
 	Tool      string    `json:"tool"`
 	Timestamp string    `json:"timestamp"`
@@ -403,8 +405,9 @@ type perRepoCoverageContract struct {
 
 // perRepoContractDocument parses and validates one hive-coverage.json
 // document, mirroring read_contract() in .github/scripts/hive-coverage.py:
-// version 1, percent 0..100, a known basis, a non-empty tool, an RFC 3339
-// timestamp. A document that fails any rule is not a contract — false, the
+// version 1, percent 0..100 and present (null or missing is not 0), a known
+// basis, a non-empty tool, an RFC 3339 timestamp. A document that fails any
+// rule is not a contract — false, the
 // caller treats it as absent — and unknown fields are ignored, like the
 // Python side's tolerance for forward-compatible additions.
 func perRepoContractDocument(data []byte) (perRepoCoverageContract, bool) {
@@ -415,7 +418,9 @@ func perRepoContractDocument(data []byte) (perRepoCoverageContract, bool) {
 	if doc.Version != perRepoCoverageContractVersion {
 		return doc, false
 	}
-	if doc.Percent < 0 || doc.Percent > 100 {
+	// read_contract() rejects a null or missing percent (its isinstance check);
+	// the pointer carries that rejection here instead of a guessed 0.0%.
+	if doc.Percent == nil || *doc.Percent < 0 || *doc.Percent > 100 {
 		return doc, false
 	}
 	switch doc.Basis {
@@ -535,8 +540,9 @@ func (mc *MetricsCollector) perRepoCIEntry(ctx context.Context, owner, repo stri
 	return nil, false
 }
 
-// perRepoCoverageRESTCaller labels the collector's Actions reads in the
-// REST accounting the rate-limit budget reads.
+// perRepoCoverageRESTCaller labels the collector's per-repo GitHub reads —
+// the contract file on the conventional branch and the CI walk's Actions
+// reads — in the REST accounting the rate-limit budget reads.
 const perRepoCoverageRESTCaller = "hive:metrics_per_repo_coverage"
 
 func (mc *MetricsCollector) perRepoRunEntry(ctx context.Context, raw *gogithub.Client, owner, repo string, run *gogithub.WorkflowRun) (map[string]any, bool) {
