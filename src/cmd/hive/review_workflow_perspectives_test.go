@@ -3,6 +3,7 @@ package main
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/review"
@@ -22,7 +23,7 @@ func TestReviewPerspectiveSetForRepo(t *testing.T) {
 		{Name: "correctness", Focus: "custom correctness focus"},
 		{Name: "api-compat", Focus: "check public API backwards compatibility"},
 	}
-	if _, err := st.Save(custom, "test"); err != nil {
+	if _, err := st.Save(custom, "test", time.Unix(0, 0)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -30,7 +31,7 @@ func TestReviewPerspectiveSetForRepo(t *testing.T) {
 	emptyPersp.Metadata.Name = "empty-persp-wf"
 	emptyPersp.Spec.Meta.Provenance = workflowmodel.ProvenanceLocal
 	emptyPersp.Spec.Review.Perspectives = nil
-	if _, err := st.Save(emptyPersp, "test"); err != nil {
+	if _, err := st.Save(emptyPersp, "test", time.Unix(0, 0)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -38,10 +39,10 @@ func TestReviewPerspectiveSetForRepo(t *testing.T) {
 		Data: config.DataConfig{WorkflowsDir: dir},
 		Project: config.ProjectConfig{
 			Org: "acme",
-			WorkflowBindings: map[string]config.WorkflowBinding{
-				"acme/custom":       {Name: "custom-wf", Version: "1"},
-				"acme/empty":        {Name: "empty-persp-wf", Version: "1"},
-				"acme/hive-default": {Name: "hive-default", Version: "1"},
+			WorkflowBindings: []config.WorkflowBinding{
+				{Repo: "acme/custom", Name: "custom-wf", Version: "1"},
+				{Repo: "acme/empty", Name: "empty-persp-wf", Version: "1"},
+				{Repo: "acme/hive-default", Name: "hive-default", Version: "1"},
 			},
 		},
 		Workflow: config.WorkflowConfig{Enabled: true},
