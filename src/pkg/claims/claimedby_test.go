@@ -23,22 +23,23 @@ func TestClaimedBySuffix(t *testing.T) {
 		{"contributor backend name yields nothing", "codex", KindContributor, ""},
 		{"human empty yields nothing", "  ", KindHuman, ""},
 		{"pi backend", "pi", KindAgent, ClaimedByFallback},
-		// No machine claim may wear the generic human suffix or pose as the
-		// anonymous fallback, whatever the agent was named (#29008).
-		{"agent named human wears the fallback", "human", KindAgent, ClaimedByFallback},
-		{"agent named Human any case", "Human", KindAgent, ClaimedByFallback},
+		// hivecommons/hive#29008: an agent named human (any case, any @,
+		// any spelling that sanitizes to it) must never wear the generic
+		// human label, and one named agent is the fallback it collides with.
+		{"agent named human never wears the human label", "human", KindAgent, ClaimedByFallback},
+		{"agent named human any case", "Human", KindAgent, ClaimedByFallback},
 		{"agent named HUMAN any case", "HUMAN", KindAgent, ClaimedByFallback},
 		{"agent named human with @", "@human", KindAgent, ClaimedByFallback},
-		{"agent named agent is the fallback", "agent", KindAgent, ClaimedByFallback},
+		{"agent named human across a space", "hu man", KindAgent, ClaimedByFallback},
+		{"agent named agent stays in the fallback", "agent", KindAgent, ClaimedByFallback},
 		{"agent named Agent any case", "Agent", KindAgent, ClaimedByFallback},
-		// Benign look-alikes keep their own label: the guard is an exact,
+		// Benign lookalikes keep their own label: the guard is an exact,
 		// case-insensitive equality, nothing wider.
-		{"agent named humanity keeps its label", "humanity", KindAgent, "humanity"},
-		{"agent named humans keeps its label", "humans", KindAgent, "humans"},
-		{"agent replica Human-2 keeps its label", "Human-2", KindAgent, "Human-2"},
-		{"agent named agentx keeps its label", "agentx", KindAgent, "agentx"},
-		// Human principals are unaffected: they yield the generic label by
-		// kind, whatever the login.
+		{"agent named humanity keeps its own label", "humanity", KindAgent, "humanity"},
+		{"agent named humans keeps its own label", "humans", KindAgent, "humans"},
+		{"agent named agentx keeps its own label", "agentx", KindAgent, "agentx"},
+		{"agent replica Human-2 keeps its own label", "Human-2", KindAgent, "Human-2"},
+		// A human principal genuinely named human is generic, by kind.
 		{"human principal named human is generic", "human", KindHuman, ClaimedByHuman},
 		{"contributor named human is generic", "human", KindContributor, ClaimedByHuman},
 		{"external named human is generic", "human", KindExternal, ClaimedByHuman},
@@ -50,6 +51,35 @@ func TestClaimedBySuffix(t *testing.T) {
 				t.Fatalf("ClaimedBySuffix(%q, %s) = %q, want %q", tc.holder, tc.kind, got, tc.want)
 			}
 		})
+	}
+}
+
+// ReservedClaimSuffix is the one collision rule config validates agent names
+// with, so it must see every spelling ClaimedBySuffix sanitizes into a
+// reserved suffix and no lookalike.
+func TestReservedClaimSuffix(t *testing.T) {
+	for name, want := range map[string]string{
+		"human":    ClaimedByHuman,
+		"Human":    ClaimedByHuman,
+		"@human":   ClaimedByHuman,
+		"hu man":   ClaimedByHuman,
+		" human ":  ClaimedByHuman,
+		"human!":   ClaimedByHuman,
+		"agent":    ClaimedByFallback,
+		"AGENT":    ClaimedByFallback,
+		"@agent":   ClaimedByFallback,
+		"ag ent":   ClaimedByFallback,
+		"humanity": "",
+		"humans":   "",
+		"Human-2":  "",
+		"agentx":   "",
+		"scanner":  "",
+		"":         "",
+		"copilot":  "",
+	} {
+		if got := ReservedClaimSuffix(name); got != want {
+			t.Fatalf("ReservedClaimSuffix(%q) = %q, want %q", name, got, want)
+		}
 	}
 }
 
