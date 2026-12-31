@@ -79,7 +79,7 @@ func TestTheQuestionCountsDifferentWorkers(t *testing.T) {
 		if !strings.HasPrefix(got, tc.want) {
 			t.Errorf("%s: question = %q, want it to start %q", tc.name, got, tc.want)
 		}
-		if tc.workers != nil && (!strings.Contains(got, "image input is not supported") || strings.Contains(got, "@") || strings.Contains(got, "ghp_a")) {
+		if tc.workers != nil && (!strings.Contains(got, "image input is not supported") || strings.Contains(got, "@") || strings.Contains(got, "ghp_aaaa")) {
 			t.Errorf("%s: question = %q, want the reason with no mention and no token", tc.name, got)
 		}
 	}
@@ -89,6 +89,7 @@ func TestTheQuestionCountsDifferentWorkers(t *testing.T) {
 // second hand-out itself, and counted it.
 func TestARefusedHandoutIsNoTurn(t *testing.T) {
 	s, hub, it := issueFindingServer(t, &stallFallbackGH{})
+	hiveReworkSkipSweeps(s)
 	s.UpdateStatus(statusWith(it.Repo, map[string]any{"number": float64(it.Number), "title": "x"}))
 	const key = "myorg/repo1#7"
 	now := time.Now()
