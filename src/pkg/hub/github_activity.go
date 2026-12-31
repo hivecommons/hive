@@ -334,7 +334,7 @@ func (f *GitHubActivityFeed) listIssues(ctx context.Context, repo string) (map[i
 				UpdatedAt:   issue.UpdatedAt,
 				Labels:      labels,
 				Assignees:   assignees,
-				ClaimMarker: strings.Contains(issue.Body, "<!-- hive:claim") || strings.Contains(issue.Body, "<!-- hive-claim"),
+				ClaimMarker: issueBodyHasClaimMarker(issue.Body),
 			}
 		}
 		if len(issues) < 100 {

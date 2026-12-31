@@ -3,7 +3,6 @@ package contributorqueue
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -12,33 +11,26 @@ import (
 )
 
 // MarkerPrefix opens the contributor MCP's claim ledger marker,
-// `<!-- contributor-claim: <agent>:<expiry RFC3339> -->`. The ledger is one
-// comment per claim, edited in place: a heartbeat moves the expiry forward,
-// and an ended claim is written with its end time as the expiry so the
-// marker reads as not live without a second marker format.
-const MarkerPrefix = "<!-- contributor-claim:"
+// `<!-- contributor-claim: <agent>:<expiry RFC3339> -->`. The format is owned
+// by pkg/issueclaim (ContributorMarkerPrefix), which pkg/hivelitequeue reads
+// with the same parser (hivecommons/hive#29271).
+const MarkerPrefix = issueclaim.ContributorMarkerPrefix
 
 // MaxAgentIDLen bounds an agent identity.
-const MaxAgentIDLen = 100
-
-// agentIDPattern is the documented `<sponsor>/<name>` shape: two
-// GitHub-login-like segments, no whitespace, colons or comment delimiters,
-// so an identity can neither close the ledger marker early nor collide
-// with another identity at ParseMarker's first colon.
-var agentIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+const MaxAgentIDLen = issueclaim.MaxContributorAgentIDLen
 
 // ErrBadAgentID is an agent identity outside the `<sponsor>/<name>` shape.
 var ErrBadAgentID = errors.New("contributorqueue: agent id must be <sponsor>/<name> using letters, digits, '.', '_' and '-'")
 
 // ValidAgentID reports whether id has the `<sponsor>/<name>` shape every
-// ledger marker and label write assumes.
+// ledger marker and label write assumes (issueclaim.ValidContributorAgentID).
 func ValidAgentID(id string) bool {
-	return len(id) <= MaxAgentIDLen && agentIDPattern.MatchString(id)
+	return issueclaim.ValidContributorAgentID(id)
 }
 
 // Marker renders the ledger marker for agent with the given expiry.
 func Marker(agent string, expiry time.Time) string {
-	return fmt.Sprintf("%s %s:%s %s", MarkerPrefix, agent, expiry.UTC().Format(time.RFC3339), issueclaim.MarkerSuffix)
+	return issueclaim.ContributorMarker(agent, expiry)
 }
 
 // ParseMarker reads the first ledger marker in body. The agent identity is
@@ -46,25 +38,7 @@ func Marker(agent string, expiry time.Time) string {
 // marker whose identity is malformed does not parse, so it can neither hold
 // nor release an issue.
 func ParseMarker(body string) (agent string, expiry time.Time, ok bool) {
-	start := strings.Index(body, MarkerPrefix)
-	if start < 0 {
-		return "", time.Time{}, false
-	}
-	rest := body[start+len(MarkerPrefix):]
-	end := strings.Index(rest, issueclaim.MarkerSuffix)
-	if end < 0 {
-		return "", time.Time{}, false
-	}
-	record := strings.TrimSpace(rest[:end])
-	colon := strings.Index(record, ":")
-	if colon <= 0 || !ValidAgentID(record[:colon]) {
-		return "", time.Time{}, false
-	}
-	expiry, err := time.Parse(time.RFC3339, strings.TrimSpace(record[colon+1:]))
-	if err != nil {
-		return "", time.Time{}, false
-	}
-	return record[:colon], expiry.UTC(), true
+	return issueclaim.ParseContributorMarker(body)
 }
 
 // ledgerStatus is the outcome a ledger comment records.
