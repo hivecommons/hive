@@ -6275,6 +6275,9 @@ func (b *boot) bootHeartbeatWith(deps bootHeartbeatDeps) {
 				// Fingerprint only (#17911): the hub re-delivers the webhook
 				// relay key until this matches the key on its record.
 				WebhookRelayKeyFingerprint: github.WebhookRelayKeyFingerprint(),
+				// This build verifies event-bound relay signatures (#29067),
+				// so the hub may bind X-GitHub-Event into relays to it.
+				WebhookRelayEventBound: true,
 				// Report the App this hive believes it authenticates as. The hub
 				// pairs it with the fingerprint above to tell a per-hive key that
 				// is WRONG for this App from one that is deliberately for another.
