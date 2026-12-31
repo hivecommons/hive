@@ -62,7 +62,7 @@ func TestSweepIssueUnparkCommandsHiveCloseClosesParkedIssue(t *testing.T) {
 	if len(result.Unparked) != 0 {
 		t.Fatalf("/hive close is a close, not an un-park: %+v", result.Unparked)
 	}
-	if len(result.Closed) != 1 || result.Closed[0].Number != 471 || result.Closed[0].Actor != "maintainer" || result.Closed[0].Decision != "superseded by the refactor in #12" {
+	if len(result.Closed) != 1 || result.Closed[0].Number != 471 || result.Closed[0].Actor != "maintainer" || result.Closed[0].Decision != "superseded by the refactor in #12" || result.Closed[0].Command != "close" {
 		t.Fatalf("closed = %+v", result.Closed)
 	}
 	if len(audited) != 1 || audited[0].Number != 471 {
