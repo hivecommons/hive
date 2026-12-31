@@ -9128,6 +9128,10 @@
                       "type": "string",
                       "format": "date-time"
                     },
+                    "usual": {
+                      "type": "object",
+                      "description": "What is usual at this time of day for produced, open, working and merged: value is null until it is known, series the usual of the last 24 clock hours, and at when it was worked out"
+                    },
                     "stages": {
                       "type": "object",
                       "description": "The stages Working opens into, with a choice or without: a sentence, its source, and for each stage the count, the median and usual time, the oldest item, and whether it is the slowest or holds an old item",
@@ -9282,6 +9286,10 @@
                     "generated_at": {
                       "type": "string",
                       "format": "date-time"
+                    },
+                    "usual": {
+                      "type": "object",
+                      "description": "What is usual at this time of day for produced, open, working and merged: value is null until it is known, series the usual of the last 24 clock hours, and at when it was worked out"
                     },
                     "stages": {
                       "type": "object",

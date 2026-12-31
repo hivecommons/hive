@@ -148,6 +148,7 @@ const fakeNode = () => ({
   addEventListener(type, fn) { this.listeners[type] = fn; },
   contains: () => false,
   querySelector() { return fakeNode(); },
+  querySelectorAll: () => [],
   appendChild() {},
   setAttribute(k, v) { this.attrs[k] = v; },
   getAttribute(k) { return this.attrs[k]; },
@@ -242,7 +243,7 @@ test('the card is made once, first in the section, and drawn from the last answe
   const window = {};
   const sync = new Function('document', 'window', 'IntersectionObserver', 'prtRepo', 'setPRThroughputRepo', code + '\nreturn flowPanelSync;')(document, window, IntersectionObserver, 'acme/console', () => {});
   sync(null); sync({ flow: { n: 1 } }); sync({ flow: { n: 2 } });
-  assert.equal(card.style.minHeight, '23rem');
+  assert.equal(card.style.minHeight, '24.5rem');
   assert.equal(added.length, 0, 'nothing is fetched while the section is folded or off screen');
   see([{ isIntersecting: true }]);
   assert.deepEqual(added.map(el => el.href || el.src), ['/flow-panel.css', '/flow-panel.js']);
@@ -396,12 +397,54 @@ test('no comparative word on the card without a source', () => {
   assert.doesNotMatch(top, /faster|slower|above|below|usual|normal|too (much|little)|slow step|backing up/i);
 });
 
-test('the track has dots by the measured rate and none where none is measured (#28911)', () => {
-  assert.deepEqual([0, 1, 5, 6, 40, 41, 400].map(panel.dotsFor), [0, 1, 1, 2, 8, 8, 8]);
-  assert.equal(panel.dotsFor(null), 0);
-  assert.deepEqual(panel.trackView(answer()), [3, 0, 5]);
-  assert.deepEqual(panel.trackView(null), [0, 0, 0]);
+// A step's rate, speed and what stands still, from the hive's own answer.
+const trackAnswer = (over, view) => ({ generated_at: '2026-12-31T15:20:00Z', view, stages: { stages: [
+  { label: 'Ready for a worker', count: 4, in: 9, out: 11, time: { minutes: 9, samples: 40, window_hours: 24, record: 'the hive\'s flow record' } },
+  Object.assign({ label: 'CI', count: 32, in: 30, out: 12, old_items: 5, time: { minutes: 99, samples: 36, window_hours: 24, record: 'the hive\'s flow record' } }, over),
+  { label: 'Merging', count: 3, in: 4, out: 4, old_items: 1 },
+] } });
+
+test('the track\u2019s dots follow what is measured (#28911)', () => {
+  assert.deepEqual([null, 0, 1, 5, 6, 40, 400].map(panel.dotsFor), [0, 0, 1, 1, 2, 8, 8]);
+  assert.deepEqual([undefined, 0, 9, 99, 1e6].map(panel.dotSeconds), [0, 3, 5, 7, 9], 'a longer time is a slower dot, 3 to 9 seconds');
+  const [a, b, c] = panel.trackSteps(answer(), trackAnswer(), false);
+  assert.deepEqual([a.dots, a.seconds, a.bunch, a.stopped], [3, 5, false, 0]);
+  assert.deepEqual([b.dots, b.seconds, b.bunch, b.stopped], [3, 7, true, 3], 'the slowest stage of Working sets its speed, and three stopped dots are the most');
+  assert.deepEqual([c.dots, c.seconds, c.bunch, c.stopped], [5, 0, false, 1], 'no time known: the dots stand still');
+  assert.match(b.title, /11 items left Ready for a worker in the last hour, from .*CI takes 2 hours, the median of 36 stays in the last 24 hours, from .*more came to CI than left it in the last hour, 30 and 12, from /);
+  for (const t of panel.trackSteps(answer(), undefined, false)) assert.equal(t.seconds, 0, 'before the stages are read nothing moves');
+  assert.deepEqual(panel.trackSteps(null, null, false).map(t => t.dots), [0, 0, 0]);
+  assert.equal(panel.trackSteps(answer(), trackAnswer({ in: null, out: null }), false)[1].bunch, false, 'not on record is not a jam');
+  const css = read('static/flow-panel.css');
+  assert.match(css, /prefers-reduced-motion: no-preference\) \{\s*\.flow-panel \.flow-step\.is-moving i/, 'it moves only where motion is wanted');
+  assert.equal(css.match(/animation: flow-go/g).length, 1);
+  assert.match(css, /\.flow-panel \.flow-step\.is-moving\.is-bunched i \{/, 'as specific as the rule it changes, or the dots never bunch');
   assert.match(panel.markup(), /data-flow-track aria-hidden="true"/);
+});
+
+const often = (value, over) => Object.assign({ value, days: 28, record: 'the hive\'s flow record', series: Array(24).fill(value) }, over);
+
+test('a figure says how it stands against the usual, in words and with a mark (#28911)', () => {
+  for (const [now, usual, words] of [
+    [26, 22, '\u25B2 18% above usual'], [44, 50, '\u25BC 12% below usual'], [55, 50, '\u25AC about usual'], [45, 50, '\u25AC about usual'], [56, 50, '\u25B2 12% above usual'],
+    [6, 3, '\u25B2 3 more than usual'], [1, 3.2, '\u25BC 2 fewer than usual'], [3, 3.4, '\u25AC about usual'], [0, 0, '\u25AC about usual'],
+    [null, 50, ''], [5, null, ''],
+  ]) assert.equal(panel.usualWords(now, often(usual)), words, now + ' against ' + usual);
+  assert.equal(panel.usualWords(5, undefined), '');
+  const lines = panel.usualLines({ produced: 12, open: 80, working: 49, merged: 24 }, { at: '2026-12-31T15:00:00Z', produced: { value: null, from: '2027-01-07T10:00:00Z' }, open: often(80), working: often(70), merged: often(20, { record: 'the hive\'s record of merges' }) }, '2026-12-31T15:20:00Z');
+  assert.equal(lines.length, 4);
+  assert.match(lines[1], /^Working, 30% below usual\. Usual: 70, the average for .+ to .+ over the last 30 days, 28 days of data, from the hive's flow record\. Worked out .+\.$/);
+  assert.match(lines[3], /^Not enough history yet to say what is usual for Producing\. It is known from /);
+  assert.deepEqual(panel.usualLines({}, undefined), []);
+});
+
+test('the faint line of the usual shares the hours and the scale of the figure\u2019s line', () => {
+  const day = Array(24).fill(10);
+  const line = panel.usualLine('merged', day, false, Array(24).fill(20));
+  assert.equal(line.max, 20);
+  assert.match(line.svg, /^<polyline class="flow-usual-line"/);
+  for (const [name, series, usual] of [['merged', [1, 2], day], ['working', day, day], ['merged', day, undefined], ['merged', day, day.map((v, i) => i ? v : null)]])
+    assert.equal(panel.usualLine(name, series, false, usual).svg, '', 'not over a line that covers other hours');
 });
 
 const stagesAnswer = over => ({ generated_at: '2026-12-31T15:20:00Z', stages: Object.assign({
@@ -613,10 +656,10 @@ test('what is not known for a filter is said, and never filled with the whole hi
 });
 
 test('a narrowed card\u2019s track follows its filter (#28911)', () => {
-  assert.deepEqual(panel.trackDots(answer(), null), [3, 0, 5], 'no filter: the hive\u2019s rates');
-  assert.deepEqual(panel.trackDots(answer(), narrowed().view), [1, 0, 0], 'a filter: its own rates, never the hive\u2019s');
-  assert.deepEqual(panel.trackDots(answer(), narrowed({ produced: null, merged: null }).view), [0, 0, 0], 'not known for the filter: no dots');
-  assert.deepEqual(panel.trackDots(answer(), {}), [0, 0, 0], 'still being read: no dots either');
+  const dots = view => panel.trackSteps(answer(), trackAnswer({}, view), true).map(t => t.dots);
+  assert.deepEqual(dots(narrowed().view), [1, 3, 0], 'its own rates, never the hive\u2019s');
+  assert.deepEqual(dots(narrowed({ produced: null, merged: null }).view), [0, 3, 0], 'not known for the filter: no dots');
+  assert.deepEqual(panel.trackSteps(answer(), null, true).map(t => t.dots), [0, 0, 0], 'still being read: no dots either');
 });
 
 // The adjudicator's half of Details (hivecommons/hive#28825): the track
