@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.504.1)
+
+### Fixed
+
+- A hold can say when it ends, and the hive ends it: `/hive hold until #N` (or `waits for #N and owner/repo#M to merge`) puts the item on hold and lifts it by itself once every named item is merged or closed. Until now a hold whose note said "comes off when that merges" stayed until a person removed the label. A blocker closed with "Replaced by #N" or "Closing in favour of #N" is now followed to that one, as "Superseded by #N" already was. A plain `/hive hold` is unchanged and stays until a person lifts it ([#29024](https://github.com/hivecommons/hive/issues/29024)).
+- The dashboard's first page load fits its 1 MiB budget again: the Meetings section's stylesheet is now its own served file (`/meetings.css`), added the first time a meeting list, the meeting attendee settings or an Inbox meeting transcript is drawn, instead of being inlined into every page load. This frees about 7.7 KB of the initial HTML and fixes the failing shell-budget test on v6 ([#29078](https://github.com/hivecommons/hive/issues/29078)).
+
 ## 2026-12-31 (v6.504.0)
 
 ### Added
