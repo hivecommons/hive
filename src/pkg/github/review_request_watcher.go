@@ -799,6 +799,11 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 		if c.confidenceScoreOn() && sameHeadNote == "" {
 			b = appendConfidenceLine(b, req.Report, c.perspectives, c.reviewBlockAt())
 		}
+		// A review whose every requested change is a low or info finding on
+		// a PR the hive did not author says so plainly: the hive records it
+		// as approve, and a maintainer must not be left to guess whether the
+		// ask blocks the merge (hivecommons/hive#29138).
+		b = c.appendNonBlockingChangeRequestNote(ctx, req, b, apiEvent)
 		if c.attributionTrailerOn() {
 			b = AppendTrailer(b, meta)
 		}

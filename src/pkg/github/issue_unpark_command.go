@@ -626,7 +626,11 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 				// Otherwise PRs take one command only, `/hive decision`,
 				// while at 085 or 070, or while the hive's review verdict
 				// asks a person to decide whatever the stage label says
-				// (prOpenDecisionQuestion), and never a notice.
+				// (prOpenDecisionQuestion), and never a notice. A decision
+				// that carries a direction is read on any open PR whatever
+				// the stage labels say (hivecommons/hive#29138): a
+				// maintainer's `/hive note` is work to hand out, not a
+				// comment to drop.
 				atDecisionStage := labelPresent(labels, PRNeedsDecisionStageLabel) || labelPresent(labels, stagelabels.Fixing.Label())
 				var asked prDecisionQuestion
 				prCutoff := cutoff
@@ -646,25 +650,48 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 							prCutoff = parkAskedAt
 						}
 					} else if asked = prOpenDecisionQuestion(opts, owner, repoName, issue.GetNumber()); asked.head == "" {
-						// Nothing reads a `/hive decision` here; a trusted
-						// maintainer's gets one reply saying so rather than
-						// silence. Read only for a PR commented on lately,
-						// as the approve reply above is.
+						// A maintainer's `/hive note <text>` on a PR the hive
+						// is not asking about is work to hand out, not a
+						// dropped comment (hivecommons/hive#29138): a decision
+						// carrying a direction falls through to the decision
+						// path below, which records it against the live head
+						// and routes it by the normal rework and takeover
+						// rules. Anything else — an approval with no question
+						// to answer, or no command at all — keeps the one
+						// reply saying the hive is not asking. Read only for a
+						// PR commented on lately, as the approve reply above
+						// is.
+						routeDirection := false
 						if issue.GetComments() > 0 && !issue.GetUpdatedAt().Time.Before(cutoff) {
-							replied, err := c.replyPRDecisionNotAsked(ctx, owner, repoName, issue, cutoff, opts)
-							if replied || err != nil {
-								c.forgetUnparkRead(ctx, owner, repoName, issue.GetNumber())
-							}
-							if err != nil {
+							cm, cmd, found, findErr := c.newestUnansweredPRDecision(ctx, owner, repoName, issue, cutoff, opts)
+							if findErr != nil {
 								if c.logger != nil {
-									c.logger.Warn("unpark sweep skipped PR decision reply", "repo", repo, "pr", issue.GetNumber(), "error", err)
+									c.logger.Warn("unpark sweep skipped PR decision reply", "repo", repo, "pr", issue.GetNumber(), "error", findErr)
 								}
 								result.Skipped++
-							} else if replied {
-								result.Replies++
+								continue
+							}
+							if found && prDecisionModeFor(cmd) == prDecisionChangesRequested {
+								routeDirection = true
+							} else if found {
+								replied, err := c.postPRDecisionNotAskedReply(ctx, owner, repoName, issue, cm, opts)
+								if replied || err != nil {
+									c.forgetUnparkRead(ctx, owner, repoName, issue.GetNumber())
+								}
+								if err != nil {
+									if c.logger != nil {
+										c.logger.Warn("unpark sweep skipped PR decision reply", "repo", repo, "pr", issue.GetNumber(), "error", err)
+									}
+									result.Skipped++
+								} else if replied {
+									result.Replies++
+								}
+								continue
 							}
 						}
-						continue
+						if !routeDirection {
+							continue
+						}
 					}
 				}
 				result.Seen++
