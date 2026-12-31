@@ -29871,45 +29871,19 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // change when a face stands in for the glyph.
     const STAGE_TRACKER_ISSUE_FACE_PX = 12;
 
-    // The issue slot's leading glyph: the holder's clanker face when the issue
-    // is held by one, else the issue glyph exactly as before. The issue ref is
-    // a different call site from stageTrackerPRRef, so it needs its own entry
-    // point into clankerFace (operator, 2026-12).
-    //
-    // The holder leads, because that is who is working the issue; an unclaimed
-    // issue filed BY a clanker falls back to its author. Both carry a login, so
-    // a contributor id (c-<hex>) alone is never turned into a face.
-    function stageTrackerIssueLeadActor(item) {
-      const c = typeof stageTrackerClaimant === 'function' ? stageTrackerClaimant(item) : null;
-      if (c && c.login && typeof stageTrackerClaimantIconKind === 'function') {
-        return { kind: stageTrackerClaimantIconKind(c), login: String(c.login), holder: c };
-      }
-      const kind = String((item && item.author_kind) || '');
-      const login = String((item && item.author) || '').replace(/^@/, '');
-      return kind === 'clanker' && login ? { kind: 'clanker', login, holder: null } : null;
-    }
-    function stageTrackerIssueLeadLabel(item) {
-      const actor = stageTrackerIssueLeadActor(item);
-      if (!actor || actor.kind !== 'clanker') return '';
-      if (actor.holder && typeof stageTrackerClaimantLine === 'function') return stageTrackerClaimantLine(actor.holder);
-      return 'Filed by @' + actor.login + "'s clanker";
-    }
+    // The issue slot's leading face: whoever OPENED the issue, always. The
+    // claimant is drawn on the stage chevron only; their face here read as
+    // "they opened it" (hivecommons/hive#29027). A bot, or an issue with no
+    // known author, keeps the issue glyph.
     function stageTrackerIssueLeadIcon(item) {
-      const actor = stageTrackerIssueLeadActor(item);
-      if (actor && actor.kind === 'clanker' && typeof clankerFace === 'function') {
-        const face = clankerFace('clanker', actor.login, 'ham-kind-ico', stageTrackerIssueLeadLabel(item), STAGE_TRACKER_ISSUE_FACE_PX);
-        // The same card every other face opens; the claim line rides it as
-        // context instead of being a second, one-off title.
-        if (typeof actorCardAttach === 'function' && typeof actorCardForLogin === 'function') {
-          const card = actorCardForLogin(actor.login, {
-            kind: 'clanker',
-            extra: actor.holder ? stageTrackerClaimantLine(actor.holder) : '',
-          });
-          if (typeof actorCardText === 'function' && actorCardText(card)) return actorCardAttach(face, card);
-        }
-        return face;
-      }
-      return stageTrackerIcon('issue', 'ham-kind-ico');
+      const login = String((item && item.author) || '').trim().replace(/^@/, '');
+      const kind = String((item && item.author_kind) || 'human');
+      if (!login || kind === 'bot' || /\[bot\]$/.test(login) || typeof clankerFace !== 'function') return stageTrackerIcon('issue', 'ham-kind-ico');
+      const label = 'Opened by @' + login;
+      const face = clankerFace(kind, login, 'ham-kind-ico', label, STAGE_TRACKER_ISSUE_FACE_PX, true);
+      // The same card every other face opens, with what the face means here.
+      return typeof actorCardAttach === 'function' && typeof actorCardForLogin === 'function'
+        ? actorCardAttach(face, actorCardForLogin(login, { extra: label })) : face;
     }
 
     // Author kind of whoever must move on the item's current stage ('' = none).

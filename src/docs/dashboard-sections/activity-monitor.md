@@ -431,6 +431,9 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   for anybody else, and for a claim the hive did not record, it is greyed and says what is missing.
   It asks once, naming the holder and the time, and the row animates until it leaves Claimed.
   If the same claim is still there after half an hour the hover says *Release was recorded but the claim came back.*
+- **The face at the start of an issue row is the person who opened the issue**, whoever has claimed it, and its hover says *Opened by*.
+  The claimant's face is on the stage chevron only.
+  An issue a bot opened keeps the issue icon.
 - **On hold and blocked say so in the chevron**, in place of the column's own fact at any column while the row is current: *Open · hold*, *Review · hold*, *Open · blocked*.
   The same goes for the Detailed row, with one exception: a parent blocked on its own open child issues reads *Actionable · blocked* in the Simple view, while the Detailed row keeps `Tracking · 3/4` ([#27312](https://github.com/hivecommons/hive/issues/27312)).
   A held row's hover says who parked it, when, and the reason given with `/hive hold` (*On hold since Dec 20, 2026 by ann: the counts are read first.*).
