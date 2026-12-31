@@ -863,7 +863,11 @@ reviewable_rows() {
     # A pull request somebody else opened is left on the lane: the prompt lets
     # this farm push only to its own login's, so a turn here could only end as
     # not_writable, which parks the pull request for every other worker too.
-    jq -r --arg repos "${REPOS:-}" --arg hive_answered "$REPOS_HIVE_ANSWERED" --arg self "${SELF_LOGIN:-}" "$LANE_CLAIMS_EXPIRY_JQ"'
+    # hive_answered takes a default like every other input this function
+    # reads: the function is also eval'd on its own (extracted by tests), far
+    # from the top-level REPOS_HIVE_ANSWERED=0, and an unset value there must
+    # keep meaning "the hive did not answer", not fail the extraction.
+    jq -r --arg repos "${REPOS:-}" --arg hive_answered "${REPOS_HIVE_ANSWERED:-0}" --arg self "${SELF_LOGIN:-}" "$LANE_CLAIMS_EXPIRY_JQ"'
       ($repos | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) as $allow
       | .items[]?
       | select(((.claimed_by // "") == "")
@@ -881,7 +885,7 @@ reviewable_rows() {
       | join("\u001f")'
     return
   fi
-  jq -r --arg repos "${REPOS:-}" --arg hive_answered "$REPOS_HIVE_ANSWERED" --arg self "${SELF_LOGIN:-}" --arg self_owner "${SELF_IS_OWNER:-false}" "$LANE_CLAIMS_EXPIRY_JQ"'
+  jq -r --arg repos "${REPOS:-}" --arg hive_answered "${REPOS_HIVE_ANSWERED:-0}" --arg self "${SELF_LOGIN:-}" --arg self_owner "${SELF_IS_OWNER:-false}" "$LANE_CLAIMS_EXPIRY_JQ"'
     ($repos | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) as $allow
     | .items[]?
     | select(.reviewed != true or .review_incomplete == true)
