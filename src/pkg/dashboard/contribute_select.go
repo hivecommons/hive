@@ -604,6 +604,9 @@ func (h *ContributeWSHub) selectTask(c *ContributorConnection) *WSMessage {
 
 // selectTaskInTurn is the selection itself: fix queue, issues, lane rework.
 func (h *ContributeWSHub) selectTaskInTurn(c *ContributorConnection) (handed *WSMessage) {
+	if msg := h.relayWriteVersionGate(c); msg != nil {
+		return msg
+	}
 	// hivecommons/hive#12805: an invalid or not-yet-acknowledged contributor
 	// repository scope fails closed — nothing is leased or minted at all.
 	if reason := repoScopeGateReason(c); reason != "" {

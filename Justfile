@@ -1721,6 +1721,7 @@ contribute-hive backend="" mode="docker": check-version
       export HIVE_AGENT_CACHE_DIR="${XDG_CACHE_HOME:-${HOME}/.cache}/hive/agent-build"
       mkdir -p "$HIVE_AGENT_CACHE_DIR"
       source "${SCRIPT_DIR}/../config/backends.conf" 2>/dev/null || true
+      source "${SCRIPT_DIR}/lib/git-identity.sh"
       CMD=$(backend_binary "$BACKEND" 2>/dev/null || echo "$BACKEND")
       # _shell variant: this flag string is pasted into a tmux send-keys shell
       # line below, and the claude deny list (#4938) contains (),* — raw, they
@@ -1732,7 +1733,11 @@ contribute-hive backend="" mode="docker": check-version
       PERM_ENV=""
       case "$BACKEND" in
         claude|litellm)
-          PERM_FLAG=$(claude_family_local_perm_flag_shell)
+          CLAUDE_ATTRIBUTION_SETTINGS=""
+          if strip_ai_coauthors_enabled; then
+            CLAUDE_ATTRIBUTION_SETTINGS="$HIVE_CLAUDE_NO_ATTRIBUTION_SETTINGS"
+          fi
+          PERM_FLAG=$(claude_family_local_perm_flag_shell "$CLAUDE_ATTRIBUTION_SETTINGS")
           ;;
         copilot)
           PERM_FLAG=$(copilot_local_perm_flag_shell)
@@ -1956,7 +1961,6 @@ contribute-hive backend="" mode="docker": check-version
       # through GIT_AUTHOR_*/GIT_COMMITTER_*, on the launch line for the pane
       # (same reason as above) and exported for the relay's headless children.
       # Fields the host already configures are left alone.
-      source "${SCRIPT_DIR}/lib/git-identity.sh"
       read -r _GH_ID _GH_LOGIN < <(gh api user --jq '"\(.id) \(.login)"' 2>/dev/null || true) || true
       GIT_IDENTITY_SET=""
       while IFS= read -r _kv; do

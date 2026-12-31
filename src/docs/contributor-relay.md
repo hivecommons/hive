@@ -2071,15 +2071,13 @@ hub:
 
 ### Relay version floor
 
-Relays also report the hive release version they run (`relay_version` on `auth_response` and each `ready`), resolved from the `HIVE_RELAY_VERSION` env var or the nearest release tag in the checkout the relay runs from. The hub stores it per relay instance with a last-seen timestamp and surfaces it read-only in the fleet view and the contributor listing (`relay_instances` on `GET /api/contributors`); it is never used to route or gate work.
+Relays report their release version in `auth_response` and `ready`. The hub shows it in the fleet view and contributor listing. A relay that reports a version older than v6.473.0 can connect and receives update guidance, while issue assignments, standby assignments, and PR fixes are held. After upgrading, restart the relay to take work and repair an affected PR it owns through the normal fix queue.
 
-| Control | Config key | Behavior |
-|---|---|---|
-| **Relay version floor** | `contribute_min_relay_version` | Minimum hive release version (e.g. `v6.242.0`) a relay must run. **Empty = no floor.** A relay that reports an older version at connect time is admitted but warned on `auth_ok` with a plain-language message naming the floor and its own version, so its contributor knows to update. This is a warning, not a rejection: the connection is never dropped for the version alone. A relay reporting an empty or unparseable version (running outside a checkout) is treated as unknown, which is never below the floor; a pre-release tag of the floor's own release (`v6.242.0-rc1`) compares as equal to it and is never below it either. |
+Set `hub.contribute_min_relay_version` to require a reported release and, if needed, raise the floor. Set it to the release containing the worker-side fix to require that fix across your fleet. When the setting is empty, development checkouts without release tags can still take work.
 
 ```yaml
 hub:
-  contribute_min_relay_version: v6.242.0
+  contribute_min_relay_version: v6.473.0
 ```
 
 ### Trust tiers and individual controls

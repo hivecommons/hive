@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -232,7 +233,7 @@ func (h *ContributeWSHub) pickStandbyCandidate(cfg *config.Config, lane, repo st
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for _, conn := range h.connections {
-		if conn == nil || conn.profile == nil {
+		if conn == nil || conn.profile == nil || h.relayWriteHold(conn) != "" {
 			continue
 		}
 		conn.mu.Lock()
@@ -278,6 +279,9 @@ func (h *ContributeWSHub) pickStandbyCandidate(cfg *config.Config, lane, repo st
 func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item ReadyQueueItem, lane string, tier standbypkg.Tier, state StandbyConnectionState) (*WSMessage, error) {
 	if c == nil || c.profile == nil {
 		return nil, fmt.Errorf("standby contributor unavailable")
+	}
+	if notice := h.relayWriteHold(c); notice != "" {
+		return nil, errors.New(notice)
 	}
 	h.selectMu.Lock()
 	if h.standbyItemActive(item.identityKey()) {
