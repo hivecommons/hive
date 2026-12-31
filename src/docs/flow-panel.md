@@ -7,6 +7,7 @@ It works with nothing set and changes nothing by itself ([#28692](https://github
 ## What you see
 
 - **Four numbers** in the order work goes, each with a line for the last 24 hours: **Producing** (issues opened in the last hour), **Open** (every open issue and change), **Working** (what the hive can move now) and **Merging** (changes merged in the last hour). Merging is coloured only when it is outside the target.
+- Under **Open**, whether the queue grew: "▲ up 12 in the last hour". Its line has two sides: what came in (solid) and what left (dashed), per hour. The space between is orange while the queue grows and blue while it shrinks.
 - **One sentence** that says how things are, such as "On target. Nothing needs you." or "Review is the limit: 21 changes are in review."
 - **How we know**: point at the sentence, or open Details, for the numbers behind it, the time they cover, the record they are from and when they were read.
 - **One switch**: **Off** says how things are and suggests nothing. It also turns off the auto-balancer, which uses the same setting. **Advise** also suggests what to change.
@@ -66,9 +67,33 @@ The facts that refuse an approval are the record's own, the same ones everywhere
 They turn "approve" into "needs the owner".
 Each approval is in the audit log with who, the item, its head, the name of the press that covered it, and the adjudicator's reason.
 
+## The record behind the filters
+
+A record of how work flows is written for the filters to come ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+It has one file per day in `flow-record/` in the data directory, kept for 35 days.
+It says how many items stood at each stage each hour, when an item came and left, and how long it stood at a stage.
+Each line names the repository, its workflow, whether it is for an end user, and whether the hive or a contributor wrote it.
+It holds no names of people.
+What happened while the hive did not look is not in it.
+An item came in when it was not on the board before, and left when it is gone, so the two sides add up to the change in the open count.
+An item that comes and goes between two readings is not counted.
+An hour nobody recorded stays empty, and until there are two hours in a row it says "Not enough history yet". Nothing is filled in afterwards.
+
 ## Details
 
-Details has what the numbers are made of, what is left of the forge's requests and when they go on again (when the forge says when), the stage that limits the flow, the full advice with how often each producer would run, and the targets.
+**Where the open work stands, by hour** stacks the activity monitor's rows by stage for the last 24 hours.
+A band that gets thicker is where work piles up.
+Point at it, or use the arrow keys, to read the stage and count. **Show as a table** has the same numbers.
+
+The hive reads the board every 15 minutes at most and keeps it for 48 hours, also across a restart (`flow-history.json`).
+An item came in when it was not on the board before, and left when it is gone, so the two sides add up to the change in the open count.
+An item that comes and goes between two readings is not counted.
+An hour nobody recorded stays empty, and nothing is filled in afterwards.
+Until there are two hours in a row, Open keeps the plain line of its count, and the chart in Details says "Not enough history yet".
+While a scan of the repositories is not complete, no change is said, because items it did not read would look as if they had left.
+Point at "up 12 in the last hour", or open Details, to see the two counts and where they are from.
+
+Details has what the numbers are made of, what is left of the forge's requests and when they go on again (when the forge says when), the stage that limits the flow, the full advice with how often each producer would run, the targets, and *The adjudicator*: the adjudicator's track record ([#28825](https://github.com/hivecommons/hive/issues/28825)) — how often people accepted its recommendations, the shadow-mode line, what waits for a recommendation and how long, and tables by kind and by day. That half is read-only: the panel never turns shadow mode off and never selects items.
 
 One line counts what is not moving, by reason, such as:
 

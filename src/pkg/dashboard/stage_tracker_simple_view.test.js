@@ -389,6 +389,17 @@ test('held CI reads "CI · held" and asks with its own button and the facts; wit
   assert.ok(!bare.includes('Why you:'), 'never a why line with nothing to press');
 });
 
+test('what the adjudicator recorded is one plain line beside the choice, and nothing when there is none', () => {
+  const app = load({ stageTrackerOrdinal: n => n + 'th' });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-health.js'), 'utf8'), app);
+  const ask = { stage: 'Review', needs_decision: true, approve: 'decide:approve', why: 'It is yours to merge.' };
+  const row = extra => app.stageTrackerSimpleRowHtml(Object.assign({}, noisy, { number: 602, simple: ask }, extra), [], { nowMs: NOW, items: [] });
+  const line = '<p class="ham-simple-why">The adjudicator has looked at this. &lt;b&gt; see #12</p>';
+  const said = row({ adjudicator_says: 'The adjudicator has looked at this. <b> see #12' });
+  assert.ok(said.includes(line), 'escaped text with no link or button in it');
+  assert.equal(said.replace(line, ''), row({}), 'the rest of the row, its buttons included, is the same');
+});
+
 test('a finished review reads "Review · passed", asked or not', () => {
   const app = load({ stageTrackerOrdinal: n => n + 'th' });
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-health.js'), 'utf8'), app);

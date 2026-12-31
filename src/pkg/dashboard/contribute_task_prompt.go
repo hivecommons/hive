@@ -99,6 +99,17 @@ func buildTaskPromptForContributorWithIssue(ref worksource.Ref, title, body, bra
 	if issueRef == "" {
 		issueRef = repoFull
 	}
+	// #28829: when the fix belongs in a different managed repository than
+	// the issue, every work instruction (checkout, base branch, push, open
+	// the PR) names THAT repository, while the issue reference above keeps
+	// naming the issue's own. The note says why, so the agent does not read
+	// the two repositories as a mistake to correct.
+	workRepo := repoFull
+	fixNote := ""
+	if hints.FixRepo != "" && !strings.EqualFold(hints.FixRepo, repoFull) {
+		workRepo = hints.FixRepo
+		fixNote = fixRepoPromptNote(repoFull, workRepo, issueRef)
+	}
 	// An external item's URL is the agent's only route to the work item itself.
 	// GitHub-backed work needs no such hint: `owner/repo#42` is directly
 	// actionable, and appending a URL there would change every existing prompt.
@@ -108,15 +119,25 @@ func buildTaskPromptForContributorWithIssue(ref worksource.Ref, title, body, bra
 			" This work item lives in the %s work source, not in GitHub Issues; read it at %s.",
 			sourceLabel(ref.SourceType), ref.URL)
 	}
-	base, freezeMoved := resolveTaskBaseBranch(title, body, branchOverride, repoFull, upstreamBranch(), labels)
+	sourceHint += fixNote
+	base, freezeMoved := resolveTaskBaseBranch(title, body, branchOverride, workRepo, upstreamBranch(), labels)
 	freezeHint := ""
 	if freezeMoved {
 		freezeHint = v5FreezeSupersedeHint(base)
 	}
 	if hints.Forge == config.ForgeForgejo {
-		return buildForgejoTaskPrompt(ref, title, base, guide, hints.Host, hints.issueHint()) + freezeHint +
-			" When the PR resolves the issue, include 'Closes " + shortIssueRef(issueRef) + "' in its body; use 'Refs " + shortIssueRef(issueRef) + "' only for partial work." +
-			artifactCommitTrailers(issueRef)
+		// #28829: a fix-repo task's pull request is opened in the fix
+		// repository, so it cannot close the issue — and the short-form
+		// closing keyword ("Closes #N") would reference an issue in the FIX
+		// repository instead of the issue's. The instruction becomes a
+		// full-reference one, matching the note the prompt now carries
+		// (review on #28886: the note was dropped on this branch entirely).
+		closingHint := " When the PR resolves the issue, include 'Closes " + shortIssueRef(issueRef) + "' in its body; use 'Refs " + shortIssueRef(issueRef) + "' only for partial work."
+		if fixNote != "" {
+			closingHint = fixRepoReferenceInstruction(issueRef)
+		}
+		return buildForgejoTaskPrompt(ref, workRepo, title, base, guide, hints.Host, hints.issueHint(), fixNote) + freezeHint +
+			closingHint + artifactCommitTrailers(issueRef)
 	}
 	// #5729: the prompt has to CARRY the base branch. The checkout is reused
 	// across tasks and nothing resets it, so the branch on disk answers the
@@ -135,9 +156,18 @@ func buildTaskPromptForContributorWithIssue(ref worksource.Ref, title, body, bra
 		readIssue = fmt.Sprintf("read the issue with its comments ('gh issue view %d --repo %s --comments')",
 			ref.Number, repoFull)
 	}
-	return buildTaskPromptBodyWithHintsAndIssueRead(repoFull, issueRef, title, sourceHint,
+	// #28829: the same substitution on the GitHub path. A fix-repo task's
+	// closing-keyword instruction would point its short form ("Closes #N")
+	// at an issue in the FIX repository — the pull request is opened there —
+	// and contradict the note the prompt carries, so it references the
+	// issue in full instead.
+	trailerHint := artifactTrailerPromptInstruction(issueRef)
+	if fixNote != "" {
+		trailerHint = fixRepoReferenceInstruction(issueRef) + artifactCommitTrailers(issueRef)
+	}
+	return buildTaskPromptBodyWithHintsAndIssueRead(workRepo, issueRef, title, sourceHint,
 		base, canPush, guide, hints, readIssue, freezeHint) +
-		artifactTrailerPromptInstruction(issueRef)
+		trailerHint
 }
 
 // taskPromptRepoHints resolves the companion repositories configured for
@@ -171,6 +201,21 @@ func artifactTrailerPromptInstruction(issueRef string) string {
 
 func artifactCommitTrailers(issueRef string) string {
 	return " For every commit you create for this implementation stage, include these informational trailers in the commit message: 'Hive-Run: " + issueRef + "', 'Hive-Plan: <plan section or plan name>', and 'Hive-Spec: <spec name>#<clause id>'. Use the plan and Spektacular spec/clause identifiers supplied by the task when available; if one is not available, still include the trailer with the best known identifier."
+}
+
+// fixRepoReferenceInstruction replaces contributorPRClosingInstruction on a
+// fix-repo task (#28829): the pull request is opened in the fix repository,
+// so a closing keyword in its body cannot close the issue, and the short
+// form ("Closes #N") would reference an issue in the FIX repository instead
+// of the issue's. The agent references the issue in full and leaves closing
+// it to the maintainers — the contract the fix note the prompt carries
+// already states (review on #28886).
+func fixRepoReferenceInstruction(issueRef string) string {
+	issueRef = strings.TrimSpace(issueRef)
+	if issueRef == "" {
+		return ""
+	}
+	return " When the PR resolves the issue, reference it from the PR body with 'Refs " + issueRef + "': a pull request in another repository cannot close it, so leave closing it to the maintainers."
 }
 
 func contributorPRClosingInstruction(issueRef string) string {
@@ -490,6 +535,12 @@ type taskPromptRepoHints struct {
 	// RemainderAsk is set on an issue merged pull requests already did part of
 	// (partialRemainderAsk).
 	RemainderAsk string
+	// FixRepo names the MANAGED repository the task's fix belongs to when it
+	// is not the repository the issue is in (hivecommons/hive#28829). The
+	// checkout, base-branch and open-the-PR instructions then name that
+	// repository, while the issue reference keeps naming the issue's own;
+	// the credential is scoped to it. Empty renders an ordinary prompt.
+	FixRepo string
 }
 
 // issueHint is what the assigning hive knows about the issue beyond its text:
@@ -506,14 +557,21 @@ func (h taskPromptRepoHints) issueHint() string {
 
 // Forgejo credentials are delivered asynchronously to a separate private
 // cache; the relay substitutes its actual path when dispatching this prompt.
-func buildForgejoTaskPrompt(ref worksource.Ref, title, base, guide, host, decisionHint string) string {
+// workRepo is the repository the work happens in: the issue's own, or the
+// declared fix repository when the fix belongs elsewhere (#28829) — the
+// clone and PR instructions name it while the issue reference and issue read
+// keep naming the issue's repository. fixNote is that routing's explanation
+// (fixRepoPromptNote, #28829), rendered immediately after the issue exactly
+// where the GitHub prompt carries it; empty renders nothing (review on
+// #28886: it was dropped on this path entirely).
+func buildForgejoTaskPrompt(ref worksource.Ref, workRepo, title, base, guide, host, decisionHint, fixNote string) string {
 	branch := "the repository's required target branch (consult AGENTS.md and CONTRIBUTING; use its default branch only if neither specifies one)"
 	if strings.TrimSpace(base) != "" {
 		branch = fmt.Sprintf("%q", base)
 	}
-	repoURL := strings.TrimRight(host, "/") + "/" + ref.Repo
+	repoURL := strings.TrimRight(host, "/") + "/" + workRepo
 	return fmt.Sprintf(
-		"You are a contributor to the %s hive. Work on issue %s: %q.%s "+
+		"You are a contributor to the %s hive. Work on issue %s: %q.%s%s "+
 			"This is Forgejo, not GitHub: use the Forgejo API at %s/api/v1 and never use gh for this task. "+
 			"The task credential arrives asynchronously in ${HIVE_FORGEJO_TOKEN_CACHE}; wait for that file before authenticated operations. "+
 			"Never print the credential, put it in a URL, commit it, send it to another host, or follow HTTP redirects with it. "+
@@ -535,8 +593,8 @@ func buildForgejoTaskPrompt(ref worksource.Ref, title, base, guide, host, decisi
 			"if the assigned base is wrong, print 'HIVE_VERDICT: wrong_base — <correct-branch>'. "+
 			"Otherwise, after opening the PR, print 'HIVE_VERDICT: complete — <short reason>' as the final line. "+
 			"Stop all background jobs before the verdict; do not wait for CI or review.",
-		ref.Repo, ref.Key(), title, decisionHint, strings.TrimRight(host, "/"), ref.Repo, ref.Number,
-		repoURL, ref.Repo, branch, ref.Repo, guide)
+		ref.Repo, ref.Key(), title, fixNote, decisionHint, strings.TrimRight(host, "/"), ref.Repo, ref.Number,
+		repoURL, workRepo, branch, workRepo, guide)
 }
 
 func buildTaskPromptBodyWithHints(repoFull, issueRef, title, sourceHint, baseBranch string, canPush bool, guide string, hints taskPromptRepoHints) string {
