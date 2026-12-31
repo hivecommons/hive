@@ -490,6 +490,8 @@
     st.owner = root._hiveRole === 'owner';
     // Who may approve is the decision endpoint's to say, not only the owner.
     card.querySelectorAll('.flow-switch input, .flow-form input, .flow-form button').forEach(function (el) { el.disabled = !st.owner; });
+    // The Request upgrade button is the panel's own ask: only the owner may press it.
+    if (upgradeBtn) upgradeBtn.disabled = !st.owner;
     if (v.turn) drawTurn(card, v.turn);
     // The boxes follow the hive until somebody types in them. An answer built
     // before a save still has the old targets, so the saved ones stand until
