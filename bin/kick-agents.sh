@@ -893,7 +893,8 @@ for j in jobs:
     if name: print(name)
 " 2>/dev/null || true)
 for _dk in $_deploy_job_names; do
-  _dv=$(echo "$_rh_json" | jq -r ".${_dk} // -1" 2>/dev/null || echo -1)
+  _dk_key=$(echo "$_dk" | tr '-' '_')
+  _dv=$(echo "$_rh_json" | jq -r --arg k "$_dk_key" '.[$k] // -1' 2>/dev/null || echo -1)
   [ "$_dv" = "0" ] && _rh_reds="${_rh_reds} deploy:${_dk}=RED"
 done
 _rh_cvg=$(curl -sf "${OUTREACH_COVERAGE_BADGE_URL:-${BADGE_URL:-}}" 2>/dev/null | jq -r '.message // "0"' | tr -d '%' || echo 0)
