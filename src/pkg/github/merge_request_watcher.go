@@ -443,7 +443,7 @@ func (c *Client) ProcessMergeRequestsOnce(ctx context.Context) {
 }
 
 func (c *Client) handleOneMergeRequest(ctx context.Context, path string, nowFn func() time.Time) {
-	data, _, err := readUntrustedFile(path, requestMaxBytes)
+	data, fi, err := readUntrustedFile(path, requestMaxBytes)
 	if err != nil {
 		if errors.Is(err, errDropBoxFileRejected) {
 			// A FIFO, symlink, or oversize drop can never become a valid
@@ -470,8 +470,9 @@ func (c *Client) handleOneMergeRequest(ctx context.Context, path string, nowFn f
 
 	// AUTHORIZE before merging — same policy as a direct merge would need: the
 	// request's agent must own the file AND be merge-capable at the hive's ACMM
-	// level. A nil authorizer fails closed.
-	fileUID := statUID(data, path)
+	// level. A nil authorizer fails closed. The owning UID comes from the inode
+	// the bytes were read from (fi above), not a re-stat of the path.
+	fileUID := fileOwnerUID(fi)
 	if c.mergeAuthz == nil {
 		c.denyMergeRequest(path, req, "no authorizer configured (fail closed)", nowFn)
 		return

@@ -1455,8 +1455,28 @@ Working is the Throughput menu chip's middle number.
 - *Producing 12 per hour*
 - *Working 62 in work*
 
-Under the four numbers a thin track has three steps (`trackView`, `trackDots`, `dotsFor`); it carries dots and no words.
-A card narrowed by the choices draws its dots from the choice's own rates (`trackDots`).
+Each number says how it stands against its usual (`usualWords`), or nothing while that is not known:
+
+- *▲ 18% above usual*
+- *▼ 12% below usual*
+- *▬ about usual*
+- *▲ 3 more than usual* (where the usual is under 5)
+- *Usual: 22, the average for 20:00 to 23:00 over the last 30 days, 28 days of data, from the hive's record of merges.
+  Worked out Dec 30, 21:05.* (its hover, and a line in Details)
+- *Not enough history yet to say what is usual for Producing, Open. It is known from Jan 7, 10:00.* (Details)
+- *Of the 62 items in work the oldest, change 7 of acme/console, is open 6 days, and half of them 12 hours or longer.* (the hover of the Working number, and Details)
+
+Under the four numbers a thin track has three steps of dots (`trackSteps`, `dotsFor`, `dotSeconds`) and no words but its hovers:
+
+- *12 issues opened in the last hour. One dot for each 5.*
+- *11 items left Ready for a worker in the last hour, from the hive's flow record.*
+- *24 changes merged in the last hour.*
+- *Not known how many changes merged in the last hour.*
+- *Slower dots, longer time: CI takes 40 minutes, the median of 36 stays in the last 24 hours, from the hive's flow record.*
+- *They bunch because more came to CI than left it in the last hour, 30 and 12, from the hive's flow record.*
+- *A stopped square is an old item. Click Working to see where.*
+
+A card narrowed by the choices draws its dots from the choice's own rates.
 Working opens its stages (`stagesView`, with the sentence from Go `ViewFlowStages`), five or the workflow's own columns.
 
 - *Ready for a worker 4 · time not known yet*
@@ -1570,7 +1590,7 @@ It says *change* for a pull request or a merge request, so it reads the same on 
 New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28743](https://github.com/hivecommons/hive/issues/28743), [#28744](https://github.com/hivecommons/hive/issues/28744), [#28745](https://github.com/hivecommons/hive/issues/28745), [#28747](https://github.com/hivecommons/hive/issues/28747), [#28887](https://github.com/hivecommons/hive/issues/28887)).
 
 - **Words** — 2 sentences; notes and refusals ≤ 12
-- **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_stages_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`, `flow_balance_panel_test.go` (`startFix`, the button and the endpoint)
+- **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_stages_test.go`, `flow_usual_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`, `flow_balance_panel_test.go` (`startFix`, the button and the endpoint)
 
 ### The Flow card's upgrade words
 
