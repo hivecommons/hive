@@ -106,7 +106,7 @@ func (s *Server) applyStallFallbacks(ctx context.Context, status *StatusPayload,
 func (s *Server) applyStallFallbackItems(ctx context.Context, items []StageTrackerItem, store *stagelabels.Store, now time.Time) int {
 	acted, lifted := 0, 0 // acted bounds all writes; lifted is the subset that were label lifts
 	if s.simpleWorkflow() {
-		s.noteConflicts(items, store, now)
+		noteConflicts(s, items, store, now)
 	}
 	for _, it := range items {
 		if ctx.Err() != nil || acted >= stallFallbackMaxPerSweep {

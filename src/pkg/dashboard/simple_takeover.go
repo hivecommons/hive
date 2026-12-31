@@ -164,7 +164,7 @@ func (s *Server) simpleTakeoverComing(it StageTrackerItem, claims *clankerLaneCl
 	report, standing := s.standingNoWork(claims, repo, it.Number, it.Head)
 	how := s.simpleTakeoverFor(it, report, standing)
 	stuck := unwritableStuck(s, it, rec, report, standing, simpleLaneNow(claims))
-	conflict := !s.unpushableConflictSince(it, rec).IsZero()
+	conflict := !unpushableConflictSince(s, it, rec).IsZero()
 	if how == takeoverWorkers || stuck || conflict {
 		if at, copies := unwritableCopyAt(s, it, rec, report, standing, stuck || used >= limit && !report.TakenOver); copies && simpleLaneNow(claims).Before(at) {
 			return takeoverAuthorFirst, at
@@ -470,7 +470,7 @@ func unwritableCopyAt(s *Server, it StageTrackerItem, rec stagelabels.Record, re
 		return time.Time{}, false
 	}
 	notWritable := standing && report.Outcome == clankerLaneOutcomeNotWritable
-	conflictSince := s.unpushableConflictSince(it, rec)
+	conflictSince := unpushableConflictSince(s, it, rec)
 	if !needsMessageRewrite(it) && !(notWritable && othersTried) && conflictSince.IsZero() {
 		return time.Time{}, false
 	}
@@ -495,7 +495,7 @@ func unwritableCopyAt(s *Server, it StageTrackerItem, rec stagelabels.Record, re
 // push the merge to (policies/scanner.md: never push content to pull requests
 // this hive did not author). Zero for any other row, and for an owner's branch,
 // which the shared lane's workers do push to (authorOwnedReworkItem).
-func (s *Server) unpushableConflictSince(it StageTrackerItem, rec stagelabels.Record) time.Time {
+func unpushableConflictSince(s *Server, it StageTrackerItem, rec stagelabels.Record) time.Time {
 	if it.Kind != "pr" || it.FromFork || it.Adopted || it.AuthorKind == authorKindHive || !stageTrackerBaseConflict(it) ||
 		s.authorOwnedReworkItem(it) {
 		return time.Time{}
@@ -505,7 +505,7 @@ func (s *Server) unpushableConflictSince(it StageTrackerItem, rec stagelabels.Re
 
 // noteConflicts keeps every pull request's conflict clock: when it began to
 // conflict with its base, whatever pushes came since (hivecommons/hive#29180).
-func (s *Server) noteConflicts(items []StageTrackerItem, store *stagelabels.Store, now time.Time) {
+func noteConflicts(s *Server, items []StageTrackerItem, store *stagelabels.Store, now time.Time) {
 	if store == nil {
 		return
 	}
