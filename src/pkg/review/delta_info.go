@@ -5,6 +5,8 @@
 // stays there.
 package review
 
+import "time"
+
 // DeltaReviewInfo is recorded on an aggregate produced by a delta re-review,
 // so the cost dashboard and the verdict reader can tell a delta from a full
 // review and find the head it was judged against.

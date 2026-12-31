@@ -20,10 +20,10 @@ import (
 
 	"github.com/hivecommons/hive/crux/gitidentity"
 	"github.com/hivecommons/hive/crux/sandbox"
-	"github.com/hivecommons/hive/pkg/automerge"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/derivedconflict"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/rebasemerge"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -349,16 +349,16 @@ type derivedConflictLedger struct {
 
 var (
 	derivedConflictLedgerOnce sync.Once
-	derivedConflictLedger     *derivedConflictLedger
+	derivedConflictLedgerInst *derivedConflictLedger
 )
 
 // sharedDerivedConflictLedger is the process-wide ledger at
 // derivedConflictLedgerPath.
 func sharedDerivedConflictLedger() *derivedConflictLedger {
 	derivedConflictLedgerOnce.Do(func() {
-		derivedConflictLedger = &derivedConflictLedger{path: derivedConflictLedgerPath, entries: map[string]derivedConflictRecord{}}
+		derivedConflictLedgerInst = &derivedConflictLedger{path: derivedConflictLedgerPath, entries: map[string]derivedConflictRecord{}}
 	})
-	return derivedConflictLedger
+	return derivedConflictLedgerInst
 }
 
 func (s *derivedConflictLedger) load() {
