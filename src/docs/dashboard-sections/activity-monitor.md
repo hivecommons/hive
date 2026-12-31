@@ -606,6 +606,7 @@ A pull request that reads *PR waiting* (in progress, asking nobody, with nobody 
 past its limit the row is handed out first — the lane carries it under the `offer_past_limit` priority reason, ahead of ordinary work with the starvation guard, whatever `hub.priority_items` says — and where no relay can be handed lane rework (the relay hand-out is on and none that can take rework is connected) it reads `stuck` with that reason instead.
 `contributor-online` and `contributor-offline`: it waits for its author, and `deadline` is when the adoption clock runs out (`presence.adopt_at` where the adoption engine already runs one;
 on a draft, the same `contributor_grace_online`, `adoption.after_offline` or `adoption.after_unregistered` counted from the draft's last update).
+A head whose fix no worker may push waits for its author too: `for` says what they would have to do, and `deadline` is when the hive [carries it on](../simple-workflow.md#when-no-worker-may-push-the-fix-the-hive-carries-it-on) (`hub.pr_copy_after`).
 `outside`: a bot's next run, or a step the hive already started, with `deadline` as the time the hive looks again (`hub.pr_wait_recheck`);
 for a pull request a merged one replaced, the end of the grace window, when the hive closes it.
 `hold`: a person held it, with no deadline.

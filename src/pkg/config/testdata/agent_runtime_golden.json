@@ -711,6 +711,8 @@
     "PRWaitRecheck": "",
     "PRTakeoverLimit": null,
     "PRRetryPauseMax": "",
+    "PRCopyAfter": "",
+    "PRStuckAfter": "",
     "CloseOnVerifiedReport": null,
     "contribute_umbrella": {},
     "ContributeSkipAssignedToOthers": false,

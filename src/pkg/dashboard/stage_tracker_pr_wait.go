@@ -209,6 +209,9 @@ type prWaitFacts struct {
 	// them again, and failing how often and how it failed (fix_attempts.go).
 	retryAt time.Time
 	failing string
+	// copyAt is when the hive copies a head no worker may push the fix to
+	// (simple_takeover.go).
+	copyAt time.Time
 	// reofferedAt is when the hive last put a failing head back on offer: its
 	// offer limit counts from then (retryOfferedAt).
 	reofferedAt time.Time
@@ -275,6 +278,13 @@ func stageTrackerPRWaitOf(it StageTrackerItem, simple StageTrackerSimple, f prWa
 		ends := it.Superseded.GraceEndsAt
 		out.State, out.Owner, out.For = prWaitOutside, prWaitOwnerHive, "the grace window before the hive closes it as replaced by a merged pull request"
 		out.Deadline, out.Then = &ends, "the hive closes it, unless someone replied on it"
+	case !f.copyAt.IsZero():
+		out.State, out.Owner, out.For = prWaitContributorOffline, nonEmpty(author, "its author"), unwritableFor(it)
+		if stageTrackerAuthorOnline(it) {
+			out.State = prWaitContributorOnline
+		}
+		at := f.copyAt
+		out.Deadline, out.Then = &at, unwritableThen
 	case !f.retryAt.IsZero():
 		out.State, out.Owner, out.For, out.retry = prWaitStuck, prWaitOwnerWorker, simpleHeldRetry, true
 		if f.failing != "" {
@@ -450,6 +460,9 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 		if it.loneAsk {
 			f.retryAt = it.retryAt
 		}
+	}
+	if v.takeover == takeoverAuthorFirst && !it.loneAsk {
+		f.copyAt = v.retryAt
 	}
 	if v.takeover != takeoverNone || it.loneAsk {
 		// Nobody is asked: the next sweep hands it to somebody else.

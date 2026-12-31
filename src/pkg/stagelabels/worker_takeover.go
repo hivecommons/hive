@@ -8,6 +8,17 @@ import "time"
 // GitHub login never contains ':', so it cannot name a person.
 const AdoptForcedByAbandoned = "hive:abandoned"
 
+// AdoptForcedByUnwritable is the same mark for a branch of the repository
+// itself that no worker may push the fix to, or whose fix is a rewrite of the
+// commit messages, while its author did not act (hivecommons/hive#28951).
+const AdoptForcedByUnwritable = "hive:unwritable"
+
+// AdoptForcedByTakeover reports whether by is one of the marks the hive's own
+// takeovers record, not an operator's or the person timer's.
+func AdoptForcedByTakeover(by string) bool {
+	return by == AdoptForcedByAbandoned || by == AdoptForcedByUnwritable
+}
+
 // WorkerTakeover is what the hive did by itself with Head after the workers on
 // it gave up (hivecommons/hive#28269): how often it went on, and when it last
 // did. A new head starts over.

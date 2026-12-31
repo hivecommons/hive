@@ -156,6 +156,11 @@ const (
 	// (forkRehomeSupersedeEligible). It is the automatic counterpart of the
 	// operator's editable-fork adopt (hivecommons/hive#24311).
 	AdoptReasonForkRefusedRehome = "fork-refused-rehome"
+	// AdoptReasonUnwritable takes over a pull request on a branch of the
+	// repository itself whose fix no worker may push: the dashboard recorded
+	// the mark after the author had hub.pr_copy_after to act
+	// (hivecommons/hive#28951). The original stays open until the copy merges.
+	AdoptReasonUnwritable = "branch-not-writable"
 	// AdoptReasonOperatorForced marks an operator's "Adopt now": adoption
 	// taken at once by supersession, regardless of the author's presence,
 	// the grace window and maintainer_policy. The marker carries by=@login.
@@ -185,6 +190,8 @@ func forcedAdoptReason(forcedBy string) string {
 		// The hive's own takeover, not a person's: the fork takeover's guards
 		// (forkRehomeSupersedeEligible) and maintainer_policy: never hold it.
 		return AdoptReasonForkRefusedRehome
+	case stagelabels.AdoptForcedByUnwritable:
+		return AdoptReasonUnwritable
 	}
 	return AdoptReasonOperatorForced
 }
@@ -313,6 +320,8 @@ func adoptReasonText(reason string, grace time.Duration, online bool, wait adopt
 		return "the hive can no longer push to the contributor branch"
 	case AdoptReasonForkRefusedRehome:
 		return "the work cannot be finished on your fork's branch and nobody who can push to it is working on it, so this hive took it over"
+	case AdoptReasonUnwritable:
+		return "the fix this branch needs is one no worker may push here, and nothing moved it in the time the hive gave you"
 	case AdoptReasonInPlaceStalled:
 		return "the review swarm's finding on this head went unaddressed past the stage dwell and the in-place fix lane only repairs CI"
 	case AdoptReasonOperatorForced:
@@ -650,6 +659,8 @@ func adoptionBodyCause(reason, forcedBy string, wait adoptionWait) string {
 		return "adopted in place, re-homed because the contributor branch is no longer pushable"
 	case AdoptReasonForkRefusedRehome:
 		return "taken over because the branch could not be finished on the contributor's fork and nobody who can push to it was working on it"
+	case AdoptReasonUnwritable:
+		return "taken over because no worker may push the fix to the original branch and its author did not act in time"
 	case AdoptReasonInPlaceStalled:
 		return "adopted in place, re-homed because a review finding on the adopted head sat unaddressed past the stage dwell"
 	case AdoptReasonDCORehome:
@@ -1347,8 +1358,19 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		}
 		return 0, nil
 	}
+	if reason == AdoptReasonUnwritable {
+		if other, covered := c.copyAlreadyOpen(ctx, obs, policy); covered {
+			// Somebody already carries the change on. The attempt is recorded
+			// so the mark is spent, and nothing is closed.
+			store.MarkAdopted(key, obs.HeadSHA, 0, now)
+			c.info("stage labels: not copying a branch no worker may push to; another open PR already carries it", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "covered_by", other)
+			return 0, nil
+		}
+	}
 	if forced {
 		switch {
+		case reason == AdoptReasonUnwritable:
+			c.info("stage labels: taking over a branch whose fix no worker may push", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "author_kind", obs.AuthorKind.String(), "head", obs.HeadSHA, "by", forcedBy)
 		case reason == AdoptReasonForkRefusedRehome:
 			// No worker may push to the fork: the dashboard recorded the mark.
 			c.info("stage labels: taking over a fork no worker may push to", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "author_kind", obs.AuthorKind.String(), "head", obs.HeadSHA, "by", forcedBy)
@@ -1675,6 +1697,8 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 	// resignedTip stays "" when the branch falls back to the unsigned
 	// contributor head; the body then keeps the manual DCO repair steps.
 	var resignedTip string
+	// creditLines is how many AI credit lines the copy's messages lost.
+	creditLines := 0
 	pushBranch := func(prior int) error {
 		_, err := effects.Execute(ctx, c.mutation, effects.Claim{
 			Repo: fullRepo, Kind: effects.KindBranchPush, Target: branch, Actor: "stage_labels",
@@ -1687,6 +1711,18 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 				} else if signed != "" {
 					tip = signed
 					resignedTip = signed
+				}
+			}
+			if !dcoRehome {
+				// Copied as it is, a head whose messages credit an AI tool
+				// fails the same check on the copy (hivecommons/hive#28951).
+				clean, removed, cleanErr := c.dropAdoptionCreditLines(ctx, obs)
+				if cleanErr != nil && reason == AdoptReasonUnwritable {
+					return effects.Result{}, effects.NotApplied(cleanErr) // the copy would have no use
+				} else if cleanErr != nil {
+					c.warn("stage labels: the commit messages of an adopted head were not checked for AI credit lines; copying it as it is", "repo", obs.Display, "pr", number, "error", cleanErr)
+				} else if removed > 0 {
+					tip, resignedTip, creditLines = clean, clean, removed
 				}
 			}
 			_, _, apiErr := c.gh.Git.CreateRef(ctx, owner, repo, &gh.Reference{
@@ -1752,7 +1788,7 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 				Title: gh.Ptr(nonEmpty(strings.TrimSpace(obs.Title), fmt.Sprintf("Adopt #%d", number))),
 				Head:  gh.Ptr(branch),
 				Base:  gh.Ptr(obs.BaseRef),
-				Body:  gh.Ptr(signAdoptionCopyBody(AdoptionPRBody(obs, rec, dcoRehome, resignedTip) + adoptionCopyConflictNote(obs, fixerResolves) + adoptionCarriedApprovalNote(obs, admittedBy))),
+				Body:  gh.Ptr(signAdoptionCopyBody(adoptionCreditBody(AdoptionPRBody(obs, rec, dcoRehome, resignedTip), creditLines, resignedTip) + adoptionCopyConflictNote(obs, fixerResolves) + adoptionCarriedApprovalNote(obs, admittedBy))),
 			}
 			if obs.Draft {
 				// Unfinished work: the merge lanes must not take the copy
@@ -1806,12 +1842,12 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 		c.requestAdoptionCopyRebase(ctx, store, key, obs, branch, superseding, created.GetHead().GetSHA())
 	}
 
-	if policy.AdoptSupersedeCloseFirst && reason != AdoptReasonPersonTimer {
+	if policy.AdoptSupersedeCloseFirst && reason != AdoptReasonPersonTimer && reason != AdoptReasonUnwritable {
 		// hivecommons/hive#15135: one PR per issue — the original closes
 		// now, with the note naming the copy, not when the copy merges.
 		// A person's PR the takeover timer adopted stays open until its
 		// copy merges (hivecommons/hive#19395): its author may still come
-		// back to it.
+		// back to it. So does one whose branch no worker may push to.
 		return c.closeSupersededOriginalFirst(ctx, store, key, obs, policy, superseding, reason, forcedBy, rec.AdoptDiffFence, now)
 	}
 	body := AdoptionComment(obs, policy.HiveID, superseding, reason, grace, online)
@@ -1822,6 +1858,9 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 	}
 	if dcoRehome {
 		body = AdoptionDCORehomeComment(obs, policy.HiveID, superseding)
+	}
+	if creditLines > 0 {
+		body = strings.Replace(body, "carries your commits (and sign-off) unchanged", "carries your commits and sign-off, with only the lines crediting an AI tool taken out of the commit messages", 1)
 	}
 	body += adoptionFenceNote(rec.AdoptDiffFence)
 	if _, _, err := c.gh.Issues.CreateComment(ctx, owner, repo, number, &gh.IssueComment{Body: gh.Ptr(body)}); err != nil {
@@ -2011,20 +2050,27 @@ func adoptionReplayedPRNumber(provenance string) int {
 
 // resignAdoptionCommits replays the PR's commits with the App's
 // Signed-off-by added where missing (the API equivalent of
-// `git rebase --signoff`), keeping each commit's tree, author and message,
-// and returns the new tip. Parents inside the PR map to their rewritten
-// counterparts, so a base-sync merge commit (which the DCO checks exempt and
-// hivecommons/hive#14500's recovery adds) replays with its tree and both
-// parents rather than refusing the rewrite (hivecommons/hive#14666). It
-// returns "" when the listing does not end at the observed head or a parent
-// cannot be resolved, so the caller keeps the unsigned head.
+// `git rebase --signoff`). See replayAdoptionCommits for what it keeps and when
+// it returns "".
 func (c *Engine) resignAdoptionCommits(ctx context.Context, obs stageObservation) (string, error) {
+	trailer := hgithub.BotSignedOffByTrailer(c.transport.AppBotLogin())
+	tip, _, err := c.replayAdoptionCommits(ctx, obs, func(msg string, merge bool) string {
+		if merge || signedOffByRE.MatchString(msg) {
+			return msg
+		}
+		return strings.TrimRight(msg, "\n") + "\n\n" + trailer + "\n"
+	})
+	return tip, err
+}
+
+// adoptionCommits lists the PR's commits, oldest first.
+func (c *Engine) adoptionCommits(ctx context.Context, obs stageObservation) ([]*gh.RepositoryCommit, error) {
 	opts := &gh.ListOptions{PerPage: 100}
 	var all []*gh.RepositoryCommit
 	for page := 0; page < stageDCOMaxPages; page++ {
 		commits, resp, err := c.gh.PullRequests.ListCommits(ctx, obs.Owner, obs.Repo, obs.Number, opts)
 		if err != nil {
-			return "", fmt.Errorf("listing commits for %s#%d: %w", obs.Display, obs.Number, err)
+			return nil, fmt.Errorf("listing commits for %s#%d: %w", obs.Display, obs.Number, err)
 		}
 		all = append(all, commits...)
 		if resp == nil || resp.NextPage == 0 {
@@ -2032,17 +2078,33 @@ func (c *Engine) resignAdoptionCommits(ctx context.Context, obs stageObservation
 		}
 		opts.Page = resp.NextPage
 	}
+	return all, nil
+}
+
+// replayAdoptionCommits replays the PR's commits with each message passed
+// through edit, keeping each commit's tree and author, and returns the new tip
+// and how many messages changed. Parents inside the PR map to their rewritten
+// counterparts, so a base-sync merge commit (which the DCO checks exempt and
+// hivecommons/hive#14500's recovery adds) replays with its tree and both
+// parents rather than refusing the rewrite (hivecommons/hive#14666). It
+// returns "" when the listing does not end at the observed head or a parent
+// cannot be resolved, so the caller keeps the unsigned head.
+func (c *Engine) replayAdoptionCommits(ctx context.Context, obs stageObservation, edit func(msg string, merge bool) string) (string, int, error) {
+	all, err := c.adoptionCommits(ctx, obs)
+	if err != nil {
+		return "", 0, err
+	}
 	if len(all) == 0 || all[len(all)-1].GetSHA() != obs.HeadSHA {
-		return "", nil
+		return "", 0, nil
 	}
 	inPR := make(map[string]bool, len(all))
 	for _, rc := range all {
 		if rc == nil || len(rc.Parents) == 0 || rc.GetSHA() == "" {
-			return "", nil
+			return "", 0, nil
 		}
 		inPR[rc.GetSHA()] = true
 	}
-	trailer := hgithub.BotSignedOffByTrailer(c.transport.AppBotLogin())
+	changed := 0
 	rewritten := make(map[string]string, len(all))
 	for _, rc := range all {
 		parents := make([]*gh.Commit, 0, len(rc.Parents))
@@ -2054,15 +2116,15 @@ func (c *Engine) resignAdoptionCommits(ctx context.Context, obs stageObservation
 				// topological and the replay would detach it.
 				mapped, ok := rewritten[sha]
 				if !ok {
-					return "", nil
+					return "", 0, nil
 				}
 				sha = mapped
 			}
 			parents = append(parents, &gh.Commit{SHA: gh.Ptr(sha)})
 		}
-		msg := rc.GetCommit().GetMessage()
-		if len(rc.Parents) == 1 && !signedOffByRE.MatchString(msg) {
-			msg = strings.TrimRight(msg, "\n") + "\n\n" + trailer + "\n"
+		msg := edit(rc.GetCommit().GetMessage(), len(rc.Parents) > 1)
+		if msg != rc.GetCommit().GetMessage() {
+			changed++
 		}
 		created, _, err := c.gh.Git.CreateCommit(hgithub.WithRESTCaller(ctx, "hive:automerge_sweep"), obs.Owner, obs.Repo, &gh.Commit{
 			Message: gh.Ptr(msg),
@@ -2071,11 +2133,11 @@ func (c *Engine) resignAdoptionCommits(ctx context.Context, obs stageObservation
 			Author:  rc.GetCommit().GetAuthor(),
 		}, nil)
 		if err != nil {
-			return "", fmt.Errorf("re-signing %s: %w", shortSHA(rc.GetSHA()), err)
+			return "", 0, fmt.Errorf("replaying %s: %w", shortSHA(rc.GetSHA()), err)
 		}
 		rewritten[rc.GetSHA()] = created.GetSHA()
 	}
-	return rewritten[obs.HeadSHA], nil
+	return rewritten[obs.HeadSHA], changed, nil
 }
 
 // adoptionDCORepaired is the reason logged and recorded when the hive

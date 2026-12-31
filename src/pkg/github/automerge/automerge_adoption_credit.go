@@ -1,0 +1,66 @@
+package automerge
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/hivecommons/hive/crux/prosefilter"
+	hgithub "github.com/hivecommons/hive/pkg/github"
+)
+
+// The copy of a branch no worker may push the fix to (hivecommons/hive#28951).
+
+// dropAdoptionCreditLines replays obs's commits without the message lines that
+// credit an AI tool and returns the new tip and how many lines went. Files,
+// authors, dates, sign-offs and every other line stay. A head with no such line
+// is not replayed: the answer is "" and 0. One that has them and cannot be
+// replayed is an error, because its copy would fail the same check.
+func (c *Engine) dropAdoptionCreditLines(ctx context.Context, obs stageObservation) (string, int, error) {
+	commits, err := c.adoptionCommits(ctx, obs)
+	if err != nil {
+		return "", 0, err
+	}
+	lines := 0
+	for _, rc := range commits {
+		_, n := prosefilter.StripAIAttribution(rc.GetCommit().GetMessage())
+		lines += n
+	}
+	if lines == 0 {
+		return "", 0, nil
+	}
+	tip, _, err := c.replayAdoptionCommits(ctx, obs, func(msg string, _ bool) string {
+		clean, _ := prosefilter.StripAIAttribution(msg)
+		return clean
+	})
+	if err == nil && tip == "" {
+		err = fmt.Errorf("commits of %s credit an AI tool and cannot be replayed without the lines", shortSHA(obs.HeadSHA))
+	}
+	return tip, lines, err
+}
+
+// adoptionCreditBody says in the copy's body what changed on its commits.
+// AdoptionPRBody words a replayed head as re-signed, which this one is not.
+func adoptionCreditBody(body string, lines int, tip string) string {
+	if lines == 0 {
+		return body
+	}
+	return strings.Replace(body, ", re-signed as `"+shortSHA(tip)+"` (content unchanged, `Signed-off-by` added).",
+		", now `"+shortSHA(tip)+"`: the lines crediting an AI tool are out of its commit messages; files, authors, dates and sign-offs are unchanged.", 1)
+}
+
+// copyAlreadyOpen reports an open pull request that already carries obs on: one
+// whose body says it supersedes obs, or a person's or the hive's that closes the
+// same issue (adoptionCoveringPR). An unreadable list reads as none.
+func (c *Engine) copyAlreadyOpen(ctx context.Context, obs stageObservation, policy StageLabelPolicy) (int, bool) {
+	prs, skip, err := c.openPullRequests(ctx, obs.Owner, obs.Repo, nil)
+	if err == nil && skip == "" {
+		for _, other := range prs {
+			if other.GetNumber() != obs.Number && other.GetHead().GetRef() != adoptBranchPrefix+fmt.Sprint(obs.Number) && hgithub.PRSupersedes(other.GetBody(), obs.Number) {
+				return other.GetNumber(), true
+			}
+		}
+	}
+	cover, covered := c.adoptionCoveringPR(ctx, obs, policy)
+	return cover.Number, covered
+}
