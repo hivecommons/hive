@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -136,13 +137,27 @@ func TestFlowUndoRefusedWhenAValueChangedSince(t *testing.T) {
 	}
 }
 
+// doPostUnprivileged is doPost without the owner proof: the request carries a
+// role but never went through authenticate, so it has no
+// ownerRoleVerifiedHeader. requireOwnerRole must turn it away at the door.
+func doPostUnprivileged(s *Server, path string, body interface{}) *httptest.ResponseRecorder {
+	var b bytes.Buffer
+	json.NewEncoder(&b).Encode(body)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, path, &b)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Hive-Role", "read-write")
+	s.mux.ServeHTTP(rec, req)
+	return rec
+}
+
 func TestFlowApplyIsTheOwners(t *testing.T) {
 	s, _, advice := flowAdviceReady(t)
-	rec := doPost(s, "/api/flow-balance/apply", map[string]string{"id": advice.ID})
+	rec := doPostUnprivileged(s, "/api/flow-balance/apply", map[string]string{"id": advice.ID})
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("apply without the owner role: status %d, want 403", rec.Code)
 	}
-	rec = doPost(s, "/api/flow-balance/undo", map[string]string{"id": "any"})
+	rec = doPostUnprivileged(s, "/api/flow-balance/undo", map[string]string{"id": "any"})
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("undo without the owner role: status %d, want 403", rec.Code)
 	}
