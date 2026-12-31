@@ -940,8 +940,9 @@ type StatusPayload struct {
 	OpenItems        FrontendOpenItems         `json:"openItems"`
 	OverviewCoverage *FrontendOverviewCoverage `json:"overviewCoverage,omitempty"`
 	// PerRepoCoverage is the org-wide quality-coverage map: one row per
-	// watched repo with its measured coverage against the 85% floor, the
-	// last-measured date and its source. Repos with no readable measurement
+	// watched repo with its measured coverage against the configured floor
+	// (HIVE_PER_REPO_COVERAGE_TARGET, 85% by default), the last-measured
+	// date and its source. Repos with no readable measurement
 	// carry status "unknown" and no coverage figure — the UI renders those
 	// as "no coverage reporting" (per_repo_coverage.go).
 	PerRepoCoverage map[string]FrontendPerRepoCoverage `json:"perRepoCoverage,omitempty"`
