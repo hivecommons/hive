@@ -8,13 +8,18 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/hivecommons/hive/pkg/dashboard/viewlevel"
 )
 
-func newViewLevelServer(t *testing.T) *Server {
+// newViewLevelServer points the view-level routes at a fresh temp file and
+// returns the server plus that file's path.
+func newViewLevelServer(t *testing.T) (*Server, string) {
 	t.Helper()
-	srv := newFullServer(t)
-	srv.viewLevelStoreInst = newViewLevelStore(filepath.Join(t.TempDir(), "levels.json"))
-	return srv
+	path := filepath.Join(t.TempDir(), "levels.json")
+	viewlevel.SetDefault(viewlevel.New(path))
+	t.Cleanup(func() { viewlevel.SetDefault(nil) })
+	return newFullServer(t), path
 }
 
 func viewLevelDo(srv *Server, method, user, body string) *httptest.ResponseRecorder {
@@ -31,19 +36,19 @@ func assertViewLevel(t *testing.T, w *httptest.ResponseRecorder, want string) {
 // The view level belongs to the account, whatever browser asks
 // (hivecommons/hive#28959).
 func TestViewLevelIsKeptPerAccount(t *testing.T) {
-	srv := newViewLevelServer(t)
+	srv, path := newViewLevelServer(t)
 	assertViewLevel(t, viewLevelDo(srv, http.MethodGet, "alice", ""), `{"account":true,"tier":""}`)
 	assertViewLevel(t, viewLevelDo(srv, http.MethodPut, "Alice", `{"tier":"advanced"}`), `{"account":true,"tier":"advanced"}`)
 	assertViewLevel(t, viewLevelDo(srv, http.MethodGet, "alice", ""), `{"account":true,"tier":"advanced"}`)
 	assertViewLevel(t, viewLevelDo(srv, http.MethodGet, "bob", ""), `{"account":true,"tier":""}`)
 	// It outlives the process.
-	if got, err := newViewLevelStore(srv.viewLevelStoreInst.path).Get("alice"); err != nil || got != "advanced" {
+	if got, err := viewlevel.New(path).Get("alice"); err != nil || got != "advanced" {
 		t.Fatalf("after a restart: %q, %v", got, err)
 	}
 }
 
 func TestViewLevelRefusesWhatItCannotKeep(t *testing.T) {
-	srv := newViewLevelServer(t)
+	srv, _ := newViewLevelServer(t)
 	assertViewLevel(t, viewLevelDo(srv, http.MethodGet, "", ""), `{"account":false,"tier":""}`)
 	if w := viewLevelDo(srv, http.MethodPut, "", `{"tier":"advanced"}`); w.Code != http.StatusUnauthorized {
 		t.Errorf("no account: %d, want 401", w.Code)
@@ -58,8 +63,7 @@ func TestViewLevelRefusesWhatItCannotKeep(t *testing.T) {
 // A file that cannot be read is not an empty one: the page is told, and
 // nobody's choice is overwritten.
 func TestViewLevelUnreadableFile(t *testing.T) {
-	srv := newViewLevelServer(t)
-	path := srv.viewLevelStoreInst.path
+	srv, path := newViewLevelServer(t)
 	if err := os.Mkdir(path, 0o755); err != nil { // reading a directory fails
 		t.Fatal(err)
 	}
@@ -77,7 +81,7 @@ func TestViewLevelUnreadableFile(t *testing.T) {
 
 // A read-only viewer may set their own view, and nothing next to it.
 func TestViewLevelReadOnlyViewer(t *testing.T) {
-	srv := newViewLevelServer(t)
+	srv, _ := newViewLevelServer(t)
 	handler := srv.roleEnforcement(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 	for path, want := range map[string]int{
 		"/api/experience/tier":   http.StatusOK,

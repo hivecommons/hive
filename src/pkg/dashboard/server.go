@@ -30,6 +30,7 @@ import (
 	"github.com/hivecommons/hive/pkg/compliance"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
+	"github.com/hivecommons/hive/pkg/dashboard/viewlevel"
 	"github.com/hivecommons/hive/pkg/dashboard/webstatic"
 	"github.com/hivecommons/hive/pkg/fleetreport"
 	"github.com/hivecommons/hive/pkg/github"
@@ -416,8 +417,6 @@ type Server struct {
 	operatorActionsOnce            sync.Once
 	starStoreInst, noticeStoreInst *starStore
 	starsOnce, noticesOnce         sync.Once
-	viewLevelStoreInst             *viewLevelStore
-	viewLevelsOnce                 sync.Once
 	// acmmLinearBaseURL overrides the Linear GraphQL endpoint the ACMM
 	// "Open Issue" path posts issueCreate to. Empty = production; tests
 	// point it at an httptest server.
@@ -2480,8 +2479,14 @@ func (s *Server) registerCoreRoutes() {
 	s.mux.HandleFunc("GET /api/status/summary", s.handleStatusSummary)
 	s.mux.HandleFunc("GET /api/onboarding/status", s.handleOnboardingStatus)
 	s.mux.HandleFunc("GET /api/experience/layers", s.handleExperienceLayers)
-	s.mux.HandleFunc("GET /api/experience/tier", s.handleViewLevelGet)
-	s.mux.HandleFunc("PUT /api/experience/tier", s.handleViewLevelPut)
+	// The view level belongs to the signed-in account, not the browser
+	// (#28959). Its store and handlers live in pkg/dashboard/viewlevel so
+	// Server does not grow a field and a method per feature
+	// (shape_admission_test.go); the closure reads the account the same
+	// npsActor way the handlers-once-here did.
+	viewLevelActor := func(r *http.Request) string { login, _ := s.npsActor(r); return login }
+	s.mux.HandleFunc("GET /api/experience/tier", viewlevel.HandleGet(viewLevelActor))
+	s.mux.HandleFunc("PUT /api/experience/tier", viewlevel.HandlePut(viewLevelActor, experienceTiers))
 	s.mux.HandleFunc("GET /api/classifier/stats", s.handleClassifierStats)
 	s.mux.HandleFunc("POST "+adminMCPEndpointPath, s.handleAdminMCP)
 	s.mux.HandleFunc("GET /api/overview/issues.csv", s.handleOverviewIssuesCSV)
@@ -3917,7 +3922,7 @@ func (s *Server) roleEnforcement(next http.Handler) http.Handler {
 			// contributors past this gate.
 			isContributeFlow := r.URL.Path == "/api/contribute" || strings.HasPrefix(r.URL.Path, "/api/contribute/")
 			// /api/stars and /api/experience/tier are personal view preferences
-			// (api_stars.go, api_view_level.go), not hive state.
+			// (api_stars.go, viewlevel), not hive state.
 			isViewPreference := r.URL.Path == "/api/stars" || r.URL.Path == "/api/experience/tier"
 			if !isContributeFlow && r.URL.Path != "/api/gh-user-auth/status" && !isViewPreference {
 				http.Error(w, `{"error":"your permissions on this hive are read-only, so changes are not allowed. Contact the owner of this hive to ask for write permissions."}`, http.StatusForbidden)
