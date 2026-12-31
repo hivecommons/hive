@@ -11,6 +11,38 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.496.0)
+
+### Added
+
+- The Flow panel shows whether the queue grows or shrinks: how many more or fewer items are open than an hour ago, what came in against what left per hour, and, under Details, how many rows stood at each stage over the last 24 hours. The card reserves a little more room for the chart (20rem on desktop, 27rem on a phone), and the hive records this from the upgrade on, so the lines fill in over the first day ([#28887](https://github.com/hivecommons/hive/issues/28887)).
+
+### Fixed
+
+- `src/scripts/check-docs-citations.py --fix` now re-places a bare-name citation whose symbol the cited Go file only calls: the unique call site, or when several lines call it, the only one within ten lines of the cited range. Call-site citations no longer stay permanently red on the v7 forward-merge when the pinned external Crux drifts from v6's in-tree copy by the port lag, because the sync build's re-anchor step can now place them on every rebuild (#28430).
+- What #28828's release of the adjudicator's exit from the review swarm left behind: the enforcing review gate no longer counts the adjudicator as a configured reviewer when `review.reviewer_agents` is unset, so it no longer turns the review swarm on with no reviewer to dispatch, and the relay keeps the reviewer adjudication marker unquoted in the adjudicator's own review bodies, so the stall fallback's needs-human lift still fires on a pull request it repaired ([#28781](https://github.com/hivecommons/hive/issues/28781)).
+
+## 2026-12-31 (v6.495.0)
+
+### Added
+
+- The Flow panel lists what waits for you, with why, how long, and what the adjudicator says about it, and can approve several items at once when the adjudicator recommends it. The row carries the adjudicator's recorded recommendation for the version it judged, and an approval from the list counts only for that version. While `hub.adjudicator_shadow_mode` is on, the default, the list says what the adjudicator would recommend and no row can be ticked ([#28692](https://github.com/hivecommons/hive/issues/28692)).
+- The adjudicator's track record now counts decisions made on the forge — a merge, a close or a maintainer command, with the person's name and time — while the hive's own automatic merge still counts as no person agreeing, and a revert of a merged change marks the case taken back ([#28820](https://github.com/hivecommons/hive/issues/28820)).
+
+### Changed
+
+- The ioscan red-team corpus is now pinned in CI: a required check compares every case id and payload with the merge base, so a published detection number can no longer improve by deleting or rewording the case that produced it instead of narrowing the rule (#28981, part of #28952).
+
+### Fixed
+
+- The avatar menu's macOS widgets row now opens its dialog at once, warns that exporting rotates the widget token (older widgets need a re-export) and mints the token only when Export widget is pressed, over a POST instead of a GET; the Experiment Lab's Reject/Stop buttons now actually stop the experiment — they pause the active campaign and answer a pending gate with abort — instead of only writing an audit entry, and their confirmations and toasts no longer promise a withdrawn repo change or a stop that did not happen (hivecommons/hive#28844).
+- A hosted hive that an upgrade request pinned to the new commit is no longer switched back onto the moving channel tag when the digest it runs is already the channel's, so one upgrade request restarts it once instead of twice ([#28958](https://github.com/hivecommons/hive/issues/28958)).
+
+### Security
+
+- The sec-check agent now checks every managed repository for published advisories at the start of every turn, with a new script (`bin/cve-sweep.py`, `hive-cve-sweep` in the agent image) that reads all lockfiles, workflows, images and downloads and asks osv.dev instead of relying on the model ([#28718](https://github.com/hivecommons/hive/issues/28718)). A URL with a credential in it is redacted before it reaches the sweep's report — the userinfo part is stripped and the query string cut whole, so a token, a presigned URL's signature or an `?token=` committed in a managed repository cannot leak into the agent transcript. A sec-check Clanker needs its prompt ConfigMap updated from `src/deploy/clanker-producer/prompts/sec-check.md`; the prompt handles no token itself — the producer launcher's `gh` shim authenticates every call, as the other producer prompts already do ([#28668](https://github.com/hivecommons/hive/issues/28668)).
+- The workflow boundary guard now reads its manifest and script from the pull request's base branch instead of its head — pinning the base branch's exact commit immediately after checkout, before any of the pull request's own scripts in the job run, and extracting and judging by that immutable commit so an earlier PR-tree step cannot repoint the local base ref — and a pull request that changes the manifest, the guard script, either of its tests, or a pinned workflow golden file under `src/pkg/workflowmodel/{conformance,hivedefault}/testdata/` waits for an owner's approval on every merge path, so a pull request can no longer change the rules that judge it; every note, cause and dashboard text that names the fence now names all three held file classes, so a pull request held only for a rule file or golden file is no longer told it edits CI workflow files ([#28724](https://github.com/hivecommons/hive/issues/28724)).
+
 ## 2026-12-31 (v6.494.0)
 
 ### Added
