@@ -27,12 +27,13 @@ import (
 // hardcoded org list, so every hive deployment reports the projects it
 // actually watches (the main hive's buzzsaw/crux/quorum/..., the console
 // hive's kubestellar/* repos). For each repo the collector records the latest
-// coverage percentage the repo itself publishes: codecov's public API where
-// the repo uploads there, otherwise the figure the repo's own green CI run
-// states in its job logs. A repo nothing could read reports status "unknown"
-// with the reason — never a guessed number — and renders as "no coverage
-// reporting" (the #28644 badge staleness is one such case, surfaced per repo
-// instead of blanking the whole card).
+// coverage percentage the repo itself publishes: the hive-coverage contract
+// where the repo publishes one to the conventional branch, otherwise codecov's
+// public API where the repo uploads there, otherwise the figure the repo's own
+// green CI run states in its job logs. A repo nothing could read reports
+// status "unknown" with the reason — never a guessed number — and renders as
+// "no coverage reporting" (the #28644 badge staleness is one such case,
+// surfaced per repo instead of blanking the whole card).
 
 const (
 	// perRepoCoverageTargetDefault is the owner's quality floor: coverage
@@ -82,6 +83,17 @@ const (
 	// (no token): repos that upload there (forager) are read from it before
 	// any CI log is walked.
 	perRepoCoverageCodecovAPI = "https://api.codecov.io/api/v2/github/"
+	// perRepoCoverageContractBranch is the conventional branch the reusable
+	// coverage workflow's `publish: true` maintains (#29069): the one known
+	// path the contract is read from, so a repo that adopts it needs no
+	// per-repo configuration on the hive side. A custom `publish-branch` name
+	// is not discoverable by this convention.
+	perRepoCoverageContractBranch = "hive-coverage"
+	// perRepoCoverageContractPath is the contract file's name on that branch.
+	perRepoCoverageContractPath = "hive-coverage.json"
+	// perRepoCoverageContractVersion is the contract version this collector
+	// understands; a document naming another version is treated as absent.
+	perRepoCoverageContractVersion = 1
 	// perRepoCoverageMaxRedirects bounds GetWorkflowJobLogs' redirect walk.
 	perRepoCoverageMaxRedirects = 3
 )
@@ -301,13 +313,17 @@ func perRepoUnknownEntry(reason string) map[string]any {
 	}
 }
 
-// measureRepoCoverage reads one watched repo's latest coverage figure:
-// codecov's public totals first, then the coverage statement in the repo's
-// own latest green CI run. ok=false means nothing could be read this pass.
+// measureRepoCoverage reads one watched repo's latest coverage figure: the
+// hive-coverage contract published to the conventional branch first, then
+// codecov's public totals, then the coverage statement in the repo's own
+// latest green CI run. ok=false means nothing could be read this pass.
 func (mc *MetricsCollector) measureRepoCoverage(ctx context.Context, repo string) (map[string]any, bool) {
 	org, name := perRepoOwnerName(mc, repo)
 	if name == "" {
 		return perRepoUnknownEntry("repo name is empty"), false
+	}
+	if entry, ok := mc.perRepoContractEntry(ctx, org, name); ok {
+		return entry, true
 	}
 	if entry, ok := mc.perRepoCodecovEntry(ctx, org, name); ok {
 		return entry, true
@@ -330,6 +346,97 @@ func perRepoOwnerName(mc *MetricsCollector, repo string) (string, string) {
 		return owner, strings.TrimSpace(repo)
 	}
 	return strings.TrimSpace(owner), strings.TrimSpace(name)
+}
+
+// perRepoContractEntry reads the repo's hive-coverage contract — the first
+// source tried, ahead of the codecov and CI log fallbacks, because it is the
+// figure the repo itself chose to publish (#28675). The file is read from the
+// conventional hive-coverage branch that the reusable workflow's `publish:
+// true` maintains, so an adopting repo needs no per-repo configuration here.
+// A repo that publishes no contract, or one that fails validation, answers
+// 404 or is treated as absent and the caller falls through to the fallbacks —
+// the same rule read_contract() in .github/scripts/hive-coverage.py applies.
+// The primary repo is measured through its badge instead (perRepoPrimaryEntry),
+// so its row and overviewCoverage can never disagree.
+func (mc *MetricsCollector) perRepoContractEntry(ctx context.Context, owner, repo string) (map[string]any, bool) {
+	gh := mc.client()
+	if gh == nil || owner == "" {
+		return nil, false
+	}
+	raw := gh.GoGitHub()
+	if raw == nil {
+		return nil, false
+	}
+	file, _, _, err := raw.Repositories.GetContents(ghpkg.WithRESTCaller(ctx, perRepoCoverageRESTCaller),
+		owner, repo, perRepoCoverageContractPath, &gogithub.RepositoryContentGetOptions{Ref: perRepoCoverageContractBranch})
+	if err != nil || file == nil {
+		return nil, false
+	}
+	text, err := file.GetContent()
+	if err != nil {
+		return nil, false
+	}
+	doc, ok := perRepoContractDocument([]byte(text))
+	if !ok {
+		return nil, false
+	}
+	// The source names the contract and the tool that measured it, so the
+	// dashboard's source tooltip surfaces both: which pipeline answered and
+	// what measured the figure.
+	entry := perRepoMeasuredEntry(*doc.Percent, doc.Measured,
+		fmt.Sprintf("%s from the %s branch (%s)", perRepoCoverageContractPath, perRepoCoverageContractBranch, doc.Tool),
+		fmt.Sprintf("%s basis, published by the repo itself", doc.Basis))
+	return entry, true
+}
+
+// perRepoCoverageContract is the hive-coverage.json document
+// (src/docs/coverage-contract.md): the validated form this collector reads.
+// Measured holds the parsed timestamp; zero when absent. Percent is a pointer
+// so a null or missing field stays distinct from a real 0.0 — both unmarshal
+// to a zero float, which would pass the bounds check as a guessed figure.
+type perRepoCoverageContract struct {
+	Version   float64   `json:"version"`
+	Percent   *float64  `json:"percent"`
+	Basis     string    `json:"basis"`
+	Tool      string    `json:"tool"`
+	Timestamp string    `json:"timestamp"`
+	Measured  time.Time `json:"-"`
+}
+
+// perRepoContractDocument parses and validates one hive-coverage.json
+// document, mirroring read_contract() in .github/scripts/hive-coverage.py:
+// version 1, percent 0..100 and present (null or missing is not 0), a known
+// basis, a non-empty tool, an RFC 3339 timestamp. A document that fails any
+// rule is not a contract — false, the
+// caller treats it as absent — and unknown fields are ignored, like the
+// Python side's tolerance for forward-compatible additions.
+func perRepoContractDocument(data []byte) (perRepoCoverageContract, bool) {
+	var doc perRepoCoverageContract
+	if json.Unmarshal(data, &doc) != nil {
+		return doc, false
+	}
+	if doc.Version != perRepoCoverageContractVersion {
+		return doc, false
+	}
+	// read_contract() rejects a null or missing percent (its isinstance check);
+	// the pointer carries that rejection here instead of a guessed 0.0%.
+	if doc.Percent == nil || *doc.Percent < 0 || *doc.Percent > 100 {
+		return doc, false
+	}
+	switch doc.Basis {
+	case "line", "statement", "branch":
+	default:
+		return doc, false
+	}
+	if strings.TrimSpace(doc.Tool) == "" {
+		return doc, false
+	}
+	measured, err := time.Parse(time.RFC3339, doc.Timestamp)
+	if err != nil {
+		return doc, false
+	}
+	doc.Measured = measured
+	return doc, true
 }
 
 // perRepoCodecovEntry reads codecov's public per-repo totals (no token):
@@ -433,8 +540,9 @@ func (mc *MetricsCollector) perRepoCIEntry(ctx context.Context, owner, repo stri
 	return nil, false
 }
 
-// perRepoCoverageRESTCaller labels the collector's Actions reads in the
-// REST accounting the rate-limit budget reads.
+// perRepoCoverageRESTCaller labels the collector's per-repo GitHub reads —
+// the contract file on the conventional branch and the CI walk's Actions
+// reads — in the REST accounting the rate-limit budget reads.
 const perRepoCoverageRESTCaller = "hive:metrics_per_repo_coverage"
 
 func (mc *MetricsCollector) perRepoRunEntry(ctx context.Context, raw *gogithub.Client, owner, repo string, run *gogithub.WorkflowRun) (map[string]any, bool) {

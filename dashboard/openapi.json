@@ -9152,7 +9152,7 @@
                     },
                     "stages": {
                       "type": "object",
-                      "description": "The stages Working opens into, with a choice or without: a sentence, its source, and for each stage the count, the median and usual time, the oldest item, and whether it is the slowest or holds an old item",
+                      "description": "The stages Working opens into, with a choice or without: a sentence, its source, and for each stage the count, the median and usual time, the usual count, what came and left in the last hour (null when not recorded), the wait for a runner, the oldest item, whether it is the slowest and how many old items it holds; and how old the items in work are",
                       "properties": {
                         "line": {
                           "type": "string"
@@ -9311,7 +9311,7 @@
                     },
                     "stages": {
                       "type": "object",
-                      "description": "The stages Working opens into, with a choice or without: a sentence, its source, and for each stage the count, the median and usual time, the oldest item, and whether it is the slowest or holds an old item",
+                      "description": "The stages Working opens into, with a choice or without: a sentence, its source, and for each stage the count, the median and usual time, the usual count, what came and left in the last hour (null when not recorded), the wait for a runner, the oldest item, whether it is the slowest and how many old items it holds; and how old the items in work are",
                       "properties": {
                         "line": {
                           "type": "string"
