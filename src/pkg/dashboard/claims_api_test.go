@@ -718,7 +718,7 @@ func TestClaims_RelayAssignmentAndAgentClaimExcludeEachOther(t *testing.T) {
 		if task != nil {
 			t.Fatalf("rolled-back assignment left currentTask set: %+v", task)
 		}
-		if keys := hub.leasedIssueKeys("", time.Now()); len(keys) != 0 {
+		if keys := hub.leasedIssueKeys(time.Now()); len(keys) != 0 {
 			t.Fatalf("rolled-back assignment left a lease: %v", keys)
 		}
 		if _, ok := l.Lookup(repo, issue); ok {

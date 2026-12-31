@@ -168,3 +168,32 @@ func TestFlowStagesAnswerIsSteady(t *testing.T) {
 		t.Errorf("no record: %+v", got)
 	}
 }
+
+// What came to a stage and left it in the last hour, and how old the items in
+// work are.
+func TestFlowStagesLastHourAndAge(t *testing.T) {
+	old := FlowLine{At: stageNow.Add(-2 * time.Hour), Kind: FlowLineRead}
+	lines := []FlowLine{old, stay("a", "CI", 90*time.Minute, 10), stay("b", "CI", 30*time.Minute, 10), stay("c", "CI", 5*time.Minute, 90), stay("d", "Claimed", 20*time.Minute, 90)}
+	items := append(at("CI", "x", "y", "z"), at("PR in progress", "d")...)
+	items[0].Opened, items[1].Opened, items[2].Opened = stageNow.Add(-72*time.Hour), stageNow.Add(-time.Hour), stageNow.Add(-2*time.Hour)
+	items = append(items, FlowItem{Key: "held", Stage: "Review", Opened: stageNow.Add(-9000 * time.Hour)})
+	since := map[string]FlowStanding{"x": standing(10), "y": standing(200), "z": {Since: stageNow.Add(-5 * time.Minute)}, "d": standing(20)}
+	v := ViewFlowStages(FlowFilter{}, stageStops, items, since, lines, nil, nil, stageRules, stageNow)
+	if ci := v.Stages[1]; ci.In == nil || *ci.In != 2 || *ci.Out != 2 {
+		t.Errorf("CI in %v out %v, want b and x in, b and c out", ci.In, ci.Out)
+	}
+	if work := v.Stages[0]; *work.In != 0 || *work.Out != 0 {
+		t.Errorf("being worked on in %d out %d: d went on at the same stop", *work.In, *work.Out)
+	}
+	if v.Age == nil || v.Age.Item != "x" || v.Age.Count != 3 || !v.Age.HalfOpened.Equal(stageNow.Add(-2*time.Hour)) {
+		t.Errorf("age %+v, want x, without the held one", v.Age)
+	}
+	if v := ViewFlowStages(FlowFilter{}, stageStops, items, since, lines[2:], nil, nil, stageRules, stageNow); v.Stages[1].In != nil {
+		t.Error("a record younger than an hour does not say what came in it")
+	}
+	// Each old item is counted.
+	since["x"], since["y"] = standing(500), standing(400)
+	if v := ViewFlowStages(FlowFilter{}, stageStops, items, since, nil, usualOf(0, 15, 0), nil, stageRules, stageNow); v.Stages[1].OldItems != 2 {
+		t.Errorf("%d old, want 2", v.Stages[1].OldItems)
+	}
+}

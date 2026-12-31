@@ -70,6 +70,9 @@ type Input struct {
 	// was not running. What was open then was not recorded, so the page says
 	// it is missing instead of showing none.
 	Late bool
+	// OnDemand marks an edition made for a window a reader picked. It is
+	// shown to that reader and never stored.
+	OnDemand bool
 }
 
 // Counts are the figures an edition, a story or a repository states.
@@ -141,6 +144,7 @@ type Edition struct {
 	// GeneratedFrom is how many items the edition was made from.
 	GeneratedFrom int    `json:"generated_from"`
 	Late          bool   `json:"late,omitempty"`
+	OnDemand      bool   `json:"on_demand,omitempty"`
 	Headline      string `json:"headline"`
 	Overview      string `json:"overview"`
 	Counts        Counts `json:"counts"`

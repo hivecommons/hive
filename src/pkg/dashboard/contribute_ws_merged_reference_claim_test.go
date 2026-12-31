@@ -252,9 +252,15 @@ func TestAdmissionSkipLoggedOnce(t *testing.T) {
 
 	// Admitted, then withheld again: a new episode, logged again.
 	claimed = false
-	if msg := pass(); msg == nil || msg.Number != 353 {
+	msg := pass()
+	if msg == nil || msg.Number != 353 {
 		t.Fatalf("with no claim #353 should be offered, got %+v", msg)
 	}
+	// Release that offer the way task_complete/task_failed would (#29086): a
+	// live lease now holds its issue against the asker's own next ask too, and
+	// an issue held in flight is filtered before the claim admission check, so
+	// the final pass would never log the skip it exists to check.
+	hub.revokeLease(identityOf(claimedIssueConn()), msg.TaskID)
 	claimed = true
 	pass()
 	if got := skips(); got != 3 {

@@ -153,7 +153,7 @@ func TestMailInboundForwardsSigned(t *testing.T) {
 		if _, err := strconv.ParseInt(ts, 10, 64); err != nil {
 			t.Fatalf("timestamp %q", ts)
 		}
-		if want := github.WebhookRelaySignature("relay-key-acme", ts, testDeliveryID, body); h.header.Get(github.WebhookRelaySignatureHeader) != want {
+		if want := github.WebhookRelaySignature("relay-key-acme", ts, testDeliveryID, "", body); h.header.Get(github.WebhookRelaySignatureHeader) != want {
 			t.Fatalf("%s: relay signature does not verify with the hive's key", kind)
 		}
 	}
@@ -319,7 +319,7 @@ func TestMailInboundChunked(t *testing.T) {
 		if h.path != wire.SpokeFilesChunkPath || h.header.Get(github.WebhookRelayDeliveryHeader) != want || h.header.Get(wire.HeaderBodyType) != ct || len(h.body) > mailMinChunkBytes {
 			t.Fatalf("piece %d: %s %v %d bytes", i, h.path, h.header, len(h.body))
 		}
-		if sig := github.WebhookRelaySignature("relay-key-acme", h.header.Get(github.WebhookRelayTimestampHeader), want, h.body); h.header.Get(github.WebhookRelaySignatureHeader) != sig {
+		if sig := github.WebhookRelaySignature("relay-key-acme", h.header.Get(github.WebhookRelayTimestampHeader), want, "", h.body); h.header.Get(github.WebhookRelaySignatureHeader) != sig {
 			t.Fatalf("piece %d: signature does not bind its piece id", i)
 		}
 		joined = append(joined, h.body...)

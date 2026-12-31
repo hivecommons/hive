@@ -435,6 +435,9 @@ type KickMessage struct {
 	// reviewerLaneRows are the pull requests an adjudication kick hands the
 	// in-pod adjudicator (RecordReviewerLaneKick).
 	reviewerLaneRows []string
+	// reviewerLaneYourTurnItems are the items that ask a person the same
+	// kick hands it (RecordReviewerLaneKick).
+	reviewerLaneYourTurnItems []ReviewerLaneYourTurnItem
 }
 
 func (s *Scheduler) BuildKickMessages(actionable *github.ActionableResult, agentsDue []string) []KickMessage {
@@ -481,7 +484,17 @@ func (s *Scheduler) BuildKickMessagesWithSkips(actionable *github.ActionableResu
 		targetIssues = s.deferIssuesForCIPressure(agentName, targetKey, targetIssues)
 		targetIssues = s.withoutChurnedIssues(agentName, targetIssues)
 		elideStuffed := s.dropStuffedContext(agentName)
-		msg, idleReason := s.buildAgentMessageFor(agentName, repo, s.kickIncludesRepos(agentName), targetIssues, targetActionable, elideStuffed)
+		// The your-turn offer is read once per kick build and passed in as a
+		// value: the message's list, the hold RecordReviewerLaneKick starts
+		// and the hand-out it counts all come from this one slice, so a board
+		// change between two reads cannot list an item the hold never covers.
+		// The escalated half passes its work list the same way.
+		reviewerLane := s.routesToReviewerLane(agentName)
+		var yourTurnItems []ReviewerLaneYourTurnItem
+		if reviewerLane {
+			yourTurnItems = reviewerLaneYourTurnKickItems()
+		}
+		msg, idleReason := s.buildAgentMessageFor(agentName, repo, s.kickIncludesRepos(agentName), targetIssues, targetActionable, elideStuffed, yourTurnItems)
 		if idleReason != "" {
 			skipped = append(skipped, targetKey+" ("+idleReason+")")
 			// The reviewer lane is dormant or has nothing to adjudicate
@@ -509,7 +522,7 @@ func (s *Scheduler) BuildKickMessagesWithSkips(actionable *github.ActionableResu
 				s.logger.Info("task MCP stuffed context elided", "agent", agentName, "elided_bytes", len(msg))
 			}
 			var laneRows []string
-			if s.routesToReviewerLane(agentName) {
+			if reviewerLane {
 				laneRows = reviewerLaneKickRows()
 			}
 			messages = append(messages, KickMessage{
@@ -519,8 +532,9 @@ func (s *Scheduler) BuildKickMessagesWithSkips(actionable *github.ActionableResu
 				Message:   msg,
 				IssueRefs: issueRefsForAgent(agentName, s.kickIssueRefsFor(agentName, s.withoutBundleHeld(agentName, targetIssues, targetActionable), kickPRView(targetActionable)), s.issueCap()),
 
-				supervisorFaults: faults,
-				reviewerLaneRows: laneRows,
+				supervisorFaults:          faults,
+				reviewerLaneRows:          laneRows,
+				reviewerLaneYourTurnItems: yourTurnItems,
 			})
 		}
 	}
@@ -558,12 +572,18 @@ func (s *Scheduler) BuildAgentMessageFromLastActionable(agentName string) string
 		classified = s.applyRunTriage(sweepCtx, classified)
 		cancelSweep()
 	}
+	var yourTurn []ReviewerLaneYourTurnItem
 	if s.routesToReviewerLane(agentName) {
 		// A kick started by hand is sent as soon as it is built and reports no
-		// delivery here, so its rows are held at once.
+		// delivery here, so its rows are held at once — the items that ask a
+		// person with them, read once for the hold, the hand-out count and
+		// the message's list below, so all three name the same items.
+		yourTurn = reviewerLaneYourTurnKickItems()
 		holdReviewerLaneRows(reviewerLaneKickRows(), time.Now())
+		holdReviewerLaneYourTurn(yourTurn, time.Now())
 	}
-	return s.BuildAgentMessage(agentName, classified, actionable)
+	message, _ := s.buildAgentMessageFor(agentName, "", false, classified, actionable, s.dropStuffedContext(agentName), yourTurn)
+	return message
 }
 
 // buildReposSection is buildReposSectionFor with no agent: the hive-wide list.
@@ -657,7 +677,11 @@ func (s *Scheduler) buildAgentMessage(agentName string, issues []github.Issue, a
 	if len(elideOpt) > 0 {
 		elideStuffed = elideOpt[0]
 	}
-	return s.buildAgentMessageFor(agentName, "", false, issues, actionable, elideStuffed)
+	var yourTurn []ReviewerLaneYourTurnItem
+	if strings.EqualFold(strings.TrimSpace(s.agentRole(agentName)), RoleReviewer) {
+		yourTurn = reviewerLaneYourTurnKickItems()
+	}
+	return s.buildAgentMessageFor(agentName, "", false, issues, actionable, elideStuffed, yourTurn)
 }
 
 // kickIncludesRepos reports whether the agent's kick carries the AUTHORIZED
@@ -683,8 +707,13 @@ func (s *Scheduler) kickIncludesRepos(agentName string) bool {
 // includeRepos whether the AUTHORIZED REPOS block is rendered; both are
 // semi-static and are placed by assembleKick. elideStuffed is the task MCP
 // drop_stuffed_context decision: the work lists render as refs only and the
-// MCP pointer says so.
-func (s *Scheduler) buildAgentMessageFor(agentName, repo string, includeRepos bool, issues []github.Issue, actionable *github.ActionableResult, elideStuffed bool) (message, idleReason string) {
+// MCP pointer says so. reviewerYourTurn is the your-turn offer the caller
+// read once for its whole turn — the reviewer lane always renders exactly
+// that slice and never reads the dashboard's seam again, so the message's
+// list and the hold/hand-out set stay the same items. An empty slice means
+// an empty offer, not "read it again"; a caller that wants the live offer
+// (a one-off build) reads the seam itself before calling.
+func (s *Scheduler) buildAgentMessageFor(agentName, repo string, includeRepos bool, issues []github.Issue, actionable *github.ActionableResult, elideStuffed bool, reviewerYourTurn []ReviewerLaneYourTurnItem) (message, idleReason string) {
 	defer func() {
 		message = s.assembleKick(kickAssembly{
 			agent:        agentName,
@@ -715,7 +744,7 @@ func (s *Scheduler) buildAgentMessageFor(agentName, repo string, includeRepos bo
 	// agent (hivecommons/hive#9477). A kick_template on a reviewer-role
 	// agent shadows the lane.
 	if strings.EqualFold(strings.TrimSpace(s.agentRole(agentName)), RoleReviewer) {
-		return s.buildReviewerLaneMessage(agentName, actionable)
+		return s.buildReviewerLaneMessageFor(agentName, actionable, reviewerYourTurn)
 	}
 	// The hive-doctor role is routed the same way (hivecommons/hive#24939): a
 	// contributor-run doctor, or an operator-added agent carrying the role,

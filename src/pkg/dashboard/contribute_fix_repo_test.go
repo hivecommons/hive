@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/forge"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
@@ -705,6 +706,51 @@ func TestSelectTask_FixRepoTargetObeysRepoGates(t *testing.T) {
 			t.Fatalf("expected the fix target to ride along, got %+v", msg.FixRepo)
 		}
 	})
+}
+
+// TestSelectTask_FixRepoArchivedForkWithholdsIssue is the #28942 review
+// follow-up on #28935: the dispatch check reads the fork of the repository
+// the credential is scoped to — the FIX repository — and caches the archived
+// answer under that key, while the scan's repository-loop skip consults only
+// the issue's own repository. Without the per-issue fix-repository gate the
+// rolled-back hand-out was re-offered and rolled back again up to the retry
+// cap, minting a credential each round; with it the rescan withholds the
+// issue under fork_archived, the idle message names the fork of the fix
+// repository, and a contributor with a writable fork is still offered the
+// work.
+func TestSelectTask_FixRepoArchivedForkWithholdsIssue(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixRepoTestConfig(s)
+	fixRepoIssueStatus(s, "Fix repository: myorg/vexa")
+	auth, asked := recordingAppAuth(t)
+	s.deps.GHAppAuth = auth
+	hub.forkRepoReaderHook = &stubForkReader{repos: map[string]forge.Repo{
+		"walled/vexa": {FullName: "walled/vexa", Archived: true, Parent: "myorg/vexa"},
+	}}
+
+	msg := hub.selectTask(lockScopeConn(hub, "walled", "c-walled"))
+	if msg == nil || msg.Type != "task_unavailable" || msg.Reason != taskUnavailableNoMatchingWork {
+		t.Fatalf("expected no_matching_work, got %+v", msg)
+	}
+	if msg.Filtered[filterForkArchived] != 1 {
+		t.Fatalf("expected one fork_archived count for the fix repository, got %v", msg.Filtered)
+	}
+	for _, want := range []string{"walled/vexa", "myorg/vexa", "archived", "Unarchive"} {
+		if !strings.Contains(msg.Message, want) {
+			t.Errorf("the message must name %q, got %q", want, msg.Message)
+		}
+	}
+	// Exactly one hand-out was attempted: the rollback must not loop on the
+	// same issue up to the retry cap.
+	if len(*asked) != 1 {
+		t.Fatalf("expected exactly one mint before the fork is known archived, got %d", len(*asked))
+	}
+	// A contributor with a writable fork of the fix repository is still
+	// offered the issue.
+	msg = hub.selectTask(lockScopeConn(hub, "other", "c-other"))
+	if msg == nil || msg.Type != "task_assign" || msg.FixRepo != "myorg/vexa" {
+		t.Fatalf("another contributor must still be offered the issue, got %+v", msg)
+	}
 }
 
 // TestFixRepoSkipChangedCapDoesNotReArmNotedItem: at the dedupe cap one

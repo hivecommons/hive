@@ -438,7 +438,7 @@ func (s *Server) reroutePickupLapsed(repoFull string, number int, head, to, by s
 		if slices.ContainsFunc(rec.FixAttempts, func(a stagelabels.FixAttempt) bool {
 			return a.Outcome == "" && a.Head == head && a.SameWorker(to)
 		}) {
-			s.closeFixAttempt(repoFull, number, head, to, fixAttemptNotTaken, "", now)
+			s.closeFixAttempt(repoFull, number, head, to, stagelabels.FixAttemptNotTaken, "", now)
 		}
 		return true
 	}
