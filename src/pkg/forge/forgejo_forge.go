@@ -18,5 +18,10 @@ func newForgejoForge(token string, opts Options) (*forgejoForge, error) {
 
 func (f *forgejoForge) Kind() Kind { return KindForgejo }
 
+// forgejoFacts are the facts the Forgejo adapter reports (facts.go): it
+// shares the Gitea review gate, so approvals are carried by the
+// conventional lgtm/approved labels, not counted by a role.
+var forgejoFacts = []Fact{FactApprovalsByLabel}
+
 var _ Forge = (*forgejoForge)(nil)
 var _ Merger = (*forgejoForge)(nil)

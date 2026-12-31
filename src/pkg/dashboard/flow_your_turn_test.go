@@ -248,3 +248,22 @@ func TestBulkApprovalNeedsTheRecommendation(t *testing.T) {
 		}
 	}
 }
+
+// The sentence, the title of the list and the badge give one number: "4 items
+// wait for you" never stands over an empty list.
+func TestFlowSentenceCountsTheYourTurnList(t *testing.T) {
+	s, _, now := flowPanelServer(t)
+	status := minimalPayload()
+	status.Governor.Mode = "busy"
+	for _, asks := range []int{0, 4} {
+		resp := &StageTrackerResponse{Health: &askpolicy.Health{Moving: 1}, Items: []StageTrackerItem{turnItem(50, false)}}
+		for i := range asks {
+			resp.Items = append(resp.Items, turnItem(i+1, true))
+		}
+		stageTrackerAlignWaiting(resp)
+		got := s.flowControl(resp, status, nil, now)
+		if len(got.YourTurn) != asks || got.Stages.Person != asks || stageTrackerYourTurnCount(resp) != asks {
+			t.Fatalf("%d in the list, %d in the sentence, %d on the badge: want %d in each", len(got.YourTurn), got.Stages.Person, stageTrackerYourTurnCount(resp), asks)
+		}
+	}
+}

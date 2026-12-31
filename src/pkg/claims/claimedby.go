@@ -88,6 +88,25 @@ func ReplicaBase(agent string) string {
 	return s[:i]
 }
 
+// ReservedClaimSuffix reports which reserved claim-label suffix the sanitized
+// form of name collides with, case-insensitively: ClaimedByHuman (the generic
+// human label) or ClaimedByFallback (the unnamed-agent fallback). It returns ""
+// when the sanitized name is free. The sanitize is the same one
+// ClaimedBySuffix applies, so a name that only collides after it (`@human`,
+// `hu man`) is caught here too; config.ValidateAgentName uses that to reject
+// such an agent name outright instead of letting the agent run silently
+// anonymous behind the fallback (hivecommons/hive#29008).
+func ReservedClaimSuffix(name string) string {
+	s := sanitizeClaimedBy(name)
+	if strings.EqualFold(s, ClaimedByHuman) {
+		return ClaimedByHuman
+	}
+	if strings.EqualFold(s, ClaimedByFallback) {
+		return ClaimedByFallback
+	}
+	return ""
+}
+
 // ClaimedBySuffix derives the `hive/claimed-by-` suffix for a holder of the
 // given kind. A hive-agent holder is sanitized to the label-safe alphabet
 // ([A-Za-z0-9_-], a leading `@` dropped) and used as-is; every other kind
@@ -95,7 +114,13 @@ func ReplicaBase(agent string) string {
 // and backend hints are deliberately not inputs: the suffix identifies the
 // accountable party, nothing else. A backend name is treated as no holder:
 // KindAgent falls back to ClaimedByFallback, every other kind yields ""
-// (no label).
+// (no label). A KindAgent holder whose sanitized name IS the generic human
+// or fallback suffix (an agent named "human" or "agent", any case) is also
+// treated as no holder, so no machine claim can wear
+// `hive/claimed-by-human` or pose as the anonymous fallback
+// (hivecommons/hive#29008); the guard mirrors LegacyClaimedByLabel's and
+// lives in ReservedClaimSuffix, the one collision rule the name validation
+// asks as well.
 func ClaimedBySuffix(holder string, kind Kind) string {
 	s := sanitizeClaimedBy(holder)
 	if s == "" || IsBackendName(s) {
@@ -105,6 +130,9 @@ func ClaimedBySuffix(holder string, kind Kind) string {
 		return ""
 	}
 	if kind == KindAgent {
+		if ReservedClaimSuffix(s) != "" {
+			return ClaimedByFallback
+		}
 		return s
 	}
 	return ClaimedByHuman
@@ -117,7 +145,7 @@ func ClaimedBySuffix(holder string, kind Kind) string {
 // login would collide with the generic or fallback suffix.
 func LegacyClaimedByLabel(holder string) string {
 	s := sanitizeClaimedBy(holder)
-	if s == "" || IsBackendName(s) || strings.EqualFold(s, ClaimedByHuman) || strings.EqualFold(s, ClaimedByFallback) {
+	if s == "" || IsBackendName(s) || ReservedClaimSuffix(s) != "" {
 		return ""
 	}
 	return ClaimedByPrefix + s

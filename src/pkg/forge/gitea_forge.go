@@ -105,6 +105,11 @@ func giteaFamilyTokenEnv(kind Kind) string {
 
 func (f *giteaForge) Kind() Kind { return KindGitea }
 
+// giteaFacts are the facts the Gitea adapter reports (facts.go): approvals
+// are carried by the conventional lgtm/approved labels its review gate
+// reads (gitea_review_gate.go), not counted by a role.
+var giteaFacts = []Fact{FactApprovalsByLabel}
+
 // gtRepo is the subset of a Gitea repository we map onto Repo.
 type gtRepo struct {
 	FullName      string `json:"full_name"`

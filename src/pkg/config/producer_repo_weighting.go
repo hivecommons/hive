@@ -75,6 +75,20 @@ func (c ProducerRepoWeightingConfig) Validate() error {
 	return nil
 }
 
+// Clone copies the settings with nothing shared, so a partial update can be
+// decoded over the copy and thrown away when it is refused.
+func (c ProducerRepoWeightingConfig) Clone() ProducerRepoWeightingConfig {
+	if c.HeldWeightPercent != nil {
+		percent := *c.HeldWeightPercent
+		c.HeldWeightPercent = &percent
+	}
+	if c.FullListRoles != nil {
+		roles := slices.Clone(*c.FullListRoles)
+		c.FullListRoles = &roles
+	}
+	return c
+}
+
 // Settings resolves the defaults into the rule's settings.
 func (c ProducerRepoWeightingConfig) Settings() repoweight.Settings {
 	percent := DefaultRepoWeightHeldPercent
