@@ -167,7 +167,7 @@ func (s *Sweeper) QueueApproved(ctx context.Context) []QueueOutcome {
 		// change request below.
 		self, err := api.Self(ctx)
 		if err != nil {
-			s.log().Warn("forgejo queue: token user unknown (if the token is limited to specific repositories, set forgejo.login to the token's own user)", "repo", repo, "error", err)
+			s.logSelfUnknown("forgejo queue", repo, err)
 			continue
 		}
 		if s.isContributorLogin(self) {
