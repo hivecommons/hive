@@ -781,6 +781,111 @@ HIVE_REVIEWER_FARM_REPOS="acme/*" \
   HIVE_REVIEWER_FARM_QUEUE_FILE="$queue_unreviewed" "$FARM" worker 11 --once >"$tmp/w11.log" 2>&1
 if [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]]; then ok "a repo inside an owner wildcard is reviewed"; else bad "a repo inside an owner wildcard was not reviewed"; fi
 
+# ── 5b2. the farm's repository coverage comes from the hive ────────────────
+# hivecommons/hive#28769, the checker half of the merged producer change: the
+# farm's repository filter is resolved from GET /api/contribute/role-repos —
+# the same route bin/scanner-worker.sh reads — every cycle, so a repository
+# the hive manages is covered on the next poll with no worker-side change,
+# and one a pause holds back is skipped while the write-restricting settings
+# are only named. The worker-side HIVE_REVIEWER_FARM_REPOS may only NARROW
+# the hive's answer (a brokered farm's list is the read boundary the broker
+# enforces), and the narrowing is named in the log — reported, not silently
+# honoured. The seam file serves the route; with no file the hive is
+# unreachable (port 1), which is the fallback case.
+repos_agent="$tmp/repos-agent.sh"
+cat >"$repos_agent" <<'STUB'
+#!/bin/bash
+printf '%s' "$1" | grep -oE '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+' | head -1 >>"$INVOCATIONS"
+"$MARK_DELIVERED" "$1"
+STUB
+chmod +x "$repos_agent"
+repos_case() { # $1=queue json file, $2=worker id, $3=extra env assignments
+  : >"$INVOCATIONS"
+  rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+  # shellcheck disable=SC2086
+  env $3 HIVE_REVIEWER_FARM_AGENT_CMD="$repos_agent" \
+    HIVE_REVIEWER_FARM_QUEUE_FILE="$1" "$FARM" worker "$2" --once >"$tmp/w$2.log" 2>&1
+}
+farm_repos_answer="$tmp/farm-role-repos.json"
+cat >"$farm_repos_answer" <<'JSON'
+{"role":"reviewer","repos":["acme/hive","acme/crux"],
+ "restricted":[{"repo":"acme/paused","setting":"paused"}]}
+JSON
+cat >"$tmp/queue-farm-repos.json" <<'JSON'
+{"items":[
+  {"position":1,"repo":"strangers/one","number":9,"head_sha":"h9","reviewed":false},
+  {"position":2,"repo":"acme/paused","number":10,"head_sha":"h10","reviewed":false},
+  {"position":3,"repo":"acme/hive","number":11,"head_sha":"h11","reviewed":false}
+]}
+JSON
+repos_case "$tmp/queue-farm-repos.json" 112 "HIVE_REVIEWER_FARM_ROLE_REPOS_FILE=$farm_repos_answer"
+if [[ "$(cat "$INVOCATIONS")" == "acme/hive#11" ]]; then
+  ok "the farm takes the hive's managed repositories and skips the paused one"
+else
+  bad "the farm's coverage did not follow the hive: took '$(cat "$INVOCATIONS")'"
+fi
+if grep -q 'lane repositories from the hive: acme/hive,acme/crux' "$tmp/w112.log" \
+   && grep -q 'acme/paused (paused)' "$tmp/w112.log"; then
+  ok "the farm's lane resolution logs the hive's list and the paused repository"
+else
+  bad "the farm's resolution log lines are missing: $(grep -iE 'repositor|restrict' "$tmp/w112.log" | head -3)"
+fi
+
+cat >"$tmp/queue-farm-narrow.json" <<'JSON'
+{"items":[
+  {"position":1,"repo":"acme/hive","number":12,"head_sha":"h12","reviewed":false},
+  {"position":2,"repo":"acme/crux","number":13,"head_sha":"h13","reviewed":false}
+]}
+JSON
+repos_case "$tmp/queue-farm-narrow.json" 113 "HIVE_REVIEWER_FARM_ROLE_REPOS_FILE=$farm_repos_answer HIVE_REVIEWER_FARM_REPOS=acme/crux"
+if [[ "$(cat "$INVOCATIONS")" == "acme/crux#13" ]]; then
+  ok "a worker-side list narrows the farm's hive coverage to the repositories it names"
+else
+  bad "the narrowed farm took '$(cat "$INVOCATIONS")', want acme/crux#13"
+fi
+if grep -q 'HIVE_REVIEWER_FARM_REPOS narrows' "$tmp/w113.log" \
+   && grep -q 'skipping managed repositories: acme/hive' "$tmp/w113.log"; then
+  ok "the farm's narrowing is reported, not silently honoured"
+else
+  bad "the farm's narrowing is not reported: $(grep -i 'narrows' "$tmp/w113.log" | head -2)"
+fi
+
+printf '{"role":"reviewer","repos":[]}\n' >"$farm_repos_answer"
+cat >"$tmp/queue-farm-empty.json" <<'JSON'
+{"items":[
+  {"position":1,"repo":"acme/hive","number":14,"head_sha":"h14","reviewed":false}
+]}
+JSON
+repos_case "$tmp/queue-farm-empty.json" 114 "HIVE_REVIEWER_FARM_ROLE_REPOS_FILE=$farm_repos_answer"
+if [[ ! -s "$INVOCATIONS" ]] && ! "$CLAIM" list | grep -q 'acme_hive_14'; then
+  ok "an authoritative empty hive list takes no farm item"
+else
+  bad "the empty hive list still took '$(cat "$INVOCATIONS")'"
+fi
+if grep -q 'the hive serves no repository for reviewer: no lane item is taken' "$tmp/w114.log"; then
+  ok "the farm's authoritative empty answer is logged"
+else
+  bad "the farm's empty answer is not reported: $(grep -i 'serves no repository' "$tmp/w114.log" | head -2)"
+fi
+
+cat >"$tmp/queue-farm-fallback.json" <<'JSON'
+{"items":[
+  {"position":1,"repo":"acme/hive","number":15,"head_sha":"h15","reviewed":false},
+  {"position":2,"repo":"strangers/two","number":16,"head_sha":"h16","reviewed":false}
+]}
+JSON
+repos_case "$tmp/queue-farm-fallback.json" 115 "HIVE_REVIEWER_FARM_REPOS=acme/hive"
+if [[ "$(cat "$INVOCATIONS")" == "acme/hive#15" ]]; then
+  ok "an unreachable hive falls back to the farm's worker-side list"
+else
+  bad "the farm's fallback did not use the worker-side list: took '$(cat "$INVOCATIONS")'"
+fi
+if grep -q 'lane repository list unavailable from the hive (http 000); keeping the worker-side list: acme/hive' "$tmp/w115.log"; then
+  ok "the farm's fallback says so in the log"
+else
+  bad "the farm's fallback is not reported: $(grep -i 'repositor' "$tmp/w115.log" | head -2)"
+fi
+
 # ── 5c. the lane source knobs: allowlist, denylist, preference ─────────────
 # The scanner lane lists issue work beside pull requests that need finishing.
 # The scanner cases run against a stub hive that grants every role-work claim,
