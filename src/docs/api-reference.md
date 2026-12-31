@@ -822,6 +822,7 @@ ref `#N` in the same repository or `owner/repo#N`), `unblocks` (transitive count
 never an edge), `action` (`merge`, `release-hold`, `rebase`, `rerun` or `approve`), `action_ref`, `root_cause` and `blocker` (the root cause it collapses under);
 `repos[].yourTurn` has `issues`, `prs` (your turn, `CLOSE` excluded), `root_issues`, `root_prs`, `root_cause_count`, `order[]` (`{kind,repo,number}` by unblocks then age), `groups[]` (`{blocker,blocker_title,dependents[]}`) and `main_red` (`{check,since,fix,fix_your_turn}`);
 the top-level `yourTurn` sums the counts; `api_budget_pacing` `{enabled, active, factor, effective_interval_s, burn_per_min, reason}` is the API budget pacing state (`governor.api_budget_pacing`), and `evalIntervalS` is the loop interval after pacing;
+`governor.producerMaxIssues` / `governor.producerMaxIssuesByRole` publish the hive's per-turn producer issue cap (`governor.producer_max_issues` with its per-role overrides, [#28748](https://github.com/hivecommons/hive/issues/28748)), both omitted while the hive states no number — the worker autoscaler reads them to leave `HIVE_PRODUCER_MAX_ISSUES` alone while the hive owns the cap, and `GET /api/contribute/producer-allowed` carries the same number to each turn.
 `clankerAgents[]` are the live Clanker role instances and `clankerTaskAgents[]` the live task-driven sessions (connections with no role), the same rows `GET /api/clankers/roster` serves as `agents` and `task_agents`, also carried by the fast agent-status frame
 
 

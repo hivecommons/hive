@@ -159,7 +159,8 @@ Longer descriptions of the routes above, one sentence per line so branches that 
 
 ### GET /api/contribute/producer-allowed
 
-Producer-turn check for a one-shot Clanker producer (`bin/producer-entrypoint.sh`): `?role=<role>` answers `{role, allowed, refusal, exemption, reason, github_username, queue_effect, drain, mode, cadence, next_allowed_at, turn_id, peek}`.
+Producer-turn check for a one-shot Clanker producer (`bin/producer-entrypoint.sh`): `?role=<role>` answers `{role, allowed, refusal, exemption, reason, github_username, queue_effect, producer_max_issues, drain, mode, cadence, next_allowed_at, turn_id, peek}`.
+`producer_max_issues` is the hive's per-turn issue cap for the role (`governor.producer_max_issues` with its per-role override, [#28748](https://github.com/hivecommons/hive/issues/28748)): the worker files under the lower of it and its own `HIVE_PRODUCER_MAX_ISSUES`, and an absent field means the hive states no number.
 It re-applies the `role-trust` gate (`refusal:"agent_role_not_permitted"`, or `"identity_unknown"`), then [Drain mode](../agent-configuration.md#drain-mode-producer-hold): while it is engaged and not past its deadline, a turn of a role whose queue effect is `produces` is refused with `refusal:"producer_drain"`, and a turn of a role that resolves or gates work (`dedupe`, `adjudicator`) is allowed.
 The decision is the role's class, not the launcher.
 A role on `governor.drain_exempt_roles` (`brainstorm` by default) is never refused: during Drain mode it answers `allowed:true` with `exemption:"drain_exempt"`.
