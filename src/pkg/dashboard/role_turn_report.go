@@ -119,10 +119,10 @@ func (s *Server) handleContributeRoleTurn(w http.ResponseWriter, r *http.Request
 			status = status[:roleTurnMaxStatusLen]
 		}
 		s.roleTurns().noteDetail(role, turnID, detail)
-		s.noteProducerVisits(role, username, turnID, detail, now)
 		rec, recorded := s.roleTurns().reportFinished(role, turnID, status, clampRoleTurnIssues(req.IssuesFiled), clampRoleTurnIssues(req.IssuesVerified), now)
 		resp.OK, resp.Recorded = true, recorded
 		if recorded {
+			s.noteProducerVisits(role, username, rec.TurnID, detail, now)
 			resp.Turn = roleTurnViewOf(rec)
 		} else {
 			resp.Reason = "turn " + turnID + " is not the current turn of role " + role + ": nothing was changed"
