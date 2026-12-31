@@ -1,6 +1,6 @@
 # The hive-coverage contract
 
-Any repository a hive manages can report test coverage to that hive's quality report by publishing one small file, `hive-coverage.json`. The contract is meant to let the quality-report collector read this file instead of parsing each repository's CI logs, so the report keeps working when a workflow changes and works for any hive deployment. What ships today is the file format, the builder and the reusable workflow; the collector and dashboard wiring arrive later (see [Collector side](#collector-side)).
+Any repository a hive manages can report test coverage to that hive's quality report by publishing one small file, `hive-coverage.json`. The contract is meant to let the quality-report collector read this file instead of parsing each repository's CI logs, so the report keeps working when a workflow changes and works for any hive deployment. What ships today is the file format, the builder and the reusable workflow; the collector-side read arrives later (see [Collector side](#collector-side)).
 
 ## The file
 
@@ -22,7 +22,7 @@ Any repository a hive manages can report test coverage to that hive's quality re
 | `tool` | Name of the native tool that measured it. Intended for the dashboard to show as the source once it reads the contract. |
 | `timestamp` | RFC 3339 time of the measurement. The collector will use it for freshness. |
 
-Once the collector is wired in, a repository that does not publish the file will show as having no coverage reporting, and a file that fails validation will be treated as absent. `read_contract()` already implements that validation.
+Once the collector is wired in, a published file is the first source it reads, ahead of the codecov and CI log fallbacks, and a file that fails validation will be treated as absent. `read_contract()` already implements that validation.
 
 ## Publishing it
 
@@ -51,4 +51,4 @@ Override the command with the `command` input when a repository needs a differen
 
 ## Collector side
 
-`hive-coverage.py` also holds `read_contract()`, which returns the validated document or `None`. The quality-report collector should call it for each repository in the hive's managed-repos list and fall back to log-parsing where no contract is published. Wiring it into the per-repo report lands with the per-repo coverage dashboard change.
+`hive-coverage.py` also holds `read_contract()`, which returns the validated document or `None`. The quality-report collector should call it for each repository in the hive's managed-repos list and fall back to log-parsing where no contract is published. The per-repo coverage dashboard (#28738) shipped the fallback half of that order — codecov totals, then CI job-log parsing — and does not read the contract yet: a published contract lives on whatever branch each repository picked for `publish-branch` when adopting the workflow, and the hive has no way to discover that name, so the read needs a knob or convention naming the branch before it can be wired in. Until it lands, a repository publishing the contract gets no benefit from the dashboard; `read_contract()` and the validation above are ready for the collector the moment that choice is made.

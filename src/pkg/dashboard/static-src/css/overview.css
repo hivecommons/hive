@@ -282,9 +282,10 @@
        .overview-settings-grid / .overview-kpi / .overview-kpi-coverage /
        .overview-coverage-bar styles. The section's own two declarations —
        its spacing and the tiles' honest default cursor (they are not
-       buttons, unlike the KPI row) — do not live here: the served shell is
-       capped at 1 MiB by TestDashboardScriptRealIndexShellBudget (#23619)
-       and had no bytes left for them, so renderOverviewPerRepoCoverage in
-       js/overview.js mounts them once from the externalized main script
-       (the same move the usage gauges made in #28604). This comment is
-       authoring only: the generator strips it from the shell. */
+       buttons, unlike the KPI row) — live here; they once rode the
+       externalized main script while the served shell was flush against
+       its 1 MiB budget (#23619), but the bytes were freed and they moved
+       back in. This comment is authoring only: the generator strips it
+       from the shell. */
+    .overview-perrepo { margin-top: var(--sp-4); }
+    .overview-perrepo .overview-kpi { cursor: default; }

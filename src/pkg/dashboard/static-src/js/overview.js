@@ -834,8 +834,8 @@
     // last-measured date so staleness is visible. A repo nothing could read
     // shows "no coverage reporting" — never a fake number.
 
-    function perRepoCoverageRows(info) {
-      const rows = info || window._lastStatus?.perRepoCoverage;
+    function perRepoCoverageRows() {
+      const rows = window._lastStatus?.perRepoCoverage;
       if (!rows || typeof rows !== 'object' || Array.isArray(rows)) return [];
       return Object.keys(rows).map(repo => {
         const row = rows[repo] || {};
@@ -901,28 +901,13 @@
     }
 
     // The section's two declarations — its spacing, and the honest cursor
-    // that says the tiles are not buttons — are mounted here rather than
-    // served in the page shell: TestDashboardScriptRealIndexShellBudget
-    // caps the shell at 1 MiB (#23619) and the base branch's own CSS had
-    // left no bytes under it, so they ride the externalized main script
-    // and are injected once, the way section-boot.js mounts its styles
-    // (#28604 moved the usage gauges' markup for the same reason). A node
-    // harness runs this renderer with no document; the guard keeps the
-    // pure render testable there.
-    function perRepoCoverageStyles() {
-      if (typeof document === 'undefined') return;
-      if (!document.getElementById('overview-perrepo-style')) {
-        const style = document.createElement('style');
-        style.id = 'overview-perrepo-style';
-        style.textContent = '.overview-perrepo { margin-top: var(--sp-4); } .overview-perrepo .overview-kpi { cursor: default; }';
-        document.head.appendChild(style);
-      }
-    }
-
+    // that says the tiles are not buttons — live in css/overview.css
+    // (.overview-perrepo): they once rode this script while the served
+    // shell was flush against its 1 MiB budget (#23619), but the bytes
+    // were freed and they moved back into the stylesheet.
     function renderOverviewPerRepoCoverage() {
       const rows = perRepoCoverageRows();
       if (!rows.length) return '';
-      perRepoCoverageStyles();
       const measured = rows.filter(r => r.coverage != null).length;
       // The floor is configurable (HIVE_PER_REPO_COVERAGE_TARGET); every row
       // carries the same target, so the subtitle renders it rather than a
