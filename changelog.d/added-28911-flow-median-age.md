@@ -1,0 +1,1 @@
+- The Flow panel compares the median age of work in Open, Working and each stage with its own 30-day history, so you can see when items have been waiting longer than usual ([#28911](https://github.com/hivecommons/hive/issues/28911)).

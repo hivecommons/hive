@@ -224,7 +224,8 @@ func flowFilterItems(s *Server, now time.Time) ([]autobalance.FlowItem, bool) {
 	s.stageTrackerCacheMu.Lock()
 	rows := s.stageTrackerCache.items
 	s.stageTrackerCacheMu.Unlock()
-	return flowRecordItems(&StageTrackerResponse{Items: rows, Workflows: stageTrackerWorkflows(s.deps.Config, s.workflowProfileLookup(), s.mergedRepoQualifier())}), true
+	items := flowRecordItems(&StageTrackerResponse{Items: rows, Workflows: stageTrackerWorkflows(s.deps.Config, s.workflowProfileLookup(), s.mergedRepoQualifier())})
+	return flowMarkReported(items, rows, now), true
 }
 
 func flowFilterChoices(items []autobalance.FlowItem) flowFilterOptions {
@@ -305,12 +306,13 @@ var flowMonitorStops = []autobalance.FlowStop{
 	{Label: "Being worked on", Stages: []string{simpleStageClaimed, simpleStagePR}},
 	{Label: flowStopCI, Stages: []string{simpleStageCI}},
 	{Label: flowStopReview, Stages: []string{simpleStageReview}},
-	{Label: "Merging", Stages: []string{simpleStageMerge}},
+	{Label: flowStopMerging, Stages: []string{simpleStageMerge}},
 }
 
 const (
-	flowStopCI     = "CI"
-	flowStopReview = "Review"
+	flowStopCI      = "CI"
+	flowStopReview  = "Review"
+	flowStopMerging = "Merging"
 
 	// flowUsualEvery is how long the usual times stand: 30 days of record move
 	// slowly, and reading them takes a while.
@@ -439,10 +441,34 @@ func flowStageView(s *Server, f autobalance.FlowFilter, items []autobalance.Flow
 	})
 	v := autobalance.ViewFlowStages(f, stops, items, s.flow.record.Standing(), s.flow.record.Lines(now.Add(-flowStageSpan)), long.usual, flowGivenTimes(s, f), rules, now)
 	v.UsualFrom = long.from
+	if s.flow.record.Silent(now) {
+		for i := range v.Stages {
+			v.Stages[i].In, v.Stages[i].Out = nil, nil
+		}
+	}
+	if v.Age != nil {
+		age := long.figures.Age.Current(now)
+		v.Age.Usual = &age
+	}
 	for i := range v.Stages {
-		if u := long.figures.Stops[i].At(now); u.Value != nil {
-			u.Series = nil
-			v.Stages[i].UsualCount = &u
+		st := &v.Stages[i]
+		if u := long.figures.Stops[i].Current(now); u.Value != nil {
+			st.UsualCount = &u
+		}
+		if st.Age != nil {
+			age := long.figures.StopAges[i].Current(now)
+			st.Age.Usual = &age
+		}
+		if st.StandingCount > 0 {
+			standing := long.figures.Standing[i].Current(now)
+			st.UsualStanding = &standing
+		}
+	}
+	if w := flowRunnerWait(s, now); w != nil && (f.Repo == "" || strings.EqualFold(f.Repo, w.Repo)) {
+		for i := range v.Stages {
+			if v.Stages[i].Label == flowStopCI {
+				v.Stages[i].RunnerWait = w
+			}
 		}
 	}
 	u := long.figures
@@ -459,14 +485,15 @@ func flowGivenTimes(s *Server, f autobalance.FlowFilter) map[string]autobalance.
 	if f.Repo == "" || f != (autobalance.FlowFilter{Repo: f.Repo}) {
 		return nil
 	}
-	measured := readBuzzsawStages(s.buzzsaw.last())
-	if !strings.EqualFold(measured.repo, f.Repo) {
+	panel, readAt := s.buzzsaw.last()
+	measured := readBuzzsawStages(panel, readAt)
+	if flowBuzzsawStale(readAt, time.Now()) || !strings.EqualFold(measured.repo, f.Repo) {
 		return nil
 	}
 	out := map[string]autobalance.FlowTime{}
 	for label, st := range map[string]*repoweight.Stage{flowStopCI: measured.checks, flowStopReview: measured.review} {
 		if st != nil {
-			out[label] = autobalance.FlowTime{Minutes: st.Minutes, Samples: st.Samples, WindowHours: int(st.Window.Hours() + 0.5), Record: st.Record + "'s records of " + f.Repo}
+			out[label] = autobalance.FlowTime{Minutes: st.Minutes, Samples: st.Samples, WindowHours: flowHours(st), Record: st.Record + "'s records of " + f.Repo}
 		}
 	}
 	return out

@@ -154,3 +154,20 @@ func (c *Client) PostClaimNote(ctx context.Context, repo string, number int, bod
 	_, err := c.PostNoteOrFold(ctx, repo, number, prstatus.KeyClaim, body)
 	return err
 }
+
+// sameHeadFindingsSection renders, for the status comment, the accepted
+// perspectives' findings of a review the watcher did not post because a
+// stricter verdict on the head stands (sameHeadAcceptedFindingsBody).
+func sameHeadFindingsSection(agent, body string) string {
+	return fmt.Sprintf("**Review findings** from `%s` (folded here because a stricter verdict on this head stands):\n\n%s", strings.TrimSpace(agent), strings.TrimSpace(body))
+}
+
+// reviewFindingsSection renders a perspective's findings for the status
+// comment: who found them, then the body as written.
+func reviewFindingsSection(req ReviewRequest) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "**Review findings** from `%s`", strings.TrimSpace(req.Agent))
+	b.WriteString(" (folded here because this head already carries its hive review):\n\n")
+	b.WriteString(NeutralizeSlashCommands(foldInlineComments(strings.TrimSpace(req.Body), req.Comments)))
+	return b.String()
+}

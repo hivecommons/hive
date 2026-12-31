@@ -235,7 +235,11 @@ func TestUserSessionForbiddenCoversEveryKnownCredentialVar(t *testing.T) {
 	var all []string
 	all = append(all, inheritedCredentialEnvVars...)
 	all = append(all, githubTokenEnvVars...)
-	all = append(all, "DASHBOARD_AUTH_TOKEN", "HIVE_DASHBOARD_TOKEN", "HIVE_TERMINAL_KEY", "HIVE_HUB_SECRET", "HIVE_HEARTBEAT_KEY", "HIVE_TTYD_CREDENTIAL", "HIVE_TTYD_ATTACH_KEY")
+	// The root module's secret env-var names come from the checked-in
+	// registry rather than a second hand copy of the strip list, so this
+	// test cannot drift in lockstep with the production list it checks
+	// (hivecommons/hive#29169).
+	all = append(all, secretEnvContractNames(t)...)
 	for _, name := range all {
 		if !sessionEnvForbidden(name) {
 			t.Errorf("%s is not forbidden in sessions", name)

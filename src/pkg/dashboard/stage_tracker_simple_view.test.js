@@ -117,7 +117,7 @@ test('a pill that asks comes with something to press, or not at all', () => {
   const html = row(app, { stage: 'Review', fact: 'passed', needs_decision: true, approve: 'decide:approve', send_back: true, why: 'The reviewer wants your sign-off.', why_full: '@owner should confirm the choice' });
   assert.equal(pills(html).length, 1);
   assert.match(html, /title="@owner should confirm the choice">You: decide</);
-  assert.match(html, /<p class="ham-simple-why" title="@owner should confirm the choice">Why you: The reviewer wants your sign-off\.<\/p>/);
+  assert.match(html, /<p class="ham-simple-why ham-simple-why-you" title="@owner should confirm the choice">Why you: The reviewer wants your sign-off\.<\/p>/);
   assert.deepEqual([...html.matchAll(/data-ham-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => [m[1], m[2]]), [['decide:approve', 'Approve and merge'], ['decide:delegate', 'Let hive decide']]);
   assert.deepEqual(lit(html), ['Review · passed']);
   for (const [marker, word] of [['hold', 'On hold'], ['blocked', 'Blocked']]) {
@@ -356,7 +356,10 @@ test('a queued row that carries the one rule\'s answer says what stands before i
   assert.equal(words('', Object.assign({}, soaking, train)), 'Soaking · 4m left');
   assert.equal(words(slot, train), 'Merge queue · 2nd');
   // A soak that is over says the place again.
-  assert.equal(words('', Object.assign({ }, train, { stage: 95 })), 'Merge queue · 2nd');
+  assert.equal(words('', Object.assign({ }, train, { stage: 95, merge_gate: { state: 'soaking', soak_over: true } })), 'Merge queue · 2nd');
+  // A soak whose time left the hive does not know is still a soak
+  // (hivecommons/hive#28611).
+  assert.equal(words('', Object.assign({ }, train, { stage: 95 })), 'Soaking');
 });
 
 // The live report: the first member was drawn under its issue, which has no

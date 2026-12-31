@@ -1230,6 +1230,38 @@ session agent sat `dirty` with nobody kicked to fix it. Now:
   worker holds it, it reads **Rebasing · attempt n/2** with the working cue; the episode
   clears as soon as the PR is no longer conflicting. The row payload carries
   `rebase: {attempt, max, exhausted, head, text}`.
+- **`dirty` with only derived-file conflicts (mechanical merge, no agent):**
+  before a conflict is handed to a fixer at all, the hive tries to resolve it
+  itself (hivecommons/hive#28957). For a PR the conflict bucket dispatches —
+  the hive's own, adopted, a trusted author's or operator-requested — whose
+  head branch is in the same repository (never a fork's, never a dependency
+  bot's), it merges the base tip into the head through the repository's own
+  `.github/scripts/derived-conflict-merge.sh` (the resolver step,
+  hivecommons/hive#29021), which resolves only conflicts with a known
+  deterministic step — the generated dashboard index, number-only API
+  reference citations, the line-break docs pages — and declines anything
+  else, leaving the tree untouched. The script and the Go generator it calls
+  run from a trusted checkout of the base tip, never from the PR's tree, in
+  a step whose environment carries no git credential and has every
+  token-shaped variable stripped; only the fetch and the push run with the
+  credential, and the push is a fast-forward of the head the classification
+  saw, so a branch that moved in the meantime is rejected by git itself. The
+  merge commit is authored and signed off under the App bot's noreply
+  address where one is linked (else the lane's own address), so it is
+  self-signed for DCO and read as hive-authored, which keeps a person's
+  change request standing across it. A resolved conflict lists no fix row:
+  the pushed head is classified fresh next pass and the required checks run
+  on it as for any push; an approving verdict is carried onto it only when
+  GitHub reports back exactly the merge the hive produced (see
+  [Delta re-review](../review-swarm.md#delta-re-review-reviewdelta_rereview-reviewdelta_trivial_lines-reviewdelta_max_age)).
+  The attempt is bounded once per head — the persistent ledger at
+  `/data/derived-conflict-merges.json` settles a decline for its head and
+  retries an error after an hour — and once per pass, so a pass never stalls
+  behind a queue of merges. A repository whose base branch carries no
+  resolver script is declined after one REST read and dispatches exactly as
+  before. The bare mirrors the step fetches into live under
+  `/data/derived-conflict-mirror`, one per repository, incremental after the
+  first fetch.
 - **Approve on a PR that is behind or conflicting** no longer promises that
   "the merge queue takes it from here" (the gate skips `conflicting` for
   good). The approval is recorded, the rebase episode opens in your name

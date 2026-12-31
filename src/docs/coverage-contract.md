@@ -1,6 +1,6 @@
 # The hive-coverage contract
 
-Any repository a hive manages can report test coverage to that hive's quality report by publishing one small file, `hive-coverage.json`. The contract is meant to let the quality-report collector read this file instead of parsing each repository's CI logs, so the report keeps working when a workflow changes and works for any hive deployment. What ships today is the file format, the builder and the reusable workflow; the collector-side read arrives later (see [Collector side](#collector-side)).
+Any repository a hive manages can report test coverage to that hive's quality report by publishing one small file, `hive-coverage.json`. The contract lets the quality-report collector read this file instead of parsing each repository's CI logs, so the report keeps working when a workflow changes and works for any hive deployment. The file format, the builder, the reusable workflow and the collector-side read are all shipped.
 
 ## The file
 
@@ -19,10 +19,10 @@ Any repository a hive manages can report test coverage to that hive's quality re
 | `version` | Always `1`. |
 | `percent` | Number from 0 to 100. |
 | `basis` | `line`, `statement` or `branch`: what `percent` counts. |
-| `tool` | Name of the native tool that measured it. Intended for the dashboard to show as the source once it reads the contract. |
-| `timestamp` | RFC 3339 time of the measurement. The collector will use it for freshness. |
+| `tool` | Name of the native tool that measured it. The dashboard shows it beside the contract in the row's source. |
+| `timestamp` | RFC 3339 time of the measurement. The collector uses it for freshness. |
 
-Once the collector is wired in, a published file is the first source it reads, ahead of the codecov and CI log fallbacks, and a file that fails validation will be treated as absent. `read_contract()` already implements that validation.
+A published file is the first source the collector reads, ahead of the codecov and CI log fallbacks, and a file that fails validation is treated as absent.
 
 ## Publishing it
 
@@ -50,8 +50,8 @@ The workflow runs the ecosystem's native tool, converts the result with [`hive-c
 
 Override the command with the `command` input when a repository needs a different invocation. An override must still write the report path in the table above (the table's commands are abbreviated; for example `vitest run --coverage` needs the lcov reporter writing `hive-cov/lcov.info`), or the job fails with a message naming the report it could not find. A repository that already produces a report can instead run `python3 hive-coverage.py build --format lcov --input lcov.info --tool mytool --out hive-coverage.json`, and check any file with `hive-coverage.py validate`.
 
-The per-repo coverage dashboard (#28738) itself ships the fallback half of that order — codecov totals, then CI job-log parsing — and does not read the contract yet; wiring `read_contract()` against the conventional branch's published files is the follow-up it leaves. Until the read lands, a repository is read only through those fallbacks, whatever branch it published to.
+The per-repo coverage dashboard (#28738) ships the fallback half of that order — codecov totals, then CI job-log parsing — and the contract read ahead of both lands with the collector wiring below.
 
 ## Collector side
 
-`hive-coverage.py` also holds `read_contract()`, which returns the validated document or `None`. The quality-report collector should call it for each repository in the hive's managed-repos list — reading `hive-coverage.json` from the conventional `hive-coverage` branch that `publish: true` maintains — and fall back to log-parsing where no contract is published. Wiring it into the per-repo report is the follow-up #28738 deliberately leaves open; it does not land with that change.
+The quality-report collector (`src/pkg/dashboard/per_repo_coverage.go`) reads the contract for each repository in the hive's managed-repos list: `hive-coverage.json` from the conventional `hive-coverage` branch that `publish: true` maintains, tried first, with codecov totals and then CI job-log parsing as the fallbacks for repositories that publish no contract. The validation is the Go twin of `read_contract()` in `hive-coverage.py` — version 1, `percent` from 0 to 100, a known `basis`, a non-empty `tool`, an RFC 3339 `timestamp`; a file that fails any rule is treated as absent, and unknown fields are tolerated so the contract can grow. The row's source names the contract and the tool that measured it (`hive-coverage.json from the hive-coverage branch (go test -cover)`), and `timestamp` drives the last-measured date and staleness. A repository that publishes to a custom `publish-branch` is not read through the contract — the convention is the only discoverable path — so it is measured by the fallbacks. The primary repo keeps its badge measurement, so its per-repo row and the Overview's coverage tile can never disagree.

@@ -74,6 +74,13 @@ type RedRun struct {
 	// TrackingIssue is the open `[shared-ci] <check> failing across
 	// <owner/repo>` issue for this check, 0 when none is open.
 	TrackingIssue int
+	// Suspect is the pull request that merged SHA to the branch — the
+	// likely cause of the red (hivecommons/hive#28743) — and SuspectURL its
+	// page. 0 when the commit is unknown, no merged pull request carried it,
+	// or the forge's record of the commit could not be read: the cause is
+	// then left out rather than guessed.
+	Suspect    int
+	SuspectURL string
 	// Paths are the files the failing run's annotations point at (the
 	// failing tests), used for file-overlap fixes-main detection.
 	Paths []string
@@ -114,7 +121,12 @@ type Fact struct {
 	RunURL string    `json:"run_url,omitempty"`
 	// SettledSHA is the commit the check's red result settled at (see
 	// RedRun.SHA), which may be older than the branch tip.
-	SettledSHA    string `json:"settled_sha,omitempty"`
+	SettledSHA string `json:"settled_sha,omitempty"`
+	// Suspect is the pull request that merged SettledSHA to the branch, the
+	// likely cause of the red (hivecommons/hive#28743); 0 and "" when
+	// unknown (see RedRun.Suspect).
+	Suspect       int    `json:"suspect,omitempty"`
+	SuspectURL    string `json:"suspect_url,omitempty"`
 	TrackingIssue int    `json:"tracking_issue,omitempty"`
 	// Paths are the failing run's annotated files (see RedRun.Paths).
 	Paths []string `json:"paths,omitempty"`
@@ -499,9 +511,32 @@ func (t *Tracker) Active(repo string, threshold time.Duration, now time.Time) *F
 	key := repoKey(repo)
 	t.mu.RLock()
 	defer t.mu.RUnlock()
+	return t.fact(repo, key, threshold, now)
+}
+
+// Current returns repo's red-main fact as the last observation read it, with
+// no threshold: the longest-red required check, however recently it turned
+// red. nil when main is green. The breaker's own consumers keep Active; this
+// is the reading a base that has just turned red already has, so the Flow
+// panel can name the likely cause at once (hivecommons/hive#28743).
+func (t *Tracker) Current(repo string) *Fact {
+	if t == nil {
+		return nil
+	}
+	key := repoKey(repo)
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.fact(repo, key, 0, time.Time{})
+}
+
+// fact returns the longest-red required check that has been red for MORE
+// than threshold — any age when threshold is zero, so now is then unread —
+// or nil when every tracked check is younger or none is. The caller holds
+// mu.
+func (t *Tracker) fact(repo, key string, threshold time.Duration, now time.Time) *Fact {
 	var best *Fact
 	for check, e := range t.repos[key] {
-		if now.Sub(e.since) <= threshold {
+		if threshold > 0 && now.Sub(e.since) <= threshold {
 			continue
 		}
 		if best != nil && (best.Since.Before(e.since) || (best.Since.Equal(e.since) && best.Check < check)) {
@@ -514,6 +549,8 @@ func (t *Tracker) Active(repo string, threshold time.Duration, now time.Time) *F
 			Since:         e.since,
 			RunURL:        e.run.URL,
 			SettledSHA:    e.run.SHA,
+			Suspect:       e.run.Suspect,
+			SuspectURL:    e.run.SuspectURL,
 			TrackingIssue: e.run.TrackingIssue,
 			Paths:         append([]string(nil), e.run.Paths...),
 		}
