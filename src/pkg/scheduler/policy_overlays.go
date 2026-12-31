@@ -636,9 +636,22 @@ func formatRedPRFixDataWithTopics(data []byte, agent string, signals []github.CI
 		}
 		if len(pr.FailingChecks) > 0 {
 			b.WriteString(fmt.Sprintf("    failing: %s\n", strings.Join(pr.FailingChecks, ", ")))
-			if check := github.MessageRewriteCheck(pr.FailingChecks); check != "" && pr.AppAuthored && !pr.PersonAuthored && !pr.Adopted {
-				// The hive's own branch (hivecommons/hive#28004).
-				b.WriteString("    sign-off: " + github.AICreditRepairNote(check, "origin", pr.BaseRef) + "\n")
+			if check := github.MessageRewriteCheck(pr.FailingChecks); check != "" {
+				if pr.AppAuthored && !pr.PersonAuthored && !pr.Adopted {
+					// The hive's own branch (hivecommons/hive#28004).
+					b.WriteString("    sign-off: " + github.AICreditRepairNote(check, "origin", pr.BaseRef) + "\n")
+				} else {
+					// Somebody else's branch: whoever may rewrite its commits
+					// owns the repair, and the row names that person instead
+					// of reading as CI work (hivecommons/hive#29016). No
+					// command is handed out — the rewrite is not this lane's
+					// to run on a branch that is not its own.
+					who := "the branch's owner"
+					if a := strings.TrimSpace(pr.Author); a != "" {
+						who = "@" + a
+					}
+					b.WriteString("    sign-off: " + github.AICreditFailure(check) + " a commit credits an AI tool and no new commit can clear it. Only " + who + " may rewrite this branch's commits — push nothing for it.\n")
+				}
 			}
 		}
 		if excerpt := strings.TrimSpace(pr.Excerpt); excerpt != "" {

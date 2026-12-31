@@ -311,7 +311,8 @@ func TestFormatPRList_AnnotatesBusyBranches(t *testing.T) {
 }
 
 // A hive PR red on the sign-off check carries its repair; a person's does not
-// (hivecommons/hive#28004).
+// (hivecommons/hive#28004), and its row names the one who may rewrite the
+// commits instead (hivecommons/hive#29016).
 func TestRedPRFixSectionCarriesCreditRepairForHivePRsOnly(t *testing.T) {
 	orig := ciFailingPath
 	ciFailingPath = filepath.Join(t.TempDir(), "ci-failing.json")
@@ -335,8 +336,14 @@ func TestRedPRFixSectionCarriesCreditRepairForHivePRsOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := newScheduler()
-		if out := s.redPRFixSection("scanner"); !strings.Contains(out, "#7 ") || strings.Contains(out, command) != tc.want {
+		out := s.redPRFixSection("scanner")
+		if !strings.Contains(out, "#7 ") || strings.Contains(out, command) != tc.want {
 			t.Errorf("%s: repair present must be %v:\n%s", tc.name, tc.want, out)
+		}
+		if tc.name == "person's PR, sign-off check" {
+			if !strings.Contains(out, "Only @clubanderson may rewrite this branch's commits") || !strings.Contains(out, "push nothing for it") {
+				t.Errorf("the person's row must name who may rewrite the commits:\n%s", out)
+			}
 		}
 	}
 }
