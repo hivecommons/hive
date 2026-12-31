@@ -235,6 +235,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.DeferredModifiers = slices.DeleteFunc(it.DeferredModifiers, notTriage)
 		}
 		stageTrackerApplyMergeTrain(it)
+		stageTrackerApplyRecordedDuplicate(it, rec, hasRec)
 		it.Caption, it.Actor = stageTrackerCaption(stage, it.Reason, it.Author, it.Kind, it.Mirrored, rec, hasRec, it.LinkedPR, it.Head)
 		if hasRec && it.Kind == "pr" && rec.Abandoned() {
 			// The idle clock's flag: same stage, same recorded reason; the
@@ -362,6 +363,10 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		// is fixing it, and the caption must not claim so.
 		if stage == stagelabels.Fixing && it.Kind == "pr" && stageTrackerBotAuthor(it.Author, it.AuthorKind) {
 			it.Caption, it.Actor = stageTrackerBotFixingCaption(*it), StageActorBot
+		}
+		if c := stageTrackerDuplicateCaption(it); c != "" {
+			// Last, so no push or CI wording hides what the row waits for.
+			it.Caption, it.Actor = c, StageActorHuman
 		}
 		it.History = stageTrackerHistory(rec)
 		// The reason's stall countdown: how many times this head has

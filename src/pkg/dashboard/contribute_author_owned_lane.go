@@ -299,6 +299,13 @@ func openTrainHoldDetail(train int) string {
 // reworkLaneVerdictOf is authorOwnedReworkLaneVerdict before the open train
 // pull request's hold.
 func (s *Server) reworkLaneVerdictOf(it StageTrackerItem, role string, presence func(string) (automerge.ContributorPresence, bool), claims *clankerLaneClaimStore) authorOwnedLaneVerdict {
+	if it.heldDuplicateOf() > 0 {
+		// Not rework: no push lifts the hold (hivecommons/hive#29023). The
+		// check reads the merge gate, which survives the tracker payload's
+		// JSON round-trip the claim-time re-check decodes; the unexported
+		// duplicateHeldBy does not.
+		return authorOwnedLaneVerdict{skip: true}
+	}
 	if s.simpleWorkflow() {
 		return s.simpleReworkLaneVerdict(it, claims)
 	}
@@ -379,6 +386,11 @@ func stageTrackerReworkHoldDetail(it StageTrackerItem, hold string) string {
 // role, with the role-agnostic settlement test) so the caption cannot promise
 // a pickup a claim would refuse (hivecommons/hive#25844 review).
 func (s *Server) stageTrackerPoolOffered(it StageTrackerItem) bool {
+	if it.heldDuplicateOf() > 0 {
+		// No claim grants a pickup: the row waits for its winner
+		// (hivecommons/hive#29023).
+		return false
+	}
 	if _, carried := s.stackCarriedHold(it.Repo, it.Number, it.Head); carried {
 		return false
 	}

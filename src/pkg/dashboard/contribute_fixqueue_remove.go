@@ -23,6 +23,9 @@ const (
 	// fixRemoveCarried: the PR is carried by an open stack PR, whose own
 	// CI is the one to fix (hivecommons/hive#22615).
 	fixRemoveCarried = "carried-in-stack"
+	// fixRemoveDuplicate: the PR is held as a duplicate of another, and no
+	// push lifts that (hivecommons/hive#29023).
+	fixRemoveDuplicate = "held-as-duplicate"
 	// fixRemoveRelayGaveUp: the relay failed the fix fixTaskMaxAttempts times.
 	fixRemoveRelayGaveUp = "relay-gave-up"
 	// fixRemoveRerouteCancelled: an operator's reroute lapsed or moved on.

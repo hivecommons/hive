@@ -30,6 +30,9 @@ src/scripts/check-suid-contract.sh   @clubanderson @hanthor @Danathar
 .github/scripts/test-gosec-high-gate.py                  @clubanderson @hanthor @Danathar
 .github/scripts/test-gosec-high-gate-trusted-tree.py     @clubanderson @hanthor @Danathar
 
+# Pins every src/scripts file; edits to a script must show up in an owned file.
+.github/scripts/trusted-scripts.pin      @clubanderson @hanthor @Danathar
+
 # Kubernetes deployment, RBAC, and secret manifests
 src/deploy/**                        @clubanderson @hanthor @Danathar
 

@@ -52,7 +52,6 @@ bin/kick-outcome-tracker.sh SC2034 3
 bin/lib/contributor-agent-env.sh SC2148 1
 bin/lib/knowledge-export.sh SC2034 1
 bin/lib/lane-claims.sh SC2034 7
-bin/reviewer-farm.sh SC2034 1
 bin/reviewer-farm.sh SC2155 2
 bin/reviewer-farm.test.sh SC2034 5
 bin/reviewer-farm.test.sh SC2206 1

@@ -10,8 +10,10 @@ name: Coverage report (hive-coverage contract)
 #
 # It runs the ecosystem's native coverage tool, converts the result to the
 # hive-coverage.json contract (src/docs/coverage-contract.md) and uploads it as
-# the `hive-coverage` artifact. With `publish-branch` set it also force-pushes
-# the file to that branch, a stable path the quality-report collector can read.
+# the `hive-coverage` artifact. With `publish: true` it also force-pushes the
+# file to the conventional `hive-coverage` branch, the stable path the
+# quality-report collector reads; `publish-branch` names a different branch
+# when a repository needs one.
 
 on:
   workflow_call:
@@ -35,8 +37,12 @@ on:
         description: 'Override the default coverage command; it must write the ecosystem report path'
         type: string
         default: ''
+      publish:
+        description: 'Also publish hive-coverage.json to the conventional `hive-coverage` branch, the branch the quality-report collector reads (the publish job needs contents: write)'
+        type: boolean
+        default: false
       publish-branch:
-        description: 'If set, also publish hive-coverage.json to this branch (the publish job needs contents: write; it refuses the default branch, release lines, protected branches and open change request heads)'
+        description: 'Also publish hive-coverage.json to this branch instead of the conventional `hive-coverage` branch (the publish job needs contents: write; it refuses the default branch, release lines, protected branches and open change request heads)'
         type: string
         default: ''
 
@@ -99,7 +105,10 @@ jobs:
 
   publish:
     # Separate job: contents: write never reaches the caller's command above.
-    if: inputs.publish-branch != ''
+    # `publish` targets the conventional `hive-coverage` branch so the
+    # collector can find the contract without per-repo configuration; an
+    # explicit `publish-branch` overrides that name.
+    if: inputs.publish || inputs.publish-branch != ''
     needs: coverage
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -123,7 +132,7 @@ jobs:
           path: ${{ runner.temp }}/hive-coverage
       - name: Publish to branch
         env:
-          BRANCH: ${{ inputs.publish-branch }}
+          BRANCH: ${{ inputs.publish-branch || 'hive-coverage' }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
