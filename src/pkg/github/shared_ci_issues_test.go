@@ -790,7 +790,8 @@ func TestRenderSharedCIIssueBodyNamesTheBaseRunOnlyWhenRead(t *testing.T) {
 	}
 	read := sig
 	read.BaseRedRunRead = true
-	if body := RenderSharedCIIssueBody(read); !strings.Contains(body, "red on the base branch") || !strings.Contains(body, "is red too") {
+	body := RenderSharedCIIssueBody(read)
+	if !strings.Contains(body, "red on the base branch") || !strings.Contains(body, "is red too") {
 		t.Fatalf("body must name the red base run it read:\n%s", body)
 	}
 	if span, bad := bodyPlaceholder(body); bad {

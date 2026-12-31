@@ -111,7 +111,8 @@ func TestEnrichBaseBranchRed(t *testing.T) {
 	}
 	c.enrichBaseBranchRed(context.Background(), prs)
 
-	if want := []string{"docker (hive)", "overlayfs-exec-guard"}; !reflect.DeepEqual(prs[0].BaseRedChecks, want) || !prs[0].AllFailuresBaseRed() {
+	want := []string{"docker (hive)", "overlayfs-exec-guard"}
+	if !reflect.DeepEqual(prs[0].BaseRedChecks, want) || !prs[0].AllFailuresBaseRed() {
 		t.Fatalf("CSS-only PR red on the base's checks: BaseRedChecks=%v want %v", prs[0].BaseRedChecks, want)
 	}
 	// The tip rule read the base's runs, so a tracker may call the base red
