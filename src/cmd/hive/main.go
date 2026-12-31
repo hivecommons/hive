@@ -1240,11 +1240,7 @@ func (b *boot) wireBootClosures() {
 			MergeLaneTrustsAuthor: mergeLaneTrustsAuthorFunc(b.cfg, b.currentGitHubClient),
 			// The Flow panel's hourly summary, when the owner asks for it in
 			// Settings → Notifications (hivecommons/hive#28750).
-			FlowSummaryNotify: func(title, message string) {
-				if b.notifier != nil {
-					b.notifier.Send(title, message, notify.PriorityLow)
-				}
-			},
+			FlowSummaryNotify: b.flowSummaryNotify(),
 			WorkflowStore:     wfstore.Open(wfstore.Root(b.cfg.Data.WorkflowsDir)),
 			SkinLibrary:       skinlib.Open(skinlib.Root(b.cfg.Data.SkinsDir)),
 			WorkflowRepoFiles: workflowRepoFiles(func() *github.Client { return b.ghClient }),
@@ -8946,22 +8942,6 @@ func agentReasoningEffort(cfg *config.Config, agentName string) string {
 		return ""
 	}
 	return strings.TrimSpace(cfg.Agents[agentName].ReasoningEffort)
-}
-
-func resolveWatsonxGateway(cfg *config.Config) *config.GatewayConfig {
-	return inference.ResolveWatsonxGateway(&cfg.Governor.AgentRuntimeGovernorConfig)
-}
-
-func resolveGatewayAuth(gw *config.GatewayConfig, agentName, backend string, logger *slog.Logger) (string, map[string]string) {
-	return inference.ResolveGatewayAuth(gw, agentName, backend, logger)
-}
-
-func superviseLocalLiteLLM(ctx context.Context, logger *slog.Logger) {
-	inference.SuperviseLocalLiteLLM(ctx, logger)
-}
-
-func litellmLocalProxyURL() string {
-	return inference.LocalLiteLLMProxyURL()
 }
 
 func envOrDefault(key, fallback string) string {

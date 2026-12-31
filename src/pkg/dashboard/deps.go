@@ -615,13 +615,6 @@ type Dependencies struct {
 	settingsWrite *settingsWriteRuntime
 }
 
-// WebhookPatchOutcome is what a targeted webhook patch did, for the
-// delivery response and the log line.
-type WebhookPatchOutcome struct {
-	Applied bool   `json:"applied"`
-	Detail  string `json:"detail,omitempty"`
-}
-
 // EvalLoopStatus is the governor loop's pacing block served by /api/status:
 // Mode is "webhook" while healthy GitHub webhooks stretch the base tick to
 // governor.eval_interval_webhook_s and "poll" otherwise; LastWakeReason and
