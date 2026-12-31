@@ -35700,6 +35700,119 @@
         }
       }
     },
+    "/api/experience/tier": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Get the view level the signed-in account chose",
+        "description": "Returns the signed-in account's own experience tier (#28959): the view level the dashboard is shown at. `tier` is `beginner`, `intermediate`, `advanced` or empty when the account never chose one; `account` is false on a hive without sign-in, where there is nobody to keep the choice for and it stays in the browser. Presentation only: the tier changes visibility and defaults, never a permission. Private, not cached (`Cache-Control: private, no-store`).",
+        "responses": {
+          "200": {
+            "description": "The account's saved tier, or the no-account shape",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "account",
+                    "tier"
+                  ],
+                  "properties": {
+                    "account": {
+                      "type": "boolean",
+                      "description": "False on a hive without sign-in"
+                    },
+                    "tier": {
+                      "type": "string",
+                      "enum": [
+                        "beginner",
+                        "intermediate",
+                        "advanced",
+                        ""
+                      ],
+                      "description": "Empty when the account never chose one"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Saved view level cannot be read right now"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Set the signed-in account's view level",
+        "description": "Saves the signed-in account's own experience tier (#28959) to `/data/dashboard-view-levels.json` and returns it. It is presentation only and never changes a permission, so a read-only viewer may set theirs too. On a hive without sign-in there is no account to keep the choice for and the browser's cache is used instead.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tier"
+                ],
+                "properties": {
+                  "tier": {
+                    "type": "string",
+                    "enum": [
+                      "beginner",
+                      "intermediate",
+                      "advanced"
+                    ],
+                    "description": "The view level to save for the account"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The saved tier",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "account",
+                    "tier"
+                  ],
+                  "properties": {
+                    "account": {
+                      "type": "boolean"
+                    },
+                    "tier": {
+                      "type": "string",
+                      "enum": [
+                        "beginner",
+                        "intermediate",
+                        "advanced"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid JSON body or a tier other than beginner, intermediate or advanced"
+          },
+          "401": {
+            "description": "Sign-in required"
+          },
+          "500": {
+            "description": "Could not save the view level"
+          }
+        }
+      }
+    },
     "/api/openrouter/connect/start": {
       "get": {
         "tags": [

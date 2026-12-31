@@ -631,7 +631,7 @@
     .oc-nav-expandable { display: block; }
     .oc-nav-row { display: flex; align-items: center; gap: var(--sp-1); }
     .oc-nav-row > .oc-nav-item { flex: 1 1 auto; min-width: 0; }
-    .oc-nav-row:has(> .oc-nav-disclosure) { gap: var(--oc-nav-item-gap); padding-left: var(--sp-4); }
+    .oc-nav-row:has(> .oc-nav-disclosure) { gap: var(--oc-nav-item-gap); padding-left: calc(var(--oc-nav-item-pad-x) + var(--oc-nav-grip-w) - var(--sp-7)); }
     .oc-nav-row:has(> .oc-nav-disclosure) > .oc-nav-item { padding-left: var(--sp-0); }
     .oc-nav-disclosure {
       flex: none; width: calc(var(--sp-7) + var(--sp-4)); height: var(--sp-7);
@@ -658,6 +658,9 @@
     .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item.xp-nav-hidden),
     .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item[data-role-hidden="true"]),
     .oc-nav-expandable:has(> .oc-nav-row > .oc-nav-item.dashboard-section-hidden) { display: none; }
+    .oc-nav-view { min-height: 2.75rem; padding: var(--sp-4) 14px var(--sp-0); font-size: var(--fs-xs); line-height: 1.4; color: var(--muted); }
+    .oc-nav-view-action { padding: var(--sp-0); border: 0; background: none; color: var(--blue); font: inherit; text-decoration: underline; cursor: pointer; }
+    .oc-nav-view-action:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
     .oc-nav-child {
       display: flex; align-items: center; gap: var(--sp-3);
       width: calc(100% - 16px); margin: 1px 8px;
@@ -8596,6 +8599,12 @@ html.xp-tier-intermediate [data-ux-tier="advanced"] {
   display: none !important;
 }
 
+html .oc-nav-row > .oc-nav-disclosure.xp-control-hidden,
+html.xp-tier-beginner .oc-nav-row > .oc-nav-disclosure {
+  display: inline-flex !important;
+  visibility: hidden;
+}
+
 [id="oc-xp-tier"][hidden] {
   display: none !important;
 }
@@ -10836,6 +10845,32 @@ var hivePrefs = (function() {
   root.setAttribute('data-xp-level', String(level));
   root.setAttribute('data-xp-tier', last.tier);
 })();
+// ── The left menu before the first paint ────────────────────────────
+// The style that held the menu at the end of the last visit is stored with
+// the visit — js/nav-menu.js computes it — so this script only puts it back
+// before the page is painted and nothing moves when the answers arrive
+// (hivecommons/hive#28959). A browser without a last visit keeps the menu
+// hidden until the answers are in, or this long a wait has passed.
+var NAV_MENU_LAST_KEY = 'hive.dashboard.menuLast';
+var NAV_MENU_LAST_VERSION = 2;
+var NAV_MENU_WAIT_MS = 4000;
+// True while a browser without a last visit waits to draw the menu.
+var _navMenuWaiting = false;
+(function() {
+  var raw = hivePrefs.get(NAV_MENU_LAST_KEY, null);
+  // The record is checked, not trusted: its style comes back as a style
+  // sheet on the next visit.
+  var held = !!(raw && typeof raw === 'object' && raw.v === NAV_MENU_LAST_VERSION &&
+    typeof raw.css === 'string' && /^[-#.,()[\]"='a-z0-9{}:; !]*$/i.test(raw.css));
+  _navMenuWaiting = !held;
+  var css = held ? raw.css : '#oc-sidebar .oc-nav-group{visibility:hidden;}';
+  if (!css) return;
+  var el = document.createElement('style');
+  el.id = 'nav-menu-held';
+  el.textContent = css;
+  document.head.appendChild(el);
+  if (_navMenuWaiting) setTimeout(function() { if (_navMenuWaiting) { _navMenuWaiting = false; el.textContent = ''; } }, NAV_MENU_WAIT_MS);
+})();
 // ── One section at a time: boot ─────────────────────────────────────
 // The dashboard shows one section on screen at a time (hivecommons/hive#27995)
 // unless the viewer chose the long page in this browser. This part runs before the sections are parsed, so the first paint
@@ -11927,6 +11962,12 @@ function sectionSizeMigrateLegacy() {
         <div class="oc-logo-title">HIVE</div>
         <div class="oc-logo-sub">GATEWAY DASHBOARD</div>
       </div>
+    </div>
+    <!-- Which view the menu shows (js/nav-menu.js); its height is kept free so
+         the menu does not move when the text arrives. -->
+    <div class="oc-nav-view" id="oc-nav-view" role="status">
+      <span id="oc-nav-view-text"></span>
+      <button type="button" class="oc-nav-view-action" id="oc-nav-view-action" data-ux-tier="beginner" hidden></button>
     </div>
     <div class="oc-nav-group" id="dashboard-section-nav-group">
       <div class="oc-nav-label">Dashboard</div>
@@ -79682,6 +79723,7 @@ function burnAreaChart() {
       // A role the server will refuse is never asked: the one request that
       // could leak is not made.
       if (customersRoleKnown() && !customersViewerAllowed()) { customersApplyVisibility(); return; }
+      let answered = false;
       try {
         const r = await fetch('/api/customers');
         const data = await r.json().catch(() => ({}));
@@ -79690,11 +79732,15 @@ function burnAreaChart() {
           _customersData = data;
           _customersError = '';
           window._customersEnabled = data.enabled === true;
+          answered = true;
         }
       } catch (e) {
         if (!_customersData) _customersError = 'Customers are unreachable right now; retrying.';
       }
       customersApplyVisibility();
+      if (typeof navMenuAnswered !== 'function') { renderCustomers(); return; }
+      if (answered) navMenuAnswered('customers');
+      else if (!_customersData) navMenuRequestFailed('customers', fetchCustomers);
       renderCustomers();
     }
 
@@ -79708,7 +79754,12 @@ function burnAreaChart() {
     }
     function customersOnRoleReady() {
       customersApplyVisibility();
-      if (customersRoleDenied()) { customersRevealDeniedPanel(); return; }
+      if (customersRoleDenied()) {
+        // A role that could not be read says nothing about the entry yet.
+        if (!window._hiveRoleFailed && typeof navMenuAnswered === 'function') navMenuAnswered('customers');
+        customersRevealDeniedPanel();
+        return;
+      }
       customersStartPolling();
     }
     (window._hiveRoleListeners = window._hiveRoleListeners || []).push(customersOnRoleReady);
@@ -84126,6 +84177,18 @@ function burnAreaChart() {
     // the same key before the first paint).
     var EXPERIENCE_LAST_KEY = 'hive.dashboard.experienceLast';
     var EXPERIENCE_LAST_VERSION = 1;
+    var EXPERIENCE_TIER_URL = '/api/experience/tier';
+    // The view level the account chose, as the hive keeps it: '' when it never
+    // chose one, null while the hive has not said. It counts before the copy in
+    // this browser, which is only a cache (hivecommons/hive#28959).
+    var _experienceAccountTier = null;
+    // False on a hive without sign-in: the choice then stays in the browser.
+    var _experienceHasAccount = false;
+    var _experienceTierSaves = Promise.resolve();
+    var _experienceTierSaving = '';
+    var _experienceTierPicks = 0;
+    // Set when a save gave up; it is made again when the page is looked at again.
+    var _experienceTierSaveFailed = false;
     var _experienceMatrix = null;
     var _experienceLoadPromise = null;
     var _experienceLastStatus = null;
@@ -84166,6 +84229,7 @@ function burnAreaChart() {
       return hiveExperienceClampLevel((status && status.acmmLevel) || (window._lastStatus && window._lastStatus.acmmLevel) || 0);
     }
     function hiveExperiencePersistedTier(hiveID) {
+      if (_experienceTierSaving || _experienceAccountTier) return _experienceTierSaving || _experienceAccountTier;
       return hiveExperienceNormalizeTier(hiveExperienceStorageGet(hiveExperienceKey('experience.tier', hiveID)));
     }
     function hiveExperienceTierLabel(tier, level) {
@@ -84203,9 +84267,65 @@ function burnAreaChart() {
         .then(function (matrix) {
           _experienceLoadPromise = null;
           if (matrix && _experienceLastStatus) hiveApplyExperienceLayer(_experienceLastStatus);
+          hiveExperienceTellMenu('layers', !!matrix, hiveExperienceLoadMatrix);
           return matrix;
         });
       return _experienceLoadPromise;
+    }
+    // Tells the left menu (js/nav-menu.js) whether a request it waits for was
+    // answered, and how to ask again when it was not.
+    function hiveExperienceTellMenu(source, answered, again) {
+      if (typeof navMenuAnswered !== 'function') return;
+      if (answered) navMenuAnswered(source); else navMenuRequestFailed(source, again);
+    }
+    // The account's own choice. It is read again when the page comes back into
+    // view, so a choice made in another browser shows up here too.
+    async function hiveExperienceLoadAccountTier() {
+      var answer = null, picks = _experienceTierPicks;
+      try {
+        var r = await fetch(EXPERIENCE_TIER_URL, { credentials: 'same-origin', cache: 'no-store' });
+        answer = r.ok ? await r.json() : null;
+      } catch (e) { answer = null; }
+      if (!answer || typeof answer.account !== 'boolean') { hiveExperienceTellMenu('view', false, hiveExperienceLoadAccountTier); return; }
+      _experienceHasAccount = answer.account;
+      // A choice made since this was asked is newer than the answer.
+      if (picks === _experienceTierPicks) _experienceAccountTier = answer.tier ? hiveExperienceNormalizeTier(answer.tier) : '';
+      if (_experienceLastStatus || window._lastStatus) hiveApplyExperienceLayer(_experienceLastStatus);
+      hiveExperienceTellMenu('view', true);
+    }
+    // Once the hive is known: the browser's copy follows the account, and a
+    // choice this browser made before the hive kept them is taken over.
+    // Beginner is what a browser without a choice shows, so it is not one.
+    function hiveExperienceSyncTier(hiveID) {
+      if (!_experienceHasAccount || _experienceTierSaving || _experienceAccountTier === null) return;
+      var key = hiveExperienceKey('experience.tier', hiveID), unsaved = hiveExperienceKey('experience.tierUnsaved', hiveID);
+      var local = hiveExperienceStorageGet(key);
+      if (hiveExperienceStorageGet(unsaved) === '1' || (!_experienceAccountTier && local && hiveExperienceTierRank(local) > 0)) {
+        hiveExperienceSaveTier(hiveExperienceNormalizeTier(local), hiveID);
+      } else if (_experienceAccountTier && local !== _experienceAccountTier) hiveExperienceStorageSet(key, _experienceAccountTier);
+    }
+    // Saves run one after the other, so the last choice is the one that stays.
+    function hiveExperienceSaveTier(tier, hiveID) {
+      var unsaved = hiveExperienceKey('experience.tierUnsaved', hiveID);
+      hiveExperienceStorageSet(unsaved, '1');
+      _experienceTierSaving = tier;
+      _experienceTierSaveFailed = false;
+      _experienceTierPicks++;
+      _experienceTierSaves = _experienceTierSaves.then(async function () {
+        if (_experienceTierSaving !== tier) return; // a later choice replaced it
+        try {
+          await hiveSaveWithRetry(EXPERIENCE_TIER_URL, { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tier: tier }) });
+          if (_experienceTierSaving !== tier) return;
+          _experienceAccountTier = tier;
+          hiveExperienceStorageSet(unsaved, '0');
+          _experienceTierSaving = '';
+        } catch (e) {
+          if (_experienceTierSaving !== tier) return;
+          _experienceTierSaveFailed = true;
+          if (typeof showToast === 'function') showToast('Your view is kept in this browser only for now: ' + e.message, 'error');
+        }
+      });
+      return _experienceTierSaves;
     }
     function hiveExperienceSectionVisible(layer, sectionID) {
       if (!layer || !Array.isArray(layer.visibleSections)) return true;
@@ -84416,7 +84536,7 @@ function burnAreaChart() {
       var level = now.level;
       var hiveID = now.hiveID;
       var tier = now.tier;
-      if (now.known) hiveExperienceRemember(hiveID, level, tier);
+      if (now.known) { hiveExperienceRemember(hiveID, level, tier); hiveExperienceSyncTier(hiveID); }
       var layer = hiveExperienceResolve(level, tier);
       hiveExperienceApplyClasses(level, tier);
       hiveExperienceApplySections(layer, level);
@@ -84432,12 +84552,22 @@ function burnAreaChart() {
         }
       }
       if (!layer) hiveExperienceLoadMatrix();
+      if (typeof navMenuSync === 'function') navMenuSync();
       return layer;
+    }
+    // The first-run pass sets where a new browser starts. It is not a choice:
+    // one the account made stands, and nothing is saved with the account.
+    function hiveExperienceStartTier(tier, status) {
+      if (_experienceAccountTier || _experienceTierSaving) return;
+      hiveExperienceStorageSet(hiveExperienceKey('experience.tier', hiveExperienceHiveID(status)), hiveExperienceNormalizeTier(tier));
+      hiveApplyExperienceLayer(status);
     }
     function hiveExperienceSetTier(tier, status) {
       var normalized = hiveExperienceNormalizeTier(tier);
       var hiveID = hiveExperienceHiveID(status || _experienceLastStatus);
       hiveExperienceStorageSet(hiveExperienceKey('experience.tier', hiveID), normalized);
+      if (_experienceHasAccount) hiveExperienceSaveTier(normalized, hiveID);
+      else hiveExperienceStorageSet(hiveExperienceKey('experience.tierUnsaved', hiveID), '1');
       if (status) _experienceLastStatus = status;
       hiveApplyExperienceLayer(_experienceLastStatus);
       return normalized;
@@ -84479,10 +84609,183 @@ function burnAreaChart() {
     document.addEventListener('keydown', hiveExperienceTierKeydown);
     document.addEventListener('DOMContentLoaded', function () {
       hiveExperienceLoadMatrix();
+      hiveExperienceLoadAccountTier();
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) return;
+      if (_experienceTierSaveFailed) hiveExperienceSaveTier(_experienceTierSaving, hiveExperienceHiveID(null));
+      else if (!_experienceTierSaving) hiveExperienceLoadAccountTier();
     });
     // The tier class this page starts from is applied before any markup is
     // parsed, beside the skins pre-paint step (js/experience-boot.js); the
     // first status frame re-resolves it here together with the level.
+    // ── What the left menu shows, and why ───────────────────────────────
+    // One line at the top of the left menu names the view it shows and how
+    // many sections that view hides, with a button that shows them all. When a
+    // request the menu depends on fails, the same line says so and the request
+    // is made again until it is answered (hivecommons/hive#28959).
+    const NAV_MENU_RETRY_MS = [3000, 6000, 15000, 30000, 60000];
+    // The requests the menu waits for.
+    const NAV_MENU_SOURCES = ['view', 'layers', 'role', 'sessions', 'customers'];
+    // The entries the menu draws itself when their own request is still out.
+    const NAV_MENU_OWN = { 'sessions-section': 'sessions', 'customers-section': 'customers' };
+    const NAV_MENU_STYLE_ID = 'nav-menu-held';
+    const _navMenuAnswered = new Set();
+    // The requests that failed: source -> the function that asks again.
+    const _navMenuFailed = new Map();
+    // The last visit's menu, parsed once taken over from the body-top script.
+    let _navMenuLast = null;
+    let _navMenuRetryTimer = 0;
+    let _navMenuRetries = 0;
+
+    // A request the menu depends on was answered.
+    function navMenuAnswered(source) {
+      _navMenuAnswered.add(source);
+      _navMenuFailed.delete(source);
+      if (!_navMenuFailed.size) { _navMenuRetries = 0; clearTimeout(_navMenuRetryTimer); _navMenuRetryTimer = 0; }
+      navMenuSync();
+    }
+    // It was not. again() makes the same request once more.
+    function navMenuRequestFailed(source, again) {
+      _navMenuFailed.set(source, again);
+      navMenuRetryLater();
+      navMenuSync();
+    }
+    function navMenuRetryLater() {
+      if (_navMenuRetryTimer || !_navMenuFailed.size) return;
+      _navMenuRetryTimer = setTimeout(navMenuRetry, NAV_MENU_RETRY_MS[Math.min(_navMenuRetries, NAV_MENU_RETRY_MS.length - 1)]);
+      _navMenuRetries++;
+    }
+    // An entry kept from the last visit whose own answer is still out.
+    function navMenuWaitsFor(page) { return !!NAV_MENU_OWN[page] && !_navMenuAnswered.has(NAV_MENU_OWN[page]); }
+    function navMenuRetry() {
+      clearTimeout(_navMenuRetryTimer);
+      _navMenuRetryTimer = 0;
+      return Promise.all(Array.from(_navMenuFailed.values()).map(function(again) {
+        return Promise.resolve().then(again).catch(err => console.error('menu request failed', err));
+      })).then(navMenuRetryLater);
+    }
+
+    // Pure: how many menu entries the view hides that the full view shows.
+    // entries: { id, off } for each entry, off when it is away for another
+    // reason (a feature, a role, the viewer hid it).
+    function navMenuHiddenCount(entries, layer, full, shownAnyway) {
+      if (!layer || !full) return 0;
+      const has = (l, id) => (l.visibleSections || []).indexOf(id) >= 0;
+      return entries.filter(e => !e.off && has(full, e.id) && !has(layer, e.id) && !shownAnyway(e.id)).length;
+    }
+    // Pure: what the line says: { text, action, label }.
+    function navMenuLineState(failed, view, hidden) {
+      if (failed) return { text: 'Part of the menu could not be loaded.', action: 'navMenuRetry', label: 'Retry' };
+      if (!view) return { text: '', action: '', label: '' };
+      if (!hidden) return { text: view + ' view', action: '', label: '' };
+      return { text: view + ' view: ' + hidden + (hidden === 1 ? ' section hidden.' : ' sections hidden.'), action: 'navMenuShowAll', label: 'Show all' };
+    }
+    function navMenuShowAll() { hiveExperienceSetTierFromControl('advanced'); }
+
+    function navMenuEntries() {
+      return Array.from(document.querySelectorAll('.oc-nav-item[data-section]')).map(function(a) {
+        const id = a.getAttribute('data-section');
+        return {
+          id,
+          off: a.hidden || a.style.display === 'none' || a.getAttribute('data-role-hidden') === 'true',
+          view: a.classList.contains('xp-nav-hidden') || a.classList.contains('one-nav-off'),
+        };
+      });
+    }
+    // Pure: the last visit's menu, or null: { on: [ids], off: [ids] }. The
+    // ids are validated: they build selectors.
+    function navMenuLastParse(raw) {
+      if (!raw || typeof raw !== 'object' || raw.v !== NAV_MENU_LAST_VERSION) return null;
+      const ids = list => (Array.isArray(list) ? list : []).filter(id => /^[a-z][a-z0-9-]*$/.test(id));
+      const on = ids(raw.on);
+      return on.length ? { on: on, off: ids(raw.off) } : null;
+    }
+    // Pure: the style that holds the menu as it was; settled(source) marks an
+    // answer in. Stored with the last visit so the body-top script
+    // (js/nav-menu-boot.js) can put it back before the first paint without
+    // computing it there: the served shell is capped at 1 MiB (#23619).
+    function navMenuHeldCSS(last, settled) {
+      if (!last) return '';
+      const item = id => '#oc-sidebar .oc-nav-item[data-section="' + id + '"]';
+      const row = id => '#oc-sidebar .oc-nav-expandable[data-nav-expandable="' + id + '"]';
+      const viewKnown = settled('view') && settled('layers');
+      let css = '';
+      if (!viewKnown) last.off.forEach(id => { css += item(id) + ',' + row(id) + '{display:none !important;}'; });
+      last.on.forEach(id => {
+        const own = NAV_MENU_OWN[id];
+        if (own && !settled(own)) css += item(id) + '{display:flex !important;}' + row(id) + '{display:block !important;}';
+      });
+      return css;
+    }
+    // The body-top script (js/nav-menu-boot.js) made the style element and
+    // owns _navMenuWaiting until this script takes over; its constant is the
+    // marker that it ran, the same cross-script guard every caller of a
+    // body-top global uses. Without it the menu is simply not held.
+    function navMenuHold(settled) {
+      if (typeof NAV_MENU_LAST_KEY === 'undefined') return;
+      if (!_navMenuLast) _navMenuLast = navMenuLastParse(hivePrefs.get(NAV_MENU_LAST_KEY, null));
+      let el = document.getElementById(NAV_MENU_STYLE_ID);
+      const css = _navMenuWaiting ? '#oc-sidebar .oc-nav-group{visibility:hidden;}' : navMenuHeldCSS(_navMenuLast, settled);
+      if (!el) {
+        if (!css) return;
+        el = document.createElement('style');
+        el.id = NAV_MENU_STYLE_ID;
+        el.textContent = css;
+        document.head.appendChild(el);
+        return;
+      }
+      if (el.textContent !== css) el.textContent = css;
+    }
+    function navMenuSync() {
+      const settled = source => _navMenuAnswered.has(source);
+      const viewKnown = settled('view') && settled('layers') && !!window._lastStatus;
+      const all = viewKnown && NAV_MENU_SOURCES.every(settled);
+      if (all || _navMenuFailed.size) _navMenuWaiting = false;
+      navMenuHold(source => (source === 'view' || source === 'layers') ? viewKnown : settled(source));
+      const entries = navMenuEntries();
+      navMenuLine(entries);
+      // Kept for the next visit once every answer is in: the ids, and the
+      // style that held the menu for the body-top script to put back.
+      if (all) {
+        const ids = shown => entries.filter(e => (!e.off && !e.view) === shown).map(e => e.id);
+        const last = { v: NAV_MENU_LAST_VERSION, on: ids(true), off: ids(false) };
+        last.css = navMenuHeldCSS(last, () => false);
+        const text = JSON.stringify(last);
+        if (hivePrefs.text(NAV_MENU_LAST_KEY) !== text) hivePrefs.set(NAV_MENU_LAST_KEY, text);
+      }
+    }
+    function navMenuLine(entries) {
+      const line = document.getElementById('oc-nav-view');
+      if (!line) return;
+      const level = hiveExperienceLevel(null), known = !!window._lastStatus;
+      const tier = hiveExperiencePersistedTier();
+      const hidden = known ? navMenuHiddenCount(entries, hiveExperienceResolve(level, tier), hiveExperienceResolve(level, 'advanced'),
+        id => _experienceRevealed[id] || hiveExperienceSectionPinned(id)) : 0;
+      const st = navMenuLineState(_navMenuFailed.size > 0, known ? hiveExperienceTierLabel(tier, level) : '', hidden);
+      const text = document.getElementById('oc-nav-view-text'), btn = document.getElementById('oc-nav-view-action');
+      if (text.textContent !== st.text) text.textContent = st.text;
+      btn.hidden = !st.action;
+      if (st.action) btn.setAttribute('data-action', st.action);
+      if (btn.textContent !== st.label) btn.textContent = st.label;
+    }
+
+    // The choice in Settings: the same one as in the account menu.
+    function renderViewLevelSetting() {
+      const level = hiveExperienceLevel(null), now = hiveExperiencePersistedTier();
+      return '<div class="config-section" id="dashboard-view-level-settings">' +
+        '<h3>Menu view</h3>' +
+        '<p class="text-muted fs-base">How many sections the left menu and the dashboard show you. It never changes what you may do. The choice is kept with your account, so every browser you sign in with shows the same menu. It applies at once.</p>' +
+        '<div class="config-field-row"><div class="config-field"><label for="dashboard-view-level-select">View</label>' +
+        '<select id="dashboard-view-level-select" data-ux-tier="beginner" data-change-action="hiveExperienceSetTierFromControl" data-arg-types="v">' +
+        EXPERIENCE_TIERS.map(t => '<option value="' + t + '"' + (t === now ? ' selected' : '') + '>' + esc(hiveExperienceTierLabel(t, level)) + '</option>').join('') +
+        '</select></div></div></div>';
+    }
+    // The role decides on entries too (Inbox, Customers).
+    (window._hiveRoleListeners = window._hiveRoleListeners || []).push(function() {
+      if (window._hiveRoleFailed) navMenuRequestFailed('role', hiveRetryRole);
+      else navMenuAnswered('role');
+    });
     // ── Getting-started gate (RFC #22969, ADR-0102 section 6) ───────────
     // The first-time skin: until the forge app is configured, every available
     // agent has a method and a model, and a model provider is signed in, the
@@ -84708,7 +85011,7 @@ function burnAreaChart() {
       // experience layer decides what shows at that level; the skin returns
       // to the hive default look.
       try {
-        if (typeof hiveExperienceSetTier === 'function') hiveExperienceSetTier('beginner', status || window._lastStatus || {});
+        if (typeof hiveExperienceStartTier === 'function') hiveExperienceStartTier('beginner', status || window._lastStatus || {});
       } catch (e) {}
       try {
         await fetch('/api/skins/selection', {
@@ -87855,6 +88158,7 @@ function burnAreaChart() {
       oneSectionShow(ONE_SECTION_HOME, { top: true, focus: true, address: 'replace' });
       if (page === 'nous-section' && !experimentLabEnabled()) { experimentLabOffLine(true); return; }
       if (!known || typeof showToast !== 'function') return;
+      if (typeof navMenuWaitsFor === 'function' && navMenuWaitsFor(page)) { showToast(oneSectionName(page) + ' is not loaded yet. Try again in a moment.', 'info'); return; }
       const bySkin = typeof hiveSkinSectionHidden === 'function' && hiveSkinSectionHidden(oneSectionHost(page));
       const opts = typeof openSkinCoach === 'function' ? { actionLabel: 'Change view', onAction: openSkinCoach } : undefined;
       showToast((bySkin ? 'This skin' : 'Your current view') + ' does not show ' + oneSectionName(page) + '. Showing Overview.', 'info', opts);
@@ -90755,9 +91059,10 @@ function burnAreaChart() {
           publish: data.publish === true,
         };
       } catch (e) {
-        if (seq < _sessionsAppliedSeq || _sessionsLoaded) return;
-        _sessionsAppliedSeq = seq;
-        _sessionsData = { enabled: false, sessions: [], vendors: [], limits: {}, workspace: {}, publish: false };
+        // Not an answer: whether sessions are on stays unknown, and the menu
+        // asks again (hivecommons/hive#28959).
+        if (seq >= _sessionsAppliedSeq && !_sessionsLoaded && typeof navMenuRequestFailed === 'function') navMenuRequestFailed('sessions', loadSessions);
+        return;
       }
       const wasEnabled = sessionsIsEnabled();
       window._sessionsEnabled = _sessionsData.enabled;
@@ -90766,6 +91071,7 @@ function burnAreaChart() {
       // painted from this same list so there is no second poll.
       sessionsApplyNavLive(_sessionsData.sessions);
       if (wasEnabled !== _sessionsData.enabled) sessionsApplyVisibility();
+      if (typeof navMenuAnswered === 'function') navMenuAnswered('sessions');
       if (!_sessionsData.enabled) { dashboardClearInterval('sessions-poll'); return; }
       if (!_sessionsRole) {
         await sessionsLoadRole();
@@ -101805,6 +102111,7 @@ function burnAreaChart() {
       const cards = '<div class="theme-gallery-section"><div class="section-label">Dashboard themes</div><div class="theme-gallery">' + dashboardThemes.map(themeCard).join('') + '</div></div>'
         + (profileThemes.length ? '<div class="theme-gallery-section"><div class="section-label">Contributor profile styles</div><div class="theme-gallery">' + profileThemes.map(themeCard).join('') + '</div></div>' : '');
       return '<div id="theme-config-root">'
+        + renderViewLevelSetting()
         + renderOneSectionSetting()
         + renderDashboardTimezoneSettings()
         + '<p style="font-size:.8rem;color:var(--muted);margin-bottom:var(--sp-5)">Choose a hive-wide dashboard theme. Owners can layer safe CSS tokens, a background image, and capped custom CSS on top of any preset.</p>'
