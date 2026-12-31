@@ -1850,6 +1850,21 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 					}
 					return
 				}
+				// #28935 review: the dispatch check reads the fork of the
+				// repository the credential is scoped to — this fix
+				// repository, not the issue's — and caches the archived
+				// answer under that key. The repository loop's skip above
+				// consults only the issue's own repository, so without this
+				// gate a rolled-back fix-repository task would be re-offered
+				// and rolled back again until the retry cap. Counted under
+				// the same filter key, and the fork is named in the idle
+				// message through archivedForks exactly as the loop's skip
+				// names the issue's own repository.
+				if fork, archived := h.forkArchivedSkip(fixRepo, ownUsername, time.Now()); archived {
+					filtered[filterForkArchived]++
+					archivedForks[fixRepo] = fork
+					return
+				}
 			}
 
 			// A tracker/umbrella issue is coordination-only: its children carry
