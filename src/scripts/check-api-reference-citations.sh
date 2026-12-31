@@ -34,11 +34,12 @@ set -u -o pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SRC_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 
-FIX=0
 DOC_ARGS=()
 for arg in "$@"; do
   case "$arg" in
-    --fix) FIX=1 ;;
+    # --fix is accepted for compatibility with check-docs-citations.py and
+    # does nothing: no citation carries a line number, so none can drift.
+    --fix) ;;
     -h|--help)
       sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0
@@ -52,30 +53,6 @@ for arg in "$@"; do
       ;;
   esac
 done
-
-# Resolve the pages to check: explicit files/directories, or the default
-# index page plus every per-area page beside it.
-DOCS=()
-add_doc_path() {
-  local p="$1"
-  if [ -d "$p" ]; then
-    local f
-    for f in "$p"/*.md; do
-      [ -f "$f" ] && DOCS+=("$f")
-    done
-  elif [ -f "$p" ]; then
-    DOCS+=("$p")
-  else
-    echo "cannot find api-reference doc at $p" >&2
-    exit 2
-  fi
-}
-if [ "${#DOC_ARGS[@]}" -eq 0 ]; then
-  add_doc_path "${SRC_ROOT}/docs/api-reference.md"
-  [ -d "${SRC_ROOT}/docs/api-reference" ] && add_doc_path "${SRC_ROOT}/docs/api-reference"
-else
-  for p in "${DOC_ARGS[@]}"; do add_doc_path "$p"; done
-fi
 
 # Resolve the pages to check: explicit files/directories, or the default
 # index page plus every per-area page beside it.
