@@ -652,6 +652,7 @@ func TestSidecarHostGetStatusFastNotFoundIsAgentNotFound(t *testing.T) {
 // find.
 func TestSidecarHost_KickContextReachesTheWrappedRuntime(t *testing.T) {
 	rec := cruxtest.NewRecorder()
+	rec.Add("scanner", "s1", crux.StateRunning)
 	h := newSidecarHost(rec, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx := crux.WithKickID(context.Background(), "kick-abc-def")
 	if err := crux.SendKickWithContext(ctx, h, "scanner", "look at main", "governor-eval"); err != nil {
