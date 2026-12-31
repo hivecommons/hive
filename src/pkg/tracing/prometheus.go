@@ -1,7 +1,8 @@
 package tracing
 
 // Prometheus exposition of the RED request instruments and the hub's
-// tunnel-failure and connection counters (#28204, #28530).
+// tunnel-failure, connection and dropped-pending-webhook counters
+// (#28204, #28530, #29018).
 //
 // The hub and dashboard request instruments record through the global
 // MeterProvider, which used to exist only with an OTLP collector configured.
@@ -42,21 +43,23 @@ const (
 )
 
 // prometheusInstruments names the instruments /metrics exposes. It is an
-// allowlist because every attribute of these six is a bounded enum, which
+// allowlist because every attribute of these seven is a bounded enum, which
 // does not hold for all instruments on the global MeterProvider (repository
 // names, free-text reasons). The names are the Metric* constants of pkg/hub
 // and pkg/dashboard, which import this package. Besides the RED pairs this
 // includes the hub's tunnel-failure and connection counters (#28530): both
 // carry only bounded enums (a fixed failure-reason set; method + route
 // pattern), and they are the series an operator scraping the hub needs to
-// see tunnels break.
+// see tunnels break. It also includes the hub's dropped-pending-webhook
+// counter (#29018), whose only attribute is its two-value reason enum.
 var prometheusInstruments = map[string]bool{
-	"hub.requests":               true,
-	"hub.request.duration":       true,
-	"hub.tunnel.failures":        true,
-	"hub.connections":            true,
-	"dashboard.requests":         true,
-	"dashboard.request.duration": true,
+	"hub.requests":                true,
+	"hub.request.duration":        true,
+	"hub.tunnel.failures":         true,
+	"hub.connections":             true,
+	"hub.webhook.pending.dropped": true,
+	"dashboard.requests":          true,
+	"dashboard.request.duration":  true,
 }
 
 // prometheusSource is the reader behind /metrics and the hive_id it reports.

@@ -8,6 +8,17 @@ import "time"
 // GitHub login never contains ':', so it cannot name a person.
 const AdoptForcedByAbandoned = "hive:abandoned"
 
+// AdoptForcedByUnwritable is the same mark for a branch of the repository
+// itself that no worker may push the fix to, or whose fix is a rewrite of the
+// commit messages, while its author did not act (hivecommons/hive#28951).
+const AdoptForcedByUnwritable = "hive:unwritable"
+
+// AdoptForcedByTakeover reports whether by is one of the marks the hive's own
+// takeovers record, not an operator's or the person timer's.
+func AdoptForcedByTakeover(by string) bool {
+	return by == AdoptForcedByAbandoned || by == AdoptForcedByUnwritable
+}
+
 // WorkerTakeover is what the hive did by itself with Head after the workers on
 // it gave up (hivecommons/hive#28269): how often it went on, and when it last
 // did. A new head starts over.
@@ -80,4 +91,37 @@ func (r Record) TakeoverOf(head string, since time.Time) WorkerTakeover {
 // WorkerTakeovers is how many takeovers head had since since.
 func (r Record) WorkerTakeovers(head string, since time.Time) int {
 	return r.TakeoverOf(head, since).Count
+}
+
+// CopyOutcome is the engine's answer to a request to copy Head when it opened no
+// copy and asking again changes nothing. A failure that may pass (a read or a
+// push GitHub refused) leaves none, so it is tried again.
+type CopyOutcome struct {
+	Head string `json:"head"`
+	// CoveredBy is the pull request that already carries the change.
+	CoveredBy int `json:"covered_by,omitempty"`
+	// Refused is why there never will be a copy of Head, for the person who is
+	// asked. With CoveredBy set, that pull request is merged.
+	Refused string `json:"refused,omitempty"`
+}
+
+// NoteCopyOutcome records why head was not copied.
+func (s *Store) NoteCopyOutcome(key string, o CopyOutcome) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || o.Head == "" {
+		return
+	}
+	r.CopyOutcome = o
+	s.items[key] = r
+	s.dirty = true
+}
+
+// CopyOutcomeOf is the recorded answer for head, zero when there is none.
+func (r Record) CopyOutcomeOf(head string) CopyOutcome {
+	if head == "" || r.CopyOutcome.Head != head {
+		return CopyOutcome{}
+	}
+	return r.CopyOutcome
 }

@@ -145,6 +145,18 @@ func (s *Server) handleWorkflowIngestCluster(w http.ResponseWriter, r *http.Requ
 	if req.Name != "" {
 		m.Metadata.Name = req.Name
 	}
+	// A cluster read went through no forge; the lineage block records the
+	// cluster source and the tool instead (#28760).
+	m.Metadata.Lineage = &workflowmodel.Lineage{
+		Repository: repo,
+		ReadAt:     lineageReadAt(time.Now()),
+		DerivedFrom: []workflowmodel.LineageSource{
+			{Kind: workflowmodel.LineageKindTekton, Path: res.Source},
+		},
+		Made: &workflowmodel.LineageMade{
+			How: workflowmodel.LineageHowIngested, Tool: lineageToolCluster, Version: lineageToolVersion,
+		},
+	}
 	p, diags, cerr := workflowmodel.Compile(m)
 	if diags == nil {
 		diags = []workflowmodel.Diagnostic{}
@@ -254,6 +266,24 @@ func (s *Server) handleWorkflowIngestSpec(w http.ResponseWriter, r *http.Request
 		jsonError(w, err.Error(), status)
 		return
 	}
+	// A written spec is generated, not ingested; a spec read from a
+	// repository went through the GitHub adapter like the file ingest
+	// (#28760). origin names where the text came from.
+	specLineage := &workflowmodel.Lineage{
+		ReadAt: lineageReadAt(time.Now()),
+		DerivedFrom: []workflowmodel.LineageSource{
+			{Kind: workflowmodel.LineageKindSpec, Path: origin},
+		},
+		Made: &workflowmodel.LineageMade{
+			How: workflowmodel.LineageHowGenerated, Tool: lineageToolSpec, Version: lineageToolVersion,
+		},
+	}
+	if req.Repo != "" {
+		kind, host := workflowIngestForge(s.deps.Config)
+		specLineage.Forge = workflowmodel.LineageForge{Kind: kind, Host: host}
+		specLineage.Repository = req.Repo
+	}
+	res.Model.Metadata.Lineage = specLineage
 	diags := res.Diagnostics
 	if diags == nil {
 		diags = []workflowmodel.Diagnostic{}

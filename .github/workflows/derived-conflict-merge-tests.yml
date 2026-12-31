@@ -1,0 +1,29 @@
+name: derived conflict merge tests
+
+on:
+  pull_request:
+    paths:
+      - '.github/scripts/derived-conflict-merge.sh'
+      - '.github/scripts/test-derived-conflict-merge.sh'
+      - '.github/workflows/derived-conflict-merge-tests.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  derived-conflict-merge:
+    name: Derived-file conflict resolver
+    runs-on: ${{ (github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_LIGHT_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - name: Test derived-conflict-merge.sh
+        run: bash .github/scripts/test-derived-conflict-merge.sh

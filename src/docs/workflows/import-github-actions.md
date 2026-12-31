@@ -91,7 +91,8 @@ The response is a JSON object:
 | `compiled` | Whether the model compiles; ingested models normally compile with `inferred-element` warnings |
 | `diagnostics` | Compiler diagnostics (`code`, `severity`, `subject`, `detail`) |
 | `profile` | The compiled profile, when the model compiles |
-| `ref` | The revision read (empty for pasted files) |
+| `ref` | The branch read (empty for pasted files) |
+| `commit` | The SHA the branch read resolved to (empty for pasted files) |
 | `files` | How many files were read |
 | `pipelines` | How many pipelines were found |
 | `entry` | The stored library entry, when `save` was set |

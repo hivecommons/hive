@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/workflowmodel"
@@ -68,8 +69,20 @@ const (
 
 // marketplaceRepoPause keeps the crawl polite: one repo at a time with a
 // short gap, so a 300-repo corpus takes a few minutes and never bursts
-// GitHub's secondary limits. A var so tests can shorten it.
-var marketplaceRepoPause = 500 * time.Millisecond
+// GitHub's secondary limits. Atomic (nanoseconds) because tests shorten it
+// to zero: the crawler re-reads it between repos on the request handler's
+// background goroutine, and a test whose wait has already expired restores
+// the default at teardown — that restore must not race the crawler's read.
+var marketplaceRepoPause atomic.Int64
+
+func init() {
+	marketplaceRepoPause.Store(int64(500 * time.Millisecond))
+}
+
+// marketplaceRepoPauseDuration is the crawl gap as of this repo.
+func marketplaceRepoPauseDuration() time.Duration {
+	return time.Duration(marketplaceRepoPause.Load())
+}
 
 // marketplaceTreeFetcher fetches a repository's default branch and returns
 // its pipeline files (ingest.ReadTree shape) plus the commit SHA. Tests
@@ -248,7 +261,7 @@ func (s *HubServer) runMarketplaceRefresh(ctx context.Context, repos []string, t
 		if i > 0 {
 			select {
 			case <-ctx.Done():
-			case <-time.After(marketplaceRepoPause):
+			case <-time.After(marketplaceRepoPauseDuration()):
 			}
 		}
 		res.Repos++
