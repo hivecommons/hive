@@ -62,6 +62,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"dashboard.(*Server).handleRepoItemSHAWaiver":             {Class: NotificationClassStatus},
 	"dashboard.(*Server).handleReviewQueueSupersededClose":    {Class: NotificationClassStatus},
 	"dashboard.(*Server).mirrorPlanWith":                      {Class: NotificationClassStatus},
+	"dashboard.(*Server).noteHiveNewsRFCReuse":                {Class: NotificationClassStatus},
 	"github.(*Client).CloseIssueForConfiguredLinePR":          {Class: NotificationClassStatus},
 	"github.(*Client).ReleaseFiledForHelpByOperator":          {Class: NotificationClassStatus},
 	"github.(*Client).WithdrawPersonClaimNoting":              {Class: NotificationClassStatus},
