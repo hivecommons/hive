@@ -1,0 +1,1 @@
+- The fix lane no longer takes forward-merge sync branches (`sync/*-to-*`) into its CI repair queue, and the scanner and CI-maintainer policies now forbid sign-offs on another person's behalf and unsourced approval claims (#29094).
