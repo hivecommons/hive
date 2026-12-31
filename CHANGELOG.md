@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.499.0)
+
+### Added
+
+- Hive News: a daily newspaper about your projects. A new section in the left menu sums up the last 24 hours: a lead story, highlights, what was finished and what is being worked on by kind of work and by project, and why it matters. Every day is kept under `/data/hive-news/` and can be read again by year, month and day. `dashboard.news` turns it off or sets the time and the hours it covers ([#28901](https://github.com/hivecommons/hive/issues/28901)).
+- A daily advisory crux drift report (`crux-drift-report.yml`, backed by `src/scripts/check-crux-drift.sh`) now measures the divergence between v6's in-tree `src/crux` module and the `hivecommons/crux` source of truth — applying the module-path rewrite `crux-publish.sh` applies to the v6 side, treating the files its rsync excludes as un-portable, and posting counts plus file lists as a job summary and on one standing tracking issue. It mirrors crux's own daily `v6-drift` report (crux#478) on the hive side, so the gap is also visible where v6 development and releases happen ([#28905](https://github.com/hivecommons/hive/issues/28905)).
+- The Flow panel can show only a part of the work: one repository, one workflow, work for end users or internal work, and work of the hive or of contributors. The choices combine, are kept for your account, and share the Repo choice of the Throughput section. Where the hive has no history for a choice yet, it says so ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+
+### Fixed
+
+- Flow panel: the line under Open stands level with the other three, and a button that can do nothing now, such as *Approve* with no row ticked, looks switched off ([#28887](https://github.com/hivecommons/hive/issues/28887)).
+- Merge trains: on a base the hive lands with trains, a ready pull request now stands in line for a train instead of getting the labels that make Tide merge it alone. That goes for the hive's own labelling pass, for an approval through the dashboard, and, when the hive is faster than Tide, for labels a person writes on the forge. A lone pull request waits `auto_merge.train_pull_request.partner_wait` (10 minutes by default) for a second one and then merges alone. With merge trains off nothing changes ([#28920](https://github.com/hivecommons/hive/issues/28920)).
+- Merge trains: with the setting on, the hive opens a train only while its own recent numbers say a train lands the ready pull requests sooner than merging them one at a time, and never where no two ready pull requests share files, because no train can form there. Otherwise the base merges as with trains off, so ready pull requests no longer pile up behind a slow train. The merge queue header's hover says which it is and why. `auto_merge.train_pull_request.only_when_faster`, `single_merge_time` and `min_saving` tune it ([#28920](https://github.com/hivecommons/hive/issues/28920)).
+
 ## 2026-12-31 (v6.498.0)
 
 ### Added
