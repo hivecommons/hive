@@ -334,12 +334,9 @@ jobs:
       # so the script and the baseline it reads cannot come from the pull
       # request's own tree. Pin the base branch's exact commit here,
       # immediately after checkout and before any PR-head code runs anywhere
-      # in this job — the toolchain guards, the module download action, the
-      # scope selection and the gate's own self-test below all run code from
-      # the pull request's tree, which could otherwise repoint local refs or
-      # poison the environment later steps execute in. A SHA is
-      # content-addressed and cannot be repointed later in the job; the gate
-      # step extracts both rule files from it
+      # in this job. A SHA is content-addressed and cannot be repointed later
+      # in the job; the extraction step below pulls every script this job
+      # runs, and the gate step both rule files, from it
       # (test-gosec-high-gate-trusted-tree.py pins the wiring). On the merge
       # ref of a pull_request event HEAD^1 is the base branch tip — the same
       # base the scope selection below diffs against — and on every other
@@ -349,6 +346,23 @@ jobs:
       # branch's rules, or an integration subject that reached this job
       # through the candidate governance path rather than a head a pull
       # request controls.
+      #
+      # #29013 widened the pin's reach from the gate's own rule files to
+      # every input the verdict rests on. Before it, the toolchain guards,
+      # the module download action and the scope selection all ran code from
+      # the pull request's tree ahead of the scan, so a PR could poison the
+      # environment the gosec binary was installed and run in (a GOPROXY or
+      # PATH appended to GITHUB_ENV turns `go install gosec@v2.29.0` and the
+      # `go list` underneath the scan into impostors) and could narrow its
+      # own scan through its own gosec-scope.sh. This job now runs NOTHING
+      # from the pull request's head, before or after the verdict: the
+      # guards, the module download and the scope selection run the base
+      # branch's copies extracted below, and the gate's self-test moved to
+      # its own gosec-gate-selftest job so even code that runs after the
+      # verdict cannot touch this job's RUNNER_TEMP before the post-job
+      # cache save of the gosec binary. The only things from the pull
+      # request this job executes against are the checkout itself and the
+      # tree the trusted tools scan — which is the subject being judged.
       - name: Pin the base branch commit the gosec HIGH gate judges by
         id: base_commit
         run: |
@@ -364,12 +378,39 @@ jobs:
             sha="$(git rev-parse HEAD)"
           fi
           echo "sha=${sha}" >> "$GITHUB_OUTPUT"
-          # The interpreter and the extractor the judge invokes, resolved
+          # The interpreter and the extractors the judge invokes, resolved
           # before any PR-head code could prepend a directory to PATH: a
           # PATH appended to GITHUB_ENV reaches every later step, and the
           # gate step must not honour it for git any more than for python3.
+          # Bash is resolved for the same reason: it interprets the trusted
+          # scripts the fenced steps below run.
           echo "python=$(command -v python3)" >> "$GITHUB_OUTPUT"
           echo "git=$(command -v git)" >> "$GITHUB_OUTPUT"
+          echo "bash=$(command -v bash)" >> "$GITHUB_OUTPUT"
+
+      # #29013: extract, from the pinned commit, every script this job runs
+      # before its verdict. The toolchain guards, the scope selection and
+      # its affected-go-packages.sh dependency all live in the pull
+      # request's tree, and running the PR's copies would let it narrow its
+      # own scan or poison the environment the scan executes in. The tree
+      # keeps the scripts' relative layout so gosec-scope.sh finds
+      # affected-go-packages.sh next to itself, whichever tree it runs
+      # from. --no-replace-objects and GATE_GIT as for the gate step below:
+      # the extraction reads the immutable SHA through the git resolved
+      # before any PR-head code could touch PATH. A missing file fails the
+      # step (fail closed), never silently falling back to the PR's copies.
+      - name: Extract the base branch's scripts this job runs
+        env:
+          BASE_SHA: ${{ steps.base_commit.outputs.sha }}
+          GATE_GIT: ${{ steps.base_commit.outputs.git }}
+        run: |
+          set -euo pipefail
+          trusted="${RUNNER_TEMP}/gosec-job-scripts"
+          rm -rf "${trusted}"
+          mkdir -p "${trusted}/.github/scripts"
+          for f in gosec-scope.sh affected-go-packages.sh go-toolcache-guard.sh go-cache-guard.sh; do
+            "${GATE_GIT}" --no-replace-objects show "${BASE_SHA}:.github/scripts/${f}" > "${trusted}/.github/scripts/${f}"
+          done
 
       # cache: false — the hive runners mount a persistent GOCACHE/GOMODCACHE;
       # setup-go's post-step would otherwise tar that multi-GB shared cache
@@ -378,19 +419,58 @@ jobs:
       # node-wide lock before setup-go, so parallel jobs on a cold cache (a
       # src/go.mod bump) stop clobbering each other's rm -rf + copy (#11175,
       # #10234). Never fails the job.
+      #
+      # #29013: both guards run the BASE branch's copy from the trusted tree
+      # (this job runs nothing from the pull request's head), invoked with
+      # the bash the pin step resolved. The other Go jobs keep running the
+      # PR's own copies, so a PR changing a guard still exercises its change
+      # there; here the guard only ever prepares the environment, and a
+      # poisoned one must not sit between checkout and the verdict.
       - name: Warm shared Go tool cache (serialize the cold-cache population)
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
+        env:
+          TRUSTED_BASH: ${{ steps.base_commit.outputs.bash }}
+        run: '"${TRUSTED_BASH}" "${RUNNER_TEMP}/gosec-job-scripts/.github/scripts/go-toolcache-guard.sh"'
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           cache: false
           go-version-file: src/go.mod
       - name: Guard shared Go cache (fall back when the runner volume is full)
-        run: bash "$GITHUB_WORKSPACE/.github/scripts/go-cache-guard.sh"
+        env:
+          TRUSTED_BASH: ${{ steps.base_commit.outputs.bash }}
+        run: '"${TRUSTED_BASH}" "${RUNNER_TEMP}/gosec-job-scripts/.github/scripts/go-cache-guard.sh"'
       # Fill GOMODCACHE up front with bounded retries so a transient
-      # proxy.golang.org stream reset (INTERNAL_ERROR, #14976) cannot fail the
-      # job's first module-fetching step; see .github/actions/go-mod-download-retry.
+      # proxy.golang.org stream reset (INTERNAL_ERROR, #14976) cannot fail
+      # the job's first module-fetching step. Inlined copy of
+      # .github/actions/go-mod-download-retry (#29013): the action is a
+      # composite step whose code comes from the pull request's tree, and
+      # this job runs nothing from the PR head. Keep the retry shape in
+      # step with the action; the other Go jobs keep using it.
       - name: Download Go modules (retry transient proxy resets)
-        uses: ./.github/actions/go-mod-download-retry
+        working-directory: src
+        env:
+          ATTEMPTS: '5'
+          GOFLAGS: -mod=mod
+        run: |
+          set -uo pipefail
+          case "$ATTEMPTS" in
+            ''|*[!0-9]*|0) echo "::error::attempts must be a positive integer, got '$ATTEMPTS'"; exit 2 ;;
+          esac
+          delay=2
+          for i in $(seq 1 "$ATTEMPTS"); do
+            rc=0
+            go mod download || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "go mod download succeeded on attempt $i/$ATTEMPTS"
+              exit 0
+            fi
+            if [ "$i" -eq "$ATTEMPTS" ]; then
+              echo "::error::go mod download failed after $ATTEMPTS attempts (last rc=$rc)"
+              exit "$rc"
+            fi
+            echo "::warning::go mod download failed (attempt $i/$ATTEMPTS, rc=$rc); retrying in ${delay}s"
+            sleep "$delay"
+            delay=$((delay * 2))
+          done
 
       # Version floor is load-bearing: gosec v2.21.4 pins golang.org/x/tools
       # v0.25.0, which does not COMPILE under Go 1.25 ("invalid array length").
@@ -408,23 +488,31 @@ jobs:
           GOBIN: ${{ runner.temp }}/hive-ci-tools
         run: go install github.com/securego/gosec/v2/cmd/gosec@v2.29.0
 
-      - name: Gosec HIGH gate self-test
-        run: python3 .github/scripts/test-gosec-high-gate.py
-
       # Scan only the packages the diff can affect (gosec-scope.sh: the same
       # affected-go-packages.sh selection the test shards and golangci-lint
       # use). Every fallback there, every non-PR event and any error scan the
       # whole module. The HIGH gate treats a baselined site a partial scan did
       # not visit as a note, and a new HIGH finding in a selected package
       # still fails it.
+      #
+      # #29013: the selection runs the BASE branch's copies from the trusted
+      # tree — a pull request's own gosec-scope.sh could otherwise narrow its
+      # own scan, and its output is substituted verbatim into the scan
+      # command lines below. The script resolves affected-go-packages.sh
+      # next to itself, so the trusted pair stays together outside the
+      # checkout. A PR that changes the selection scripts still sees its
+      # change exercised by the test shards (v2-tests.yml runs the PR's own
+      # affected-go-packages.sh); here it takes effect only from the next
+      # push to the base branch, through review.
       - name: Select packages to scan
         id: scope
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SELECTION_SWITCH: ${{ vars.HIVE_AFFECTED_TEST_SELECTION }}
           INTEGRATION_CANDIDATE: ${{ inputs.integration_candidate }}
+          TRUSTED_BASH: ${{ steps.base_commit.outputs.bash }}
         run: |
-          bash "$GITHUB_WORKSPACE/.github/scripts/gosec-scope.sh" "$RUNNER_TEMP"
+          "${TRUSTED_BASH}" "${RUNNER_TEMP}/gosec-job-scripts/.github/scripts/gosec-scope.sh" "$RUNNER_TEMP"
           echo "src=$(cat "$RUNNER_TEMP/gosec-src.args")" >> "$GITHUB_OUTPUT"
 
       # -exclude-generated: generated files are not hand-maintained, so a
@@ -471,15 +559,17 @@ jobs:
       # edit to either file takes effect only from the next push to the base
       # branch, through review.
       #
-      # --no-replace-objects: PR-head scripts ran earlier in this job, and a
-      # `git replace` could otherwise stand an impostor in for the pinned
-      # commit. -I, GATE_PYTHON and GATE_GIT: an earlier PR-head step could
-      # have appended a PYTHONPATH or a PATH to GITHUB_ENV, and the judge
-      # must not honour either — not the interpreter, and not the git whose
-      # output the gate step extracts and the judge then trusts (the gate
-      # imports stdlib only; both were resolved by the pin step, before any
-      # PR-head code could touch PATH). A missing or unreadable extraction
-      # fails closed, exactly like a missing report or baseline.
+      # --no-replace-objects, -I, GATE_PYTHON and GATE_GIT are kept as
+      # defence in depth even though #29013 fenced every earlier step: the
+      # extraction re-reads the pinned commit after the scan has parsed the
+      # pull request's source, and the wiring itself is a reviewed PR away
+      # from running something unfenced again — a `git replace` or a PATH an
+      # unfenced step planted must not stand an impostor in for the pinned
+      # commit or the interpreter, and the judge runs `python3 -I` so a
+      # PYTHONPATH is ignored (the gate imports stdlib only; both tools were
+      # resolved by the pin step, before anything could touch PATH). A
+      # missing or unreadable extraction fails closed, exactly like a missing
+      # report or baseline.
       #
       # v7 shape: this branch consumes Crux as the external module
       # github.com/hivecommons/crux (#22792), so this job writes only the
@@ -499,6 +589,33 @@ jobs:
           "${GATE_GIT}" --no-replace-objects show "${BASE_SHA}:.github/scripts/gosec-high-gate.py" > "${trusted}/.github/scripts/gosec-high-gate.py"
           "${GATE_GIT}" --no-replace-objects show "${BASE_SHA}:.github/gosec-high-baseline.json" > "${trusted}/.github/gosec-high-baseline.json"
           "${GATE_PYTHON}" -I "${trusted}/.github/scripts/gosec-high-gate.py" --baseline "${trusted}/.github/gosec-high-baseline.json" "${RUNNER_TEMP}/gosec-src.json"
+
+  # The gate's own regression tests, in their own job (#29013). They run the
+  # pull request's copies of test-gosec-high-gate.py and the gate script it
+  # exercises, and judge nothing — the verdict comes from the gosec job
+  # above, whose steps never execute PR-head code. The split is the point:
+  # as a step of the gosec job the self-test was PR-head code running in the
+  # job that judges the PR, and even placed after the verdict it could have
+  # replaced the cached gosec binary under RUNNER_TEMP before the job's
+  # post-step saves that directory into the actions cache, planting an
+  # impostor for the PR's next run. Here it shares nothing with the gosec
+  # job: no trusted tree, no reports, no binary, no cache entry.
+  gosec-gate-selftest:
+    needs: required-context-scope
+    # Same gate as the gosec job: the self-test is only worth running when
+    # the scan it validates would run.
+    if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && needs.required-context-scope.outputs.non-code-diff != 'true' && needs.required-context-scope.outputs.scope-gosec != 'skip' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}
+    name: gosec HIGH gate self-test
+    runs-on: ${{ !inputs.integration_candidate && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS_OKE && fromJSON(vars.HIVE_RUNNER_OKE_SHARE || '0') >= (endsWith(github.run_id, '0') && 10 || endsWith(github.run_id, '1') && 20 || endsWith(github.run_id, '2') && 30 || endsWith(github.run_id, '3') && 40 || endsWith(github.run_id, '4') && 50 || endsWith(github.run_id, '5') && 60 || endsWith(github.run_id, '6') && 70 || endsWith(github.run_id, '7') && 80 || endsWith(github.run_id, '8') && 90 || 100) && vars.HIVE_RUNNER_LABELS_OKE || vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # This job runs the pull request's own test code; nothing here
+          # pushes, so nothing needs credentials in .git/config.
+          persist-credentials: false
+      - name: Gosec HIGH gate self-test
+        run: python3 .github/scripts/test-gosec-high-gate.py
 
   golangci-lint:
     needs: required-context-scope
