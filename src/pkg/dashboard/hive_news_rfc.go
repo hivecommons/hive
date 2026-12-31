@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -358,7 +359,7 @@ func fileHiveNewsRFC(ctx context.Context, s *Server, r *http.Request, repo strin
 	}
 	if i := slices.IndexFunc(issues, func(it forge.Issue) bool { return it.Title == title }); i >= 0 {
 		out.Number, out.URL, out.Existed = issues[i].Number, issues[i].URL, true
-		s.noteHiveNewsRFCReuse(ctx, f, repo, issues[i].Number, note)
+		noteHiveNewsRFCReuse(ctx, s.logger, f, repo, issues[i].Number, note)
 		return out, nil
 	}
 	creator, ok := f.(forge.IssueCreator)
@@ -378,10 +379,12 @@ func fileHiveNewsRFC(ctx context.Context, s *Server, r *http.Request, repo strin
 // noteHiveNewsRFCReuse leaves the requested-by note on an issue the filing
 // reused, as the GitHub path does on its reused issues. A comment that cannot
 // be posted is logged, not failed: the audit log already names who asked.
-func (s *Server) noteHiveNewsRFCReuse(ctx context.Context, f forge.Forge, repo string, number int, note string) {
+// It is a package function, not a Server method, so the filing path adds no
+// method to the package root (shape admission, #28368).
+func noteHiveNewsRFCReuse(ctx context.Context, log *slog.Logger, f forge.Forge, repo string, number int, note string) {
 	ctx, cancel := context.WithTimeout(ctx, dashboardActorNoteTimeout)
 	defer cancel()
-	if err := f.CreateIssueComment(ctx, repo, number, note); err != nil && s.logger != nil { // writeback:solicited the person pressed Publish on this RFC in the dashboard
-		s.logger.Warn("hive news: RFC note on a reused issue not posted; the audit log still names the user", "repo", repo, "number", number, "error", err)
+	if err := f.CreateIssueComment(ctx, repo, number, note); err != nil && log != nil { // writeback:solicited the person pressed Publish on this RFC in the dashboard
+		log.Warn("hive news: RFC note on a reused issue not posted; the audit log still names the user", "repo", repo, "number", number, "error", err)
 	}
 }

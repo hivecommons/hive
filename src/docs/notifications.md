@@ -714,7 +714,7 @@ without a class. Review submissions and review requests are always counted as
 | `dashboard.(*Server).handleRepoItemSHAWaiver` | `status` |  |
 | `dashboard.(*Server).handleReviewQueueSupersededClose` | `status` |  |
 | `dashboard.(*Server).mirrorPlanWith` | `status` |  |
-| `dashboard.(*Server).noteHiveNewsRFCReuse` | `status` | requested-by note on the open issue a Hive News RFC filing reused on a non-GitHub forge, mirroring the GitHub path's reuse note (#29206) |
+| `dashboard.noteHiveNewsRFCReuse` | `status` | requested-by note on the open issue a Hive News RFC filing reused on a non-GitHub forge, mirroring the GitHub path's reuse note (#29206) |
 | `github.(*Client).CloseIssueForConfiguredLinePR` | `status` |  |
 | `github.codeScanningForge.CloseIssue` | `status` | closing note on a code scanning issue whose alerts are all fixed or dismissed ([code-scanning.md](code-scanning.md)) |
 | `github.(*Client).ApproveIssueRelease` | `status` | solicited authenticated release approval response |
