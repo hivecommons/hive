@@ -67,6 +67,18 @@ The facts that refuse an approval are the record's own, the same ones everywhere
 They turn "approve" into "needs the owner".
 Each approval is in the audit log with who, the item, its head, the name of the press that covered it, and the adjudicator's reason.
 
+## The record behind the filters
+
+A record of how work flows is written for the filters to come ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+It has one file per day in `flow-record/` in the data directory, kept for 35 days.
+It says how many items stood at each stage each hour, when an item came and left, and how long it stood at a stage.
+Each line names the repository, its workflow, whether it is for an end user, and whether the hive or a contributor wrote it.
+It holds no names of people.
+What happened while the hive did not look is not in it.
+An item came in when it was not on the board before, and left when it is gone, so the two sides add up to the change in the open count.
+An item that comes and goes between two readings is not counted.
+An hour nobody recorded stays empty, and until there are two hours in a row it says "Not enough history yet". Nothing is filled in afterwards.
+
 ## Details
 
 **Where the open work stands, by hour** stacks the activity monitor's rows by stage for the last 24 hours.
