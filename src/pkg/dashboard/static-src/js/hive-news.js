@@ -1,7 +1,7 @@
     // ---- Hive News (hivecommons/hive#28901) -----------------------------
     // The daily newspaper: GET /api/news gives the newest edition and the
     // archive, GET /api/news/YYYY/MM/DD one past day, and
-    // GET /api/news/search?q= searches every stored edition (#28899). An
+    // GET /api/news/search?q=&project=&theme= searches every stored edition (#28899). An
     // edition never changes once it is published, so the page is only drawn
     // again when a newer one is out and the reader is on the front page: a
     // refresh moves nothing.
@@ -257,9 +257,28 @@
         '</span></button>';
     }
 
-    // hiveNewsSearch asks the server to search every stored edition. The
-    // results are drawn above the page; the page itself is not redrawn, so
-    // a reader keeps the day they are on.
+    // hiveNewsFillChoices fills one narrowing list with the values the
+    // archive holds (#28978), keeping the reader's pick while it still
+    // exists, and shows its Clear button only while a pick is set.
+    function hiveNewsFillChoices(selectId, clearId, choices, all, picked) {
+      const sel = document.getElementById(selectId);
+      const clear = document.getElementById(clearId);
+      if (!sel) return;
+      const list = choices || [];
+      const keep = list.some(function(c) { return c.value === picked; }) ? picked : '';
+      sel.innerHTML = '<option value="">' + esc(all) + '</option>' + list.map(function(c) {
+        return '<option value="' + esc(c.value) + '">' + esc(c.title) + '</option>';
+      }).join('');
+      sel.value = keep;
+      if (clear) clear.hidden = !keep;
+    }
+
+    // hiveNewsSearch asks the server to search every stored edition,
+    // narrowed by the project and theme picked, if any: both go to the API
+    // as parameters, so the same query and narrowing give the same results.
+    // The results are drawn above the page; the page itself is not redrawn,
+    // so a reader keeps the day they are on.
+    let _hiveNewsSearchSeq = 0;
     async function hiveNewsSearch() {
       const input = document.getElementById('hive-news-search');
       const box = document.getElementById('hive-news-results');
@@ -267,14 +286,40 @@
       if (!input || !box || !count) return;
       const q = input.value.trim();
       if (!q) { box.hidden = true; box.innerHTML = ''; count.textContent = ''; return; }
+      const projectSel = document.getElementById('hive-news-project');
+      const themeSel = document.getElementById('hive-news-theme');
+      const project = projectSel ? projectSel.value : '';
+      const theme = themeSel ? themeSel.value : '';
+      let url = '/api/news/search?q=' + encodeURIComponent(q);
+      if (project) url += '&project=' + encodeURIComponent(project);
+      if (theme) url += '&theme=' + encodeURIComponent(theme);
+      const seq = ++_hiveNewsSearchSeq;
       try {
-        const data = await hiveNewsFetch('/api/news/search?q=' + encodeURIComponent(q));
+        const data = await hiveNewsFetch(url);
+        if (seq !== _hiveNewsSearchSeq) return; // a newer search is in flight
         const results = data.results || [];
+        const narrowed = !!(project || theme);
         box.innerHTML = results.map(hiveNewsResultHtml).join('') ||
-          '<p class="news-note">No story in any edition matches.</p>';
+          '<p class="news-note">' + (narrowed ? 'No story matches in this project and theme.' : 'No story in any edition matches.') + '</p>';
         box.hidden = false;
         count.textContent = results.length ? hiveNewsPlural(results.length, 'story', 'stories') : '';
+        if (data.choices) {
+          hiveNewsFillChoices('hive-news-project', 'hive-news-project-clear', data.choices.projects, 'All projects', project);
+          hiveNewsFillChoices('hive-news-theme', 'hive-news-theme-clear', data.choices.themes, 'All themes', theme);
+          const narrow = document.getElementById('hive-news-narrow');
+          if (narrow) narrow.hidden = false;
+        }
       } catch (err) { /* retry on the next keystroke */ }
+    }
+
+    // hiveNewsClearNarrow clears one narrowing choice on its own and
+    // searches again, so the results update where they are.
+    function hiveNewsClearNarrow(which) {
+      const sel = document.getElementById(which === 'theme' ? 'hive-news-theme' : 'hive-news-project');
+      if (sel) sel.value = '';
+      const clear = document.getElementById(which === 'theme' ? 'hive-news-theme-clear' : 'hive-news-project-clear');
+      if (clear) clear.hidden = true;
+      return hiveNewsSearch();
     }
 
     function hiveNewsSearchInput() {

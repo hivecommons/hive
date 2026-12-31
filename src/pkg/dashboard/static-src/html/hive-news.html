@@ -7,6 +7,14 @@
         <input id="hive-news-search" class="hive-news-search" type="search" placeholder="Search every edition…" autocomplete="off" data-ux-tier="beginner" data-input-action="hiveNewsSearchInput" aria-controls="hive-news-results">
         <span id="hive-news-search-count" class="hive-news-search-count" aria-live="polite"></span>
       </div>
+      <div id="hive-news-narrow" class="hive-news-narrow" role="group" aria-label="Narrow the results" hidden>
+        <label for="hive-news-project" class="hive-news-search-label">Project</label>
+        <select id="hive-news-project" class="hive-news-select" data-ux-tier="beginner" data-change-action="hiveNewsSearchInput"><option value="">All projects</option></select>
+        <button type="button" id="hive-news-project-clear" class="hive-news-clear" data-ux-tier="beginner" data-action="hiveNewsClearNarrow" data-arg0="project" hidden>Clear project</button>
+        <label for="hive-news-theme" class="hive-news-search-label">Theme</label>
+        <select id="hive-news-theme" class="hive-news-select" data-ux-tier="beginner" data-change-action="hiveNewsSearchInput"><option value="">All themes</option></select>
+        <button type="button" id="hive-news-theme-clear" class="hive-news-clear" data-ux-tier="beginner" data-action="hiveNewsClearNarrow" data-arg0="theme" hidden>Clear theme</button>
+      </div>
       <div id="hive-news-results" class="hive-news-results" hidden></div>
       <div id="hive-news" class="news">Opening…</div>
       <div id="hive-news-feed" class="news news-feed" hidden></div>

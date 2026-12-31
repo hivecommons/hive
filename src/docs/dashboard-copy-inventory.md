@@ -1021,8 +1021,11 @@ nothing.
   and the search box over every stored edition
   (*Search every edition…*,
   its result count,
-  *No story in any edition matches.*).
-  New (hivecommons/hive#28901, search hivecommons/hive#28899)
+  *No story in any edition matches.*,
+  the narrowing lists *Project* / *All projects* and *Theme* / *All themes*,
+  *Clear project*, *Clear theme*,
+  *No story matches in this project and theme.*).
+  New (hivecommons/hive#28901, search hivecommons/hive#28899, narrowing hivecommons/hive#28978)
 - **Words** — one story ≤ 60 + the quoted titles
 - **Held by** — `TestHiveNewsPage`, `TestBuildGroupsByTopicAndAcrossProjects`
 

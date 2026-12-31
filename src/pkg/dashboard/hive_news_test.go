@@ -157,6 +157,41 @@ func TestHiveNewsSearchAcrossEditions(t *testing.T) {
 	}
 }
 
+// The search narrows by project and theme passed as parameters, offers only
+// the choices the archive holds, and an empty query lists the choices
+// without results (#28978).
+func TestHiveNewsSearchNarrowing(t *testing.T) {
+	s := hiveNewsFixture(t, time.Now())
+	mk := func(date, repo, theme string) hivenews.Edition {
+		return hivenews.Edition{Version: hivenews.SchemaVersion, Date: date, Headline: "news",
+			Stories: []hivenews.Story{{ID: "story-1", Theme: theme, Headline: "Docker work", Repos: []string{repo},
+				Items: []hivenews.Item{{Repo: repo, Number: 1, State: hivenews.StateMerged, Title: "Docker work"}}}}}
+	}
+	store := hivenews.NewStore(hiveNewsDir)
+	for _, e := range []hivenews.Edition{mk("2026-12-30", "org/a", hivenews.ThemeFix), mk("2026-12-29", "org/b", hivenews.ThemeFeature)} {
+		if err := store.Publish(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, want := range map[string]int{
+		"/api/news/search?q=docker":                             2,
+		"/api/news/search?q=docker&project=org/a":               1,
+		"/api/news/search?q=docker&theme=feature":               1,
+		"/api/news/search?q=docker&project=org/a&theme=feature": 0,
+		"/api/news/search?q=docker&project=org/a&theme=fix":     1,
+		"/api/news/search?q=docker&project=nobody/none":         0,
+		"/api/news/search?q=&project=org/a":                     0,
+	} {
+		var resp hiveNewsSearchResponse
+		if code := getNews(t, s, path, &resp); code != http.StatusOK || len(resp.Results) != want {
+			t.Errorf("GET %s = %d with %d results, want %d", path, code, len(resp.Results), want)
+		}
+		if len(resp.Choices.Projects) != 2 || len(resp.Choices.Themes) != 2 {
+			t.Errorf("GET %s choices = %+v", path, resp.Choices)
+		}
+	}
+}
+
 func TestHiveNewsRoutesRefuse(t *testing.T) {
 	s := hiveNewsFixture(t, time.Now())
 	for path, want := range map[string]int{
@@ -309,6 +344,31 @@ global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { e
   await hiveNewsOpenStory('2026-12-29', 's2');
   assert.equal(switched, 'paper', 'a result opened from the Feed switches to the Newspaper');
   global.hiveNewsView = viewBefore;
+  // Narrowing (#28978): the pick goes to the API as parameters, the lists
+  // hold what the archive holds, and each choice clears on its own.
+  const projectSel = { value: '', innerHTML: '' }, themeSel = { value: '', innerHTML: '' };
+  const projectClear = { hidden: true }, themeClear = { hidden: true }, narrow = { hidden: true };
+  els['hive-news-project'] = projectSel; els['hive-news-theme'] = themeSel;
+  els['hive-news-project-clear'] = projectClear; els['hive-news-theme-clear'] = themeClear;
+  els['hive-news-narrow'] = narrow;
+  const asked = [];
+  global.fetch = async p => { asked.push(p); return { ok: true, json: async () => ({ results: [], choices: {
+    projects: [{ value: 'org/a', title: 'org/a' }], themes: [{ value: 'fix', title: 'Problems fixed' }] } }) }; };
+  await hiveNewsSearch();
+  assert.equal(narrow.hidden, false, 'the narrowing lists show once the archive has choices');
+  assert.ok(projectSel.innerHTML.includes('<option value="org/a">org/a</option>') && themeSel.innerHTML.includes('Problems fixed'));
+  assert.equal(asked[0], '/api/news/search?q=docker', 'no pick, no parameter');
+  projectSel.value = 'org/a'; themeSel.value = 'fix';
+  await hiveNewsSearch();
+  assert.equal(asked[1], '/api/news/search?q=docker&project=org%2Fa&theme=fix', 'both picks are passed as parameters');
+  assert.equal(projectClear.hidden, false); assert.equal(themeClear.hidden, false);
+  assert.ok(resultsBox.innerHTML.includes('No story matches in this project and theme.'), 'an empty narrowed search says so');
+  await hiveNewsClearNarrow('theme');
+  assert.equal(themeSel.value, '', 'the theme is cleared');
+  assert.equal(projectSel.value, 'org/a', 'the project stays');
+  assert.equal(asked[2], '/api/news/search?q=docker&project=org%2Fa', 'clearing one choice keeps the other');
+  assert.equal(themeClear.hidden, true);
+  global.fetch = pageFetch;
   // An emptied box hides the results again.
   els['hive-news-search'].value = '';
   await hiveNewsSearch();

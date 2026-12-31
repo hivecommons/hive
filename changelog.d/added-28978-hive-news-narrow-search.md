@@ -1,0 +1,1 @@
+- Hive News search results can now be narrowed to one project and one theme, each cleared on its own; the choices offered are only those in the archived editions, and `project` and `theme` go to `/api/news/search` as parameters (hivecommons/hive#28978).
