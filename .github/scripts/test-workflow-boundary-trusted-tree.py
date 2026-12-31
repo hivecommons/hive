@@ -68,7 +68,7 @@ PIN_BASH = 'echo "bash=$(command -v bash)" >> "$GITHUB_OUTPUT"'
 # command but git rev-parse and command -v executes in the pin step.
 PIN_TRUSTED_PATH = 'trusted_path=""'
 PIN_TOOL_LIST = "for tool in git bash grep sed tr cut basename mktemp cat cp rm mkdir; do"
-PIN_ECHO_TRUSTED_PATH = 'echo "trusted-path=${trusted_path}" >> "$GITHUB_OUTPUT"'
+PIN_ECHO_TRUSTED_PATH = 'echo "trusted_path=${trusted_path}" >> "$GITHUB_OUTPUT"'
 BOUNDARY_ENV = "${{ steps.base_commit.outputs.sha }}"
 TRUSTED_DIR = 'trusted="${RUNNER_TEMP}/workflow-boundary"'
 EXTRACT_MANIFEST = 'git show "${BASE_SHA}:.github/workflow-boundary.json"'

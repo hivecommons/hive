@@ -200,7 +200,7 @@ jobs:
               *) trusted_path="${trusted_path:+${trusted_path}:}${tool_dir}" ;;
             esac
           done
-          echo "trusted-path=${trusted_path}" >> "$GITHUB_OUTPUT"
+          echo "trusted_path=${trusted_path}" >> "$GITHUB_OUTPUT"
 
       # Every workflow runs on one engine (#28638). A PR that changes one
       # workflow's files must not reach the engine or another workflow, or
