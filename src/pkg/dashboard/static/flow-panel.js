@@ -313,7 +313,9 @@
     return change > 0 ? '\u25B2 up ' + change + ' in the last hour' : change < 0 ? '\u25BC down ' + -change + ' in the last hour' : '\u25AC the same as an hour ago';
   }
   function r1(v) { return Math.round(v * 10) / 10; }
-  function esc(s) { return String(s).replace(/[&<>"]/g, function (ch) { return '&#' + ch.charCodeAt(0) + ';'; }); }
+  // esc is the one shared helper near the top of this closure: it escapes
+  // quotes too, so every text the panel draws — the bands and the adjudicator
+  // half alike — goes out through the same named entities.
 
   // Pure: the stretches of hours with a number, as [first, last]. A line never
   // crosses an hour nobody recorded.
