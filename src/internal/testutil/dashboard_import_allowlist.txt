@@ -146,6 +146,15 @@ github.com/hivecommons/hive/pkg/fleetreport
 # commits, paths) through the same forge reader the hub uses, so an approval
 # the hive stores is judged on the facts the hive itself reads
 # (hivecommons/hive#28737).
+# forge: the workflow lineage warnings (hivecommons/hive#28760) judge a
+# model's lineage assumptions through the adapters' own fact table
+# (forge.ReportsFact) and name the ingest forge kind, so adding a forge
+# capability cannot drift from what the dashboard warns about; no existing
+# seam reaches the adapters' fact table.
+# forge: ChangeFactsReader is the OPTIONAL seam the recommendation route reads a
+# change request's checks, commits and changed paths through, so the dashboard
+# never reads a forge itself and a forge without a reader refuses every
+# approval (hivecommons/hive#28793).
 github.com/hivecommons/hive/pkg/forge
 github.com/hivecommons/hive/pkg/forgestate
 github.com/hivecommons/hive/pkg/gfi
