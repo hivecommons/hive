@@ -39815,11 +39815,66 @@
                         "has_private": {
                           "type": "boolean"
                         },
+                        "art": {
+                          "type": "object",
+                          "description": "SVG pictures drawn when the edition is served: pictures and sources by story id, signs by theme. Not stored.",
+                          "properties": {
+                            "pictures": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            },
+                            "signs": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            },
+                            "sources": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        },
                         "stories": {
                           "type": "array",
                           "items": {
                             "type": "object",
                             "properties": {
+                              "comparison": {
+                                "type": "object",
+                                "properties": {
+                                  "measure": {
+                                    "type": "string"
+                                  },
+                                  "unit": {
+                                    "type": "string"
+                                  },
+                                  "before": {
+                                    "type": "number"
+                                  },
+                                  "after": {
+                                    "type": "number"
+                                  },
+                                  "from": {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  "to": {
+                                    "type": "string",
+                                    "format": "date-time"
+                                  },
+                                  "samples": {
+                                    "type": "integer"
+                                  },
+                                  "source": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
                               "id": {
                                 "type": "string"
                               },
@@ -40086,11 +40141,66 @@
                     "has_private": {
                       "type": "boolean"
                     },
+                    "art": {
+                      "type": "object",
+                      "description": "SVG pictures drawn when the edition is served: pictures and sources by story id, signs by theme. Not stored.",
+                      "properties": {
+                        "pictures": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        },
+                        "signs": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        },
+                        "sources": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
                     "stories": {
                       "type": "array",
                       "items": {
                         "type": "object",
                         "properties": {
+                          "comparison": {
+                            "type": "object",
+                            "properties": {
+                              "measure": {
+                                "type": "string"
+                              },
+                              "unit": {
+                                "type": "string"
+                              },
+                              "before": {
+                                "type": "number"
+                              },
+                              "after": {
+                                "type": "number"
+                              },
+                              "from": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "to": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "samples": {
+                                "type": "integer"
+                              },
+                              "source": {
+                                "type": "string"
+                              }
+                            }
+                          },
                           "id": {
                             "type": "string"
                           },
