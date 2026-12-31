@@ -3471,7 +3471,8 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if !spokeUpgradesPausedNow && !digestPinnedNow && switchTag == "" && saasHive != nil && isReleaseChannel(saasHive.TrackedChannel) &&
 		!payload.Upgrading && payload.ImageRef != "" && !pinnedToSentTarget &&
 		imageTagOf(sanitizeImageRef(payload.ImageRef)) != saasHive.TrackedChannel &&
-		!s.switchSettledByDigest(payload.HiveID, saasHive.TrackedChannel, payload.ImageDigest, time.Now()) {
+		!s.switchSettledByDigest(payload.HiveID, saasHive.TrackedChannel, payload.ImageDigest, time.Now()) &&
+		!runningChannelDigest(saasHive.TrackedChannel, imageTagOf(sanitizeImageRef(payload.ImageRef)), payload.ImageDigest) {
 		switchTag = saasHive.TrackedChannel
 		s.mu.Lock()
 		s.heartbeatSwitchTag[payload.HiveID] = switchTag

@@ -282,8 +282,8 @@ func stageTrackerForkRehomeRefused(it StageTrackerItem, rec stagelabels.Record) 
 }
 
 // stageTrackerWorkflowPathHeld reports whether the hive's recorded evidence
-// refuses a supersede of this head because it edits .github/workflows/: the
-// App cannot publish that upstream. Read from the record's carried diff
+// refuses a supersede of this head because it edits a fenced file: the hive
+// never publishes that upstream. Read from the record's carried diff
 // fence, else a reason lineage that named the path.
 func stageTrackerWorkflowPathHeld(reason string, rec stagelabels.Record, hasRec bool) bool {
 	if hasRec && rec.AdoptDiffFence == stageengineprstage.ContributorLaneReasonWorkflowPath {

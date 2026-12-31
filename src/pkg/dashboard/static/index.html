@@ -26997,7 +26997,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // "workflow-files" / "untrusted-author" / "branch-protection", falling
     // back to "policy"); the tooltip carries the payload's one-sentence
     // human_merge_reason_text (hivecommons/hive#14658).
-    const STAGE_TRACKER_HUMAN_MERGE_REASON_WORD = { 'workflow-files': 'workflow files', 'tests-removed': 'tests removed', 'manual-merge-policy': 'manual-merge policy', 'branch-protection': 'branch protection', 'merge-method': 'merge method', 'auto-merge-off': 'auto-merge off', 'untrusted-author': 'untrusted author', 'unauthorized': 'hive bot lacks permission', 'reviewer-deferred': 'reviewer deferred', 'breaking-change': 'human merge', 'policy': 'policy' };
+    const STAGE_TRACKER_HUMAN_MERGE_REASON_WORD = { 'workflow-files': 'fenced files', 'tests-removed': 'tests removed', 'manual-merge-policy': 'manual-merge policy', 'branch-protection': 'branch protection', 'merge-method': 'merge method', 'auto-merge-off': 'auto-merge off', 'untrusted-author': 'untrusted author', 'unauthorized': 'hive bot lacks permission', 'reviewer-deferred': 'reviewer deferred', 'breaking-change': 'human merge', 'policy': 'policy' };
     // 090 under the breaking-change rule (human_merge_reason
     // "breaking-change": a ⚠️ title or needs-owner-merge label,
     // hivecommons/hive#15442): no approval lets the hive merge it, so the
@@ -27107,7 +27107,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // human-merge reason, the clause after "—" in stage_actor.why) through
     // a small map of known reasons; else that clause's first sentence.
     const STAGE_TRACKER_NEEDS_HUMAN_SHORT = {
-      'workflow path': 'edits CI workflows',
+      'workflow path': 'edits fenced files',
       'hive signoff attribution': 'a commit is signed by the hive bot',
       'high-risk review': 'high-risk review',
       'optional check failing': 'optional check failing',
@@ -31067,7 +31067,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // @bob's clanker") does not repeat them after the dot.
         const detourHolder = sg.detour && holderShort && sg.detour.text.indexOf(holderShort) >= 0 ? '' : holderHtml;
         // A person's move says what for after the word, unless the word
-        // already carries a why ("Ready for human merge · workflow files").
+        // already carries a why ("Ready for human merge · fenced files").
         const wordText = String(sg.detour ? sg.detour.text : (sg.short || ''));
         // A row that wears the one needs-human pill does not repeat "needs a
         // person" after the chevron word: the pill already names the person
@@ -40000,10 +40000,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       "adopted": {"kind": "action", "plain": "close this PR and open a fresh hive-authored PR with the same commits", "detail": "Supersede means the hive closes this PR and opens a fresh hive-authored PR carrying the same commits and sign-off, then finishes it itself."},
       "adopted-fixer": {"kind": "rule", "plain": "the hive adopted this PR; its own fixer addresses the finding", "detail": "The hive adopted this PR in place and owns its branch, so the reviewer's finding and any blocker go to the hive's own fixer — not back to the contributor and not to a person. No action is needed."},
       "adopted-security-finding": {"kind": "rule", "plain": "the hive adopted this PR, but the security finding is a person's call", "detail": "The hive adopted this PR in place, but the reviewer's finding is the security review's. That policy call is a person's: read the finding and reply /hive decision with the instruction for the hive's fixer, or close the PR."},
-      "adopted-push-refused": {"kind": "rule", "plain": "the hive adopted this PR but cannot push its branch", "detail": "The hive adopted this PR, but it cannot push the branch: it recorded fork-rehome-refused, the fork allows no maintainer edits or the PR changes workflow files, or its fixer reported the push was refused. Where the hive can move the head itself (an editable fork whose diff leaves workflow files alone, with no sentinel alert, hold or pause, reviewer hand-off or fork-guarded check; a test-deleting diff keeps its merge a person's) it now takes the work over on its own branch instead of asking anyone; where a guard holds (a locked fork, a workflow-path change, a hold or hive-pause/<id> pause, an open sentinel alert, a reviewer hand-off, a step the App cannot take), the author is offline, so a person pushes the fix or closes the PR."},
+      "adopted-push-refused": {"kind": "rule", "plain": "the hive adopted this PR but cannot push its branch", "detail": "The hive adopted this PR, but it cannot push the branch: it recorded fork-rehome-refused, the fork allows no maintainer edits or the PR changes a fenced file (CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files — the workflow-file fence's list), or its fixer reported the push was refused. Where the hive can move the head itself (an editable fork whose diff leaves fenced files alone, with no sentinel alert, hold or pause, reviewer hand-off or fork-guarded check; a test-deleting diff keeps its merge a person's) it now takes the work over on its own branch instead of asking anyone; where a guard holds (a locked fork, a workflow-path change, a hold or hive-pause/<id> pause, an open sentinel alert, a reviewer hand-off, a step the App cannot take), the author is offline, so a person pushes the fix or closes the PR."},
       "adoption-disabled": {"kind": "reason", "plain": "adoption is switched off on this hive", "detail": "Stage adoption is disabled on this hive (governor.labels.stage.adoption), so a request to take a PR over is never carried out."},
       "adoption-executing": {"kind": "reason", "plain": "the adoption engine is carrying it out", "detail": "The decision is recorded and the adoption engine picks it up on its next stage pass (a few minutes): it pushes the commits to a hive branch and opens the hive's copy. Nothing to do yet."},
-      "adoption-stalled:contributor-lane:workflow-path": {"kind": "reason", "plain": "the PR edits .github/workflows; the hive's App lacks the `workflows` permission, so it cannot adopt it", "detail": "The PR changes files under .github/workflows. The hive's GitHub App has no `workflows` permission, so the adoption fence refuses to publish those edits from the hive. Grant the App the `workflows` permission and re-run the decision, or have a person rebase and merge it on GitHub, or close it as superseded."},
+      "adoption-stalled:contributor-lane:workflow-path": {"kind": "reason", "plain": "the PR edits CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files; the hive will not publish those edits, so it cannot adopt it", "detail": "The PR changes CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files. A workflow or action file would run with this repository's context once pushed to a branch here, and the boundary guard's rule files and golden pins set what that CI enforces, so the hive never publishes those edits on a branch of this repository, whatever the App's permissions. A maintainer pushes the fix to the PR's own branch and merges it, or cherry-picks it onto a maintainer-owned branch, or closes it as superseded."},
       "adoption-undone": {"kind": "reason", "plain": "the hive's copy was closed without merging and the adoption was undone", "detail": "The hive opened its copy, but the copy was closed without merging and a fresh one could not be opened, so the adoption was undone and the PR is back in its normal flow. Re-run the decision to adopt it again, or act on GitHub."},
       "adoption/supersede": {"kind": "action", "plain": "close this PR and open a fresh hive-authored PR with the same commits", "detail": "Supersede means the hive closes this PR and opens a fresh hive-authored PR carrying the same commits and sign-off, then finishes it itself."},
       "advisory-in-progress": {"kind": "rule", "plain": "a hive advisory the hive is still working; nothing to decide", "detail": "The issue is a hive advisory whose items are still being worked: the sweep ticks each as it closes or merges and closes the advisory when all are resolved. Nothing is written and nobody is parked on it."},
@@ -40042,7 +40042,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       "contributor-lane:author-association": {"kind": "reason", "plain": "no merge lane vouches for this PR's author; a maintainer merges", "detail": "The PR is ready, but its author is not a collaborator and holds no trusted or merger tier, so no merge lane vouches for them and the hive never merges it unattended. A maintainer approves it (Approve and let hive merge — hive merges on the next tick once CI is green — or Merge PR…), or trusts the author under 👥 Contributors."},
       "contributor-lane:changes-requested": {"kind": "reason", "plain": "a reviewer asked for changes; a new commit is needed", "detail": "A reviewer asked for changes on this branch. Approving cannot override that: only a new commit, or a maintainer merging by hand, moves it."},
       "contributor-lane:sentinel-blocked": {"kind": "reason", "plain": "security-sensitive files changed; a maintainer must approve", "detail": "Security-sensitive files changed. The hive never merges until a maintainer reviews and removes the sentinel label."},
-      "contributor-lane:workflow-path": {"kind": "reason", "plain": "the PR edits .github/workflows; the hive's App lacks the `workflows` permission, so it cannot adopt it", "detail": "The PR changes files under .github/workflows. The hive's GitHub App has no `workflows` permission, so the adoption fence refuses to publish those edits from the hive. Grant the App the `workflows` permission and re-run the decision, or have a person rebase and merge it on GitHub, or close it as superseded."},
+      "contributor-lane:workflow-path": {"kind": "reason", "plain": "the PR edits CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files; the hive will not publish those edits, so it cannot adopt it", "detail": "The PR changes CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files. A workflow or action file would run with this repository's context once pushed to a branch here, and the boundary guard's rule files and golden pins set what that CI enforces, so the hive never publishes those edits on a branch of this repository, whatever the App's permissions. A maintainer pushes the fix to the PR's own branch and merges it, or cherry-picks it onto a maintainer-owned branch, or closes it as superseded."},
       "contributor-offline": {"kind": "rule", "plain": "the author hasn't been reachable since the nudge", "detail": "The PR's author (or their clanker or hive) has been offline since the hive nudged them, so the hive takes the work over instead of waiting. The decision itself names which: the author's clanker, a connected hive, or the author."},
       "covered-by-other-pr": {"kind": "rule", "plain": "a person's or the hive's PR already covers the issue; closed as a duplicate, not adopted", "detail": "Another open PR from a person or from the hive covers the same issue (or a person or the hive holds a live claim on it). Adoption takes over work a contributor abandoned, and this work is not abandoned, so the hive closes the contributor PR as a duplicate with a thank-you note and credit instead of opening a copy beside it. Green first, then earlier-opened only breaks ties between PRs of equal trust."},
       "dco": {"kind": "reason", "plain": "a commit is missing its sign-off", "detail": "A commit on the branch is missing its Developer Certificate of Origin sign-off; the author must sign it off."},
@@ -40121,7 +40121,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       "superseded": {"kind": "action", "plain": "closed because another PR carries the work", "detail": "Closed because another PR carries the same work; the author is credited there.", "issue_plain": "closed because another issue carries the work", "issue_detail": "Closed because another issue already tracks the same work; the discussion continues there."},
       "trusted-author-change-request": {"kind": "rule", "plain": "a change request on a trusted author's own PR; the hive posts it itself, never a note to the author", "detail": "The PR was pushed by a trusted author (one of this hive's owners, or a writer on the repository), so the person a change request would go to is the owner the dialog asks. The hive posts the change request itself, in its own words, and records the direction for the author's own agent to carry; if nothing carries it, the takeover clock takes the work over. Nobody is asked to approve a note to themselves (hivecommons/hive#27736)."},
       "untrusted-author": {"kind": "reason", "plain": "no merge lane vouches for this PR's author; a maintainer merges", "detail": "The PR is ready, but its author is not a collaborator and holds no trusted or merger tier, so no merge lane vouches for them and the hive never merges it unattended. A maintainer approves it (Approve and let hive merge — hive merges on the next tick once CI is green — or Merge PR…), or trusts the author under 👥 Contributors."},
-      "workflow-path": {"kind": "reason", "plain": "the PR edits .github/workflows; the hive's App lacks the `workflows` permission, so it cannot adopt it", "detail": "The PR changes files under .github/workflows. The hive's GitHub App has no `workflows` permission, so the adoption fence refuses to publish those edits from the hive. Grant the App the `workflows` permission and re-run the decision, or have a person rebase and merge it on GitHub, or close it as superseded."},
+      "workflow-path": {"kind": "reason", "plain": "the PR edits CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files; the hive will not publish those edits, so it cannot adopt it", "detail": "The PR changes CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files. A workflow or action file would run with this repository's context once pushed to a branch here, and the boundary guard's rule files and golden pins set what that CI enforces, so the hive never publishes those edits on a branch of this repository, whatever the App's permissions. A maintainer pushes the fix to the PR's own branch and merges it, or cherry-picks it onto a maintainer-owned branch, or closes it as superseded."},
     };
     // Pure: plain words for a glossary slug ("supersede" → "close this PR and
     // open a fresh hive-authored PR with the same commits"). Strips a lane
@@ -64732,7 +64732,7 @@ function burnAreaChart() {
     const FLOW_PANEL_STYLE = '/flow-panel.css';
     // The card's height from the first paint, so nothing below it moves when it
     // fills.
-    const FLOW_PANEL_HEIGHT = '12rem', FLOW_PANEL_PHONE_HEIGHT = '17rem';
+    const FLOW_PANEL_HEIGHT = '19rem', FLOW_PANEL_PHONE_HEIGHT = '25rem';
     let _flowPanelLast = null, _flowPanelAsked = false;
     function flowPanelCard() {
       const card = document.getElementById('flow-panel');
@@ -67686,7 +67686,7 @@ function burnAreaChart() {
         html += `<span>Queue limit: ${exp.fastFail.queueMax}</span>`;
         html += `<span>MTTR limit: ${exp.fastFail.mttrMax}min</span>`;
         html += '</div>';
-        html += `<button class="hv-btn btn-danger nous-btn nous-btn-abort" data-action="nousAbort" title="Immediately stop the running experiment and withdraw its proposed repo change. Results collected so far will be saved for analysis.">Abort Experiment</button>`;
+        html += `<button class="hv-btn btn-danger nous-btn nous-btn-abort" data-action="nousAbort" title="Stop the running experiment: the lab stops observing it, its scope is released and a pending gate is answered with abort. Results collected so far are kept; a repo change already proposed is not withdrawn.">Stop Experiment</button>`;
         html += '</div>';
       }
 
@@ -67715,7 +67715,7 @@ function burnAreaChart() {
         } else {
           html += '<div style="margin-top:10px">';
           html += '<button class="hv-btn btn-primary nous-btn nous-btn-approve" data-action="nousApprove" title="Approve this experiment proposal and start running it. Nous will open the proposed repo change and measure it for the configured experiment duration.">Apply</button>';
-          html += '<button class="hv-btn btn-danger nous-btn nous-btn-reject" data-action="nousReject" title="Reject this experiment proposal. Nous will discard it and generate a new hypothesis based on collected data.">Reject</button>';
+          html += '<button class="hv-btn btn-danger nous-btn nous-btn-reject" data-action="nousReject" title="Reject this experiment proposal: any active experiment is stopped and a pending gate, if any, is answered with abort.">Reject</button>';
           html += '</div>';
         }
         html += '</div>';
@@ -67980,27 +67980,39 @@ function burnAreaChart() {
       } catch (e) { showToast('Approve failed: ' + e.message, 'error'); }
     }
 
+    // Reject and Abort both POST /api/nous/abort, which stops the experiment
+    // (#28844): the active campaign is paused and a pending gate is answered
+    // with abort. Neither withdraws a repo change the experiment agent may
+    // already have opened — nothing in the hive can — so the confirmations
+    // and toasts say what actually happens.
     async function nousReject() {
       if (!experimentLabEnabled()) return;
-      if (!(await hiveConfirm({ title: 'Reject this experiment?', message: 'Hive records that you turned it down.', confirmLabel: 'Reject', danger: true }))) return;
+      if (!(await hiveConfirm({ title: 'Reject this experiment?', message: 'The active experiment is stopped and a pending gate, if any, is answered with abort. Hive records that you turned it down.', confirmLabel: 'Reject', danger: true }))) return;
       try {
         const r = await fetch('/api/nous/abort', { method: 'POST', headers: _inceptionAuthHeaders() });
         if (!r.ok) { showToast('Reject failed: ' + (await nousErrorFrom(r, 'request rejected')), 'error'); return; }
-        showToast('Proposal rejected', 'success');
+        const j = await r.json();
+        if (!j.ok) { showToast(j.error || 'Reject failed', 'error'); return; }
+        // The response says what was actually stopped; a rejection with no
+        // running campaign must not claim one was (#28844).
+        showToast(j.paused ? 'Proposal rejected — the active experiment is stopped' : 'Proposal rejected', 'success');
         fetchNousStatus();
       } catch (e) { showToast('Reject failed: ' + e.message, 'error'); }
     }
 
     async function nousAbort() {
       if (!experimentLabEnabled()) return;
-      if (!(await hiveConfirm({ title: 'Stop the running experiment?', message: 'Hive records that you stopped it.', confirmLabel: 'Stop experiment', danger: true }))) return;
+      if (!(await hiveConfirm({ title: 'Stop the running experiment?', message: 'The lab stops observing it and releases its scope; anything collected so far is kept and it can be resumed. A repo change already proposed is not withdrawn by this.', confirmLabel: 'Stop experiment', danger: true }))) return;
       try {
         const r = await fetch('/api/nous/abort', { method: 'POST', headers: _inceptionAuthHeaders() });
-        if (!r.ok) { showToast('Abort failed: ' + (await nousErrorFrom(r, 'request rejected')), 'error'); return; }
+        if (!r.ok) { showToast('Stop failed: ' + (await nousErrorFrom(r, 'request rejected')), 'error'); return; }
         const j = await r.json();
-        if (j.ok) { showToast('Experiment aborted: ' + j.aborted, 'success'); fetchNousStatus(); }
-        else showToast(j.error || 'Abort failed', 'error');
-      } catch (e) { showToast('Abort failed: ' + e.message, 'error'); }
+        if (!j.ok) { showToast(j.error || 'Stop failed', 'error'); return; }
+        showToast(j.paused
+          ? ('Experiment #' + ((j.campaign && j.campaign.id) || '?') + ' stopped — it stops observing until resumed' + (j.gateAborted ? '; the pending gate was answered with abort' : ''))
+          : 'No active experiment to stop', 'success');
+        fetchNousStatus();
+      } catch (e) { showToast('Stop failed: ' + e.message, 'error'); }
     }
 
     // ── Nous Config Dialog ──────────────────────────────────────────────────
@@ -118614,7 +118626,7 @@ function burnAreaChart() {
       const amContributorLaneScopeOptions = amContributorLaneScopes.map(v => `<option value="${esc(v)}"${v === amContributorLaneScope ? ' selected' : ''}>${esc(amContributorLaneScopeLabel[v] || v)}</option>`).join('');
       const amContributorLaneFenceScope = typeof amContributorLane.workflow_fence_scope === 'string' && amContributorLane.workflow_fence_scope ? amContributorLane.workflow_fence_scope : 'all';
       const amContributorLaneFenceScopes = Array.isArray(amContributorLane.workflow_fence_scopes) && amContributorLane.workflow_fence_scopes.length ? amContributorLane.workflow_fence_scopes : ['all','human_merge_paths'];
-      const amContributorLaneFenceScopeLabel = { all: "all — every workflow / action file edit", human_merge_paths: "human_merge_paths — only workflow / action files listed in Human-merge paths" };
+      const amContributorLaneFenceScopeLabel = { all: "all — every fenced file edit (workflow / action, boundary-rule and golden files)", human_merge_paths: "human_merge_paths — only fenced files listed in Human-merge paths" };
       const amContributorLaneFenceScopeOptions = amContributorLaneFenceScopes.map(v => `<option value="${esc(v)}"${v === amContributorLaneFenceScope ? ' selected' : ''}>${esc(amContributorLaneFenceScopeLabel[v] || v)}</option>`).join('');
       const amContributorLaneFenceScopeRepos = Array.isArray(amContributorLane.workflow_fence_scope_repos) ? amContributorLane.workflow_fence_scope_repos : [];
       const amContributorLaneFenceScopeReposText = amContributorLaneFenceScopeRepos.length ? amContributorLaneFenceScopeRepos.map(o => `<code>${esc(o.repo)}</code>: <code>${esc(o.workflow_fence_scope)}</code>`).join(', ') : 'none';
@@ -118994,7 +119006,7 @@ function burnAreaChart() {
                 </div>
               </div>
               <div class="config-field">
-                <label>Owner approval releases the workflow-path fence ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Owner approval releases the workflow-path fence', `When on (the default), a trusted merger's GitHub Approve review on the current head — or a dashboard /hive decision approve bound to it — lets the hive merge a PR that edits .github/workflows/** or .github/actions/** once CI and the other gates are clear. Until then no merge path takes it, whoever wrote it. Approval on an earlier head does not count, except across the hive's own merge of the base branch that leaves the PR's diff unchanged. Needs the App's Workflows: Read and write; without it the merge is refused, the PR is marked hive:unauthorized and parks at 090 for a person's Merge click. Off keeps every workflow-path PR a person's merge.`)}</label>
+                <label>Owner approval releases the workflow-path fence ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Owner approval releases the workflow-path fence', `When on (the default), a trusted merger's GitHub Approve review on the current head — or a dashboard /hive decision approve bound to it — lets the hive merge a PR that edits a fenced file (.github/workflows/** or .github/actions/**, the workflow boundary guard's rule files, or the pinned workflow golden files) once CI and the other gates are clear. Until then no merge path takes it, whoever wrote it. Approval on an earlier head does not count, except across the hive's own merge of the base branch that leaves the PR's diff unchanged. Needs the App's Workflows: Read and write; without it the merge is refused, the PR is marked hive:unauthorized and parks at 090 for a person's Merge click. Off keeps every workflow-path PR a person's merge.`)}</label>
                 <div class="config-toggle">
                   <div id="am-contributor-lane-owner-approval-workflow-fence" class="config-toggle-switch ${amContributorLaneWorkflowApproval ? 'on' : ''}" data-action="gh103" role="switch" aria-checked="${amContributorLaneWorkflowApproval ? 'true' : 'false'}"></div>
                   <span class="config-toggle-label">Merge owner-approved workflow-file PRs ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Merge owner-approved workflow-file PRs', `YAML: auto_merge.contributor_lane.owner_approval_releases_workflow_fence. If you approved it, the hive merges it; a stale approval re-arms the fence on the next push, but the hive's own update-branch keeps it.`)}</span>
@@ -119007,7 +119019,7 @@ function burnAreaChart() {
               <p class="am-trusted-authors-note">A contributor's trust is a property of the person, not the repository: with <code>hive</code>, nine clean merges in the main repo also admit their first PR to a docs repo.</p>
             </div>
             <div class="config-field mt-4">
-              <label for="am-contributor-lane-workflow-fence-scope">Workflow fence scope ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Workflow fence scope', `Which CI workflow / action edits wait for an owner's approval of the head, on every merge path and whether or not the contributor lane is enabled. all (the default) fences every edit under .github/workflows or .github/actions. human_merge_paths fences only an edit to a file that is also in that repository's Human-merge paths, so routine workflow edits (pin bumps, permission tightening) go through review, CI and soak like any other change. A repository with no Human-merge paths keeps the full fence, and a renamed workflow file always trips it. Held fork CI runs are still never approved for a workflow edit, and Sentinel and the tests-removed fence still apply.`)}</label>
+              <label for="am-contributor-lane-workflow-fence-scope">Workflow fence scope ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Workflow fence scope', `Which edits wait for an owner's approval of the head, on every merge path and whether or not the contributor lane is enabled. all (the default) fences every edit under .github/workflows or .github/actions, the workflow boundary guard's rule files, and the pinned workflow golden files. human_merge_paths fences only an edit to a file that is also in that repository's Human-merge paths, so routine workflow edits (pin bumps, permission tightening) go through review, CI and soak like any other change. A repository with no Human-merge paths keeps the full fence, and a renamed fenced file always trips it. Held fork CI runs are still never approved for a fenced-file edit, and Sentinel and the tests-removed fence still apply.`)}</label>
               <select id="am-contributor-lane-workflow-fence-scope" data-change-action="gh104">${amContributorLaneFenceScopeOptions}</select>
               <p class="am-trusted-authors-note">With <code>human_merge_paths</code>, list every workflow, reusable workflow and local action your release workflows use in Human-merge paths: an edit to an unlisted one merges after review without an owner's approval.</p>
               <p class="am-trusted-authors-note">Per-repository overrides: ${amContributorLaneFenceScopeReposText}. A listed repository uses its own scope; this setting does not apply to it.</p>
@@ -119015,7 +119027,7 @@ function burnAreaChart() {
             <div class="config-field mt-4" id="am-fence-scope-repos">
               <label>Workflow fence scope per repository ${yamlHint('project.repo_policies[].workflow_fence_scope')} ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Workflow fence scope per repository', `Gives one repository its own workflow fence scope, so you can loosen the fence only where that repository's maintainer agrees. hive-wide (the default) follows Workflow fence scope above; all or human_merge_paths replaces it for that repository alone, and a later change to the hive-wide scope does not reach it. Choose hive-wide again to clear the override. human_merge_paths still keeps the full fence in a repository with no Human-merge paths. Saving changes only the repositories you changed here, and it is recorded in the audit log.`)}</label>
               ${amProjectRepos.length ? `<table class="am-fence-repo-table"><thead><tr><th>Repository</th><th>Scope</th><th>Human-merge paths</th></tr></thead><tbody>${amFenceRepoRows}</tbody></table>` : '<p class="am-trusted-authors-note">No repositories in project.repos yet.</p>'}
-              <p class="am-trusted-authors-note">Hive-wide scope: <code>${esc(amContributorLaneFenceScope)}</code>. A repository set to human_merge_paths lets workflow edits outside its Human-merge paths merge without an owner Approve.</p>
+              <p class="am-trusted-authors-note">Hive-wide scope: <code>${esc(amContributorLaneFenceScope)}</code>. A repository set to human_merge_paths lets fenced-file edits outside its Human-merge paths merge without an owner Approve.</p>
             </div>
             <div class="config-field mt-4">
               <label for="am-contributor-lane-exclude-labels">Excluded labels</label>
@@ -127747,45 +127759,77 @@ function burnAreaChart() {
        that key, and it is NOT in the file, so the owner must have it escrowed
        to restore. With no key configured the server refuses (412) rather than
        producing an unencrypted archive. */
-    /* Übersicht widget export (RFC #22969 S-51). The avatar menu's ⬇ macOS widgets
-       row fetches a ready widget file with this hive's origin, a freshly
-       minted read-only widget token and the skin choice baked in, and shows
-       it in the in-app export viewer (copy-based, like every other export —
-       the dashboard does not synthesize browser file downloads). Minting
-       rotates the hive's single widget token, so a previously exported
-       widget stops updating until it is re-exported; the toast says so.
+    /* Übersicht widget export (RFC #22969 S-51). The avatar menu's ⬇ macOS
+       widgets row opens the export dialog at once (#28844): minting a widget
+       token rotates the hive's single token, so a previously exported widget
+       stops updating until it is re-exported — the dialog says so up front,
+       before anything is minted, and the token is created only when the
+       person presses Export widget. The request is a POST (it is a write),
+       shows its progress in the dialog's status line, and the resulting file
+       lands in the in-app export viewer (copy-based, like every other
+       export — the dashboard does not synthesize browser file downloads).
        Per-panel and pinned-skin variants come from the same endpoint:
        ?per_panel=1 and ?skin=<ref>. */
     async function openWidgetExport() {
       hiveCloseGHUserMenu();
       const skin = (typeof window.hiveSkinCurrent === 'function' && window.hiveSkinCurrent()) || '';
-      let resp;
-      try {
-        resp = await fetch('/api/widget/export' + (skin ? ('?skin=' + encodeURIComponent(skin)) : ''), { credentials: 'same-origin', cache: 'no-store' });
-      } catch (e) {
-        showToast('Widget export failed: network error', 'error');
-        return;
-      }
-      if (!resp.ok) {
-        let msg = 'Widget export failed (' + resp.status + ')';
-        try { const d = await resp.json(); if (d && d.error) msg = d.error; } catch (e) { /* non-JSON body */ }
-        showToast(msg, 'error');
-        return;
-      }
-      const data = await resp.json();
-      if (!data || !Array.isArray(data.files) || !data.files.length) {
-        showToast('Widget export returned no files', 'error');
-        return;
-      }
-      if (data.rotated && typeof showToast === 'function') {
-        showToast('A new widget token was minted — previously exported widgets need a re-export to keep updating.', 'info');
-      }
-      const file = data.files[0];
-      hiveExportViewer({
-        title: 'Übersicht widget',
-        filename: file.name,
-        text: file.contents,
-        note: 'Copy this once into ~/Library/Application Support/Übersicht/widgets/' + String(file.name || '').split('/')[0] + '/. After that it updates itself in place (at most once a day) from GET /api/widget/source/<name>, keeping your configuration; set AUTOUPDATE = false inside it to opt out. One widget per panel or a pinned skin: GET /api/widget/export?per_panel=1 (and &skin=<id>).',
+      const overlay = document.createElement('div');
+      overlay.className = 'hive-dialog-overlay';
+      hiveRememberModalOpen(overlay);
+      overlay.innerHTML = `<div class="hive-dialog hive-export-dialog" role="dialog" aria-modal="true" aria-labelledby="hive-widget-export-title">
+        <div id="hive-widget-export-title" class="hive-dialog-title">macOS widgets</div>
+        <div class="hive-dialog-body long">
+          <p class="hive-export-note">Exports a ready Übersicht widget for this hive: its URL, a read-only widget token${skin ? ' and the pinned skin' : ' and the current look'} baked in.</p>
+          <p class="hive-export-note"><strong>Exporting creates a new widget token.</strong> A widget you exported earlier stops updating until you export it again.</p>
+        </div>
+        <p class="hive-export-status muted-xs" role="status" aria-live="polite"></p>
+        <div class="hive-dialog-buttons">
+          <button type="button" class="hv-btn btn-secondary hive-dialog-btn hive-widget-export-cancel">Cancel</button>
+          <button type="button" class="hv-btn btn-primary hive-dialog-btn hive-widget-export-go" data-initial-focus>Export widget</button>
+        </div></div>`;
+      document.body.appendChild(overlay);
+      const status = overlay.querySelector('.hive-export-status');
+      const go = overlay.querySelector('.hive-widget-export-go');
+      hiveWireDialog(overlay, function () {}, undefined, '.hive-widget-export-go', '.hive-widget-export-cancel', async function (close) {
+        if (go.dataset.busy === '1') return;
+        go.dataset.busy = '1';
+        go.style.opacity = '0.6';
+        status.textContent = 'Creating a widget token and rendering the widget…';
+        const reset = function () {
+          go.dataset.busy = '';
+          go.style.opacity = '';
+          status.textContent = '';
+        };
+        let resp;
+        try {
+          resp = await fetch('/api/widget/export' + (skin ? ('?skin=' + encodeURIComponent(skin)) : ''), { method: 'POST', credentials: 'same-origin', cache: 'no-store' });
+        } catch (e) {
+          reset();
+          showToast('Widget export failed: network error', 'error');
+          return;
+        }
+        if (!resp.ok) {
+          let msg = 'Widget export failed (' + resp.status + ')';
+          try { const d = await resp.json(); if (d && d.error) msg = d.error; } catch (e) { /* non-JSON body */ }
+          reset();
+          showToast(msg, 'error');
+          return;
+        }
+        const data = await resp.json();
+        if (!data || !Array.isArray(data.files) || !data.files.length) {
+          reset();
+          showToast('Widget export returned no files', 'error');
+          return;
+        }
+        if (!overlay.isConnected) return; /* cancelled while the export was in flight */
+        const file = data.files[0];
+        close();
+        hiveExportViewer({
+          title: 'Übersicht widget',
+          filename: file.name,
+          text: file.contents,
+          note: 'Copy this once into ~/Library/Application Support/Übersicht/widgets/' + String(file.name || '').split('/')[0] + '/. After that it updates itself in place (at most once a day) from GET /api/widget/source/<name>, keeping your configuration; set AUTOUPDATE = false inside it to opt out. One widget per panel or a pinned skin: POST /api/widget/export?per_panel=1 (and &skin=<id>).',
+        });
       });
     }
     window.openWidgetExport = openWidgetExport;

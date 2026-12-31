@@ -100,7 +100,7 @@
     // human-merge reason, the clause after "—" in stage_actor.why) through
     // a small map of known reasons; else that clause's first sentence.
     const STAGE_TRACKER_NEEDS_HUMAN_SHORT = {
-      'workflow path': 'edits CI workflows',
+      'workflow path': 'edits fenced files',
       'hive signoff attribution': 'a commit is signed by the hive bot',
       'high-risk review': 'high-risk review',
       'optional check failing': 'optional check failing',
