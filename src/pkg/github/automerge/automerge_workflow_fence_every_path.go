@@ -3,9 +3,11 @@ package automerge
 // The workflow-file fence on every merge path (hivecommons/hive#28409).
 //
 // A pull request that edits a CI workflow or action file changes what "CI is
-// green" means, so the hive says on it that it waits for an owner's approval
-// of its head. Only the contributor lane kept that promise: the merge-request
-// relay, the self-authored (with the trusted bots) and
+// green" means, and — since #28724 — the fence also holds the workflow
+// boundary guard's rule files, which set what that CI enforces, and the
+// pinned workflow golden files, so the hive says on it that it waits for an
+// owner's approval of its head. Only the contributor lane kept that promise:
+// the merge-request relay, the self-authored (with the trusted bots) and
 // the trusted-author sweeps, the Tide pass and the merge train merged such a
 // head once their own gates passed. All of them now ask this gate, which
 // reads the same fence, scope and approvals as the contributor lane
@@ -18,11 +20,11 @@ package automerge
 // One pull request is exempt: the promotion of one protected release branch
 // into the next that carries only what the source branch already took, when
 // that source's pull-request protection requires at least one approving
-// review (workflowFencePromotion). Then its workflow edits passed this fence
-// on their way into the source, and asking again would ask on every move of
-// that branch. A source whose protection requires zero approvals — or one
-// the hive cannot read — keeps the fence: the edit could have landed on the
-// source with nobody approving it (hivecommons/hive#28621).
+// review (workflowFencePromotion). Then its fenced-file edits passed this
+// fence on their way into the source, and asking again would ask on every
+// move of that branch. A source whose protection requires zero approvals —
+// or one the hive cannot read — keeps the fence: the edit could have landed
+// on the source with nobody approving it (hivecommons/hive#28621).
 //
 // Two paths need no call here because they are an owner's approval of the
 // exact head already: the queued lane merges only the head a trusted merger
@@ -45,7 +47,9 @@ const workflowFenceConfigKey = "auto_merge.contributor_lane.workflow_fence_scope
 
 // workflowFenceGate returns "" when head may merge as far as the
 // workflow-file fence goes, and contributorLaneReasonWorkflowPath while it
-// edits a fenced workflow or action file no owner has approved on this head.
+// edits a fenced file (contributorLaneWorkflowPaths: a CI workflow or
+// action file, a workflow boundary guard rule file, or a pinned workflow
+// golden file) no owner has approved on this head.
 // When the complete changed-file list cannot be read it fails closed with
 // contributorLaneReasonFilesEvidence and the error. An engine built without
 // a contributor-lane policy has no fence to read; every engine that merges
@@ -89,9 +93,11 @@ const botLoginSuffix = "[bot]"
 // auto_merge.promotions rule names it (its source and target branch, its head
 // ref in this repository and its author), the author is an App and not a
 // person, and hgithub.PromotionCarriesOnlySource proves that it brings no
-// commit and no workflow or action content the protected source branch does
-// not have, and that the source's protection requires at least one approving
-// review. Anything unproven or unreadable keeps the fence. The note names
+// commit and no fenced-file content (contributorLaneWorkflowPaths: a CI
+// workflow or action file, a boundary-guard rule file, or a pinned golden
+// file) the protected source branch does not have, and that the source's
+// protection requires at least one approving review. Anything unproven or
+// unreadable keeps the fence. The note names
 // which case applied — the source's approval requirement on the exempt side,
 // the zero-approval source on the held side — once per head on the exempt
 // side and for the hold log on the other.

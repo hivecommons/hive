@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
+
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 )
 
 // The decision glossary: every rule slug, verdict/action and blocker reason
@@ -122,7 +124,7 @@ var glossary = []GlossaryEntry{
 	{Slug: RuleAdoptedSecurityFinding, Kind: GlossaryRule, Plain: "the hive adopted this PR, but the security finding is a person's call",
 		Detail: "The hive adopted this PR in place, but the reviewer's finding is the security review's. That policy call is a person's: read the finding and reply /hive decision with the instruction for the hive's fixer, or close the PR."},
 	{Slug: RuleAdoptedPushRefused, Kind: GlossaryRule, Plain: "the hive adopted this PR but cannot push its branch",
-		Detail: "The hive adopted this PR, but it cannot push the branch: it recorded fork-rehome-refused, the fork allows no maintainer edits or the PR changes workflow files, or its fixer reported the push was refused. Where the hive can move the head itself (an editable fork whose diff leaves workflow files alone, with no sentinel alert, hold or pause, reviewer hand-off or fork-guarded check; a test-deleting diff keeps its merge a person's) it now takes the work over on its own branch instead of asking anyone; where a guard holds (a locked fork, a workflow-path change, a hold or hive-pause/<id> pause, an open sentinel alert, a reviewer hand-off, a step the App cannot take), the author is offline, so a person pushes the fix or closes the PR."},
+		Detail: "The hive adopted this PR, but it cannot push the branch: it recorded fork-rehome-refused, the fork allows no maintainer edits or the PR changes a fenced file (" + prstage.FencedFileList + " — the workflow-file fence's list), or its fixer reported the push was refused. Where the hive can move the head itself (an editable fork whose diff leaves fenced files alone, with no sentinel alert, hold or pause, reviewer hand-off or fork-guarded check; a test-deleting diff keeps its merge a person's) it now takes the work over on its own branch instead of asking anyone; where a guard holds (a locked fork, a workflow-path change, a hold or hive-pause/<id> pause, an open sentinel alert, a reviewer hand-off, a step the App cannot take), the author is offline, so a person pushes the fix or closes the PR."},
 	{Slug: RuleAbandonedStale, Kind: GlossaryRule, Plain: "the PR went quiet past the abandon threshold; close it as stale or take it over",
 		Detail: "A contributor PR parked waiting on its author (071) or on an adoption the hive could not push (085) has had no push, comment or review from anyone but the hive for longer than governor.labels.stage.abandon_after. Nothing the hive can do moves it. The hive recommends closing it as stale, with a note on how to reopen, or a person taking it over; it never closes or takes it over on its own."},
 	{Slug: RuleReReviewPending, Kind: GlossaryRule, Plain: "the reviewer who asked for changes has to look again; there is nothing left to fix",
@@ -266,8 +268,8 @@ var glossary = []GlossaryEntry{
 	{Slug: GlossaryNeedsHuman, Kind: GlossaryReason, Plain: "marked needs-human; a person must remove the label",
 		Detail:  "The item is marked needs-human: automated fixes ran out or a person flagged it. The hive waits until the label is removed.",
 		Aliases: []string{"label:needs-human", "requires_human"}},
-	{Slug: GlossaryWorkflowPath, Kind: GlossaryReason, Plain: "the PR edits .github/workflows; the hive's App lacks the `workflows` permission, so it cannot adopt it",
-		Detail:  "The PR changes files under .github/workflows. The hive's GitHub App has no `workflows` permission, so the adoption fence refuses to publish those edits from the hive. Grant the App the `workflows` permission and re-run the decision, or have a person rebase and merge it on GitHub, or close it as superseded.",
+	{Slug: GlossaryWorkflowPath, Kind: GlossaryReason, Plain: "the PR edits " + prstage.FencedFileList + "; the hive will not publish those edits, so it cannot adopt it",
+		Detail:  "The PR changes " + prstage.FencedFileList + ". A workflow or action file would run with this repository's context once pushed to a branch here, and the boundary guard's rule files and golden pins set what that CI enforces, so the hive never publishes those edits on a branch of this repository, whatever the App's permissions. A maintainer pushes the fix to the PR's own branch and merges it, or cherry-picks it onto a maintainer-owned branch, or closes it as superseded.",
 		Aliases: []string{"contributor-lane:workflow-path", "adoption-stalled:contributor-lane:workflow-path"}},
 	{Slug: "capability:workflows-permission", Kind: GlossaryReason, Plain: "the reporting token cannot push workflow changes",
 		Detail: "Check the GitHub App's `workflows: write` grant in App settings and the reporting agent's token tier. The trusted tier carries this permission when the App grants it."},
