@@ -1,0 +1,1 @@
+- Fleet review-stall reports now count green PRs as held by disabled review dispatch only in repositories eligible for auto-merge. This prevents false reports from hives below ACMM level 6 ([#29254](https://github.com/hivecommons/hive/issues/29254)).

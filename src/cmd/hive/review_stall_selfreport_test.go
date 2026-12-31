@@ -23,6 +23,7 @@ func greenStallActionable() *github.ActionableResult {
 // configured to. The self-report must not claim the gate holds green PRs then.
 func TestReviewStallSelfReportDispatchOffNeedsEnforcer(t *testing.T) {
 	off := false
+	level := config.SelfMergeMinACMMLevel
 	cases := []struct {
 		name string
 		cfg  func() *config.Config
@@ -34,8 +35,14 @@ func TestReviewStallSelfReportDispatchOffNeedsEnforcer(t *testing.T) {
 			c.AutoMerge.ContributorLane.RequireReviewerVerdict = &off
 			return c
 		}, ""},
+		{"contributor lane below the auto-merge level", func() *config.Config {
+			c := reviewOffContradictionConfig()
+			level := 3
+			c.ACMMLevel = &level
+			return c
+		}, ""},
 		{"contributor lane requires a verdict", func() *config.Config {
-			return &config.Config{AgentRuntimeConfig: config.AgentRuntimeConfig{Agents: map[string]config.AgentConfig{"critic": {Enabled: true, Role: "reviewer"}}}}
+			return reviewOffContradictionConfig()
 		}, "auto_merge.contributor_lane.require_reviewer_verdict"},
 		{"self-merge gate enforcing", func() *config.Config {
 			c := &config.Config{}
@@ -46,6 +53,9 @@ func TestReviewStallSelfReportDispatchOffNeedsEnforcer(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := tc.cfg()
+			if cfg.ACMMLevel == nil {
+				cfg.ACMMLevel = &level
+			}
 			payload := &dashboard.StatusPayload{FleetReport: &fleetreport.Result{}}
 			appendReviewStallSelfReports(cfg, greenStallActionable(), review.DispatchPlan{}, payload, nil)
 			reports := payload.FleetReport.Reports
@@ -77,7 +87,8 @@ func TestReviewStallSelfReportDispatchOffNeedsEnforcer(t *testing.T) {
 // autoscale knob is review.reviewers.autoscale.enabled (#23163); the old
 // spelling does not exist in hive.yaml.
 func TestReviewStallSelfReportResolvedConfigAndNextStep(t *testing.T) {
-	cfg := &config.Config{}
+	level := config.SelfMergeMinACMMLevel
+	cfg := &config.Config{ACMMLevel: &level}
 	cfg.HiveID = "hive-a"
 	cfg.Governor.ReviewGate.Mode = config.ReviewGateModeEnforce
 	payload := &dashboard.StatusPayload{FleetReport: &fleetreport.Result{}}
@@ -145,7 +156,8 @@ func TestReviewStallSelfReportNoFreeReviewerNamesTrustedApprovalRemedy(t *testin
 // is empty, so the report used to say "review queue depth: 0" while holding a
 // green head. The depth must count the repo's review-pending PRs instead.
 func TestReviewStallSelfReportQueueDepthCountsReviewPendingPRs(t *testing.T) {
-	cfg := &config.Config{}
+	level := config.SelfMergeMinACMMLevel
+	cfg := &config.Config{ACMMLevel: &level}
 	cfg.Governor.ReviewGate.Mode = config.ReviewGateModeEnforce
 	actionable := greenStallActionable()
 	actionable.PRs.Items[0].Labels = []string{stagelabels.ReviewPending.Label()}
