@@ -1,6 +1,7 @@
 package config
 
 import (
+	"reflect"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -32,7 +33,7 @@ func TestFlowAutoBounds(t *testing.T) {
 		"an upside-down range loses its top":          {FlowAutoBoundsConfig{CadenceMinS: 7200, CadenceMaxS: 600}, FlowAutoBoundsConfig{CadenceMinS: 7200, CadenceMaxS: DefaultFlowAutoCadenceMaxS, WaitAfterChangeS: DefaultFlowAutoWaitS}},
 	} {
 		g := GovernorConfig{FlowBalance: FlowBalanceConfig{Bounds: c.set}}
-		if got := g.FlowAutoBounds(); got != c.want {
+		if got := g.FlowAutoBounds(); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: %+v, want %+v", name, got, c.want)
 		}
 	}
@@ -53,7 +54,7 @@ func TestFlowAutoBounds(t *testing.T) {
 
 // The keys a hand-edited hive.yaml carries load as the shapes above.
 func TestFlowAutoYAML(t *testing.T) {
-	var g GovernorConfig
+	var cfg Config
 	in := `
 governor:
   flow_balance:
@@ -64,9 +65,10 @@ governor:
       cadence_max_s: 7200
       wait_after_change_s: 3600
 `
-	if err := yaml.Unmarshal([]byte(in), &g); err != nil {
+	if err := yaml.Unmarshal([]byte(in), &cfg); err != nil {
 		t.Fatal(err)
 	}
+	g := cfg.Governor
 	if g.FlowMode() != FlowModeAuto {
 		t.Errorf("mode = %q", g.FlowMode())
 	}
