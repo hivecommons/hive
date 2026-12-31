@@ -444,7 +444,7 @@
       var bunch = !!(secs && ahead.in > ahead.out), says = !known(rate) ? words.replace('{n}', 'Not known how many') : words.replace('{n}', rate) + (dots ? ' One dot for each 5.' : '');
       if (secs) says += ' Slower dots, longer time: ' + ahead.label + ' takes ' + timeSource(ahead.time);
       if (bunch) says += ' They bunch because more came to ' + ahead.label + ' than left it in the last hour, ' + ahead.in + ' and ' + ahead.out + ', from the hive\u2019s flow record.';
-      if (stopped) says += ' Stopped squares are old items, ' + stopped + ' now. Click Working to see where.';
+      if (stopped) says += (stopped === 1 ? ' The stopped square is an old item. Click Working to see where.' : ' Stopped squares are old items, ' + stopped + ' now. Click Working to see where.');
       return { dots: dots, seconds: secs, bunch: bunch, stopped: Math.min(3, stopped), title: says };
     };
     return [
@@ -522,7 +522,7 @@
         from.push('Oldest there: ' + o.item + (o.opened ? ', opened ' + sinceWords(o.opened, at) + ' ago' : '') + '. Half of them have stood there ' + sinceWords(st.half_since, at) + ' or longer. From the hive\u2019s flow record.');
       }
       var wait = st.runner_wait;
-      if (wait) from.push('A job in ' + wait.repo + ' waits ' + took(wait.minutes) + ' for a runner, the median of ' + wait.jobs + ' jobs' + spanSource(wait.window_hours) + ', from ' + wait.record + '.');
+      if (wait) from.push('A job in ' + wait.repo + ' waits ' + took(wait.minutes) + ' for a runner, the median of ' + wait.jobs + (wait.jobs === 1 ? ' job' : ' jobs') + spanSource(wait.window_hours) + ', from ' + wait.record + '.');
       if (st.count && !st.time) says.push('time not known yet');
       return { label: st.label, count: st.count, words: says.join(' \u00b7 '), mark: [st.slow ? '\u25CE slowest' : '', !st.old ? '' : st.old_items > 1 ? '\u25A0 ' + st.old_items + ' are old' : '\u25A0 one is old'].filter(Boolean).join(' \u00b7 '), slow: !!st.slow, old: !!st.old, source: from.join(' ') };
     });

@@ -218,3 +218,36 @@ func TestFlowStagesLastHourAndAge(t *testing.T) {
 		t.Error("both are reported already")
 	}
 }
+
+// Two readings an hour apart do not show that the hive looked in between.
+func TestFlowStagesSilentHour(t *testing.T) {
+	f := OpenFlowRecorder(t.TempDir())
+	view := func(now time.Time) *int {
+		return ViewFlowStages(FlowFilter{}, stageStops, nil, nil, f.Lines(stageNow.Add(-24*time.Hour)), nil, nil, stageRules, now).Stages[1].In
+	}
+	for m := -90; m <= 5; m += 5 {
+		f.Observe(nil, stageNow.Add(time.Duration(m)*time.Minute))
+	}
+	if view(stageNow.Add(5*time.Minute)) == nil {
+		t.Error("looked every five minutes: not known")
+	}
+	if at := stageNow.Add(5 * time.Minute); f.Silent(at.Add(flowRecordGapMax)) || !f.Silent(at.Add(flowRecordGapMax+time.Second)) {
+		t.Error("silent begins after the longest silence a move can be dated in")
+	}
+	// Blind from 15:05 to 16:01. Both hours have their reading.
+	back := stageNow.Add(61 * time.Minute)
+	f.Observe(nil, back)
+	if in := view(back); in != nil {
+		t.Errorf("after a silence: %d came, want not known", *in)
+	}
+	for m := 66; m <= 125; m += 5 {
+		f.Observe(nil, stageNow.Add(time.Duration(m)*time.Minute))
+	}
+	if view(stageNow.Add(125*time.Minute)) == nil {
+		t.Error("an hour after the silence: not known")
+	}
+	var none *FlowRecorder
+	if !none.Silent(stageNow) {
+		t.Error("no record sees nothing")
+	}
+}

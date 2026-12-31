@@ -1485,7 +1485,7 @@ Under the four numbers a thin track has three steps of dots (`trackSteps`, `dots
 - *Not known how many changes merged in the last hour.*
 - *Slower dots, longer time: CI takes 40 minutes, the median of 36 stays in the last 24 hours, from the hive's flow record.*
 - *They bunch because more came to CI than left it in the last hour, 30 and 12, from the hive's flow record.*
-- *Stopped squares are old items, 2 now. Click Working to see where.*
+- *Stopped squares are old items, 2 now. Click Working to see where.* (*The stopped square is an old item* for one)
 
 A card narrowed by the choices draws its dots from the choice's own rates.
 Working opens its stages (`stagesView`, with the sentence from Go `ViewFlowStages`), five or the workflow's own columns.
@@ -1508,6 +1508,8 @@ Where the figures are from is in each hover and under *How we know*:
 - *Now: 32, the rows the hive can move, from the activity monitor.*
 - *Time there: 40 minutes, the median of 36 stays in the last 24 hours, from the hive's flow record.*
 - *A job in acme/console waits 12 minutes for a runner, the median of 840 jobs over 7 days, from Buzzsaw.*
+- *A job's wait: median of 840 jobs in acme/console over 7 days, from Buzzsaw.*
+- *It is change 3 of acme/docs, one of 14 items in Review, from the hive's flow record.*
 - *Oldest there: change 12 of acme/console, opened 2 days ago. Half of them have stood there 30 minutes or longer.*
 - *Time on hold, blocked or waiting for a person does not count.*
 - *What is usual is known from Jan 7, 10:00.*

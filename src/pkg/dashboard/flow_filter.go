@@ -441,6 +441,11 @@ func flowStageView(s *Server, f autobalance.FlowFilter, items []autobalance.Flow
 	})
 	v := autobalance.ViewFlowStages(f, stops, items, s.flow.record.Standing(), s.flow.record.Lines(now.Add(-flowStageSpan)), long.usual, flowGivenTimes(s, f), rules, now)
 	v.UsualFrom = long.from
+	if s.flow.record.Silent(now) {
+		for i := range v.Stages {
+			v.Stages[i].In, v.Stages[i].Out = nil, nil
+		}
+	}
 	for i := range v.Stages {
 		if u := long.figures.Stops[i].At(now); u.Value != nil {
 			u.Series = nil

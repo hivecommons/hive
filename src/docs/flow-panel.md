@@ -133,7 +133,7 @@ It says how many items stood at each stage each hour, when an item came and left
 It also keeps when each issue was opened, which the 48 hours of `flow-history.json` forget.
 A line names the repository, its workflow, whether it is for an end user, and whether the hive or a contributor wrote it, when the hive can tell.
 It holds no names of people.
-What happened while the hive did not look is not in it.
+What happened while the hive did not look is not in it, and how long that was is noted.
 
 ## Details
 

@@ -425,6 +425,7 @@ test('the track\u2019s dots follow what is measured (#28911)', () => {
   assert.deepEqual([b.dots, b.seconds, b.bunch, b.stopped], [3, 7, true, 3], 'the slowest stage of Working sets its speed, and three stopped dots are the most');
   assert.deepEqual([c.dots, c.seconds, c.bunch, c.stopped], [5, 0, false, 1], 'no time known: the dots stand still');
   assert.match(b.title, /Stopped squares are old items, 5 now\./);
+  assert.match(c.title, /The stopped square is an old item\. Click/);
   assert.match(b.title, /11 items left Ready for a worker in the last hour, from .*CI takes 2 hours, the median of 36 stays in the last 24 hours, from .*more came to CI than left it in the last hour, 30 and 12, from /);
   for (const t of panel.trackSteps(answer(), undefined, false)) assert.equal(t.seconds, 0, 'before the stages are read nothing moves');
   assert.deepEqual(panel.trackSteps(null, null, false).map(t => t.dots), [0, 0, 0]);

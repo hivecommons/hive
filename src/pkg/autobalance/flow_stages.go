@@ -310,13 +310,16 @@ func ViewFlowStages(f FlowFilter, stops []FlowStop, items []FlowItem, standing m
 	return v
 }
 
-// flowHourSeen reports whether the record has two readings in a row up to now.
-// With one missing, what moved in between was not seen. A new hour has a moment
-// before its first reading.
+// flowHourSeen reports whether the record has two readings in a row up to now,
+// and no silence in the last hour: what moved in one was not seen. A new hour
+// has a moment before its first reading.
 func flowHourSeen(lines []FlowLine, now time.Time) bool {
 	hour := now.UTC().Truncate(time.Hour)
 	read := map[time.Time]bool{}
 	for _, line := range lines {
+		if line.Kind == FlowLineGap && line.At.After(now.Add(-time.Hour)) {
+			return false
+		}
 		if line.Kind == FlowLineRead {
 			read[line.At.UTC().Truncate(time.Hour)] = true
 		}
