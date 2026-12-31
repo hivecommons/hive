@@ -47,7 +47,7 @@ The workflow runs the ecosystem's native tool, converts the result with [`hive-c
 | `java` | `mvn verify jacoco:report` | `target/site/jacoco/jacoco.xml`, line basis |
 | `custom` | none: pass `report-path` and `report-format` | `go`, `lcov`, `cobertura` or `jacoco` |
 
-Override the command with the `command` input when a repository needs a different invocation. A repository that already produces a report can instead run `python3 hive-coverage.py build --format lcov --input lcov.info --tool mytool --out hive-coverage.json`, and check any file with `hive-coverage.py validate`.
+Override the command with the `command` input when a repository needs a different invocation. An override must still write the report path in the table above (the table's commands are abbreviated; for example `vitest run --coverage` needs the lcov reporter writing `hive-cov/lcov.info`), or the build step finds no report. A repository that already produces a report can instead run `python3 hive-coverage.py build --format lcov --input lcov.info --tool mytool --out hive-coverage.json`, and check any file with `hive-coverage.py validate`.
 
 ## Collector side
 
