@@ -474,14 +474,18 @@ jobs:
       # v0.25.0, which does not COMPILE under Go 1.25 ("invalid array length").
       # The failure looks like a scan failure but is a build failure in the
       # tool itself — do not downgrade to "fix" a finding.
-      - name: Restore pinned gosec binary
-        id: gosec-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/hive-ci-tools/gosec
-          key: hive-gosec-${{ runner.os }}-${{ runner.arch }}-v2.29.0-${{ hashFiles('src/go.mod') }}
+      #
+      # #29210: no actions/cache here, and the install runs every time. The
+      # binary this job's verdict rests on must never be one a pull request
+      # could have supplied: an Actions cache entry keyed on anything in the
+      # merge ref (or on the base branch's go.mod, which the pull request
+      # can compute too) is saved by any push-event workflow the pull
+      # request's branch runs — a same-repository pull request can add one —
+      # and restored by this job's next pull_request run on that branch, so
+      # a planted impostor could write an empty report and pass the gate.
+      # The runner pool's persistent GOCACHE/GOMODCACHE already hold the
+      # gosec build, so installing every run costs seconds, not minutes.
       - name: Install gosec
-        if: steps.gosec-cache.outputs.cache-hit != 'true'
         env:
           GOBIN: ${{ runner.temp }}/hive-ci-tools
         run: go install github.com/securego/gosec/v2/cmd/gosec@v2.29.0
