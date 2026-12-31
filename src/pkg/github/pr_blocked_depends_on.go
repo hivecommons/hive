@@ -43,6 +43,10 @@ package github
 //   - drafts are left alone, and a target the App cannot read (another
 //     organisation, a typo, a 404) places nothing and is logged once.
 //
+// `/hive hold until #N` on a pull request puts the same label and markers on
+// (issue_hold_until.go); its targets count as listed here, so this sweep lifts
+// that hold too.
+//
 // A target that is an issue rather than a pull request stays display-only
 // (the dashboard's critical path); this sweep places nothing for it.
 
@@ -246,6 +250,8 @@ func (c *Client) reconcileBlockedPR(ctx context.Context, repo string, pr *gh.Pul
 		markedSet[t.key()] = true
 	}
 	if blocked {
+		// `/hive hold until #N` is listed by its own reply, not by the body.
+		deps = append(deps, c.blockedPRHoldTargets(comments)...)
 		var unmarked []blockedPRTarget
 		for _, d := range deps {
 			if !markedSet[d.key()] {

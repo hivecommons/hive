@@ -1821,7 +1821,9 @@ type blockedSweepScan struct {
 // one), though a repeat of a worker's wait (relayRepeatsOutsideEvent)
 // does not count, nor does an outside-event marker of an untrusted author
 // (dropUntrustedOutsideEvents), and, when recheckAfter is set, whether the unblocked
-// note for that deadline or a soak-evidence comment is already there.
+// note for that deadline or a soak-evidence comment is already there. A
+// `/hive hold until` hold that has not ended narrows the read to the
+// hive's own reply (holdUntilReply): no other account's marker moves it.
 func (c *Client) blockedSweepComments(ctx context.Context, repo string, number int, recheckAfter time.Time) (blockedSweepScan, error) {
 	var scan blockedSweepScan
 	owner, name := c.splitRepo(repo)
@@ -1831,6 +1833,20 @@ func (c *Client) blockedSweepComments(ctx context.Context, repo string, number i
 	}
 	comments = c.dropUntrustedOutsideEvents(repo, number, comments)
 	comments = c.dropUntrustedStepRequests(repo, number, comments)
+	// A `/hive hold until` hold is decided by the hive's own reply alone:
+	// a marker any other account writes — a stranger's naming a closed
+	// item, an artifact wait — can neither lift nor re-target the hold a
+	// maintainer asked for, on the issue side as on the pull-request side
+	// (blockedPRHoldTargets). The newest such reply wins, so a later
+	// hold's condition replaces an earlier one's. The narrowing lasts
+	// only while the hold stands: once the hive's own unblocked note ends
+	// it (holdUntilEnded) the reply is one old marker among the rest, and
+	// a block a relay or a person's marker has since carried wins as the
+	// newest one again — left narrowed, the ended hold's settled blockers
+	// would defeat that later block on every pass.
+	if i := c.holdUntilReply(comments); i >= 0 && !c.holdUntilEnded(comments, i) {
+		comments = comments[i : i+1]
+	}
 	var passed string
 	if !recheckAfter.IsZero() {
 		passed = "deadline " + recheckAfter.UTC().Format(time.RFC3339) + " passed"
@@ -1935,7 +1951,7 @@ func (c *Client) pullRequestSupersededBy(ctx context.Context, repo string, numbe
 	if err != nil || pr == nil {
 		return 0, false
 	}
-	if n, ok := ParseSupersededBy(pr.GetBody()); ok && n != number {
+	if n, ok := supersededByBody(pr.GetBody()); ok && n != number {
 		return c.followSupersededChain(ctx, repo, n, 1)
 	}
 	comments, err := c.listIssueComments(ctx, owner, name, number)
@@ -1943,11 +1959,26 @@ func (c *Client) pullRequestSupersededBy(ctx context.Context, repo string, numbe
 		return 0, false
 	}
 	for i := len(comments) - 1; i >= 0; i-- {
-		if n, ok := ParseSupersededBy(comments[i].GetBody()); ok && n != number {
+		if n, ok := c.supersededByComment(comments[i], safeGetLogin(pr.GetUser())); ok && n != number {
 			return c.followSupersededChain(ctx, repo, n, 1)
 		}
 	}
 	return 0, false
+}
+
+// supersededByComment reads the pull request a comment names as the
+// replacement of the one it sits on, which author opened. "Superseded by #N"
+// counts from any commenter, as it always has; the other wordings people close
+// with (blockedSuccessorStatement) only from someone who may declare a
+// successor.
+func (c *Client) supersededByComment(cm *gh.IssueComment, author string) (int, bool) {
+	if n, ok := ParseSupersededBy(cm.GetBody()); ok {
+		return n, true
+	}
+	if !c.blockedSuccessorTrustedComment(cm, author) {
+		return 0, false
+	}
+	return blockedSuccessorStatement(cm.GetBody())
 }
 
 func (c *Client) followSupersededChain(ctx context.Context, repo string, number, depth int) (int, bool) {
@@ -1959,7 +1990,7 @@ func (c *Client) followSupersededChain(ctx context.Context, repo string, number,
 	if err != nil || pr == nil || !strings.EqualFold(pr.GetState(), "closed") {
 		return number, true
 	}
-	if n, ok := ParseSupersededBy(pr.GetBody()); ok && n != number {
+	if n, ok := supersededByBody(pr.GetBody()); ok && n != number {
 		return c.followSupersededChain(ctx, repo, n, depth+1)
 	}
 	comments, err := c.listIssueComments(ctx, owner, name, number)
@@ -1967,7 +1998,7 @@ func (c *Client) followSupersededChain(ctx context.Context, repo string, number,
 		return number, true
 	}
 	for i := len(comments) - 1; i >= 0; i-- {
-		if n, ok := ParseSupersededBy(comments[i].GetBody()); ok && n != number {
+		if n, ok := c.supersededByComment(comments[i], safeGetLogin(pr.GetUser())); ok && n != number {
 			return c.followSupersededChain(ctx, repo, n, depth+1)
 		}
 	}
