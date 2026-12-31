@@ -140,3 +140,29 @@ func TestWidgetExportRejectsUnknownPanels(t *testing.T) {
 		t.Fatalf("unknown panel = %d, want 400", rec.Code)
 	}
 }
+
+// The export dialog sends a POST (#28844): minting rotates the hive's single
+// widget token, so the request is a write, not a read. The route must accept
+// it through the mux, not just via the handler.
+func TestWidgetExportPostRoute(t *testing.T) {
+	s := serverWithWidgetToken(t)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/widget/export", nil)
+	markOwnerRequest(req)
+	s.mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("owner POST export = %d: %s", rec.Code, rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode POST export: %v", err)
+	}
+	token, _ := body["token"].(string)
+	if !validWidgetToken(token) {
+		t.Fatalf("POST export token = %q, want a freshly minted valid token", token)
+	}
+	files, _ := body["files"].([]any)
+	if len(files) != 1 {
+		t.Fatalf("POST export files = %v, want the combined widget", body["files"])
+	}
+}
