@@ -11687,6 +11687,11 @@ function sectionSizeMigrateLegacy() {
       <a href="#settings/project.description">Describe this hive for contributors</a>
       <span>Add one line to help people decide whether to contribute to your hive.</span>
     </p>
+    <p id="experiment-lab-off" class="hive-description-prompt" role="status" hidden>
+      <button type="button" data-ux-tier="beginner" class="hv-btn btn-icon btn-sm" data-action="experimentLabOffDismiss" aria-label="Dismiss" title="Dismiss">✕</button>
+      <span>The Experiment Lab section is switched off.</span>
+      <a href="#settings/dashboard.experiment_lab">Turn it on in Settings</a>
+    </p>
   <div id="gh-app-install-banner" class="gh-app-install-banner" hidden>
     <span class="fs-2xl">&#9888;&#65039;</span>
     <div style="flex:1">
@@ -14520,6 +14525,7 @@ function sectionSizeMigrateLegacy() {
     function openFeedbackModal(tab, prefill) {
       if (typeof closeGHUserMenu === 'function') closeGHUserMenu();
       if (document.getElementById('feedback-overlay')) { feedbackShowTab(tab || 'submit'); feedbackApplyRowPrefill(prefill); return; }
+      _feedbackVersionRead = null;
       const draft = feedbackDraft();
       const overlay = document.createElement('div');
       overlay.id = 'feedback-overlay';
@@ -14786,9 +14792,13 @@ function sectionSizeMigrateLegacy() {
       const enteredLogin = feedbackGitHubLogin(feedbackVal('feedback-github-username'));
       return { request_type: feedbackVal('feedback-type') || 'bug', target_repo: feedbackVal('feedback-target') || 'hive', title: feedbackRedact(feedbackVal('feedback-title')), description: feedbackRedact(feedbackVal('feedback-description')), submitter: { github_login: enteredLogin }, screenshots: window._feedbackScreenshots || [], include_diagnostics: document.getElementById('feedback-include-diagnostics')?.checked !== false, diagnostics: diag, console_errors: feedbackConsoleErrors.map(e => ({...e, message: feedbackRedact(e.message), source: feedbackStripQuery(e.source || '')})), failed_api_calls: feedbackFailedApiCalls.map(c => ({...c, path: feedbackStripQuery(c.path || '')})) };
     }
+    let _feedbackVersionRead = null;
     async function collectFeedbackDiagnostics() {
       const st = window._lastStatus || {}; let version = {};
-      try { const r = await fetch('/api/version'); if (r.ok) version = await r.json(); } catch {}
+      // The preview is built several times while the dialog opens: one read
+      // of the version serves all of them.
+      if (!_feedbackVersionRead) _feedbackVersionRead = fetch('/api/version').then(r => (r.ok ? r.json() : {})).catch(() => { _feedbackVersionRead = null; return {}; });
+      version = await _feedbackVersionRead;
       const includeRepos = document.getElementById('feedback-include-projects')?.checked === true;
       const agents = (st.agents || []).map(a => ({ name: a.name || '', backend: a.backend || a.activeBackend || '', model: a.model || '', state: a.state || a.status || '', repo: includeRepos ? (a.repo || '') : '', org: includeRepos ? (a.org || '') : '' }));
       return feedbackDiagnosticPayloadFromValues({ version: version.short || version.version || '', commit: version.hash || '', channel: version.channel || '', acmm_level: String(st.acmmLevel || st.acmm_level || ''), hive_id: st.hiveId || '', hosted: !!(st.hosted || st.hubProxied), hub_linked: !!(version.autoUpgrade || st.hubLinked), agent_count: agents.length, agents: agents, include_project_repos: includeRepos, browser_user_agent: navigator.userAgent || '', browser_platform: navigator.platform || '', browser_language: navigator.language || '', screen_size: (screen.width + 'x' + screen.height), window_size: (window.innerWidth + 'x' + window.innerHeight), page: location.pathname + location.hash });
@@ -19531,7 +19541,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof oneSectionActive === 'function' && oneSectionActive()) { oneSectionNavigate(section); return; }
       section = dashboardAliasSectionId(section);
       if (typeof hiveSkinCoachRecordSection === 'function') hiveSkinCoachRecordSection(section);
-      if (dashboardFeatureSectionHidden(section)) return;
+      if (dashboardFeatureSectionHidden(section)) {
+        if (section === 'nous-section' && window._lastStatus) experimentLabOffLine(true);
+        return;
+      }
       if (dashboardSectionHidden(section)) dashboardSetSectionHidden(section,false);
       // A skin (basic-view's only-view) or the experience layer may hide this
       // destination. The sidebar entry is still shown, so a click is an explicit
@@ -19568,8 +19581,23 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof hfOnNavigate === 'function') hfOnNavigate(section);
     }
 
+    // A link to the Experiment Lab while its switch (dashboard.experiment_lab)
+    // is off gets a line that says so (hivecommons/hive#28946). The address is
+    // read here, before the layout rewrites it and before the status that
+    // carries the switch has come.
+    function experimentLabInAddress() { return /^#(section-)?nous-section(\?|$)/.test(location.hash); }
+    let _experimentLabAsked = experimentLabInAddress();
+    function experimentLabOffLine(show) {
+      const line = document.getElementById('experiment-lab-off');
+      if (line) line.hidden = !show;
+    }
+    function experimentLabOffDismiss() { experimentLabOffLine(false); }
+
     function applyDashboardFeatureVisibility() {
       const experimentOn = experimentLabEnabled();
+      if (experimentOn) experimentLabOffLine(false);
+      else if (_experimentLabAsked || experimentLabInAddress()) experimentLabOffLine(true);
+      _experimentLabAsked = false;
       document.querySelectorAll('[data-feature="experiment_lab"]').forEach(el => {
         if (experimentOn) {
           el.hidden = false;
@@ -19585,7 +19613,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const panel = document.getElementById('nous-panel');
         if (panel) panel.innerHTML = '';
         _nousCache = null;
-        if (location.hash === '#nous-section' || location.hash === '#section-nous-section') {
+        if (experimentLabInAddress()) {
           history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#') : '#');
         }
       } else {
@@ -26969,7 +26997,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // "workflow-files" / "untrusted-author" / "branch-protection", falling
     // back to "policy"); the tooltip carries the payload's one-sentence
     // human_merge_reason_text (hivecommons/hive#14658).
-    const STAGE_TRACKER_HUMAN_MERGE_REASON_WORD = { 'workflow-files': 'workflow files', 'tests-removed': 'tests removed', 'manual-merge-policy': 'manual-merge policy', 'branch-protection': 'branch protection', 'merge-method': 'merge method', 'auto-merge-off': 'auto-merge off', 'untrusted-author': 'untrusted author', 'unauthorized': 'hive bot lacks permission', 'reviewer-deferred': 'reviewer deferred', 'breaking-change': 'human merge', 'policy': 'policy' };
+    const STAGE_TRACKER_HUMAN_MERGE_REASON_WORD = { 'workflow-files': 'fenced files', 'tests-removed': 'tests removed', 'manual-merge-policy': 'manual-merge policy', 'branch-protection': 'branch protection', 'merge-method': 'merge method', 'auto-merge-off': 'auto-merge off', 'untrusted-author': 'untrusted author', 'unauthorized': 'hive bot lacks permission', 'reviewer-deferred': 'reviewer deferred', 'breaking-change': 'human merge', 'policy': 'policy' };
     // 090 under the breaking-change rule (human_merge_reason
     // "breaking-change": a ⚠️ title or needs-owner-merge label,
     // hivecommons/hive#15442): no approval lets the hive merge it, so the
@@ -27079,7 +27107,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // human-merge reason, the clause after "—" in stage_actor.why) through
     // a small map of known reasons; else that clause's first sentence.
     const STAGE_TRACKER_NEEDS_HUMAN_SHORT = {
-      'workflow path': 'edits CI workflows',
+      'workflow path': 'edits fenced files',
       'hive signoff attribution': 'a commit is signed by the hive bot',
       'high-risk review': 'high-risk review',
       'optional check failing': 'optional check failing',
@@ -31039,7 +31067,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // @bob's clanker") does not repeat them after the dot.
         const detourHolder = sg.detour && holderShort && sg.detour.text.indexOf(holderShort) >= 0 ? '' : holderHtml;
         // A person's move says what for after the word, unless the word
-        // already carries a why ("Ready for human merge · workflow files").
+        // already carries a why ("Ready for human merge · fenced files").
         const wordText = String(sg.detour ? sg.detour.text : (sg.short || ''));
         // A row that wears the one needs-human pill does not repeat "needs a
         // person" after the chevron word: the pill already names the person
@@ -39972,10 +40000,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       "adopted": {"kind": "action", "plain": "close this PR and open a fresh hive-authored PR with the same commits", "detail": "Supersede means the hive closes this PR and opens a fresh hive-authored PR carrying the same commits and sign-off, then finishes it itself."},
       "adopted-fixer": {"kind": "rule", "plain": "the hive adopted this PR; its own fixer addresses the finding", "detail": "The hive adopted this PR in place and owns its branch, so the reviewer's finding and any blocker go to the hive's own fixer — not back to the contributor and not to a person. No action is needed."},
       "adopted-security-finding": {"kind": "rule", "plain": "the hive adopted this PR, but the security finding is a person's call", "detail": "The hive adopted this PR in place, but the reviewer's finding is the security review's. That policy call is a person's: read the finding and reply /hive decision with the instruction for the hive's fixer, or close the PR."},
-      "adopted-push-refused": {"kind": "rule", "plain": "the hive adopted this PR but cannot push its branch", "detail": "The hive adopted this PR, but it cannot push the branch: it recorded fork-rehome-refused, the fork allows no maintainer edits or the PR changes workflow files, or its fixer reported the push was refused. Where the hive can move the head itself (an editable fork whose diff leaves workflow files alone, with no sentinel alert, hold or pause, reviewer hand-off or fork-guarded check; a test-deleting diff keeps its merge a person's) it now takes the work over on its own branch instead of asking anyone; where a guard holds (a locked fork, a workflow-path change, a hold or hive-pause/<id> pause, an open sentinel alert, a reviewer hand-off, a step the App cannot take), the author is offline, so a person pushes the fix or closes the PR."},
+      "adopted-push-refused": {"kind": "rule", "plain": "the hive adopted this PR but cannot push its branch", "detail": "The hive adopted this PR, but it cannot push the branch: it recorded fork-rehome-refused, the fork allows no maintainer edits or the PR changes a fenced file (CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files — the workflow-file fence's list), or its fixer reported the push was refused. Where the hive can move the head itself (an editable fork whose diff leaves fenced files alone, with no sentinel alert, hold or pause, reviewer hand-off or fork-guarded check; a test-deleting diff keeps its merge a person's) it now takes the work over on its own branch instead of asking anyone; where a guard holds (a locked fork, a workflow-path change, a hold or hive-pause/<id> pause, an open sentinel alert, a reviewer hand-off, a step the App cannot take), the author is offline, so a person pushes the fix or closes the PR."},
       "adoption-disabled": {"kind": "reason", "plain": "adoption is switched off on this hive", "detail": "Stage adoption is disabled on this hive (governor.labels.stage.adoption), so a request to take a PR over is never carried out."},
       "adoption-executing": {"kind": "reason", "plain": "the adoption engine is carrying it out", "detail": "The decision is recorded and the adoption engine picks it up on its next stage pass (a few minutes): it pushes the commits to a hive branch and opens the hive's copy. Nothing to do yet."},
-      "adoption-stalled:contributor-lane:workflow-path": {"kind": "reason", "plain": "the PR edits .github/workflows; the hive's App lacks the `workflows` permission, so it cannot adopt it", "detail": "The PR changes files under .github/workflows. The hive's GitHub App has no `workflows` permission, so the adoption fence refuses to publish those edits from the hive. Grant the App the `workflows` permission and re-run the decision, or have a person rebase and merge it on GitHub, or close it as superseded."},
+      "adoption-stalled:contributor-lane:workflow-path": {"kind": "reason", "plain": "the PR edits CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files; the hive will not publish those edits, so it cannot adopt it", "detail": "The PR changes CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files. A workflow or action file would run with this repository's context once pushed to a branch here, and the boundary guard's rule files and golden pins set what that CI enforces, so the hive never publishes those edits on a branch of this repository, whatever the App's permissions. A maintainer pushes the fix to the PR's own branch and merges it, or cherry-picks it onto a maintainer-owned branch, or closes it as superseded."},
       "adoption-undone": {"kind": "reason", "plain": "the hive's copy was closed without merging and the adoption was undone", "detail": "The hive opened its copy, but the copy was closed without merging and a fresh one could not be opened, so the adoption was undone and the PR is back in its normal flow. Re-run the decision to adopt it again, or act on GitHub."},
       "adoption/supersede": {"kind": "action", "plain": "close this PR and open a fresh hive-authored PR with the same commits", "detail": "Supersede means the hive closes this PR and opens a fresh hive-authored PR carrying the same commits and sign-off, then finishes it itself."},
       "advisory-in-progress": {"kind": "rule", "plain": "a hive advisory the hive is still working; nothing to decide", "detail": "The issue is a hive advisory whose items are still being worked: the sweep ticks each as it closes or merges and closes the advisory when all are resolved. Nothing is written and nobody is parked on it."},
@@ -40014,7 +40042,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       "contributor-lane:author-association": {"kind": "reason", "plain": "no merge lane vouches for this PR's author; a maintainer merges", "detail": "The PR is ready, but its author is not a collaborator and holds no trusted or merger tier, so no merge lane vouches for them and the hive never merges it unattended. A maintainer approves it (Approve and let hive merge — hive merges on the next tick once CI is green — or Merge PR…), or trusts the author under 👥 Contributors."},
       "contributor-lane:changes-requested": {"kind": "reason", "plain": "a reviewer asked for changes; a new commit is needed", "detail": "A reviewer asked for changes on this branch. Approving cannot override that: only a new commit, or a maintainer merging by hand, moves it."},
       "contributor-lane:sentinel-blocked": {"kind": "reason", "plain": "security-sensitive files changed; a maintainer must approve", "detail": "Security-sensitive files changed. The hive never merges until a maintainer reviews and removes the sentinel label."},
-      "contributor-lane:workflow-path": {"kind": "reason", "plain": "the PR edits .github/workflows; the hive's App lacks the `workflows` permission, so it cannot adopt it", "detail": "The PR changes files under .github/workflows. The hive's GitHub App has no `workflows` permission, so the adoption fence refuses to publish those edits from the hive. Grant the App the `workflows` permission and re-run the decision, or have a person rebase and merge it on GitHub, or close it as superseded."},
+      "contributor-lane:workflow-path": {"kind": "reason", "plain": "the PR edits CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files; the hive will not publish those edits, so it cannot adopt it", "detail": "The PR changes CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files. A workflow or action file would run with this repository's context once pushed to a branch here, and the boundary guard's rule files and golden pins set what that CI enforces, so the hive never publishes those edits on a branch of this repository, whatever the App's permissions. A maintainer pushes the fix to the PR's own branch and merges it, or cherry-picks it onto a maintainer-owned branch, or closes it as superseded."},
       "contributor-offline": {"kind": "rule", "plain": "the author hasn't been reachable since the nudge", "detail": "The PR's author (or their clanker or hive) has been offline since the hive nudged them, so the hive takes the work over instead of waiting. The decision itself names which: the author's clanker, a connected hive, or the author."},
       "covered-by-other-pr": {"kind": "rule", "plain": "a person's or the hive's PR already covers the issue; closed as a duplicate, not adopted", "detail": "Another open PR from a person or from the hive covers the same issue (or a person or the hive holds a live claim on it). Adoption takes over work a contributor abandoned, and this work is not abandoned, so the hive closes the contributor PR as a duplicate with a thank-you note and credit instead of opening a copy beside it. Green first, then earlier-opened only breaks ties between PRs of equal trust."},
       "dco": {"kind": "reason", "plain": "a commit is missing its sign-off", "detail": "A commit on the branch is missing its Developer Certificate of Origin sign-off; the author must sign it off."},
@@ -40093,7 +40121,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       "superseded": {"kind": "action", "plain": "closed because another PR carries the work", "detail": "Closed because another PR carries the same work; the author is credited there.", "issue_plain": "closed because another issue carries the work", "issue_detail": "Closed because another issue already tracks the same work; the discussion continues there."},
       "trusted-author-change-request": {"kind": "rule", "plain": "a change request on a trusted author's own PR; the hive posts it itself, never a note to the author", "detail": "The PR was pushed by a trusted author (one of this hive's owners, or a writer on the repository), so the person a change request would go to is the owner the dialog asks. The hive posts the change request itself, in its own words, and records the direction for the author's own agent to carry; if nothing carries it, the takeover clock takes the work over. Nobody is asked to approve a note to themselves (hivecommons/hive#27736)."},
       "untrusted-author": {"kind": "reason", "plain": "no merge lane vouches for this PR's author; a maintainer merges", "detail": "The PR is ready, but its author is not a collaborator and holds no trusted or merger tier, so no merge lane vouches for them and the hive never merges it unattended. A maintainer approves it (Approve and let hive merge — hive merges on the next tick once CI is green — or Merge PR…), or trusts the author under 👥 Contributors."},
-      "workflow-path": {"kind": "reason", "plain": "the PR edits .github/workflows; the hive's App lacks the `workflows` permission, so it cannot adopt it", "detail": "The PR changes files under .github/workflows. The hive's GitHub App has no `workflows` permission, so the adoption fence refuses to publish those edits from the hive. Grant the App the `workflows` permission and re-run the decision, or have a person rebase and merge it on GitHub, or close it as superseded."},
+      "workflow-path": {"kind": "reason", "plain": "the PR edits CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files; the hive will not publish those edits, so it cannot adopt it", "detail": "The PR changes CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files. A workflow or action file would run with this repository's context once pushed to a branch here, and the boundary guard's rule files and golden pins set what that CI enforces, so the hive never publishes those edits on a branch of this repository, whatever the App's permissions. A maintainer pushes the fix to the PR's own branch and merges it, or cherry-picks it onto a maintainer-owned branch, or closes it as superseded."},
     };
     // Pure: plain words for a glossary slug ("supersede" → "close this PR and
     // open a fresh hive-authored PR with the same commits"). Strips a lane
@@ -64704,7 +64732,7 @@ function burnAreaChart() {
     const FLOW_PANEL_STYLE = '/flow-panel.css';
     // The card's height from the first paint, so nothing below it moves when it
     // fills.
-    const FLOW_PANEL_HEIGHT = '12rem', FLOW_PANEL_PHONE_HEIGHT = '17rem';
+    const FLOW_PANEL_HEIGHT = '19rem', FLOW_PANEL_PHONE_HEIGHT = '25rem';
     let _flowPanelLast = null, _flowPanelAsked = false;
     function flowPanelCard() {
       const card = document.getElementById('flow-panel');
@@ -67658,7 +67686,7 @@ function burnAreaChart() {
         html += `<span>Queue limit: ${exp.fastFail.queueMax}</span>`;
         html += `<span>MTTR limit: ${exp.fastFail.mttrMax}min</span>`;
         html += '</div>';
-        html += `<button class="hv-btn btn-danger nous-btn nous-btn-abort" data-action="nousAbort" title="Immediately stop the running experiment and withdraw its proposed repo change. Results collected so far will be saved for analysis.">Abort Experiment</button>`;
+        html += `<button class="hv-btn btn-danger nous-btn nous-btn-abort" data-action="nousAbort" title="Stop the running experiment: the lab stops observing it, its scope is released and a pending gate is answered with abort. Results collected so far are kept; a repo change already proposed is not withdrawn.">Stop Experiment</button>`;
         html += '</div>';
       }
 
@@ -67687,7 +67715,7 @@ function burnAreaChart() {
         } else {
           html += '<div style="margin-top:10px">';
           html += '<button class="hv-btn btn-primary nous-btn nous-btn-approve" data-action="nousApprove" title="Approve this experiment proposal and start running it. Nous will open the proposed repo change and measure it for the configured experiment duration.">Apply</button>';
-          html += '<button class="hv-btn btn-danger nous-btn nous-btn-reject" data-action="nousReject" title="Reject this experiment proposal. Nous will discard it and generate a new hypothesis based on collected data.">Reject</button>';
+          html += '<button class="hv-btn btn-danger nous-btn nous-btn-reject" data-action="nousReject" title="Reject this experiment proposal: any active experiment is stopped and a pending gate, if any, is answered with abort.">Reject</button>';
           html += '</div>';
         }
         html += '</div>';
@@ -67952,27 +67980,39 @@ function burnAreaChart() {
       } catch (e) { showToast('Approve failed: ' + e.message, 'error'); }
     }
 
+    // Reject and Abort both POST /api/nous/abort, which stops the experiment
+    // (#28844): the active campaign is paused and a pending gate is answered
+    // with abort. Neither withdraws a repo change the experiment agent may
+    // already have opened — nothing in the hive can — so the confirmations
+    // and toasts say what actually happens.
     async function nousReject() {
       if (!experimentLabEnabled()) return;
-      if (!(await hiveConfirm({ title: 'Reject this experiment?', message: 'Hive records that you turned it down.', confirmLabel: 'Reject', danger: true }))) return;
+      if (!(await hiveConfirm({ title: 'Reject this experiment?', message: 'The active experiment is stopped and a pending gate, if any, is answered with abort. Hive records that you turned it down.', confirmLabel: 'Reject', danger: true }))) return;
       try {
         const r = await fetch('/api/nous/abort', { method: 'POST', headers: _inceptionAuthHeaders() });
         if (!r.ok) { showToast('Reject failed: ' + (await nousErrorFrom(r, 'request rejected')), 'error'); return; }
-        showToast('Proposal rejected', 'success');
+        const j = await r.json();
+        if (!j.ok) { showToast(j.error || 'Reject failed', 'error'); return; }
+        // The response says what was actually stopped; a rejection with no
+        // running campaign must not claim one was (#28844).
+        showToast(j.paused ? 'Proposal rejected — the active experiment is stopped' : 'Proposal rejected', 'success');
         fetchNousStatus();
       } catch (e) { showToast('Reject failed: ' + e.message, 'error'); }
     }
 
     async function nousAbort() {
       if (!experimentLabEnabled()) return;
-      if (!(await hiveConfirm({ title: 'Stop the running experiment?', message: 'Hive records that you stopped it.', confirmLabel: 'Stop experiment', danger: true }))) return;
+      if (!(await hiveConfirm({ title: 'Stop the running experiment?', message: 'The lab stops observing it and releases its scope; anything collected so far is kept and it can be resumed. A repo change already proposed is not withdrawn by this.', confirmLabel: 'Stop experiment', danger: true }))) return;
       try {
         const r = await fetch('/api/nous/abort', { method: 'POST', headers: _inceptionAuthHeaders() });
-        if (!r.ok) { showToast('Abort failed: ' + (await nousErrorFrom(r, 'request rejected')), 'error'); return; }
+        if (!r.ok) { showToast('Stop failed: ' + (await nousErrorFrom(r, 'request rejected')), 'error'); return; }
         const j = await r.json();
-        if (j.ok) { showToast('Experiment aborted: ' + j.aborted, 'success'); fetchNousStatus(); }
-        else showToast(j.error || 'Abort failed', 'error');
-      } catch (e) { showToast('Abort failed: ' + e.message, 'error'); }
+        if (!j.ok) { showToast(j.error || 'Stop failed', 'error'); return; }
+        showToast(j.paused
+          ? ('Experiment #' + ((j.campaign && j.campaign.id) || '?') + ' stopped — it stops observing until resumed' + (j.gateAborted ? '; the pending gate was answered with abort' : ''))
+          : 'No active experiment to stop', 'success');
+        fetchNousStatus();
+      } catch (e) { showToast('Stop failed: ' + e.message, 'error'); }
     }
 
     // ── Nous Config Dialog ──────────────────────────────────────────────────
@@ -87270,6 +87310,7 @@ function burnAreaChart() {
       const known = !!document.getElementById(oneSectionHost(page));
       oneSectionLeaveAgent();
       oneSectionShow(ONE_SECTION_HOME, { top: true, focus: true, address: 'replace' });
+      if (page === 'nous-section' && !experimentLabEnabled()) { experimentLabOffLine(true); return; }
       if (!known || typeof showToast !== 'function') return;
       const bySkin = typeof hiveSkinSectionHidden === 'function' && hiveSkinSectionHidden(oneSectionHost(page));
       const opts = typeof openSkinCoach === 'function' ? { actionLabel: 'Change view', onAction: openSkinCoach } : undefined;
@@ -98194,7 +98235,7 @@ function burnAreaChart() {
     const SETTINGS_SEARCH_STATIC_HITS = [
       { tab: 'General', section: 'Governor', label: 'Maturity Level', key: 'acmm_level', text: 'ACMM maturity level agent packs advisory fully autonomous' },
       { tab: 'General', section: 'Governor', label: 'Description', key: 'project.description', text: 'hive description summary one line hub listing what this hive works on project.description' },
-      { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Experiment Lab (nous)', key: 'dashboard.experiment_lab', text: 'experiment_lab Experiment Lab nous dashboard feature experimental planner sidebar section' },
+      { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Show Experiment Lab in the left menu', key: 'dashboard.experiment_lab', text: 'experiment_lab hide show left menu Experiment Lab nous dashboard feature experimental planner sidebar section' },
       { tab: 'Features', section: 'Experimental', label: 'Nous / Experiment Lab', key: 'nous.dispatcher', text: 'nous experiment lab experimenter dispatcher inline sdk gate poll fetch allowlist artifact repository branch path sync interval nous.dispatcher nous.gate_poll_seconds nous.fetch_allowlist nous.artifact_repo.repo nous.artifact_repo.branch nous.artifact_repo.path nous.artifact_repo.sync_interval_seconds observations budget nous.observations.enabled nous.observations.max_per_week' },
       { tab: 'Logging', section: 'Logging', label: 'Kick log source', key: 'logging.kick_log_source', text: 'kick log source live file audit' },
       { tab: 'Logging', section: 'Logging', label: 'Read scan bound (MB)', key: 'governor.logging.read_scan_max_mb', text: 'log read scan bound megabytes admin mcp log_read cursor' },
@@ -98733,6 +98774,196 @@ function burnAreaChart() {
       return true;
     }
 
+    // ── Settings reads: start together, share, keep for a moment ──
+    // Each Settings tab reads its own endpoints. Some loaders read one after
+    // the other, a tab that draws itself twice read everything twice, and
+    // every return to a tab showed "Loading…" again. This list names what a
+    // tab reads, copied by hand from the loaders themselves: an endpoint
+    // renamed in a loader must be renamed here too, or that tab's reads
+    // silently stop being warmed and shared (no test fails). Opening the tab
+    // starts all of its reads at once; the loaders
+    // then find the answer (or the request already on its way) here, so they
+    // need no change. An answer is kept for CONFIG_READ_KEEP_MS and only while
+    // nothing was changed: any write to the hive, and any button pressed
+    // inside the dialog (Refresh, Retry, Test), drops everything kept.
+    const CONFIG_READ_KEEP_MS = 30000;
+    const CONFIG_TAB_READS = {
+      'Appearance': ['/api/config/dashboard/theme', '/api/themes?scope=dashboard'],
+      'Skins': ['/api/config/dashboard'],
+      'Repos': ['/api/config/reference-repos', '/api/config/repos/parent-autoclose', '/api/github-owner-identity'],
+      'Budget': ['/api/budget-ignore'],
+      'Notifications': ['/api/notifications/pr-events', '/api/notifications/pr-prefs'],
+      'Channels': ['/api/config/channels'],
+      'Health': ['/api/config/escalation', '/api/watchdog/activity?days=30'],
+      'Features': ['/api/linear/agent/status', '/api/config/advisor', '/api/upstream-watch', '/api/config/triggers',
+        '/api/config/review-feedback/rules', '/api/config/review-feedback/retry', '/api/config/chat/config-assist',
+        '/api/writeback/suppressed?limit=100'],
+      'Extensions': ['/api/contribute/fleet'],
+      'Skills': ['/api/config/skills'],
+      'Knowledge': ['/api/config/knowledge/connectors', '/api/config/knowledge/connectors/status', '/api/config/knowledge/pipeline'],
+      'Inbox': ['/api/inbox/settings'],
+      'Meetings': ['/api/meetings/settings'],
+      'Meeting attendee': ['/api/meetings/persona', '/api/meetings/calendar-emails', '/api/meetings/model'],
+      'Smart classifier': ['/api/classifier/stats'],
+      'Hub': ['/api/contribute/queue', '/api/contributors'],
+      'Forge App': ['/api/config/github/forge-apps', '/api/config/github/webhooks'],
+      'Model Gateways': ['/api/config/governor/gateways', '/api/config/governor/inference-auth'],
+      'Security': ['/api/config/governor/backup', '/api/config/write-surface', '/api/config/prompt-sources',
+        '/api/config/authorized-users', '/api/ioscan/classifier-outcomes?hours=24', '/api/sentinel', '/api/sentinel/refinements'],
+      'Compliance': ['/api/compliance/status', '/api/compliance/attestations', '/api/compliance/posture/history?since=720h'],
+    };
+    const CONFIG_READ_URLS = new Set(Object.values(CONFIG_TAB_READS).flat());
+    // The Prompt Template tab reads one prompt in two places.
+    const CONFIG_READ_AGENT_PROMPT = /^\/api\/config\/agent\/[^\/?]+\/prompt$/;
+    // Requests that are not a GET but change no setting: the presence heartbeat
+    // and the previews (Skins asks for one as soon as it opens).
+    const CONFIG_WRITES_NOTHING = /^\/api\/(presence|.+\/preview)(\?|$)/;
+    const _configReads = new Map(); // url -> { at, response: Promise<Response> }
+
+    function configReadShared(url, method) {
+      return method === 'GET' && typeof url === 'string' && (CONFIG_READ_URLS.has(url) || CONFIG_READ_AGENT_PROMPT.test(url));
+    }
+
+    // configReadsDrop forgets every kept answer, and the settings kept from
+    // the last time the dialog was open.
+    function configReadsDrop() {
+      _configReads.clear();
+      configKnownDrop();
+    }
+
+    // configRead answers one read: from the request on its way, from an answer
+    // young enough, or from the hive. Each caller gets its own copy of the
+    // body. A refusal or a network error is given to whoever waited for it and
+    // is never kept.
+    function configRead(url, opts, send) {
+      const have = _configReads.get(url);
+      if (have && Date.now() - have.at < CONFIG_READ_KEEP_MS) return have.response.then(r => r.clone());
+      const entry = { at: Date.now(), response: null };
+      const forget = () => { if (_configReads.get(url) === entry) _configReads.delete(url); };
+      entry.response = Promise.resolve(send(url, opts)).then(r => { if (!r.ok) forget(); return r; }, err => { forget(); throw err; });
+      _configReads.set(url, entry);
+      return entry.response.then(r => r.clone());
+    }
+
+    // configWarmTab starts all of a tab's reads at once. Owners only: another
+    // role may not be allowed to read some of them, and its loaders ask for
+    // exactly what they may see.
+    function configWarmTab(tabId) {
+      if (typeof viewerIsOwner !== 'function' || !viewerIsOwner()) return;
+      for (const url of CONFIG_TAB_READS[tabId] || []) window.fetch(url).catch(() => {});
+    }
+
+    // ── The settings a dialog showed last ──
+    // The dialog used to show "Loading…" until the whole config had been read,
+    // every time it was opened. The last answer is kept, so the dialog draws
+    // it at once and reads again behind it. Until the hive has answered, the
+    // fields cannot be edited (`inert`), so nobody types into an old value.
+    const _configKnown = new Map(); // config URL -> { text, at }
+    const _configWarming = new Map(); // config URL -> the read on its way
+    // An answer this young, read as the pointer reached the button, is the
+    // answer: opening the dialog does not ask for it a second time.
+    const CONFIG_WARM_FRESH_MS = 5000;
+    function configKnownDrop() { _configKnown.clear(); _configWarming.clear(); }
+    function configKnownKeep(url, data) { _configKnown.set(url, { text: JSON.stringify(data), at: Date.now() }); }
+    function configKnownGet(url) {
+      const have = _configKnown.get(url);
+      return have ? have.text : null;
+    }
+    function configDataURL(type, agentName) {
+      return type === 'governor' ? '/api/config/governor' : `/api/config/agent/${agentName}`;
+    }
+    // Read the settings when the pointer or the keyboard reaches a control
+    // that opens the dialog, so the answer is often there before the click.
+    function configWarmDialog(el) {
+      if (!el || _configModalOpen) return;
+      const type = el.dataset.configType || el.dataset.arg0 || 'agent';
+      const agentName = type === 'governor' ? '' : (el.dataset.agent || '');
+      if (type !== 'governor' && !agentName) return;
+      const url = configDataURL(type, agentName);
+      if (_configKnown.has(url) || _configWarming.has(url)) return;
+      const read = window.fetch(url).then(r => (r.ok ? r.json() : null)).catch(() => null).then(data => {
+        // A write that crossed this read makes it worthless.
+        if (_configWarming.get(url) !== read) return null;
+        _configWarming.delete(url);
+        if (data) { configKnownKeep(url, data); _configKnown.get(url).warm = true; }
+        return data;
+      });
+      _configWarming.set(url, read);
+    }
+    // configWarmAnswer gives an open the read the pointer started, or null
+    // when there is none to use. `signal` ends the wait like any other load:
+    // the race rejects on abort — an Error is never resolved — so the
+    // caller's catch, not its `if (!data)`, sees the ended wait.
+    async function configWarmAnswer(url, signal) {
+      const read = _configWarming.get(url);
+      if (read) return Promise.race([read, new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))))]);
+      const have = _configKnown.get(url);
+      return have && have.warm && Date.now() - have.at < CONFIG_WARM_FRESH_MS ? JSON.parse(have.text) : null;
+    }
+    // While the shown settings wait for the hive's answer, a tab can be read,
+    // scrolled and left, but not edited. A loader may replace what is in the
+    // body meanwhile, so the body is watched until the answer is there.
+    let _configCheckingWatch = null;
+    function configMarkChecking(body) {
+      const checking = !!_configState.checking;
+      const lock = () => { for (const el of Array.from((body && body.children) || [])) el.inert = checking; };
+      lock();
+      if (_configCheckingWatch) { _configCheckingWatch.disconnect(); _configCheckingWatch = null; }
+      if (checking && body && typeof MutationObserver === 'function') {
+        _configCheckingWatch = new MutationObserver(lock);
+        _configCheckingWatch.observe(body, { childList: true });
+      }
+      configCheckingNote(checking);
+    }
+    // Say why the fields are locked, once the wait is long enough to notice.
+    const CONFIG_CHECKING_NOTE_MS = 600;
+    let _configCheckingTimer = null;
+    function configCheckingNote(on) {
+      clearTimeout(_configCheckingTimer);
+      const old = document.getElementById('config-checking');
+      if (!on) { if (old) old.remove(); return; }
+      if (old) return;
+      _configCheckingTimer = setTimeout(() => {
+        const footer = document.querySelector('#config-overlay .config-footer');
+        if (!footer || !_configState.checking) return;
+        const note = document.createElement('span');
+        note.id = 'config-checking';
+        note.className = 'fs-sm text-muted';
+        note.setAttribute('role', 'status');
+        note.style.margin = 'auto auto auto 0';
+        note.textContent = 'Checking for newer settings. You can edit in a moment.';
+        footer.prepend(note);
+      }, CONFIG_CHECKING_NOTE_MS);
+    }
+
+    (function shareConfigReads() {
+      if (typeof window === 'undefined' || typeof window.fetch !== 'function') return;
+      const send = window.fetch;
+      window.fetch = function(url, opts) {
+        const method = String((opts && opts.method) || (url && url.method) || 'GET').toUpperCase();
+        if (method !== 'GET' && method !== 'HEAD' && !CONFIG_WRITES_NOTHING.test(String((url && url.url) || url))) {
+          // Dropped when the write starts and again when it is answered: a
+          // read that crossed it may hold the old value.
+          configReadsDrop();
+          return Promise.resolve(send.call(window, url, opts)).finally(configReadsDrop);
+        }
+        // A read that carries its own headers sends them for a reason: the
+        // Hub tab's model-exceptions loader reads /api/contributors with its
+        // Authorization, and on a token-secured spoke a header-less warmed
+        // request is refused. It does not join (or feed) the share.
+        if (!configReadShared(url, method) || (opts && (opts.signal || opts.cache || opts.headers))) return send.call(window, url, opts);
+        return configRead(url, opts, (u, o) => send.call(window, u, o));
+      };
+      if (typeof document !== 'undefined' && document.addEventListener) {
+        document.addEventListener('click', e => {
+          const el = e.target && e.target.closest ? e.target.closest('#config-body [data-action], #config-body button') : null;
+          if (el) _configReads.clear();
+        }, true);
+        const warm = e => configWarmDialog(e.target && e.target.closest ? e.target.closest('[data-action=openConfigDialog]') : null);
+        document.addEventListener('pointerover', warm, { passive: true });
+        document.addEventListener('focusin', warm);
+      }
+    })();
     function openConfigDialog(type, agentName, initialTabOverride, initialSearch) {
       const isCreate = type === 'agent' && !agentName;
       _configModalOpen = true;
@@ -98763,22 +98994,47 @@ function burnAreaChart() {
         if (type === 'governor' && overrideTab === 'Access') overrideTab = 'Security';
         const rememberedTab = type === 'governor' && savedTab === 'Access' ? 'Security' : savedTab;
         const initialTab = (overrideTab && tabs.includes(overrideTab)) ? overrideTab : (rememberedTab && tabs.includes(rememberedTab) ? rememberedTab : tabs[0]);
-        document.getElementById('config-body').innerHTML = '<div style="text-align:center;padding:40px;color:var(--muted)">Loading…</div>';
+        // The settings from the last open are drawn at once, locked, while the
+        // hive is asked again (config-reads.js). A chat proposal edits the form
+        // before the first tab is drawn, so it waits for the real answer.
+        const known = window._chatConfigProposal ? null : configKnownGet(configDataURL(type, agentName));
+        const nameTitle = () => {
+          const dn = (_configState.data.general || {}).displayName;
+          if (dn && type !== 'governor') document.querySelector('.config-title').textContent = `${dn} Configuration`;
+        };
+        if (known) {
+          _configState.data = JSON.parse(known);
+          _configState.known = known;
+          _configState.checking = true;
+          if (typeof settingsNoteLoaded === 'function') settingsNoteLoaded(type, _configState.data);
+          nameTitle();
+          switchConfigTab(initialTab);
+        } else {
+          document.getElementById('config-body').innerHTML = '<div style="text-align:center;padding:40px;color:var(--muted)">Loading…</div>';
+          if (type === 'governor') configWarmTab(initialTab);
+        }
         loadConfigData(type, agentName).then((current) => {
           // A superseded or cancelled load must not paint this dialog.
           if (!_configModalOpen || !current) return;
+          _configState.checking = false;
+          configMarkChecking(document.getElementById('config-body'));
           // Nothing loaded: say so, and never render a tab from the empty
           // placeholder (#7405).
           if (_configState.loadError) { renderConfigLoadError(); return; }
-          const dn = (_configState.data.general || {}).displayName;
-          if (dn && type !== 'governor') {
-            document.querySelector('.config-title').textContent = `${dn} Configuration`;
-          }
+          nameTitle();
           try {
             // A chat config proposal (#19978) fills its value in before the
             // first tab renders, so the form shows it.
             if (type === 'agent' && typeof applyChatConfigProposal === 'function') applyChatConfigProposal();
-            switchConfigTab(initialTab);
+            if (!known) switchConfigTab(initialTab);
+            else if (!_configState.unchanged) {
+              // Something else changed the settings meanwhile: draw the tab
+              // being read again, at the same place.
+              const body = document.getElementById('config-body');
+              const top = body.scrollTop;
+              renderConfigTab(_configState.tab);
+              body.scrollTop = top;
+            }
             if (type === 'governor' && _configState.initialSetting) {
               if (!settingsSearchOpenKey(_configState.initialSetting)) settingsSearchPrefill(_configState.initialSetting);
             } else if (type === 'governor' && _configState.initialSearch) settingsSearchPrefill(_configState.initialSearch);
@@ -98800,6 +99056,7 @@ function burnAreaChart() {
       _configLoadSeq++;
       if (_configLoadAbort) { _configLoadAbort.abort(); _configLoadAbort = null; }
       _configState = { type: null, agent: null, tab: null, data: {}, dirty: {}, promptTemplateDirty: false, promptTemplateValue: '' };
+      configMarkChecking(null);
       const chatProposalBanner = document.getElementById('config-chat-proposal-banner');
       if (chatProposalBanner) chatProposalBanner.remove();
       setupSettingsSearchControls(null);
@@ -98972,6 +99229,7 @@ function burnAreaChart() {
       }
 
       if (!_acmmPacks) {
+        document.getElementById('acmm-packs-list').innerHTML = '<div class="text-muted">Loading levels…</div>';
         try {
           const res = await fetch('/api/packs');
           _acmmPacks = await res.json();
@@ -99429,12 +99687,19 @@ function burnAreaChart() {
       let timedOut = false;
       const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, CONFIG_LOAD_TIMEOUT_MS);
       try {
-        const url = type === 'governor' ? '/api/config/governor' : `/api/config/agent/${agentName}`;
-        const res = await fetch(url, { signal: ctl.signal });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
+        const url = configDataURL(type, agentName);
+        // The read the pointer started (config-reads.js) is this open's read.
+        let data = await configWarmAnswer(url, ctl.signal);
+        if (!data) {
+          const res = await fetch(url, { signal: ctl.signal });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          data = await res.json();
+        }
         if (seq !== _configLoadSeq) return false;
-        _configState.data = data;
+        // Same settings as the ones already drawn: leave them alone.
+        _configState.unchanged = !!_configState.known && _configState.known === JSON.stringify(data);
+        if (!_configState.unchanged) _configState.data = data;
+        configKnownKeep(url, data);
         // What the server holds, kept to compare a save against, and whether
         // the hive can store a change right now (hivecommons/hive#27678).
         if (typeof settingsNoteLoaded === 'function') settingsNoteLoaded(type, data);
@@ -99489,6 +99754,7 @@ function burnAreaChart() {
       // A tab click after a failed load must not render the placeholder data
       // as if it were the agent's config (#7405).
       if (_configState.loadError) { renderConfigLoadError(); return; }
+      if (_configState.type === 'governor' && typeof configWarmTab === 'function') configWarmTab(tabId);
       if (_configState.type === 'agent') {
         body.innerHTML = renderAgentTab(tabId);
         // The Prompts tab renders a shell synchronously, then loads this
@@ -99551,6 +99817,7 @@ function burnAreaChart() {
       // invariant on every render (requirement #4). Cheap and idempotent — a
       // no-op on tabs/dialogs without a repos list.
       if (typeof syncRepoSaveGuard === 'function') syncRepoSaveGuard();
+      if (typeof configMarkChecking === 'function') configMarkChecking(body);
     }
 
     // Safety-gate regression banner (#16438): /api/status config.gate_regressions
@@ -100891,7 +101158,7 @@ function burnAreaChart() {
           '<div class="config-field"><label>Port ' + yamlHint('dashboard.port') + '</label><input type="number" min="1" max="65535" value="' + esc(String(dash.port || 3001)) + '" data-change-action="markDirty" data-arg0="dashboard" data-arg1="port" data-arg-types="s,s,N"><div class="config-help">Requires restart.</div></div>' +
           '<div class="config-field"><label>Agent poll interval (seconds) ' + yamlHint('dashboard.agent_poll_interval_s') + '</label><input type="number" min="1" value="' + esc(String(dash.agent_poll_interval_s || 0)) + '" data-change-action="markDirty" data-arg0="dashboard" data-arg1="agent_poll_interval_s" data-arg-types="s,s,N"></div>' +
         '</div>' +
-        '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.experiment_lab ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="experiment_lab"></div><span class="config-toggle-label">Experiment Lab (nous) ' + yamlHint('dashboard.experiment_lab') + ' <span class="text-muted">Adds the 🧪 Experiment Lab (nous) section and its sidebar entry on the next status refresh — no reload needed.</span></span></div>' +
+        '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.experiment_lab ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="experiment_lab"></div><span class="config-toggle-label">Show Experiment Lab in the left menu ' + yamlHint('dashboard.experiment_lab') + ' <span class="text-muted">Adds the Experiment Lab (nous) section and its menu entry within a few seconds, without a reload. Off by default. Switching it off hides both and keeps the data.</span></span></div>' +
         experimentLabToggleHelpHTML(currentACMMLevelForSettings(), 'dashboard') +
         '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.subscription_gauge_header ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="subscription_gauge_header"></div><span class="config-toggle-label">Also show the usage gauge in the header ' + yamlHint('dashboard.subscription_gauge_header') + ' ' + settingHelpMark('settings', 'dashboard', 'Usage gauge in the header', 'The usage fuel gauge is on the Overview by default for the owner, with a row for each provider the agents use (Claude, Copilot and others). This also shows it as a small chip in the header on every page, with the needle on the limit closest to empty. It reads the usage measurements hive already makes, so it adds no calls to any provider. Only the hive owner sees it. These are the plans this hive is signed in with, not the hive token budget. Off by default.') + '</span></div>' +
         renderGovDashboardForagerLaunch(dash) +
@@ -118359,7 +118626,7 @@ function burnAreaChart() {
       const amContributorLaneScopeOptions = amContributorLaneScopes.map(v => `<option value="${esc(v)}"${v === amContributorLaneScope ? ' selected' : ''}>${esc(amContributorLaneScopeLabel[v] || v)}</option>`).join('');
       const amContributorLaneFenceScope = typeof amContributorLane.workflow_fence_scope === 'string' && amContributorLane.workflow_fence_scope ? amContributorLane.workflow_fence_scope : 'all';
       const amContributorLaneFenceScopes = Array.isArray(amContributorLane.workflow_fence_scopes) && amContributorLane.workflow_fence_scopes.length ? amContributorLane.workflow_fence_scopes : ['all','human_merge_paths'];
-      const amContributorLaneFenceScopeLabel = { all: "all — every workflow / action file edit", human_merge_paths: "human_merge_paths — only workflow / action files listed in Human-merge paths" };
+      const amContributorLaneFenceScopeLabel = { all: "all — every fenced file edit (workflow / action, boundary-rule and golden files)", human_merge_paths: "human_merge_paths — only fenced files listed in Human-merge paths" };
       const amContributorLaneFenceScopeOptions = amContributorLaneFenceScopes.map(v => `<option value="${esc(v)}"${v === amContributorLaneFenceScope ? ' selected' : ''}>${esc(amContributorLaneFenceScopeLabel[v] || v)}</option>`).join('');
       const amContributorLaneFenceScopeRepos = Array.isArray(amContributorLane.workflow_fence_scope_repos) ? amContributorLane.workflow_fence_scope_repos : [];
       const amContributorLaneFenceScopeReposText = amContributorLaneFenceScopeRepos.length ? amContributorLaneFenceScopeRepos.map(o => `<code>${esc(o.repo)}</code>: <code>${esc(o.workflow_fence_scope)}</code>`).join(', ') : 'none';
@@ -118739,7 +119006,7 @@ function burnAreaChart() {
                 </div>
               </div>
               <div class="config-field">
-                <label>Owner approval releases the workflow-path fence ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Owner approval releases the workflow-path fence', `When on (the default), a trusted merger's GitHub Approve review on the current head — or a dashboard /hive decision approve bound to it — lets the hive merge a PR that edits .github/workflows/** or .github/actions/** once CI and the other gates are clear. Until then no merge path takes it, whoever wrote it. Approval on an earlier head does not count, except across the hive's own merge of the base branch that leaves the PR's diff unchanged. Needs the App's Workflows: Read and write; without it the merge is refused, the PR is marked hive:unauthorized and parks at 090 for a person's Merge click. Off keeps every workflow-path PR a person's merge.`)}</label>
+                <label>Owner approval releases the workflow-path fence ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Owner approval releases the workflow-path fence', `When on (the default), a trusted merger's GitHub Approve review on the current head — or a dashboard /hive decision approve bound to it — lets the hive merge a PR that edits a fenced file (.github/workflows/** or .github/actions/**, the workflow boundary guard's rule files, or the pinned workflow golden files) once CI and the other gates are clear. Until then no merge path takes it, whoever wrote it. Approval on an earlier head does not count, except across the hive's own merge of the base branch that leaves the PR's diff unchanged. Needs the App's Workflows: Read and write; without it the merge is refused, the PR is marked hive:unauthorized and parks at 090 for a person's Merge click. Off keeps every workflow-path PR a person's merge.`)}</label>
                 <div class="config-toggle">
                   <div id="am-contributor-lane-owner-approval-workflow-fence" class="config-toggle-switch ${amContributorLaneWorkflowApproval ? 'on' : ''}" data-action="gh103" role="switch" aria-checked="${amContributorLaneWorkflowApproval ? 'true' : 'false'}"></div>
                   <span class="config-toggle-label">Merge owner-approved workflow-file PRs ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Merge owner-approved workflow-file PRs', `YAML: auto_merge.contributor_lane.owner_approval_releases_workflow_fence. If you approved it, the hive merges it; a stale approval re-arms the fence on the next push, but the hive's own update-branch keeps it.`)}</span>
@@ -118752,7 +119019,7 @@ function burnAreaChart() {
               <p class="am-trusted-authors-note">A contributor's trust is a property of the person, not the repository: with <code>hive</code>, nine clean merges in the main repo also admit their first PR to a docs repo.</p>
             </div>
             <div class="config-field mt-4">
-              <label for="am-contributor-lane-workflow-fence-scope">Workflow fence scope ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Workflow fence scope', `Which CI workflow / action edits wait for an owner's approval of the head, on every merge path and whether or not the contributor lane is enabled. all (the default) fences every edit under .github/workflows or .github/actions. human_merge_paths fences only an edit to a file that is also in that repository's Human-merge paths, so routine workflow edits (pin bumps, permission tightening) go through review, CI and soak like any other change. A repository with no Human-merge paths keeps the full fence, and a renamed workflow file always trips it. Held fork CI runs are still never approved for a workflow edit, and Sentinel and the tests-removed fence still apply.`)}</label>
+              <label for="am-contributor-lane-workflow-fence-scope">Workflow fence scope ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Workflow fence scope', `Which edits wait for an owner's approval of the head, on every merge path and whether or not the contributor lane is enabled. all (the default) fences every edit under .github/workflows or .github/actions, the workflow boundary guard's rule files, and the pinned workflow golden files. human_merge_paths fences only an edit to a file that is also in that repository's Human-merge paths, so routine workflow edits (pin bumps, permission tightening) go through review, CI and soak like any other change. A repository with no Human-merge paths keeps the full fence, and a renamed fenced file always trips it. Held fork CI runs are still never approved for a fenced-file edit, and Sentinel and the tests-removed fence still apply.`)}</label>
               <select id="am-contributor-lane-workflow-fence-scope" data-change-action="gh104">${amContributorLaneFenceScopeOptions}</select>
               <p class="am-trusted-authors-note">With <code>human_merge_paths</code>, list every workflow, reusable workflow and local action your release workflows use in Human-merge paths: an edit to an unlisted one merges after review without an owner's approval.</p>
               <p class="am-trusted-authors-note">Per-repository overrides: ${amContributorLaneFenceScopeReposText}. A listed repository uses its own scope; this setting does not apply to it.</p>
@@ -118760,7 +119027,7 @@ function burnAreaChart() {
             <div class="config-field mt-4" id="am-fence-scope-repos">
               <label>Workflow fence scope per repository ${yamlHint('project.repo_policies[].workflow_fence_scope')} ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Workflow fence scope per repository', `Gives one repository its own workflow fence scope, so you can loosen the fence only where that repository's maintainer agrees. hive-wide (the default) follows Workflow fence scope above; all or human_merge_paths replaces it for that repository alone, and a later change to the hive-wide scope does not reach it. Choose hive-wide again to clear the override. human_merge_paths still keeps the full fence in a repository with no Human-merge paths. Saving changes only the repositories you changed here, and it is recorded in the audit log.`)}</label>
               ${amProjectRepos.length ? `<table class="am-fence-repo-table"><thead><tr><th>Repository</th><th>Scope</th><th>Human-merge paths</th></tr></thead><tbody>${amFenceRepoRows}</tbody></table>` : '<p class="am-trusted-authors-note">No repositories in project.repos yet.</p>'}
-              <p class="am-trusted-authors-note">Hive-wide scope: <code>${esc(amContributorLaneFenceScope)}</code>. A repository set to human_merge_paths lets workflow edits outside its Human-merge paths merge without an owner Approve.</p>
+              <p class="am-trusted-authors-note">Hive-wide scope: <code>${esc(amContributorLaneFenceScope)}</code>. A repository set to human_merge_paths lets fenced-file edits outside its Human-merge paths merge without an owner Approve.</p>
             </div>
             <div class="config-field mt-4">
               <label for="am-contributor-lane-exclude-labels">Excluded labels</label>
@@ -124742,7 +125009,12 @@ function burnAreaChart() {
     async function settingsReaderFor(base, path) {
       async function get(p) {
         try {
-          var res = await base(p);
+          // The comparison must see the hive's value as it is now, not an
+          // answer shared from the last half minute (config-reads.js): a
+          // write that crossed the window would be judged against a value
+          // the hive no longer holds. `cache: 'no-store'` also bypasses the
+          // share layer, which never serves a read that carries it.
+          var res = await base(p, { cache: 'no-store' });
           if (!res || !res.ok) return null;
           var data = await res.json();
           return settingsIsObject(data) ? data : null;
@@ -127487,45 +127759,77 @@ function burnAreaChart() {
        that key, and it is NOT in the file, so the owner must have it escrowed
        to restore. With no key configured the server refuses (412) rather than
        producing an unencrypted archive. */
-    /* Übersicht widget export (RFC #22969 S-51). The avatar menu's ⬇ macOS widgets
-       row fetches a ready widget file with this hive's origin, a freshly
-       minted read-only widget token and the skin choice baked in, and shows
-       it in the in-app export viewer (copy-based, like every other export —
-       the dashboard does not synthesize browser file downloads). Minting
-       rotates the hive's single widget token, so a previously exported
-       widget stops updating until it is re-exported; the toast says so.
+    /* Übersicht widget export (RFC #22969 S-51). The avatar menu's ⬇ macOS
+       widgets row opens the export dialog at once (#28844): minting a widget
+       token rotates the hive's single token, so a previously exported widget
+       stops updating until it is re-exported — the dialog says so up front,
+       before anything is minted, and the token is created only when the
+       person presses Export widget. The request is a POST (it is a write),
+       shows its progress in the dialog's status line, and the resulting file
+       lands in the in-app export viewer (copy-based, like every other
+       export — the dashboard does not synthesize browser file downloads).
        Per-panel and pinned-skin variants come from the same endpoint:
        ?per_panel=1 and ?skin=<ref>. */
     async function openWidgetExport() {
       hiveCloseGHUserMenu();
       const skin = (typeof window.hiveSkinCurrent === 'function' && window.hiveSkinCurrent()) || '';
-      let resp;
-      try {
-        resp = await fetch('/api/widget/export' + (skin ? ('?skin=' + encodeURIComponent(skin)) : ''), { credentials: 'same-origin', cache: 'no-store' });
-      } catch (e) {
-        showToast('Widget export failed: network error', 'error');
-        return;
-      }
-      if (!resp.ok) {
-        let msg = 'Widget export failed (' + resp.status + ')';
-        try { const d = await resp.json(); if (d && d.error) msg = d.error; } catch (e) { /* non-JSON body */ }
-        showToast(msg, 'error');
-        return;
-      }
-      const data = await resp.json();
-      if (!data || !Array.isArray(data.files) || !data.files.length) {
-        showToast('Widget export returned no files', 'error');
-        return;
-      }
-      if (data.rotated && typeof showToast === 'function') {
-        showToast('A new widget token was minted — previously exported widgets need a re-export to keep updating.', 'info');
-      }
-      const file = data.files[0];
-      hiveExportViewer({
-        title: 'Übersicht widget',
-        filename: file.name,
-        text: file.contents,
-        note: 'Copy this once into ~/Library/Application Support/Übersicht/widgets/' + String(file.name || '').split('/')[0] + '/. After that it updates itself in place (at most once a day) from GET /api/widget/source/<name>, keeping your configuration; set AUTOUPDATE = false inside it to opt out. One widget per panel or a pinned skin: GET /api/widget/export?per_panel=1 (and &skin=<id>).',
+      const overlay = document.createElement('div');
+      overlay.className = 'hive-dialog-overlay';
+      hiveRememberModalOpen(overlay);
+      overlay.innerHTML = `<div class="hive-dialog hive-export-dialog" role="dialog" aria-modal="true" aria-labelledby="hive-widget-export-title">
+        <div id="hive-widget-export-title" class="hive-dialog-title">macOS widgets</div>
+        <div class="hive-dialog-body long">
+          <p class="hive-export-note">Exports a ready Übersicht widget for this hive: its URL, a read-only widget token${skin ? ' and the pinned skin' : ' and the current look'} baked in.</p>
+          <p class="hive-export-note"><strong>Exporting creates a new widget token.</strong> A widget you exported earlier stops updating until you export it again.</p>
+        </div>
+        <p class="hive-export-status muted-xs" role="status" aria-live="polite"></p>
+        <div class="hive-dialog-buttons">
+          <button type="button" class="hv-btn btn-secondary hive-dialog-btn hive-widget-export-cancel">Cancel</button>
+          <button type="button" class="hv-btn btn-primary hive-dialog-btn hive-widget-export-go" data-initial-focus>Export widget</button>
+        </div></div>`;
+      document.body.appendChild(overlay);
+      const status = overlay.querySelector('.hive-export-status');
+      const go = overlay.querySelector('.hive-widget-export-go');
+      hiveWireDialog(overlay, function () {}, undefined, '.hive-widget-export-go', '.hive-widget-export-cancel', async function (close) {
+        if (go.dataset.busy === '1') return;
+        go.dataset.busy = '1';
+        go.style.opacity = '0.6';
+        status.textContent = 'Creating a widget token and rendering the widget…';
+        const reset = function () {
+          go.dataset.busy = '';
+          go.style.opacity = '';
+          status.textContent = '';
+        };
+        let resp;
+        try {
+          resp = await fetch('/api/widget/export' + (skin ? ('?skin=' + encodeURIComponent(skin)) : ''), { method: 'POST', credentials: 'same-origin', cache: 'no-store' });
+        } catch (e) {
+          reset();
+          showToast('Widget export failed: network error', 'error');
+          return;
+        }
+        if (!resp.ok) {
+          let msg = 'Widget export failed (' + resp.status + ')';
+          try { const d = await resp.json(); if (d && d.error) msg = d.error; } catch (e) { /* non-JSON body */ }
+          reset();
+          showToast(msg, 'error');
+          return;
+        }
+        const data = await resp.json();
+        if (!data || !Array.isArray(data.files) || !data.files.length) {
+          reset();
+          showToast('Widget export returned no files', 'error');
+          return;
+        }
+        if (!overlay.isConnected) return; /* cancelled while the export was in flight */
+        const file = data.files[0];
+        close();
+        hiveExportViewer({
+          title: 'Übersicht widget',
+          filename: file.name,
+          text: file.contents,
+          note: 'Copy this once into ~/Library/Application Support/Übersicht/widgets/' + String(file.name || '').split('/')[0] + '/. After that it updates itself in place (at most once a day) from GET /api/widget/source/<name>, keeping your configuration; set AUTOUPDATE = false inside it to opt out. One widget per panel or a pinned skin: POST /api/widget/export?per_panel=1 (and &skin=<id>).',
+        });
       });
     }
     window.openWidgetExport = openWidgetExport;

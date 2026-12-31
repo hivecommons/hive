@@ -24,6 +24,12 @@ import (
 // run in: its configured `mode:`, else the default for its name at the
 // hive's ACMM level. It is the agent manager's own rule (the value written
 // to the session's mode file).
+//
+// A configured mode may lower an agent's rights anywhere, but it cannot lift
+// them past a level in force for a repository (hivecommons/hive#28677): the
+// per-repository gates below resolve the agent's capability as the lower of
+// this mode and the level's default for the agent, so `mode:` is an operator
+// override of the default, never of the level's ceiling.
 func (c *Config) AgentInteractionMode(name string) crux.AgentMode {
 	if c == nil {
 		return crux.ModeAdvisory
