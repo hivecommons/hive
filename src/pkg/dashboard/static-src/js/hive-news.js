@@ -26,6 +26,35 @@
       document.head.appendChild(link);
     }
 
+    // The controls above the paper — how to read the news, the search box
+    // and the narrowing lists (#28978) — are drawn here, not served in the
+    // initial HTML: they work only once this script runs, and the 1 MiB
+    // budget that HTML is capped at (#23619) has no room for them, the same
+    // trade the stylesheet makes above. The markup is what the static page
+    // carried, ids, classes and actions included, so the sheet and the
+    // action delegation see the same elements either way, and it is drawn
+    // once, before the results box it stands above.
+    function hiveNewsControls() {
+      hiveNewsStyle();
+      const anchor = document.getElementById('hive-news-results');
+      if (!anchor || document.getElementById('hive-news-search')) return;
+      anchor.insertAdjacentHTML('beforebegin',
+        '<div class="news-views" role="group" aria-label="How to read the news">'
+        + '<button type="button" data-ux-tier="beginner" data-action="hiveNewsView" data-arg0="paper" aria-pressed="true">Newspaper</button>'
+        + '<button type="button" data-ux-tier="beginner" data-action="hiveNewsView" data-arg0="feed" aria-pressed="false">Feed</button></div>'
+        + '<div class="hive-news-search-row">'
+        + '<label for="hive-news-search" class="hive-news-search-label">Search</label>'
+        + '<input id="hive-news-search" class="hive-news-search" type="search" placeholder="Search every edition…" autocomplete="off" data-ux-tier="beginner" data-input-action="hiveNewsSearchInput" aria-controls="hive-news-results">'
+        + '<span id="hive-news-search-count" class="hive-news-search-count" aria-live="polite"></span></div>'
+        + '<div id="hive-news-narrow" class="hive-news-narrow" role="group" aria-label="Narrow the results" hidden>'
+        + '<label for="hive-news-project" class="hive-news-search-label">Project</label>'
+        + '<select id="hive-news-project" class="hive-news-select" data-ux-tier="beginner" data-change-action="hiveNewsSearchInput"><option value="">All projects</option></select>'
+        + '<button type="button" id="hive-news-project-clear" class="hive-news-clear" data-ux-tier="beginner" data-action="hiveNewsClearNarrow" data-arg0="project" hidden>Clear project</button>'
+        + '<label for="hive-news-theme" class="hive-news-search-label">Theme</label>'
+        + '<select id="hive-news-theme" class="hive-news-select" data-ux-tier="beginner" data-change-action="hiveNewsSearchInput"><option value="">All themes</option></select>'
+        + '<button type="button" id="hive-news-theme-clear" class="hive-news-clear" data-ux-tier="beginner" data-action="hiveNewsClearNarrow" data-arg0="theme" hidden>Clear theme</button></div>');
+    }
+
     function hiveNewsPlural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
     // Noon, so that no time zone turns the edition's date into the day before.
     // Dates go through the shared dashboard timezone helper so an edition
@@ -197,7 +226,7 @@
 
     // The newest edition. A reader who opened a past day keeps it.
     async function hiveNewsLoad() {
-      hiveNewsStyle();
+      hiveNewsControls();
       const seq = _hiveNews.seq;
       let body;
       try { body = await hiveNewsFetch('/api/news'); } catch (err) {

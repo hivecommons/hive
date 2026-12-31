@@ -315,6 +315,26 @@ global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { e
   assert.equal(draws, before, 'before the first edition a refresh draws nothing either');
   assert.ok(host.innerHTML.includes('There is no edition yet'));
 
+  // The controls above the paper (#28978) are drawn by the script, not
+  // served in the initial HTML: the 1 MiB budget that HTML is capped at
+  // (#23619) has no room for them. They are inserted before the results
+  // box, once, with the ids, classes and actions the static markup carried.
+  let chromeHtml = '', chromeWhere = '', chromeDraws = 0;
+  els['hive-news-results'] = { hidden: true, innerHTML: '', insertAdjacentHTML: (where, html) => { chromeDraws++; chromeWhere = where; chromeHtml = html; } };
+  hiveNewsControls();
+  assert.equal(chromeDraws, 1, 'the controls are drawn');
+  assert.equal(chromeWhere, 'beforebegin', 'they stand above the results box');
+  assert.ok(chromeHtml.includes('id="hive-news-search"') && chromeHtml.includes('data-input-action="hiveNewsSearchInput"'), 'the search box carries its input action');
+  assert.ok(chromeHtml.includes('aria-controls="hive-news-results"'), 'the search box says what it controls');
+  assert.ok(chromeHtml.includes('id="hive-news-search-count"') && chromeHtml.includes('aria-live="polite"'), 'the result count is announced');
+  assert.ok(chromeHtml.includes('id="hive-news-narrow"') && chromeHtml.includes(' hidden>'), 'the narrowing row starts hidden');
+  assert.ok(chromeHtml.includes('id="hive-news-project"') && chromeHtml.includes('id="hive-news-theme"') && chromeHtml.includes('data-change-action="hiveNewsSearchInput"'), 'a pick searches again');
+  assert.ok(chromeHtml.includes('data-action="hiveNewsClearNarrow" data-arg0="project"') && chromeHtml.includes('data-action="hiveNewsClearNarrow" data-arg0="theme"'), 'each choice clears on its own');
+  assert.ok(chromeHtml.includes('data-action="hiveNewsView" data-arg0="paper"') && chromeHtml.includes('data-action="hiveNewsView" data-arg0="feed"'), 'the view switch is drawn');
+  els['hive-news-search'] = { value: '' }; // what the inserted markup brings
+  hiveNewsControls();
+  assert.equal(chromeDraws, 1, 'a second call draws nothing');
+
   // Search (#28899): the box above the page lists matching stories from
   // every stored edition, and a result opens its story in its edition.
   els['hive-news-search'] = { value: ' docker ' };
