@@ -25,10 +25,10 @@ func stageTrackerStillParked(it StageTrackerItem) bool {
 // stageTrackerParkIsHandOff reports a park that is only the gate's hand-off to
 // the adjudicator: the ruling lifts it, so nobody is asked to.
 func stageTrackerParkIsHandOff(it StageTrackerItem) bool {
-	handedOff := slices.ContainsFunc(it.Labels, func(label string) {
+	handedOff := slices.ContainsFunc(it.Labels, func(label string) bool {
 		return strings.EqualFold(strings.TrimSpace(label), askpolicy.LabelAdjudicating)
 	})
-	return handedOff && !slices.ContainsFunc(it.Labels, func(label string) {
+	return handedOff && !slices.ContainsFunc(it.Labels, func(label string) bool {
 		return askpolicy.IsParkLabel(label) && !strings.EqualFold(strings.TrimSpace(label), askpolicy.LabelNeedsHuman)
 	})
 }
