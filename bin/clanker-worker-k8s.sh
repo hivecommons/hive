@@ -354,6 +354,10 @@ YAML
               value: /dev/null
             - name: HIVE_REVIEWER_FARM_STATE
               value: /var/run/clanker-worker/farm
+            # One worker per pod, so any checkout left in /tmp after a turn
+            # is that turn's and only fills the node's disk.
+            - name: HIVE_REVIEWER_FARM_SWEEP_DIR
+              value: /tmp
             - name: HIVE_REVIEWER_FARM_POLICY
               value: ${IMAGE_POLICY_DIR}/reviewer-queue.md
 YAML

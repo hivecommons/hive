@@ -4927,5 +4927,67 @@ else
   bad "git login survived the review turn: rc=$tl_rc $(tr '\n' ' ' <<<"$tl_out")"
 fi
 
+# -- A turn's clones go when the turn ends -------------------------------------
+# Reviewers cloned into /tmp and left every clone there: 26 pods held 182 GB
+# and the nodes evicted them. The agent stub makes clones where the prompt says
+# and, like some models do anyway, directly in the temporary directory.
+sc="$tmp/scratch"
+mkdir -p "$sc/home" "$sc/tmp"
+cat >"$sc/agent.sh" <<'STUB'
+#!/bin/bash
+printf 'tmpdir=%s\n' "${TMPDIR:-}" >"$ENV_OUT"
+[[ "$1" != *"$TMPDIR"* ]] || echo "told" >>"$ENV_OUT"
+[[ ! -e "$TMPDIR/from-last-turn" ]] || echo "saw_last_turn" >>"$ENV_OUT"
+touch "$TMPDIR/from-last-turn"
+mkdir -p "$TMPDIR/pr1/.git" "$TMPDIR/modcache/ro"
+: >"$TMPDIR/modcache/ro/f"
+chmod 500 "$TMPDIR/modcache/ro"
+mkdir -p "$SWEEP/rev1/.git" "$SWEEP/rev2/repo/.git" "$SWEEP/notes"
+[[ "${STUB_RC:-0}" == 0 ]] || exit "$STUB_RC"
+"$MARK_DELIVERED" "$1"
+STUB
+chmod +x "$sc/agent.sh"
+scratch_case() { # $1=case name, $2=HIVE_REVIEWER_FARM_SWEEP_DIR
+  env HOME="$sc/home" GIT_CONFIG_NOSYSTEM=1 HIVE_REVIEW_TURN_TOKEN_FILE="$ro/read-token" \
+    HIVE_REVIEWER_FARM_ROLE=reviewer HIVE_REVIEWER_FARM_STATE="$sc/state" \
+    HIVE_REVIEWER_FARM_QUEUE_FILE="$queue_unreviewed" HIVE_REVIEWER_FARM_GATE_FILE="$gate_allow" \
+    HIVE_URL="http://127.0.0.1:1" HIVE_REVIEWER_FARM_SWEEP_DIR="$2" SWEEP="$sc/tmp" \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$sc/agent.sh" ENV_OUT="$sc/$1.env" \
+    "$FARM" worker sc --once >"$sc/$1.log" 2>&1 || true
+}
+sc_dir="$sc/state/review-turn/sc-scratch"
+scratch_case off ""
+if [[ "$(cat "$sc/off.env")" == "tmpdir=$sc_dir"$'\n'"told" && ! -e "$sc_dir" ]]; then
+  ok "scratch: the turn's temporary directory is its own, the prompt names it, and it goes with its clones"
+else
+  bad "scratch: $(tr '\n' ' ' <"$sc/off.env") left: $(ls -A "$sc_dir" 2>/dev/null | tr '\n' ' ') $(tail -3 "$sc/off.log" | tr '\n' ' ')"
+fi
+if [[ -d "$sc/tmp/rev1/.git" && -d "$sc/tmp/rev2/repo/.git" ]]; then
+  ok "scratch: without the sweep setting nothing else is touched"
+else
+  bad "scratch: checkouts outside the scratch directory went without the setting"
+fi
+STUB_RC=1 scratch_case failed ""
+if [[ ! -e "$sc_dir" ]]; then ok "scratch: a review that failed leaves nothing either"; else bad "scratch: a failed review left $(ls -A "$sc_dir" | tr '\n' ' ')"; fi
+mkdir -p "$sc/tmp/keep/.git" "$sc/tmp/keep/inner"
+ln -s "$sc/tmp/keep" "$sc/tmp/link"
+HIVE_REVIEWER_FARM_WORKDIR="$sc/tmp/keep/inner" scratch_case sweep "$sc/tmp"
+if [[ ! -e "$sc/tmp/rev1" && ! -e "$sc/tmp/rev2" && -d "$sc/tmp/notes" && -d "$sc/tmp/keep/.git" && -L "$sc/tmp/link" ]]; then
+  ok "sweep: leftover checkouts go; other files, links and the checkout the worker runs from stay"
+else
+  bad "sweep: left $(ls -A "$sc/tmp" | tr '\n' ' ') $(tail -3 "$sc/sweep.log" | tr '\n' ' ')"
+fi
+sc_fn="$(sed -n '/^review_turn_dir()/p;/^turn_scratch_dir()/p;/^remove_tree()/,/^}/p;/^sweep_checkouts()/,/^}/p;/^end_turn_files()/,/^}/p' "$FARM")"
+sc_left() { # $1=role, $2=exit status: is the scratch directory still there?
+  mkdir -p "$sc/one/repo/.git"
+  ( log() { :; }; ROLE="$1" SWEEP_DIR="" STATE="$sc"; eval "$sc_fn"; end_turn_files "$sc/one" "$2" )
+  [[ -d "$sc/one" ]] && echo kept || echo gone
+}
+if [[ "$(sc_left scanner 1) $(sc_left scanner 0) $(sc_left reviewer 1)" == "kept gone gone" ]]; then
+  ok "scratch: a turn that pushes keeps its files when it failed, until the next one starts"
+else
+  bad "scratch: scanner failed/ok, reviewer failed = $(sc_left scanner 1) $(sc_left scanner 0) $(sc_left reviewer 1)"
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [[ "$fail" == "0" ]]

@@ -91,6 +91,11 @@ has "$lane" 'emptyDir: \{\}' "worker state is pod-local"
 # No credential is generated and no second scaler ships.
 hasnt "$lane" 'kind: (Secret|HorizontalPodAutoscaler|ScaledObject)' "no Secret and no second scaler"
 
+rev_disk="$tmp/reviewer-disk.yaml"
+"$GENERATOR" reviewer >"$rev_disk" 2>/dev/null || true
+has "$rev_disk" 'HIVE_REVIEWER_FARM_SWEEP_DIR' "a reviewer pod clears leftover checkouts"
+hasnt "$lane" 'HIVE_REVIEWER_FARM_SWEEP_DIR' "the lane worker has no such setting"
+
 # ── 2. replicas and namespace are parameters, not edits ─────────────────────
 lane3="$(env HIVE_CLANKER_WORKER_REPLICAS=3 "$GENERATOR" architect fleet-ns >"$tmp/architect.yaml" 2>/dev/null; printf '%s' "$tmp/architect.yaml")"
 has "$lane3" '^  replicas: 3$' "the replica count is a parameter"

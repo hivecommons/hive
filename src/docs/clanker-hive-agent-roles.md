@@ -1310,6 +1310,16 @@ command, so `start --role scanner` over a live reviewer farm refuses and
 names the running role instead of rewriting the recorded one — `stop` first,
 then start the other role.
 
+Each turn has a directory of its own for clones and temporary files. It is the
+turn's `TMPDIR`, the prompt names it, and the worker deletes it when the turn
+ends ([#29083](https://github.com/hivecommons/hive/issues/29083)).
+A `scanner` turn that failed may hold work that was not pushed, so its files
+stay until the next turn starts. An agent that clones into `/tmp` anyway leaves
+the clone there: in a container that runs one worker and nothing else, set
+`HIVE_REVIEWER_FARM_SWEEP_DIR=/tmp` to clear leftover git checkouts from it
+after each turn. It is off by default, and the reviewer manifest of
+`bin/clanker-worker-k8s.sh` sets it.
+
 ```bash
 bin/reviewer-farm.sh gate
 bin/reviewer-farm.sh start --workers 4
