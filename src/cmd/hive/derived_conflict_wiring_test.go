@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"path/filepath"
 	"sync"
@@ -33,10 +32,6 @@ func installDerivedConflictStub(t *testing.T, stub derivedConflictResolveFunc) *
 		derivedConflictLedgerFor = prevLedger
 	})
 	return ledger
-}
-
-func derivedConflictLogger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
 // conflictedOwnPR is a same-repo, hive-authored PR in the conflict bucket's
