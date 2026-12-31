@@ -304,9 +304,10 @@ type Client struct {
 	// by the self-authored auto-merge sweep. nil (the default) means the sweep
 	// behaves exactly as it did before the desk existed. Set by SetApprovalDesk
 	// during startup wiring; see automerge_desk.go.
-	approvalDesk ApprovalDeskHook
-	reviseRepos  []string
-	perspectives review.PerspectiveSet
+	approvalDesk    ApprovalDeskHook
+	reviseRepos     []string
+	perspectives    review.PerspectiveSet
+	perspectivesFor func(repo string) review.PerspectiveSet
 	// reviewerAgent reports whether a lane is a reviewer (review.ReviewCapable).
 	// Only reviewers may record a verdict that no dispatch row binds; nil falls
 	// back to the dispatcher's name-token rule.
@@ -1152,6 +1153,25 @@ func (c *Client) SetPerspectives(set review.PerspectiveSet) {
 		return
 	}
 	c.perspectives = set
+}
+
+// SetPerspectivesFor tells the relay which review perspectives each
+// repository's workflow defines, falling back to SetPerspectives when unset.
+func (c *Client) SetPerspectivesFor(fn func(repo string) review.PerspectiveSet) {
+	if c == nil {
+		return
+	}
+	c.perspectivesFor = fn
+}
+
+func (c *Client) perspectivesForRepo(repo string) review.PerspectiveSet {
+	if c != nil && c.perspectivesFor != nil {
+		return c.perspectivesFor(repo)
+	}
+	if c != nil {
+		return c.perspectives
+	}
+	return review.PerspectiveSet{}
 }
 
 // SetReviewerAgentFunc tells the relay which lanes are reviewers. A verdict

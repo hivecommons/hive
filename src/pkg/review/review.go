@@ -385,6 +385,9 @@ type AggregateOptions struct {
 	// actually configured rather than a hardcoded five -- a hive that reviews
 	// with three could otherwise never reach unanimity at all.
 	Perspectives PerspectiveSet
+	// PerspectivesFor resolves the perspective set for one repository (e.g.
+	// from its bound workflow). Nil uses Perspectives for every repository.
+	PerspectivesFor func(repo string) PerspectiveSet
 	// ModelStamps fills author_model / review_model on reports that omitted
 	// them, from what the planner recorded when it dispatched the review
 	// (ModelStampsFromState). Nil leaves reports as written.
@@ -666,7 +669,17 @@ func ValidateReportFor(raw []byte, set PerspectiveSet) (*PerspectiveReport, erro
 	return &report, nil
 }
 
+func (o AggregateOptions) perspectivesForRepo(repo string) PerspectiveSet {
+	if o.PerspectivesFor != nil {
+		return o.PerspectivesFor(repo)
+	}
+	return o.Perspectives
+}
+
 func AggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggregate {
+	if len(reports) > 0 {
+		opts.Perspectives = opts.perspectivesForRepo(reports[0].Repo)
+	}
 	if judged, failed := splitHiveSideFailures(reports); len(failed) > 0 {
 		return reviewErrorAggregate(judged, failed, opts, aggregateJudgedReports)
 	}
@@ -1810,10 +1823,26 @@ func collectForPRs(dir string, opts AggregateOptions, prs []PullRequest) (Artifa
 			return Artifact{}, err
 		}
 		// Reports on disk are accepted for every built-in perspective plus
-		// whatever this hive configured, not the selected set alone: a
-		// perspective toggled off after its report landed must not make the
+		// whatever this repo's workflow configured and whatever was already
+		// recorded on this head, not the selected set alone: a perspective
+		// toggled off or changed after its report landed must not make the
 		// whole collect fail on a file the hive itself wrote.
-		report, err := ValidateReportFor(raw, opts.Perspectives.acceptingBuiltins())
+		reportSet := opts.Perspectives
+		var extraPersp []Perspective
+		var peek struct {
+			Repo    string `json:"repo"`
+			Number  int    `json:"number"`
+			HeadSHA string `json:"head_sha"`
+		}
+		if json.Unmarshal(raw, &peek) == nil && strings.TrimSpace(peek.Repo) != "" {
+			reportSet = opts.perspectivesForRepo(peek.Repo)
+			for _, a := range opts.Asked {
+				if sameAskedHead(a.Repo, a.Number, a.HeadSHA, peek.Repo, peek.Number, peek.HeadSHA) {
+					extraPersp = append(extraPersp, a.Perspective)
+				}
+			}
+		}
+		report, err := ValidateReportFor(raw, reportSet.acceptingExtra(extraPersp...))
 		if err != nil {
 			return Artifact{}, fmt.Errorf("%s: %w", name, err)
 		}
@@ -1950,6 +1979,18 @@ func retainsOverIncomplete(v Verdict) bool {
 	return v == VerdictRequiresHuman || v == VerdictChangesRequested || v == VerdictReject
 }
 
+func recordedApproveCovered(prev Aggregate) bool {
+	if prev.Verdict != VerdictApprove || len(prev.Perspectives) == 0 || len(prev.Owed) == 0 {
+		return false
+	}
+	for _, p := range prev.Owed {
+		if prev.Perspectives[p] != VerdictApprove {
+			return false
+		}
+	}
+	return true
+}
+
 // CollectAndMerge refreshes the durable verdict artifact without losing
 // verdicts whose per-perspective reports have aged out of the report dir.
 //
@@ -2055,12 +2096,15 @@ func mergeCollected(fresh Artifact, dir, path string, now time.Time) (Artifact, 
 			// collect reads it from expire, the record of the ask must not.
 			item.Owed = unionPerspectives(prev.Owed, item.Owed)
 		}
-		if seen && retainsOverIncomplete(prev.Verdict) && item.Verdict == VerdictIncomplete && !item.ReviewError {
+		if seen && (retainsOverIncomplete(prev.Verdict) || recordedApproveCovered(prev)) && item.Verdict == VerdictIncomplete && !item.ReviewError {
 			// A re-review can arrive one perspective at a time. Missing
 			// reports do not withdraw a settled non-approve verdict (human
 			// decision and its question, fix cycle, or reject): doing so sends
 			// a settled head back to 050 — requires_human from 085, and
 			// changes_requested/reject from the fix path — on the same head.
+			// Likewise, a complete approve already recorded for this head
+			// stays valid if the workflow's perspective set later changes, so
+			// approved pull requests are not reviewed again (#28661).
 			// Keep its timestamp too, so partial coverage cannot extend the
 			// retention window or make a deliberate revisit look complete.
 			continue

@@ -38,6 +38,8 @@ import (
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/tracing"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
+	"github.com/hivecommons/hive/pkg/workflowmodel/hivedefault"
+	wfstore "github.com/hivecommons/hive/pkg/workflowmodel/store"
 	"github.com/hivecommons/hive/pkg/worksource"
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -2888,6 +2890,7 @@ func installReviewRelaySettings(client *github.Client, cfg *config.Config, logge
 // lane but a reviewer or the adjudicator (hivecommons/hive#28781).
 func installReviewVerdictSettings(client *github.Client, cfg *config.Config, logger *slog.Logger) {
 	client.SetPerspectives(reviewPerspectiveSet(cfg, logger))
+	client.SetPerspectivesFor(reviewPerspectiveSetForRepo(cfg, logger))
 	client.SetReviewerAgentFunc(func(agent string) bool {
 		return review.ReviewsOrAdjudicates(reviewAgentCapability(cfg, agent), review.ReviewerAgentSet(cfg.Review.ReviewerAgents))
 	})
@@ -3168,6 +3171,58 @@ func reviewPerspectiveSet(cfg *config.Config, logger *slog.Logger) review.Perspe
 	// final_review (#21582) is applied last, on the fallback path too: it is
 	// a merge gate, and a typo elsewhere must not quietly lift it.
 	if cfg.Review.FinalReview.Enabled {
+		set = set.WithFinalReview()
+	}
+	return set
+}
+
+// reviewPerspectiveSetForRepo resolves the review perspectives for each
+// repository from its bound workflow (#28661). Repositories on hive-default,
+// unbound repositories, and workflows with an empty perspective list use the
+// hive's own review.perspectives setting.
+func reviewPerspectiveSetForRepo(cfg *config.Config, logger *slog.Logger) func(repo string) review.PerspectiveSet {
+	base := reviewPerspectiveSet(cfg, logger)
+	if cfg == nil || !cfg.Workflow.Enabled {
+		return func(string) review.PerspectiveSet { return base }
+	}
+	st := wfstore.Open(wfstore.Root(cfg.Data.WorkflowsDir))
+	var warned sync.Map
+	return func(repo string) review.PerspectiveSet {
+		full := fullRepoName(repo, cfg.Project.Org)
+		b, ok := cfg.WorkflowBindingFor(full)
+		if !ok || wfstore.IsBuiltin(b.Name) {
+			return base
+		}
+		p, err := st.Profile(b.Name, b.Version)
+		if err != nil {
+			return base
+		}
+		return reviewPerspectiveSetForProfile(p, base, cfg, logger, &warned, full)
+	}
+}
+
+func reviewPerspectiveSetForProfile(p *workflowmodel.Profile, base review.PerspectiveSet, cfg *config.Config, logger *slog.Logger, warned *sync.Map, repo string) review.PerspectiveSet {
+	if p == nil || p.Name == hivedefault.Name {
+		return base
+	}
+	names, focus, ok := p.ReviewPerspectives()
+	if !ok {
+		return base
+	}
+	set, err := review.NewPerspectiveSet(names, focus)
+	if err != nil {
+		if warned != nil {
+			if _, dup := warned.LoadOrStore(p.Name+"@"+p.Version+"|"+repo, true); !dup && logger != nil {
+				logger.Warn("workflow review.perspectives is invalid; falling back to hive setting",
+					"repo", repo, "workflow", p.Name+"@"+p.Version, "error", err)
+			}
+		}
+		return base
+	}
+	if cfg != nil && cfg.Review.PlanMatch.Enabled {
+		set = set.WithPlanMatch()
+	}
+	if cfg != nil && cfg.Review.FinalReview.Enabled {
 		set = set.WithFinalReview()
 	}
 	return set
@@ -3769,6 +3824,7 @@ func planReviewDispatchForCycle(ctx context.Context, cfg *config.Config, actiona
 		HoldLabels: append([]string{cfg.Sentinel.LabelOrDefault()},
 			cfg.Project.IssueFilter.HardSuppressLabels.EffectiveNeedsHuman()...),
 		Perspectives:         reviewPerspectiveSet(cfg, logger),
+		PerspectivesFor:      reviewPerspectiveSetForRepo(cfg, logger),
 		CombinedPerspectives: cfg.Review.CombinedPerspectives,
 		ReviewerAgents:       cfg.Review.ReviewerAgents,
 		FixerAgent:           cfg.Review.FixerAgent,
@@ -4061,6 +4117,7 @@ func refreshReviewVerdictsForPRs(cfg *config.Config, prs []review.PullRequest, l
 		// requires_human.
 		MaxPerspectivesPerPR: cfg.Review.MaxPerspectivesPerPR,
 		Perspectives:         reviewPerspectiveSet(cfg, logger),
+		PerspectivesFor:      reviewPerspectiveSetForRepo(cfg, logger),
 		// A combined kick asks every perspective whatever the cap says, and
 		// every perspective the planner asked for on a head is owed by name
 		// until it reports.

@@ -287,6 +287,26 @@ func (s PerspectiveSet) acceptingBuiltins() PerspectiveSet {
 	return PerspectiveSet{order: order, focus: s.focus}
 }
 
+func (s PerspectiveSet) acceptingExtra(extra ...Perspective) PerspectiveSet {
+	base := s.acceptingBuiltins()
+	if len(extra) == 0 {
+		return base
+	}
+	order := append([]Perspective(nil), base.order...)
+	seen := make(map[Perspective]bool, len(order))
+	for _, p := range order {
+		seen[p] = true
+	}
+	for _, p := range extra {
+		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		order = append(order, p)
+	}
+	return PerspectiveSet{order: order, focus: base.focus}
+}
+
 // DefaultFocus returns the built-in focus line, so the settings UI can show an
 // operator what they are editing away from and offer a way back. Without it an
 // override is a one-way door: nothing remembers what the default said. Empty

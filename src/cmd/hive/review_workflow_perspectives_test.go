@@ -1,0 +1,79 @@
+package main
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/workflowmodel"
+	"github.com/hivecommons/hive/pkg/workflowmodel/hivedefault"
+	wfstore "github.com/hivecommons/hive/pkg/workflowmodel/store"
+)
+
+func TestReviewPerspectiveSetForRepo(t *testing.T) {
+	dir := t.TempDir()
+	st := wfstore.Open(dir)
+
+	custom := hivedefault.Model()
+	custom.Metadata.Name = "custom-wf"
+	custom.Spec.Meta.Provenance = workflowmodel.ProvenanceLocal
+	custom.Spec.Review.Perspectives = []workflowmodel.ReviewPerspective{
+		{Name: "correctness", Focus: "custom correctness focus"},
+		{Name: "api-compat", Focus: "check public API backwards compatibility"},
+	}
+	if _, err := st.Save(custom, "test"); err != nil {
+		t.Fatal(err)
+	}
+
+	emptyPersp := hivedefault.Model()
+	emptyPersp.Metadata.Name = "empty-persp-wf"
+	emptyPersp.Spec.Meta.Provenance = workflowmodel.ProvenanceLocal
+	emptyPersp.Spec.Review.Perspectives = nil
+	if _, err := st.Save(emptyPersp, "test"); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.Config{
+		Data: config.DataConfig{WorkflowsDir: dir},
+		Project: config.ProjectConfig{
+			Org: "acme",
+			WorkflowBindings: map[string]config.WorkflowBinding{
+				"acme/custom":       {Name: "custom-wf", Version: "1"},
+				"acme/empty":        {Name: "empty-persp-wf", Version: "1"},
+				"acme/hive-default": {Name: "hive-default", Version: "1"},
+			},
+		},
+		Workflow: config.WorkflowConfig{Enabled: true},
+		Review: config.ReviewConfig{
+			Perspectives: []string{"security", "style"},
+		},
+	}
+
+	resolve := reviewPerspectiveSetForRepo(cfg, nil)
+
+	// Custom workflow uses its own perspectives and focus text.
+	gotCustom := resolve("acme/custom")
+	if !slices.Equal(gotCustom.List(), []review.Perspective{"correctness", "api-compat"}) {
+		t.Fatalf("acme/custom perspectives = %v, want [correctness api-compat]", gotCustom.List())
+	}
+	if got := gotCustom.Focus("api-compat"); got != "check public API backwards compatibility" {
+		t.Fatalf("api-compat focus = %q", got)
+	}
+
+	// Empty list in bundle falls back to the hive's setting.
+	gotEmpty := resolve("acme/empty")
+	if !slices.Equal(gotEmpty.List(), []review.Perspective{"security", "style"}) {
+		t.Fatalf("acme/empty perspectives = %v, want [security style]", gotEmpty.List())
+	}
+
+	// hive-default (explicitly bound or unbound) uses the hive's setting.
+	gotDefault := resolve("acme/hive-default")
+	if !slices.Equal(gotDefault.List(), []review.Perspective{"security", "style"}) {
+		t.Fatalf("acme/hive-default perspectives = %v, want [security style]", gotDefault.List())
+	}
+	gotUnbound := resolve("acme/other")
+	if !slices.Equal(gotUnbound.List(), []review.Perspective{"security", "style"}) {
+		t.Fatalf("acme/other perspectives = %v, want [security style]", gotUnbound.List())
+	}
+}

@@ -117,6 +117,20 @@ type Spec struct {
 	Pipelines   []Pipeline   `json:"pipelines,omitempty"`
 	Coverage    Coverage     `json:"coverage"`
 	Intake      Intake       `json:"intake,omitzero"`
+	Review      Review       `json:"review,omitzero"`
+}
+
+// Review declares the workflow's review perspectives and their focus text
+// (hivecommons/hive#28661). An empty Perspectives list means the hive's own
+// review.perspectives setting applies.
+type Review struct {
+	Perspectives []ReviewPerspective `json:"perspectives,omitempty"`
+}
+
+// ReviewPerspective is one review perspective declared in a workflow bundle.
+type ReviewPerspective struct {
+	Name  string `json:"name"`
+	Focus string `json:"focus,omitempty"`
 }
 
 // Intake declares how the model's request form is read beyond the state

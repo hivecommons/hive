@@ -191,6 +191,9 @@ type DispatchOptions struct {
 	// Perspectives is the set this hive reviews with, including any it
 	// defines itself. The zero value means the built-in defaults.
 	Perspectives PerspectiveSet
+	// PerspectivesFor resolves the perspective set for one repository (e.g.
+	// from its bound workflow). Nil uses Perspectives for every repository.
+	PerspectivesFor func(repo string) PerspectiveSet
 	// CombinedPerspectives dispatches ONE kick covering every perspective a PR
 	// still needs, instead of one kick per perspective.
 	//
@@ -1077,6 +1080,10 @@ func PlanDispatch(prs []PullRequest, artifact Artifact, state DispatchState, opt
 		pr.Repo = fullRepoName(pr.Repo, opts.ProjectOrg)
 		if pr.Number <= 0 || pr.Repo == "" {
 			continue
+		}
+		opts := opts
+		if opts.PerspectivesFor != nil {
+			opts.Perspectives = opts.PerspectivesFor(pr.Repo)
 		}
 		// Every open PR is reviewed, whoever opened it — hive agent, human,
 		// clanker, dependabot or any other bot (hivecommons/hive#12974). The

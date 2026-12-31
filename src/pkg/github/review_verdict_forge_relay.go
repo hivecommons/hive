@@ -115,7 +115,7 @@ func (c *Client) ServeRecordVerdict(ctx context.Context, req ReviewRequest, file
 		shapeErr = "inline comments are only valid on a PR-level review (approve|request_changes|comment)"
 	}
 	if shapeErr == "" {
-		if _, err := review.ValidateReportsFor([]byte(strings.TrimSpace(req.Report)), c.perspectives); err != nil {
+		if _, err := review.ValidateReportsFor([]byte(strings.TrimSpace(req.Report)), c.perspectivesForRepo(req.Repo)); err != nil {
 			shapeErr = malformedVerdictRefusal(err)
 		}
 	}
@@ -172,7 +172,7 @@ func (c *Client) ServeRecordVerdict(ctx context.Context, req ReviewRequest, file
 // transient failure the caller retries. Keep in step with ServeRecordVerdict.
 func (c *Client) AuthorizeReviewPosting(ctx context.Context, req ReviewRequest) (refusal string, err error) {
 	if raw := strings.TrimSpace(req.Report); raw != "" {
-		reports, verr := review.ValidateReportsFor([]byte(raw), c.perspectives)
+		reports, verr := review.ValidateReportsFor([]byte(raw), c.perspectivesForRepo(req.Repo))
 		if verr != nil {
 			return "the verdict report does not validate: " + verr.Error(), nil
 		}
