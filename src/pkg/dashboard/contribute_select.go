@@ -2962,30 +2962,34 @@ var fixRepoSlugPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)
 // yields "" (review on hivecommons/hive#28829: the short key collides with
 // ordinary sentence shape, so it fails safe instead of withholding a
 // legitimate issue); a value with no slash is a bare name, which is not a
-// routing directive either way.
+// routing directive either way. A declaration that yields no value does not
+// shadow a later one: every key in the body is read in order and the first
+// VALUE-YIELDING declaration wins, so an early prose line behind the short
+// key cannot silence an explicit "Fix repository:" declaration further down
+// and leave the issue silently working in its own repository (review on
+// hivecommons/hive#28886).
 func fixRepositoryFromBody(body string) string {
-	groups := fixRepoDeclarationKeyPattern.FindStringSubmatchIndex(body)
-	if groups == nil {
-		return ""
+	for _, groups := range fixRepoDeclarationKeyPattern.FindAllStringSubmatchIndex(body, -1) {
+		explicitKey := groups[2] >= 0
+		rest := body[groups[1]:]
+		if i := strings.IndexByte(rest, '\n'); i >= 0 {
+			rest = rest[:i]
+		}
+		token := strings.TrimSpace(rest)
+		if i := strings.IndexAny(token, " \t"); i >= 0 {
+			token = token[:i]
+		}
+		token = strings.Trim(token, "`")
+		token = strings.TrimRight(token, ".,;)")
+		if token == "" || !strings.Contains(token, "/") {
+			continue
+		}
+		if !explicitKey && !fixRepoSlugPattern.MatchString(token) {
+			continue
+		}
+		return token
 	}
-	explicitKey := groups[2] >= 0
-	rest := body[groups[1]:]
-	if i := strings.IndexByte(rest, '\n'); i >= 0 {
-		rest = rest[:i]
-	}
-	token := strings.TrimSpace(rest)
-	if i := strings.IndexAny(token, " \t"); i >= 0 {
-		token = token[:i]
-	}
-	token = strings.Trim(token, "`")
-	token = strings.TrimRight(token, ".,;)")
-	if token == "" || !strings.Contains(token, "/") {
-		return ""
-	}
-	if !explicitKey && !fixRepoSlugPattern.MatchString(token) {
-		return ""
-	}
-	return token
+	return ""
 }
 
 // resolveTaskFixRepo resolves the managed repository a task's fix belongs
@@ -3218,20 +3222,25 @@ func fixRepoPromptNote(issueRepo, fixRepo string) string {
 // hive comments on one issue, and the bound holds only if the item key is
 // the whole key). At the cap one entry is evicted rather than the map
 // wiped, so a busy hive does not re-arm every previously noted item at
-// once; the map is only advanced by a successful delivery below.
+// once — and the eviction runs only after the membership check below, so
+// the entry evicted is never the item being asked about (evicting first
+// let the cap itself re-arm the one-shot note, review on
+// hivecommons/hive#28886); the map is only advanced by a successful
+// delivery below.
 func (h *ContributeWSHub) fixRepoSkipChanged(itemKey string) bool {
 	h.fixRepoNotedMu.Lock()
 	defer h.fixRepoNotedMu.Unlock()
 	if h.fixRepoNoted == nil {
 		h.fixRepoNoted = make(map[string]struct{})
-	} else if len(h.fixRepoNoted) >= admissionSkipLogLimit {
+	}
+	if _, noted := h.fixRepoNoted[itemKey]; noted {
+		return false
+	}
+	if len(h.fixRepoNoted) >= admissionSkipLogLimit {
 		for key := range h.fixRepoNoted {
 			delete(h.fixRepoNoted, key)
 			break
 		}
-	}
-	if _, noted := h.fixRepoNoted[itemKey]; noted {
-		return false
 	}
 	h.fixRepoNoted[itemKey] = struct{}{}
 	return true

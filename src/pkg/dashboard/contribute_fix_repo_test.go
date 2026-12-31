@@ -149,6 +149,11 @@ func TestFixRepositoryFromBody(t *testing.T) {
 		{name: "no colon", body: "Fix repository myorg/vexa"},
 		{name: "bare repo is not a slug", body: "Fix repository: vexa"},
 		{name: "bare repo behind the short key is not a slug", body: "Fix: vexa"},
+		{name: "short-key prose does not shadow a later explicit declaration", body: "Fix: cmd/foo/bar.go\n\nFix repository: myorg/vexa", want: "myorg/vexa"},
+		{name: "short-key cross-reference does not shadow a later explicit declaration", body: "Fix: myorg/vexa#141\n\nFix repository: myorg/vexa", want: "myorg/vexa"},
+		{name: "a valueless key does not shadow a later declaration", body: "Fix repository: vexa\n\nFix repository: myorg/vexa", want: "myorg/vexa"},
+		{name: "leftmost value-yielding declaration wins", body: "Fix: myorg/vexa\n\nFix repository: myorg/other", want: "myorg/vexa"},
+		{name: "an early malformed explicit declaration is carried, not skipped", body: "Fix repository: https://evil.example/x\nFix repository: myorg/vexa", want: "https://evil.example/x"},
 		{name: "empty body", body: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -699,4 +704,40 @@ func TestSelectTask_FixRepoTargetObeysRepoGates(t *testing.T) {
 			t.Fatalf("expected the fix target to ride along, got %+v", msg.FixRepo)
 		}
 	})
+}
+
+// TestFixRepoSkipChangedCapDoesNotReArmNotedItem: at the dedupe cap one
+// entry is evicted so a busy hive keeps the bound, but the eviction must
+// run after the membership check — evicting first could evict the very item
+// being asked about and re-arm its one-shot note (review on #28886).
+func TestFixRepoSkipChangedCapDoesNotReArmNotedItem(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixRepoTestConfig(s)
+	hub.fixRepoNotedMu.Lock()
+	hub.fixRepoNoted = make(map[string]struct{}, admissionSkipLogLimit)
+	// admissionSkipLogLimit-1 filler entries plus the item under test put
+	// the map exactly at the cap.
+	for i := 0; i < admissionSkipLogLimit-1; i++ {
+		hub.fixRepoNoted[fmt.Sprintf("myorg/repo1#%d", 1000+i)] = struct{}{}
+	}
+	// The item under test is already noted: the cap must not evict it and
+	// let the note post a second time.
+	const noted = "myorg/repo1#101"
+	hub.fixRepoNoted[noted] = struct{}{}
+	hub.fixRepoNotedMu.Unlock()
+
+	if hub.fixRepoSkipChanged(noted) {
+		t.Fatal("an item already noted must stay noted at the cap; the eviction re-armed the one-shot note")
+	}
+	// A fresh item at the cap still gets its first note: one entry is
+	// evicted, the map is never wiped.
+	if !hub.fixRepoSkipChanged("myorg/repo1#9999") {
+		t.Fatal("a fresh item at the cap must still get its first note")
+	}
+	hub.fixRepoNotedMu.Lock()
+	size := len(hub.fixRepoNoted)
+	hub.fixRepoNotedMu.Unlock()
+	if size != admissionSkipLogLimit {
+		t.Fatalf("expected the map to hold the cap, got %d", size)
+	}
 }

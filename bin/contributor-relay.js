@@ -12388,8 +12388,12 @@ function remoteTaskKnowledge() {
 // contributor's fork (remoteTaskWriteRepos), every other task writes the
 // repository itself — and the read example must be a path the broker actually
 // serves (GitHub reads are /repos/<owner>/<name>/... only; /user is refused).
+// The fork named in the push bullet is of the repository the WORK happens in
+// (#28829: the fix repository when the issue declares one), because that is
+// the fork remoteTaskWriteRepos puts on the broker's write allowlist — a
+// fork of the issue's repository would be a URL the broker refuses.
 function remoteTaskPromptNote(task) {
-  const repoName = String((task && task.repo) || '').split('/')[1] || '';
+  const repoName = String(taskWorkRepo(task) || '').split('/')[1] || '';
   const forkName = task && task.push_to_fork === true && CONTRIBUTOR_LOGIN && repoName ? repoName : '';
   const pushBullet = forkName
     ? `- git clone, fetch and push to https://github.com/<owner>/<repo> work unchanged; the broker authenticates them. This task is push-to-fork: push your branch to your fork https://github.com/${CONTRIBUTOR_LOGIN}/${forkName} — it is on this task's write allowlist. (gh repo fork does not work here; the fork must already exist.)`
@@ -14079,12 +14083,15 @@ function prNumberFromURL(url) {
 
 // readForgePRHead reads one PR's current head from the forge. Returns
 // { head, state, url } or { unknown: true } when the forge cannot be read.
-// This is the hub/App-credential view, not the local checkout.
+// This is the hub/App-credential view, not the local checkout. The Forgejo
+// route reads the repository it was ASKED about (the repo argument), the one
+// forgejoAPIAllowed admits — the work repository on a #28829 fix-repo task,
+// which is not necessarily task.repo.
 function readForgePRHead(repo, number, task) {
   if (!repo || !number) return { unknown: true };
   if (task && task.forge === 'forgejo') {
     try {
-      const pr = forgejoAPI(task, 'GET', `/repos/${task.repo}/pulls/${number}`);
+      const pr = forgejoAPI(task, 'GET', `/repos/${repo}/pulls/${number}`);
       const head = pr && pr.head && typeof pr.head.sha === 'string' ? pr.head.sha.toLowerCase() : '';
       if (!head) return { unknown: true };
       return { head, state: pr.state, url: pr.html_url || '' };
@@ -18735,14 +18742,26 @@ function maybeRequestUpstreamPRForForkPR(paneScanLines, tmuxLines, prFinding) {
   if (!currentTask || currentTask.kind !== 'issue') return false;
   if (forkPRFollowUpRequested) return false;
   if (prFinding && prFinding.url) return false;
-  const urls = detectForkPRURLs(paneScanLines, currentTask.repo, CONTRIBUTOR_LOGIN);
+  // #28829: the PR this task exists to open lives in the repository the WORK
+  // happens in — the fix repository when the issue declares one — so the
+  // fork detection and the upstream nudge must name that repository. Keyed
+  // on the issue's repository instead, a differently-named fix repository
+  // made the agent's fork PR invisible (no nudge, no candidate PR, the task
+  // finalized evidence-less), and a same-named one nudged the agent to
+  // re-open the PR in the issue's repository, where the completion path
+  // (verifyReportedPRForTask, recordCompletionPRClaim — both keyed on the
+  // fix repository) would refuse it: either way the delivered work was
+  // lost, the exact #28788-class failure this feature removes
+  // (review on hivecommons/hive#28886).
+  const workRepo = taskWorkRepo(currentTask);
+  const urls = detectForkPRURLs(paneScanLines, workRepo, CONTRIBUTOR_LOGIN);
   if (urls.length === 0) return false;
 
   forkPRFollowUpRequested = true;
-  console.warn(`Task ${currentTask.task_id}: the agent's PR ${urls[0]} is in its fork, not in ${currentTask.repo} — ` +
+  console.warn(`Task ${currentTask.task_id}: the agent's PR ${urls[0]} is in its fork, not in ${workRepo} — ` +
     `not booking it as this task's PR; asking the agent once to reopen it upstream`);
   try {
-    tmuxSendNudge(buildForkPRFollowUpMessage(urls[0], currentTask.repo));
+    tmuxSendNudge(buildForkPRFollowUpMessage(urls[0], workRepo));
   } catch (e) {
     console.error('Failed to send the fork-PR follow-up; continuing without it:', e.message);
     return false;
@@ -18753,7 +18772,7 @@ function maybeRequestUpstreamPRForForkPR(paneScanLines, tmuxLines, prFinding) {
     task_id: currentTask.task_id,
     task_gen: currentTask.task_gen,
     status: 'working',
-    summary: `Agent opened its PR in its fork (${urls[0]}), not in ${currentTask.repo}; asked it once to reopen it upstream`,
+    summary: `Agent opened its PR in its fork (${urls[0]}), not in ${workRepo}; asked it once to reopen it upstream`,
     tmux_output: tmuxLines,
     ...progressModelFields(),
   });
