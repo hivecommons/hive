@@ -90,7 +90,7 @@ func (c *Client) classifyWebhookIssue(ctx context.Context, repo string, issue *g
 	if _, tracking := isTrackingIssue(issue); tracking {
 		return sidelined("filtered", trackingFilterReason)
 	}
-	blocked, labels := c.blockedRow(ctx, repo, issue, labels, blockedBy)
+	blocked, labels := c.blockedRow(ctx, repo, issue, labels, blockedBy, nil)
 	if blocked != nil {
 		return WebhookItemPatch{Bucket: WebhookBucketSidelined, WorkIssue: blocked}
 	}

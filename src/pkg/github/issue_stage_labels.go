@@ -220,11 +220,16 @@ type IssueStageInput struct {
 	Title string
 	// Body is the issue body when enumerated; used to parse a referenced
 	// GitHub Actions run URL without an extra issue read (hivecommons/hive#23245).
-	Body      string
-	Bucket    string // "" for an issue still in the actionable set
-	Reason    string // the bucket's reason; for "filtered", the label that parked it
-	ClaimKind string
-	ClaimedBy string
+	Body   string
+	Bucket string // "" for an issue still in the actionable set
+	Reason string // the bucket's reason; for "filtered", the label that parked it
+	// BlockedUnread mirrors RepoWorkIssue.BlockedUnread: the blocked reason is
+	// the bare label only because the pass could not read the issue's
+	// comments, so the record keeps the reason it held
+	// (keepRecordedBlockedReason).
+	BlockedUnread bool
+	ClaimKind     string
+	ClaimedBy     string
 	// ClaimAdvisory mirrors Issue.ClaimAdvisory: set when the live claim does
 	// not withhold the issue, so it must not stage it 020 either
 	// (hivecommons/hive#25661).
@@ -659,7 +664,7 @@ func IssueStageInputs(result *ActionableResult) []IssueStageInput {
 			if row.Number <= 0 {
 				continue
 			}
-			out = append(out, IssueStageInput{Repo: row.Repo, Number: row.Number, Labels: forgeIssueLabels(row.Labels, row.ClaimContext), Title: row.Title, Bucket: row.Bucket, Reason: row.Reason, ClaimKind: row.ClaimKind, ClaimedBy: row.ClaimedBy, PRStarted: row.ClaimPRStarted, Claim: row.ClaimContext, Children: row.Children, AuthorTrusted: row.AuthorTrusted, SpekUmbrella: row.SpekUmbrella, BundleDirective: row.BundleDirective, UpdatedAt: row.UpdatedAt, Assignees: row.Assignees})
+			out = append(out, IssueStageInput{Repo: row.Repo, Number: row.Number, Labels: forgeIssueLabels(row.Labels, row.ClaimContext), Title: row.Title, Bucket: row.Bucket, Reason: row.Reason, BlockedUnread: row.BlockedUnread, ClaimKind: row.ClaimKind, ClaimedBy: row.ClaimedBy, PRStarted: row.ClaimPRStarted, Claim: row.ClaimContext, Children: row.Children, AuthorTrusted: row.AuthorTrusted, SpekUmbrella: row.SpekUmbrella, BundleDirective: row.BundleDirective, UpdatedAt: row.UpdatedAt, Assignees: row.Assignees})
 		}
 	}
 	return out
@@ -873,6 +878,12 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 			// A parent held for its open sub-issues leaves its merged PR's
 			// stage because the PR merged, not because work was lost: the
 			// fall is progress, so no regression is booked or narrated.
+			// A pass that could not read what a blocked issue waits for
+			// keeps the reason the record held: overwriting it with the
+			// bare label made the row ask "Blocked, and nobody recorded
+			// why" for a wait GitHub was merely not asked about
+			// (hivecommons/hive#27631, #29179).
+			reason = keepRecordedBlockedReason(store, key, reason, in.BlockedUnread)
 			tr = store.ObserveProgress(key, stage, reason, d.Progress || mergedPRHeldParentFallIsProgress(in, stage) || mergedPRUntickedFallIsProgress(in, stage))
 			noteIssueCoveringPR(client, store, key, in, stage)
 			rec, _ := store.Get(key)

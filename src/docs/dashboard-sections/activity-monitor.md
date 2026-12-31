@@ -525,9 +525,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   When the item it waits for needs a decision itself, its line says so (*#23 needs a decision first.*)
   and the question stays on that item's row.
   A worker's "blocked" report on an issue that already waits for an open issue or pull request, or for an outside event, asks nobody, for the same reason and up to the same age limits (14 and 60 days).
-  A restart does not turn a quiet wait into an ask ([#27354](https://github.com/hivecommons/hive/issues/27354)): when the marker is in a comment, the enumeration knows what the issue waits for only once the blocked sweep has read that comment again, so until then the row reads the reason its stage record kept, and when that says nothing either it reads *Blocked.
-  The hive restarted and is reading again what this waits for.*
-  and asks nobody, for at most 30 minutes after the start.
+  A restart does not turn a quiet wait into an ask ([#27354](https://github.com/hivecommons/hive/issues/27354)): the enumeration reads what the issue waits for from GitHub on every pass, so a restart loses nothing, and a pass that cannot read it — a transient GitHub failure — keeps the reason the row's stage record held ([#29179](https://github.com/hivecommons/hive/issues/29179)).
   A claim a person took never asks to be released: the hive releases it itself after `governor.claims.no_evidence_release_s` (30 minutes) with no activity by the claimant ([Claimed is a short state](../simple-workflow.md#claimed-is-a-short-state)).
   The answer is one of two, with one comment on the issue: the hive moves it (lifts `blocked` once everything the issue names is done, releases a worker's stale claim, closes work it had verified as done, accepts a proposal that says what done means) and the lit chevron reads the stage it moved to, with what came of it (*Unblocked.*, *Claim released.*, *Closed.*, *Accepted.*)
   in its hover;

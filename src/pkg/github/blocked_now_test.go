@@ -6,11 +6,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // blockedReasonRead asks for the live reason of o/r-style repo#number.
@@ -88,5 +91,78 @@ func TestBlockedNowUnreadable(t *testing.T) {
 	c := testClient(t, srv.URL)
 	if got := blockedReasonRead(c, "o/r", 1, ""); got != "blocked" {
 		t.Fatalf("unreadable comments = %q, want the bare label", got)
+	}
+}
+
+// A pass that could not read what a blocked issue waits for says so
+// (unread), so the stage record keeps the reason it held instead of being
+// overwritten with the bare label — the #27631 bug, fired by an API flap
+// instead of a restart (hivecommons/hive#29201 review of #29179).
+func TestBlockedNowUnreadKeepsTheRecordedReason(t *testing.T) {
+	const reason = "blocked on issue o/r#5"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+
+	// The row says both things: the fallback reason, and that it is one.
+	row, _ := c.blockedRow(context.Background(), "o/r", &gh.Issue{Number: gh.Ptr(1), Body: gh.Ptr("")}, []string{BlockedLabel}, 0, nil)
+	if row == nil {
+		t.Fatal("an unreadable block still holds the issue")
+	}
+	if row.Reason != "blocked" || !row.BlockedUnread {
+		t.Fatalf("row = %q, unread %v; want the bare label and unread", row.Reason, row.BlockedUnread)
+	}
+
+	// The record keeps what it held through every unread pass…
+	store := stagelabels.NewStore(filepath.Join(t.TempDir(), "stage-labels.json"), nil)
+	key := stagelabels.Key("o/r", 1)
+	store.ObserveProgress(key, stagelabels.Excluded, reason, false)
+	for pass := 1; pass <= 3; pass++ {
+		if got := keepRecordedBlockedReason(store, key, row.Reason, row.BlockedUnread); got != reason {
+			t.Fatalf("unread pass %d: reason = %q, want the recorded %q", pass, got, reason)
+		}
+	}
+
+	// …while a pass that read the comments and found nothing records the
+	// bare label as the truth, and a named reason always wins.
+	if got := keepRecordedBlockedReason(store, key, "blocked", false); got != "blocked" {
+		t.Fatalf("a read bare reason = %q, want the bare label", got)
+	}
+	if got := keepRecordedBlockedReason(store, key, "blocked on issue o/r#9", true); got != "blocked on issue o/r#9" {
+		t.Fatalf("a named reason = %q, want it named", got)
+	}
+
+	// An issue whose record never named anything has nothing to keep.
+	other := stagelabels.Key("o/r", 2)
+	store.ObserveProgress(other, stagelabels.Excluded, "blocked", false)
+	if got := keepRecordedBlockedReason(store, other, "blocked", true); got != "blocked" {
+		t.Fatalf("no recorded reason = %q, want the bare label", got)
+	}
+}
+
+// The listing's read budget ends before every blocked issue; the ones it
+// does not reach are unread, not unblocked.
+func TestBlockedNowReadBudget(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `[]`)
+	}))
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+	budget := &blockedReadBudget{}
+	for i := 1; i <= blockedSweepCommentLookups; i++ {
+		if reason, unread := c.blockedNowBudgeted(context.Background(), "o/r", &gh.Issue{Number: gh.Ptr(i)}, 0, budget); unread {
+			t.Fatalf("read %d: unread within the budget", i)
+		} else if reason != "" {
+			t.Fatalf("read %d: reason = %q, want none (nothing holds the issue)", i, reason)
+		}
+	}
+	reason, unread := c.blockedNowBudgeted(context.Background(), "o/r", &gh.Issue{Number: gh.Ptr(99)}, 0, budget)
+	if reason != "blocked" || !unread {
+		t.Fatalf("past the budget: reason = %q, unread %v; want the bare label and unread", reason, unread)
+	}
+	// A nil budget (the claim gate, a webhook's row) always allows the read.
+	if reason, unread := c.blockedNowBudgeted(context.Background(), "o/r", &gh.Issue{Number: gh.Ptr(99)}, 0, nil); reason != "" || unread {
+		t.Fatalf("nil budget: reason = %q, unread %v; want a live read", reason, unread)
 	}
 }

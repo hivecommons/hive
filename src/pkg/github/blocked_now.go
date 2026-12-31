@@ -8,6 +8,8 @@ import (
 	"time"
 
 	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // Is this issue blocked, and by what (hivecommons/hive#29179).
@@ -18,22 +20,50 @@ import (
 // blocker that closes frees the issue at the next listing, before any sweep has
 // taken the label off.
 
+// blockedReadBudget bounds how many blocked issues have their comments read
+// live in one listing pass: the same bound the blocked sweep gives itself
+// (blockedSweepCommentLookups), so a listing that asks every blocked issue
+// costs no more than the sweep whose job it shares. A nil budget always
+// allows the read (the claim gate and a webhook's row ask for one issue).
+type blockedReadBudget struct{ spent int }
+
+func (b *blockedReadBudget) allow() bool {
+	if b == nil {
+		return true
+	}
+	b.spent++
+	return b.spent <= blockedSweepCommentLookups
+}
+
 // blockedNow returns why issue, which wears `blocked`, cannot be worked, in the
 // words of the enumeration's filtered reason, or "" when nothing holds it. The
-// listing (fetchIssues), a webhook's row and the claim gate all ask it.
-// nativeOpen is GitHub's count of open "blocked by" links, -1 when unknown.
+// claim gate asks it for one issue; the listing and a webhook's row ask
+// blockedNowBudgeted through blockedRow. nativeOpen is GitHub's count of open
+// "blocked by" links, -1 when unknown.
 //
 // What cannot be read is never "not blocked": then the answer is what the body
 // says, or the bare `blocked`.
 func (c *Client) blockedNow(ctx context.Context, repo string, issue *gh.Issue, nativeOpen int) string {
+	reason, _ := c.blockedNowBudgeted(ctx, repo, issue, nativeOpen, nil)
+	return reason
+}
+
+// blockedNowBudgeted is blockedNow with the listing pass's read budget, and
+// also reports unread: a read the answer needed failed (or the budget ended
+// before it), so the reason is the body's or the bare `blocked` rather than
+// GitHub's answer. A row carrying it must not overwrite the reason the stage
+// record kept (keepRecordedBlockedReason): a transient 5xx, a secondary rate
+// limit or a budget-exhaustion 403 is the #27631 bug's restart, fired by an
+// API flap instead.
+func (c *Client) blockedNowBudgeted(ctx context.Context, repo string, issue *gh.Issue, nativeOpen int, budget *blockedReadBudget) (reason string, unread bool) {
 	body, number := issue.GetBody(), issue.GetNumber()
 	said := blockedFilterReason(body)
-	if c == nil || c.client == nil {
-		return said
+	if c == nil || c.client == nil || !budget.allow() {
+		return said, true
 	}
 	scan, err := c.blockedSweepComments(ctx, repo, number, time.Time{})
 	if err != nil {
-		return said
+		return said, true
 	}
 	due, tracking := blockedRecheck(body)
 	if scan.outside && !scan.outsideRecheck.IsZero() {
@@ -43,30 +73,31 @@ func (c *Client) blockedNow(ctx context.Context, repo string, issue *gh.Issue, n
 	refs, _ := scan.namedBlockers(body)
 	switch {
 	case scan.artifact != "" && scan.artifactLanded, scan.outside && passed:
-		return ""
+		return "", false
 	case scan.artifact != "":
-		return blockedArtifactReasonPrefix + scan.artifact
+		return blockedArtifactReasonPrefix + scan.artifact, false
 	case scan.owner:
-		return blockedOwnerFilterReason(scan.ownerReason)
+		return blockedOwnerFilterReason(scan.ownerReason), false
 	case scan.outside:
-		return blockedOutsideFilterReason(blockedOutsideDated(scan.outsideReason, scan.outsideRecheck))
+		return blockedOutsideFilterReason(blockedOutsideDated(scan.outsideReason, scan.outsideRecheck)), false
 	case len(refs) > 0:
+		// A comment names what it waits for; the loop below asks each one.
 	case said != blockedFilterReasonPrefix:
 		// The body waits for a date, an event, a file or a person.
 		if _, owner := ParseBlockedOwnerReason(said); passed && !owner {
-			return ""
+			return "", false
 		}
-		return said
+		return said, false
 	case nativeOpen == 0:
-		return ""
+		return "", false
 	default:
 		owner, name := c.splitRepo(repo)
 		links, err := c.fetchBlockedBy(ctx, owner, name, number)
 		if nativeOpen < 0 && githubStatusError(err, http.StatusNotFound) {
-			return "" // a GitHub server without issue dependencies
+			return "", false // a GitHub server without issue dependencies
 		}
 		if err != nil {
-			return said
+			return said, true
 		}
 		for _, link := range links {
 			if link.State != "closed" {
@@ -77,26 +108,47 @@ func (c *Client) blockedNow(ctx context.Context, repo string, issue *gh.Issue, n
 	for _, ref := range refs {
 		cur, holds, _, err := c.blockedOnRefState(ctx, blockedIssueTarget{repo: repo, number: number}, ref)
 		if err != nil || holds {
-			return blockedFilterReasonPrefix + " on " + cur.reasonRef()
+			return blockedFilterReasonPrefix + " on " + cur.reasonRef(), false
 		}
 	}
-	return ""
+	return "", false
 }
 
 // blockedRow is the listed row of an issue blockedNow holds, or nil. rest is
 // labels, without `blocked` when nothing holds the issue, so that everything
-// reading the row agrees with the answer.
-func (c *Client) blockedRow(ctx context.Context, repo string, issue *gh.Issue, labels []string, nativeOpen int) (row *RepoWorkIssue, rest []string) {
+// reading the row agrees with the answer. budget bounds the pass's comment
+// reads; nil always allows one.
+func (c *Client) blockedRow(ctx context.Context, repo string, issue *gh.Issue, labels []string, nativeOpen int, budget *blockedReadBudget) (row *RepoWorkIssue, rest []string) {
 	if !hasBlockedLabel(labels) {
 		return nil, labels
 	}
-	reason := c.blockedNow(ctx, repo, issue, nativeOpen)
+	reason, unread := c.blockedNowBudgeted(ctx, repo, issue, nativeOpen, budget)
 	if reason == "" {
 		return nil, withoutLabels(labels, []string{BlockedLabel})
 	}
 	work := c.workIssue(repo, issue, labels, "filtered", reason)
+	work.BlockedUnread = unread
 	setBlockedRowFacts(&work, issue.GetBody(), nativeOpen)
 	return &work, labels
+}
+
+// keepRecordedBlockedReason returns the reason the stage record should carry
+// for a blocked issue: reason, unless it is the bare `blocked` only because
+// this pass could not read what the issue waits for (unread), and the record
+// on disk still names it. The stage record is the one place a comment-held
+// reason survives a failed read (stageTrackerBlockedReasonSource reads it
+// back), and a pass that overwrote it with the bare label made the row ask
+// "Blocked, and nobody recorded why" for a wait GitHub was merely not asked
+// about (hivecommons/hive#27631, #29179). A bare reason from a pass that did
+// read is the truth — the marker is gone — and it is recorded.
+func keepRecordedBlockedReason(store *stagelabels.Store, key, reason string, unread bool) string {
+	if !unread || !IsBareBlockedReason(reason) {
+		return reason
+	}
+	if rec, ok := store.Get(key); ok && IsBlockedIssueReason(rec.Reason) && !IsBareBlockedReason(strings.TrimSpace(rec.Reason)) {
+		return rec.Reason
+	}
+	return reason
 }
 
 // blocksNothing reports an open issue that cannot hold t: it does not exist, or

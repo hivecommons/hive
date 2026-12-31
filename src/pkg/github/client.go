@@ -2868,6 +2868,10 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 	// Reporter-triage comment reads this pass may make
 	// (issue_person_comment.go).
 	personCommentBudget := newPersonCommentPass()
+	// Blocked-issue comment reads this pass may make (blocked_now.go): the
+	// same bound the blocked sweep gives itself, so asking every blocked
+	// issue live costs no more than the sweep whose job the listing shares.
+	blockedReads := &blockedReadBudget{}
 	// Taken before the list call: a hold recorded after the listing snapshot
 	// must outlive this pass's prune of the local hold-source record.
 	passStart := time.Now().UTC()
@@ -2979,7 +2983,7 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 		// Blocked on an item that is still open: out of the actionable set
 		// while it is. A label nothing backs any more counts as gone, for
 		// this pass and for everything that reads its rows.
-		blocked, labels := c.blockedRow(ctx, repo, issue, labels, blockedCounts[issue.GetNumber()])
+		blocked, labels := c.blockedRow(ctx, repo, issue, labels, blockedCounts[issue.GetNumber()], blockedReads)
 		if blocked != nil {
 			breakdown.Filtered++
 			breakdown.Blocked++
@@ -6963,6 +6967,12 @@ type RepoWorkIssue struct {
 	// for ReconcileBlockedIssues (hivecommons/hive#13310).
 	RecheckAfter time.Time `json:"recheck_after,omitzero"`
 	OpsTracking  bool      `json:"ops_tracking,omitempty"`
+	// BlockedUnread says the row's blocked reason is the body's or the bare
+	// label only because the pass could not read the issue's comments (a
+	// transient GitHub failure, or the pass's read budget ended before it).
+	// The stage sync then keeps the reason the record held
+	// (keepRecordedBlockedReason) instead of overwriting it.
+	BlockedUnread bool `json:"blocked_unread,omitempty"`
 	// RecheckDone is set once the soak triage has stamped
 	// `<!-- hive:recheck-done -->` into the body (hivecommons/hive#13311).
 	RecheckDone bool `json:"recheck_done,omitempty"`
