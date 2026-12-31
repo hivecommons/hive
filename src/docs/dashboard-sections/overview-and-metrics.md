@@ -486,13 +486,17 @@ Each story has a headline, a short summary, a line that says what this kind of w
 
 - An edition covers 24 hours and comes out once a day, at 06:00 in the hive's time zone unless you change it. A few minutes pass first, so the last merges are counted. On the day the clocks change it covers 23 or 25 hours, so nothing is missed or told twice.
 - *Finished* counts pull requests merged in that time. *Being worked on* counts open pull requests that changed in that time. *Reported* counts issues opened in that time that are still open.
-- The figures come from the hive's own records, the same ones the Hive activity monitor uses. Nothing is written by an AI model yet: the hive groups the work by the kind, the project and the words the titles share, and every item is in exactly one story.
+- The figures come from the hive's own records, the same ones the Hive activity monitor uses. Nothing is written by an AI model yet, and every item is in exactly one story. The hive groups the work in this order:
+  1. Issues and pull requests of one project linked to the same issue are one story, whatever kind of work each is.
+  2. Then, within a project and a kind of work, two or more items with the same label. Labels that only say where an item is in review, or how big it is, do not count.
+  3. Then two or more merged pull requests that changed files in the same folder. The hive reads which files a merged pull request changed once, from the code host, and keeps the top folders with the merge. A code host that cannot list the files is grouped by labels and titles only.
+  4. Then the words three or more titles share.
 - The page does not say that something got better, faster or worse. Nothing here measures that, and such a claim needs a source you can check.
 - A change that three or more projects got with the same title is told as one story.
 - The line under the date says how many items the edition was made from, when, and which hours it covers.
 - An edition is never changed after it is out. If the newest file is damaged, the page opens the one before it, and the list of past editions says which day cannot be read. If the hive was off when one was due, it makes the missed days when it is back, up to 7. Those leave out what was still open, because that was not recorded, and say so.
 
-**Private projects.** A story from a project that is not known to be public is marked **🔒 private**. Such a story never mixes in public projects, and every edition records which projects it used. Hive News sends nothing anywhere: it is only shown here.
+**Private projects.** A story from a project that is not known to be public is marked **🔒 private**. Such a story never mixes in public projects, and every edition records which projects it used. Hive News sends nothing anywhere: it is only shown here. The only thing it asks the code host is the list of files a merged pull request changed.
 
 **What it is good for.** Read it in the morning to see what changed while you were away, or go back to a day to see when something was finished.
 

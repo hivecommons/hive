@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/hivenews"
 )
 
@@ -17,7 +19,27 @@ import (
 // and what is being worked on. pkg/hivenews builds, dates and stores the
 // editions; this file hands it the hive's own records (the merged ledger and
 // the stage tracker, which every supported forge feeds) and serves what it
-// stored. No request here reaches a code host.
+// stored. The one request that reaches a code host is the folder read
+// below: the files a merged pull request changed, read once through the
+// forge layer's optional ChangedPathsReader and kept in the merged ledger
+// (hivecommons/hive#28897). A forge without that seam gives no folders, and
+// the stories are grouped by issues, labels and titles alone.
+
+// hiveNewsPathsReader is the forge seam changed files are read through; nil
+// when the hive has none. Tests replace it.
+var hiveNewsPathsReader = func(s *Server) forge.ChangedPathsReader {
+	if s == nil || s.deps == nil {
+		return nil
+	}
+	return forge.NewGitHubChangedPathsReader(s.deps.GHClient)
+}
+
+const (
+	// hiveNewsMaxPathReads bounds the folder reads one edition makes.
+	hiveNewsMaxPathReads = 300
+	// hiveNewsPathReadTimeout bounds one folder read.
+	hiveNewsPathReadTimeout = 20 * time.Second
+)
 
 // hiveNewsDir is where the editions are kept; tests point it elsewhere.
 var hiveNewsDir = "/data/hive-news"
@@ -133,12 +155,15 @@ func collectHiveNews(ctx context.Context, s *Server, start, end time.Time, withO
 	for _, repo := range status.Repos {
 		addRepo(overviewRepoName(repo))
 	}
+	paths, reads := hiveNewsPathsReader(s), 0
 	for _, m := range s.mergedLedger().Since(start, end) {
 		if !m.MergedAt.Before(end) || s.isTrainPullRequest(m.Repo, m.Number) {
 			continue
 		}
 		addRepo(m.Repo)
-		out.Items = append(out.Items, hivenews.Item{Repo: m.Repo, Number: m.Number, Title: m.Title, URL: m.URL, State: hivenews.StateMerged, At: m.MergedAt})
+		m = s.hiveNewsFolders(ctx, paths, m, &reads)
+		out.Items = append(out.Items, hivenews.Item{Repo: m.Repo, Number: m.Number, Title: m.Title, URL: m.URL, State: hivenews.StateMerged, At: m.MergedAt,
+			Labels: m.Labels, Issues: mergedEntryIssues(m), Folders: m.Folders})
 	}
 	if !withOpen {
 		return out, true
@@ -155,7 +180,7 @@ func collectHiveNews(ctx context.Context, s *Server, start, end time.Time, withO
 		return hivenews.Collected{}, false
 	}
 	for _, it := range tracker.Items {
-		item := hivenews.Item{Repo: it.Repo, Number: it.Number, Title: it.Title, URL: it.URL, Labels: it.Labels}
+		item := hivenews.Item{Repo: it.Repo, Number: it.Number, Title: it.Title, URL: it.URL, Labels: it.Labels, Issues: trackerLinkedIssues(it)}
 		switch {
 		case it.Kind == "pr" && it.UpdatedAt != nil && !it.UpdatedAt.Before(start) && !s.isTrainPullRequest(it.Repo, it.Number):
 			// An open pull request says what is open now, so its update
@@ -172,4 +197,50 @@ func collectHiveNews(ctx context.Context, s *Server, start, end time.Time, withO
 		out.Items = append(out.Items, item)
 	}
 	return out, true
+}
+
+// hiveNewsFolders fills in the top folders a merged pull request changed when
+// its ledger entry does not have them yet, and keeps them in the ledger so
+// the next edition does not read them again. A read that fails, or a forge
+// without the seam, leaves the entry as it was.
+func (s *Server) hiveNewsFolders(ctx context.Context, reader forge.ChangedPathsReader, m MergedLedgerEntry, reads *int) MergedLedgerEntry {
+	if len(m.Folders) > 0 || reader == nil || *reads >= hiveNewsMaxPathReads || ctx.Err() != nil {
+		return m
+	}
+	*reads++
+	rctx, cancel := context.WithTimeout(ctx, hiveNewsPathReadTimeout)
+	defer cancel()
+	paths, err := reader.ChangedPaths(rctx, m.Repo, m.Number)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Debug("hive news: changed files not read", "repo", m.Repo, "number", m.Number, "error", err)
+		}
+		return m
+	}
+	if m.Folders = hivenews.TopFolders(paths); len(m.Folders) > 0 {
+		s.mergedLedger().Record(m, time.Now())
+	}
+	return m
+}
+
+// mergedEntryIssues is every issue a merged entry is linked to.
+func mergedEntryIssues(m MergedLedgerEntry) []int {
+	return appendIssue(append([]int(nil), m.LinkedIssues...), m.Issue)
+}
+
+// trackerLinkedIssues is every issue a tracker row is linked to in its own
+// repository: the one it is nested under and the ones it closes or refers to.
+func trackerLinkedIssues(it StageTrackerItem) []int {
+	out := appendIssue(nil, it.NestedUnder)
+	for _, l := range it.LinkedIssues {
+		out = appendIssue(out, l.Number)
+	}
+	return out
+}
+
+func appendIssue(out []int, n int) []int {
+	if n <= 0 || slices.Contains(out, n) {
+		return out
+	}
+	return append(out, n)
 }
