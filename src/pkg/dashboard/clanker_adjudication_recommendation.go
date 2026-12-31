@@ -342,6 +342,7 @@ func (s *Server) recommendationFacts(ctx context.Context, rec adjudication.Recor
 	}
 	f.Open, f.Revision, f.Author = change.Open, change.Head, change.Author
 	f.ChecksRead, f.Checks = change.ChecksRead, change.Checks
+	f.RequiredRead, f.RequiredNotReported = change.RequiredRead, change.RequiredNotReported
 	f.CommitsRead = change.CommitsRead
 	for _, message := range change.CommitMessages {
 		f.AICreditLines = append(f.AICreditLines, prosefilter.AIAttributionLines(message)...)
@@ -514,16 +515,27 @@ func recommendationRevision(it StageTrackerItem) string {
 // again. What cannot change on one revision (its commits, files and author)
 // was settled when the record arrived; what can change without one — a
 // person's request for changes, the checks, the review, and the person-merge
-// rule, whose label or title marker arrives without a new head — is read
-// again here. Open stays true because a closed item has no row to recheck:
-// the build drops closed issues and pull requests before this runs.
+// rule and the red-team mark, whose label or title marker arrives without a
+// new head — is read again here. Open stays true because a closed item has no
+// row to recheck: the build drops closed issues and pull requests before this
+// runs.
 func (s *Server) recommendationRowFacts(rec adjudication.Record, it StageTrackerItem) adjudication.Facts {
 	f := adjudication.Facts{
 		Type: rec.Type, Open: true, Revision: rec.Revision, ChecksRead: true, CommitsRead: true, PathsRead: true, AuthorTrusted: true,
 		ChangesRequestedBy: it.ChangesRequestedBy, SecurityAlert: recommendationAlert(it.SentinelAlert, it.SentinelReason),
+		// The row names only the checks that fail or re-run, so a row that
+		// knows of neither carries one nameless passed check: the record-time
+		// check read the head's real checks, and the row reports none against
+		// them here.
 		Checks: []adjudication.CheckResult{{State: adjudication.CheckPassed}},
+		// The row cannot read the branch's required list; the forge read
+		// when the record arrived owns that fact. A required check that
+		// has not reported still refuses here through the row's own
+		// pending tally, which the CI track folds into ChecksPending.
+		RequiredRead: true,
 	}
 	f.PersonMerges = recommendationPersonMerges(s.laneConfig(), it.Title, it.Labels)
+	f.RedTeam = recommendationRedTeam(s.laneConfig(), []string{it.Origin}, it.Labels, it.Title, nil)
 	s.recommendationLevel(&f, rec.Repo)
 	if it.headReview != nil {
 		f.Review = *it.headReview

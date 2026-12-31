@@ -56,7 +56,7 @@ func recServer(t *testing.T) (*Server, *recWorld) {
 	f := &recWorld{row: recAsking("pr"), rowFound: true, reviewFound: true, issueTitle: "t", issueBody: "b",
 		review: review.Aggregate{Verdict: review.VerdictApprove, Perspectives: map[review.Perspective]review.Verdict{review.PerspectiveCorrectness: review.VerdictApprove}},
 		change: forge.ChangeFacts{Open: true, Head: recHead, Author: "sam", Title: "fix the cache key",
-			ChecksRead: true, Checks: []adjudication.CheckResult{{Name: "test", State: adjudication.CheckPassed}},
+			ChecksRead: true, Checks: []adjudication.CheckResult{{Name: "test", State: adjudication.CheckPassed}}, RequiredRead: true,
 			CommitsRead: true, CommitMessages: []string{"fix the cache key\n\nSigned-off-by: Alice <alice@example.com>"},
 			PathsRead: true, Paths: []string{"src/cache.go"}}}
 	orig := recommendationTestReads
@@ -184,6 +184,11 @@ func TestRecommendationApproveRefused(t *testing.T) {
 		}, ""},
 		{"forge down", func(_ *Server, f *recWorld) { f.changeErr = errors.New("forge down") }, adjudication.FactRevisionUnread},
 		{"head moved", func(_ *Server, f *recWorld) { f.change.Head = "bbbb" }, adjudication.FactRevisionMoved},
+		{"closed", func(_ *Server, f *recWorld) { f.change.Open = false }, adjudication.FactClosed},
+		{"checks unread", func(_ *Server, f *recWorld) { f.change.ChecksRead = false }, adjudication.FactChecksUnread},
+		{"no checks", func(_ *Server, f *recWorld) { f.change.Checks = nil }, adjudication.FactNoChecks},
+		{"commits unread", func(_ *Server, f *recWorld) { f.change.CommitsRead = false }, adjudication.FactCommitsUnread},
+		{"changed files unread", func(_ *Server, f *recWorld) { f.change.PathsRead = false }, adjudication.FactPathsUnread},
 		{"no review", func(_ *Server, f *recWorld) { f.reviewFound = false }, adjudication.FactReviewUnfinished},
 		{"review incomplete", func(_ *Server, f *recWorld) { f.review.Verdict = review.VerdictIncomplete }, adjudication.FactReviewUnfinished},
 		{"perspective owed", func(_ *Server, f *recWorld) { f.review.Owed = []review.Perspective{review.PerspectiveSecurity} }, adjudication.FactReviewUnfinished},
@@ -309,6 +314,14 @@ func TestRecommendationApproveRecheckedOnRead(t *testing.T) {
 		"breaking-change title": {func(it *StageTrackerItem) {
 			it.Title = "\u26a0\ufe0f drop the old key"
 		}, adjudication.FactPersonMerges},
+		// ... and the red-team mark the same way: a label that arrives after
+		// the record takes the approval back too.
+		"red-team label": {func(it *StageTrackerItem) {
+			it.Labels = []string{"agent/redteam"}
+		}, adjudication.FactRedTeam},
+		"red-team title": {func(it *StageTrackerItem) {
+			it.Title = "red team: probe the relay"
+		}, adjudication.FactRedTeam},
 		"alert": {func(it *StageTrackerItem) { it.SentinelAlert = true }, adjudication.FactSecurityAlert},
 	} {
 		it := recRow(recHead, true)
