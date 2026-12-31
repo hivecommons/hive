@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -202,23 +203,30 @@ func TestBulkApprovalNeedsTheRecommendation(t *testing.T) {
 		s.status = minimalPayload()
 	}
 	s.statusMu.Unlock()
-	s.stageTrackerCacheMu.Lock()
-	s.stageTrackerCache = stageTrackerCache{body: []byte("{}"), etag: "test", items: []StageTrackerItem{it}, generatedAt: time.Now().Add(time.Hour)}
-	s.stageTrackerCacheMu.Unlock()
+	// A decision marks the board stale, and the next read would build it from
+	// the empty status, so every press gets the board anew.
+	press := func(it StageTrackerItem, body string) *httptest.ResponseRecorder {
+		s.stageTrackerCacheMu.Lock()
+		s.stageTrackerCache = stageTrackerCache{body: []byte("{}"), etag: "test", items: []StageTrackerItem{it}, generatedAt: time.Now().Add(time.Hour)}
+		s.stageTrackerCacheMu.Unlock()
+		return postRepoItemDecision(t, s, 8, "writer", body)
+	}
+	const notRecommended, moved, notBulk = "does not recommend", "new commits", "takes pull requests only"
 	for name, c := range map[string]struct {
 		body string
 		code int
+		why  string
 	}{
-		"not recommended":     {`{"type":"pr","decision":"approve","bulk":"flow-1","head":"` + turnHead + `"}`, http.StatusConflict},
-		"another head":        {`{"type":"pr","decision":"approve","bulk":"flow-1","head":"0123"}`, http.StatusConflict},
-		"no head":             {`{"type":"pr","decision":"approve","bulk":"flow-1"}`, http.StatusBadRequest},
-		"an issue":            {`{"type":"issue","decision":"approve","bulk":"flow-1","head":"` + turnHead + `"}`, http.StatusBadRequest},
-		"another decision":    {`{"type":"pr","decision":"direction","comment":"x","bulk":"flow-1","head":"` + turnHead + `"}`, http.StatusBadRequest},
-		"overriding a review": {`{"type":"pr","decision":"approve","bulk":"flow-1","override_reason":"x","head":"` + turnHead + `"}`, http.StatusBadRequest},
-		"a name with a comma": {`{"type":"pr","decision":"approve","bulk":"a, user=b","head":"` + turnHead + `"}`, http.StatusBadRequest},
+		"not recommended":     {`{"type":"pr","decision":"approve","bulk":"flow-1","head":"` + turnHead + `"}`, http.StatusConflict, notRecommended},
+		"another head":        {`{"type":"pr","decision":"approve","bulk":"flow-1","head":"0123"}`, http.StatusConflict, moved},
+		"no head":             {`{"type":"pr","decision":"approve","bulk":"flow-1"}`, http.StatusBadRequest, notBulk},
+		"an issue":            {`{"type":"issue","decision":"approve","bulk":"flow-1","head":"` + turnHead + `"}`, http.StatusBadRequest, notBulk},
+		"another decision":    {`{"type":"pr","decision":"direction","comment":"x","bulk":"flow-1","head":"` + turnHead + `"}`, http.StatusBadRequest, notBulk},
+		"overriding a review": {`{"type":"pr","decision":"approve","bulk":"flow-1","override_reason":"x","head":"` + turnHead + `"}`, http.StatusBadRequest, notBulk},
+		"a name with a comma": {`{"type":"pr","decision":"approve","bulk":"a, user=b","head":"` + turnHead + `"}`, http.StatusBadRequest, notBulk},
 	} {
-		if rec := postRepoItemDecision(t, s, 8, "writer", c.body); rec.Code != c.code {
-			t.Errorf("%s: %d %s, want %d", name, rec.Code, rec.Body.String(), c.code)
+		if rec := press(it, c.body); rec.Code != c.code || !strings.Contains(rec.Body.String(), c.why) {
+			t.Errorf("%s: %d %s, want %d and %q", name, rec.Code, rec.Body.String(), c.code, c.why)
 		}
 	}
 	if len(m.comments) != 0 || len(m.added) != 0 {
@@ -227,19 +235,16 @@ func TestBulkApprovalNeedsTheRecommendation(t *testing.T) {
 
 	// The same press goes through once the adjudicator recommends it, and not
 	// in shadow mode.
-	press := `{"type":"pr","decision":"approve","bulk":"flow-1","head":"` + turnHead + `"}`
+	body := `{"type":"pr","decision":"approve","bulk":"flow-1","head":"` + turnHead + `"}`
 	for _, shadow := range []bool{true, false} {
 		shown := adjudication.Record{Type: adjudication.TypeChange, Recommendation: adjudication.Approve, Reason: "The checks pass.", Revision: turnHead}.Show(shadow)
 		it.WaitingOnYou, it.Recommendation = true, &shown
-		s.stageTrackerCacheMu.Lock()
-		s.stageTrackerCache.items = []StageTrackerItem{it}
-		s.stageTrackerCacheMu.Unlock()
-		want := http.StatusOK
+		want, why := http.StatusOK, ""
 		if shadow {
-			want = http.StatusConflict
+			want, why = http.StatusConflict, notRecommended
 		}
-		if rec := postRepoItemDecision(t, s, 8, "writer", press); rec.Code != want {
-			t.Errorf("recommended, shadow %v: %d %s, want %d", shadow, rec.Code, rec.Body.String(), want)
+		if rec := press(it, body); rec.Code != want || !strings.Contains(rec.Body.String(), why) {
+			t.Errorf("recommended, shadow %v: %d %s, want %d and %q", shadow, rec.Code, rec.Body.String(), want, why)
 		}
 	}
 }

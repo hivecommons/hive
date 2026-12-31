@@ -237,10 +237,18 @@ const (
 // it. Unattributed rows default to scanner — the fleet's primary PR creator.
 // Escalated (needs-human) PRs are never listed: they belong to a human.
 func (s *Scheduler) addRedPRFixFirst(agentName string, message string) string {
+	return s.addRedPRFixFirstFor(agentName, "", message)
+}
+
+// addRedPRFixFirstFor is addRedPRFixFirst for a kick whose target repository
+// is known (a repo-scoped kick's cadence target, or the single pull request a
+// CI-failure signal names): the merge-after-green clause follows the level in
+// force there (hivecommons/hive#28677).
+func (s *Scheduler) addRedPRFixFirstFor(agentName, repo, message string) string {
 	if message == "" || !s.isPRCapableAgent(agentName) {
 		return message
 	}
-	section := s.redPRFixSection(agentName)
+	section := s.redPRFixSectionAt(agentName, repo)
 	if section == "" {
 		return message
 	}
@@ -262,6 +270,12 @@ var markAdoptedFixerAttempt = func(repo string, number int, head string) {
 // listed — with its name and log pointer — before the next eval tick
 // rewrites the file. Empty when the agent has nothing to repair.
 func (s *Scheduler) redPRFixSection(agentName string) string {
+	return s.redPRFixSectionAt(agentName, "")
+}
+
+// redPRFixSectionAt is redPRFixSection for a kick whose target repository is
+// known (hivecommons/hive#28677): "" keeps the hive-level clause.
+func (s *Scheduler) redPRFixSectionAt(agentName, repo string) string {
 	base := s.cfg.BaseAgentName(agentName)
 	data, err := os.ReadFile(ciFailingPath)
 	if err != nil {
@@ -270,7 +284,7 @@ func (s *Scheduler) redPRFixSection(agentName string) string {
 	section := formatRedPRFixDataWithTopics(data, base, github.CIFailureSignals().ForAgent(base), s.busyBranchChecker(base), s.topicClaimsFor(agentName))
 	// The formatter has no config; the level decides whether green CI merges
 	// the repaired PR or a maintainer does (hivecommons/hive#20044).
-	return strings.Replace(section, redPRFixMergeAfterGreenDefault, s.mergeAfterGreenSentence(agentName), 1)
+	return strings.Replace(section, redPRFixMergeAfterGreenDefault, s.mergeAfterGreenSentenceFor(agentName, repo), 1)
 }
 
 // redPRFixMergeAfterGreenDefault is the fix-before-new section's "what happens
@@ -287,7 +301,10 @@ func (s *Scheduler) CIFailureKickMessage(agentName string, sig github.CIFailureS
 	if s == nil || !s.isPRCapableAgent(agentName) {
 		return ""
 	}
-	section := s.redPRFixSection(agentName)
+	// The signal names one pull request, so the section's merge-after-green
+	// clause follows the level in force in that repository
+	// (hivecommons/hive#28677).
+	section := s.redPRFixSectionAt(agentName, sig.Repo)
 	if section == "" {
 		return ""
 	}
