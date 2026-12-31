@@ -92,3 +92,36 @@ func (r Record) TakeoverOf(head string, since time.Time) WorkerTakeover {
 func (r Record) WorkerTakeovers(head string, since time.Time) int {
 	return r.TakeoverOf(head, since).Count
 }
+
+// CopyOutcome is the engine's answer to a request to copy Head when it opened no
+// copy and asking again changes nothing. A failure that may pass (a read or a
+// push GitHub refused) leaves none, so it is tried again.
+type CopyOutcome struct {
+	Head string `json:"head"`
+	// CoveredBy is the pull request that already carries the change.
+	CoveredBy int `json:"covered_by,omitempty"`
+	// Refused is why there never will be a copy of Head, for the person who is
+	// asked. With CoveredBy set, that pull request is merged.
+	Refused string `json:"refused,omitempty"`
+}
+
+// NoteCopyOutcome records why head was not copied.
+func (s *Store) NoteCopyOutcome(key string, o CopyOutcome) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || o.Head == "" {
+		return
+	}
+	r.CopyOutcome = o
+	s.items[key] = r
+	s.dirty = true
+}
+
+// CopyOutcomeOf is the recorded answer for head, zero when there is none.
+func (r Record) CopyOutcomeOf(head string) CopyOutcome {
+	if head == "" || r.CopyOutcome.Head != head {
+		return CopyOutcome{}
+	}
+	return r.CopyOutcome
+}

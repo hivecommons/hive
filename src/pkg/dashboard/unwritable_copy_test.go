@@ -185,3 +185,79 @@ func TestWhatIsNotCopied(t *testing.T) {
 		t.Fatal("with hub.pr_stuck_after off the head stays on offer to the others")
 	}
 }
+
+// askedInVain lets the hive ask for its copy, and spends the request the way the
+// engine does when it opened none.
+func (r *retryRounds) askedInVain(t *testing.T, outcome stagelabels.CopyOutcome) (actions int) {
+	t.Helper()
+	r.cannotPush(t, "ada")
+	r.at = r.at.Add(config.DefaultPRCopyAfter)
+	if r.sweep(); !r.copyAsked() {
+		t.Fatal("setup: no copy was asked for")
+	}
+	r.s.stageStore.MarkAdopted(r.key, r.it.Head, 0, r.at)
+	r.s.stageStore.NoteCopyOutcome(r.key, outcome)
+	return len(r.s.operatorActions().List(r.it.Repo, r.it.Number))
+}
+
+// While another open pull request carries the change, the request the engine
+// spent is not made again: no label, no history entry, no hand-out.
+func TestACoveredBranchIsNotAskedForAgain(t *testing.T) {
+	r := unwritableRound(t, ghpkg.AICreditCheck)
+	r.s.rerouteCandidates = func(string) []RerouteCandidate { return []RerouteCandidate{{Login: "bee2", Capable: true}} }
+	before := r.askedInVain(t, stagelabels.CopyOutcome{Head: r.it.Head, CoveredBy: 50})
+	writes := len(r.fake.record())
+	for range 12 {
+		r.at = r.at.Add(7 * time.Hour)
+		r.sweep()
+		rec, _ := r.s.stageStore.Get(r.key)
+		if r.copyAsked() || r.offered() || rec.RerouteTo != "" {
+			t.Fatalf("copy asked = %v, offered = %v, handed to %q; want the row left alone", r.copyAsked(), r.offered(), rec.RerouteTo)
+		}
+	}
+	if got := len(r.fake.record()); got != writes {
+		t.Fatalf("%d forge writes while the change is carried elsewhere", got-writes)
+	}
+	if got := len(r.s.operatorActions().List(r.it.Repo, r.it.Number)); got != before {
+		t.Fatalf("%d history entries while the change is carried elsewhere", got-before)
+	}
+	row := r.row()
+	if row.Simple.NeedsDecision || row.PRWait == nil || !strings.Contains(row.PRWait.For, "#50") {
+		t.Fatalf("pr_wait = %+v, want the pull request that has it", row.PRWait)
+	}
+	if said, _ := row.PRWait.words(); said != "carried on in #50" {
+		t.Fatalf("the chevron says %q", said)
+	}
+	// #50 is no longer open: the engine is asked once more, and reads whether it
+	// was merged.
+	setListedPR(r.s, ghpkg.PullRequest{Repo: r.it.Repo, Number: r.it.Number, HeadSHA: r.it.Head})
+	if r.sweep(); !r.copyAsked() {
+		t.Fatal("the other pull request is gone and nobody went on")
+	}
+}
+
+// A head that can never be copied is not tried again and again: a worker that can
+// push gets it, and without one the owner is asked, once, with the reason.
+func TestAHeadThatCannotBeCopiedIsAskedAbout(t *testing.T) {
+	r := unwritableRound(t, ghpkg.AICreditCheck)
+	r.askedInVain(t, stagelabels.CopyOutcome{Head: r.it.Head, Refused: "its commits cannot be written again"})
+	r.s.rerouteCandidates = func(string) []RerouteCandidate { return []RerouteCandidate{{Login: "bee2", Capable: true}} }
+	if how, to := unwritableStepFor(r.s, r.it, r.at); how != takeoverReroute || to != "bee2" {
+		t.Fatalf("step = %d to %q, want the worker that can", how, to)
+	}
+	r.s.rerouteCandidates = func(string) []RerouteCandidate { return nil }
+	r.at = r.at.Add(7 * time.Hour)
+	v := r.s.simpleReworkLaneVerdict(r.it, r.s.clankerLaneClaims())
+	if v.admitted || v.takeover != takeoverNone || !strings.Contains(v.detail, "opens no copy of it: its commits cannot be written again") {
+		t.Fatalf("verdict = %+v, want the owner asked, with the reason", v)
+	}
+	if r.sweep(); r.copyAsked() {
+		t.Fatal("the hive asked for the impossible copy again")
+	}
+	// Merged elsewhere: nobody carries it on a second time.
+	r.s.stageStore.NoteCopyOutcome(r.key, stagelabels.CopyOutcome{Head: r.it.Head, CoveredBy: 50, Refused: "#50 is merged"})
+	r.s.rerouteCandidates = func(string) []RerouteCandidate { return []RerouteCandidate{{Login: "bee2", Capable: true}} }
+	if how, _ := unwritableStepFor(r.s, r.it, r.at); how != takeoverNone {
+		t.Fatalf("step = %d for a change that is on the base, want none", how)
+	}
+}

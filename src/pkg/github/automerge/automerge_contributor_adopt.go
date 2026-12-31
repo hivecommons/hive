@@ -1359,10 +1359,22 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		return 0, nil
 	}
 	if reason == AdoptReasonUnwritable {
+		landed, err := c.coveringCopyLanded(ctx, obs, rec)
+		if err != nil {
+			c.warn("stage labels: the pull request that carried a branch no worker may push to could not be read; asked again next pass", "repo", obs.Display, "pr", obs.Number, "covered_by", rec.CopyOutcome.CoveredBy, "error", err)
+			return 0, err
+		}
+		if landed != "" {
+			store.MarkAdopted(key, obs.HeadSHA, 0, now)
+			store.NoteCopyOutcome(key, stagelabels.CopyOutcome{Head: obs.HeadSHA, CoveredBy: rec.CopyOutcome.CoveredBy, Refused: landed})
+			return 0, nil
+		}
 		if other, covered := c.copyAlreadyOpen(ctx, obs, policy); covered {
 			// Somebody already carries the change on. The attempt is recorded
-			// so the mark is spent, and nothing is closed.
+			// so the mark is spent, with its outcome, so the dashboard does not
+			// take it for a failed one. Nothing is closed.
 			store.MarkAdopted(key, obs.HeadSHA, 0, now)
+			store.NoteCopyOutcome(key, stagelabels.CopyOutcome{Head: obs.HeadSHA, CoveredBy: other})
 			c.info("stage labels: not copying a branch no worker may push to; another open PR already carries it", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "covered_by", other)
 			return 0, nil
 		}
@@ -1717,6 +1729,9 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 				// Copied as it is, a head whose messages credit an AI tool
 				// fails the same check on the copy (hivecommons/hive#28951).
 				clean, removed, cleanErr := c.dropAdoptionCreditLines(ctx, obs)
+				if errors.Is(cleanErr, errCreditLinesStay) && reason == AdoptReasonUnwritable {
+					store.NoteCopyOutcome(key, stagelabels.CopyOutcome{Head: obs.HeadSHA, Refused: "its commits cannot be written again without the lines that credit an AI tool"})
+				}
 				if cleanErr != nil && reason == AdoptReasonUnwritable {
 					return effects.Result{}, effects.NotApplied(cleanErr) // the copy would have no use
 				} else if cleanErr != nil {
@@ -1748,7 +1763,9 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 		}
 		return err
 	}
-	if err := pushBranch(priorCopy); err != nil {
+	if err := pushBranch(priorCopy); errors.Is(err, errCreditLinesStay) {
+		return 0, nil // an answer, not a failure: recorded above
+	} else if err != nil {
 		return 0, err
 	}
 	// fixerResolves is set when the replay conflicted and the fixer's

@@ -768,6 +768,9 @@ type Record struct {
 	// WorkerTakeover counts the takeovers of a head its workers gave up on
 	// (NoteWorkerTakeover, hivecommons/hive#28269). omitzero, as above.
 	WorkerTakeover WorkerTakeover `json:"worker_takeover,omitzero"`
+	// CopyOutcome is why the engine opened no copy of a head no worker may push
+	// the fix to (hivecommons/hive#28951).
+	CopyOutcome CopyOutcome `json:"copy_outcome,omitzero"`
 	// FixAttempts are the workers' turns on this pull request, over every head
 	// it had, newest last (EditFixAttempts, hivecommons/hive#28269).
 	FixAttempts []FixAttempt `json:"fix_attempts,omitempty"`

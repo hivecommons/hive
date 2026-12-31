@@ -2,14 +2,20 @@ package automerge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/hivecommons/hive/crux/prosefilter"
 	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // The copy of a branch no worker may push the fix to (hivecommons/hive#28951).
+
+// errCreditLinesStay is a head whose commits cannot be replayed at all: the same
+// commits give the same answer every time.
+var errCreditLinesStay = errors.New("they credit an AI tool and cannot be replayed without the lines")
 
 // dropAdoptionCreditLines replays obs's commits without the message lines that
 // credit an AI tool and returns the new tip and how many lines went. Files,
@@ -34,7 +40,7 @@ func (c *Engine) dropAdoptionCreditLines(ctx context.Context, obs stageObservati
 		return clean
 	})
 	if err == nil && tip == "" {
-		err = fmt.Errorf("commits of %s credit an AI tool and cannot be replayed without the lines", shortSHA(obs.HeadSHA))
+		err = fmt.Errorf("commits of %s: %w", shortSHA(obs.HeadSHA), errCreditLinesStay)
 	}
 	return tip, lines, err
 }
@@ -50,17 +56,37 @@ func adoptionCreditBody(body string, lines int, tip string) string {
 }
 
 // copyAlreadyOpen reports an open pull request that already carries obs on: one
-// whose body says it supersedes obs, or a person's or the hive's that closes the
-// same issue (adoptionCoveringPR). An unreadable list reads as none.
+// whose body says it supersedes obs, or one that closes the same issue
+// (adoptionCoveringPR). Only a person's or the hive's counts, so nobody else's
+// text keeps the hive from going on. An unreadable list reads as none.
 func (c *Engine) copyAlreadyOpen(ctx context.Context, obs stageObservation, policy StageLabelPolicy) (int, bool) {
 	prs, skip, err := c.openPullRequests(ctx, obs.Owner, obs.Repo, nil)
 	if err == nil && skip == "" {
 		for _, other := range prs {
-			if other.GetNumber() != obs.Number && other.GetHead().GetRef() != adoptBranchPrefix+fmt.Sprint(obs.Number) && hgithub.PRSupersedes(other.GetBody(), obs.Number) {
+			if other.GetNumber() != obs.Number && other.GetHead().GetRef() != adoptBranchPrefix+fmt.Sprint(obs.Number) && hgithub.PRSupersedes(other.GetBody(), obs.Number) &&
+				c.coveringPRTrust(other, policy, strings.TrimSpace(c.transport.AppBotLogin())) != "" {
 				return other.GetNumber(), true
 			}
 		}
 	}
 	cover, covered := c.adoptionCoveringPR(ctx, obs, policy)
 	return cover.Number, covered
+}
+
+// coveringCopyLanded reads the pull request that kept this head from being
+// copied before, and says so when it is merged: its change is on the base, and a
+// copy would bring it a second time. "" when there was none or it is not merged.
+func (c *Engine) coveringCopyLanded(ctx context.Context, obs stageObservation, rec stagelabels.Record) (string, error) {
+	n := rec.CopyOutcomeOf(obs.HeadSHA).CoveredBy
+	if n <= 0 {
+		return "", nil
+	}
+	pr, _, err := c.gh.PullRequests.Get(ctx, obs.Owner, obs.Repo, n)
+	if err != nil {
+		return "", err
+	}
+	if !pr.GetMerged() {
+		return "", nil
+	}
+	return fmt.Sprintf("#%d, which carried this change on, is merged", n), nil
 }

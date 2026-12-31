@@ -72,4 +72,52 @@ func TestUnwritableBranchWithAnOpenCopyIsLeftAlone(t *testing.T) {
 	if _, forced := rec.AdoptionForced(); len(h.adopt.pulls) != 0 || len(adoptionComments(h.api)) != 0 || forced {
 		t.Fatalf("pulls = %v, record = %+v; want no copy, no comment and the request spent", h.adopt.pulls, rec)
 	}
+	// Not the record of a failed try, which the dashboard would repeat.
+	if o := rec.CopyOutcomeOf("c0"); o.CoveredBy != 50 || o.Refused != "" {
+		t.Fatalf("outcome = %+v, want covered by #50", o)
+	}
+
+	// Asked again after #50 left the list: merged, so its change is on the base.
+	h.adopt.openPRs = nil
+	h.adopt.setSuperseder(50, "closed", true)
+	store.NoteAdoptionForced(key, stagelabels.AdoptForcedByUnwritable, h.clock.now())
+	h.clock.advance(time.Minute)
+	h.observe(adoptPR(7, "c0", "stage/072-returned-to-contributor", "role/contributor", "author/clanker"), "check-failing:unit")
+	if rec, _ = store.Get(key); len(h.adopt.pulls) != 0 || !strings.Contains(rec.CopyOutcomeOf("c0").Refused, "#50") {
+		t.Fatalf("pulls = %v, outcome = %+v; want no copy of a change that landed", h.adopt.pulls, rec.CopyOutcome)
+	}
+}
+
+// Text on a stranger's pull request does not keep the hive from going on.
+func TestAStrangersSupersedesLineDoesNotCoverABranch(t *testing.T) {
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, adoptPolicy())
+	defer done()
+	h.api.commits = map[int][]string{7: {"fix: a thing"}}
+	h.observe(adoptPR(7, "c0"), "check-failing:unit")
+	h.adopt.openPRs = []map[string]any{openPR(50, "stranger", "NONE", "Supersedes #7.")}
+	store := h.e.stageStoreOrShared()
+	store.NoteAdoptionForced(stageKey("acme", "widget", 7), stagelabels.AdoptForcedByUnwritable, h.clock.now())
+	h.clock.advance(time.Minute)
+	h.observe(adoptPR(7, "c0", "stage/072-returned-to-contributor", "role/contributor", "author/clanker"), "check-failing:unit")
+	if len(h.adopt.pulls) != 1 {
+		t.Fatalf("pulls = %v, want the hive's copy", h.adopt.pulls)
+	}
+}
+
+// Commits that can never be replayed are recorded as such, not as a failed try.
+func TestCommitsThatCannotBeReplayedAreRecorded(t *testing.T) {
+	h, done := newAdoptHarness(t, ContributorNudgeOutcome{Mode: "comment"}, adoptPolicy())
+	defer done()
+	h.api.commitDetails = map[int][]stageCommitFixture{7: {
+		{sha: "c0", parents: []string{"c1"}, message: "fix: a\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"},
+		{sha: "c1", message: "fix: b"},
+	}}
+	h.observe(adoptPR(7, "c1"), "check-failing:unit")
+	key, store := stageKey("acme", "widget", 7), h.e.stageStoreOrShared()
+	store.NoteAdoptionForced(key, stagelabels.AdoptForcedByUnwritable, h.clock.now())
+	h.clock.advance(time.Minute)
+	h.observe(adoptPR(7, "c1", "stage/072-returned-to-contributor", "role/contributor", "author/clanker"), "check-failing:unit")
+	if rec, _ := store.Get(key); len(h.adopt.pulls) != 0 || rec.CopyOutcomeOf("c1").Refused == "" {
+		t.Fatalf("pulls = %v, outcome = %+v; want none and the reason", h.adopt.pulls, rec.CopyOutcome)
+	}
 }

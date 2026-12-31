@@ -56,7 +56,26 @@ const (
 	takeoverAuthorFirst
 	// takeoverCopy: that time is over.
 	takeoverCopy
+	// takeoverCovered: another open pull request already carries the change.
+	takeoverCovered
 )
+
+// elsewhere reports a step that leaves the row's branch alone: the work goes on
+// in another pull request, so the branch is offered to nobody and not sent back.
+func (how simpleTakeover) elsewhere(it StageTrackerItem) bool {
+	switch how {
+	case takeoverAuthorFirst, takeoverCopy, takeoverCovered:
+		return true
+	case takeoverReroute:
+		return !it.FromFork
+	}
+	return false
+}
+
+// takeable reports a step that is the hive's to take now or after a pause.
+func (how simpleTakeover) takeable() bool {
+	return how != takeoverNone && how != takeoverRunning && how != takeoverCovered
+}
 
 const (
 	// simpleHeldTakeover is why the lane does not offer a head in the minutes
@@ -127,6 +146,9 @@ func (s *Server) simpleTakeoverComing(it StageTrackerItem, claims *clankerLaneCl
 	if !ok {
 		return takeoverNone, time.Time{} // nothing to count it on
 	}
+	if copyCoveredBy(s, it, rec) > 0 {
+		return takeoverCovered, time.Time{}
+	}
 	used := rec.WorkerTakeovers(it.Head, s.personDecidedAt(repo, it.Number))
 	if used > 0 {
 		by, _ := rec.AdoptionForced()
@@ -146,10 +168,17 @@ func (s *Server) simpleTakeoverComing(it StageTrackerItem, claims *clankerLaneCl
 		if at, copies := unwritableCopyAt(s, it, rec, report, standing, stuck || used >= limit && !report.TakenOver); copies && simpleLaneNow(claims).Before(at) {
 			return takeoverAuthorFirst, at
 		} else if copies {
-			// Nobody can push it anywhere: workers are offered it as before.
-			if step, _ := unwritableStepFor(s, it, simpleLaneNow(claims)); step != takeoverNone {
+			step, _ := unwritableStepFor(s, it, simpleLaneNow(claims))
+			switch {
+			case step != takeoverNone:
 				how = step
+			case needsMessageRewrite(it) || rec.CopyOutcomeOf(it.Head).Refused != "":
+				// No worker's push can help and there will be no copy: the
+				// owner is asked.
+				return takeoverNone, time.Time{}
 			}
+			// Otherwise a login that may push can still come: the head is
+			// offered as before.
 		}
 	}
 	if how == takeoverNone || used < limit || how == takeoverCopy && !rec.Adopted(it.Head) {
@@ -479,18 +508,42 @@ func (st *clankerLaneClaimStore) keepOffLanes(repo string, number int, head stri
 	}
 }
 
+// copyCoveredBy is the open pull request that already carries the row's change
+// on, 0 when none does. A listing that has the row but no longer that pull request
+// ends it: the engine then reads whether it was merged.
+func copyCoveredBy(s *Server, it StageTrackerItem, rec stagelabels.Record) int {
+	o := rec.CopyOutcomeOf(it.Head)
+	if o.CoveredBy <= 0 || o.Refused != "" || it.FromFork || s.deps == nil || s.deps.Config == nil {
+		return 0
+	}
+	if _, on := s.deps.Config.HubView().PRCopyAfterWait(); !on {
+		return 0
+	}
+	repo := s.canonicalLaneRepo(it.Repo)
+	if _, listed := s.listedPR(repo, it.Number); listed {
+		if _, open := s.listedPR(repo, o.CoveredBy); !open {
+			return 0
+		}
+	}
+	return o.CoveredBy
+}
+
 // unwritableStepFor is who carries such a head on now: the hive with its own copy,
 // or the worker to hand it to. takeoverNone when nobody can push it.
 func unwritableStepFor(s *Server, it StageTrackerItem, now time.Time) (how simpleTakeover, to string) {
 	rec, ok := s.stageStoreOrShared().Get(stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number))
 	workflow := it.WorkflowPath || stageTrackerWorkflowPathHeld(it.Reason, rec, ok)
-	if !workflow && !rec.Adopted(it.Head) {
+	copied := rec.CopyOutcomeOf(it.Head)
+	if copied.Refused != "" && copied.CoveredBy > 0 {
+		return takeoverNone, "" // the change is on the base already
+	}
+	if !workflow && copied.Refused == "" && (!rec.Adopted(it.Head) || copied.CoveredBy > 0) {
 		return takeoverCopy, ""
 	}
 	if to = s.forkCarrier(it, workflow, now); to != "" {
 		return takeoverReroute, to
 	}
-	if !workflow {
+	if !workflow && copied.Refused == "" {
 		return takeoverCopy, "" // failed once; its cause may be gone
 	}
 	return takeoverNone, ""

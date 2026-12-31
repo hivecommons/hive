@@ -2,11 +2,13 @@ package dashboard
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github/automerge"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // A waiting pull request has an owner and a deadline (hivecommons/hive#27329).
@@ -115,6 +117,10 @@ const (
 	prWaitForNoTaker = "a worker to take it: no relay that can be handed lane rework is connected"
 )
 
+// prWaitForCovered is the `for` of a row whose change another open pull request
+// already carries; the number follows.
+const prWaitForCovered = "the pull request that already carries this change: #"
+
 // words is what the chevron says the row waits for, and until is when that
 // wait ends on its own (nil where the row names no time worth showing: an
 // offer's deadline only says when it is counted, and a wait whose time has
@@ -158,6 +164,8 @@ func (w *StageTrackerPRWait) words() (text string, until *time.Time) {
 			text = prWaitWordsHiveReruns
 		case w.For == noChangeWaitRunning:
 			text = prWaitWordsCIRunning
+		case strings.HasPrefix(w.For, prWaitForCovered):
+			text = "carried on in " + strings.TrimPrefix(w.For, strings.TrimSuffix(prWaitForCovered, "#"))
 		case strings.HasPrefix(w.Then, "the hive closes it"):
 			// The one outside wait that may show a time already past: the
 			// supersession sweep owns the close, and its lateness is
@@ -467,6 +475,10 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 	if v.takeover != takeoverNone || it.loneAsk {
 		// Nobody is asked: the next sweep hands it to somebody else.
 		v.withheldReason, v.detail = withheldReasonInFlight, simpleHeldTakeover
+		if v.takeover == takeoverCovered && !it.loneAsk {
+			rec, _ := s.stageStoreOrShared().Get(stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number))
+			v.detail = prWaitForCovered + strconv.Itoa(rec.CopyOutcome.CoveredBy)
+		}
 	}
 	inFlight := v.withheldReason == withheldReasonInFlight || v.withheldReason == withheldReasonSettledAfterPush
 	f.noWorker = !v.admitted && v.withheldReason == completionVerdictNeedsDecision
