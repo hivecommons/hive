@@ -2465,6 +2465,11 @@
         + '</ul></div>';
     }
 
+    // Pure: the plan with the row's line from the adjudicator beside it. The
+    // page adds it: the server's plan never reads the adjudicator.
+    function stageTrackerPlanWithAdjudicator(plan, item) {
+      return plan && item && item.adjudicator_says ? Object.assign({}, plan, { adjudicator_says: item.adjudicator_says }) : plan;
+    }
     function stageTrackerDelegatePlanView(plans, sentinel, copy) {
       plans = plans || [];
       copy = copy || {};
@@ -2484,6 +2489,7 @@
         cannot: !!pl.cannot,
         sentence: stageTrackerPlanSentence(pl),
         why: pl.why ? String(pl.why).trim() : '',
+        adjudicator: pl.adjudicator_says ? String(pl.adjudicator_says).trim() : '',
         question: pl.question ? String(pl.question).trim() : '',
         choices: (pl.choices || []).filter(c => c && c.text).map(c => ({ text: String(c.text), recommended: !!c.recommended, evidence: c.recommended && c.evidence ? String(c.evidence) : '' })),
         unchecked: pl.unchecked ? String(pl.unchecked).trim() : '',
@@ -2557,6 +2563,7 @@
           + '<div class="ham-plan-eyebrow">' + esc(d.cannot ? STAGE_TRACKER_PLAN_EYEBROW_CANNOT : STAGE_TRACKER_PLAN_EYEBROW) + '</div>'
           + '<p class="ham-plan-sentence">' + esc(d.sentence) + '</p>'
           + (d.why ? '<p class="ham-plan-why"><span class="ham-plan-label">Why</span> ' + esc(d.why) + '</p>' : '')
+          + (d.adjudicator ? '<p class="ham-plan-why">' + esc(d.adjudicator) + '</p>' : '')
           + ((d.choices || []).length ? stageTrackerPlanChoicesHtml(d, esc) : '')
           + (d.unchecked ? '<p class="ham-plan-why ham-plan-unchecked">' + esc(d.unchecked) + '</p>' : '')
           + (d.next.length ? '<div class="ham-plan-label">Then</div><ol class="ham-plan-next">' + d.next.map(n => '<li>' + esc(n) + '</li>').join('') + '</ol>' : '')
@@ -2983,7 +2990,7 @@
         // merge.
         const nudge = items.length > 0 && typeof stageTrackerCINudgeOffered === 'function' && items.every(stageTrackerCINudgeOffered);
         const nudgeLabel = nudge ? ((typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', items[0]) : '')) : '';
-        picked = await stageTrackerDelegatePlanDialog(() => Promise.all(items.map(stageTrackerFetchDelegatePlan)), stageTrackerSentinelPreface(items), { subject: stageTrackerDelegatePlanSubject(items), caption, copy: nudge ? { nudge: true, title: nudgeLabel, primary: nudgeLabel } : null, onSettled: () => stageTrackerClearPending(pend) });
+        picked = await stageTrackerDelegatePlanDialog(() => Promise.all(items.map(it => stageTrackerFetchDelegatePlan(it).then(pl => stageTrackerPlanWithAdjudicator(pl, it)))), stageTrackerSentinelPreface(items), { subject: stageTrackerDelegatePlanSubject(items), caption, copy: nudge ? { nudge: true, title: nudgeLabel, primary: nudgeLabel } : null, onSettled: () => stageTrackerClearPending(pend) });
       } finally {
         stageTrackerClearPending(pend);
         keys.forEach(k => _stageTrackerDelegatePreviewing.delete(k));

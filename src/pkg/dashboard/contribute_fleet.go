@@ -177,6 +177,48 @@ func (h *ContributeWSHub) RelayInstances() map[string][]RelayInstanceView {
 	return out
 }
 
+// RelayPeerSummary is the minimal projection of one connected relay the
+// Settings > Extensions tab renders (hivecommons/hive#28841): who the relay
+// acts for and which relay capabilities it declared. Nothing else from the
+// fleet snapshot — no work rows, no prompt previews, no policy — so the tab
+// hydrates from a few hundred bytes instead of the full snapshot.
+type RelayPeerSummary struct {
+	// Name is the relay's public identity: the contributor's GitHub username,
+	// or their contributor id when no username is on the profile. Empty when
+	// the connection has no profile yet; the caller renders "peer" then.
+	Name string `json:"name,omitempty"`
+	// Capabilities is a copy of the handshake-declared RelayCapabilities
+	// (ext-exec/*, run-stage, …), exactly what the fleet rows publish. Nil
+	// for a relay that declared none.
+	Capabilities []string `json:"capabilities,omitempty"`
+}
+
+// RelayPeers returns one RelayPeerSummary per connected relay, the same rows
+// FleetSnapshot().Clankers projects but cut to name + relay capabilities. It
+// walks only the live connection registry — no PR index, no work rows — so it
+// stays cheap no matter how much in-flight work the fleet carries. Read-only.
+func (h *ContributeWSHub) RelayPeers() []RelayPeerSummary {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	out := make([]RelayPeerSummary, 0, len(h.connections))
+	for _, c := range h.connections {
+		c.mu.Lock()
+		var peer RelayPeerSummary
+		if c.profile != nil {
+			peer.Name = c.profile.GitHubUsername
+			if peer.Name == "" {
+				peer.Name = c.profile.ContributorID
+			}
+		}
+		if c.capabilities != nil {
+			peer.Capabilities = append([]string(nil), c.capabilities.RelayCapabilities...)
+		}
+		c.mu.Unlock()
+		out = append(out, peer)
+	}
+	return out
+}
+
 // RoleBreakdown returns a count of active connections grouped by role.
 // Connections without a role (task-driven mode) are counted under "task-driven".
 func (h *ContributeWSHub) RoleBreakdown() map[string]int {
