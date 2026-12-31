@@ -126,9 +126,14 @@ import (
 // This merge of v6's newer tip keeps both sides' growth: the six
 // adjudicator_forge_decisions.go methods and v6's gzip_json.go root file,
 // re-measured on the merged tree (314 / 3,289 / 1,044).
+//
+// baselineServerMethods was bumped 3,289 → 3,290 for delegatedReviewerHandoff
+// (#28783): the delegated decider's hand-off read takes the claims ledger and
+// the canonical lane repo from Server state, like the neighbouring
+// clanker_adjudication_*.go readers, rather than a subpackage move.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3289
+	baselineServerMethods = 3290
 	baselineRootGoFiles   = 1044
 )
 
