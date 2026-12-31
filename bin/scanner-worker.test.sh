@@ -2747,6 +2747,12 @@ class H(BaseHTTPRequestHandler):
             self._send({"role": "reviewer", "lane": "review_queue", "total": 1,
                         "items": [{"repo": "acme/widget", "number": 7, "source": "review_queue",
                                    "head_sha": "abc1234abc1234", "title": "t", "claim_key": "k7"}]})
+        elif path == "/api/contribute/role-repos":
+            # The lane worker resolves its lane's repositories from the hive
+            # every cycle (hivecommons/hive#28769): the catch-all {} below
+            # would read as the hive's authoritative "no repository is
+            # served", and the lent review turn would never be taken.
+            self._send({"role": "reviewer", "repos": ["acme/widget"]})
         else:
             self._send({})
     def do_POST(self):

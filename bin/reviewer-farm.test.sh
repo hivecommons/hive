@@ -4540,6 +4540,12 @@ class H(BaseHTTPRequestHandler):
             self._send({})
         elif path == "/api/contribute/pr-read":
             self._send({"title": "t"} if self._auth() else {"error": "bad token"}, 200 if self._auth() else 401)
+        elif path == "/api/contribute/role-repos":
+            # The farm resolves its lane's repositories from the hive every
+            # cycle (hivecommons/hive#28769): the catch-all {} below would
+            # read as the hive's authoritative "no repository is served",
+            # and no review turn would ever be taken.
+            self._send({"role": "reviewer", "repos": ["acme/widget"]})
         else:
             self._send({})
     def do_POST(self):
@@ -4672,6 +4678,12 @@ class H(BaseHTTPRequestHandler):
         elif path == "/api/contribute/role-work":
             self._send({"role": "reviewer", "lane": "review_queue", "total": 1,
                         "items": [{"repo": "acme/widget", "number": 7, "head_sha": "abc1234", "title": "t"}]})
+        elif path == "/api/contribute/role-repos":
+            # As the token stub above: the farm asks every cycle
+            # (hivecommons/hive#28769), and the catch-all {} would answer
+            # "no repository is served", so the replaced head's claim would
+            # never be taken.
+            self._send({"role": "reviewer", "repos": ["acme/widget"]})
         else:
             self._send({})
     def do_POST(self):
