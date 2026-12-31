@@ -70,6 +70,27 @@ The hive does not ask you for a step it may take itself. Before it asks about a 
 
 A pull request that workers could not move goes back on offer by itself ([#28269](https://github.com/hivecommons/hive/issues/28269)): when their turns are spent, one found nothing it could change, one may not push, or CI stays red over five commits. The first `hub.pr_takeover_limit` rounds (default 1) follow at once. After that each waits longer than the last, from `hub.pr_wait_recheck` (1 hour), doubling up to `hub.pr_retry_pause_max` (6 hours). Logins that have not had this commit go first, and each worker is told what the earlier ones reported. A fork nobody here may push to is superseded by the hive's own pull request on the author's commits. Where GitHub refuses the hive that (the pull request changes workflow files) or the fork allows no maintainer edits, another connected worker carries it on under its own login, a different one each round: it pushes the fix, or opens a pull request that supersedes this one and keeps the author's commits. That is only done for an author the merge lanes trust, and either way CI runs afresh. A branch that is red only for want of a re-run GitHub refuses the hive goes to a worker too, whose push starts CI again.
 
+#### When no worker may push the fix, the hive carries it on
+
+Some pull requests need a push that no worker may make ([#28951](https://github.com/hivecommons/hive/issues/28951)):
+
+- a check reads the commit messages ("Sign-off survives the squash", "ai-credit / No AI credit lines in commits"), and only the owner of a branch may rewrite them
+- every login that tried may not push to the branch
+
+Offering such a branch to the next worker cannot help. So the hive does this instead, by default:
+
+1. **The author goes first.** From the first report they have `hub.pr_copy_after` (30 minutes). Their own relay may push the fix meanwhile. The branch is not offered to anybody else, and the row reads *hive takes it over from* the author *at* the time. Its hover says what the author would have to do.
+2. **Then whoever can push it carries it on.** The hive opens its own pull request on the same commits. Authors, dates and sign-offs stay, and only message lines that credit an AI tool are taken out. That copy is the hive's own pull request, so what it still needs is offered as usual: to the hive's own agents, and to workers that can push there with their own login or a lent key. Where the hive may not push the copy (it changes a workflow file, or an earlier try failed), a connected worker that can carries the change on in a pull request of its own.
+3. **The original stays open** until the copy merges, with a comment that links the copy. Then the hive closes it.
+
+Nobody's branch is rewritten, and nothing is pushed to the author's branch.
+
+**A row does not wait for ever.** When another login may still push to the branch, the others are offered it first. If the row is unchanged for `hub.pr_stuck_after` (1 hour) and nobody who can push it took it, step 2 follows. The same goes for a head that needs its messages rewritten and that no worker reported on.
+
+**Who is not carried on this way.** The guards are read when the hive decides and again right before it opens the copy, so a flag or a new commit in between stops it. An author the merge lanes do not trust, a pull request a person wrote by hand, a hold, a security flag, and a repository where adoption is off or asks first. A fork keeps the rule above, with its own checks. The copy passes the same review, checks and merge gates as any other pull request, and an open change request is carried over to it. When a person, the hive or a worker the hive handed it to already opened a pull request that supersedes the original, or one that closes the same issue, no copy is made. The row then says which pull request has the change, and the hive asks for nothing more while that one is open. When it closes unmerged, the hive goes on as above. When it is merged, or when the commits can never be copied, you are asked, with the reason.
+
+`hub.pr_copy_after: off` goes back to offering the branch to workers in rounds. `hub.pr_stuck_after: off` removes the time limit on an offer.
+
 The newest 20 attempts are kept: who took it, with which model, when, and how it ended. The row's history and *Who has been on this* list them. Between rounds the row reads *stuck* and its hover says how often it failed, over how long, and when it is offered again. A pull request failing for longer than the longest pause is counted in the health line (*3 PRs failing for over 6 h*).
 
 Nobody is asked about any of this. Where *Let hive decide* would be the only button on a row, the hive takes that step itself, unless it would approve, merge, close or lift a label. You are still asked about a security flag, an outside contributor's pull request, a hold or an instruction of your own, a worker's note that asks something, a `superseded` or `blocked` report, a workflow file no connected worker can push, and a fork no connected worker can carry on. `hub.pr_takeover_limit: -1` switches the retries off and asks at once.

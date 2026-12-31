@@ -50,6 +50,9 @@ const (
 	// MetricHubTunnelFailures counts tunnel requests the hub refused or could
 	// not deliver, by reason.
 	MetricHubTunnelFailures = "hub.tunnel.failures"
+	// MetricHubPendingWebhookDropped counts deferred installation webhooks
+	// the hub discarded without delivering, by reason (#29018).
+	MetricHubPendingWebhookDropped = "hub.webhook.pending.dropped"
 	// MetricHubConnections counts hijacked (WebSocket) connections by
 	// method and route pattern. A hijacked connection is a session, not a
 	// request (#28071): it never touches the request counter or the
@@ -65,6 +68,10 @@ const (
 	hubStatus3xx = "3xx"
 	hubStatus4xx = "4xx"
 	hubStatus5xx = "5xx"
+
+	// The reasons on hub.webhook.pending.dropped.
+	hubPendingDropExpired = "expired"
+	hubPendingDropNoHive  = "no_hive"
 )
 
 var (
@@ -85,6 +92,7 @@ type hubRequestMetrics struct {
 	requests       metric.Int64Counter
 	tunnelFailures metric.Int64Counter
 	connections    metric.Int64Counter
+	pendingDropped metric.Int64Counter
 }
 
 func newHubRequestMetrics(m metric.Meter) hubRequestMetrics {
@@ -101,7 +109,9 @@ func newHubRequestMetrics(m metric.Meter) hubRequestMetrics {
 		metric.WithDescription("Tunnel requests the hub refused or could not deliver, by reason."))
 	connections, _ := m.Int64Counter(MetricHubConnections,
 		metric.WithDescription("Hub hijacked (WebSocket) connections, by method and route pattern."))
-	return hubRequestMetrics{duration: duration, requests: requests, tunnelFailures: tunnelFailures, connections: connections}
+	pendingDropped, _ := m.Int64Counter(MetricHubPendingWebhookDropped,
+		metric.WithDescription("Deferred installation webhooks the hub discarded undelivered, by reason."))
+	return hubRequestMetrics{duration: duration, requests: requests, tunnelFailures: tunnelFailures, connections: connections, pendingDropped: pendingDropped}
 }
 
 var defaultHubRequestMetrics = sync.OnceValue(func() hubRequestMetrics {
@@ -318,4 +328,10 @@ func (m hubRequestMetrics) record(ctx context.Context, d time.Duration, attrs []
 // status class — no HTTP status is ever written to them.
 func (m hubRequestMetrics) recordConnection(ctx context.Context, attrs []attribute.KeyValue) {
 	m.connections.Add(ctx, 1, metric.WithAttributes(attrs...))
+}
+
+// recordPendingWebhookDrop counts one discarded deferred webhook. reason is
+// one of the hubPendingDrop constants; no org or hive label.
+func (m hubRequestMetrics) recordPendingWebhookDrop(ctx context.Context, reason string) {
+	m.pendingDropped.Add(ctx, 1, metric.WithAttributes(attrHubReason.String(reason)))
 }
