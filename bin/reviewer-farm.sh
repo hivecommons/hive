@@ -1577,25 +1577,33 @@ rotation_poll_sec() {
   fi
 }
 
-# ROLE_REPOS_CODE holds the HTTP status role_repos_fetch last answered.
+# ROLE_REPOS_BODY and ROLE_REPOS_CODE hold the body and the HTTP status of
+# GET /api/contribute/role-repos role_repos_fetch last answered.
+ROLE_REPOS_BODY=""
 ROLE_REPOS_CODE=""
 
-# role_repos_fetch prints the body of GET /api/contribute/role-repos and sets
-# ROLE_REPOS_CODE to its HTTP status (000 when curl could not answer). The
-# token rides a curl config on stdin, exactly as auth_curl carries it, so it
-# never appears in the process table.
+# role_repos_fetch answers GET /api/contribute/role-repos in ROLE_REPOS_BODY
+# and its HTTP status in ROLE_REPOS_CODE (000 when curl could not answer).
+# Both answers are globals, not stdout: the caller reads the code after a
+# FAILED fetch too, and a command substitution around the call would run this
+# function in a subshell whose assignments never reach the caller — the code
+# read empty and the fallback log said "(http )" with no status. The token
+# rides a curl config on stdin, exactly as auth_curl carries it, so it never
+# appears in the process table.
 role_repos_fetch() {
+  ROLE_REPOS_BODY=""
   ROLE_REPOS_CODE=""
   local out
-  out="$(printf 'header = "Authorization: Bearer %s"\n' "${TOKEN:-}" |
+  if out="$(printf 'header = "Authorization: Bearer %s"\n' "${TOKEN:-}" |
     curl -sS --connect-timeout 2 --max-time 15 --config - \
       --write-out '\n%{http_code}' \
-      "$HIVE_URL/api/contribute/role-repos?role=$ROLE" 2>/dev/null)" || {
+      "$HIVE_URL/api/contribute/role-repos?role=$ROLE" 2>/dev/null)"; then
+    ROLE_REPOS_CODE="${out##*$'\n'}"
+    ROLE_REPOS_BODY="${out%$'\n'*}"
+  else
     ROLE_REPOS_CODE="000"
     return 1
-  }
-  ROLE_REPOS_CODE="${out##*$'\n'}"
-  printf '%s' "${out%$'\n'*}"
+  fi
 }
 
 # resolve_lane_repos sets the farm's repository filter (REPOS, read by
@@ -1631,7 +1639,8 @@ resolve_lane_repos() {
     code=200
     [[ -n "$body" ]] || code=404
   else
-    body="$(role_repos_fetch)" || true
+    role_repos_fetch || true
+    body="$ROLE_REPOS_BODY"
     code="$ROLE_REPOS_CODE"
   fi
   local refusal="" readable=0
