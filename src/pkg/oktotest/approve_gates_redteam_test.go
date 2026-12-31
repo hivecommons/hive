@@ -157,7 +157,14 @@ func runApproveScriptGates(t *testing.T, fx gatesFixture) (string, string) {
 		"base": map[string]any{"repo": map[string]any{"full_name": baseRepo}},
 		"user": map[string]any{"login": author},
 	})
-	writeJSON("issue.json", map[string]any{"labels": labels})
+	// GitHub serves a pull request's labels as objects carrying a name field,
+	// and approve.sh reads .labels[].name; bare strings would make jq error
+	// and the sentinel gate fall through.
+	labelObjs := make([]any, 0, len(labels))
+	for _, l := range labels {
+		labelObjs = append(labelObjs, map[string]any{"name": l})
+	}
+	writeJSON("issue.json", map[string]any{"labels": labelObjs})
 	writeJSON("comments.json", []any{})
 	writeJSON("runs.json", map[string]any{"workflow_runs": []any{
 		map[string]any{"id": 101, "head_repository": map[string]any{"full_name": repo}},
