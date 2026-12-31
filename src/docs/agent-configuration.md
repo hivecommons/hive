@@ -1516,7 +1516,7 @@ governor:
 
 With a merge, in-work or waiting target set under `governor.flow_balance.targets`, these depth rules stay silent and the [Flow panel](flow-panel.md) gives the advice instead.
 
-Owner-only API: `GET /api/flow-balance` returns the outstanding suggestion or `{"none":true}`; `POST /api/flow-balance/apply {"id":"..."}` applies it through the same cadence write path as the Governor grid, refuses a stale id with `409` and the current suggestion, and is audited as `flow_balance_apply`. The last-suggestion memory is in-process only, so a restart may let the balancer speak once more.
+Owner-only API: `GET /api/flow-balance` returns the outstanding suggestion or `{"none":true}`; `POST /api/flow-balance/apply {"id":"..."}` applies it through the same cadence write path as the Governor grid, refuses a stale id with `409` and the current suggestion, and is audited as `flow_balance_apply`. The id also names a Flow panel advice: the panel's one button sends the plan's own id, which is stable while the plan is. Every applied plan, from either adviser, is recorded in the Flow panel's change log with who, what, from, to and why; `POST /api/flow-balance/undo {"id":"..."}` puts one entry's values back, refusing with `409` when somebody changed a value since, and is audited as `flow_balance_undo`. The last-suggestion memory is in-process only, so a restart may let the balancer speak once more.
 
 ## ACMM levels: agent rosters as packs
 

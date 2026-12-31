@@ -1,7 +1,10 @@
 package autobalance
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -281,6 +284,29 @@ type FlowAdvice struct {
 	Changes []Change `json:"changes,omitempty"`
 	// Until is when a hold with a known end is over.
 	Until *time.Time `json:"until,omitempty"`
+	// ID names this advice for the apply endpoint: the panel's one button
+	// sends it, and an id the hive no longer remembers is refused as stale.
+	// The caller stamps it (FlowAdviceID); it is empty when there is nothing
+	// to apply.
+	ID string `json:"id,omitempty"`
+}
+
+// FlowAdviceID names an advice by what it would change, so the same plan
+// keeps one id across board builds and a different plan never reuses it.
+func FlowAdviceID(changes []Change) string {
+	var b strings.Builder
+	for _, c := range changes {
+		b.WriteString(c.Agent)
+		b.WriteString(":")
+		b.WriteString(c.Mode)
+		b.WriteString(":")
+		b.WriteString(c.From)
+		b.WriteString(">")
+		b.WriteString(c.To)
+		b.WriteString(";")
+	}
+	sum := sha256.Sum256([]byte(b.String()))
+	return hex.EncodeToString(sum[:6])
 }
 
 // AdviseFlow is the whole rule table, in the order it is read:

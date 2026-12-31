@@ -258,17 +258,19 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 				// The row said a person was owed; say what the hive is doing.
 				it.Simple.Why, it.Simple.WhyFull = o.Line(), ""
 			}
-		} else if (o.State == askpolicy.StateMoving || o.State == askpolicy.StateOutsideWait || asked && o.State == askpolicy.StateHeld && !stageTrackerPersonHeld(*it)) && stageTrackerStillParked(*it) && !stageTrackerParkIsHandOff(*it) && !stageTrackerAskNotOpen(stageTrackerShownPR(resp.Items, prs, key, *it)) {
-			// The rule says nobody is asked, and the item is still parked on
-			// GitHub: no lane touches it until a person lifts the park. The
-			// row may stop asking only when the park is lifted, so it keeps
-			// its ask and says why it is parked; the count above names it.
-			// Not a row whose question is not open yet: the next stage pass
-			// moves its label (hivecommons/hive#28794).
-			parked := askpolicy.Outcome{State: askpolicy.StateParked}
-			outcomes[i] = &parked
+		} else if parked, asks := stageTrackerPark(*it, o); asks {
+			// The rule asks nobody, and the item is still parked on GitHub with
+			// its question: no lane touches it until a person lifts the park,
+			// so the row keeps the ask and says why.
+			outcomes[i] = &askpolicy.Outcome{State: askpolicy.StateParked}
 			it.Simple.Outcome = &StageTrackerOutcome{State: string(askpolicy.StateParked), Line: stageTrackerParkedLine(*it, o)}
 		} else {
+			if parked {
+				// Parked with no question a person has to answer: the hive's
+				// own failure, counted as stuck (hivecommons/hive#29211).
+				o = askpolicy.Outcome{State: askpolicy.StateStuck, Stuck: &askpolicy.Stuck{Obstacle: "still parked on GitHub", Tried: []string{}}}
+				outcomes[i], it.Simple.Outcome = &o, stageTrackerOutcomeOf(o)
+			}
 			stageTrackerSetRowFromOutcome(it.Simple, o)
 			stageTrackerSayOpenWait(it, o, now)
 		}
@@ -408,7 +410,9 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 			if row.Fact == simpleFactOwnerChooses {
 				f.Options = optionsWhenOffered
 			}
-			if d := it.DecisionNeeded; d != nil && strings.Contains(strings.ToLower(d.Question+" "+d.Blocker+" "+d.Detail), "recommend") {
+			// A worker's "could not finish" note is not a proposal, whatever it
+			// recommends.
+			if d := it.DecisionNeeded; d != nil && it.workerFinding == "" && strings.Contains(strings.ToLower(d.Question+" "+d.Blocker+" "+d.Detail), "recommend") {
 				f.Recommendation = true
 			}
 			if it.likelyDone || stageTrackerAsksVerifiedDone(it, it.Labels) {
@@ -743,16 +747,6 @@ func stageTrackerOwnerQuestion(blocker string) string {
 	return strings.TrimSpace(strings.Trim(strings.TrimSpace(blocker[at+len(lead):]), "*"))
 }
 
-// stageTrackerStillParked reports an item GitHub still parks on a person: it
-// wears a label that parks it, or stands at a decision stage. While that is
-// so no lane moves it, whatever the rule says should happen.
-func stageTrackerStillParked(it StageTrackerItem) bool {
-	if it.Stage == trackerNumberNeedsDecision || it.Stage == trackerNumberIssueDecision {
-		return true
-	}
-	return slices.ContainsFunc(it.Labels, askpolicy.IsParkLabel)
-}
-
 // stageTrackerShownPR is the pull request a row speaks for: the row itself, or
 // the one an issue's row shows.
 func stageTrackerShownPR(items []StageTrackerItem, prs map[string]int, key func(string, int) string, it StageTrackerItem) StageTrackerItem {
@@ -762,41 +756,6 @@ func stageTrackerShownPR(items []StageTrackerItem, prs map[string]int, key func(
 		}
 	}
 	return it
-}
-
-// stageTrackerParkIsHandOff reports a park that is only the gate's hand-off to
-// the adjudicator: the ruling lifts it, so nobody is asked to.
-func stageTrackerParkIsHandOff(it StageTrackerItem) bool {
-	handedOff := slices.ContainsFunc(it.Labels, func(label string) bool {
-		return strings.EqualFold(strings.TrimSpace(label), askpolicy.LabelAdjudicating)
-	})
-	return handedOff && !slices.ContainsFunc(it.Labels, func(label string) bool {
-		return askpolicy.IsParkLabel(label) && !strings.EqualFold(strings.TrimSpace(label), askpolicy.LabelNeedsHuman)
-	})
-}
-
-// stageTrackerPersonHeld reports a hold somebody put on the item, as opposed to
-// a park label the rule only reads as one: a row that asks under such a label
-// has a question, and nobody asked for it to be left alone.
-func stageTrackerPersonHeld(it StageTrackerItem) bool {
-	return stageTrackerHeldAside(it) || it.Simple != nil && it.Simple.Marker == simpleMarkerHold
-}
-
-// stageTrackerParkedLine says why a row still asks though the rule does not:
-// what parks it, and what the hive would do once the park is lifted.
-func stageTrackerParkedLine(it StageTrackerItem, o askpolicy.Outcome) string {
-	why := strings.TrimSpace(it.Reason)
-	if d := it.DecisionNeeded; d != nil && strings.TrimSpace(d.BlockerReason) != "" {
-		why = strings.TrimSpace(d.BlockerReason)
-	}
-	line := "Still parked on GitHub"
-	if why != "" {
-		line += " (" + why + ")"
-	}
-	if next := o.Line(); next != "" && o.State != askpolicy.StateHeld {
-		line += ". Once the park is lifted: " + next
-	}
-	return askpolicy.PlainLogins(line)
 }
 
 // stageTrackerClaimsPassed reports a row that says its review passed, or
