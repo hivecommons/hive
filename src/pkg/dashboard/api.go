@@ -848,6 +848,11 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Registered last so the api-reference citations stay put.
 	s.mux.HandleFunc("GET /api/flow-worker-health", s.handleFlowWorkerHealth)
 	s.mux.HandleFunc("POST /api/contribute/worker-fleet-report", s.workerRoute(s.handleWorkerFleetReport))
+	// The widget export's POST spelling (#28844): minting a widget token
+	// rotates the hive's single token, so the account-menu export dialog
+	// sends a POST, not a read. The GET route above stays registered for
+	// API clients. Registered last so the api-reference citations stay put.
+	s.mux.HandleFunc("POST /api/widget/export", s.handleWidgetExport)
 }
 
 var (
