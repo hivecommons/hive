@@ -170,10 +170,10 @@
     var ok = a.map(function (v, i) { return known(v) && known(b[i]); });
     var parts = runs(ok).filter(function (r) { return r[1] > r[0]; });
     if (!parts.length) return '';
-    // Scaled to the two lines, not from 0: the space between them is what is
-    // read here, and the numbers are beside it.
-    var all = a.concat(b).filter(known), low = Math.min.apply(null, all), span = Math.max(1, Math.max.apply(null, all) - low);
-    var x = function (i) { return i * w / (a.length - 1); }, y = function (v) { return h - 2 - (v - low) / span * (h - 4); };
+    // As the lines beside it are drawn: from 0, with the same margin, and from
+    // the first hour on record at the left edge to the last at the right.
+    var first = parts[0][0], end = parts[parts.length - 1][1], top = Math.max.apply(null, a.concat(b).filter(known).concat(1));
+    var x = function (i) { return (i - first) * w / (end - first); }, y = function (v) { return h - 1 - v / top * (h - 2); };
     var up = '', down = '', lineA = '', lineB = '';
     var shape = function (pts) { return 'M' + pts.map(function (p) { return r1(p[0]) + ' ' + r1(p[1]); }).join('L') + 'Z'; };
     parts.forEach(function (r) {
@@ -191,8 +191,7 @@
         else if (d0 + d1 < 0) down += shape([p0, p1, q1, q0]);
       }
     });
-    var last = parts[parts.length - 1][1];
-    return '<svg class="flow-gap" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" role="img" aria-label="Coming in and leaving per hour, last 24 hours. Latest recorded hour: ' + a[last] + ' came in, ' + b[last] + ' left.">'
+    return '<svg class="flow-gap" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" role="img" aria-label="Coming in and leaving per hour, last ' + (end - first + 1) + ' hours. Latest recorded hour: ' + a[end] + ' came in, ' + b[end] + ' left.">'
       + '<title>Solid line: came in. Dashed line: left. Filled between them: growing or shrinking.</title>'
       + '<path class="flow-gap-up" d="' + up + '" fill="' + GROWS + '" fill-opacity="0.45"/><path class="flow-gap-down" d="' + down + '" fill="' + SHRINKS + '" fill-opacity="0.45"/>'
       + '<path class="flow-gap-line" d="' + lineA + '"/><path class="flow-gap-line is-leaving" d="' + lineB + '"/></svg>';

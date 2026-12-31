@@ -176,6 +176,13 @@ test('the gap line fills growing and shrinking apart, and splits where the lines
   assert.match(only, /class="flow-gap-down" d=""/);
 });
 
+test('the gap line stands level with the lines beside it: from 0, from edge to edge', () => {
+  const svg = panel.gapSvg({ arriving: [null, null, 10, 20], leaving: [null, null, 5, 10] }, 240, 28);
+  assert.match(svg, /class="flow-gap-line" d="M0 14L240 1"/, 'the first recorded hour is at the left, the highest number at the top');
+  assert.match(svg, /is-leaving" d="M0 20\.5L240 14"/);
+  assert.match(svg, /last 2 hours\. Latest recorded hour: 20 came in, 10 left/);
+});
+
 test('one recorded hour is no history: nothing is drawn or made up', () => {
   assert.equal(panel.gapSvg({ arriving: [null, 4], leaving: [null, 2] }, 240, 28), '');
   assert.equal(panel.gapSvg(null, 240, 28), '');
