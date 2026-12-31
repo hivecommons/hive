@@ -10946,6 +10946,7 @@ var SECTION_SIZE_DEFAULT_PX = {
   'pr-throughput-section': 640,
   'repos-section': 640,
   'activity-monitor-section': SECTION_SIZE_FILL,
+  'hive-news-section': 640,
   'knowledge-section': 520,
   'search-section': 420,
   'inbox-section': 560,
@@ -11931,6 +11932,7 @@ function sectionSizeMigrateLegacy() {
       <div class="oc-nav-label">Dashboard</div>
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="overview-section" data-action="ocNavigate" data-arg0="overview-section"><span class="oc-nav-emoji">🍩</span><span class="oc-nav-text">Overview</span><span id="overview-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>BP = 0/0</span></a>
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="activity-monitor-section" data-action="ocNavigate" data-arg0="activity-monitor-section"><span class="oc-nav-emoji">📍</span><span class="oc-nav-text">Hive activity monitor</span><span id="activity-monitor-waiting-badge" class="badge-count oc-nav-count oc-nav-count--waiting" data-zero role="button" tabindex="0" data-ux-tier="beginner" data-action="showYourTurnSection" data-keydown-action="showYourTurnSection" data-keys="Enter, " data-prevent="1" data-stop="1" title="Nothing is in your turn" aria-label="0 in your turn">0</span><span id="activity-monitor-sidebar-badge" class="badge-count oc-nav-count" data-zero>0</span></a>
+      <a class="oc-nav-item" data-ux-tier="beginner" data-section="hive-news-section" data-action="ocNavigate" data-arg0="hive-news-section"><span class="oc-nav-emoji">📰</span><span class="oc-nav-text">Hive News</span></a>
       <a class="oc-nav-item" data-section="governor" data-action="ocNavigate" data-arg0="governor"><span class="oc-nav-emoji">🚦</span><span class="oc-nav-text">Governor</span><span id="governor-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden>0/0</span></a>
       <a class="oc-nav-item" data-section="runs-section" data-action="ocNavigate" data-arg0="runs-section"><span class="oc-nav-emoji">🏃</span><span class="oc-nav-text">Runs</span><span id="runs-sidebar-badge" class="oc-nav-count" style="display:none"></span></a>
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="pr-throughput-section" data-action="ocNavigate" data-arg0="pr-throughput-section"><span class="oc-nav-emoji">📈</span><span class="oc-nav-text">Throughput</span><span id="throughput-sidebar-badge" class="badge-count oc-nav-count" data-zero hidden></span></a>
@@ -12778,6 +12780,12 @@ function sectionSizeMigrateLegacy() {
        it is a confused L1/L2 user. Static content plus a client-side filter
        (faqFilter); no fetch. Every answer links to its source doc — the panel
        is a map, not a second source of truth. Guarded by faq_ui_test.go. -->
+  <div id="hive-news-section" data-dashboard-section="hive-news-section">
+    <h2 class="section-label section-header-toggle mb-4" data-ux-tier="beginner" data-action="toggleSection" data-arg0="hive-news-section"><button type="button" class="dashboard-grip" data-dashboard-grip data-stop="1" aria-label="Move Hive News section" aria-pressed="false">⠿</button><span class="section-chevron">▼</span> 📰 Hive News</h2>
+    <div class="section-body">
+      <div id="hive-news" class="news">Opening…</div>
+    </div>
+  </div>
   <div class="mt-6 mb-8" id="faq-section" data-dashboard-section="faq-section">
     <h2 class="section-label section-header-toggle mb-4" data-action="toggleSection" data-arg0="faq-section"><button type="button" class="dashboard-grip" data-dashboard-grip data-stop="1" aria-label="Move FAQ section" aria-pressed="false">⠿</button><span class="section-chevron">▼</span> ❓ FAQ</h2>
     <div class="section-body">
@@ -14216,6 +14224,7 @@ function sectionSizeMigrateLegacy() {
       'review-queue': ['review-queue-section'],
       'review-pipeline': ['review-queue-section'],
       'stage-tracker': ['activity-monitor-section'],
+      'hive-news': ['hive-news-section'],
       'contributors': ['contributors-section'],
       'leaderboard': ['contributors-section'],
       'git-version': ['debug-section'],
@@ -15011,7 +15020,7 @@ function sectionSizeMigrateLegacy() {
       'pr-throughput-section', 'token-panel', 'cost-panel', 'advisory-section', 'knowledge-section', 'inbox-section',
       'calendar-section', 'meetings-section', 'customers-section',
       'contributors-section', 'sessions-section', 'acmm-eval-section', 'debug-section', 'audit-section',
-      'logs-section', 'nous-section', 'faq-section', 'runs-section', 'search-section'
+      'logs-section', 'nous-section', 'faq-section', 'runs-section', 'search-section', 'hive-news-section'
     ]);
     // Level-driven defaults: a section listed here starts collapsed once the
     // hive runs at or above the ACMM level, until the operator picks a state
@@ -15168,6 +15177,7 @@ function sectionSizeMigrateLegacy() {
       'agents-section': { title: '🎛 Control panel', summary: '0 running / 0 total' },
       'agent-activity-section': { title: '📡 Activity', summary: '0 working / 0 total' },
       'activity-monitor-section': { title: '📍 Hive activity monitor', summary: '0 items', actionIds: ['activity-monitor-settings'], settingsHtml: sectionSettingsGear('Hive activity monitor', 'toggleStageTrackerSettings', 'Configure Hive activity monitor sounds — open buzz, merge zap, your own WAV files, volume', ' aria-haspopup="true" aria-expanded="false" aria-controls="activity-monitor-settings"') + STAGE_TRACKER_HEADER_TOOLS_HTML, countHtml: STAGE_TRACKER_HEADER_COUNT_HTML, badgeHtml: STAGE_TRACKER_HEADER_FLOW_HTML },
+      'hive-news-section': { title: '📰 Hive News', summary: 'daily summary' },
       'faq-section': { title: '❓ FAQ', summary: 'questions' },
     });
     // Section help marks (#10915). Each entry's help sentence is word for word
@@ -15210,6 +15220,7 @@ function sectionSizeMigrateLegacy() {
       'agents-section': { heading: 'Control panel', help: 'One card per worker with its status and buttons to pause, restart or configure it.' },
       'agent-activity-section': { heading: 'Activity', help: 'One line per worker showing what it is doing now, how long since it last acted, and which issues it has reserved.' },
       'activity-monitor-section': { heading: 'Hive activity monitor', help: 'A progress strip per open issue and pull request showing which step of the pipeline it is on and who must act next.' },
+      'hive-news-section': { heading: 'Hive News', help: 'A daily newspaper about your projects: what was finished, what is being worked on, why it matters, and every past day to read again.' },
       'faq-section': { heading: 'FAQ', help: 'Short answers to the questions people ask once a hive is running, each linking to the guide that explains it fully.' },
       'runs-section': { heading: 'Runs', help: 'Longer pieces of work Hive is carrying out in stages, and which ones are waiting for you.' },
     });
@@ -16840,7 +16851,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     var DASHBOARD_LAYOUT_KEY='hive.dashboard.layout';
     var DASHBOARD_LAYOUT_VERSION=1;
     var DASHBOARD_LAYOUT_REGIONS=['aside'];
-    var DASHBOARD_LAYOUT_TEMPLATE={main:['overview-section','governor','runs-section','pr-throughput-section','repos-section','activity-monitor-section','knowledge-section','search-section','inbox-section','calendar-section','meetings-section','customers-section','review-queue-section','contributors-section','advisory-section','token-panel','cost-panel','sessions-section','acmm-eval-section','debug-section','audit-section','approvals-section','nous-section','logs-section','agents-section','agent-activity-section','faq-section']};
+    var DASHBOARD_LAYOUT_TEMPLATE={main:['overview-section','governor','runs-section','pr-throughput-section','repos-section','activity-monitor-section','hive-news-section','knowledge-section','search-section','inbox-section','calendar-section','meetings-section','customers-section','review-queue-section','contributors-section','advisory-section','token-panel','cost-panel','sessions-section','acmm-eval-section','debug-section','audit-section','approvals-section','nous-section','logs-section','agents-section','agent-activity-section','faq-section']};
     var DASHBOARD_LAYOUT_GRIP_SELECTOR='[data-dashboard-grip]';
     var DASHBOARD_LAYOUT_CARD_SELECTOR='[data-dashboard-section]';
     var DASHBOARD_LAYOUT_ANCHOR_ID='dash-notices';
@@ -37953,7 +37964,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerMergeTrainPopHtml(m, train) {
       const h = m && m.history, o = stageTrackerMergeTrainOverlap(m, train);
       const one = stageTrackerMergeTrainLead(m) === 'Merge queue', noun = one ? 'group' : 'train';
-      const top = h && (h.title || h.alt) ? `<div class="ham-train-pop-length">${esc(h.title || h.alt)}</div>` : '';
+      // Why the base merges in trains or one at a time now, in the engine's
+      // words (merge_train_modes[].choice, hivecommons/hive#28920).
+      const top = (m && m.choice ? `<div class="ham-train-pop-length">${esc(m.choice)}</div>` : '')
+        + (h && (h.title || h.alt) ? `<div class="ham-train-pop-length">${esc(h.title || h.alt)}</div>` : '');
       let body;
       const waiting = stageTrackerMergeWaiting(m, train);
       if (waiting) {
@@ -66857,6 +66871,236 @@ function burnAreaChart() {
       if (typeof sectionPaintKeep === 'function') sectionPaintKeep(el, paint); else paint();
       return true;
     }
+    // ---- Hive News (hivecommons/hive#28901) -----------------------------
+    // The daily newspaper: GET /api/news gives the newest edition and the
+    // archive, GET /api/news/YYYY/MM/DD one past day. An edition never
+    // changes once it is published, so the page is only drawn again when a
+    // newer one is out and the reader is on the front page: a refresh moves
+    // nothing.
+    const HIVE_NEWS_POLL_MS = 10 * 60 * 1000;
+    // Stories of a theme shown before "Show more".
+    const HIVE_NEWS_THEME_STORIES = 6;
+    const HIVE_NEWS_STATES = Object.freeze({ merged: 'finished', open: 'being worked on', reported: 'reported' });
+    // shown is the date on the page; follow is true while it is the newest.
+    var _hiveNews = { archive: [], shown: '', follow: true, seq: 0, nextAt: '', html: '' };
+    // The stylesheet is a served file of its own, like the Flow panel's
+    // (#28792): the 1 MiB initial-HTML budget (#23619) has no room for a
+    // section's CSS inline, so the sheet is added when the news first loads.
+    const HIVE_NEWS_STYLE = '/hive-news.css';
+    var _hiveNewsStyleAsked = false;
+    function hiveNewsStyle() {
+      if (_hiveNewsStyleAsked) return;
+      _hiveNewsStyleAsked = true;
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = HIVE_NEWS_STYLE;
+      document.head.appendChild(link);
+    }
+
+    function hiveNewsPlural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+    // Noon, so that no time zone turns the edition's date into the day before.
+    // Dates go through the shared dashboard timezone helper so an edition
+    // follows the display timezone the reader picked, like every other date.
+    function hiveNewsDate(date, options) {
+      return formatDashboardDateTime(date + 'T12:00:00', options || { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+    }
+    function hiveNewsShortRepo(repo) { return String(repo || '').split('/').pop(); }
+    function hiveNewsHref(url) { return /^https?:\/\//i.test(String(url || '')) ? String(url) : ''; }
+    function hiveNewsStoryDomId(id) { return 'news-story-' + String(id || '').replace(/[^a-z0-9-]/g, ''); }
+
+    function hiveNewsItemsHTML(story) {
+      const many = (story.repos || []).length > 1;
+      const rows = (story.items || []).map(function(it) {
+        const href = hiveNewsHref(it.url);
+        const text = esc((many ? hiveNewsShortRepo(it.repo) + ' ' : '') + '#' + it.number + ' ' + it.title);
+        return '<li>' + (href ? '<a href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">' + text + '</a>' : text)
+          + ' <span class="news-state">' + esc(HIVE_NEWS_STATES[it.state] || it.state) + '</span></li>';
+      });
+      return '<details class="news-items" data-keep="news:items:' + esc(story.id) + '"><summary>Read the ' + (rows.length === 1 ? 'item' : rows.length + ' items') + ' behind this story</summary><ul>' + rows.join('') + '</ul></details>';
+    }
+
+    function hiveNewsStoryHTML(story, titles, place) {
+      const repos = story.repos || [];
+      const where = repos.length > 1 ? repos.length + ' projects' : hiveNewsShortRepo(repos[0]);
+      const lock = story.private ? '<span class="news-private" title="This story uses text from a private project. Do not share it outside your team.">🔒 private</span>' : '';
+      return '<article class="news-story' + (place ? ' news-' + place : '') + '" id="' + hiveNewsStoryDomId(story.id) + '" tabindex="-1">'
+        + '<p class="news-kicker"><span>' + esc(titles[story.theme] || 'News') + '</span><span>' + esc(where) + '</span>' + lock + '</p>'
+        + '<h4 class="news-headline">' + esc(story.headline) + '</h4>'
+        + '<p class="news-text">' + esc(story.summary) + '</p>'
+        + '<p class="news-why"><strong>Why it matters</strong> ' + esc(story.why) + '</p>'
+        + hiveNewsItemsHTML(story) + '</article>';
+    }
+
+    function hiveNewsThemesHTML(e, byId, titles, front) {
+      return (e.themes || []).map(function(t) {
+        const ids = (t.stories || []).filter(function(id) { return byId[id] && !front[id]; });
+        if (!ids.length) return '';
+        const cards = function(list) { return '<div class="news-grid">' + list.map(function(id) { return hiveNewsStoryHTML(byId[id], titles); }).join('') + '</div>'; };
+        const rest = ids.slice(HIVE_NEWS_THEME_STORIES);
+        return '<section class="news-section"><h3 class="news-section-title">' + esc(t.title) + '</h3>' + cards(ids.slice(0, HIVE_NEWS_THEME_STORIES))
+          + (rest.length ? '<details class="news-more" data-keep="news:more:' + esc(t.theme) + '"><summary>Show ' + hiveNewsPlural(rest.length, 'more story', 'more stories') + '</summary>' + cards(rest) + '</details>' : '') + '</section>';
+      }).join('');
+    }
+
+    function hiveNewsCountsText(c, late) {
+      c = c || {};
+      const parts = [hiveNewsPlural(c.merged || 0, 'change finished', 'changes finished')];
+      if (!late) parts.push((c.open || 0) + ' being worked on', hiveNewsPlural(c.reported || 0, 'new issue', 'new issues'));
+      return parts.join(' · ');
+    }
+
+    // Under a project's own name a headline does not repeat it.
+    function hiveNewsUnder(name, headline) {
+      return headline.indexOf(name + ': ') === 0 ? headline.slice(name.length + 2) : headline;
+    }
+
+    function hiveNewsReposHTML(e, byId) {
+      const busy = [], quiet = [];
+      (e.repos || []).forEach(function(r) { (r.stories && r.stories.length ? busy : quiet).push(r); });
+      if (!busy.length && !quiet.length) return '';
+      const rows = busy.map(function(r) {
+        const name = hiveNewsShortRepo(r.repo);
+        const links = r.stories.filter(function(id) { return byId[id]; }).map(function(id) {
+          return '<li><button type="button" data-ux-tier="beginner" class="news-jump" data-action="hiveNewsJump" data-arg0="' + esc(id) + '">' + esc(hiveNewsUnder(name, byId[id].headline)) + '</button></li>';
+        }).join('');
+        return '<section class="news-repo"><h4 class="news-repo-name">' + esc(name) + (r.private ? ' <span class="news-private">🔒 private</span>' : '') + '</h4>'
+          + '<p class="news-repo-counts">' + esc(hiveNewsCountsText(r.counts, e.late)) + '</p><ul>' + links + '</ul></section>';
+      }).join('');
+      const none = quiet.length ? '<p class="news-note">No news from: ' + quiet.map(function(r) { return esc(hiveNewsShortRepo(r.repo)); }).join(', ') + '.</p>' : '';
+      return '<section class="news-section"><h3 class="news-section-title">Project by project</h3><div class="news-repos">' + rows + '</div>' + none + '</section>';
+    }
+
+    // Year, then month, then day; the period on the page is open.
+    function hiveNewsArchiveHTML(archive, shown) {
+      const years = [];
+      (archive || []).forEach(function(line) {
+        const y = line.date.slice(0, 4), m = line.date.slice(0, 7);
+        let year = years.find(function(v) { return v.key === y; });
+        if (!year) years.push(year = { key: y, months: [] });
+        let month = year.months.find(function(v) { return v.key === m; });
+        if (!month) year.months.push(month = { key: m, days: [] });
+        month.days.push(line);
+      });
+      const open = function(key) { return shown.indexOf(key) === 0 ? ' open' : ''; };
+      const day = function(line) {
+        const on = line.date === shown;
+        return '<li><button type="button" data-ux-tier="beginner" class="news-day" data-action="hiveNewsOpen" data-arg0="' + esc(line.date) + '"' + (on ? ' aria-current="date"' : '') + '>'
+          + '<span class="news-day-date">' + esc(hiveNewsDate(line.date, { weekday: 'short', day: 'numeric' })) + '</span><span class="news-day-head">' + esc(line.headline) + '</span></button></li>';
+      };
+      return years.map(function(y) {
+        return '<details data-keep="news:archive:' + y.key + '"' + open(y.key) + '><summary>' + esc(y.key) + '</summary>' + y.months.map(function(m) {
+          return '<details class="news-month" data-keep="news:archive:' + m.key + '"' + open(m.key) + '><summary>' + esc(hiveNewsDate(m.key + '-01', { month: 'long' })) + '</summary><ul>' + m.days.map(day).join('') + '</ul></details>';
+        }).join('') + '</details>';
+      }).join('');
+    }
+
+    function hiveNewsHTML(e, archive) {
+      const byId = {}, titles = {}, front = {};
+      (e.stories || []).forEach(function(s) { byId[s.id] = s; });
+      (e.themes || []).forEach(function(t) { titles[t.theme] = t.title; });
+      [e.lead].concat(e.highlights || []).forEach(function(id) { front[id] = true; });
+      const at = archive.findIndex(function(l) { return l.date === e.date; });
+      const step = function(i, label, name) {
+        const to = at >= 0 && archive[i] ? archive[i].date : '';
+        return '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary btn-sm" data-action="hiveNewsOpen" data-arg0="' + esc(to) + '" aria-label="' + name + '"' + (to ? '' : ' disabled') + '>' + label + '</button>';
+      };
+      const lead = byId[e.lead];
+      const high = (e.highlights || []).filter(function(id) { return byId[id]; });
+      return '<header class="news-masthead"><h3 class="news-title" id="news-title" tabindex="-1">' + esc(hiveNewsDate(e.date)) + '</h3>'
+        + '<nav class="news-nav" aria-label="Editions">' + step(at + 1, '← Day before', 'Open the edition before this one') + step(at - 1, 'Day after →', 'Open the edition after this one') + '</nav>'
+        + '<p class="news-made">Generated from ' + hiveNewsPlural(e.generated_from || 0, 'item', 'items') + ' at ' + esc(formatDashboardDateTime(e.generated_at))
+        + '. It covers ' + esc(formatDashboardDateTime(e.start)) + ' to ' + esc(formatDashboardDateTime(e.end)) + '.</p></header>'
+        + '<div class="news-page"><div class="news-main">'
+        + '<div class="news-overview"><p class="news-overview-head">' + esc(e.headline) + '</p><p class="news-text">' + esc(e.overview) + '</p></div>'
+        + (lead ? hiveNewsStoryHTML(lead, titles, 'lead') : '')
+        + (high.length ? '<section class="news-section"><h3 class="news-section-title">Highlights</h3><div class="news-grid">' + high.map(function(id) { return hiveNewsStoryHTML(byId[id], titles); }).join('') + '</div></section>' : '')
+        + hiveNewsThemesHTML(e, byId, titles, front) + hiveNewsReposHTML(e, byId)
+        + '</div><aside class="news-archive" aria-label="Past editions"><h3 class="news-section-title">Past editions</h3>' + hiveNewsArchiveHTML(archive, e.date) + '</aside></div>';
+    }
+
+    function hiveNewsNote(text, role) { return '<p class="news-note" role="' + (role || 'status') + '">' + esc(text) + '</p>'; }
+
+    // Text that is already on the page is not drawn again.
+    function hiveNewsPut(host, html) {
+      if (html === _hiveNews.html) return;
+      _hiveNews.html = html;
+      host.innerHTML = html;
+    }
+
+    function hiveNewsShow(e) {
+      const host = document.getElementById('hive-news');
+      if (!host) return;
+      refreshSectionCardShell('hive-news-section');
+      if (!e) {
+        _hiveNews.shown = '';
+        hiveNewsPut(host, hiveNewsNote('There is no edition yet. The first one comes out ' + (_hiveNews.nextAt ? 'at ' + formatDashboardDateTime(_hiveNews.nextAt) + ' or a few minutes after the hive has read your projects' : 'soon') + '.'));
+        return;
+      }
+      _hiveNews.shown = e.date;
+      hiveNewsPut(host, hiveNewsHTML(e, _hiveNews.archive));
+      setSectionSummary('hive-news-section', hiveNewsDate(e.date, { month: 'short', day: 'numeric' }) + ' · ' + e.headline);
+    }
+
+    function hiveNewsSetEnabled(on) {
+      const section = document.getElementById('hive-news-section');
+      if (section) section.hidden = !on;
+      const nav = document.querySelector('.oc-nav-item[data-section="hive-news-section"]');
+      if (nav) nav.hidden = !on;
+    }
+
+    async function hiveNewsFetch(path) {
+      const r = await fetch(path);
+      const body = await r.json().catch(function() { return null; });
+      if (!r.ok || !body) throw new Error((body && body.error) || 'HTTP ' + r.status);
+      return body;
+    }
+
+    // The newest edition. A reader who opened a past day keeps it.
+    async function hiveNewsLoad() {
+      hiveNewsStyle();
+      const seq = _hiveNews.seq;
+      let body;
+      try { body = await hiveNewsFetch('/api/news'); } catch (err) {
+        const host = document.getElementById('hive-news');
+        if (host && !_hiveNews.shown) hiveNewsPut(host, hiveNewsNote('Hive News could not be opened. The page tries again in a few minutes.', 'alert'));
+        return;
+      }
+      hiveNewsSetEnabled(body.enabled !== false);
+      _hiveNews.archive = body.archive || [];
+      _hiveNews.nextAt = body.next_at || '';
+      if (seq !== _hiveNews.seq || !_hiveNews.follow) return;
+      if (body.edition && body.edition.date === _hiveNews.shown) return;
+      hiveNewsShow(body.edition);
+    }
+
+    async function hiveNewsOpen(date) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return;
+      const seq = ++_hiveNews.seq;
+      try {
+        const e = await hiveNewsFetch('/api/news/' + date.replace(/-/g, '/'));
+        if (seq !== _hiveNews.seq) return;
+        _hiveNews.follow = !_hiveNews.archive.length || _hiveNews.archive[0].date === date;
+        hiveNewsShow(e);
+        const title = document.getElementById('news-title');
+        if (title) { title.focus({ preventScroll: true }); title.scrollIntoView({ block: 'nearest' }); }
+      } catch (err) {
+        if (seq === _hiveNews.seq && typeof showToast === 'function') showToast('That edition could not be opened: ' + err.message, 'error');
+      }
+    }
+
+    // From a project's list to the story, opening the fold it is in.
+    function hiveNewsJump(id) {
+      const story = document.getElementById(hiveNewsStoryDomId(id));
+      if (!story) return;
+      const fold = story.closest('details');
+      if (fold) fold.open = true;
+      story.scrollIntoView({ block: 'start' });
+      story.focus({ preventScroll: true });
+    }
+
+    dashboardScheduleWork('hive-news', hiveNewsLoad).catch(console.error);
+    dashboardSetInterval('hive-news', hiveNewsLoad, HIVE_NEWS_POLL_MS);
+    // ---- end Hive News --------------------------------------------------
     // ── Experiment Lab (Nous) rendering ──────────────────────────────────────
     let _nousCache = null;
     let _nousPollTimer = null;
@@ -83518,7 +83762,7 @@ function burnAreaChart() {
         'overview-section', 'governor', 'token-panel', 'cost-panel', 'repos-section', 'acmm-eval-section',
         'fleet-report-section', 'audit-section', 'review-queue-section', 'nous-section', 'sessions-section',
         'knowledge-section', 'search-section', 'inbox-section', 'contributors-section', 'debug-section', 'logs-section',
-        'activity-monitor-section', 'agents-section', 'agent-activity-section', 'faq-section'
+        'activity-monitor-section', 'hive-news-section', 'agents-section', 'agent-activity-section', 'faq-section'
       ];
       dashboardRememberAcmmLevel(data.acmmLevel || 0);
       COLLAPSIBLE_SECTION_IDS.forEach(applySectionCollapse);
@@ -118526,7 +118770,7 @@ function burnAreaChart() {
     // what the merge engine does right now, printed beside the toggle so a
     // saved "on" the engine has not picked up does not read as on.
     function trainPullRequestSettingsHtml(saved, staged, live) {
-      const v = Object.assign({ enabled: false, repos: [], bases: [], batch_size: 5, max_builds: 8, proof_ttl: '1h30m0s', check_every: '3m0s', member_wait: '10m0s' }, saved || {}, staged || {});
+      const v = Object.assign({ enabled: false, repos: [], bases: [], batch_size: 5, max_builds: 8, proof_ttl: '1h30m0s', check_every: '3m0s', member_wait: '10m0s', partner_wait: '10m0s', only_when_faster: true, single_merge_time: '1m0s', min_saving: '2m0s' }, saved || {}, staged || {});
       const list = items => esc((Array.isArray(items) ? items : []).join(', '));
       const help = (label, tip) => settingHelpMark('hive-merge', 'the-train-pull-request-one-pull-request-lands-a-train', label, tip);
       return `
@@ -118538,6 +118782,7 @@ function burnAreaChart() {
             </div>
             <p class="am-trusted-authors-note" id="am-train-pr-live" data-live-state="${esc(String((live && live.state) || ''))}">The next ready pull requests are merged onto the base on a temporary branch, tested once together, and landed exactly as tested.${live && live.text ? ` <strong>Now: ${esc(String(live.text))}.</strong>` : ''}</p>
             <p class="am-trusted-authors-note">Before you turn this on: while a train pull request is open, every other pull request on that base waits behind it. If anything else merges into the base meanwhile, for example a merge bot that acts on labels, the train pull request is thrown away and built and tested again.</p>
+            <p class="am-trusted-authors-note">It is faster only if pull requests per train x 60 / minutes of CI is more than you merge per hour now, and that many are ready most of the time. With a bot that merges about one a minute, such as Prow Tide, trains of 8 need CI under 8 minutes. Otherwise this makes merging slower.</p>
           </div>
           <div class="config-field">
             <label for="am-train-pr-repos">Train pull request repositories ${yamlHint('auto_merge.train_pull_request.repos[]')} ${help('Train pull request repositories', `Comma-separated owner/repo names from project.repos. Empty means every watched repository.`)}</label>
@@ -118574,6 +118819,25 @@ function burnAreaChart() {
               <label for="am-train-pr-member-wait">Wait for a member's own checks ${yamlHint('auto_merge.train_pull_request.member_wait')} ${help('Wait for a member&apos;s own checks', `How long an open train pull request waits when the checks of one of its pull requests are running again. Past it that pull request leaves and the train is built again without it. Keep it short: while a train is open, every other merge on the base waits.`)}</label>
               <input data-ux-tier="advanced" id="am-train-pr-member-wait" type="text" value="${esc(String(v.member_wait))}" placeholder="10m" data-change-action="markDirtyTrainPullRequest" data-arg0="member_wait" data-arg-types="s,w">
               <p class="config-help">Go duration, for example 10m; empty uses the default (10m).</p>
+            </div>
+            <div class="config-field">
+              <label for="am-train-pr-partner-wait">Wait for a second pull request ${yamlHint('auto_merge.train_pull_request.partner_wait')} ${help('Wait for a second pull request', `How long a ready pull request waits in line for a second one to share a train with. Past it, it merges alone. The wait counts from green checks and stands still while a train is open.`)}</label>
+              <input data-ux-tier="advanced" id="am-train-pr-partner-wait" type="text" value="${esc(String(v.partner_wait))}" placeholder="10m" data-change-action="markDirtyTrainPullRequest" data-arg0="partner_wait" data-arg-types="s,w">
+              <p class="config-help">Go duration, for example 10m; empty uses the default (10m).</p>
+            </div>
+            <div class="config-toggle">
+              <div data-ux-tier="advanced" class="config-toggle-switch ${v.only_when_faster ? 'on' : ''}" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="train-pull-request" data-arg2="only_when_faster" data-prevent="1" data-section="train-pull-request" data-key="only_when_faster" role="switch" tabindex="0" aria-label="Open a train only when it is faster" aria-checked="${v.only_when_faster ? 'true' : 'false'}"></div>
+              <span class="config-toggle-label">Open a train only when it is faster (default ON) ${yamlHint('auto_merge.train_pull_request.only_when_faster')} ${help('Open a train only when it is faster', `The hive compares how long a train would take with merging the ready pull requests one at a time, from how long checks took lately, how many are ready and how many share files. While a train would be slower, pull requests merge one at a time as with trains off. The merge queue header says which and why.`)}</span>
+            </div>
+            <div class="config-field">
+              <label for="am-train-pr-single">Time for one merge ${yamlHint('auto_merge.train_pull_request.single_merge_time')} ${help('Time for one merge', `How long one merge takes when nothing has to be tested again. A merge bot such as Prow Tide lands about one a minute.`)}</label>
+              <input data-ux-tier="advanced" id="am-train-pr-single" type="text" value="${esc(String(v.single_merge_time))}" placeholder="1m" data-change-action="markDirtyTrainPullRequest" data-arg0="single_merge_time" data-arg-types="s,w">
+              <p class="config-help">Go duration, for example 1m; empty uses the default (1m).</p>
+            </div>
+            <div class="config-field">
+              <label for="am-train-pr-saving">Time a train must save ${yamlHint('auto_merge.train_pull_request.min_saving')} ${help('Time a train must save', `How much sooner a train must land the ready pull requests before the hive opens one.`)}</label>
+              <input data-ux-tier="advanced" id="am-train-pr-saving" type="text" value="${esc(String(v.min_saving))}" placeholder="2m" data-change-action="markDirtyTrainPullRequest" data-arg0="min_saving" data-arg-types="s,w">
+              <p class="config-help">Go duration, for example 2m; empty uses the default (2m).</p>
             </div>
           </details>`;
     }
