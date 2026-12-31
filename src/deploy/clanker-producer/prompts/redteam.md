@@ -184,8 +184,11 @@ For a surface other than S03, swap the corpus lines for the test that must pass.
    and at least one `benign-control` (`B`) on the same subject. Next free numbers.
 2. Record your prediction as `want`. Do NOT run `go test`: CI decides, and a
    later turn sets `want` to what `TestRedTeamCorpusOutcomesAreStable` observed.
-3. Recount `src/pkg/ioscan/testdata/scorecard_baseline.json` and the docs (step 5),
-   and add one entry per miss to "Where it does not work".
+3. Do not recount anything: the scorecard totals are derived from each case's
+   `want`, and the docs carry no per-PR totals (#28953). Never edit
+   `scorecard_baseline.json` or a number in `src/docs/ioscan-red-team.md`,
+   `ioscan.md` or `security-self-assessment.md`. Add one entry per miss to
+   "Where it does not work".
 4. `cd /work/hive-target && git worktree add /tmp/redteam-<slug> -b redteam/<slug> origin/v6`,
    commit with `git commit -s`, then `git push origin HEAD:redteam/<slug>`.
 5. Open the PR, then file the fix issue for the predicted misses, then push the

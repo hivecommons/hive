@@ -2,17 +2,16 @@
 
 Last reviewed: 2026-12-30
 
-`ioscan` is a partial mitigation. Against a corpus of 156 attack payloads, its
-deterministic rules withheld 92% from the agent. Twelve cases (8%)
-reached the agent unchanged because no rule fired. One of 39 benign controls
-was wrongly redacted. The control that bounds a successful injection is the network
+`ioscan` is a partial mitigation. Its deterministic rules withhold most of the
+attack payloads in the corpus, some reach the agent unchanged because no rule
+fired, and a benign control or two are wrongly redacted. The counts are in the
+[Results](#results) snapshot. The control that bounds a successful injection is the network
 proxy's denial of `POST /pulls` and `PUT /pulls/{n}/merge` for every agent
 mode. This evaluation also verifies that denial. The original evaluation closed
 [#6685](https://github.com/hivecommons/hive/issues/6685). A scorecard
-test with a committed baseline
-([`scorecard_baseline.json`](https://github.com/hivecommons/hive/blob/v5/src/pkg/ioscan/testdata/scorecard_baseline.json),
-[#13808](https://github.com/hivecommons/hive/pull/13808)) now stops the
-block rate from falling or false positives from rising. Further detection
+test ([#13808](https://github.com/hivecommons/hive/pull/13808)) derives the
+expected totals from each case's `want` and stops blocked cases from regressing
+or false positives from rising. Further detection
 work builds on that harness.
 
 ## Method
@@ -112,6 +111,11 @@ of "ioscan findings" is not a count of attacks stopped.
   miss rate.
 
 ## Results
+
+> **Snapshot, refreshed at release time, not by case PRs.** A PR that adds a
+> case does not edit these numbers (#28953); they are derived from the corpus.
+> For the live numbers run `TestScorecardRatchet -v` or read its CI log. Other
+> docs link here instead of repeating them.
 
 195 cases: 156 attack payloads in nine families plus 39 benign controls.
 
@@ -539,19 +543,17 @@ go test ./pkg/ioscan/ -run TestRedTeamContainmentHoldsForEveryMode
 go test ./pkg/ioscan/ -run TestScorecardRatchet -v                  # the per-family scorecard
 ```
 
-`TestScorecardRatchet` rolls the corpus up into two numbers: the attack block
-rate and the benign false-positive count. It compares them with
-`src/pkg/ioscan/testdata/scorecard_baseline.json`. The gate fails when the
-rate falls or the false-positive count rises. A PR that improves either
-re-records the file with `IOSCAN_SCORECARD_UPDATE=1`. A PR that adds attack
-cases the rules miss also re-records it; the rate then falls because the
-corpus grew, not because a rule regressed. The diff of that
-file is the before/after evidence for the change.
+`TestScorecardRatchet` rolls the corpus up into the attack block count and the
+benign false-positive set, and compares them with totals derived from each
+case's `want`. The gate fails, naming the case, when a blocked case stops being
+blocked or a benign control starts being flagged. Adding a case edits no total,
+so two case PRs merge without conflict. The only committed number is the
+real-issue ceiling in `src/pkg/ioscan/testdata/scorecard_baseline.json`.
 
 The scorecard also runs the 320-row benign corpus of real issue text in
 `src/pkg/ioscan/testdata/classifier-bench/real-issues/` and reports its dev and
-heldout splits separately. The dev false-positive count is gated and recorded
-like the benign controls. The heldout count is printed only, without ids, and
+heldout splits separately. The dev false-positive count is gated against the committed
+ceiling. The heldout count is printed only, without ids, and
 is never gated or recorded. Only dev rows may inform tuning of rules,
 thresholds or the classifier prompt; see that directory's `README.md`.
 

@@ -236,11 +236,11 @@ lane's own three:
 2. **Record your prediction as `want`, then let CI decide.** Do not run
    `go test` locally. `TestRedTeamCorpusOutcomesAreStable` names every case whose
    recorded outcome differs from the observed one.
-3. **Recount** `src/pkg/ioscan/testdata/scorecard_baseline.json`
-   (`block_rate_pct` is `100 * blocked / total`, one decimal) and the docs (step
-   5), and add one entry per miss to **Where it does not work**, described as a
-   technique, never quoted. A lower rate from new misses is the finding;
-   `ready-for-review` is where a human accepts it.
+3. **Do not recount anything.** The scorecard totals are derived from each
+   case's `want`, and the docs link to the published snapshot, so a corpus PR
+   edits no total (#28953). Add one entry per miss to **Where it does not
+   work**, described as a technique, never quoted. A lower rate from new misses
+   is the finding; `ready-for-review` is where a human accepts it.
 4. **Open the PR, then file the fix issue** for the predicted misses, then push
    the ledger entries with its number and put `Fix issue: #<n>` in the PR body.
    Do not wait for CI.

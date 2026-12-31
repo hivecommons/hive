@@ -1,0 +1,1 @@
+- ioscan red-team score totals are now derived from each case's expected outcome instead of hand-counted in `scorecard_baseline.json` and three docs, so two case PRs no longer conflict on them; the gate still fails by case id when a blocked case regresses ([#28953](https://github.com/hivecommons/hive/issues/28953)).
