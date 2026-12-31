@@ -1040,6 +1040,15 @@ func stageTrackerNeedsHuman(it StageTrackerItem) bool {
 	if stageTrackerReviewDecisionAnsweredHere(it) {
 		return false
 	}
+	// A mirrored issue wearing a human-gate label of its own is genuinely
+	// parked on a person even while its covering PR carries the stage: the
+	// mirror defers the needs-human pill to the PR's gate band
+	// (stageTrackerPillsDeferred), so the gate is read from the labels, the
+	// same predicate stageTrackerIssueWaitingOnCoveringPR used to keep the
+	// row out of waiting_on_pr (hivecommons/hive#29241).
+	if it.Kind == "issue" && it.Mirrored && hasOwnHumanGate(it) {
+		return true
+	}
 	if it.BlockedOwnerReason != "" || stageTrackerFiledForHelpStuckReason(it) != "" {
 		return true
 	}
