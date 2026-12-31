@@ -261,11 +261,14 @@ func (c *Client) RecordAdmittedReviewVerdict(ctx context.Context, req ReviewRequ
 }
 
 // ValidateReviewReports validates a verdict report against the perspectives
-// this client is configured with, for the relays outside this package (the
-// forge request relay, hivecommons/hive#22074): a report that will not
+// of the repository the report is for, for the relays outside this package
+// (the forge request relay, hivecommons/hive#22074): a report that will not
 // validate is refused before anything is posted, exactly as record_verdict
-// demands.
-func (c *Client) ValidateReviewReports(raw string) error {
-	_, err := review.ValidateReportsFor([]byte(raw), c.perspectives)
+// demands — so it judges by the same set every in-package admission site
+// does (perspectivesForRepo), not the hive-wide one: on a repo whose bound
+// workflow declares its own perspectives, the hive-wide set would refuse a
+// verdict that workflow dispatched (#28661).
+func (c *Client) ValidateReviewReports(repo, raw string) error {
+	_, err := review.ValidateReportsFor([]byte(raw), c.perspectivesForRepo(repo))
 	return err
 }

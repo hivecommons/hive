@@ -243,6 +243,15 @@ func Generate() *workflowmodel.Model {
 		}
 		m.Spec.Transitions = append(m.Spec.Transitions, workflowmodel.Transition{From: StateID(d.Stage), To: StateClosed, On: EventClosed})
 	}
+	// The five built-in perspectives with their focus text, so the shipped
+	// bundle shows what a spec.review.perspectives declaration looks like
+	// (#28661). Resolution deliberately ignores these entries: hive-default
+	// is the built-in workflow, and the built-in workflow always reviews with
+	// the hive's own review.perspectives setting
+	// (cmd/hive/review_workflow_perspectives.go), so they are display-only —
+	// editing them here changes nothing a repo is reviewed with. A duplicate
+	// is a workflow of its own (another provenance), and there the copied
+	// list does take effect.
 	for _, p := range review.DefaultPerspectives {
 		m.Spec.Review.Perspectives = append(m.Spec.Review.Perspectives, workflowmodel.ReviewPerspective{
 			Name:  string(p),

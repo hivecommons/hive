@@ -595,7 +595,7 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 			for _, k := range kept {
 				standing = append(standing, k.String())
 			}
-			body, ok := sameHeadAcceptedFindingsBody(req, kept, c.perspectives)
+			body, ok := sameHeadAcceptedFindingsBody(req, kept, c.perspectivesForRepo(req.Repo))
 			if ok {
 				// The composed body is reviewer text too: it gets the same
 				// masked-quote refusal the original body got above. A
