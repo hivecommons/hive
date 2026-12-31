@@ -1,0 +1,1 @@
+- Close-on-merge no longer closes an issue whose own body still has unticked task-list boxes: the close is withheld with one `<!-- hive:close-on-merge-unticked -->` note naming the merged PR, and a later sweep closes the issue once the boxes are ticked ([#29126](https://github.com/hivecommons/hive/issues/29126)).
