@@ -8,7 +8,9 @@ transient transport timeout failed the pass (`fork-pr automation sweep failed`,
 `pkg/github/automerge/automerge_sweep_loop.go`).
 
 Fix: `listOpenPullRequests` now retries each page through
-`listPullRequestsPageWithRetry` — two extra attempts with doubling backoff
+`listPullRequestsPageWithRetry` (in `automerge_sweep_listing_retry.go`, split
+out of `automerge_sweep_loop.go` for the go-file-size ratchet) — two extra
+attempts with doubling backoff
 (250 ms base, shrunk in tests) when `hgithub.IsRetryableError` matches,
 mirroring the open-PR guard's listing retry (hivecommons/hive#24857). A quota
 refusal (`hgithub.RateLimitRetryDelay`) is not retried (the client's pacing
