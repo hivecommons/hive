@@ -115,11 +115,12 @@ func TestCCUsageProjectAgent(t *testing.T) {
 		"-data-agents-scanner":       "scanner",
 		"-data-agents-guide-work":    "guide",
 		"/data/agents/reviewer/work": "reviewer",
+		"/data/agents/reviewer-2/x":  "reviewer-2",
 		"-Users-dev-alpha":           "unknown",
 		"":                           "unknown",
 	} {
-		if got := ccusageProjectAgent(path); got != want {
-			t.Errorf("ccusageProjectAgent(%q) = %q, want %q", path, got, want)
+		if got := (ccusageAttribution{}).agent(path); got != want {
+			t.Errorf("agent(%q) = %q, want %q", path, got, want)
 		}
 	}
 }

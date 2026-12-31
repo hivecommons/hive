@@ -65,18 +65,15 @@ func (d WorkflowDispatch) WorkflowName() string {
 }
 
 // WorkflowModelFor returns the compiled model bound to repo ("owner/repo" or
-// a bare name in the client's org), or nil when the repository is unbound,
-// workflow models are off, or the binding is the built-in hive-default.
+// a bare name in the client's org), or nil when the repository is unbound or
+// workflow models are off. The built-in workflow needs no case of its own: it
+// dispatches nothing and offers no comment verb.
 func (c *Client) WorkflowModelFor(repo string) *workflowmodel.Profile {
 	if c == nil {
 		return nil
 	}
 	owner, name := c.splitRepo(repo)
-	p := c.stageWorkflowFor(owner, name)
-	if p == nil || p.Name == hiveDefaultWorkflowName {
-		return nil
-	}
-	return p
+	return c.stageWorkflowFor(owner, name)
 }
 
 // WorkflowStopped reports whether repo is bound to a workflow that cannot be

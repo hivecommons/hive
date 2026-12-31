@@ -133,3 +133,54 @@ func (r Record) CopyOutcomeOf(head string) CopyOutcome {
 	}
 	return r.CopyOutcome
 }
+
+// ConflictReturnWithin is how soon a conflict that comes back after its branch
+// was mergeable again goes on from when it first began (hivecommons/hive#29180).
+const ConflictReturnWithin = 24 * time.Hour
+
+// ConflictClock is when a pull request began to conflict with its base. A push
+// leaves it alone while the conflict stays; once the branch is mergeable again
+// Cleared says since when, and a conflict back within ConflictReturnWithin goes
+// on from Since.
+type ConflictClock struct {
+	Since   time.Time `json:"since,omitzero"`
+	Cleared time.Time `json:"cleared,omitzero"`
+}
+
+// ConflictingSince is when the pull request's present conflict began, zero
+// while it does not conflict.
+func (r Record) ConflictingSince() time.Time {
+	if !r.Conflict.Cleared.IsZero() {
+		return time.Time{}
+	}
+	return r.Conflict.Since
+}
+
+// NoteConflict records whether the pull request conflicts with its base at now,
+// and returns when its present conflict began (zero when it does not conflict).
+func (s *Store) NoteConflict(key string, conflicting bool, now time.Time) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok {
+		return time.Time{}
+	}
+	c := r.Conflict
+	switch {
+	case conflicting && (c.Since.IsZero() || !c.Cleared.IsZero() && now.Sub(c.Cleared) > ConflictReturnWithin):
+		c = ConflictClock{Since: now}
+	case conflicting:
+		c.Cleared = time.Time{} // back within the day: it goes on from Since
+	case c.Since.IsZero():
+	case c.Cleared.IsZero():
+		c.Cleared = now
+	case now.Sub(c.Cleared) > ConflictReturnWithin:
+		c = ConflictClock{}
+	}
+	if c != r.Conflict {
+		r.Conflict = c
+		s.items[key] = r
+		s.dirty = true
+	}
+	return r.ConflictingSince()
+}

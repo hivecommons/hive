@@ -31870,15 +31870,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     const STAGE_TRACKER_WORKFLOW_UNCOVERED_WORD = 'Not covered';
 
     // The model block for repo, or null when the repo follows hive-default
-    // (unbound, bound to hive-default itself, or bound to a model the
-    // server reported as unusable — the row then falls back to the
-    // built-in strip, which is what the engine does too).
+    // (unbound, bound to a model that draws the same as it, such as an
+    // unedited copy, or bound to a model the server reported as unusable —
+    // the row then falls back to the built-in strip).
     function stageTrackerWorkflowOf(ctx, repo) {
       const w = ctx && ctx.workflows;
       if (!w || !w.repos) return null;
       const wf = w.repos[String(repo || '')];
       if (!wf || wf.error || !Array.isArray(wf.columns) || !wf.columns.length) return null;
-      if (w.default && wf.name === w.default.name && wf.version === w.default.version) return null;
+      // The default's columns, replies and hand-offs are the built-in strip,
+      // whatever the model is called.
+      const drawn = m => JSON.stringify([m.columns, m.replies, m.dispatch]);
+      if (w.default && drawn(wf) === drawn(w.default)) return null;
       return wf;
     }
 

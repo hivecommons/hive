@@ -246,7 +246,7 @@ func (s perTreeSource) scanTrees(run *SourceDiffTreeRun) (*AggregateSummary, err
 		return nil, err
 	}
 	run.Trees = len(trees)
-	agg := ccusageAggregate(nil, s.src.backend)
+	agg := ccusageAggregate(nil, s.src.backend, ccusageAttribution{})
 	if len(trees) == 0 {
 		return agg, nil
 	}
@@ -257,6 +257,12 @@ func (s perTreeSource) scanTrees(run *SourceDiffTreeRun) (*AggregateSummary, err
 		}
 		return nil, err
 	}
+	var known []string
+	for _, tree := range trees {
+		if tree.agent != "" {
+			known = append(known, tree.agent)
+		}
+	}
 	for _, tree := range trees {
 		if s.pass.ctx.Err() != nil {
 			run.IncompleteReason = incompleteBudget
@@ -266,7 +272,7 @@ func (s perTreeSource) scanTrees(run *SourceDiffTreeRun) (*AggregateSummary, err
 			run.IncompleteReason = incompleteSuperseded
 			break
 		}
-		usage, reason, err := s.scanTree(run, tree)
+		usage, reason, err := s.scanTree(run, tree, known)
 		if err != nil && s.pass.ctx.Err() != nil {
 			// Cut off by the pass, not by a fault of this tree.
 			run.IncompleteReason = incompleteBudget
@@ -305,7 +311,8 @@ func (s perTreeSource) checkVersion() error {
 
 // scanTree runs ccusage on one tree with the identity Hive's scanner uses for
 // it: directly when the hive server can read the tree, otherwise as its owner.
-func (s perTreeSource) scanTree(run *SourceDiffTreeRun, tree ccusageTree) (*AggregateSummary, string, error) {
+// known are the agents of all trees, which tell scanner-2 from scanner.
+func (s perTreeSource) scanTree(run *SourceDiffTreeRun, tree ccusageTree, known []string) (*AggregateSummary, string, error) {
 	spec, asOwner, err := claudeTreeOwnerSpec(tree.dir)
 	if err != nil {
 		return nil, treeFailUnreadable, err
@@ -335,7 +342,7 @@ func (s perTreeSource) scanTree(run *SourceDiffTreeRun, tree ccusageTree) (*Aggr
 	}
 	ctx, cancel := context.WithTimeout(s.pass.ctx, s.src.timeout)
 	defer cancel()
-	usage, err := s.src.report(ctx, env, invoke)
+	usage, err := s.src.report(ctx, env, ccusageAttribution{owner: tree.agent, known: known}, invoke)
 	if err != nil {
 		return nil, treeFailReason(err), err
 	}
