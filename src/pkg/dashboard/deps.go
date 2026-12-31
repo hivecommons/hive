@@ -76,6 +76,10 @@ type Dependencies struct {
 	// (automerge.Engine.MergeLaneTrustsAuthor). It makes no GitHub call. Nil
 	// leaves the board the lanes' per-head notes only.
 	MergeLaneTrustsAuthor func(repo, author string) bool
+	// FlowSummaryNotify sends the Flow panel's hourly summary through the
+	// configured notification channels when notifications.flow_summary asks
+	// for it (hivecommons/hive#28750). Nil sends nothing.
+	FlowSummaryNotify func(title, message string)
 	// WorkflowStore serves the workflow-model library (hivecommons/hive#17620).
 	// Nil disables the /api/workflows endpoints.
 	WorkflowStore *wfstore.Store
@@ -609,13 +613,6 @@ type Dependencies struct {
 	// requests in flight (settings_write_guard.go), made on first use. A
 	// pointer, so a copied Dependencies shares it and copies no lock.
 	settingsWrite *settingsWriteRuntime
-}
-
-// WebhookPatchOutcome is what a targeted webhook patch did, for the
-// delivery response and the log line.
-type WebhookPatchOutcome struct {
-	Applied bool   `json:"applied"`
-	Detail  string `json:"detail,omitempty"`
 }
 
 // EvalLoopStatus is the governor loop's pacing block served by /api/status:

@@ -106367,8 +106367,8 @@ function burnAreaChart() {
         else if (name !== name.toLowerCase()) why = 'Relays claim roles in lower case, so an agent whose name has capitals cannot be covered.';
         else why = `Not available: add <code>${esc(name)}</code> to <code>hub.contribute_delegatable_roles</code> so contributors may act as this role.`;
       }
-      const tip = `When on, a connected contributor relay acting as this role becomes the lane's primary worker and the resident agent's kicks are withheld. Kicks resume on the normal cadence once no relay has covered the role for the grace below. Budget pause and standby are unaffected, and a manual Kick still works. The role must be one contributors may act as (hub.contribute_delegatable_roles, or the default scanner, quality and outreach). That check covers only the owner's "Acting as" assignments: a relay that asks for the role itself with HIVE_AGENT_ROLE is refused at connect unless the role is also in hub.clanker_agent_roles and its login holds a hub.clanker_agent_grants entry, so grant the role to each login that should cover the lane.`;
-      const graceTip = `How long the resident agent's kicks stay withheld after the last relay covering this role disconnects, so a relay can reconnect without the resident agent being kicked in between. Use s, m or h, e.g. 10m. Leave blank for the default, 10m.`;
+      const tip = `When on, a contributor relay covering this role becomes the lane's main worker. A relay is a contributor's worker connection; it asks the hive for work and reports results. A lane is a named path work moves along. The resident agent's kicks are withheld while a relay covers the role. Kicks resume on the normal cadence once no relay has covered the role for the grace below. Budget pause and standby are unaffected, and a manual Kick still works. The role must be one contributors may act as: hub.contribute_delegatable_roles, or the default scanner, quality and outreach. That check covers only the owner's "Acting as" assignments. A relay that asks for the role itself with HIVE_AGENT_ROLE is refused at connect. The role must also be in hub.clanker_agent_roles, and its login must hold a hub.clanker_agent_grants entry. Grant the role to each login that should cover the lane.`;
+      const graceTip = `How long the resident agent's kicks stay withheld after the last relay for this role disconnects. A relay can reconnect in that window without the resident agent being kicked in between. Use s, m or h, e.g. 10m. Leave blank for the default, 10m.`;
       const grace = Number(g.contributorFirstGrace) || 0;
       return `<div class="config-toggle">
           <div class="config-toggle-switch ${on ? 'on' : ''} ${delegatable ? '' : 'disabled'}" id="cfg-contributor-first" data-action="${delegatable ? 'toggleConfigSwitch' : ''}" data-section="general" data-key="contributorFirst" data-disabled="${delegatable ? 'false' : 'true'}"></div>
@@ -106390,7 +106390,7 @@ function burnAreaChart() {
       const fleet = g.githubApiHourlyCapFleet === undefined ? 300 : g.githubApiHourlyCapFleet;
       const effective = g.githubApiHourlyCapEffective === undefined ? fleet : g.githubApiHourlyCapEffective;
       const own = (g.githubApiHourlyCap === null || g.githubApiHourlyCap === undefined) ? '' : String(g.githubApiHourlyCap);
-      const tip = `How many charged GitHub API responses this agent may receive through the API proxy in a sliding hour before the proxy answers 429. Blank inherits the fleet default from Settings &rarr; Forge App; 0 removes the cap for this agent. Replicas and review heads of this agent use the same value. All agents draw on the one hourly bucket of the App installation, and the agent reserve floor still refuses agent reads when that bucket runs low. Applies without a restart.`;
+      const tip = `How many charged GitHub API responses this agent may receive through the API proxy in a sliding hour. Above the cap the proxy answers 429. Blank inherits the fleet default from Settings &rarr; Forge App; 0 removes the cap for this agent. Replicas and review heads of this agent use the same value. All agents draw on the one hourly bucket of the App installation. The agent reserve floor still refuses agent reads when that bucket runs low. Applies without a restart.`;
       const label = `GitHub API hourly cap ${yamlHint('agents.<key>.github_api_hourly_cap')} ${settingHelpMark('operator-reference/runtime-and-quota', 'github-api-quota', 'GitHub API hourly cap', tip)}`;
       if (g.githubApiHourlyCapBase) {
         return `<div class="config-field">
@@ -106467,7 +106467,7 @@ function burnAreaChart() {
             <input type="number" id="cfg-agent-replicas" min="1" max="${MAX_AGENT_REPLICAS}" value="${g.replicas || 1}" data-change-action="gh34">
           </div>
           <div class="config-field">
-            <label>Bead Role ${settingHelpMark('agent-configuration', 'anatomy-of-an-agent', 'Bead Role', `Worker agents do tasks. Supervisor monitors other agents.`)}</label>
+            <label>Bead Role ${settingHelpMark('agent-configuration', 'anatomy-of-an-agent', 'Bead Role', `A bead is a record in Hive's work ledger. Worker agents do the tasks. Supervisor agents watch the other agents.`)}</label>
             <select id="cfg-agent-bead-role" data-change-action="markDirty" data-arg0="general" data-arg1="beadRole" data-arg-types="s,s,v">
               <option value="worker" ${(g.beadRole || 'worker') === 'worker' ? 'selected' : ''}>worker</option>
               <option value="supervisor" ${g.beadRole === 'supervisor' ? 'selected' : ''}>supervisor</option>
@@ -106476,7 +106476,7 @@ function burnAreaChart() {
         </div>
         <div class="config-field-row">
           <div class="config-field">
-            <label>Role ${settingHelpMark('agent-configuration', 'anatomy-of-an-agent', 'Role', `Semantic role for behavioral dispatch (e.g. scanner, reviewer, architect). Used by lane routing and kick templates.`)}</label>
+            <label>Role ${settingHelpMark('agent-configuration', 'anatomy-of-an-agent', 'Role', `Semantic role for behavioral dispatch, e.g. scanner, reviewer or architect. Used by lane routing and kick templates. A lane is a named path work moves along.`)}</label>
             <input type="text" id="cfg-agent-role" value="${esc(g.role || '')}" placeholder="e.g. scanner, reviewer" data-change-action="markDirty" data-arg0="general" data-arg1="role" data-arg-types="s,s,v">
           </div>
           <div class="config-field">
@@ -106487,12 +106487,12 @@ function burnAreaChart() {
             </select>
           </div>
           <div class="config-field">
-            <label>Kick Template ${settingHelpMark('agent-configuration', 'kick-templates-what-an-agent-is-told-to-do', 'Kick Template', `Prompt template file used when the governor kicks this agent. Located in the prompts directory.`)}</label>
+            <label>Kick Template ${settingHelpMark('agent-configuration', 'kick-templates-what-an-agent-is-told-to-do', 'Kick Template', `The prompt template file used each time the governor kicks this agent. A kick is one work turn handed to an agent. The governor is the policy engine that decides what work the hive does. The file lives in the prompts directory.`)}</label>
             <input type="text" id="cfg-agent-kick-tpl" value="${esc(g.kickTemplate || '')}" placeholder="e.g. scanner-CLAUDE.md" data-change-action="markDirty" data-arg0="general" data-arg1="kickTemplate" data-arg-types="s,s,v">
           </div>
         </div>
         <div class="config-field">
-          <label>Prompt from GitHub repo ${settingHelpMark('agent-configuration', 'live-linked-agent-definitions-definition_source', 'Prompt from GitHub repo', `Optionally source this agent's kick prompt from a file in a GitHub repo instead of an inline template. The prompt is fetched live at kick time using the hive's GitHub App, and falls back to the inline/baked template if the repo is unreachable. The repo must be on the operator's seed-only allowlist.`)}</label>
+          <label>Prompt from GitHub repo ${settingHelpMark('agent-configuration', 'live-linked-agent-definitions-definition_source', 'Prompt from GitHub repo', `Optionally source this agent's kick prompt from a file in a GitHub repo instead of an inline template. The prompt is fetched live at kick time using the hive's GitHub App. If the repo is unreachable, the inline/baked template is used instead. The repo must be on the operator's seed-only allowlist.`)}</label>
           <div style="font-size:0.65rem;color:var(--muted);margin:var(--sp-1) var(--sp-0) var(--sp-3)">Leave blank to use the inline Kick Template above. All three of owner, repo, and path are required to enable.</div>
           <div class="config-field-row">
             <div class="config-field">
@@ -106516,7 +106516,7 @@ function burnAreaChart() {
           </div>
         </div>
         <div class="config-field">
-          <label>Operating Mode ${settingHelpMark('agent-configuration', 'anatomy-of-an-agent', 'Operating Mode', `Controls what GitHub actions this agent can take. ADVISORY: beads only. ISSUES_ONLY: open issues, no PRs. ISSUES_AND_PRS: issues + PRs. ISSUES_PRS_MERGE: full auto-merge. NO_GITHUB: the legacy name for ADVISORY, which the API and the admin MCP still accept; listed only for an agent that has it. Leave blank to use the ACMM level default.`)}</label>
+          <label>Operating Mode ${settingHelpMark('agent-configuration', 'anatomy-of-an-agent', 'Operating Mode', `Controls what GitHub actions this agent can take. ADVISORY: beads only. ISSUES_ONLY: open issues, no PRs. ISSUES_AND_PRS: issues + PRs. ISSUES_PRS_MERGE: full auto-merge. NO_GITHUB: the legacy name for ADVISORY. The API and the admin MCP still accept it; the list shows it only for an agent that has it. Leave blank to use the ACMM level default. The ACMM level (the autonomy level) says how much the hive may do on its own.`)}</label>
           ${(() => {
             const current = g.mode || '';
             // NO_GITHUB is a legacy alias for ADVISORY. It is offered only when
@@ -106537,7 +106537,7 @@ function burnAreaChart() {
         </div>
         <div class="config-toggle">
           <div class="config-toggle-switch ${g.sandboxEnabled ? 'on' : ''}" id="cfg-agent-sandbox" data-action="toggleConfigSwitch" data-section="general" data-key="sandboxEnabled"></div>
-          <span class="config-toggle-label">Run in sandbox ${settingHelpMark('sandbox-isolation', '', 'Run in sandbox', `Opt this agent into the credential-free sandbox runner. Requires the hive-wide sandbox gate in Governor → Security to be enabled. Turning it on writes a complete sandbox block: the agent_sandbox defaults, or a copy of another sandboxed agent's block (its publish.verify commands excluded).`)}${g.sandboxEffective ? ' ' + statusBadgeHTML('ready', 'sandboxed', '', 'done') : ''}</span>
+          <span class="config-toggle-label">Run in sandbox ${settingHelpMark('sandbox-isolation', '', 'Run in sandbox', `Opt this agent into the credential-free sandbox runner. Requires the hive-wide sandbox gate in Governor → Security to be enabled. Turning it on writes a complete sandbox block. The block is the agent_sandbox defaults, or a copy of another sandboxed agent's block. The copy excludes the other agent's publish.verify commands.`)}${g.sandboxEffective ? ' ' + statusBadgeHTML('ready', 'sandboxed', '', 'done') : ''}</span>
         </div>
         ${sandboxSourcePickerHTML(g)}
         ${agentSandboxSettingsHtml(g)}
@@ -106554,17 +106554,17 @@ function burnAreaChart() {
         </div>
         <div class="config-field-row">
           <div class="config-field">
-            <label>Context window (tokens) ${settingHelpMark('agent-configuration', 'context-window-for-inference-routed-agents', 'Context window (tokens)', `agents.<key>.max_context_tokens: the model's context window, passed to the Claude CLI as CLAUDE_CODE_MAX_CONTEXT_TOKENS on a translator-routed agent. Set it when the gateway reports no window (LiteLLM's /v1/models does not), or the CLI assumes its own default and compacts too late. 0 or empty discovers the window from the gateway. Ignored for Claude models and while the governor runs the agent on a different model. Saving a change restarts the agent.`)}</label>
+            <label>Context window (tokens) ${settingHelpMark('agent-configuration', 'context-window-for-inference-routed-agents', 'Context window (tokens)', `agents.<key>.max_context_tokens: the model's context window for a translator-routed agent. It is passed to the Claude CLI as CLAUDE_CODE_MAX_CONTEXT_TOKENS. Set it when the gateway reports no window (LiteLLM's /v1/models does not). Otherwise the CLI assumes its own default and compacts too late. Leave 0 or empty to discover the window from the gateway. Ignored for Claude models and while the governor runs the agent on a different model. Saving a change restarts the agent.`)}</label>
             <input type="number" id="cfg-max-context-tokens" min="0" step="1" value="${g.maxContextTokens || ''}" placeholder="0 = discover" data-change-action="markDirty" data-arg0="general" data-arg1="maxContextTokens" data-arg-types="s,s,N">
           </div>
           <div class="config-field">
-            <label>Auto-compact window (tokens) ${settingHelpMark('agent-configuration', 'context-window-for-inference-routed-agents', 'Auto-compact window (tokens)', `agents.<key>.auto_compact_window_tokens: the window the Claude CLI auto-compacts against, passed as CLAUDE_CODE_AUTO_COMPACT_WINDOW. 0 or empty leaves it unset; any other value must be at least 100000. Ignored while the governor runs the agent on a different model. Saving a change restarts the agent.`)}</label>
+            <label>Auto-compact window (tokens) ${settingHelpMark('agent-configuration', 'context-window-for-inference-routed-agents', 'Auto-compact window (tokens)', `agents.<key>.auto_compact_window_tokens: the window the Claude CLI auto-compacts against, passed as CLAUDE_CODE_AUTO_COMPACT_WINDOW. Leave 0 or empty to keep it unset; any other value must be at least 100000. It is ignored while the governor runs the agent on a different model. Saving a change restarts the agent.`)}</label>
             <input type="number" id="cfg-auto-compact-window-tokens" min="0" step="1" value="${g.autoCompactWindowTokens || ''}" placeholder="0 = unset" data-change-action="markDirty" data-arg0="general" data-arg1="autoCompactWindowTokens" data-arg-types="s,s,N">
           </div>
         </div>
         <div class="config-toggle">
           <div class="config-toggle-switch ${onDemand ? 'on' : ''}" id="cfg-on-demand" data-action="toggleConfigSwitch" data-section="general" data-key="onDemand"></div>
-          <span class="config-toggle-label">On Demand ${settingHelpMark('agent-configuration', 'anatomy-of-an-agent', 'On Demand', `When on, this agent is never started at boot and never kicked by the governor or by event (CEL) triggers — it only runs when something summons it explicitly. Turn it OFF to make the agent run on its cadence like a normal agent. Note: an agent also needs a cadence entry in the ACTIVE governor mode before it will actually be kicked. On-demand agents are also excluded from review fan-out, so a reviewer left on-demand cannot be dispatched.`)}${g.onDemand === true ? ' ' + statusBadgeHTML('on_demand', 'on demand', '', '') : ''}</span>
+          <span class="config-toggle-label">On Demand ${settingHelpMark('agent-configuration', 'anatomy-of-an-agent', 'On Demand', `When on, this agent is never started at boot. It is never kicked by the governor or by event (CEL) triggers either. It only runs when something summons it explicitly. Turn it OFF to make the agent run on its cadence like a normal agent. A cadence says how often the agent's turn is due. Note: an agent also needs a cadence entry in the ACTIVE governor mode before it will actually be kicked. On-demand agents are also excluded from review fan-out, so a reviewer left on-demand cannot be dispatched.`)}${g.onDemand === true ? ' ' + statusBadgeHTML('on_demand', 'on demand', '', '') : ''}</span>
         </div>
         ${isCreate ? '' : agentContributorFirstControlsHtml(g, agentName)}
         <div class="config-toggle">
@@ -106593,14 +106593,14 @@ function burnAreaChart() {
             <input type="text" id="cfg-stale-timeout" value="${cadenceToHuman(g.staleTimeout || 1200)}" data-change-action="gh35">
           </div>
           <div class="config-field">
-            <label>Restart Strategy ${settingHelpMark('agent-configuration', 'anatomy-of-an-agent', 'Restart Strategy', `immediate: restart right away when stale or crashed. backoff: wait progressively longer between restart attempts (useful for rate-limited agents). none: do not auto-restart — operator must manually intervene.`)}</label>
+            <label>Restart Strategy ${settingHelpMark('agent-configuration', 'anatomy-of-an-agent', 'Restart Strategy', `Immediate: restart right away when stale or crashed. Backoff: wait progressively longer between restart attempts, useful for rate-limited agents. None: do not auto-restart; the operator must intervene manually.`)}</label>
             <select id="cfg-restart-strategy" data-change-action="markDirty" data-arg0="general" data-arg1="restartStrategy" data-arg-types="s,s,v">
               ${RESTART_STRATEGIES.map(s => `<option value="${s}" ${g.restartStrategy === s ? 'selected' : ''}>${s}</option>`).join('')}
             </select>
           </div>
         </div>
         <div class="config-field">
-          <label>Model ${settingHelpMark('agent-configuration', 'anatomy-of-an-agent', 'Model', `Per-agent model override. Precedence: this model if set → otherwise the backend default (a gateway's default_model from Settings → Model Gateways, or the CLI's own default). Pick "(backend default — …)" to clear the per-agent model. A model marked "not allowed by gateway" fails every call with a 403. The governor may downgrade models automatically when budget is tight, unless Model Lock is enabled in Governor Health settings.`)}</label>
+          <label>Model ${settingHelpMark('agent-configuration', 'anatomy-of-an-agent', 'Model', `Per-agent model override. Precedence: this model if set, otherwise the backend default. The backend default is a gateway's default_model from Settings &rarr; Model Gateways, or the CLI's own default. Pick "(backend default — …)" to clear the per-agent model. A model marked "not allowed by gateway" fails every call with a 403. The governor may downgrade models automatically when budget is tight, unless Model Lock is enabled in Governor Health settings.`)}</label>
           ${_agentBackend === 'cline' ? `<input id="cfg-model" type="text" value="${esc(g.model || '')}" placeholder="provider/model (required)" data-change-action="markDirty" data-arg0="general" data-arg1="model" data-arg-types="s,s,v">` : `<select id="cfg-model" title="${esc(MODEL_PRECEDENCE_TITLE)}" data-change-action="markDirty" data-arg0="general" data-arg1="model" data-arg-types="s,s,v">
             ${modelSelectOptionsHtml(_agentBackend, g.model || '', _modelOpts)}
           </select>`}
@@ -106612,20 +106612,20 @@ function burnAreaChart() {
           </select>
         </div>
         <div class="config-field">
-          <label>Jev Mode ${settingHelpMark('agent-configuration', 'jev-typed-decisions-jev_mode', 'Jev Mode', `Give this agent the jev_decide tool: quick yes/no, pick-one and rubric-score judgments answered by Jev, TypeSafe AI's cheap confidence-scored typed-decision model, instead of frontier-model reasoning. Calls go through the hive (the agent never sees the key), count against the token budget and are written to the audit log. Requires JEV_API_KEY or a connected OpenRouter gateway, and per-agent UID isolation (the endpoint identifies callers by socket UID only). Saving a change restarts the agent so the skill and env apply. Leave disabled to install nothing and make no Jev calls.`)}</label>
+          <label>Jev Mode ${settingHelpMark('agent-configuration', 'jev-typed-decisions-jev_mode', 'Jev Mode', `Give this agent the jev_decide tool: quick yes/no, pick-one and rubric-score judgments. They are answered by Jev, TypeSafe AI's cheap confidence-scored typed-decision model, instead of frontier-model reasoning. Calls go through the hive, so the agent never sees the key. Calls count against the token budget and are written to the audit log. Requires JEV_API_KEY or a connected OpenRouter gateway. It also requires per-agent UID isolation: the endpoint identifies callers by socket UID only. Saving a change restarts the agent so the skill and env apply. Leave disabled to install nothing and make no Jev calls.`)}</label>
           <select id="cfg-jev-mode" data-change-action="markDirty" data-arg0="general" data-arg1="jevMode" data-arg-types="s,s,v" ${g.jevReady ? '' : 'disabled'}>
             ${JEV_MODES.map(m => `<option value="${m.value}" ${(g.jevMode || '') === m.value ? 'selected' : ''}>${m.label}</option>`).join('')}
           </select>
           ${g.jevReady ? '' : `<div class="muted-xs mt-2">⚠ No Jev key: set JEV_API_KEY or connect OpenRouter in Settings → Governor → Model Gateways to enable this toggle.</div>`}
         </div>
         <div class="config-field">
-          <label>Explain Mode ${settingHelpMark('agent-configuration', 'explain-mode-debugging-agent-behaviour', 'Explain Mode', `Ask this agent to say WHY it made each tool call, for debugging. Reasoning is emitted on EXPLAIN: lines alongside the work — the agent still acts, it does not narrate instead. Costs extra tokens on every kick, so leave it off unless you are debugging. View the reasoning on its own with "?explain=only" on the agent's full log. "(hive default)" follows the hive-wide Default explain mode in Settings &rarr; Governor &rarr; General (or the HIVE_EXPLAIN_MODE environment variable when that is unset); "off" opts this agent out even when the hive default is on.`)}</label>
+          <label>Explain Mode ${settingHelpMark('agent-configuration', 'explain-mode-debugging-agent-behaviour', 'Explain Mode', `Ask this agent to say WHY it made each tool call, for debugging. Reasoning is emitted on EXPLAIN: lines alongside the work — the agent still acts, it does not narrate instead. Costs extra tokens on every kick, so leave it off unless you are debugging. View the reasoning on its own with "?explain=only" on the agent's full log. "(hive default)" follows the hive-wide Default explain mode in Settings &rarr; Governor &rarr; General. When that is unset, the HIVE_EXPLAIN_MODE environment variable is used instead. "off" opts this agent out even when the hive default is on.`)}</label>
           <select id="cfg-explain-mode" data-change-action="markDirty" data-arg0="general" data-arg1="explainMode" data-arg-types="s,s,v">
             ${EXPLAIN_MODES.map(m => `<option value="${m.value}" ${(g.explainMode || '') === m.value ? 'selected' : ''}>${m.label}</option>`).join('')}
           </select>
         </div>
         <div class="config-field">
-          <label>Repos ${settingHelpMark('agent-configuration', 'anatomy-of-an-agent', 'Repos', `Which repositories this agent serves. Leave EMPTY for the whole hive — that is the default and what every agent did before this setting existed. Naming repos here makes the agent a specialist: it is only handed work on these repos, its kick lists only these repos, and writes to any other repo are refused by the proxy and by the hive-open-pr/hive-merge/hive-open-issue relays. Use it for an agent that is only relevant to one repo — a schema-migration reviewer, an image-build auditor — so it stops costing inference and filing noise on the repos that never wanted it. Comma-separated; a bare name ("console") or an owner/name reference ("laredo/cuga-agent").`)}</label>
+          <label>Repos ${settingHelpMark('agent-configuration', 'anatomy-of-an-agent', 'Repos', `Which repositories this agent serves. Leave EMPTY for the whole hive — that is the default and what every agent did before this setting existed. Naming repos here makes the agent a specialist. It is only handed work on these repos, and its kick lists only these repos. Writes to any other repo are refused by the proxy and by the hive-open-pr/hive-merge/hive-open-issue relays. Use it for an agent that is only relevant to one repo. For example, a schema-migration reviewer or an image-build auditor. It then stops costing inference and filing noise on the repos that never wanted it. Comma-separated; a bare name ("console") or an owner/name reference ("laredo/cuga-agent").`)}</label>
           <input type="text" id="cfg-agent-repos" value="${esc((g.repos || []).join(', '))}" placeholder="(empty = every repo in the hive)" data-change-action="gh39repos">
           <div class="muted-xs mt-2">${(g.repos && g.repos.length) ? `🎯 scoped to ${g.repos.length} repo(s)` : 'hive-wide — serves every repo'}${(g.projectRepos && g.projectRepos.length) ? ` · this hive watches: ${esc(g.projectRepos.join(', '))}` : ''}</div>
         </div>
@@ -107897,7 +107897,7 @@ function burnAreaChart() {
       let inner;
       if (!defaultsOk && sources.length === 0) {
         inner = '<div class="config-field-hint" id="cfg-agent-sandbox-source-error" role="alert" style="color:var(--red)">'
-          + esc(g.sandboxDefaultsProblem) + '. No agent has a complete sandbox block to copy either: set the default image in Settings, Security first, or set the image under Sandbox settings below.</div>';
+          + esc(g.sandboxDefaultsProblem) + '. No agent has a complete sandbox block to copy either. Set the default image in Settings, Security first. Or set the image under Sandbox settings below.</div>';
       } else {
         const opts = (defaultsOk ? '<option value="">agent_sandbox defaults</option>' : '')
           + sources.map(n => '<option value="' + esc(n) + '">Copy from ' + esc(n) + '</option>').join('');
@@ -110749,6 +110749,13 @@ function burnAreaChart() {
       ['issue_released', 'Issue released']
     ];
 
+    // notifications.flow_summary (hivecommons/hive#28750).
+    const FLOW_SUMMARY_MODES = [
+      ['off', 'Off'],
+      ['every_hour', 'Every hour'],
+      ['under_target', 'Only an hour under the merge target']
+    ];
+
     function selectedNotificationEvents() {
       return Array.from(document.querySelectorAll('.notification-event-checkbox:checked')).map(el => el.value);
     }
@@ -110786,6 +110793,10 @@ function burnAreaChart() {
         <div class="config-field">
           <label>Hive notification events ${yamlHint('notifications.events[]')} ${settingHelpMark('notifications', 'configuration', 'Hive notification events', `Select which hive transitions are fanned out through the notify hooks to Discord, Slack, and ntfy.`)}</label>
           <div class="config-grid notification-event-checkboxes">${eventBoxes}</div>
+        </div>
+        <div class="config-field">
+          <label>Hourly flow summary ${yamlHint('notifications.flow_summary')} ${settingHelpMark('notifications', 'configuration', 'Hourly flow summary', `Sends the Flow panel's hourly summary (merges against the target, open work, the limiting stage) through the channels above. Off by default. The summary is always kept under Details on the Flow panel.`)}</label>
+          <select data-ux-tier="intermediate" data-change-action="markDirty" data-arg0="notifications" data-arg1="flowSummary" data-arg-types="s,s,v">${FLOW_SUMMARY_MODES.map(([value, label]) => `<option value="${value}" ${(n.flowSummary || 'off') === value ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select>
         </div>
         ${renderGovNotificationsDiscordBot(n)}
         ${renderGovNotificationsGithubActivity(n)}
@@ -126592,7 +126603,7 @@ function burnAreaChart() {
     // MODEL_PRECEDENCE_TITLE is the Model select's tooltip: which model an
     // agent really sends, in precedence order (#9945 — an operator could not
     // tell that "(from launch command)" meant "no per-agent model").
-    const MODEL_PRECEDENCE_TITLE = 'Which model this agent sends: 1) the per-agent model chosen here, if any; 2) otherwise the backend default — a gateway\'s default_model (Settings → Model Gateways) or, for a CLI backend, the model the CLI itself picks. A model the gateway\'s team is not allowed fails every call with a 403, so prefer the backend default unless you need a specific allowed model.';
+    const MODEL_PRECEDENCE_TITLE = 'Which model this agent sends. 1) The per-agent model chosen here, if any. 2) Otherwise the backend default. That is a gateway\'s default_model (Settings → Model Gateways). For a CLI backend, it is the model the CLI itself picks. A model the gateway\'s team is not allowed fails every call with a 403. Prefer the backend default unless you need a specific allowed model.';
 
     // fullModelLabel shows the complete gateway model id (e.g.
     // rits/zai-org/glm-5-3, not just glm-5-3) with any discovery suffix, so

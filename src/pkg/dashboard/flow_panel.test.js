@@ -366,6 +366,19 @@ test('Your turn says nothing before the hive sent it, and an empty list is a lis
   assert.deepEqual(panel.view(answer({ your_turn: [] })).turn, []);
 });
 
+test('the hourly summaries are in Details, newest first, and the card has no control for sending them (#28750)', () => {
+  const hours = [
+    { start: '2026-12-30T15:00:00Z', line: '15:00 to 16:00 UTC: 14 merged, under the target of 20.' },
+    { start: '2026-12-30T14:00:00Z', line: '14:00 to 15:00 UTC: 22 merged, on target.' },
+  ];
+  const details = panel.view(answer({ hours })).details;
+  const at = details.indexOf('Hour by hour, newest first:');
+  assert.ok(at >= 0, 'a heading before the entries');
+  assert.deepEqual(details.slice(at + 1), hours.map(h => h.line));
+  assert.ok(!panel.view(answer()).details.includes('Hour by hour, newest first:'), 'no heading without entries');
+  assert.doesNotMatch(panel.markup(), /flow_summary|flowSummary|notif/i);
+});
+
 // The menu's Throughput chip and the card read one number (health.moving) and
 // one line, so they cannot disagree; what is open is another fact.
 test('Working is the Throughput chip\u2019s middle number, and never what is open', () => {

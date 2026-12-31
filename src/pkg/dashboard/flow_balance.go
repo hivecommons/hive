@@ -425,6 +425,9 @@ type StageTrackerFlowControl struct {
 	Budget *autobalance.FlowBudget `json:"forge_budget,omitempty"`
 
 	Advice *autobalance.FlowAdvice `json:"advice,omitempty"`
+	// Hours are the hourly summaries of the last day, newest first
+	// (hivecommons/hive#28750).
+	Hours []autobalance.FlowHour `json:"hours,omitempty"`
 
 	// Upgrade is the running build against its target, and whether the panel's
 	// one Request upgrade button may show (hivecommons/hive#28744).
@@ -473,6 +476,9 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 		Upgrading: upgrade != nil && upgrade.State == flowUpgradeStateUpgrading,
 	}
 	r.Times, r.RunnerWait = flowLimitTimes(s, resp, now)
+	if open := flowBoardOpen(resp); open != nil {
+		r.Open = *open
+	}
 	for i, sample := range samples {
 		if sample.Open != nil {
 			out.OpenSeries = append(out.OpenSeries, float64(*sample.Open))
@@ -480,6 +486,7 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 		// The newest sample at least an hour old is the one to compare with.
 		if !sample.At.After(now.Add(-time.Hour)) {
 			r.InWorkHourAgo, r.PersonHourAgo = &samples[i].Moving, sample.Person
+			r.OpenHourAgo = sample.Open
 		}
 	}
 	want := autobalance.FlowTargets{
@@ -503,38 +510,17 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 		card.Request = card.requestUpgrade(out.Say.About, now)
 		out.Upgrade = &card
 	}
+	out.Hours = flowRecordHour(s.flowHistory(), s.deps, r, want, out, flowBudgetUsedUp(status),
+		func(from, to time.Time) int {
+			n := 0
+			for _, e := range s.mergedLedger().Since(from, to) {
+				if e.MergedAt.Before(to) {
+					n++
+				}
+			}
+			return n
+		})
 	return out
-}
-
-// flowForgeBudget reads the forge request budget the hive's own GitHub
-// transport recorded (hivecommons/hive#28747). The panel never calls the
-// forge, so this reads the same accounting /api/gh-rate-limits reports, not
-// the endpoint itself. nil without a GitHub client or before anything was
-// recorded: a forge that reports no budget shows nothing. An adapter on
-// another forge that reports one feeds the same line.
-func flowForgeBudget(deps *Dependencies) *autobalance.FlowBudget {
-	if deps == nil || deps.GHClient == nil {
-		return nil
-	}
-	mode, snapshot := deps.GHClient.APIBudgetMode()
-	return flowBudgetFromSnapshot(mode, snapshot)
-}
-
-// flowBudgetFromSnapshot shapes the GitHub reader's answer as the panel's
-// forge-neutral budget. A reader with nothing recorded yet has no budget to
-// report.
-func flowBudgetFromSnapshot(mode ghpkg.APIBudgetMode, snapshot ghpkg.APIBudgetSnapshot) *autobalance.FlowBudget {
-	if snapshot.Limit <= 0 && snapshot.Remaining <= 0 && snapshot.Reset.IsZero() {
-		return nil
-	}
-	b := &autobalance.FlowBudget{
-		Remaining: snapshot.Remaining, Limit: snapshot.Limit,
-		Critical: mode == ghpkg.APIBudgetCritical,
-	}
-	if !snapshot.Reset.IsZero() {
-		b.ResetAt = &snapshot.Reset
-	}
-	return b
 }
 
 // flowStages counts the board's rows by stage: the rows the health line

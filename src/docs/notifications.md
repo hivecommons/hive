@@ -212,6 +212,23 @@ summarises it; an operator who expects bigger bursts writes a `route:
 operators` hook by hand with a higher `rate_limit_per_minute`. A notice the
 hook limit held back also gets a `rate_limit` row in the notice audit.
 
+### Hourly flow summary
+
+`notifications.flow_summary` sends the [Flow panel's](flow-panel.md#hour-by-hour) hourly entry through the ntfy, Slack and Discord webhook channels above ([#28750](https://github.com/hivecommons/hive/issues/28750)).
+Set it in **Settings → Notifications → Hourly flow summary**, or in `hive.yaml`:
+
+```yaml
+notifications:
+  flow_summary: under_target   # off (the default), every_hour or under_target
+```
+
+- `off`, or no value, sends nothing. The entry is still written and shown under Details on the Flow panel.
+- `every_hour` sends each hour's entry once, at the first reading after the hour ends.
+- `under_target` sends only an hour that merged less than `governor.flow_balance.targets.merges_per_hour_min` in force.
+
+The title is *Hive: the last hour*, sent at low priority.
+Each hour is sent at most once, also across a restart: the hive remembers which hours it wrote in `/data/flow-history.json`.
+
 ### Per-recipient attention budget (opt-in, off by default)
 
 Per-condition reminder limits do not add up to an attention budget: ten
