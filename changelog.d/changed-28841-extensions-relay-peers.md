@@ -1,0 +1,1 @@
+- Settings > Extensions now hydrates from a small relay-peer list instead of the full contributor fleet snapshot, so opening the tab no longer downloads megabytes of work rows and policy to show a short list of connected contributors (#28841).

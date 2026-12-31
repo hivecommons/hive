@@ -25371,6 +25371,49 @@
         }
       }
     },
+    "/api/contribute/relay-peers": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Connected relay peers",
+        "description": "Read-only name + relay-capability projection of the connected fleet that the Settings > Extensions tab hydrates (#28841): one row per connection carrying the contributor's public name (GitHub username, else contributor id) and the relay capabilities declared at handshake, and nothing else. Walks no PR index and builds no work rows, so it stays a few hundred bytes however loaded the fleet is. Carries strictly less than the public fleet snapshot it projects, so it needs no viewer gating.",
+        "responses": {
+          "200": {
+            "description": "Connected relay peers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "peers": {
+                      "type": "array",
+                      "description": "One row per connected relay.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "description": "The relay's public identity: the contributor's GitHub username, or their contributor id when the profile carries no username. Empty when the connection has no profile yet; the caller renders \"peer\" then."
+                          },
+                          "capabilities": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Copy of the handshake-declared relay capabilities (ext-exec/*, run-stage, ...), the same values the fleet rows publish. Absent for a relay that declared none."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/contribute/announcement": {
       "put": {
         "tags": [
