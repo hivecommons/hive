@@ -45,17 +45,17 @@ relay_image_update_newer() {
   [ -n "$latest" ] && [ -n "$running" ] && [ "$latest" != "$running" ]
 }
 
-# relay_image_update_ours <status> <control> : return 0 when <control> is this
-# launcher's drain request for the relay run <status> describes.
+# relay_image_update_ours <status> <control> : return this launcher's drain
+# request for the run <status> describes, or fail if it belongs to anyone else.
 relay_image_update_ours() {
   local status="$1" control="$2"
   command -v jq >/dev/null 2>&1 || return 1
   [ -f "$status" ] && [ -f "$control" ] && [ ! -L "$control" ] || return 1
-  jq -e --slurpfile c "$control" --arg schema "$RELAY_IMAGE_UPDATE_CONTROL_SCHEMA" --arg by "$RELAY_IMAGE_UPDATE_REQUESTED_BY" '
+  jq -ce --slurpfile c "$control" --arg schema "$RELAY_IMAGE_UPDATE_CONTROL_SCHEMA" --arg by "$RELAY_IMAGE_UPDATE_REQUESTED_BY" '
     ($c[0] // {}) as $r
-    | ($r | type) == "object" and $r.schema == $schema and $r.directive == "drain"
-      and $r.requested_by == $by and $r.pid == .pid and $r.started_at == .started_at' \
-    "$status" >/dev/null 2>&1
+    | select(($r | type) == "object" and $r.schema == $schema and $r.directive == "drain"
+      and $r.requested_by == $by and $r.pid == .pid and $r.started_at == .started_at)
+    | $r' "$status" 2>/dev/null
 }
 
 # relay_image_update_request_drain <status> <control> : write a drain request
@@ -70,7 +70,7 @@ relay_image_update_ours() {
 # the umask, and the rename replaces a link at <control> instead of following
 # it (GNU mv -T, BSD/macOS mv -h; with neither, nothing is written).
 relay_image_update_request_drain() {
-  local status="$1" control="$2" request tmp
+  local status="$1" control="$2" request
   command -v jq >/dev/null 2>&1 || return 1
   [ -f "$status" ] || return 1
   if [ -L "$control" ] || [ -d "$control" ]; then return 1; fi
@@ -87,6 +87,11 @@ relay_image_update_request_drain() {
     | {schema: $schema, directive: "drain", pid: .pid, started_at: .started_at, requested_at: $at, requested_by: $by}' \
     "$status" 2>/dev/null)" || return 1
   [ -n "$request" ] || return 1
+  relay_image_update_write_control "$control" "$request"
+}
+
+relay_image_update_write_control() {
+  local control="$1" request="$2" tmp
   tmp="${control}.auto-update.$$.${RANDOM}${RANDOM}.tmp"
   ( umask 077; set -o noclobber; printf '%s\n' "$request" > "$tmp" ) 2>/dev/null || return 1
   if mv -fT "$tmp" "$control" 2>/dev/null || mv -fh "$tmp" "$control" 2>/dev/null; then
@@ -112,7 +117,7 @@ relay_image_update_idle() {
 relay_image_update_once() {
   local runtime="$1" image="$2" container="$3" status="$4" control="$5" marker="$6" checked=""
   [ -e "$marker" ] && return 0
-  if relay_image_update_ours "$status" "$control"; then
+  if relay_image_update_ours "$status" "$control" >/dev/null; then
     RELAY_IMAGE_UPDATE_PENDING=1
   else
     RELAY_IMAGE_UPDATE_PENDING=""
@@ -139,6 +144,13 @@ relay_image_update_once() {
     return 0
   fi
   ( umask 077; : > "$marker" ) 2>/dev/null || return 0
+  # A drain can be withdrawn. Only now is the launcher actually stopping
+  # this run for an update. The display hint is best effort (#29197).
+  local request
+  if request="$(relay_image_update_ours "$status" "$control")" &&
+      request="$(jq -ce '. + {update_restart: true}' <<< "$request" 2>/dev/null)"; then
+    relay_image_update_write_control "$control" "$request" || true
+  fi
   echo "[$(date -u '+%H:%M:%S')] Auto-update: the relay is drained and idle; stopping the container to restart on the new image (#26601)."
   "$runtime" stop "$container" >/dev/null 2>&1 || true
   return 0
