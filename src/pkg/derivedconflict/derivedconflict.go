@@ -219,23 +219,61 @@ func (r *Runner) mirrorDir(repo string) (string, error) {
 }
 
 // plainEnv is the environment for every command that touches PR content: the
-// process environment with every token-shaped variable stripped, plus the
+// process environment with every credential-shaped variable stripped, plus the
 // hardened git pairs of the push-branch relay with NO credential
 // (github.PushBranchGitEnv with an empty token). The resolver script also
 // unsets the GitHub tokens it knows; stripping them here covers the rest
-// (job-scoped runner credentials, any future *TOKEN*) before the script ever
-// runs.
+// (job-scoped runner credentials, any future *TOKEN* or *SECRET*) before the
+// script ever runs. The strip matches the NAME, not the value, and is
+// deliberately broad: a build-cache access key (CACHEPROG_S3_ACCESS_KEY_SECRET)
+// is as much a credential as a token, and the resolver step holds none by
+// contract, so a false positive only removes something the script must not
+// have anyway.
 func plainEnv(dir, remote string) []string {
 	filtered := make([]string, 0, len(os.Environ()))
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
 		up := strings.ToUpper(name)
-		if strings.Contains(up, "TOKEN") || strings.HasPrefix(up, "GH_") || strings.HasPrefix(up, "GITHUB_") {
+		if credentialShapedEnvName(up) {
 			continue
 		}
 		filtered = append(filtered, kv)
 	}
 	return append(filtered, github.PushBranchGitEnv(dir, remote, "")...)
+}
+
+// credentialShapedEnvName reports whether an upper-cased variable NAME looks
+// like a credential: it carries TOKEN, SECRET, PASSWORD, PASSWD, CREDENTIAL or
+// AUTHORIZATION, or sits under the GH_/GITHUB_ namespaces (which hold the
+// runner's job token even when the name says otherwise).
+func credentialShapedEnvName(up string) bool {
+	for _, marker := range []string{"TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "AUTHORIZATION"} {
+		if strings.Contains(up, marker) {
+			return true
+		}
+	}
+	return strings.HasPrefix(up, "GH_") || strings.HasPrefix(up, "GITHUB_")
+}
+
+// mergeIdentEnv is the git identity for the merge the resolver script starts
+// and for the commit the caller makes of it: the request's committer when
+// fully set, else a neutral default. It is an author name, never a
+// credential, so it may ride along with plainEnv; without it git cannot
+// merge or commit under that config-free environment.
+func mergeIdentEnv(req Request) []string {
+	name, email := req.Committer.Name, req.Committer.Email
+	if name == "" {
+		name = "derived-conflict"
+	}
+	if email == "" {
+		email = "dc@hive"
+	}
+	return []string{
+		"GIT_AUTHOR_NAME=" + name,
+		"GIT_AUTHOR_EMAIL=" + email,
+		"GIT_COMMITTER_NAME=" + name,
+		"GIT_COMMITTER_EMAIL=" + email,
+	}
 }
 
 // credEnv is the credentialed environment for the fetch and the push in dir.
@@ -344,8 +382,15 @@ func (r *Runner) Attempt(ctx context.Context, req Request) Outcome {
 		return decline("the base branch carries no derived-conflict resolver at " + r.scriptPath())
 	}
 
-	// The resolver step: base-branch code, PR data, no credential.
-	out, code, err = r.run(ctx, prDir, plainEnv(prDir, req.Remote), "bash", script, baseTip, trustedDir)
+	// The resolver step: base-branch code, PR data, no credential. The merge
+	// the script starts needs a git identity to get as far as recording its
+	// conflicts: plainEnv turns system and global config off, and `git merge
+	// --no-commit` fails with "Committer identity unknown" before any conflict
+	// reaches the index — every attempt would decline on an empty unmerged
+	// list. mergeIdentEnv supplies the request's committer (a neutral default
+	// when unset); it is an author name, not a credential, and the script
+	// leaves the commit itself to the caller.
+	out, code, err = r.run(ctx, prDir, append(plainEnv(prDir, req.Remote), mergeIdentEnv(req)...), "bash", script, baseTip, trustedDir)
 	if err != nil {
 		return fail(fmt.Sprintf("resolver could not run: %v", err))
 	}
@@ -372,16 +417,7 @@ func (r *Runner) Attempt(ctx context.Context, req Request) Outcome {
 			"with a deterministic resolution step were touched (hivecommons/hive#28957).",
 			req.BaseRef, req.HeadRef, req.Number)
 	}
-	ident := []string{
-		"GIT_AUTHOR_NAME=" + req.Committer.Name,
-		"GIT_AUTHOR_EMAIL=" + req.Committer.Email,
-		"GIT_COMMITTER_NAME=" + req.Committer.Name,
-		"GIT_COMMITTER_EMAIL=" + req.Committer.Email,
-	}
-	if req.Committer.Name == "" || req.Committer.Email == "" {
-		ident = nil
-	}
-	if _, code, err := r.git(ctx, prDir, append(plainEnv(prDir, req.Remote), ident...), "commit", "-s", "-m", message); err != nil || code != 0 {
+	if _, code, err := r.git(ctx, prDir, append(plainEnv(prDir, req.Remote), mergeIdentEnv(req)...), "commit", "-s", "-m", message); err != nil || code != 0 {
 		return fail(fmt.Sprintf("committing the resolved merge: %v (exit %d)", err, code))
 	}
 	out, code, err = r.git(ctx, prDir, plainEnv(prDir, req.Remote), "rev-parse", "HEAD")
