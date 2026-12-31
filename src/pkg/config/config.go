@@ -449,6 +449,12 @@ type WorkflowConfig struct {
 	// first. nil means true; false makes the stage engine re-add a removed
 	// label on its next pass. Applied live.
 	StickyLabelRemoval *bool `yaml:"sticky_label_removal,omitempty" json:"sticky_label_removal,omitempty"`
+	// UnboundPath keeps unbound repositories on the nil-profile path
+	// (beside the workflow engine) while true (the default,
+	// hivecommons/hive#28655). Setting it to false resolves unbound
+	// repositories to the built-in bundle so they run through the same
+	// workflow path as bound repositories.
+	UnboundPath *bool `yaml:"unbound_path,omitempty" json:"unbound_path,omitempty"`
 	// Marketplace configures the spoke's view of the hub workflow catalogue
 	// (hivecommons/hive#17620 phase 7).
 	Marketplace MarketplaceConfig `yaml:"marketplace,omitempty" json:"marketplace,omitempty"`
@@ -469,6 +475,11 @@ func (c WorkflowConfig) LabelGCEnabled() bool {
 // (default true).
 func (c WorkflowConfig) StickyLabelRemovalEnabled() bool {
 	return c.StickyLabelRemoval == nil || *c.StickyLabelRemoval
+}
+
+// UnboundPathEnabled is the effective workflow.unbound_path (default true).
+func (c WorkflowConfig) UnboundPathEnabled() bool {
+	return c.UnboundPath == nil || *c.UnboundPath
 }
 
 // BaseAgentName returns the declared/base agent name for name. For ordinary

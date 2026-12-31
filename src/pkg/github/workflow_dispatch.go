@@ -73,7 +73,7 @@ func (c *Client) WorkflowModelFor(repo string) *workflowmodel.Profile {
 	}
 	owner, name := c.splitRepo(repo)
 	p := c.stageWorkflowFor(owner, name)
-	if p == nil || p.Name == hiveDefaultWorkflowName {
+	if p == nil || p.BuiltIn {
 		return nil
 	}
 	return p

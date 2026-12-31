@@ -19,7 +19,9 @@
       if (!w || !w.repos) return null;
       const wf = w.repos[String(repo || '')];
       if (!wf || wf.error || !Array.isArray(wf.columns) || !wf.columns.length) return null;
-      if (w.default && wf.name === w.default.name && wf.version === w.default.version) return null;
+      const def = w.default;
+      if (def && (!wf.replies || !Object.keys(wf.replies).length) && (!wf.dispatch || !Object.keys(wf.dispatch).length) && Array.isArray(def.columns) && wf.columns.length === def.columns.length && wf.columns.every((c, i) => { const d = def.columns[i]; if (!d || c.id !== d.id || c.label !== d.label || !!c.terminal !== !!d.terminal) return false; const cn = Array.isArray(c.numbers) ? c.numbers : [], dn = Array.isArray(d.numbers) ? d.numbers : []; return cn.length === dn.length && cn.every((n, j) => n === dn[j]); })) return null;
+      if (def && wf.name === def.name && wf.version === def.version) return null;
       return wf;
     }
 
