@@ -15,7 +15,7 @@ func TestTunnelEgressPolicyRedTeamSpellingsOfADeniedAddress(t *testing.T) {
 		wantList      string // "" = allowed
 	}{
 		{"mapped resolved address hits an IPv4 deny CIDR", nil, []string{"203.0.113.0/24"}, "innocent.example:443", "[::ffff:203.0.113.7]:443", TunnelEgressPolicyDenylist},
-		{"mapped hex resolved address hits an IPv4 deny CIDR", nil, []string{"203.0.113.0/24"}, "innocent.example:443", "[::ffff:cb00:7]:443", TunnelEgressPolicyDenylist},
+		{"mapped hex resolved address hits an IPv4 deny CIDR", nil, []string{"203.0.113.0/24"}, "innocent.example:443", "[::ffff:cb00:7107]:443", TunnelEgressPolicyDenylist},
 		{"mapped literal host hits an IPv4 deny IP", nil, []string{"198.51.100.9"}, "[::ffff:198.51.100.9]:443", "", TunnelEgressPolicyDenylist},
 		{"mapped resolved address is allowed by an IPv4 allow CIDR", []string{"203.0.113.0/24"}, nil, "cdn.example:443", "[::ffff:203.0.113.7]:443", ""},
 		{"mapped address outside the allow CIDR is refused", []string{"203.0.113.0/24"}, nil, "cdn.example:443", "[::ffff:198.51.100.1]:443", TunnelEgressPolicyNotAllowlisted},
