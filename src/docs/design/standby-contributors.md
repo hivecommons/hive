@@ -145,7 +145,7 @@ capability token.
 - New server token `standby_v1` appended to `serverCapabilities()`
   (`src/pkg/dashboard/contribute_protocol.go:85`), advertised on `auth_ok`.
 - New relay token `standby_v1` appended to `RELAY_CAPABILITIES`
-  (`bin/contributor-relay.js:2476`), declared inside `capabilities`.
+  (`bin/contributor-relay.js:2482`), declared inside `capabilities`.
 - `contributorProtocolVersion` (`src/pkg/dashboard/contribute_protocol.go:16`)
   is **not** bumped. The precedent is `token_refresh_failed`: a new message type
   introduced behind a capability token left the version at 1.2, because the

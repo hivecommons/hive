@@ -11074,7 +11074,11 @@ function spawnParallelFix(msg, hub) {
   const { bin, args } = built;
   console.log(`fix-pr ${fixPRLabel(msg)}: spawning a parallel fix session (${parallelFixes.size + 1}/${FIX_PR_MAX_PARALLEL}); the primary task keeps running`);
   const output = createBoundedOutputCapture(HEADLESS_MAX_OUTPUT_BYTES);
-  const entry = { task: msg, hub, child: null, mode: 'spawn', startedAt: Date.now() };
+  // workspace is where this session's prompt told its agent to work
+  // (resolveTaskPrompt baked activeWorkspaceDir into it above): the checkout
+  // retirement keeps that checkout through the session (#29083), and a park
+  // can move activeWorkspaceDir before the session finishes.
+  const entry = { task: msg, hub, child: null, mode: 'spawn', startedAt: Date.now(), workspace: activeWorkspaceDir };
   parallelFixes.set(msg.task_id, entry);
   writeRelayStatus();
   // The hub takes a fix back when it hears no task_progress for one lease
@@ -16517,7 +16521,11 @@ function preserveTaskLeftovers(task, reason, workspace = activeWorkspaceDir) {
 //     worktree of a repository elsewhere), and it has no initialized
 //     submodules (.git/modules) — those are repositories of their own whose
 //     unpushed work the checks below cannot see;
-//   - a clean tree (`git status --porcelain --untracked-files=all` empty);
+//   - a clean tree (`git status --porcelain --untracked-files=all` empty) and
+//     no ignored file (`git status --porcelain --ignored` empty) — an ignored
+//     file is invisible to the first read and is on no remote: build state or
+//     local config, the checkout that has any keeps it, or "byte-for-byte
+//     re-creatable from the remotes" below would not be true;
 //   - no stash — preserveTaskLeftovers puts uncommitted work THERE, and a
 //     stash is by definition work nobody pushed;
 //   - no commit on any local ref that no remote-tracking ref contains
@@ -16526,9 +16534,12 @@ function preserveTaskLeftovers(task, reason, workspace = activeWorkspaceDir) {
 //   - no linked worktree (`git worktree list` shows only the main one): a
 //     worktree has its own tree, and its uncommitted files are invisible to
 //     the status check above;
-//   - not the checkout of the task leaving (or of the current task, or of a
-//     parked one) — the persistent checkout the next task on the same repo is
-//     told to reuse survives its own task's exit.
+//   - not the checkout of the task leaving (or of the current task, of a
+//     parked one, or of a live parallel fix session) — the persistent
+//     checkout the next task on the same repo is told to reuse survives its
+//     own task's exit, and a fix child that is still running works one of
+//     these shared checkouts too (spawnParallelFix), so none of the primary's
+//     exit paths may pull a tree out from under it.
 //
 // Everything else stays. A checkout that fails any check is kept, and so is
 // one whose git call fails (a held index lock, a missing binary): the sweep is
@@ -16540,9 +16551,36 @@ function preserveTaskLeftovers(task, reason, workspace = activeWorkspaceDir) {
 // leftovers are preserved: that is the one moment the trees are quiescent and
 // the relay is between tasks. `task` is the exiting task (the caller's
 // opts.task, or currentTask), so its own checkout is kept.
+//
+// The sweep is ASYNC: its git reads (up to five per checkout) and the chmod of
+// a read-only tree can run for minutes on a workspace of hundreds of
+// checkouts, and a synchronous sweep would hold the relay's event loop for
+// all of it — no heartbeat answers, no pause/drain/stop, and the task's
+// terminal report held back minutes after the task ended, the same stall a
+// review clone caused before gitAsync (hivecommons/hive#28572). The price of
+// answering while it runs is that the hub can hand the relay new work
+// mid-sweep, so the keep set is REBUILT immediately before each removal, in
+// the same synchronous step as the removal itself: a checkout a task took
+// back while the sweep's git reads were in flight is spared however long they
+// took. Sweeps serialize on retireSweepTail, so one exit's sweep sees an
+// earlier one's decisions instead of racing it.
+let retireSweepTail = Promise.resolve();
+
 function retirePushedCheckouts(task, reason) {
-  if (!RETIRE_CHECKOUTS_ON_EXIT) return;
-  if (!TASK_CHECKOUT_ROOT) return;
+  if (!RETIRE_CHECKOUTS_ON_EXIT) return retireSweepTail;
+  if (!TASK_CHECKOUT_ROOT) return retireSweepTail;
+  const sweep = retireSweepTail.then(() => retirePushedCheckoutsSweep(task, reason));
+  // The tail itself never rejects: retirePushedCheckoutsSweep catches its own
+  // failures, so one bad sweep cannot wedge every later one behind it.
+  retireSweepTail = sweep.then(() => {}, () => {});
+  return sweep;
+}
+
+// checkoutsInUse lists the workspace checkouts a task the relay still holds
+// may work in: the task leaving, the current task, every parked task and every
+// live parallel fix session. A paused fix session stays in parallelFixes
+// until it finishes, so it is covered by the same loop.
+function checkoutsInUse(task) {
   const keep = new Set();
   const keepCheckoutOf = (t, workspace) => {
     const dir = taskCheckoutDir(taskWorkRepo(t), workspace);
@@ -16551,39 +16589,56 @@ function retirePushedCheckouts(task, reason) {
   if (task) keepCheckoutOf(task, activeWorkspaceDir);
   if (currentTask) keepCheckoutOf(currentTask, activeWorkspaceDir);
   for (const record of parkedTasks.values()) keepCheckoutOf(record.task, record.workspace);
-  let owners;
+  // entry.workspace is where the fix's prompt told its agent the checkout is
+  // (spawnParallelFix records it at spawn time, because a park can move
+  // activeWorkspaceDir while the session runs).
+  for (const entry of parallelFixes.values()) keepCheckoutOf(entry.task, entry.workspace || activeWorkspaceDir);
+  return keep;
+}
+
+async function retirePushedCheckoutsSweep(task, reason) {
   try {
-    owners = fs.readdirSync(TASK_CHECKOUT_ROOT, { withFileTypes: true });
-  } catch (_) {
-    return; // No workspace yet, or unreadable: nothing to retire.
-  }
-  for (const ownerEntry of owners) {
-    const owner = ownerEntry.name;
-    if (owner.startsWith('.')) continue;
-    if (!ownerEntry.isDirectory() || ownerEntry.isSymbolicLink()) continue;
-    let repos;
+    const keep = checkoutsInUse(task);
+    let owners;
     try {
-      repos = fs.readdirSync(path.join(TASK_CHECKOUT_ROOT, owner), { withFileTypes: true });
+      owners = fs.readdirSync(TASK_CHECKOUT_ROOT, { withFileTypes: true });
     } catch (_) {
-      continue;
+      return; // No workspace yet, or unreadable: nothing to retire.
     }
-    for (const repoEntry of repos) {
-      const repo = repoEntry.name;
-      if (repo.startsWith('.')) continue;
-      if (!repoEntry.isDirectory() || repoEntry.isSymbolicLink()) continue;
-      if (!TASK_REPO_SHAPE.test(`${owner}/${repo}`)) continue;
-      const dir = path.join(TASK_CHECKOUT_ROOT, owner, repo);
-      if (keep.has(dir)) continue;
-      if (!checkoutHoldsNothingUnpushed(dir)) continue;
-      removeCheckoutTree(dir, `${owner}/${repo}`, reason);
+    for (const ownerEntry of owners) {
+      const owner = ownerEntry.name;
+      if (owner.startsWith('.')) continue;
+      if (!ownerEntry.isDirectory() || ownerEntry.isSymbolicLink()) continue;
+      let repos;
+      try {
+        repos = fs.readdirSync(path.join(TASK_CHECKOUT_ROOT, owner), { withFileTypes: true });
+      } catch (_) {
+        continue;
+      }
+      for (const repoEntry of repos) {
+        const repo = repoEntry.name;
+        if (repo.startsWith('.')) continue;
+        if (!repoEntry.isDirectory() || repoEntry.isSymbolicLink()) continue;
+        if (!TASK_REPO_SHAPE.test(`${owner}/${repo}`)) continue;
+        const dir = path.join(TASK_CHECKOUT_ROOT, owner, repo);
+        if (keep.has(dir)) continue;
+        if (!(await checkoutHoldsNothingUnpushed(dir))) continue;
+        // The git reads above ran while the relay kept answering, so a task
+        // may have taken this checkout back in between: the keep set is
+        // rebuilt here, in the same synchronous step as the removal.
+        if (checkoutsInUse(task).has(dir)) continue;
+        await removeCheckoutTree(dir, `${owner}/${repo}`, reason, () => checkoutsInUse(task).has(dir));
+      }
     }
+  } catch (e) {
+    console.error(`Checkout retirement failed: ${e.message} — nothing else removed`);
   }
 }
 
 // checkoutHoldsNothingUnpushed is the safety half of retirePushedCheckouts:
 // true only when every check in the rule above passes. Any doubt — a git that
 // fails, a shape that is not exactly a full checkout — answers false.
-function checkoutHoldsNothingUnpushed(dir) {
+async function checkoutHoldsNothingUnpushed(dir) {
   try {
     const gitDir = fs.statSync(path.join(dir, '.git'), { throwIfNoEntry: false });
     if (!gitDir || !gitDir.isDirectory()) return false;
@@ -16594,10 +16649,11 @@ function checkoutHoldsNothingUnpushed(dir) {
     return false;
   }
   try {
-    if (runCheckoutGit(dir, ['status', '--porcelain', '--untracked-files=all']).trim() !== '') return false;
-    if (runCheckoutGit(dir, ['stash', 'list']).trim() !== '') return false;
-    if (runCheckoutGit(dir, ['rev-list', '--all', '--not', '--remotes', '--count']).trim() !== '0') return false;
-    const worktrees = runCheckoutGit(dir, ['worktree', 'list', '--porcelain'])
+    if ((await runCheckoutGit(dir, ['status', '--porcelain', '--untracked-files=all'])).trim() !== '') return false;
+    if ((await runCheckoutGit(dir, ['status', '--porcelain', '--ignored'])).trim() !== '') return false;
+    if ((await runCheckoutGit(dir, ['stash', 'list'])).trim() !== '') return false;
+    if ((await runCheckoutGit(dir, ['rev-list', '--all', '--not', '--remotes', '--count'])).trim() !== '0') return false;
+    const worktrees = (await runCheckoutGit(dir, ['worktree', 'list', '--porcelain']))
       .split('\n').filter(line => line.startsWith('worktree '));
     if (worktrees.length !== 1) return false;
     return true;
@@ -16609,29 +16665,40 @@ function checkoutHoldsNothingUnpushed(dir) {
 }
 
 // runCheckoutGit runs one git read in a checkout, with the agent's environment
-// (no relay-only secrets, #25110) and a timeout, like preserveTaskLeftovers.
+// (no relay-only secrets, #25110) and a timeout, like preserveTaskLeftovers —
+// but through gitAsync (execFile, not execFileSync): the checkout it reads is
+// nobody's at that moment, so the relay keeps answering the hub while the
+// retirement's reads run, the same trade gitAsync made for review clones
+// (hivecommons/hive#28572).
 function runCheckoutGit(dir, args) {
-  return execFileSync('git', ['-C', dir, ...args], {
-    encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], env: agentChildEnv(),
-  });
+  return gitAsync(['-C', dir, ...args], { env: agentChildEnv(), timeout: 15000 });
 }
 
 // removeCheckoutTree removes a retired checkout, tolerating the read-only
 // directories a Go module cache or an agent's chmod can leave behind. A
-// leftover is logged and never fatal.
-function removeCheckoutTree(dir, label, reason) {
+// leftover is logged and never fatal. `claimed` is checked again after the
+// chmod, which yields to the event loop: a checkout a task took back while
+// its read-only tree was being cleared is kept.
+async function removeCheckoutTree(dir, label, reason, claimed = () => false) {
+  const remove = () => fs.rmSync(dir, { recursive: true, force: true });
   try {
-    fs.rmSync(dir, { recursive: true, force: true });
+    remove();
   } catch (e) {
     try {
-      execFileSync('chmod', ['-R', 'u+rwX', '--', dir], { encoding: 'utf8', timeout: 120000, stdio: ['ignore', 'pipe', 'pipe'] });
-      fs.rmSync(dir, { recursive: true, force: true });
+      await new Promise((resolve, reject) => {
+        execFile('chmod', ['-R', 'u+rwX', '--', dir], { encoding: 'utf8', timeout: 120000 }, err => (err ? reject(err) : resolve()));
+      });
+      if (claimed()) {
+        console.log(`Kept the ${label} checkout at ${dir}: a task took it back while its read-only tree was being cleared`);
+        return;
+      }
+      remove();
     } catch (e2) {
       console.error(`Could not remove the ${label} checkout at ${dir}: ${e2.message}`);
       return;
     }
   }
-  console.log(`Removed the ${label} checkout at ${dir} after ${reason}: it held nothing that was not pushed (clean tree, no stash, every commit on a remote) — a later task on ${label} re-clones it.`);
+  console.log(`Removed the ${label} checkout at ${dir} after ${reason}: it held nothing that was not pushed (clean tree, no ignored file, no stash, every commit on a remote) — a later task on ${label} re-clones it.`);
 }
 
 // stopAgentForTaskExit ends the AGENT, not just the bookkeeping, when a task
@@ -16695,6 +16762,8 @@ function stopAgentForTaskExit(opts) {
     // preserved, and the trees are quiescent — the moment a checkout that
     // holds nothing unpushed can be retired (#29083). Nested exits (an exit
     // path that itself calls stopAgentForTaskExit) sweep once, at the end.
+    // Not awaited: the sweep is async by design (see retirePushedCheckouts),
+    // so the caller's terminal report leaves before its git reads run.
     if (taskExitDepth === 0 && RETIRE_CHECKOUTS_ON_EXIT) {
       retirePushedCheckouts((opts && opts.task) || currentTask, (opts && opts.reason) || 'a task exit');
     }
@@ -21406,6 +21475,9 @@ if (CHECK_ADMISSION) {
     // Checkout retirement (hivecommons/hive#29083 step 3).
     retirePushedCheckouts,
     checkoutHoldsNothingUnpushed,
+    // The sweep stopAgentForTaskExit started runs async; a test awaits this
+    // before asserting on what it removed or kept.
+    getRetireSweepDone: () => retireSweepTail,
     RETIRE_CHECKOUTS_ON_EXIT,
     CLI_GONE_CONFIRMATIONS,
     PANE_STALL_TIMEOUT_MS,

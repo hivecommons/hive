@@ -231,7 +231,14 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
     // relay keeps answering while it clones, hivecommons/hive#28572); they get
     // the same gitReplies answers the sync fake always gave, answered at once
     // (a fast clone) so a deferred execFileResult still models the agent run.
+    // An Error-typed gitStatus fails them too — the same contract the sync
+    // fake gives the leftover sweep (#7790) and the retirement (#29083): a
+    // missing binary or a held index lock.
     if (bin === 'git' && callback) {
+      if (gitStatus instanceof Error) {
+        callback(gitStatus, '', '');
+        return child;
+      }
       let answer = null;
       if (typeof gitReplies === 'function') answer = gitReplies(args);
       if (answer !== null && answer !== undefined) {
@@ -2327,7 +2334,10 @@ test('#7790 a git failure during the sweep is logged and the exit sequence conti
 // safe to delete is the point of these tests: only a checkout that provably
 // holds nothing that is not on a remote already goes, and only when
 // HIVE_RELAY_RETIRE_CHECKOUTS=1 opted in. git is stubbed, so what is pinned
-// is WHICH directories are removed and WHICH git reads gate the removal.
+// is WHICH directories are removed and WHICH git reads gate the removal. The
+// sweep runs async (off the exit path, like the review clones of #28572), so
+// every test that starts it through stopAgentForTaskExit awaits
+// getRetireSweepDone() before asserting on the disk.
 // ---------------------------------------------------------------------------
 
 // A second, unrelated checkout next to the task's own, plus whatever extra
@@ -2350,7 +2360,7 @@ const FULLY_PUSHED_GIT = (dir) => (args) => {
   return null;
 };
 
-test('#29083 a task exit retires a fully-pushed checkout that is not the task\'s', () => {
+test('#29083 a task exit retires a fully-pushed checkout that is not the task\'s', async () => {
   const { ws, checkout, other } = workspaceWithSecondCheckout();
   const relay = loadRelay({
     backend: 'claude',
@@ -2361,14 +2371,20 @@ test('#29083 a task exit retires a fully-pushed checkout that is not the task\'s
   try {
     relay.setCurrentTask({ task_id: 't-29083', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 7, title: 'retire' });
     relay.stopAgentForTaskExit({ reason: 'test task exit' });
+    await relay.getRetireSweepDone();
     assert.ok(!fs.existsSync(other), 'the fully-pushed checkout of another repo must be retired');
     assert.ok(fs.existsSync(checkout), 'the exiting task\'s own checkout must stay: the next task on that repo is told to reuse it');
-    assert.ok(relay.__execFileSyncCalls.some(c => c.bin === 'git' && c.args[2] === 'rev-list'),
+    // The retirement's reads run off the event loop (execFile, not
+    // execFileSync): a workspace of hundreds of checkouts must not stall the
+    // relay's heartbeat and the task's terminal report behind them.
+    assert.ok(relay.__execFileCalls.some(c => c.bin === 'git' && c.args[2] === 'rev-list'),
       'the retirement must prove nothing is unpushed before removing anything');
+    assert.ok(!relay.__execFileSyncCalls.some(c => c.bin === 'git' && c.args[1] === other),
+      'no retirement read may block the event loop; got ' + JSON.stringify(relay.__execFileSyncCalls.filter(c => c.bin === 'git').map(c => c.args)));
   } finally { console.log = log; teardown(relay); fs.rmSync(ws, { recursive: true, force: true }); }
 });
 
-test('#29083 nothing is retired without HIVE_RELAY_RETIRE_CHECKOUTS, or without HIVE_WORKSPACE_DIR', () => {
+test('#29083 nothing is retired without HIVE_RELAY_RETIRE_CHECKOUTS, or without HIVE_WORKSPACE_DIR', async () => {
   for (const tc of [
     { name: 'setting off', env: ws => ({ HIVE_WORKSPACE_DIR: ws }) },
     { name: 'no workspace dir (local mode)', env: () => ({ HIVE_WORKSPACE_DIR: '', HIVE_RELAY_RETIRE_CHECKOUTS: '1' }) },
@@ -2377,25 +2393,33 @@ test('#29083 nothing is retired without HIVE_RELAY_RETIRE_CHECKOUTS, or without 
     const relay = loadRelay({ backend: 'claude', env: tc.env(ws), gitReplies: FULLY_PUSHED_GIT(other) });
     const log = console.log; console.log = () => {};
     try {
-      const before = relay.__commands.length;
       relay.stopAgentForTaskExit({ reason: 'test task exit', task: { task_id: 't', repo: 'foo/bar', number: 1 } });
+      await relay.getRetireSweepDone();
       assert.ok(fs.existsSync(other), `[${tc.name}] the checkout must stay`);
       assert.ok(fs.existsSync(checkout), `[${tc.name}] the task's checkout must stay`);
-      const after = relay.__commands.slice(before);
-      assert.ok(!after.some(c => c.startsWith(`git -C ${other}`)), `[${tc.name}] no git may run in the other checkout; got ${JSON.stringify(after)}`);
+      assert.ok(!relay.__commands.some(c => c.startsWith(`git -C ${other}`)), `[${tc.name}] no sync git may run in the other checkout; got ${JSON.stringify(relay.__commands)}`);
+      assert.ok(!relay.__execFileCalls.some(c => c.bin === 'git' && c.args[1] === other), `[${tc.name}] no async git may run in the other checkout`);
     } finally { console.log = log; teardown(relay); fs.rmSync(ws, { recursive: true, force: true }); }
   }
 });
 
-test('#29083 a checkout that may hold unpushed work is kept', () => {
+test('#29083 a checkout that may hold unpushed work is kept', async () => {
   // Every way the rule's checks can refuse, each of which must keep the
-  // checkout: a dirty tree, a stash (where preserveTaskLeftovers puts
-  // uncommitted work), a commit no remote has, a git that fails, a linked
-  // worktree (its tree is invisible to the status read), a `.git` FILE (the
-  // checkout IS a worktree of a repository elsewhere), and initialized
-  // submodules (repositories of their own).
+  // checkout: a dirty tree, an ignored file (invisible to the clean-tree read
+  // and on no remote), a stash (where preserveTaskLeftovers puts uncommitted
+  // work), a commit no remote has, a git that fails, a linked worktree (its
+  // tree is invisible to the status read), a `.git` FILE (the checkout IS a
+  // worktree of a repository elsewhere), and initialized submodules
+  // (repositories of their own).
   const cases = [
-    { name: 'dirty tree', gitStatus: DIRTY_TREE },
+    { name: 'dirty tree', git: () => (args) => {
+        if (args[2] === 'status') return DIRTY_TREE;
+        return FULLY_PUSHED_GIT(null)(args);
+      } },
+    { name: 'an ignored file', git: () => (args) => {
+        if (args.includes('--ignored')) return '!! node_modules/\n';
+        return FULLY_PUSHED_GIT(null)(args);
+      } },
     { name: 'a stash', git: () => (args) => {
         if (args[2] === 'stash' && args[3] === 'list') return 'stash@{0}: hive leftover t-1 (foo/bar#7, revoke)\n';
         return FULLY_PUSHED_GIT(null)(args);
@@ -2427,6 +2451,7 @@ test('#29083 a checkout that may hold unpushed work is kept', () => {
     const log = console.log; const err = console.error; console.log = () => {}; console.error = () => {};
     try {
       relay.stopAgentForTaskExit({ reason: 'test task exit', task: { task_id: 't', repo: 'foo/bar', number: 1 } });
+      await relay.getRetireSweepDone();
       assert.ok(fs.existsSync(other), `[${tc.name}] the checkout must stay`);
     } finally {
       console.log = log; console.error = err; teardown(relay); fs.rmSync(ws, { recursive: true, force: true });
@@ -2434,7 +2459,39 @@ test('#29083 a checkout that may hold unpushed work is kept', () => {
   }
 });
 
-test('#29083 hidden entries and non-repository directories under the workspace are not touched', () => {
+test('#29083 a live parallel fix session keeps its checkout through a primary-task exit', async () => {
+  // spawnParallelFix runs a live fix child whose prompt works the same shared
+  // top-level checkout, and none of the primary's exit paths stops or waits
+  // for it — exactly when that checkout is cleanest and most fully pushed,
+  // right after the fix pushed its branch. The keep set must spare it, while
+  // an unrelated fully-pushed checkout still goes. A paused session stays in
+  // parallelFixes until it finishes, so it is covered by the same map.
+  const { ws, checkout, other } = workspaceWithSecondCheckout();
+  const third = path.join(ws, 'third', 'repo');
+  fs.mkdirSync(path.join(third, '.git'), { recursive: true });
+  const relay = loadRelay({
+    backend: 'claude',
+    env: { HIVE_WORKSPACE_DIR: ws, HIVE_RELAY_RETIRE_CHECKOUTS: '1' },
+    gitReplies: FULLY_PUSHED_GIT(third),
+  });
+  const log = console.log; console.log = () => {};
+  try {
+    relay.setCurrentTask({ task_id: 't-29083-fix', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 7, title: 'retire' });
+    relay.parallelFixes.set('fx-29083', {
+      task: { task_id: 'fx-29083', task_gen: 1, kind: 'fix-pr', repo: 'other/repo', number: 9, title: 'fix' },
+      hub: null, child: { pid: 5555, killed: false, kill() { this.killed = true; } }, mode: 'spawn', startedAt: Date.now(),
+    });
+    relay.stopAgentForTaskExit({ reason: 'test task exit' });
+    await relay.getRetireSweepDone();
+    assert.ok(fs.existsSync(other), 'the running fix session\'s checkout must stay: the session is live through the primary\'s exit');
+    assert.ok(!relay.__execFileCalls.some(c => c.bin === 'git' && c.args[1] === other),
+      'the fix session\'s checkout must be kept by the rule, not by a failed check');
+    assert.ok(!fs.existsSync(third), 'an unrelated fully-pushed checkout is still retired');
+    assert.ok(fs.existsSync(checkout), 'the exiting task\'s own checkout must stay');
+  } finally { console.log = log; teardown(relay); fs.rmSync(ws, { recursive: true, force: true }); }
+});
+
+test('#29083 hidden entries and non-repository directories under the workspace are not touched', async () => {
   // Parked-task slots and fix worktrees live in hidden top-level entries and
   // hold work by definition; a directory that is not owner/repo shaped is not
   // the relay's to judge.
@@ -2452,7 +2509,7 @@ test('#29083 hidden entries and non-repository directories under the workspace a
   });
   const log = console.log; console.log = () => {};
   try {
-    relay.retirePushedCheckouts({ task_id: 't', repo: 'foo/bar', number: 1 }, 'direct call');
+    await relay.retirePushedCheckouts({ task_id: 't', repo: 'foo/bar', number: 1 }, 'direct call');
     assert.ok(fs.existsSync(path.join(ws, '.hive-slot-1', 'x', 'y', '.git')), 'a hidden entry must never be entered');
     assert.strictEqual(fs.readFileSync(path.join(ws, 'not-a-repo', 'just-files', 'keep.txt'), 'utf8'), 'mine',
       'a directory that is not a checkout must not be removed');

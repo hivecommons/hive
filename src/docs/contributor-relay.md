@@ -1167,16 +1167,16 @@ Two things now hold, from either side of the pane:
 
 ### Retired checkouts hold nothing that is not pushed
 
-The persistent checkout has a cost: nothing ever deleted one, so a relay that serves many repositories — a relay scanner working a whole lane — keeps one checkout per repository it ever touched, and the machine's disk fills with them ([#29083](https://github.com/hivecommons/hive/issues/29083), the same growth that evicted the review fleet). `HIVE_RELAY_RETIRE_CHECKOUTS=1` (off by default; the generated relay manifests of `bin/clanker-relay-brokered-k8s.sh` set it) makes the relay remove the checkouts it can prove it no longer needs, after each task exit — the moment the agent is stopped, the leftovers are stashed and the trees are quiescent.
+The persistent checkout has a cost: nothing ever deleted one, so a relay that serves many repositories — a relay scanner working a whole lane — keeps one checkout per repository it ever touched, and the machine's disk fills with them ([#29083](https://github.com/hivecommons/hive/issues/29083), the same growth that evicted the review fleet). `HIVE_RELAY_RETIRE_CHECKOUTS=1` (off by default; the generated relay manifests of `bin/clanker-relay-brokered-k8s.sh` set it) makes the relay remove the checkouts it can prove it no longer needs, after each task exit — the moment the agent is stopped and the leftovers are stashed. The retirement's `git` reads run off the relay's event loop, so a workspace of hundreds of checkouts neither stalls the relay's heartbeat nor holds back the task's terminal report.
 
 The workspace can hold work that is not pushed yet, so the rule for what is safe to delete is the checkout's own. A checkout goes only when it holds **nothing that is not on a remote already**:
 
 - it is exactly `$HIVE_WORKSPACE_DIR/<owner>/<repo>` under the explicitly set `HIVE_WORKSPACE_DIR` (never the local-mode cwd fallback), a real directory, not a symlink, and a full repository — `.git` is a directory, because a `.git` file is a linked worktree of a repository elsewhere;
 - it has no initialized submodules (`.git/modules`): those are repositories of their own whose unpushed work the other checks cannot see;
-- its tree is clean and it has no stash — the stash is where the sweep above puts uncommitted work, and a stash is by definition work nobody pushed;
+- its tree is clean, it has no ignored file (`git status --porcelain --ignored` is empty — an ignored file is invisible to the clean-tree read and is on no remote) and no stash — the stash is where the sweep above puts uncommitted work, and a stash is by definition work nobody pushed;
 - no commit on any local ref is missing from every remote-tracking ref (`git rev-list --all --not --remotes` is empty), so a repository with no remotes at all never qualifies;
 - it has no linked worktree, whose tree the status read cannot see;
-- and it is not the leaving task's checkout, nor the current task's, nor a parked task's — the persistent checkout the next task on the same repo is told to reuse survives its own task's exit, and hidden top-level entries (parked-task slots, fix worktrees) are never entered.
+- and it is not the leaving task's checkout, nor the current task's, nor a parked task's, nor a live parallel fix session's — the persistent checkout the next task on the same repo is told to reuse survives its own task's exit, a fix child that is still running works one of these shared checkouts, and hidden top-level entries (parked-task slots, fix worktrees) are never entered.
 
 Anything else stays, and so does a checkout whose `git` fails (a held index lock, a broken repository): the retirement is best-effort and fail-closed, like the leftover sweep. What it removes is byte-for-byte re-creatable from the remotes, so a later task on the repo pays a re-clone and nothing else. A leftover that cannot be deleted (a read-only tree the agent left behind) is logged and never fails a task exit.
 
