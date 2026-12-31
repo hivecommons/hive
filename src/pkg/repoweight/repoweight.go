@@ -74,7 +74,7 @@ type Input struct {
 	OpenIssues, InFlight int
 	// WorkableIssues are the issues in InFlight.
 	WorkableIssues int
-	Merged               int
+	Merged         int
 	// ChangesOpenedAt is when each change in flight was opened.
 	ChangesOpenedAt []time.Time
 	// Checks and Review are nil when nobody measured them.
@@ -118,12 +118,12 @@ type Repo struct {
 	Reason            string   `json:"reason"`
 	IssuesOpened      int      `json:"issues_opened"`
 	IssuesOpenedShare *float64 `json:"issues_opened_share,omitempty"`
-	OpenIssues         int      `json:"open_issues"`
+	OpenIssues        int      `json:"open_issues"`
 	// WorkableIssues leaves out what is held, blocked, parked or covered by
 	// a change. The autoscaler throttles on these.
-	WorkableIssues int `json:"workable_issues"`
-	Inputs            []Figure `json:"inputs"`
-	weight            float64
+	WorkableIssues int      `json:"workable_issues"`
+	Inputs         []Figure `json:"inputs"`
+	weight         float64
 }
 
 // Answer is GET /api/producers/repo-weights.
@@ -135,7 +135,7 @@ type Answer struct {
 	IssuesOpened        int    `json:"issues_opened"`
 	// Settings are the ones in force.
 	Settings Settings `json:"settings"`
-	Repos []Repo `json:"repos"`
+	Repos    []Repo   `json:"repos"`
 }
 
 // Applies reports whether producers follow the weights.
