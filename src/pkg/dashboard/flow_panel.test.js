@@ -282,3 +282,167 @@ test('no comparative word on the card without a source', () => {
   const top = panel.markup().split('<details')[0];
   assert.doesNotMatch(top, /faster|slower|above|below|usual|normal|too (much|little)|slow step|backing up/i);
 });
+
+// The adjudicator's half of Details (hivecommons/hive#28825): the track
+// record of GET /api/adjudicator/track-record, the endpoint #28817 added.
+const adjAnswer = extra => Object.assign({
+  ok: true, shadow_mode: true,
+  total: { made: 25, accepted: 18, overridden: 6, refused: 1, refused_facts: { check_failed: 1 }, median_wait_minutes: 26 },
+  kinds: [
+    { type: 'change', ask: 'Allow CI to run on this pull request?', made: 22, accepted: 15, overridden: 5, refused: 2, refused_facts: { check_failed: 1, author_not_trusted: 1 }, median_wait_minutes: 21.5 },
+    { type: 'issue', ask: 'This issue waits for triage to be accepted before any work starts.', made: 3, accepted: 0, overridden: 0, refused: 0, median_wait_minutes: 90 },
+  ],
+  days: [
+    { day: '2026-12-30', made: 5, accepted: 3, overridden: 1, refused: 1, refused_facts: { author_not_trusted: 1 }, median_wait_minutes: 12 },
+    { day: '2026-12-29', made: 20, accepted: 15, overridden: 5, refused: 1, refused_facts: { check_failed: 1 }, median_wait_minutes: 4320 },
+  ],
+  lane: { waiting: 3, oldest_wait_s: 720, target_wait_s: 300 },
+}, extra);
+
+test('the adjudicator half answers the owner\u2019s two questions in plain words', () => {
+  const v = panel.adjView(adjAnswer());
+  assert.equal(v.say, 'People accepted 18 of 24 decided recommendations: 75%.');
+  assert.equal(v.shadow, 'Shadow mode is on: the adjudicator recommends, nothing acts on it, and a person decides.');
+  assert.equal(panel.adjView(adjAnswer({ shadow_mode: false })).shadow,
+    'Shadow mode is off: a recommendation reads as the adjudicator\u2019s own. A person still decides.');
+  assert.equal(v.lane, '3 items wait for a recommendation now; the oldest has waited 12 minutes. The target is 5 minutes.');
+  assert.equal(panel.adjView(adjAnswer({ lane: { waiting: 0, oldest_wait_s: 0, target_wait_s: 300 } })).lane,
+    'No item waits for a recommendation now.');
+  assert.equal(panel.adjView(adjAnswer({ lane: { waiting: 1, oldest_wait_s: 30, target_wait_s: 300 } })).lane,
+    '1 item waits for a recommendation now; the oldest has waited less than a minute. The target is 5 minutes.');
+  assert.equal(panel.adjView(adjAnswer({ lane: { waiting: 2, oldest_wait_s: 7200 } })).lane,
+    '2 items wait for a recommendation now; the oldest has waited 2 hours.', 'no target said when the answer has none');
+  assert.equal(panel.adjView(adjAnswer({ lane: { waiting: 2, oldest_wait_s: 900000 } })).lane,
+    '2 items wait for a recommendation now; the oldest has waited 10 days.');
+});
+
+test('shapes the answer may not carry whole: a kind without its ask, a refusal without its why', () => {
+  const v = panel.adjView(adjAnswer({
+    kinds: [{ type: 'change', made: 7, accepted: 3, overridden: 2, refused: 1, median_wait_minutes: 61 },
+      { type: 'issue', ask: 'x?', made: 2, accepted: 1, overridden: 1, refused: 3, refused_facts: { red_team_item: 2, newly_added_fact: 1 }, median_wait_minutes: 0 }]
+  }));
+  assert.deepEqual(v.kinds.map(r => r.label), ['change', 'issue \u2014 x?']);
+  assert.deepEqual(v.kinds[0].cells, ['7', '3', '2', 'not enough yet', '1', '1 h']);
+  assert.deepEqual(v.kinds[1].cells, ['2', '1', '1', 'not enough yet', '3 (newly_added_fact 1, a red-team item 2)', '\u2013']);
+});
+
+test('per day and per kind: made, accepted, overridden, refused and why, and the minutes', () => {
+  const v = panel.adjView(adjAnswer());
+  assert.deepEqual(v.kinds.map(r => r.label),
+    ['change \u2014 Allow CI to run on this pull request?', 'issue \u2014 This issue waits for triage to be accepted before any work starts.']);
+  assert.deepEqual(v.kinds[0].cells, ['22', '15', '5', '75%', '2 (the author is not trusted 1, a check failed 1)', '21 m']);
+  assert.deepEqual(v.kinds[1].cells, ['3', '0', '0', 'not enough yet', '0', '1 h']);
+  assert.deepEqual(v.days.map(r => r.label), ['2026-12-30', '2026-12-29'], 'newest first, the order the endpoint sends');
+  assert.deepEqual(v.days[0].cells, ['5', '3', '1', 'not enough yet', '1 (the author is not trusted 1)', '12 m']);
+  assert.deepEqual(v.days[1].cells, ['20', '15', '5', '75%', '1 (a check failed 1)', '3 d']);
+});
+
+// The facts check.go's Check() emits beside the plain checks — the two the
+// required-check refusals name — must read as words, not as their tokens.
+test('the required-check refusals render in plain words, not as their tokens', () => {
+  const v = panel.adjView(adjAnswer({
+    kinds: [{ type: 'change', ask: 'Allow CI to run on this pull request?', made: 7, accepted: 3, overridden: 2, refused: 2,
+      refused_facts: { required_checks_unread: 1, required_check_not_reported: 1 }, median_wait_minutes: 61 }]
+  }));
+  assert.deepEqual(v.kinds[0].cells, ['7', '3', '2', 'not enough yet',
+    '2 (a check the target branch requires had not reported 1, the checks the target branch requires could not be read 1)', '1 h']);
+});
+
+test('a kind with fewer than 20 decided cases says "not enough yet", never a percentage', () => {
+  const v = panel.adjView(adjAnswer());
+  assert.equal(v.kinds[1].cells[3], 'not enough yet');
+  // The headline holds itself to the same rule, and no recommendations is
+  // said as that, not as 0%.
+  assert.equal(panel.adjView(adjAnswer({ total: { made: 9, accepted: 4, overridden: 3 } })).say,
+    'Not enough decided recommendations yet: 7 of the 20 that say how often people agree.');
+  assert.equal(panel.adjView(adjAnswer({ total: { made: 0 } })).say, 'The adjudicator has no recommendations in the last 14 days yet.');
+});
+
+test('no answer yet, and one that could not be read', () => {
+  assert.equal(panel.adjView(null).say, 'Reading how the adjudicator does\u2026');
+  const v = panel.adjView({ unreadable: true });
+  assert.equal(v.say, 'The adjudicator\u2019s track record could not be read; the hive\u2019s log says why.');
+  assert.deepEqual([v.kinds, v.days, v.changes], [[], [], []]);
+});
+
+// The change log and the freeze switch ride on the same answer. The endpoint
+// does not carry them yet (#28821); the panel shows them the moment it does.
+test('every change self-tuning made and the freeze switch, when the answer carries them', () => {
+  const v = panel.adjView(adjAnswer({
+    self_tuning: 'observe',
+    changes: [{ what: 'the needs-owner threshold for changes that ask for CI', from: '70%', to: '75%',
+      why: 'people decided otherwise in 8 of 10 decided cases', at: '2026-12-30T14:00:00Z' }]
+  }));
+  assert.equal(v.tuning, 'Self-tuning is in observe: it logs what it would change and changes nothing.');
+  assert.equal(v.changes.length, 1);
+  const at = new Date('2026-12-30T14:00:00Z').toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  assert.equal(v.changes[0].words,
+    'the needs-owner threshold for changes that ask for CI: from 70% to 75%, because people decided otherwise in 8 of 10 decided cases. ' + at + '.');
+  assert.equal(panel.adjView(adjAnswer({ changes: [{ what: 'x', from: '1', to: '2' }] })).changes[0].words, 'x: from 1 to 2.');
+  assert.equal(panel.adjView(adjAnswer({ changes: [{ what: 'y', from: '2', to: '3', evidence: 'the held-out cases agreed 9 of 10' }] })).changes[0].words,
+    'y: from 2 to 3, because the held-out cases agreed 9 of 10.');
+  assert.equal(panel.adjView(adjAnswer({ self_tuning: 'off' })).tuning, 'Self-tuning is frozen: nothing changes by itself.');
+  assert.equal(panel.adjView(adjAnswer({ self_tuning: 'on' })).tuning, 'Self-tuning is on: it moves one step at a time, and every change is listed below.');
+  // Nothing the answer does not carry shows anything.
+  const today = panel.adjView(adjAnswer());
+  assert.equal(today.tuning, '');
+  assert.deepEqual(today.changes, []);
+});
+
+test('the adjudicator half draws two tables with the same columns, every word escaped', () => {
+  const html = panel.adjHtml(panel.adjView(adjAnswer()));
+  assert.match(html, /By kind of item, last 14 days/);
+  assert.match(html, /By day/);
+  assert.equal((html.match(/<table class="flow-adj-table">/g) || []).length, 2);
+  assert.equal((html.match(/<th scope="col">/g) || []).length, 14, 'seven columns, two tables');
+  assert.match(html, /Refused by the fact check/);
+  const poisoned = panel.adjHtml(panel.adjView(adjAnswer({ changes: [{ what: '<script>x</script>', from: 'a"&b', to: '2', at: 'no' }] })));
+  assert.ok(poisoned.includes('&lt;script&gt;'));
+  assert.doesNotMatch(poisoned, /<script>/);
+});
+
+test('the adjudicator half sits in Details and offers no control', () => {
+  const markup = panel.markup(), at = markup.indexOf('data-flow-adj-body');
+  assert.ok(at > markup.indexOf('<details'), 'inside Details');
+  // It never turns shadow mode off and never selects items: that stays a
+  // person's click (#28825).
+  assert.doesNotMatch(markup.slice(at), /<(form|input|select|textarea|button|fieldset)\b/i);
+});
+
+test('the adjudicator half is asked for on its own, at most once a minute', async () => {
+  const realFetch = globalThis.fetch;
+  const asks = [];
+  const bodyOf = () => { let html = '', sets = 0; return { get innerHTML() { return html; }, set innerHTML(v) { html = v; sets++; }, get sets() { return sets; } }; };
+  const cardOf = () => { const body = bodyOf(); return { _flow: {}, body, querySelector: sel => (sel === '[data-flow-adj-body]' ? body : null) }; };
+  globalThis.fetch = url => { asks.push(String(url)); return Promise.resolve({ ok: true, json: () => Promise.resolve(adjAnswer()) }); };
+  try {
+    const card = cardOf();
+    await panel.adjRefresh(card);
+    await panel.adjRefresh(card); // inside the minute: no second ask
+    assert.deepEqual(asks, ['/api/adjudicator/track-record?days=14']);
+    assert.equal(card._flow.adj && card._flow.adj.ok, true);
+    assert.equal(card.body.sets, 1);
+    assert.match(card.body.innerHTML, /People accepted 18 of 24 decided recommendations/);
+    panel.adjDraw(card); // nothing changed: not drawn again, the page cannot move
+    assert.equal(card.body.sets, 1);
+
+    const unreadable = cardOf();
+    globalThis.fetch = () => Promise.resolve({ ok: false, json: () => Promise.resolve({}) });
+    await panel.adjRefresh(unreadable);
+    assert.match(unreadable.body.innerHTML, /could not be read; the hive\u2019s log says why/);
+
+    const quiet = cardOf();
+    globalThis.fetch = () => Promise.reject(new Error('gone'));
+    await panel.adjRefresh(quiet);
+    assert.equal(quiet._flow.adj, undefined, 'a request that never arrived changes nothing');
+    assert.equal(quiet._flow.adjBusy, false, 'and does not hold the next refresh back');
+
+    // Guards: nothing is asked of a card that was not built, and a card
+    // without the adjudicator's place draws nothing.
+    await panel.adjRefresh({});
+    panel.adjDraw({});
+    assert.equal(asks.length, 1, 'no further ask');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
