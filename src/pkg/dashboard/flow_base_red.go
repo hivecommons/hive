@@ -131,7 +131,7 @@ func flowBaseRedFillFix(deps *Dependencies, detail *autobalance.FlowBaseRed, sta
 		// A pull request the board itself shows as fixing main: the label a
 		// maintainer or agent puts on it (redmain.FixesMainLabel).
 		for _, repo := range status.Repos {
-			if !sameRepoSpelling(overviewRepoName(repo), full) {
+			if !sameRepoSpelling(overviewRepoName(repo), detail.Repo) {
 				continue
 			}
 			for _, fp := range frontendRepoPRs(repo, false) {
