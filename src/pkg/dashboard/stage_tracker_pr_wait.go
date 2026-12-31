@@ -443,7 +443,10 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 		return f
 	}
 	f.ownDraftAt, f.ownDraft = s.simpleOwnDraftOfferAt(it)
-	v := s.simpleReworkLaneVerdict(it, s.clankerLaneClaims())
+	// The same verdict the lane's claim-time re-check applies, so pr_wait
+	// cannot name an offer a claim would refuse — a held duplicate
+	// included (hivecommons/hive#29023).
+	v := s.reworkLaneVerdictOf(it, "", nil, s.clankerLaneClaims())
 	f.offered = v.admitted
 	if v.takeover == takeoverPaused || it.loneAsk && now.Before(it.retryAt) {
 		f.retryAt, f.failing = v.retryAt, failingSummary(s.failingAttempts(it.Repo, it.Number), now)

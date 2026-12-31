@@ -67,7 +67,12 @@ func (c *Engine) trackDuplicateHold(ctx context.Context, store *stagelabels.Stor
 // or it merged and closed the issue and this PR still claims it, which
 // leaves the PR to the supersession sweep to settle rather than to a worker.
 // A winner closed unmerged, or a merge that left the issue open, puts the PR
-// back on its normal path. A read that fails keeps the hold.
+// back on its normal path. A hold that named no issue — one the sweep's
+// notice sourced, which carries the winner alone — also stands past the
+// winner's merge, because there is no issue read to lift it and the
+// supersession sweep settles the PR (a registered relay's held duplicate is
+// closed under the usual guards, hivecommons/hive#29023). A read that fails
+// keeps the hold.
 func (c *Engine) duplicateHoldStands(ctx context.Context, obs prstage.Observation, hold stagelabels.DuplicateHold) bool {
 	if c.gh == nil {
 		return true
@@ -81,8 +86,11 @@ func (c *Engine) duplicateHoldStands(ctx context.Context, obs prstage.Observatio
 	if strings.EqualFold(winner.GetState(), "open") {
 		return true
 	}
-	if !winner.GetMerged() || hold.Issue <= 0 {
+	if !winner.GetMerged() {
 		return false
+	}
+	if hold.Issue <= 0 {
+		return true
 	}
 	issue, _, err := c.gh.Issues.Get(ctx, obs.Owner, obs.Repo, hold.Issue)
 	if err != nil {

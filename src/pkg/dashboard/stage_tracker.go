@@ -546,7 +546,9 @@ type StageTrackerItem struct {
 	// per person (stage_tracker_people.go).
 	attrAgent, attrBackend, attrModel string
 	// duplicateHeldBy is the PR the stage record holds this one behind as a
-	// duplicate, 0 when not held (hivecommons/hive#29023).
+	// duplicate, 0 when not held (hivecommons/hive#29023). Server-side only,
+	// not in the payload: readers past the JSON round-trip take the hold
+	// from the merge gate (heldDuplicateOf).
 	duplicateHeldBy int
 	// authorTrusted is the enumeration's github.Issue.AuthorTrusted for an
 	// issue row (false when unknown). Server-side only, not in the payload:

@@ -12,21 +12,21 @@ type DuplicateHold struct {
 	Issue  int `json:"issue,omitempty"`
 }
 
-// SetDuplicateHold stores h on key's record; the zero value clears it. It
-// reports whether the store holds a record for key.
-func (s *Store) SetDuplicateHold(key string, h DuplicateHold) bool {
+// SetDuplicateHold stores h on key's record; the zero value clears it. A
+// key with no record keeps none: the hold is only ever written for a PR the
+// stage pass has seen.
+func (s *Store) SetDuplicateHold(key string, h DuplicateHold) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.items[key]
 	if !ok {
-		return false
+		return
 	}
 	if r.DuplicateHold != h {
 		r.DuplicateHold = h
 		s.items[key] = r
 		s.dirty = true
 	}
-	return true
 }
 
 // DuplicateHeldBy returns the number of the PR repo#number is held as a

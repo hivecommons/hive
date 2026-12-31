@@ -4562,9 +4562,23 @@ fixes the same issue** (lane reason `merge-train:duplicate-of#<winner>:…`)
 is parked with its author — 072 for a relay contributor, 071 for a person,
 070 for the App's own — as *superseded*, not at the merge gate as "Approved;
 waiting its turn", and the 07x pass neither nudges nor adopts it: there is
-nothing to fix, and adopting it would land the issue twice. Its one notice
+nothing to fix, and adopting it would land the issue twice. The hold is
+kept on the PR's stage record, so it outlives the head: every repair
+offer — the fix queue, the claim holder's rework call, the reviewer's fix
+dispatch and the shared rework lane — reads the record, and a push no
+longer drops the hold and returns the PR to the workers
+([#29023](https://github.com/hivecommons/hive/issues/29023)). The record
+lasts while the winner is open, or merged and the issue it closed is still
+claimed; a winner closed unmerged, or a merge that left the issue open,
+puts the PR back on its normal path. When the winner merges, a registered
+relay's held duplicate with nothing left in it is closed after the usual
+grace notice on repositories at ACMM L6, without
+`supersession_sweep.close_contributor_prs` (see
+[the supersession sweep](operator-reference/sweeps-and-operations.md#supersession-sweep-supersession_sweep)). Its one notice
 is the duplicate-fix sweep's gated `<!-- hive:duplicate-fix -->` comment;
-the tracker pill reads *Duplicate of #winner · needs a pick*, and *Let hive
+the tracker pill reads *Duplicate of #winner · needs a pick*, the row's
+caption names the winner (*held · waits for #winner, which fixes the same
+issue*), and *Let hive
 decide* on either row closes it as superseded
 ([#15469](https://github.com/hivecommons/hive/issues/15469)). The guard
 also reads the sweep's superseded notice directly — once per head — when
@@ -4633,12 +4647,16 @@ the lane evaluates it on its normal path, so its row reads CI running /
 review pending, never *needs a pick* or *needs decision*. Should that head
 reach the merge point it is held there instead of merging — on an undecided
 claim conflict, or behind the PR that already holds its issue — and from the
-next pass it is held at the gate like any other. The duplicate-fix sweep's
-settled loser is the one exception: it is held whatever its head's
-readiness, because the settlement does not depend on it — a red-CI loser
-kept riding its normal path to a "fix your CI" nudge and another pushed
-head otherwise (hivecommons/pluk#714,
-[#26367](https://github.com/hivecommons/hive/issues/26367)). Within one lane the first
+next pass it is held at the gate like any other. Two exceptions hold
+whatever the head's readiness. The duplicate-fix sweep's
+settled loser is one: the settlement does not depend on the head — a red-CI
+loser kept riding its normal path to a "fix your CI" nudge and another
+pushed head otherwise (hivecommons/pluk#714,
+[#26367](https://github.com/hivecommons/hive/issues/26367)). A PR whose
+hold the stage record already carries is the other: the record outlives
+the head, so a push does not put the PR back on its normal path while the
+winner stands — no repair offer reads anything but the record
+([#29023](https://github.com/hivecommons/hive/issues/29023)). Within one lane the first
 PR at the merge point takes the issue; when several are already at the gate
 the pick is the usual green-first, then earlier-opened. The pick then
 **stands** until the kept PR closes or is blocked for good (a person merges

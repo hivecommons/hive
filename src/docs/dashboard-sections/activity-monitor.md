@@ -1460,7 +1460,8 @@ The server adds to each member's `merge_train`: `length`, `head_number`, `head_s
 
 **One PR per issue** ([#15395](https://github.com/hivecommons/hive/issues/15395)).
 Two open PRs declaring the same `Fixes #N` never both ride the queue (hive's own #15402 and #15407, both for #15396, once sat side by side as "waiting its turn").
-Before the trains are grouped the sweep keeps one PR per closing issue, judging heads at the merge gate only ([#17439](https://github.com/hivecommons/hive/issues/17439)): a same-issue PR whose CI is still running or whose review is outstanding carries no hold and no `needs-decision` — its row reads CI / Review like any other — and is held at the merge point if it gets there behind the issue's kept PR.
+Before the trains are grouped the sweep keeps one PR per closing issue, judging heads at the merge gate only ([#17439](https://github.com/hivecommons/hive/issues/17439)): a same-issue PR whose CI is still running or whose review is outstanding carries no hold yet — its row reads CI / Review like any other — and is held at the merge point if it gets there behind the issue's kept PR.
+Once held, the hold lives on the PR's stage record and outlives the head ([#29023](https://github.com/hivecommons/hive/issues/29023)): a push no longer drops it, no repair worker is handed the PR while the winner stands, and the row's caption names the winner — *held · waits for #15402, which fixes the same issue* — whatever the latest reason says, so push and CI wording cannot hide what the row waits for.
 The first PR at the merge point keeps the issue;
 among several already at the gate a green head (not conflicting) beats a conflicting one and then the earlier-opened wins;
 the pick then stands until the kept PR closes or is blocked for good, so a check that goes red mid-run never flips it.
