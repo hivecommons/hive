@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -32,6 +34,11 @@ import (
 // same plain text the Copilot and Claude readers produce. bobshell 1.x
 // (Gemini-lineage chat recordings) has no reader: it falls back to the
 // scrollback like any other backend without one.
+//
+// The store sits in the agent's HOME, which a per-UID agent owns at 0700 —
+// the hive uid cannot traverse it (#28773), so on that layout the stats and
+// the query run as the agent's own user through su-exec
+// (loadBobTranscriptRowsAsUser).
 
 const (
 	// bobDBRelPath is the task store under the agent's HOME.
@@ -39,6 +46,13 @@ const (
 	// bobTranscriptQueryTimeout bounds the node:sqlite read. It runs on the
 	// archive path, which already shells out to tmux under the manager lock.
 	bobTranscriptQueryTimeout = 10 * time.Second
+	// bobNodeKillWaitDelay bounds how long a Wait on a node child that will
+	// not die may block: after it, os/exec closes the child's pipes, so a
+	// node left blocked writing to a pipe nobody reads dies of EPIPE
+	// instead of wedging the archive read, which holds the manager lock. It
+	// only matters when even the delegated kill (bobKillNodeAsUser) could
+	// not run; a delivered kill makes Wait return at once.
+	bobNodeKillWaitDelay = 2 * time.Second
 )
 
 // bobTranscriptMaxOutput bounds the rows read back from node; a variable so a
@@ -77,7 +91,25 @@ var bobTranscriptQuery = func(ctx context.Context, dbPath, dir string, sinceMs i
 	if err != nil {
 		return nil, fmt.Errorf("node not found for the bob task store: %w", err)
 	}
-	cmd := exec.CommandContext(ctx, node, "--no-warnings", "-e", bobTranscriptQueryScript, dbPath, dir, strconv.FormatInt(sinceMs, 10))
+	cmd := exec.CommandContext(ctx, node, bobTranscriptQueryArgs(dbPath, dir, sinceMs)...)
+	return runBobNodeCmd("reading bob task store", cmd)
+}
+
+// bobTranscriptQueryArgs is the node argv (after the binary) that runs
+// bobTranscriptQueryScript: the store path, the directory spellings and the
+// since-ms floor. Shared by the in-process query and the per-UID-home query
+// so the two cannot drift.
+func bobTranscriptQueryArgs(dbPath, dir string, sinceMs int64) []string {
+	return []string{"--no-warnings", "-e", bobTranscriptQueryScript, dbPath, dir, strconv.FormatInt(sinceMs, 10)}
+}
+
+// runBobNodeCmd runs one node invocation against the store and enforces the
+// output cap while it streams: nothing reads the rest of the pipe past the
+// cap, so node is stopped at once rather than left blocked on a full pipe
+// until the context timeout kills it. Stopping goes through the cmd's Cancel
+// hook (stopBobNode), which on the per-UID path is a kill delegated to the
+// user that owns the child. what names the invocation in errors.
+func runBobNodeCmd(what string, cmd *exec.Cmd) ([]byte, error) {
 	var stderr bytes.Buffer
 	cmd.Stderr = &limitedBuffer{buf: &stderr, max: 4 << 10}
 	stdout, err := cmd.StdoutPipe()
@@ -91,7 +123,7 @@ var bobTranscriptQuery = func(ctx context.Context, dbPath, dir string, sinceMs i
 	if rerr == nil && len(out) > bobTranscriptMaxOutput {
 		// Nothing reads the rest of the pipe: stop node now rather than
 		// leave it blocked on a full pipe until the timeout kills it.
-		_ = cmd.Process.Kill()
+		stopBobNode(cmd)
 		_ = cmd.Wait()
 		return nil, fmt.Errorf("bob task store rows exceed %d bytes", bobTranscriptMaxOutput)
 	}
@@ -100,9 +132,61 @@ var bobTranscriptQuery = func(ctx context.Context, dbPath, dir string, sinceMs i
 		return nil, rerr
 	}
 	if werr != nil {
-		return nil, fmt.Errorf("reading bob task store: %w: %s", werr, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("%s: %w: %s", what, werr, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
+}
+
+// stopBobNode stops cmd's node child, from the output cap or the context
+// timeout. CommandContext defaults Cancel to Process.Kill, which reaches a
+// child the hive uid owns, so the direct read path is unchanged; the
+// per-UID-home child runs as the agent's own user once su-exec has dropped
+// to it, and the hive uid cannot signal another user's process — a bare Kill
+// there fails with EPERM and leaves node blocked on the unread pipe, wedging
+// the caller, which holds the manager lock — so bobNodeAsUser overrides
+// Cancel with a kill delegated through su-exec as that user (#28773, the
+// Supervisor.signalChild pattern, src/pkg/meetings/quorumproc/execuser.go).
+func stopBobNode(cmd *exec.Cmd) {
+	if cmd.Cancel != nil {
+		_ = cmd.Cancel()
+		return
+	}
+	_ = cmd.Process.Kill()
+}
+
+// bobKillNodeAsUser sends SIGKILL to pid as the su-exec user spec, because
+// the hive uid cannot signal the agent user's node child (#28773). Var (not
+// func) as a test seam, matching bobNodeAsUser; like every command run as an
+// agent user it carries the scrubbed environment (GHSA-4gvf-ww8h-xwq9).
+var bobKillNodeAsUser = func(spec string, pid int) error {
+	return agentUserCommand("su-exec", spec, "sh", "-c", `kill -s KILL -- "$1"`, "sh", strconv.Itoa(pid)).Run()
+}
+
+// bobNodeAsUser runs node with argv as the su-exec user spec, streaming
+// stdout under the same output cap as the in-process query. It is the
+// per-UID-home fallback's su-exec seam (#28773): the hive uid cannot
+// traverse the agent-owned 0700 home, so the node reads run as the agent's
+// own user. Var (not func) as a test seam, matching runAsAgentUser: unit
+// tests cannot create a home owned by another UID, so they stand in for the
+// privileged helper.
+var bobNodeAsUser = func(ctx context.Context, spec string, argv ...string) ([]byte, error) {
+	if spec == "" || len(argv) == 0 {
+		return nil, errors.New("bobNodeAsUser: empty user spec or argv")
+	}
+	if _, err := exec.LookPath("su-exec"); err != nil {
+		return nil, fmt.Errorf("su-exec unavailable: %w", err)
+	}
+	cmd := agentUserCommandContext(ctx, "su-exec", append([]string{spec}, argv...)...)
+	// The child is not the hive uid's to signal once su-exec has dropped it
+	// to the agent's user, so both kill paths — the context timeout, which
+	// os/exec routes through Cancel, and the output-cap stop (stopBobNode) —
+	// delegate the kill as that user, and WaitDelay bounds Wait for the case
+	// where even that delegation cannot run: the pipes close, node dies of
+	// EPIPE, and a padded store delays one archive read instead of wedging
+	// the manager lock (#28773).
+	cmd.Cancel = func() error { return bobKillNodeAsUser(spec, cmd.Process.Pid) }
+	cmd.WaitDelay = bobNodeKillWaitDelay
+	return runBobNodeCmd("reading bob task store", cmd)
 }
 
 // limitedBuffer keeps the first max bytes written and discards the rest.
@@ -134,9 +218,19 @@ func loadBobTranscriptRows(t kickTranscriptTarget) (io.Reader, error) {
 	// for the database or its WAL/shared-memory companions.
 	info, err := os.Lstat(dbPath)
 	if err != nil {
-		// bobshell 1.x keeps no task store: for it there is no reader, so
-		// auto mode falls back silently, as for any readerless backend.
-		return nil, fmt.Errorf("%w %q: no bob task store at %s", errNoKickTranscriptReader, "bob", dbPath)
+		if !errors.Is(err, fs.ErrPermission) {
+			// bobshell 1.x keeps no task store: for it there is no reader, so
+			// auto mode falls back silently, as for any readerless backend.
+			return nil, fmt.Errorf("%w %q: no bob task store at %s", errNoKickTranscriptReader, "bob", dbPath)
+		}
+		// A per-UID agent's home is 0700 and owned by the agent, so the hive
+		// uid — its own user, not root — cannot traverse it to reach the
+		// store (#28773): every Bob kick log silently fell back to the
+		// scrollback even with the transcript source selected. Read the store
+		// as the agent's own user instead, through the same su-exec seam the
+		// claude credential bridge uses; the store's owner and mode are
+		// untouched.
+		return loadBobTranscriptRowsAsUser(t, home, dbPath)
 	}
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("bob task store %s is not a regular file", dbPath)
@@ -164,6 +258,113 @@ func loadBobTranscriptRows(t kickTranscriptTarget) (io.Reader, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), bobTranscriptQueryTimeout)
 	defer cancel()
 	out, err := bobTranscriptQuery(ctx, dbPath, bobProjectDirs(t.workDir), sinceMs)
+	if err != nil {
+		return nil, err
+	}
+	return bytes.NewReader(out), nil
+}
+
+// bobStoreStatScript prints the last-write time of the store and its WAL
+// companions in epoch milliseconds, or a marker naming why it cannot:
+// "missing" (no store — bobshell 1.x) or "notregular" (a symlink or anything
+// else lstat refuses). Argument: db path. It runs as the agent user (see
+// loadBobTranscriptRowsAsUser), so its checks mirror the Go-side Lstat
+// posture on the readable path: lstat, never stat, and regular files only.
+const bobStoreStatScript = `
+const fs = require('fs');
+const p = process.argv[process.argv.length - 1];
+let st;
+try { st = fs.lstatSync(p); } catch (e) { process.stdout.write('missing'); process.exit(0); }
+if (!st.isFile()) { process.stdout.write('notregular'); process.exit(0); }
+let m = st.mtimeMs;
+for (const s of ['-wal', '-shm']) {
+  try {
+    const x = fs.lstatSync(p + s);
+    if (!x.isFile()) { process.stdout.write('notregular'); process.exit(0); }
+    if (x.mtimeMs > m) m = x.mtimeMs;
+  } catch (e) {}
+}
+process.stdout.write(String(m));
+`
+
+// parseBobStoreStat interprets bobStoreStatScript's output.
+func parseBobStoreStat(out []byte, dbPath string) (time.Time, error) {
+	switch v := strings.TrimSpace(string(out)); v {
+	case "missing":
+		// bobshell 1.x keeps no task store: no reader, so auto mode falls
+		// back silently, as for any readerless backend.
+		return time.Time{}, fmt.Errorf("%w %q: no bob task store at %s", errNoKickTranscriptReader, "bob", dbPath)
+	case "notregular":
+		return time.Time{}, fmt.Errorf("bob task store %s is not a regular file", dbPath)
+	default:
+		ms, err := strconv.ParseFloat(v, 64)
+		if err != nil || ms <= 0 {
+			return time.Time{}, fmt.Errorf("bob task store %s stat said %q", dbPath, out)
+		}
+		return time.UnixMilli(int64(ms)), nil
+	}
+}
+
+// bobStoreUserSpec returns the su-exec user spec of the owner of the agent's
+// home directory. Fails CLOSED, like claudeSessionOwnerSpec: the result
+// decides whose identity a subprocess runs under, so every doubt — a symlink
+// or non-directory home, no unix ownership, a root-owned home, a home owned
+// by some other uid than the agent — is a refusal rather than a guess.
+// Lstat, never Stat: a planted symlink must not resolve to the ownership of
+// whatever it points at.
+func bobStoreUserSpec(home string, uid int) (string, error) {
+	info, err := os.Lstat(home)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("%s is not a directory", home)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return "", fmt.Errorf("%s: no unix ownership available", home)
+	}
+	if st.Uid == 0 {
+		return "", fmt.Errorf("%s is owned by uid 0; refusing to run a helper as root", home)
+	}
+	if uid > 0 && int(st.Uid) != uid {
+		return "", fmt.Errorf("%s is owned by uid %d, not the agent's uid %d", home, st.Uid, uid)
+	}
+	return fmt.Sprintf("%d:%d", st.Uid, st.Gid), nil
+}
+
+// loadBobTranscriptRowsAsUser is loadBobTranscriptRows' per-UID-home path
+// (#28773): the agent's home is 0700 and owned by the agent, so the hive uid
+// can neither stat the store nor run the node query inside it. Everything
+// the readable path does in-process runs here as the agent's own user, with
+// the same checks in the same order.
+func loadBobTranscriptRowsAsUser(t kickTranscriptTarget, home, dbPath string) (io.Reader, error) {
+	spec, err := bobStoreUserSpec(home, t.uid)
+	if err != nil {
+		return nil, fmt.Errorf("reading bob task store %s: %w", dbPath, err)
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		return nil, fmt.Errorf("node not found for the bob task store: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), bobTranscriptQueryTimeout)
+	defer cancel()
+	out, err := bobNodeAsUser(ctx, spec, node, "--no-warnings", "-e", bobStoreStatScript, dbPath)
+	if err != nil {
+		return nil, fmt.Errorf("stating bob task store %s as %s: %w", dbPath, spec, err)
+	}
+	lastActive, err := parseBobStoreStat(out, dbPath)
+	if err != nil {
+		return nil, err
+	}
+	if !t.since.IsZero() && lastActive.Before(t.since) {
+		return nil, fmt.Errorf("bob task store %s predates the kick", dbPath)
+	}
+	var sinceMs int64
+	if !t.since.IsZero() {
+		sinceMs = t.since.UnixMilli()
+	}
+	out, err = bobNodeAsUser(ctx, spec, append([]string{node}, bobTranscriptQueryArgs(dbPath, bobProjectDirs(t.workDir), sinceMs)...)...)
 	if err != nil {
 		return nil, err
 	}
