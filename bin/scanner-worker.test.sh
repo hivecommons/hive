@@ -64,7 +64,7 @@ import os
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-port_file, requests_file, gate_file, lane_file = sys.argv[1:5]
+port_file, requests_file, gate_file, lane_file, repos_file = sys.argv[1:6]
 claims = {}
 # Per-item claim answers a case sets by writing "<repo>#<number> <answer>"
 # lines to this file: `fail` answers the claim HTTP 500, `drop` closes the
@@ -114,6 +114,16 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, {"ok": True, "facts": {"revision": "r1", "checks": []}, "refusals": []})
         elif self.path.startswith("/api/contribute/role-work"):
             self.send(200, read_json(lane_file, {"total": 0, "items": []}))
+        elif self.path.startswith("/api/contribute/role-repos"):
+            # The produce turn's repository list (hivecommons/hive#28769):
+            # served from a file a case writes, and 404 (the older hive the
+            # fallback is for) while no file exists.
+            try:
+                with open(repos_file, encoding="utf-8") as fh:
+                    body = json.load(fh)
+                self.send(200, body)
+            except Exception:
+                self.send(404, {"error": "not found"})
         else:
             self.send(404, {"error": "not found"})
 
@@ -198,7 +208,7 @@ with open(port_file, "w", encoding="utf-8") as fh:
     fh.write(str(server.server_address[1]))
 server.serve_forever()
 PY
-python3 -I "$tmp/stub/server.py" "$port_file" "$requests" "$gate_file" "$lane_file" &
+python3 -I "$tmp/stub/server.py" "$port_file" "$requests" "$gate_file" "$lane_file" "$tmp/role-repos.json" &
 stub_pid=$!
 for _ in $(seq 1 50); do
   [[ -s "$port_file" ]] && break
@@ -1848,7 +1858,10 @@ else
   bad "the produce turn was not released with its counts: $(release_body | head -1)"
 fi
 # The repo allowlist does not fence the turn item out: it is the role's turn,
-# not one repository's work.
+# not one repository's work. The worker-side list is set because the stub hive
+# serves no role-repos route here and a turn with no repository list at all is
+# released as failed before the agent launches (case 24h's contract): this
+# case exercises the allowlist, so its turn has to run.
 state="$(instance case24b)"
 : >"$INVOCATIONS"
 reset_requests
@@ -1856,6 +1869,7 @@ cadence_lane
 env -u HIVE_SCANNER_REST_SOURCES PATH="$gh_fail_dir:$PATH" STUB_OUTCOME="none" \
   HIVE_SCANNER_ROLE=strategist HIVE_SCANNER_PRODUCER_PROMPTS_DIR="$prompts_dir" \
   HIVE_SCANNER_REPOS="other/org" \
+  HIVE_PRODUCER_REPOS="acme/one,acme/two" \
   HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case24b/ledger" \
   "$WORKER" run --once >"$tmp/case24b/out.log" 2>&1 || true
 if [[ "$(cat "$INVOCATIONS")" == "cadence:turn#1" ]]; then
@@ -1884,6 +1898,171 @@ if [[ ! -s "$INVOCATIONS" ]] \
   ok "a role with no producer prompt releases the turn as failed and launches no agent"
 else
   bad "the missing-template turn did not fail plainly: $(release_body | head -1)"
+fi
+
+# The produce turn's repository list comes from the hive
+# (hivecommons/hive#28769): GET /api/contribute/role-repos answers the
+# managed repositories of the role minus those a pause holds back entirely
+# (write-restricting settings are named, not dropped), and the worker-side
+# HIVE_PRODUCER_REPOS is only the fallback for
+# a hive that cannot be reached. The stub serves the route from a file; with
+# no file it 404s (the older hive), which is what every case above ran on.
+repos_answer="$tmp/role-repos.json"
+
+# The hive serves a list the worker-side value does not name: the hive's
+# list must reach the prompt, the restricted repository must be named in the
+# log, and the turn still completes.
+cat >"$repos_answer" <<'JSON'
+{"role":"strategist","repos":["acme/hive","acme/crux"],
+ "restricted":[{"repo":"acme/quorum","setting":"paused"}]}
+JSON
+state="$(instance case24d)"
+: >"$INVOCATIONS"
+reset_requests
+cadence_lane
+env -u HIVE_SCANNER_REST_SOURCES PATH="$gh_fail_dir:$PATH" STUB_OUTCOME="none" STUB_PROMPT_DUMP="$tmp/case24d/prompt.txt" \
+  HIVE_SCANNER_ROLE=strategist HIVE_SCANNER_PRODUCER_PROMPTS_DIR="$prompts_dir" \
+  HIVE_PRODUCER_REPOS="handkept/one" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case24d/ledger" \
+  "$WORKER" run --once >"$tmp/case24d/out.log" 2>&1 || true
+if grep -q 'You are the strategist producer. Repositories: acme/hive,acme/crux.' "$tmp/case24d/prompt.txt" \
+   && grep -Eq 'Focus of this run: acme/(hive|crux)\.' "$tmp/case24d/prompt.txt" \
+   && ! grep -q 'handkept/one' "$tmp/case24d/prompt.txt"; then
+  ok "the produce turn renders the hive's repository list, not the worker-side one"
+else
+  bad "the produce turn did not use the hive's list: $(head -8 "$tmp/case24d/prompt.txt" | tr '\n' ' ')"
+fi
+if grep -q 'produce-turn repositories from the hive: acme/hive,acme/crux' "$tmp/case24d/out.log" \
+   && grep -q 'acme/quorum (paused)' "$tmp/case24d/out.log"; then
+  ok "the produce turn logs the hive's list and the restricted repository with its setting"
+else
+  bad "the hive-list log lines are missing: $(grep -i 'repositor' "$tmp/case24d/out.log" | head -3)"
+fi
+if release_body | jq -e 'select(.role == "strategist" and .outcome == "completed")' >/dev/null 2>&1; then
+  ok "a produce turn on the hive's list releases as completed"
+else
+  bad "the hive-list turn did not complete: $(release_body | head -1)"
+fi
+
+# The hive authoritatively serves no repository for the role: the turn is
+# released failed with that reason and the agent is never launched — the
+# worker-side fallback must not override the hive's answer.
+printf '{"role":"strategist","repos":[]}\n' >"$repos_answer"
+state="$(instance case24e)"
+: >"$INVOCATIONS"
+reset_requests
+cadence_lane
+env -u HIVE_SCANNER_REST_SOURCES PATH="$gh_fail_dir:$PATH" STUB_OUTCOME="none" \
+  HIVE_SCANNER_ROLE=strategist HIVE_SCANNER_PRODUCER_PROMPTS_DIR="$prompts_dir" \
+  HIVE_PRODUCER_REPOS="handkept/one" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case24e/ledger" \
+  "$WORKER" run --once >"$tmp/case24e/out.log" 2>&1 || true
+if [[ ! -s "$INVOCATIONS" ]] \
+   && release_body | jq -e 'select(.role == "strategist" and .outcome == "failed" and (.reason|contains("the hive serves no repository for strategist")))' >/dev/null 2>&1; then
+  ok "an empty hive list releases the turn as failed and launches no agent"
+else
+  bad "the empty-list turn did not fail plainly: $(release_body | head -1)"
+fi
+
+# Back to the older hive (no role-repos route): the worker-side list is the
+# fallback and the log says so — reported, not silently honoured.
+rm -f "$repos_answer"
+state="$(instance case24f)"
+: >"$INVOCATIONS"
+reset_requests
+cadence_lane
+env -u HIVE_SCANNER_REST_SOURCES PATH="$gh_fail_dir:$PATH" STUB_OUTCOME="none" STUB_PROMPT_DUMP="$tmp/case24f/prompt.txt" \
+  HIVE_SCANNER_ROLE=strategist HIVE_SCANNER_PRODUCER_PROMPTS_DIR="$prompts_dir" \
+  HIVE_PRODUCER_REPOS="acme/one,acme/two" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case24f/ledger" \
+  "$WORKER" run --once >"$tmp/case24f/out.log" 2>&1 || true
+if grep -q 'You are the strategist producer. Repositories: acme/one,acme/two.' "$tmp/case24f/prompt.txt"; then
+  ok "an unreachable list falls back to the worker-side repositories"
+else
+  bad "the fallback did not use the worker-side list: $(head -8 "$tmp/case24f/prompt.txt" | tr '\n' ' ')"
+fi
+if grep -q 'repository list unavailable from the hive (http 404); keeping the worker-side list: acme/one,acme/two' "$tmp/case24f/out.log"; then
+  ok "the fallback says so in the turn's log"
+else
+  bad "the fallback is not reported: $(grep -i 'repositor' "$tmp/case24f/out.log" | head -3)"
+fi
+
+# ── 24g. a hive answer must not outlive its turn ───────────────────────────
+# run_loop reuses one process for turn after turn, so the hive's list for one
+# turn must not become the next turn's fallback (hivecommons/hive#28852
+# review): after a turn served from the hive, a later turn the hive cannot
+# answer falls back to the worker-side HIVE_PRODUCER_REPOS again, not to the
+# earlier hive answer. The worker runs without --once so both turns happen
+# in one process, exactly as a long-lived deployment runs them.
+cat >"$repos_answer" <<'JSON'
+{"role":"strategist","repos":["acme/hive","acme/crux"]}
+JSON
+state="$(instance case24g)"
+: >"$INVOCATIONS"
+reset_requests
+cadence_lane
+env -u HIVE_SCANNER_REST_SOURCES PATH="$gh_fail_dir:$PATH" STUB_OUTCOME="filed acme/hive#7" STUB_PROMPT_DUMP="$tmp/case24g/prompt.txt" \
+  HIVE_SCANNER_ROLE=strategist HIVE_SCANNER_PRODUCER_PROMPTS_DIR="$prompts_dir" \
+  HIVE_PRODUCER_REPOS="handkept/one" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case24g/ledger" \
+  "$WORKER" run >"$tmp/case24g/out.log" 2>&1 &
+worker24g=$!
+# Turn one takes the hive's list…
+for _ in $(seq 1 150); do
+  grep -q 'produce-turn repositories from the hive: acme/hive,acme/crux' "$tmp/case24g/out.log" && break
+  sleep 0.1
+done
+# …then the hive stops answering before the next turn comes around.
+rm -f "$repos_answer"
+for _ in $(seq 1 150); do
+  grep -q 'keeping the worker-side list: handkept/one' "$tmp/case24g/out.log" && break
+  sleep 0.1
+done
+for _ in $(seq 1 150); do
+  grep -q 'You are the strategist producer. Repositories: handkept/one.' "$tmp/case24g/prompt.txt" && break
+  sleep 0.1
+done
+HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case24g/ledger" \
+  "$WORKER" stop >"$tmp/case24g/stop.log" 2>&1 || true
+wait "$worker24g" 2>/dev/null || true
+if grep -q 'produce-turn repositories from the hive: acme/hive,acme/crux' "$tmp/case24g/out.log" \
+   && grep -q 'repository list unavailable from the hive (http 404); keeping the worker-side list: handkept/one' "$tmp/case24g/out.log"; then
+  ok "a later unreachable hive falls back to the worker-side list, not the earlier hive answer"
+else
+  bad "the second turn did not fall back to the worker-side list: $(grep -i 'repositor' "$tmp/case24g/out.log" | head -4)"
+fi
+if grep -q 'You are the strategist producer. Repositories: handkept/one.' "$tmp/case24g/prompt.txt" \
+   && ! grep -q 'acme/hive,acme/crux' "$tmp/case24g/prompt.txt"; then
+  ok "the fallback turn's prompt carries the worker-side repositories"
+else
+  bad "the fallback turn's prompt kept the hive's list: $(head -8 "$tmp/case24g/prompt.txt" | tr '\n' ' ')"
+fi
+
+# ── 24h. no list from anywhere releases the turn ────────────────────────────
+# An unreachable role-repos route with no worker-side fallback either must
+# not run a repo-less turn (hivecommons/hive#28852 review): the one-shot
+# entry point reports a named setup failure, and the lane worker releases
+# the turn as failed without launching the agent, the same release its
+# missing-prompt refusal takes. 24g left the stub with no role-repos file,
+# so the route still answers 404.
+state="$(instance case24h)"
+: >"$INVOCATIONS"
+reset_requests
+cadence_lane
+env -u HIVE_SCANNER_REST_SOURCES -u HIVE_PRODUCER_REPOS PATH="$gh_fail_dir:$PATH" STUB_OUTCOME="none" \
+  HIVE_SCANNER_ROLE=strategist HIVE_SCANNER_PRODUCER_PROMPTS_DIR="$prompts_dir" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case24h/ledger" \
+  "$WORKER" run --once >"$tmp/case24h/out.log" 2>&1 || true
+if [[ ! -s "$INVOCATIONS" ]] \
+   && release_body | jq -e 'select(.role == "strategist" and .outcome == "failed" and (.reason|contains("no worker-side HIVE_PRODUCER_REPOS is set")))' >/dev/null 2>&1; then
+  ok "an unreachable list with no fallback releases the turn as failed and launches no agent"
+else
+  bad "the no-list turn did not fail plainly: $(release_body | head -1)"
+fi
+if grep -q "repository list is unavailable (http 404) and no worker-side HIVE_PRODUCER_REPOS is set" "$tmp/case24h/out.log"; then
+  ok "the no-list release names the setup failure in the turn's log"
+else
+  bad "the no-list release is not reported: $(grep -i 'repositor' "$tmp/case24h/out.log" | head -3)"
 fi
 
 # ── 25. a fix-queue row's prompt carries its own push path ─────────────────

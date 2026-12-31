@@ -191,21 +191,23 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// ChangeFactsReader seam the route reads a change request's checks,
 	// commits and changed paths through (so the dashboard never reads a
 	// forge itself), and the shared AI-attribution rule that names a commit
-	// crediting an AI tool, plus pkg/repoweight, the leaf (it imports no
-	// other hive package) whose one rule weighs how much new work each
-	// repository gets, served by GET /api/producers/repo-weights and the
-	// producer-allowed turn answer so the panel and the focus order cannot
-	// drift (hivecommons/hive#28991). The workflow lineage warnings
-	// (hivecommons/hive#28760) share the same pkg/forge import, consulting
-	// the adapters' fact table (forge.ReportsFact) so a model's assumptions
-	// are judged by the adapter that owns them.
-	// Then pkg/sentinel and pkg/standingrules for
-	// the standing-rules feed and store behind the owner's
+	// crediting an AI tool, plus pkg/dashboard/viewlevel, the per-account
+	// view-level store and handlers behind GET/PUT /api/experience/tier that
+	// keeps the left menu the same in every browser (hivecommons/hive#28959),
+	// and pkg/repoweight, the leaf (it imports no other hive package) whose
+	// one rule weighs how much new work each repository gets, served by
+	// GET /api/producers/repo-weights and the producer-allowed turn answer
+	// so the panel and the focus order cannot drift (hivecommons/hive#28991).
+	// The workflow lineage warnings (hivecommons/hive#28760) share the same
+	// pkg/forge import, consulting the adapters' fact table
+	// (forge.ReportsFact) so a model's assumptions are judged by the adapter
+	// that owns them. Then pkg/sentinel and pkg/standingrules for the
+	// standing-rules feed and store behind the owner's
 	// /api/adjudicator/standing-rules routes: the feed reads the sentinel's
 	// own DefaultSensitivePaths so a rule can never cover a watched path,
 	// and the pure store (a leaf importing nothing from the hive) holds the
 	// bounds, proposals and accepted rules (hivecommons/hive#28824).
-	const maxDashboardInternalImports = 115
+	const maxDashboardInternalImports = 116
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

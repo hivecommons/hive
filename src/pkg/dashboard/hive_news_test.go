@@ -118,6 +118,45 @@ func TestHiveNewsPublishesFromTheHivesRecords(t *testing.T) {
 	}
 }
 
+// Search reaches every stored edition, newest first, and each result says
+// the edition and story it opens (#28899).
+func TestHiveNewsSearchAcrossEditions(t *testing.T) {
+	s := hiveNewsFixture(t, time.Now())
+	mk := func(date, headline string) hivenews.Edition {
+		return hivenews.Edition{Version: hivenews.SchemaVersion, Date: date, Headline: headline,
+			Stories: []hivenews.Story{{ID: "story-1", Headline: headline,
+				Summary: "1 change finished: myorg/repo1#1",
+				Items:   []hivenews.Item{{Repo: "myorg/repo1", Number: 1, State: hivenews.StateMerged, Title: headline}}}}}
+	}
+	store := hivenews.NewStore(hiveNewsDir)
+	for _, e := range []hivenews.Edition{
+		mk("2026-12-30", "✨ Search every edition"),
+		mk("2026-12-29", "🐛 Unrelated docker fix"),
+	} {
+		if err := store.Publish(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var resp hiveNewsSearchResponse
+	if code := getNews(t, s, "/api/news/search?q=edition", &resp); code != http.StatusOK {
+		t.Fatalf("search: %d", code)
+	}
+	if resp.Query != "edition" || len(resp.Results) != 1 {
+		t.Fatalf("resp = %+v", resp)
+	}
+	r := resp.Results[0]
+	if r.EditionDate != "2026-12-30" || r.StoryID != "story-1" || r.Headline != "✨ Search every edition" {
+		t.Fatalf("result = %+v", r)
+	}
+	if len(r.MatchedNames) != 1 || r.MatchedNames[0] != "myorg/repo1#1" {
+		t.Fatalf("matched names = %v", r.MatchedNames)
+	}
+	// A query that matches nothing answers an empty list, not an error.
+	if code := getNews(t, s, "/api/news/search?q=nothing", &resp); code != http.StatusOK || len(resp.Results) != 0 || resp.Results == nil {
+		t.Fatalf("no matches: %d %+v", code, resp)
+	}
+}
+
 func TestHiveNewsRoutesRefuse(t *testing.T) {
 	s := hiveNewsFixture(t, time.Now())
 	for path, want := range map[string]int{
@@ -137,6 +176,9 @@ func TestHiveNewsRoutesRefuse(t *testing.T) {
 	}
 	if got := getNews(t, s, "/api/news/2020/01/01", nil); got != http.StatusNotFound {
 		t.Fatalf("a day while switched off = %d", got)
+	}
+	if got := getNews(t, s, "/api/news/search?q=x", nil); got != http.StatusNotFound {
+		t.Fatalf("search while switched off = %d", got)
 	}
 }
 
@@ -237,6 +279,41 @@ global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { e
   hiveNewsShow(null);
   assert.equal(draws, before, 'before the first edition a refresh draws nothing either');
   assert.ok(host.innerHTML.includes('There is no edition yet'));
+
+  // Search (#28899): the box above the page lists matching stories from
+  // every stored edition, and a result opens its story in its edition.
+  els['hive-news-search'] = { value: ' docker ' };
+  const resultsBox = { hidden: true, innerHTML: '' };
+  els['hive-news-results'] = resultsBox;
+  const searchCount = { textContent: '' };
+  els['hive-news-search-count'] = searchCount;
+  const pageFetch = global.fetch;
+  global.fetch = async p => ({ ok: true, json: async () => p.indexOf('/api/news/search') === 0 ? {
+    query: 'docker', results: [
+      { edition_date: '2026-12-30', story_id: 's1', headline: 'D <b>', snippet: 'S', matched_names: ['o/r#2'] },
+      { edition_date: '2026-12-29', story_id: 's2', headline: 'H', snippet: 'S2' }
+    ] } : { enabled: true, edition: edition(newest), archive: list } });
+  await hiveNewsSearch();
+  assert.ok(resultsBox.innerHTML.includes('hive-news-result'), 'results are drawn');
+  assert.ok(resultsBox.innerHTML.includes('D &lt;b&gt;'), 'result text is escaped');
+  assert.ok(resultsBox.innerHTML.includes('data-action="hiveNewsOpenStory" data-arg0="2026-12-30" data-arg1="s1"'), 'a result opens its story in its edition');
+  assert.equal(resultsBox.hidden, false);
+  assert.equal(searchCount.textContent, '2 stories');
+  global.fetch = pageFetch;
+  await hiveNewsOpenStory('2026-12-29', 's2');
+  assert.equal(_hiveNews.shown, '2026-12-29', 'opening a result shows its edition');
+  // From the Feed, a result of the day that is already open shows the Newspaper.
+  const viewBefore = global.hiveNewsView;
+  let switched = '';
+  global.hiveNewsView = v => { switched = v; };
+  await hiveNewsOpenStory('2026-12-29', 's2');
+  assert.equal(switched, 'paper', 'a result opened from the Feed switches to the Newspaper');
+  global.hiveNewsView = viewBefore;
+  // An emptied box hides the results again.
+  els['hive-news-search'].value = '';
+  await hiveNewsSearch();
+  assert.equal(resultsBox.hidden, true);
+  assert.equal(searchCount.textContent, '');
   global.fetch = async () => ({ ok: true, json: async () => ({ enabled: false, archive: [] }) });
   await hiveNewsLoad();
   assert.ok(els['hive-news-section'].hidden && nav.hidden, 'switched off, the section and its menu entry go');

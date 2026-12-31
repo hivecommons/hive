@@ -674,9 +674,10 @@
           publish: data.publish === true,
         };
       } catch (e) {
-        if (seq < _sessionsAppliedSeq || _sessionsLoaded) return;
-        _sessionsAppliedSeq = seq;
-        _sessionsData = { enabled: false, sessions: [], vendors: [], limits: {}, workspace: {}, publish: false };
+        // Not an answer: whether sessions are on stays unknown, and the menu
+        // asks again (hivecommons/hive#28959).
+        if (seq >= _sessionsAppliedSeq && !_sessionsLoaded && typeof navMenuRequestFailed === 'function') navMenuRequestFailed('sessions', loadSessions);
+        return;
       }
       const wasEnabled = sessionsIsEnabled();
       window._sessionsEnabled = _sessionsData.enabled;
@@ -685,6 +686,7 @@
       // painted from this same list so there is no second poll.
       sessionsApplyNavLive(_sessionsData.sessions);
       if (wasEnabled !== _sessionsData.enabled) sessionsApplyVisibility();
+      if (typeof navMenuAnswered === 'function') navMenuAnswered('sessions');
       if (!_sessionsData.enabled) { dashboardClearInterval('sessions-poll'); return; }
       if (!_sessionsRole) {
         await sessionsLoadRole();
