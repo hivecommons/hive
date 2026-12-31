@@ -4,14 +4,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
 )
 
@@ -257,25 +255,15 @@ func TestClankerRosterBothReadsRoleAndTaskRowsInOnePass(t *testing.T) {
 // and task rows alike, and a connecting or idle worker is not a busy one.
 func TestClankerRosterFeedsTheScaleHistory(t *testing.T) {
 	s := rosterTestServer(t)
-	scalePath := filepath.Join(t.TempDir(), "scale.json")
-	s.flow.agentScale.Path = scalePath
+	s.flow.agentScale.Path = filepath.Join(t.TempDir(), "scale.json")
+	// The roster read saves in the background; the cleanup runs before the
+	// temp folder is removed (cleanups are LIFO), so the save cannot race it.
+	t.Cleanup(func() { s.flow.agentScale.SaveAndWait() })
 	now := time.Now()
 	taskRelay(s, "conn-a", "alice", "c-alice", now, now)
 	rosterRelay(s, "conn-scanner", "scanner", now)
 	s.clankerRosterBoth(now.Add(-collect.AgentScaleWarmUp))
 	s.clankerRosterBoth(now)
-	// That last read handed the rows to the scale history, which writes its
-	// file in the background (Observe → go Save). Wait for the write to land
-	// before the test returns: one that arrives while t.TempDir's RemoveAll
-	// cleanup is walking the directory leaves it not empty and fails the
-	// test (shuffle CI, #28917). Eventually rather than a hand-rolled poll
-	// loop with a fixed sleep: every sleep call in a *_test.go counts
-	// against the sleep ratchet (#5603), and waiting for a file to appear is
-	// exactly what Eventually is for.
-	testutil.Eventually(t, 10*time.Second, func() bool {
-		_, err := os.Stat(scalePath)
-		return err == nil
-	}, "the scale history was not saved to %s", scalePath)
 
 	_, pattern := s.mux.Handler(httptest.NewRequest(http.MethodGet, "/api/clankers/scale-history", nil))
 	if pattern != "GET /api/clankers/scale-history" {

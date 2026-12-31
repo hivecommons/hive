@@ -143,6 +143,7 @@ JSON, see [Editing `hive.yaml`](../editing-hive-yaml.md#view-yaml-or-export-effe
 | `GET` | `/api/config/governor/advisory` | Owner only | Governor Advisory Get | `pkg/dashboard/api.go` |
 | `PUT` | `/api/config/governor/advisory` | Owner only | Governor Advisory Set | `pkg/dashboard/api.go` |
 | `PUT` | `/api/config/governor/flow-balance` | Owner only | Flow panel settings: `{enabled?, targets?, average_since?}` ([The Flow panel](../flow-panel.md)) | `pkg/dashboard/api_governor_boost.go` |
+| `PUT` | `/api/config/governor/producer-repo-weighting` | Owner only | How producers favour repositories with room: `{enabled?, free_hours?, held_hours?, held_weight_percent?, min_in_flight?, window_hours?, full_list_roles?}` ([Agent configuration](../agent-configuration.md)) | `pkg/dashboard/api.go` |
 | `GET` | `/api/config/governor/replan` | Owner only | Governor Replan Get | `pkg/dashboard/api.go` |
 | `PUT` | `/api/config/governor/replan` | Owner only | Governor Replan Set | `pkg/dashboard/api.go` |
 | `GET` | `/api/config/decisions/delegate` | Owner only | "Let hive decide" settings (`decisions.delegate`) with defaults resolved See [details](#get-apiconfigdecisionsdelegate). | `pkg/dashboard/api_config_decisions_delegate.go` |

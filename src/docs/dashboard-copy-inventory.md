@@ -1471,6 +1471,37 @@ New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28745](https:
 - **Words** — 2 sentences; notes and refusals ≤ 12
 - **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`
 
+### `static/flow-panel.js` (`reposView`, `figureWords`, `repoLine`), the list *Producing* opens
+
+The heading is *Where producers work now*, with one line under it, from `GET /api/producers/repo-weights`:
+
+- *Nothing was merged in the time looked at, so there is nothing to weigh by yet. …* (not learned yet: no share is shown)
+- *Producers favour the repositories with room. Worked out at Dec 30, 15:10.* (the endpoint's own message)
+- *Reading where producers work…*
+- *The hive has not said where producers work yet.*
+- *Weighting is off. Producers visit every repository in turn. The shares are what the weights would do. Worked out at …*
+
+One line per repository — the name, its share, the endpoint's own reason — with each figure's source under it:
+
+- *hivecommons/docs 45% · Has room: 3 items in flight.*
+- *hivecommons/hive 0% · Held back: 170 items in flight, about 14 hours of work at 12 merged an hour; checks take 34 minutes.*
+- *hivecommons/hive aims for 45%, 30% of the last hour's issues · …* (when what was really opened differs from the aim)
+- *median time a merged change spent in checks: 34 minutes over the last 24 hours, 57 samples. From Buzzsaw, worked out at …* (the source rule: measure, time covered, sample size, record, when)
+- *source not given* (a figure the endpoint gives no source for)
+
+The rest:
+
+- *and 4 more*
+- *Show fewer* (the same button, once the rest is shown)
+- *Issues opened in the last hour. Opens where producers work now, per repository* (the figure's hover)
+- *Issues opened in the last hour. One repository is nothing to compare* (its hover then)
+
+Read-only: nothing in the list changes a weight.
+New ([#28989](https://github.com/hivecommons/hive/issues/28989)).
+
+- **Words** — heading 5; lead ≤ 2 sentences; each line's source as long as the source rule needs
+- **Held by** — `flow_panel.test.js`
+
 ### `static/flow-panel.js` (`drawFilters`, `filterWords`, `filtered`) and `SayFlowView` (Go, `pkg/autobalance`), the card narrowed
 
 The four choices are Repo, Workflow, For and Author, each with a value for all of it:
