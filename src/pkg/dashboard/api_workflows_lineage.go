@@ -88,11 +88,11 @@ func workflowLineageWarnings(cfg *config.Config, repo string, m *workflowmodel.M
 	return out
 }
 
-// duplicateWorkflow copies m under target as version 1 with provenance
-// local, recording where it was copied from (#28760): the copy's lineage
-// says it was forked from name@version and inherits the source's forge,
-// repository, inputs and assumptions, but not its made block or its
-// editedSince flag — a fresh copy has not been edited yet.
+// duplicateWorkflow copies m under target with provenance local, version 1
+// as the preferred slot, recording where it was copied from (#28760): the
+// copy's lineage says it was forked from name@version and inherits the
+// source's forge, repository, inputs and assumptions, but not its made
+// block or its editedSince flag — a fresh copy has not been edited yet.
 func duplicateWorkflow(m *workflowmodel.Model, target, name, version string) (*workflowmodel.Model, error) {
 	target = strings.ToLower(strings.TrimSpace(target))
 	if target == "" {
@@ -103,6 +103,9 @@ func duplicateWorkflow(m *workflowmodel.Model, target, name, version string) (*w
 	}
 	dup := *m
 	dup.Metadata.Name = target
+	// Version 1 is the preferred slot, not a demanded one: the handler
+	// saves through SaveImportedVersion, which allocates the next free
+	// integer version when target@1 already exists instead of replacing it.
 	dup.Spec.Meta.Version = "1"
 	dup.Spec.Meta.Provenance = workflowmodel.ProvenanceLocal
 	if dup.Spec.Meta.Description != "" {
@@ -123,9 +126,12 @@ func duplicateWorkflow(m *workflowmodel.Model, target, name, version string) (*w
 }
 
 // handleWorkflowDuplicate saves a copy of name@version under the body's
-// name as version 1, provenance local, recording the copy's origin in its
-// lineage block. The library's Duplicate button posts here; the copy
-// behaves as the original until somebody edits it (#28642).
+// name, provenance local, recording the copy's origin in its lineage
+// block. The copy lands at version 1 when that slot is free and at the
+// next free integer version otherwise — the store's imported-version mode,
+// the same one a bundle import uses — so an existing workflow is never
+// overwritten by a duplicate. The library's Duplicate button posts here;
+// the copy behaves as the original until somebody edits it (#28642).
 func (s *Server) handleWorkflowDuplicate(w http.ResponseWriter, r *http.Request) {
 	if !requireOwnerRole(w, r) {
 		return
@@ -152,7 +158,7 @@ func (s *Server) handleWorkflowDuplicate(w http.ResponseWriter, r *http.Request)
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	e, err := st.Save(m, requestUser(r), time.Now().UTC())
+	e, err := st.SaveImportedVersion(m, requestUser(r), time.Now().UTC())
 	if err != nil {
 		workflowStoreError(w, err)
 		return

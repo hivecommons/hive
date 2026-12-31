@@ -112247,7 +112247,7 @@ function burnAreaChart() {
           `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="wfLibOpen" data-arg0="${esc(e.name)}" data-arg1="${esc(e.version)}">View</button>`,
           owner ? (builtin ? `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="wfEdCopyOf" data-arg0="${esc(e.name)}" data-arg1="${esc(e.version)}" title="Open a copy in the editor under a new name.">Edit a copy</button>`
             : `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="wfEdOpen" data-arg0="${esc(e.name)}" data-arg1="${esc(e.version)}" title="Open in the visual editor.">Edit</button>`) : '',
-          owner ? `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="wfLibDuplicate" data-arg0="${esc(e.name)}" data-arg1="${esc(e.version)}" title="Save a copy under a new name as version 1 (provenance: local).">Duplicate</button>` : '',
+          owner ? `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="wfLibDuplicate" data-arg0="${esc(e.name)}" data-arg1="${esc(e.version)}" title="Save a copy under a new name as version 1, or the next free version when 1 is taken (provenance: local).">Duplicate</button>` : '',
           `<button type="button" class="hv-btn btn-secondary btn-sm" data-action="wfLibExport" data-arg0="${esc(e.name)}" data-arg1="${esc(e.version)}" title="Show the model as JSON to copy.">Export</button>`,
           typeof wfMktPublishButton === 'function' ? wfMktPublishButton(e, owner) : '',
           canDelete ? `<button type="button" class="hv-btn btn-danger btn-sm" data-action="wfLibDelete" data-arg0="${esc(e.name)}" data-arg1="${esc(e.version)}">Delete</button>`
@@ -112867,7 +112867,7 @@ function burnAreaChart() {
 
     async function wfLibDuplicate(name, version) {
       if (!dashboardRoleAtLeast(window._hiveRole || 'read', 'owner')) { showToast('Owner role is required to save a workflow.', 'error'); return; }
-      const newName = await hivePrompt({ title: 'Duplicate ' + name + '@' + version, message: 'Name for the copy (lower-case, digits, dashes). It is saved as version 1 with provenance local and a lineage block saying it was copied from ' + name + '@' + version + '; the original is untouched.', defaultValue: name === 'hive-default' ? 'my-lifecycle' : name + '-copy', confirmLabel: 'Duplicate' });
+      const newName = await hivePrompt({ title: 'Duplicate ' + name + '@' + version, message: 'Name for the copy (lower-case, digits, dashes). It is saved as version 1 (or the next free version when 1 is taken) with provenance local and a lineage block saying it was copied from ' + name + '@' + version + '; the original is untouched.', defaultValue: name === 'hive-default' ? 'my-lifecycle' : name + '-copy', confirmLabel: 'Duplicate' });
       if (!newName) return;
       const target = String(newName).trim().toLowerCase();
       if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(target)) { showToast('Name must be lower-case letters, digits and dashes (max 64 characters).', 'error'); return; }

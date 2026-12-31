@@ -212,7 +212,8 @@ and `GET /api/workflows/{name}/{version}`:
   hive-default and any read-only entry, else `meta.provenance`), compile badge (`compiles`,
   `compiles · N warnings`, `does not compile`, with the diagnostics as the tooltip), source,
   states / columns, and the repositories bound to it. Built-in rows sort first. Owners get
-  Duplicate (saves a copy under a new name at version 1, provenance `local`, the copy's
+  Duplicate (saves a copy under a new name at version 1, or the next free version when
+  that slot is taken — an existing workflow is never overwritten — provenance `local`, the copy's
   `metadata.lineage` recording what it was copied from and inheriting the source's forge, inputs
   and assumptions with `editedSince` false, [#28760](https://github.com/hivecommons/hive/issues/28760))
   and Delete; Delete is

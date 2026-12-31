@@ -57382,7 +57382,7 @@
           "Workflows"
         ],
         "summary": "Save a copy of a workflow under a new name",
-        "description": "Owner only. Copies {name}@{version} under the body's name as version 1 with provenance local and a description naming the source, and records the copy's origin in metadata.lineage: forkedFrom names the source name@version, made says the copy was forked by workflow-duplicate, and the copy inherits the source's forge, inputs and assumptions with editedSince false (hivecommons/hive#28760). The source version is untouched. Audited as workflow_duplicate.",
+        "description": "Owner only. Copies {name}@{version} under the body's name as version 1 with provenance local and a description naming the source — or as the next free integer version when the target's 1 is already taken, so an existing workflow is never overwritten — and records the copy's origin in metadata.lineage: forkedFrom names the source name@version, made says the copy was forked by workflow-duplicate, and the copy inherits the source's forge, inputs and assumptions with editedSince false (hivecommons/hive#28760). The source version is untouched. Audited as workflow_duplicate.",
         "parameters": [
           {
             "name": "name",

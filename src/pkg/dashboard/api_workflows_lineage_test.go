@@ -122,6 +122,40 @@ func TestWorkflowDuplicateRecordsForkedFrom(t *testing.T) {
 		t.Fatal("a fresh copy must not be marked edited")
 	}
 
+	// A target whose version 1 already exists is never overwritten: the
+	// copy lands at the next free version and the existing model stays.
+	occupied := hivedefault.Generate()
+	occupied.Metadata.Name = "occupied"
+	occupied.Spec.Meta.Version = "1"
+	occupied.Spec.Meta.Description = "the workflow that was already there"
+	if rec := wfReq(s, http.MethodPost, "/api/workflows", occupied, true); rec.Code != http.StatusCreated {
+		t.Fatalf("save occupied @1: %d %s", rec.Code, rec.Body)
+	}
+	rec = wfReq(s, http.MethodPost, "/api/workflows/acme-lifecycle/7/duplicate", map[string]string{"name": "occupied"}, true)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("duplicate onto occupied @1: %d %s", rec.Code, rec.Body)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Entry.Key() != "occupied@2" {
+		t.Fatalf("copy over an occupied @1 must take the next free version, got %s", resp.Entry.Key())
+	}
+	got, _, err = s.deps.WorkflowStore.Get("occupied", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Spec.Meta.Description != "the workflow that was already there" {
+		t.Fatalf("occupied @1 was overwritten: %q", got.Spec.Meta.Description)
+	}
+	got, _, err = s.deps.WorkflowStore.Get("occupied", "2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := got.Metadata.Lineage; l == nil || l.ForkedFrom == nil || l.ForkedFrom.Name != "acme-lifecycle" {
+		t.Fatalf("allocated copy must still record its origin: %+v", got.Metadata.Lineage)
+	}
+
 	// Duplicating hive-default, the bluefin-default shape: the copy has no
 	// source block to inherit, so it records only where it was copied from.
 	rec = wfReq(s, http.MethodPost, "/api/workflows/hive-default/1/duplicate", map[string]string{"name": "bluefin-default"}, true)

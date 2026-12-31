@@ -125,7 +125,7 @@ var workflowNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 func workflowCopyCommand(env *commandEnv) *cobra.Command {
 	return &cobra.Command{
 		Use:     "copy <name> <version> <new-name>",
-		Short:   "Save a copy of a workflow model under a new name as version 1",
+		Short:   "Save a copy of a workflow model under a new name at version 1, or the next free version when 1 is taken",
 		Args:    argsExact(3),
 		Example: "  hivectl workflow copy hive-default 1 my-lifecycle",
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -139,7 +139,9 @@ func workflowCopyCommand(env *commandEnv) *cobra.Command {
 			}
 			// The dashboard's Duplicate endpoint, so a copy from the
 			// terminal is the same copy the button makes (#28760): a new
-			// name, version 1, provenance local, the origin named in the
+			// name, version 1 when that slot is free and otherwise the
+			// next free version (an existing workflow is never
+			// overwritten), provenance local, the origin named in the
 			// description and recorded in metadata.lineage. The model is
 			// built server-side; the client only names the target.
 			saved, err := client.Do(cmd.Context(), http.MethodPost, workflowPath(name, version)+"/duplicate", nil, map[string]string{"name": target})
