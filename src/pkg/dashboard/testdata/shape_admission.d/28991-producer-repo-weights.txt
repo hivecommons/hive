@@ -1,0 +1,3 @@
+methods +2
+root-files +1
+The rule is in pkg/repoweight. What stays here reads the board, the merge record, the flow history and the Buzzsaw cache from Server, and serves the one route.
