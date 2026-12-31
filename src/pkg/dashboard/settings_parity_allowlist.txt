@@ -373,6 +373,8 @@ good_first_issue.repos[] # advanced scorer tuning; yaml-only (#12185)
 governor.first_timer_welcome.enabled # first-time contributor welcome; yaml-only
 governor.first_timer_welcome.template_path # first-time contributor welcome; yaml-only
 governor.max_open_hive_prs # open-PR backpressure limit; yaml-only
+governor.producer_max_issues # TODO #28748 (the producer issue cap; edited in hive.yaml, published by /api/status as producerMaxIssues and read per turn via GET /api/contribute/producer-allowed, Settings control pending)
+governor.producer_max_issues_by_role.<key> # TODO #28748 (per-role override of governor.producer_max_issues, the producer issue cap; edited in hive.yaml, published by /api/status as producerMaxIssuesByRole and read per role via GET /api/contribute/producer-allowed, Settings control pending)
 governor.ci.rerun_queue_limit # CI re-run back-off (#22615); yaml-only
 governor.stacked_prs.body_convention # stacked PRs (#22615); yaml-only
 governor.stacked_prs.enabled # stacked PRs (#22615); yaml-only
