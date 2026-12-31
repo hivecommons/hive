@@ -197,7 +197,11 @@ global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { e
   for (let i = 0; i < 10; i++) assert.equal(out.split('id="news-story-s' + i + '"').length - 1, 1, 'story s' + i + ' is told once');
   assert.ok(out.includes('Show 2 more stories'));
   assert.ok(out.includes('No news from: quiet.'));
-  assert.deepEqual([...out.matchAll(/<details[^>]*open><summary>([^<]*)/g)].map(m => m[1]), ['2026', 'December'], 'the archive opens at the edition on the page');
+  // The archive's folds are pinned by their data-keep keys, not their labels:
+  // hiveNewsDate renders the month name through formatDashboardDateTime, which
+  // this test stubs as a pass-through (5ced1222), so the label text is not the
+  // month name here.
+  assert.deepEqual([...out.matchAll(/<details[^>]*data-keep="news:archive:([^"]*)"[^>]* open>/g)].map(m => m[1]), ['2026', '2026-12'], 'the archive opens at the edition on the page');
   assert.ok(summaries['hive-news-section'].endsWith('Head 2026-12-30'));
 
   await hiveNewsLoad();
