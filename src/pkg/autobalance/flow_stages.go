@@ -100,8 +100,11 @@ type FlowStage struct {
 	// reports. oldestOld is the oldest of them, for the sentence.
 	OldItems  int `json:"old_items,omitempty"`
 	oldestOld *FlowOldest
-	// RunnerWait is how long a job waits for a runner, at CI.
-	RunnerWait *FlowWait `json:"runner_wait,omitempty"`
+	// RunnerWait is how long a job waits for a runner, at CI. CISplit is how a
+	// change's time in checks divides, where Buzzsaw reports that; it takes
+	// RunnerWait's place, which says a job's wait only.
+	RunnerWait *FlowWait    `json:"runner_wait,omitempty"`
+	CISplit    *FlowCISplit `json:"ci_split,omitempty"`
 	// In and Out are how many items came to the stage and left it in the last
 	// hour, null when the record does not cover it.
 	In  *int `json:"in"`
@@ -482,6 +485,17 @@ func flowDuration(minutes float64) string {
 	default:
 		return flowCount((m+12*60)/(24*60), "day", "days")
 	}
+}
+
+// flowBareMinutes is the count of minutes without its unit, for saying a whole
+// beside the parts it divides into: the parts say the unit, so the whole does
+// not say it again (hivecommons/hive#28911). Under a minute keeps the words,
+// because a bare "0" is not a time.
+func flowBareMinutes(minutes float64) string {
+	if m := int(minutes + 0.5); m >= 1 {
+		return fmt.Sprintf("%d", m)
+	}
+	return flowDuration(minutes)
 }
 
 // Standing is where the items on the board stand since when.

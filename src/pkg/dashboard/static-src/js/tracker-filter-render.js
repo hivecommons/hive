@@ -462,6 +462,7 @@
       if (!visible.length && !Object.keys(_stageTrackerCelebrating).length) {
         _stageTrackerMoves = {};
         stageTrackerSelectionSync(el, []);
+        if (typeof stageTrackerPeekClose === 'function') stageTrackerPeekClose(false);
         const emptyHtml = (typeof stageTrackerPreparationMissingRows === 'function' ? stageTrackerPreparationMissingRows().map(row => row.html).join('') : '') + `<div class="ham-empty">${d.items.length ? 'Nothing matches the current filters.' : esc(countsStale || 'Nothing open is being tracked right now.')}</div>`;
         // The counter goes back to its toolbar home before the header
         // (and its slot) leaves with the rows.
@@ -506,6 +507,7 @@
       // Selection is keyed on the row, never baked into its HTML, so a kept
       // node stays selected across the refresh and a departed row leaves it.
       stageTrackerSelectionSync(el, rows.flatMap(r => [r.key].concat(r.subs || [])));
+      if (typeof stageTrackerPeekSync === 'function') stageTrackerPeekSync();
       if (typeof stageTrackerHeaderSortSync === 'function') stageTrackerHeaderSortSync(el, f);
       if (typeof stageTrackerPendingSync === 'function') stageTrackerPendingSync(el);
       stageTrackerCueAgeSync(el, nowMs);

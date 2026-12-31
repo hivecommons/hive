@@ -11,6 +11,7 @@ import (
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
+	"github.com/hivecommons/hive/pkg/workflowmodel/hivedefault"
 	wfstore "github.com/hivecommons/hive/pkg/workflowmodel/store"
 )
 
@@ -75,12 +76,22 @@ func stageEngineOptions(cfg *config.Config, logger *slog.Logger) *stageengine.Op
 // that is missing or no longer compiles is logged once per key and stops its
 // own repository (workflowmodel.StoppedProfile): nobody chose hive-default
 // for it. A binding to hive-default itself never stops: its version moves with
-// the hive, and an older one still means the built-in workflow.
+// the hive, and an older one still means the built-in workflow. That is also
+// what an unbound repository follows: beside the workflow path (nil) while
+// workflow.unbound_path is on, through the shipped bundle once it is off
+// (hivecommons/hive#28655).
 func stageEngineWorkflowFor(cfg *config.Config, st *wfstore.Store, logger *slog.Logger) func(owner, repo string) *workflowmodel.Profile {
 	if cfg == nil || st == nil {
 		return nil
 	}
 	var warned sync.Map
+	bundle := sync.OnceValue(hivedefault.Profile)
+	builtIn := func() *workflowmodel.Profile {
+		if cfg.Workflow.UnboundPathEnabled() {
+			return nil
+		}
+		return bundle()
+	}
 	return func(owner, repo string) *workflowmodel.Profile {
 		if !cfg.Workflow.Enabled {
 			return nil
@@ -91,12 +102,12 @@ func stageEngineWorkflowFor(cfg *config.Config, st *wfstore.Store, logger *slog.
 		}
 		b, ok := cfg.WorkflowBindingFor(full)
 		if !ok {
-			return nil
+			return builtIn()
 		}
 		p, err := st.Profile(b.Name, b.Version)
 		if err != nil {
 			if wfstore.IsBuiltin(b.Name) {
-				return nil
+				return builtIn()
 			}
 			if _, dup := warned.LoadOrStore(b.Key()+"|"+err.Error(), true); !dup && logger != nil {
 				logger.Warn("workflow binding unusable; the repository is stopped until it is fixed", "repo", full, "workflow", b.Key(), "err", err)

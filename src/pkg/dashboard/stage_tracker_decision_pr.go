@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/rebasemerge"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine"
@@ -212,7 +213,7 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 		d.Question = "The hive adopted this PR, but the commit it pushed to fix CI undoes most of the PR's own change, so the hive will not merge it. Wait for what the PR depends on, revert the hive's commit, give direction, or close it?"
 	case lower == stagelabels.LaneReasonAdoptionCopyFailed:
 		d.Question = "The hive's copy of this PR (#" + strconv.Itoa(it.AdoptedBy) + ") failed, so this PR was reopened. Ask the hive to supersede it again, give direction, or close it?"
-	case adoptionStalled && adoptionLane == stagelabels.AdoptBlockedForkRehomeRefused && forkRehomeSupersedeInReach(it, held):
+	case adoptionStalled && adoptionLane == stagelabels.AdoptBlockedForkRehomeRefused && forkTakeoverOpen(it, held):
 		// The refusal was terminal only while nobody could move the fork's
 		// branch. With the author gone and every guard clear, the hive takes
 		// the work over itself (a base-repo branch and its own PR), so the
@@ -457,40 +458,23 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	return d
 }
 
-// forkRehomeSupersedeInReach reports a fork-rehome-refused park the hive can
-// now move itself: the same guards the adoption engine re-reads before it
-// supersedes (forkRehomeSupersedeEligible), as far as the tracker row knows
-// them. A row that cannot see the fork facts keeps the human route, and so
-// does an adopted row: an adoption the hive already holds has its own
-// re-home path, and the automatic fork takeover runs from the un-adopted
-// fork park only.
-func forkRehomeSupersedeInReach(it StageTrackerItem, held bool) bool {
-	if held || it.Kind != "pr" || it.Adopted || !it.FromFork || !it.MaintainerCanModify {
-		return false
-	}
-	if it.WorkflowPath || it.SentinelAlert || it.UnauthorizedStep != "" || stageTrackerHasLabel(it.Labels, stagelabels.UnauthorizedLabel) {
-		return false
-	}
-	return true
-}
-
-// forkRehomeStillHumanBlocker names the guard that keeps a
-// fork-rehome-refused head a person's, so the row says what the hive cannot
-// do instead of asking for a decision it can now take itself. "" when no
-// guard the row can see stands.
+// forkRehomeStillHumanBlocker says what keeps a fork-rehome-refused head a
+// person's, by the engine's own rule (forkTakeoverGuard). "" when no guard the
+// row can see stands.
 func forkRehomeStillHumanBlocker(it StageTrackerItem, held bool) string {
-	switch {
-	case held:
-		return "The item is on hold; the hive does not take it over until a person releases the hold."
-	case !it.FromFork:
+	if !it.FromFork {
 		return "The hive cannot read this fork head's facts, so it will not carry the author's commits into its own branch."
-	case !it.MaintainerCanModify:
+	}
+	switch forkTakeoverGuard(it, held) {
+	case automerge.ForkTakeoverHeld:
+		return "The item is on hold; the hive does not take it over until a person releases the hold."
+	case automerge.ForkTakeoverMaintainerEdits:
 		return "The fork does not allow maintainer edits, so the hive cannot carry the author's head into its own branch."
-	case it.WorkflowPath:
+	case automerge.ForkTakeoverWorkflowFiles:
 		return "The change edits " + stageengineprstage.FencedFileList + ", which the hive never publishes upstream, so it cannot supersede this head."
-	case it.SentinelAlert:
+	case automerge.ForkTakeoverSentinel:
 		return "A sentinel alert is open on this head: resolve it and have a maintainer clear its label first."
-	case it.UnauthorizedStep != "" || stageTrackerHasLabel(it.Labels, stagelabels.UnauthorizedLabel):
+	case automerge.ForkTakeoverUnauthorized:
 		return "A step the hive's App is not permitted to take is needed here, so a person does it on GitHub."
 	}
 	return ""

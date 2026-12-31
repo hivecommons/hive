@@ -576,7 +576,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.ciRed = strings.EqualFold(pr.CIStatus, "failure") || len(pr.FailingChecks) > 0
 		it.failingChecks = append([]string(nil), pr.FailingChecks...)
 		it.ciChecking = it.Head != "" && !it.ciRed && strings.EqualFold(pr.CIStatus, "pending") && pr.CIChecksRunning
-		it.ciUnsettled = it.Head != "" && pr.CIChecksRunning
+		it.ciUnsettled, it.ciJobSince = it.Head != "" && pr.CIChecksRunning, stageTrackerJobSince(pr)
 		it.ciGreen = it.Head != "" && !it.ciRed && !pr.CIChecksRunning && strings.EqualFold(pr.CIStatus, "success")
 		it.CIFailingSignatures = stageTrackerFailingSignatures(pr)
 		it.baseConflict = prConflictsWithBase(pr)

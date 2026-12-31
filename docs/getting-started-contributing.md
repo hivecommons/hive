@@ -84,7 +84,8 @@ contribution:
 - CI runs build, tests, a coverage check, lint and security scans, and
   container image builds. The **required** checks are `gate`,
   `build-and-test`, `test`, `coverage`, `golangci-lint`,
-  `gosec (insecure patterns)`, `govulncheck (known vulnerabilities)`, `DCO`,
+  `gosec (insecure patterns)`, `gosec HIGH gate self-test`,
+  `govulncheck (known vulnerabilities)`, `DCO`,
   `Sign-off survives the squash`, `changelog-fragment-guard` and
   `verify PR contents`. If one of them is red, read its log; it is
   reporting on your change. `verify PR contents`, `PR Type` and `PR Issue`
