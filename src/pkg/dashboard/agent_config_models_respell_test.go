@@ -114,6 +114,20 @@ func TestClaudeLaunchModelTargetsInClaudeLists(t *testing.T) {
 	}
 }
 
+func TestCopilotPinnedCLIModelsCanonicalize(t *testing.T) {
+	for _, id := range copilotPinnedCLIModels {
+		if got := crux.CanonicalizeCopilotModel(id); got != id {
+			t.Errorf("CanonicalizeCopilotModel(%q) = %q, want %q", id, got, id)
+		}
+		dashed := strings.ReplaceAll(id, ".", "-")
+		if dashed != id {
+			if got := crux.CanonicalizeCopilotModel(dashed); got != id {
+				t.Errorf("CanonicalizeCopilotModel(%q) = %q, want %q", dashed, got, id)
+			}
+		}
+	}
+}
+
 // A foreign id carried onto the claude backend (opencode/…, a vendor model)
 // is cleared on the switch, not kept for the Claude CLI to refuse (#21343).
 func TestHandleAgentConfigModels_SwitchToClaudeClearsForeignModel(t *testing.T) {
