@@ -66,13 +66,13 @@ func (c *Client) ensureCloseOnMergeUntickedNote(ctx context.Context, owner, repo
 		if cm.GetBody() == desired {
 			return nil
 		}
-		_, _, err := c.client.Issues.EditComment(ctx, owner, repo, cm.GetID(), &gh.IssueComment{Body: gh.Ptr(desired)}) // writeback:gated — closeOnMergeUntickedNoteAllowed consulted before the note is posted
+		_, _, err := c.client.Issues.EditComment(ctx, owner, repo, cm.GetID(), &gh.IssueComment{Body: gh.Ptr(desired)}) // writeback:gated: closeOnMergeUntickedNoteAllowed consulted before the note is posted
 		if err != nil {
 			return fmt.Errorf("editing unticked-boxes note on %s/%s#%d: %w", owner, repo, number, err)
 		}
 		return nil
 	}
-	_, _, err = c.client.Issues.CreateComment(ctx, owner, repo, number, &gh.IssueComment{Body: gh.Ptr(desired)}) // writeback:gated — closeOnMergeUntickedNoteAllowed consulted before the note is posted
+	_, _, err = c.client.Issues.CreateComment(ctx, owner, repo, number, &gh.IssueComment{Body: gh.Ptr(desired)}) // writeback:gated: closeOnMergeUntickedNoteAllowed consulted before the note is posted
 	if err != nil {
 		return fmt.Errorf("creating unticked-boxes note on %s/%s#%d: %w", owner, repo, number, err)
 	}
