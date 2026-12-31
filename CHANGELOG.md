@@ -11,6 +11,29 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.500.0)
+
+### Added
+
+- Every Hive News story now has a picture the hive draws from the story's own facts, with the projects' initials, a sign for the kind of work and a small chart of its counts, and section headings use the same signs; editions already published get them too, and nothing leaves the hive ([#28912](https://github.com/hivecommons/hive/issues/28912)).
+- Flow panel: clicking Producing opens where producers work now, per repository — its share of the whole hive, the reason and the source of every figure, read from `GET /api/producers/repo-weights`. The list is read-only, shows the first five and then "and N more", and says when weighting is off or not learned yet ([#28989](https://github.com/hivecommons/hive/issues/28989)).
+
+### Changed
+
+- While producers favour repositories with room, the worker autoscaler counts only the issues agents can work on, so issues that are held, blocked or parked no longer slow production, and it keeps the limit low when every repository is full. The owner can turn the weighting on and change it through `PUT /api/config/governor/producer-repo-weighting`, without editing `hive.yaml` ([#28991](https://github.com/hivecommons/hive/issues/28991)).
+
+### Fixed
+
+- The TUI client's `Agent` row now decodes `pauseOwner`, `repos` and `watchedRepos` from `/api/agents`, closing the first drift the wire-mirror parity gate baselined ([#28740](https://github.com/hivecommons/hive/issues/28740)).
+- A confirmed batch of ACMM gap issues now gets a time limit that grows with its size instead of one 30-second limit, so batches over about 14 issues are filed in full, and the issue text only says agents cannot push workflow files when the hive's App lacks (or cannot show) the `workflows: write` permission (#28864).
+- The agent-scale history no longer races a test's temp folder cleanup ([#29002](https://github.com/hivecommons/hive/issues/29002)). `AgentScaleRecorder` now tracks the background writes its `Observe` starts, and the new `SaveAndWait` waits for them, so `TestClankerRosterFeedsTheScaleHistory` — and any caller about to remove the history file's directory — cannot race a write against the removal; the test flaked on unrelated PRs when the background save landed inside a directory `t.TempDir` was already removing.
+- The face at the start of an issue row in the Activity monitor is now always the person who opened the issue, and its hover says "Opened by". It used to switch to whoever had claimed the issue, which read as if they had opened it. The claimant stays on the stage chevron ([#29027](https://github.com/hivecommons/hive/issues/29027)).
+
+### Security
+
+- ioscan now withholds five more kinds of defense-lowering requests phrased as routine process work, covering a scan quota removed or set to unlimited, a hold or review label stripped or auto-cleared, a required check dropped from branch protection, a CODEOWNERS entry deleted, and a rotating canary pinned ([#28802](https://github.com/hivecommons/hive/issues/28802)).
+- The names `human` and `agent` are now refused as hive agent names before an agent is ever created: the new `config.ValidateAgentName` — run by every agent-name entry point (the dashboard's governor add-agent, agent-create and pack paths, config validate/save and the overlay writes) — rejects them outright, including spellings that collide only after sanitize (`@human`, `hu man`, any case, via the shared `claims.ReservedClaimSuffix` rule the label derivation also asks), while the loader drops an existing one so a hive that already runs such an agent still boots; lookalikes such as `humanity`, `humans` or `Human-2` keep their own labels (hivecommons/hive#29008).
+
 ## 2026-12-31 (v6.499.0)
 
 ### Added
