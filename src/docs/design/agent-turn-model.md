@@ -140,7 +140,7 @@ Kick *timing* lives in `pkg/governor`; kick *text* is built in `pkg/scheduler`.
   `deps.newTicker(initialEvalInterval)` at `src/cmd/hive/main.go:7594`, loop at
   `src/cmd/hive/main.go:8005`, evaluation via `deps.runEval` at
   `src/cmd/hive/main.go:7831` (`runEvalCycle`, `src/cmd/hive/main_eval_cycle.go:530`),
-  message assembly via `sched.BuildKickMessagesWithSkips` at `src/cmd/hive/main_eval_cycle.go:1370`
+  message assembly via `sched.BuildKickMessagesWithSkips` at `src/cmd/hive/main_eval_cycle.go:1340`
   (`src/pkg/scheduler/kickmessage.go:449`), and delivery via the
   context-aware kick send wired into `dispatchAgentKicks` at
   `src/cmd/hive/main_eval_cycle.go:1993` — the same call parents the
