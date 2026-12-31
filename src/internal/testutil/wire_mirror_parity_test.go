@@ -1,0 +1,252 @@
+package testutil
+
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// The wire-mirror parity gate (hivecommons/hive#28740).
+//
+// The wire-contract ratchet pins string literals. A third contract shape is
+// whole struct sets hand-mirrored across packages — the hub and spoke
+// heartbeat types, the dashboard's REST rows and the TUI client's copies —
+// kept in sync only by prose comments. json.Unmarshal drops unknown fields
+// and zeroes missing ones, so drift is silent (the hub echo once reset every
+// spoke's project.ai_author because the mirrored HeartbeatProjectConfig
+// lacked AIAuthor).
+//
+// This gate walks an explicit registry of mirror pairs, parses both struct
+// declarations from source (so unexported types and import cycles are no
+// obstacle) and asserts the json field-name sets are equal in both
+// directions. Deliberate one-sided fields live in
+// wire_mirror_parity_allowlist.txt, which only tightens: stale entries fail.
+//
+// Out of scope here (follow-ups on #28740): anonymous request structs, the
+// hivectl relay-status decoder families and crux/api's mirrors.
+
+const wireMirrorAllowlistFile = "wire_mirror_parity_allowlist.txt"
+
+type wireMirrorSide struct {
+	file string // relative to the src module root
+	typ  string
+}
+
+type wireMirrorPair struct {
+	name        string
+	left, right wireMirrorSide
+}
+
+var wireMirrorPairs = []wireMirrorPair{
+	{"heartbeat-payload",
+		wireMirrorSide{"pkg/hub/heartbeat.go", "HeartbeatPayload"},
+		wireMirrorSide{"pkg/hub/spoke/heartbeat.go", "HeartbeatPayload"}},
+	{"heartbeat-project-config",
+		wireMirrorSide{"pkg/hub/heartbeat.go", "HeartbeatProjectConfig"},
+		wireMirrorSide{"pkg/hub/spoke/heartbeat.go", "HeartbeatProjectConfig"}},
+	{"heartbeat-response",
+		wireMirrorSide{"pkg/hub/heartbeat.go", "HeartbeatResponse"},
+		wireMirrorSide{"pkg/hub/spoke/heartbeat.go", "HeartbeatResponse"}},
+	{"tui-agent",
+		wireMirrorSide{"pkg/tui/client/agents.go", "Agent"},
+		wireMirrorSide{"pkg/dashboard/api_agents.go", "agentListEntry"}},
+	{"tui-approval-row",
+		wireMirrorSide{"pkg/tui/client/approvals.go", "ApprovalRow"},
+		wireMirrorSide{"pkg/dashboard/api_approvals.go", "ApprovalRow"}},
+}
+
+// wireMirrorJSONFields returns the set of json field names encoding/json
+// would use for the top-level fields of the named struct in src.
+func wireMirrorJSONFields(filename, src, typ string) (map[string]bool, error) {
+	f, err := parser.ParseFile(token.NewFileSet(), filename, src, 0)
+	if err != nil {
+		return nil, err
+	}
+	for _, decl := range f.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.TYPE {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			ts := spec.(*ast.TypeSpec)
+			if ts.Name.Name != typ {
+				continue
+			}
+			st, ok := ts.Type.(*ast.StructType)
+			if !ok {
+				return nil, fmt.Errorf("%s: %s is not a struct", filename, typ)
+			}
+			out := map[string]bool{}
+			for _, field := range st.Fields.List {
+				tag := ""
+				if field.Tag != nil {
+					raw, _ := strconv.Unquote(field.Tag.Value)
+					tag = reflect.StructTag(raw).Get("json")
+				}
+				name, _, _ := strings.Cut(tag, ",")
+				if name == "-" {
+					continue
+				}
+				if len(field.Names) == 0 { // embedded: not mirrored by name
+					if name != "" {
+						out[name] = true
+					}
+					continue
+				}
+				for _, n := range field.Names {
+					if !n.IsExported() {
+						continue
+					}
+					if name != "" {
+						out[name] = true
+					} else {
+						out[n.Name] = true
+					}
+				}
+			}
+			return out, nil
+		}
+	}
+	return nil, fmt.Errorf("%s: struct %s not found", filename, typ)
+}
+
+// wireMirrorDiff returns the sorted "<pair> left-only|right-only <field>"
+// entries for one pair.
+func wireMirrorDiff(name string, left, right map[string]bool) []string {
+	var out []string
+	for k := range left {
+		if !right[k] {
+			out = append(out, name+" left-only "+k)
+		}
+	}
+	for k := range right {
+		if !left[k] {
+			out = append(out, name+" right-only "+k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func readWireMirrorAllowlist(t *testing.T, path string) map[string]bool {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	out := map[string]bool{}
+	for i, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if len(strings.Fields(line)) != 3 {
+			t.Fatalf("%s:%d: entry %q must be '<pair> <left-only|right-only> <json-name>'", path, i+1, line)
+		}
+		line = strings.Join(strings.Fields(line), " ")
+		if out[line] {
+			t.Fatalf("%s:%d: duplicate entry %q", path, i+1, line)
+		}
+		out[line] = true
+	}
+	return out
+}
+
+// checkWireMirror compares diffs against the allowlist, returning violations
+// (unlisted drift) and stale (listed but no longer drifting).
+func checkWireMirror(diffs []string, allow map[string]bool) (violations, stale []string) {
+	seen := map[string]bool{}
+	for _, d := range diffs {
+		seen[d] = true
+		if !allow[d] {
+			violations = append(violations, d)
+		}
+	}
+	for e := range allow {
+		if !seen[e] {
+			stale = append(stale, e)
+		}
+	}
+	sort.Strings(violations)
+	sort.Strings(stale)
+	return violations, stale
+}
+
+func TestWireMirrorParity(t *testing.T) {
+	allow := readWireMirrorAllowlist(t, wireMirrorAllowlistFile)
+	var diffs []string
+	for _, p := range wireMirrorPairs {
+		sides := [2]map[string]bool{}
+		for i, s := range []wireMirrorSide{p.left, p.right} {
+			path := filepath.Join(wireContractRoot, filepath.FromSlash(s.file))
+			src, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("%s: read %s: %v", p.name, path, err)
+			}
+			fields, err := wireMirrorJSONFields(path, string(src), s.typ)
+			if err != nil {
+				t.Fatalf("%s: %v", p.name, err)
+			}
+			sides[i] = fields
+		}
+		diffs = append(diffs, wireMirrorDiff(p.name, sides[0], sides[1])...)
+	}
+	violations, stale := checkWireMirror(diffs, allow)
+	if len(violations) > 0 {
+		t.Errorf("hand-mirrored wire structs drifted (add the field to the other side, or justify it in internal/testutil/%s):\n  %s",
+			wireMirrorAllowlistFile, strings.Join(violations, "\n  "))
+	}
+	if len(stale) > 0 {
+		t.Errorf("internal/testutil/%s has stale entries; delete them:\n  %s",
+			wireMirrorAllowlistFile, strings.Join(stale, "\n  "))
+	}
+}
+
+const wireMirrorFixture = `package x
+type A struct {
+	One   int    ` + "`json:\"one\"`" + `
+	Two   string ` + "`json:\"two,omitempty\"`" + `
+	Skip  string ` + "`json:\"-\"`" + `
+	Plain bool
+	priv  bool
+}
+`
+
+func TestWireMirrorJSONFields(t *testing.T) {
+	got, err := wireMirrorJSONFields("x.go", wireMirrorFixture, "A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"one": true, "two": true, "Plain": true}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("fields = %v, want %v", got, want)
+	}
+	if _, err := wireMirrorJSONFields("x.go", wireMirrorFixture, "Missing"); err == nil {
+		t.Fatal("missing type: want error")
+	}
+}
+
+func TestWireMirrorDiffAndAllowlist(t *testing.T) {
+	l := map[string]bool{"a": true, "b": true}
+	r := map[string]bool{"b": true, "c": true}
+	diffs := wireMirrorDiff("p", l, r)
+	want := []string{"p left-only a", "p right-only c"}
+	if !reflect.DeepEqual(diffs, want) {
+		t.Fatalf("diffs = %v, want %v", diffs, want)
+	}
+	v, s := checkWireMirror(diffs, map[string]bool{"p left-only a": true, "p left-only gone": true})
+	if !reflect.DeepEqual(v, []string{"p right-only c"}) {
+		t.Fatalf("violations = %v", v)
+	}
+	if !reflect.DeepEqual(s, []string{"p left-only gone"}) {
+		t.Fatalf("stale = %v", s)
+	}
+}

@@ -1,6 +1,6 @@
 # Dashboard feedback
 
-The spoke dashboard has a **Feedback** button in the avatar menu, a top-bar 🐛 button, and a **Report an Issue** item in the left sidebar. Use it to report a bug or request a feature. Each submission opens a **prefilled GitHub issue** in `hivecommons/hive` (or `hivecommons/docs` when you choose **Documentation**) in a new browser tab, which **you submit on GitHub as yourself**; the hive stores the full diagnostic bundle separately and links it from the issue.
+The spoke dashboard has a **Feedback** button in the avatar menu, a top-bar 🐛 button, a **Report an Issue** item in the left sidebar, and a **Report this row…** entry at the end of every activity-monitor row's ⋯ menu (which opens the same form with that row's facts filled in — see [activity-monitor.md](dashboard-sections/activity-monitor.md)). Use it to report a bug or request a feature. Each submission opens a **prefilled GitHub issue** in `hivecommons/hive` (or `hivecommons/docs` when you choose **Documentation**) in a new browser tab, which **you submit on GitHub as yourself**; the hive stores the full diagnostic bundle separately and links it from the issue.
 
 Submissions include the title, description, feedback type, target repository, the submitting dashboard identity, and optional pasted or uploaded screenshots. Diagnostics are optional and previewed before submit. Tokens, bearer values, emails, and secret-like key/value text are redacted before sending.
 
@@ -48,3 +48,14 @@ Credential guarantees:
 Screenshots must decode to a real PNG or JPEG image (the bytes are sniffed; the data-URI media type alone is not trusted). Accepted images are stored in the diagnostic bundle directory described above and embedded in `report.md`; they are not attached to the issue itself.
 
 The 🐛 button also shows a notification pill for previously tracked feedback issues. The spoke keeps up to 50 issue references in `/data/feedback-submissions.json`, refreshes their activity through the hub relay or the App installation token (anonymously if neither is available — never with the operator PAT), and counts issues whose `updated_at` is newer than the last time the **My reports** tab was viewed. Because the user now files the issue on GitHub, new submissions are not added to this list automatically.
+
+## Reporting from the admin MCP
+
+A caller working with the hive over the [admin MCP](admin-mcp.md#feedback-reports), typically an AI client already reading that hive's logs, audit log and item history, can prepare the same report without the browser. The same redaction, size limits and attribution apply, and the dashboard form is unchanged.
+
+1. The `feedback_report_prepare` read tool (`POST /api/feedback/prepare`) takes a title, a description, a type (bug or feature) and a target (hive or docs). It returns the hive-side diagnostics values, the redacted report and a prefilled GitHub link. Nothing is stored or sent, so it works with MCP writes turned off.
+2. The `feedback.report` write operation (`POST /api/feedback/report`, like the form) stores a diagnostic bundle on the public `hive-feedback` branch and returns a prefilled link that points to it. The writes switch, the role check and preview-and-confirm apply.
+
+**Nothing leaves the hive that you were not shown.** The report endpoint does not collect diagnostics. It includes them only when the request carries the values, as the form does after its preview, and refuses a request that asks for diagnostics without them. Over the admin MCP, those values are the `diagnostics` object from step 1. Leave it out to send the title and description only.
+
+Browser-only fields (user agent, platform, language, screen and window size, page) are left out over the admin MCP, not invented. Project org/repos are included only when asked for in step 1. You still submit the issue on GitHub as yourself, and the hive creates no issue with any credential.

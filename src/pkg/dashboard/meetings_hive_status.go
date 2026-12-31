@@ -143,7 +143,12 @@ func hiveStatusHeadline(b *strings.Builder, status *StatusPayload, sc hiveCountS
 	if an := status.ActionableNow; an.Total > 0 || an.Issues > 0 || an.PRs > 0 {
 		fmt.Fprintf(b, " Actionable now: %d (%d issues, %d PRs)%s.", an.Total, an.Issues, an.PRs, scope)
 	}
-	if c := status.OverviewCoverage; c != nil && c.Coverage > 0 {
+	if c := status.OverviewCoverage; c != nil && c.Status != "" {
+		// A degraded badge reading is reported as such (#28644) rather than
+		// silently dropped: the headline must not claim a number the source
+		// no longer carries.
+		fmt.Fprintf(b, " Test coverage: %s.", c.Status)
+	} else if c := status.OverviewCoverage; c != nil && c.Coverage > 0 {
 		if c.Target > 0 {
 			fmt.Fprintf(b, " Test coverage: %d%% (target %d%%).", c.Coverage, c.Target)
 		} else {

@@ -23,6 +23,28 @@
       return wf;
     }
 
+    // Pure: the stopped-workflow block for repo, or null — the binding
+    // names a model the server could not resolve or compile, and the
+    // payload carries why (`workflows.repos[repo].error`,
+    // hivecommons/hive#28667). The rows still fall back to hive-default's
+    // strip (what the engine does too), but the row group says the
+    // workflow is stopped instead of drawing hive-default silently.
+    function stageTrackerWorkflowStoppedOf(ctx, repo) {
+      const w = ctx && ctx.workflows;
+      if (!w || !w.repos) return null;
+      const wf = w.repos[String(repo || '')];
+      return wf && wf.error ? wf : null;
+    }
+
+    // Pure: the stopped notice a bound repository's row group wears — the
+    // workflow's key inline, the server's reason on hover, and what the
+    // rows do meanwhile. '' for a repository whose workflow resolves.
+    function stageTrackerWorkflowStoppedHtml(w) {
+      if (!w) return '';
+      const key = `${w.name}@${w.version}`;
+      return `<span class="ham-wf-badge ham-wf-stopped" title="${esc('The ' + key + ' workflow this repository is bound to is stopped: ' + w.error + '. Its rows follow hive-default until the model is saved again or the binding is changed.')}">workflow stopped: ${esc(key)}</span>`;
+    }
+
     // Index of the column holding stage number `stage`; 0 for an unstaged
     // item (the first column is the model's entry), the terminal column for
     // a terminal stage, -1 when no column anchors the number (the model
@@ -41,10 +63,12 @@
     // Pure: the reply verbs the bound model declares for the item's
     // current state (RFC phase 4, `workflows.repos[repo].replies` keyed by
     // stage number), in the model's order; [] for an unbound repository, a
-    // PR row (the dashboard records model replies on issues only), or a
-    // state without replies.
+    // state without replies, or an issue drawn through its covering PR
+    // (whose gate settles on the row that leads it). Pull-request rows are
+    // offered the verbs too (hivecommons/hive#28667): the model's state is
+    // wherever the item sits, a PR at review included.
     function stageTrackerWorkflowReplies(item, workflows) {
-      if (!item || item.kind === 'pr' || item.via_pr) return [];
+      if (!item || item.via_pr) return [];
       const wf = stageTrackerWorkflowOf({ workflows }, item.repo);
       if (!wf || !wf.replies) return [];
       const list = wf.replies[String(Number(item.stage) || 0)];
@@ -136,14 +160,27 @@
     // Pure: an ungrouped page's rows partitioned, stably and in first-seen
     // order, by the model each row's repository follows: [{ wf, key, rows }].
     // One run when every row follows the same model (or none does), so a
-    // hive-default page is left exactly as sorted.
-    function stageTrackerWorkflowRuns(rows, ctx) {
+    // hive-default page is left exactly as sorted. A repository whose
+    // workflow is stopped gets its own run (key 'stopped:<name>@<version>',
+    // stopped = the error block) so its rows are not drawn under
+    // hive-default's header in silence (hivecommons/hive#28667).
+    // Starred rows (lead, a Set) are partitioned by themselves, ahead of the
+    // rest, so a model's section never puts an unstarred row above one.
+    function stageTrackerWorkflowRuns(rows, ctx, lead) {
+      if (lead && lead.size) {
+        const top = stageTrackerWorkflowRuns(rows.filter(it => lead.has(it)), ctx), rest = stageTrackerWorkflowRuns(rows.filter(it => !lead.has(it)), ctx);
+        // The last starred section goes on with that model's other rows.
+        const last = top[top.length - 1], more = last ? rest.findIndex(run => run.key === last.key) : -1;
+        if (more >= 0) last.rows.push(...rest.splice(more, 1)[0].rows);
+        return top.concat(rest);
+      }
       const runs = [];
       const by = {};
       for (const it of rows || []) {
         const wf = stageTrackerWorkflowOf(ctx, it.repo);
-        const key = stageTrackerWorkflowKey(wf);
-        if (!by[key]) { by[key] = { wf, key, rows: [] }; runs.push(by[key]); }
+        const stopped = !wf && typeof stageTrackerWorkflowStoppedOf === 'function' ? stageTrackerWorkflowStoppedOf(ctx, it.repo) : null;
+        const key = stopped ? 'stopped:' + stageTrackerWorkflowKey(stopped) : stageTrackerWorkflowKey(wf);
+        if (!by[key]) { by[key] = { wf, key, rows: [], stopped: stopped || undefined }; runs.push(by[key]); }
         by[key].rows.push(it);
       }
       return runs;
@@ -155,14 +192,24 @@
 
     // Pure: the page's keyed rows with a column header spliced in before
     // each run after the first (the first run sits under the sticky
-    // header). A run whose lead row the train/preparation wrappers did not
+    // header). A stopped run's header leads with the stopped notice, then
+    // hive-default's column names — the strips its rows wear — and the
+    // first run gets one too when it is stopped, so a stopped workflow is
+    // never silent just because it sorted first (hivecommons/hive#28667).
+    // A run whose lead row the train/preparation wrappers did not
     // keep by key gets no header rather than a misplaced one.
     function stageTrackerWorkflowRunHeaderRows(rows, runs, stages) {
       const out = (rows || []).slice();
-      (runs || []).slice(1).forEach(run => {
+      const headed = new Set();
+      (runs || []).forEach((run, i) => {
+        if (i === 0 && !run.stopped) return;
         const lead = run.rows[0] ? stageTrackerItemKey(run.rows[0]) : null;
         const at = out.findIndex(r => r.key === lead);
-        if (at >= 0) out.splice(at, 0, { key: STAGE_TRACKER_WORKFLOW_HEADER_KEY_PREFIX + (run.key || 'hive-default'), html: stageTrackerColumnsHeaderHtml(run.wf, stages) });
+        // A model with starred and other rows can head two runs.
+        let key = STAGE_TRACKER_WORKFLOW_HEADER_KEY_PREFIX + (run.key || 'hive-default');
+        if (headed.has(key)) key += ':rest';
+        headed.add(key);
+        if (at >= 0) out.splice(at, 0, { key, html: (run.stopped && typeof stageTrackerWorkflowStoppedHtml === 'function' ? stageTrackerWorkflowStoppedHtml(run.stopped) : '') + stageTrackerColumnsHeaderHtml(run.wf, stages) });
       });
       return out;
     }
@@ -191,6 +238,16 @@
     // Done and todo chevrons wear the column's icon alone (the label is
     // the header's and the hover's; in a chevron it only clipped); the
     // active one leads its word with the icon (hivecommons/hive#18033).
+    // A merged item claims nothing past its terminal column: the columns
+    // after Merged (Main CI, Release, Deploy, Done on an ingested model)
+    // draw dashed and read "not observed" on hover, never done, because
+    // the live sweep has no fact for them — pipeline.status stays
+    // unknown while only Simulate runs the post-merge observer
+    // (hivecommons/hive#28698). `item.post_merge.status` "green" is an
+    // observer's evidence that every post-merge pipeline ran, and the
+    // only thing that marks those columns done — the final terminal
+    // Done column included, which the terminal-active rule below would
+    // otherwise light a second time.
     function stageTrackerWorkflowStripItems(item, wf, stages) {
       const cur = Number(item.stage) || 0;
       const terminal = cur >= (typeof STAGE_TRACKER_TERMINAL === 'number' ? STAGE_TRACKER_TERMINAL : 110);
@@ -198,17 +255,20 @@
       const uncovered = at < 0;
       if (uncovered) at = 0;
       const st = (stages || []).find(s => Number(s.number) === cur) || {};
+      const postMergeGreen = !!(item && item.post_merge && String(item.post_merge.status || '').trim().toLowerCase() === 'green');
       return wf.columns.map((c, i) => {
         let state = 'todo';
         if (terminal || i < at) state = 'done';
         else if (i === at) state = 'active';
-        if (terminal && c.terminal) state = 'active';
+        if (terminal && c.terminal && !(i > at && postMergeGreen)) state = 'active';
+        const unobserved = terminal && i > at && !postMergeGreen;
+        if (unobserved) state = 'todo';
         const parked = state === 'active' && !c.terminal && typeof stageTrackerParkedWord === 'function' ? stageTrackerParkedWord(item) : '';
         const word = state !== 'active' ? c.label : (uncovered ? STAGE_TRACKER_WORKFLOW_UNCOVERED_WORD : (st.short || st.label || c.label)) + (parked ? ' · ' + parked : '');
         const tip = state === 'active' && uncovered
           ? `stage/${String(cur).padStart(3, '0')} is not a state of ${wf.name}@${wf.version}; the engine leaves this item where it is.`
-          : (c.hint || c.label) + (state === 'active' && cur ? ` — stage/${String(cur).padStart(3, '0')}` : '');
-        const cls = ['ham-seg', 'ham-wf-seg', state, c.terminal ? 'cap' : '', uncovered && state === 'active' ? 'ham-wf-uncovered' : ''].filter(Boolean).join(' ');
+          : (c.hint || c.label) + (state === 'active' && cur ? ` — stage/${String(cur).padStart(3, '0')}` : '') + (unobserved ? ' — not observed: nothing reports this column for a merged pull request yet (pipeline.status is unknown)' : '');
+        const cls = ['ham-seg', 'ham-wf-seg', state, c.terminal ? 'cap' : '', uncovered && state === 'active' ? 'ham-wf-uncovered' : '', unobserved ? 'ham-wf-unobserved' : ''].filter(Boolean).join(' ');
         const ico = stageTrackerWorkflowColumnIconHtml(c, 'ham-ico ham-stage-ico');
         const inner = state === 'active' ? `${ico}<span class="ham-seg-t">${parked && typeof stageTrackerChevronFitHtml === 'function' ? stageTrackerChevronFitHtml(word, esc(word), parked) : esc(word)}</span>` : (ico || `<span class="ham-seg-t">${esc(word)}</span>`);
         return `<li class="${cls}" title="${typeof stageTrackerChevronHover === 'function' ? stageTrackerHoverAttr(stageTrackerChevronHover(word, [parked ? stageTrackerParkedLine(item) : '', tip])) : esc(tip)}">${inner}</li>`;

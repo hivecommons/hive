@@ -202,7 +202,7 @@ func resolveClankerLane(cfg *config.Config, role string) clankerLane {
 	// scheduler's reviewer role, which the table maps to the review queue,
 	// but its work is the escalated pull requests, not reviews
 	// (clanker_adjudication_lane.go).
-	if agentAdjudicates(cfg, role, agent) {
+	if agentAdjudicates(role, agent) {
 		return clankerLane{Kind: clankerLaneAdjudication, Source: adjudicationLaneSource}
 	}
 	canonical := normalizeAgentRole(agent.Role)

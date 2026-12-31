@@ -315,7 +315,10 @@
     #fleet-breaker-btn2:hover:not(:disabled) #fleet-breaker-icon,
     #fleet-breaker-btn2:focus-visible:not(:disabled) #fleet-breaker-icon { color: var(--text); transform: scale(1.08); }
 
-    @media (max-width: 1280px) {
+    /* Below the agreed tablet breakpoint (#21298 Q2: phone below 640px,
+       tablet below 1024px, desktop above) the bar gives up its fixed height
+       and takes breathing-room padding; above 1024px the row is dense. */
+    @media (max-width: 1024px) {
       .oc-topbar {
         height: auto; min-height: var(--navbar-sticky-height);
         align-content: center;
@@ -330,18 +333,27 @@
       .oc-topbar-right .widget-dl { margin-left: var(--sp-0); margin-right: var(--sp-0); }
     }
 
-    /* Right chip cluster keeps its full width so it cannot shrink and spill over the left ACMM badge, project title or center chips (#13135); the left track absorbs the squeeze. Starts at 769px because the ≤768px block clips the cluster instead, and has no upper bound because a long project name can squeeze the cluster at any desktop width (#20787). */
-    @media (min-width: 769px) {
+    /* Right chip cluster keeps its full width so it cannot shrink and spill over the left ACMM badge, project title or center chips (#13135); the left track absorbs the squeeze. Starts at 641px, just above the phone tier (below 640px, or a coarse pointer below 820px — the block in responsive.css, which also resets this min-width so its strip can scroll), and has no upper bound because a long project name can squeeze the cluster at any desktop width (#20787). */
+    @media (min-width: 641px) {
       .oc-topbar-right { min-width: max-content; }
     }
 
-    /* Icon-only chips here so the full-width right cluster still leaves room for the drawer toggle and title (#13135). */
-    @media (min-width: 769px) and (max-width: 900px) {
+    /* Icon-only chips across the tablet band (641-1024px, the agreed
+       breakpoints of #21298 Q2) so the full-width right cluster still leaves
+       room for the drawer toggle and title (#13135). */
+    @media (min-width: 641px) and (max-width: 1024px) {
       #acmm-badge { display: none; }
       .oc-health-badge .nav-chip__label,
       #oc-settings-btn .nav-chip__label,
       #oc-subscription-gauge .nav-chip__label,
       #welcome-topbar-btn .nav-chip__label { display: none; }
+      /* The budget chip goes icon-only where the chips above do; its colour
+         and title still carry the projection (#23279: the label alone is up
+         to 440px, so with the skins chips in the same group the right
+         cluster outgrew its track and painted over the left and center
+         groups). The container query below drops it even earlier when the
+         bar itself is narrow, whatever the viewport. */
+      #oc-gh-budget .nav-chip__label { display: none; }
     }
 
     /* The same icon-only chips when the BAR is narrow, whatever the viewport.
@@ -359,14 +371,8 @@
     @container oc-topbar (max-width: 760px) {
       #acmm-badge { display: none; }
     }
-    /* The budget chip goes icon-only where the chips above do; its colour and
-       title still carry the projection. */
-    @media (min-width: 769px) and (max-width: 900px) {
-      #oc-gh-budget .nav-chip__label { display: none; }
-    }
-    /* The label alone is up to 440px, so with the skins chips in the same group the
-       right cluster outgrew its track and painted over the left and center groups
-       (#23279). Drop it well before the bar is that narrow, and let the chip ellipsize. */
+    /* Drop the budget label well before the bar is narrow enough for the
+       label's 440px to matter, and let the chip ellipsize. */
     @container oc-topbar (max-width: 1750px) {
       #oc-gh-budget .nav-chip__label { display: none; }
     }

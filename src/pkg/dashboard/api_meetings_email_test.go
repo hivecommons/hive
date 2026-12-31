@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/mailallow"
 	"github.com/hivecommons/hive/pkg/mailin/wire"
 )
@@ -61,9 +62,9 @@ func relayPost(s *Server, path string, d wire.Delivery, key string) *httptest.Re
 	body, _ := json.Marshal(d)
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
-	req.Header.Set(webhookRelayTimestampHeader, ts)
-	req.Header.Set(webhookRelaySignatureHeader, signWebhookRelayForTest(key, ts, d.ID, body))
-	req.Header.Set(webhookRelayDeliveryHeader, d.ID)
+	req.Header.Set(github.WebhookRelayTimestampHeader, ts)
+	req.Header.Set(github.WebhookRelaySignatureHeader, signWebhookRelayForTest(key, ts, d.ID, body))
+	req.Header.Set(github.WebhookRelayDeliveryHeader, d.ID)
 	rec := httptest.NewRecorder()
 	s.mux.ServeHTTP(rec, req)
 	return rec
@@ -108,9 +109,9 @@ func TestMailEndpointsArePublicButSigned(t *testing.T) {
 	body, _ := json.Marshal(wire.Delivery{ID: "a", Kind: wire.KindInvite})
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	req := httptest.NewRequest(http.MethodPost, meetingsInvitesPath, bytes.NewReader(body))
-	req.Header.Set(webhookRelayTimestampHeader, ts)
-	req.Header.Set(webhookRelaySignatureHeader, signWebhookRelayForTest(testMailRelayKey, ts, "b", body))
-	req.Header.Set(webhookRelayDeliveryHeader, "b")
+	req.Header.Set(github.WebhookRelayTimestampHeader, ts)
+	req.Header.Set(github.WebhookRelaySignatureHeader, signWebhookRelayForTest(testMailRelayKey, ts, "b", body))
+	req.Header.Set(github.WebhookRelayDeliveryHeader, "b")
 	if rec := serve(s, req); rec.Code != http.StatusBadRequest {
 		t.Fatalf("delivery id mismatch: %d", rec.Code)
 	}

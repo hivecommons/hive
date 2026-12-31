@@ -56,7 +56,7 @@ var stageTrackerSummaryKeys = []string{
 	"blocked_on", "blocked_on_pr", "blocker", "decision_needed",
 	"created_at", "first_commit_at", "stage_chip",
 	"linked_prs", "linked_issues", "nested_under", "superseded_by",
-	"sentinel_alert", "sentinel_notice", "sentinel_reason", "merge_gate", "soak_remaining_seconds",
+	"sentinel_alert", "sentinel_notice", "sentinel_reason", "merge_gate", "soak",
 	"regressed_from", "regressed_to", "regressed_reason",
 	"stall_cycles", "stall_budget", "stall_action", "stall_actor",
 	"last_operator_action", "decided", "updated_at",
@@ -493,14 +493,16 @@ func itemKind(args map[string]any, item map[string]any) (string, error) {
 
 // previewItemKind is itemKind for a preview. ConfirmWrite re-runs Preview
 // with no provider and compares only the method and path, which the kind does
-// not change, so there an unknown kind reads as issue; the request it executes
-// is the one the provider-backed preview stored.
-func previewItemKind(args map[string]any, item map[string]any, provider Provider) (string, error) {
-	kind, err := itemKind(args, item)
+// not change, so there an unknown kind reads as issue and known is false; the
+// request it executes is the one the provider-backed preview stored. A check
+// that depends on the kind must run only when known is true, or that re-run
+// refuses what the preview accepted (#28705).
+func previewItemKind(args map[string]any, item map[string]any, provider Provider) (kind string, known bool, err error) {
+	kind, err = itemKind(args, item)
 	if err != nil && provider == nil && stringArg(args, "type") == "" {
-		return "issue", nil
+		return "issue", false, nil
 	}
-	return kind, err
+	return kind, err == nil, err
 }
 
 func (repositoryRescanOp) Name() string { return WriteOpRepositoryRescan }
@@ -635,14 +637,14 @@ func (itemDecisionOp) PreviewWithProvider(ctx context.Context, args map[string]a
 	}
 	target := itemRef(owner, repo, number)
 	row := stageTrackerItem(ctx, provider, owner, repo, number)
-	kind, err := previewItemKind(args, row.item, provider)
+	kind, known, err := previewItemKind(args, row.item, provider)
 	if err != nil {
 		return WritePreview{}, err
 	}
-	if decision == "close-issue" && kind != "issue" {
+	if known && decision == "close-issue" && kind != "issue" {
 		return WritePreview{}, fmt.Errorf("close-issue closes an issue; %s is a pull request", target)
 	}
-	if decision == "release-queue" && kind != "pr" {
+	if known && decision == "release-queue" && kind != "pr" {
 		return WritePreview{}, fmt.Errorf("release-queue releases a pull request to the fix queue; %s is an issue", target)
 	}
 	body := map[string]any{"decision": decision, "comment": comment, "type": kind}
@@ -715,7 +717,7 @@ func (itemDelegateOp) PreviewWithProvider(ctx context.Context, args map[string]a
 	}
 	target := itemRef(owner, repo, number)
 	row := stageTrackerItem(ctx, provider, owner, repo, number)
-	kind, err := previewItemKind(args, row.item, provider)
+	kind, _, err := previewItemKind(args, row.item, provider)
 	if err != nil {
 		return WritePreview{}, err
 	}

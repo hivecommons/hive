@@ -112,6 +112,7 @@ js/skin-studio.js
 js/kick-outcomes.js
 js/agent-detail.js
 js/agent-queue-effect.js
+js/agent-scale.js
 js/sidebar.js
 js/nav-groups.js
 js/history-sparklines.js
@@ -151,6 +152,7 @@ js/tracker-train-pop.js
 js/tracker-provenance.js
 js/tracker-sort-progress.js
 js/tracker-sort-starred.js
+js/tracker-star-show.js
 js/disclosure.js
 js/tracker-native-queue.js
 js/tracker-integration-execution.js
@@ -158,6 +160,7 @@ js/tracker-filter-render.js
 js/tracker-filter-fetch.js
 js/tracker-actions.js
 js/tracker-row-copy.js
+js/tracker-row-report.js
 js/tracker-decision-mark.js
 js/tracker-human-gate.js
 js/tracker-gate-truth.js
@@ -228,6 +231,7 @@ js/one-section.js
 js/scroll-stabilizer.js
 js/inception.js
 js/subscription-gauge.js
+js/usage-mini-place.js
 js/usage-mini.js
 js/account-identity.js
 js/sessions.js

@@ -14,7 +14,7 @@ import (
 )
 
 func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel string, held bool) *StageTrackerDecision {
-	base, _ := stagelabels.HumanApprovedReason(it.Reason)
+	base, reasonApprover := stagelabels.HumanApprovedReason(it.Reason)
 	base = strings.TrimSpace(base)
 	lower := strings.ToLower(base)
 	sha := shortHead(it.Head)
@@ -33,6 +33,11 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 	sentinel := !it.SentinelNotice && (it.SentinelAlert || lower == "sentinel" || lower == stageengineprstage.ContributorLaneReasonSentinelBlocked)
 	changes := decisionChangesRequested(base)
 	laneRule := decisionLaneRule(base)
+	// A workflow or action edit is the one lane rule an owner's approval of
+	// the head answers, on every merge path (hivecommons/hive#28409). One
+	// that is approved and still here is a person's merge: the App lacks the
+	// permission, or the owner turned the release off.
+	workflowFence := lower == stageengineprstage.ContributorLaneReasonWorkflowPath && reasonApprover == "" && strings.TrimSpace(it.HumanApprover) == ""
 	adoptionLane, adoptionStalled := strings.CutPrefix(base, stagelabels.LaneReasonAdoptionStalledPrefix)
 	forkGuard, forkGuarded := strings.CutPrefix(base, stageengineprstage.StageReasonForkGuard)
 	heldRuns, runsHeld := stageengineprstage.ParseWorkflowRunsHeld(base)
@@ -258,6 +263,8 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 		d.Question = "This PR changes no files against its base, so there is nothing to merge, and the hive only closes an empty PR by itself when the hive opened it or a review says the change already landed. Close it, or give direction?"
 	case reviewRefused:
 		d.Question = "GitHub needs an approving review from someone with write access before the hive can merge this, and the hive's App cannot give it. Approve it on GitHub and the hive merges it on its next pass, or give direction, or close it?"
+	case workflowFence:
+		d.Question = "It changes CI workflow or action files, so it waits for an owner's approval of this head. Approve it, give direction, or close it?"
 	case laneRule:
 		d.Question = "The hive never merges this by itself (" + decisionPlainReason(base) + "). Approve it for a maintainer to merge, give direction, or close it?"
 	default:
@@ -308,6 +315,8 @@ func decisionForPR(it StageTrackerItem, verdict *review.Aggregate, sentinelLabel
 			strconv.Itoa(int(stageengineprstage.MergeRefusalRecheck.Minutes())) + " minutes."
 	case hiveSignoff:
 		d.Blocker = "The hive will not squash-merge a commit that carries its own sign-off under another person's name. Nothing is wrong with the change itself, and its review continues."
+	case workflowFence:
+		d.Blocker = "The hive merges no workflow or action change until an owner approves this exact head. A new commit asks again."
 	case laneRule:
 		d.Blocker = "The hive never merges this by itself. After approval, a maintainer merges."
 	case forkGuarded:

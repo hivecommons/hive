@@ -5,8 +5,8 @@ import (
 	"log/slog"
 
 	"github.com/hivecommons/crux"
-	cruxconfig "github.com/hivecommons/crux/config"
 	cruxruntime "github.com/hivecommons/crux/runtime"
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // hostedRuntime is the runtime as the boot sequence sees it: the crux.Runtime
@@ -25,7 +25,7 @@ type hostedRuntime interface {
 // default) and returns it with the Host wiring the boot sequence relies on:
 // the in-process manager is a Host itself; the sidecar client is wrapped in
 // sidecarHost. Anything else is a boot error, not a silent downgrade.
-func newHostedRuntime(cfg cruxconfig.RuntimeConfig, opts ...cruxruntime.Option) (hostedRuntime, error) {
+func newHostedRuntime(cfg config.RuntimeConfig, opts ...cruxruntime.Option) (hostedRuntime, error) {
 	rt, err := cruxruntime.New(cfg, opts...)
 	if err != nil {
 		return nil, err
@@ -33,11 +33,11 @@ func newHostedRuntime(cfg cruxconfig.RuntimeConfig, opts ...cruxruntime.Option) 
 	return hostRuntime(cfg, rt, nil)
 }
 
-func hostRuntime(cfg cruxconfig.RuntimeConfig, rt crux.Runtime, logger *slog.Logger) (hostedRuntime, error) {
+func hostRuntime(cfg config.RuntimeConfig, rt crux.Runtime, logger *slog.Logger) (hostedRuntime, error) {
 	if hr, ok := rt.(hostedRuntime); ok {
 		return hr, nil
 	}
-	if cfg.Mode == cruxconfig.ModeSidecar {
+	if cfg.Mode == config.ModeSidecar {
 		return newSidecarHost(rt, logger), nil
 	}
 	return nil, fmt.Errorf("crux runtime mode %q (%T): %w", cfg.Mode, rt, cruxruntime.ErrNotInProcess)

@@ -95,8 +95,7 @@
     .overview-animate .overview-line-draw.overview-stagger-7 { animation-delay: calc(7 * var(--anim-chart-stagger)); }
     .overview-animate .overview-chart-area { opacity: 0; animation: overview-area-fade var(--anim-band-grow) var(--anim-ease-out-cubic) both; animation-delay: var(--anim-chart-slow); }
     .overview-chart-hist-cell { fill: var(--slice-c); }
-    .overview-panel-in { animation-duration: var(--overview-transition-duration, var(--overview-transition-normal, 2000ms)); animation-timing-function: ease; animation-fill-mode: both; }
-    .overview-panel-out { animation-duration: var(--overview-transition-duration, var(--overview-transition-normal, 2000ms)); animation-timing-function: ease; animation-fill-mode: both; }
+    .overview-panel-in, .overview-panel-out { animation-duration: var(--overview-transition-duration, var(--overview-transition-normal, 2000ms)); animation-timing-function: ease; animation-fill-mode: both; }
     .overview-duration-fast { --overview-transition-duration: var(--overview-transition-fast); }
     .overview-duration-normal { --overview-transition-duration: var(--overview-transition-normal); }
     .overview-duration-slow { --overview-transition-duration: var(--overview-transition-slow); }

@@ -13,13 +13,14 @@ const (
 	reasonRiskHigh        = "High risk: "
 	reasonUnreadableLead  = "The hive could not read "
 	reasonUnreadableTail  = "; a person must look."
-	reasonSentinelEarly   = "A security flag stands on this pull request: it needs your security sign-off."
+	reasonSentinelUnread  = "A security flag stands on this pull request: it needs your security sign-off."
 	reasonAuthorHold      = "The person behind this work is not trusted here yet: admit them, or close it?"
 	reasonUntrusted       = "An outside contributor wrote this; it passed review and CI and is ready to merge."
 	reasonTriage          = "This issue waits for triage to be accepted before any work starts."
 	reasonChoice          = "The hive proposed a way forward and needs your choice."
 	reasonMayNotMergeLead = "Ready: the hive may not merge this kind ("
 	reasonMayNotMergeTail = ")."
+	reasonPersonMerges    = "Ready: a person merges it — auto-merge is off for this repository (its setting, or the hive is below ACMM L6)."
 	reasonFixPushed       = "A change request stands and the author pushed a fix: look again."
 )
 
@@ -94,17 +95,19 @@ func (s Settings) decidePR(f Facts) *Ask {
 	if what := strings.TrimSpace(f.Unreadable); what != "" && (security || f.SecurityUnknown) {
 		return &Ask{Kind: AskPRSecurity, Reason: reasonUnreadableLead + what + reasonUnreadableTail}
 	}
+	if f.FixOwed() {
+		return nil
+	}
 	g := f
 	if s.SecurityReviewAsks && f.SecurityReviewRequiresPerson {
-		// The security perspective's question is the ask, not a change
-		// request, and it stands beside the changes another perspective wants.
-		g.ReviewFinished, g.ChangesRequested = true, false
+		// The security perspective's question is the ask, not a change request.
+		g.ReviewFinished = true
 	}
 	question := PlainLogins(strings.TrimSpace(f.ReviewOwnerQuestion))
 	if question != "" {
 		// The review ended on a question for the owner: that is its verdict,
 		// and it is not a change the author owes.
-		g.ReviewFinished, g.ReviewRequiresPerson, g.ChangesRequested = true, false, false
+		g.ReviewFinished, g.ReviewRequiresPerson = true, false
 		if f.ReviewRiskHigh {
 			question = reasonRiskHigh + question
 		}
@@ -116,10 +119,14 @@ func (s Settings) decidePR(f Facts) *Ask {
 		g.PersonChangeRequest = false
 	}
 	if !g.Ready() {
-		// A security flag is the owner's to sign off as soon as it stands;
-		// it does not wait for the head to be ready.
-		if f.SentinelFlag && !f.Superseded {
-			return &Ask{Kind: AskPRSecurity, Reason: reasonSentinelEarly}
+		// A security flag waits for the review like every other ask, except
+		// where none is coming, and never for the base branch to stand still:
+		// no lane refreshes a flagged head.
+		reviewed, unread := g, g
+		reviewed.BehindBase = false
+		unread.BehindBase, unread.ReviewFinished = false, true
+		if f.SentinelFlag && (reviewed.Ready() || f.NoReviewComing && unread.Ready()) {
+			return &Ask{Kind: AskPRSecurity, Reason: reasonSentinelUnread}
 		}
 		return nil
 	}
@@ -143,6 +150,11 @@ func (s Settings) decidePR(f Facts) *Ask {
 		return &Ask{Kind: AskPRHiveMayNotMerge, Reason: reasonFixPushed, MergeKind: MergeKindChangeRequest, Temporary: true}
 	case f.MergeKind != "" && KnownMergeKind(f.MergeKind):
 		return &Ask{Kind: AskPRHiveMayNotMerge, Reason: reasonMayNotMergeLead + string(f.MergeKind) + reasonMayNotMergeTail, MergeKind: f.MergeKind}
+	case f.PersonMerges:
+		// Not a lane's reason: below the level where the hive merges no lane
+		// runs to give one, so the caller stated it from the repository's own
+		// level and switch. The kind is the one the lane gives where it runs.
+		return &Ask{Kind: AskPRHiveMayNotMerge, Reason: reasonPersonMerges, MergeKind: MergeKindAutoMergeOff}
 	}
 	return nil
 }

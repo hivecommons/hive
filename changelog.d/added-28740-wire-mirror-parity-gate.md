@@ -1,0 +1,1 @@
+- A new mirror-parity test in `internal/testutil` now fails CI when a hand-mirrored wire struct pair (hub/spoke heartbeat payload, project config and response; TUI client `Agent` and `ApprovalRow` versus the dashboard rows) gains or loses a json field on one side only, with a tightening-only baseline for the known drift (spoke-side `protocol`, TUI `Agent` scope fields) (#28740).

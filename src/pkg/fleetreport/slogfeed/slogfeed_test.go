@@ -1044,6 +1044,34 @@ func TestPostRestartKickHoldLogsWithoutFleetReport(t *testing.T) {
 	}
 }
 
+// A kick whose input-prompt wait gave up is owned by crux/agent: the
+// busy-undeliverable tracker counts it, the busy-no-activity stall restarts a
+// wedged CLI, and only kicks still failing after that restart self-report as
+// kick_failed_repeatedly. The generic lifecycle feed must not file a second,
+// ungated issue while that recovery is still working (hivecommons/hive#28545).
+func TestKickPromptNotReadyLogsWithoutFleetReport(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	for i := 0; i < 8; i++ {
+		logger.Warn("failed to send kick", "agent", "sec-check",
+			"error", fmt.Errorf("agent sec-check CLI did not reach input prompt"))
+	}
+	for i := 0; i < 8; i++ {
+		logger.Warn("failed to send kick", "agent", "reviewer-2",
+			"error", fmt.Errorf("agent reviewer-2 pane not at a ready input prompt: prompt-not-ready: menu footer \"esc back\""))
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("expected prompt-not-ready kick failures produced observations: %+v", *seen)
+	}
+	if n := strings.Count(out.String(), "\n"); n != 16 {
+		t.Fatalf("wrapped handler saw %d kick records, want 16: %s", n, out.String())
+	}
+	// Other kick send failures must remain reportable.
+	logger.Warn("failed to send kick", "agent", "sec-check", "error", "tmux send-keys exit 1")
+	if len(*seen) != 1 || (*seen)[0].class != fleetreport.ClassAgentLifecycleRepeated {
+		t.Fatalf("other kick failures must remain reportable: %+v", *seen)
+	}
+}
+
 // A write that fails on a full or over-quota disk is logged by whichever call
 // site hit it. One episode must land under data_disk_pressure with one key,
 // not as an unclassified issue per call site (hivecommons/hive#20339).
@@ -2001,6 +2029,38 @@ func TestOpenPRGuardTransportDropFeedClass(t *testing.T) {
 	}
 }
 
+// #28949: the App installation's suspension fails the open-PR guard's listing
+// under the guard's own message, which open_pr_guard_listing_failed keyword-
+// owns, so the feed's credential gate used to skip the suspended-installation
+// check and the transport-drop grouping filed the suspension as
+// github_fetch_transient. It must land under the one local-only credentials
+// condition every call site shares (#27498); a plain transport drop on the
+// same message stays a transient fetch.
+func TestOpenPRGuardSuspendedInstallationReportsAsCredentialsRejected(t *testing.T) {
+	logger, seen, out := newFeed(t)
+	const suspended = `listing open PRs linking cc-deck/cc-deck#13: listing open PRs for supersession sweep in cc-deck/cc-deck: Get "https://api.github.com/repos/cc-deck/cc-deck/pulls?per_page=100&state=open": getting app token: creating installation token: POST https://api.github.com/app/installations/155109481/access_tokens: 403 This installation has been suspended []`
+	logger.Warn("open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone",
+		"repo", "cc-deck/cc-deck", "issue", 13, "reason", "open-pr-listing-failed", "error", errors.New(suspended))
+	if len(*seen) != 1 {
+		t.Fatalf("observed = %+v, want one", *seen)
+	}
+	if got := (*seen)[0]; got.class != fleetreport.ClassGitHubCredentialsRejected ||
+		got.key != fleetreport.LogFedKeyPrefix+githubInstallationSuspendedKey {
+		t.Fatalf("observed = %+v, want class %q key %q", got,
+			fleetreport.ClassGitHubCredentialsRejected, githubInstallationSuspendedKey)
+	}
+	if !strings.Contains(out.String(), "could not list open PRs") {
+		t.Fatalf("local log lost warning: %s", out.String())
+	}
+	logger.Warn("open-PR guard: could not list open PRs, admitting the claim on ledger evidence alone",
+		"repo", "cc-deck/cc-deck", "issue", 13, "reason", "open-pr-listing-failed",
+		"error", `Get "https://api.github.com/repos/cc-deck/cc-deck/pulls?state=open": dial tcp: read: network is unreachable`)
+	if len(*seen) != 2 || (*seen)[1].class != fleetreport.ClassGitHubFetchTransient ||
+		(*seen)[1].key != fleetreport.LogFedKeyPrefix+"open pr guard transport drop" {
+		t.Fatalf("transport drop = %+v, want a transient fetch", *seen)
+	}
+}
+
 func TestSentinelPacingSkipLogsWithoutFleetReport(t *testing.T) {
 	logger, seen, out := newFeed(t)
 	const detail = `website: list PRs: listing open PRs for supersession sweep in projectbluefin/website: Get "https://api.github.com/repos/projectbluefin/website/pulls?per_page=100&state=open": github pacing: slot would miss request deadline: context deadline exceeded`
@@ -2654,6 +2714,14 @@ func TestTrajectoryReviewTimeoutStaysInLog(t *testing.T) {
 	}
 	if n := strings.Count(out.String(), "\n"); n != 10 {
 		t.Fatalf("wrapped handler saw %d records, want 10", n)
+	}
+	for _, code := range []string{"502", "503", "504"} {
+		for range 10 {
+			logger.Warn(msg, "agent", "operations", "err", "reviewer returned "+code)
+		}
+	}
+	if len(*seen) != 0 {
+		t.Fatalf("trajectory reviewer 502/503/504 was observed for fleet reporting: %+v", *seen)
 	}
 	logger.Warn(msg, "agent", "ci-maintainer", "err", "review request failed: status 401: invalid api key")
 	if len(*seen) != 1 {

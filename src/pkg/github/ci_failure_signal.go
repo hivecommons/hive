@@ -21,6 +21,8 @@ type CIFailurePR struct {
 	BaseRef      string `json:"base_ref,omitempty"`
 	HiveAuthored bool   `json:"hive_authored"`
 	Draft        bool   `json:"draft,omitempty"`
+	// Train marks a merge train's own pull request.
+	Train bool `json:"train,omitempty"`
 }
 
 // WebhookCIFailure is the failed-check content of one check_run /

@@ -622,13 +622,16 @@ func overviewKPIIncomplete(cfg *config.Config, actionable *github.ActionableResu
 	return false
 }
 
+// buildOverviewCoverage builds the Overview tile's coverage payload from the
+// quality agent's metrics. A measured reading carries the percentage; a
+// degraded one (the badge's "unknown"/"stale" message, or an unreadable
+// badge, #28644) keeps the tile with that status instead of letting it
+// silently vanish, so a reader can tell a lost measurement from a feature
+// that was never configured. nil — no tile at all — only when no badge is
+// configured.
 func buildOverviewCoverage(agentMetrics map[string]any, cfg *config.Config) *FrontendOverviewCoverage {
 	quality, _ := agentMetrics[qualityAgentName].(map[string]any)
 	if quality == nil {
-		return nil
-	}
-	coverage, ok := overviewMetricInt(quality["coverage"])
-	if !ok {
 		return nil
 	}
 	target, ok := overviewMetricInt(quality["coverageTarget"])
@@ -638,6 +641,20 @@ func buildOverviewCoverage(agentMetrics map[string]any, cfg *config.Config) *Fro
 	source, _ := quality["coverageSource"].(string)
 	if strings.TrimSpace(source) == "" {
 		source = qualityCoverageSource
+	}
+	coverage, hasCoverage := overviewMetricInt(quality["coverage"])
+	if !hasCoverage {
+		status, _ := quality[coverageStatusKey].(string)
+		status = strings.TrimSpace(status)
+		if status == "" {
+			return nil
+		}
+		return &FrontendOverviewCoverage{
+			Target: target,
+			Source: source,
+			Repo:   overviewCoverageRepo(cfg),
+			Status: status,
+		}
 	}
 	return &FrontendOverviewCoverage{
 		Coverage: coverage,
@@ -695,6 +712,9 @@ func buildFeatures(cfg *config.Config) FrontendFeatures {
 		ExperimentLab:           enabled,
 		StrategyLab:             enabled,
 		SubscriptionGaugeHeader: cfg.Dashboard.SubscriptionGaugeHeader,
+		// HubView copy, not a bare field read: the hub block is rewritten by
+		// request handlers and reloads (#27732).
+		ContributeEvalEnabled: cfg.HubView().ContributeEvalEnabled,
 	}
 }
 
@@ -1687,8 +1707,8 @@ func buildMissingRuntimeAgent(name string, agentCfg config.AgentConfig, cfg *con
 	}
 }
 
-// agentStatsDataDir is where per-agent stats.json files live. A variable so
-// tests can point the readers at a temp dir.
+// agentStatsDataDir is where per-agent files (stats.json, restrictions.conf)
+// live. A variable so tests can point the readers and writers at a temp dir.
 var agentStatsDataDir = "/data/agents"
 
 func agentStatsPath(name string) string {
@@ -2308,6 +2328,13 @@ func buildGovernorWithLaneDepths(state governor.State, cfg *config.Config, laneD
 		NextKickAt:       nextKickAt,
 		NextKickIn:       nextKickIn,
 		NextAgents:       append([]string(nil), state.PendingKicks...),
+		// hivecommons/hive#28748: the hive's producer issue cap, stated so
+		// the worker autoscaler can see it and stand back from
+		// HIVE_PRODUCER_MAX_ISSUES while the hive owns the knob. 0 / nil
+		// (the default) serialise away, which an older autoscaler reads as
+		// "the hive states no number".
+		ProducerMaxIssues:       cfg.Governor.ProducerMaxIssuesForGlobal(),
+		ProducerMaxIssuesByRole: cloneStatusIntMap(cfg.Governor.ProducerMaxIssuesByRole),
 	}
 }
 
@@ -2838,6 +2865,7 @@ func buildReposWithForge(cfg *config.Config, actionable *github.ActionableResult
 		// paused repo keeps its card and its counts. Dropping it here would
 		// reproduce the very thing pause exists to avoid — a repo that vanishes
 		// from the operator's view and is easy to forget to bring back (#6203).
+		r.Archived = cfg.IsRepoArchived(repoName)
 		if rp, paused := cfg.RepoPauseFor(repoName); paused {
 			r.Paused = true
 			r.PausedBy = rp.By

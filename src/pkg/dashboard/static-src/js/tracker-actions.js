@@ -143,7 +143,9 @@
       const ref = stageTrackerRefOf(item);
       const starKey = ref.toLowerCase();
       const on = typeof _hamStars !== 'undefined' && _hamStars.has(starKey);
-      const star = typeof window !== 'undefined' && window._hiveUser ? `<button type="button" class="ham-star" data-ux-tier="intermediate" data-ham-star-key="${esc(starKey)}" aria-pressed="${on ? 'true' : 'false'}" aria-label="${on ? 'Unstar' : 'Star'} ${esc(ref)}" title="${on ? 'Unstar' : 'Star: pin to the top and show under ★ Starred'}" data-action="hamStarToggle" data-arg-types="e,t" data-stop="1" data-prevent="1">${on ? '★' : '☆'}</button>` : '';
+      const failed = typeof _hamStarsFailed !== 'undefined' && _hamStarsFailed.get(starKey);
+      const starName = failed ? `Star not saved on ${ref}: ${failed.replace(/\.$/, '')}. Press to try again.` : `${on ? 'Unstar' : 'Star'} ${ref}`;
+      const star = typeof window !== 'undefined' && window._hiveUser ? `<button type="button" class="ham-star" data-ux-tier="intermediate" data-ham-star-key="${esc(starKey)}"${failed ? ' data-ham-star-failed="1"' : ''} aria-pressed="${on ? 'true' : 'false'}" aria-label="${esc(starName)}" title="${failed ? esc(starName) : on ? 'Unstar' : 'Star: pin to the top and show under ★ Starred'}" data-action="hamStarToggle" data-arg-types="e,t" data-stop="1" data-prevent="1">${failed ? '⚠' : on ? '★' : '☆'}</button>` : '';
       return `<span class="ham-row-tools">${star}<button type="button" class="ham-sel" role="checkbox" aria-checked="false" aria-label="Select ${esc(ref)} (Shift+click for a range)" data-action="hamSelectClick" data-arg-types="e,t" data-stop="1" data-prevent="1"></button><button type="button" class="ham-kebab" aria-label="Actions for ${esc(ref)}" aria-haspopup="menu" data-action="hamRowMenu" data-arg-types="e,t" data-stop="1" data-prevent="1">⋯</button></span>`;
     }
     // Pure: the next selection after a click on `key`. Shift extends from
@@ -224,7 +226,7 @@
       for (const it of d.items) if (stageTrackerItemKey(it) === key) return it;
       for (const it of d.items) {
         for (const li of (Array.isArray(it.linked_issues) ? it.linked_issues : [])) {
-          const issue = { repo: it.repo, number: li.number, kind: 'issue', title: li.title || '', url: li.url || '', state: li.state || '' };
+          const issue = { repo: it.repo, number: li.number, kind: 'issue', title: li.title || '', url: li.url || '', state: li.state || '', private: !!li.private };
           if (stageTrackerItemKey(issue) === key) return issue;
         }
         for (const lp of (Array.isArray(it.linked_prs) ? it.linked_prs : [])) {
@@ -237,7 +239,7 @@
     // Linked issues in a PR-only view still have their own exact target.
     function stageTrackerLinkedIssueToolsHtml(item) {
       return (Array.isArray(item.linked_issues) ? item.linked_issues : []).filter(li => li && Number(li.number) > 0 && li.state === 'open').map(li => {
-        const issue = { repo: item.repo, number: li.number, kind: 'issue' };
+        const issue = { repo: item.repo, number: li.number, kind: 'issue', private: !!li.private };
         const ref = stageTrackerRefOf(issue);
         return `<span class="ham-badge" data-ham-sub-key="${esc(stageTrackerItemKey(issue))}">Issue #${Number(li.number)} <button type="button" class="ham-kebab" aria-label="Actions for ${esc(ref)}" aria-haspopup="menu" data-action="hamRowMenu" data-arg-types="e,t" data-stop="1" data-prevent="1">⋯</button></span>`;
       }).join('');
@@ -1297,6 +1299,9 @@
         actions = stageTrackerPhoneMenuExtras(items[0], stageTrackerActionCtx(items[0].repo), actions);
       }
       if (items.length === 1 && typeof stageTrackerMenuCopyFirst === 'function') actions = stageTrackerMenuCopyFirst(items[0], actions);
+      // "Report this row" ends the menu the way Copy link heads it: last,
+      // however the menu's list was made (hivecommons/hive#28749).
+      if (items.length === 1 && typeof stageTrackerMenuReportLast === 'function') actions = stageTrackerMenuReportLast(items[0], actions);
       if (items.length === 1 && stageTrackerMenuOffersDelegate(actions)) stageTrackerPrefetchDelegatePlan(items[0]);
       const head = items.length === 1 ? stageTrackerRefOf(items[0]) + (items[0].title ? ' · ' + items[0].title : '') : items.length + ' selected';
       const tpl = document.createElement('template');
@@ -1962,10 +1967,11 @@
         return { url: '/api/repos/' + seg + '/items/' + n + '/sentinel-confirm', body: { comment: payload.comment || '', type } };
       }
       // A workflow model's reply verb: recorded as "/hive <verb>" on the
-      // parked issue; the server checks the verb against the bound model.
+      // item — a parked issue or a pull request at one of the model's
+      // states (hivecommons/hive#28667); the server checks the verb
+      // against the bound model.
       const modelVerb = typeof stageTrackerModelReplyVerb === 'function' ? stageTrackerModelReplyVerb(id) : '';
       if (modelVerb) {
-        if (type !== 'issue') return null;
         return { url: '/api/repos/' + seg + '/items/' + n + '/decision', body: { decision: 'model-reply', reply: modelVerb, comment: payload.comment || '', type } };
       }
       if (id.indexOf('decide:') === 0) {
@@ -3055,7 +3061,7 @@
         case 'decide:close-superseded': {
           const options = stageTrackerSupersederOptions(_stageTracker, items);
           const sibling = stageTrackerSupersederDefault(items);
-          const by = await hivePrompt({ title: 'Close as superseded by', label: 'Which pull request supersedes ' + refs + '? (#number, owner/repo#number or URL; leave empty if none)', placeholder: options.length ? options[0].value : '#123', defaultValue: sibling, options, validate: s => stageTrackerSupersederValid(s, items) });
+          const by = await hivePrompt({ title: 'Close as superseded by', label: 'Which pull request supersedes ' + refs + '? (#number, owner/repo#number or URL; leave empty if none)', placeholder: options.length ? options[0].value : '#123', defaultValue: sibling, options, validate: s => stageTrackerSupersederValid(s, items), confirmLabel: 'Next' });
           if (by == null) return null;
           const v = await stageTrackerAsk(id, 'prompt', { title: 'Close as superseded', label: 'Comment for ' + refs + ' (optional)', placeholder: 'Why this is closed', confirmLabel: 'Close' });
           return v == null ? null : { comment: v, supersededBy: by };
@@ -3650,6 +3656,13 @@
           }
           showToast(items.length > 1 ? 'Copied ' + items.length + ' links' : 'Link copied', 'success');
         } catch (e) { showToast('Could not copy: ' + (e && e.message ? e.message : 'clipboard unavailable'), 'error'); }
+        return { toasts: [], pending: [] };
+      }
+      if (id === 'report') {
+        // "Report this row" (hivecommons/hive#28749) opens the Report an
+        // Issue form with the row's facts filled in; nothing is sent until
+        // the person submits the form there.
+        if (items[0] && typeof stageTrackerOpenRowReport === 'function') stageTrackerOpenRowReport(items[0]);
         return { toasts: [], pending: [] };
       }
       if (id === 'decide:adopt') {

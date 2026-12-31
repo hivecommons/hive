@@ -399,7 +399,7 @@ ${PR_LIST}
 When your verification finds nothing left, **close the issue yourself** if every one of these conditions holds; do not leave the close to a maintainer:
 
 1. **The verifying PR is merged.** Read the PR and confirm it merged. A merged claim, a covered-by-PR comment, or a branch name is not enough.
-2. **The change is present on the target repository's default branch.** Confirm it and name the evidence: the cited file and line, the merged commit, or, for a **synced copy** (a repository published from a source-of-truth tree, such as `hivecommons/crux`, whose `.hive-sync` file names the source repository and the synced `hive_sha`), the synced commit on the copy's default branch. Check the default branch, not a checkout.
+2. **The change is present on the target repository's default branch.** Confirm it and name the evidence: the cited file and line, the merged commit, or, for a **synced copy** (a repository published from a source-of-truth tree, whose `.hive-sync` file names the source repository and the synced `hive_sha`), the synced commit on the copy's default branch. `hivecommons/crux` is no longer a synced copy (its mirror retired on 2026-12-14) and has no `.hive-sync`: its fixes merge in `hivecommons/crux` itself, so confirm them on that repository's default branch. Check the default branch, not a checkout.
 3. **No open PR references the issue.** Read the issue timeline; any open linked PR blocks the close.
 4. **No draft or RFC dependency is pending.** A draft PR, an open child RFC, or a `needs-spec` / `blocked` dependency the issue still waits on blocks the close.
 

@@ -4,7 +4,6 @@ import (
 	"slices"
 	"testing"
 
-	cruxconfig "github.com/hivecommons/crux/config"
 	"github.com/hivecommons/hive/pkg/config"
 )
 
@@ -20,7 +19,7 @@ func TestSyncForgeCredentialEnvKeepsRenamedTokenEnv(t *testing.T) {
 	cfg.Forgejo.TokenEnv = "RENAME_TEST_FORGEJO_NEW"
 	syncForgeCredentialEnv(cfg)
 
-	got := cruxconfig.ExtraCredentialEnvVars()
+	got := config.ExtraCredentialEnvVars()
 	for _, name := range []string{"RENAME_TEST_GITLAB_OLD", "RENAME_TEST_GITLAB_NEW", "RENAME_TEST_GITEA_OLD", "RENAME_TEST_GITEA_NEW", "RENAME_TEST_FORGEJO_OLD", "RENAME_TEST_FORGEJO_NEW"} {
 		if !slices.Contains(got, name) {
 			t.Errorf("registry = %v, want it to include %s after a reload renamed the token env", got, name)

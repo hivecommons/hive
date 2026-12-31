@@ -11,13 +11,13 @@ import (
 func TestHandleAgentCreate_AutoCompactWindowTokens(t *testing.T) {
 	for _, tc := range []struct {
 		value int
-		want int
+		want  int
 	}{{-1, http.StatusBadRequest}, {50000, http.StatusBadRequest}, {0, http.StatusOK}, {100000, http.StatusOK}} {
 		s, deps := apiServer(t)
 		dir := t.TempDir()
 		deps.Config.Data.AgentsDir = dir
 		rec := doPost(s, "/api/agents", map[string]interface{}{
-			"name": "compact-test",
+			"name":  "compact-test",
 			"agent": map[string]interface{}{"backend": "claude", "auto_compact_window_tokens": tc.value},
 		})
 		if rec.Code != tc.want {

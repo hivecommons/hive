@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	cruxconfig "github.com/hivecommons/crux/config"
 	"github.com/hivecommons/crux/forgejwt"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/forge"
@@ -137,7 +136,7 @@ func forgejoIntegrationToken(cfg *config.Config, aud, sub, source string) (token
 
 // resolveForgeRESTToken is the REST token for a forge block: the Forgejo one
 // goes through forgejoRESTToken, the others resolve gov as before.
-func resolveForgeRESTToken(cfg *config.Config, kind forge.Kind, gov cruxconfig.TokenSource) (token, source string, err error) {
+func resolveForgeRESTToken(cfg *config.Config, kind forge.Kind, gov config.TokenSource) (token, source string, err error) {
 	if kind == forge.KindForgejo {
 		return forgejoRESTToken(cfg)
 	}

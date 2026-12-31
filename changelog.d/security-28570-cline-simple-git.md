@@ -1,0 +1,1 @@
+- Pin simple-git to 4.0.1 or newer and @simple-git/argv-parser to 2.0.1 or newer in the cline image lockfile, clearing the four Dependabot critical/high advisories (GHSA-g4wm-2vf7-vfgr, GHSA-x6jw-m9v5-85vh, GHSA-858h-whjf-mvg5, GHSA-v5rq-49vh-5v5c) (#28570).

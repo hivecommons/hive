@@ -135,6 +135,114 @@ tests:
                 b in the last 30 minutes.
               runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivestagetransitionanomalies
 
+  # Dropped contribute SSE events (#28587): 5 events discarded at t=10m fire
+  # inside the 30m window and clear after. A hive that never drops, and one
+  # whose counter merely reset on restart (5 -> 0, nothing dropped since),
+  # must stay quiet.
+  - interval: 1m
+    input_series:
+      - series: 'hive_sse_events_dropped_total{hive_id="h1"}'
+        values: '0x10 5+0x40'
+      - series: 'hive_sse_events_dropped_total{hive_id="quiet"}'
+        values: '0x50'
+      - series: 'hive_sse_events_dropped_total{hive_id="restarted"}'
+        values: '5x10 0x40'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: HiveSSEEventsDropped
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: HiveSSEEventsDropped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              hive_id: h1
+            exp_annotations:
+              summary: Contribute SSE subscribers are missing live-activity events
+              description: >-
+                Hive h1 discarded 5
+                live-activity event(s) in the last 30 minutes because a contribute
+                SSE subscriber's buffer was full. Until it reloads, that
+                subscriber's dashboard renders stale queue data as current. The
+                hive logs name each stream that fell behind ("subscriber fell
+                behind; events discarded").
+              runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivesseeventsdropped
+      - eval_time: 45m
+        alertname: HiveSSEEventsDropped
+        exp_alerts: []
+
+  # Contribute SSE streams ending on write errors (#28587): 2 write-error
+  # ends at t=10m fire inside the 30m window and clear after. Routine client
+  # disconnects and a hive with no write errors must stay quiet.
+  - interval: 1m
+    input_series:
+      - series: 'hive_sse_streams_ended_total{hive_id="h1", reason="write_error"}'
+        values: '0x10 2+0x40'
+      - series: 'hive_sse_streams_ended_total{hive_id="h1", reason="client_disconnect"}'
+        values: '0x10 9+0x40'
+      - series: 'hive_sse_streams_ended_total{hive_id="quiet", reason="write_error"}'
+        values: '0x50'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: HiveSSEStreamWriteErrors
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: HiveSSEStreamWriteErrors
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              hive_id: h1
+              reason: write_error
+            exp_annotations:
+              summary: Contribute SSE streams are ending on write errors
+              description: >-
+                2 contribute SSE stream(s) on hive
+                h1 ended with a write error in the last 30
+                minutes: the connection broke mid-stream (a client that went
+                quiet, a proxy timeout, or a wedged connection the heartbeat
+                exposed). The client reconnects on its own, but a hive whose
+                streams keep failing never shows current data for long. Each end
+                is logged at WARN ("[contribute-sse] stream ended", reason
+                write_error) with its duration.
+              runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivessestreamwriteerrors
+      - eval_time: 45m
+        alertname: HiveSSEStreamWriteErrors
+        exp_alerts: []
+
+  # Dropped / queue-full chat deliveries (#28831). Sent and poll_failed series
+  # and a quiet hive must not fire.
+  - interval: 1m
+    input_series:
+      - series: 'hive_notification_delivery_total{hive_id="h1", outcome="dropped"}'
+        values: '0x10 3+0x40'
+      - series: 'hive_notification_delivery_total{hive_id="h1", outcome="sent"}'
+        values: '0x10 9+0x40'
+      - series: 'hive_notification_delivery_total{hive_id="quiet", outcome="dropped"}'
+        values: '0x50'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: HiveNotificationDeliveryFailures
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: HiveNotificationDeliveryFailures
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              hive_id: h1
+              outcome: dropped
+            exp_annotations:
+              summary: Hive chat or notification messages are being dropped
+              description: >-
+                Hive h1 dropped 3
+                dropped chat/notification message(s) in the last 30
+                minutes: a message exhausted its send retries or was refused by
+                the transport (dropped), or the send queue was full at enqueue
+                (queue_full). Operators and chat users are not receiving them.
+              runbook_url: https://github.com/hivecommons/hive/blob/v6/src/deploy/kustomize/components/monitoring/README.md#hivenotificationdeliveryfailures
+      - eval_time: 45m
+        alertname: HiveNotificationDeliveryFailures
+        exp_alerts: []
+
   # A failed backup Job (#26069): kube-state-metrics flips
   # kube_job_status_failed 0 -> 1. The lookalike series (same job-name
   # shape, wrong namespace) proves the rule is pinned to the real backup.

@@ -146,6 +146,17 @@ hasnt "$prod" '^kind: Deployment$' "a producer role emits no lane Deployment"
 # makes must be reachable from the manifest's own comments for an operator.
 has "$prod" 'producer-allowed' "the manifest names the gate that paces the turn"
 
+# A role whose prompt ships in the repository gets that prompt, not the
+# placeholder, and it survives the trip through the YAML block scalar.
+red="$(env HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_PRODUCER_REPOS=org/one "$GENERATOR" redteam >"$tmp/redteam.yaml" 2>/dev/null; printf '%s' "$tmp/redteam.yaml")"
+hasnt "$red" 'REPLACE THIS PLACEHOLDER' "the shipped red-team prompt replaces the placeholder"
+sed -n '/^  redteam\.md: |$/,/^---$/{/^  redteam\.md: |$/d;/^---$/d;s/^    //;p;}' "$red" >"$tmp/redteam.md"
+if cmp -s "$tmp/redteam.md" "$(dirname "$GENERATOR")/../src/deploy/clanker-producer/prompts/redteam.md"; then
+  ok "the ConfigMap carries the shipped red-team prompt unchanged"
+else
+  bad "the ConfigMap's red-team prompt differs from src/deploy/clanker-producer/prompts/redteam.md"
+fi
+
 # ── 6. the schedule is a parameter ──────────────────────────────────────────
 prod5="$(env HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_WORKER_SCHEDULE="*/5 * * * *" HIVE_CLANKER_PRODUCER_REPOS=org/one "$GENERATOR" telemetry >"$tmp/telemetry.yaml" 2>/dev/null; printf '%s' "$tmp/telemetry.yaml")"
 has "$prod5" 'schedule: "\*/5 \* \* \* \*"' "the schedule is a parameter"

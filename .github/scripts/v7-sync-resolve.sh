@@ -20,7 +20,8 @@
 #
 # The pattern, and why each part is safe to apply without a human:
 #
-#   - src/crux/** and .github/workflows/crux-sync.yml are deleted on v7.
+#   - src/crux/**, .github/workflows/crux-sync.yml and
+#     .github/workflows/crux-file-size-ratchet.yml are deleted on v7.
 #     Keep v7's deletion. Any v6-only file under src/crux is removed too: the
 #     module does not exist on this line at all, not even partially.
 #   - Every import of github.com/hivecommons/hive/crux becomes
@@ -31,6 +32,8 @@
 #   - src/internal/testutil/dashboard_import_allowlist.txt names the external
 #     module.
 #   - .github/release-lines.yml drops the crux-sync.yml classification.
+#   - .shellcheck-ratchet.txt drops its src/crux entries: the ratchet fails on
+#     an entry whose script is gone (#28430).
 #   - .github/workflows/v2-tests.yml keeps the current branch's side of its
 #     conflict hunks: v6's side re-adds the in-tree crux/agent test shard,
 #     which cannot exist on this line. v6's other changes to the file are kept.
@@ -82,7 +85,9 @@ V2_TESTS='.github/workflows/v2-tests.yml'
 GO_WORK='src/go.work'
 GO_MOD='src/go.mod'
 ALLOWLIST='src/internal/testutil/dashboard_import_allowlist.txt'
+WIRE_ALLOWLIST='src/internal/testutil/wire_contract_allowlist.txt'
 RELEASE_LINES='.github/release-lines.yml'
+SHELLCHECK_RATCHET='.shellcheck-ratchet.txt'
 GOVERNANCE='.github/scripts/integration-governance.cjs'
 
 # Files v7 owns semantically (not just by the import rewrite) because they
@@ -156,6 +161,9 @@ v7_owned() {
     # The sync's own scripts name Crux but are maintained on v6. Keeping v7's
     # hunks left v7 a stale resolver and a test that skipped its cases.
     .github/scripts/v7-sync-*.sh|.github/scripts/test-v7-sync-resolve.sh) return 1 ;;
+    # Its comments name Crux packages, but v6 maintains the list. Keeping v7's
+    # hunks dropped an entry v6 added (#28879).
+    "${WIRE_ALLOWLIST}") return 1 ;;
   esac
   # `|| true` on both: a path can exist on only one side, and pipefail would
   # otherwise surface that as the pipeline's status instead of grep's.
@@ -255,7 +263,7 @@ while IFS= read -r entry; do
   status="${entry%% *}"
   path="${entry#* }"
   case "${path}" in
-    "${RETIRED_DIR}"/*|"${RETIRED_WORKFLOW}")
+    "${RETIRED_DIR}"/*|"${RETIRED_WORKFLOW}"|"${RETIRED_RATCHET}")
       git rm -q -f -- "${path}" ;;
     *)
       # A delete/modify conflict anywhere else is a v7 deletion the resolver
@@ -283,11 +291,22 @@ while IFS= read -r entry; do
   status="${entry%% *}"
   path="${entry#* }"
   case "${path}" in
-    "${RETIRED_DIR}"/*|"${RETIRED_WORKFLOW}") continue ;;
+    "${RETIRED_DIR}"/*|"${RETIRED_WORKFLOW}"|"${RETIRED_RATCHET}") continue ;;
   esac
   case "${status}" in
     DD|AU|UD|UA|DU|AA|UU) ;;
     *) continue ;;
+  esac
+  # The dashboard import allowlist is v6-maintained data: v6 adds and
+  # justifies the entries, and the sed in section 3 rewrites their module
+  # path to the external form. Keeping v7's side of its conflict hunks
+  # silently dropped every entry v6 added inside the Crux block (#28450's
+  # metricscache and proxy went missing that way and
+  # TestDashboardImportRatchet failed on the merged tree, #28430), so it
+  # takes v6's side like any other v6-maintained file and the rewrite
+  # converts it below.
+  case "${path}" in
+    "${ALLOWLIST}") take_theirs+=("${path}"); continue ;;
   esac
   # A v7-owned file keeps v7's side of its conflict hunks (with v6's changes
   # outside them); everything else takes v6's side and the rewrite below
@@ -321,7 +340,7 @@ if [ -e "${RETIRED_DIR}" ] || [ -n "$(git ls-files -- "${RETIRED_DIR}")" ]; then
   git rm -r -q -f --cached -- "${RETIRED_DIR}" 2>/dev/null || true
   rm -rf -- "${RETIRED_DIR}"
 fi
-git rm -q -f --ignore-unmatch -- "${RETIRED_WORKFLOW}" 2>/dev/null || true
+git rm -q -f --ignore-unmatch -- "${RETIRED_WORKFLOW}" "${RETIRED_RATCHET}" 2>/dev/null || true
 
 # v6's releases consume changelog.d fragments (compile them into CHANGELOG.md
 # and delete them) while v7 has not compiled them yet, so the forward-merge
@@ -412,7 +431,12 @@ while IFS= read -r f; do
 done < <(grep -rl --include='*.go' "\"${CRUX_OLD}" . 2>/dev/null || true)
 
 if [ -f "${ALLOWLIST}" ]; then
-  sed -i.bak "s#${CRUX_OLD}#${CRUX_NEW}#g" "${ALLOWLIST}"
+  # The file now takes v6's side in the merge, so the rewrite also carries
+  # v6's header wording over to the external-module phrasing v7 kept there.
+  sed -i.bak \
+    -e "s#${CRUX_OLD}#${CRUX_NEW}#g" \
+    -e 's/: the nested Crux module,/: the external Crux module on/' \
+    -e 's/^# hivecommons\/hive#13536)/# this line)/' "${ALLOWLIST}"
   rm -f -- "${ALLOWLIST}.bak"
 fi
 
@@ -473,6 +497,37 @@ if grep -q '^  crux-sync\.yml:' "${RELEASE_LINES}"; then
   ' "${RELEASE_LINES}" > "${RELEASE_LINES}.new"
   mv "${RELEASE_LINES}.new" "${RELEASE_LINES}"
 fi
+
+# .shellcheck-ratchet.txt: an entry for a script this line does not have fails
+# the ratchet, so the retired module's entries go with it.
+if [ -f "${SHELLCHECK_RATCHET}" ]; then
+  sed -i.bak -e "\\#^${RETIRED_DIR}/#d" "${SHELLCHECK_RATCHET}"
+  rm -f -- "${SHELLCHECK_RATCHET}.bak"
+fi
+
+# A workflow v7 owns keeps v7's side of its conflicts, and with it the runner
+# line v7 had. v6 decides which pool each job uses, so every job both lines
+# have takes v6's runs-on (#28939: a job missed the pool split). Copying the
+# line covers every routing v6 applies, without running each routing script
+# with its list of jobs.
+while IFS= read -r path; do
+  [ -n "${path}" ] || continue
+  git show "${theirs}:${path}" > "${path}.v6"
+  awk '
+    FNR == 1 { in_jobs = 0; job = "" }
+    /^[^[:space:]#]/ { in_jobs = ($0 ~ /^jobs:/); job = "" }
+    in_jobs && /^  [A-Za-z0-9_-]+:[[:space:]]*(#.*)?$/ {
+      job = $1; sub(/:.*/, "", job)
+    }
+    in_jobs && job != "" && /^    runs-on:[[:space:]]*[^[:space:]#]/ {
+      if (NR == FNR) runs_on[job] = $0
+      else if (job in runs_on) $0 = runs_on[job]
+    }
+    NR != FNR { print }
+  ' "${path}.v6" "${path}" > "${path}.new"
+  cat "${path}.new" > "${path}"
+  rm -f -- "${path}.v6" "${path}.new"
+done <<<"$(git diff --name-only --diff-filter=M "${theirs}" -- .github/workflows)"
 
 # --- 4. Coherence checks ---------------------------------------------------
 

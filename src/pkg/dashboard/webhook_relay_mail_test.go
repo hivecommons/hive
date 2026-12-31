@@ -12,10 +12,10 @@ import (
 func relayHeader(key, delivery string, ts time.Time, body []byte, withDelivery bool) http.Header {
 	h := http.Header{}
 	sec := strconv.FormatInt(ts.Unix(), 10)
-	h.Set(webhookRelayTimestampHeader, sec)
-	h.Set(webhookRelaySignatureHeader, signWebhookRelayForTest(key, sec, delivery, body))
+	h.Set(github.WebhookRelayTimestampHeader, sec)
+	h.Set(github.WebhookRelaySignatureHeader, signWebhookRelayForTest(key, sec, delivery, body))
 	if withDelivery {
-		h.Set(webhookRelayDeliveryHeader, delivery)
+		h.Set(github.WebhookRelayDeliveryHeader, delivery)
 	}
 	return h
 }
@@ -42,12 +42,12 @@ func TestVerifyRelayedRequest(t *testing.T) {
 		want string
 	}{
 		"no key":      {relayHeader(key, "d2", now, body, true), body, "", github.WebhookReasonRelaySignatureFailed},
-		"unsigned":    {http.Header{webhookRelayDeliveryHeader: {"d3"}}, body, key, github.WebhookReasonRelaySignatureFailed},
+		"unsigned":    {http.Header{github.WebhookRelayDeliveryHeader: {"d3"}}, body, key, github.WebhookReasonRelaySignatureFailed},
 		"no delivery": {relayHeader(key, "d4", now, body, false), body, key, github.WebhookReasonRelayDeliveryMissing},
 		"tampered":    {relayHeader(key, "d5", now, body, true), []byte(`{"id":"d5","kind":"files"}`), key, github.WebhookReasonRelaySignatureFailed},
 		"other delivery": {func() http.Header {
 			h := relayHeader(key, "d6", now, body, true)
-			h.Set(webhookRelayDeliveryHeader, "d7")
+			h.Set(github.WebhookRelayDeliveryHeader, "d7")
 			return h
 		}(), body, key, github.WebhookReasonRelaySignatureFailed},
 		"stale":           {relayHeader(key, "d8", now.Add(-time.Hour), body, true), body, key, github.WebhookReasonRelayStale},

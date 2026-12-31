@@ -675,7 +675,7 @@ func delegatedPlanWordingWith(in delegatedecision.Input, d delegatedecision.Deci
 			[]string{"Hive records approval and removes the needs-decision hold.", "An agent claims " + ref + " on the next cycle."}
 	case d.Verdict == delegatedecision.VerdictApprove && humanMerges:
 		return "Approve " + ref + " as it is; a person merges it — auto-merge is off for this repo.",
-			[]string{"Hive approves the current commit.", "Auto-merge is off for this repo (its auto-merge setting, or the hive is below ACMM L6), so a person merges " + ref + " once CI is green; the hive does not."}
+			[]string{"Hive approves the current commit.", "Auto-merge is off for this repo (its auto-merge setting, or the repo's level in force is below ACMM L6), so a person merges " + ref + " once CI is green; the hive does not."}
 	case d.Verdict == delegatedecision.VerdictApprove:
 		return "Approve " + ref + " as it is and let the merge queue merge it.",
 			[]string{"Hive approves the current commit.", ref + " merges once CI is green and it has soaked."}

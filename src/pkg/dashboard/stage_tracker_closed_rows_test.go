@@ -428,6 +428,7 @@ func TestStatusPublishStartsClosedSweep(t *testing.T) {
 		t.Fatal("status publish did not start the closed sweep")
 	}
 }
+
 // TestStaleClosedAndMergedItemsExcludedFromTracker verifies that items
 // whose GitHub state is closed or merged do not appear in the tracker's
 // items list, needs-human count, or activity rows, even when the status
@@ -451,9 +452,9 @@ func TestStaleClosedAndMergedItemsExcludedFromTracker(t *testing.T) {
 			FrontendPR{PullRequest: github.PullRequest{Repo: "hivecommons/hive", Number: 1003, Title: "Open PR", Author: "user",
 				State: "open", Labels: []string{"stage/085-needs-decision"}, UpdatedAt: now, CreatedAt: now.Add(-time.Hour)}},
 			FrontendPR{PullRequest: github.PullRequest{Repo: "hivecommons/hive", Number: 1004, Title: "Merged PR", Author: "user",
-				State: "closed", MergedAt: now, Labels: []string{"stage/090-ready-for-human-merge"}, UpdatedAt: now, CreatedAt: now.Add(-2*time.Hour)}},
+				State: "closed", MergedAt: now, Labels: []string{"stage/090-ready-for-human-merge"}, UpdatedAt: now, CreatedAt: now.Add(-2 * time.Hour)}},
 			FrontendPR{PullRequest: github.PullRequest{Repo: "hivecommons/hive", Number: 1005, Title: "Closed PR", Author: "user",
-				State: "closed", Labels: []string{"stage/085-needs-decision"}, UpdatedAt: now, CreatedAt: now.Add(-3*time.Hour)}},
+				State: "closed", Labels: []string{"stage/085-needs-decision"}, UpdatedAt: now, CreatedAt: now.Add(-3 * time.Hour)}},
 		},
 	}}
 	s.status = status

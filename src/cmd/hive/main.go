@@ -19,7 +19,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	cruxconfig "github.com/hivecommons/crux/config"
 	"github.com/hivecommons/crux/confighash"
 	"github.com/hivecommons/crux/posture"
 	cruxruntime "github.com/hivecommons/crux/runtime"
@@ -35,6 +34,7 @@ import (
 	"github.com/hivecommons/crux/upstreamproxy"
 	"github.com/hivecommons/crux/watchdog"
 	"github.com/hivecommons/crux/watsonx"
+	"github.com/hivecommons/hive/internal/wirecontract"
 	"github.com/hivecommons/hive/pkg/advisor"
 	"github.com/hivecommons/hive/pkg/advisory"
 	"github.com/hivecommons/hive/pkg/beads"
@@ -2282,7 +2282,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	for _, name := range b.cfg.Governor.ClearInvalidInferenceLaunchCmds(b.cfg.Agents) {
 		b.logger.Warn("cleared invalid inference launch_cmd; inference and gateway backends launch through claude", "agent", name)
 	}
-	rtCfg := cruxconfig.RuntimeConfigFromEnv()
+	rtCfg := config.RuntimeConfigFromEnv()
 	rossoDecision, err := decideRossoctl(b.cfg.Rossoctl, rtCfg.Backend, os.Getenv)
 	if err != nil {
 		b.logger.Error("rossoctl backend is enabled but cannot be configured", "error", err)
@@ -2327,7 +2327,7 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// endpoint instead of the Set* calls below; serve it before the runtime
 	// starts dialing. Failing to bind is as fatal as no runtime: the runtime
 	// would otherwise run with every capability reporting unavailable.
-	if rtCfg.Mode == cruxconfig.ModeSidecar {
+	if rtCfg.Mode == config.ModeSidecar {
 		if err := deps.startHiveCallback(b.ctx, b.hiveCallbackCapabilities(), b.logger); err != nil {
 			b.logger.Error("hive callback endpoint unavailable", "error", err)
 			deps.exit(1)
@@ -2408,6 +2408,17 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	b.agentMgr.SetGatewayBackendChecker(func(backend string) bool {
 		return b.cfg.Governor.ResolveGateway(backend) != nil &&
 			!strings.EqualFold(backend, "") // empty is the default, not a named backend
+	})
+	// The inference-endpoint checker backs the launch refusal for a routable
+	// backend whose upstream cannot be resolved (hivecommons/hive#28487):
+	// without it the launch points the CLI at the translator and every
+	// request 502s "inference no route" — for vllm/llm-d the route callback
+	// even clears the route, so the loop never recovers. Resolved off the
+	// live cfg pointer and the boot-captured endpoint env, mirroring the
+	// route-install decision tree in bootProxyWith branch by branch (see
+	// inference.RouteEndpointResolvable).
+	b.agentMgr.SetInferenceEndpointChecker(func(backend string) error {
+		return inferenceRouteEndpointCheck(&b.cfg.Governor.AgentRuntimeGovernorConfig, backend)
 	})
 	// Resolve the bob API key at LAUNCH time, not here: cfg is the live config
 	// pointer (the config watcher swaps its contents in place on reload), so a
@@ -2556,13 +2567,13 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// manage is public speech into someone else's project, so it remains
 	// human-reviewed at L6 too; outreach PRs into the agent's own repos are
 	// ordinary hive PRs. This is decided server-side from the authenticated
-	// agent identity, the PR's target repo and the authoritative hive level
-	// (GetACMMLevel), NOT from a client flag — the gh-wrapper.sh tail that used
+	// agent identity, the PR's target repo and the repository's level in force
+	// (GetACMMLevel, which the repo's acmm_level policy can only lower, #28676), NOT from a client flag — the gh-wrapper.sh tail that used
 	// to add the label was dead code after `exec hive-open-pr`. L1/L2 open no
 	// agent PRs (manual); non-outreach L6 PRs retain their existing automerge
 	// behavior. The red-team lane is held at every level (see shouldHoldAgentPR).
 	holdLabel := func(agentName, repo string) bool {
-		return shouldHoldAgentPR(agentName, repo, b.agentMgr.GetACMMLevel(), b.cfg.AgentOwnsRepo, b.cfg.IsRedTeamAgent)
+		return shouldHoldAgentPR(agentName, repo, b.cfg.EffectiveACMMLevelForRepoAtLevel(repo, b.agentMgr.GetACMMLevel()), b.cfg.AgentOwnsRepo, b.cfg.IsRedTeamAgent)
 	}
 	selfAuthorizationHoldEnabled := b.selfAuthorizationHoldEnabled
 
@@ -4641,7 +4652,7 @@ func (b *boot) bootPoliciesWith(deps bootPoliciesDeps) {
 func (b *boot) bootWatchers() { b.bootWatchersWith(defaultBootWatchersDeps(b.logger)) }
 
 func syncForgeCredentialEnv(cfg *config.Config) {
-	cruxconfig.AddExtraCredentialEnvVars(slices.Concat(
+	config.AddExtraCredentialEnvVars(slices.Concat(
 		cfg.GitLab.Credentials().EnvNames(),
 		cfg.Gitea.Credentials().EnvNames(),
 		cfg.Forgejo.Credentials().EnvNames(),
@@ -4656,7 +4667,7 @@ func syncGatewayCredentialEnv(cfg *config.Config) {
 	for _, gw := range cfg.Governor.Gateways {
 		names = append(names, gw.APIKeyEnv)
 	}
-	cruxconfig.AddExtraCredentialEnvVars(names...)
+	config.AddExtraCredentialEnvVars(names...)
 }
 
 // bootWatchersWith is bootWatchers with its long-lived effects injected; see
@@ -8094,8 +8105,11 @@ func curatorConfigFromHive(c config.KnowledgeCurator) knowledge.CuratorConfig {
 	}
 }
 
-// hiveIDFilePath is the persistent file where the Hive ID is stored across restarts.
-var hiveIDFilePath = "/data/hive-id"
+// hiveIDFilePath is the persistent file where the Hive ID is stored across
+// restarts: the shared wire contract constant (internal/wirecontract), the
+// same one the dashboard's rename handler and the OpenBao keystore read. A
+// var only so tests can point it at a temp file.
+var hiveIDFilePath = wirecontract.HiveIDFile
 
 func loadOrGenerateHiveID(logger *slog.Logger) string {
 	if envID := os.Getenv("HIVE_ID"); envID != "" {
@@ -8293,6 +8307,7 @@ func persistStateWithPaths(agentMgr crux.Runtime, gov *governor.Governor, cfg *c
 					Timestamp: kr.Timestamp,
 					Agent:     kr.Agent,
 					Snippet:   kr.Snippet,
+					Source:    kr.Source,
 				}
 			}
 		}
@@ -8878,6 +8893,23 @@ func runHub(logger *slog.Logger, configPath string) {
 
 func resolveLiteLLMInferenceRoute(cfg *config.Config, backend, requestedModel string) (endpoint, model string, ok bool) {
 	return inference.ResolveLiteLLMRoute(&cfg.Governor.AgentRuntimeGovernorConfig, backend, requestedModel)
+}
+
+// inferenceRouteEndpointCheck reports, as an error carrying the operator's
+// remedy, why the setRoute closure in bootProxyWith cannot install a route
+// for an inference-routable backend; nil when it can. It feeds
+// SetInferenceEndpointChecker, so the launch path can refuse to launch an
+// agent whose CLI would otherwise be pointed at the translator with no route
+// behind it (hivecommons/hive#28487). The endpoint env vars are read per
+// call; they are set on the hive pod, so within one process the answer is as
+// stable as the boot-captured lists the closure itself uses.
+func inferenceRouteEndpointCheck(gov *config.AgentRuntimeGovernorConfig, backend string) error {
+	vllmEndpoints := parseEndpointList(os.Getenv("HIVE_VLLM_ENDPOINT"))
+	llmdEndpoints := parseEndpointList(envOrDefault("HIVE_LLMD_ENDPOINT", defaultLLMDEndpoint))
+	if ok, remedy := inference.RouteEndpointResolvable(gov, backend, vllmEndpoints, llmdEndpoints); !ok {
+		return fmt.Errorf("%s", remedy)
+	}
+	return nil
 }
 
 // agentReasoningEffort is the reasoning effort configured for agentName

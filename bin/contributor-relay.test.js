@@ -227,6 +227,20 @@ function loadRelay({ backend = 'copilot', backendBinary = null, backendPerm = '-
     execFileCalls.push({ bin, args, opts: typeof opts === 'function' ? {} : opts });
     const child = { killed: false, kill() { this.killed = true; } };
     const r = execFileResult || {};
+    // The review checkout's git steps run through execFile now (async, so the
+    // relay keeps answering while it clones, hivecommons/hive#28572); they get
+    // the same gitReplies answers the sync fake always gave, answered at once
+    // (a fast clone) so a deferred execFileResult still models the agent run.
+    if (bin === 'git' && callback) {
+      let answer = null;
+      if (typeof gitReplies === 'function') answer = gitReplies(args);
+      if (answer !== null && answer !== undefined) {
+        callback(null, answer, '');
+      } else {
+        callback(null, '', '');
+      }
+      return child;
+    }
     if (callback && r.defer) {
       deferredExecFileCallbacks.push(callback);
     } else if (callback) {
@@ -26002,6 +26016,12 @@ function clankerReviewScratch(relay, taskID) {
   return path.join(relay.__tmpDir, name);
 }
 
+// reviewTurnTicks lets the review checkout's async git steps (#28572) settle
+// before the test looks at what the relay spawned.
+async function reviewTurnTicks() {
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+}
+
 test('clanker review: relay_capabilities declares clanker_review_v1', () => {
   const relay = loadRelay({ backend: 'copilot' });
   try {
@@ -26025,36 +26045,41 @@ test('clanker review: clanker_review_assign is declined while a real task is act
   } finally { teardown(relay); }
 });
 
-test('clanker review: the review agent environment has no GitHub token', () => {
+test('clanker review: the review agent environment has no GitHub token', async () => {
   const relay = loadRelay({ backend: 'copilot', mode: 'headless', gitReplies: clankerReviewGitReplies });
   const previous = process.env;
   process.env = { ...previous, GH_TOKEN: 'gh-test', GITHUB_TOKEN: 'github-test', GH_ENTERPRISE_TOKEN: 'ent-test', GITHUB_PAT: 'pat-test' };
   try {
     const hub = relay.getHubs()[0];
     clankerReviewAssign(relay, hub);
+    await reviewTurnTicks();
     const run = relay.__execFileCalls.find(c => c.opts && c.opts.env && c.opts.cwd && /review-crv-0123456789abcdef-[^/]+$/.test(c.opts.cwd));
     assert.ok(run, `the review agent was not spawned: ${JSON.stringify(relay.__execFileCalls.map(c => c.bin))}`);
     for (const name of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_PAT']) {
       assert.ok(!Object.hasOwn(run.opts.env, name), `${name} reached the review agent`);
     }
-    const gitCalls = relay.__execFileSyncCalls.filter(c => c.bin === 'git').map(c => c.args.join(' '));
+    // #28572: the checkout's git steps run off the event loop (execFile), so
+    // the relay keeps answering the hive while it clones.
+    const gitCalls = relay.__execFileCalls.filter(c => c.bin === 'git').map(c => c.args.join(' '));
     assert.ok(gitCalls.some(c => c.includes('clone') && c.includes('https://github.com/foo/bar.git')), `no credential-free clone: ${gitCalls.join(' | ')}`);
     assert.ok(gitCalls.some(c => c.includes('remote set-url --push') && c.includes('no-push-allowed-in-review://invalid')), `push URL not invalidated: ${gitCalls.join(' | ')}`);
     assert.ok(gitCalls.some(c => c.includes('checkout') && c.includes(CLANKER_REVIEW_HEAD)), `head not pinned: ${gitCalls.join(' | ')}`);
+    assert.ok(!relay.__execFileSyncCalls.some(c => c.bin === 'git' && c.args.includes('clone')), 'the review clone blocked the event loop (execFileSync)');
   } finally { process.env = previous; teardown(relay); }
 });
 
-test('clanker review: the review agent starts outside the PR checkout', () => {
+test('clanker review: the review agent starts outside the PR checkout', async () => {
   const relay = loadRelay({ backend: 'copilot', mode: 'headless', gitReplies: clankerReviewGitReplies });
   try {
     clankerReviewAssign(relay, relay.getHubs()[0]);
+    await reviewTurnTicks();
     const runs = relay.__execFileCalls.filter(c => c.opts && c.opts.cwd && c.opts.cwd.includes('review-crv-0123456789abcdef-'));
     assert.strictEqual(runs.length, 1, 'expected exactly one review agent');
     assert.ok(!runs[0].opts.cwd.includes('review-checkout'), `started inside the PR checkout: ${runs[0].opts.cwd}`);
   } finally { teardown(relay); }
 });
 
-test('clanker review: result frame carries the verdict and comment files', () => {
+test('clanker review: result frame carries the verdict and comment files', async () => {
   const relay = loadRelay({ backend: 'copilot', mode: 'headless', gitReplies: clankerReviewGitReplies, execFileResult: { defer: true } });
   try {
     const hub = relay.getHubs()[0];
@@ -26063,6 +26088,7 @@ test('clanker review: result frame carries the verdict and comment files', () =>
     const scratch = clankerReviewScratch(relay, 'crv-0123456789abcdef');
     fs.writeFileSync(path.join(scratch, 'hive-review-verdict.json'), '{"verdict":"approve"}');
     fs.writeFileSync(path.join(scratch, 'hive-review-comment.md'), 'Looks correct.');
+    await reviewTurnTicks();
     relay.__completeDeferredExecFile(null);
     const result = relay.__sent.find(m => m.type === 'clanker_review_result');
     assert.ok(result, 'no clanker_review_result frame');
@@ -26079,12 +26105,71 @@ test('clanker review: result frame carries the verdict and comment files', () =>
   try {
     const hub = missing.getHubs()[0];
     clankerReviewAssign(missing, hub, { task_id: 'crv-fedcba9876543210' });
+    await reviewTurnTicks();
     missing.__completeDeferredExecFile(null);
     const result = missing.__sent.find(m => m.type === 'clanker_review_result');
     assert.ok(result, 'no clanker_review_result frame');
     assert.strictEqual(result.result, 'failed');
     assert.ok(!result.review_report, 'a missing verdict file must not report one');
   } finally { teardown(missing); }
+});
+
+// ── #28572: a Copilot relay acting as reviewer ──
+// The review CLI's output is no longer discarded: a failure names what went
+// wrong, a sign-in failure names the fix, and after one the relay declines
+// every further review instead of claiming pull requests it cannot review.
+
+test('clanker review: a failed review reports what its CLI said', async () => {
+  const relay = loadRelay({ backend: 'copilot', mode: 'headless', gitReplies: clankerReviewGitReplies, execFileResult: { defer: true } });
+  try {
+    clankerReviewAssign(relay, relay.getHubs()[0]);
+    await reviewTurnTicks();
+    relay.__completeDeferredExecFile(Object.assign(new Error('exit 3'), { code: 3 }), '', 'the model provider refused the request\n');
+    const result = relay.__sent.find(m => m.type === 'clanker_review_result');
+    assert.ok(result, 'no clanker_review_result frame');
+    assert.strictEqual(result.result, 'failed');
+    assert.ok(result.reason.includes('code 3'), `failure reason wrong: ${result.reason}`);
+    assert.ok(result.reason.includes('the model provider refused the request'), `the CLI output was discarded: ${result.reason}`);
+    assert.strictEqual(relay.getClankerReviewSignInFailure(), null, 'an ordinary failure must not refuse further reviews');
+  } finally { teardown(relay); }
+});
+
+test('clanker review: a sign-in failure is reported with the fix and refuses further reviews', async () => {
+  const relay = loadRelay({ backend: 'copilot', mode: 'headless', gitReplies: clankerReviewGitReplies, execFileResult: { defer: true } });
+  try {
+    const hub = relay.getHubs()[0];
+    clankerReviewAssign(relay, hub);
+    await reviewTurnTicks();
+    relay.__completeDeferredExecFile(Object.assign(new Error('exit 1'), { code: 1 }), '',
+      'Session was not created with authentication info or custom provider. Sign in or set COPILOT_GITHUB_TOKEN, GH_TOKEN or GITHUB_TOKEN.\n');
+    const result = relay.__sent.find(m => m.type === 'clanker_review_result');
+    assert.ok(result, 'no clanker_review_result frame');
+    assert.strictEqual(result.result, 'failed');
+    assert.ok(result.reason.startsWith(relay.CLANKER_REVIEW_SIGNIN_PREFIX), `failure reason wrong: ${result.reason}`);
+    assert.ok(result.reason.includes('COPILOT_GITHUB_TOKEN'), `the reason must say how to fix the sign-in: ${result.reason}`);
+    assert.ok(relay.getClankerReviewSignInFailure(), 'the sign-in failure was not remembered');
+    // The next assignment is declined, not claimed: the relay cannot review it.
+    clankerReviewAssign(relay, hub, { task_id: 'crv-0123456789ffff' });
+    const declined = relay.__sent.find(m => m.type === 'task_declined' && m.task_id === 'crv-0123456789ffff');
+    assert.ok(declined, 'expected a task_declined for the second review');
+    assert.strictEqual(declined.reason, relay.CLANKER_REVIEW_SIGNIN_DECLINE);
+    assert.strictEqual(relay.getCurrentTask(), null, 'a declined review must not claim the task slot');
+    assert.ok(!relay.__execFileCalls.some(c => c.bin !== 'git' && c.opts && c.opts.cwd && /review-crv-0123456789ffff/.test(c.opts.cwd)), 'a second review agent was spawned');
+  } finally { teardown(relay); }
+});
+
+test('clanker review: the relay answers the hive while a review runs', async () => {
+  const relay = loadRelay({ backend: 'copilot', mode: 'headless', gitReplies: clankerReviewGitReplies, execFileResult: { defer: true } });
+  try {
+    const hub = relay.getHubs()[0];
+    clankerReviewAssign(relay, hub);
+    await reviewTurnTicks();
+    // The review agent is mid-run (deferred). The relay must still answer a
+    // ping on the same socket, and a control request with it: a blocking
+    // checkout used to stop both until the review ended (#28572).
+    relay.handleMessage(JSON.stringify({ type: 'ping', seq: 4242 }), hub);
+    assert.ok(relay.__sent.some(m => m.type === 'pong' && m.seq === 4242), 'the relay did not answer a ping during a review');
+  } finally { teardown(relay); }
 });
 
 test('#22606 opt-in works with HIVE_HUB unset (default hub counts as one hive)', () => {

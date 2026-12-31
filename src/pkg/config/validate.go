@@ -34,6 +34,9 @@ func (c *Config) ValidateWithOptions(opts ValidateOptions) error {
 	if err := c.Governor.StackedPRs.Validate(); err != nil {
 		return err
 	}
+	if err := ValidateProducerMaxIssues(c.Governor); err != nil {
+		return err
+	}
 	if c.Project.Org == "" {
 		return fmt.Errorf("project.org is required")
 	}

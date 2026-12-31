@@ -234,7 +234,7 @@ func TestToken_FailedRefreshBacksOff(t *testing.T) {
 // process runs as "dev" and every agent UID is in the shared "node" group, so
 // any group/other read bit here would leak the full installation token to every
 // agent and defeat per-agent tier scoping. The per-agent scoped caches are a
-// SEPARATE path (WriteAgentToken / agentTokenCachePerms) and are intentionally
+// SEPARATE path (WriteAgentToken / crux.AgentTokenCacheCreatePerms) and are intentionally
 // 0640 dev:hive-<agent>; this test guards only the shared cache.
 func TestToken_SharedCacheIsOwnerOnly(t *testing.T) {
 	key, _ := generateTestKey(t)

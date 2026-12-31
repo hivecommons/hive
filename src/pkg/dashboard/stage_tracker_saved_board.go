@@ -99,6 +99,9 @@ type stageTrackerBoardStore struct {
 	wroteAt         time.Time
 	// writeMu keeps writes in order.
 	writeMu sync.Mutex
+	// buildMu is held while a build for the file runs: whoever clears path and
+	// then takes it knows that none is running and none will start.
+	buildMu sync.Mutex
 }
 
 type stageTrackerBoardWrite struct {
@@ -288,14 +291,26 @@ func (s *Server) buildStageTrackerBoardSoon() {
 		return
 	}
 	b.building = true
-	time.AfterFunc(every, func() {
-		b.mu.Lock()
-		b.building = false
-		b.mu.Unlock()
-		if status := s.currentTrackerStatus(); status != nil {
-			s.stageTrackerPayloadFrom(context.Background(), status, time.Now().UTC(), false, false)
-		}
-	})
+	time.AfterFunc(every, func() { b.build(s) })
+}
+
+// build is the build buildStageTrackerBoardSoon armed, run for s. The file
+// may have been turned off since; then nobody wants the board. It is a method
+// of the store, which owns its locks, so that Server does not grow a method
+// for it (shape_admission_test.go, hivecommons/hive#28368).
+func (b *stageTrackerBoardStore) build(s *Server) {
+	b.buildMu.Lock()
+	defer b.buildMu.Unlock()
+	b.mu.Lock()
+	b.building = false
+	wanted := b.path != ""
+	b.mu.Unlock()
+	if !wanted {
+		return
+	}
+	if status := s.currentTrackerStatus(); status != nil {
+		s.stageTrackerPayloadFrom(context.Background(), status, time.Now().UTC(), false, false)
+	}
 }
 
 func (s *Server) currentTrackerStatus() *StatusPayload {
@@ -603,24 +618,8 @@ func stageTrackerRecount(resp *StageTrackerResponse) {
 			resp.WaitingOnPR++
 		}
 	}
-	if resp.Health != nil {
-		var rows []askpolicy.Outcome
-		checking := 0
-		for _, i := range stageTrackerRowIndices(resp.Items) {
-			row := resp.Items[i].Simple
-			switch {
-			case row == nil:
-			case row.Checking:
-				checking++
-			case row.Outcome != nil:
-				rows = append(rows, row.Outcome.counted())
-			}
-		}
-		health := askpolicy.Summarise(rows)
-		health.NoteChecking(checking)
-		resp.Health = &health
-	}
 	stageTrackerAlignWaiting(resp)
+	stageTrackerCountHealth(resp, true)
 	stageTrackerCountBeyondDecisions(resp)
 	sort.SliceStable(resp.Items, stageTrackerLess(resp.Items))
 	resp.Rows = len(stageTrackerRowIndices(resp.Items))

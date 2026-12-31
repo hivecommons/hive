@@ -45,7 +45,8 @@ var (
 
 // quorumUIDMapPaths are the UID maps the entrypoint writes, in the order the
 // agent manager loads them (the durable /data copy first, then the runtime
-// copy). A variable so tests can stage maps.
+// copy). A variable so tests can stage maps. No import of crux/agent (the
+// Crux boundary ratchet), so the values mirror its PersistedUIDMapPath and UIDMapPath:
 var quorumUIDMapPaths = []string{"/data/.hive/uid-map.json", "/var/run/hive/uid-map.json"}
 
 // Resolution seams, replaced by tests.

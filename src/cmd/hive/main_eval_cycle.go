@@ -602,6 +602,13 @@ func runEvalCycle(
 		ghClient.RecordAPIBudgetSkippedSteps(budgetDecision.SkippedSteps)
 	}()
 
+	// Pause archived repos, and resume unarchived ones, before anything below
+	// lists ActiveRepos. A cached wake lists nothing, so it keeps what the
+	// last reconcile pass saw; so does a cycle with no API budget to spare.
+	if ghClient != nil && cachedSnapshot == nil && source != evalSourceCached && budgetMode != github.APIBudgetCritical {
+		syncArchivedRepos(github.WithRESTCaller(ctx, "hive:archived_repos"), cfg, ghArchivedRepos{ghClient}, logger)
+	}
+
 	// CI pressure signal (#22649), observe only: probed with the optional
 	// steps so a conserving budget sheds its 2 list calls per repo.
 	if ghClient != nil && !budgetDecision.SkipOptional {
@@ -1132,6 +1139,13 @@ func runEvalCycle(
 	// and log the pace recommendation when it changes. Advice only: nothing acts on it.
 	gov.SetPaceOffloadRoster(paceOffloadRoster(dashSrv, time.Now()))
 	gov.ObservePaceOffload()
+
+	// Adjudicator self-tuning (#28822): tell the governor how many rows wait
+	// in each adjudication-lane agent's lane, so the in-pod adjudicator's
+	// cadence is due when something waits instead of waiting out an interval
+	// set for quiet hours. The same scheduler read a kick's work list is
+	// built from, so the two never disagree.
+	gov.SetAdjudicatorLaneWaiting(adjudicatorLaneWaiting(cfg, sched))
 
 	agentsDue := gov.EvaluateWithRepoDepths(
 		actionable.Issues.Count,
@@ -1974,7 +1988,7 @@ func runEvalCycle(
 		dispatchAgentKicks(messages, releaseProviderBudgetProbe, kickDispatchDeps{
 			backoffRemaining: agentMgr.ProviderErrorBackoffRemaining,
 			sendKick: fixKickReservingSender(reviewKickByMessage, dashSrv.ReserveResidentFix, kickOutcomeSender(kickOutcomesFor(cfg, logger), func(agentName, message string) error {
-				return agentMgr.SendKickWithSource(agentName, message, crux.GovernorCadenceKickSource)
+				return sendKickWithTraceContext(ctx, agentMgr, agentName, message, crux.GovernorCadenceKickSource)
 			}, func(agent, message string) bool {
 				_, ok := workflowKickByMessage[workflowDispatchKickKey(scheduler.KickMessage{Agent: agent, Message: message})]
 				return ok
@@ -2045,6 +2059,7 @@ func runEvalCycle(
 					kickoutcome.Key{PromptHash: kickoutcome.PromptHash(msg.Message), HeadSHA: msg.HeadSHA},
 					msg.IssueRefs, deliveredAt)
 				sched.RecordSupervisorKick(msg, deliveredAt)
+				scheduler.RecordReviewerLaneKick(msg, deliveredAt)
 				// A routed fixer rebase attempt's deadline starts when a
 				// kick carrying it reaches the fixer, not when it was routed.
 				recordRebaseAttemptDeliveries(msg.Agent, msg.Message, deliveredAt, logger)

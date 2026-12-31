@@ -332,3 +332,137 @@ const (
 	SandboxPodManagedByLabel      = cruxconfig.SandboxPodManagedByLabel
 	SandboxPodReservedLabelPrefix = cruxconfig.SandboxPodReservedLabelPrefix
 )
+
+// The rest of the leaf's surface, so every exported crux/config symbol is
+// reachable through this package (hivecommons/hive#28395).
+// TestCruxConfigAliasCompleteness fails when crux/config gains an exported
+// symbol that is not re-exported here.
+type (
+	AuthFailoverConfig        = cruxconfig.AuthFailoverConfig
+	AuthFailoverRoute         = cruxconfig.AuthFailoverRoute
+	ContinuousCadence         = cruxconfig.ContinuousCadence
+	ForgeCredentials          = cruxconfig.ForgeCredentials
+	ForgeTokens               = cruxconfig.ForgeTokens
+	InferenceResilience       = cruxconfig.InferenceResilience
+	InferenceResilienceConfig = cruxconfig.InferenceResilienceConfig
+	Mode                      = cruxconfig.Mode
+	RuntimeConfig             = cruxconfig.RuntimeConfig
+	SandboxVenvCacheConfig    = cruxconfig.SandboxVenvCacheConfig
+	SandboxVenvCacheOverride  = cruxconfig.SandboxVenvCacheOverride
+	ServeConfig               = cruxconfig.ServeConfig
+	Supervision               = cruxconfig.Supervision
+	TokenSource               = cruxconfig.TokenSource
+)
+
+const (
+	AgentSandboxTimeoutEnv                  = cruxconfig.AgentSandboxTimeoutEnv
+	AgyDefaultEffort                        = cruxconfig.AgyDefaultEffort
+	BackendCrux                             = cruxconfig.BackendCrux
+	BackendEnvVar                           = cruxconfig.BackendEnvVar
+	BinaryEnvVar                            = cruxconfig.BinaryEnvVar
+	CheckoutAllowlistEnvVar                 = cruxconfig.CheckoutAllowlistEnvVar
+	CheckoutDirEnvVar                       = cruxconfig.CheckoutDirEnvVar
+	CheckoutMaxBytesEnvVar                  = cruxconfig.CheckoutMaxBytesEnvVar
+	CheckoutTokenEnvVar                     = cruxconfig.CheckoutTokenEnvVar
+	DefaultBinary                           = cruxconfig.DefaultBinary
+	DefaultInferenceConnectTimeoutS         = cruxconfig.DefaultInferenceConnectTimeoutS
+	DefaultInferenceIdleStreamTimeoutS      = cruxconfig.DefaultInferenceIdleStreamTimeoutS
+	DefaultInferenceResponseHeaderTimeoutS  = cruxconfig.DefaultInferenceResponseHeaderTimeoutS
+	DefaultInferenceRetryBaseDelayMS        = cruxconfig.DefaultInferenceRetryBaseDelayMS
+	DefaultInferenceRetryEnabled            = cruxconfig.DefaultInferenceRetryEnabled
+	DefaultInferenceRetryMaxDelayS          = cruxconfig.DefaultInferenceRetryMaxDelayS
+	DefaultInferenceRetryMaxRetries         = cruxconfig.DefaultInferenceRetryMaxRetries
+	DefaultInferenceToolResultMaxBytes      = cruxconfig.DefaultInferenceToolResultMaxBytes
+	DefaultKiroAPIKeyFile                   = cruxconfig.DefaultKiroAPIKeyFile
+	DefaultMode                             = cruxconfig.DefaultMode
+	DefaultSandboxFailedWorkspaceRetentionS = cruxconfig.DefaultSandboxFailedWorkspaceRetentionS
+	DefaultSandboxJobStartGraceS            = cruxconfig.DefaultSandboxJobStartGraceS
+	DefaultSandboxMaxConcurrent             = cruxconfig.DefaultSandboxMaxConcurrent
+	DefaultSandboxTimeoutS                  = cruxconfig.DefaultSandboxTimeoutS
+	DefaultSandboxVerifyTimeoutS            = cruxconfig.DefaultSandboxVerifyTimeoutS
+	DefaultSessionRecycleMaxAge             = cruxconfig.DefaultSessionRecycleMaxAge
+	DefaultSessionRecycleMaxRSSMB           = cruxconfig.DefaultSessionRecycleMaxRSSMB
+	DefaultSessionRecycleMinIdle            = cruxconfig.DefaultSessionRecycleMinIdle
+	EnvInferenceConnectTimeoutS             = cruxconfig.EnvInferenceConnectTimeoutS
+	EnvInferenceIdleStreamTimeoutS          = cruxconfig.EnvInferenceIdleStreamTimeoutS
+	EnvInferenceResponseHeaderTimeoutS      = cruxconfig.EnvInferenceResponseHeaderTimeoutS
+	EnvInferenceRetryBaseDelayMS            = cruxconfig.EnvInferenceRetryBaseDelayMS
+	EnvInferenceRetryEnabled                = cruxconfig.EnvInferenceRetryEnabled
+	EnvInferenceRetryMaxDelayS              = cruxconfig.EnvInferenceRetryMaxDelayS
+	EnvInferenceRetryMaxRetries             = cruxconfig.EnvInferenceRetryMaxRetries
+	EnvInferenceToolResultMaxBytes          = cruxconfig.EnvInferenceToolResultMaxBytes
+	KeySourceEnvPrefix                      = cruxconfig.KeySourceEnvPrefix
+	KeySourceFilePrefix                     = cruxconfig.KeySourceFilePrefix
+	KiroAPIKeyEnvVar                        = cruxconfig.KiroAPIKeyEnvVar
+	KiroAPIKeyFileEnv                       = cruxconfig.KiroAPIKeyFileEnv
+	KiroModelPrefix                         = cruxconfig.KiroModelPrefix
+	LiteLLMAPIKeyFileField                  = cruxconfig.LiteLLMAPIKeyFileField
+	MaxInferenceRetryMaxRetries             = cruxconfig.MaxInferenceRetryMaxRetries
+	MaxInferenceTimeoutS                    = cruxconfig.MaxInferenceTimeoutS
+	MaxInferenceToolResultMaxBytes          = cruxconfig.MaxInferenceToolResultMaxBytes
+	MaxJobAffinityTerms                     = cruxconfig.MaxJobAffinityTerms
+	MaxJobAffinityValues                    = cruxconfig.MaxJobAffinityValues
+	MaxSandboxPreflightCommandBytes         = cruxconfig.MaxSandboxPreflightCommandBytes
+	MaxSandboxSetupCommandBytes             = cruxconfig.MaxSandboxSetupCommandBytes
+	MaxSandboxTimeoutS                      = cruxconfig.MaxSandboxTimeoutS
+	MinInferenceToolResultMaxBytes          = cruxconfig.MinInferenceToolResultMaxBytes
+	MinSandboxTimeoutS                      = cruxconfig.MinSandboxTimeoutS
+	ModeEnvVar                              = cruxconfig.ModeEnvVar
+	ModeInProcess                           = cruxconfig.ModeInProcess
+	ModeSidecar                             = cruxconfig.ModeSidecar
+	SandboxJobAdmissionRequire              = cruxconfig.SandboxJobAdmissionRequire
+	SandboxJobAdmissionWarn                 = cruxconfig.SandboxJobAdmissionWarn
+	SandboxJobRuntimeClassEnv               = cruxconfig.SandboxJobRuntimeClassEnv
+	SandboxJobStartGraceEnv                 = cruxconfig.SandboxJobStartGraceEnv
+	SandboxJobWorkspaceClaim                = cruxconfig.SandboxJobWorkspaceClaim
+	SandboxJobWorkspaceCopy                 = cruxconfig.SandboxJobWorkspaceCopy
+	ServeOperatorNameEnvVar                 = cruxconfig.ServeOperatorNameEnvVar
+	ServeSocketDirMode                      = cruxconfig.ServeSocketDirMode
+	ServeSocketDirName                      = cruxconfig.ServeSocketDirName
+	ServeSocketEnvVar                       = cruxconfig.ServeSocketEnvVar
+	ServeSocketMode                         = cruxconfig.ServeSocketMode
+	ServeSocketName                         = cruxconfig.ServeSocketName
+	ServeTokenEnvVar                        = cruxconfig.ServeTokenEnvVar
+	ServerEnvVar                            = cruxconfig.ServerEnvVar
+	SessionRecycleBackoff                   = cruxconfig.SessionRecycleBackoff
+	SuperviseChild                          = cruxconfig.SuperviseChild
+	SuperviseEnvVar                         = cruxconfig.SuperviseEnvVar
+	SuperviseExternal                       = cruxconfig.SuperviseExternal
+)
+
+// Deliberately split into two blocks rather than one: dupl
+// (src/.golangci-dupl.yml, threshold 120) reads two alias blocks with the
+// same entry count as node-for-node clones, and a single 25-entry block
+// here matched the 25-entry block near the top of this file
+// (hivecommons/hive#28435). Keep every alias block under 24 entries.
+var (
+	AddExtraCredentialEnvVars       = cruxconfig.AddExtraCredentialEnvVars
+	AgyLaunchEffort                 = cruxconfig.AgyLaunchEffort
+	DefaultServeSocket              = cruxconfig.DefaultServeSocket
+	DefaultServeSocketDir           = cruxconfig.DefaultServeSocketDir
+	ExtraCredentialEnvVars          = cruxconfig.ExtraCredentialEnvVars
+	GatewayAPIKeyFileField          = cruxconfig.GatewayAPIKeyFileField
+	IsReservedSandboxPodMetadataKey = cruxconfig.IsReservedSandboxPodMetadataKey
+	KiroAPIKeyFile                  = cruxconfig.KiroAPIKeyFile
+	Modes                           = cruxconfig.Modes
+	OpenShellPreflightWarnings      = cruxconfig.OpenShellPreflightWarnings
+	ParseMode                       = cruxconfig.ParseMode
+	ParseSupervision                = cruxconfig.ParseSupervision
+	ReadKiroAPIKey                  = cruxconfig.ReadKiroAPIKey
+	ResolveReasoningEffort          = cruxconfig.ResolveReasoningEffort
+	RuntimeConfigFromEnv            = cruxconfig.RuntimeConfigFromEnv
+	SetOpenShellPreflight           = cruxconfig.SetOpenShellPreflight
+	SetSecretFileReader             = cruxconfig.SetSecretFileReader
+	SetSubstratePreflight           = cruxconfig.SetSubstratePreflight
+	SubstratePreflightWarnings      = cruxconfig.SubstratePreflightWarnings
+	UsesKiroAPIKey                  = cruxconfig.UsesKiroAPIKey
+)
+
+var (
+	ValidateRuntimeClassName          = cruxconfig.ValidateRuntimeClassName
+	ValidateSandboxJobAffinity        = cruxconfig.ValidateSandboxJobAffinity
+	ValidateSandboxJobNamespace       = cruxconfig.ValidateSandboxJobNamespace
+	ValidateSandboxJobScheduleTimeout = cruxconfig.ValidateSandboxJobScheduleTimeout
+	ValidateSandboxJobTransport       = cruxconfig.ValidateSandboxJobTransport
+	ValidateVenvCacheDir              = cruxconfig.ValidateVenvCacheDir
+)

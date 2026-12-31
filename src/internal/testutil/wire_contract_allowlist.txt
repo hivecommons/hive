@@ -1,6 +1,7 @@
 # Wire-contract ratchet baseline (hivecommons/hive#28450).
 #
-# Each entry below is an X-Hive-* header or /data/... path literal that is
+# Each entry below is an X-Hive-* header or a /data/..., /tmp/.hive-* or
+# /var/run/hive* path literal (the last two since hivecommons/hive#28606) that is
 # currently declared in more than one package without a shared constant or a
 # mirrors comment — the hand-copies the ratchet in
 # wire_contract_ratchet_test.go started from. The list only tightens: convert
@@ -40,21 +41,30 @@ X-Hive-Role
 X-Hive-User
 # Shared PVC directory roots: each package joins its own names below these,
 # so the root itself is a convention rather than a single-file contract
-# (/data/agents: cmd/hive, pkg/dashboard, pkg/scheduler, pkg/tokens;
-# /data/home: cmd/hive, pkg/config, pkg/dashboard, pkg/rotation, pkg/tokens;
-# /data/policies: cmd/crux, cmd/hive, pkg/dashboard, pkg/scheduler;
-# /data/skills: cmd/hive, pkg/hivectl/commands, pkg/scheduler).
+# (/data/agents: cmd/hive, crux, crux/agent, crux/sandbox, pkg/dashboard,
+# pkg/scheduler, pkg/tokens; /data/home: cmd/hive, crux/agent, pkg/config,
+# pkg/dashboard, pkg/rotation, pkg/tokens; /data/policies: cmd/crux, cmd/hive,
+# pkg/dashboard, pkg/scheduler; /data/secrets: crux/cmdguard, crux/config,
+# pkg/extwork/managedagents; /data/skills: cmd/hive, pkg/hivectl/commands,
+# pkg/scheduler).
 /data/agents
 /data/home
 /data/policies
+/data/secrets
 /data/skills
 # Audit trail file, appended by pkg/github and pkg/compliance and read by the
 # dashboard's activity view.
 /data/audit.jsonl
-# Beads ledger directory (cmd/bd, cmd/hive).
+# Beads ledger directory (cmd/bd, cmd/hive, crux/agent).
 /data/beads
+# Copilot user token file (crux, crux/cmdguard, pkg/rotation).
+/data/copilot-user-token
 # Legacy GitHub user token file (cmd/hive, pkg/dashboard).
 /data/gh-user-token
+# Bob CLI home (crux/agent, pkg/config).
+/data/home/.bob
+# Claude credentials file (crux/agent, crux/claude).
+/data/home/.claude/.credentials.json
 # Claude projects directory (pkg/config, pkg/dashboard).
 /data/home/.claude/projects
 # Knowledge base directory (pkg/dashboard, pkg/knowledge).
@@ -63,8 +73,12 @@ X-Hive-User
 /data/last-upgrade-outcome
 # Metrics cache directory root (pkg/config, pkg/dashboard).
 /data/metrics
+# Egress proxy CA bundle (crux/agent, crux/proxy, pkg/github).
+/data/proxy-ca.pem
 # Review feedback directory (pkg/reviewfeedback, pkg/reviewrules).
 /data/review-feedback
+# Agent sessions directory (crux/agent, pkg/dashboard).
+/data/sessions
 # Sparkline history file (cmd/hive, pkg/dashboard).
 /data/sparkline-history.json
 # Self-upgrade request marker (cmd/hive, pkg/dashboard).
@@ -73,7 +87,13 @@ X-Hive-User
 /data/upstream-watch.json
 # Bead synth wiki vault (cmd/hive, pkg/config).
 /data/vaults/bead-synth-wiki
-# Quorum UID map directory (pkg/dashboard, pkg/terminalassert).
+# Quorum UID map directory and file (cmd/hive, crux/agent).
 /data/.hive
+/data/.hive/uid-map.json
 # Agent config directory (pkg/config, pkg/dashboard).
 /data/agent-configs
+# Runtime metrics volume root, created by the entrypoint and used as a
+# directory by cmd/hive (singleton lock, verdict/eligibility writers) and
+# pkg/outputschema (agent report dir); added with the /var/run/hive* class
+# (hivecommons/hive#28606). Pin by exporting one constant both import.
+/var/run/hive-metrics

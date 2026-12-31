@@ -11943,19 +11943,74 @@ let evalChild = null;
 const CLANKER_REVIEW_ARTIFACT_MAX_BYTES = 65536;
 let clankerReviewChild = null;
 
+// CLANKER_REVIEW_SIGNIN_PREFIX opens the failure reason a review reports when
+// its backend CLI cannot sign in (hivecommons/hive#28572): the hub matches the
+// same marker to stop handing reviews to a relay that cannot run one.
+const CLANKER_REVIEW_SIGNIN_PREFIX = 'review backend cannot sign in';
+// CLANKER_REVIEW_SIGNIN_REASON is the whole reason: what is wrong and the two
+// ways to fix it, in the relay's log, the result frame and the hub's refusal.
+const CLANKER_REVIEW_SIGNIN_REASON = `${CLANKER_REVIEW_SIGNIN_PREFIX}: the review sandbox gets no GitHub token (GH_TOKEN and GITHUB_TOKEN are removed from it on purpose, because the PR author controls the text it reads). Give the relay a sign-in its review sandbox can read - run the CLI's login command once as the relay user so a saved sign-in exists (in a container relay this only works if the sign-in is a file, not in the system keyring), or set COPILOT_GITHUB_TOKEN in the environment of the command that starts the relay (\`hivectl relay start\` or \`just contribute-hive\`; a line in contributor.env works with both - each launcher reads the file into the environment it forwards the name from) to a fine-grained GitHub token with only the Copilot Requests permission - then restart the relay.`;
+// CLANKER_REVIEW_SIGNIN_DECLINE is the task_declined reason the relay sends
+// for a review it cannot run after a sign-in failure; the hub records it and
+// stops offering reviews to that login.
+const CLANKER_REVIEW_SIGNIN_DECLINE = 'review_backend_sign_in';
+// CLANKER_REVIEW_SIGNIN_RE recognises a backend CLI that died for want of a
+// sign-in, in its own output (Copilot: "Session was not created with
+// authentication info or custom provider", or a message naming the token
+// variables it would accept). Only consulted on a non-zero exit.
+const CLANKER_REVIEW_SIGNIN_RE = /session was not created with authentication info|copilot_github_token|saved sign-?in|not (?:signed ?in|logged ?in)|please (?:sign ?in|log ?in)|sign ?in (?:required|to continue)/i;
+// clankerReviewSignInFailure holds the sign-in failure reason once one review
+// has died of it: set for the rest of this process's life, so the relay
+// declines every further review assignment instead of claiming pull requests
+// it cannot review.
+let clankerReviewSignInFailure = null;
+
+// clankerReviewFailureReason builds a failed review's reason from the CLI's
+// exit and its (already redacted) output: the sign-in sentence when the output
+// says the CLI could not authenticate, otherwise the exit status with a short
+// tail of what the CLI said, so the contributor sees what went wrong instead
+// of a bare "code 1" (hivecommons/hive#28572).
+function clankerReviewFailureReason(code, signal, outText) {
+  if (outText && CLANKER_REVIEW_SIGNIN_RE.test(outText)) return CLANKER_REVIEW_SIGNIN_REASON;
+  let reason = `review CLI exited with error: ${code !== null && code !== undefined ? `code ${code}` : `signal ${signal}`}`;
+  const tail = String(outText || '').split('\n').map(l => l.trim()).filter(Boolean).slice(-2).join(' | ');
+  if (tail) reason += `: ${tail.slice(0, 400)}`;
+  return reason;
+}
+
+// gitAsync runs one git call off the event loop (execFile, not execFileSync)
+// and resolves with its stdout. A review checkout of a large repository can
+// clone for minutes; a blocking call would stop the relay answering the
+// hive's heartbeat and the operator's pause/drain/stop requests for the
+// whole clone (hivecommons/hive#28572), so every git step of the review
+// preparation runs through here.
+function gitAsync(args, opts) {
+  return new Promise((resolve, reject) => {
+    execFile('git', args, { encoding: 'utf8', ...opts }, (err, stdout, stderr) => {
+      if (err) {
+        if (stderr) err.message = `${err.message}: ${String(stderr).trim()}`;
+        reject(err);
+      } else {
+        resolve(stdout || '');
+      }
+    });
+  });
+}
+
 // prepareClankerReviewWorktree clones the PR's repository without
 // credentials, checks out the offered head, verifies it and applies the
-// push blocks. Returns { dir } or throws with a reason.
-function prepareClankerReviewWorktree(task, scratchRoot) {
+// push blocks. Async on purpose (see gitAsync): while it runs, the relay
+// keeps its websocket and control file alive. Returns { dir } or rejects
+// with a reason.
+async function prepareClankerReviewWorktree(task, scratchRoot) {
   const dir = path.join(scratchRoot, 'review-checkout');
   const url = `https://github.com/${task.repo}.git`;
-  const run = (args, opts) => execFileSync('git', args, { encoding: 'utf8', ...opts });
-  run(['clone', '--quiet', url, dir]);
-  run(['-C', dir, 'fetch', '--quiet', 'origin', `pull/${task.number}/head`]);
-  run(['-C', dir, 'checkout', '--quiet', '--detach', String(task.head_sha || '')]);
-  const head = String(run(['-C', dir, 'rev-parse', 'HEAD']) || '').trim();
+  await gitAsync(['clone', '--quiet', url, dir]);
+  await gitAsync(['-C', dir, 'fetch', '--quiet', 'origin', `pull/${task.number}/head`]);
+  await gitAsync(['-C', dir, 'checkout', '--quiet', '--detach', String(task.head_sha || '')]);
+  const head = String(await gitAsync(['-C', dir, 'rev-parse', 'HEAD']) || '').trim();
   if (!task.head_sha || head !== task.head_sha) throw new Error('head mismatch');
-  run(['-C', dir, 'remote', 'set-url', '--push', 'origin', 'no-push-allowed-in-review://invalid']);
+  await gitAsync(['-C', dir, 'remote', 'set-url', '--push', 'origin', 'no-push-allowed-in-review://invalid']);
   fs.mkdirSync(path.join(dir, '.git', 'hooks'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.git', 'hooks', 'pre-push'), '#!/bin/sh\necho "hive review sandbox: git push refused" >&2\nexit 1\n', { mode: 0o755 });
   try { fs.chmodSync(path.join(dir, '.git', 'hooks', 'pre-push'), 0o755); } catch (_) { /* mode set at write */ }
@@ -12010,7 +12065,10 @@ function finishClankerReviewTask(hub, task, scratchRoot, failureReason, verdictT
 
 // runClankerReviewTask runs one sandboxed review (the runEvalTask sandbox:
 // no GitHub credential, gh shim on PATH, pushes blocked) and reports it.
-function runClankerReviewTask(task, hub) {
+// Async: the checkout preparation clones without blocking the event loop, so
+// the relay answers the hive's heartbeat and the operator's pause, drain and
+// stop while it runs (hivecommons/hive#28572).
+async function runClankerReviewTask(task, hub) {
   let scratchRoot;
   try {
     scratchRoot = fs.mkdtempSync(path.join(path.dirname(TASK_FILE), `review-${task.task_id}-`));
@@ -12028,7 +12086,7 @@ function runClankerReviewTask(task, hub) {
   }
   let worktree;
   try {
-    worktree = prepareClankerReviewWorktree(task, scratchRoot);
+    worktree = await prepareClankerReviewWorktree(task, scratchRoot);
   } catch (e) {
     finishClankerReviewTask(hub, task, scratchRoot, `cannot prepare the review checkout: ${e.message}`);
     return;
@@ -12057,10 +12115,12 @@ function runClankerReviewTask(task, hub) {
   // their start directory, and the checkout holds the PR author's files.
   const child = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'], cwd: scratchRoot, env });
   clankerReviewChild = child;
-  // Output is drained so the child never blocks on a full pipe; only the
-  // two files are reported.
-  if (child.stdout) child.stdout.on('data', () => {});
-  if (child.stderr) child.stderr.on('data', () => {});
+  // Output is captured (bounded, redacted below) so a failed review can say
+  // what its CLI said - a bare "code 1" told the contributor nothing about
+  // the Copilot sign-in being the problem (hivecommons/hive#28572).
+  const output = createBoundedOutputCapture(HEADLESS_MAX_OUTPUT_BYTES);
+  if (child.stdout) child.stdout.on('data', chunk => output.append(chunk));
+  if (child.stderr) child.stderr.on('data', chunk => output.append(chunk));
   if (child.stdin) {
     child.stdin.on('error', () => { /* closed stdin is not a failure */ });
     child.stdin.end(built.input);
@@ -12080,7 +12140,11 @@ function runClankerReviewTask(task, hub) {
     } else if (timedOut || signal === 'SIGKILL') {
       failureReason = `review task exceeded ${HEADLESS_TASK_TIMEOUT_MS / 60000}min and was killed`;
     } else if (code !== 0 || signal) {
-      failureReason = `review CLI exited with error: ${code !== null && code !== undefined ? `code ${code}` : `signal ${signal}`}`;
+      failureReason = clankerReviewFailureReason(code, signal, redactTokens(output.text()));
+    }
+    if (failureReason === CLANKER_REVIEW_SIGNIN_REASON) {
+      clankerReviewSignInFailure = failureReason;
+      console.error(`This relay cannot run reviews: ${failureReason}`);
     }
     const verdictText = readClankerReviewArtifact(verdictFile);
     const commentText = readClankerReviewArtifact(commentFile);
@@ -19580,6 +19644,14 @@ function handleMessage(data, hub) {
         sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'review_remote_tasks' });
         break;
       }
+      // A review already died of a sign-in failure: every further review would
+      // die the same way, so none is claimed (hivecommons/hive#28572). The
+      // hub records the decline and stops handing reviews to this login.
+      if (clankerReviewSignInFailure) {
+        console.log(`Declining review task ${taskKey(msg)} - ${clankerReviewSignInFailure}`);
+        sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: CLANKER_REVIEW_SIGNIN_DECLINE });
+        break;
+      }
       if (currentTask || activeFixWorkerFor(msg)) {
         console.log(`Declining review task ${taskKey(msg)} - a real task is active`);
         sendTo(hub, { type: 'task_declined', seq: nextSeq(), task_id: msg.task_id, task_gen: msg.task_gen, reason: 'review_while_task_active' });
@@ -21364,6 +21436,12 @@ if (CHECK_ADMISSION) {
     // Owner-assigned ClankeR reviews (hivecommons/hive#25133).
     prepareClankerReviewWorktree,
     runClankerReviewTask,
+    clankerReviewFailureReason,
+    CLANKER_REVIEW_SIGNIN_PREFIX,
+    CLANKER_REVIEW_SIGNIN_REASON,
+    CLANKER_REVIEW_SIGNIN_DECLINE,
+    CLANKER_REVIEW_SIGNIN_RE,
+    getClankerReviewSignInFailure: () => clankerReviewSignInFailure,
     EVAL_PR_URL_RE,
     // #7778: the headless lease-renewal tick and whether its timer is armed.
     headlessProgressTick,

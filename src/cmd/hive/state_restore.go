@@ -152,7 +152,7 @@ func restoreAgentRuntimeState(saved *snapshot.PersistedState, cfg *config.Config
 		if len(as.KickHistory) > 0 {
 			records := make([]crux.KickRecord, len(as.KickHistory))
 			for i, ke := range as.KickHistory {
-				records[i] = crux.KickRecord{Timestamp: ke.Timestamp, Agent: ke.Agent, Snippet: ke.Snippet}
+				records[i] = crux.KickRecord{Timestamp: ke.Timestamp, Agent: ke.Agent, Snippet: ke.Snippet, Source: ke.Source}
 			}
 			agentMgr.SeedKickHistory(name, records)
 		}

@@ -83,7 +83,7 @@ func buildCountryRollup(users []SaaSUser) countryRollup {
 // which would be indistinguishable from "nobody has a country yet" and would
 // still confirm the roster size via Total.
 func (s *HubServer) handleAdminUserCountries(w http.ResponseWriter, r *http.Request) {
-	rollup := buildCountryRollup(listAllSaaSUsers())
+	rollup := buildCountryRollup(listAllSaaSUsersCached())
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(rollup)
 }

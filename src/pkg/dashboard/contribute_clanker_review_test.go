@@ -425,3 +425,115 @@ func TestClankerReviewerWithPendingModelGetsNoReview(t *testing.T) {
 		t.Fatalf("want task_unavailable %s, got %+v", taskUnavailableModelPending, msg)
 	}
 }
+
+// hivecommons/hive#28572: a relay whose review backend cannot sign in is
+// refused further reviews with a reason that says how to fix the sign-in,
+// instead of claiming pull request after pull request it cannot review.
+func TestClankerReviewSignInFailureRefusesFurtherOffers(t *testing.T) {
+	hub, s := clankerReviewTestHub(t)
+	setClankerReviewQueue(hub, reviewEntry(clankerReviewTestRepo, 11, "aaa111"), reviewEntry(clankerReviewTestRepo, 12, "bbb222"))
+	hub.clankerReviewSubmit = func(context.Context, ghpkg.ExternalVerdictRequest) (ghpkg.ExternalVerdictResult, error) {
+		t.Fatal("a failed result must not be submitted")
+		return ghpkg.ExternalVerdictResult{}, nil
+	}
+	conn := clankerReviewerConn(hub, "c1", "reviewer", true, capClankerReviewV1)
+	offer := hub.selectTaskOrEval(conn)
+	if offer == nil || offer.Type != clankerReviewAssignType {
+		t.Fatalf("no offer: %+v", offer)
+	}
+	sess := &wsSession{h: hub, contributor: conn}
+	sess.handleClankerReviewResult(WSMessage{
+		Type: clankerReviewResultType, TaskID: offer.TaskID, Repo: offer.Repo, Number: offer.Number,
+		Result: "failed", Reason: "review backend cannot sign in: no saved sign-in and no COPILOT_GITHUB_TOKEN in the review sandbox",
+	})
+	if _, ok := s.clankerLaneClaims().liveClaim(clankerReviewRole, clankerReviewTestRepo, 11); ok {
+		t.Fatal("a sign-in failure kept its claim")
+	}
+	conn.mu.Lock()
+	failure := conn.lastFailure
+	conn.mu.Unlock()
+	if failure == nil || !strings.Contains(failure.Reason, "cannot sign in") {
+		t.Fatalf("the sign-in failure was not surfaced on the connection: %+v", failure)
+	}
+	again := hub.selectTaskOrEval(conn)
+	if again == nil || again.Type != "task_unavailable" || !strings.Contains(again.Message, "cannot sign in") {
+		t.Fatalf("a sign-in-failed relay was offered another review: %+v", again)
+	}
+	// The refusal expires: once it has, the login is offered reviews again.
+	hub.clankerReviewMu.Lock()
+	refusal := hub.clankerReviewRefusals["alice"]
+	refusal.Until = time.Now().Add(-time.Minute)
+	hub.clankerReviewRefusals["alice"] = refusal
+	hub.clankerReviewMu.Unlock()
+	if msg := hub.selectTaskOrEval(conn); msg == nil || msg.Type != clankerReviewAssignType {
+		t.Fatalf("the refusal never expired: %+v", msg)
+	}
+}
+
+// The relay declines every review after a sign-in failure with the
+// review_backend_sign_in reason; the hub records that decline too, so the
+// ask loop stops booking claims for it.
+func TestClankerReviewSignInDeclineRecordsRefusal(t *testing.T) {
+	hub, _ := clankerReviewTestHub(t)
+	setClankerReviewQueue(hub, reviewEntry(clankerReviewTestRepo, 11, "aaa111"))
+	conn := clankerReviewerConn(hub, "c1", "reviewer", true, capClankerReviewV1)
+	offer := hub.selectTaskOrEval(conn)
+	if offer == nil || offer.Type != clankerReviewAssignType {
+		t.Fatalf("no offer: %+v", offer)
+	}
+	sess := &wsSession{h: hub, contributor: conn}
+	sess.handleTaskDeclined(WSMessage{TaskID: offer.TaskID, Reason: clankerReviewSignInDecline})
+	hub.clankerReviewMu.Lock()
+	_, booked := hub.clankerReviewOffers[offer.TaskID]
+	hub.clankerReviewMu.Unlock()
+	if booked {
+		t.Fatal("the declined offer was not released")
+	}
+	if msg := hub.selectTaskOrEval(conn); msg == nil || msg.Type != "task_unavailable" || !strings.Contains(msg.Message, "cannot sign in") {
+		t.Fatalf("a declining relay was offered another review: %+v", msg)
+	}
+}
+
+// hivecommons/hive#28572: a relay holding a hive-assigned review is shown as
+// reviewing, with its pull request, counted as busy per person, and listed as
+// work in flight - not idle.
+func TestFleetSnapshotShowsHiveReview(t *testing.T) {
+	hub, _ := clankerReviewTestHub(t)
+	setClankerReviewQueue(hub, reviewEntry(clankerReviewTestRepo, 11, "aaa111"))
+	conn := clankerReviewerConn(hub, "c1", "reviewer", true, capClankerReviewV1)
+	conn.mu.Lock()
+	conn.lastIdleReason = taskUnavailableNoMatchingWork
+	conn.mu.Unlock()
+	before := hub.FleetSnapshot()
+	if len(before.Clankers) != 1 || before.Clankers[0].HiveReview != nil {
+		t.Fatalf("an idle relay shows a hive review: %+v", before.Clankers)
+	}
+	offer := hub.selectTaskOrEval(conn)
+	if offer == nil || offer.Type != clankerReviewAssignType {
+		t.Fatalf("no offer: %+v", offer)
+	}
+	during := hub.FleetSnapshot()
+	if len(during.Clankers) != 1 || during.Clankers[0].HiveReview == nil {
+		t.Fatalf("a reviewing relay shows no hive review: %+v", during.Clankers)
+	}
+	hr := during.Clankers[0].HiveReview
+	if hr.Repo != clankerReviewTestRepo || hr.Number != 11 || hr.URL == "" || hr.StartedAt == "" {
+		t.Fatalf("hive review view wrong: %+v", hr)
+	}
+	if during.Clankers[0].IdleReason != "" {
+		t.Fatal("a reviewing relay is shown as idle")
+	}
+	var row *FleetWorkItem
+	for i := range during.Work {
+		if during.Work[i].TaskID == offer.TaskID {
+			row = &during.Work[i]
+		}
+	}
+	if row == nil || row.Kind != "clanker-review" || row.Repo != clankerReviewTestRepo || row.Number != 11 ||
+		row.Status != "in-progress" || row.Who != FleetWhoContributor {
+		t.Fatalf("no work row for the hive review: %+v", during.Work)
+	}
+	if n := hub.WorkingByContributor()["alice"]; n != 1 {
+		t.Fatalf("WorkingByContributor[alice] = %d, want 1", n)
+	}
+}

@@ -39,6 +39,7 @@ func TestAgentActivityRows(t *testing.T) {
 		jsFunc(t, html, "agentNowLineHtml"),
 		jsFunc(t, html, "agentNowStateOf"),
 		jsFunc(t, html, "agentStateText"),
+		jsFunc(t, html, "agentActivitySinceMs"),
 		jsFunc(t, html, "agentActivitySinceText"),
 		jsFunc(t, html, "agentActivityReservationsHtml"),
 		jsFunc(t, html, "agentActivityRowHtml"),
@@ -163,9 +164,9 @@ func TestAgentActivityNowColumnReadableOnPhones(t *testing.T) {
 	if idx < 0 {
 		t.Fatalf("index.html has no %q rule", marker)
 	}
-	start := strings.LastIndex(html[:idx], "@media (max-width: 768px) {")
+	start := strings.LastIndex(html[:idx], "@media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) {")
 	if start < 0 {
-		t.Fatal("the td.aa-now rule is not inside a (max-width: 768px) media block")
+		t.Fatal("the td.aa-now rule is not inside a phone-tier media block")
 	}
 	block := html[start:]
 	if end := strings.Index(block[1:], "@media"); end >= 0 {

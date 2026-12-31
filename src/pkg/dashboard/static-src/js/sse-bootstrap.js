@@ -303,6 +303,7 @@
     // The "All agents" clanker rows have their own short poll, so they stay
     // current (and say so when they are not) while a status read is slow.
     if (typeof ocStartClankerRosterPoll === 'function') ocStartClankerRosterPoll();
+    if (typeof agentScaleStart === 'function') agentScaleStart();
     dashboardSetInterval('sse-watchdog', function() { sseWatchdogTick(false); }, SSE_WATCHDOG_TICK_MS);
     document.addEventListener('visibilitychange', function() {
       if (document.visibilityState === 'visible') sseWatchdogTick(true);

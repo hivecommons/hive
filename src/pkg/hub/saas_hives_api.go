@@ -959,12 +959,11 @@ func (s *HubServer) buildMyHivesResponse(username string, queryValues url.Values
 	}
 
 	// Read the user roster ONCE for the access hover rather than per row —
-	// listAllSaaSUsers hits the filesystem for every user record, and My Hives
-	// can carry dozens of rows.
+	// My Hives can carry dozens of rows.
 	var allSaaSUsers []SaaSUser
 	for _, h := range result {
 		if h.AccessRole == roleOwner || isAdmin {
-			allSaaSUsers = listAllSaaSUsers()
+			allSaaSUsers = listAllSaaSUsersCached()
 			break
 		}
 	}
