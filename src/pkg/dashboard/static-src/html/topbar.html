@@ -10,10 +10,8 @@
       </span>
     </div>
     <div class="oc-topbar-center">
-      <!-- Fleet breaker status chip. Centered with the upcoming-agent cards so
-           the active run state stays visually anchored between balanced sides.
-           State + owner-gating are rendered by _renderFleetBreaker; read-only
-           viewers see the disabled status chip while owners can toggle it. -->
+      <!-- Fleet breaker status chip. State and owner-gating are rendered by
+           _renderFleetBreaker; read-only viewers see the disabled chip. -->
       <span id="fleet-breaker-wrap" style="display:none">
         <button type="button" id="fleet-breaker-btn2" class="nav-chip nav-chip--status nav-chip--ok fleet-breaker-chip"
                 data-action="toggleFleetBreaker" data-status="ok" aria-pressed="false"
@@ -47,10 +45,8 @@
           </button>
           <div class="avatar-menu-divider"></div>
           <div class="avatar-menu-label">View and look</div>
-          <!-- View level: a role="radio" button per level in a three-cell grid. A
-               long label ellipsizes in its own cell and its title has it in full.
-               #oc-xp-tier stays hidden until a status frame resolves a layer;
-               experience.js renders the state and the "Full console" label. -->
+          <!-- View level: a role="radio" button per level. #oc-xp-tier stays
+               hidden until a status frame resolves a layer (experience.js). -->
           <div class="avatar-menu-xp" id="oc-xp-tier" hidden>
             <div class="xp-tier-segmented" role="radiogroup" aria-label="View level" aria-describedby="oc-xp-tier-caption" title="Experience layer for this hive. Layers change what you see, never what you may do.">
               <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="beginner" data-action="setExperienceTier" data-arg0="beginner" title="Beginner">Beginner</button>
@@ -110,10 +106,8 @@
           </div>
           <div class="avatar-menu-hive-meta"><span id="oc-ts"></span><span class="status-stale" id="oc-status-stale" hidden></span></div>
           <div class="avatar-menu-divider"></div>
-          <!-- This nav avatar is NOT a profile link: its click already opens
-               this menu, a different destination, so it keeps that job. The
-               profile gets a menu entry instead, populated by showGHAuthState()
-               once the signed-in login is known. -->
+          <!-- The nav avatar is not a profile link: its click opens this menu.
+               The profile is this entry, populated by showGHAuthState(). -->
           <a href="#" id="oc-gh-menu-profile" class="avatar-menu-item" target="_blank" rel="noopener noreferrer" hidden>GitHub profile ↗</a>
           <!-- Back to the hub's My Hives list (#9696). Hidden until /api/config
                reports a my_hives_url (renderMyHivesMenuItem). -->
@@ -121,10 +115,8 @@
           <a href="/api/docs" target="_blank" class="avatar-menu-item">API Docs ↗</a>
           <button class="avatar-menu-item" type="button" data-action="openFeedbackModal" data-arg0="submit">Feedback</button>
           <button class="avatar-menu-item" type="button" id="oc-gh-menu-settings" data-action="openConfigDialog" data-arg0="governor">Settings</button>
-          <!-- Activity shortcuts that used to be standalone nav chips: Code
-               activity (opens the reader tab) and the GitHub API budget
-               indicator. Both keep their ids and start hidden, driven by the
-               same status payloads as before. -->
+          <!-- Activity shortcuts: Code activity (reader tab) and the GitHub API
+               budget indicator. Both start hidden, driven by status payloads. -->
           <div id="oc-gh-menu-activity">
             <div class="avatar-menu-divider"></div>
             <div class="avatar-menu-label">Activity</div>

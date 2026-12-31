@@ -109,7 +109,7 @@ Your choice is kept for your account, so it is there on another device too.
 - **Your turn is never narrowed**, so no decision hides behind a choice.
 - A repository or workflow the hive has no longer is left out, and the card says so.
 
-The numbers come from `GET /api/stage-tracker/flow`, which takes `repo`, `workflow`, `for` and `author`.
+The numbers and the [stages of Working](#the-track-and-the-stages-of-working) come from `GET /api/stage-tracker/flow`, which takes `repo`, `workflow`, `for` and `author`.
 
 ### The record behind it
 
@@ -258,10 +258,30 @@ The [Your turn](#your-turn) list and the [Request upgrade](#details) button are 
 A thin track under the four figures has three steps: Producing to Open, Open to Working, Working to Merging.
 Dots sit on a step, one for each 5 items an hour through it, from 1 to 8, and none at 0.
 Only the opened and merged rates are recorded, so the middle step has no dots yet.
-No stage time is read back yet, so the dots stand still and evenly spaced; nothing on the card moves.
+The dots stand still and evenly spaced; nothing on the card moves.
 The track is hidden on a phone and reads in forced colours.
 
-**Stages of Working** in *Details* lists how many items stand at each stage.
-Of the stages holding at least 3 items, the one holding the most is ringed and marked with a symbol, and named: "Review is the slow step: 21 items sit there."
-Until stage times are read back, "slow" means "holds the most", and the line gives no time.
-Stage medians and the usual over 30 days are not built yet; the record they will be read from is written already ([The record behind it](#the-record-behind-it)).
+Click **Working** and its stages open under the numbers; click it again and they close.
+Each stage says how many items stand there now, how long an item usually stays, what is usual, and how long the oldest there has stood:
+"CI 32 · about 40 minutes each · usual is 19 minutes · oldest 2 hours".
+
+- **The stages** are the activity monitor's. With a repository or workflow chosen that has a workflow of its own, they are that workflow's columns.
+- **The time** is the median of the stays that ended in the last 24 hours, and of what stands there longer than that. It needs three stays.
+- **Usual** is the median of the 30 days before the last 24 hours. It needs 7 days of record; until then the list says from when it is known.
+- **Time on hold, blocked or waiting for a person does not count**, and neither do the items that stand there for that.
+- **The slowest stage** is ringed and named above the list. It is the one with the longest median, among those holding at least 3 items, so a full stage that moves fast is not called slow. Without times yet, the line names the stage holding the most and says that how long they take is not known.
+- **An old item** is marked: it has stood more than 6 times the usual time there, and an hour or more. It is said beside a slow stage too, so it does not hide behind a busy one.
+- **CI and Review of the repository Buzzsaw measures** take Buzzsaw's times when only that repository is chosen, because it reads the runs themselves.
+- An item that stood there before the record began reads "oldest at least 3 hours".
+
+The list follows the card's choices.
+Where each figure is from is in the line's hover and under **How we know**: the measure, the time it covers, the sample size and the record.
+
+You do not have to set anything. The rules can be changed in `hive.yaml`:
+
+| Key under `governor.flow_balance.stages` | Default | What it is |
+|---|---|---|
+| `slow_min_items` | 3 | Items a stage holds before it can be the slowest |
+| `old_times_usual` | 6 | An item is old past this many times the usual time |
+| `old_min_minutes` | 60 | And not before it stood there this long |
+| `usual_min_days` | 7 | Days of record before "usual" is said |

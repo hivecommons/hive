@@ -30,8 +30,14 @@ import (
 // directions. Deliberate one-sided fields live in
 // wire_mirror_parity_allowlist.txt, which only tightens: stale entries fail.
 //
-// Out of scope here (follow-ups on #28740): anonymous request structs, the
-// hivectl relay-status decoder families and crux/api's mirrors.
+// The registry covers three families beyond the heartbeat and dashboard-row
+// pairs: the contribute-registration request (hivectl encodes it, the hub
+// decodes it), the relay-status.json decoders (RelayStatus is the declared
+// schema owner; the lenient projection and image-update snapshots are
+// deliberate subsets, held by the baseline), and the crux/api sidecar
+// mirrors whose originals carry json tags. crux/api mirrors whose originals
+// have no json tags (in-memory types, wire shape only on the api side) stay
+// in crux/api/mirror_parity_test.go, which checks Go field-name parity.
 
 const wireMirrorAllowlistFile = "wire_mirror_parity_allowlist.txt"
 
@@ -55,12 +61,54 @@ var wireMirrorPairs = []wireMirrorPair{
 	{"heartbeat-response",
 		wireMirrorSide{"pkg/hub/heartbeat.go", "HeartbeatResponse"},
 		wireMirrorSide{"pkg/hub/spoke/heartbeat.go", "HeartbeatResponse"}},
+	{"heartbeat-protocol-offer",
+		wireMirrorSide{"pkg/hub/heartbeat_protocol.go", "HeartbeatProtocol"},
+		wireMirrorSide{"pkg/hub/spoke/heartbeat.go", "HeartbeatProtocol"}},
+	{"heartbeat-protocol-ack",
+		wireMirrorSide{"pkg/hub/heartbeat_protocol.go", "HeartbeatProtocolAck"},
+		wireMirrorSide{"pkg/hub/spoke/heartbeat.go", "HeartbeatProtocolAck"}},
 	{"tui-agent",
 		wireMirrorSide{"pkg/tui/client/agents.go", "Agent"},
 		wireMirrorSide{"pkg/dashboard/api_agents.go", "agentListEntry"}},
 	{"tui-approval-row",
 		wireMirrorSide{"pkg/tui/client/approvals.go", "ApprovalRow"},
 		wireMirrorSide{"pkg/dashboard/api_approvals.go", "ApprovalRow"}},
+	{"contribute-registration",
+		wireMirrorSide{"pkg/hivectl/contribute.go", "registrationRequest"},
+		wireMirrorSide{"pkg/dashboard/api_contribute.go", "contributeRegisterRequest"}},
+	// relay-status.json decoders: RelayStatus (relay_status.go) is the
+	// declared schema owner. The v1 projection snapshot and the image-update
+	// watcher snapshot are deliberate subsets; the baseline holds their
+	// one-sided fields so a new field on any side must be mirrored or
+	// consciously allowlisted.
+	{"relay-status-snapshot",
+		wireMirrorSide{"pkg/hivectl/relay_status.go", "RelayStatus"},
+		wireMirrorSide{"pkg/hivectl/relay_lifecycle.go", "relayStatusSnapshot"}},
+	{"relay-image-update-snapshot",
+		wireMirrorSide{"pkg/hivectl/relay_status.go", "RelayStatus"},
+		wireMirrorSide{"pkg/hivectl/relay_image_update.go", "relayImageUpdateSnapshot"}},
+	// crux/api sidecar mirrors whose originals carry json tags. The
+	// tag-less originals (PauseCausation, ResumeHandle,
+	// StartFailureSnapshot, PauseTransition) are gated by Go field-name
+	// parity in crux/api/mirror_parity_test.go instead.
+	{"crux-kick-dispatch",
+		wireMirrorSide{"crux/kick.go", "KickDispatch"},
+		wireMirrorSide{"crux/api/runtime.go", "KickDispatch"}},
+	{"crux-kick-log-info",
+		wireMirrorSide{"crux/kick.go", "KickLogInfo"},
+		wireMirrorSide{"crux/api/runtime.go", "KickLogInfo"}},
+	{"crux-restart-event",
+		wireMirrorSide{"crux/process_types.go", "RestartEvent"},
+		wireMirrorSide{"crux/api/runtime.go", "RestartEvent"}},
+	{"crux-kick-record",
+		wireMirrorSide{"crux/process_types.go", "KickRecord"},
+		wireMirrorSide{"crux/api/runtime.go", "KickRecord"}},
+	{"crux-condition",
+		wireMirrorSide{"crux/watchdog_conditions.go", "Condition"},
+		wireMirrorSide{"crux/api/runtime.go", "Condition"}},
+	{"crux-kick-outcome",
+		wireMirrorSide{"crux/kick.go", "KickOutcome"},
+		wireMirrorSide{"crux/api/runtime.go", "KickOutcome"}},
 }
 
 // wireMirrorJSONFields returns the set of json field names encoding/json

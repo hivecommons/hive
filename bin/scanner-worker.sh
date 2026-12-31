@@ -150,8 +150,18 @@
 #                                broker's HIVE_BROKER_REPOS uses) this worker
 #                                may claim from. The cadence lane's turn item
 #                                is exempt: it is the role's turn, not one
-#                                repository's work. Empty
-#                                (default) means every repo in the lane. A
+#                                repository's work. The lane's repository
+#                                coverage itself comes from the hive
+#                                (hivecommons/hive#28769, resolve_lane_repos):
+#                                this list may only NARROW the hive's managed
+#                                repositories — a brokered worker's list is the
+#                                read boundary the broker enforces — and the
+#                                narrowing is named in the log, never silent.
+#                                Empty (default) means every repo the hive
+#                                serves, and the whole list is only the
+#                                fallback for a hive that cannot be reached
+#                                (or one too old to serve the route), where it
+#                                again means every repo in the lane. A
 #                                reviewer farm that hands over to this worker
 #                                passes its HIVE_REVIEWER_FARM_REPOS here.
 #   HIVE_REVIEW_TURN_TOKEN_FILE  file holding a READ-ONLY GitHub token of the
@@ -626,8 +636,22 @@ if [[ "$REST_SOURCES" == "*" ]] \
   && [[ "$AGENT_SANDBOX" != "1" ]] && ! agent_turn_confined; then
   log "HIVE_SCANNER_REST_SOURCES='*' with no boundary around this worker's agent turn: issue turns run unconfined on public issue text (a custom HIVE_SCANNER_AGENT_CMD may confine its own turns — this worker cannot see it)"
 fi
-# Optional comma-separated allowlist of owner/name repos (lane_rows).
-REPOS="${HIVE_SCANNER_REPOS:-}"
+# Optional comma-separated allowlist of owner/name repos (lane_rows). The
+# worker-side value is read once and kept apart from the live filter below:
+# one_cycle re-resolves the live value from the hive every cycle
+# (resolve_lane_repos), and the hive's answer for one cycle must never become
+# a later cycle's "worker-side" list (the same rule the produce adapter's
+# PRODUCER_REPOS_FALLBACK keeps, hivecommons/hive#28852 review).
+REPOS_FALLBACK="${HIVE_SCANNER_REPOS:-}"
+REPOS="$REPOS_FALLBACK"
+# REPOS_HIVE_ANSWERED is 1 while REPOS holds the hive's own answer (even an
+# empty one): then an empty list is AUTHORITATIVE — no repository's lane row
+# is taken — and never the pre-resolution meaning "every repo in the lane",
+# which only an unanswered hive's fallback list keeps.
+REPOS_HIVE_ANSWERED=0
+# LANE_REPOS_SIGNATURE holds the last state resolve_lane_repos logged, so a
+# 60s poll does not repeat the same resolution lines forever.
+LANE_REPOS_SIGNATURE=""
 # Presence heartbeat: announce each worker to the hive for its whole life, not
 # only while it holds a claim, so "All agents" lists a scanner runner with no
 # relay socket. A beat only on each poll cycle would lapse whenever POLL_SEC
@@ -905,6 +929,107 @@ REST_SOURCES_JQ='($allow | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(selec
            or ((($allowed | index($source)) != null)
                and ((($source | startswith("fix_")) | not) or ((.stage // "") != ""))))'
 
+# resolve_lane_repos sets the lane's repository filter (REPOS, read by
+# lane_rows) from the hive (hivecommons/hive#28769): the same
+# GET /api/contribute/role-repos the produce adapter reads — every repository
+# the hive manages for this role, minus those a pause holds back entirely
+# (write-restricting settings are named in `restricted`, not dropped, because
+# they hold back writes, not the drain and fix work a lane turn is for).
+# one_cycle calls it every poll, so a repository added to the hive is covered
+# on the next poll with no worker-side change.
+#
+# The worker-side HIVE_SCANNER_REPOS may only NARROW the hive's answer: a
+# brokered worker's list is the read boundary the credential broker enforces,
+# and a claim for a repository the broker does not list is a permanent 403
+# (bin/clanker-brokered-k8s.sh), so the hive's list cannot replace it. The
+# narrowing is named in the log — reported, not silently honoured — which is
+# the rule the issue states for a worker-side list. When the hive cannot be
+# reached (or is too old to serve the route) the worker-side list is the
+# fallback and the log says so.
+#
+# An answer that serves no repository at all is authoritative (REPOS empty
+# with REPOS_HIVE_ANSWERED=1): the hive may manage nothing for this role or
+# have paused everything, so no repository's lane row is taken and the
+# fallback must not override it. Only the cadence lane's turn item is exempt,
+# as it always was: the produce adapter resolves its own list for a turn and
+# fails the turn on an empty answer.
+#
+# Resolution lines are logged only when the resolved state changes, so a 60s
+# poll does not repeat them forever.
+resolve_lane_repos() {
+  local body code hive_repos signature
+  if [[ -n "${HIVE_SCANNER_ROLE_REPOS_FILE:-}" ]]; then
+    body="$(cat "$HIVE_SCANNER_ROLE_REPOS_FILE" 2>/dev/null || true)"
+    code=200
+    [[ -n "$body" ]] || code=404
+  else
+    body="$(http GET "$HIVE_URL/api/contribute/role-repos?role=$ROLE")" || true
+    code="$(http_code)"
+  fi
+  local refusal="" readable=0
+  printf '%s' "$body" | jq -e 'type == "object"' >/dev/null 2>&1 && readable=1
+  if [[ "$readable" == "1" ]]; then
+    refusal="$(printf '%s' "$body" | jq -r '.refusal // ""' 2>/dev/null || true)"
+  fi
+  if [[ "$code" != "200" || "$readable" != "1" || -n "$refusal" ]]; then
+    # Unreachable, unreadable, an older hive (404) or a refusal: the
+    # worker-side list is the fallback, exactly as before the hive served
+    # this route, and the log says so.
+    REPOS="$REPOS_FALLBACK"
+    REPOS_HIVE_ANSWERED=0
+    signature="fallback|$code|$refusal|$REPOS_FALLBACK"
+    if [[ "$signature" != "$LANE_REPOS_SIGNATURE" ]]; then
+      if [[ -n "$refusal" ]]; then
+        log "lane repository list refused by the hive ($refusal); keeping the worker-side list: ${REPOS_FALLBACK:-<none, every repository in the lane>}"
+      elif [[ -n "$REPOS_FALLBACK" ]]; then
+        log "lane repository list unavailable from the hive (http $code); keeping the worker-side list: $REPOS_FALLBACK"
+      else
+        log "lane repository list unavailable from the hive (http $code); no worker-side HIVE_SCANNER_REPOS is set, so every repository in the lane is allowed"
+      fi
+      LANE_REPOS_SIGNATURE="$signature"
+    fi
+    return 0
+  fi
+  REPOS_HIVE_ANSWERED=1
+  hive_repos="$(printf '%s' "$body" | jq -r '[.repos[]? | strings | select(length > 0)] | join(",")' 2>/dev/null || true)"
+  local dropped=""
+  if [[ -z "$REPOS_FALLBACK" ]]; then
+    REPOS="$hive_repos"
+  else
+    # The worker-side list may only narrow: keep the managed repositories it
+    # matches (owner/name, or owner/* for a whole owner — the same spelling
+    # lane_rows matches, case-insensitive) and name the ones it drops.
+    REPOS="$(printf '%s' "$body" | jq -r --arg side "$REPOS_FALLBACK" '
+      ($side | ascii_downcase | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $allow
+      | [.repos[]? | strings | select(length > 0)]
+      | map(select(. as $r | ($r | ascii_downcase) as $lr
+                   | ($allow | index($lr)) != null
+                   or ($allow | index(($lr | split("/") | .[0]) + "/*")) != null))
+      | join(",")' 2>/dev/null || true)"
+    dropped="$(printf '%s' "$body" | jq -r --arg side "$REPOS_FALLBACK" '
+      ($side | ascii_downcase | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $allow
+      | [.repos[]? | strings | select(length > 0)]
+      | map(select(. as $r | ($r | ascii_downcase) as $lr
+                   | ($allow | index($lr)) == null
+                   and ($allow | index(($lr | split("/") | .[0]) + "/*")) == null))
+      | join(",")' 2>/dev/null || true)"
+  fi
+  signature="hive|$hive_repos|$REPOS_FALLBACK|$REPOS"
+  if [[ "$signature" != "$LANE_REPOS_SIGNATURE" ]]; then
+    [[ -z "$dropped" ]] || log "the worker-side HIVE_SCANNER_REPOS narrows the hive's coverage for $ROLE; skipping managed repositories: $dropped"
+    if [[ -n "$REPOS" ]]; then
+      log "lane repositories from the hive: $REPOS"
+    else
+      log "the hive serves no repository for $ROLE: no lane item outside the cadence turn is taken"
+    fi
+    local restricted
+    restricted="$(printf '%s' "$body" | jq -r '(.restricted // []) | map(.repo + " (" + .setting + ")") | join("; ")' 2>/dev/null || true)"
+    [[ -z "$restricted" ]] || log "the hive restricts these managed repositories (a pause holds one out of the lane; the other settings hold back writes only): $restricted"
+    LANE_REPOS_SIGNATURE="$signature"
+  fi
+  return 0
+}
+
 # lane_rows prints the lane in the order it is given (one_cycle passes it
 # through lane_claims_order first: the hive's priority tiers in the hive's
 # order, and this worker's own order inside a tier, so a fleet does not all
@@ -927,13 +1052,17 @@ REST_SOURCES_JQ='($allow | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(selec
 # split the row the same way, so the title's line breaks are flattened to
 # spaces: unlike @tsv, join() does not escape them, and one item must stay one
 # line. Withheld rows live in `.withheld`, never in `.items`, so they cannot
-# reach this printer or the claim loop.
+# reach this printer or the claim loop. An empty repo allowlist means "every
+# repository" only while it is the worker-side fallback of a hive that did not
+# answer (resolve_lane_repos): once the hive has answered, an empty list is
+# its authoritative "no repository is served for this role", so no row is
+# taken (the cadence turn item stays exempt, as it is above).
 lane_rows() {
-  jq -r --arg allow "$REST_SOURCES" --arg repos "$REPOS" --arg me "$LANE_CLAIMS_INSTANCE" \
+  jq -r --arg allow "$REST_SOURCES" --arg repos "$REPOS" --arg me "$LANE_CLAIMS_INSTANCE" --arg hive_answered "$REPOS_HIVE_ANSWERED" \
     "$LANE_CLAIMS_EXPIRY_JQ $REST_SOURCES_JQ"' | (.repo // "" | ascii_downcase) as $item_repo
     | ($repos | ascii_downcase | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $repo_allow
     | select($source == "cadence"
-             or ($repo_allow | length) == 0 or ($repo_allow | index($item_repo)) != null
+             or (($repo_allow | length) == 0 and $hive_answered != "1") or ($repo_allow | index($item_repo)) != null
              or ($repo_allow | index(($item_repo | split("/") | .[0]) + "/*")) != null)
     | (.claimed_by // "") as $holder
     | (.claim_expires_at | lane_claim_expiry) as $expiry
@@ -2140,6 +2269,12 @@ one_cycle() {
     log "refused: $GATE_REASON; not reading the lane or claiming anything"
     return 0
   fi
+  # The lane's repository coverage comes from the hive every cycle
+  # (hivecommons/hive#28769): a repository added to the hive is covered on
+  # the next poll with no worker-side change, and one a setting restricts is
+  # skipped (a pause) or named (the write-restricting settings) exactly as
+  # the produce adapter's list is.
+  resolve_lane_repos
 
   local lane total candidates rows
   if ! lane="$(lane_json ask 2>/dev/null)"; then
@@ -2204,7 +2339,13 @@ one_cycle() {
       log "lane has $total item(s), none offered now; withheld: $withheld_why; polling again in ${POLL_SEC}s"
       return 0
     fi
-    log "lane offered $total item(s), none in this worker's source allowlist ($REST_SOURCES)${REPOS:+ or allowed repos ($REPOS)}; polling again in ${POLL_SEC}s"
+    local repos_note=""
+    if [[ "$REPOS_HIVE_ANSWERED" == "1" && -z "$REPOS" ]]; then
+      repos_note=" or the hive serves no repository for $ROLE"
+    elif [[ -n "$REPOS" ]]; then
+      repos_note=" or allowed repos ($REPOS)"
+    fi
+    log "lane offered $total item(s), none in this worker's source allowlist ($REST_SOURCES)$repos_note; polling again in ${POLL_SEC}s"
     return 0
   fi
 

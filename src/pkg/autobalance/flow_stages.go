@@ -1,0 +1,374 @@
+package autobalance
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// The stages Working opens into (hivecommons/hive#28911): how many items stand
+// at each, how long items stay there, how long the ones there now have stood,
+// and which stage takes the longest. Time on hold, blocked or waiting for a
+// person is not counted, and neither are the items that stand there for that.
+
+const (
+	flowTimeWindow  = 24 * time.Hour
+	flowUsualWindow = 30 * 24 * time.Hour
+	// flowTimeMinSamples is how many stays a median needs.
+	flowTimeMinSamples = 3
+	flowStageRecord    = "the hive's flow record"
+)
+
+// FlowStageRules are the settings of the slow stage and the old item.
+type FlowStageRules struct {
+	// SlowMinItems is how many items a stage must hold to be the slowest.
+	SlowMinItems int
+	// An item is old when it has stood OldTimes the usual time, and OldMin.
+	OldTimes int
+	OldMin   time.Duration
+	// UsualMinDays is how many days of record "usual" needs.
+	UsualMinDays int
+}
+
+// FlowStop is one stage of the list: the monitor's columns it stands for, or a
+// column of the workflow when Column is set.
+type FlowStop struct {
+	Label  string
+	Stages []string
+	Column string
+}
+
+func (s FlowStop) holds(stage, column string) bool {
+	if s.Column != "" {
+		return s.Column == column
+	}
+	return slices.Contains(s.Stages, stage)
+}
+
+func flowStopOf(stops []FlowStop, stage, column string) int {
+	return slices.IndexFunc(stops, func(s FlowStop) bool { return s.holds(stage, column) })
+}
+
+// FlowTime is a median time at a stage and where it is from.
+type FlowTime struct {
+	Minutes     float64 `json:"minutes"`
+	Samples     int     `json:"samples,omitempty"`
+	WindowHours int     `json:"window_hours,omitempty"`
+	Record      string  `json:"record"`
+}
+
+// FlowStanding is how long an item has stood where it is.
+type FlowStanding struct {
+	Since time.Time
+	// Idle is how much of it does not count: on hold, blocked or waiting.
+	Idle time.Duration
+	// Known is false when it stood there before the record saw it: it has
+	// stood at least since then.
+	Known bool
+}
+
+// FlowOldest is the item that has stood at a stage the longest. Times are sent,
+// not ages, so an answer does not change only because time passes.
+type FlowOldest struct {
+	Item    string    `json:"item"`
+	Since   time.Time `json:"since"`
+	AtLeast bool      `json:"at_least,omitempty"`
+	Opened  time.Time `json:"opened,omitzero"`
+}
+
+// FlowStage is one stage of the list.
+type FlowStage struct {
+	Label string `json:"label"`
+	// Count is the items the hive can move there now.
+	Count int `json:"count"`
+	// Time is the median over the last day, Usual over the 30 days before.
+	Time   *FlowTime   `json:"time,omitempty"`
+	Usual  *FlowTime   `json:"usual,omitempty"`
+	Oldest *FlowOldest `json:"oldest,omitempty"`
+	// HalfSince: half of the items have stood there since then or longer.
+	HalfSince time.Time `json:"half_since,omitzero"`
+	Slow      bool      `json:"slow,omitempty"`
+	Old       bool      `json:"old,omitempty"`
+}
+
+// FlowStagesView is the list, its sentence and the source of the sentence.
+type FlowStagesView struct {
+	Stages []FlowStage `json:"stages"`
+	Line   string      `json:"line"`
+	Source string      `json:"source"`
+	// UsualFrom is when "usual" can be said, zero once it is.
+	UsualFrom time.Time `json:"usual_from,omitzero"`
+}
+
+type flowStopStay struct {
+	key   string
+	stop  int
+	ended time.Time
+	time  time.Duration
+}
+
+// flowStopStays are the ended stays at the stops. Two stays in a row at one
+// stop, such as Claimed and PR in progress, are one.
+func flowStopStays(f FlowFilter, stops []FlowStop, lines []FlowLine) []flowStopStay {
+	type open struct {
+		ended, since time.Time
+		idle         time.Duration
+	}
+	var out []flowStopStay
+	last := map[string]int{} // an item's last stay in out
+	ends := map[string]open{}
+	for _, line := range lines {
+		if line.Kind != FlowLineStay {
+			continue
+		}
+		stop := flowStopOf(stops, line.Stage, line.Column)
+		if stop < 0 || !f.Match(line.FlowTags) {
+			delete(last, line.Key)
+			continue
+		}
+		o := open{ended: line.At, since: line.Since, idle: time.Duration(line.IdleSeconds) * time.Second}
+		i, had := last[line.Key]
+		if prev := ends[line.Key]; had && out[i].stop == stop && prev.ended.Equal(line.Since) {
+			o.since, o.idle = prev.since, prev.idle+o.idle
+		} else {
+			i = len(out)
+			out = append(out, flowStopStay{})
+		}
+		out[i] = flowStopStay{key: line.Key, stop: stop, ended: line.At, time: max(o.ended.Sub(o.since)-o.idle, 0)}
+		last[line.Key], ends[line.Key] = i, o
+	}
+	return out
+}
+
+func flowMedian(v []time.Duration) time.Duration {
+	if len(v) == 0 {
+		return 0
+	}
+	slices.Sort(v)
+	mid := len(v) / 2
+	if len(v)%2 == 1 {
+		return v[mid]
+	}
+	return (v[mid-1] + v[mid]) / 2
+}
+
+func flowTimes(stays []flowStopStay, stops int, from, to time.Time) []*FlowTime {
+	by := make([][]time.Duration, stops)
+	for _, s := range stays {
+		if s.ended.After(from) && !s.ended.After(to) {
+			by[s.stop] = append(by[s.stop], s.time)
+		}
+	}
+	out := make([]*FlowTime, stops)
+	for i, v := range by {
+		if len(v) >= flowTimeMinSamples {
+			out[i] = &FlowTime{Minutes: flowMedian(v).Minutes(), Samples: len(v), WindowHours: int(to.Sub(from) / time.Hour), Record: flowStageRecord}
+		}
+	}
+	return out
+}
+
+// UsualFlowTimes is the median time at each stop over the 30 days before the
+// last one, nil where it is not known. from is when it can be known, zero once
+// it is.
+func UsualFlowTimes(f FlowFilter, stops []FlowStop, lines []FlowLine, rules FlowStageRules, now time.Time) (usual []*FlowTime, from time.Time) {
+	usual = make([]*FlowTime, len(stops))
+	if len(lines) == 0 {
+		return usual, now.Add(time.Duration(rules.UsualMinDays) * 24 * time.Hour)
+	}
+	if from = lines[0].At.Add(time.Duration(rules.UsualMinDays) * 24 * time.Hour); from.After(now) {
+		return usual, from
+	}
+	end := now.Add(-flowTimeWindow)
+	return flowTimes(flowStopStays(f, stops, lines), len(stops), end.Add(-flowUsualWindow), end), time.Time{}
+}
+
+// ViewFlowStages makes the list. lines are the last day of the record, standing
+// where each item has stood since, and given the times another record measured
+// better than the hive's own, by stop.
+func ViewFlowStages(f FlowFilter, stops []FlowStop, items []FlowItem, standing map[string]FlowStanding, lines []FlowLine, usual []*FlowTime, given map[string]FlowTime, rules FlowStageRules, now time.Time) FlowStagesView {
+	v := FlowStagesView{Stages: make([]FlowStage, len(stops))}
+	stays := flowStopStays(f, stops, lines)
+	last := map[string]int{}
+	for i, s := range stays {
+		last[s.key] = i
+	}
+	stood := make([][]time.Duration, len(stops))
+	for i, stop := range stops {
+		v.Stages[i].Label = stop.Label
+		if i < len(usual) {
+			v.Stages[i].Usual = usual[i]
+		}
+	}
+	for _, it := range items {
+		i := flowStopOf(stops, it.Stage, it.Column)
+		if i < 0 || !it.Working || !f.Match(it.Tags) {
+			continue
+		}
+		st := &v.Stages[i]
+		st.Count++
+		at, ok := standing[it.Key]
+		if !ok || at.Since.IsZero() {
+			continue
+		}
+		since := at.Since.Add(at.Idle)
+		if n, ok := last[it.Key]; ok && stays[n].stop == i && stays[n].ended.Equal(at.Since) {
+			// It went on at the same stop, so that stay has not ended.
+			since = since.Add(-stays[n].time)
+			stays[n].ended = time.Time{}
+		}
+		stood[i] = append(stood[i], now.Sub(since))
+		if st.Oldest == nil || since.Before(st.Oldest.Since) {
+			st.Oldest = &FlowOldest{Item: flowItemName(it.Key), Since: since, AtLeast: !at.Known, Opened: it.Opened}
+		}
+	}
+	times := flowTimes(stays, len(stops), now.Add(-flowTimeWindow), now)
+	for i := range v.Stages {
+		st := &v.Stages[i]
+		if len(stood[i]) > 0 {
+			st.HalfSince = now.Add(-flowMedian(slices.Clone(stood[i]))).Truncate(time.Minute)
+		}
+		if g, ok := given[st.Label]; ok {
+			st.Time = &g
+		} else if times[i] != nil {
+			st.Time = flowTimeWithStanding(*times[i], stays, i, stood[i], now)
+		}
+		if st.Usual != nil && st.Oldest != nil {
+			age := now.Sub(st.Oldest.Since)
+			st.Old = age >= rules.OldMin && age.Minutes() > float64(rules.OldTimes)*st.Usual.Minutes
+		}
+	}
+	v.say(rules, now)
+	return v
+}
+
+// flowTimeWithStanding counts what stands longer than the median too. A stage
+// nothing gets out of would look fast otherwise.
+func flowTimeWithStanding(t FlowTime, stays []flowStopStay, stop int, stood []time.Duration, now time.Time) *FlowTime {
+	var all []time.Duration
+	for _, s := range stays {
+		if s.stop == stop && s.ended.After(now.Add(-flowTimeWindow)) {
+			all = append(all, s.time)
+		}
+	}
+	for _, age := range stood {
+		if age.Minutes() > t.Minutes {
+			all = append(all, age)
+		}
+	}
+	t.Minutes, t.Samples = flowMedian(all).Minutes(), len(all)
+	return &t
+}
+
+// say marks the slowest stage and words it. An old item in another stage is
+// said too, so it does not hide behind a busy one.
+func (v *FlowStagesView) say(rules FlowStageRules, now time.Time) {
+	slow, most := -1, -1
+	for i, st := range v.Stages {
+		if st.Count < rules.SlowMinItems {
+			continue
+		}
+		if st.Time != nil && (slow < 0 || st.Time.Minutes > v.Stages[slow].Time.Minutes) {
+			slow = i
+		}
+		if most < 0 || st.Count > v.Stages[most].Count {
+			most = i
+		}
+	}
+	var line, source []string
+	switch {
+	case slow >= 0:
+		st := &v.Stages[slow]
+		st.Slow = true
+		text := fmt.Sprintf("%s takes the longest: %s each, %s there now", st.Label, flowAbout(st.Time.Minutes), flowCount(st.Count, "item", "items"))
+		source = append(source, st.Time.words(st.Label))
+		if st.Usual != nil {
+			text += ", usual is " + flowDuration(st.Usual.Minutes)
+			source = append(source, "Usual: "+st.Usual.words(st.Label))
+		}
+		line = append(line, text+".")
+	case most >= 0:
+		st := v.Stages[most]
+		line = append(line, fmt.Sprintf("%s holds the most: %s. How long they take is not known yet.", st.Label, flowCount(st.Count, "item", "items")))
+		source = append(source, "Rows the hive can move now, from the activity monitor.")
+	}
+	old := -1
+	for i, st := range v.Stages {
+		if st.Old && i != slow && (old < 0 || now.Sub(st.Oldest.Since).Minutes()/max(st.Usual.Minutes, 1) > now.Sub(v.Stages[old].Oldest.Since).Minutes()/max(v.Stages[old].Usual.Minutes, 1)) {
+			old = i
+		}
+	}
+	if old >= 0 {
+		st, atLeast := v.Stages[old], ""
+		if st.Oldest.AtLeast {
+			atLeast = "at least "
+		}
+		line = append(line, fmt.Sprintf("One item in %s has waited %s%s, usual is %s.", st.Label, atLeast, flowDuration(now.Sub(st.Oldest.Since).Minutes()), flowDuration(st.Usual.Minutes)))
+		source = append(source, fmt.Sprintf("%s is the oldest of %s in %s, from %s. Usual: %s", st.Oldest.Item, flowCount(st.Count, "item", "items"), st.Label, flowStageRecord, st.Usual.words(st.Label)))
+	}
+	v.Line, v.Source = strings.Join(line, " "), strings.Join(source, " ")
+}
+
+func (t FlowTime) words(label string) string {
+	window := ""
+	switch {
+	case t.WindowHours > 0 && t.WindowHours%24 == 0 && t.WindowHours > 24:
+		window = fmt.Sprintf(" over %d days", t.WindowHours/24)
+	case t.WindowHours > 0:
+		window = fmt.Sprintf(" in the last %d hours", t.WindowHours)
+	}
+	of := "a median"
+	if t.Samples > 0 {
+		of = "median of " + flowCount(t.Samples, "stay", "stays")
+	}
+	return fmt.Sprintf("%s in %s, %s%s, from %s.", flowDuration(t.Minutes), label, of, window, t.Record)
+}
+
+// flowItemName words a record key: acme/console/pr#12 is change 12 of
+// acme/console.
+func flowItemName(key string) string {
+	at := strings.LastIndex(key, "/")
+	kind, number, ok := strings.Cut(key[at+1:], "#")
+	if at < 0 || !ok {
+		return key
+	}
+	if kind == "pr" {
+		kind = "change"
+	}
+	return kind + " " + number + " of " + key[:at]
+}
+
+func flowAbout(minutes float64) string {
+	if minutes < 0.5 {
+		return flowDuration(minutes)
+	}
+	return "about " + flowDuration(minutes)
+}
+
+func flowDuration(minutes float64) string {
+	switch m := int(minutes + 0.5); {
+	case m < 1:
+		return "under 1 minute"
+	case m < 60:
+		return flowCount(m, "minute", "minutes")
+	case m < 48*60:
+		return flowCount((m+30)/60, "hour", "hours")
+	default:
+		return flowCount((m+12*60)/(24*60), "day", "days")
+	}
+}
+
+// Standing is where the items on the board stand since when.
+func (f *FlowRecorder) Standing() map[string]FlowStanding {
+	out := map[string]FlowStanding{}
+	if f == nil {
+		return out
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for key, stay := range f.state.Items {
+		out[key] = FlowStanding{Since: stay.Since, Idle: stay.Idle, Known: stay.Known}
+	}
+	return out
+}
