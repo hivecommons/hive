@@ -135,7 +135,8 @@
         + '<p class="news-text">' + esc(story.summary) + '</p>'
         + '<p class="news-why"><strong>Why it matters</strong> ' + esc(story.why) + '</p>'
         + (source ? '<p class="news-source"><strong>How we know</strong> ' + esc(source) + '</p>' : '')
-        + hiveNewsItemsHTML(story) + '</article>';
+        + hiveNewsItemsHTML(story)
+        + (typeof hiveNewsRFCControls === 'function' && _hiveNews.edition ? hiveNewsRFCControls(hiveNewsStoryRef(_hiveNews.edition, story.id), story.headline) : '') + '</article>';
     }
 
     function hiveNewsThemesHTML(e, byId, titles, front) {
@@ -326,6 +327,7 @@
     async function hiveNewsLoad() {
       hiveNewsControls();
       hiveNewsTools();
+      if (typeof hiveNewsRFCReady === 'function') await hiveNewsRFCReady();
       const seq = _hiveNews.seq;
       let body;
       try { body = await hiveNewsFetch('/api/news'); } catch (err) {

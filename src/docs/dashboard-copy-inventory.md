@@ -1051,6 +1051,23 @@ nothing.
 - **Words** — one card ≤ 60 + the quoted titles
 - **Held by** — `TestHiveNewsFeedPage`, `TestFeedPagesJoinWithoutGapOrRepeat`
 
+### `hive-news-rfc.js` (`hiveNewsRFCControls`, `hiveNewsRFCDialog`) and `DraftRFC` (Go, `pkg/hivenews`)
+
+- **Reaches** — a story and the bar under *Hive News*, new with hivecommons/hive#28900:
+  *Start an RFC*,
+  *Select*,
+  *2 stories selected*,
+  *Start an RFC from them*,
+  *Clear*,
+  the draft dialog
+  (*Pick a repository*,
+  *Publish*,
+  *1 story from a private project is left out: …*,
+  *Your RFC is filed: …*)
+  and the headings of the drafted text.
+- **Words** — the dialog's explanation ≤ 45
+- **Held by** — `TestHiveNewsRFCPage`, `TestDraftRFC`
+
 ### Go `nextStepOwnerActions` (`stage_tracker_next_step.go`)
 
 - **Reaches** — the owner's own buttons that stand in for *Let hive decide* once the hive answered:

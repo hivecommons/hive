@@ -118,6 +118,8 @@ type gtRepo struct {
 	DefaultBranch string `json:"default_branch"`
 	Description   string `json:"description"`
 	Archived      bool   `json:"archived"`
+	Private       *bool  `json:"private"`
+	Internal      bool   `json:"internal"`
 	Owner         struct {
 		Login string `json:"login"`
 	} `json:"owner"`
@@ -227,7 +229,21 @@ func (f *giteaForge) GetRepo(ctx context.Context, repo string) (*Repo, error) {
 		Description:   r.Description,
 		Archived:      r.Archived,
 		Parent:        parent,
+		Visibility:    r.visibility(),
 	}, nil
+}
+
+// visibility is empty when the payload has no private flag.
+func (r gtRepo) visibility() string {
+	switch {
+	case r.Private == nil:
+		return ""
+	case r.Internal:
+		return VisibilityInternal
+	case *r.Private:
+		return VisibilityPrivate
+	}
+	return VisibilityPublic
 }
 
 func (f *giteaForge) ListOpenIssues(ctx context.Context, repo string) ([]Issue, error) {

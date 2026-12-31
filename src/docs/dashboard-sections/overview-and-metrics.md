@@ -519,6 +519,12 @@ The Newspaper and Feed load those copies from the hive. An on-demand edition can
 
 **Narrow the results.** After a search, two lists let you keep only the stories of one **Project**, of one **Theme** (the kind of work, such as problems fixed), or both. They offer only projects and themes that occur in the stored editions, so a choice can still find nothing for the words you typed. **Clear project** and **Clear theme** each undo one choice and leave the other. The results change in place, and the edition or Feed below them is not reloaded.
 
+**Start an RFC.** An RFC is a written proposal that people discuss before any code is written. Press **Start an RFC** on a story, or tick **Select** on several, also of different days, and press **Start an RFC from them** in the bar at the bottom. In the Feed, cards that tell a story have the same controls; a card about one item does not. The hive opens a draft with a title, the problem, what was already done, what is still open, a link to every issue and pull request, and the editions the stories came from. Read it, write your proposal, pick the repository and press **Publish**. Nothing is filed before that, and **Cancel** files nothing.
+
+A story from a private project is left out when other people may be able to read the repository you picked, and the draft says so. It is kept when the repository is the story's own, or when the code host says the repository is private. The hive also refuses to file text that still names an issue or pull request from a story it left out.
+
+You see these controls when you are signed in as the owner or with read-write access, and the owner has turned on `dashboard.sessions.publish`, the same setting that lets an Inception session publish. It is off by default. The RFC is filed by the hive with a note that says who asked, on every code host the hive supports.
+
 **What it is good for.** Read it in the morning to see what changed while you were away, go back to a day to see when something was finished, or search the whole archive to find the day a change landed.
 
 **When it appears.** From ACMM level 2, on the v6 line. Anyone who can open the dashboard can read it. Editions need the hive's data volume, because they are kept there under `/data/hive-news/`, one file per day. The hive does not remove old editions, so the folder grows by one file a day; delete the files of days you no longer need.
