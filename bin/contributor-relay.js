@@ -10548,7 +10548,14 @@ function buildHeadlessArgv(prompt) {
     : [];
   const mlxArgs = BACKEND === 'pi' && PI_SELECTION.provider === 'mlx'
     ? ['--extension', path.join(__dirname, 'mlx-pi-extension.js')] : [];
-  const flagArgs = [...permArgs, ...modelArgs, ...mlxArgs, ...reasoningArgs, ...agyEffortArgs, ...reasoningEffortArgs, ...claudeEffortArgs];
+  // Keep the settings in sync with claudeAttributionSettingsJSON in
+  // src/crux/agent/claude_attribution.go and HIVE_CLAUDE_NO_ATTRIBUTION_SETTINGS
+  // in bin/lib/git-identity.sh. That shell file also defines the off values.
+  const stripCredit = !/^(false|0|off|no)$/i.test((process.env.HIVE_AGENT_STRIP_AI_COAUTHORS || '').trim());
+  const attributionArgs = isClaudeFamilyBackend() && stripCredit
+    ? ['--settings', '{"attribution":{"commit":"","pr":""},"includeCoAuthoredBy":false}']
+    : [];
+  const flagArgs = [...permArgs, ...modelArgs, ...mlxArgs, ...reasoningArgs, ...agyEffortArgs, ...reasoningEffortArgs, ...claudeEffortArgs, ...attributionArgs];
   // Sub-command-first CLIs parse their options on the sub-command, not the
   // root binary, so the one-shot token has to lead (see flagsAfterCommand).
   const args = spec.flagsAfterCommand

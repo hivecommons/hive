@@ -110,7 +110,7 @@ func TestCopilotRelayReportsOnlyTheEffortItLaunches(t *testing.T) {
 		t.Fatal(err)
 	}
 	quotaScopeRunRelayJS(t,
-		[]string{"requestedReasoningEffort", "effortFlagFor", "explicitReasoningEffort", "effectiveReasoningEffort", "buildHeadlessArgv"},
+		[]string{"requestedReasoningEffort", "effortFlagFor", "explicitReasoningEffort", "effectiveReasoningEffort", "isClaudeFamilyBackend", "buildHeadlessArgv"},
 		copilotEffortStubs, "\nconst cases = "+string(cases)+";\n"+copilotEffortChecks,
 		"the relay and the Copilot CLI disagree about the effort")
 }

@@ -53,7 +53,7 @@ negotiable:
    next step.
 
 The shape to avoid is already in the tree.
-`checkModelAllowed` (`src/pkg/dashboard/contribute_ws.go:7967`) returns
+`checkModelAllowed` (`src/pkg/dashboard/contribute_ws.go:7958`) returns
 `true` for a relay that reported *no* model whenever
 `contribute_reject_unknown_models` is false — an undeterminable value admitted
 as permission. That is the fail-open the boundary document names as the
@@ -281,7 +281,7 @@ hub:
 `standby` is a new block on `AgentConfig` (`src/crux/config/agent_config.go:104`); the
 three `hub.standby_*` keys are new fields on `HubConfig`. Both landed in S2:
 `AgentConfig.Standby` (`src/crux/config/agent_config.go:374`) and
-`HubConfig.StandbyContributors` (`src/pkg/config/hub_config.go:824`) with its two
+`HubConfig.StandbyContributors` (`src/pkg/config/hub_config.go:821`) with its two
 neighbours. The per-lane type — `StandbyConfig`, including `auto_dispatch` —
 is `src/crux/config/standby.go`; the hub-side lists and the defaults and
 validation pass are `src/pkg/config/standby.go`.
