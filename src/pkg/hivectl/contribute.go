@@ -45,6 +45,15 @@ type RegistrationClient struct {
 	Version string `json:"version,omitempty"`
 }
 
+// registrationRequest is the body hivectl POSTs to /api/contribute/register.
+// It mirrors the hub-side decode (dashboard's contributeRegisterRequest); the
+// wire-mirror parity gate holds the two in step. The hub accepts two fields
+// hivectl never sends (force, invite), which the gate's baseline records.
+type registrationRequest struct {
+	GitHubUsername string             `json:"github_username"`
+	Client         RegistrationClient `json:"client"`
+}
+
 // Registration client names the hive's own surfaces send.
 const (
 	ClientHivectl    = "hivectl"
@@ -115,10 +124,7 @@ func Register(ctx context.Context, hubHTTPBase, githubUser string, client Regist
 	if strings.TrimSpace(client.Name) == "" {
 		client.Name = ClientHivectl
 	}
-	body, err := json.Marshal(struct {
-		GitHubUsername string             `json:"github_username"`
-		Client         RegistrationClient `json:"client"`
-	}{githubUser, client})
+	body, err := json.Marshal(registrationRequest{GitHubUsername: githubUser, Client: client})
 	if err != nil {
 		return Registration{}, fmt.Errorf("encode registration request: %w", err)
 	}

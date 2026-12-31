@@ -38,6 +38,12 @@ type buildItem struct {
 	Item
 	theme   string
 	private bool
+	// issues, labels and folders are what the item is grouped by
+	// (signals.go); the Item's own copies are cleared so nothing new is
+	// stored.
+	issues  []int
+	labels  []term
+	folders []term
 }
 
 // Build makes an edition. The same input always gives the same edition.
@@ -139,12 +145,14 @@ func prepare(in []Item, private map[string]bool) []buildItem {
 			continue
 		}
 		seen[key] = true
-		theme := classify(it.Title, it.Labels)
+		b := buildItem{theme: classify(it.Title, it.Labels), private: private[strings.ToLower(it.Repo)],
+			issues: linkedIssues(it), labels: groupLabels(it.Labels), folders: groupFolders(it.Folders)}
 		if it.Title = clean(it.Title); it.Title == "" {
 			it.Title = "Change #" + strconv.Itoa(it.Number)
 		}
-		it.At, it.Labels = it.At.UTC(), nil
-		out = append(out, buildItem{Item: it, theme: theme, private: private[strings.ToLower(it.Repo)]})
+		it.At, it.Labels, it.Issues, it.Folders = it.At.UTC(), nil, nil, nil
+		b.Item = it
+		out = append(out, b)
 	}
 	return out
 }
@@ -168,9 +176,21 @@ func shortNames(repos []Repo) map[string]string {
 	return out
 }
 
-// stories groups the items. Every item is in exactly one story.
+// stories groups the items. Every item is in exactly one story: first the
+// items linked to the same issue, then a change many projects got, then per
+// repository and kind of work a shared label, a shared folder and the words
+// of the titles.
 func stories(items []buildItem, names map[string]string) []Story {
 	var out []Story
+	items, linked := takeLinked(items)
+	for _, g := range linked {
+		repo := names[strings.ToLower(g.items[0].Repo)]
+		about := " for issue #" + strconv.Itoa(g.issue)
+		if g.title != "" {
+			about = " about “" + g.title + "”"
+		}
+		out = append(out, repoStory(g.items, repo, "issue-"+strconv.Itoa(g.issue), about, false))
+	}
 	items, rollouts := takeRollouts(items)
 	for _, group := range rollouts {
 		out = append(out, rolloutStory(group))
@@ -188,10 +208,10 @@ func stories(items []buildItem, names map[string]string) []Story {
 	for _, k := range order {
 		rest, topics := takeTopics(groups[k], names[k.repo])
 		for _, t := range topics {
-			out = append(out, repoStory(t.items, names[k.repo], t.shown, false))
+			out = append(out, repoStory(t.items, names[k.repo], t.id, t.about, false))
 		}
 		if len(rest) > 0 {
-			out = append(out, repoStory(rest, names[k.repo], "", len(topics) > 0))
+			out = append(out, repoStory(rest, names[k.repo], "", "", len(topics) > 0))
 		}
 	}
 	slices.SortStableFunc(out, func(a, b Story) int {
@@ -244,63 +264,101 @@ func takeRollouts(items []buildItem) (rest []buildItem, rollouts [][]buildItem) 
 }
 
 type topic struct {
-	shown string
-	items []buildItem
+	// id tells the story apart in its id; about is how its headline names
+	// the subject.
+	id, about string
+	items     []buildItem
 }
 
-// takeTopics pulls out the groups of titles that share a subject.
+// signal is one way items can share a subject.
+type signal struct {
+	// min is how many items must share a key; pairs prefers a pair of
+	// words over one.
+	min   int
+	pairs bool
+	keys  func(buildItem) []term
+	topic func(shown string) topic
+}
+
+// takeTopics pulls out the groups of items that share a subject: a label,
+// then a folder, then the words of their titles. An item a stronger signal
+// took is not looked at again, so two signals that disagree never split or
+// repeat an item.
 func takeTopics(items []buildItem, repo string) (rest []buildItem, topics []topic) {
 	rest = items
 	if items[0].theme == ThemeRelease {
 		return rest, nil
 	}
 	skip := map[string]bool{strings.ToLower(repo): true}
-	for len(topics) < maxTopics && len(rest) >= minTopicItems {
-		count, weight, shown := map[string]int{}, map[string]float64{}, map[string]string{}
-		has := make([]map[string]bool, len(rest))
-		for i, it := range rest {
-			has[i] = map[string]bool{}
-			for _, t := range terms(it.Title, skip) {
-				count[t.key]++
-				if it.State == StateMerged {
-					weight[t.key]++
-				} else {
-					weight[t.key] += openWeight
-				}
-				has[i][t.key] = true
-				if shown[t.key] == "" || len(t.shown) > len(shown[t.key]) {
-					shown[t.key] = t.shown
-				}
+	signals := []signal{
+		{min: minSignalItems, keys: func(it buildItem) []term { return it.labels },
+			topic: func(shown string) topic { return topic{id: "label-" + shown, about: " labelled “" + shown + "”"} }},
+		{min: minSignalItems, keys: func(it buildItem) []term { return it.folders },
+			topic: func(shown string) topic { return topic{id: "folder-" + shown, about: " in " + shown + "/"} }},
+		{min: minTopicItems, pairs: true, keys: func(it buildItem) []term { return terms(it.Title, skip) },
+			topic: func(shown string) topic { return topic{id: shown, about: " about “" + shown + "”"} }},
+	}
+	for _, sig := range signals {
+		for len(topics) < maxTopics && len(rest) >= sig.min {
+			t, left, ok := takeTopic(rest, sig)
+			if !ok {
+				break
 			}
+			topics, rest = append(topics, t), left
 		}
-		best, score := "", 0.0
-		for k, n := range count {
-			if n < minTopicItems {
-				continue
-			}
-			s := weight[k]
-			if strings.Contains(k, " ") {
-				s *= pairWeight
-			}
-			if s > score || s == score && k < best {
-				best, score = k, s
-			}
-		}
-		if best == "" {
-			break
-		}
-		t := topic{shown: shown[best]}
-		var left []buildItem
-		for i, it := range rest {
-			if has[i][best] {
-				t.items = append(t.items, it)
-			} else {
-				left = append(left, it)
-			}
-		}
-		topics, rest = append(topics, t), left
 	}
 	return rest, topics
+}
+
+// takeTopic finds the subject most of the items share by one signal, the one
+// with the most finished work and then the first by name, and splits the
+// items into that topic and the rest.
+func takeTopic(items []buildItem, sig signal) (t topic, left []buildItem, ok bool) {
+	count, weight, shown := map[string]int{}, map[string]float64{}, map[string]string{}
+	has := make([]map[string]bool, len(items))
+	for i, it := range items {
+		has[i] = map[string]bool{}
+		for _, t := range sig.keys(it) {
+			if has[i][t.key] {
+				continue
+			}
+			count[t.key]++
+			if it.State == StateMerged {
+				weight[t.key]++
+			} else {
+				weight[t.key] += openWeight
+			}
+			has[i][t.key] = true
+			if cur := shown[t.key]; cur == "" || len(t.shown) > len(cur) || len(t.shown) == len(cur) && t.shown < cur {
+				shown[t.key] = t.shown
+			}
+		}
+	}
+	best, score := "", 0.0
+	for k, n := range count {
+		if n < sig.min {
+			continue
+		}
+		s := weight[k]
+		if sig.pairs && strings.Contains(k, " ") {
+			s *= pairWeight
+		}
+		if s > score || s == score && k < best {
+			best, score = k, s
+		}
+	}
+	if best == "" {
+		return topic{}, items, false
+	}
+	t = sig.topic(shown[best])
+	for i, it := range items {
+		if has[i][best] {
+			t.items = append(t.items, it)
+		} else {
+			left = append(left, it)
+		}
+	}
+	return t, left, true
 }
 
 func storyOf(items []buildItem) (Story, themeWords) {
@@ -340,14 +398,13 @@ func rolloutStory(items []buildItem) Story {
 	return s
 }
 
-func repoStory(items []buildItem, repo, subject string, more bool) Story {
+// repoStory tells a group of one repository's items. id tells it apart from
+// the repository's other stories of its kind; about names its subject in the
+// headline ("" for none).
+func repoStory(items []buildItem, repo, id, about string, more bool) Story {
 	s, w := storyOf(items)
-	s.ID = slug(repo + "-" + w.theme + "-" + subject)
+	s.ID = slug(repo + "-" + w.theme + "-" + id)
 	n := s.Counts.Merged
-	about := ""
-	if subject != "" {
-		about = " about “" + subject + "”"
-	}
 	extra := ""
 	if more {
 		extra = "other "

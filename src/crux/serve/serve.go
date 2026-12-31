@@ -535,7 +535,14 @@ func (s *Server) handleKick(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var err error
-	if req.Source != "" {
+	// Trace context first (hivecommons/hive#28931): a runtime that parents
+	// its delivery span to the caller's trace joins the kick POST's
+	// traceparent and carries the body's kick id, so both halves of one
+	// kick keep the same id across the wire; the context carries trace
+	// identity only.
+	if ck, ok := s.Runtime.(crux.ContextKicker); ok {
+		err = ck.SendKickWithContext(kickTraceContext(r, req.KickID), name, req.Message, req.Source)
+	} else if req.Source != "" {
 		err = s.Runtime.SendKickWithSource(name, req.Message, req.Source)
 	} else {
 		err = s.Runtime.SendKick(name, req.Message)
