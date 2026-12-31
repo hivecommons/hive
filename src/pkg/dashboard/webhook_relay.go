@@ -18,7 +18,14 @@ import (
 // shared with the hub's signer, so neither side can drift from the other:
 //
 //	X-Hive-Relay-Timestamp:     <unix seconds at relay time>
-//	X-Hive-Relay-Signature-256: sha256=<hex HMAC-SHA256(key, timestamp + "." + X-GitHub-Delivery + "." + raw body)>
+//	X-Hive-Relay-Signature-256: sha256=<hex HMAC-SHA256(key, "event:" + X-GitHub-Event + "." + timestamp + "." + X-GitHub-Delivery + "." + raw body)>
+//
+// The event name is inside the MAC because handleGitHubWebhook dispatches
+// on it (hivecommons/hive#29067). While the fleet crosses, a hub that has
+// not seen this spoke report webhook_relay_event_bound (or predates it)
+// still signs the unbound timestamp + "." + delivery + "." + body shape,
+// which is also what a non-GitHub relay (no event name) signs; the spoke
+// accepts either (github.VerifyWebhookRelaySignatureCrossing).
 //
 // After the MAC verifies, a timestamp more than webhookRelayMaxSkew from now
 // is rejected as stale, and a delivery ID already accepted inside the replay
@@ -42,9 +49,10 @@ const (
 
 // verifyWebhookRelaySignature is the constant-time check of the relay
 // signature through the shared pkg/github construction, in the same style as
-// verifyGitHubWebhookSignature.
-func verifyWebhookRelaySignature(body []byte, timestamp, delivery, signature, key string) bool {
-	return github.VerifyWebhookRelaySignature(body, timestamp, delivery, signature, key)
+// verifyGitHubWebhookSignature. event is the X-GitHub-Event the delivery
+// arrived under ("" for a non-GitHub relay).
+func verifyWebhookRelaySignature(body []byte, timestamp, delivery, event, signature, key string) bool {
+	return github.VerifyWebhookRelaySignatureCrossing(body, timestamp, delivery, event, signature, key)
 }
 
 // webhookRelayReplayCache remembers recently accepted relay delivery IDs.
@@ -99,7 +107,12 @@ func (s *Server) verifyWebhookRelay(h http.Header, body []byte, key string, now 
 	// by header kind let a captured signed relay verify a second time inside
 	// the window by moving its ID to the other header.
 	replayKey := delivery
-	if !verifyWebhookRelaySignature(body, ts, delivery, h.Get(github.WebhookRelaySignatureHeader), key) {
+	// The event the handler dispatches on is bound too (#29067): a relay
+	// re-sent under another X-GitHub-Event fails here. The timestamp parse
+	// below is part of that guarantee: an event-bound input read as an
+	// unbound one needs the non-integer timestamp "event:<name>".
+	event := h.Get("X-GitHub-Event")
+	if !verifyWebhookRelaySignature(body, ts, delivery, event, h.Get(github.WebhookRelaySignatureHeader), key) {
 		return github.WebhookReasonRelaySignatureFailed
 	}
 	if delivery == "" {

@@ -18,9 +18,17 @@ import (
 // signWebhookRelayForTest is the hub's relay signature, through the shared
 // pkg/github construction the hub's signer also uses: this test then pins the
 // spoke-side verifier against the same MAC the hub sends, instead of a third
-// hand-copy of the scheme (hivecommons/hive#28450).
+// hand-copy of the scheme (hivecommons/hive#28450). It is the unbound shape a
+// hive-mx mail relay, and a hub that has not seen this spoke report
+// webhook_relay_event_bound, sign (#29067).
 func signWebhookRelayForTest(key, ts, delivery string, body []byte) string {
-	return github.WebhookRelaySignature(key, ts, delivery, body)
+	return github.WebhookRelaySignature(key, ts, delivery, "", body)
+}
+
+// signWebhookRelayEventForTest is the event-bound relay signature a current
+// hub sends a spoke that reported webhook_relay_event_bound (#29067).
+func signWebhookRelayEventForTest(key, ts, delivery, event string, body []byte) string {
+	return github.WebhookRelaySignature(key, ts, delivery, event, body)
 }
 
 // withWebhookRelayKey gives this spoke a hub relay key (as a heartbeat

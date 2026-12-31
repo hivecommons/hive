@@ -17,9 +17,14 @@ const SOURCE = 'https://github.com/kubernetes-sigs/kubebuilder-release-tools/tre
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 const byPath = (a, b) => Buffer.compare(Buffer.from(a[2]), Buffer.from(b[2]));
 // The files under src/scripts at rev as [mode, blob, path] triples, sorted by path.
+// ls-tree exits 0 with no output when src/scripts is absent at rev (rev-parse
+// used to throw here), so an empty listing must refuse on its own: a tree that
+// removed every script would otherwise pass both drift checks against an
+// emptied pin (#29097).
 function scriptFiles(rev, cwd = process.cwd()) {
   const out = cp.execFileSync('git', ['-c', 'core.hooksPath=/dev/null', 'ls-tree', '-r', '-z', rev, '--', 'src/scripts'],
     {cwd, encoding: 'utf8'});
+  if (!out) throw new Error(`src/scripts is absent at ${rev}; fail closed`);
   return out.split('\0').filter(Boolean).map(entry => {
     const [meta, file] = [entry.slice(0, entry.indexOf('\t')), entry.slice(entry.indexOf('\t') + 1)];
     const [mode, , blob] = meta.split(' ');

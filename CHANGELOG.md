@@ -11,6 +11,18 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.506.0)
+
+### Added
+
+- The hive's own adjudicator records recommendations on the items that ask a person, through `hive-review --recommendation-file` and a kick section that lists them beside the escalated pull requests, so a hive without an external adjudicator gets recommendations too; the record runs through the same fact check and store the worker route uses, is audited as `agent_recommendation_recorded`, and an item is given to one adjudicator at a time, wherever it runs. The five older drop-box watchers (review, issue, merge, PR and push-branch requests) now take the owning UID from the inode their bytes were read from instead of re-statting the path, so a symlink swapped between the read and the check can no longer put another owner behind a request. A recommendation the cross-process lane-claim ledger lock cannot admit records nothing at all, in memory or on disk, and is answered not-saved for the worker to retry, so the board never shows a record its delivering worker was told had failed ([#28818](https://github.com/hivecommons/hive/issues/28818)).
+- Hive News: the owner can now change its settings on the page without a restart (on or off, publishing time, hours covered, sections shown), and anyone reading it can ask for an on-demand edition of the last 6 hours, 24 hours, 7 days or a date range, which is never archived ([#28896](https://github.com/hivecommons/hive/issues/28896)).
+- The four figures of the Flow panel say how they stand against their own last 30 days at the same time of day, such as "18% above usual", with the usual as a dotted line in their charts. The dots of the track now move: slower where a stage takes longer, close together where more comes in than leaves, and a stopped square for an old item. They stand still under reduced motion ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+
+### Fixed
+
+- A contributor whose fork of a repository is archived is no longer handed that repository's issues: the hive reads the fork through the forge layer before dispatch, offers the contributor other work, tells them the fork is archived and how to unarchive it, and leaves the issue free for a contributor who can push, instead of letting one worker after another finish a fix it cannot deliver; the fork checked is the fork of the repository the credential is scoped to — for an issue that routes its fix to another managed repository, the fix repository — and the rescan after a rolled-back hand-out withholds that issue under `fork_archived` instead of re-offering it up to the retry cap; standby auto-dispatch skips an archived-fork relay before the lease and falls through to the next candidate instead of aborting the dispatch ([#28935](https://github.com/hivecommons/hive/issues/28935)).
+
 ## 2026-12-31 (v6.505.1)
 
 ### Changed
