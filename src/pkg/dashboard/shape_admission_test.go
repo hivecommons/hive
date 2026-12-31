@@ -106,32 +106,20 @@ import (
 // so on the tree that merges this branch with that v6 the two stack:
 // 1,038 + flow_worker_health.go + conn_timing.go = 1,040.
 //
-// baselineRootGoFiles was bumped 1,040 → 1,041 for hive_news.go (#28901):
-// Hive News lives in pkg/hivenews; this one file of plain functions reads the
-// merged ledger, the tracker and publicRepos, which only the root can, and
-// adds no Server field or method, so only the root-file count moves.
-//
 // Merging that v6 into this branch stacks its Flow worker health line
 // (#28746) on top of the your-turn lane's counts above (conn_timing.go is
 // already on both sides): 3,281 + the two route handlers in
 // flow_worker_health.go = 3,283 methods, and 1,041 + flow_worker_health.go
-// = 1,042 root files. baselineServerFields does not move. hive_news.go then
-// stacks on top of that v6: 1,042 + hive_news.go = 1,043 root files, and the
-// methods stay 3,283 because the news file adds none.
+// = 1,042 root files. baselineServerFields does not move.
 //
 // v6 then moved past that merge (through 899e174f31) and this branch's
 // latest merge of v6 stacks its gzip_json.go (#28834, refs #28832) on v6's
 // tip: 1,042 + 1 = 1,043 root files and no Server methods of its own,
 // re-measured on the merged tree (314 / 3,283 / 1,043).
-//
-// Merging that v6 into this branch stacks both root files — the branch's
-// hive_news.go (#28901) and v6's gzip_json.go — on the 1,042 they share:
-// 1,042 + 1 + 1 = 1,044 root files, no Server methods or fields of their
-// own, re-measured on the merged tree (314 / 3,283 / 1,044).
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3283
-	baselineRootGoFiles   = 1044
+	baselineRootGoFiles   = 1043
 )
 
 // packageShape is what the walker measures for one package directory.
