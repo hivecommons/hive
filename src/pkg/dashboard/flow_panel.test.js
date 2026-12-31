@@ -150,6 +150,7 @@ const fakeNode = () => ({
   querySelector() { return fakeNode(); },
   appendChild() {},
   setAttribute(k, v) { this.attrs[k] = v; },
+  getAttribute(k) { return this.attrs[k]; },
   hasAttribute(k) { return k in this.attrs; },
 });
 
