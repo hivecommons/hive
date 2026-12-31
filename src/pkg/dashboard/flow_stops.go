@@ -453,6 +453,16 @@ func flowStopAgesOf(rows []flowStopRow, set flowStopSet, clock time.Time, report
 	return out
 }
 
+// flowOldest is the oldest of the ages, 0 with none. slices.Max panics on an
+// empty list, and a stop where nothing stands now must read as no oldest
+// item, not take the board down (hivecommons/hive#29082).
+func flowOldest(ages []float64) float64 {
+	if len(ages) == 0 {
+		return 0
+	}
+	return slices.Max(ages)
+}
+
 // flowStops builds the stops of one card: what was measured about each, with
 // the source of every number. rows are the card's rows (the whole board, or
 // the part of it a filter narrows to), read the stay record narrowed the same
@@ -478,13 +488,13 @@ func flowStops(sets []flowStopSet, rows []flowStopRow, read flowStayRead, report
 		if median, ok := flowMedian(ages.inStage); ok {
 			stop.MedianInStageMinutes = flowRound1(median)
 		}
-		if oldest := slices.Max(ages.inStage); len(ages.inStage) > 0 && oldest > 0 {
+		if oldest := flowOldest(ages.inStage); oldest > 0 {
 			stop.OldestInStageMinutes = flowRound1(oldest)
 		}
 		if median, ok := flowMedian(ages.sinceOpen); ok {
 			stop.MedianSinceOpenMinutes = flowRound1(median)
 		}
-		if oldest := slices.Max(ages.sinceOpen); len(ages.sinceOpen) > 0 && oldest > 0 {
+		if oldest := flowOldest(ages.sinceOpen); oldest > 0 {
 			stop.OldestSinceOpenMinutes = flowRound1(oldest)
 		}
 		// An old item: past the configured multiple of the usual and the

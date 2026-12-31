@@ -163,6 +163,27 @@ func TestFlowStopsLeaveOutNotMovingRefs(t *testing.T) {
 	}
 }
 
+// A stop where nothing stands now — an empty board, or one every row of
+// which another stop holds — has no oldest item and no median age, and must
+// not take the card down reading them (hivecommons/hive#29082).
+func TestFlowStopsEmptyAgesDoNotPanic(t *testing.T) {
+	now := stopsTestNow
+	rows := flowStopRows(&StageTrackerResponse{Items: []StageTrackerItem{
+		stopsRow(10, simpleStageCI, now.Add(-30*time.Minute), now.Add(-5*time.Hour)),
+	}})
+	for name, board := range map[string][]flowStopRow{
+		"empty board":   nil,
+		"another stage": rows, // nothing at review, merging, ...
+	} {
+		stops := flowStops(flowMonitorStops, board, flowReadStays(nil), nil, stopsSettings(), now)
+		review := stopsFind(t, stops, "review")
+		if review.Count != 0 || review.OldestInStageMinutes != 0 || review.MedianInStageMinutes != 0 ||
+			review.OldestSinceOpenMinutes != 0 || review.MedianSinceOpenMinutes != 0 {
+			t.Errorf("%s: review = %+v, want no ages with nothing standing there", name, review)
+		}
+	}
+}
+
 // The old-item rule at its edges: past six times the usual and past an hour,
 // either one alone is not enough, and without a usual there is no flag.
 func TestFlowStopsOldItemEdges(t *testing.T) {
