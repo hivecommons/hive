@@ -1,0 +1,3 @@
+methods +1
+root-files +1
+The role-repos route (handleContributeRoleRepos in producer_repos.go, #28769) is the sibling of handleContributeProducerAllowed in producer_drain.go: one /api/contribute status read with the same server-verified identity and Clanker grant gate, one handler file in the package root by that file's precedent, rather than a subpackage move.

@@ -5852,6 +5852,24 @@
                           },
                           "approvals_known": {
                             "type": "boolean"
+                          },
+                          "labels": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "linked_issues": {
+                            "type": "array",
+                            "items": {
+                              "type": "integer"
+                            }
+                          },
+                          "folders": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
                           }
                         }
                       }
@@ -27496,6 +27514,86 @@
         }
       }
     },
+    "/api/contribute/role-repos": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "List the managed repositories a worker role covers",
+        "description": "The hive's own answer to how many repositories a role's producers cover (hivecommons/hive#28769): every repository the hive manages for the role — the role's own scope when it declares one, project.repos otherwise — org-qualified and in project.repos order, minus those a pause holds back entirely. Each restricted repository is named in restricted with the setting that restricts it; a repository whose pull-request or auto-merge setting restricts it (open-PRs off or workflow-only, auto-merge off) stays in repos and appears in restricted too, because such a setting holds back writes only — open_prs off expressly allows the analyse-comment-file-issues work a producer turn is for — so a caller can tell not covered from covered but held; the operator's free-text pause reason is owner-only and never in the answer. Like producer-allowed it is a status read behind the same server-verified identity and Clanker grant gate: always 200, with a refusal rather than a 403, and nothing about the hive's repositories to a caller the hive would not let run the role. bin/producer-entrypoint.sh and the lane worker's produce adapter substitute this list into the producer prompt template's @@REPOS@@/@@REPO_OF_RUN@@ placeholders and rotate over it, so a worker-side HIVE_PRODUCER_REPOS is only the fallback while the hive cannot be reached; an answer serving no repository at all is authoritative, never a signal to fall back. Starts no turn and records nothing.",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Hive agent role the coverage is computed for, for example quality or sec-check."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Managed-repository coverage for the role",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "role",
+                    "repos"
+                  ],
+                  "properties": {
+                    "role": {
+                      "type": "string"
+                    },
+                    "repos": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Every managed repository the role covers, org-qualified (owner/repo) and in project.repos order; a repository whose pull-request or auto-merge setting restricts it stays in this list (and is named in restricted), because such a setting holds back writes only. Empty is a real answer: the hive manages nothing for this role, or a pause holds back every one."
+                    },
+                    "restricted": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "repo",
+                          "setting"
+                        ],
+                        "properties": {
+                          "repo": {
+                            "type": "string"
+                          },
+                          "setting": {
+                            "type": "string",
+                            "description": "Comma-joined settings that restrict the hive on the repository: paused, open_prs:off, open_prs:workflow_only, auto_merge:off."
+                          }
+                        }
+                      },
+                      "description": "Each managed repository a setting restricts, with the setting. A repository absent from repos (a pause) is not covered; one that appears in both repos and restricted is covered with its writes held back, which is why the setting is named."
+                    },
+                    "github_username": {
+                      "type": "string",
+                      "description": "Present when the caller's GitHub identity is verified."
+                    },
+                    "refusal": {
+                      "type": "string",
+                      "description": "Machine-readable code when the caller may not ask at all: identity_unknown, agent_role_not_permitted or config_unavailable."
+                    },
+                    "reason": {
+                      "type": "string",
+                      "description": "Sentence for the refusal."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/contribute/role-trust": {
       "get": {
         "tags": [
@@ -35620,6 +35718,119 @@
         }
       }
     },
+    "/api/experience/tier": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Get the view level the signed-in account chose",
+        "description": "Returns the signed-in account's own experience tier (#28959): the view level the dashboard is shown at. `tier` is `beginner`, `intermediate`, `advanced` or empty when the account never chose one; `account` is false on a hive without sign-in, where there is nobody to keep the choice for and it stays in the browser. Presentation only: the tier changes visibility and defaults, never a permission. Private, not cached (`Cache-Control: private, no-store`).",
+        "responses": {
+          "200": {
+            "description": "The account's saved tier, or the no-account shape",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "account",
+                    "tier"
+                  ],
+                  "properties": {
+                    "account": {
+                      "type": "boolean",
+                      "description": "False on a hive without sign-in"
+                    },
+                    "tier": {
+                      "type": "string",
+                      "enum": [
+                        "beginner",
+                        "intermediate",
+                        "advanced",
+                        ""
+                      ],
+                      "description": "Empty when the account never chose one"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Saved view level cannot be read right now"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Set the signed-in account's view level",
+        "description": "Saves the signed-in account's own experience tier (#28959) to `/data/dashboard-view-levels.json` and returns it. It is presentation only and never changes a permission, so a read-only viewer may set theirs too. On a hive without sign-in there is no account to keep the choice for and the browser's cache is used instead.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tier"
+                ],
+                "properties": {
+                  "tier": {
+                    "type": "string",
+                    "enum": [
+                      "beginner",
+                      "intermediate",
+                      "advanced"
+                    ],
+                    "description": "The view level to save for the account"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The saved tier",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "account",
+                    "tier"
+                  ],
+                  "properties": {
+                    "account": {
+                      "type": "boolean"
+                    },
+                    "tier": {
+                      "type": "string",
+                      "enum": [
+                        "beginner",
+                        "intermediate",
+                        "advanced"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid JSON body or a tier other than beginner, intermediate or advanced"
+          },
+          "401": {
+            "description": "Sign-in required"
+          },
+          "500": {
+            "description": "Could not save the view level"
+          }
+        }
+      }
+    },
     "/api/openrouter/connect/start": {
       "get": {
         "tags": [
@@ -40525,6 +40736,68 @@
           },
           "404": {
             "description": "No edition for this day, or Hive News is off"
+          }
+        }
+      }
+    },
+    "/api/news/search": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Search every Hive News edition",
+        "description": "Stories from every stored edition that match the query. A story matches when every term appears somewhere in it: the headline, the summary, the why-it-matters line, an item's title, its repository or its number (42 and #42 both match item 42). Results are newest edition first, at most 50, and each carries its edition date and story id so it opens the story in its edition. 404 while dashboard.news.enabled is off.",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string"
+                    },
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "edition_date": {
+                            "type": "string"
+                          },
+                          "story_id": {
+                            "type": "string"
+                          },
+                          "headline": {
+                            "type": "string"
+                          },
+                          "snippet": {
+                            "type": "string"
+                          },
+                          "matched_names": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }

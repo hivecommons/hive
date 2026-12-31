@@ -191,15 +191,18 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// ChangeFactsReader seam the route reads a change request's checks,
 	// commits and changed paths through (so the dashboard never reads a
 	// forge itself), and the shared AI-attribution rule that names a commit
-	// crediting an AI tool, plus pkg/repoweight, the leaf (it imports no
-	// other hive package) whose one rule weighs how much new work each
-	// repository gets, served by GET /api/producers/repo-weights and the
-	// producer-allowed turn answer so the panel and the focus order cannot
-	// drift (hivecommons/hive#28991). The workflow lineage warnings
-	// (hivecommons/hive#28760) share the same pkg/forge import, consulting
-	// the adapters' fact table (forge.ReportsFact) so a model's assumptions
-	// are judged by the adapter that owns them.
-	const maxDashboardInternalImports = 113
+	// crediting an AI tool, plus pkg/dashboard/viewlevel, the per-account
+	// view-level store and handlers behind GET/PUT /api/experience/tier that
+	// keeps the left menu the same in every browser (hivecommons/hive#28959),
+	// and pkg/repoweight, the leaf (it imports no other hive package) whose
+	// one rule weighs how much new work each repository gets, served by
+	// GET /api/producers/repo-weights and the producer-allowed turn answer
+	// so the panel and the focus order cannot drift (hivecommons/hive#28991).
+	// The workflow lineage warnings (hivecommons/hive#28760) share the same
+	// pkg/forge import, consulting the adapters' fact table
+	// (forge.ReportsFact) so a model's assumptions are judged by the adapter
+	// that owns them.
+	const maxDashboardInternalImports = 114
 
 	entries, err := os.ReadDir(".")
 	if err != nil {
