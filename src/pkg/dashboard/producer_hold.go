@@ -3,6 +3,7 @@ package dashboard
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"sort"
 	"strings"
@@ -614,6 +615,19 @@ func (s *Server) pauseNewlyHeldProducers() int {
 	}
 	s.refreshAndPersist()
 	return paused
+}
+
+// cloneCadenceOwners deep-copies the governor's cadence ownership markers so a
+// failed cadence save can restore them.
+func cloneCadenceOwners(owners map[string]map[string]string) map[string]map[string]string {
+	if owners == nil {
+		return nil
+	}
+	out := make(map[string]map[string]string, len(owners))
+	for mode, agents := range owners {
+		out[mode] = maps.Clone(agents)
+	}
+	return out
 }
 
 // deepCopyCadences deep-copies every mode's cadence map so a failed save can

@@ -54,7 +54,7 @@
 1095 pkg/dashboard/agent_canvas.go
 1892 pkg/dashboard/api.go
 1271 pkg/dashboard/api_acmm_eval.go
-2492 pkg/dashboard/api_agent_config.go
+2483 pkg/dashboard/api_agent_config.go
 1011 pkg/dashboard/api_agent_control.go
 830 pkg/dashboard/api_agents.go
 1269 pkg/dashboard/api_ci_cost.go

@@ -20,7 +20,6 @@ import (
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/taskmcp"
 	"github.com/hivecommons/hive/pkg/atomicfile"
-	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/policies"
 	"github.com/hivecommons/hive/pkg/resolve"
@@ -1289,12 +1288,7 @@ func (s *Server) handleAgentConfigCadences(w http.ResponseWriter, r *http.Reques
 	// The change log the Flow panel's hourly entry draws on
 	// (hivecommons/hive#28750): each cadence the write really moved, by the
 	// owner who saved it.
-	now := time.Now().UTC()
-	for _, mode := range slices.Sorted(maps.Keys(cadences)) {
-		if from, to := string(prevModes[mode].Cadences[name]), string(cadences[mode]); from != to {
-			s.flowHistory().NoteChange(autobalance.FlowChange{What: name, From: from, To: to, By: autobalance.FlowChangeByOwner}, now)
-		}
-	}
+	s.flowHistory().NoteCadenceChanges(name, prevModes, cadences)
 	if viaProposal != nil {
 		s.chatConfigProposals.remove(viaProposal.ID)
 	}
@@ -1366,19 +1360,6 @@ func cadencesAuditDetail(name string, prevModes map[string]config.ModeConfig, ca
 		kv = append(kv, mode, auditChange(string(prevModes[mode].Cadences[name]), string(cadences[mode])))
 	}
 	return auditDetail(kv...)
-}
-
-// cloneCadenceOwners deep-copies the governor's cadence ownership markers so a
-// failed cadence save can restore them.
-func cloneCadenceOwners(owners map[string]map[string]string) map[string]map[string]string {
-	if owners == nil {
-		return nil
-	}
-	out := make(map[string]map[string]string, len(owners))
-	for mode, agents := range owners {
-		out[mode] = maps.Clone(agents)
-	}
-	return out
 }
 
 // agentModelsBody is the PUT /api/config/agent/{name}/models request.

@@ -1625,7 +1625,8 @@ Details also has *What changed, newest first:* and one line per change from `Sum
 - *quality from 3h to 4h, by the owner* (a cadence the owner moved)
 - *scanner from 15m to 1h, by the hive* (a suggestion the owner applied)
 - *scanner from 1h to pause, by drain mode* (drain mode pausing or restoring a producer)
-- *minimum merges per hour from none to 20, by the owner* (a flow target; *none* for a value not set)
+- *minimum merges per hour from none to 20, by the owner* (a flow target)
+  (*none* for a value not set)
 
 Loading and failure messages:
 

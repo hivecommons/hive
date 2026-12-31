@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -445,6 +446,19 @@ func (h *flowHistory) NoteChange(c autobalance.FlowChange, now time.Time) {
 	}
 	h.changes = append(h.changes, c)
 	h.settleLocked(now)
+}
+
+// NoteCadenceChanges records what one cadence save really moved, one change
+// per cadence the write moved, by the owner who saved it
+// (hivecommons/hive#28750). It runs where the setting is saved, after the
+// save succeeded.
+func (h *flowHistory) NoteCadenceChanges(name string, prevModes map[string]config.ModeConfig, cadences map[string]config.Cadence) {
+	now := time.Now().UTC()
+	for _, mode := range slices.Sorted(maps.Keys(cadences)) {
+		if from, to := string(prevModes[mode].Cadences[name]), string(cadences[mode]); from != to {
+			h.NoteChange(autobalance.FlowChange{What: name, From: from, To: to, By: autobalance.FlowChangeByOwner}, now)
+		}
+	}
 }
 
 // ChangesBetween lists the changes saved inside [from, to), oldest first: what
