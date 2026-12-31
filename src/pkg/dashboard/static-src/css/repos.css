@@ -104,6 +104,11 @@
        like the CI pressure pill — never .repo-paused-pill, which tints and
        dims the whole card as paused. */
     .repo-coverage-pill { flex: 0 0 auto; font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.02em; line-height: 1; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); white-space: nowrap; border: 1px solid color-mix(in srgb, var(--yellow) 45%, transparent); background: color-mix(in srgb, var(--yellow) 15%, transparent); color: var(--yellow); cursor: help; }
+    /* Producer rotation flag (#28769): a managed repository no producer has
+       visited within its expected rotation — covered is not the same as
+       passed. Orange, between the coverage pill's yellow and a red alarm:
+       it is a report, not an outage. */
+    .repo-producer-visit-pill { flex: 0 0 auto; font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.02em; line-height: 1; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); white-space: nowrap; border: 1px solid color-mix(in srgb, var(--orange) 45%, transparent); background: color-mix(in srgb, var(--orange) 15%, transparent); color: var(--orange); cursor: help; }
     /* project.reference_repos (#18015): a studied-not-worked repo. Muted
        border, no stats block, one tier chip. */
     .repo-card-reference { border-style: dashed; opacity: 0.85; }

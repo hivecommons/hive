@@ -11,6 +11,72 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.516.0)
+
+### Added
+
+- Activity monitor: hovering a linked issue or pull request number in a row's waiting-for text shows that item's own row (title, stage, who is on it, age) in a small card, so you can see how far it is without leaving the row you are on. Keyboard focus and a tap open it too ([#29213](https://github.com/hivecommons/hive/issues/29213)).
+
+### Changed
+
+- Run the workflow scenarios at every ACMM level and for restricted agents (#29196)
+
+### Fixed
+
+- A contributor's older pull request that only mentions the dispatched issue in passing — a bare `#N` in a sentence about work that remains — is no longer credited as that issue's fix: it earns no `Fixes #N` edit, no sidebar link, no covering claim and no shipped verdict, so merging it leaves the issue open. An older pull request that says it is for the issue (a closing keyword, `Refs`/`Part of`, a title mention, an issue URL or the branch number) still counts, and a pull request opened during the task is unchanged ([#29204](https://github.com/hivecommons/hive/issues/29204)).
+- Run the coverage job on a runner with enough memory (#29208)
+
+### Security
+
+- The egress proxy's in-pod push sign-off check now bounds the zlib inflation of every object in a pushed pack, not only commits and deltas: an object whose stream inflates past its declared size, any object over 256 MiB, and a pack whose objects inflate past 2 GiB in total are refused with reason `push_signoff` (fail closed, like the 64 MiB body cap). Real pushes stay far under the budget; this stops a lane from turning one 64 MiB push body into minutes of hashing and discard work on the shared proxy (#29220).
+
+## 2026-12-31 (v6.515.0)
+
+### Added
+
+- Hive News now supports optional illustrations made by an image model (`dashboard.news.image_model_enabled`, off by default) for public-repository stories without a real picture: private repositories, customer records, and meetings are never sent, real pictures always take precedence, each edition enforces `dashboard.news.image_model_spend_limit_usd` with drawn-SVG fallback, and machine-made pictures are labeled next to the image and in alt text ([#28916](https://github.com/hivecommons/hive/issues/28916)).
+
+### Fixed
+
+- Name the one owner of the terminal key and hub secret in the registry (#29216)
+
+## 2026-12-31 (v6.514.0)
+
+### Added
+
+- The dashboard's repo cards now flag a managed repository no producer has visited within its expected rotation: producer-class roles' turn reports record each repository's last producer visit (the turn's focus repository and the issues and pull requests it opened), and a `🕘 producer overdue`/`🕘 producer unvisited` pill appears on a card whose repository has gone past its expected rotation (a producer cadence times the repositories that role covers, one extra rotation of grace) or was never visited while the hive's producers visit other repositories — the "covered on paper, no producer pass ever reached it" gap of [#28769](https://github.com/hivecommons/hive/issues/28769), visible on the Projects page instead of reported by no one.
+
+### Fixed
+
+- A check GitHub leaves "in progress" after its job finished no longer holds the hive's own pull request unseen: the hive re-runs that job once, the board names the stuck check instead of saying CI is running, and a person is asked only if that re-run fails or cannot be made ([#29015](https://github.com/hivecommons/hive/issues/29015)).
+- An issue whose own body still has unticked task-list boxes is no longer closed when its claiming PR merges, on either close path: close-on-merge withholds the close with one `<!-- hive:close-on-merge-unticked -->` note naming the merged PR, the issue-stage lane's merged-PR close skips such an issue too, and a later sweep closes the issue once the boxes are ticked ([#29126](https://github.com/hivecommons/hive/issues/29126)).
+- The Activity monitor's **blocked** filter lists the rows that say *blocked*. It used to match the raw GitHub label, so it also listed issues whose row showed Claimed, CI or On hold ([#29190](https://github.com/hivecommons/hive/issues/29190)).
+
+## 2026-12-31 (v6.513.0)
+
+### Added
+
+- The Flow panel compares the median age of work in Open, Working and each stage with its own 30-day history, so you can see when items have been waiting longer than usual ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+
+### Changed
+
+- hive-default now ships as a workflow file, `hive-default/1.json`, built into the binary and loaded the way every other workflow is, instead of being generated in code. Nothing a hive does changes: a test keeps the file identical to the engine's own stage table, and a hive whose file cannot be used logs it and runs the same workflow from the table. The file also says what hive-default assumes about GitHub, so binding it on another forge names what is missing there ([#28654](https://github.com/hivecommons/hive/issues/28654)).
+
+### Fixed
+
+- Forward-merge sync branches (`sync/v5-to-v6` and its namespaced or `topup/` variants) are no longer handed to the fix lane on any path — the shared CI-failing queue, the FIX-BEFORE-NEW block, webhook CI-failure kicks, the escalation re-engagement and diagnosed-fix kicks, and the Clanker CI role-work lane — a held pull request a person opened is no longer listed for CI repair (the hive's own held PRs still are, #7438), and every agent policy and worker prompt now forbids sign-offs on another person's behalf and unsourced approval claims (#29094).
+
+### Security
+
+- The dashboard's log secret-scrubber now resolves the terminal signing key through the same `pkg/terminalassert` resolver the terminal-assertion mint path uses, so the live key is redacted from readable logs on standalone (non-hub-provisioned) spokes where the old hub/spoke copy resolved it empty; that copy now delegates to the leaf package instead of a hand-kept second implementation ([#29168](https://github.com/hivecommons/hive/issues/29168)).
+- The tmux credential strip list now removes `HIVE_SESSION_KEY` from every agent pane, and a registry-backed CI gate keeps the root module's secret env-var names and the crux strip list from drifting apart ([#29169](https://github.com/hivecommons/hive/issues/29169)). The hub retired this per-hive signing key and actively strips it from spoke Deployments, but a legacy Deployment still carrying one delivered it into the tmux global environment every agent shell and tool inherits; the new gate (`src/internal/testutil/secret_env_contract.txt`, checked from both modules) also fails CI on a root-side rename of any secret env-var name that misses the strip list, which previously compiled green in both modules and leaked the renamed key into every pane.
+
+## 2026-12-31 (v6.512.2)
+
+### Changed
+
+- Rewrote the agent settings Prompt Template page's copy in plain, short sentences and explained `kick` at its first always-visible use, and a regression test now keeps every sentence on the page at 20 words or fewer (Refs #28843).
+
 ## 2026-12-31 (v6.512.1)
 
 ### Fixed

@@ -61,11 +61,11 @@ func (c *Client) stageWorkflowFor(owner, repo string) *workflowmodel.Profile {
 // issue's repository derives a state for the issue whose stage label is
 // label. Such a label is the model's state, not a claim: the in-progress
 // sweep must neither strip it nor treat the issue as claimed. The built-in
-// hive-default model never owns a label (it is the built-in derivation).
+// workflow names no model state, so it never owns a label.
 func (c *Client) modelOwnsStageLabel(issue Issue, label string) bool {
 	owner, name := c.splitRepo(issue.Repo)
 	p := c.stageWorkflowFor(owner, name)
-	if p == nil || p.Name == hiveDefaultWorkflowName {
+	if p == nil {
 		return false
 	}
 	if p.Stopped() != "" {
@@ -79,7 +79,3 @@ func (c *Client) modelOwnsStageLabel(issue Issue, label string) bool {
 	}
 	return d.Stage.Label() == label
 }
-
-// hiveDefaultWorkflowName is the built-in model's name
-// (workflowmodel.Default); binding it changes nothing about derivation.
-const hiveDefaultWorkflowName = "hive-default"

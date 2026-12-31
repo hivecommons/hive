@@ -68,6 +68,42 @@ func TestFlowRecordGap(t *testing.T) {
 	}
 }
 
+func TestFlowRecordAgesAcrossRestart(t *testing.T) {
+	dir := t.TempDir()
+	f := OpenFlowRecorder(dir)
+	a := recordItem("a", "Claimed", true)
+	a.Opened = recordStart.Add(-time.Hour)
+	held := recordItem("old", "Claimed", false)
+	held.Opened = recordStart.Add(-100 * time.Hour)
+	f.Observe([]FlowItem{held}, recordStart)
+	f.Observe([]FlowItem{held, a}, recordStart.Add(5*time.Minute))
+	a.Working = false
+	f.Observe([]FlowItem{held, a}, recordStart.Add(15*time.Minute))
+	a.Working = true
+	a.Stage = "PR in progress"
+	f.Observe([]FlowItem{held, a}, recordStart.Add(25*time.Minute))
+	// The first reading of the next hour sees the two parts of the same stop.
+	f = OpenFlowRecorder(dir)
+	unknown := recordItem("unknown", a.Stage, true)
+	f.Observe([]FlowItem{held, a, unknown}, recordStart.Add(50*time.Minute))
+	reads := recordKinds(OpenFlowRecorder(dir).Lines(recordStart), FlowLineRead)
+	if len(reads) != 3 || reads[0].Ages != nil || reads[2].Ages != nil {
+		t.Fatalf("readings: %+v", reads)
+	}
+	r := reads[1]
+	if r.Count != 2 || r.Ages == nil || len(r.Ages.Opened) != 1 || r.Ages.Opened[0] != 110*60 {
+		t.Fatalf("opening ages: %+v", r.Ages)
+	}
+	if len(r.Ages.Standing) != 2 || r.Ages.Standing[0].Seconds != 25*60 || r.Ages.Standing[0].Previous == nil || r.Ages.Standing[0].Previous.Seconds != 10*60 {
+		t.Fatalf("standing ages: %+v", r.Ages.Standing)
+	}
+	// The same samples read from disk and pending after a failed save count once.
+	f.pending = append(f.pending, r)
+	if got := recordKinds(f.Lines(recordStart), FlowLineRead); len(got) != 3 {
+		t.Errorf("repeated reading: %+v", got)
+	}
+}
+
 // One reading for each clock hour, a count for each combination that occurs.
 func TestFlowRecordReadings(t *testing.T) {
 	f := OpenFlowRecorder(t.TempDir())

@@ -18,6 +18,9 @@ func TestAdapterFacts(t *testing.T) {
 		{KindGitea, FactApprovalsByLabel, true},
 		{KindForgejo, FactApprovalsByRole, false},
 		{KindForgejo, FactApprovalsByLabel, true},
+		{KindGitHub, FactMergeBlockReason, true},
+		{KindGitLab, FactMergeBlockReason, false},
+		{KindGitea, FactRequiredChecks, false},
 		// The empty kind defaults to GitHub, the same default NewForge takes.
 		{Kind(""), FactApprovalsByRole, true},
 		// An unknown kind reports nothing.

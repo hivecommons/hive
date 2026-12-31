@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -90,12 +91,18 @@ const hiveNewsConfigPath = "/api/config/news"
 // hiveNewsSettingsBody is the body of hiveNewsConfigPath. Every field is a
 // pointer: a PUT changes only what it sends.
 type hiveNewsSettingsBody struct {
-	Enabled        *bool   `json:"enabled"`
-	PublishAt      *string `json:"publishAt"`
-	WindowH        *int    `json:"windowH"`
-	ShowHighlights *bool   `json:"showHighlights"`
-	ShowThemes     *bool   `json:"showThemes"`
-	ShowProjects   *bool   `json:"showProjects"`
+	Enabled                 *bool    `json:"enabled"`
+	PublishAt               *string  `json:"publishAt"`
+	WindowH                 *int     `json:"windowH"`
+	ShowHighlights          *bool    `json:"showHighlights"`
+	ShowThemes              *bool    `json:"showThemes"`
+	ShowProjects            *bool    `json:"showProjects"`
+	ImageModelEnabled       *bool    `json:"imageModelEnabled"`
+	ImageModel              *string  `json:"imageModel"`
+	ImageModelSpendLimitUSD *float64 `json:"imageModelSpendLimitUsd"`
+	ImageModelGateway       string   `json:"imageModelGateway,omitempty"`
+	ImageModelCostEach      float64  `json:"imageModelCostEach,omitempty"`
+	ImageModelEndpointReady bool     `json:"imageModelEndpointReady"`
 }
 
 // hiveNewsSettingsMu guards cfg.Dashboard.News: a save writes it while the
@@ -107,9 +114,16 @@ func hiveNewsSettingsView(cfg *config.Config) hiveNewsSettingsBody {
 	defer hiveNewsSettingsMu.RUnlock()
 	enabled, at, window, show := cfg.NewsEnabled(), cfg.NewsPublishAt(), int(cfg.NewsWindow()/time.Hour), cfg.NewsShownSections()
 	clock := fmt.Sprintf("%02d:%02d", int(at.Hours()), int(at.Minutes())%60)
+	imEnabled := cfg.NewsImageModelEnabled()
+	imModel := cfg.NewsImageModel()
+	imLimit := cfg.NewsImageModelSpendLimitUSD()
+	endpoint, _, gwName := cfg.NewsImageModelEndpoint()
 	return hiveNewsSettingsBody{
 		Enabled: &enabled, PublishAt: &clock, WindowH: &window,
 		ShowHighlights: &show.Highlights, ShowThemes: &show.Themes, ShowProjects: &show.Projects,
+		ImageModelEnabled: &imEnabled, ImageModel: &imModel, ImageModelSpendLimitUSD: &imLimit,
+		ImageModelGateway: gwName, ImageModelCostEach: cfg.NewsImageModelCostPerImageUSD(),
+		ImageModelEndpointReady: endpoint != "",
 	}
 }
 
@@ -123,11 +137,26 @@ func applyHiveNewsSettings(news *config.DashboardNewsConfig, body hiveNewsSettin
 	if body.WindowH != nil && (*body.WindowH < 1 || *body.WindowH > config.MaxNewsWindowH) {
 		return fmt.Errorf("an edition covers 1 to %d hours", config.MaxNewsWindowH)
 	}
+	if body.ImageModelSpendLimitUSD != nil {
+		v := *body.ImageModelSpendLimitUSD
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0.01 || v > 100 {
+			return errors.New("the image spending limit must be between $0.01 and $100")
+		}
+	}
 	if body.PublishAt != nil {
 		news.PublishAt = strings.TrimSpace(*body.PublishAt)
 	}
 	if body.WindowH != nil {
 		news.WindowH = *body.WindowH
+	}
+	if body.ImageModelEnabled != nil {
+		news.ImageModelEnabled = *body.ImageModelEnabled
+	}
+	if body.ImageModel != nil {
+		news.ImageModel = strings.TrimSpace(*body.ImageModel)
+	}
+	if body.ImageModelSpendLimitUSD != nil {
+		news.ImageModelSpendLimitUSD = *body.ImageModelSpendLimitUSD
 	}
 	for _, f := range []struct{ to, from **bool }{
 		{&news.Enabled, &body.Enabled}, {&news.ShowHighlights, &body.ShowHighlights},
@@ -195,7 +224,10 @@ func hiveNewsSettingsHandler(s *Server) http.HandlerFunc {
 				"enabled", strconv.FormatBool(*view.Enabled), "publish_at", *view.PublishAt, "window_h", strconv.Itoa(*view.WindowH),
 				"show_highlights", strconv.FormatBool(*view.ShowHighlights),
 				"show_themes", strconv.FormatBool(*view.ShowThemes),
-				"show_projects", strconv.FormatBool(*view.ShowProjects)), "")
+				"show_projects", strconv.FormatBool(*view.ShowProjects),
+				"image_model_enabled", strconv.FormatBool(*view.ImageModelEnabled),
+				"image_model", *view.ImageModel,
+				"image_model_spend_limit_usd", strconv.FormatFloat(*view.ImageModelSpendLimitUSD, 'f', 2, 64)), "")
 		}
 		jsonResponse(w, hiveNewsSettingsView(cfg))
 	}
@@ -492,6 +524,37 @@ func hiveNewsPublisher(s *Server) *hivenews.Publisher {
 			per, one, total := cfg.NewsImageLimits()
 			return hivenews.ImageLimits{PerEdition: per, MaxBytes: one, TotalBytes: total}
 		},
+		GenerateImage: hiveNewsImageGenerator(s),
+		ImageModelSettings: func() hivenews.ImageModelSettings {
+			var cfg *config.Config
+			if s != nil && s.deps != nil {
+				cfg = s.deps.Config
+			}
+			hiveNewsSettingsMu.RLock()
+			defer hiveNewsSettingsMu.RUnlock()
+			return hivenews.ImageModelSettings{
+				Enabled:       cfg.NewsImageModelEnabled(),
+				Model:         cfg.NewsImageModel(),
+				SpendLimitUSD: cfg.NewsImageModelSpendLimitUSD(),
+				CostPerImage:  cfg.NewsImageModelCostPerImageUSD(),
+			}
+		},
+	}
+}
+
+func hiveNewsImageGenerator(s *Server) hivenews.ImageGenerator {
+	return func(ctx context.Context, model, prompt string) ([]byte, float64, error) {
+		if s == nil || s.deps == nil || s.deps.Config == nil {
+			return nil, 0, errors.New("config unavailable")
+		}
+		hiveNewsSettingsMu.RLock()
+		endpoint, apiKey, _ := s.deps.Config.NewsImageModelEndpoint()
+		costEach := s.deps.Config.NewsImageModelCostPerImageUSD()
+		hiveNewsSettingsMu.RUnlock()
+		if endpoint == "" {
+			return nil, 0, errors.New("no model gateway or LiteLLM endpoint is configured for image generation")
+		}
+		return hivenews.GenerateOpenAIImage(ctx, http.DefaultClient, endpoint, apiKey, model, prompt, costEach)
 	}
 }
 

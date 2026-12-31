@@ -187,6 +187,14 @@ decide":
 - something only a person can physically do: a secret, a certificate, a real
   call, a submission to an outside service that forbids automation.
 
+Two of these waits hold a pull request that would otherwise read as moving. They
+are also on the list of what waits on a person, with no button to approve:
+
+- the merge gate holds it on a failed or cancelled run of an optional workflow
+  (`ci-failed-run:`, [#29193](https://github.com/hivecommons/hive/issues/29193));
+- a security flag keeps the hive from updating or taking over a fork
+  ([#29176](https://github.com/hivecommons/hive/issues/29176)).
+
 "I will do it" in the dialog of such a step puts the item in this state too:
 the row reads "Waiting for you: you said you will do this" until another
 decision, a new head or a new stage.

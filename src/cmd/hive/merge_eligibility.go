@@ -586,42 +586,17 @@ var mergeEligiblePath = scheduler.MergeEligiblePath
 // "manual" (agents open no PRs) and L6 is "auto-merge on green CI, no hold
 // label", so both fall outside this range. Used by the F6 hold-label decider.
 const (
-	acmmHoldGatedMinLevel = 3
-	acmmHoldGatedMaxLevel = 5
+	acmmHoldGatedMinLevel = config.HoldGatedMinACMMLevel
+	acmmHoldGatedMaxLevel = config.HoldGatedMaxACMMLevel
 )
 
 // shouldHoldAgentPR decides whether a freshly opened agent PR must carry the
-// ready-for-review gate label. The general ACMM hold gate applies to every role at L3-L5.
-// Outreach adds one level-independent reason: a PR that targets a repository
-// OTHER than the ones the outreach agent is working on behalf of (ownsRepo
-// false) is public speech into somebody else's project and stays
-// human-reviewed even at L6. An outreach PR into the agent's own repo —
-// README, ADOPTERS.md, docs, keyword tweaks in a hive-managed repo — is an
-// ordinary hive PR and flows through normal review and auto-merge (operator
-// decision, 2026-10-16). A nil ownsRepo fails closed to "cross-repo", so a
-// wiring mistake can only hold too much, never too little.
-//
-// The red-team lane (hivecommons/hive#17420) adds a second level-independent
-// reason: its PRs change the ioscan red-team corpus and the published block
-// rate, and the lane's whole output is adversarial text. Its policy promises
-// "hold at every ACMM level, including L6"; alwaysHold is the server-side
-// enforcement of that promise, keyed on the authenticated agent's role/base
-// name from config, so a prompt that forgets the label cannot open an
-// auto-merge path. A nil alwaysHold simply adds no reason.
+// ready-for-review gate label. The decision and its level-independent reasons
+// (outreach into a repository the lane does not manage, the red-team lane's
+// hold at every level) live in config.ShouldHoldAgentPR, next to the
+// predicates they take; this wrapper keeps the call sites' shape.
 func shouldHoldAgentPR(agentName, repo string, level int, ownsRepo func(agent, repo string) bool, alwaysHold func(agent string) bool) bool {
-	if alwaysHold != nil && alwaysHold(agentName) {
-		return true
-	}
-	if isOutreachAgent(agentName) {
-		if ownsRepo == nil || !ownsRepo(agentName, repo) {
-			return true
-		}
-	}
-	return level >= acmmHoldGatedMinLevel && level <= acmmHoldGatedMaxLevel
-}
-
-func isOutreachAgent(agentName string) bool {
-	return strings.EqualFold(strings.TrimSpace(agentName), "outreach")
+	return config.ShouldHoldAgentPR(agentName, repo, level, ownsRepo, alwaysHold)
 }
 
 // mergeableJSONUnknown is the explicit wire value for "mergeability was never
@@ -862,45 +837,6 @@ func relayRefusalReason(refusal string) (string, bool) {
 // ciReportingStallFor reads the CI evaluation's recorded stall; a test
 // replaces it.
 var ciReportingStallFor = github.CIReportingStallFor
-
-// relayRefusalCIReportingStall is the structured stall behind a relay
-// refusal whose lane reason is the hive's own ci-reporting-stalled reason
-// (anchored at the start of the lane reason relayRefusalReason splits
-// off the refusal), read from the observation the CI evaluation recorded for this
-// PR's exact head (github.CIReportingStallFor). The reason text is only the
-// trigger, never the data: a lane reason such as "check-failing:<name>"
-// carries a contributor-chosen check name and is not the stall. Display only
-// (MergeVerdict.CIReportingStall).
-func relayRefusalCIReportingStall(refusal, fullRepo string, pr github.PullRequest) *github.CIReportingObservation {
-	if strings.TrimSpace(pr.HeadSHA) == "" {
-		return nil
-	}
-	reason, ok := relayRefusalReason(refusal)
-	if !ok || !strings.HasPrefix(reason, github.CIReportingStalledPrefix) {
-		return nil
-	}
-	observation, ok := ciReportingStallFor(fullRepo, pr.Number, pr.HeadSHA)
-	if !ok || observation.State != "stalled" || !strings.EqualFold(observation.HeadSHA, pr.HeadSHA) {
-		return nil
-	}
-	return &observation
-}
-
-// eligibleCIReportingStall is the recorded stall behind an eligible verdict
-// whose CI still reads pending: the hive's own PRs take at most a
-// current-base relay refusal, never a CI-reporting one, so
-// relayRefusalCIReportingStall never sees theirs, and the merge step waits on
-// the check all the same. Display only (MergeVerdict.CIReportingStall).
-func eligibleCIReportingStall(fullRepo string, pr github.PullRequest) *github.CIReportingObservation {
-	if pr.CIStatus != "pending" || strings.TrimSpace(pr.HeadSHA) == "" {
-		return nil
-	}
-	observation, ok := ciReportingStallFor(fullRepo, pr.Number, pr.HeadSHA)
-	if !ok || observation.State != "stalled" || !strings.EqualFold(observation.HeadSHA, pr.HeadSHA) {
-		return nil
-	}
-	return &observation
-}
 
 // relayRefusalNoLaneMerges reports a relay refusal no Hive lane will ever
 // clear on its own: one that needs a maintainer (relayRefusalNeedsMaintainer),
@@ -2011,7 +1947,12 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 				}
 			}
 		}
-		if verdict.State == github.MergeVerdictEligible {
+		// Not only an eligible verdict: any non-conflict verdict whose CI
+		// reads pending — including a CI-pending verdict with no required
+		// checks declared, or a relay refusal such as "behind" whose own
+		// reason is not ci-reporting-stalled — waits on the stalled check
+		// all the same (hivecommons/hive#29015).
+		if verdict.CIReportingStall == nil && bucket != mergeBucketConflict {
 			verdict.CIReportingStall = eligibleCIReportingStall(fullRepo, pr)
 		}
 		verdict = handMergeVerdict(verdict, prGates.repoAutoMergeOff)

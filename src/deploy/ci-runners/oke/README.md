@@ -39,6 +39,31 @@ split expression, one family at a time. `v2-tests.yml`, `v2-ci.yml`,
 `dashboard-mobile-shots.yml` are converted;
 lines naming `HIVE_ARM64_RUNNER` (the arm64 QEMU lane) are skipped and stay on LKE.
 
+## Coverage runner set
+
+`hive-runners-oke-coverage` serves only the `coverage` job of
+`coverage-hourly.yml`, which outgrew the 16 GiB runner limit (#28509). It is the
+same pod on the same nodes with a larger runner container, and it scales to zero.
+It takes no slots from `hive-runners-oke`. The base values file is shared, so
+rerun this after an image bump:
+
+```sh
+helm --kube-context hive-oke upgrade --install hive-runners-oke-coverage -n arc-hive \
+  oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set --version 0.14.2 \
+  -f src/deploy/ci-runners/oke/hive-runners-oke-values.yaml \
+  --set runnerScaleSetName=hive-runners-oke-coverage --set minRunners=0 --set maxRunners=20 \
+  --set template.metadata.labels.hive-ci-role=coverage \
+  --set 'template.spec.topologySpreadConstraints[0].labelSelector.matchLabels.hive-ci-role=coverage' \
+  --set 'template.spec.containers[0].resources.requests.memory=20Gi' \
+  --set 'template.spec.containers[0].resources.limits.memory=32Gi' \
+  --set-string 'template.spec.containers[0].resources.requests.cpu=4' \
+  --set-string 'template.spec.containers[0].resources.limits.cpu=12'
+```
+
+The job uses it while `HIVE_COVERAGE_RUNNER_LABELS` is
+`["hive-runners-oke-coverage"]`. To remove the set, delete that variable, let its
+jobs finish, then `helm uninstall` it.
+
 ## Node setup
 
 `cloud-init.sh` grows the root filesystem before the kubelet starts. Without it

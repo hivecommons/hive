@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/escalation"
 	"github.com/hivecommons/hive/pkg/github"
 )
@@ -113,5 +114,47 @@ func TestNonRequiredFailureIsNotRedForOtherCallers(t *testing.T) {
 	}
 	if dependencyBotRedCI(advisoryRedPR("abc")) {
 		t.Error("dependencyBotRedCI handed off a PR red only on an advisory check")
+	}
+}
+
+// hivecommons/hive#29147: Danathar/dakota-kde#59. An optional check failed on a
+// network timeout, two agents triaged it as transient, and the merge gate held
+// on it for seven hours. The hive re-runs the failed jobs once per head; an
+// optional failure still draws no fix kick and no escalation.
+func TestRerunTransientTriagedPRs_OptionalCheck(t *testing.T) {
+	run := func(t *testing.T, cfg *config.Config, pr github.PullRequest) (*escalation.Store, *fakeTransientRerunner) {
+		t.Helper()
+		store, clock := newTestEscalationStore(t)
+		actionable := actionableWith(pr)
+		rerunner := &fakeTransientRerunner{out: github.TransientCIRerunOutcome{Settled: true, RunIDs: []int64{42}}}
+		kicker := &fakeKicker{}
+		for range 3 {
+			recordRedStaleness(cfg, actionable)
+			rerunTransientTriagedPRs(context.Background(), cfg, rerunner, actionable, map[string]bool{}, nil, discardLogger())
+			*clock = clock.Add(escalation.RedPRStaleAfter + time.Minute)
+			reapStuckRedPRs(cfg, actionable, map[string]bool{}, kicker, nil, discardLogger())
+		}
+		if len(kicker.kicks) != 0 {
+			t.Errorf("an optional failure drew %d fix kicks, want 0", len(kicker.kicks))
+		}
+		return store, rerunner
+	}
+	triaged := advisoryRedPR("abc")
+	triaged.TransientCITriaged = true
+
+	store, rerunner := run(t, escalationTestConfig(), triaged)
+	if len(rerunner.calls) != 1 {
+		t.Errorf("re-runs of a triaged optional failure = %d, want one per head", len(rerunner.calls))
+	}
+	if store.StaleRed("acme/widgets", 7, "abc") {
+		t.Error("an optional failure started the red staleness clock")
+	}
+	if _, rerunner = run(t, escalationTestConfig(), advisoryRedPR("abc")); len(rerunner.calls) != 0 {
+		t.Error("re-ran an optional failure nobody triaged")
+	}
+	off, cfg := false, escalationTestConfig()
+	cfg.AutoMerge.CIAwareness.BlockOnFailedRuns = &off
+	if _, rerunner = run(t, cfg, triaged); len(rerunner.calls) != 0 {
+		t.Error("re-ran an optional failure the merge gate does not hold on")
 	}
 }

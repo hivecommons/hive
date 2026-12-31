@@ -112,6 +112,22 @@ neither variable and still gets `ubuntu-latest`.
 `src/deploy/test_runner_labels_portable.sh` fails when a job of these workflows
 bypasses the split. The arm64 lane is exempt.
 
+## The coverage job has its own runner set
+
+The `coverage` job of `coverage-hourly.yml` runs the whole race-enabled suite in
+one pass, and the dashboard package alone uses over 14 GiB. The shared runner
+sets stop a job at 16 GiB, so GitHub reported "the self-hosted runner lost
+communication with the server" (#28509). `HIVE_COVERAGE_RUNNER_LABELS` sends
+this one job to a runner set with a 32 GiB limit:
+
+```sh
+gh variable set HIVE_COVERAGE_RUNNER_LABELS --repo hivecommons/hive --body '["hive-runners-oke-coverage"]'
+```
+
+Set it only while that runner set is online, or the job queues forever. Delete
+the variable to go back to the shared pools. See
+`src/deploy/ci-runners/oke/README.md` for the runner set itself.
+
 ## Light jobs do not wait behind heavy ones
 
 Gates such as `native-queue-policy`, `changelog-fragment-guard` and

@@ -50,7 +50,7 @@ behavior. [Maintenance limitations](#keeping-this-reference-current) still apply
 | `HIVE_MODE` | No | spoke/dashboard mode | Set to `hub` to run the hub server instead of the spoke dashboard. |
 | `HIVE_HUB_PORT` | No | `3001` | Hub listen port when `HIVE_MODE=hub`. |
 | `HIVE_RELAY_IMAGE` | No | set by the release workflow; unset in images built elsewhere | The small `hive-relays` image (`repo@sha256:` reference) the hive image was built with; read in `src/crux/kubejob/relays.go` for the `hive-relays` init container of Kubernetes sandbox Jobs ([#22883](https://github.com/hivecommons/hive/issues/22883)). Used only when `sandbox.job.relay_image` is unset and the reference's repository is the running hive image's plus `-relays`; otherwise the hive image itself supplies the relays. See [sandbox-isolation.md](sandbox-isolation.md). |
-| `HIVE_TRACKER_CHECK_STUCK_AFTER` | No | `2h` | Go duration a required check may stay queued or in progress before the activity monitor calls it **stuck** instead of running (`ci_activity.checks_stuck`, the `CI stuck · …` caption and the *waiting on required checks stuck* blocker). Read on every tracker build; an unparsable or non-positive value falls back to the default. |
+| `HIVE_TRACKER_CHECK_STUCK_AFTER` | No | `2h` | Go duration a required check may stay queued or in progress before the activity monitor calls it **stuck** instead of running (`ci_activity.checks_stuck`, the `CI stuck · …` caption and the *waiting on required checks stuck* blocker); a check of a confirmed CI reporting stall is stuck at once, with no duration ([#29015](https://github.com/hivecommons/hive/issues/29015)). Read on every tracker build; an unparsable or non-positive value falls back to the default. |
 | `HIVE_SINGLETON_LOCK` | No | `/var/run/hive-metrics/hive.singleton.lock` when available, otherwise OS temp dir | Overrides the process singleton lock path. Set exactly `off` only for local development where duplicate processes are intentional. |
 | `HIVE_GITHUB_TOKEN` | Required unless GitHub App auth is configured | none | Main PAT fallback for `github.token`; also used by fleet/stat fallback paths and some deployment manifests. Missing PAT scopes surface as request-time 403s — see [Required PAT scopes](github-app-setup.md#personal-access-token-pat-scopes). |
 | `GH_APP_KEY_FILE` | No | configured `github.key_file`, then `/data/gh-app-key.pem` or `/secrets/gh-app-key.pem` in provisioned paths | GitHub App private-key file fallback. |
@@ -477,8 +477,10 @@ push broker's sign-off rules to them
 ([#19297](https://github.com/hivecommons/hive/issues/19297)): a commit the lane
 authored and committed must carry the lane's `Signed-off-by`, and a lane
 sign-off on a commit someone else authored or committed is refused. It fails
-closed, so a push whose body is over 64 MiB, whose pack cannot be parsed, or
-that holds a commit object over 1 MiB is refused as well. Every refusal carries
+closed, so a push whose body is over 64 MiB, whose pack cannot be parsed, that
+holds a commit object over 1 MiB or any object over 256 MiB, or whose pack
+inflates past 2 GiB while being checked is refused as well
+([#29220](https://github.com/hivecommons/hive/issues/29220)). Every refusal carries
 the reason code `push_signoff` (see
 [github-cli-compact.md](github-cli-compact.md)). This is a best-effort guard,
 not the enforcement point: commits made through the REST or GraphQL APIs are

@@ -49,7 +49,7 @@ type goldenPerspective struct {
 func TestHiveDefaultGolden(t *testing.T) {
 	p := hivedefault.Profile()
 	def := goldenDefinition{
-		Model: hivedefault.Generate(),
+		Model: hivedefault.Model(),
 		Resolved: goldenResolved{
 			Hash: p.Hash, ColumnOf: p.ColumnOf, StateOfNumber: p.StateOfNumber,
 			Terminal: p.Terminal, Replies: p.Replies, Dispatch: p.Dispatch,
