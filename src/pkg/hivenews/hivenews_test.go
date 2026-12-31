@@ -88,6 +88,19 @@ func TestBuildTellsEveryItemOnce(t *testing.T) {
 	}
 }
 
+// A forge may number issues and pull requests apart, so the same number in
+// one repository names two items and both are told.
+func TestBuildKeepsAnIssueAndAChangeWithTheSameNumber(t *testing.T) {
+	e := Build(Input{Date: "2026-12-30", Start: start, End: end, Now: end, Repos: []Repo{{Name: "acme/app"}},
+		Items: []Item{
+			{Repo: "acme/app", Number: 7, Title: "🐛 Fix the footer", State: StateMerged, At: start},
+			{Repo: "acme/app", Number: 7, Title: "Login page is blank", State: StateReported, At: start},
+		}})
+	if e.GeneratedFrom != 2 || e.Counts != (Counts{Merged: 1, Reported: 1}) {
+		t.Fatalf("edition = %d items, counts %+v, want both items", e.GeneratedFrom, e.Counts)
+	}
+}
+
 func TestBuildIsDeterministic(t *testing.T) {
 	want := Build(sample())
 	for range 20 {
@@ -364,9 +377,10 @@ func TestPublisherPublishesWhenDueOnce(t *testing.T) {
 		t.Fatalf("published %v before the hive knew its work", got)
 	}
 	ready = true
-	// 06:05 is inside the settling time, so the 30th is not due yet.
+	// 06:05 is inside the settling time, so the 30th is not due yet: the
+	// 29th is published with the catchUpDays days before it.
 	got := p.PublishDue(ctx)
-	if len(got) != catchUpDays || got[0] != "2026-12-29" || slices.Contains(got, "2026-12-30") {
+	if len(got) != catchUpDays+1 || got[0] != "2026-12-29" || slices.Contains(got, "2026-12-30") {
 		t.Fatalf("published %v", got)
 	}
 	now = now.Add(10 * time.Minute)

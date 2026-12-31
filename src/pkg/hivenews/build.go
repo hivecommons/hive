@@ -126,7 +126,15 @@ func prepare(in []Item, private map[string]bool) []buildItem {
 	var out []buildItem
 	for _, it := range sorted {
 		it.Repo = strings.TrimSpace(it.Repo)
-		key := strings.ToLower(it.Repo) + "#" + strconv.Itoa(it.Number)
+		// The key carries the item's kind, not its state: a pull request
+		// listed as both open and merged is still one item, while a forge
+		// that numbers issues and pull requests apart (GitLab's iids) keeps
+		// both when they share a number.
+		kind := "pr"
+		if it.State == StateReported {
+			kind = "issue"
+		}
+		key := kind + "#" + strings.ToLower(it.Repo) + "#" + strconv.Itoa(it.Number)
 		if _, known := rank[it.State]; !known || it.Repo == "" || it.Number <= 0 || seen[key] {
 			continue
 		}

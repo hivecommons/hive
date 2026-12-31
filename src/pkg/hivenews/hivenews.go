@@ -155,7 +155,7 @@ type Summary struct {
 	Late     bool   `json:"late,omitempty"`
 }
 
-// Summary is the edition's line in the archive.
+// Summary folds the edition into the one line the archive lists it under.
 func (e Edition) Summary() Summary {
 	return Summary{Date: e.Date, Headline: e.Headline, Counts: e.Counts, Late: e.Late}
 }

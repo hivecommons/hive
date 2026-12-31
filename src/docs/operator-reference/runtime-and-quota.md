@@ -1143,7 +1143,7 @@ dashboard:
     flow_sustained_h: 3            # hours in a row issues opened must outrun merges before Produced is marked (max 24)
   news:                            # the Hive News section and its daily edition (#28901)
     enabled: true                  # false hides the section and makes no new editions; the stored ones are kept
-    publish_at: "06:00"            # time of day an edition is made, HH:MM in the hive's time zone (TZ, UTC when unset)
+    publish_at: "06:00"            # time of day an edition is made, HH:MM in the hive's time zone (the TZ variable, or the host's local zone when TZ is unset)
     window_h: 24                   # hours an edition looks back (1 to 168)
   work_flow:
     windows_h: [24, 168, 720]      # windows Throughput's "Where the work went" chart offers, in hours (1 to 4320, at most 6); it opens on the first

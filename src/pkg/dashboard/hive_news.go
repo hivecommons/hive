@@ -89,9 +89,13 @@ func registerHiveNewsRoutes(s *Server) {
 }
 
 // startHiveNews publishes the daily edition until ctx ends. Without a data
-// volume there is nowhere to keep one, so nothing is started.
+// volume there is nowhere to keep one, so nothing is started and the operator
+// is told once, rather than the page waiting for an edition that never comes.
 func startHiveNews(ctx context.Context, s *Server) {
 	if _, err := os.Stat(filepath.Dir(hiveNewsDir)); err != nil {
+		if hiveNewsSettings(s).Enabled {
+			s.logger.Warn("hive news: no data volume, so no edition is published", "dir", hiveNewsDir, "error", err)
+		}
 		return
 	}
 	go hiveNewsPublisher(s).Run(ctx)
@@ -142,7 +146,11 @@ func collectHiveNews(ctx context.Context, s *Server, start, end time.Time, withO
 	if !withOpen {
 		return out, true
 	}
-	body, _, _, _ := s.stageTrackerPayloadFrom(ctx, status, time.Now().UTC(), false, true)
+	// The collect is not latency-bound and an edition can never be corrected,
+	// so it waits for a fresh tracker body instead of taking a stale one: an
+	// item recorded after the last completed build would otherwise be left
+	// out of every edition, this day's included.
+	body, _, _, _ := s.stageTrackerPayloadFrom(ctx, status, time.Now().UTC(), false, false)
 	var tracker struct {
 		Items []StageTrackerItem `json:"items"`
 	}

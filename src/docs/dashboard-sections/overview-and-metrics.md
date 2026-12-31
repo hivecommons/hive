@@ -476,7 +476,7 @@ A daily newspaper about your projects: what was finished, what is being worked o
 
 - **The top** says how much was finished, of what kind, and in how many projects.
 - **The lead story and the highlights** are the biggest things that happened. One busy project cannot fill them.
-- **A section for each kind of work**: safety, new features, problems and fixes, guides and docs, tests and checks, upkeep, new versions.
+- **A section for each kind of work**: changes you may need to act on, safety, new features, problems and fixes, guides and docs, tests and checks, upkeep, new versions, other work.
 - **Project by project** lists every project with its stories, and names the projects without news.
 - **Past editions** opens any earlier day by year, month and day.
 

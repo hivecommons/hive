@@ -94,7 +94,10 @@ func (p *Publisher) PublishDue(ctx context.Context) []string {
 	now := p.Now()
 	due := lastDue(now.Add(-settleDelay), set)
 	var published []string
-	for back := range catchUpDays {
+	// back 0 is the due day's own edition, missed with the rest when the
+	// hive was off through its hour, so the range reaches catchUpDays days
+	// before it: a pause of that many full days is made up whole.
+	for back := range catchUpDays + 1 {
 		if ctx.Err() != nil {
 			break
 		}
