@@ -940,6 +940,11 @@ func runEvalCycle(
 		logger.Info("eval cycle abandoned after merge-eligible pass: context done", "error", ctx.Err())
 		return
 	}
+	// Before the verdicts are published: a stall the hive re-runs itself asks
+	// nobody (hivecommons/hive#29015).
+	if ghClient != nil {
+		rerunStalledChecks(ctx, cfg, ghClient, actionable, mergeVerdicts, escalatedPRs, logger)
+	}
 	// Kept for the snapshots refreshDashboard rebuilds between eval cycles
 	// (config reload, dashboard mutations, rescan), so a hand-merge PR's
 	// your-turn marker does not vanish until the next cycle (#12378).

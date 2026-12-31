@@ -77,6 +77,8 @@ type StageTrackerActivity struct {
 	// (hivecommons/hive#18769). StuckSince is when the oldest one started.
 	ChecksStuck []string   `json:"checks_stuck,omitempty"`
 	StuckSince  *time.Time `json:"stuck_since,omitempty"`
+	// stallRerun: the hive is re-running the job of a confirmed stall.
+	stallRerun bool
 	// Perspective counts on the current head for the Review track: Total is
 	// the swarm's expected set for this PR (configured perspectives plus any
 	// extra one dispatched or reported for the head), Done the ones with a

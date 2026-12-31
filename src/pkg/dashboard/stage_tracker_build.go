@@ -707,6 +707,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		activityPR.CIActivity = github.HeadCIActivity(activityPR.Repo, pr.HeadSHA, pr.CIActivity)
 		s.stageTrackerRelistStaleCI(activityPR, now)
 		it.CIActivity = stageTrackerCIActivity(activityPR, now)
+		stageTrackerMarkStalledCheck(it.CIActivity, verdict)
 		if it.CIActivity != nil {
 			allowed := s.deps != nil && s.deps.GHClient.HeldRunsAllowed(activityPR.Repo, pr.Number, pr.HeadSHA)
 			it.CIActivity.HeldRuns = stageTrackerHeldRunsOf(activityPR, it.authorTrusted, allowed)

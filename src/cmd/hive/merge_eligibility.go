@@ -875,8 +875,8 @@ func relayRefusalCIReportingStall(refusal, fullRepo string, pr github.PullReques
 	return &observation
 }
 
-// eligibleCIReportingStall is the recorded stall behind an eligible verdict
-// whose CI still reads pending: the hive's own PRs take at most a
+// eligibleCIReportingStall is the recorded stall behind a verdict whose CI
+// still reads pending: the hive's own PRs take at most a
 // current-base relay refusal, never a CI-reporting one, so
 // relayRefusalCIReportingStall never sees theirs, and the merge step waits on
 // the check all the same. Display only (MergeVerdict.CIReportingStall).
@@ -2250,7 +2250,10 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 				}
 			}
 		}
-		if verdict.State == github.MergeVerdictEligible {
+		// Not only an eligible verdict: a head GitHub calls blocked, with no
+		// required checks declared, reads "CI pending" and waits on the
+		// stalled check all the same (hivecommons/hive#29015).
+		if verdict.CIReportingStall == nil && bucket != mergeBucketConflict {
 			verdict.CIReportingStall = eligibleCIReportingStall(fullRepo, pr)
 		}
 		verdict = handMergeVerdict(verdict, prGates.repoAutoMergeOff)

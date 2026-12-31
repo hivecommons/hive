@@ -496,6 +496,10 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	default:
 		f.CI = askpolicy.CIUnknown
 	}
+	if f.CI == askpolicy.CIPending && stageTrackerAllChecksStuck(ci) {
+		f.StuckCheck = strings.Join(ci.ChecksStuck, ", ")
+		f.StuckCheckRerun = ci.stallRerun
+	}
 	f.ReviewFinished = review.State == reviewStateApproved || review.State == reviewStateHumanDecision
 	f.RequestedChangesChecked = it.RequestedChanges.Settled()
 	stageTrackerSetChangeRequests(it, review, &f)
