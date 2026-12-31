@@ -57,7 +57,7 @@ func registered(t *testing.T) map[string]*workflowmodel.Model {
 		}
 		out[key] = m
 	}
-	add(hivedefault.Generate())
+	add(hivedefault.Model())
 	entries, errs := curated.Load()
 	if len(errs) > 0 {
 		t.Fatal(errs)

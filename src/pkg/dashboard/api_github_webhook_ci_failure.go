@@ -76,7 +76,7 @@ func (s *Server) reactToCIFailure(res github.WebhookEventResult) []ciFailureReac
 	var out []ciFailureReaction
 	for _, pr := range f.PRs {
 		sig := github.CIFailureSignal{
-			Repo: repo, Number: pr.Number, HeadSHA: f.HeadSHA, Check: f.Check,
+			Repo: repo, Number: pr.Number, HeadSHA: f.HeadSHA, HeadRef: pr.HeadRef, Check: f.Check,
 			Conclusion: f.Conclusion, DetailsURL: f.DetailsURL, Title: pr.Title,
 			Author: pr.Author, HiveAuthored: pr.HiveAuthored, At: now,
 		}

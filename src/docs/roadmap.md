@@ -61,6 +61,7 @@ linked issue.
 | v7 Hive for teams | RFC held for discussion | Shared, persistent sessions across every surface; org, project, and repo policy; multi-forge solutions; budgets and audit for more than one human at once. | [#17091](https://github.com/hivecommons/hive/issues/17091) |
 | v7 containment guardrails | Declined for now (RFC closed 2026-10-17); reopen conditions below | Deterministic, auditable limits on what an agent may touch, spend, and reach, enforced outside the model. | [#12815](https://github.com/hivecommons/hive/issues/12815), [#26094](https://github.com/hivecommons/hive/issues/26094) |
 | Control-arm evidence experiment | Dormant (recorded 2026-12-29, #28157); reopen conditions below | Prospective on/off comparison of review-gated and ungated PR outcomes. | [#13532](https://github.com/hivecommons/hive/issues/13532), [#28157](https://github.com/hivecommons/hive/issues/28157), [evidence reporting](evidence.md#rollout-status) |
+| CNCF maturity (Incubation) | Undecided — revisit triggers and gap checklist recorded 2026-12-31 | Know where the CNCF Sandbox status leads: applying for Incubation is neither committed nor ruled out; the question is re-checked on adoption milestones (a third Production adopter, a hosted adopter converting to a self-hosted production fleet) and at least every six months (next due by 2027-06-30), against a gap checklist over CNCF's Incubation application template. | [CNCF maturity](../../ROADMAP.md#cncf-maturity), [#29173](https://github.com/hivecommons/hive/issues/29173) |
 
 <a id="control-arm-disposition"></a>
 

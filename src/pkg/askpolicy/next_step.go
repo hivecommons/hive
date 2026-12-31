@@ -219,6 +219,9 @@ const (
 	whyBaseRed        = "its base branch is red"
 	whySharedCI       = "waiting for the CI fix: the same check fails on several pull requests: "
 	whyCIRunning      = "CI is running"
+	whyCIStuck        = "a check is stuck, not running: "
+	whyCIStuckRerun   = "; the hive re-runs its job"
+	whyCIStuckWait    = "; only a re-run of it finishes it"
 	whyCIChecking     = "the hive is checking CI on this head"
 	whyChangesHive    = "the review asked for changes"
 	whyChangesPerson  = "a maintainer asked for changes"
@@ -301,6 +304,12 @@ func (s Settings) obstacleOfPR(f Facts) obstacle {
 		return obstacle{why: whyBehind, steps: with(StepRebase)}
 	case f.WorkflowRunHeld && !f.WorkflowRunNeedsApproval:
 		return obstacle{why: whyRunHeld, steps: []StepKind{StepWait}}
+	case f.CI == CIPending && strings.TrimSpace(f.StuckCheck) != "":
+		why := whyCIStuck + strings.TrimSpace(f.StuckCheck)
+		if f.StuckCheckRerun {
+			return obstacle{why: why + whyCIStuckRerun, steps: []StepKind{StepRerunCI}}
+		}
+		return obstacle{why: why + whyCIStuckWait, steps: []StepKind{StepWait}}
 	case f.CI == CIPending:
 		// Checks are running on the head: it is moving, whatever else is
 		// owed on it, and it is never stuck while they run.

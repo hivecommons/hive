@@ -3,6 +3,7 @@ package dashboard
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 )
@@ -94,10 +95,14 @@ func (st *roleTurnStore) noteDetail(role, turnID string, d roleTurnDetail) {
 }
 
 // noteLaneTurnIssues records the issues a cadence-lane worker names as it
-// releases its turn. Call it before the release closes the turn.
+// releases its turn. Call it before the release closes the turn. The same
+// refs are the producer rotation flag's evidence for a produce lane
+// (hivecommons/hive#28769): every owner/repo they name is a repository a
+// producer turn visited.
 func (s *Server) noteLaneTurnIssues(role string, refs []string) {
 	if rec, ok := s.roleTurns().get(role); ok && rec.Transport == roleTurnTransportLane {
 		s.roleTurns().noteDetail(role, rec.TurnID, roleTurnDetail{Issues: refs})
+		s.noteProducerVisits(role, rec.By, rec.TurnID, roleTurnDetail{Issues: refs}, time.Now().UTC())
 	}
 }
 
