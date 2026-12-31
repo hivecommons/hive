@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 type hardSuppressFixture struct {
@@ -413,6 +415,61 @@ func TestReconcileHiveHardSuppress(t *testing.T) {
 			}
 			if len(posted) != tc.wantLifted {
 				t.Errorf("notes posted = %d, want %d", len(posted), tc.wantLifted)
+			}
+		})
+	}
+}
+
+// A relay's `blocked` whose marker names the issue's own parent lifts once a
+// part of that parent merges (hardSuppressLiftReason settles every named
+// blocker through blockedOnRefState, as the blocked sweep does), and the lift
+// records the part's merge time as the block's answer: the parent is still
+// open, so noteBlockersClosed cannot read a closing time for it
+// (hivecommons/hive#29166).
+func TestHardSuppressLiftRecordsTheParentsPartMerge(t *testing.T) {
+	const after = "2026-10-15T01:00:00Z"
+	for _, tc := range []struct {
+		name   string
+		part   string // the part pull request on the parent's timeline
+		lifted int
+	}{
+		{name: "a part of the parent merged", part: parentPartEventIn("testorg/console", "Refs o/r#4", after), lifted: 1},
+		{name: "the parent's part is still open", part: parentPartEventIn("testorg/console", "Refs o/r#4", "")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const child = 29166
+			fx := hardSuppressFixture{
+				number: child, label: "blocked",
+				comments: []wireComment{{Body: blockedOnIssueMarker("o/r", 4)}},
+				events:   []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "blocked")},
+				// blockedLabelApplied reads the child's timeline for the
+				// `blocked` event; the part lives on the parent's.
+				timeline: []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "blocked")},
+				targets: map[string]string{
+					// The child is a native sub-issue of o/r#4, its blocker.
+					fmt.Sprintf("/repos/testorg/console/issues/%d", child): `{"number":29166,"state":"open","parent_issue_url":"https://api.github.com/repos/o/r/issues/4"}`,
+					// The parent, still open: only its part has merged.
+					"/repos/o/r/issues/4":          `{"number":4,"state":"open"}`,
+					"/repos/o/r/issues/4/timeline": tc.part,
+				},
+			}
+			res, removed, _ := runHardSuppressFixture(t, testHiveAppBotLogin, fx)
+			wantRemoved := []string{}
+			if tc.lifted == 1 {
+				wantRemoved = []string{"blocked"}
+			}
+			if res.Lifted != tc.lifted || fmt.Sprint(removed) != fmt.Sprint(wantRemoved) {
+				t.Fatalf("lifted = %d, removed = %v, result = %+v; want %d lifted", res.Lifted, removed, res, tc.lifted)
+			}
+			if tc.lifted != 1 {
+				return
+			}
+			mergedAt, err := time.Parse(time.RFC3339, after)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rec, ok := stagelabels.Shared().Get(stagelabels.Key("testorg/console", child)); !ok || !rec.BlockerClosedAt.Equal(mergedAt) {
+				t.Errorf("blocker closed at = %v, ok = %v; want the part's merge time %v", rec.BlockerClosedAt, ok, mergedAt)
 			}
 		})
 	}

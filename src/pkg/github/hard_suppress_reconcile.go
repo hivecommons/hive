@@ -221,9 +221,16 @@ func (c *Client) hardSuppressLiftReason(ctx context.Context, owner, repo string,
 				return "", nil
 			}
 			for _, ref := range refs {
-				_, holds, _, err := c.blockedOnRefState(ctx, t, ref)
+				_, holds, _, answered, err := c.blockedOnRefState(ctx, t, ref)
 				if err != nil || holds {
 					return "", err
+				}
+				if !answered.IsZero() {
+					// A blocker that is the issue's own parent settled with
+					// its next merged part: the parent is still open, so
+					// noteBlockersClosed below cannot read a closing time for
+					// it and the part's merge time is the block's answer.
+					c.noteBlockerClosedAt(t.repo, number, answered)
 				}
 			}
 			c.noteBlockersClosed(ctx, t.repo, number, refs...)
