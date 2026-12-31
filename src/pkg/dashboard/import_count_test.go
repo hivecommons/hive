@@ -195,8 +195,12 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// other hive package) whose one rule weighs how much new work each
 	// repository gets, served by GET /api/producers/repo-weights and the
 	// producer-allowed turn answer so the panel and the focus order cannot
-	// drift (hivecommons/hive#28991).
-	const maxDashboardInternalImports = 113
+	// drift (hivecommons/hive#28991), plus pkg/redmain, whose FixesMainLabel
+	// the Flow panel's base-red fallback matches board pull requests by
+	// instead of a private copy of the fixes-main string, so renaming the
+	// label cannot leave the panel matching what the sweep stopped writing
+	// (hivecommons/hive#28743).
+	const maxDashboardInternalImports = 114
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

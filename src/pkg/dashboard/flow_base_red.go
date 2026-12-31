@@ -88,31 +88,32 @@ func readFlowBaseRedBoard(deps *Dependencies, cfg *config.Config, status *Status
 // the breaker has tripped) and the fix under way (the fact's tracking issue
 // and fix pull request, an open [shared-ci] tracker the sweep remembers, or
 // a pull request labelled fixes-main on the board). Everything is optional:
-// a field the hive does not know is left out, never guessed.
+// a field the hive does not know is left out, never guessed. The labelled
+// pull request is read from the board alone, so it is known with no client;
+// the red-main fact and the shared-ci tracker need the client's memory.
 func flowBaseRedFillFix(deps *Dependencies, detail *autobalance.FlowBaseRed, full string, checks []string, status *StatusPayload, now time.Time) {
-	if deps == nil || deps.GHClient == nil {
-		return
-	}
-	if fact := deps.GHClient.RedMainFact(full, now); fact != nil {
-		detail.Since = &fact.Since
-		if fact.Suspect > 0 {
-			detail.Suspect = "#" + strconv.Itoa(fact.Suspect)
-			detail.SuspectURL = fact.SuspectURL
+	if deps != nil && deps.GHClient != nil {
+		if fact := deps.GHClient.RedMainFact(full, now); fact != nil {
+			detail.Since = &fact.Since
+			if fact.Suspect > 0 {
+				detail.Suspect = "#" + strconv.Itoa(fact.Suspect)
+				detail.SuspectURL = fact.SuspectURL
+			}
+			detail.Fix = &autobalance.FlowBaseRedFix{Issue: fact.TrackingIssue}
+			if p := fact.PrimaryFix(); p != nil {
+				detail.Fix.PR = p.Number
+				detail.Fix.PRURL = p.URL
+			}
 		}
-		detail.Fix = &autobalance.FlowBaseRedFix{Issue: fact.TrackingIssue}
-		if p := fact.PrimaryFix(); p != nil {
-			detail.Fix.PR = p.Number
-			detail.Fix.PRURL = p.URL
-		}
-	}
-	if detail.Fix == nil || detail.Fix.Issue == 0 {
-		for _, check := range checks {
-			if n := deps.GHClient.OpenSharedCITracker(full, check); n != 0 {
-				if detail.Fix == nil {
-					detail.Fix = &autobalance.FlowBaseRedFix{}
+		if detail.Fix == nil || detail.Fix.Issue == 0 {
+			for _, check := range checks {
+				if n := deps.GHClient.OpenSharedCITracker(full, check); n != 0 {
+					if detail.Fix == nil {
+						detail.Fix = &autobalance.FlowBaseRedFix{}
+					}
+					detail.Fix.Issue = n
+					break
 				}
-				detail.Fix.Issue = n
-				break
 			}
 		}
 	}
