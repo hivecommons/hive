@@ -129,6 +129,7 @@ func (s *Server) recordMergedSnapshots(snaps []github.WebhookItemSnapshot) {
 			entry.MergedBy = strings.TrimSpace(snap.MergedBy)
 		}
 		entry.Author = strings.TrimSpace(snap.Author)
+		entry.Labels = append([]string(nil), snap.Labels...)
 		entry.AuthorKind = mergedAuthorKind(entry.Author, "", snap.AppAuthored, snap.HiveAttributed)
 		s.mergedLedger().Record(s.enrichMergedEntry(entry), now)
 	}
@@ -140,7 +141,7 @@ func (s *Server) recordMergedSnapshots(snaps []github.WebhookItemSnapshot) {
 // Best effort: a PR the tracker never drew keeps whatever the source knew,
 // and its approvals stay unknown. No GitHub call is made.
 func (s *Server) enrichMergedEntry(e MergedLedgerEntry) MergedLedgerEntry {
-	if s == nil || (e.Title != "" && e.Lane != "" && e.Issue != 0 && e.URL != "" && e.Author != "" && e.ApprovalsKnown) {
+	if s == nil || (e.Title != "" && e.Lane != "" && e.Issue != 0 && e.URL != "" && e.Author != "" && e.ApprovalsKnown && len(e.Labels) > 0 && len(e.LinkedIssues) > 0) {
 		return e
 	}
 	if it, ok := s.stageTrackerCachedPR(e.Repo, e.Number); ok {
@@ -167,6 +168,14 @@ func (s *Server) enrichMergedEntry(e MergedLedgerEntry) MergedLedgerEntry {
 		}
 		if e.Issue == 0 {
 			e.Issue = it.NestedUnder
+		}
+		// Hive News groups merged work by its labels and linked issues
+		// (hivecommons/hive#28897).
+		if len(e.Labels) == 0 {
+			e.Labels = append([]string(nil), it.Labels...)
+		}
+		if len(e.LinkedIssues) == 0 {
+			e.LinkedIssues = trackerLinkedIssues(it)
 		}
 	}
 	if e.Title == "" || e.URL == "" {

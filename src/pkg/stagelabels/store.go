@@ -164,6 +164,8 @@ type Record struct {
 	AdoptedForReview bool      `json:"adopted_for_review,omitempty"`
 	AdoptedBy        int       `json:"adopted_by,omitempty"`
 	AdoptedAt        time.Time `json:"adopted_at,omitempty"`
+	// DuplicateHold is the one-PR-per-issue hold (duplicate_hold.go).
+	DuplicateHold DuplicateHold `json:"duplicate_hold,omitzero"`
 	// AdoptCheckedAt is the last time the superseding PR's state was polled.
 	AdoptCheckedAt time.Time `json:"adopt_checked_at,omitempty"`
 	// SupersededBy / SupersededAt record that the superseding App PR merged

@@ -1456,18 +1456,29 @@ Working is the Throughput menu chip's middle number.
 - *Working 62 in work*
 
 Under the four numbers a thin track has three steps (`trackView`, `trackDots`, `dotsFor`); it carries dots and no words.
-A card narrowed by the choices draws its dots from the choice's own rates (`trackDots`), and shows no stages list.
-Details has a *Stages of Working* summary (`stagesView`) with five stops, for the whole hive only:
+A card narrowed by the choices draws its dots from the choice's own rates (`trackDots`).
+Working opens its stages (`stagesView`, with the sentence from Go `ViewFlowStages`), five or the workflow's own columns.
 
-- *Ready for a worker: 4*
-- *Being worked on: 9*
-- *CI: 2*
-- *Review: 21*
-- *Merging: 3*
+- *Ready for a worker 4 · time not known yet*
+- *CI 32 · about 40 minutes each · usual is 19 minutes · oldest 2 hours ◎ slowest*
+- *Review 5 · about 12 minutes each · usual is 15 minutes · oldest at least 3 hours ■ one is old*
 
-The stop holding the most items (at least 3) is marked with ◎, and one sentence names it:
+One sentence stands above them:
 
-- *Review is the slow step: 21 items sit there.*
+- *CI takes the longest: about 40 minutes each, 32 items there now, usual is 19 minutes.*
+- *CI holds the most: 12 items. How long they take is not known yet.*
+- *One item in Review has waited 3 hours, usual is 15 minutes.* (after either)
+- *No stage holds enough items to be called slow.*
+- *Reading the stages…*
+- *The stages could not be read. The next refresh tries again.*
+
+Where the figures are from is in each hover and under *How we know*:
+
+- *Now: 32, the rows the hive can move, from the activity monitor.*
+- *Time there: 40 minutes, the median of 36 stays in the last 24 hours, from the hive's flow record.*
+- *Oldest there: change 12 of acme/console, opened 2 days ago. Half of them have stood there 30 minutes or longer.*
+- *Time on hold, blocked or waiting for a person does not count.*
+- *What is usual is known from Jan 7, 10:00.*
 
 The card shows the switch *Off / Advise*, one sentence and, when the hive offers it,
 a button beside the sentence:
@@ -1497,7 +1508,11 @@ Under *Open*, in place of its line, whether the queue grew, and the chart of wha
 The sentence's hover and the first line of Details say:
 
 - *How we know: 138 rows the hive can move now, from the activity monitor. The limit is 90. An hour ago it was 120. … Read Dec 30, 21:05.*
-- *How we know: A change in the primary repository fails only checks that fail on its base branch too, from the check results the hive read last. The likely cause is the change that merged the commit the failing run settled at, from the forge's own record of the commit. Read Dec 30, 21:05.* (the base-branch sentence's, with a likely cause named; the second sentence is left out where the hive does not know it, hivecommons/hive#28743)
+- *How we know: A change in the primary repository fails only checks that fail on its base branch too, from the check results the hive read last.
+  The likely cause is the change that merged the commit the failing run settled at, from the forge's own record of the commit.
+  Read Dec 30, 21:05.*
+  (the base-branch sentence's, with a likely cause named;
+  the second sentence is left out where the hive does not know it, hivecommons/hive#28743)
 
 The rest of Details explains what the numbers are made of.
 
@@ -1554,7 +1569,7 @@ It says *change* for a pull request or a merge request, so it reads the same on 
 New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28743](https://github.com/hivecommons/hive/issues/28743), [#28744](https://github.com/hivecommons/hive/issues/28744), [#28745](https://github.com/hivecommons/hive/issues/28745), [#28747](https://github.com/hivecommons/hive/issues/28747), [#28887](https://github.com/hivecommons/hive/issues/28887)).
 
 - **Words** — 2 sentences; notes and refusals ≤ 12
-- **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`, `flow_balance_panel_test.go` (`startFix`, the button and the endpoint)
+- **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_stages_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`, `flow_balance_panel_test.go` (`startFix`, the button and the endpoint)
 
 ### The Flow card's upgrade words
 

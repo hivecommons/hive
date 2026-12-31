@@ -10,7 +10,44 @@
 # diverges on — fails the gate. A new one-sided field must be mirrored, or
 # justified in review by adding it here.
 
-# Hub-side negotiation offer (pkg/hub/heartbeat_protocol.go). The spoke type
-# has no counterpart: the offer half has no in-tree sender (#28740).
-heartbeat-payload left-only protocol
-heartbeat-response left-only protocol
+# contribute-registration: the hub's POST /api/contribute/register accepts two
+# surfaces no hivectl register call sends — force (re-register under an
+# existing username) and invite (a trusted invite token, #2598).
+contribute-registration right-only force
+contribute-registration right-only invite
+
+# relay-status-snapshot: RelayStatus (relay_status.go) is the declared schema
+# owner of relay-status.json. Left-only: the strict decoder validates the
+# adoption/session fields the v1 projection does not read. Right-only: the
+# projection reads the work/task-control fields the strict decoder ignores.
+# A field moving between the two (or a new one on either side) must be
+# mirrored or re-justified here.
+relay-status-snapshot left-only session
+relay-status-snapshot left-only contributor_protocol_version
+relay-status-snapshot left-only adopted_scope_version
+relay-status-snapshot left-only adopted_at
+relay-status-snapshot right-only tasks
+relay-status-snapshot right-only quota
+relay-status-snapshot right-only quota_hold_reason
+relay-status-snapshot right-only login_hold
+relay-status-snapshot right-only cli_reason
+relay-status-snapshot right-only drain
+relay-status-snapshot right-only control
+relay-status-snapshot right-only batch
+relay-status-snapshot right-only intake
+relay-status-snapshot right-only task_control
+relay-status-snapshot right-only pause_error
+relay-status-snapshot right-only hand_back
+
+# relay-image-update-snapshot: the auto-update watcher reads a deliberately
+# tiny subset of relay-status.json (the run identity, the drain flag and the
+# task it must not interrupt). Left-only: everything the strict schema owner
+# declares that the watcher has no use for.
+relay-image-update-snapshot left-only session
+relay-image-update-snapshot left-only contributor_protocol_version
+relay-image-update-snapshot left-only adopted_scope_version
+relay-image-update-snapshot left-only adopted_at
+relay-image-update-snapshot left-only subscriptions
+relay-image-update-snapshot left-only idle_reason
+relay-image-update-snapshot right-only drain
+relay-image-update-snapshot right-only tasks

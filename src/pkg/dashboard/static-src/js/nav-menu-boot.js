@@ -1,9 +1,7 @@
 // ── The left menu before the first paint ────────────────────────────
-// The style that held the menu at the end of the last visit is stored with
-// the visit — js/nav-menu.js computes it — so this script only puts it back
-// before the page is painted and nothing moves when the answers arrive
-// (hivecommons/hive#28959). A browser without a last visit keeps the menu
-// hidden until the answers are in, or this long a wait has passed.
+// js/nav-menu.js stores the menu's last style with the visit; this script
+// puts it back before the paint (#28959). Without one the menu stays hidden
+// until the answers arrive, or this long a wait has passed.
 var NAV_MENU_LAST_KEY = 'hive.dashboard.menuLast';
 var NAV_MENU_LAST_VERSION = 2;
 var NAV_MENU_WAIT_MS = 4000;
@@ -11,8 +9,7 @@ var NAV_MENU_WAIT_MS = 4000;
 var _navMenuWaiting = false;
 (function() {
   var raw = hivePrefs.get(NAV_MENU_LAST_KEY, null);
-  // The record is checked, not trusted: its style comes back as a style
-  // sheet on the next visit.
+  // Checked, not trusted: the stored css comes back as a style sheet.
   var held = !!(raw && typeof raw === 'object' && raw.v === NAV_MENU_LAST_VERSION &&
     typeof raw.css === 'string' && /^[-#.,()[\]"='a-z0-9{}:; !]*$/i.test(raw.css));
   _navMenuWaiting = !held;

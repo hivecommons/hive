@@ -11,10 +11,10 @@ import (
 )
 
 // The model freshness job edits src/scripts/cli-model-requirements.txt, and
-// integration-governance.cjs pins the src/scripts tree. This runs the job's
+// trusted-scripts.pin records each file under src/scripts. This runs the job's
 // real commit step in a scratch repository and checks the commit it pushes:
 // a stale pin fails runtime-tests on every PR the job opens.
-func TestClaudeModelFreshnessRepinsScriptsTree(t *testing.T) {
+func TestClaudeModelFreshnessRepinsScriptsManifest(t *testing.T) {
 	var wf struct {
 		Jobs map[string]struct {
 			Steps []struct {
@@ -36,9 +36,9 @@ func TestClaudeModelFreshnessRepinsScriptsTree(t *testing.T) {
 		t.Fatal("Commit the additions step missing")
 	}
 
-	const pinFile = ".github/scripts/integration-governance.cjs"
+	const pinFile = ".github/scripts/trusted-scripts.pin"
 	const requirements = "src/scripts/cli-model-requirements.txt"
-	const pinPrefix = "const TRUSTED_SCRIPTS_TREE = '"
+	const unchangedScript = "src/scripts/unchanged.sh"
 	root := t.TempDir()
 	dir := filepath.Join(root, "repo")
 	origin := filepath.Join(root, "origin.git")
@@ -73,6 +73,7 @@ func TestClaudeModelFreshnessRepinsScriptsTree(t *testing.T) {
 	git("config", "user.name", "Test")
 	git("config", "user.email", "test@example.com")
 	write(requirements, "claude claude-opus-5-5 2.1.284\n")
+	write(unchangedScript, "#!/usr/bin/env bash\n")
 	for _, name := range []string{
 		"src/pkg/dashboard/cli_models.go",
 		"src/pkg/dashboard/static-src/js/backends-tokens.js",
@@ -85,7 +86,11 @@ func TestClaudeModelFreshnessRepinsScriptsTree(t *testing.T) {
 	}
 	git("add", ".")
 	git("commit", "-m", "files")
-	write(pinFile, "'use strict';\n"+pinPrefix+git("rev-parse", "HEAD:src/scripts")+"';\nconst AFTER = 1;\n")
+	manifest := func(ref string) string {
+		return "100644 " + git("rev-parse", ref+":"+requirements) + " " + requirements + "\n" +
+			"100644 " + git("rev-parse", ref+":"+unchangedScript) + " " + unchangedScript
+	}
+	write(pinFile, manifest("HEAD")+"\n")
 	git("add", ".")
 	git("commit", "-m", "pin")
 	git("init", "--bare", origin)
@@ -110,13 +115,8 @@ func TestClaudeModelFreshnessRepinsScriptsTree(t *testing.T) {
 
 	git("fetch", "origin")
 	const pushed = "refs/remotes/origin/bot/claude-model-freshness"
-	want := git("rev-parse", pushed+":src/scripts")
-	body := git("show", pushed+":"+pinFile)
-	if !strings.Contains(body, pinPrefix+want+"';\n") {
-		t.Errorf("TRUSTED_SCRIPTS_TREE is stale in the pushed commit, want the src/scripts tree %s; got file:\n%s", want, body)
-	}
-	if !strings.HasSuffix(body, "const AFTER = 1;") {
-		t.Errorf("the re-pin changed more than the pin line; got file:\n%s", body)
+	if got, want := git("show", pushed+":"+pinFile), manifest(pushed); got != want {
+		t.Errorf("pushed scripts manifest mismatch\nwant:\n%s\ngot:\n%s", want, got)
 	}
 	if left := git("status", "--porcelain"); left != "" {
 		t.Errorf("commit step left uncommitted changes:\n%s", left)

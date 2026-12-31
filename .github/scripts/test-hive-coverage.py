@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import pathlib
+import re
 import tempfile
 import unittest
 
@@ -81,6 +82,35 @@ class BranchGuardTests(unittest.TestCase):
         self.assertEqual(hc.main(
             ["check-branch", "--branch", "hive-coverage", "--default", "main",
              "--open-change-requests", "0"]), 0)
+
+
+class WorkflowConventionTests(unittest.TestCase):
+    """The conventional publish branch (#28675): `publish: true` targets the
+    `hive-coverage` branch the quality-report collector reads, an explicit
+    `publish-branch` keeps working, and the conventional name must be a branch
+    the guard allows."""
+
+    def setUp(self):
+        self.text = (HERE / ".." / "workflows" / "coverage-report.yml").read_text(encoding="utf-8")
+
+    def test_publish_input(self):
+        self.assertIn("      publish:\n", self.text)
+        self.assertIn("        type: boolean\n", self.text)
+        self.assertIn("conventional `hive-coverage` branch", self.text)
+
+    def test_publish_branch_input_kept(self):
+        self.assertIn("      publish-branch:\n", self.text)
+
+    def test_publish_gates_the_publish_job(self):
+        self.assertIn("if: inputs.publish || inputs.publish-branch != ''", self.text)
+
+    def test_conventional_branch_default(self):
+        self.assertIn("BRANCH: ${{ inputs.publish-branch || 'hive-coverage' }}", self.text)
+
+    def test_conventional_branch_passes_the_guard(self):
+        m = re.search(r"BRANCH: \$\{\{ inputs\.publish-branch \|\| '([^']+)' \}\}", self.text)
+        self.assertIsNotNone(m)
+        self.assertIsNone(hc.branch_refusal(m.group(1), "main"))
 
 
 class BuildCliTests(unittest.TestCase):

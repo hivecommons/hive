@@ -585,7 +585,10 @@ func (a *kickerAdapter) Kick(agentName, reason string) error {
 	if a == nil || a.mgr == nil {
 		return errNoAgentManager
 	}
-	return a.mgr.SendKick(agentName, reason)
+	// No span covers hook handling yet, so this is a root span today;
+	// routing through the context-aware call keeps the delivery leg ready
+	// to join one (hivecommons/hive#28931).
+	return sendKickWithTraceContext(context.Background(), a.mgr, agentName, reason, "")
 }
 
 // hookPauseActor is the PausedBy identity recorded for a hook-driven pause.
