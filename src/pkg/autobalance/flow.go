@@ -16,9 +16,9 @@ const (
 	// the board, the claims and the queues are still being read again.
 	FlowRestartHold = 20 * time.Minute
 	// FlowCooldown is the least time between two cadence changes. A change
-	// takes 30 to 60 minutes to show in the open work.
+	// takes 30 to 60 minutes to show in the work in progress.
 	FlowCooldown = time.Hour
-	// flowFloorPct is how far below the open-items target the work must fall
+	// flowFloorPct is how far below the in-work target the work must fall
 	// before producers run more often. The wide gap between the two is what
 	// keeps the advice from swinging back and forth.
 	flowFloorPct = 45
@@ -42,7 +42,7 @@ var flowLadder = []time.Duration{
 // FlowTargets is what the owner asked for; 0 means not set.
 type FlowTargets struct {
 	MergesMin, MergesMax int
-	OpenMax              int
+	InWorkMax            int
 	PersonMax            int
 }
 
@@ -72,6 +72,36 @@ type FlowStages struct {
 	Stuck    int `json:"stuck"`
 	Outside  int `json:"outside"`
 	Checking int `json:"checking"`
+}
+
+// FlowBudget is the forge request budget: what is left of the requests the
+// hive may make to its forge until the window starts over
+// (hivecommons/hive#28747). It is nil when the forge reports none, and then
+// nothing about it shows. Any forge can feed it; the GitHub reader does
+// today, and an adapter on another forge that reports one feeds the same
+// line.
+type FlowBudget struct {
+	Remaining int `json:"remaining"` // requests left in the window, when the forge counts them
+	Limit     int `json:"limit"`     // the most in one window, when the forge says
+	// ResetAt is when the window starts over; nil when the forge does not
+	// say, like the payload's other optional times.
+	ResetAt *time.Time `json:"reset_at,omitempty"`
+	// Critical is set when the reader's own mode for the budget is critical.
+	Critical bool `json:"critical,omitempty"`
+}
+
+// UsedUp reports whether the budget is spent: the reader's mode is critical,
+// or nothing is left. A reset time already passed reads as available again,
+// as the reader itself reads it: the window has started over, and the next
+// request brings a fresh number.
+func (b *FlowBudget) UsedUp(now time.Time) bool {
+	if b == nil {
+		return false
+	}
+	if b.ResetAt != nil && !now.Before(*b.ResetAt) {
+		return false
+	}
+	return b.Critical || b.Remaining <= 0
 }
 
 // The reasons the panel counts work as not moving
@@ -129,17 +159,25 @@ type FlowReadings struct {
 	Stale     bool      // the repository scan is not complete or current
 	Drain     bool      // Drain mode holds the producers
 	BaseRed   bool      // every open failure on some pull request is the base branch's own
+	Budget    *FlowBudget
+	// NoHealth is true when the board carries no health line, so InWork was
+	// not counted: the one rule is off and the summary that counts the rows
+	// in work never ran (decisions.one_rule.mode=off). The 0 in InWork is a
+	// placeholder then, and the rules hold rather than read an empty board.
+	NoHealth bool
 
 	MergedLastHour int
-	Open           int
-	OpenHourAgo    *int // nil when nothing was sampled then
-	PersonHourAgo  *int
-	ByProducers    int // issues opened in the last hour, by who opened them
-	ByPeople       int
-	Stages         FlowStages
-	NotMoving      FlowNotMoving
-	LastChange     time.Time // the last cadence change by anyone
-	Cadences       []FlowCadence
+	// InWork is how many rows the hive can still move by itself: the health
+	// line's Moving count. Held, blocked, stuck and waiting rows are not in it.
+	InWork        int
+	InWorkHourAgo *int // nil when nothing was sampled then
+	PersonHourAgo *int
+	ByProducers   int // issues opened in the last hour, by who opened them
+	ByPeople      int
+	Stages        FlowStages
+	NotMoving     FlowNotMoving
+	LastChange    time.Time // the last cadence change by anyone
+	Cadences      []FlowCadence
 	// NoSingleMode is true when the governor resolves its mode per repository,
 	// or the mode in force is not one hive.yaml names: there is then no one
 	// mode to move, and Cadences is empty for that reason, not because every
@@ -193,10 +231,12 @@ type FlowAdvice struct {
 // AdviseFlow is the whole rule table, in the order it is read:
 //
 //	restart, stale readings, Drain mode,
-//	base branch red, change inside the cool-down -> hold
-//	too much open, or too much waiting on a person,
+//	base branch red, forge request budget used up,
+//	no count of the work in progress (the one rule is off),
+//	change inside the cool-down                -> hold
+//	too much in work, or too much waiting on a person,
 //	and producers opened it                    -> one step slower
-//	little open, nothing ready, pipe drained,
+//	little in work, nothing ready, pipe drained,
 //	merges below the range                     -> one step faster,
 //	  unless changes are ready but not merging (hivecommons/hive#28745)
 //	anything else                              -> steady
@@ -259,6 +299,18 @@ func flowHeld(r FlowReadings) (FlowAdvice, bool) {
 		return hold("Drain mode is on, so the producers are paused.", time.Time{})
 	case r.BaseRed:
 		return hold("The base branch is failing its own checks. Fix that first: nothing can merge until it passes.", time.Time{})
+	case r.Budget.UsedUp(r.Now):
+		// The forge stops answering, so the readings stop being current and
+		// merges stall; the advice holds until the window resets
+		// (hivecommons/hive#28747), with no known end when the forge does
+		// not say when that is.
+		var reset time.Time
+		if r.Budget.ResetAt != nil {
+			reset = *r.Budget.ResetAt
+		}
+		return hold("The hive has used up its requests to the forge, so nothing is changed until it resets.", reset)
+	case r.NoHealth:
+		return hold("The one rule is off, so the work in progress is not counted.", time.Time{})
 	case !r.LastChange.IsZero() && r.Now.Before(r.LastChange.Add(FlowCooldown)):
 		return hold("A cadence changed in the last hour. The effect takes that long to show.", r.LastChange.Add(FlowCooldown))
 	}
@@ -267,8 +319,8 @@ func flowHeld(r FlowReadings) (FlowAdvice, bool) {
 
 // flowTooMuch says which ceiling is passed, or "".
 func flowTooMuch(r FlowReadings, t FlowTargets) string {
-	if t.OpenMax > 0 && r.Open > t.OpenMax {
-		return fmt.Sprintf("%d items are open, the target is at most %d.", r.Open, t.OpenMax)
+	if t.InWorkMax > 0 && r.InWork > t.InWorkMax {
+		return fmt.Sprintf("%d items are in work, the target is at most %d.", r.InWork, t.InWorkMax)
 	}
 	if t.PersonMax > 0 && r.Stages.Person > t.PersonMax {
 		return fmt.Sprintf("%d items wait for a person, the target is at most %d.", r.Stages.Person, t.PersonMax)
@@ -279,8 +331,8 @@ func flowTooMuch(r FlowReadings, t FlowTargets) string {
 // flowSlowerWouldNotHelp says why a passed ceiling is no reason to slow the
 // producers: it is already coming down, or people filed the work.
 func flowSlowerWouldNotHelp(r FlowReadings, t FlowTargets) string {
-	now, before := r.Open, r.OpenHourAgo
-	if t.OpenMax <= 0 || r.Open <= t.OpenMax {
+	now, before := r.InWork, r.InWorkHourAgo
+	if t.InWorkMax <= 0 || r.InWork <= t.InWorkMax {
 		now, before = r.Stages.Person, r.PersonHourAgo
 	}
 	switch {
@@ -294,12 +346,12 @@ func flowSlowerWouldNotHelp(r FlowReadings, t FlowTargets) string {
 	return ""
 }
 
-// flowFloor is how little may be open before more work is wanted.
-func flowFloor(t FlowTargets) int { return t.OpenMax * flowFloorPct / 100 }
+// flowFloor is how little may be in work before more work is wanted.
+func flowFloor(t FlowTargets) int { return t.InWorkMax * flowFloorPct / 100 }
 
 // flowTooLittle says that the workers run out of work, or "". Every condition
 // must hold: raising production into a backlog in CI or review, or while the
-// open work is still climbing, only makes the next cut larger.
+// work in progress is still climbing, only makes the next cut larger.
 func flowTooLittle(r FlowReadings, t FlowTargets) string {
 	floor := flowFloor(t)
 	enough := t.MergesMin // merges an hour that need no more production
@@ -311,16 +363,16 @@ func flowTooLittle(r FlowReadings, t FlowTargets) string {
 		pipeMax = enough
 	}
 	switch {
-	case r.Open >= floor, r.Stages.Ready > flowReadyLow, pipe > pipeMax:
+	case r.InWork >= floor, r.Stages.Ready > flowReadyLow, pipe > pipeMax:
 		return ""
-	case r.OpenHourAgo != nil && r.Open > *r.OpenHourAgo:
+	case r.InWorkHourAgo != nil && r.InWork > *r.InWorkHourAgo:
 		return ""
 	case t.PersonMax > 0 && r.Stages.Person >= t.PersonMax:
 		return ""
 	case enough > 0 && r.MergedLastHour >= enough:
 		return ""
 	}
-	return fmt.Sprintf("Only %d items are open and %d are ready for a worker. Under %d open, the workers run out of work.", r.Open, r.Stages.Ready, floor)
+	return fmt.Sprintf("Only %d items are in work, %d of them ready for a worker. Under %d, the workers run out of work.", r.InWork, r.Stages.Ready, floor)
 }
 
 // flowStep moves every movable producer one rung, so their shares stay as the

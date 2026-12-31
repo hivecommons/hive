@@ -145,6 +145,55 @@ await test('a client hangup without a response records status 0', () => {
   const rec = JSON.parse(lines[0]);
   assert.equal(rec.status, 0);
   assert.equal(rec.auth, 'ok');
+  // No socket accept stamp and no forward: neither pre-request field is
+  // recorded, so the record's shape is unchanged from before #28839.
+  assert.equal(rec.accept_ms, undefined);
+  assert.equal(rec.forward_ms, undefined);
+});
+
+// #28839 — the gateway's half of the pre-handler wait: accept_ms on a
+// socket's first request, forward_ms once server.js stamps the handoff to
+// the Go API, and neither on a reused socket / an unforwarded request.
+await test('the middleware records accept_ms and forward_ms', () => {
+  const lines = [];
+  let t = 5000;
+  const logger = createRequestLogger({
+    emit: (l) => lines.push(l),
+    now: () => (t += 100),
+    newId: () => 'feedfacefeedface',
+  });
+  const { req, res } = fakeReqRes('/z');
+  req.socket = { hiveAcceptedAt: 4600 };
+  logger.middleware(req, res, () => {});
+  // server.js's apiProxy stamps the handoff while the request is in flight.
+  req.hiveForwardAt = 5400;
+  res.handlers.finish();
+  assert.equal(lines.length, 1);
+  const rec = JSON.parse(lines[0]);
+  assert.equal(rec.duration_ms, 100);
+  assert.equal(rec.accept_ms, 500); // request start (5100) - socket accept (4600)
+  assert.equal(rec.forward_ms, 300); // upstream handoff (5400) - request start (5100)
+});
+
+await test('a reused socket records queue fields without accept_ms', () => {
+  const lines = [];
+  const logger = createRequestLogger({ emit: (l) => lines.push(l), newId: () => 'id2' });
+  const socket = { hiveAcceptedAt: 100 };
+  const { req: r1, res: s1 } = fakeReqRes('/a');
+  r1.socket = socket;
+  logger.middleware(r1, s1, () => {});
+  s1.handlers.finish();
+  const { req: r2, res: s2 } = fakeReqRes('/b');
+  r2.socket = socket;
+  logger.middleware(r2, s2, () => {});
+  s2.handlers.finish();
+  const first = JSON.parse(lines[0]);
+  const second = JSON.parse(lines[1]);
+  assert.ok(Number.isFinite(first.accept_ms), 'first request on a socket carries accept_ms');
+  // A reused keep-alive socket's accept time predates the request, so no
+  // accept_ms is recorded; and this request was never forwarded upstream.
+  assert.equal(second.accept_ms, undefined);
+  assert.equal(second.forward_ms, undefined);
 });
 
 await test('upgrade records a handshake decided outside Express and returns its id', () => {
@@ -232,9 +281,13 @@ async function runProxyRequestTests() {
   let homeId = null;
   let health = null;
   let wsRefusal = null;
+  let goSawRequestId = null;
   const mockGo = createServer((req, res) => {
     // The proxy forwards /api/health?token=secret with its query intact.
     if (new URL(req.url, 'http://go.test').pathname === '/api/health') {
+      // #28839: the proxy's request id rides upstream, so the Go request
+      // log can record it and join the two logs per request.
+      goSawRequestId = req.headers['x-hive-request-id'];
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end('{"status":"ok"}');
       return;
@@ -333,6 +386,8 @@ async function runProxyRequestTests() {
     assert.equal(rec.id, homeId);
     assert.ok(Number.isFinite(rec.duration_ms));
     assert.ok(!Number.isNaN(Date.parse(rec.time)));
+    // Served by the proxy itself, never forwarded: no forward_ms.
+    assert.equal(rec.forward_ms, undefined);
   });
 
   await test('a token-verified forward is recorded as ok with the query value removed', () => {
@@ -340,6 +395,18 @@ async function runProxyRequestTests() {
     assert.ok(rec, JSON.stringify(recs));
     assert.equal(rec.auth, 'ok');
     assert.equal(rec.id, health.headers.get('x-hive-request-id'));
+  });
+
+  // #28839: the gateway's pre-handler wait — the forward to the Go API is
+  // stamped, and the id the Go API received is the one the client saw, so
+  // the proxy's record and the hive's record of the same request join.
+  await test('a forwarded request carries forward_ms and sends its id upstream', () => {
+    const rec = byKey('GET', '/api/health?token=', 200);
+    assert.ok(rec, JSON.stringify(recs));
+    assert.ok(Number.isFinite(rec.forward_ms), `forward_ms = ${rec.forward_ms}`);
+    assert.ok(rec.forward_ms >= 0, `forward_ms = ${rec.forward_ms}`);
+    assert.match(goSawRequestId, /^[0-9a-f]{16}$/);
+    assert.equal(goSawRequestId, health.headers.get('x-hive-request-id'));
   });
 
   await test('the mutation gate 401s are recorded as none and failed', () => {
