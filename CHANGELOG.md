@@ -11,6 +11,31 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.513.0)
+
+### Added
+
+- The Flow panel compares the median age of work in Open, Working and each stage with its own 30-day history, so you can see when items have been waiting longer than usual ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+
+### Changed
+
+- hive-default now ships as a workflow file, `hive-default/1.json`, built into the binary and loaded the way every other workflow is, instead of being generated in code. Nothing a hive does changes: a test keeps the file identical to the engine's own stage table, and a hive whose file cannot be used logs it and runs the same workflow from the table. The file also says what hive-default assumes about GitHub, so binding it on another forge names what is missing there ([#28654](https://github.com/hivecommons/hive/issues/28654)).
+
+### Fixed
+
+- Forward-merge sync branches (`sync/v5-to-v6` and its namespaced or `topup/` variants) are no longer handed to the fix lane on any path — the shared CI-failing queue, the FIX-BEFORE-NEW block, webhook CI-failure kicks, the escalation re-engagement and diagnosed-fix kicks, and the Clanker CI role-work lane — a held pull request a person opened is no longer listed for CI repair (the hive's own held PRs still are, #7438), and every agent policy and worker prompt now forbids sign-offs on another person's behalf and unsourced approval claims (#29094).
+
+### Security
+
+- The dashboard's log secret-scrubber now resolves the terminal signing key through the same `pkg/terminalassert` resolver the terminal-assertion mint path uses, so the live key is redacted from readable logs on standalone (non-hub-provisioned) spokes where the old hub/spoke copy resolved it empty; that copy now delegates to the leaf package instead of a hand-kept second implementation ([#29168](https://github.com/hivecommons/hive/issues/29168)).
+- The tmux credential strip list now removes `HIVE_SESSION_KEY` from every agent pane, and a registry-backed CI gate keeps the root module's secret env-var names and the crux strip list from drifting apart ([#29169](https://github.com/hivecommons/hive/issues/29169)). The hub retired this per-hive signing key and actively strips it from spoke Deployments, but a legacy Deployment still carrying one delivered it into the tmux global environment every agent shell and tool inherits; the new gate (`src/internal/testutil/secret_env_contract.txt`, checked from both modules) also fails CI on a root-side rename of any secret env-var name that misses the strip list, which previously compiled green in both modules and leaked the renamed key into every pane.
+
+## 2026-12-31 (v6.512.2)
+
+### Changed
+
+- Rewrote the agent settings Prompt Template page's copy in plain, short sentences and explained `kick` at its first always-visible use, and a regression test now keeps every sentence on the page at 20 words or fewer (Refs #28843).
+
 ## 2026-12-31 (v6.512.1)
 
 ### Fixed

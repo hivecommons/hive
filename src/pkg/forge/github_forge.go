@@ -161,8 +161,20 @@ func (f *gitHubForge) Kind() Kind { return KindGitHub }
 
 // githubFacts are the facts the GitHub adapter reports (facts.go): branch
 // protection can require approvals from the code owners of each path, so a
-// workflow may count approvals by role.
-var githubFacts = []Fact{FactApprovalsByRole}
+// workflow may count approvals by role. The others are what hive-default, which
+// was written for GitHub, relies on.
+var githubFacts = []Fact{
+	FactApprovalsByRole,
+	FactAppIdentity,
+	FactQueueMerge,
+	FactRequiredChecks,
+	FactCheckRuns,
+	FactMergeBlockReason,
+	FactRoleFromWriteAccess,
+	FactApprovalNamesCommit,
+	FactCodeOwnersFile,
+	FactCIPaths,
+}
 
 func (f *gitHubForge) GetRepo(ctx context.Context, repo string) (*Repo, error) {
 	owner, name := splitRepo(repo, f.org)

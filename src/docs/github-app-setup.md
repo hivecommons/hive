@@ -221,8 +221,9 @@ files the fleet report above.
 ### Optional shared-CI recovery
 
 The bounded re-run of `auto_merge.ci_rerun` (on by default: optional runs
-that timed out, heads whose every red run was cut off, and red runs on a head a
-worker found nothing to change on; only with `enabled: true`: red runs on
+that timed out, heads whose every red run was cut off, red runs on a head a
+worker found nothing to change on, and on the hive's own App-authored pull
+requests, one re-run of a stalled check's job; only with `enabled: true`: red runs on
 another bot's pull request and an optional run that ended `failure` only because
 GitHub never gave its jobs a runner; never a run that somebody cancelled, see
 [hive-merge](hive-merge.md)) needs the same permission, or the workflow
@@ -309,11 +310,15 @@ A person with write access can send the same request:
 ```bash
 gh api repos/OWNER/REPO/dispatches -f event_type=hive.ci-rerun.v1 \
   -F 'client_payload[pr]=123' -f 'client_payload[head_sha]=<full head SHA>' \
-  -F 'client_payload[run_id]=<run id>'
+  -F 'client_payload[run_id]=<run id>' \
+  -F 'client_payload[job_id]=<optional job id>'
 ```
 
-It re-runs only a finished, red `pull_request` run on the current head of an
-open pull request. A run is re-run at most `HIVE_CI_RERUN_MAX` times (default 2),
+Without `job_id`, it re-runs only a finished, red `pull_request` run on the
+current head of an open pull request. With `job_id`, it re-runs that single job
+on a finished `success` or `failure` `pull_request` run when the job belongs to
+that run and current attempt and GitHub still shows it unfinished with a
+conclusion. A run is re-run at most `HIVE_CI_RERUN_MAX` times (default 2),
 counted by GitHub's own attempt number, and re-runs a person or another workflow
 started count too. `HIVE_CI_RERUN_REQUEST=off` stops the workflow.
 

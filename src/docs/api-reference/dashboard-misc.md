@@ -18,7 +18,12 @@ the merge-gate row reads Tide's description and names a missing `lgtm` /
 that have been queued or in progress longer than `HIVE_TRACKER_CHECK_STUCK_AFTER`
 (default `2h`) and `stuck_since?` is when the oldest of them started: such a
 check is not running in any useful sense, and when every pending check is stuck
-the caption reads `CI stuck · …` and `active` is false.
+the caption reads `CI stuck · …` and `active` is false. A check of a confirmed
+CI reporting stall (its Actions job finished while the check still reads
+unfinished) joins `checks_stuck` at once, with no duration and without setting
+`stuck_since` ([#29015](https://github.com/hivecommons/hive/issues/29015)): it is stuck however
+long it has read pending, and the detail names the check and says who re-runs
+its job.
 `checks_skipped?` names the counted checks that finished as `skipped` or
 `neutral` (a job left out by its own `if:` condition, such as a Pages deploy
 that runs only on push): the merge gate does not block on them, so they count in
@@ -278,7 +283,7 @@ and the last upgrade is longer ago than the minimum interval). See
 | `POST` | `/api/hives/{id}/heartbeat` | Dashboard auth/session | Hives Heartbeat | `pkg/dashboard/api_contribute.go:509` |
 | `DELETE` | `/api/hives/{id}` | Owner only | Hives Delete | `pkg/dashboard/api_contribute.go:510` |
 | `POST` | `/api/hives/onboard` | Dashboard auth/session | Hives Onboard | `pkg/dashboard/api_contribute.go:511` |
-| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2518` |
+| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2536` |
 
 ### Activity observation provenance
 

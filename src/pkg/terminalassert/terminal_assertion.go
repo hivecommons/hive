@@ -241,11 +241,13 @@ func DerivePerHiveKey(master, info, hiveID string) string {
 // rotation there is an operator action (delete the file and restart) with the
 // same self-healing property.
 //
-// The Node proxy's TERMINAL_SIGNING_KEY mirrors this order EXACTLY
-// (src/proxy/server.js), with the persisted file's CONTENT (not its generation)
-// made reachable to it via the entrypoint, which resolves/creates lane 3 before
-// launching either process and exports it as HIVE_TERMINAL_KEY so both sides
-// converge on lane 1 in the container — the two MUST stay in lockstep.
+// The Node proxy's TERMINAL_SIGNING_KEY (src/proxy/server.js) resolves only the
+// two env-derived lanes, computed once at module load — it can never see lane
+// 3's file. The two sides converge on a standalone spoke only because
+// src/deploy/entrypoint.sh resolves/creates lane 3 before launching either
+// process and exports the result as HIVE_TERMINAL_KEY so both sides converge on
+// lane 1 in the container; that entrypoint is the actual convergence point, and
+// a change to this order must be carried there (and in server.js) too.
 func SigningKey() string {
 	if v := strings.TrimSpace(os.Getenv(EnvTerminalKey)); v != "" {
 		return v

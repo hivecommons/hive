@@ -13,12 +13,16 @@ name: CI rerun request
 #   pr        pull request number
 #   head_sha  the 40-character head the caller looked at
 #   run_id    the workflow run to re-run
+#   job_id    optional: one job of that run which GitHub still shows
+#             unfinished although it has a conclusion (hivecommons/hive#29015)
 #
 # What it refuses:
 #   - a sender that is neither the hive's App nor a person with write access;
 #   - a pull request that is closed, or whose head has moved on;
 #   - a run that is not a finished, red `pull_request` run on exactly that head
-#     (a run waiting for approval, "action_required", is never started here);
+#     (a run waiting for approval, "action_required", is never started here),
+#     except for job_id: a finished "success" or "failure" run, and only that
+#     job, and only while it is unfinished with a conclusion;
 #   - a run already re-run HIVE_CI_RERUN_MAX times (default 2), counted by
 #     GitHub's own run_attempt, so nobody can loop it;
 #   - a pull request labelled sentinel-alert.
@@ -63,6 +67,7 @@ jobs:
           REQ_PR: ${{ github.event.client_payload.pr }}
           REQ_HEAD: ${{ github.event.client_payload.head_sha }}
           REQ_RUN: ${{ github.event.client_payload.run_id }}
+          REQ_JOB: ${{ github.event.client_payload.job_id }}
           SENDER: ${{ github.event.sender.login }}
           APP_LOGINS: ${{ vars.HIVE_CI_RERUN_APP_LOGINS || 'hivecommons-hive[bot]' }}
           MAX_RERUNS: ${{ vars.HIVE_CI_RERUN_MAX || '2' }}
@@ -74,6 +79,7 @@ jobs:
           [[ "$REQ_PR" =~ ^[1-9][0-9]{0,9}$ ]] || fail "pr must be a number"
           [[ "$REQ_HEAD" =~ ^[0-9a-f]{40}$ ]] || fail "head_sha must be a full commit SHA"
           [[ "$REQ_RUN" =~ ^[1-9][0-9]{0,18}$ ]] || fail "run_id must be a number"
+          [[ -z "${REQ_JOB:-}" || "$REQ_JOB" =~ ^[1-9][0-9]{0,18}$ ]] || fail "job_id must be a number"
           [[ "$MAX_RERUNS" =~ ^[0-9]{1,2}$ ]] || fail "HIVE_CI_RERUN_MAX must be a number"
           [[ "$SENDER" =~ ^[A-Za-z0-9_-]+(\[bot\])?$ ]] || fail "unexpected sender"
 
@@ -103,6 +109,24 @@ jobs:
           attempt="$(jq -r '.run_attempt' <<< "$run")"
           [[ "$attempt" =~ ^[0-9]+$ ]] || fail "run ${REQ_RUN} has no attempt number"
           [ "$attempt" -le "$MAX_RERUNS" ] || fail "run ${REQ_RUN} was already re-run $((attempt - 1)) times"
+
+          # A job that finished but still reads unfinished is in a run that may
+          # well be green, with no failed job to ask for.
+          if [ -n "${REQ_JOB:-}" ]; then
+            case "$(jq -r '.conclusion' <<< "$run")" in
+              success | failure) ;;
+              *) say "run ${REQ_RUN} did not finish its jobs; nothing to do"; exit 0 ;;
+            esac
+            job="$(gh api "repos/${GITHUB_REPOSITORY}/actions/jobs/${REQ_JOB}")"
+            [ "$(jq -r '.run_id' <<< "$job")" = "$REQ_RUN" ] || fail "job ${REQ_JOB} is not in run ${REQ_RUN}"
+            [ "$(jq -r '.run_attempt' <<< "$job")" = "$attempt" ] || { say "job ${REQ_JOB} is from an older attempt; nothing to do"; exit 0; }
+            jq -e '.status != "completed" and .conclusion != null' <<< "$job" > /dev/null ||
+              { say "job ${REQ_JOB} is not a finished job left unfinished; nothing to do"; exit 0; }
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/jobs/${REQ_JOB}/rerun" > /dev/null ||
+              fail "GitHub refused to re-run job ${REQ_JOB}"
+            say "Re-ran job ${REQ_JOB} of #${REQ_PR} (attempt $((attempt + 1))), asked by ${SENDER}"
+            exit 0
+          fi
 
           # A cancelled or stale run has no failed job for rerun-failed-jobs,
           # so all of it is re-run. The caller decides whether a cancel was a
