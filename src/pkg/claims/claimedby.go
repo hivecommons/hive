@@ -95,7 +95,10 @@ func ReplicaBase(agent string) string {
 // and backend hints are deliberately not inputs: the suffix identifies the
 // accountable party, nothing else. A backend name is treated as no holder:
 // KindAgent falls back to ClaimedByFallback, every other kind yields ""
-// (no label).
+// (no label). An agent name that would collide with ClaimedByHuman or
+// ClaimedByFallback is treated the same way (hivecommons/hive#29008): no
+// machine claim may wear the generic human label or hide in the fallback,
+// whatever the operator named the agent.
 func ClaimedBySuffix(holder string, kind Kind) string {
 	s := sanitizeClaimedBy(holder)
 	if s == "" || IsBackendName(s) {
@@ -105,6 +108,9 @@ func ClaimedBySuffix(holder string, kind Kind) string {
 		return ""
 	}
 	if kind == KindAgent {
+		if strings.EqualFold(s, ClaimedByHuman) || strings.EqualFold(s, ClaimedByFallback) {
+			return ClaimedByFallback
+		}
 		return s
 	}
 	return ClaimedByHuman

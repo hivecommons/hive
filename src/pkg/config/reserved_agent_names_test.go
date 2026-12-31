@@ -55,6 +55,67 @@ func TestLoadDropsReservedAgentNames(t *testing.T) {
 	}
 }
 
+// #29008: an agent named human would make its machine claims wear
+// hive/claimed-by-human; one named agent would hide in the fallback.
+func TestValidateRejectsClaimReservedAgentNames(t *testing.T) {
+	for _, name := range []string{"human", "Human", "HUMAN", "agent", "Agent"} {
+		if err := ValidateAgentNameNotClaimReserved(name); err == nil {
+			t.Fatalf("ValidateAgentNameNotClaimReserved(%q) = nil, want error", name)
+		}
+		if err := ValidateAgentName(name); err == nil {
+			t.Fatalf("ValidateAgentName(%q) = nil, want error", name)
+		}
+		cfg := &Config{Project: ProjectConfig{Org: "acme", Repos: []string{"widgets"}}, GitHub: GitHubConfig{Token: "ghp_test"}, AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{name: {Enabled: true, Backend: "claude"}}}}
+		err := cfg.Validate()
+		if err == nil || !strings.Contains(err.Error(), "reserved") {
+			t.Fatalf("Validate() with agent %q = %v, want a reserved-name error", name, err)
+		}
+	}
+	// Lookalikes and the OS-user reservations keep their own verdicts.
+	for _, name := range []string{"humanity", "humans", "Human-2", "agentx", "scanner"} {
+		if err := ValidateAgentNameNotClaimReserved(name); err != nil {
+			t.Fatalf("ValidateAgentNameNotClaimReserved(%q) = %v, want nil", name, err)
+		}
+		if err := ValidateAgentName(name); err != nil {
+			t.Fatalf("ValidateAgentName(%q) = %v, want nil", name, err)
+		}
+	}
+	if err := ValidateAgentNameNotClaimReserved("launch"); err != nil {
+		t.Fatalf("ValidateAgentNameNotClaimReserved(launch) = %v, want nil: the OS-user list is a separate check", err)
+	}
+}
+
+// A hive that already runs such an agent still boots after an upgrade: the
+// load degrades instead of failing, dropping the agent.
+func TestLoadDropsClaimReservedAgentNames(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "hive.yaml")
+	data := "project: {org: acme, repos: [widgets]}\ngithub: {token: ghp_test}\nagents:\n  human: {backend: claude, enabled: true}\n  scanner: {backend: claude, enabled: true}\n"
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadWithOverrides(path, "-")
+	if err != nil {
+		t.Fatalf("LoadWithOverrides() = %v", err)
+	}
+	if _, ok := cfg.Agents["human"]; ok {
+		t.Fatal("agent \"human\" was not dropped")
+	}
+	if _, ok := cfg.Agents["scanner"]; !ok {
+		t.Fatal("agent \"scanner\" was dropped with it")
+	}
+}
+
+func TestWritePathsRejectClaimReservedAgentNames(t *testing.T) {
+	if err := SaveAgentFile(t.TempDir(), "human", AgentConfig{Backend: "claude"}); err == nil {
+		t.Fatal("SaveAgentFile(human) = nil, want error")
+	}
+	cfg := &Config{Project: ProjectConfig{Org: "acme"}, AgentRuntimeConfig: AgentRuntimeConfig{Agents: map[string]AgentConfig{"agent": {Backend: "claude"}}}}
+	if err := cfg.validateSaveGuard(); err == nil {
+		t.Fatal("validateSaveGuard() = nil, want error")
+	}
+}
+
 func TestWritePathsRejectReservedAgentNames(t *testing.T) {
 	if err := SaveAgentFile(t.TempDir(), "launch", AgentConfig{Backend: "claude"}); err == nil {
 		t.Fatal("SaveAgentFile(launch) = nil, want error")
