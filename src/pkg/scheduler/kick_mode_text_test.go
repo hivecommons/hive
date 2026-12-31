@@ -238,7 +238,7 @@ func TestForgejoSupervisorKickForbidsForgeAccess(t *testing.T) {
 	if got := s.governorWorkSourceRuleFor("supervisor"); got != governorWorkSourceRuleNoGitHub {
 		t.Errorf("mixed hive work-source seam = %q", got)
 	}
-	if got := s.concreteKickClosingInstructionFor("supervisor"); got != concreteKickClosingInstructionNoGitHub {
+	if got := s.concreteKickClosingInstructionFor("supervisor", ""); got != concreteKickClosingInstructionNoGitHub {
 		t.Errorf("mixed hive closing seam = %q", got)
 	}
 }
@@ -259,7 +259,7 @@ func TestMergeOnGreenTextFollowsHoldGate(t *testing.T) {
 			t.Fatalf("L%d: hiveHoldsAgentPRs = %v, want %v", level, got, tc.held)
 		}
 		fix := strings.Replace(formatRedPRFixData([]byte(redPRFixture), "scanner"), redPRFixMergeAfterGreenDefault, s.mergeAfterGreenSentence("scanner"), 1)
-		lane := s.buildReviewerMessageHardcoded("adjudicator", level, "(work list)", nil)
+		lane := s.buildReviewerMessageHardcoded("adjudicator", level, "(work list)", false, nil)
 		for name, text := range map[string]string{"fix-before-new": fix, "reviewer lane": lane} {
 			promises := strings.Contains(text, redPRFixMergeAfterGreenDefault) || strings.Contains(text, "merges it the moment its checks are green")
 			if tc.held && (promises || !strings.Contains(text, label)) {
@@ -441,5 +441,136 @@ func TestWorkSourceSeamNamesForgeToolsOnForgejoOnlyHive(t *testing.T) {
 	s.cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "test-org/docs", Forge: config.ForgeGitHub}}
 	if got := s.governorWorkSourceRuleFor("scanner"); got != governorWorkSourceRule {
 		t.Errorf("a mixed hive must keep governorWorkSourceRule, got %q", got)
+	}
+}
+
+// heldRepoScheduler is modeKickScheduler with test-org/docs held at lowLevel
+// by a repo policy (hivecommons/hive#28677).
+func heldRepoScheduler(t *testing.T, mode string, hive, lowLevel int) *Scheduler {
+	t.Helper()
+	s := modeKickScheduler(t, mode, hive)
+	low := lowLevel
+	s.cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "test-org/docs", ACMMLevel: &low}}
+	return s
+}
+
+// hivecommons/hive#28677: a repository held below the hive's ACMM level is
+// written at its own level — the PR and issue relays cap the agent at the
+// repository's level default — so a repo-scoped kick's mode seams follow that
+// cap, not the hive's level. A repository without an override, and a fleet
+// kick, keep the hive-level mode.
+func TestKickWriteModeForCapsAtHeldRepoLevel(t *testing.T) {
+	s := heldRepoScheduler(t, "ISSUES_PRS_MERGE", 6, 3)
+	for _, tc := range []struct {
+		repo string
+		want crux.AgentMode
+	}{
+		{repo: "test-org/docs", want: crux.ModeAdvisory},          // held at L3: scanner's default there
+		{repo: "test-org/console", want: crux.ModeIssuesPRsMerge}, // no override: configured mode
+		{repo: "", want: crux.ModeIssuesPRsMerge},                 // fleet kick: configured mode
+	} {
+		if got := s.kickWriteModeFor("scanner", tc.repo); got != tc.want {
+			t.Errorf("kickWriteModeFor(%q) = %v, want %v", tc.repo, got, tc.want)
+		}
+	}
+	// The cap cannot be lifted by a configured mode, but a configured mode
+	// below the repository's default still wins (the manager refuses it
+	// everywhere).
+	low := 4
+	s2 := modeKickScheduler(t, "ISSUES_ONLY", 6)
+	s2.cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "test-org/docs", ACMMLevel: &low}}
+	if got := s2.kickWriteModeFor("scanner", "test-org/docs"); got != crux.ModeIssuesOnly {
+		t.Errorf("configured ISSUES_ONLY must win over the L4 default, got %v", got)
+	}
+}
+
+// The claim and closing seams of a repo-scoped kick follow the level in force
+// in the kick's target repository (hivecommons/hive#28677): an agent told it
+// may open pull requests at the hive's level must not be told so for a
+// repository where the relays refuse them.
+func TestKickSeamsFollowHeldRepoLevelWhenRepoScoped(t *testing.T) {
+	s := heldRepoScheduler(t, "ISSUES_PRS_MERGE", 6, 3)
+	if got := s.inProgressClaimRuleFor("scanner", "test-org/docs"); got != inProgressClaimRuleAdvisory {
+		t.Errorf("claim seam for the held repo = %q, want the advisory rule", got)
+	}
+	if got := s.concreteKickClosingInstructionFor("scanner", "test-org/docs"); got != concreteKickClosingInstructionAdvisory {
+		t.Errorf("closing seam for the held repo = %q, want the advisory rule", got)
+	}
+	if got := s.inProgressClaimRuleFor("scanner", "test-org/console"); got != inProgressClaimRule {
+		t.Errorf("claim seam for an unheld repo = %q, want the ordinary rule", got)
+	}
+	if got := s.inProgressClaimRuleFor("scanner", ""); got != inProgressClaimRule {
+		t.Errorf("claim seam for a fleet kick = %q, want the ordinary rule", got)
+	}
+}
+
+// Every kick carries a semi-static section naming the repositories the agent
+// serves that are held below the hive's level, saying what the agent may do
+// there — without it, a fleet kick's hive-level seams tell a push-capable
+// agent it may open pull requests everywhere and the relays refuse in every
+// held repository (hivecommons/hive#28677).
+func TestHeldReposBelowHiveSectionNamesRepoAndMode(t *testing.T) {
+	s := heldRepoScheduler(t, "ISSUES_PRS_MERGE", 6, 3)
+	section := s.heldReposBelowHiveSection("scanner")
+	for _, want := range []string{
+		"REPOS HELD BELOW THE HIVE'S LEVEL",
+		"test-org/docs (held at ACMM L3)",
+		"ADVISORY",
+		"advisory bead",
+	} {
+		if !strings.Contains(section, want) {
+			t.Errorf("held-repos section missing %q:\n%s", want, section)
+		}
+	}
+	if strings.Contains(section, "test-org/console") {
+		t.Errorf("a repository without an override must not be listed:\n%s", section)
+	}
+	// An ISSUES_ONLY-level hold names the issue relay, not the bead store.
+	low := 4
+	s.cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "test-org/docs", ACMMLevel: &low}}
+	if section := s.heldReposBelowHiveSection("scanner"); !strings.Contains(section, "ISSUES_ONLY") {
+		t.Errorf("L4 hold must name the ISSUES_ONLY mode:\n%s", section)
+	}
+	// A held level whose default still pushes names the ready-for-review hold
+	// (L3-L5 gate every agent PR there).
+	low5 := 5
+	s.cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "test-org/docs", ACMMLevel: &low5}}
+	section = s.heldReposBelowHiveSection("scanner")
+	if !strings.Contains(section, github.ReadyForReviewLabelName()) || !strings.Contains(section, "you may open pull requests there") {
+		t.Errorf("L5 hold must allow PRs and name the ready-for-review label:\n%s", section)
+	}
+	// No held repository: no section, and a rendered kick carries none.
+	s.cfg.Project.RepoPolicies = nil
+	if got := s.heldReposBelowHiveSection("scanner"); got != "" {
+		t.Errorf("no held repos must yield no section, got:\n%s", got)
+	}
+	if msg := modeKick(t, s, "scanner"); strings.Contains(msg, "REPOS HELD BELOW THE HIVE'S LEVEL") {
+		t.Errorf("a kick without held repos must not carry the section:\n%s", msg)
+	}
+	// A fleet kick on a hive with a held repo carries it.
+	s2 := heldRepoScheduler(t, "ISSUES_PRS_MERGE", 6, 3)
+	if msg := modeKick(t, s2, "scanner"); !strings.Contains(msg, "REPOS HELD BELOW THE HIVE'S LEVEL") {
+		t.Errorf("a fleet kick must carry the held-repos section:\n%s", msg)
+	}
+}
+
+// The hold-gate text (what happens to the agent's PR once green) follows the
+// level in force in the kick's target repository (hivecommons/hive#28677): an
+// L6 hive with a repository held at L3-L5 holds PRs there, exactly as
+// cmd/hive's labeling now does.
+func TestMergeAfterGreenFollowsHeldRepoLevel(t *testing.T) {
+	s := heldRepoScheduler(t, "ISSUES_AND_PRS", 6, 4)
+	if !s.hiveHoldsAgentPRsAt("scanner", "test-org/docs") {
+		t.Error("a repository held at L4 must hold agent PRs")
+	}
+	if s.hiveHoldsAgentPRsAt("scanner", "test-org/console") {
+		t.Error("an L6 repository must not hold agent PRs")
+	}
+	label := "`" + github.ReadyForReviewLabelName() + "`"
+	if got := s.mergeAfterGreenSentenceFor("scanner", "test-org/docs"); !strings.Contains(got, label) {
+		t.Errorf("merge-after-green for the held repo must name %s, got:\n%s", label, got)
+	}
+	if got := s.mergeAfterGreenSentenceFor("scanner", "test-org/console"); !strings.Contains(got, redPRFixMergeAfterGreenDefault) {
+		t.Errorf("merge-after-green for an unheld repo must promise the sweep, got:\n%s", got)
 	}
 }

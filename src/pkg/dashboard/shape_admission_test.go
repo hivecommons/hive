@@ -10,11 +10,18 @@ import (
 	"testing"
 )
 
+// These baselines are frozen: do not bump them and do not add to this comment.
+// A PR that intentionally grows a count adds its own file under
+// testdata/shape_admission.d instead (format: shape_growth_test.go), so two
+// growing PRs never edit the same lines.
+//
 // Baselines for TestAdmissionDashboardShapeDoesNotGrow, measured at this
 // branch's v6 merge base 77c8f120c4 (314 / 3,249 / 1,036 — the branch itself
 // adds only a _test.go file and a src/docs/ entry, nothing the walker
-// counts). Re-pin to the current merge base whenever the base grows, so the
-// constants, the tree and the PR's verification evidence always agree.
+// counts). When v6 grows, the growing PR's entry file under
+// testdata/shape_admission.d merges with it, so these constants plus the
+// entries stay correct on their own: never re-pin them, or the growth is
+// counted twice.
 //
 // baselineRootGoFiles was bumped 1,036 → 1,037 for metrics_forgestate.go
 // (#28531, rendered on /metrics by #28532): the /metrics writer functions
@@ -73,13 +80,8 @@ import (
 // (which carried #28867's handleFeedbackPrepare bump, 3,255 → 3,256 on the
 // base): the store-nothing half of the feedback report reuses the form's
 // builders and the diagnostics collector in feedback.go, so it follows that
-// file's Server-method pattern rather than a subpackage move.
-// baselineServerMethods was bumped 3,256 → 3,264 and baselineRootGoFiles
-// 1,038 → 1,039 for clanker_adjudication_recommendation.go (#28737): the
-// adjudicator recommendation route and its helpers read Server state (lane
-// config, claim ledger, stage tracker, forge) like the neighbouring
-// clanker_adjudication_*.go handlers, following that pattern rather than a
-// subpackage move.
+// file's Server-method pattern rather than a subpackage move. Both bumps land
+// together in this merge.
 //
 // baselineServerMethods was bumped 3,264 → 3,281 and baselineRootGoFiles
 // 1,039 → 1,040 for your_turn_lane.go (#28793): the adjudicator's lane over
@@ -87,50 +89,37 @@ import (
 // build. What needs neither, the record, the check and the track record, is in
 // pkg/adjudication.
 //
-// baselineServerMethods was bumped 3,281 → 3,289 and baselineRootGoFiles
-// 1,040 → 1,041 for clanker_adjudication_recommendation_inpod.go (#28818):
-// the in-pod recommendation route (registerInPodAdjudicator,
-// recordInPodRecommendation, the note and your-turn helpers) reads Server
-// state like the clanker_adjudication_recommendation.go handlers it wraps,
-// following that file's Server-method pattern rather than a subpackage move.
-// b3d9cf965b added the file without the bump; measured on the tree of that
-// commit, the walker counts 3,289 methods and 1,041 root files.
+// Then the Flow worker health line (#28746) bumped baselineServerMethods
+// 3,256 → 3,258 and baselineRootGoFiles 1,038 → 1,039: the two route handlers
+// in flow_worker_health.go, which read the roster, the lane demand and the CI
+// pressure signals the same way the presence and role-work handlers do. The
+// fleet-report store itself is package state, not a Server field, so
+// baselineServerFields does not move.
 //
-// baselineRootGoFiles was bumped 1,041 → 1,042 merging v6, which carried
-// conn_timing.go (#28863, refs #28839): the connection-level clock behind
-// the request log's queue_ms/accept_ms is plumbing for the root middleware
-// chains that read it (observeRequests in request_log.go, withServerTiming
-// and the Start() hooks in server.go), holds no Server state and exports
-// nothing to a handler, so it follows request_log.go's root middleware
-// pattern rather than a subpackage move. conn_timing.go adds no Server
-// methods, so baselineServerMethods stays at this branch's 3,289.
+// baselineRootGoFiles was bumped 1,038 → 1,039 for conn_timing.go
+// (#28863, refs #28839): the connection-level clock behind the request log's
+// queue_ms/accept_ms is plumbing for the root middleware chains that read it
+// (observeRequests in request_log.go, withServerTiming and the Start() hooks
+// in server.go), holds no Server state and exports nothing to a handler, so
+// it follows request_log.go's root middleware pattern rather than a
+// subpackage move. Both root-file bumps landed on 1,038 from opposite sides,
+// so on the tree that merges this branch with that v6 the two stack:
+// 1,038 + flow_worker_health.go + conn_timing.go = 1,040.
 //
-// Then the Flow worker health line (#28746) from v6 bumped
-// baselineServerMethods by 2 and baselineRootGoFiles by 1: the two route
-// handlers in flow_worker_health.go, which read the roster, the lane demand
-// and the CI pressure signals the same way the presence and role-work
-// handlers do.
+// Merging that v6 into this branch stacks its Flow worker health line
+// (#28746) on top of the your-turn lane's counts above (conn_timing.go is
+// already on both sides): 3,281 + the two route handlers in
+// flow_worker_health.go = 3,283 methods, and 1,041 + flow_worker_health.go
+// = 1,042 root files. baselineServerFields does not move.
 //
-// Merging the v6 that carried #28817 (the your-turn lane whose counts the
-// paragraphs above already stack) moves no count on this branch: measured on
-// the merged tree, the walker counts 3,290 Server methods and 1,043 root
-// files, the same method set the branch's own head carries. The 3,291 the
-// branch carried was arithmetic (3,289 + the Flow worker health pair) that
-// missed the one Server method the policy-audit commit f7e9ff7006 removed
-// between the two v6 merges, so this merge sets baselineServerMethods to the
-// measured 3,290; the ratchet only tightens.
-//
-// v6 then moved past that merge (through 899e174f31) and this merge stacks
-// its gzip_json.go (#28834, refs #28832) on this branch's head: one more
-// root file and no Server methods of its own — gzipJSON wraps an
-// http.HandlerFunc the way request_log.go's root middleware chains do,
-// holds no Server state and exports nothing to a handler, so it follows
-// that root middleware pattern rather than a subpackage move. Re-measured
-// on the merged tree: 314 fields / 3,290 methods / 1,044 root files.
+// v6 then moved past that merge (through 899e174f31) and this branch's
+// latest merge of v6 stacks its gzip_json.go (#28834, refs #28832) on v6's
+// tip: 1,042 + 1 = 1,043 root files and no Server methods of its own,
+// re-measured on the merged tree (314 / 3,283 / 1,043).
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3290
-	baselineRootGoFiles   = 1044
+	baselineServerMethods = 3283
+	baselineRootGoFiles   = 1043
 )
 
 // packageShape is what the walker measures for one package directory.
@@ -155,48 +144,47 @@ type packageShape struct {
 // Subpackages (pkg/dashboard/skin, pkg/dashboard/theme, pkg/dashchat, …)
 // are the intended home for new dashboard features and are not counted, so
 // moving code out always improves the numbers and adding a subpackage costs
-// nothing. Shrinking a count below its baseline passes; lower the baseline
-// in the same PR so the ratchet only tightens. An intentional bump must
-// edit the baseline constants, which makes the growth visible in review.
+// nothing. Shrinking a count passes; add an entry with a negative count in the
+// same PR so the ratchet only tightens. An intentional bump must add an entry
+// to testdata/shape_admission.d, which makes the growth visible in review.
 func TestAdmissionDashboardShapeDoesNotGrow(t *testing.T) {
-	shape := dashboardShape(t, dashboardPkgDir(t))
-	if shape.serverField > baselineServerFields {
+	root := dashboardPkgDir(t)
+	shape := dashboardShape(t, root)
+	admitted := admittedDashboardShape(t, root)
+	if shape.serverField > admitted.serverField {
 		t.Errorf(
-			"pkg/dashboard: Server grew to %d fields (baseline %d). New dashboard state "+
+			"pkg/dashboard: Server grew to %d fields (admitted %d). New dashboard state "+
 				"belongs in a subpackage of pkg/dashboard (see pkg/dashboard/skin or "+
 				"src/pkg/dashchat for the pattern), wired into Server through a small "+
 				"interface or extractor type — not more fields on the monolith. If the "+
-				"growth is intentional and reviewed, bump baselineServerFields in "+
-				"shape_admission_test.go. Refs hivecommons/hive#28368.",
-			shape.serverField, baselineServerFields)
+				"growth is intentional and reviewed, %s\n\nRefs hivecommons/hive#28368.",
+			shape.serverField, admitted.serverField, shapeGrowthFormat)
 	}
-	if shape.serverMeth > baselineServerMethods {
+	if shape.serverMeth > admitted.serverMeth {
 		t.Errorf(
-			"pkg/dashboard: %d methods now have a Server receiver (baseline %d). New "+
+			"pkg/dashboard: %d methods now have a Server receiver (admitted %d). New "+
 				"behaviour belongs in a subpackage of pkg/dashboard (see pkg/dashboard/skin "+
 				"or src/pkg/dashchat for the pattern), reached from Server through a small "+
 				"interface — not more methods on the monolith. If the growth is intentional "+
-				"and reviewed, bump baselineServerMethods in shape_admission_test.go. Refs "+
-				"hivecommons/hive#28368.",
-			shape.serverMeth, baselineServerMethods)
+				"and reviewed, %s\n\nRefs hivecommons/hive#28368.",
+			shape.serverMeth, admitted.serverMeth, shapeGrowthFormat)
 	}
-	if shape.rootGoFiles > baselineRootGoFiles {
+	if shape.rootGoFiles > admitted.rootGoFiles {
 		t.Errorf(
 			"pkg/dashboard: %d non-test .go files now sit directly in the package root "+
-				"(baseline %d). Place new dashboard features in a subpackage of "+
+				"(admitted %d). Place new dashboard features in a subpackage of "+
 				"pkg/dashboard (see pkg/dashboard/skin or src/pkg/dashchat for the pattern) "+
 				"instead of a new file in the package root. If the growth is intentional "+
-				"and reviewed, bump baselineRootGoFiles in shape_admission_test.go. Refs "+
-				"hivecommons/hive#28368.",
-			shape.rootGoFiles, baselineRootGoFiles)
+				"and reviewed, %s\n\nRefs hivecommons/hive#28368.",
+			shape.rootGoFiles, admitted.rootGoFiles, shapeGrowthFormat)
 	}
-	if shape.serverField < baselineServerFields || shape.serverMeth < baselineServerMethods || shape.rootGoFiles < baselineRootGoFiles {
+	if shape.serverField < admitted.serverField || shape.serverMeth < admitted.serverMeth || shape.rootGoFiles < admitted.rootGoFiles {
 		t.Logf(
-			"pkg/dashboard shrank below the pinned baseline (fields %d/%d, methods %d/%d, "+
-				"root files %d/%d): lower the constants in shape_admission_test.go in the "+
+			"pkg/dashboard shrank below the admitted shape (fields %d/%d, methods %d/%d, "+
+				"root files %d/%d): add an entry with negative counts to %s in the "+
 				"same PR so the ratchet only tightens.",
-			shape.serverField, baselineServerFields, shape.serverMeth, baselineServerMethods,
-			shape.rootGoFiles, baselineRootGoFiles)
+			shape.serverField, admitted.serverField, shape.serverMeth, admitted.serverMeth,
+			shape.rootGoFiles, admitted.rootGoFiles, shapeGrowthDir)
 	}
 }
 
