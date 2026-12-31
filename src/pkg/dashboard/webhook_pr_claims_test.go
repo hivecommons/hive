@@ -69,6 +69,10 @@ func webhookClaimFixture(t *testing.T) (*ContributeWSHub, *Server, *ghpkg.ClaimL
 	hub.assignGate = func(context.Context, string, int) (ghpkg.IssueAssignGate, error) {
 		return ghpkg.IssueAssignGate{}, nil
 	}
+	// The fork-archived pre-dispatch read (#28935) is another live
+	// selectTask call the webhook receiver never makes; answer "no fork
+	// yet" through the seam so the assertion above stays strict.
+	hub.forkRepoReaderHook = &stubForkReader{}
 	// The lease releases the test performs to model fresh asks (#29086) are
 	// the same release path task_complete/task_failed take, and with the
 	// worker-claim ledger off in this fixture a release has nowhere in memory

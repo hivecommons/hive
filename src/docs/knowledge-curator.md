@@ -768,7 +768,7 @@ that was not on screen when the kick landed, it asks the same `Primer`
 Each hit is typed into the live session as one line, like a CI-poll nudge:
 
 ```
-📚 Knowledge: Re-pin TRUSTED_SCRIPTS_TREE — Any src/scripts edit must … (full: https://…)
+📚 Knowledge: Re-pin trusted-scripts.pin — Any src/scripts edit must … (full: https://…)
 ```
 
 Rules, all enforced by the runtime (`crux/agent/knowledge_advisor.go`):

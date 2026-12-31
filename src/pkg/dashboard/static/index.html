@@ -11671,10 +11671,8 @@ function sectionSizeMigrateLegacy() {
       data-keydown-action="submitGitHubInstallationID" data-prevent="1" data-keys="Enter"
       title="After installing the app, paste the numeric installation_id from the install URL (github.com/settings/installations/&lt;ID&gt;)"
       style="width:120px;padding:var(--sp-3) var(--sp-4);margin-right:var(--sp-3);background:var(--panel);border:1px solid var(--line);border-radius:var(--r-sm);color:var(--text);font-size:0.8rem" />
-    <!-- Where-do-I-find-this hint. Content is injected by
-         renderGitHubAppInstallIdHint() because the GitHub host and org are only
-         known at runtime (a GHE hive must not be told to look at github.com).
-         The button is click/keyboard operable, not hover-only. -->
+    <!-- Where-do-I-find-this hint, injected by renderGitHubAppInstallIdHint():
+         the GitHub host and org are only known at runtime. -->
     <span class="gh-idhint" id="gh-app-install-id-hint">
       <button type="button" class="gh-idhint-btn" id="gh-app-install-id-hint-btn"
         aria-expanded="false" aria-controls="gh-app-install-id-hint-pop"
@@ -12105,10 +12103,8 @@ function sectionSizeMigrateLegacy() {
       </span>
     </div>
     <div class="oc-topbar-center">
-      <!-- Fleet breaker status chip. Centered with the upcoming-agent cards so
-           the active run state stays visually anchored between balanced sides.
-           State + owner-gating are rendered by _renderFleetBreaker; read-only
-           viewers see the disabled status chip while owners can toggle it. -->
+      <!-- Fleet breaker status chip. State and owner-gating are rendered by
+           _renderFleetBreaker; read-only viewers see the disabled chip. -->
       <span id="fleet-breaker-wrap" style="display:none">
         <button type="button" id="fleet-breaker-btn2" class="nav-chip nav-chip--status nav-chip--ok fleet-breaker-chip"
                 data-action="toggleFleetBreaker" data-status="ok" aria-pressed="false"
@@ -12142,10 +12138,8 @@ function sectionSizeMigrateLegacy() {
           </button>
           <div class="avatar-menu-divider"></div>
           <div class="avatar-menu-label">View and look</div>
-          <!-- View level: a role="radio" button per level in a three-cell grid. A
-               long label ellipsizes in its own cell and its title has it in full.
-               #oc-xp-tier stays hidden until a status frame resolves a layer;
-               experience.js renders the state and the "Full console" label. -->
+          <!-- View level: a role="radio" button per level. #oc-xp-tier stays
+               hidden until a status frame resolves a layer (experience.js). -->
           <div class="avatar-menu-xp" id="oc-xp-tier" hidden>
             <div class="xp-tier-segmented" role="radiogroup" aria-label="View level" aria-describedby="oc-xp-tier-caption" title="Experience layer for this hive. Layers change what you see, never what you may do.">
               <button type="button" class="xp-tier-option" role="radio" aria-checked="false" tabindex="-1" data-ux-tier="beginner" data-xp-tier-option="beginner" data-action="setExperienceTier" data-arg0="beginner" title="Beginner">Beginner</button>
@@ -12205,10 +12199,8 @@ function sectionSizeMigrateLegacy() {
           </div>
           <div class="avatar-menu-hive-meta"><span id="oc-ts"></span><span class="status-stale" id="oc-status-stale" hidden></span></div>
           <div class="avatar-menu-divider"></div>
-          <!-- This nav avatar is NOT a profile link: its click already opens
-               this menu, a different destination, so it keeps that job. The
-               profile gets a menu entry instead, populated by showGHAuthState()
-               once the signed-in login is known. -->
+          <!-- The nav avatar is not a profile link: its click opens this menu.
+               The profile is this entry, populated by showGHAuthState(). -->
           <a href="#" id="oc-gh-menu-profile" class="avatar-menu-item" target="_blank" rel="noopener noreferrer" hidden>GitHub profile ↗</a>
           <!-- Back to the hub's My Hives list (#9696). Hidden until /api/config
                reports a my_hives_url (renderMyHivesMenuItem). -->
@@ -12216,10 +12208,8 @@ function sectionSizeMigrateLegacy() {
           <a href="/api/docs" target="_blank" class="avatar-menu-item">API Docs ↗</a>
           <button class="avatar-menu-item" type="button" data-action="openFeedbackModal" data-arg0="submit">Feedback</button>
           <button class="avatar-menu-item" type="button" id="oc-gh-menu-settings" data-action="openConfigDialog" data-arg0="governor">Settings</button>
-          <!-- Activity shortcuts that used to be standalone nav chips: Code
-               activity (opens the reader tab) and the GitHub API budget
-               indicator. Both keep their ids and start hidden, driven by the
-               same status payloads as before. -->
+          <!-- Activity shortcuts: Code activity (reader tab) and the GitHub API
+               budget indicator. Both start hidden, driven by status payloads. -->
           <div id="oc-gh-menu-activity">
             <div class="avatar-menu-divider"></div>
             <div class="avatar-menu-label">Activity</div>
@@ -12392,9 +12382,8 @@ function sectionSizeMigrateLegacy() {
         <div id="hf-terms" class="hf-row hf-text"></div>
       </div>
       <!-- Read-only view of project.issue_filter: which issues agents may
-           initiate work on, by label. Hidden unless a filter is configured;
-           populated from /api/config at boot. Enforcement lives server-side
-           at enumeration — this note only surfaces the active policy. -->
+           work on, by label. Hidden unless configured; filled from /api/config.
+           Enforcement is server-side. -->
       <div id="repos-issue-filter" style="display:none;font-size:var(--fs-sm);color:var(--muted);margin:var(--sp-0) var(--sp-0) var(--sp-4)"></div>
       <div id="repos-inbox" class="yt-inbox" role="region" aria-labelledby="yt-inbox-head"></div>
       <!-- Cross-repo filtered view (#12172): opened from a pinned sidebar
@@ -12423,10 +12412,9 @@ function sectionSizeMigrateLegacy() {
           <span class="muted">Repo:</span>
           <button data-action="gh2" id="acmm-repo-btn-all" class="hv-btn repo-chip-btn btn-secondary">All (aggregate)</button>
         </div>
-        <!-- #5822: the aggregate is a UNION across repos, and the panel used to
-             say so nowhere — only the Codebase Readiness dialog mentioned it, in
-             passing. An operator reading L3 reasonably assumes every watched repo
-             is at L3. -->
+        <!-- #5822: the aggregate is a UNION across repos, and the panel says
+             so here so an operator reading L3 does not assume every watched
+             repo is at L3. -->
         <div id="acmm-scope-note" style="display:none;margin-top:var(--sp-4);font-size:0.7rem;color:var(--muted)"></div>
         <div id="acmm-repo-table" style="display:none;margin-top:10px"></div>
         <div class="mt-5" id="acmm-level-bars"></div>
@@ -12700,10 +12688,9 @@ function sectionSizeMigrateLegacy() {
       <div class="ham-labels" id="activity-monitor-labels" role="group" aria-label="Filter by label"></div>
       <div class="ham-meta" id="activity-monitor-meta" aria-live="polite"></div>      <div class="ham-selbar" id="activity-monitor-selbar" role="toolbar" aria-label="Selected rows" hidden></div>
       <div class="ham-sticky" id="activity-monitor-sticky">
-        <!-- Phone-only compact filter bar (#17159): the toolbar above is
-             hidden under the .modal-sheet tier and these chips take over;
-             ⋯ Filters moves the toolbar and label chips into a sheet
-             (openStageTrackerFilterSheet). Desktop never shows this. -->
+        <!-- Phone-only compact filter bar (#17159): these chips take over
+             under the .modal-sheet tier; ⋯ Filters opens
+             openStageTrackerFilterSheet(). -->
         <div class="ham-compact" id="activity-monitor-compact" role="toolbar" aria-label="Quick filters">
           <span class="ham-compact-scroll">
             <span class="ham-chips" role="group" aria-label="Item kind">
@@ -12737,15 +12724,14 @@ function sectionSizeMigrateLegacy() {
     </div>
   </div>
 
-  <!-- FAQ — intentionally NOT ACMM-gated (no entry in applyACMMVisibility's
-       sidebarItems list and no display:none default), because the audience for
-       it is a confused L1/L2 user. Static content plus a client-side filter
-       (faqFilter); no fetch. Every answer links to its source doc — the panel
-       is a map, not a second source of truth. Guarded by faq_ui_test.go. -->
+  <!-- FAQ — intentionally not ACMM-gated: its audience is a confused L1/L2
+       user. Static content plus a client-side filter (faqFilter); every answer
+       links to its source doc. Guarded by faq_ui_test.go. -->
   <div id="hive-news-section" data-dashboard-section="hive-news-section">
     <h2 class="section-label section-header-toggle mb-4" data-ux-tier="beginner" data-action="toggleSection" data-arg0="hive-news-section"><button type="button" class="dashboard-grip" data-dashboard-grip data-stop="1" aria-label="Move Hive News section" aria-pressed="false">⠿</button><span class="section-chevron">▼</span> 📰 Hive News</h2>
     <div class="section-body">
-      <!-- js/hive-news.js (hiveNewsControls) draws the view buttons and the search box in front of #hive-news-results: the served shell is capped at 1 MiB (#23619). -->
+      <!-- js/hive-news.js (hiveNewsControls) draws the view buttons, the window picker's host and the search box in front of #hive-news-results: the served shell is capped at 1 MiB (#23619). -->
+
       <div id="hive-news-results" class="hive-news-results" hidden></div>
       <div id="hive-news" class="news">Opening…</div>
       <div id="hive-news-feed" class="news news-feed" hidden></div>
@@ -15143,7 +15129,7 @@ function sectionSizeMigrateLegacy() {
       'agents-section': { title: '🎛 Control panel', summary: '0 running / 0 total' },
       'agent-activity-section': { title: '📡 Activity', summary: '0 working / 0 total' },
       'activity-monitor-section': { title: '📍 Hive activity monitor', summary: '0 items', actionIds: ['activity-monitor-settings'], settingsHtml: sectionSettingsGear('Hive activity monitor', 'toggleStageTrackerSettings', 'Configure Hive activity monitor sounds — open buzz, merge zap, your own WAV files, volume', ' aria-haspopup="true" aria-expanded="false" aria-controls="activity-monitor-settings"') + STAGE_TRACKER_HEADER_TOOLS_HTML, countHtml: STAGE_TRACKER_HEADER_COUNT_HTML, badgeHtml: STAGE_TRACKER_HEADER_FLOW_HTML },
-      'hive-news-section': { title: '📰 Hive News', summary: 'daily summary' },
+      'hive-news-section': { title: '📰 Hive News', summary: 'daily summary', settingsHtml: sectionSettingsGear('Hive News', 'hiveNewsOpenSettings', 'Hive News settings: on or off, publishing time, hours covered and sections', ' data-ux-tier="beginner" aria-haspopup="dialog"') },
       'faq-section': { title: '❓ FAQ', summary: 'questions' },
     });
     // Section help marks (#10915). Each entry's help sentence is word for word
@@ -64695,7 +64681,7 @@ function burnAreaChart() {
     const FLOW_PANEL_STYLE = '/flow-panel.css';
     // The card's height from the first paint, so nothing below it moves when it
     // fills.
-    const FLOW_PANEL_HEIGHT = '23rem', FLOW_PANEL_PHONE_HEIGHT = '32rem';
+    const FLOW_PANEL_HEIGHT = '24.5rem', FLOW_PANEL_PHONE_HEIGHT = '37rem';
     let _flowPanelLast = null, _flowPanelAsked = false;
     function flowPanelCard() {
       const card = document.getElementById('flow-panel');
@@ -66821,10 +66807,13 @@ function burnAreaChart() {
     const HIVE_NEWS_POLL_MS = 10 * 60 * 1000;
     // Stories of a theme shown before "Show more".
     const HIVE_NEWS_THEME_STORIES = 6;
+    const HIVE_NEWS_WINDOWS = Object.freeze([[6, 'Last 6 hours'], [24, 'Last 24 hours'], [168, 'Last 7 days']]);
     const HIVE_NEWS_STATES = Object.freeze({ merged: 'finished', open: 'being worked on', reported: 'reported' });
     const HIVE_NEWS_PRIVATE = '<span class="news-private" title="This story uses text from a private project. Do not share it outside your team.">🔒 private</span>';
     // shown is the date on the page; follow is true while it is the newest.
-    var _hiveNews = { archive: [], shown: '', follow: true, seq: 0, nextAt: '', html: '', art: {} };
+    // edition and record are what is on the page; follow is false while the
+    // reader is on a past day or a window of their own.
+    var _hiveNews = { archive: [], shown: '', follow: true, seq: 0, nextAt: '', html: '', art: {}, edition: null, record: null, sections: { highlights: true, themes: true, projects: true } };
     // The stylesheet is a served file of its own, like the Flow panel's
     // (#28792): the 1 MiB initial-HTML budget (#23619) has no room for a
     // section's CSS inline, so the sheet is added when the news first loads.
@@ -66839,9 +66828,9 @@ function burnAreaChart() {
       document.head.appendChild(link);
     }
 
-    // The view buttons and the search box are drawn here rather than served
-    // in the page: nothing can use them before this script runs (their
-    // actions are dispatched by it), and the served shell is capped at
+    // The view buttons, the window picker's host and the search box are
+    // drawn here rather than served in the page: nothing can use them before
+    // this script runs (their actions are dispatched by it), and the served shell is capped at
     // 1 MiB (#23619) — the same reason the stylesheet above is a file of
     // its own. They are put in front of #hive-news-results, which stays in
     // the page as the anchor. The node harnesses stub a document without
@@ -66854,6 +66843,7 @@ function burnAreaChart() {
       if (!results || typeof results.insertAdjacentHTML !== 'function') return;
       results.insertAdjacentHTML('beforebegin',
         '<div class="news-views" role="group" aria-label="How to read the news"><button type="button" data-ux-tier="beginner" data-action="hiveNewsView" data-arg0="paper" aria-pressed="true">Newspaper</button><button type="button" data-ux-tier="beginner" data-action="hiveNewsView" data-arg0="feed" aria-pressed="false">Feed</button></div>' +
+        '<div id="hive-news-tools" class="news-tools"></div>' +
         '<div class="hive-news-search-row"><label for="hive-news-search" class="hive-news-search-label">Search</label>' +
         '<input id="hive-news-search" class="hive-news-search" type="search" placeholder="Search every edition…" autocomplete="off" data-ux-tier="beginner" data-input-action="hiveNewsSearchInput" aria-controls="hive-news-results">' +
         '<span id="hive-news-search-count" class="hive-news-search-count" aria-live="polite"></span></div>');
@@ -66926,13 +66916,14 @@ function burnAreaChart() {
       return headline.indexOf(name + ': ') === 0 ? headline.slice(name.length + 2) : headline;
     }
 
-    function hiveNewsReposHTML(e, byId) {
+    function hiveNewsReposHTML(e, byId, onPage) {
       const busy = [], quiet = [];
       (e.repos || []).forEach(function(r) { (r.stories && r.stories.length ? busy : quiet).push(r); });
       if (!busy.length && !quiet.length) return '';
       const rows = busy.map(function(r) {
         const name = hiveNewsShortRepo(r.repo);
         const links = r.stories.filter(function(id) { return byId[id]; }).map(function(id) {
+          if (!onPage(id)) return '<li>' + esc(hiveNewsUnder(name, byId[id].headline)) + '</li>';
           return '<li><button type="button" data-ux-tier="beginner" class="news-jump" data-action="hiveNewsJump" data-arg0="' + esc(id) + '">' + esc(hiveNewsUnder(name, byId[id].headline)) + '</button></li>';
         }).join('');
         return '<section class="news-repo"><h4 class="news-repo-name">' + esc(name) + (r.private ? ' <span class="news-private">🔒 private</span>' : '') + '</h4>'
@@ -66966,29 +66957,42 @@ function burnAreaChart() {
       }).join('');
     }
 
-    function hiveNewsHTML(e, archive) {
+    // The line that says a window starts before the merge record does.
+    function hiveNewsRecordHTML(record) {
+      if (!record || !record.record_short) return '';
+      return '<p class="news-short" role="note">' + esc(record.record_since
+        ? 'The merge record only goes back to ' + formatDashboardDateTime(record.record_since) + ', so changes finished before then are missing.'
+        : 'There is no merge on record yet, so finished changes are missing.') + '</p>';
+    }
+
+    function hiveNewsHTML(e, archive, sections, record) {
       const byId = {}, titles = {}, front = {};
       _hiveNews.art = e.art || {};
       (e.stories || []).forEach(function(s) { byId[s.id] = s; });
       (e.themes || []).forEach(function(t) { titles[t.theme] = t.title; });
-      [e.lead].concat(e.highlights || []).forEach(function(id) { front[id] = true; });
+      // Highlights that are not shown stay in their sections.
+      [e.lead].concat(sections.highlights ? e.highlights || [] : []).forEach(function(id) { front[id] = true; });
       const at = archive.findIndex(function(l) { return l.date === e.date; });
       const step = function(i, label, name) {
         const to = at >= 0 && archive[i] ? archive[i].date : '';
         return '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary btn-sm" data-action="hiveNewsOpen" data-arg0="' + esc(to) + '" aria-label="' + name + '"' + (to ? '' : ' disabled') + '>' + label + '</button>';
       };
       const lead = byId[e.lead];
-      const high = (e.highlights || []).filter(function(id) { return byId[id]; });
+      const high = (sections.highlights && e.highlights || []).filter(function(id) { return byId[id]; });
+      const onPage = function(id) { return sections.themes || id === e.lead || high.indexOf(id) >= 0; };
       return '<header class="news-masthead"><h3 class="news-title" id="news-title" tabindex="-1">' + esc(hiveNewsDate(e.date)) + '</h3>'
-        + '<nav class="news-nav" aria-label="Editions">' + step(at + 1, '← Day before', 'Open the edition before this one') + step(at - 1, 'Day after →', 'Open the edition after this one') + '</nav>'
+        + (e.on_demand
+          ? '<p class="news-on-demand">On demand</p>'
+          : '<nav class="news-nav" aria-label="Editions">' + step(at + 1, '← Day before', 'Open the edition before this one') + step(at - 1, 'Day after →', 'Open the edition after this one') + '</nav>')
         + '<p class="news-made">Generated from ' + hiveNewsPlural(e.generated_from || 0, 'item', 'items') + ' at ' + esc(formatDashboardDateTime(e.generated_at))
-        + '. It covers ' + esc(formatDashboardDateTime(e.start)) + ' to ' + esc(formatDashboardDateTime(e.end)) + '.</p></header>'
+        + '. It covers ' + esc(formatDashboardDateTime(e.start)) + ' to ' + esc(formatDashboardDateTime(e.end)) + '.</p>'
+        + hiveNewsRecordHTML(record) + '</header>'
         + '<div class="news-page"><div class="news-main">'
         + '<div class="news-overview"><p class="news-overview-head">' + esc(e.headline) + '</p><p class="news-text">' + esc(e.overview) + '</p></div>'
         + (lead ? hiveNewsStoryHTML(lead, titles, 'lead') : '')
         + (high.length ? '<section class="news-section"><h3 class="news-section-title">Highlights</h3><div class="news-grid">' + high.map(function(id) { return hiveNewsStoryHTML(byId[id], titles); }).join('') + '</div></section>' : '')
-        + hiveNewsThemesHTML(e, byId, titles, front) + hiveNewsReposHTML(e, byId)
-        + '</div><aside class="news-archive" aria-label="Past editions"><h3 class="news-section-title">Past editions</h3>' + hiveNewsArchiveHTML(archive, e.date) + '</aside></div>';
+        + (sections.themes ? hiveNewsThemesHTML(e, byId, titles, front) : '') + (sections.projects ? hiveNewsReposHTML(e, byId, onPage) : '')
+        + '</div><aside class="news-archive" aria-label="Past editions"><h3 class="news-section-title">Past editions</h3>' + hiveNewsArchiveHTML(archive, e.on_demand ? '' : e.date) + '</aside></div>';
     }
 
     function hiveNewsNote(text, role) { return '<p class="news-note" role="' + (role || 'status') + '">' + esc(text) + '</p>'; }
@@ -67000,45 +67004,106 @@ function burnAreaChart() {
       host.innerHTML = html;
     }
 
-    function hiveNewsShow(e) {
+    function hiveNewsShow(e, record) {
       const host = document.getElementById('hive-news');
       if (!host) return;
       refreshSectionCardShell('hive-news-section');
+      hiveNewsOwnerGear();
+      _hiveNews.edition = e || null;
+      _hiveNews.record = record || null;
       if (!e) {
         _hiveNews.shown = '';
         hiveNewsPut(host, hiveNewsNote('There is no edition yet. The first one comes out ' + (_hiveNews.nextAt ? 'at ' + formatDashboardDateTime(_hiveNews.nextAt) + ' or a few minutes after the hive has read your projects' : 'soon') + '.'));
         return;
       }
-      _hiveNews.shown = e.date;
-      hiveNewsPut(host, hiveNewsHTML(e, _hiveNews.archive));
-      setSectionSummary('hive-news-section', hiveNewsDate(e.date, { month: 'short', day: 'numeric' }) + ' · ' + e.headline);
+      _hiveNews.shown = e.on_demand ? '' : e.date;
+      hiveNewsPut(host, hiveNewsHTML(e, _hiveNews.archive, _hiveNews.sections, record));
+      setSectionSummary('hive-news-section', (e.on_demand ? 'On demand' : hiveNewsDate(e.date, { month: 'short', day: 'numeric' })) + ' · ' + e.headline);
     }
 
+    function hiveNewsIsOwner() { return window._hiveRole === 'owner'; }
+
+    // The settings button is the owner's: only they can save.
+    function hiveNewsOwnerGear() {
+      const gear = document.querySelector('#hive-news-section .section-settings-gear');
+      if (gear) gear.hidden = !hiveNewsIsOwner();
+    }
+
+    // While Hive News is off only the owner still sees the section, so that
+    // there is a place to turn it on again.
     function hiveNewsSetEnabled(on) {
+      _hiveNews.enabled = on;
+      const visible = on || hiveNewsIsOwner();
       const section = document.getElementById('hive-news-section');
-      if (section) section.hidden = !on;
+      if (section) section.hidden = !visible;
       const nav = document.querySelector('.oc-nav-item[data-section="hive-news-section"]');
-      if (nav) nav.hidden = !on;
+      if (nav) nav.hidden = !visible;
+      const tools = document.getElementById('hive-news-tools');
+      if (tools) tools.hidden = !on;
     }
 
-    async function hiveNewsFetch(path) {
-      const r = await fetch(path);
+    // The window picker. It is drawn once, outside the edition, so loading
+    // one moves neither it nor the page; its status line keeps its height.
+    function hiveNewsTools() {
+      const host = document.getElementById('hive-news-tools');
+      if (!host || host.firstChild) return;
+      const button = function(action, arg, label) {
+        return '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary btn-sm" data-action="' + action + '" data-arg0="' + arg + '" aria-pressed="' + (arg === '') + '">' + label + '</button>';
+      };
+      const date = function(id, label) { return '<label>' + label + ' <input type="date" data-ux-tier="beginner" id="' + id + '"></label>'; };
+      host.innerHTML = '<div class="news-windows" role="group" aria-label="Time the page covers">' + button('hiveNewsLatest', '', 'Daily edition')
+        + HIVE_NEWS_WINDOWS.map(function(w) { return button('hiveNewsHours', String(w[0]), w[1]); }).join('')
+        + date('news-from', 'From') + date('news-to', 'To') + button('hiveNewsRange', 'range', 'Show') + '</div>'
+        + '<p class="news-status" role="status"></p>';
+    }
+
+    function hiveNewsStatus(text) {
+      const line = document.querySelector('#hive-news-tools .news-status');
+      if (line) line.textContent = text;
+    }
+
+    function hiveNewsPressed(arg) {
+      document.querySelectorAll('#hive-news-tools button').forEach(function(b) {
+        b.setAttribute('aria-pressed', String(b.getAttribute('data-arg0') === arg));
+      });
+    }
+
+    async function hiveNewsFetch(path, options) {
+      const r = await fetch(path, options);
       const body = await r.json().catch(function() { return null; });
       if (!r.ok || !body) throw new Error((body && body.error) || 'HTTP ' + r.status);
       return body;
     }
 
-    // The newest edition. A reader who opened a past day keeps it.
+    // The newest edition. A reader who opened a past day or a window of
+    // their own keeps it.
     async function hiveNewsLoad() {
       hiveNewsStyle();
+      hiveNewsTools();
       const seq = _hiveNews.seq;
       let body;
       try { body = await hiveNewsFetch('/api/news'); } catch (err) {
         const host = document.getElementById('hive-news');
-        if (host && !_hiveNews.shown) hiveNewsPut(host, hiveNewsNote('Hive News could not be opened. The page tries again in a few minutes.', 'alert'));
+        if (host && !_hiveNews.edition) hiveNewsPut(host, hiveNewsNote('Hive News could not be opened. The page tries again in a few minutes.', 'alert'));
         return;
       }
       hiveNewsSetEnabled(body.enabled !== false);
+      if (body.enabled === false) {
+        const host = document.getElementById('hive-news');
+        refreshSectionCardShell('hive-news-section');
+        hiveNewsOwnerGear();
+        _hiveNews.seq++;
+        _hiveNews.shown = '';
+        _hiveNews.edition = null;
+        _hiveNews.follow = true;
+        if (host) hiveNewsPut(host, hiveNewsNote('Hive News is off. Turn it on with the settings button above.'));
+        return;
+      }
+      const sections = body.sections || _hiveNews.sections;
+      if (JSON.stringify(sections) !== JSON.stringify(_hiveNews.sections)) {
+        _hiveNews.sections = sections;
+        if (_hiveNews.edition) hiveNewsShow(_hiveNews.edition, _hiveNews.record);
+      }
       _hiveNews.archive = body.archive || [];
       _hiveNews.nextAt = body.next_at || '';
       if (seq !== _hiveNews.seq || !_hiveNews.follow) return;
@@ -67054,6 +67119,8 @@ function burnAreaChart() {
         if (seq !== _hiveNews.seq) return;
         _hiveNews.follow = !_hiveNews.archive.length || _hiveNews.archive[0].date === date;
         hiveNewsView('paper', false);
+        hiveNewsPressed(_hiveNews.follow ? '' : null);
+        hiveNewsStatus('');
         hiveNewsShow(e);
         const title = document.getElementById('news-title');
         if (title) { title.focus({ preventScroll: true }); title.scrollIntoView({ block: 'nearest' }); }
@@ -67061,6 +67128,105 @@ function burnAreaChart() {
         if (seq === _hiveNews.seq && typeof showToast === 'function') showToast('That edition could not be opened: ' + err.message, 'error');
       }
     }
+
+    // An edition for a picked window. What is on the page stays until the
+    // new one is here.
+    async function hiveNewsOnDemand(query, pressed) {
+      const seq = ++_hiveNews.seq;
+      const follow = _hiveNews.follow;
+      _hiveNews.follow = false;
+      hiveNewsStatus('Loading…');
+      try {
+        const body = await hiveNewsFetch('/api/news/on-demand?' + query);
+        if (seq !== _hiveNews.seq) return;
+        hiveNewsPressed(pressed);
+        hiveNewsStatus('');
+        hiveNewsShow(body.edition, body);
+      } catch (err) {
+        if (seq !== _hiveNews.seq) return;
+        _hiveNews.follow = follow;
+        hiveNewsStatus('That time could not be shown: ' + err.message);
+      }
+    }
+    function hiveNewsHours(hours) { return hiveNewsOnDemand('hours=' + encodeURIComponent(hours), String(hours)); }
+    function hiveNewsRange() {
+      const from = document.getElementById('news-from'), to = document.getElementById('news-to');
+      if (!from || !to || !from.value || !to.value) { hiveNewsStatus('Pick a from date and a to date.'); return; }
+      return hiveNewsOnDemand('from=' + encodeURIComponent(from.value) + '&to=' + encodeURIComponent(to.value), 'range');
+    }
+
+    function hiveNewsLatest() {
+      _hiveNews.seq++;
+      _hiveNews.follow = true;
+      _hiveNews.shown = '';
+      hiveNewsPressed('');
+      hiveNewsStatus('');
+      return hiveNewsLoad();
+    }
+
+    // The settings (dashboard.news in hive.yaml), in a dialog so that opening
+    // them moves nothing. Owner only, like the route. The dialog is the shared
+    // overlay (.hive-dialog-overlay), not a native <dialog> element: the
+    // dashboard's modal machinery — Escape, focus restore, closing on
+    // navigation — only knows overlays.
+    function hiveNewsSettingsDialog() {
+      const check = function(id, label) { return '<label><input type="checkbox" data-ux-tier="beginner" id="' + id + '"> ' + label + '</label>'; };
+      const overlay = document.createElement('div');
+      overlay.id = 'news-settings';
+      overlay.className = 'hive-dialog-overlay';
+      hiveRememberModalOpen(overlay);
+      overlay.innerHTML = '<div class="hive-dialog news-settings" role="dialog" aria-modal="true" aria-labelledby="news-settings-title">'
+        + '<h3 id="news-settings-title" class="hive-dialog-title">Hive News settings</h3>'
+        + check('news-set-enabled', 'On (dashboard.news.enabled)')
+        + '<label>Publishing time (dashboard.news.publish_at) <input type="time" data-ux-tier="beginner" id="news-set-publish" required></label>'
+        + '<label>Hours an edition covers, 1 to 168 (dashboard.news.window_h) <input type="number" data-ux-tier="beginner" id="news-set-window" min="1" max="168" required></label>'
+        + '<fieldset><legend>Sections to show</legend>'
+        + check('news-set-highlights', 'Highlights (dashboard.news.show_highlights)')
+        + check('news-set-themes', 'Themes (dashboard.news.show_themes)')
+        + check('news-set-projects', 'Projects (dashboard.news.show_projects)')
+        + '</fieldset><p class="news-status" role="alert"></p>'
+        + '<div class="hive-dialog-buttons"><button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>'
+        + '<button type="button" data-ux-tier="beginner" class="hv-btn btn-primary hive-dialog-btn primary">Save</button></div></div>';
+      document.body.appendChild(overlay);
+      return overlay;
+    }
+
+    const HIVE_NEWS_CHECKS = Object.freeze({ 'news-set-enabled': 'enabled', 'news-set-highlights': 'showHighlights', 'news-set-themes': 'showThemes', 'news-set-projects': 'showProjects' });
+
+    async function hiveNewsOpenSettings() {
+      if (!hiveNewsIsOwner()) return;
+      if (document.getElementById('news-settings')) return;
+      hiveNewsStyle();
+      let cfg;
+      try { cfg = await hiveNewsFetch('/api/config/news'); } catch (err) {
+        if (typeof showToast === 'function') showToast('Hive News settings could not be opened: ' + err.message, 'error');
+        return;
+      }
+      const overlay = hiveNewsSettingsDialog();
+      Object.keys(HIVE_NEWS_CHECKS).forEach(function(id) { document.getElementById(id).checked = !!cfg[HIVE_NEWS_CHECKS[id]]; });
+      document.getElementById('news-set-publish').value = cfg.publishAt;
+      document.getElementById('news-set-window').value = cfg.windowH;
+      hiveWireDialog(overlay, function() {}, null, '.primary', '.cancel', async function(close) {
+        const body = { publishAt: document.getElementById('news-set-publish').value, windowH: Number(document.getElementById('news-set-window').value) };
+        Object.keys(HIVE_NEWS_CHECKS).forEach(function(id) { body[HIVE_NEWS_CHECKS[id]] = document.getElementById(id).checked; });
+        try {
+          await hiveNewsFetch('/api/config/news', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        } catch (err) {
+          overlay.querySelector('.news-status').textContent = 'Not saved: ' + err.message;
+          return;
+        }
+        close();
+        if (typeof showToast === 'function') showToast('Hive News settings saved', 'success');
+        return hiveNewsLoad();
+      }, false);
+    }
+
+    // The role arrives after the first load: show or hide what is the owner's.
+    function hiveNewsOnRoleReady() {
+      hiveNewsOwnerGear();
+      if (_hiveNews.enabled !== undefined) hiveNewsSetEnabled(_hiveNews.enabled);
+    }
+    (window._hiveRoleListeners = window._hiveRoleListeners || []).push(hiveNewsOnRoleReady);
 
     // From a project's list to the story, opening the fold it is in.
     function hiveNewsJump(id) {
@@ -105087,17 +105253,17 @@ function burnAreaChart() {
       // provision/claim/assign time.
       const namespaceRow = hub.namespace ? `
         <div class="config-field">
-          <label>Namespace ${settingHelpMark('hub-deployment', 'registering-spokes-to-your-hub', 'Namespace', `The Kubernetes namespace this hive's pod is running in. Unlike the hive's name/org, this never changes after the namespace is first created — see the hive.kubestellar.io/* labels on it for an operator-facing way to map it back to this hive.`)}</label>
+          <label>Namespace ${settingHelpMark('hub-deployment', 'registering-spokes-to-your-hub', 'Namespace', `The Kubernetes namespace this hive's pod runs in. The hive's name can change; the namespace cannot, once created. The hive.kubestellar.io/* labels on it map it back to this hive.`)}</label>
           <input type="text" value="${esc(hub.namespace)}" readonly disabled style="opacity:0.7">
         </div>` : '';
       return `
         ${namespaceRow}
         <div class="config-toggle">
           <div class="config-toggle-switch ${hub.enabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="hub" data-key="enabled"></div>
-          <span class="config-toggle-label">Hub Enabled ${settingHelpMark('hub-deployment', 'registering-spokes-to-your-hub', 'Hub Enabled', `Register this hive with the central hub at hive.hivecommons.dev so it appears in the public registry.`)}</span>
+          <span class="config-toggle-label">Hub Enabled ${settingHelpMark('hub-deployment', 'registering-spokes-to-your-hub', 'Hub Enabled', `The hub is the central service that lists hives and relays them shared settings. Register this hive with the central hub at hive.hivecommons.dev so it appears in the public registry.`)}</span>
         </div>
         <div class="config-field">
-          <label>Hub URL ${settingHelpMark('hub-deployment', 'registering-spokes-to-your-hub', 'Hub URL', `URL of the Hive Hub. Heartbeats and task status are sent here.`)}</label>
+          <label>Hub URL ${settingHelpMark('hub-deployment', 'registering-spokes-to-your-hub', 'Hub URL', `Where this hive sends its heartbeats and task status. A heartbeat is the regular report a hive sends the hub.`)}</label>
           <input type="text" value="${esc(hub.url || '')}" data-change-action="markDirty" data-arg0="hub" data-arg1="url" data-arg-types="s,s,v">
         </div>
         ${renderHubDashboardURLField(hub, dashUrl)}
@@ -105119,7 +105285,7 @@ function burnAreaChart() {
           <span class="config-toggle-label">Automatic Updates <span id="hub-autoupdate-managed-by"></span>${settingHelpMark('settings', 'hub', 'Automatic Updates', `When on, this hive is rolled forward to new versions automatically on the configured schedule. When off, upgrades are applied manually from the version chip at the bottom of the sidebar. On a hub-managed hive the hub owns this setting and the switch is read-only.`)}</span>
         </div>
         <div class="config-field">
-          <label>Update schedule ${settingHelpMark('settings', 'hub', 'Update schedule', `The cadence applied to this hive's auto-updates, as reported by the hub on every heartbeat. "Unknown" means the hub has not yet told this spoke its schedule.`)}</label>
+          <label>Update schedule ${settingHelpMark('settings', 'hub', 'Update schedule', `How often this hive's auto-updates happen, as the hub reports on every heartbeat. A spoke is a hive connected to a hub. "Unknown" means the hub has not told this spoke its schedule yet.`)}</label>
           <div style="font-size:0.78rem;color:var(--text)" id="hub-autoupdate-schedule">${esc(autoUpdatePeriodLabel(hub.auto_upgrade_mode))}</div>
         </div>
         <div id="hub-autoupdate-status" style="margin-top:var(--sp-3);font-size:0.78rem;color:var(--muted)">Loading auto-update status…</div>
@@ -105135,7 +105301,7 @@ function burnAreaChart() {
           <input type="text" id="hub-snapshot-url" value="${esc(snapUrl)}" data-change-action="markDirty" data-arg0="hub" data-arg1="snapshot_url" data-arg-types="s,s,v" ${hub.auto_snapshot ? 'disabled style="opacity:0.5"' : ''} placeholder="${hub.auto_snapshot ? '' : 'https://your-site.com/dashboard-preview'}">
         </div>
         <div class="config-field">
-          <label>Snapshot frame allowlist ${yamlHint('dashboard.snapshot_frame_ancestors[]')} ${settingHelpMark('snapshots', '', 'Snapshot frame allowlist', `Exact HTTPS origins allowed to embed the public read-only /snapshot page. Empty keeps frame-ancestors 'none' and X-Frame-Options: DENY. X-Frame-Options is omitted for /snapshot only when this allowlist is non-empty because XFO cannot express allowlists.`)}</label>
+          <label>Snapshot frame allowlist ${yamlHint('dashboard.snapshot_frame_ancestors[]')} ${settingHelpMark('snapshots', '', 'Snapshot frame allowlist', `Exact HTTPS origins allowed to embed the public read-only /snapshot page. Empty keeps frame-ancestors 'none' and X-Frame-Options: DENY. X-Frame-Options is dropped for /snapshot only when this list is non-empty. XFO cannot express allowlists, so it cannot allow some origins only.`)}</label>
           <div style="display:flex;flex-wrap:wrap;gap:var(--sp-2);margin-bottom:var(--sp-3)">${frameAncestors.map(function(o) { return '<span style="display:inline-flex;align-items:center;gap:var(--sp-2);padding:var(--sp-1) var(--sp-4);border-radius:var(--r-pill);font-size:0.72rem;background:rgba(96,165,250,0.15);color:var(--blue);border:1px solid rgba(96,165,250,0.3)">' + esc(o) + ' <span data-action="removeHubFilter" data-arg0="snapshot_frame_ancestors" data-arg1="' + esc(o) + '" style="cursor:pointer;opacity:0.7">✕</span></span>';}).join('') || '<span class="muted-xs">No origins allowed — /snapshot cannot be framed.</span>'}</div>
           <textarea rows="3" style="width:100%;font-family:var(--font-mono);font-size:0.72rem;resize:vertical" placeholder="https://docs.projectbluefin.io" data-change-action="setSnapshotFrameAncestorsFromText" data-arg-types="v">${esc(frameAncestors.join('\n'))}</textarea>
           <span style="font-size:0.65rem;color:var(--muted);margin-top:var(--sp-2);display:block">One exact origin per line: <code>https://host</code> or <code>https://host:port</code>. Paths, http://, credentials, and wildcards are rejected.</span>
@@ -105156,12 +105322,12 @@ function burnAreaChart() {
 
         <div class="config-toggle">
           <div class="config-toggle-switch ${hub.contribute_skip_assigned_to_others ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="hub" data-key="contribute_skip_assigned_to_others"></div>
-          <span class="config-toggle-label">Skip Issues Assigned to Others ${settingHelpMark('contributor-relay', '', 'Skip Issues Assigned to Others', `When on, the contribute queue never serves an issue that is already assigned to a different GitHub user, so contributors don't pick up work a maintainer has claimed. Mirrored on the /contribute Management &amp; Operations tab.`)}</span>
+          <span class="config-toggle-label">Skip Issues Assigned to Others ${settingHelpMark('contributor-relay', '', 'Skip Issues Assigned to Others', `When on, the queue never serves an issue already assigned to another GitHub user. Contributors then cannot pick up work a maintainer has claimed. Mirrored on the /contribute Management &amp; Operations tab.`)}</span>
         </div>
 
         <div class="config-toggle">
           <div class="config-toggle-switch ${hub.contribute_cooldown_enabled ? 'on' : ''}" data-action="toggleCooldownEnabled" data-arg-types="t" data-section="hub" data-key="contribute_cooldown_enabled"></div>
-          <span class="config-toggle-label">Task Cooldown ${settingHelpMark('contributor-relay', '', 'Task Cooldown', `After a task completes WITH a merged/verified PR, keep that issue out of the queue for the period below (default 168h = one week) so it isn't immediately re-offered. Turn off to disable cooldown gating entirely. Failure quarantine is separate and always on. Mirrored on the /contribute Management tab.`)}</span>
+          <span class="config-toggle-label">Task Cooldown ${settingHelpMark('contributor-relay', '', 'Task Cooldown', `After a task ends with a merged or verified PR, its issue is held back. It stays out of the queue for the period below. The default is 168h, one week. This stops the issue being offered again at once. Turn off to disable cooldown gating entirely. Failure quarantine is separate and always on. Mirrored on the /contribute Management tab.`)}</span>
         </div>
         <div class="config-field" style="margin-left:44px" ${hub.contribute_cooldown_enabled ? '' : 'title="Enable Task Cooldown to edit the period"'}>
           <label>Cooldown Period (hours) ${settingHelpMark('contributor-relay', '', 'Cooldown Period (hours)', `The with-PR completion cooldown, in hours. 168 = one week (default). Range 1–8760.`)}</label>
@@ -105169,17 +105335,17 @@ function burnAreaChart() {
         </div>
 
         <div class="config-field">
-          <label for="hub-max-parallel-fixes">Fix budget: parallel fix sessions ${yamlHint('contribute.max_parallel_fixes')} ${settingHelpMark('contributor-relay', 'fix-pr-tasks', 'Fix budget', `Ceiling on how many red-PR fix-pr sub-sessions one relay connection may run beside its primary session (the relay advertises its own count; the hub clamps to this). Default 2; 1 forces preempt mode. The cap is per relay connection, so a contributor running several relays can hold that many on each. Queued fixes beyond capacity are served before new work ("contributors should clean up their mess before taking on new stuff").`)}</label>
+          <label for="hub-max-parallel-fixes">Fix budget: parallel fix sessions ${yamlHint('contribute.max_parallel_fixes')} ${settingHelpMark('contributor-relay', 'fix-pr-tasks', 'Fix budget', `A relay is a contributor's worker connection; it asks the hive for work and reports results. This caps the red-PR fix sessions one relay connection may run beside its primary session. The relay advertises its own count; the hub clamps to this. Default 2; 1 forces preempt mode. The cap is per connection, so several relays each hold that many. Queued fixes beyond capacity are served before new work: contributors clean up their mess before taking new stuff.`)}</label>
           <input type="number" id="hub-max-parallel-fixes" min="1" max="16" value="${hub.contribute_max_parallel_fixes || 2}" data-change-action="markDirty" data-arg0="hub" data-arg1="contribute_max_parallel_fixes" data-arg-types="s,s,N">
         </div>
         <div class="config-field">
           <label for="hub-min-focus-window">Fix budget: minimum focus window ${yamlHint('contribute.min_focus_window')}</label>
           <input type="text" id="hub-min-focus-window" value="${esc(hub.contribute_min_focus_window || '')}" placeholder="30m" data-change-action="markDirty" data-arg0="hub" data-arg1="contribute_min_focus_window" data-arg-types="s,s,w">
-          <div class="config-help">In preempt mode, after a fix preempted the primary task, the hive will not preempt again until the resumed task has run uninterrupted for this long. Go duration; default 30m.</div>
+          <div class="config-help">In preempt mode, a fix may preempt the primary task. After that, the hive will not preempt again until the resumed task has run uninterrupted for this long. Go duration; default 30m.</div>
         </div>
 
         <div class="config-field">
-          <label>Contributor Agent Roles ${settingHelpMark('contributor-trust-and-roles', 'delegated-clanker-agent-roles', 'Contributor Agent Roles', `Default roles scanner, quality, and outreach are always delegatable. Check privileged roles to let owners assign them from a Contributor agent (ClankeR) card; supervisor is never delegatable.`)}</label>
+          <label>Contributor Agent Roles ${settingHelpMark('contributor-trust-and-roles', 'delegated-clanker-agent-roles', 'Contributor Agent Roles', `Default roles scanner, quality, and outreach are always delegatable. Tick a privileged role to let owners assign it from a Contributor agent card. A Contributor agent is a contributor's worker on a relay; ClankeR is that relay's product name. The supervisor role is never delegatable.`)}</label>
           <div style="display:flex;flex-direction:column;gap:var(--sp-3)">
             ${['scanner','quality','outreach'].map(function(r) {
               return '<label style="display:flex;align-items:center;gap:var(--sp-4);font-size:0.78rem;color:var(--muted)" title="Default contributor role; always delegatable"><input type="checkbox" checked disabled> ' + r + ' <span style="font-size:0.65rem;color:var(--green)">always on</span></label>';
@@ -105192,9 +105358,9 @@ function burnAreaChart() {
         </div>
 
         <div class="config-field" data-setting-key="hub.clanker_agent_roles">
-          <label>ClankeR-run hive agent roles ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR-run hive agent roles', `Which hive agent roles a contributor may run inside their ClankeR, so the hive reports that agent as running in the ClankeR rather than in the hive. This is a SEPARATE, STRICTER path than Contributor Agent Roles above: being delegatable to a contributor relay never makes a role runnable by a ClankeR, and scanner is refused here by default even though it is delegatable there. Both this list and the grants below ship EMPTY, so no contributor and no role is permitted until you tick one here and add a grant for that same role below. supervisor is never runnable by a ClankeR.`)}</label>
+          <label>ClankeR-run hive agent roles ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR-run hive agent roles', `Which hive agent roles a contributor may run inside their ClankeR. The hive then reports that agent as running in the ClankeR, not in the hive. This path is separate from and stricter than Contributor Agent Roles above. A role delegatable to a contributor relay is still not runnable by a ClankeR. The scanner role is refused here by default, even though it is delegatable there. Both this list and the grants below ship empty. No contributor and no role is permitted until you tick a role here and add a grant for it below. The supervisor role is never runnable by a ClankeR.`)}</label>
           <span hidden data-setting-keys="hub.clanker_agent_roles[] hub.clanker_agent_grants[].login hub.clanker_agent_grants[].role hub.clanker_agent_grants[].max_runners"></span>
-          <div class="config-help clanker-help">Empty is the safe default: nothing is permitted. Ticking a role makes it available, not granted. Agents not marked as ClankeR-run in the left menu run in the hive.</div>
+          <div class="config-help clanker-help">Empty is the safe default: nothing is permitted. Ticking a role makes it available, not granted. The note by each role names its work lane; a lane is a named path work moves along. The governor is the policy engine; its cadence says how often a role's turn is due. Agents not marked as ClankeR-run in the left menu run in the hive.</div>
           <div class="clanker-settings" id="hub-clanker-agent-roles">
             ${clankerAvailable.length === 0 ? '<span class="fs-xs text-muted">No selectable agent roles are configured.</span>' : clankerAvailable.map(function(r) {
               const checked = clankerRoles.includes(String(r).toLowerCase());
@@ -105202,7 +105368,7 @@ function burnAreaChart() {
               const laneLabel = lane.lane === 'review_queue' ? 'review queue'
                 : lane.lane === 'ci_queue' ? 'CI queue (red and unstable pull requests)'
                 : lane.lane === 'adjudication_queue' ? 'adjudication queue (escalated hive pull requests; lifting needs-human is the separate switch below)'
-                : lane.lane === 'cadence' ? 'cadence lane (the role\'s due turns; a lane worker claims one turn when the governor\'s cadence allows it)'
+                : lane.lane === 'cadence' ? 'cadence lane (due turns; a worker claims one when the governor\'s cadence allows it)'
                 : lane.lane === 'issue_lane' ? 'issue lane' : '';
               const hasLane = laneLabel !== '';
               const note = hasLane
@@ -105223,12 +105389,12 @@ function burnAreaChart() {
 
         <div class="config-toggle">
           <div class="config-toggle-switch ${hub.clanker_adjudicator_lifts_needs_human ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-section="hub" data-key="clanker_adjudicator_lifts_needs_human"></div>
-          <span class="config-toggle-label">ClankeR adjudicator may lift needs-human ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR adjudicator may lift needs-human', `Off by default, and separate from the adjudicator role tick and its grant. Off: a ClankeR adjudicator's REPAIR or DE-ESCALATE verdict is recorded and handed to a maintainer, and needs-human stays until a trusted merger replies /hive approve. On: the hive lifts a needs-human it applied itself as soon as the verdict is delivered, so the pull request can merge on green with no person involved. A needs-human a person applied is never lifted by a ClankeR verdict.`)}</span>
+          <span class="config-toggle-label">ClankeR adjudicator may lift needs-human ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR adjudicator may lift needs-human', `Off by default, and separate from the adjudicator role tick and its grant. The adjudicator is the agent role that rules on escalated hive pull requests. Off: a ClankeR adjudicator's REPAIR or DE-ESCALATE verdict is recorded and handed to a maintainer. A needs-human then stays until a trusted merger replies /hive approve. On: the hive lifts a needs-human it applied itself once the verdict is delivered. The pull request can then merge on green with no person involved. A needs-human a person applied is never lifted by a ClankeR verdict.`)}</span>
           <span hidden data-setting-keys="hub.clanker_adjudicator_lifts_needs_human"></span>
         </div>
 
         <div class="config-field">
-          <label>ClankeR-run grants ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR-run grants', `An explicit permission for one contributor identity (GitHub login) to run one hive agent role in their ClankeR. Each grant is one identity and one role: a grant for scanner does not admit reviewer, and one contributor's grant says nothing about another. With no grant nobody may run any role, whatever the role list above says. A grant is necessary but not sufficient: the identity must also meet the role's own trust floor, which is contributor for scanner, quality and outreach and trusted for reviewer and the privileged roles. Removing a grant or a role closes affected live ClankeR connections at once and is re-checked on every heartbeat, without a restart.`)}</label>
+          <label>ClankeR-run grants ${settingHelpMark('contributor-relay', 'clanker-run-hive-agents', 'ClankeR-run grants', `An explicit permission for one contributor identity (GitHub login) to run one hive agent role in their ClankeR. Each grant is one identity and one role. A grant for scanner does not admit reviewer, and one contributor's grant says nothing about another. With no grant nobody may run any role, whatever the role list above says. A grant is necessary but not sufficient. The identity must also meet the role's own trust floor. That floor is contributor for scanner, quality and outreach. It is trusted for reviewer and the privileged roles. Removing a grant or a role closes the affected live ClankeR connections at once. The check also re-runs on every heartbeat, without a restart.`)}</label>
           ${clankerGrants.length === 0
             ? '<div class="config-help clanker-help">No grants. No contributor may run a hive agent in a ClankeR. This is the default.</div>'
             : '<div class="clanker-grants">' + clankerGrants.map(function(g) {
@@ -105242,7 +105408,7 @@ function burnAreaChart() {
                   ' <span class="clanker-grant-remove" data-ux-tier="advanced" data-action="removeClankerAgentGrant" data-arg0="' + login + '" data-arg1="' + role + '" role="button" tabindex="0" aria-label="Remove grant for ' + login + ' as ' + role + '">✕</span></span>';
               }).join('') + '</div>'}
           ${clankerRoles.length === 0
-            ? '<div class="config-help clanker-help">Tick at least one role above before adding a grant; a grant for a role that is not permitted could never take effect.</div>'
+            ? '<div class="config-help clanker-help">Tick at least one role above before adding a grant. A grant for a role that is not permitted could never take effect.</div>'
             : '<div class="clanker-grant-form"><input class="clanker-grant-login" type="text" id="hub-clanker-grant-login" placeholder="GitHub login" aria-label="Contributor GitHub login for the grant"><select id="hub-clanker-grant-role" aria-label="Role for the grant">' + clankerRoles.map(function(r) { return '<option value="' + esc(r) + '">' + esc(r) + '</option>'; }).join('') + '</select><input class="clanker-grant-cap" type="number" min="0" step="1" id="hub-clanker-grant-max" placeholder="max runners" aria-label="Maximum concurrent runners for this grant; blank means no cap"><button class="hv-btn btn-secondary btn-sm" data-ux-tier="advanced" data-action="addClankerAgentGrant">Add grant</button></div>'}
         </div>
 
@@ -105291,13 +105457,13 @@ function burnAreaChart() {
         <div class="config-field">
           <label for="hub-model-preference">Model preference ${yamlHint('hub.contribute_model_preference[]')} ${settingHelpMark('contributor-relay', '', 'Model preference', `Which contributors are offered tasks and rework first, by model. One group per line, the most preferred first; separate the patterns in a group with spaces. Same patterns as Allowed Models. Accepted models in no group come last and still get work. Empty = no preference.`)}</label>
           <textarea id="hub-model-preference" rows="3" placeholder="claude-opus-5* claude-fable-5*\nclaude-sonnet-5* gpt-6*-sol*" data-change-action="setContributeModelPreferenceFromText" data-arg-types="v">${esc(modelPreferenceText)}</textarea>
-          <div class="config-hint">An item waits at most the round-robin turn bound (90 seconds by default) for a preferred worker that is idle, then anyone may take it.</div>
+          <div class="config-hint">An item waits at most the round-robin turn bound for an idle preferred worker. The bound is 90 seconds by default. Then anyone may take it.</div>
           <button class="hv-btn btn-secondary btn-sm" data-ux-tier="advanced" data-action="loadModelPreferenceActivity">Show who got work</button>
           <div id="hub-model-preference-activity" class="config-hint" aria-live="polite"></div>
         </div>
 
         <div class="config-field">
-          <label for="hub-accepted-model-names">Accepted models shown to contributors ${yamlHint('hub.contribute_accepted_model_names[]')} ${settingHelpMark('contributor-relay', '', 'Accepted models shown to contributors', `Readable model names, one per line (for example Claude Opus 5), shown on the contributor page and in the relay's rejection message while the allowlist is enforced. Display only: admission still follows the patterns above. If empty, the patterns are listed, with regular expressions spelled out as names where possible and never shown as written.`)}</label>
+          <label for="hub-accepted-model-names">Accepted models shown to contributors ${yamlHint('hub.contribute_accepted_model_names[]')} ${settingHelpMark('contributor-relay', '', 'Accepted models shown to contributors', `Readable model names, one per line (for example Claude Opus 5). They are shown on the contributor page and in the relay's rejection message while the allowlist is enforced. Display only: admission still follows the patterns above. If empty, the patterns are listed instead. Regular expressions are spelled out as names where possible, and never shown as written.`)}</label>
           <textarea id="hub-accepted-model-names" data-ux-tier="advanced" rows="3" placeholder="Claude Opus 5\nClaude Sonnet 5" data-change-action="setContributeAcceptedModelNamesFromText" data-arg-types="v">${esc(acceptedModelNamesText)}</textarea>
           ${modelNamesWarning ? '<div class="config-hint config-hint-warn" role="alert">' + esc(modelNamesWarning) + '</div>' : ''}
           ${(modelNamesUnmatched.length || modelPatternsUncovered.length) ? '<div class="config-hint" role="alert" style="color:var(--yellow);font-size:var(--fs-sm);margin-top:var(--sp-2)">The names and the patterns have drifted apart' + (modelNamesUnmatched.length ? '; no pattern admits: ' + modelNamesUnmatched.map(esc).join(', ') : '') + (modelPatternsUncovered.length ? '; no name shown for: ' + modelPatternsUncovered.map(esc).join(', ') : '') + '. Contributors see the names, but admission follows the patterns.</div>' : ''}
@@ -105318,11 +105484,11 @@ function burnAreaChart() {
 
         <div class="config-toggle">
           <div class="config-toggle-switch ${rejectUnknownEffort ? 'on danger' : ''}" data-action="toggleConfigSwitch" data-section="hub" data-key="contribute_reject_unknown_effort"></div>
-          <span class="config-toggle-label ${rejectUnknownEffort ? 'danger' : ''}">Reject Unknown Effort ${settingHelpMark('contributor-relay', '', 'Reject Unknown Effort', `When enabled and an effort floor is set, contributors whose reasoning effort is empty or not recognised for their backend are rejected at connect time. When off they are admitted.`)}</span>
+          <span class="config-toggle-label ${rejectUnknownEffort ? 'danger' : ''}">Reject Unknown Effort ${settingHelpMark('contributor-relay', '', 'Reject Unknown Effort', `When enabled and an effort floor is set, a contributor whose effort is empty is rejected at connect time. So is one whose backend does not recognise the effort. When off, they are admitted.`)}</span>
         </div>
 
         <div class="config-field">
-          <label>Per-contributor exceptions <span class="hub-exc-label-badge">testing</span> ${settingHelpMark('contributor-relay', '', 'Per-contributor exceptions', `One contributor may run a model the Model Filter above refuses, or a lower effort floor, for a limited time while the hive collects results. The hive-wide filter runs first: an exception is checked only when that filter would refuse, admits only the models it lists, and is ignored once it expires or the contributor is revoked. It widens model and effort admission only; trust tier, rate limits, review and merge rules are unchanged. Exceptions are never part of the public fleet response.`)}</label>
+          <label>Per-contributor exceptions <span class="hub-exc-label-badge">testing</span> ${settingHelpMark('contributor-relay', '', 'Per-contributor exceptions', `One contributor may run a model the Model Filter above refuses, or a lower effort floor, for a limited time. The hive collects results while it lasts. The hive-wide filter runs first. An exception is checked only when that filter would refuse. It admits only the models it lists. It is ignored once it expires or the contributor is revoked. It widens model and effort admission only. Trust tier, rate limits, review and merge rules are unchanged. Exceptions are never part of the public fleet response.`)}</label>
           <div id="hub-model-exceptions"><span class="fs-xs text-muted">Loading…</span></div>
         </div>
 
@@ -105432,14 +105598,14 @@ function burnAreaChart() {
         </div>
         <div class="card-inset mt-5">
           <div class="settings-subsection-title">Contributor queue</div>
-          ${toggle('contribute_require_explicit_accept', 'Require explicit task acceptance', 'hub.contribute_require_explicit_accept', st.contribute_require_explicit_accept, 'off by default (trusted auto-accept).' + live, 'Off (default): a task that passed admission is auto-accepted when assigned and the scoped GitHub credential is delivered right after. On: the hub withholds the credential until the contributor sends task_accepted; a task never accepted never receives a credential.')}
+          ${toggle('contribute_require_explicit_accept', 'Require explicit task acceptance', 'hub.contribute_require_explicit_accept', st.contribute_require_explicit_accept, 'off by default (trusted auto-accept).' + live, 'Off (default): a task that passed admission is auto-accepted when assigned. The scoped GitHub credential is delivered right after. On: the hub withholds the credential until the contributor sends task_accepted. A task never accepted never receives a credential.')}
           <div class="config-field-row">
-            ${text('contribute_already_done_label', 'Already-done label', 'hub.contribute_already_done_label', st.contribute_already_done_label, 'Default (' + (def.contribute_already_done_label || 'hive/already-done') + ')', 'Applied to issues a contributor found already resolved. Empty restores the default.' + live, 'Applied to issues a contributor found already resolved. It is also in the default contribute skip label set, so labelled issues stay out of the offer queue until a maintainer removes it. Empty restores the default (hive/already-done).')}
-            ${num('contribute_already_done_hold_days', 'Already-done hold (days)', 'hub.contribute_already_done_hold_days', st.contribute_already_done_hold_days, def.contribute_already_done_hold_days || 30, 0, 365, 'Offer suppression after an "already done" verdict, 1–365. 0 restores the default.' + live, 'The longer offer suppression for an already-done verdict while the label/comment path is pending or if cited evidence cannot be verified. Separate from the task cooldown. 0 restores the default (30).')}
+            ${text('contribute_already_done_label', 'Already-done label', 'hub.contribute_already_done_label', st.contribute_already_done_label, 'Default (' + (def.contribute_already_done_label || 'hive/already-done') + ')', 'Applied to issues a contributor found already resolved. Empty restores the default.' + live, 'Applied to issues a contributor found already resolved. The label is also in the default contribute skip label set. Labelled issues then stay out of the offer queue until a maintainer removes it. Empty restores the default (hive/already-done).')}
+            ${num('contribute_already_done_hold_days', 'Already-done hold (days)', 'hub.contribute_already_done_hold_days', st.contribute_already_done_hold_days, def.contribute_already_done_hold_days || 30, 0, 365, 'Offer suppression after an "already done" verdict, 1–365. 0 restores the default.' + live, 'The longer offer suppression for an already-done verdict. It applies while the label/comment path is pending, or when cited evidence cannot be verified. Separate from the task cooldown. 0 restores the default (30).')}
             ${num('contribute_wall_retention_days', 'Contributor wall retention (days)', 'hub.contribute_wall_retention_days', hub.contribute_wall_retention_days, def.contribute_wall_retention_days || 90, 0, 3650, 'Older wall posts are pruned, 0–3650. 0 restores the default.' + live, 'Bounds wall posts stored on the hub data volume next to contributor profiles. Older posts are pruned on load/write. 0 means the dashboard default (90 days).')}
           </div>
           <div class="config-field-row">
-            ${select('contribute_fix_lent_push', 'Lend a push key for rework', 'hub.contribute_fix_lent_push', st.contribute_fix_lent_push || def.contribute_fix_lent_push || 'off', ['off', 'fallback', 'always'], 'off by default. fallback: only when no connected relay can push to the PR itself, or after it has waited an hour. always: any relay at or above the tier below.' + live, 'Lets the hub give a PR\'s rework to a relay whose contributor cannot push to the PR\'s branch, lending that one task a short-lived push key for the PR\'s repository only. The key is revoked when the task ends. A PR from a fork is lent only when its author allows maintainer edits.')}
+            ${select('contribute_fix_lent_push', 'Lend a push key for rework', 'hub.contribute_fix_lent_push', st.contribute_fix_lent_push || def.contribute_fix_lent_push || 'off', ['off', 'fallback', 'always'], 'Off by default. Fallback: only when no connected relay can push to the PR itself, or after it has waited an hour. Always: any relay at or above the tier below.' + live, 'Lets the hub give a PR\'s rework to a relay whose contributor cannot push to the PR\'s branch. That one task is lent a short-lived push key, for the PR\'s repository only. The key is revoked when the task ends. A PR from a fork is lent only when its author allows maintainer edits.')}
             ${select('contribute_fix_lent_push_min_tier', 'Lowest tier lent a push key', 'hub.contribute_fix_lent_push_min_tier', st.contribute_fix_lent_push_min_tier || def.contribute_fix_lent_push_min_tier || 'trusted', ['contributor', 'trusted', 'merger'], 'trusted by default. A newcomer is never lent a key.' + live, 'The lowest trust tier a relay needs before the hub lends it a push key. A newcomer is never lent one, whatever this says.')}
           </div>
           ${roRow('Already-done unverified hold (days)', 'hub.contribute_already_done_unverified_hold_days', shown(st.contribute_already_done_unverified_hold_days || ''), 'deprecated alias of contribute_already_done_hold_days; set in hive.yaml')}
@@ -105447,18 +105613,18 @@ function burnAreaChart() {
         </div>
         <div class="card-inset mt-5">
           <div class="settings-subsection-title">Priority items</div>
-          <div class="config-help">Which items the hive hands out first: an item starred by a user whose role counts, an issue opened by an end-user customer, or an item with a high-priority label. It changes order only, never what a worker may take. See docs/clanker-hive-agent-roles.md.</div>
+          <div class="config-help">Which items the hive hands out first. Three things make an item a priority item. They are a star from a user whose role counts, an end-user customer's issue, or a high-priority label. It changes order only, never what a worker may take. See docs/clanker-hive-agent-roles.md.</div>
           ${toggle('priority_items_enabled', 'Hand out priority items first', 'hub.priority_items.enabled', st.priority_items_enabled !== false, 'on by default.' + live, 'Off: no item is marked as a priority item and every lane keeps its earlier order.')}
           ${toggle('priority_items_stars', 'A star makes an item a priority item', 'hub.priority_items.stars', st.priority_items_stars !== false, 'on by default.' + live, 'Only a star set by a user whose dashboard role is listed under Roles whose stars count is read.')}
           ${toggle('priority_items_end_user_issues', 'An end-user customer issue is a priority item', 'hub.priority_items.end_user_issues', st.priority_items_end_user_issues !== false, 'on by default.' + live, 'Off: such an issue keeps the place the earlier ranking gives it and is not marked.')}
           <div class="config-field-row">
             ${list('priority_items_star_roles', 'Roles whose stars count', 'hub.priority_items.star_roles[]', st.priority_items_star_roles, 'owner', 'Comma-separated dashboard roles: owner, merger, read-write, read. Empty restores the default (owner).' + live, 'A star set by a user holding one of these roles makes the item a priority item. To stop every star from counting, turn the star switch off.')}
-            ${select('priority_items_min_label_priority', 'Lowest label priority that counts', 'hub.priority_items.min_label_priority', st.priority_items_min_label_priority || 'high', ['urgent', 'high', 'medium', 'low', 'off'], 'high by default. off takes no label from the governor label priority mapping.' + live, 'A label the governor label priority mapping puts at or above this level makes an item a priority item.')}
+            ${select('priority_items_min_label_priority', 'Lowest label priority that counts', 'hub.priority_items.min_label_priority', st.priority_items_min_label_priority || 'high', ['urgent', 'high', 'medium', 'low', 'off'], 'high by default. Off takes no label from the governor label priority mapping.' + live, 'A label the governor label priority mapping puts at or above this level makes an item a priority item.')}
           </div>
           <div class="config-field-row">
             ${list('priority_items_labels', 'Further high-priority labels', 'hub.priority_items.labels[]', st.priority_items_labels, 'priority/high', 'Comma-separated labels. Empty restores the default (priority/high). The hold label is refused.' + live, 'Labels that make an item a priority item in addition to the mapped ones. An explicit empty list can only be written in hive.yaml.')}
             <div class="config-field">
-              <label for="hub-set-priority_items_ordinary_after">Priority items before one ordinary item ${yamlHint('hub.priority_items.ordinary_after')} ${mark('Priority items before one ordinary item', 'The starvation guard: after this many priority items in a row, one ordinary item is offered. 0 offers every priority item first.')}</label>
+              <label for="hub-set-priority_items_ordinary_after">Priority items before one ordinary item ${yamlHint('hub.priority_items.ordinary_after')} ${mark('Priority items before one ordinary item', 'The starvation guard: after this many priority items in a row, one ordinary item is offered. Zero offers every priority item first.')}</label>
               <input id="hub-set-priority_items_ordinary_after" type="number" data-ux-tier="advanced" min="0" max="1000" step="1" value="${esc(String(typeof st.priority_items_ordinary_after === 'number' ? st.priority_items_ordinary_after : 3))}" data-change-action="markDirty" data-arg0="hub" data-arg1="priority_items_ordinary_after" data-arg-types="s,s,V" ${dis}>
               <div class="config-help">0 to 1000, 3 by default. An emptied box changes nothing.${live}</div>
             </div>
@@ -105466,10 +105632,10 @@ function burnAreaChart() {
         </div>
         <div class="card-inset mt-5">
           <div class="settings-subsection-title">Head-to-head evaluation</div>
-          <div class="config-help">Opt-in evaluation mode (hivecommons/hive#22316): opted-in relays run sandboxed same-issue tasks when no real work is assignable; results are compared head-to-head and never mixed into production stats. Contributors opt in per relay with HIVE_EVAL_OPT_IN=1. See docs/contribute-eval.md.</div>
-          ${toggle('contribute_eval_enabled', 'Enable eval task dispatch', 'hub.contribute_eval_enabled', st.contribute_eval_enabled, 'off by default; nothing is dispatched until this is on AND a relay opts in.' + live, 'Lets the hub hand opted-in contributor relays sandboxed evaluation tasks (same issue, pinned base commit, no push/PR/comment) when no real work is assignable. Eval results go to a separate log and never enter the production effective-models score.')}
+          <div class="config-help">Opt-in evaluation mode (hivecommons/hive#22316). Opted-in relays run sandboxed same-issue tasks when no real work is assignable. Results are compared head-to-head and never mixed into production stats. Contributors opt in per relay with HIVE_EVAL_OPT_IN=1. See docs/contribute-eval.md.</div>
+          ${toggle('contribute_eval_enabled', 'Enable eval task dispatch', 'hub.contribute_eval_enabled', st.contribute_eval_enabled, 'off by default; nothing is dispatched until this is on AND a relay opts in.' + live, 'Lets the hub hand opted-in contributor relays sandboxed evaluation tasks when no real work is assignable. Each task is the same issue, on a pinned base commit, with no push, PR or comment. Eval results go to a separate log and never enter the production effective-models score.')}
           <div class="config-field-row">
-            ${text('eval_judge_model', 'Judge model', 'hub.eval_judge_model', st.eval_judge_model, 'empty = judge disabled', 'The hub-side model for the optional blinded pairwise judge. Empty keeps the judge fully off. HIVE_EVAL_JUDGE_MODEL overrides it; HIVE_EVAL_JUDGE_ENDPOINT must also be set for calls to run.' + live, 'The blinded LLM-judge compares eval diffs pairwise and is displayed as a separate judge score, never merged into the automated rating. Runs on the hub\'s own configured model, never a contributor account.')}
+            ${text('eval_judge_model', 'Judge model', 'hub.eval_judge_model', st.eval_judge_model, 'empty = judge disabled', 'The hub-side model for the optional blinded pairwise judge. Empty keeps the judge fully off. HIVE_EVAL_JUDGE_MODEL overrides it; HIVE_EVAL_JUDGE_ENDPOINT must also be set for calls to run.' + live, 'The blinded LLM-judge compares eval diffs pairwise. It is shown as a separate judge score, never merged into the automated rating. Runs on the hub\'s own configured model, never a contributor account.')}
             ${num('eval_judge_max_per_day', 'Judge daily pair cap', 'hub.eval_judge_max_per_day', st.eval_judge_max_per_day, 0, 0, 1000, 'Judge comparisons per UTC day, 0-1000. 0 disables the judge even when a model is set.' + live, 'Caps hub-side judge spend per day. Enabling the judge always takes an explicit positive cap here.')}
           </div>
         </div>
@@ -105499,10 +105665,10 @@ function burnAreaChart() {
           <div class="settings-subsection-title">Snapshots, upgrades and telemetry</div>
           <div class="config-field-row">
             ${num('snapshot_interval_min', 'Snapshot interval (minutes)', 'hub.snapshot_interval_min', hub.snapshot_interval_min, def.snapshot_interval_min || 15, 0, 1440, 'How stale /snapshot may get before it is rebuilt, 5–1440. 0 restores the default.' + live, 'The public /snapshot page is rebuilt when it is older than this. Values below 5 use the default (15 minutes).')}
-            ${num('upgrade_drain_timeout_s', 'Upgrade drain timeout (seconds)', 'hub.upgrade_drain_timeout_s', st.upgrade_drain_timeout_s, def.upgrade_drain_timeout_s || 2700, '', 86400, 'Self-upgrade waits up to this long for in-flight agent kicks. 0 restores the default; negative disables draining.' + restart, 'A hub-instructed self-upgrade waits up to this long for in-flight agent kicks to finish (new kicks are withheld meanwhile) before exiting anyway. 0/unset = 45 min; a negative value disables draining.')}
+            ${num('upgrade_drain_timeout_s', 'Upgrade drain timeout (seconds)', 'hub.upgrade_drain_timeout_s', st.upgrade_drain_timeout_s, def.upgrade_drain_timeout_s || 2700, '', 86400, 'Self-upgrade waits up to this long for in-flight agent kicks. 0 restores the default; negative disables draining.' + restart, 'A hub-instructed self-upgrade waits up to this long for in-flight agent kicks to finish, then exits anyway. A kick is one work turn handed to an agent. New kicks are withheld while it waits. 0/unset = 45 min; a negative value disables draining.')}
           </div>
           ${toggle('task_status_push', 'Push task status to the hub', 'hub.task_status_push', st.task_status_push, 'on by default; HIVE_HUB_TASK_STATUS_PUSH overrides.' + restart, 'Controls the separate task-status push loop, not the core heartbeat or hub-managed upgrade/config delivery. Off stops only the task-status loop.')}
-          ${toggle('nps_enabled', 'NPS feedback prompt', 'hub.nps_enabled', st.nps_enabled, 'on by default for hosted spokes, off otherwise; HIVE_NPS_ENABLED overrides.' + live, 'Enables the dashboard NPS feedback prompt, whose responses are forwarded to the hub over the spoke\'s authenticated hub link, without the user\'s identity, and are visible only to hub admins. A hive with no hub link sends nothing unless a relay is configured.')}
+          ${toggle('nps_enabled', 'NPS feedback prompt', 'hub.nps_enabled', st.nps_enabled, 'on by default for hosted spokes, off otherwise; HIVE_NPS_ENABLED overrides.' + live, 'Enables the dashboard NPS feedback prompt. Responses go to the hub over the spoke\'s authenticated hub link, without the user\'s identity. They are visible only to hub admins. A hive with no hub link sends nothing unless a relay is configured.')}
         </div>
         <div class="card-inset mt-5">
           <div class="settings-subsection-title">Hub-only secrets</div>
@@ -117587,7 +117753,7 @@ function burnAreaChart() {
       const text = capabilityGapsText(caps);
       if (!text) return '<p class="config-help">No reported token permission blockers.</p>';
       const link = appSettingsUrl ? ' <a href="' + esc(appSettingsUrl) + '" target="_blank" rel="noopener">Check App settings ↗</a>' : '';
-      return '<p class="config-help ham-capability-gap" role="status">' + esc(text) + '. Check the App grant and reporting agent’s token tier; the trusted tier carries `workflows: write` when the App grants it.' + link + ' Re-check permissions on a row probes the installation.</p>';
+      return '<p class="config-help ham-capability-gap" role="status">' + esc(text) + '. Check the App grant and the reporting agent’s token tier. The trusted tier carries `workflows: write` when the App grants it.' + link + ' Re-check permissions on a row probes the installation.</p>';
     }
 
     function securityModelDatalistHtml() {
@@ -117636,7 +117802,7 @@ function burnAreaChart() {
 
     const SUBSTRATE_SANDBOX_FIELDS = [
       { key: 'endpoint', label: 'Endpoint', kind: 'text', global: 'agent_sandbox.substrate.endpoint', agent: 'agents.<key>.sandbox.substrate.endpoint', help: `Substrate Control API address (host:port or an http(s):// URL). Empty uses api.ate-system.svc:443.` },
-      { key: 'atespace', label: 'Atespace', kind: 'text', global: 'agent_sandbox.substrate.atespace', agent: 'agents.<key>.sandbox.substrate.atespace', help: `Substrate atespace (its tenant namespace, not a Kubernetes namespace) actors are created in. Empty uses hive.` },
+      { key: 'atespace', label: 'Atespace', kind: 'text', global: 'agent_sandbox.substrate.atespace', agent: 'agents.<key>.sandbox.substrate.atespace', help: `An actor is one sandbox instance an agent's kick runs in. Substrate atespace (its tenant namespace, not a Kubernetes namespace) actors are created in. Empty uses hive.` },
       { key: 'token_env', label: 'Token env', kind: 'text', global: 'agent_sandbox.substrate.token_env', agent: 'agents.<key>.sandbox.substrate.token_env', help: `Environment variable holding a Control API bearer token. Empty reads the token file instead.` },
       { key: 'token_file', label: 'Token file', kind: 'text', global: 'agent_sandbox.substrate.token_file', agent: 'agents.<key>.sandbox.substrate.token_file', help: `Projected ServiceAccount token file hive authenticates with. Empty uses /var/run/secrets/ate/token.` },
       { key: 'ca_file', label: 'CA file', kind: 'text', global: 'agent_sandbox.substrate.ca_file', agent: 'agents.<key>.sandbox.substrate.ca_file', help: `PEM bundle the Control API serving certificate chains to. Empty uses the projected CA when present, else the system roots.` },
@@ -117651,7 +117817,7 @@ function burnAreaChart() {
       { key: 'cpu_millicores', label: 'CPU (millicores)', kind: 'int', global: 'agent_sandbox.substrate.cpu_millicores', agent: 'agents.<key>.sandbox.substrate.cpu_millicores', help: `ActorTemplate CPU limit. 0 uses 2000.` },
       { key: 'memory_bytes', label: 'Memory (bytes)', kind: 'int', global: 'agent_sandbox.substrate.memory_bytes', agent: 'agents.<key>.sandbox.substrate.memory_bytes', help: `ActorTemplate memory limit. 0 uses 4 GiB.` },
       { key: 'worker_selector', label: 'Worker selector', kind: 'map', global: 'agent_sandbox.substrate.worker_selector.<key>', agent: 'agents.<key>.sandbox.substrate.worker_selector.<key>', help: `Pins actors to WorkerPools carrying these labels, one key=value per line. Empty means any pool.` },
-      { key: 'snapshot_on_idle', label: 'Snapshot on idle', kind: 'bool', global: 'agent_sandbox.substrate.snapshot_on_idle', agent: 'agents.<key>.sandbox.substrate.snapshot_on_idle', help: `Suspend the actor with a snapshot after the kick instead of deleting it. Only the latest snapshot per agent is kept while hive runs (the previous one is deleted on the next suspend); each costs object storage.` },
+      { key: 'snapshot_on_idle', label: 'Snapshot on idle', kind: 'bool', global: 'agent_sandbox.substrate.snapshot_on_idle', agent: 'agents.<key>.sandbox.substrate.snapshot_on_idle', help: `Suspend the actor with a snapshot after the kick instead of deleting it. Only the latest snapshot per agent is kept while hive runs; the previous one is deleted on the next suspend. Each snapshot costs object storage.` },
       { key: 'allow_hosts', label: 'Allow hosts', kind: 'lines', global: 'agent_sandbox.substrate.allow_hosts[]', agent: 'agents.<key>.sandbox.substrate.allow_hosts[]', help: `Additional egress hosts (host or host:port, leading *. wildcard allowed), one per line, on top of the GitHub hosts.` },
       { key: 'policy_profile', label: 'Policy profile', kind: 'text', global: 'agent_sandbox.substrate.policy_profile', agent: 'agents.<key>.sandbox.substrate.policy_profile', help: `Operator-side policy profile recorded on the template.` },
     ];
@@ -118038,7 +118204,7 @@ function burnAreaChart() {
             <div class="config-field" data-setting-key="ioscan.classifier.warn_threshold"><label>Warn threshold</label><input type="number" min="0" max="1" step="0.01" value="${(sec.ioscanClassifier || {}).warnThreshold ?? ''}" data-change-action="gh53"></div>
             <div class="config-field" data-setting-key="ioscan.classifier.block_threshold"><label>Block threshold</label><input type="number" min="0" max="1" step="0.01" value="${(sec.ioscanClassifier || {}).blockThreshold ?? ''}" data-change-action="gh54"></div>
           </div>`
-        : '<p class="muted-xs m-0 mt-4">ioscan classifier fields are not present in this v4 backend yet; this disclosure will render them automatically when the API reports support.</p>';
+        : '<p class="muted-xs m-0 mt-4">ioscan classifier fields are not present in this v4 backend yet. This disclosure will render them automatically when the API reports support.</p>';
       // The classifier switch and its fail mode. Without them an L5-L6 hive
       // with no model endpoint withholds all untrusted text and the owner
       // has no dashboard way out. Empty follows the default, so each select
@@ -118050,7 +118216,7 @@ function burnAreaChart() {
       const classifierReasoningEffortOptions = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
       const classifierControls = Object.prototype.hasOwnProperty.call(sec, 'ioscanClassifierSetting')
         ? `<div class="config-field" data-setting-key="ioscan.classifier.enabled">
-          <label>Semantic classifier ${settingHelpMark('ioscan', '', 'Semantic classifier', `A model scores the untrusted text the rules let through. The default is on at ACMM L4–L6 and off below. It needs a model gateway or the claude CLI backend. Switching it off takes effect on the next pass; switching it on takes effect after a restart.`)}</label>
+          <label>Semantic classifier ${settingHelpMark('ioscan', '', 'Semantic classifier', `A model scores the untrusted text the rules let through. The ACMM level (the autonomy level) says how much the hive may do on its own. The default is on at ACMM L4–L6 and off below. It needs a model gateway or the claude CLI backend. Switching it off takes effect on the next pass; switching it on takes effect after a restart.`)}</label>
           <select data-change-action="markDirty" data-arg0="security" data-arg1="ioscanClassifierSetting" data-arg-types="s,s,v">
             <option value="" ${classifierSetting === '' ? 'selected' : ''}>level default (now ${sec.ioscanClassifierEnabled ? 'on' : 'off'})</option>
             <option value="on" ${classifierSetting === 'on' ? 'selected' : ''}>on</option>
@@ -118058,7 +118224,7 @@ function burnAreaChart() {
           </select>
         </div>
         <div class="config-field" data-setting-key="ioscan.classifier.fail_mode">
-          <label>Classifier fail mode ${settingHelpMark('ioscan', '', 'Classifier fail mode', `What happens when the classifier cannot answer (no model endpoint, timeout, unreadable reply): open passes the rule-cleaned text on; closed withholds it. The default follows ioscan fail mode.`)}</label>
+          <label>Classifier fail mode ${settingHelpMark('ioscan', '', 'Classifier fail mode', `What happens when the classifier cannot answer. No model endpoint, a timeout or an unreadable reply all count. Open passes the rule-cleaned text on; closed withholds it. The default follows ioscan fail mode.`)}</label>
           <select data-change-action="markDirty" data-arg0="security" data-arg1="ioscanClassifierFailMode" data-arg-types="s,s,v">
             <option value="" ${classifierFailSetting === '' ? 'selected' : ''}>follow ioscan fail mode (now ${esc(sec.ioscanClassifierFailMode || 'open')})</option>
             <option value="open" ${classifierFailSetting === 'open' ? 'selected' : ''}>open — pass rule-cleaned text on</option>
@@ -118066,7 +118232,7 @@ function burnAreaChart() {
           </select>
         </div>
         <div class="config-field" data-setting-key="ioscan.classifier.backend">
-          <label>Classifier backend ${settingHelpMark('ioscan', '', 'Classifier backend', `Model endpoint uses the governor's OpenAI-compatible gateway. claude, copilot and omp run the classifier through that CLI with every tool disabled, no MCP servers, no GitHub token and an empty working directory. When this is empty and no model endpoint is configured, boot uses the tool-less CLI the hive's agents run on. codex and gemini cannot run without tools and are refused. Saving here applies immediately; a model endpoint or hive.yaml change takes effect after a restart.`)}</label>
+          <label>Classifier backend ${settingHelpMark('ioscan', '', 'Classifier backend', `Model endpoint uses the governor's OpenAI-compatible gateway. The governor is the policy engine that decides what work the hive does. The claude, copilot and omp backends run the classifier through that CLI. Every tool is disabled there: no MCP servers, no GitHub token, an empty working directory. When this is empty and no model endpoint is configured, boot uses the tool-less CLI the hive's agents run on. The codex and gemini backends cannot run without tools and are refused. Saving here applies immediately. A model endpoint or hive.yaml change takes effect after a restart.`)}</label>
           <select data-change-action="markDirty" data-arg0="security" data-arg1="ioscanClassifierBackend" data-arg-types="s,s,v">
             <option value="" ${classifierBackend === '' ? 'selected' : ''}>model endpoint (HTTP)</option>
             <option value="claude" ${classifierBackend === 'claude' ? 'selected' : ''}>claude — tool-less CLI</option>
@@ -118076,7 +118242,7 @@ function burnAreaChart() {
           </select>
         </div>
         <div class="config-field" data-setting-key="ioscan.classifier.model">
-          <label>Classifier model ${settingHelpMark('ioscan', '', 'Classifier model', `The model the classifier asks for, on the model endpoint or the CLI backend. Empty uses the default model of the model endpoint (governor.trajectory, governor.litellm or the model gateway); for a CLI backend, the CLI default or the model the hive's agents on it run. A small, fast model that is not a reasoning model fits best: the verdict has a 180-token cap, and a reasoning model can spend it thinking and return no JSON. Saving here applies immediately.`)}</label>
+          <label>Classifier model ${settingHelpMark('ioscan', '', 'Classifier model', `The model the classifier asks for, on the model endpoint or the CLI backend. Empty uses the model endpoint's default model: governor.trajectory, governor.litellm or the model gateway. On a CLI backend, empty uses the CLI default, or the model the hive's agents on it run. A small, fast model that is not a reasoning model fits best. The verdict has a 180-token cap. A reasoning model can spend it thinking and return no JSON. Saving here applies immediately.`)}</label>
           ${securityModelInput('ioscanClassifierModel', sec.ioscanClassifierModel || '', 'endpoint default model')}
         </div>
         <div class="config-field" data-setting-key="ioscan.classifier.reasoning_effort">
@@ -118088,10 +118254,10 @@ function burnAreaChart() {
           </select>
         </div>
         <div class="config-field-row">
-          <div class="config-field" data-setting-key="ioscan.classifier.endpoint_calls_per_eval"><label>Endpoint calls per pass ${settingHelpMark('ioscan', '', 'Endpoint calls per pass', `Model endpoint only (no CLI backend). Classifier calls per scheduler pass; text beyond it is skipped (budget_exhausted): withheld when the classifier fails closed, passed on unclassified when it fails open. This counts calls, not money. 0 uses the default, 256. At most 4096.`)}</label><input type="number" min="0" max="4096" value="${Number(sec.ioscanClassifierEndpointCallsPerEval || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierEndpointCallsPerEval" data-arg-types="s,v"></div>
-          <div class="config-field" data-setting-key="ioscan.classifier.timeout_s"><label>Endpoint timeout (seconds) ${settingHelpMark('ioscan', '', 'Endpoint timeout (seconds)', `Model endpoint only (no CLI backend). How long one classifier request may take before it fails as a timeout; with the classifier failing closed that text is withheld. Raise it for a slow or busy local model. 0 uses the default, 20. 1 to 300.`)}</label><input type="number" min="0" max="300" value="${Number(sec.ioscanClassifierTimeoutS || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierTimeoutS" data-arg-types="s,v"></div>
-          <div class="config-field" data-setting-key="ioscan.classifier.cli_budget_per_eval"><label>CLI calls per pass ${settingHelpMark('ioscan', '', 'CLI calls per pass', `CLI backend only. Classifier calls per scheduler pass; text beyond it is withheld when the classifier fails closed, passed on unclassified when it fails open. 0 uses the default, 8. At most 64.`)}</label><input type="number" min="0" max="64" value="${Number(sec.ioscanClassifierCliBudgetPerEval || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierCliBudgetPerEval" data-arg-types="s,v"></div>
-          <div class="config-field" data-setting-key="ioscan.classifier.cli_daily_quota"><label>CLI calls per day ${settingHelpMark('ioscan', '', 'CLI calls per day', `CLI backend only. Classifier calls per UTC day; once reached, until the next UTC day text is withheld when the classifier fails closed, passed on unclassified when it fails open. 0 uses the default, 500.`)}</label><input type="number" min="0" value="${Number(sec.ioscanClassifierCliDailyQuota || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierCliDailyQuota" data-arg-types="s,v"></div>
+          <div class="config-field" data-setting-key="ioscan.classifier.endpoint_calls_per_eval"><label>Endpoint calls per pass ${settingHelpMark('ioscan', '', 'Endpoint calls per pass', `Model endpoint only (no CLI backend). Classifier calls per scheduler pass. Text beyond it is skipped (budget_exhausted). Failing closed holds the text back; failing open passes it on unscored. This counts calls, not money. 0 uses the default, 256. At most 4096.`)}</label><input type="number" min="0" max="4096" value="${Number(sec.ioscanClassifierEndpointCallsPerEval || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierEndpointCallsPerEval" data-arg-types="s,v"></div>
+          <div class="config-field" data-setting-key="ioscan.classifier.timeout_s"><label>Endpoint timeout (seconds) ${settingHelpMark('ioscan', '', 'Endpoint timeout (seconds)', `Model endpoint only (no CLI backend). How long one classifier request may take before it fails as a timeout. With the classifier failing closed, that text is withheld. Raise it for a slow or busy local model. 0 uses the default, 20. 1 to 300.`)}</label><input type="number" min="0" max="300" value="${Number(sec.ioscanClassifierTimeoutS || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierTimeoutS" data-arg-types="s,v"></div>
+          <div class="config-field" data-setting-key="ioscan.classifier.cli_budget_per_eval"><label>CLI calls per pass ${settingHelpMark('ioscan', '', 'CLI calls per pass', `CLI backend only. Classifier calls per scheduler pass. Text beyond it is withheld when the classifier fails closed. Failing open passes it on unscored. 0 uses the default, 8. At most 64.`)}</label><input type="number" min="0" max="64" value="${Number(sec.ioscanClassifierCliBudgetPerEval || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierCliBudgetPerEval" data-arg-types="s,v"></div>
+          <div class="config-field" data-setting-key="ioscan.classifier.cli_daily_quota"><label>CLI calls per day ${settingHelpMark('ioscan', '', 'CLI calls per day', `CLI backend only. Classifier calls per UTC day. Once the quota is reached, text is withheld until the next UTC day when the classifier fails closed. Failing open passes it on unscored. 0 uses the default, 500.`)}</label><input type="number" min="0" value="${Number(sec.ioscanClassifierCliDailyQuota || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierCliDailyQuota" data-arg-types="s,v"></div>
         </div>`
         : '';
 
@@ -118099,7 +118265,7 @@ function burnAreaChart() {
         <p class="config-help">YAML keys: <code>ioscan.enabled</code>, <code>ioscan.fail_mode</code>, <code>ioscan.canaries</code>, <code>ioscan.classifier.enabled</code>, <code>ioscan.classifier.fail_mode</code>, <code>ioscan.classifier.model</code>, <code>ioscan.classifier.backend</code>, <code>ioscan.classifier.reasoning_effort</code>, <code>ioscan.classifier.cli_budget_per_eval</code>, <code>ioscan.classifier.cli_daily_quota</code>, <code>ioscan.classifier.endpoint_calls_per_eval</code>, <code>ioscan.classifier.timeout_s</code>, <code>ioscan.classifier.warn_threshold</code>, <code>ioscan.classifier.block_threshold</code>.</p>
         <div class="config-toggle" data-setting-key="ioscan.enabled">
           <div class="config-toggle-switch ${sec.ioscanEnabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="security" data-key="ioscanEnabled"></div>
-          <span class="config-toggle-label">Input/Output scanning (ioscan) ${settingHelpMark('ioscan', '', 'Input/Output scanning (ioscan)', `Scan untrusted issue/PR text for prompt-injection and dangerous directives before agent kicks.`)}</span>
+          <span class="config-toggle-label">Input/Output scanning (ioscan) ${settingHelpMark('ioscan', '', 'Input/Output scanning (ioscan)', `Scan untrusted issue/PR text for prompt-injection and dangerous directives before agent kicks. A kick is one work turn handed to an agent.`)}</span>
         </div>
         <div class="config-field">
           <label>ioscan fail mode ${settingHelpMark('ioscan', '', 'ioscan fail mode', `open redacts and continues; closed blocks kicks with critical injection findings.`)}</label>
@@ -118114,7 +118280,7 @@ function burnAreaChart() {
         </div>
         ${classifierControls}
         <div class="qa-schedule" id="ioscan-classifier-outcomes">
-          <div class="qa-schedule-label">Classifier outcomes, last 24 hours ${settingHelpMark('ioscan', '', 'Classifier outcomes', `Counted from the ioscan_classifier audit entries. Scored text got a classifier verdict. Skipped text went unscored because the per-pass call limit (budget_exhausted) or the CLI daily quota was used up; with the classifier failing closed it was withheld, failing open it was passed on. Failed calls are split by cause; with the classifier failing closed their text was withheld.`)}</div>
+          <div class="qa-schedule-label">Classifier outcomes, last 24 hours ${settingHelpMark('ioscan', '', 'Classifier outcomes', `Counted from the ioscan_classifier audit entries. Scored text got a classifier verdict. Skipped text went unscored because the per-pass call limit (budget_exhausted) or the CLI daily quota was used up. Failing closed withheld it; failing open passed it on. Failed calls are split by cause. With the classifier failing closed, their text was withheld.`)}</div>
           <div class="qa-note">Endpoint request timeout: ${esc(String(Number(sec.ioscanClassifierEffectiveTimeoutS || sec.ioscanClassifierTimeoutS || 20)))}s per call (timeouts are counted under Failed as timeout).</div>
           <div id="ioscan-classifier-outcomes-host"><div class="qa-note">Loading…</div></div>
         </div>
@@ -118124,18 +118290,18 @@ function burnAreaChart() {
       const mergeGates = `
         <div class="config-toggle">
           <div class="config-toggle-switch ${sec.intentEnforce ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="security" data-key="intentEnforce"></div>
-          <span class="config-toggle-label">Enforce intent authorization on merges ${yamlHint('intent.enforce')} ${settingHelpMark('settings', 'security-and-access', 'Enforce intent authorization', `Off (report-only) by default. When on, a PR whose intent verdict or alignment check denies it is held from merging instead of only being logged.`)}</span>
+          <span class="config-toggle-label">Enforce intent authorization on merges ${yamlHint('intent.enforce')} ${settingHelpMark('settings', 'security-and-access', 'Enforce intent authorization', `Off (report-only) by default. When on, a PR whose intent verdict or alignment check denies it is held from merging, not only logged.`)}</span>
         </div>
         <div class="config-toggle">
           <div class="config-toggle-switch ${sec.intentShadow ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="security" data-key="intentShadow"></div>
-          <span class="config-toggle-label">Shadow-evaluate intent authorization (record only) ${yamlHint('intent.shadow')} ${settingHelpMark('settings', 'security-and-access', 'Shadow-evaluate intent authorization', `Off by default. While enforcement is off, evaluates every merge as if it were on and records whether intent verification would have blocked it on the PR&apos;s evidence bundle and in the log. Never blocks a merge; ignored when enforcement is on.`)}</span>
+          <span class="config-toggle-label">Shadow-evaluate intent authorization (record only) ${yamlHint('intent.shadow')} ${settingHelpMark('settings', 'security-and-access', 'Shadow-evaluate intent authorization', `Off by default. While enforcement is off, this evaluates every merge as if it were on. It records whether intent verification would have blocked the merge, on the PR&apos;s evidence bundle and in the log. Never blocks a merge. Ignored when enforcement is on.`)}</span>
         </div>
         <details style="margin:10px 0 18px"><summary style="cursor:pointer;color:var(--muted);font-size:0.78rem;font-weight:600">Advanced intent</summary>
-          <div class="config-field"><label>Alignment model ${yamlHint('intent.alignment_model')} ${settingHelpMark('settings', 'security-and-access', 'Intent alignment model', `Model that checks whether a PR&apos;s change matches the intent of the issue it fixes, using the configured reviewer endpoint. Empty leaves the alignment check off.`)}</label>${securityModelInput('intentAlignmentModel', sec.intentAlignmentModel || '', 'leave empty for default')}</div>
+          <div class="config-field"><label>Alignment model ${yamlHint('intent.alignment_model')} ${settingHelpMark('settings', 'security-and-access', 'Intent alignment model', `Model that checks whether a PR&apos;s change matches the intent of the issue it fixes. It uses the configured reviewer endpoint. Empty leaves the alignment check off.`)}</label>${securityModelInput('intentAlignmentModel', sec.intentAlignmentModel || '', 'leave empty for default')}</div>
           ${intentListField('Test path patterns', 'intent.test_path_patterns[]', 'intentTestPathPatterns', 'testPathPatterns', 'Globs that mark a changed file as a test. A PR that deletes or weakens matching files needs stronger authorization.')}
           ${intentListField('Docs path patterns', 'intent.docs_path_patterns[]', 'intentDocsPathPatterns', 'docsPathPatterns', 'Globs that mark a changed file as documentation. Docs-only and test-only changes skip the alignment check.')}
           ${intentListField('Guardrail path patterns', 'intent.guardrail_path_patterns[]', 'intentGuardrailPathPatterns', 'guardrailPathPatterns', 'Globs for policy, workflow and ownership files. Any PR touching one is classified in the highest intent tier.')}
-          ${intentListField('Feature signals', 'intent.feature_signals[]', 'intentFeatureSignals', 'featureSignals', 'Words in a PR title or label that mark it as a new feature, which needs an approved plan or human approval.')}
+          ${intentListField('Feature signals', 'intent.feature_signals[]', 'intentFeatureSignals', 'featureSignals', 'Words in a PR title or label that mark it as a new feature. A new feature needs an approved plan or human approval.')}
         </details>
 
         <div class="config-toggle">
@@ -118243,11 +118409,11 @@ function burnAreaChart() {
       const suspicious = `
         <div class="config-toggle">
           <div class="config-toggle-switch ${sn.enabled ? 'on' : ''}" data-action="toggleSentinelEnabled"></div>
-          <span class="config-toggle-label">Suspicious-activity alerts ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Suspicious-activity alerts', `Every sweep (~15 min) inspects open PRs from any author. A PR matching a behavior below gets one explanatory comment per push; untrusted authors also get the blocking alert label, while trusted Hive authors default to informational notices that do not block merge.`)}</span>
+          <span class="config-toggle-label">Suspicious-activity alerts ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Suspicious-activity alerts', `The sentinel is the suspicious-activity check. Every sweep (about 15 minutes) inspects open PRs from any author. The sweep is the hive's regular pass over open work. A PR matching a behavior below gets one explanatory comment per push. Untrusted authors also get the blocking alert label. Trusted Hive authors default to informational notices that do not block merge.`)}</span>
         </div>
         <div class="config-toggle">
           <div class="config-toggle-switch ${sn.trustedAuthorsBlock ? 'on' : ''} ${sn.enabled ? '' : 'disabled'}" data-action="toggleSentinelTrustedAuthorsBlock"></div>
-          <span class="config-toggle-label">Block trusted authors ${yamlHint('sentinel.trusted_authors_block')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Block trusted authors', `Default off: Hive App PRs, owner-authored PRs and allow-listed bot PRs still get a Sentinel notice and audit record, but Hive does not add the alert label or block merge. Turn on to add the label for trusted authors too.`)}</span>
+          <span class="config-toggle-label">Block trusted authors ${yamlHint('sentinel.trusted_authors_block')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Block trusted authors', `Default off. Hive App PRs, owner-authored PRs and allow-listed bot PRs still get a Sentinel notice and audit record. But Hive does not add the alert label or block merge. Turn on to add the label for trusted authors too.`)}</span>
         </div>
         <div class="config-field-row">
           <div class="config-field"><label>Alert label</label><input type="text" value="${esc(sn.label || 'sentinel-alert')}" placeholder="sentinel-alert" data-change-action="gh81" ${sn.enabled ? '' : 'disabled'}></div>
@@ -118259,7 +118425,7 @@ function burnAreaChart() {
           <p class="muted-xs">Per-repository lists (YAML <code>project.repo_policies[].sentinel_sensitive_paths[]</code>, set below): ${snRepoPathsText}. A listed repository uses its own list instead of this one.</p>
         </div>
         <div class="config-field" id="sn-repo-sensitive-paths">
-          <label>Sensitive files per repository ${yamlHint('project.repo_policies[].sentinel_sensitive_paths[]')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Sensitive files per repository', `Gives one repository its own sensitive-file list, so you can stop flagging files such as lockfiles only where that repository's maintainer agrees. hive-wide list (the default) uses Sensitive files above; own list replaces it for that repository alone, one glob per line, and a later change to the hive-wide list does not reach it; flag no paths stops the sensitive_path rule there (other rules still run). Choose hive-wide list again to clear the override. Saving changes only the repositories you changed here, and it is recorded in the audit log.`)}</label>
+          <label>Sensitive files per repository ${yamlHint('project.repo_policies[].sentinel_sensitive_paths[]')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Sensitive files per repository', `Gives one repository its own sensitive-file list. For example, stop flagging lockfiles only where that repository's maintainer agrees. With hive-wide list (the default), the repository uses the Sensitive files list above. With own list, the repository gets its own globs, one per line. A later change to the hive-wide list does not reach it. With flag no paths, the sensitive_path rule stops there; other rules still run. Choose hive-wide list again to clear the override. Saving changes only the repositories you changed here, and it is recorded in the audit log.`)}</label>
           ${snWatchedRepos.length ? `<table class="sn-repo-paths-table"><thead><tr><th>Repository</th><th>Uses</th><th>Globs</th></tr></thead><tbody>${snRepoRows}</tbody></table>` : '<p class="muted-xs">No repositories in project.repos yet.</p>'}
         </div>
         <div class="config-field">
@@ -118272,7 +118438,7 @@ function burnAreaChart() {
         </div>
         <div class="config-toggle">
           <div class="config-toggle-switch ${sn.autoRefineEnabled ? 'on' : ''} ${sn.enabled ? '' : 'disabled'}" data-action="toggleSentinelAutoRefine"></div>
-          <span class="config-toggle-label">Auto-refine after consistent releases ${yamlHint('sentinel.auto_refine.enabled')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Auto-refine after consistent releases', `Default off. When on, a (path, shape) pair that maintainers released as reviewed-benign at the configured number of distinct heads is refined automatically, without a per-pair confirmation. Behavior-class detections are never eligible, every automatic refinement is journaled with its supporting releases under Rule refinements below, and Revert there restores the alert.`)}</span>
+          <span class="config-toggle-label">Auto-refine after consistent releases ${yamlHint('sentinel.auto_refine.enabled')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Auto-refine after consistent releases', `Default off. When on, a (path, shape) pair released as reviewed-benign at the configured number of distinct heads is refined automatically. No per-pair confirmation is asked. Behavior-class detections are never eligible. Every automatic refinement is journaled with its supporting releases under Rule refinements below. Revert there restores the alert.`)}</span>
         </div>
         <div class="config-field-row">
           <div class="config-field"><label>Releases at distinct heads (N) ${yamlHint('sentinel.auto_refine.min_releases')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Releases at distinct heads', `How many maintainer releases of the same (path, shape), each at a different head SHA, auto-refinement needs. Re-releasing one head counts once. Default 3, at least 2.`)}</label><input type="number" min="2" max="100" value="${Number(sn.autoRefineMinReleases) || 3}" data-change-action="markSentinelDirty" data-arg0="autoRefineMinReleases" data-arg-types="s,N" ${sn.enabled && sn.autoRefineEnabled ? '' : 'disabled'}></div>
@@ -118281,7 +118447,7 @@ function burnAreaChart() {
       setTimeout(loadSentinelFindings, 0);
       const suspiciousFindings = `
         <div class="qa-schedule" id="sentinel-findings">
-          <div class="qa-schedule-label">Sentinel findings ${settingHelpMark('settings', 'features', 'Write-back containment', `Every PR the sentinel flagged this process lifetime, including findings the write-back containment gate kept off GitHub (ACMM level below the sentinel floor, no opt-in label, or a PR that predates hive's write access). Suppressed findings exist only here and in /api/sentinel.`)}</div>
+          <div class="qa-schedule-label">Sentinel findings ${settingHelpMark('settings', 'features', 'Write-back containment', `Every PR the sentinel flagged this process lifetime. It includes findings the write-back containment gate kept off GitHub. Reasons: ACMM level below the sentinel floor, no opt-in label, or a PR that predates hive's write access. Suppressed findings exist only here and in /api/sentinel.`)}</div>
           <div id="sentinel-findings-host"><div class="qa-note">Loading…</div></div>
         </div>`;
 
@@ -118294,7 +118460,7 @@ function burnAreaChart() {
       setTimeout(loadSentinelRefinements, 0);
       const releaseFeedback = `
         <div class="qa-schedule" id="sentinel-refinements">
-          <div class="qa-schedule-label">Rule refinements from released holds ${settingHelpMark('settings', 'features', 'Rule refinements from released holds', `When a maintainer releases a sentinel hold as reviewed-benign, Hive records the flagged path and the shape of its change. Pairs with at least one supporting release are proposed here; Confirm writes the refinement to <code>sentinel.refinements</code> so sensitive_path stops alerting on that exact path and shape (behavior rules are never refined), Revert removes the refinement (the hunk-aware rule still applies on its own), and Dismiss remembers the decision for those releases. Nothing is refined without a confirmation unless <code>sentinel.auto_refine</code> is on: then a pair released at N distinct heads is refined automatically (up to the cap), listed here with its supporting releases, and Revert restores the alert.`)}</div>
+          <div class="qa-schedule-label">Rule refinements from released holds ${settingHelpMark('settings', 'features', 'Rule refinements from released holds', `When a maintainer releases a sentinel hold as reviewed-benign, Hive records the flagged path and the shape of its change. Pairs with at least one supporting release are proposed here. Confirm writes the refinement to <code>sentinel.refinements</code>, so sensitive_path stops alerting on that exact path and shape. Behavior rules are never refined. Revert removes the refinement; the hunk-aware rule still applies on its own. Dismiss remembers the decision for those releases. Nothing is refined without a confirmation unless <code>sentinel.auto_refine</code> is on. Then a pair released at N distinct heads is refined automatically, up to the cap. It is listed here with its supporting releases. Revert restores the alert.`)}</div>
           <div id="sentinel-refinements-host"><div class="qa-note">Loading…</div></div>
         </div>`;
 
@@ -118383,9 +118549,9 @@ function burnAreaChart() {
       const card = writeSurfaceNode('div', 'border:1px solid var(--border);border-radius:8px;padding:14px;background:var(--surface);max-width:640px');
       card.appendChild(writeSurfaceNode('div', 'font-weight:600;font-size:0.9rem;margin-bottom:var(--sp-4)', 'Lane write allowlist'));
       card.appendChild(writeSurfaceNode('div', 'font-size:0.74rem;color:var(--muted);line-height:1.5;margin-bottom:var(--sp-4)',
-        'Limits which GitHub writes each agent lane may ask the hive to perform (open a PR, comment, merge and so on). ' +
-        'A lane that is not listed is unrestricted, so an empty allowlist changes nothing. Listing a lane narrows it to the ' +
-        'listed operations; "lane:" with nothing after it allows nothing, and "*" allows everything. ' +
+        'Limits the GitHub writes each agent lane may ask for: open a PR, comment, merge and so on. ' +
+        'A lane is a named path work moves along. A lane that is not listed is unrestricted, so an empty allowlist changes nothing. ' +
+        'Listing a lane narrows it to the listed operations. "lane:" with nothing after it allows nothing, and "*" allows everything. ' +
         'One lane per line, for example "scanner: create_issue, comment, claim".'));
       card.appendChild(writeSurfaceNode('div', 'font-size:0.72rem;color:var(--muted);margin-bottom:var(--sp-3)',
         'Operations: ' + (d.ops || []).join(', ')));
@@ -118497,7 +118663,7 @@ function burnAreaChart() {
       const card = writeSurfaceNode('div', 'border:1px solid var(--border);border-radius:8px;padding:14px;background:var(--surface);max-width:640px');
       card.appendChild(writeSurfaceNode('div', 'font-weight:600;font-size:0.9rem;margin-bottom:var(--sp-4)', 'Repo-sourced prompts and definitions'));
       card.appendChild(writeSurfaceNode('div', 'font-size:0.74rem;color:var(--muted);line-height:1.5;margin-bottom:var(--sp-4)',
-        'An agent can load its kick prompt from a GitHub repo with prompt_source, or its whole definition with definition_source. ' +
+        'An agent can load its kick prompt from a GitHub repo with prompt_source. It can load its whole definition with definition_source. ' +
         (d.trust_notice || '') + ' ' + (d.seed_only_note || '')));
       const repos = d.repos || [];
       if (!repos.length) {
@@ -118582,8 +118748,8 @@ function burnAreaChart() {
           <div class="muted-xs" style="line-height:1.5">
             Sets the key that seals <b>Back up this hive</b> archives. Setting it here needs no
             deployment or cluster access, so hosted hive owners can turn on their own backups.
-            The value is written to a 0600 file on this hive and never appears in hive.yaml,
-            logs, or any API response — and it is <b>not inside the archive</b>, so escrow it
+            The value is written to a 0600 file on this hive. It never appears in hive.yaml,
+            logs, or any API response. It is <b>not inside the archive</b>, so escrow it
             somewhere safe: without it a backup cannot be restored. Clearing it disables
             backups again rather than producing an unencrypted one.
           </div>
@@ -118610,7 +118776,7 @@ function burnAreaChart() {
         '<h3 class="hive-dialog-title">' + (configured ? 'Replace' : 'Set') + ' backup encryption key</h3>' +
         '<p style="color:var(--muted);font-size:0.8rem;line-height:1.5;margin:var(--sp-0) var(--sp-0) var(--sp-4)">' +
         'Generate one with <code>openssl rand -hex 32</code> and store it outside this hive. ' +
-        'Backups are encrypted with it and the key is not included in the archive, so a lost key means an unrestorable backup.' +
+        'Backups are encrypted with it, and the key is not included in the archive. A lost key means an unrestorable backup.' +
         (configured ? ' Replacing the key does not re-encrypt existing archives — keep the old key to restore them.' : '') +
         '</p>' +
         '<label for="backup-key-name-input" style="display:block;font-size:0.78rem;color:var(--muted);margin:var(--sp-4) var(--sp-0) var(--sp-2)">Key label (optional, e.g. "escrowed in 1Password")</label>' +
@@ -118672,7 +118838,7 @@ function burnAreaChart() {
     /* clearBackupKey removes the stored key. Fail-closed: after this, backups
        are refused again (unless the deployment still supplies HIVE_BACKUP_KEY). */
     async function clearBackupKey() {
-      if (!await hiveConfirm({title: 'Clear backup encryption key?', message: 'Backups will be refused until a new key is set, and archives sealed with the old key still need that old key to restore.', confirmLabel: 'Clear key', danger: true})) return;
+      if (!await hiveConfirm({title: 'Clear backup encryption key?', message: 'Backups will be refused until a new key is set. Archives sealed with the old key still need that old key to restore.', confirmLabel: 'Clear key', danger: true})) return;
       const statusEl = document.getElementById('backup-key-inline-status');
       const setStatus = (msg, color) => {
         if (statusEl) { statusEl.textContent = msg; statusEl.style.color = color || 'var(--muted)'; }

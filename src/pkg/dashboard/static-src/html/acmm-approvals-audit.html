@@ -14,10 +14,9 @@
           <span class="muted">Repo:</span>
           <button data-action="gh2" id="acmm-repo-btn-all" class="hv-btn repo-chip-btn btn-secondary">All (aggregate)</button>
         </div>
-        <!-- #5822: the aggregate is a UNION across repos, and the panel used to
-             say so nowhere — only the Codebase Readiness dialog mentioned it, in
-             passing. An operator reading L3 reasonably assumes every watched repo
-             is at L3. -->
+        <!-- #5822: the aggregate is a UNION across repos, and the panel says
+             so here so an operator reading L3 does not assume every watched
+             repo is at L3. -->
         <div id="acmm-scope-note" style="display:none;margin-top:var(--sp-4);font-size:0.7rem;color:var(--muted)"></div>
         <div id="acmm-repo-table" style="display:none;margin-top:10px"></div>
         <div class="mt-5" id="acmm-level-bars"></div>

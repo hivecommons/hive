@@ -90,20 +90,40 @@ type FlowStage struct {
 	HalfSince time.Time `json:"half_since,omitzero"`
 	Slow      bool      `json:"slow,omitempty"`
 	Old       bool      `json:"old,omitempty"`
+	// OldItems is how many items there are old.
+	OldItems int `json:"old_items,omitempty"`
+	// In and Out are how many items came to the stage and left it in the last
+	// hour, null when the record does not cover it.
+	In  *int `json:"in"`
+	Out *int `json:"out"`
+	// UsualCount is how many usually stand there at this time of day.
+	UsualCount *FlowUsualNow `json:"usual_count,omitempty"`
 }
 
 // FlowStagesView is the list, its sentence and the source of the sentence.
 type FlowStagesView struct {
 	Stages []FlowStage `json:"stages"`
-	Line   string      `json:"line"`
-	Source string      `json:"source"`
+	// Age is how old the items in work are.
+	Age    *FlowAge `json:"age,omitempty"`
+	Line   string   `json:"line"`
+	Source string   `json:"source"`
 	// UsualFrom is when "usual" can be said, zero once it is.
 	UsualFrom time.Time `json:"usual_from,omitzero"`
+}
+
+// FlowAge says since when the items in work are open: the oldest, and half of
+// them. A change counts from when its issue was opened.
+type FlowAge struct {
+	Item       string    `json:"item"`
+	Opened     time.Time `json:"opened"`
+	HalfOpened time.Time `json:"half_opened"`
+	Count      int       `json:"count"`
 }
 
 type flowStopStay struct {
 	key   string
 	stop  int
+	since time.Time
 	ended time.Time
 	time  time.Duration
 }
@@ -135,7 +155,7 @@ func flowStopStays(f FlowFilter, stops []FlowStop, lines []FlowLine) []flowStopS
 			i = len(out)
 			out = append(out, flowStopStay{})
 		}
-		out[i] = flowStopStay{key: line.Key, stop: stop, ended: line.At, time: max(o.ended.Sub(o.since)-o.idle, 0)}
+		out[i] = flowStopStay{key: line.Key, stop: stop, since: o.since, ended: line.At, time: max(o.ended.Sub(o.since)-o.idle, 0)}
 		last[line.Key], ends[line.Key] = i, o
 	}
 	return out
@@ -195,6 +215,8 @@ func ViewFlowStages(f FlowFilter, stops []FlowStop, items []FlowItem, standing m
 		last[s.key] = i
 	}
 	stood := make([][]time.Duration, len(stops))
+	hourAgo, came := now.Add(-time.Hour), make([]int, len(stops))
+	var open []time.Duration
 	for i, stop := range stops {
 		v.Stages[i].Label = stop.Label
 		if i < len(usual) {
@@ -202,25 +224,60 @@ func ViewFlowStages(f FlowFilter, stops []FlowStop, items []FlowItem, standing m
 		}
 	}
 	for _, it := range items {
+		if !f.Match(it.Tags) {
+			continue
+		}
+		if it.Working && !it.Opened.IsZero() {
+			open = append(open, now.Sub(it.Opened))
+			if v.Age == nil || it.Opened.Before(v.Age.Opened) {
+				v.Age = &FlowAge{Item: flowItemName(it.Key), Opened: it.Opened}
+			}
+		}
 		i := flowStopOf(stops, it.Stage, it.Column)
-		if i < 0 || !it.Working || !f.Match(it.Tags) {
+		if i < 0 {
 			continue
 		}
 		st := &v.Stages[i]
-		st.Count++
 		at, ok := standing[it.Key]
+		n, had := last[it.Key]
+		joined := ok && had && stays[n].stop == i && stays[n].ended.Equal(at.Since)
+		if joined {
+			// It went on at the same stop, so that stay has not ended.
+			stays[n].ended = time.Time{}
+		} else if ok && at.Known && at.Since.After(hourAgo) {
+			came[i]++
+		}
+		if !it.Working {
+			continue
+		}
+		st.Count++
 		if !ok || at.Since.IsZero() {
 			continue
 		}
 		since := at.Since.Add(at.Idle)
-		if n, ok := last[it.Key]; ok && stays[n].stop == i && stays[n].ended.Equal(at.Since) {
-			// It went on at the same stop, so that stay has not ended.
+		if joined {
 			since = since.Add(-stays[n].time)
-			stays[n].ended = time.Time{}
 		}
 		stood[i] = append(stood[i], now.Sub(since))
 		if st.Oldest == nil || since.Before(st.Oldest.Since) {
 			st.Oldest = &FlowOldest{Item: flowItemName(it.Key), Since: since, AtLeast: !at.Known, Opened: it.Opened}
+		}
+	}
+	if v.Age != nil {
+		v.Age.Count, v.Age.HalfOpened = len(open), now.Add(-flowMedian(open)).Truncate(time.Minute)
+	}
+	if len(lines) > 0 && !lines[0].At.After(hourAgo) {
+		left := make([]int, len(stops))
+		for _, s := range stays {
+			if s.since.After(hourAgo) {
+				came[s.stop]++
+			}
+			if s.ended.After(hourAgo) {
+				left[s.stop]++
+			}
+		}
+		for i := range v.Stages {
+			v.Stages[i].In, v.Stages[i].Out = &came[i], &left[i]
 		}
 	}
 	times := flowTimes(stays, len(stops), now.Add(-flowTimeWindow), now)
@@ -234,9 +291,13 @@ func ViewFlowStages(f FlowFilter, stops []FlowStop, items []FlowItem, standing m
 		} else if times[i] != nil {
 			st.Time = flowTimeWithStanding(*times[i], stays, i, stood[i], now)
 		}
-		if st.Usual != nil && st.Oldest != nil {
-			age := now.Sub(st.Oldest.Since)
-			st.Old = age >= rules.OldMin && age.Minutes() > float64(rules.OldTimes)*st.Usual.Minutes
+		if st.Usual != nil {
+			for _, age := range stood[i] {
+				if age >= rules.OldMin && age.Minutes() > float64(rules.OldTimes)*st.Usual.Minutes {
+					st.OldItems++
+				}
+			}
+			st.Old = st.OldItems > 0
 		}
 	}
 	v.say(rules, now)

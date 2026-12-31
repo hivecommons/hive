@@ -14,11 +14,11 @@
 #     "## Unreleased" on every release, so the top of the file conflicts on
 #     almost every top-up. Keep both sides' lines (v6's block first, then
 #     v5's), which is the layout v6's CHANGELOG already has.
-#   - UU .github/scripts/integration-governance.cjs, when every conflict hunk
-#     is the TRUSTED_SCRIPTS_TREE literal on both sides: the literal pins
-#     `git rev-parse HEAD:src/scripts`, so whenever both lines touched
-#     src/scripts the two pins differ. Re-pin it to the merged src/scripts
-#     tree (the merge of two already-reviewed trees; the top-up PR shows it).
+#   - UU .github/scripts/trusted-scripts.pin: one line per file under
+#     src/scripts, so it conflicts only when both lines changed the same
+#     script (or neighbouring lines). The file is wholly derived, so rebuild
+#     it from the merged src/scripts tree (the merge of two already-reviewed
+#     trees; the top-up PR shows it).
 #
 # Deliberately NOT a known pattern:
 #   - UU src/pkg/dashboard/static/index.html. It is generated from static-src/,
@@ -39,14 +39,13 @@
 #     there is no "safe subset" to auto-resolve.
 set -euo pipefail
 
-PIN_FILE=.github/scripts/integration-governance.cjs
+PIN_FILE=.github/scripts/trusted-scripts.pin
 INDEX_FILE=src/pkg/dashboard/static/index.html
-PIN_RE="^const TRUSTED_SCRIPTS_TREE = '[0-9a-f]{40}';\$"
 
 unmerged="$(git status --porcelain | grep -E '^(DD|AU|UD|UA|DU|AA|UU) ' || true)"
 [ -n "$unmerged" ] || { echo "v6-topup-autoresolve: no conflicts to resolve"; exit 1; }
 
-known='^DU discord/|^(DU|UD) \.github/workflows/discord-syntax\.yml$|^UU CHANGELOG\.md$|^UU \.github/scripts/integration-governance\.cjs$'
+known='^DU discord/|^(DU|UD) \.github/workflows/discord-syntax\.yml$|^UU CHANGELOG\.md$|^UU \.github/scripts/trusted-scripts\.pin$'
 if unknown="$(printf '%s\n' "$unmerged" | grep -vE "$known")"; then
   echo "v6-topup-autoresolve: conflicts outside the known patterns:"
   printf '%s\n' "$unknown"
@@ -59,23 +58,6 @@ if unknown="$(printf '%s\n' "$unmerged" | grep -vE "$known")"; then
   fi
   exit 1
 fi
-
-# Every hunk of the pin file must be exactly one TRUSTED_SCRIPTS_TREE line per
-# side; anything else is a real edit and goes to a human.
-pin_hunks_only() {
-  awk -v re="$PIN_RE" '
-    /^<<<<<<< / { side = 1; n1 = 0; n2 = 0; hunks++; next }
-    /^\|\|\|\|\|\|\| / && side == 1 { side = 3; next }
-    /^=======$/ && (side == 1 || side == 3) { side = 2; next }
-    /^>>>>>>> / && side == 2 {
-      if (n1 != 1 || n2 != 1) bad = 1
-      side = 0; next
-    }
-    side == 1 { n1++; if ($0 !~ re) bad = 1 }
-    side == 2 { n2++; if ($0 !~ re) bad = 1 }
-    END { exit (bad || hunks == 0 || side != 0) ? 1 : 0 }
-  ' "$1"
-}
 
 repin=0
 resolved=0
@@ -98,10 +80,6 @@ while IFS= read -r entry; do
       git add -- "$file"
       ;;
     "UU $PIN_FILE")
-      if ! pin_hunks_only "$file"; then
-        echo "v6-topup-autoresolve: $file conflicts outside the TRUSTED_SCRIPTS_TREE literal"
-        exit 1
-      fi
       repin=1
       ;;
     *)
@@ -113,24 +91,18 @@ while IFS= read -r entry; do
 done <<<"$unmerged"
 
 if [ "$repin" = 1 ]; then
-  # Stage a placeholder so the index has no unmerged entries, then read the
-  # merged src/scripts tree from it (the pin file is outside src/scripts).
-  # Keep v6's side of each (pin-only) hunk; the literal is rewritten below.
-  awk '
-    /^<<<<<<< / { side = 1; next }
-    /^\|\|\|\|\|\|\| / && side == 1 { side = 3; next }
-    /^=======$/ && (side == 1 || side == 3) { side = 2; next }
-    /^>>>>>>> / && side == 2 { side = 0; next }
-    side == 0 || side == 1 { print }
-  ' "$PIN_FILE" > "$PIN_FILE.tmp"
-  mv "$PIN_FILE.tmp" "$PIN_FILE"
+  # Stage a placeholder so the index has no unmerged entries, then rebuild the
+  # pin from the merged src/scripts tree (the pin file is outside src/scripts).
+  # Keep the first side's text only to have a marker-free file to stage.
+  git checkout -q --ours -- "$PIN_FILE"
   git add -- "$PIN_FILE"
   tree="$(git write-tree)"
-  scripts_tree="$(git rev-parse "${tree}:src/scripts")"
-  sed -E -i.bak "s/^const TRUSTED_SCRIPTS_TREE = '[0-9a-f]{40}';\$/const TRUSTED_SCRIPTS_TREE = '${scripts_tree}';/" "$PIN_FILE"
-  rm -f "$PIN_FILE.bak"
+  # Same pipeline as trusted-scripts-pin.sh, inlined: the workflow runs this
+  # script from a copy in RUNNER_TEMP, with no sibling helper beside it.
+  git ls-tree -r -z --format='%(objectmode) %(objectname) %(path)' "$tree" -- src/scripts \
+    | tr '\0' '\n' | LC_ALL=C sort -t' ' -k3 > "$PIN_FILE"
   git add -- "$PIN_FILE"
-  echo "v6-topup-autoresolve: re-pinned TRUSTED_SCRIPTS_TREE to ${scripts_tree}"
+  echo "v6-topup-autoresolve: re-pinned $PIN_FILE to the merged src/scripts tree"
 fi
 
 if git status --porcelain | grep -qE '^(DD|AU|UD|UA|DU|AA|UU) '; then
