@@ -19,6 +19,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -32,10 +33,6 @@ const defaultLinearBaseURL = "https://api.linear.app/graphql"
 
 // defaultLinearStates is used when a team's States list is empty.
 var defaultLinearStates = []string{"Todo", "In Progress", "Backlog"}
-
-// defaultLinearHoldLabels mirrors the GitHub hold-label defaults without
-// reading the mutable github.HoldLabels slice during Linear tests.
-var defaultLinearHoldLabels = []string{"hold", "on-hold", "hold/review"}
 
 // LinearTeamConfig maps one Linear team to the GitHub repo its agents clone.
 type LinearTeamConfig struct {
@@ -562,7 +559,7 @@ func (s *LinearSource) designIssueLabels(ctx context.Context, ref Ref) (string, 
 
 func linearHasHoldLabel(label string, extraHoldLabels []string) bool {
 	lower := strings.ToLower(label)
-	for _, sub := range append(append([]string{}, defaultLinearHoldLabels...), extraHoldLabels...) {
+	for _, sub := range slices.Concat(defaultLinearHoldLabels, extraHoldLabels) {
 		sub = strings.ToLower(strings.TrimSpace(sub))
 		if sub != "" && strings.Contains(lower, sub) {
 			return true
