@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"compress/gzip"
 	"context"
-	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -53,10 +52,6 @@ import (
 
 //go:embed static
 var staticFS embed.FS
-
-func secureCompare(a, b string) bool {
-	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
-}
 
 func dashboardTimeZoneName() string {
 	name := time.Now().Location().String()
