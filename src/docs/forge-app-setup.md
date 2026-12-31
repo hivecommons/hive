@@ -159,15 +159,16 @@ What is deliberately **absent** matters as much as what is present:
   merge gate itself off GitHub is
   [#22086](https://github.com/hivecommons/hive/issues/22086).
 - **Creation is partial.** Gitea and Forgejo implement `CreateIssue` and
-  `CreateChangeRequest` through optional seams (`forge.IssueSeam`,
+  `CreateChangeRequest` through optional seams (`forge.IssueCreator`,
   `forge.ChangeRequestCreator`), and on a forge-only hive the forge request
   relay uses them for agents' `hive-open-pr`, issue, comment and label requests
   ([#19670](https://github.com/hivecommons/hive/issues/19670)). GitLab
   implements `CreateIssue` only (`forge.IssueCreator`,
   [#22081](https://github.com/hivecommons/hive/issues/22081)); it has neither
-  `FindIssueByMarker` nor `CreateChangeRequest`, so the paired
-  `forge.IssueSeam` is not satisfiable on it and the relay refuses it, and the
-  `Forge` interface itself still has no create methods.
+  `FindIssueByMarker` nor `CreateChangeRequest` — the former leaves the
+  convergence publisher's paired `forge.IssueSeam` unsatisfiable on it, the
+  latter is why the relay refuses it — and the `Forge` interface itself still
+  has no create methods.
 - **Richer reads are not Forgejo-only; the sweeps still are, for Gitea.**
   `forge.ReadAPI` (one pull request or issue, reviews, comments, CI status and
   logs) is implemented on the REST client the Gitea family shares, so the Gitea
