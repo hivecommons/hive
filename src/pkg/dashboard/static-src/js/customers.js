@@ -110,6 +110,7 @@
       // A role the server will refuse is never asked: the one request that
       // could leak is not made.
       if (customersRoleKnown() && !customersViewerAllowed()) { customersApplyVisibility(); return; }
+      let answered = false;
       try {
         const r = await fetch('/api/customers');
         const data = await r.json().catch(() => ({}));
@@ -118,11 +119,15 @@
           _customersData = data;
           _customersError = '';
           window._customersEnabled = data.enabled === true;
+          answered = true;
         }
       } catch (e) {
         if (!_customersData) _customersError = 'Customers are unreachable right now; retrying.';
       }
       customersApplyVisibility();
+      if (typeof navMenuAnswered !== 'function') { renderCustomers(); return; }
+      if (answered) navMenuAnswered('customers');
+      else if (!_customersData) navMenuRequestFailed('customers', fetchCustomers);
       renderCustomers();
     }
 
@@ -136,7 +141,12 @@
     }
     function customersOnRoleReady() {
       customersApplyVisibility();
-      if (customersRoleDenied()) { customersRevealDeniedPanel(); return; }
+      if (customersRoleDenied()) {
+        // A role that could not be read says nothing about the entry yet.
+        if (!window._hiveRoleFailed && typeof navMenuAnswered === 'function') navMenuAnswered('customers');
+        customersRevealDeniedPanel();
+        return;
+      }
       customersStartPolling();
     }
     (window._hiveRoleListeners = window._hiveRoleListeners || []).push(customersOnRoleReady);

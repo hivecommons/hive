@@ -285,12 +285,16 @@ A layout that works: one Deployment per role, one worker per pod.
   (`bin/producer-entrypoint.sh`, one per role) instead of a Deployment, with
   the prompt ConfigMap to fill in and the Secret layout the entry point
   reads (`reviewer-token`, `contributor.env`, `litellm.env`). A producer
-  also needs `HIVE_CLANKER_PRODUCER_REPOS` — the comma-separated
-  `owner/name` repositories, one of which is the focus of each run; the
-  generator refuses to print anything without it:
+  takes its repositories from the hive itself
+  ([#28769](https://github.com/hivecommons/hive/issues/28769)): the entry
+  point asks `GET /api/contribute/role-repos` and rotates over every managed
+  repository of the role that a pause has not held back entirely, so
+  nothing needs to be set for full coverage.
+  `HIVE_CLANKER_PRODUCER_REPOS` is optional — the comma-separated
+  `owner/name` fallback list for a hive that cannot be reached:
 
   ```bash
-  HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_PRODUCER_REPOS=org/one,org/two \
+  HIVE_CLANKER_WORKER_KIND=producer \
     HIVE_URL=https://<your-hive-url> bin/clanker-worker-k8s.sh quality >quality.yaml
   ```
 
@@ -330,12 +334,14 @@ Producer roles file new issues instead of closing them. If you run them on a
 schedule (for example one Kubernetes CronJob per role), their throughput is the
 schedule times the number of issues each run may file. Keep both low: every
 issue filed is work for the scanners and reviewers.
-`HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_PRODUCER_REPOS=org/one,org/two
-bin/clanker-worker-k8s.sh <role>` prints that CronJob from the same worker
-template as the lane Deployments, with the prompt ConfigMap to fill in. The
-repositories setting is required — the comma-separated `owner/name` list, one
-of which is the focus of each run — and the governor's cadence, not the
-schedule, decides how often a turn really runs.
+`HIVE_CLANKER_WORKER_KIND=producer bin/clanker-worker-k8s.sh <role>` prints
+that CronJob from the same worker template as the lane Deployments, with the
+prompt ConfigMap to fill in. The repositories a run rotates across come from
+the hive (`GET /api/contribute/role-repos`,
+[#28769](https://github.com/hivecommons/hive/issues/28769));
+`HIVE_CLANKER_PRODUCER_REPOS` only sets the fallback list for a hive that
+cannot be reached. The governor's cadence, not the schedule, decides how
+often a turn really runs.
 
 A role whose prompt ships in `src/deploy/clanker-producer/prompts/` (`redteam`
 and `sec-check` today) gets that prompt instead of the placeholder. A running deployment keeps
@@ -364,8 +370,14 @@ the patch above is for a deployment already running the other launcher, and brin
 the two launchers together is separate work.
 
 The sec-check prompt runs `bin/cve-sweep.py` from the launcher's checkout of
-this repository, and it covers the repositories in `HIVE_PRODUCER_REPOS` and no
-others. Add a repository there when the hive starts to manage it.
+this repository. The sweep's `--repos` is the prompt's `@@REPOS@@`, so it
+covers the resolved list — the hive's `role-repos` answer, every managed
+repository of the role that a pause has not held back entirely
+([#28769](https://github.com/hivecommons/hive/issues/28769)) — and
+`HIVE_PRODUCER_REPOS` only sets the fallback list for a hive that cannot be
+reached. A repository the hive starts to manage is swept with nothing to set;
+the hand-kept list this page used to describe is no longer how coverage is
+decided.
 
 A producer role with no item lane (`strategist`, `redteam`), or `dedupe`, can
 also run as a lane worker: its cadence lane offers exactly one turn item while the

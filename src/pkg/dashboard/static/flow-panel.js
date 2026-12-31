@@ -418,6 +418,44 @@
     };
   }
 
+  // Pure: how many dots ride a step. One for each 5 items an hour, from 1 to
+  // 8, none at 0 or when the rate is not known. A drawing size only.
+  function dotsFor(rate) { return known(rate) && rate > 0 ? Math.min(8, Math.max(1, Math.ceil(rate / 5))) : 0; }
+
+  // Pure: the track under the four figures. The three steps run Producing to
+  // Open, Open to Working, Working to Merging. The hive measures the items an
+  // hour only where it records them (opened and merged); a step without a
+  // measured rate has no dots. No stage time is known yet, so the dots stand
+  // still and evenly spaced (#28911).
+  function trackView(d) {
+    var c = d && d.flow && d.flow.control;
+    if (!c) return [0, 0, 0];
+    return [dotsFor(c.by_producers + c.by_people + c.by_unknown), 0, dotsFor(c.merged_hour)];
+  }
+
+  // Pure: the dots a narrowed card shows. `answer` is the filtered view while
+  // a choice narrows the card ({} while its numbers are still being read) and
+  // null otherwise: the filter's rates drive the steps then, never the whole
+  // hive's, and a rate the record does not know leaves its step empty (#28911).
+  function trackDots(d, answer) {
+    return answer ? [dotsFor(answer.produced), 0, dotsFor(answer.merged)] : trackView(d);
+  }
+
+  // Pure: the stops Working opens into, in the order work goes through them.
+  // Counts are the rows the hive can move at each stage now.
+  var STOPS = [['ready', 'Ready for a worker'], ['working', 'Being worked on'], ['ci', 'CI'], ['review', 'Review'], ['merging', 'Merging']];
+  var SLOW_MIN = 3; // a stage must hold at least this many items to be the slow one
+  function stagesView(d) {
+    var s = d && d.flow && d.flow.control && d.flow.control.stages;
+    if (!s) return { stops: [], slow: '', line: '' };
+    var stops = STOPS.map(function (x) { return { key: x[0], label: x[1], count: Number(s[x[0]]) || 0, slow: false }; });
+    // No stage times are measured yet, so the slow stage is the one holding the most (first on a tie).
+    var slow = null;
+    stops.forEach(function (st) { if (st.count >= SLOW_MIN && (!slow || st.count > slow.count)) slow = st; });
+    if (slow) slow.slow = true;
+    return { stops: stops, slow: slow ? slow.key : '', line: slow ? slow.label + ' is the slow step: ' + slow.count + ' items sit there.' : '' };
+  }
+
   // Pure: what the card is narrowed to, in words; '' for all of it.
   function filterWords(f) {
     return FILTERS.map(function (n) {
@@ -665,14 +703,17 @@
       + number('Open', 'open', 'Every open issue and change, also those on hold, blocked or waiting for a person')
       + number('Working', 'working', 'What the hive can move now: ready for a worker, claimed, in progress, in checks, in review or about to merge. The Throughput menu shows the same number')
       + number('Merging', 'merged', 'Changes merged in the last hour')
+      + '</div><div class="flow-track" data-flow-track aria-hidden="true">' + [0, 1, 2].map(function (i) { return '<span class="flow-step" data-flow-step="' + i + '"></span>'; }).join('') + '</div>'
       // The list Producing opens (#28989): closed until the figure is clicked.
-      + '</div><div class="flow-repos" data-flow-repos hidden></div><p class="flow-say" role="status" data-flow="say"></p>'
+      + '<div class="flow-repos" data-flow-repos hidden></div><p class="flow-say" role="status" data-flow="say"></p>'
       + '<button type="button" class="hv-btn btn-primary btn-sm flow-upgrade" data-flow-upgrade hidden title="Ask for one upgrade of the hive itself. It restarts when the upgrade lands">Request upgrade</button>'
       + '<section class="flow-turn" aria-label="Your turn"><div class="flow-head"><h4 class="flow-title" data-turn-title>Your turn</h4><span>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-turn-all title="Ticks what the adjudicator recommends and nothing flags" disabled>Select all recommended</button> '
       + '<button type="button" class="hv-btn btn-primary btn-sm" data-turn-approve disabled>Approve</button></span></div>'
       + '<ul class="flow-turn-list" data-turn-list tabindex="0"></ul></section>'
-      + '<details class="flow-details"><summary>Details</summary><div data-flow-details></div>'
+      + '<details class="flow-details"><summary>Details</summary>'
+      + '<details class="flow-stages"><summary>Stages of Working</summary><ol class="flow-stops" data-flow-stops></ol><p class="flow-slow" data-flow-slow></p></details>'
+      + '<div data-flow-details></div>'
       + '<h4 class="flow-title">Where the open work stands, by hour</h4><p class="flow-spot" role="status" data-flow-spot></p><div class="flow-bands-box" data-flow-bands></div>'
       + '<ul class="flow-legend" data-flow-legend></ul><details class="flow-data"><summary>Show as a table</summary><div class="flow-table" tabindex="0" data-flow-table></div></details>'
       + '<form class="flow-form" novalidate>'
@@ -1242,6 +1283,29 @@
       card.querySelector('[data-flow-line="' + n + '"]').innerHTML = short ? NO_HISTORY : series.length > 1 && root.renderSparkline
         ? root.renderSparkline(null, series, { width: LINE_W, height: LINE_H, min: 0, color: 'var(--text-muted)', dot: false, id: 'flow-panel:' + n, label: n + ', last 24 hours' }) : '';
     });
+    // The track follows the card's choice: the filter's rates when one
+    // narrows it, the hive's otherwise (#28911).
+    var dots = trackDots(d, isFiltered(st.filter) ? (st.answer && st.answer.view) || {} : null);
+    dots.forEach(function (n, i) {
+      var step = card.querySelector('[data-flow-step="' + i + '"]');
+      if (step.getAttribute('data-dots') === String(n)) return;
+      step.setAttribute('data-dots', String(n));
+      step.innerHTML = new Array(n + 1).join('<i></i>');
+    });
+    // The stages are counted only for the whole hive; a narrowed card's own
+    // sentence names the stage that holds the most there.
+    var sv = isFiltered(st.filter) ? { stops: [], slow: '', line: '' } : stagesView(d), stops = card.querySelector('[data-flow-stops]'), key = JSON.stringify(sv.stops);
+    if (st.stops !== key) {
+      st.stops = key;
+      stops.textContent = '';
+      sv.stops.forEach(function (stop) {
+        var li = document.createElement('li');
+        li.className = stop.slow ? 'flow-stop is-slow' : 'flow-stop';
+        li.textContent = (stop.slow ? '\u25CE ' : '') + stop.label + ': ' + stop.count;
+        stops.appendChild(li);
+      });
+    }
+    setText(card.querySelector('[data-flow-slow]'), sv.line);
     if (v.queue || isFiltered(st.filter)) st.queue = v.queue;
     drawBands(card);
     var details = card.querySelector('[data-flow-details]'), text = v.details.join('\n');
@@ -1307,7 +1371,7 @@
     note(card);
   }
 
-  var api = { netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, notMoving: notMoving, targetsOf: targetsOf, reposView: reposView, figureWords: figureWords, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw, filterWords: filterWords, filtered: filtered };
+  var api = { filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, trackView: trackView, trackDots: trackDots, stagesView: stagesView, dotsFor: dotsFor, notMoving: notMoving, targetsOf: targetsOf, reposView: reposView, figureWords: figureWords, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.HiveFlowPanel = api;
 })(typeof window !== 'undefined' ? window : this);
