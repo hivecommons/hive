@@ -229,6 +229,7 @@ func (s *Store) Profile(name, version string) (*workflowmodel.Profile, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s@%s: %s", ErrNotCompiled, name, version, summarize(diags))
 	}
+	p.BuiltIn = false // only the workflow in the binary is, whatever a saved file claims
 	return p, nil
 }
 

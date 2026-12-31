@@ -26,7 +26,8 @@ copy from before hive-default carried assumptions of its own
 takes; a duplicate made now inherits them.
 
 An unedited copy behaves as hive-default does: the hive's own agents keep working its issues, its
-replies stay dashboard actions, and the engine keeps its stage labels. A copy takes over what it
+replies stay dashboard actions, the engine keeps its stage labels, and the Activity Monitor draws it
+with hive-default's columns, without a workflow badge. A copy takes over what it
 declares itself:
 
 - an agent profile gets items only from a grant with its own `dispatch` block;
@@ -65,6 +66,8 @@ does. A model that changes either is a workflow of its own: its agent grants han
   through one engine, and a broken workflow next to hive-default.
 - `src/cmd/hive/workflow_bluefin_test.go` checks that `bluefin-default` is still an exact copy of
   hive-default and behaves as one, and that an edit to it reaches only its own repositories.
+- `src/cmd/hive/workflow_no_hivedefault_name_test.go` fails when Go code compares a workflow's name
+  with hive-default's. Code asks what a workflow declares instead.
 
 The golden files change only when a workflow is meant to change:
 
