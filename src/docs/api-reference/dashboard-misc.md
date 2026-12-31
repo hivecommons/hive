@@ -144,6 +144,13 @@ review are settled.
 The response also carries `flow.control`, the Flow panel's block
 ([#28692](https://github.com/hivecommons/hive/issues/28692)): `enabled`
 (false when the owner switched the advice off; `advice` is then absent),
+`mode` (the switch as the owner set it: `off`, `advise` or `auto`; `auto`
+applies the advice itself, plan step 3), `auto_held` (present when Auto is
+set but held to Advise, because the lowest ACMM level in force on the
+watched repositories is below 5: one sentence saying so), `auto_bounds`
+(Auto's bounds in force, `governor.flow_balance.bounds` with the defaults
+filled in: `producers`, `cadence_min_s`, `cadence_max_s` and
+`wait_after_change_s`),
 `say` (the sentence, with the record it is from; about a red base it is
 two, naming the probable cause after the problem), `base_red` (what the
 panel knows about the primary repository's red base branch beyond the
