@@ -74,7 +74,7 @@ Click **Producing** and a short list opens under the numbers; click it again and
 The card looks the same until then, and a refresh changes the list's texts only, never whether it is open.
 It shows what `GET /api/producers/repo-weights` says ([#28991](https://github.com/hivecommons/hive/issues/28991)): the panel works out no share, reason or rank of its own.
 
-- One line per repository, in the endpoint's order, highest share first: the name, its share of the whole hive, and the endpoint's own reason for it. A repository with a share of 0 is listed too, with its reason, so it does not seem forgotten.
+- One line per repository, in the endpoint's order: the name, its share of the whole hive, and the endpoint's own reason for it. A repository with a share of 0 is listed too, with its reason, so it does not seem forgotten.
 - The first five lines, then "and 4 more", which shows the rest.
 - When what was really opened in the last hour differs from the aim, the line says both: "aims for 45%, 30% of the last hour's issues".
 - It says when weighting is off — the shares are then what the weights would do — or not learned yet, in which case no share is shown. It never shows equal shares as if they had been worked out.
