@@ -30,9 +30,11 @@ import (
 //     fence, and every App merge lane refuses to merge a PR carrying it
 //     (carriedFenceGate) — the same 085 route, a person merges.
 //
-// Supersession additionally refuses workflow/action edits before publishing
-// an upstream branch: merge gating alone cannot protect workflow execution
-// in the repository context (hivecommons/hive#14055). In-place adoption
+// Supersession additionally refuses fenced-file edits (contributorLaneWorkflowPaths)
+// before publishing an upstream branch: merge gating alone cannot protect
+// workflow execution in the repository context
+// (hivecommons/hive#14055), nor keep a copy from shipping its own boundary
+// rules or golden pins (#28724). In-place adoption
 // remains available for those edits; where only supersession could finish
 // the work, the refusal is a terminal verdict for the head: the attempt is
 // recorded, one note asks a maintainer to push/merge or cherry-pick, and the
@@ -154,9 +156,10 @@ func (c *Engine) carriedFenceDropped(ctx context.Context, displayRepo, owner, re
 
 // carriedFenceStillApplies re-runs the contributor lane's check for reason
 // against files. workflow-path holds while any changed file, or a renamed
-// file's previous path, is under the workflow / action directories;
-// tests-removed holds while the diff still trips the tests-removed fence.
-// An unknown reason always applies.
+// file's previous path, matches contributorLaneWorkflowPaths — the workflow
+// and action directories, the boundary guard's rule files, or the pinned
+// golden testdata trees (#28724); tests-removed holds while the diff still
+// trips the tests-removed fence. An unknown reason always applies.
 func carriedFenceStillApplies(reason string, files []intent.ChangedFile) bool {
 	switch reason {
 	case contributorLaneReasonWorkflowPath:
