@@ -11,8 +11,8 @@ import (
 )
 
 // The targeted FIX-BEFORE-NEW kick a red-PR re-engagement renders. Kept apart
-// from main_sweeps.go only to hold the Go file-size ratchet; the code is
-// unchanged.
+// from main_sweeps.go only to hold the Go file-size ratchet; the moved kick
+// renderers are unchanged, and redPRFixKickRefused (#29094) is new.
 
 // redPRFixOwnSignoffExec is the `git rebase --exec` step the no-dco repair
 // advice names (stagelabels.OwnSignoffRebaseExec): it signs off only the
