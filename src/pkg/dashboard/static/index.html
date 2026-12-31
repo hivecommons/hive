@@ -67581,6 +67581,7 @@ function burnAreaChart() {
         + '<div class="news-pic">' + (card.picture || '') + hiveNewsPhoto({ photo: card.photo }) + '</div>'
         + '<p class="news-kicker"><span>' + esc(card.theme_title) + '</span><span>' + esc(repos.length > 1 ? repos.length + ' projects' : hiveNewsShortRepo(repos[0])) + '</span>'
         + (card.private ? HIVE_NEWS_PRIVATE : '')
+        + (card.written_by === 'model' ? '<span class="news-model" title="The words of this story were written by an AI model from the items behind it.">written by an AI model</span>' : '')
         + (one ? '<span>' + esc(HIVE_NEWS_STATES[items[0].state] || items[0].state) + '</span>' : '')
         + '<time datetime="' + esc(card.at) + '">' + esc(formatDashboardDateTime(card.at)) + '</time></p>'
         + '<h4 class="news-headline" id="' + id + '">' + esc(card.headline) + '</h4>'

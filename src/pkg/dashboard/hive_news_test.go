@@ -648,6 +648,7 @@ global.dashboardScheduleWork = () => Promise.resolve(); global.dashboardSetInter
 const card = (n, over) => Object.assign({ key: 'k' + n, kind: 'item', at: new Date(1e12 + n * 1e6).toISOString(), theme: 'fix', theme_title: 'Problems and fixes', headline: 'H' + n + ' <b>', summary: 'S', why: 'W', repos: ['o/r'], counts: {}, picture: '<svg></svg>', items: [{ repo: 'o/r', number: n, title: 'T', url: 'https://forge.test/' + n, state: 'merged' }] }, over);
 let cards = [9, 8, 7, 6, 5, 4, 3, 2, 1].map(n => card(n)), asked = [], fail = false;
 cards[1] = card(8, { kind: 'story', private: true, items: [{ repo: 'o/r', number: 80, title: 'bad', url: 'javascript:alert(1)', state: 'open' }, { repo: 'o/r', number: 81, title: 'T', state: 'merged' }] });
+cards[2] = card(7, { kind: 'story', written_by: 'model' });
 global.fetch = async p => { asked.push(p); if (fail) throw new Error('down'); const after = new URL(p, 'http://x').searchParams.get('after'); const from = after ? cards.findIndex(c => c.key === after) + 1 : 0; const got = cards.slice(from, from + 3); return { ok: true, json: async () => ({ cards: got, next: from + 3 < cards.length ? got[2].key : '' }) }; };
 `+paper+feed+`
 const drawn = () => [...list.innerHTML.matchAll(/data-news-card="([^"]*)"/g)].map(m => m[1]);
@@ -665,6 +666,7 @@ const frame = async () => { frames.splice(0).forEach(fn => fn()); await settle()
   assert.deepEqual(drawn(), ['k9', 'k8', 'k7']);
   assert.ok(!list.innerHTML.includes('<b>') && !list.innerHTML.includes('javascript:'), 'text is escaped and only web links are links');
   assert.equal(list.innerHTML.split('🔒 private').length - 1, 1);
+  assert.equal(list.innerHTML.split('written by an AI model').length - 1, 1, 'a model-written story is marked in the Feed too');
   assert.ok(list.innerHTML.includes('Read the 2 items behind this story') && list.innerHTML.includes('Open #9 in r'));
   assert.equal(list.attrs['aria-busy'], 'false');
 

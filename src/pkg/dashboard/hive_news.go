@@ -547,7 +547,13 @@ func hiveNewsWriter(s *Server) func() *hivenews.Writer {
 			return nil
 		}
 		cfg := s.deps.Config
-		budget.Daily = cfg.NewsModelDailyTokens()
+		// The settings save replaces cfg.Dashboard.News under
+		// hiveNewsSettingsMu; read the pair under the same lock so an
+		// edition never sees a torn budget and private opt-in.
+		hiveNewsSettingsMu.RLock()
+		daily, writesPrivate := cfg.NewsModelDailyTokens(), cfg.NewsModelWritesPrivate()
+		hiveNewsSettingsMu.RUnlock()
+		budget.Daily = daily
 		if budget.Daily <= 0 {
 			return nil
 		}
@@ -559,7 +565,7 @@ func hiveNewsWriter(s *Server) func() *hivenews.Writer {
 		if model == nil {
 			return nil
 		}
-		return &hivenews.Writer{Model: model, Budget: budget, WritesPrivate: cfg.NewsModelWritesPrivate()}
+		return &hivenews.Writer{Model: model, Budget: budget, WritesPrivate: writesPrivate}
 	}
 }
 

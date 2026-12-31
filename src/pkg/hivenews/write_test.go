@@ -148,6 +148,7 @@ func TestWording(t *testing.T) {
 	bad := []string{
 		"The change moved to stage/045 in the lane.",
 		"Claude fixed the bug.",
+		"claude fixed the bug.",
 		"This one sentence goes on and on and on and on and on and on and on and on and on and on and on and on and on and on.",
 	}
 	for _, b := range bad {

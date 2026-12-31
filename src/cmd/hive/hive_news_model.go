@@ -8,6 +8,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/hivenews"
+	"github.com/hivecommons/hive/pkg/meetings/betty"
 	"github.com/hivecommons/hive/pkg/meetings/meetllm"
 )
 
@@ -33,22 +34,10 @@ var hiveNewsModel dashboard.HiveNewsModel = func(cfg *config.Config) hivenews.Co
 			return nil
 		}
 		mc.Endpoint, mc.Model, mc.APIKey = llm.Endpoint, llm.Model, llm.APIKey
-		return hiveNewsCompleter{cfg: mc, client: client}
+		return betty.MeetLLM{Config: mc, Client: client}
 	case config.MeetingsLLMModeAnthropic:
 		mc.Provider, mc.Model, mc.APIKey = meetllm.ProviderAnthropic, llm.Model, llm.AnthropicKey
-		return hiveNewsCompleter{cfg: mc, client: &http.Client{}}
+		return betty.MeetLLM{Config: mc, Client: &http.Client{}}
 	}
 	return nil
-}
-
-// hiveNewsCompleter is one model call through meetllm.Complete.
-type hiveNewsCompleter struct {
-	cfg    meetllm.Config
-	client *http.Client
-}
-
-func (m hiveNewsCompleter) Complete(ctx context.Context, system, prompt string) (string, error) {
-	c := m.cfg
-	c.System = system
-	return meetllm.Complete(ctx, c, m.client, prompt)
 }

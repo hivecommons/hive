@@ -24,9 +24,6 @@ import (
 const (
 	// WrittenByModel marks a story whose words were written by a model.
 	WrittenByModel = "model"
-	// DefaultDailyTokens is the model's token budget for one day when the
-	// owner sets none (dashboard.news.model_daily_tokens).
-	DefaultDailyTokens = 20000
 	// callTimeout bounds one model call.
 	callTimeout = 45 * time.Second
 	// maxSentenceWords keeps sentences short.
@@ -356,26 +353,27 @@ func checkComparison(s Story, text string) error {
 // nothing to a reader who has never heard of Hive.
 var internalTerms = regexp.MustCompile(`(?i)\b(stage/\d+|stage\s+\d+|lane|lanes|kick|kicks|kicked|park(?:ed|ing)?|governor|ioscan|hive-pause|triage|dispatch(?:ed)?|claim(?:ed)?\s+by|worktree|backlog|candidate branch|bead)\b`)
 
-// workerNames are AI workers. A name is fine when a few words that say what
-// it does follow it: "Name, a bot that ...", or "Name (a bot that ...)".
-var workerNames = []string{"Copilot", "Claude", "Codex", "Dependabot", "Renovate", "Gemini", "Mergeraptor", "Betty", "Spektacular"}
+// workerName matches an AI worker's name, without case, like internalTerms:
+// a model may spell a name in any case. A name is fine when a few words that
+// say what it does follow it: "Name, a bot that ...", or "Name (a bot ...)".
+var workerName = regexp.MustCompile(`(?i)\b(?:Copilot|Claude|Codex|Dependabot|Renovate|Gemini|Mergeraptor|Betty|Spektacular)\b`)
 
 var describedWorker = regexp.MustCompile(`^(?:,\s+(?:an?|the)\s+\w+(?:\s+\w+){1,}|\s+\((?:an?|the)\s+\w+(?:\s+\w+){1,}\))`)
+
+// sentenceSplit ends a sentence, for the length rule.
+var sentenceSplit = regexp.MustCompile(`[.!?]+\s+|\n`)
 
 // checkWording enforces the plain-words rule on the result.
 func checkWording(text string) error {
 	if m := internalTerms.FindString(text); m != "" {
 		return fmt.Errorf("uses the internal term %q", m)
 	}
-	for _, name := range workerNames {
-		re := regexp.MustCompile(`\b` + name + `\b`)
-		for _, loc := range re.FindAllStringIndex(text, -1) {
-			if !describedWorker.MatchString(text[loc[1]:]) {
-				return fmt.Errorf("names %s without saying what it does", name)
-			}
+	for _, loc := range workerName.FindAllStringIndex(text, -1) {
+		if !describedWorker.MatchString(text[loc[1]:]) {
+			return fmt.Errorf("names %s without saying what it does", text[loc[0]:loc[1]])
 		}
 	}
-	for _, sentence := range regexp.MustCompile(`[.!?]+\s+|\n`).Split(text, -1) {
+	for _, sentence := range sentenceSplit.Split(text, -1) {
 		if len(strings.Fields(sentence)) > maxSentenceWords {
 			return fmt.Errorf("a sentence is too long")
 		}
