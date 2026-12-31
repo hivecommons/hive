@@ -48,3 +48,19 @@ func (s *HubServer) channelPinSentMatches(hiveID, trackedChannel, reportedTag st
 	}
 	return imageTagSHAPattern.MatchString(reportedTag) && sameCommit(reportedTag, sent)
 }
+
+// runningChannelDigest reports whether a follower pinned to a per-SHA tag runs
+// the digest its tracked channel tag currently resolves to. Switching such a
+// follower onto the channel tag would restart it onto the very image it already
+// runs, a second rollout for one upgrade request (#28958). The sent-pin record
+// that guards this is in memory and is lost on a hub restart, so the digest is
+// the durable check. Only a per-SHA tag counts: a branch tag such as v4-latest
+// is a real switch the operator asked for. An unknown digest on either side is
+// not a match, so older spokes keep re-arming as before.
+func runningChannelDigest(channel, reportedTag, reportedDigest string) bool {
+	if reportedDigest == "" || !imageTagSHAPattern.MatchString(reportedTag) {
+		return false
+	}
+	want := channelTargetDigest(channel)
+	return want != "" && want == reportedDigest
+}

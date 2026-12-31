@@ -137,6 +137,22 @@ type TrainPullRequestPolicy struct {
 	// MemberWait bounds the wait for a member whose own checks are running
 	// again; past it the member leaves and the train is rebuilt.
 	MemberWait time.Duration
+	// PartnerWait bounds how long a ready pull request stands in line for a
+	// train that has no second one to carry; past it it goes alone. Zero
+	// puts nobody in line.
+	PartnerWait time.Duration
+	// OnlyWhenFaster serves a base with trains only while a train is
+	// forecast to land the ready pull requests at least MinSaving sooner
+	// than merging them singly, one every SingleMergeTime
+	// (automerge_train_choice.go).
+	OnlyWhenFaster bool
+	// SingleMergeTime is how long one merge takes when nothing has to be
+	// tested again; the one-at-a-time forecast multiplies it by the ready
+	// pull requests.
+	SingleMergeTime time.Duration
+	// MinSaving is how much sooner a train must be than merging one at a
+	// time before one opens.
+	MinSaving time.Duration
 }
 
 // DefaultTrainPullRequestMemberWait is the wait for a member's own
@@ -258,6 +274,16 @@ type trainPRState struct {
 	// in, until the labels are taken off after their lanes stopped
 	// (releaseTrainHoldLabels).
 	holdLabelled map[string]bool
+	// line maps owner/repo#number to its place in the line for a train
+	// (automerge_train_line.go).
+	line map[string]trainLinePlace
+	// ciWall, ready, labelMerger and choice are what the choice between a
+	// train and one at a time is made from, per owner/repo#base (labelMerger
+	// per repository), and what it last was (automerge_train_choice.go).
+	ciWall      map[string][]ciWallSample
+	ready       map[string]map[string]trainReadySet
+	labelMerger map[string]bool
+	choice      map[string]string
 }
 
 func (c *Engine) trainPRPolicy() TrainPullRequestPolicy {
@@ -358,8 +384,21 @@ func (c *Engine) trainPRServesBase(owner, repo, base string) bool {
 }
 
 // trainPRNotServedWhy names the first condition that keeps the train pull
-// request off owner/repo#base, "" when the base is served.
+// request off owner/repo#base, "" when the base is served. The last one is that
+// a train would be slower now; an open train is not dropped for that.
 func (c *Engine) trainPRNotServedWhy(owner, repo, base string) string {
+	if why := c.trainPRNotCoveredWhy(owner, repo, base); why != "" || c.trainPRSessionFor(trainPRSessionKey(owner, repo, base)) != nil {
+		return why
+	}
+	if train, sentence := c.trainChoice(owner, repo, base); !train {
+		return sentence
+	}
+	return ""
+}
+
+// trainPRNotCoveredWhy is trainPRNotServedWhy without the question whether a
+// train is faster.
+func (c *Engine) trainPRNotCoveredWhy(owner, repo, base string) string {
 	if c == nil || c.observeOnly {
 		return "observe-only"
 	}
@@ -639,8 +678,9 @@ func (c *Engine) routeTrainPullRequest(ctx context.Context, pr *gh.PullRequest) 
 	g, ok := plan.group(pr.GetNumber())
 	if !ok {
 		// A pull request in no train must not merge under an open train
-		// pull request either; with none open it merges as before.
-		return "", nil
+		// pull request either. With none open it is ready and alone: it
+		// waits partner_wait for a second one, then merges as before.
+		return c.trainLineWaits(plan.owner, plan.repo, pr), nil
 	}
 	if pr.GetNumber() != g.Front() {
 		// A sibling never builds: it parks behind the front (or behind an
@@ -654,9 +694,10 @@ func (c *Engine) routeTrainPullRequest(ctx context.Context, pr *gh.PullRequest) 
 	}
 	batch := c.trainPRBatch(g, c.trainPRPolicy().batchSize(), nil)
 	if len(batch) < 2 {
-		// A train of one, or nothing ready behind the front: the
+		// A train of one, or nothing ready behind the front: it waits
+		// partner_wait for a second one (hivecommons/hive#28920), then the
 		// ordinary drain is cheaper than a pull request.
-		return "", nil
+		return c.trainLineWaits(plan.owner, plan.repo, pr), nil
 	}
 	s, err := c.trainPRBuild(ctx, plan, g, batch, 1, false)
 	if err != nil {
@@ -1342,6 +1383,11 @@ func (c *Engine) trainPRVoid(ctx context.Context, plan *mergeTrainPlan, s *train
 // two (the ordinary drain takes over). excludePR optionally names a
 // bisection culprit the same pass's plan still seats.
 func (c *Engine) trainPRRebuild(ctx context.Context, plan *mergeTrainPlan, g *mergeTrainGroup, builds int, excludePR ...int) (string, error) {
+	if g != nil && c.trainPRNotServedWhy(plan.owner, plan.repo, g.Base) != "" {
+		// The numbers changed while the train was open: its members go on
+		// one at a time.
+		return "", nil
+	}
 	if g == nil {
 		// The calling PR rides no train this pass: the next pass re-plans
 		// one and its front rebuilds.

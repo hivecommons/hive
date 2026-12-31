@@ -25,6 +25,9 @@ on:
       - '.github/workflows/quality-report.yml'
       - '.github/scripts/quality-report.py'
       - '.github/scripts/test-quality-report.py'
+      - '.github/scripts/hive-coverage.py'
+      - '.github/scripts/test-hive-coverage.py'
+      - '.github/workflows/coverage-report.yml'
 
 permissions:
   contents: read
@@ -54,6 +57,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 .github/scripts/test-quality-report.py
+      - run: python3 .github/scripts/test-hive-coverage.py
       - name: Generate (dry run, nothing is published)
         continue-on-error: true
         env:

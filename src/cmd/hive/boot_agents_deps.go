@@ -94,6 +94,10 @@ type requestRelays struct {
 	// NativeQueueOptedIn). nil raises the merge-queue-required banner on
 	// every repo.
 	nativeQueueOptedIn func(*github.Client) func(repo, base string) bool
+	// trainAdmission builds the merge engine's answer to an approval on a base
+	// it lands with merge trains (AdmitApprovedToTrain) for that client. nil
+	// keeps every approval on the ordinary path.
+	trainAdmission func(*github.Client) func(ctx context.Context, repo string, number int) bool
 	// mergeTrainLandGate builds the merge train's last tested-tree check and
 	// landed note (the auto-merge engine's MergeTrainLastCheck /
 	// MergeTrainLanded) for that client, so MergePRVia asks them around its
@@ -136,6 +140,9 @@ func defaultBootAgentsDeps(logger *slog.Logger) bootAgentsDeps {
 			}
 			if r.nativeQueueOptedIn != nil {
 				c.SetNativeQueueOptedIn(r.nativeQueueOptedIn(c))
+			}
+			if r.trainAdmission != nil {
+				c.SetTrainAdmission(r.trainAdmission(c))
 			}
 			if r.mergeTrainLandGate != nil {
 				c.SetMergeTrainLandGate(r.mergeTrainLandGate(c))

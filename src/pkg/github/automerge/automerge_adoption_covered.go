@@ -72,15 +72,7 @@ func (c *Engine) coveringPRTrust(other *gh.PullRequest, policy StageLabelPolicy,
 // that cannot be read is logged and reads as "not covered": the check adds a
 // refusal, it never becomes a new way for adoption to stall.
 func (c *Engine) adoptionCoveringPR(ctx context.Context, obs stageObservation, policy StageLabelPolicy) (coveringPR, bool) {
-	var cover coveringPR
-	found := false
-	var mine []int
-	for _, ref := range hgithub.ParseClaimedIssues(obs.Title+"\n"+obs.Body, obs.Display) {
-		if ref.Issue > 0 && (ref.Repo == "" || strings.EqualFold(ref.Repo, obs.Display)) {
-			mine = append(mine, ref.Issue)
-		}
-	}
-	if len(mine) == 0 {
+	if len(adoptionClaimedIssues(obs)) == 0 {
 		return coveringPR{}, false
 	}
 	prs, skip, err := c.openPullRequests(ctx, obs.Owner, obs.Repo, nil)
@@ -88,6 +80,23 @@ func (c *Engine) adoptionCoveringPR(ctx context.Context, obs stageObservation, p
 		c.debug("stage labels: open PRs unreadable; not checking for a covering PR", "repo", obs.Display, "pr", obs.Number, "skip", skip, "error", err)
 		return coveringPR{}, false
 	}
+	return c.adoptionCoveringPRIn(prs, obs, policy)
+}
+
+// adoptionClaimedIssues are the issues of its own repository obs claims.
+func adoptionClaimedIssues(obs stageObservation) (mine []int) {
+	for _, ref := range hgithub.ParseClaimedIssues(obs.Title+"\n"+obs.Body, obs.Display) {
+		if ref.Issue > 0 && (ref.Repo == "" || strings.EqualFold(ref.Repo, obs.Display)) {
+			mine = append(mine, ref.Issue)
+		}
+	}
+	return mine
+}
+
+// adoptionCoveringPRIn is adoptionCoveringPR over a list already read.
+func (c *Engine) adoptionCoveringPRIn(prs []*gh.PullRequest, obs stageObservation, policy StageLabelPolicy) (coveringPR, bool) {
+	var cover coveringPR
+	found, mine := false, adoptionClaimedIssues(obs)
 	appLogin := strings.TrimSpace(c.transport.AppBotLogin())
 	for _, other := range prs {
 		if other == nil || other.GetNumber() <= 0 || other.GetNumber() == obs.Number || (other.State != nil && other.GetState() != "open") {

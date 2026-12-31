@@ -1117,8 +1117,11 @@ func TestHandleNousApproveAbort(t *testing.T) {
 		t.Errorf("approve status = %d", rec.Code)
 	}
 	rec = doPost(s, "/api/nous/abort", map[string]interface{}{})
-	if rec.Code != http.StatusOK {
-		t.Errorf("abort status = %d", rec.Code)
+	// Abort stops the experiment (#28844): with no Nous state configured
+	// there is nothing to stop, so it answers 404 like reset does instead
+	// of claiming an abort happened.
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("abort status = %d, want 404", rec.Code)
 	}
 }
 

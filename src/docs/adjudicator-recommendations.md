@@ -40,6 +40,21 @@ on an item nobody touches can age out.
 A record is void as soon as the commit changes (for an issue, its text), or the
 item stops asking. A void record is not shown.
 
+## Information only
+
+"Let hive decide" is the hive's own rules deciding. It never reads the
+adjudicator: the preview, the answer, the labels and what a person's Approve
+does are the same with a record, with one that disagrees and with none.
+
+When a record stands for the item as it is now, the row shows it as one line of
+text beside the choice, and the "Let hive decide" preview shows the same line.
+There is nothing to press and no second question. For a hand-off the line names
+the next step for a maintainer. A hand-off recorded before the upgrade that
+added this line kept no next step, so its line reads "Only a person can do the
+next step. Its comment names it." With no record there is no line. A label alone
+is not a record. The line is `adjudicator_says` on the row of
+`GET /api/stage-tracker`.
+
 ## When the hive refuses an approval
 
 The hive reads these facts itself when the approval arrives. The adjudicator's
@@ -79,9 +94,11 @@ for it.
 
 The board checks a stored approval again each time it is built, with what it
 already knows: the review, a person's request for changes, red or re-running
-checks, an alert, the person-merge rule (a breaking-change title or merge label that
-arrived after the record was stored), and the level. A check that turns red
-later makes the row show `needs-owner` until it is green again.
+checks, an alert, the person-merge rule and the red-team mark (a breaking-change
+title, merge label or red-team label that arrived after the record was stored),
+the level, and whether merging by the hive is still switched on for the
+repository. A check that turns red later makes the row show `needs-owner` until
+it is green again.
 
 On a forge without a reader for these facts every approval is refused. Only
 GitHub has one today (`forge.ChangeFactsReader` in `src/pkg/forge`).
@@ -141,14 +158,25 @@ of item (its type and why it asked):
 | `left_to_owner` | the record says "needs the owner", so there is nothing to agree with |
 | `refused`, `refused_facts` | approvals the fact check refused, and why |
 | `refused_then_approved` | of those, how many a person approved all the same |
-| `reversed` | a different decision followed within a week |
+| `reversed` | a different decision followed within a week, or the merged change was reverted within it |
 | `no_decision` | the item stopped asking, or "Let hive decide" was pressed, so nothing compares |
 | `median_wait_minutes` | from the start of the ask to the recommendation |
 | `unanswered` | decisions made that day on items that had no recommendation |
 
-Only decisions made on the dashboard name a person. A merge, a close or a comment
-made on the forge ends the case as `merged`, `closed` or `stopped asking`, and
-counts as `no_decision`. A commit that is reverted later is not seen.
+Decisions made on the forge count the same as one made on the dashboard, with
+the person's name and time read from the events the hive already receives:
+a merge (the merged ledger names the merger), a close (the delivery that
+reported it names who closed it), and a maintainer command — a `/hive` reply
+on a parked issue, a `/hive decision` or `/hive approve` on a pull request,
+a trusted review. The hive's own automatic merge, its own closes and another
+bot's decide nothing a person agreed with: they end the case as `merged` or
+`closed` with nobody's name, which counts as `no_decision`. A decision on an
+item the adjudicator was never offered is not counted at all. A revert of a
+merged change — a later merged pull request whose title or body names it —
+marks the case `reversed`.
+
+A revert that names only a commit SHA, or nothing at all, is not seen; that
+is the same limit the review-evidence linker lives with.
 
 The record is kept for 90 days in `adjudicator-track-record.json`, beside the
 lane claims.

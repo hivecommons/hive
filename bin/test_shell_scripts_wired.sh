@@ -68,6 +68,7 @@ UNWIRED_ON_PURPOSE=(
   "bin/conflict-sweeper.sh|pre-kick pipeline stage on a live hive; clones and force-pushes real PR branches"
   "bin/contributor-dispatcher.sh|pre-kick monitor; reads live /var/run/hive-metrics state written by the dashboard server"
   "bin/copilot-comment-checker.sh|pre-kick monitor; scans live PR review comments through the GitHub API on a deployed hive"
+  "bin/cve-sweep.py|run in CI only by the Go test suite src/pkg/policies/cve_sweep_test.go, which runs it against a fixture checkout with a stub OSV server and an unreachable database; no workflow step, Justfile target, hook or shell suite names it"
   "bin/federation-heartbeat.sh|systemd-timer runtime; posts this hive's live stats to the federation registry"
   "bin/ga4-anomaly-detector.sh|needs a GA4 service-account key; its computation lib is unit-tested by test_ga4_anomaly_detector.sh"
   "bin/gh-app-token.sh|needs the hive's GitHub App credentials on the host"

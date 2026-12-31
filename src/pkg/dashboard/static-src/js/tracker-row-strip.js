@@ -692,7 +692,7 @@
         // @bob's clanker") does not repeat them after the dot.
         const detourHolder = sg.detour && holderShort && sg.detour.text.indexOf(holderShort) >= 0 ? '' : holderHtml;
         // A person's move says what for after the word, unless the word
-        // already carries a why ("Ready for human merge · workflow files").
+        // already carries a why ("Ready for human merge · fenced files").
         const wordText = String(sg.detour ? sg.detour.text : (sg.short || ''));
         // A row that wears the one needs-human pill does not repeat "needs a
         // person" after the chevron word: the pill already names the person

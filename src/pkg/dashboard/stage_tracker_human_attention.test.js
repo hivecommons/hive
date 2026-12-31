@@ -269,13 +269,13 @@ test('085 PR without human_attention still states the decision question from dec
   const item = { kind: 'pr', repo: 'hivecommons/rationguard', number: 480, stage: 85, state: 'open', head: 'h480', modifiers: ['needs-decision'],
     title: 'ci: pin runners', url: 'https://github.com/hivecommons/rationguard/pull/480', human_reason: 'workflow path',
     stage_actor: { kind: 'human', why: 'a human decision is owed — workflow path', human_reason: 'workflow path' },
-    decision_needed: { question: 'It changes CI workflow or action files, so it waits for an owner\'s approval of this head. Approve it, give direction, or close it?',
-      blocker: 'The hive merges no workflow or action change until an owner approves this exact head. A new commit asks again.', asked_by: 'the hive' } };
+    decision_needed: { question: 'It changes CI workflow / action files, the workflow boundary guard\'s rule files, or pinned workflow golden files, so it waits for an owner\'s approval of this head. Approve it, give direction, or close it?',
+      blocker: 'The hive merges no change to CI workflow / action files, the workflow boundary guard\'s rule files, or pinned workflow golden files until an owner approves this exact head. A new commit asks again.', asked_by: 'the hive' } };
   const ask = c.stageTrackerNeedsHumanAsk(item);
   assert.ok(ask && ask.synthetic, JSON.stringify(ask));
   assert.equal(ask.reason, item.decision_needed.question);
   const html = c.stageTrackerHumanContextHtml(item, [], 1);
-  assert.match(html, /Needs human: edits CI workflows — It changes CI workflow or action files, so it waits for an owner&#39;s approval of this head\./);
+  assert.match(html, /Needs human: edits fenced files — It changes CI workflow \/ action files, the workflow boundary guard&#39;s rule files, or pinned workflow golden files, so it waits for an owner&#39;s approval of this head\./);
   assert.match(html, /Approve it, give direction, or close it\?/, 'the full question stays on the line');
   assert.match(html, /· asked by the hive/);
   assert.doesNotMatch(html, /lead: Let hive decide/, 'the optional delegation is not the person\'s move');

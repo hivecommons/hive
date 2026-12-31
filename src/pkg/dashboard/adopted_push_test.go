@@ -7,6 +7,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/blocker"
 	"github.com/hivecommons/hive/pkg/github"
+	stageengineprstage "github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -19,7 +20,7 @@ func TestAdoptedPushRefusal(t *testing.T) {
 		{name: "same-repo branch", f: adoptedPushFacts{}},
 		{name: "fork with maintainer edits, no workflow diff", f: adoptedPushFacts{Fork: true, MaintainerCanModify: true}},
 		{name: "fork without maintainer edits", f: adoptedPushFacts{Fork: true}, want: "does not allow edits by maintainers"},
-		{name: "fork changing workflows (testsuite#1037)", f: adoptedPushFacts{Fork: true, MaintainerCanModify: true, WorkflowPath: true}, want: ".github/workflows/"},
+		{name: "fork changing workflows (testsuite#1037)", f: adoptedPushFacts{Fork: true, MaintainerCanModify: true, WorkflowPath: true}, want: "changes " + stageengineprstage.FencedFileList + ", which the hive cannot push to a fork"},
 		{name: "same-repo PR changing workflows is pushable", f: adoptedPushFacts{WorkflowPath: true}},
 		{name: "fork-rehome-refused recorded (utah#919)", f: adoptedPushFacts{Fork: true, MaintainerCanModify: true, RehomeRefused: true}, want: "fork-rehome-refused"},
 		{name: "escalated on fork-rehome-refused", f: adoptedPushFacts{Escalation: "adoption-stalled:fork-rehome-refused"}, want: "fork-rehome-refused"},
@@ -77,7 +78,7 @@ func TestAdoptedPushRefusalForOwnership(t *testing.T) {
 	store.MarkAdoptionEscalated(adopted, "9c0ec3d", "adoption-stalled:contributor-lane:workflow-path")
 	check := adoptedPushRefusalFor("o")
 
-	if got := check(github.PullRequest{Repo: "adopted", Number: 1037, HeadSHA: "9c0ec3d", FromFork: true, MaintainerCanModify: true}); !strings.Contains(got, "workflows") {
+	if got := check(github.PullRequest{Repo: "adopted", Number: 1037, HeadSHA: "9c0ec3d", FromFork: true, MaintainerCanModify: true}); !strings.Contains(got, "adoption-stalled:contributor-lane:workflow-path") {
 		t.Fatalf("escalated adopted fork: %q, want the workflow-path reason", got)
 	}
 	if got := check(github.PullRequest{Repo: "o/other", Number: 5, HeadSHA: "abc", FromFork: true}); got != "" {

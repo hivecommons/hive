@@ -26,14 +26,13 @@ func TestContributorIDFromHolderID(t *testing.T) {
 }
 
 // TestIssueLeadIconAndClaimFaceJS executes the two follow-up surfaces against
-// the shipped page: the issue ref and the claim chevron each draw the holder's
-// face when a clanker holds it with a login, and the existing glyph otherwise.
+// the shipped page: the issue ref draws whoever OPENED the issue, claimed or
+// not, and the claim chevron alone draws the holder (hivecommons/hive#29027).
 func TestIssueLeadIconAndClaimFaceJS(t *testing.T) {
 	html := indexHTML(t)
 	script := strings.Join([]string{
 		jsConstBlock(t, html, "STAGE_TRACKER_ICONS"),
 		jsConstLine(t, html, "STAGE_TRACKER_CLAIMANT_ICON"),
-		jsConstLine(t, html, "STAGE_TRACKER_CLAIMANT_SOURCE"),
 		jsConstLine(t, html, "STAGE_TRACKER_ISSUE_FACE_PX"),
 		jsConstLine(t, html, "CLANKER_FACE_PX"),
 		jsFunc(t, html, "esc"),
@@ -42,32 +41,35 @@ func TestIssueLeadIconAndClaimFaceJS(t *testing.T) {
 		jsFunc(t, html, "clankerFace"),
 		jsFunc(t, html, "stageTrackerClaimant"),
 		jsFunc(t, html, "stageTrackerClaimantIconKind"),
-		jsFunc(t, html, "stageTrackerClaimantLine"),
-		jsFunc(t, html, "stageTrackerIssueLeadActor"),
-		jsFunc(t, html, "stageTrackerIssueLeadLabel"),
 		jsFunc(t, html, "stageTrackerIssueLeadIcon"),
 		jsFunc(t, html, "stageTrackerStageActor"),
 		jsFunc(t, html, "stageTrackerActorFaceLogin"),
 	}, "\n") + `
 const assert = require('assert');
 
-// 1. The issue ref: a clanker holder's face.
-const held = { kind: 'issue', number: 128, repo: 'forager/forager', claimant: {
+// 1. The issue ref: the opener's face, never the claimant's.
+const held = { kind: 'issue', number: 29015, repo: 'hivecommons/hive', author: 'alice', author_kind: 'clanker', claimant: {
   kind: 'clanker', login: 'Danathar', source: 'claim-ledger',
   contributor_id: 'c-0123456789ab', since: '2026-12-18T12:00:00Z' } };
 const face = stageTrackerIssueLeadIcon(held);
-assert.ok(face.includes('<img'), 'the issue ref carries a face: ' + face);
-assert.ok(face.includes('avatars.githubusercontent.com/Danathar?s=24'), face);
+assert.ok(face.includes('avatars.githubusercontent.com/alice?s=24'), 'the opener leads a claimed issue: ' + face);
 assert.ok(face.includes('class="ham-kind-ico ham-face"'), 'it takes the issue glyph slot: ' + face);
-assert.ok(face.includes('Held by: @Danathar&#39;s clanker'), face);
-assert.ok(face.includes('relay c-0123456789ab'), 'the hover names the relay id: ' + face);
-assert.ok(!face.includes('c-0123456789ab?s='), 'a c-id is never a URL: ' + face);
+assert.ok(face.includes('title="Opened by @alice"'), face);
+assert.ok(!face.includes('Danathar'), 'the claimant is on the chevron only: ' + face);
+assert.strictEqual(stageTrackerIssueLeadIcon(Object.assign({}, held, { claimant: undefined })), face, 'a claim does not change who opened it');
 
-// An unclaimed issue filed by a clanker falls back to its author.
-const filed = { kind: 'issue', number: 25162, author: 'clubanderson', author_kind: 'clanker' };
-const filedFace = stageTrackerIssueLeadIcon(filed);
-assert.ok(filedFace.includes('<img'), filedFace);
-assert.ok(filedFace.includes('Filed by @clubanderson&#39;s clanker'), filedFace);
+// Whatever kind the claimant is, and whoever the opener is.
+for (const kind of ['person', 'hive-agent', 'clanker']) {
+  const item = { kind: 'issue', number: 5, author: '@bob', author_kind: 'human', claimant: { kind, login: 'carol', agent: 'quality' } };
+  const human = stageTrackerIssueLeadIcon(item);
+  assert.ok(human.includes('/bob?s=24') && human.includes('Opened by @bob') && !human.includes('carol'), human);
+}
+const unlabelled = stageTrackerIssueLeadIcon({ kind: 'issue', number: 6, author: 'bob' });
+assert.ok(unlabelled.includes('/bob?s=24'), 'no author_kind still draws the opener: ' + unlabelled);
+
+// A bot has no face: the issue glyph, even when claimed.
+const bot = stageTrackerIssueLeadIcon({ kind: 'issue', number: 7, author: 'example[bot]', author_kind: 'hive', claimant: held.claimant });
+assert.ok(!bot.includes('<img') && bot.includes(STAGE_TRACKER_ICONS.issue), bot);
 
 // 2. The claim chevron: stage 20 takes its kind from claimant_kind, and its
 // login must come from the holder when stage_actor is absent.
@@ -76,15 +78,15 @@ const chevronFace = clankerFace('clanker', stageTrackerActorFaceLogin(held, 'cla
 assert.ok(chevronFace.includes('<img'), 'the claim chevron carries the holder face: ' + chevronFace);
 assert.ok(chevronFace.includes('Danathar?s=26'), chevronFace);
 
-// No login -> the existing glyph, never an id-derived or broken image.
+// No known author -> the plain glyph, never the claimant or a broken image.
 for (const item of [
-  { kind: 'issue', number: 1, claimant: { kind: 'clanker', login: '', source: 'claim-ledger', contributor_id: 'c-0123456789ab' } },
+  { kind: 'issue', number: 1, claimant: { kind: 'clanker', login: 'Danathar', source: 'claim-ledger', contributor_id: 'c-0123456789ab' } },
   { kind: 'issue', number: 2, claimant: { kind: 'hive-agent', agent: 'quality', source: 'claim-comment' } },
-  { kind: 'issue', number: 3, author: 'alice', author_kind: 'human' },
+  { kind: 'issue', number: 3, author: '', author_kind: 'human' },
   { kind: 'issue', number: 4 },
 ]) {
   const glyph = stageTrackerIssueLeadIcon(item);
-  assert.ok(!glyph.includes('<img'), 'no login must keep the glyph: ' + glyph);
+  assert.ok(!glyph.includes('<img'), 'no author must keep the glyph: ' + glyph);
   assert.ok(glyph.includes('<svg'), glyph);
   assert.ok(glyph.includes(STAGE_TRACKER_ICONS.issue), 'the issue glyph, unchanged: ' + glyph);
 }
@@ -103,7 +105,7 @@ func TestIssueAndClaimFaceWiring(t *testing.T) {
 	html := indexHTML(t)
 	for _, want := range []string{
 		"typeof stageTrackerIssueLeadIcon === 'function' ? stageTrackerIssueLeadIcon(item) : stageTrackerIcon('issue', 'ham-kind-ico')",
-		"clankerFace('clanker', actor.login, 'ham-kind-ico', stageTrackerIssueLeadLabel(item), STAGE_TRACKER_ISSUE_FACE_PX)",
+		"clankerFace(kind, login, 'ham-kind-ico', label, STAGE_TRACKER_ISSUE_FACE_PX, true)",
 		"stageTrackerClaimantIconKind(c)) === String(actorKind)) return String(c.login);",
 		"' · relay ' + c.contributor_id",
 		"const STAGE_TRACKER_ISSUE_FACE_PX = 12;",

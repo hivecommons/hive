@@ -23,6 +23,27 @@ func TestClaimedBySuffix(t *testing.T) {
 		{"contributor backend name yields nothing", "codex", KindContributor, ""},
 		{"human empty yields nothing", "  ", KindHuman, ""},
 		{"pi backend", "pi", KindAgent, ClaimedByFallback},
+		// hivecommons/hive#29008: an agent named human (any case, any @,
+		// any spelling that sanitizes to it) must never wear the generic
+		// human label, and one named agent is the fallback it collides with.
+		{"agent named human never wears the human label", "human", KindAgent, ClaimedByFallback},
+		{"agent named human any case", "Human", KindAgent, ClaimedByFallback},
+		{"agent named HUMAN any case", "HUMAN", KindAgent, ClaimedByFallback},
+		{"agent named human with @", "@human", KindAgent, ClaimedByFallback},
+		{"agent named human across a space", "hu man", KindAgent, ClaimedByFallback},
+		{"agent named agent stays in the fallback", "agent", KindAgent, ClaimedByFallback},
+		{"agent named Agent any case", "Agent", KindAgent, ClaimedByFallback},
+		// Benign lookalikes keep their own label: the guard is an exact,
+		// case-insensitive equality, nothing wider.
+		{"agent named humanity keeps its own label", "humanity", KindAgent, "humanity"},
+		{"agent named humans keeps its own label", "humans", KindAgent, "humans"},
+		{"agent named agentx keeps its own label", "agentx", KindAgent, "agentx"},
+		{"agent replica Human-2 keeps its own label", "Human-2", KindAgent, "Human-2"},
+		// A human principal genuinely named human is generic, by kind.
+		{"human principal named human is generic", "human", KindHuman, ClaimedByHuman},
+		{"contributor named human is generic", "human", KindContributor, ClaimedByHuman},
+		{"external named human is generic", "human", KindExternal, ClaimedByHuman},
+		{"human principal named agent is generic", "agent", KindHuman, ClaimedByHuman},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -30,6 +51,35 @@ func TestClaimedBySuffix(t *testing.T) {
 				t.Fatalf("ClaimedBySuffix(%q, %s) = %q, want %q", tc.holder, tc.kind, got, tc.want)
 			}
 		})
+	}
+}
+
+// ReservedClaimSuffix is the one collision rule config validates agent names
+// with, so it must see every spelling ClaimedBySuffix sanitizes into a
+// reserved suffix and no lookalike.
+func TestReservedClaimSuffix(t *testing.T) {
+	for name, want := range map[string]string{
+		"human":    ClaimedByHuman,
+		"Human":    ClaimedByHuman,
+		"@human":   ClaimedByHuman,
+		"hu man":   ClaimedByHuman,
+		" human ":  ClaimedByHuman,
+		"human!":   ClaimedByHuman,
+		"agent":    ClaimedByFallback,
+		"AGENT":    ClaimedByFallback,
+		"@agent":   ClaimedByFallback,
+		"ag ent":   ClaimedByFallback,
+		"humanity": "",
+		"humans":   "",
+		"Human-2":  "",
+		"agentx":   "",
+		"scanner":  "",
+		"":         "",
+		"copilot":  "",
+	} {
+		if got := ReservedClaimSuffix(name); got != want {
+			t.Fatalf("ReservedClaimSuffix(%q) = %q, want %q", name, got, want)
+		}
 	}
 }
 
@@ -45,6 +95,13 @@ func TestClaimedByLabel(t *testing.T) {
 	}
 	if got := ClaimedByLabel(Claim{Holder: "copilot", Kind: KindHuman}); got != "" {
 		t.Fatalf("backend-named human claim should yield no label, got %q", got)
+	}
+	// An agent named "human" (any case) must never mint the generic human
+	// label: it wears the anonymous fallback like a nameless agent (#29008).
+	for _, holder := range []string{"human", "Human", "@human"} {
+		if got := ClaimedByLabel(Claim{Holder: holder, Kind: KindAgent}); got != "hive/claimed-by-agent" {
+			t.Fatalf("agent named %q claim label = %q, want the fallback hive/claimed-by-agent", holder, got)
+		}
 	}
 	for _, backend := range []string{"copilot", "claude", "pi", "codex"} {
 		for _, kind := range []Kind{KindHuman, KindAgent, KindContributor, KindExternal} {

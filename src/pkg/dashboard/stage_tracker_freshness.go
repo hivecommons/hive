@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 )
@@ -391,6 +392,92 @@ func stageTrackerMarkChecking(it *StageTrackerItem) bool {
 	return asked
 }
 
+// The settled blockers a not-current pull request row says instead of
+// "checking" (hivecommons/hive#28997).
+const (
+	simpleWhyConflictsNoChecks = "It conflicts with its base branch, so its checks do not run until it is rebased."
+	simpleWhyRedOnHead         = "A check failed on its current head."
+)
+
+// stageTrackerCheckingStuckAfter is how long a row may read "checking" before
+// it reads stuck: the hive could not read it again in that time, and nothing
+// on the row says when it will (hivecommons/hive#28997).
+const stageTrackerCheckingStuckAfter = 2 * time.Hour
+
+// stageTrackerSettledBlocker is what stands in a pull request's way that no
+// stale reading can change: "conflicts" when it conflicts with its base, "red"
+// when a check on its current head failed; "" otherwise. A stale open-state
+// reading is the one the conflict and the head were read with, so it settles
+// nothing.
+func stageTrackerSettledBlocker(it StageTrackerItem, kind string) string {
+	if it.Kind != "pr" || kind == freshnessKindOpen || it.Simple == nil || stageTrackerIsDraft(it) {
+		return ""
+	}
+	if stageTrackerBaseConflict(it) || it.ConflictsWithBase {
+		return simpleFactConflicts
+	}
+	if stageTrackerListingRed(it) || stageTrackerHumanGateOnHead(it.CIActivity, it.Head) && stageTrackerActivityRed(*it.CIActivity) {
+		return simpleFactRed
+	}
+	return ""
+}
+
+// stageTrackerMarkBlocked makes a not-current pull request row say what blocks
+// it: "PR in progress" with the blocker as its fact, so the row's word names
+// it and who acts. Like a checking row it offers no decision. It reports
+// whether the row was about to ask.
+func stageTrackerMarkBlocked(it *StageTrackerItem, blocker string) bool {
+	s := it.Simple
+	asked := s.NeedsDecision
+	s.Stage, s.Fact = simpleStagePR, blocker
+	s.NeedsDecision, s.Approve, s.SendBack, s.WaitsFor, s.Security = false, "", false, "", false
+	s.Answer, s.Actions, s.Wait, s.WaitUntil, s.WaitOverdue = "", nil, "", nil, false
+	s.Why, s.WhyFull = simpleWhyRedOnHead, ""
+	if blocker == simpleFactConflicts {
+		s.Why = simpleWhyConflictsNoChecks
+	}
+	return asked
+}
+
+// stageTrackerFreshnessKindWords names a fact kind in a stuck row's line.
+var stageTrackerFreshnessKindWords = map[string]string{
+	freshnessKindOpen:   "state on GitHub",
+	freshnessKindCI:     "checks",
+	freshnessKindReview: "review",
+	freshnessKindClaim:  "claim",
+}
+
+// stageTrackerSayStuckChecking turns a row that has read "checking" for longer
+// than stageTrackerCheckingStuckAfter into a stuck one: the hive could not read
+// it again, and the row says so instead of waiting without end
+// (hivecommons/hive#28997). It runs after the one rule, which gives checking
+// rows no outcome, and before the words are settled. A row restored after a
+// restart is left to the restart notice.
+func stageTrackerSayStuckChecking(resp *StageTrackerResponse) {
+	if !resp.freshness.restoredAt.IsZero() {
+		return
+	}
+	now := resp.freshness.now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	for i := range resp.Items {
+		it := &resp.Items[i]
+		s := it.Simple
+		if s == nil || !s.Checking || s.checkingSince.IsZero() || now.Sub(s.checkingSince) <= stageTrackerCheckingStuckAfter {
+			continue
+		}
+		what := stageTrackerFreshnessKindWords[s.checkingOn]
+		if what == "" {
+			what = "facts"
+		}
+		stuck := askpolicy.Stuck{Obstacle: "the hive has not read this row's " + what + " again for " + mergeTrainShortDuration(now.Sub(s.checkingSince)), Tried: []string{}}
+		s.Checking, s.Fact = false, simpleFactStuckHive
+		s.Why, s.WhyFull, s.NoDelegate = stuck.Line(), "", true
+		s.Outcome = &StageTrackerOutcome{State: string(askpolicy.StateStuck), Line: stuck.Line(), Tried: stuck.Tried}
+	}
+}
+
 // stageTrackerApplyFreshness marks the rows whose relied-on facts are past
 // their named maximum age, or that the restored post-restart snapshot lists
 // without this process having verified them (shownByReadPRs names the
@@ -410,10 +497,22 @@ func stageTrackerApplyFreshness(resp *StageTrackerResponse) map[int][]string {
 		if it.Simple == nil {
 			continue
 		}
-		if kind, _ := f.checkingKind(*it); kind == "" || shown[i] {
+		kind, at := f.checkingKind(*it)
+		if kind == "" || shown[i] {
 			continue
 		}
-		asked := stageTrackerMarkChecking(it)
+		var asked bool
+		if blocker := stageTrackerSettledBlocker(*it, kind); blocker != "" {
+			// A conflict or a red check on the head is settled: no stale
+			// reading of a check still running changes it, and nothing runs
+			// on a branch that cannot merge (hivecommons/hive#28997).
+			asked = stageTrackerMarkBlocked(it, blocker)
+		} else {
+			asked = stageTrackerMarkChecking(it)
+			if f.restoredAt.IsZero() {
+				it.Simple.checkingSince, it.Simple.checkingOn = at, kind
+			}
+		}
 		if !f.restoredAt.IsZero() {
 			continue
 		}

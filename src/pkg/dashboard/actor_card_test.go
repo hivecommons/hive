@@ -108,7 +108,7 @@ func TestActorCardSurfacesWiring(t *testing.T) {
 		// Rows, chevrons and PR refs (stageTrackerWithPersonCard).
 		"if (typeof actorCardText === 'function' && actorCardText(actor)) return actorCardAttach(svgHtml, actor);",
 		// Issue ref face.
-		"const card = actorCardForLogin(actor.login, {",
+		"actorCardAttach(face, actorCardForLogin(login, { extra: label }))",
 		// All agents rows.
 		"actorCardForLogin(login, Object.assign({ kind: 'clanker', role, admitted }, cid ? { id: cid } : {}))",
 		// Contributor hover.

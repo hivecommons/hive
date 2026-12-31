@@ -26,6 +26,7 @@ var SECTION_SIZE_DEFAULT_PX = {
   'pr-throughput-section': 640,
   'repos-section': 640,
   'activity-monitor-section': SECTION_SIZE_FILL,
+  'hive-news-section': 640,
   'knowledge-section': 520,
   'search-section': 420,
   'inbox-section': 560,
