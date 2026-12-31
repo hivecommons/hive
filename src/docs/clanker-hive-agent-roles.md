@@ -1537,6 +1537,41 @@ A value the farm does not know is accepted, so a source a newer hive adds can
 be named in advance; each worker names it once in its log when it starts,
 together with the settings in force, which is where a typo shows.
 
+## The farm's repository coverage
+
+Which repositories a farm may work is not a farm-side decision
+(hivecommons/hive#28769). Every cycle, after the gate, each worker asks the
+hive the same question the producer entry point asks,
+
+```text
+GET /api/contribute/role-repos?role=<role>
+```
+
+and resolves its repository filter from the answer: every repository the hive
+manages for the role, minus those a pause holds back entirely (a paused
+repository's rows are skipped), while the write-restricting settings
+(`open_prs:off`, `open_prs:workflow_only`, `auto_merge:off`) only name their
+repositories in the log — they hold back writes, not the review and fix work
+a farm turn is for. A repository added to the hive is therefore covered on
+the next poll with no farm-side change.
+
+`HIVE_REVIEWER_FARM_REPOS` may only NARROW that answer, and the narrowing is
+named in the worker's log — reported, not silently honoured. Narrowing is
+kept (rather than ignored the way the producer entry point ignores its
+worker-side list) because a brokered farm's list is the read boundary the
+credential broker enforces: a claim for a repository the broker does not list
+is a permanent 403, so the hive's list cannot replace it. When the hive
+cannot be reached, or is too old to serve the route, the worker-side list is
+the whole filter and the log says so; with none set, every repository in the
+queue is allowed, as before. An answer that serves no repository at all is
+authoritative — the hive may manage nothing for the role or have paused
+everything — so no row is taken and the fallback does not override it.
+
+`bin/scanner-worker.sh`, the lane worker a farm hands a non-review lane to
+and the drainer workers run directly, resolves the same route the same way
+for its own `HIVE_SCANNER_REPOS` filter, so producers, drainers and checkers
+read one source.
+
 Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 `~/.config/hive/reviewer-farm.env`) and then the environment, later wins:
 
@@ -1548,7 +1583,7 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEW_TURN_TOKEN_FILE` | unset (a read-only broker is used) | file holding a read-only GitHub token of the same login, for the reviewer agent ([below](#what-a-reviewer-turn-can-do-on-github)) |
 | `HIVE_REVIEWER_FARM_WORKERS` | `5` | number of workers |
 | `HIVE_REVIEWER_FARM_ROLE` | `reviewer` | which lane the workers work: `reviewer` (reviewer role-work lane) or `scanner` (scanner role-work lane). A role whose lane is `adjudication_queue` or `ci_queue` is handed to `scanner-worker.sh` ([Run an adjudicator](#run-an-adjudicator), [Point Clankers at CI work](#point-clankers-at-ci-work)). Checked at the gate, picks the policy and the queue, and is embedded by `start` in every worker it spawns |
-| `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` (or `owner/*`) allowlist |
+| `HIVE_REVIEWER_FARM_REPOS` | empty | optional comma-separated `owner/name` (or `owner/*`) allowlist. The farm's repository coverage itself comes from the hive (see "The farm's repository coverage" below): this list may only narrow the hive's managed repositories, and the narrowing is named in the worker's log; it is the whole filter only while the hive cannot be reached (or is too old to serve the route) |
 | `HIVE_REVIEWER_FARM_SOURCES` | empty | optional comma-separated allowlist of lane `source` values; only rows whose source is listed are taken. Empty or `*` means every source |
 | `HIVE_REVIEWER_FARM_SOURCES_EXCLUDE` | empty | optional comma-separated denylist of lane `source` values; it wins over the allowlist |
 | `HIVE_REVIEWER_FARM_PREFER_SOURCES` | empty | optional comma-separated lane `source` values in priority order; their rows are tried first and nothing is dropped |
@@ -2002,6 +2037,26 @@ it is not (for the scanner, to the lane-only list
 The hub's one-issue and one-fixer rules, not a client-side allowlist, are
 what keep a relay and a worker off the same item, so a widened pool costs a
 relay a pass-over, never double work.
+
+**Which repositories the worker may work comes from the hive**
+(hivecommons/hive#28769). Every cycle, after the gate, the worker asks
+`GET /api/contribute/role-repos?role=<role>` — the same route the producer
+entry point and the reviewer farm read — and resolves its `HIVE_SCANNER_REPOS`
+filter from the answer: every repository the hive manages for the role, minus
+those a pause holds back entirely (a paused repository's rows are skipped),
+while the write-restricting settings only name their repositories in the log.
+A repository added to the hive is covered on the next poll with no
+worker-side change. `HIVE_SCANNER_REPOS` may only NARROW that answer, and the
+narrowing is named in the log — reported, not silently honoured — because a
+brokered worker's list is the read boundary the credential broker enforces.
+When the hive cannot be reached (or is too old to serve the route) the
+worker-side list is the whole filter and the log says so; with none set, every
+repository in the lane is allowed, as before. An answer that serves no
+repository at all is authoritative — no lane item outside the cadence turn
+item is taken — because the hive may have paused everything. The cadence
+lane's turn item is exempt from the filter, as it always was: the produce
+adapter resolves its own list for the turn and fails the turn on an empty
+answer.
 
 **A worker lent for reviews runs its review turns read-only**
 ([#28282](https://github.com/hivecommons/hive/issues/28282)). A lane worker
@@ -3371,6 +3426,13 @@ resolved, its turns are recorded and its row shows them; only the classes in
 always holds `dedupe` to its own cadence. To hold drainers
 (`scanner`, `adjudicator`, `dedupe`, `ci-maintainer`) to their cadence, add
 `resolves` to that list. Know what that does before enabling it:
+
+- **Repository coverage.** A drainer worker takes its repositories from the
+  hive, not from a hand-kept list: `bin/scanner-worker.sh` resolves
+  `GET /api/contribute/role-repos` every cycle and filters its lane by the
+  answer, so a managed repository is covered on the next poll and only a
+  repository setting (a pause) holds it out of the lane
+  (hivecommons/hive#28769; see [Run a scanner worker](#run-a-scanner-worker)).
 
 - **Relay selection.** A drainer relay would be handed one task per cadence
   interval for the whole role, not per relay: with a `15m` scanner cadence, a
