@@ -2106,6 +2106,9 @@ func TestContributorSoakTrackerNewHeadRestartsAndPrunes(t *testing.T) {
 }
 
 func TestSweepContributorLaneAutoMergesPolicyGates(t *testing.T) {
+	// The "list error is returned" case now rides the listing's transient
+	// retry (automerge_sweep_loop_test.go); shrink its backoff.
+	shrinkAutoMergeListRetry(t)
 	for _, tc := range []struct {
 		name        string
 		policy      func(p *ContributorLanePolicy)
