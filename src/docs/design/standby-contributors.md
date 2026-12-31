@@ -53,7 +53,7 @@ negotiable:
    next step.
 
 The shape to avoid is already in the tree.
-`checkModelAllowed` (`src/pkg/dashboard/contribute_ws.go:8038`) returns
+`checkModelAllowed` (`src/pkg/dashboard/contribute_ws.go:7967`) returns
 `true` for a relay that reported *no* model whenever
 `contribute_reject_unknown_models` is false — an undeterminable value admitted
 as permission. That is the fail-open the boundary document names as the
@@ -91,7 +91,7 @@ phase map stays small.
   configuration standby matches on. Nothing new needs to be invented to report
   it.
 - **Additive protocol negotiation.** `relay_capabilities` (declared by the
-  relay, `RELAY_CAPABILITIES` at `bin/contributor-relay.js:2476`) and
+  relay, `RELAY_CAPABILITIES` at `bin/contributor-relay.js:2479`) and
   `serverCapabilities()` (`src/pkg/dashboard/contribute_protocol.go:179`) let a
   new feature be gated on an advertised token rather than a version proxy. Both
   peers already ignore message types they do not know: the hub's

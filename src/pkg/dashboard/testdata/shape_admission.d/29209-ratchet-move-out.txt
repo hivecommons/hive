@@ -1,0 +1,9 @@
+root-files +2
+contribute_ws_presence.go and contribute_landing_head.go hold what the
+go-file-size ratchet moved out of contribute_ws.go and contribute_landing.go
+(#29197): the Live Activity presence rows (addPresence, absorbUpdateLocked,
+absorbReconnectFlapLocked, reconnectFlapWindow and the two display-reason
+constants) and the landing page's injected head/card constants. Line moves
+only, no behaviour change; the moved code keeps its ContributeWSHub
+receivers and unexported package constants, which cannot leave the package
+root for a subpackage.

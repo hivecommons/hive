@@ -1602,13 +1602,6 @@ func (p *relayLaunchPlan) launch(ctx context.Context) error {
 	}
 }
 
-// relayLaunchFallback asks launch to retry with podman.
-type relayLaunchFallback struct{}
-
-func (e *relayLaunchFallback) Error() string {
-	return "the contributor container exited during startup under docker (permission denied on the mounted config)"
-}
-
 // attempt stages, runs and waits for one contributor container. It returns
 // nil when the container has run and exited (whatever its exit code was, like
 // the Justfile), and an error when the launch failed before or during startup.
