@@ -69,6 +69,14 @@ func webhookClaimFixture(t *testing.T) (*ContributeWSHub, *Server, *ghpkg.ClaimL
 	hub.assignGate = func(context.Context, string, int) (ghpkg.IssueAssignGate, error) {
 		return ghpkg.IssueAssignGate{}, nil
 	}
+	// The lease releases the test performs to model fresh asks (#29086) are
+	// the same release path task_complete/task_failed take, and with the
+	// worker-claim ledger off in this fixture a release has nowhere in memory
+	// to land: removeLegacyClaimLabelForLease falls back to a live issue read
+	// through the GitHub client. That read is the release path's, not the
+	// webhook receiver's, so the recorder seam absorbs it the same way the
+	// assign gate above absorbs selectTask's pre-assignment read.
+	hub.claimCommenter = &claimRecorder{}
 	return hub, s, ledger
 }
 
