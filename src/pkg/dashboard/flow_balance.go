@@ -470,6 +470,9 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 		MergedLastHour: out.MergedHour, InWork: out.InWork, ByProducers: out.ByProducers, ByPeople: out.ByPeople,
 		Stages: out.Stages, NotMoving: out.NotMoving, LastChange: s.flowLastCadenceChange(now), Cadences: cadences, NoSingleMode: !singleMode,
 	}
+	if open := flowBoardOpen(resp); open != nil {
+		r.Open = *open
+	}
 	for i, sample := range samples {
 		if sample.Open != nil {
 			out.OpenSeries = append(out.OpenSeries, float64(*sample.Open))
@@ -477,6 +480,7 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 		// The newest sample at least an hour old is the one to compare with.
 		if !sample.At.After(now.Add(-time.Hour)) {
 			r.InWorkHourAgo, r.PersonHourAgo = &samples[i].Moving, sample.Person
+			r.OpenHourAgo = sample.Open
 		}
 	}
 	want := autobalance.FlowTargets{
