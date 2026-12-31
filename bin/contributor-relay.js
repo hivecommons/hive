@@ -90,6 +90,12 @@ const DEFAULT_NEEDS_DECISION_LABEL = 'needs-decision';
 // commands shim's row shape and reasoning binding. See bin/lib/relay-audit.js.
 const relayAudit = require('./lib/relay-audit.js');
 const fixPush = require('./lib/fix-push.js');
+// The checkout-retirement rule (#29083 step 3), shared with the task-pod
+// runner that owns the checkouts in the remote-task split (#29118 review).
+const {
+  checkoutHoldsNothingUnpushed: checkoutHoldsNothingUnpushedIn,
+  createCheckoutRetirement,
+} = require('./lib/checkout-retirement.js');
 const {
   parsePiModelSelection,
   redactPiCredentials,
@@ -678,6 +684,12 @@ const TASK_WORKSPACE_DIR = process.env.HIVE_WORKSPACE_DIR || process.cwd();
 // mode the relay's cwd is the operator's own hive checkout, and a sweep that
 // fell back to it would stash the operator's work.
 const TASK_CHECKOUT_ROOT = (process.env.HIVE_WORKSPACE_DIR || '').trim();
+// hivecommons/hive#29083 step 3: after each task exit, remove the workspace
+// checkouts that hold nothing that is not pushed (retirePushedCheckouts).
+// Off by default — a human's relay workspace is theirs; the generated relay
+// manifests of bin/clanker-relay-brokered-k8s.sh set it, and so can an
+// operator whose relay scanner serves many repositories.
+const RETIRE_CHECKOUTS_ON_EXIT = String(process.env.HIVE_RELAY_RETIRE_CHECKOUTS || '').trim() === '1';
 // ── Remote-task mode (hivecommons/hive#26330) ───────────────────────────────
 //
 // Opt-in split of this relay across two pods (src/docs/clanker-isolation.md):
@@ -11112,7 +11124,11 @@ function spawnParallelFix(msg, hub) {
   const { bin, args } = built;
   console.log(`fix-pr ${fixPRLabel(msg)}: spawning a parallel fix session (${parallelFixes.size + 1}/${FIX_PR_MAX_PARALLEL}); the primary task keeps running`);
   const output = createBoundedOutputCapture(HEADLESS_MAX_OUTPUT_BYTES);
-  const entry = { task: msg, hub, child: null, mode: 'spawn', startedAt: Date.now() };
+  // workspace is where this session's prompt told its agent to work
+  // (resolveTaskPrompt baked activeWorkspaceDir into it above): the checkout
+  // retirement keeps that checkout through the session (#29083), and a park
+  // can move activeWorkspaceDir before the session finishes.
+  const entry = { task: msg, hub, child: null, mode: 'spawn', startedAt: Date.now(), workspace: activeWorkspaceDir };
   parallelFixes.set(msg.task_id, entry);
   writeRelayStatus();
   // The hub takes a fix back when it hears no task_progress for one lease
@@ -12464,6 +12480,16 @@ function remoteTaskPromptNote(task) {
 // via startRemoteHeadlessRun) appends the broker note BEFORE building the
 // argv, so this field and command/stdin carry one and the same prompt and the
 // note cannot exist in one and miss the other.
+//
+// `work_repo` is the repository the task's WORK happens in (taskWorkRepo: the
+// fix repository of a #28829 fix-repo task, `repo` otherwise) — the one the
+// prompt's checkout, base-branch and push instructions name. The task pod
+// keys its whole checkout lifecycle on it (the pre-task clone, the leftovers
+// stash and the #29083 retirement's keep set), while `repo` stays the issue's
+// repository, which is what claims and completions key the hub's ledger on
+// (#29118 review: a fix-repo task deferred to the primary slot reaches task
+// pods, and a keep set keyed on the issue's repository names no checkout the
+// live run works).
 function remoteTaskBundle(task, built, prompt) {
   const env = {
     HIVE_CONTRIBUTOR_FOOTER_MODE: 'environment',
@@ -12487,6 +12513,7 @@ function remoteTaskBundle(task, built, prompt) {
     task_gen: task.task_gen,
     kind: task.kind,
     repo: task.repo,
+    work_repo: taskWorkRepo(task),
     number: task.number,
     title: task.title,
     prompt,
@@ -16534,6 +16561,88 @@ function preserveTaskLeftovers(task, reason, workspace = activeWorkspaceDir) {
   }
 }
 
+// retirePushedCheckouts removes the checkouts a relay scanner no longer needs
+// (hivecommons/hive#29083, step 3). The RULE — what a checkout must prove
+// before it may go, and the async, fail-closed sweep that walks the workspace
+// — lives in bin/lib/checkout-retirement.js, shared with the task-pod runner
+// of the brokered deployment (bin/clanker-relay-task.js): in the remote-task
+// split (#26330) the relay container spawns no CLI and never clones, so the
+// checkouts this fleet fills its disk with live in the task pods, and the
+// retirement must run there (#29118 review). What stays here is the relay's
+// half: the opt-in flag, the workspace root (the EXPLICITLY set
+// HIVE_WORKSPACE_DIR, never the local-mode cwd fallback — the same guarantee
+// taskCheckoutDir makes; a human's relay workspace is theirs, so the default
+// keeps every checkout), the git binding that strips the relay-only secrets
+// (#25110), and the keep set below.
+//
+// Runs from stopAgentForTaskExit, after the agent is stopped and its
+// leftovers are preserved: that is the one moment the trees are quiescent and
+// the relay is between tasks. `task` is the exiting task (the caller's
+// opts.task, or currentTask), so its own checkout is kept. The sweep is
+// async and serialized like the lib's comment spells out, so the hub can hand
+// the relay new work mid-sweep without its checkout being pulled from under
+// it.
+const checkoutRetirement = createCheckoutRetirement({
+  root: TASK_CHECKOUT_ROOT,
+  runGit: runCheckoutGit,
+  chmod: dir => new Promise((resolve, reject) => {
+    execFile('chmod', ['-R', 'u+rwX', '--', dir], { encoding: 'utf8', timeout: 120000 }, err => (err ? reject(err) : resolve()));
+  }),
+});
+
+function retirePushedCheckouts(task, reason) {
+  if (!RETIRE_CHECKOUTS_ON_EXIT) return checkoutRetirement.done();
+  if (!TASK_CHECKOUT_ROOT) return checkoutRetirement.done();
+  return checkoutRetirement.sweep(reason, () => checkoutsInUse(task));
+}
+
+// checkoutsInUse lists the workspace checkouts a task the relay still holds
+// may work in: the task leaving, the current task, every parked task, every
+// live parallel fix session and a fix preempting the primary. A paused fix
+// session stays in parallelFixes until it finishes, so it is covered by the
+// same loop.
+function checkoutsInUse(task) {
+  const keep = new Set();
+  const keepCheckoutOf = (t, workspace) => {
+    const dir = taskCheckoutDir(taskWorkRepo(t), workspace);
+    if (dir) keep.add(dir);
+  };
+  if (task) keepCheckoutOf(task, activeWorkspaceDir);
+  if (currentTask) keepCheckoutOf(currentTask, activeWorkspaceDir);
+  for (const record of parkedTasks.values()) keepCheckoutOf(record.task, record.workspace);
+  // entry.workspace is where the fix's prompt told its agent the checkout is
+  // (spawnParallelFix records it at spawn time, because a park can move
+  // activeWorkspaceDir while the session runs).
+  for (const entry of parallelFixes.values()) keepCheckoutOf(entry.task, entry.workspace || activeWorkspaceDir);
+  // A fix preempting the primary (preemptInteractiveSession) runs in the
+  // primary's own pane and is tracked only in the preemptingFix variable,
+  // never in parallelFixes — without this line a sweep an earlier task exit
+  // started can delete the live fix session's checkout mid-session, exactly
+  // when it is cleanest and most fully pushed: right after the fix pushed its
+  // branch. The keep set is rebuilt per removal, so a preempt that begins
+  // while a sweep is still reading is picked up however late it starts. The
+  // live activeWorkspaceDir is the right one: preempt mode is interactive-only
+  // and a park (the only thing that moves it) is headless-only.
+  if (preemptingFix) keepCheckoutOf(preemptingFix, activeWorkspaceDir);
+  return keep;
+}
+
+// runCheckoutGit runs one git read in a checkout, with the agent's environment
+// (no relay-only secrets, #25110) and a timeout, like preserveTaskLeftovers —
+// but through gitAsync (execFile, not execFileSync): the checkout it reads is
+// nobody's at that moment, so the relay keeps answering the hub while the
+// retirement's reads run, the same trade gitAsync made for review clones
+// (hivecommons/hive#28572).
+function runCheckoutGit(dir, args) {
+  return gitAsync(['-C', dir, ...args], { env: agentChildEnv(), timeout: 15000 });
+}
+
+// checkoutHoldsNothingUnpushed is the lib's rule bound to the relay's git; the
+// sweep calls it through the same binding, and the export pins it for tests.
+function checkoutHoldsNothingUnpushed(dir) {
+  return checkoutHoldsNothingUnpushedIn(dir, runCheckoutGit);
+}
+
 // stopAgentForTaskExit ends the AGENT, not just the bookkeeping, when a task
 // stops being ours (kubestellar/hive#5353 cause B).
 //
@@ -16591,6 +16700,15 @@ function stopAgentForTaskExit(opts) {
     stopAgentForTaskExitInner(opts);
   } finally {
     taskExitDepth--;
+    // Only at the OUTERMOST exit: the agent is stopped, the leftovers are
+    // preserved, and the trees are quiescent — the moment a checkout that
+    // holds nothing unpushed can be retired (#29083). Nested exits (an exit
+    // path that itself calls stopAgentForTaskExit) sweep once, at the end.
+    // Not awaited: the sweep is async by design (see retirePushedCheckouts),
+    // so the caller's terminal report leaves before its git reads run.
+    if (taskExitDepth === 0 && RETIRE_CHECKOUTS_ON_EXIT) {
+      retirePushedCheckouts((opts && opts.task) || currentTask, (opts && opts.reason) || 'a task exit');
+    }
   }
 }
 
@@ -21318,6 +21436,13 @@ if (CHECK_ADMISSION) {
     taskCheckoutDir,
     taskWorkRepo,
     preserveTaskLeftovers,
+    // Checkout retirement (hivecommons/hive#29083 step 3).
+    retirePushedCheckouts,
+    checkoutHoldsNothingUnpushed,
+    // The sweep stopAgentForTaskExit started runs async; a test awaits this
+    // before asserting on what it removed or kept.
+    getRetireSweepDone: () => checkoutRetirement.done(),
+    RETIRE_CHECKOUTS_ON_EXIT,
     CLI_GONE_CONFIRMATIONS,
     PANE_STALL_TIMEOUT_MS,
     // Backdate the stall clock so a test can cross the timeout without
@@ -21435,6 +21560,10 @@ if (CHECK_ADMISSION) {
     getLastResetAtCount: () => lastResetAtCount,
     getCurrentTask: () => currentTask,
     setCurrentTask: (v) => { currentTask = v; },
+    // The fix preempting the primary pane (preemptInteractiveSession): a test
+    // sets the variable the checkout-retirement keep set reads (#29083),
+    // as the interrupt path itself would on an interactive relay.
+    setPreemptingFix: (v) => { preemptingFix = v; },
     // Pull-request open permission asks (hivecommons/hive#26375).
     PR_ASK_DIR,
     PR_OPEN_ASK_CAP,

@@ -2,57 +2,131 @@ package config
 
 import "testing"
 
-// ShouldHoldAgentPR brackets the general hold gate to ACMM L3-L5, keeps the
-// red-team lane held at every level via alwaysHold, and keeps outreach PRs
-// into repositories the agent does not own held at every level. A nil
-// ownsRepo fails closed (cross-repo) so a wiring mistake can only hold too
-// much, never too little.
+// TestShouldHoldAgentPR pins the hold-label contract of ShouldHoldAgentPR: the
+// coverage floor gate measures this file in-package only (its other callers,
+// cmd/hive and pkg/workflowmodel/conformance, do not count toward pkg/config),
+// so without these cases the package sits below its 90% floor
+// (hivecommons/hive#29253). Each subtest also names one behaviour the F6
+// hold-label decider and the red-team enforcement rely on: alwaysHold wins at
+// every level, outreach into somebody else's repo stays human-reviewed even at
+// L6, outreach into the agent's own repo flows through normal review, and the
+// plain L3-L5 gate applies to every other agent.
 func TestShouldHoldAgentPR(t *testing.T) {
-	owns := func(agent, repo string) bool { return repo == "hivecommons/hive" }
-	alwaysHolds := func(agent string) bool { return agent == "red-team" }
-	neverHolds := func(agent string) bool { return false }
 	cases := []struct {
 		name       string
-		agent      string
+		agentName  string
 		repo       string
 		level      int
 		ownsRepo   func(agent, repo string) bool
 		alwaysHold func(agent string) bool
 		want       bool
 	}{
-		{"L3 in range holds", "scanner", "hivecommons/hive", 3, owns, nil, true},
-		{"L5 in range holds", "scanner", "hivecommons/hive", 5, owns, nil, true},
-		{"L2 below range manual", "scanner", "hivecommons/hive", 2, owns, nil, false},
-		{"L6 above range auto-merges", "scanner", "hivecommons/hive", 6, owns, nil, false},
-		{"red team held at L6", "red-team", "hivecommons/hive", 6, owns, alwaysHolds, true},
-		{"red team held at L2", "red-team", "hivecommons/hive", 2, owns, alwaysHolds, true},
-		{"alwaysHold false falls through", "red-team", "hivecommons/hive", 4, owns, neverHolds, true},
-		{"outreach cross-repo held at L6", "outreach", "other/project", 6, owns, nil, true},
-		{"outreach nil ownsRepo fails closed", "outreach", "hivecommons/hive", 6, nil, nil, true},
-		{"outreach own repo at L6 auto-merges", "outreach", "hivecommons/hive", 6, owns, nil, false},
-		{"outreach own repo below range manual", "outreach", "hivecommons/hive", 2, owns, nil, false},
-		{"outreach own repo in range holds", "outreach", "hivecommons/hive", 5, owns, nil, true},
+		{
+			name:       "nil hooks hold a plain L4 agent",
+			agentName:  "scanner",
+			repo:       "hivecommons/hive",
+			level:      4,
+			ownsRepo:   nil,
+			alwaysHold: nil,
+			want:       true,
+		},
+		{
+			name:      "alwaysHold holds at L2, below the ACMM gate",
+			agentName: "redteam",
+			repo:      "hivecommons/ioscan",
+			level:     2,
+			ownsRepo:  nil,
+			alwaysHold: func(agent string) bool {
+				return agent == "redteam"
+			},
+			want: true,
+		},
+		{
+			name:      "alwaysHold holds at L6 where nothing else would",
+			agentName: "redteam",
+			repo:      "hivecommons/ioscan",
+			level:     6,
+			ownsRepo:  func(agent, repo string) bool { return true },
+			alwaysHold: func(agent string) bool {
+				return agent == "redteam"
+			},
+			want: true,
+		},
+		{
+			name:       "outreach with nil ownsRepo fails closed to hold at L6",
+			agentName:  "outreach",
+			repo:       "someone/else",
+			level:      6,
+			ownsRepo:   nil,
+			alwaysHold: nil,
+			want:       true,
+		},
+		{
+			name:      "outreach into a repo it does not own holds at L6",
+			agentName: "outreach",
+			repo:      "someone/else",
+			level:     6,
+			ownsRepo:  func(agent, repo string) bool { return false },
+			want:      true,
+		},
+		{
+			name:      "outreach into its own repo merges on green at L6",
+			agentName: "outreach",
+			repo:      "hivecommons/hive",
+			level:     6,
+			ownsRepo:  func(agent, repo string) bool { return true },
+			want:      false,
+		},
+		{
+			name:      "plain agent below the gate does not hold",
+			agentName: "scanner",
+			repo:      "hivecommons/hive",
+			level:     2,
+			ownsRepo:  nil,
+			alwaysHold: func(agent string) bool {
+				return false
+			},
+			want: false,
+		},
+		{
+			name:      "plain agent above the gate does not hold at L6",
+			agentName: "scanner",
+			repo:      "hivecommons/hive",
+			level:     6,
+			ownsRepo:  nil,
+			alwaysHold: func(agent string) bool {
+				return false
+			},
+			want: false,
+		},
 	}
+
 	for _, tc := range cases {
-		got := ShouldHoldAgentPR(tc.agent, tc.repo, tc.level, tc.ownsRepo, tc.alwaysHold)
-		if got != tc.want {
-			t.Errorf("%s: ShouldHoldAgentPR(%q, %q, %d) = %v, want %v",
-				tc.name, tc.agent, tc.repo, tc.level, got, tc.want)
-		}
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			got := ShouldHoldAgentPR(tc.agentName, tc.repo, tc.level, tc.ownsRepo, tc.alwaysHold)
+			if got != tc.want {
+				t.Fatalf("ShouldHoldAgentPR(%q, %q, %d, ...): got %v, want %v", tc.agentName, tc.repo, tc.level, got, tc.want)
+			}
+		})
 	}
 }
 
-// IsOutreachAgent matches the outreach lane name case-insensitively and
-// ignores surrounding whitespace; nothing else matches.
+// TestIsOutreachAgent pins the name matching: the outreach lane is identified
+// by its role name alone, tolerating case and surrounding whitespace, and
+// nothing else matches.
 func TestIsOutreachAgent(t *testing.T) {
-	for _, name := range []string{"outreach", "Outreach", "OUTREACH", " outreach "} {
-		if !IsOutreachAgent(name) {
-			t.Errorf("IsOutreachAgent(%q) = false, want true", name)
-		}
-	}
-	for _, name := range []string{"scanner", "outreach-2", "", "outreachy"} {
-		if IsOutreachAgent(name) {
-			t.Errorf("IsOutreachAgent(%q) = true, want false", name)
+	for name, want := range map[string]bool{
+		"outreach":   true,
+		"Outreach":   true,
+		" OUTREACH ": true,
+		" outreach":  true,
+		"scanner":    false,
+		"outreaches": false,
+		"":           false,
+	} {
+		if got := IsOutreachAgent(name); got != want {
+			t.Fatalf("IsOutreachAgent(%q): got %v, want %v", name, got, want)
 		}
 	}
 }

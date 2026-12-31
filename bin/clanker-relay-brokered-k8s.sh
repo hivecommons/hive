@@ -26,6 +26,11 @@
 #                relay built. It references no Secret, mounts no
 #                service-account token, and its NetworkPolicy allows exactly
 #                two destinations: the broker pod's port and cluster DNS.
+#                Its ConfigMap also sets HIVE_RELAY_RETIRE_CHECKOUTS=1: the
+#                task pods own every checkout of this deployment (the relay
+#                container never clones), and they are long-lived, so their
+#                workspace's checkouts are retired once they hold nothing
+#                that is not pushed (hivecommons/hive#29083).
 #
 # The Secret itself is NOT generated: no credential passes through this
 # script. Create it once (the command is printed on stderr) with the keys
@@ -232,6 +237,11 @@ data:
   HOME: "${K8S_ISO_HOME}"
   AGENT_BACKEND: "${BACKEND}"
   HIVE_WORKSPACE_DIR: "${K8S_ISO_HOME}/workspace"
+  # In this deployment the task pods own every checkout (the relay container
+  # runs remote-task mode and never clones), and they are long-lived, so
+  # without this the node's disk fills (hivecommons/hive#29083). The
+  # retirement only removes a checkout that holds nothing that is not pushed.
+  HIVE_RELAY_RETIRE_CHECKOUTS: "1"
 YAML
 if [[ -n "$MODEL_NAME" ]]; then
   printf '  AGENT_MODEL: "%s"\n' "$MODEL_NAME"
