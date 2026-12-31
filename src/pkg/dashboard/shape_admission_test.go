@@ -89,22 +89,12 @@ import (
 // build. What needs neither, the record, the check and the track record, is in
 // pkg/adjudication.
 //
-// baselineServerMethods was bumped 3,256 → 3,257 for
-// handleContributeRelayPeers (#28841): the Settings > Extensions relay-peer
-// projection is the next handler in api_contribute.go, following that file's
-// one-method-per-route pattern (the logic lives on ContributeWSHub.RelayPeers
-// in contribute_fleet.go, reached from Server through the hub) rather than a
-// subpackage move.
-//
 // Then the Flow worker health line (#28746) bumped baselineServerMethods
 // 3,256 → 3,258 and baselineRootGoFiles 1,038 → 1,039: the two route handlers
 // in flow_worker_health.go, which read the roster, the lane demand and the CI
 // pressure signals the same way the presence and role-work handlers do. The
 // fleet-report store itself is package state, not a Server field, so
-// baselineServerFields does not move. The relay-peers and flow-worker-health
-// method bumps both landed on 3,256 from opposite sides, so on the tree that
-// merges this branch with that v6 the two stack: 3,256 + the relay-peers
-// handler + flow_worker_health.go's two handlers = 3,259.
+// baselineServerFields does not move.
 //
 // baselineRootGoFiles was bumped 1,038 → 1,039 for conn_timing.go
 // (#28863, refs #28839): the connection-level clock behind the request log's
@@ -135,12 +125,10 @@ import (
 // tip: 1,042 + 1 = 1,043 root files and no Server methods of its own.
 // This merge of v6's newer tip keeps both sides' growth: the six
 // adjudicator_forge_decisions.go methods and v6's gzip_json.go root file,
-// re-measured on the merged tree (314 / 3,289 / 1,044). This branch then
-// adds handleContributeRelayPeers (#28841): 3,289 + 1 = 3,290 methods, no new
-// root file or Server field.
+// re-measured on the merged tree (314 / 3,289 / 1,044).
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3290
+	baselineServerMethods = 3289
 	baselineRootGoFiles   = 1044
 )
 
