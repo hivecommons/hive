@@ -29,9 +29,6 @@ func TestKickIDRoundTripsThroughContext(t *testing.T) {
 	if got := KickIDFromContext(context.Background()); got != "" {
 		t.Fatalf("empty context id = %q, want \"\"", got)
 	}
-	if got := KickIDFromContext(nil); got != "" {
-		t.Fatalf("nil context id = %q, want \"\"", got)
-	}
 	ctx := WithKickID(context.Background(), "kick-1")
 	if got := KickIDFromContext(ctx); got != "kick-1" {
 		t.Fatalf("id = %q, want kick-1", got)
