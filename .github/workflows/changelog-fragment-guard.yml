@@ -182,6 +182,25 @@ jobs:
           # extraction or its interpreter.
           echo "git=$(command -v git)" >> "$GITHUB_OUTPUT"
           echo "bash=$(command -v bash)" >> "$GITHUB_OUTPUT"
+          # #29013: the trusted guard script the step below runs also finds
+          # git, grep and sed through PATH internally, and a PR-tree step
+          # (the boundary unit test) has already run by then — a directory
+          # it prepended to $GITHUB_PATH would supply impostors for exactly
+          # those. Collect the directories of every external tool the base
+          # branch's guard script invokes, while PATH is still the runner's
+          # own, so the guard step can run with a PATH built only from
+          # them. Still nothing but git rev-parse and command -v executes
+          # here: the loop is shell builtins plus parameter expansion.
+          trusted_path=""
+          for tool in git bash grep sed tr cut basename mktemp cat cp rm mkdir; do
+            tool_path="$(command -v "$tool")"
+            tool_dir="${tool_path%/*}"
+            case ":${trusted_path}:" in
+              *":${tool_dir}:"*) ;;
+              *) trusted_path="${trusted_path:+${trusted_path}:}${tool_dir}" ;;
+            esac
+          done
+          echo "trusted-path=${trusted_path}" >> "$GITHUB_OUTPUT"
 
       # Every workflow runs on one engine (#28638). A PR that changes one
       # workflow's files must not reach the engine or another workflow, or
@@ -241,10 +260,15 @@ jobs:
           # origin/<base> ref a PR-head step could repoint), and git and bash
           # are invoked by absolute path so a PATH an earlier PR-head step
           # (the boundary unit test above) appended to $GITHUB_ENV cannot
-          # supply impostors for either.
+          # supply impostors for either. PATH itself is replaced (#29013):
+          # the trusted script finds git, grep and sed through PATH
+          # internally, so it runs with only the directories the pin step
+          # collected while PATH was still clean — anything a PR-head step
+          # prepended to $GITHUB_PATH is not on it.
           BASE_SHA: ${{ steps.base_commit.outputs.sha }}
           GUARD_GIT: ${{ steps.base_commit.outputs.git }}
           GUARD_BASH: ${{ steps.base_commit.outputs.bash }}
+          PATH: ${{ steps.base_commit.outputs.trusted_path }}
           # Read from the event payload, not the API: needs no token scope and
           # therefore behaves identically on fork PRs (#4440's lesson).
           HAS_NO_CHANGELOG_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'no-changelog') }}
@@ -269,9 +293,12 @@ jobs:
           # in this job and a git replace could otherwise stand an impostor
           # in for the pinned commit; and the extraction and the interpreter
           # run the git and bash the pin step resolved, never a PATH-resolved
-          # one a PR-head step could have redirected. An edit to the script
-          # lands through review and judges pull requests only from the next
-          # push to the base branch.
+          # one a PR-head step could have redirected. #29013: the script's
+          # OWN internal git, grep and sed lookups are covered too — the
+          # step's PATH is the trusted one the pin step collected (see the
+          # env above), not whatever a PR-head step left behind. An edit to
+          # the script lands through review and judges pull requests only
+          # from the next push to the base branch.
           trusted="${RUNNER_TEMP}/changelog-fragment-guard"
           rm -rf "${trusted}"
           mkdir -p "${trusted}/src/scripts"
