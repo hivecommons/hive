@@ -72,6 +72,8 @@ func releaseDroppedWords(why string) string {
 		return "the conflict it was released for has cleared"
 	case fixRemoveCarried:
 		return "an open stack PR carries it now"
+	case fixRemoveDuplicate:
+		return "it is held as a duplicate of another PR"
 	case fixRemovePRClosed:
 		return "the PR is no longer open"
 	case fixRemoveRepoArchived:

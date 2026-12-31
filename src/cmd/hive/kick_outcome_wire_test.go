@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +16,9 @@ import (
 func TestKickOutcomeSenderAttributesAndFilesRefusals(t *testing.T) {
 	s, _ := kickoutcome.Open("", nil)
 	wf := func(agent, message string) bool { return message == "handoff" }
+	var gotIDs []string
 	send := kickOutcomeSender(s, func(agent, message, kickID string) error {
+		gotIDs = append(gotIDs, kickID)
 		switch message {
 		case "paused":
 			return errors.New("agent a cannot be kicked: it is paused")
@@ -27,11 +30,11 @@ func TestKickOutcomeSenderAttributesAndFilesRefusals(t *testing.T) {
 		s.Delivered(agent, time.Now())
 		return nil
 	}, wf)
-	_ = send("a", "handoff", "")
-	_ = send("a", "plain", "")
-	_ = send("a", "busy", "")
-	_ = send("a", "mystery", "")
-	if err := send("a", "paused", ""); err == nil {
+	_ = send("a", "handoff", "k-one")
+	_ = send("a", "plain", "k-two")
+	_ = send("a", "busy", "k-three")
+	_ = send("a", "mystery", "k-four")
+	if err := send("a", "paused", "k-five"); err == nil {
 		t.Fatal("the send error was swallowed")
 	}
 	rs := s.Records("a", 0)
@@ -43,6 +46,11 @@ func TestKickOutcomeSenderAttributesAndFilesRefusals(t *testing.T) {
 	}
 	if rs[0].RefusalCode != "paused" {
 		t.Fatalf("refusal: %+v", rs[0])
+	}
+	// The kick id passes through untouched (#28931): the wrapper attributes
+	// and files refusals, it never mints or rewrites the id.
+	if want := []string{"k-one", "k-two", "k-three", "k-four", "k-five"}; !reflect.DeepEqual(gotIDs, want) {
+		t.Fatalf("kick ids = %v, want %v passed through", gotIDs, want)
 	}
 }
 

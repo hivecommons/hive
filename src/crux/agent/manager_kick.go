@@ -116,6 +116,20 @@ func notRunningReason(agent *AgentProcess) string {
 // other caller's message is one-shot (#12982).
 const GovernorCadenceKickSource = crux.GovernorCadenceKickSource
 
+// kickSourceSlug reduces a kick trigger to its leading slug — the part before
+// the first colon ("governor-eval", "mention", "action", "send-kick") — for
+// the agent.send_kick span. The suffixes a mention or an action dispatch
+// carries (a node id, a repo and CI run id) join the kick to its audit
+// records, not to its telemetry: span attributes carry no issue or PR
+// numbers, run ids or free text, and a bounded vocabulary keeps the attribute
+// low-cardinality (#28931).
+func kickSourceSlug(trigger string) string {
+	if i := strings.IndexByte(trigger, ':'); i >= 0 {
+		return trigger[:i]
+	}
+	return trigger
+}
+
 func (m *Manager) SendKick(name string, message string) error {
 	return m.SendKickWithSource(name, message, "")
 }
@@ -139,16 +153,20 @@ func (m *Manager) SendKickWithContext(ctx context.Context, name string, message 
 	// (the default). Callers without a context get a root span via
 	// SendKickWithSource. Ended before delivery bookkeeping via defer.
 	_, span := m.startSpan(ctx, "agent.send_kick")
-	defer span.End()
-
-	// One kick, one id (#28931): the governor stamps the id it logged and
-	// put on its agent.kick span via WithKickID; every other caller gets a
-	// minted one, so the delivery leg is identifiable even as a root span.
+	// One kick, one id (#28931): the governor's dispatch supplies it through
+	// the context so both halves of a governor kick carry the same id; every
+	// other caller (mention, hooks, CI-failure kicks) gets a span-local one
+	// minted here, so a backend can tell concurrent kick sources apart.
 	kickID := crux.KickIDFromContext(ctx)
 	if kickID == "" {
-		kickID = crux.NewKickID()
+		if id, err := newKickID(); err == nil {
+			kickID = id
+		}
 	}
-	span.SetAttributes(attribute.String(crux.KickIDAttrKey, kickID))
+	if kickID != "" {
+		span.SetAttributes(attribute.String(crux.AttrHiveKickID, kickID))
+	}
+	defer span.End()
 
 	// Kick duration/outcome metrics; role stays kickRoleUnknown until the
 	// name resolves to a configured agent (kick_metrics.go).
@@ -177,19 +195,30 @@ func (m *Manager) SendKickWithContext(ctx context.Context, name string, message 
 	if strings.TrimSpace(source) != "" {
 		trigger = strings.TrimSpace(source)
 	}
-	// The trigger is what makes kicks from concurrent sources (governor
-	// cadence, mention webhook, hooks, CI failure) distinguishable in a
-	// span backend (#28931). Only its bounded class becomes the attribute;
-	// the full trigger never does (crux.KickSourceClass).
-	span.SetAttributes(attribute.String(crux.KickSourceAttrKey, crux.KickSourceClass(trigger)))
+	// The trigger on the span (#28931): concurrent kick sources are otherwise
+	// distinguishable only by agent name and an approximate timestamp. Only
+	// the leading slug reaches the span; the full trigger a mention or an
+	// action dispatch carries ("mention:<node id>",
+	// "action:<repo>:<run id>:<attempt>") is audit material, not telemetry —
+	// span attributes never carry issue or PR numbers, run ids or free text.
+	span.SetAttributes(attribute.String(crux.AttrHiveKickSource, kickSourceSlug(trigger)))
 
 	if m.agentSandboxEnabledLocked(agent) {
 		err := m.startSandboxKickLocked(agent, message, trigger)
 		if errors.Is(err, errSandboxAtCapacity) {
 			// At the hive-wide workspace cap: queue rather than let /data
 			// accumulate another sandbox tree (#21499). The queue pump starts
-			// this kick when a slot frees.
-			_, qerr := m.enqueueKickLocked(agent.Name, "", message)
+			// this kick when a slot frees. The kick's id rides along when it
+			// is queue-legal so the queued record stays joinable to this
+			// kick's spans and audit records (#28931); an id that is not
+			// (only a foreign, malformed one can be) is dropped and the
+			// queue mints its own — a kick id is telemetry, never a
+			// delivery precondition.
+			qkickID := kickID
+			if !validKickID(qkickID) {
+				qkickID = ""
+			}
+			_, qerr := m.enqueueKickLocked(agent.Name, qkickID, message)
 			return qerr
 		}
 		return err

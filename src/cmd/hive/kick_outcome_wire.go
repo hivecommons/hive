@@ -111,8 +111,9 @@ var kickOutcomeWriteKinds = map[string]string{
 // kickOutcomeSender wraps the governor's kick delivery: it says the kick is
 // the governor's (or a workflow hand-off's, when workflowKick says so) and
 // files a refusal the hive's delivery checks raise. A busy bounce is a
-// deferral, not a refusal, and is left to the next pass. kickID is the
-// kick's dispatch id, passed through to the delivery (#28931).
+// deferral, not a refusal, and is left to the next pass. kickID is the id
+// minted for this kick attempt (hivecommons/hive#28931) and passes through
+// untouched.
 func kickOutcomeSender(s *kickoutcome.Store, send func(agent, message, kickID string) error, workflowKick func(agent, message string) bool) func(agent, message, kickID string) error {
 	return func(agent, message, kickID string) error {
 		kind := kickoutcome.TriggerGovernor

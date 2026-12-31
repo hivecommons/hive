@@ -641,29 +641,3 @@ func TestSidecarHostGetStatusFastNotFoundIsAgentNotFound(t *testing.T) {
 		t.Fatalf("busy lookup became a verdict: %v", err)
 	}
 }
-
-// The host must look through its interface embedding for the context-aware
-// kick (#28931): sidecarHost holds the runtime as the crux.Runtime
-// interface, so the client's SendKickWithContext is not promoted and
-// crux.SendKickWithContext would silently fall back to the context-less
-// SendKickWithSource — the kick id and trace context would never reach the
-// wire. The recorder is held concretely here, as the sidecar client is in
-// the boot, so its context-aware method is the one the look-through must
-// find.
-func TestSidecarHost_KickContextReachesTheWrappedRuntime(t *testing.T) {
-	rec := cruxtest.NewRecorder()
-	rec.Add("scanner", "s1", crux.StateRunning)
-	h := newSidecarHost(rec, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	ctx := crux.WithKickID(context.Background(), "kick-abc-def")
-	if err := crux.SendKickWithContext(ctx, h, "scanner", "look at main", "governor-eval"); err != nil {
-		t.Fatal(err)
-	}
-	call, ok := rec.Last("SendKickWithContext")
-	if !ok {
-		t.Fatalf("context-aware kick fell back to the context-less path; calls = %v", rec.Calls())
-	}
-	if len(call.Args) != 4 || call.Args[0] != "scanner" || call.Args[1] != "look at main" ||
-		call.Args[2] != "governor-eval" || call.Args[3] != "kick-abc-def" {
-		t.Fatalf("kick call = %v, want scanner/look at main/governor-eval/kick-abc-def", call.Args)
-	}
-}

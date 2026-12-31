@@ -1145,6 +1145,9 @@ dashboard:
     enabled: true                  # false hides the section and makes no new editions; the stored ones are kept
     publish_at: "06:00"            # time of day an edition is made, HH:MM in the hive's time zone (the TZ variable, or the host's local zone when TZ is unset)
     window_h: 24                   # hours an edition looks back (1 to 168)
+    show_highlights: true          # show the highlights under the lead story
+    show_themes: true              # show a section for each kind of work
+    show_projects: true            # show the list project by project
   work_flow:
     windows_h: [24, 168, 720]      # windows Throughput's "Where the work went" chart offers, in hours (1 to 4320, at most 6); it opens on the first
     cache_ttl_s: 300               # how long a computed chart is served before it is computed again

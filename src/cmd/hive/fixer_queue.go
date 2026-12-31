@@ -65,8 +65,8 @@ type reserveFixFunc func(repo string, number int, head, agent string) (done func
 // fixKickReservingSender wraps send so a fix kick goes out only while the
 // hive's fixer holds its PR (hivecommons/hive#26253). The hold is taken here,
 // at the send, because the plan's own look at who holds the PR is minutes old
-// by now. Every other message passes straight through. kickID is the kick's
-// dispatch id, passed through to the delivery (#28931).
+// by now. Every other message passes straight through. kickID is the id minted
+// for this kick attempt (hivecommons/hive#28931) and passes through untouched.
 func fixKickReservingSender(kicks map[string]review.DispatchKick, reserve reserveFixFunc, send func(agent, message, kickID string) error, logger *slog.Logger) func(agent, message, kickID string) error {
 	return func(agent, message, kickID string) error {
 		k, ok := kicks[reviewKickKey(scheduler.KickMessage{Agent: agent, Message: message})]

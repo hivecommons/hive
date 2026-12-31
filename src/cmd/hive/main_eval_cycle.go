@@ -1987,12 +1987,9 @@ func runEvalCycle(
 			"since_render_s", time.Since(renderedAt).Round(time.Second).String())
 		dispatchAgentKicks(messages, releaseProviderBudgetProbe, kickDispatchDeps{
 			backoffRemaining: agentMgr.ProviderErrorBackoffRemaining,
+			kickID:           newKickID,
 			sendKick: fixKickReservingSender(reviewKickByMessage, dashSrv.ReserveResidentFix, kickOutcomeSender(kickOutcomesFor(cfg, logger), func(agentName, message, kickID string) error {
-				// The kick id mints the join key between this cycle's
-				// agent.kick span, the audit log line and the manager's
-				// agent.send_kick span (#28931); the context parents the
-				// delivery span to governor.kick.
-				return crux.SendKickWithContext(crux.WithKickID(ctx, kickID), agentMgr, agentName, message, crux.GovernorCadenceKickSource)
+				return sendKickWithTraceContext(crux.ContextWithKickID(ctx, kickID), agentMgr, agentName, message, crux.GovernorCadenceKickSource)
 			}, func(agent, message string) bool {
 				_, ok := workflowKickByMessage[workflowDispatchKickKey(scheduler.KickMessage{Agent: agent, Message: message})]
 				return ok
@@ -2014,14 +2011,20 @@ func runEvalCycle(
 			},
 			startKickSpan: func(agentName, kickID string) func(error) {
 				agentCfg := cfg.Agents[agentName]
-				_, kickSpan := tracing.StartSpan(ctx, "agent.kick", append(tracing.AgentKickAttributes(
+				// The kick id (#28931) joins this span to the delivery leg's
+				// agent.send_kick span and the audit records for the same kick.
+				attrs := tracing.AgentKickAttributes(
 					agentName,
 					agentCfg.Backend,
 					agentCfg.Model,
 					agentCfg.Role,
 					string(govState.Mode),
 					inferACMMLevel(cfg),
-				), attribute.String(crux.KickIDAttrKey, kickID))...)
+				)
+				if kickID != "" {
+					attrs = append(attrs, attribute.String(crux.AttrHiveKickID, kickID))
+				}
+				_, kickSpan := tracing.StartSpan(ctx, "agent.kick", attrs...)
 				return func(err error) {
 					if err != nil {
 						kickSpan.RecordError(err)
@@ -2067,7 +2070,13 @@ func runEvalCycle(
 				// A routed fixer rebase attempt's deadline starts when a
 				// kick carrying it reaches the fixer, not when it was routed.
 				recordRebaseAttemptDeliveries(msg.Agent, msg.Message, deliveredAt, logger)
-				dashSrv.AuditLog("governor", "kick", "trigger=governor-eval kick_id="+kickID, msg.Agent)
+				auditDetail := "trigger=governor-eval"
+				if kickID != "" {
+					// The kick id (#28931) makes the audit record greppable
+					// against the kick's spans and log line.
+					auditDetail += " kick_id=" + kickID
+				}
+				dashSrv.AuditLog("governor", "kick", auditDetail, msg.Agent)
 				if k, ok := workflowKickByMessage[workflowDispatchKickKey(msg)]; ok {
 					recordWorkflowDispatchDelivered(cfg, k, deliveredAt, logger)
 					dashSrv.AuditLog("governor", "workflow-dispatch", "item="+k.Entry.Ref+" profile="+k.Entry.Profile+" state="+k.Entry.State, msg.Agent)

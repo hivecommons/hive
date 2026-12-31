@@ -41,10 +41,9 @@
       <div class="ham-labels" id="activity-monitor-labels" role="group" aria-label="Filter by label"></div>
       <div class="ham-meta" id="activity-monitor-meta" aria-live="polite"></div>      <div class="ham-selbar" id="activity-monitor-selbar" role="toolbar" aria-label="Selected rows" hidden></div>
       <div class="ham-sticky" id="activity-monitor-sticky">
-        <!-- Phone-only compact filter bar (#17159): the toolbar above is
-             hidden under the .modal-sheet tier and these chips take over;
-             ⋯ Filters moves the toolbar and label chips into a sheet
-             (openStageTrackerFilterSheet). Desktop never shows this. -->
+        <!-- Phone-only compact filter bar (#17159): these chips take over
+             under the .modal-sheet tier; ⋯ Filters opens
+             openStageTrackerFilterSheet(). -->
         <div class="ham-compact" id="activity-monitor-compact" role="toolbar" aria-label="Quick filters">
           <span class="ham-compact-scroll">
             <span class="ham-chips" role="group" aria-label="Item kind">
@@ -78,8 +77,6 @@
     </div>
   </div>
 
-  <!-- FAQ — intentionally NOT ACMM-gated (no entry in applyACMMVisibility's
-       sidebarItems list and no display:none default), because the audience for
-       it is a confused L1/L2 user. Static content plus a client-side filter
-       (faqFilter); no fetch. Every answer links to its source doc — the panel
-       is a map, not a second source of truth. Guarded by faq_ui_test.go. -->
+  <!-- FAQ — intentionally not ACMM-gated: its audience is a confused L1/L2
+       user. Static content plus a client-side filter (faqFilter); every answer
+       links to its source doc. Guarded by faq_ui_test.go. -->

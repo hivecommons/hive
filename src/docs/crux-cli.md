@@ -157,13 +157,23 @@ records two kick instruments through the OTel API
 `agent.role` is the configured agent name (`unknown` when the kicked name is
 not a configured agent); `outcome` is `ok`, `cancelled` (the kick was
 abandoned because the agent restarted, or because an operator paused or
-stopped it, mid-kick) or `error`. No issue or PR numbers, run ids or free
-text are ever attributes. `agent.send_kick` spans carry two attributes of
-their own: `kick.id`, the per-kick join key the dispatch side also stamps on
-its `agent.kick` span and the audit log, and `kick.source`, the kick's
-source class (`governor-eval`, `mention`, `action`, `send-kick`) — the class
-before the trigger's first colon, never the node ids, run ids and repo names
-a full trigger carries.
+stopped it, mid-kick) or `error`. The two instruments never carry more than
+that: no issue or PR numbers, run ids or free text are ever metric
+attributes.
+
+The `agent.send_kick` span carries two kick attributes of its own
+([#28931](https://github.com/hivecommons/hive/issues/28931)):
+`hive.kick.id`, an opaque id minted per kick attempt (a caller such as
+Hive's governor dispatch may supply its own, so both halves of one kick —
+its `agent.kick` span and this runtime's `agent.send_kick` span — plus the
+audit line and the dashboard audit record can be joined; the kick POST
+carries it in its body, so a sidecar runtime stamps the caller's id rather
+than minting its own), and
+`hive.kick.source`, the delivery trigger's slug, the part before the first
+colon (`governor-eval`, `mention`, `action`, `send-kick`, …); the full
+trigger a mention or an action dispatch carries (a node id, a repo and CI
+run id) stays in the audit trail. No issue or PR numbers, run ids or free
+text — the kick prompt included — are ever span attributes.
 
 Export is off by default. Both `crux` builds install an OTLP/HTTP trace and
 metric pipeline at startup only when the standard OpenTelemetry environment

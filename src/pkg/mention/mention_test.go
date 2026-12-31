@@ -124,13 +124,7 @@ func baseHandler(t *testing.T, gh *fakeGH, audit *[]string, kick *[]string) *Han
 		return "", false
 	}, Agents: func() []AgentInfo {
 		return []AgentInfo{{Name: "scanner", Enabled: true, Converse: conv, Mention: true, GovernorKick: true}}
-	}, GitHub: gh, Store: store, Kick: func(ctx context.Context, agent, msg, source string) error {
-		*kick = append(*kick, agent+":"+source+":"+msg)
-		if ctx == nil {
-			return errors.New("kick delivered without the handler's context (#28931)")
-		}
-		return nil
-	}, Audit: func(action, detail, agent string) { *audit = append(*audit, action+":"+detail) }})
+	}, GitHub: gh, Store: store, Kick: func(agent, msg, source string) error { *kick = append(*kick, agent+":"+source+":"+msg); return nil }, Audit: func(action, detail, agent string) { *audit = append(*audit, action+":"+detail) }})
 }
 
 func TestHandleGuardsAndAckKick(t *testing.T) {
@@ -212,7 +206,7 @@ func TestHandlerUsesLiveMentionAndReviewBotConfig(t *testing.T) {
 		},
 		GitHub: gh,
 		Store:  store,
-		Kick:   func(ctx context.Context, agent, msg, source string) error { kick = append(kick, source); return nil },
+		Kick:   func(agent, msg, source string) error { kick = append(kick, source); return nil },
 		Audit:  func(action, detail, agent string) { audit = append(audit, action+":"+detail) },
 	})
 
@@ -287,7 +281,7 @@ func TestFollowUpMentionAfterReplyIsKicked(t *testing.T) {
 		Agents: agents,
 		GitHub: gh,
 		Store:  store,
-		Kick:   func(ctx context.Context, agent, msg, source string) error { kick = append(kick, source); return nil },
+		Kick:   func(agent, msg, source string) error { kick = append(kick, source); return nil },
 		Audit:  func(action, detail, agent string) { audit = append(audit, action+":"+detail) },
 	})
 	r := NewResponder(store, func() GitHub { return gh }, agents, config.GitHubMentionsConfig{}.PerThreadMaxEffective(), nil)
@@ -330,10 +324,7 @@ func TestHandlerUsesDynamicGitHubForBotLogin(t *testing.T) {
 			return []AgentInfo{{Name: "scanner", Enabled: true, Converse: true, Mention: true, GovernorKick: true}}
 		},
 		Store: mustStore(t),
-		Kick: func(ctx context.Context, agent, msg, source string) error {
-			kick = append(kick, agent+":"+source+":"+msg)
-			return nil
-		},
+		Kick:  func(agent, msg, source string) error { kick = append(kick, agent+":"+source+":"+msg); return nil },
 		Audit: func(action, detail, agent string) { audit = append(audit, action+":"+detail) },
 	})
 	current = newGH
@@ -525,7 +516,7 @@ func TestKickErrorDoesNotMarkSeen(t *testing.T) {
 	off := ""
 	h := NewHandler(Options{Config: config.GitHubMentionsConfig{Enabled: true, AckReaction: &off}, Roles: func(string) (string, bool) { return config.RoleReadWrite, true }, Agents: func() []AgentInfo {
 		return []AgentInfo{{Name: "scanner", Enabled: true, Converse: true, Mention: true, GovernorKick: true}}
-	}, GitHub: gh, Store: store, Kick: func(ctx context.Context, agent, msg, source string) error { return errors.New("boom") }})
+	}, GitHub: gh, Store: store, Kick: func(agent, msg, source string) error { return errors.New("boom") }})
 	err := h.Handle(context.Background(), Event{Repo: "org/repo", Number: 1, NodeID: "N", Author: "alice", Body: "@hive[bot] hi", CreatedAt: time.Now(), UpdatedAt: time.Now()})
 	if err == nil || store.Seen("N") {
 		t.Fatalf("err=%v seen=%v", err, store.Seen("N"))
@@ -549,7 +540,7 @@ func TestPollerDoesNotWatermarkPastFailedMention(t *testing.T) {
 		},
 		GitHub: gh,
 		Store:  store,
-		Kick:   func(ctx context.Context, agent, msg, source string) error { return errors.New("boom") },
+		Kick:   func(agent, msg, source string) error { return errors.New("boom") },
 	})
 	p := NewPoller(gh, func() []string { return []string{"org/repo"} }, store, h, time.Minute, nil)
 	p.Poll(context.Background())
@@ -578,7 +569,7 @@ func TestPollerFailedMentionDoesNotBlockLaterMentions(t *testing.T) {
 		},
 		GitHub: gh,
 		Store:  store,
-		Kick: func(ctx context.Context, agent, msg, source string) error {
+		Kick: func(agent, msg, source string) error {
 			if source == "mention:A" {
 				return errors.New("agent scanner cannot be kicked")
 			}

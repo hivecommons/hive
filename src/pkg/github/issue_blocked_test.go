@@ -1110,11 +1110,23 @@ func TestReconcileBlockedIssuesSuperseded(t *testing.T) {
 		case r.Method == "GET" && r.URL.Path == "/repos/o/r/pulls/301":
 			_, _ = io.WriteString(w, `{"number":301,"state":"open"}`)
 
+		// Blocker PR 400 closed unmerged; its own body says "Replaced by
+		// #401" (open) — the other wording counts in the closed item's own
+		// body too, not only in comments.
+		case r.Method == "GET" && r.URL.Path == "/repos/o/r/pulls/400":
+			_, _ = io.WriteString(w, `{"number":400,"state":"closed","merged":false,"body":"Replaced by #401."}`)
+		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/400/comments":
+			_, _ = io.WriteString(w, `[]`)
+		case r.Method == "GET" && r.URL.Path == "/repos/o/r/pulls/401":
+			_, _ = io.WriteString(w, `{"number":401,"state":"open"}`)
+
 		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/1/comments":
 			_, _ = io.WriteString(w, `[]`)
 		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/2/comments":
 			_, _ = io.WriteString(w, `[]`)
 		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/3/comments":
+			_, _ = io.WriteString(w, `[]`)
+		case r.Method == "GET" && r.URL.Path == "/repos/o/r/issues/4/comments":
 			_, _ = io.WriteString(w, `[]`)
 		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/repos/o/r/issues/"):
 			_, _ = io.WriteString(w, `[]`)
@@ -1143,11 +1155,13 @@ func TestReconcileBlockedIssuesSuperseded(t *testing.T) {
 			{Repo: "o/r", Number: 2, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked on o/r#200"},
 			// Issue 3: blocked on #300. #300 merged (supersede text ignored) -> unblock, not re-target!
 			{Repo: "o/r", Number: 3, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked on o/r#300"},
+			// Issue 4: blocked on #400. #400's own body says "Replaced by #401" (open) -> re-target to #401!
+			{Repo: "o/r", Number: 4, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked on o/r#400"},
 		}},
 	}}
 	res := ReconcileBlockedIssues(context.Background(), c, result, nil)
-	if res.Items != 3 || res.Retargeted != 1 || res.Unblocked != 2 || res.Errors != 0 {
-		t.Fatalf("result = %+v, want Items=3 Retargeted=1 Unblocked=2 Errors=0", res)
+	if res.Items != 4 || res.Retargeted != 2 || res.Unblocked != 2 || res.Errors != 0 {
+		t.Fatalf("result = %+v, want Items=4 Retargeted=2 Unblocked=2 Errors=0", res)
 	}
 
 	mu.Lock()
@@ -1168,6 +1182,12 @@ func TestReconcileBlockedIssuesSuperseded(t *testing.T) {
 	c3 := commentBodies["/repos/o/r/issues/3/comments"]
 	if len(c3) != 1 || !strings.Contains(c3[0], blockedUnblockedMarker) || strings.Contains(c3[0], BlockedOnMarker("o/r", 301)) {
 		t.Fatalf("issue 3 comment = %v", c3)
+	}
+
+	// Issue 4's blocker said so in its own body, with the other wording.
+	c4 := commentBodies["/repos/o/r/issues/4/comments"]
+	if len(c4) != 1 || !strings.Contains(c4[0], BlockedOnMarker("o/r", 401)) || !strings.Contains(c4[0], "Re-targeted: blocker #400 was superseded by #401.") {
+		t.Fatalf("issue 4 comment = %v", c4)
 	}
 	for _, call := range calls {
 		if call == "GET /repos/o/r/pulls/301" {

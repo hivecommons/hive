@@ -132,7 +132,7 @@ func TestActionRepoGuard_BareConfigAcceptsOwnerQualifiedEvent(t *testing.T) {
 			},
 			GitHub: &fakeGH{app: "hivecommons-hive[bot]", actionRun: ActionRun{Repository: "kubestellar/console", Actor: "clubanderson"}},
 			Store:  store,
-			Kick: func(ctx context.Context, agent, msg, source string) error {
+			Kick: func(agent, msg, source string) error {
 				*kick = append(*kick, agent+":"+source)
 				return nil
 			},

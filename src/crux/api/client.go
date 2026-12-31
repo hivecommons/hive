@@ -344,12 +344,9 @@ func (c *Client) request(ctx context.Context, method, path string, body io.Reade
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	// Carry the caller's W3C trace context, so the serving runtime joins
-	// the caller's trace (hivecommons/hive#28931: one kick's dispatch and
-	// delivery legs are one trace even across this HTTP border). The
-	// global propagator is a no-op until the host installs one, and
-	// Inject writes nothing when ctx carries no valid span, so an
-	// untraced caller sends no header.
+	// Propagate W3C trace context when the caller's ctx carries a span, so a
+	// remote runtime's spans join the caller's trace (hivecommons/hive#28931).
+	// No span in ctx — or tracing disabled — injects nothing.
 	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
 	return req, nil
 }

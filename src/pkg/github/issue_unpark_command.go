@@ -436,7 +436,11 @@ func (r *IssueUnparkSweepResult) actions() int {
 //     label goes on and agents stay off it until a person removes that
 //     label; parking labels are left exactly as they were
 //     (hivecommons/hive#27697). On an issue that is not parked it is the
-//     override the hive names when it takes an engineering decision itself;
+//     override the hive names when it takes an engineering decision itself.
+//     A note that starts with a condition (`/hive hold until #N`) is a wait
+//     the hive lifts itself: `blocked` with a marker goes on instead of the
+//     hold label, and on a parked issue the park labels come off too
+//     (issue_hold_until.go);
 //   - `/hive done` — the owner did a step only they could do; the issue
 //     goes back to the queue to be verified and closed;
 //   - `/hive wait-for-run [why]` — on a self-closing workflow issue, parked
@@ -930,7 +934,7 @@ func (c *Client) tryUnparkIssue(ctx context.Context, displayRepo, owner, repo st
 	// `/hive hold` is the row action Hold (hivecommons/hive#27697). It goes
 	// on before anything below can release the issue to agents; the other
 	// commands are answered on the next pass.
-	if acted, err := c.answerPendingHold(ctx, displayRepo, owner, repo, issue, comments, answered, cutoff, labelDriven && la.enabled, result); acted || err != nil {
+	if acted, err := c.answerPendingHold(ctx, displayRepo, owner, repo, issue, comments, answered, cutoff, labelDriven && la.enabled, !labelDriven, result); acted || err != nil {
 		return acted, err
 	}
 
@@ -1600,6 +1604,13 @@ func IssueHasParkingLabel(labels []string) bool { return hasIssueParkingLabel(la
 // re-read after the engine ran no longer finds — so the reply can name
 // exactly what changed.
 func (c *Client) clearIssueParkingLabels(ctx context.Context, owner, repo string, number int, labels []string, actor string, liftNeedsHuman bool) ([]string, error) {
+	return c.clearParkingLabels(ctx, owner, repo, number, labels, actor, liftNeedsHuman, true)
+}
+
+// clearParkingLabels is clearIssueParkingLabels with the approval label left to
+// the caller: a hold ends the hive's question but gives no direction
+// (holdIssueUntil).
+func (c *Client) clearParkingLabels(ctx context.Context, owner, repo string, number int, labels []string, actor string, liftNeedsHuman, approve bool) ([]string, error) {
 	var removed, stageLabels []string
 	toClear := append(c.parkingLabelsPresent(labels), c.unparkDoneVerdictLabels()...)
 	// A lifted park no longer waits on anything (hivecommons/hive#23076).
@@ -1628,13 +1639,15 @@ func (c *Client) clearIssueParkingLabels(ctx context.Context, owner, repo string
 			return removed, err
 		}
 	}
-	if !labelPresent(labels, HumanAckLabel) {
-		if _, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{HumanAckLabel}); err != nil {
-			return removed, fmt.Errorf("adding %s to %s/%s#%d: %w", HumanAckLabel, owner, repo, number, err)
+	if approve {
+		if !labelPresent(labels, HumanAckLabel) {
+			if _, _, err := c.client.Issues.AddLabelsToIssue(ctx, owner, repo, number, []string{HumanAckLabel}); err != nil {
+				return removed, fmt.Errorf("adding %s to %s/%s#%d: %w", HumanAckLabel, owner, repo, number, err)
+			}
 		}
+		c.recordWriteAudit(AuditActionHiveLabelApplied, hiveWriteMeta(),
+			WriteTarget{Repo: owner + "/" + repo, Number: number}, "label", HumanAckLabel)
 	}
-	c.recordWriteAudit(AuditActionHiveLabelApplied, hiveWriteMeta(),
-		WriteTarget{Repo: owner + "/" + repo, Number: number}, "label", HumanAckLabel)
 	gone, _, err := c.submitUnparkAndVerify(ctx, c.IssueStageRef(owner+"/"+repo, number), actor, stageLabels)
 	if err != nil {
 		return removed, err

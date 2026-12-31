@@ -41,7 +41,7 @@ func actionHandler(t *testing.T, actions config.GitHubActionsConfig, roles RoleF
 		},
 		GitHub: &fakeGH{app: "hive[bot]", actionRun: ActionRun{Repository: "org/repo", Actor: "ci-bot"}},
 		Store:  store,
-		Kick: func(ctx context.Context, agent, msg, source string) error {
+		Kick: func(agent, msg, source string) error {
 			*kick = append(*kick, agent+":"+source+":"+msg)
 			return nil
 		},
@@ -157,7 +157,7 @@ func TestV6ConformanceAction_UsesLiveActionsConfig(t *testing.T) {
 		},
 		GitHub: &fakeGH{app: "hive[bot]", actionRun: ActionRun{Repository: "org/repo", Actor: "ci-bot"}},
 		Store:  store,
-		Kick:   func(ctx context.Context, agent, msg, source string) error { kick = append(kick, source); return nil },
+		Kick:   func(agent, msg, source string) error { kick = append(kick, source); return nil },
 		Audit:  func(action, detail, agent string) { audit = append(audit, action+":"+detail) },
 	})
 
@@ -212,7 +212,7 @@ func TestV6ConformanceAction_TrustedCommentAuthorReadLive(t *testing.T) {
 		},
 		GitHub: &fakeGH{app: "hive[bot]", actionRun: ActionRun{Repository: "org/repo", Actor: "ci-bot"}},
 		Store:  store,
-		Kick:   func(ctx context.Context, agent, msg, source string) error { kick = append(kick, source); return nil },
+		Kick:   func(agent, msg, source string) error { kick = append(kick, source); return nil },
 		Audit:  func(action, detail, agent string) { audit = append(audit, action+":"+detail) },
 	})
 

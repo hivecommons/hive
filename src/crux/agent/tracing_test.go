@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/hivecommons/hive/crux"
@@ -103,14 +104,7 @@ func TestSendKickWithContextParentsSpanToCaller(t *testing.T) {
 	t.Fatal("no agent.send_kick span recorded")
 }
 
-// TestSendKickSpanStampsKickIDAndSource pins the join key (#28931): the
-// id the dispatcher put on the context lands on the delivery span, a
-// caller without one still gets a minted id, and the trigger names the
-// kick's source so concurrent sources are distinguishable in a backend.
-// The source attribute carries the trigger's class only: the node ids, run
-// ids and repo names inside a full mention or action trigger never become
-// span attributes (crux-cli.md, Telemetry).
-func TestSendKickSpanStampsKickIDAndSource(t *testing.T) {
+func TestSendKickSpanSourceSlugBounded(t *testing.T) {
 	rec := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
 	m := NewManager(map[string]config.AgentConfig{
@@ -120,41 +114,76 @@ func TestSendKickSpanStampsKickIDAndSource(t *testing.T) {
 		return tp.Tracer("test").Start(ctx, name, trace.WithAttributes(attrs...))
 	})
 
-	_ = m.SendKickWithContext(crux.WithKickID(context.Background(), "kick-42"), "known", "hello", "governor-eval")
-	_ = m.SendKick("known", "hello")
-	// Real mention and action triggers (pkg/mention kickSource): the parts
-	// after the first colon are join keys, not span values.
-	_ = m.SendKickWithContext(context.Background(), "known", "hello", "mention:IC_kwDOABC123")
-	_ = m.SendKickWithContext(context.Background(), "known", "hello", "action:hivecommons/hive:28983:1")
-
-	spans := rec.Ended()
-	if len(spans) != 4 {
-		t.Fatalf("ended spans = %d, want 4", len(spans))
+	// A mention or action dispatch carries its join key after the slug; only
+	// the slug may reach the span (#28931): node ids, repo names and CI run
+	// ids are audit material, never span attributes.
+	for _, tc := range []struct{ source, want string }{
+		{"action:owner/repo:1234567890:1", "action"},
+		{"mention:MDEyOklzc3VlQ29tbWVudDEy", "mention"},
+		{"governor-eval", "governor-eval"},
+		{"", "send-kick"},
+	} {
+		_ = m.SendKickWithContext(context.Background(), "known", "hello", tc.source)
 	}
-	attr := func(i int, key string) string {
-		for _, kv := range spans[i].Attributes() {
-			if string(kv.Key) == key {
-				return kv.Value.AsString()
+
+	var got []string
+	for _, s := range rec.Ended() {
+		if s.Name() != "agent.send_kick" {
+			continue
+		}
+		for _, kv := range s.Attributes() {
+			if kv.Key == crux.AttrHiveKickSource {
+				got = append(got, kv.Value.AsString())
 			}
 		}
-		return ""
 	}
-	if got := attr(0, "kick.id"); got != "kick-42" {
-		t.Fatalf("dispatch-stamped kick.id = %q, want kick-42", got)
+	want := []string{"action", "mention", "governor-eval", "send-kick"}
+	if len(got) != len(want) {
+		t.Fatalf("hive.kick.source values = %v, want %v", got, want)
 	}
-	if got := attr(0, "kick.source"); got != "governor-eval" {
-		t.Fatalf("kick.source = %q, want governor-eval", got)
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("hive.kick.source[%d] = %q, want %q", i, got[i], want[i])
+		}
 	}
-	if got := attr(1, "kick.id"); got == "" {
-		t.Fatal("a caller without a kick id must still get a minted one on the span")
+}
+
+func TestSendKickWithContextStampsKickID(t *testing.T) {
+	rec := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
+	m := NewManager(nil, slog.Default(), ProjectContext{})
+	m.SetSpanStarter(func(ctx context.Context, name string, attrs ...attribute.KeyValue) (context.Context, trace.Span) {
+		return tp.Tracer("test").Start(ctx, name, trace.WithAttributes(attrs...))
+	})
+
+	// With the governor's id: both halves of the kick carry the same one
+	// (#28931).
+	ctx := crux.ContextWithKickID(context.Background(), "k-joinme")
+	_ = m.SendKickWithContext(ctx, "missing", "hello", "governor-eval")
+	// Without one (mention, hooks, CI-failure callers): the runtime mints a
+	// span-local id, so every kick is identifiable in a backend.
+	_ = m.SendKickWithContext(context.Background(), "missing", "hello", "governor-eval")
+
+	var ids []string
+	for _, s := range rec.Ended() {
+		if s.Name() != "agent.send_kick" {
+			continue
+		}
+		var got string
+		for _, kv := range s.Attributes() {
+			if kv.Key == crux.AttrHiveKickID {
+				got = kv.Value.AsString()
+			}
+		}
+		ids = append(ids, got)
 	}
-	if got := attr(1, "kick.source"); got != "send-kick" {
-		t.Fatalf("default kick.source = %q, want send-kick", got)
+	if len(ids) != 2 {
+		t.Fatalf("spans = %d; want one per kick", len(rec.Ended()))
 	}
-	if got := attr(2, "kick.source"); got != "mention" {
-		t.Fatalf("mention kick.source = %q, want the mention class without the node id", got)
+	if ids[0] != "k-joinme" {
+		t.Fatalf("governor kick id = %q, want the context's k-joinme", ids[0])
 	}
-	if got := attr(3, "kick.source"); got != "action" {
-		t.Fatalf("action kick.source = %q, want the action class without repo, run id and attempt", got)
+	if !strings.HasPrefix(ids[1], "k-") || len(ids[1]) < 3 {
+		t.Fatalf("minted kick id = %q, want a generated k- id", ids[1])
 	}
 }

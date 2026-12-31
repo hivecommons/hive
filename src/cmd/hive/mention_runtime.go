@@ -55,8 +55,11 @@ func (b *boot) syncMentionRuntime() {
 		Agents:     b.mentionAgents,
 		GitHubFunc: func() mention.GitHub { return b.ghClient },
 		Store:      store,
-		Kick: func(ctx context.Context, agentName, message, source string) error {
-			return crux.SendKickWithContext(ctx, b.agentMgr, agentName, message, source)
+		Kick: func(agentName, message, source string) error {
+			// No span covers mention handling yet, so this is a root span
+			// today; routing through the context-aware call keeps the
+			// delivery leg ready to join one (hivecommons/hive#28931).
+			return sendKickWithTraceContext(b.kickTraceContext(), b.agentMgr, agentName, message, source)
 		},
 		Audit: func(action, detail, agentName string) {
 			b.dashSrv.AuditLog("system", action, detail, agentName)

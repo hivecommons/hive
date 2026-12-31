@@ -42,9 +42,6 @@ import (
 	"github.com/hivecommons/hive/crux/lanes"
 	"github.com/hivecommons/hive/crux/runs"
 	"github.com/hivecommons/hive/crux/signals"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/propagation"
-	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -537,24 +534,19 @@ func (s *Server) handleKick(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusAccepted, resp)
 		return
 	}
-	// Extract the caller's W3C trace context (hivecommons/hive#28931), so
-	// the runtime's agent.send_kick span joins the caller's trace instead
-	// of rooting at Background. The propagator extracts onto a fresh
-	// Background, never r.Context(): with no traceparent header Extract
-	// returns its base context unchanged, and the request context carries
-	// the middleware's serve span (metrics.go instrument), which must not
-	// silently become the delivery span's parent. The span context is
-	// detached onto Background anyway — the delivery keeps typing after
-	// this request is answered, so it must not be cancelled with the
-	// request — and a request without a valid traceparent behaves exactly
-	// as before.
-	kickCtx := context.Background()
-	if sc := trace.SpanContextFromContext(otel.GetTextMapPropagator().Extract(kickCtx, propagation.HeaderCarrier(r.Header))); sc.IsValid() {
-		kickCtx = trace.ContextWithSpanContext(kickCtx, sc)
+	var err error
+	// Trace context first (hivecommons/hive#28931): a runtime that parents
+	// its delivery span to the caller's trace joins the kick POST's
+	// traceparent and carries the body's kick id, so both halves of one
+	// kick keep the same id across the wire; the context carries trace
+	// identity only.
+	if ck, ok := s.Runtime.(crux.ContextKicker); ok {
+		err = ck.SendKickWithContext(kickTraceContext(r, req.KickID), name, req.Message, req.Source)
+	} else if req.Source != "" {
+		err = s.Runtime.SendKickWithSource(name, req.Message, req.Source)
+	} else {
+		err = s.Runtime.SendKick(name, req.Message)
 	}
-	// SendKickWithContext keeps the empty-source call on the runtime's own
-	// SendKick when the runtime has no context-aware variant.
-	err := crux.SendKickWithContext(kickCtx, s.Runtime, name, req.Message, req.Source)
 	if err != nil {
 		s.writeRuntimeError(w, name, "kick", err)
 		return

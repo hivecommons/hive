@@ -94,7 +94,7 @@ func TestStoreReadAndSaveErrors(t *testing.T) {
 
 func TestHandlerDisabledNoopAndAuthorizationVariants(t *testing.T) {
 	var kicked bool
-	h := NewHandler(Options{Config: config.GitHubMentionsConfig{Enabled: false}, GitHub: &fakeGH{app: "hive[bot]"}, Kick: func(ctx context.Context, agent, msg, source string) error { kicked = true; return nil }})
+	h := NewHandler(Options{Config: config.GitHubMentionsConfig{Enabled: false}, GitHub: &fakeGH{app: "hive[bot]"}, Kick: func(agent, msg, source string) error { kicked = true; return nil }})
 	if err := h.Handle(context.Background(), Event{Body: "@hive hi"}); err != nil || kicked {
 		t.Fatalf("disabled handle err=%v kicked=%v", err, kicked)
 	}
@@ -162,7 +162,7 @@ func TestHandleAckFailureAfterKickAndNoKick(t *testing.T) {
 			return []AgentInfo{{Name: "scanner", Enabled: true, Converse: true, Mention: true, GovernorKick: true}}
 		},
 		Store: store,
-		Kick:  func(ctx context.Context, agent, msg, source string) error { kicks++; return nil },
+		Kick:  func(agent, msg, source string) error { kicks++; return nil },
 		Audit: func(action, detail, agent string) { audit = append(audit, action+":"+detail) },
 	})
 	ev := Event{Repo: "org/repo", Number: 1, NodeID: "ack", CommentID: 1, Author: "alice", Body: "@hive hi", CreatedAt: time.Now(), UpdatedAt: time.Now()}

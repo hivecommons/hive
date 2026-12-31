@@ -139,11 +139,8 @@ func (s *Server) handleActionsDispatch(w http.ResponseWriter, r *http.Request) {
 		Agents: s.actionsAgents,
 		GitHub: actionsGitHub{app: s.actionsAppLogin()},
 		Store:  store,
-		Kick: func(ctx context.Context, agent, message, source string) error {
+		Kick: func(agent, message, source string) error {
 			kicked = true
-			// The dashboard's kick seam (actionsKick, ActionDispatchKick)
-			// is context-less; the manager still stamps the kick id and
-			// trigger on the delivery span (#28931).
 			return s.actionsKick(agent, message, source)
 		},
 		Audit: func(action, detail, agent string) {
