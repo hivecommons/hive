@@ -171,7 +171,7 @@ func (c *FlowCISplit) source() string {
 		return ""
 	}
 	return fmt.Sprintf(" The split of checks: %s waiting for a runner and %s running, of %s in checks, medians of %s in %s%s, from %s. Waiting and running need not sum to the whole.",
-		flowDuration(c.WaitingMinutes), flowDuration(c.RunningMinutes), flowDuration(c.WallMinutes), flowCount(c.Changes, "change", "changes"), c.Repo, flowWindow(c.WindowHours), c.Record)
+		flowDuration(c.WaitingMinutes), flowDuration(c.RunningMinutes), flowBareMinutes(c.WallMinutes), flowCount(c.Changes, "change", "changes"), c.Repo, flowWindow(c.WindowHours), c.Record)
 }
 
 func (w *FlowWait) line() string {

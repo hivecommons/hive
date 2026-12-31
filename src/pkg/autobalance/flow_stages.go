@@ -487,6 +487,17 @@ func flowDuration(minutes float64) string {
 	}
 }
 
+// flowBareMinutes is the count of minutes without its unit, for saying a whole
+// beside the parts it divides into: the parts say the unit, so the whole does
+// not say it again (hivecommons/hive#28911). Under a minute keeps the words,
+// because a bare "0" is not a time.
+func flowBareMinutes(minutes float64) string {
+	if m := int(minutes + 0.5); m >= 1 {
+		return fmt.Sprintf("%d", m)
+	}
+	return flowDuration(minutes)
+}
+
 // Standing is where the items on the board stand since when.
 func (f *FlowRecorder) Standing() map[string]FlowStanding {
 	out := map[string]FlowStanding{}
