@@ -758,6 +758,7 @@ without a class. Review submissions and review requests are always counted as
 | `dashboard.(*ContributeWSHub).parkWrongBase` | `attention` |  |
 | `automerge.(*Engine).trainPRSendBack` | `attention` | tells a pull request it left the merge train because a check failed on the combined tree, with the check and the train named ([hive-merge.md](hive-merge.md)) |
 | `dashboard.(*ContributeWSHub).noteAlreadyDoneUnverified` | `attention` | asks a maintainer to verify an unsupported already-done claim |
+| `dashboard.(*ContributeWSHub).noteForkArchivedRefusal` | `attention` | the one comment on an issue whose worker's fork is archived: says the finished fix could not be delivered because every push to the fork is refused, names the fork, and how to fix it (#28935) |
 | `dashboard.(*ContributeWSHub).needsDecisionParkPost` | `attention` | the question a contributor's needs-decision park was left without |
 | `dashboard.(*Server).applyStallFallback` | `attention` | the terminating fallback for a reason that kept returning an item: adoption or reroute requested, or the escalation to a person when the cycle budget is spent |
 | `dashboard.(*Server).handleReviewPipelineSendToHuman` | `attention` |  |
