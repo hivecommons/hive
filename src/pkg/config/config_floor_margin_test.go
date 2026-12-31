@@ -297,3 +297,24 @@ func TestDashboardThemeWrappers(t *testing.T) {
 		t.Error("full and preview CSS differ but share an ETag")
 	}
 }
+
+// WorkflowConfig.UnboundPathEnabled keeps the pre-#28655 default (unbound
+// repositories run beside the workflow path): nil means true, an explicit
+// value passes through — the same polarity as StickyLabelRemovalEnabled.
+func TestWorkflowUnboundPathEnabled(t *testing.T) {
+	off, on := false, true
+	cases := []struct {
+		name string
+		w    WorkflowConfig
+		want bool
+	}{
+		{"unset defaults on", WorkflowConfig{}, true},
+		{"explicit off", WorkflowConfig{UnboundPath: &off}, false},
+		{"explicit on", WorkflowConfig{UnboundPath: &on}, true},
+	}
+	for _, tc := range cases {
+		if got := tc.w.UnboundPathEnabled(); got != tc.want {
+			t.Errorf("%s: UnboundPathEnabled() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
