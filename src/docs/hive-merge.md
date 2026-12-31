@@ -2174,9 +2174,9 @@ green run, and a person is then asked. While the re-run is pending the row says
 which check is stuck and that the hive re-runs its job, and nobody is asked. The
 check is never counted as passed: it stays pending until the new attempt
 reports. The row never claims a re-run that was not asked for: while CI
-pressure parks the repo, or when the run has moved under the recorded
-observation, the hive asks nothing that pass and the person's ask stands until
-a later pass.
+pressure parks the repo, while the runner queue is saturated, or when the run
+has moved under the recorded observation, the hive asks nothing that pass and
+the person's ask stands until a later pass.
 
 **A person is asked only when that fails**: the re-run is refused or cannot be
 made, the request is not answered within ten minutes, or the job stalls again.

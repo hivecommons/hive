@@ -23,7 +23,7 @@ const (
 	CIReportingRecoveryOwner = "owner-action-required"
 	// CIReportingRecoveryHiveRerun: the hive's one re-run of the job is
 	// requested, or its ask is still being pursued on a later pass (a failed
-	// ask inside the cap, a saturated runner queue, a retrying request).
+	// ask inside the cap, a retrying request).
 	CIReportingRecoveryHiveRerun = "hive-rerun"
 )
 
@@ -124,7 +124,11 @@ func (c *Client) RerunStalledCheck(ctx context.Context, pr PullRequest, stall CI
 		return CIReportingRecoveryOwner
 	}
 	if saturated, _ := c.rerunQueueSaturated(ctx, owner, name); saturated {
-		return CIReportingRecoveryHiveRerun
+		// The runner queue is saturated: nothing was asked, and nothing is
+		// remembered, so the recorded ask (a person's) stands — the row must
+		// not claim a re-run the hive did not make — and a later pass can
+		// still ask once the queue drains.
+		return CIReportingRecoveryOwner
 	}
 	ctx = WithRESTCaller(ctx, "hive:stalled_check_rerun")
 	run, _, err := c.client.Actions.GetWorkflowRunByID(ctx, owner, name, stall.RunID)

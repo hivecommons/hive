@@ -2262,9 +2262,11 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 				}
 			}
 		}
-		// Not only an eligible verdict: a head GitHub calls blocked, with no
-		// required checks declared, reads "CI pending" and waits on the
-		// stalled check all the same (hivecommons/hive#29015).
+		// Not only an eligible verdict: any non-conflict verdict whose CI
+		// reads pending — including a CI-pending verdict with no required
+		// checks declared, or a relay refusal such as "behind" whose own
+		// reason is not ci-reporting-stalled — waits on the stalled check
+		// all the same (hivecommons/hive#29015).
 		if verdict.CIReportingStall == nil && bucket != mergeBucketConflict {
 			verdict.CIReportingStall = eligibleCIReportingStall(fullRepo, pr)
 		}

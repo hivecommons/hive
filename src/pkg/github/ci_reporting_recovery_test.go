@@ -44,6 +44,8 @@ func (o stalledRerunFixtureOpts) start(t *testing.T) (*Client, PullRequest, CIRe
 			w.WriteHeader(http.StatusCreated)
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/actions/jobs/33"):
 			_, _ = w.Write([]byte(jobJSON))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/actions/runs"):
+			_, _ = w.Write([]byte(`{"total_count":5}`))
 		case strings.HasSuffix(r.URL.Path, "/actions/runs/22"):
 			_, _ = w.Write([]byte(runJSON))
 		default:
@@ -203,5 +205,23 @@ func TestRerunStalledCheckRequiresAStalledJob(t *testing.T) {
 				t.Fatalf("re-runs = %d, want none", *reruns)
 			}
 		})
+	}
+}
+
+// A saturated runner queue asks nothing and remembers nothing, so the recorded
+// owner ask stands (never claiming a re-run the hive did not make), and a
+// later pass still makes the one re-run once the queue drains.
+func TestRerunStalledCheckSaturatedQueueKeepsAsking(t *testing.T) {
+	client, pr, stall, reruns := stalledRerunFixture(t, false)
+	client.SetRerunQueueLimit(func() int { return 5 })
+	if got := client.RerunStalledCheck(t.Context(), pr, stall, ciRerunRequestMaxPerRun); got != CIReportingRecoveryOwner {
+		t.Fatalf("recovery = %q, want the recorded owner ask while the queue is saturated", got)
+	}
+	if *reruns != 0 {
+		t.Fatalf("re-runs = %d, want none while the queue is saturated", *reruns)
+	}
+	client.SetRerunQueueLimit(func() int { return 0 })
+	if got := client.RerunStalledCheck(t.Context(), pr, stall, ciRerunRequestMaxPerRun); got != CIReportingRecoveryHiveRerun || *reruns != 1 {
+		t.Fatalf("recovery = %q after %d re-runs, want the hive's one re-run once the queue drains", got, *reruns)
 	}
 }
