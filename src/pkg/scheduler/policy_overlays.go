@@ -295,10 +295,18 @@ const redPRFixMergeAfterGreenDefault = "the sweep merges green PRs"
 // CIFailureKickMessage is the targeted kick a webhook CI-failure signal
 // sends to the owning agent: the same fix-before-new section a regular kick
 // would carry, under a one-line header naming the trigger. Empty when the
-// agent is not PR-capable or has no red PR to repair (e.g. every failing
-// check is red on the base branch too).
+// agent is not PR-capable, has no red PR to repair (e.g. every failing
+// check is red on the base branch too), or the signal's PR is a
+// forward-merge sync branch (hivecommons/hive#29094).
 func (s *Scheduler) CIFailureKickMessage(agentName string, sig github.CIFailureSignal) string {
 	if s == nil || !s.isPRCapableAgent(agentName) {
+		return ""
+	}
+	// A forward-merge sync branch is never a repair target, not even for
+	// the agent the PR is attributed to (hivecommons/hive#29094): the
+	// header must not name one, whatever else the agent's fix-before-new
+	// section lists.
+	if github.IsForwardMergeHead(sig.HeadRef) {
 		return ""
 	}
 	// The signal names one pull request, so the section's merge-after-green
@@ -346,7 +354,9 @@ func reroutedNoPushNote(owner string) string {
 
 // formatRedPRFixData renders the fix-before-new section for one agent from
 // raw ci-failing.json bytes. Empty result means the agent has no open,
-// non-escalated red or conflicted PRs it can repair. A held red PR
+// non-escalated red or conflicted PRs it can repair. A forward-merge sync
+// branch (github.IsForwardMergeHead) is never listed: its workflow and a
+// maintainer carry it (hivecommons/hive#29094). A held red PR
 // (hivecommons/hive#7438) is listed like any other — with heldRedPRNote —
 // except for outreach's. A red PR already deferred to a still-open shared-CI
 // incident (deferred_incident, hivecommons/hive#10528), or triaged as failing
@@ -462,6 +472,7 @@ func formatRedPRFixDataWithTopics(data []byte, agent string, signals []github.CI
 				Title:         sig.Title,
 				Agent:         sig.Agent,
 				Author:        sig.Author,
+				HeadRef:       sig.HeadRef,
 				FailingChecks: []string{sig.Check},
 				Excerpt:       ciFailureSignalEvidence(sig),
 			}
@@ -480,6 +491,16 @@ func formatRedPRFixDataWithTopics(data []byte, agent string, signals []github.CI
 	var busyRows, depBotRows []busyRow
 	forks := 0
 	for _, pr := range payload.Items {
+		// A forward-merge sync branch (sync/v5-to-v6, a namespaced
+		// scanner/sync-v5-to-v6-9919, topup/v6-into-v7-…) is carried by
+		// its workflow and a maintainer, not the fix lane: an agent
+		// "repairing" one signed off other people's commits
+		// (hivecommons/hive#29094). This is the queue that delivered
+		// that incident — a held, person-authored sync PR — so the skip
+		// runs before anything else about the row is considered.
+		if github.IsForwardMergeHead(pr.HeadRef) {
+			continue
+		}
 		if pr.Escalated {
 			continue // needs-human: hands off for agents
 		}

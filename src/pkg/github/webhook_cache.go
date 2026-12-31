@@ -1044,6 +1044,7 @@ func (c *Client) webhookCIFailureResult(event string, p webhookEventPayload, ali
 			ref.Title = pr.GetTitle()
 			ref.URL = pr.GetHTMLURL()
 			ref.BaseRef = pr.GetBase().GetRef()
+			ref.HeadRef = pr.GetHead().GetRef()
 			ref.HiveAuthored = c.IsHiveAuthorLogin(ref.Author)
 			ref.Draft = pr.GetDraft()
 			// A train is recognised by its head branch in the repository

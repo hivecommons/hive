@@ -714,11 +714,14 @@ func (s *Scheduler) buildCIFailingListForAgent(agent string, keep func(repo stri
 	var external []ciFailingRow
 	kept := payload.Items[:0]
 	for _, pr := range payload.Items {
-		// A forward-merge sync branch (sync/v5-to-v6, sync/v6-to-v7) is
-		// carried by its workflow and a maintainer, not the fix lane; an
-		// agent "repairing" it signed off other people's commits
-		// (hivecommons/hive#29094). Only an explicit ask takes one.
-		if isForwardMergeSyncBranch(pr.HeadRef) {
+		// A forward-merge sync branch (sync/v5-to-v6, a namespaced
+		// scanner/sync-v5-to-v6-9919, topup/v6-into-v7-…) is carried by
+		// its workflow and a maintainer, not the fix lane; an agent
+		// "repairing" it signed off other people's commits
+		// (hivecommons/hive#29094). The classifier is the canonical one
+		// (github.IsForwardMergeHead) so every lane gate agrees on what
+		// a forward-merge branch is.
+		if github.IsForwardMergeHead(pr.HeadRef) {
 			continue
 		}
 		if pr.Held {
@@ -921,12 +924,4 @@ func foldedTrackerRefs(issues []github.Issue) []string {
 		}
 	}
 	return refs
-}
-
-// isForwardMergeSyncBranch reports whether a head ref is a release-line
-// forward-merge sync branch (sync/<from>-to-<to>), which the fix lane leaves
-// alone unless a maintainer asks for it.
-func isForwardMergeSyncBranch(headRef string) bool {
-	ref := strings.ToLower(strings.TrimSpace(headRef))
-	return strings.HasPrefix(ref, "sync/") && strings.Contains(ref, "-to-")
 }
