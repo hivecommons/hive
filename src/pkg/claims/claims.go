@@ -1087,16 +1087,16 @@ func (c Claim) LastRenewed() time.Time {
 
 // Holds returns a snapshot of the claims that exclude other workers. An empty
 // exceptHolderID excludes no holder. A non-empty one leaves that holder's own
-// claims out of the snapshot: selection passes the asking identity so its own
-// claims do not hold it off its own ask — the same own-holder carve-out a
-// lease had before hivecommons/hive#29086 made a live lease hold its item
-// against the holder's next ask too. A claim is still carved out: it
-// outlives its task (a claim behind an open PR is work the holder may
-// be re-handed for rework and continuity, contributor_continuity), and
-// the lease — one live task — is what keeps one issue in one worker's
-// hands. Whether the carve-out should narrow for identities running
-// several relay connections (hivecommons/hive#24315) is open in
-// hivecommons/hive#29114.
+// claims out of the snapshot. No production caller passes a non-empty one
+// since an own claim came to hold like any other (hivecommons/hive#29114):
+// before that, selection passed the asking identity so its own claims did
+// not hold it off its own ask — the carve-out a lease had before
+// hivecommons/hive#29086 made a live lease hold its item against the
+// holder's next ask too. The holder is still handed its own claimed item
+// back through the paths that never read this snapshot: rework of its own
+// pull request, and contributor continuity (a claim behind an open PR is
+// work the holder may be re-handed). A non-empty exceptHolderID remains for
+// the tests.
 //
 // A kick listing is not a claim: the agent it names starts on few of the
 // issues, and keeping the rest from every other worker left them idle for
