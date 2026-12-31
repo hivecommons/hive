@@ -164,6 +164,12 @@ func (s *Server) standingRulesItemFacts(ctx context.Context, repoFull string, nu
 		}
 		for _, f := range changed {
 			files = append(files, f.Filename)
+			// A rename's old path counts too, as the workflow-approval
+			// classifier reads it: moving a workflow file out of its
+			// directory is still a change to what CI executes.
+			if f.PreviousFilename != "" && f.PreviousFilename != f.Filename {
+				files = append(files, f.PreviousFilename)
+			}
 		}
 		return pr.GetUser().GetLogin(), pr.GetAuthorAssociation(), files, nil
 	}
