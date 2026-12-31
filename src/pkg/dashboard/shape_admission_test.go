@@ -34,6 +34,12 @@ import (
 // status snapshot) like every other helper in feedback.go, following that
 // file's Server-method pattern rather than a subpackage move.
 //
+// baselineRootGoFiles was bumped 1,038 → 1,039 for gzip_json.go (#28834, refs
+// #28832): the gzipJSON middleware wraps five large read handlers registered
+// from the package root (api.go, api_contribute.go) and owns no Server state,
+// following the one-middleware-per-file pattern of the root's other http
+// helpers rather than a subpackage move.
+//
 // baselineRootGoFiles was bumped 1,037 → 1,038 and baselineServerMethods
 // 3,251 → 3,252 for handleWorkflowDuplicate (#28760): the workflow lineage
 // wiring follows the api_workflows*.go family in the package root — one
@@ -59,6 +65,10 @@ import (
 // now carries the Flow panel itself, #28719) into this branch: the forge
 // request budget this stack adds is free functions and payload fields, no
 // Server methods, so the count does not move.
+//
+// Both bumps land together in this branch's merge of v6: the Flow panel's
+// 3,252 → 3,255 methods and this branch's gzip_json.go root file,
+// 1,038 → 1,039, were re-measured on the merged tree.
 //
 // baselineServerMethods was bumped 3,255 → 3,263 and baselineRootGoFiles
 // 1,038 → 1,039 for clanker_adjudication_recommendation.go (#28737): the
@@ -107,10 +117,17 @@ import (
 //
 // This branch's workflow lineage handler (#28760) stacks one more method
 // and one more root file on that merged tree: 3,284 methods, 1,043 files.
+//
+// v6 then moved past that merge (through 899e174f31) and carried
+// gzip_json.go (#28834, refs #28832) onto its tip: one more root file and
+// no Server methods of its own. Merging that v6 back into this branch
+// stacks both sides: 3,283 + the lineage handler's one method = 3,284
+// methods, and 1,043 + gzip_json.go = 1,044 root files, re-measured on
+// the merged tree (314 / 3,284 / 1,044).
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3284
-	baselineRootGoFiles   = 1043
+	baselineRootGoFiles   = 1044
 )
 
 // packageShape is what the walker measures for one package directory.

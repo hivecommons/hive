@@ -564,13 +564,18 @@ func TestStageTrackerEndpoint(t *testing.T) {
 	if pr102.Stage != 95 || pr102.Lane != laneHive || pr102.AuthorKind != authorKindHive || pr102.AuthorKindSource != authorKindSrcLabel || pr102.Tier != "trusted" {
 		t.Fatalf("pr102 = %+v", pr102)
 	}
-	if pr102.Caption != "Admitted by the automerge lane; soaking — 7m left" || pr102.Actor != "automerge lane" || len(pr102.Modifiers) != 0 {
+	// The caption carries no countdown — the page appends " — 7m left" from
+	// Soak.Until (stageTrackerSoakCaptionLive) so the serialized body stays
+	// byte-stable while the window runs (hivecommons/hive#28840).
+	if pr102.Caption != "Admitted by the automerge lane; soaking" || pr102.Actor != "automerge lane" || len(pr102.Modifiers) != 0 {
 		t.Fatalf("pr102 caption=%q actor=%q mods=%v", pr102.Caption, pr102.Actor, pr102.Modifiers)
 	}
-	// The record's deadline (green 23m ago + 30m) → 7m now; the 40m-old
-	// entry time is the stage_since, not the soak clock.
-	if pr102.SoakRemainingSeconds != 7*60 || pr102.StageSince == nil || !pr102.StageSince.Equal(now.Add(-40*time.Minute)) {
-		t.Fatalf("pr102 soak_remaining_seconds=%d since=%v", pr102.SoakRemainingSeconds, pr102.StageSince)
+	// The record's deadline (green 23m ago + 30m) → 7m from now; the 40m-old
+	// entry time is the stage_since, not the soak clock. The payload ships
+	// the deadline (Soak.Until / merge_gate.soak_until), never seconds left,
+	// so an unchanged board keeps its ETag (hivecommons/hive#28840).
+	if pr102.Soak == nil || !pr102.Soak.Until.Equal(now.Add(7*time.Minute)) || pr102.StageSince == nil || !pr102.StageSince.Equal(now.Add(-40*time.Minute)) {
+		t.Fatalf("pr102 soak=%+v since=%v", pr102.Soak, pr102.StageSince)
 	}
 	// The note's age is the stage entry, not the sweep 5m ago that re-read
 	// the same reason (hivecommons/hive#15729).

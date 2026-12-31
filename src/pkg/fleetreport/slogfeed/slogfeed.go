@@ -137,9 +137,17 @@ func (h *Handler) feed(r slog.Record) {
 	// transient-fetch class is the exception: it groups degraded-but-working
 	// reads, and a 401 on one of them is still the operator's credential
 	// problem, local-only, never a transient fetch (hivecommons/hive#21060).
+	// The open-PR guard's message is keyword-owned by
+	// open_pr_guard_listing_failed yet reaches the transient-fetch class
+	// through its error attribute (openPRGuardTransportDrop below), so that
+	// grouping joins the exception: without it a suspended App installation
+	// skipped the credential checks here and was filed as a transient fetch
+	// (hivecommons/hive#28949) instead of the one local-only credentials
+	// condition every call site shares (hivecommons/hive#27498).
 	msg := strings.TrimSpace(r.Message)
 	ownedByClass := fleetreport.MatchesExplicitClass(msg) &&
-		fleetreport.LogFedClass(msg) != fleetreport.ClassGitHubFetchTransient
+		fleetreport.LogFedClass(msg) != fleetreport.ClassGitHubFetchTransient &&
+		!openPRGuardTransportDrop(r)
 	if !ownedByClass && githubBadCredentials(r, h.attrs) {
 		h.observe(fleetreport.ClassGitHubCredentialsRejected, fleetreport.LogFedKeyPrefix+githubBadCredentialsKey, r.Message, diagnostics(r, h.attrs))
 		return
@@ -1407,7 +1415,12 @@ func issueActivityTransportDrop(r slog.Record) bool {
 // deadline; reason open-pr-listing-timeout). The guard already fails open and
 // the next claim lists again, so the drop is a transient GitHub fetch, not a
 // hive defect (hivecommons/hive#23523). Other failures (an HTTP status body)
-// stay reportable under open_pr_guard_listing_failed.
+// stay reportable under open_pr_guard_listing_failed. The shared substring
+// list also names a suspended App installation: such a record must match here
+// so the credential gate in feed (which this grouping exempts from
+// ownedByClass, hivecommons/hive#28949) routes it to
+// github_credentials_rejected before the transient observation below — do not
+// prune it from the list without moving that check.
 func openPRGuardTransportDrop(r slog.Record) bool {
 	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Message)), "open-pr guard: could not list open prs") {
 		return false
