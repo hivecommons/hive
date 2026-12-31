@@ -85,11 +85,13 @@ func (c *Engine) mergeTrainNativeAdmits(ctx context.Context, plan *mergeTrainPla
 
 // mergeTrainParksSibling is the lanes' sibling gate: true parks the PR
 // behind the train's front (the reason is mergeTrainSkip's), false hands it
-// to the lane's normal path — it is not a sibling, or it is one the native
-// queue admits in the train's order (mergeTrainNativeAdmits). A base with
-// an open train pull request also gets its session advanced here
-// (trainPRMaybeReconcile), so a front parked away from the merge point
-// does not stall it (hivecommons/hive#26268).
+// to the lane's normal path — it is not a sibling, it is one the native
+// queue admits in the train's order (mergeTrainNativeAdmits), or it is one
+// an open train pull request does not hold: a sibling whose merge lands
+// beside it (trainPRLandsBeside). A base with an open train pull request
+// also gets its session advanced here (trainPRMaybeReconcile), so a front
+// parked away from the merge point does not stall it
+// (hivecommons/hive#26268).
 func (c *Engine) mergeTrainParksSibling(ctx context.Context, plan *mergeTrainPlan, pr *gh.PullRequest) bool {
 	if pr == nil || !plan.isSibling(pr.GetNumber()) {
 		return false
@@ -100,6 +102,22 @@ func (c *Engine) mergeTrainParksSibling(ctx context.Context, plan *mergeTrainPla
 	}
 	if g, ok := plan.group(pr.GetNumber()); ok {
 		c.trainPRMaybeReconcile(ctx, plan, g)
+		// The lands-beside question used to be asked only at the merge
+		// point, which only the lane's front reaches. On a served base the
+		// ready members form one group whatever they touch, and the open
+		// train's own members ride it with their landable park reason — so
+		// the front was often one of them, or one sharing a file with the
+		// train, and every ready pull request behind it that shared nothing
+		// with the train waited for the whole train for nothing
+		// (hivecommons/hive#28944). Asked here, the sibling is handed to
+		// the lane's normal path, which re-runs every gate on it, and the
+		// merge point asks the question again before anything merges, so
+		// this routing alone merges nothing.
+		if s := c.trainPRSessionFor(trainPRSessionKey(plan.owner, plan.repo, g.Base)); s != nil &&
+			c.trainPRServesBase(plan.owner, plan.repo, g.Base) &&
+			c.trainPRLandsBeside(ctx, plan, plan.owner, plan.repo, s, pr) {
+			return false
+		}
 	}
 	return true
 }
