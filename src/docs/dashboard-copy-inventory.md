@@ -229,7 +229,11 @@ The new hover, verbatim (title line omitted):
 - **Reaches** — lit chevron holder suffix, chevron hover, row caption
 - **Before** — *PR in progress · @odttlnt's clanker 🤖* (no live state; a fork PR the gate kept label-less read as unclassified even when the engine held it at 085)
 - **After** — *PR in progress · @odttlnt's clanker 🤖 · ■ offline 3h* (muted;
-  *· ○ not registered* for a login with no profile here; nothing when online); caption "@odttlnt's clanker is offline 3h; a green PR is reviewed and merged without its author — hive adopts it only once it is returned (red CI, conflicts or review asks) and nothing is pushed for 15m"; a suppressed-label 085 record keeps
+  *· ○ not registered* for a login with no profile here;
+  nothing when online);
+  caption "@odttlnt's clanker is offline 3h;
+  a green PR is reviewed and merged without its author — hive adopts it only once it is returned (red CI, conflicts or review asks) and nothing is pushed for 15m";
+  a suppressed-label 085 record keeps
   *Needs human decision*
 - **Held by** — `TestStageTrackerHolderPresenceJS`, `TestStageTrackerUnclassifiedClankerPROfflineCaption`, `TestStageTrackerSuppressedDecisionRecordKeepsStage`
 
@@ -239,7 +243,8 @@ The new hover, verbatim (title line omitted):
 - **Before** — three or four controls for one gate — *Needs human · review* chevron word (3) + `sentinel` chip (1) + `Approve ▸` (1) + `Let hive decide ▸` (3) — and no verb at all for a sentinel alert or a held 090
   (*Held · sentinel · confirm intent*, 4)
 - **After** — one pill: always the one word *Needs human* (2; reasons ride `data-ham-gate-reasons`, hover and popover; a sentinel alert is the row's own
-  *Sentinel* badge) + fixed verbs per reason (1–2 words each, ≤ 3 visible, the rest behind `…`); hover = one line per reason (`review: <question>`, `sentinel: <rule>`) plus a `finishing: …` line when the server's finisher is a person;
+  *Sentinel* badge) + fixed verbs per reason (1–2 words each, ≤ 3 visible, the rest behind `…`);
+  hover = one line per reason (`review: <question>`, `sentinel: <rule>`) plus a `finishing: …` line when the server's finisher is a person;
   *settling…* (1) after a verb runs
 - **Held by** — `TestStageTrackerHumanGateRows`, `TestStageTrackerHumanGateWiring`, `TestStageTrackerSentinelLaneText`
 
@@ -363,7 +368,9 @@ The new hover, verbatim (title line omitted):
 ### `stageTrackerTriageNeededCaption` (`stageTrackerCaption` 015, `stageTrackerNewState` hold text)
 
 - **Reaches** — row caption, feed
-- **Before** — 110 ("Actionable, but no maintainer has looked at it yet; waiting for triage — triage needed: carries needs triage": *triage* ×3 after the chevron word) / 84 ("New · waiting for a maintainer's triage (add `triage/accepted`); the hive's next pass in 7m")
+- **Before** — 110 ("Actionable, but no maintainer has looked at it yet;
+  waiting for triage — triage needed: carries needs triage": *triage* ×3 after the chevron word) / 84 ("New · waiting for a maintainer's triage (add `triage/accepted`);
+  the hive's next pass in 7m")
 - **After** — 31 ("Triage needed — accept or close"; the next-mover and next-pass narration stay on the chevron hover)
 - **Held by** — `TestStageTracker_TriageNeededStage`, `TestStageTracker_ReporterTrustHoldReadsTriageNeeded`, `TestStageTrackerNewState`
 
@@ -447,7 +454,9 @@ old name).
 - **After** — a state chip beside the rail — *merge train · front* /
   *rebase possible* /
   *rebasing* /
-  *rebase failed · needs a person* (error colour); visible text, no hover of its own; rows held out of the train (a duplicate, a claim conflict, an admitted candidate) render none — the gate pill and the overlap badge keep their words
+  *rebase failed · needs a person* (error colour);
+  visible text, no hover of its own;
+  rows held out of the train (a duplicate, a claim conflict, an admitted candidate) render none — the gate pill and the overlap badge keep their words
 - **Held by** — `TestMergeTrainStatePhraseTableIsComplete`, `stage_tracker_merge_train_state_label.test.js`
 
 ### `STAGE_TRACKER_TRAIN_STATE_WORD` (`tracker-words.js`)
@@ -699,7 +708,9 @@ projects the same durable ledgers the lanes write —
   *1. #42 · hive-train/main/9/1 · required checks passed, merges when the ones ahead have merged* /
   *waiting for required check build* /
   *required checks running*; foot
-  *6 members merged in 4 CI cycles (1.5 per cycle; one at a time: 1) · 10 refs built · 3 wasted · 1 members ejected · 0 heads pushed to stacked pull requests (must stay 0; one at a time: at least one refresh head per merged pull request)*
+  *6 members merged in 4 CI cycles (1.5 per cycle;
+  one at a time: 1) · 10 refs built · 3 wasted · 1 members ejected · 0 heads pushed to stacked pull requests (must stay 0;
+  one at a time: at least one refresh head per merged pull request)*
 - **Held by** — `TestStageTrackerMergeTrainStacksProjectsLedgerWithSettings`, `TestStageTrackerMergeTrainStacksOptedOutAndPaused`
 
 ## Contribute page model label (hivecommons/hive#25990)
@@ -936,7 +947,8 @@ nothing.
 
 ### Go `blockedCycleSentence` (`stage_tracker_quiet_wait.go`)
 
-- **Reaches** — the blocked line, in place of `github.BlockedSentence`, when the issue and what it waits for wait for each other: *Waiting for #12, which waits for this issue. Neither moves until one is unblocked.*
+- **Reaches** — the blocked line, in place of `github.BlockedSentence`, when the issue and what it waits for wait for each other: *Waiting for #12, which waits for this issue.
+  Neither moves until one is unblocked.*
 - **Words** — ≤ 14
 - **Held by** — `TestStageTrackerQuietWaits` (*two issues that wait for each other…*)
 
@@ -944,7 +956,9 @@ nothing.
 
 - **Reaches** — the one health line for workers and CI runners: *Workers: 6 reviewers, 3 producers. CI queue: 12 waiting, oldest 14 min.*, with a live worker fleet report
   *Workers: 6 of 8 reviewers, 2 evicted for disk, 3 producers.*, and the one sentence naming a stage whose work waits with no worker, never a second one:
-  *Review is the limit: 21 changes wait and no reviewer is running.* A hive with no report, or a forge that reports no CI queue, leaves that half out rather than showing a 0. New (hivecommons/hive#28746)
+  *Review is the limit: 21 changes wait and no reviewer is running.*
+  A hive with no report, or a forge that reports no CI queue, leaves that half out rather than showing a 0.
+  New (hivecommons/hive#28746)
 - **Words** — 1 line, or the one limit sentence
 - **Held by** — `TestFlowWorkerHealthLineFromKnownFacts`, `TestFlowWorkerHealthLineWithFleetReport`, `TestFlowWorkerHealthNoWorkersWithWorkWaiting` (`flow_worker_health_test.go`)
 
@@ -966,7 +980,9 @@ nothing.
 
 ### Go `gateAskReview` / `gateAskQuestion` (`stage_tracker_next_step.go`), on the Simple pill
 
-- **Reaches** — the ask that replaces the hold marker on a finished pull request held only by a gate label of the hive's own: its answer line *Waits for a maintainer's review. Anyone with write access may release it to merge.* /
+- **Reaches** — the ask that replaces the hold marker on a finished pull request held only by a gate label of the hive's own: its answer line *Waits for a maintainer's review.
+  Anyone with write access may release it to merge.*
+  /
   *Waits for an answer to the hive's comment. Anyone with write access may release it.*, its one button
   *Release*, and its `why` appending
   *Label: ready-for-review*
@@ -1007,7 +1023,8 @@ nothing.
 
 ### Go `permissionBlock.sentence` (`permission_block.go`)
 
-- **Reaches** — the second line and the chevron's hover of a row that stands still on a missing permission: *Blocked: the hive is not allowed to re-run CI on acme/api (its GitHub App has read-only access to Actions there, and the repository has no re-run workflow). To unblock it, press Re-run on GitHub, or ...*
+- **Reaches** — the second line and the chevron's hover of a row that stands still on a missing permission: *Blocked: the hive is not allowed to re-run CI on acme/api (its GitHub App has read-only access to Actions there, and the repository has no re-run workflow).
+  To unblock it, press Re-run on GitHub, or ...*
 - **Words** — ≤ 60
 - **Held by** — `TestARowThatNeedsARerunNamesThePermissionAndOffersIt`, `TestOtherPermissionBlocksNameThePermissionToo`
 
@@ -1214,8 +1231,11 @@ nothing.
 
 ### `stageTrackerRestartHtml` (`tracker-health.js`), Go `simpleWhyUnread` (`stage_tracker_freshness.go`)
 
-- **Reaches** — the one line above the table, in place of the health counts, only when the saved board has no row still current (no usable file, or all of it past its limits): *The hive restarted at 03:36 and is reading the board again.*; a row not read since (its `unread`) shows its stage alone, and its hover says
-  *As it was before the hive restarted. The hive is reading the board again.* While a saved row is current the board shows the previous process's rows with no notice, and a row past a limit or not on the saved board reads
+- **Reaches** — the one line above the table, in place of the health counts, only when the saved board has no row still current (no usable file, or all of it past its limits): *The hive restarted at 03:36 and is reading the board again.*;
+  a row not read since (its `unread`) shows its stage alone, and its hover says
+  *As it was before the hive restarted.
+  The hive is reading the board again.*
+  While a saved row is current the board shows the previous process's rows with no notice, and a row past a limit or not on the saved board reads
   *checking* instead ([#28006](https://github.com/hivecommons/hive/issues/28006))
 - **Words** — one line; the row's stage alone
 - **Held by** — `stage_tracker_restart_notice.test.js` (*one notice takes the place of the counts while the board is unread*,
@@ -1229,7 +1249,8 @@ nothing.
 
 ### Go `stageTrackerSayOpenWait` + `stageTrackerBlockedLine` / `stageTrackerLikelyDoneLine` / `stageTrackerOnOfferLine` (`stage_tracker_open_wait.go`)
 
-- **Reaches** — what an Open issue row nobody is asked about waits for, as the line under its title and the quiet chevron's hover (`stageTrackerQuietLabel`, `outcome.line`), said once — beside the *Blocked* marker on a blocked row, whose marker, fact and chevron word it also sets; the chevron gets no word for it beyond
+- **Reaches** — what an Open issue row nobody is asked about waits for, as the line under its title and the quiet chevron's hover (`stageTrackerQuietLabel`, `outcome.line`), said once — beside the *Blocked* marker on a blocked row, whose marker, fact and chevron word it also sets;
+  the chevron gets no word for it beyond
   *blocked*:
   *Waiting until 29 Jun 2027: no owner for the enforcement phases.* (the date on record, read out of the marker or a worker's report) /
   *A worker says this issue is blocked: the test needs a real cluster.* / the blocked sentence's own shapes (see `github.BlockedSentence`) /
@@ -1237,7 +1258,10 @@ nothing.
   *Waiting: no worker is offered it: its owner has it first* /
   *On offer to workers for 3 h. 2 workers gave it back.*
 - **Words** — ≤ 12 a shape, or the reason on record whole (the line is drawn whole, its #N as links)
-- **Held by** — `TestAnOpenRowSaysWhatItWaitsFor`; `stage_tracker_simple_view.test.js` (*an Open issue nobody is asked about says what it waits for under its title; its chevron gets no new word*); `stage_tracker_work_mark.test.js`
+- **Held by** — `TestAnOpenRowSaysWhatItWaitsFor`;
+  `stage_tracker_simple_view.test.js` (*an Open issue nobody is asked about says what it waits for under its title;
+  its chevron gets no new word*);
+  `stage_tracker_work_mark.test.js`
   (*the quiet chevron says the same words from the same fields, one word at most*)
 
 ### `stageTrackerSimpleActiveHtml` (`tracker-row-simple.js`)
@@ -1317,7 +1341,9 @@ nothing.
 
 ### `stageTrackerSimpleWhyHtml` (`STAGE_TRACKER_SIMPLE_WHY_LINE_MAX`)
 
-- **Reaches** — the one line under the title: *Why you: …* on a row that asks you, the server's `why` without its lead-in, clipped at 160 characters, the full text in its tooltip; the Open-wait line of the row below, drawn whole, on an Open row that asks nobody; and, on any row whose review checked a maintainer's requested changes, a line with the count
+- **Reaches** — the one line under the title: *Why you: …* on a row that asks you, the server's `why` without its lead-in, clipped at 160 characters, the full text in its tooltip;
+  the Open-wait line of the row below, drawn whole, on an Open row that asks nobody;
+  and, on any row whose review checked a maintainer's requested changes, a line with the count
   (*2 of 2 requested changes done*), each point and its evidence on hover; and, on a row that asks you and has a record from the adjudicator, that record as one plain line with nothing to press
   (*The adjudicator has looked at this. Only a person can do the next step: …*), which the *Let hive decide* preview shows too
 - **Words** — ≤ 160 characters; the adjudicator's line is as long as its record
