@@ -197,9 +197,10 @@ func TestFlowCISplit(t *testing.T) {
 		if (ci.CISplit != nil) != want || want && (ci.CISplit.WallMinutes != 34 || ci.CISplit.WaitingMinutes != 25 || ci.CISplit.RunningMinutes != 9 || ci.CISplit.Changes != 212 || ci.CISplit.WindowHours != 168) {
 			t.Errorf("%q: %+v", query, ci.CISplit)
 		}
-		// Where the split is said, it takes the per-job wait's place.
-		if w := ci.RunnerWait; (w != nil) != !want {
-			t.Errorf("%q: wait %+v", query, w)
+		// Where the split is said, it takes the per-job wait's place; for
+		// another repository, neither measurement applies.
+		if ci.RunnerWait != nil {
+			t.Errorf("%q: wait %+v", query, ci.RunnerWait)
 		}
 	}
 	// A Buzzsaw older than the split serves change_ci without the field, so a
