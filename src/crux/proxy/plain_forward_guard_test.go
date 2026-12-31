@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -58,10 +59,26 @@ func TestPlainForwardDenyReasonClassifiesDestinations(t *testing.T) {
 		"[::]:80":              plainForwardReasonUnspecified,
 		"not-an-ip:80":         plainForwardReasonUnspecified,
 		"192.168.1.1":          plainForwardReasonPrivate,
+		// Non-routable benchmark, reserved, broadcast, and documentation ranges (#29160).
+		"0.1.2.3:80":             plainForwardReasonUnspecified,
+		"198.18.0.1:80":          plainForwardReasonBenchmark,
+		"198.19.255.254:443":     plainForwardReasonBenchmark,
+		"[::ffff:198.18.0.1]:80": plainForwardReasonBenchmark,
+		"240.0.0.1:80":           plainForwardReasonReserved,
+		"255.255.255.255:80":     plainForwardReasonBroadcast,
+		"192.0.0.1:80":           plainForwardReasonReserved,
+		"192.0.2.1:80":           plainForwardReasonDocumentation,
+		"198.51.100.1:80":        plainForwardReasonDocumentation,
+		"203.0.113.1:80":         plainForwardReasonDocumentation,
+		"[2001:db8::1]:443":      plainForwardReasonDocumentation,
 		// Allowed: globally routable.
 		"93.184.216.34:80":        "",
 		"[2606:2800:220:1::1]:80": "",
 		"140.82.121.4:443":        "",
+		"198.17.255.254:80":       "",
+		"198.20.0.1:80":           "",
+		"1.1.1.1:443":             "",
+		"8.8.8.8:53":              "",
 	}
 	for address, want := range cases {
 		if got := plainForwardDenyReason(address); got != want {
@@ -279,5 +296,96 @@ func TestPlainForwardTransportIgnoresProxyEnvironment(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	if !strings.Contains(string(body), plainForwardReasonLoopback) {
 		t.Errorf("body = %q, want the refused address class named", string(body))
+	}
+}
+
+// TestNonRoutableRangesRefusedAcrossAllEgressPaths pins #29160: benchmark,
+// reserved, broadcast, and documentation addresses are refused across plain
+// forward, direct CONNECT, transparent-TLS SNI, and chained-leg literal IP and
+// resolved hostname lookups, while globally routable counterparts stay allowed.
+func TestNonRoutableRangesRefusedAcrossAllEgressPaths(t *testing.T) {
+	cases := []struct {
+		host   string
+		reason string
+	}{
+		{"198.18.0.1", plainForwardReasonBenchmark},
+		{"240.0.0.1", plainForwardReasonReserved},
+		{"255.255.255.255", plainForwardReasonBroadcast},
+		{"192.0.2.1", plainForwardReasonDocumentation},
+		{"2001:db8::1", plainForwardReasonDocumentation},
+	}
+
+	p := newTestProxy()
+	p.proxyAdvisoryOK = true
+
+	for _, tc := range cases {
+		target := net.JoinHostPort(tc.host, "80")
+
+		// Plain-forward path.
+		req, err := http.NewRequest(http.MethodGet, "http://"+target+"/probe", nil)
+		if err != nil {
+			t.Fatalf("new plain request for %s: %v", target, err)
+		}
+		resp := plainForwardRoundTrip(t, p, req)
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("plain forward %s: status = %d, want 403", target, resp.StatusCode)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		if !strings.Contains(string(body), tc.reason) {
+			t.Errorf("plain forward %s: body = %q, want reason %q", target, body, tc.reason)
+		}
+
+		// Direct CONNECT path.
+		cResp := connectRoundTrip(t, p, target)
+		if cResp.StatusCode != http.StatusForbidden {
+			t.Fatalf("CONNECT %s: status = %d, want 403", target, cResp.StatusCode)
+		}
+		cBody, _ := io.ReadAll(cResp.Body)
+		if !strings.Contains(string(cBody), tc.reason) {
+			t.Errorf("CONNECT %s: body = %q, want reason %q", target, cBody, tc.reason)
+		}
+
+		// Transparent-TLS SNI passthrough path.
+		_, err = p.dialTunnelUpstream(tc.host)
+		var denied *plainForwardDenied
+		if !errors.As(err, &denied) {
+			t.Fatalf("dialTunnelUpstream(%s): err = %v, want *plainForwardDenied", tc.host, err)
+		}
+		if denied.reason != tc.reason {
+			t.Errorf("dialTunnelUpstream(%s): reason = %q, want %q", tc.host, denied.reason, tc.reason)
+		}
+	}
+
+	// Chained-leg literal IPs and resolved hostname answers.
+	cp := startTestConnectProxy(t)
+	chained := newChainedGuardedProxy(t, cp, map[string][]netip.Addr{
+		"bench.example.test":     {netip.MustParseAddr("198.18.0.1")},
+		"reserved.example.test":  {netip.MustParseAddr("240.0.0.1")},
+		"broadcast.example.test": {netip.MustParseAddr("255.255.255.255")},
+		"doc.example.test":       {netip.MustParseAddr("2001:db8::1")},
+		"public.example.test":    {netip.MustParseAddr("198.20.0.1")},
+	})
+	chained.proxyAdvisoryOK = true
+
+	for _, tc := range cases {
+		target := net.JoinHostPort(tc.host, "443")
+		resp := connectRoundTrip(t, chained, target)
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("chained literal CONNECT %s: status = %d, want 403", target, resp.StatusCode)
+		}
+	}
+	for _, host := range []string{"bench.example.test", "reserved.example.test", "broadcast.example.test", "doc.example.test"} {
+		resp := connectRoundTrip(t, chained, host+":443")
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("chained resolved CONNECT %s: status = %d, want 403", host, resp.StatusCode)
+		}
+	}
+	if cp.targets.Load() != 0 {
+		t.Fatalf("upstream proxy saw %d CONNECTs, want 0", cp.targets.Load())
+	}
+
+	// Benign globally-routable hostname resolves cleanly on the chained guard.
+	if reason, fromRes := chained.chainedDestinationClass("public.example.test:443", chained.chainedResolve); reason != "" || !fromRes {
+		t.Errorf("chainedDestinationClass(public.example.test) = (%q, %v), want (\"\", true)", reason, fromRes)
 	}
 }
