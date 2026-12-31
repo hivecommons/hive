@@ -84,9 +84,11 @@ var (
 	wordRE        = regexp.MustCompile(`[\p{L}][\p{L}\p{N}'’-]*`)
 )
 
-var emojiThemes = map[string]string{
-	"✨": ThemeFeature, "🚀": ThemeFeature, "🐛": ThemeFix, "🚑": ThemeFix, "📖": ThemeDocs, "📝": ThemeDocs,
-	"🌱": ThemeUpkeep, "⚠": ThemeBreaking, "💥": ThemeBreaking, "🔒": ThemeSecurity, "🔐": ThemeSecurity,
+// emojiThemes is read in order and the first match counts, so a mark that
+// begins with another one goes before it.
+var emojiThemes = []struct{ mark, theme string }{
+	{"✨", ThemeFeature}, {"🚀", ThemeFeature}, {"🐛", ThemeFix}, {"🚑", ThemeFix}, {"📖", ThemeDocs}, {"📝", ThemeDocs},
+	{"🌱", ThemeUpkeep}, {"⚠", ThemeBreaking}, {"💥", ThemeBreaking}, {"🔒", ThemeSecurity}, {"🔐", ThemeSecurity},
 }
 
 var conventionalThemes = map[string]string{
@@ -176,9 +178,10 @@ func trimSymbols(s string) string {
 func classify(title string, labels []string) string {
 	s := strings.TrimSpace(title)
 	mark := ""
-	for e, theme := range emojiThemes {
-		if strings.HasPrefix(s, e) {
-			mark = theme
+	for _, e := range emojiThemes {
+		if strings.HasPrefix(s, e.mark) {
+			mark = e.theme
+			break
 		}
 	}
 	rest := strings.TrimSpace(trimSymbols(s))

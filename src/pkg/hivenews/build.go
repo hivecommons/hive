@@ -471,14 +471,18 @@ func overview(e Edition) (headline, text string) {
 		byTheme[s.Theme] += s.Counts.Merged
 	}
 	var parts []string
+	first := 0 // the count the sentence opens with
 	for _, t := range themes {
 		if n := byTheme[t.theme]; n > 0 && t.theme != ThemeOther {
+			if len(parts) == 0 {
+				first = n
+			}
 			parts = append(parts, fmt.Sprintf("%d %s", n, plural(n, t.one, t.many)))
 		}
 	}
 	var out []string
 	if len(parts) > 0 {
-		out = append(out, "There "+plural(leadingCount(parts[0]), "was ", "were ")+joinWords(parts)+".")
+		out = append(out, "There "+plural(first, "was ", "were ")+joinWords(parts)+".")
 	}
 	switch {
 	case e.Late:
@@ -488,11 +492,6 @@ func overview(e Edition) (headline, text string) {
 			c.Open, plural(c.Open, "change is", "changes are"), c.Reported, plural(c.Reported, "issue was", "issues were")))
 	}
 	return headline, strings.Join(out, " ")
-}
-
-func leadingCount(s string) int {
-	n, _ := strconv.Atoi(strings.Fields(s)[0])
-	return n
 }
 
 func plural(n int, one, many string) string {

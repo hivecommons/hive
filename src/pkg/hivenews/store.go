@@ -119,6 +119,20 @@ func (s *Store) Get(date string) (Edition, error) {
 	return e, nil
 }
 
+// Newest reads the newest edition that can be read, looking through archive
+// (as Archive returned it). One damaged file must not empty the front page:
+// the page then shows the edition before it, under that edition's own date,
+// and the archive line of the damaged day says it cannot be read. ok is false
+// when there is no edition to show.
+func (s *Store) Newest(archive []Summary) (e Edition, ok bool) {
+	for _, line := range archive {
+		if e, err := s.Get(line.Date); err == nil {
+			return e, true
+		}
+	}
+	return Edition{}, false
+}
+
 // Archive lists every edition, newest first. A file that cannot be read is
 // listed by its date with a headline that says so, not left out.
 func (s *Store) Archive() ([]Summary, error) {

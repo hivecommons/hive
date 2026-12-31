@@ -484,18 +484,18 @@ Each story has a headline, a short summary, a line that says what this kind of w
 
 **How the numbers are worked out.**
 
-- An edition covers 24 hours and comes out once a day, at 06:00 in the hive's time zone unless you change it. A few minutes pass first, so the last merges are counted.
+- An edition covers 24 hours and comes out once a day, at 06:00 in the hive's time zone unless you change it. A few minutes pass first, so the last merges are counted. On the day the clocks change it covers 23 or 25 hours, so nothing is missed or told twice.
 - *Finished* counts pull requests merged in that time. *Being worked on* counts open pull requests that changed in that time. *Reported* counts issues opened in that time that are still open.
 - The figures come from the hive's own records, the same ones the Hive activity monitor uses. Nothing is written by an AI model yet: the hive groups the work by the kind, the project and the words the titles share, and every item is in exactly one story.
 - The page does not say that something got better, faster or worse. Nothing here measures that, and such a claim needs a source you can check.
 - A change that three or more projects got with the same title is told as one story.
 - The line under the date says how many items the edition was made from, when, and which hours it covers.
-- An edition is never changed after it is out. If the hive was off when one was due, it makes the missed days when it is back, up to 7. Those leave out what was still open, because that was not recorded, and say so.
+- An edition is never changed after it is out. If the newest file is damaged, the page opens the one before it, and the list of past editions says which day cannot be read. If the hive was off when one was due, it makes the missed days when it is back, up to 7. Those leave out what was still open, because that was not recorded, and say so.
 
 **Private projects.** A story from a project that is not known to be public is marked **🔒 private**. Such a story never mixes in public projects, and every edition records which projects it used. Hive News sends nothing anywhere: it is only shown here.
 
 **What it is good for.** Read it in the morning to see what changed while you were away, or go back to a day to see when something was finished.
 
-**When it appears.** From ACMM level 2, on the v6 line. Anyone who can open the dashboard can read it. It needs the hive's data volume, because editions are kept there under `/data/hive-news/`, one file per day.
+**When it appears.** From ACMM level 2, on the v6 line. Anyone who can open the dashboard can read it. It needs the hive's data volume, because editions are kept there under `/data/hive-news/`, one file per day. The hive does not remove old editions, so the folder grows by one file a day; delete the files of days you no longer need.
 
 **Settings that change it.** `dashboard.news.enabled`, `dashboard.news.publish_at` and `dashboard.news.window_h`. See [`dashboard`](../operator-reference/runtime-and-quota.md) in the operator reference.

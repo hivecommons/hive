@@ -77,7 +77,7 @@ From ADR-0003 (`src/docs/adr/0003-acmm-autonomy-levels.md`):
 The matrix in `src/pkg/dashboard/experience.go` (`experienceLevelSections`) defines which of the 28 dashboard sections are visible at each level × tier. Each level's beginner set contains the previous level's beginner set; intermediate and advanced add to that level's beginner set.
 
 **Example (L3):**
-- Beginner: overview, sessions, agents, FAQ, advisory, activity monitor, PR throughput, review queue
+- Beginner: overview, sessions, agents, FAQ, advisory, activity monitor, Hive News, PR throughput, review queue
 - Intermediate: + knowledge, inbox, calendar, search, contributors, meetings, repos, runs
 - Advanced: + token panel, ACMM eval, audit, debug, logs
 

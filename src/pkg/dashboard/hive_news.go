@@ -27,7 +27,7 @@ type hiveNewsResponse struct {
 	Enabled bool `json:"enabled"`
 	// NextAt is when the next edition is due.
 	NextAt time.Time `json:"next_at"`
-	// Edition is the newest edition; nil until the first is published.
+	// Edition is the newest edition that can be read; nil until the first is published.
 	Edition *hivenews.Edition `json:"edition"`
 	// Archive lists every edition, newest first.
 	Archive []hivenews.Summary `json:"archive"`
@@ -57,11 +57,8 @@ func registerHiveNewsRoutes(s *Server) {
 				return
 			}
 			resp.Archive = archive
-			for _, line := range archive {
-				if e, err := store.Get(line.Date); err == nil {
-					resp.Edition = &e
-					break
-				}
+			if e, ok := store.Newest(archive); ok {
+				resp.Edition = &e
 			}
 		}
 		w.Header().Set("Cache-Control", "no-store")

@@ -406,6 +406,80 @@ func TestPublisherPublishesWhenDueOnce(t *testing.T) {
 	}
 }
 
+// Every moment belongs to exactly one daily edition, also when the clock goes
+// back (a day of 25 hours) or forward (23 hours), and when the publishing
+// time is one the clock skips.
+func TestWindowsFollowEachOtherAcrossClockChanges(t *testing.T) {
+	zone, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skipf("no time zone data: %v", err)
+	}
+	for _, at := range []time.Duration{6 * time.Hour, 2*time.Hour + 30*time.Minute} {
+		for _, change := range []struct {
+			now   time.Time
+			hours float64
+		}{
+			{time.Date(2026, 11, 3, 12, 0, 0, 0, zone), 25},
+			{time.Date(2026, 3, 10, 12, 0, 0, 0, zone), 23},
+		} {
+			now, ready := change.now, true
+			set := Settings{Enabled: true, PublishAt: at, Window: 24 * time.Hour, Location: zone}
+			p, _ := publisher(t, &now, &set, &ready)
+			dates := p.PublishDue(context.Background())
+			if len(dates) != catchUpDays+1 {
+				t.Fatalf("published %v", dates)
+			}
+			// A run on an ordinary day has to agree with the one above.
+			next := now.AddDate(0, 0, 1)
+			now = next
+			dates = append(p.PublishDue(context.Background()), dates...)
+			seen := false
+			for i := range len(dates) - 1 {
+				later, _ := p.Store.Get(dates[i])
+				earlier, _ := p.Store.Get(dates[i+1])
+				if !later.Start.Equal(earlier.End) {
+					t.Errorf("publish at %v: %s begins %v, but %s ended %v", at, later.Date, later.Start, earlier.Date, earlier.End)
+				}
+				seen = seen || later.End.Sub(later.Start).Hours() == change.hours
+			}
+			if at == 6*time.Hour && !seen {
+				t.Errorf("no edition of %v hours in %v", change.hours, dates)
+			}
+		}
+	}
+	// A window that is not whole days keeps its length.
+	set := Settings{PublishAt: 6 * time.Hour, Window: 36 * time.Hour, Location: zone}
+	last := time.Date(2026, 11, 1, 6, 0, 0, 0, zone)
+	if got := last.Sub(windowStart(last, set)); got != set.Window {
+		t.Errorf("a 36 hour window is %v long", got)
+	}
+}
+
+func TestStoreNewestSkipsADamagedEdition(t *testing.T) {
+	s := NewStore(t.TempDir())
+	if _, ok := s.Newest(nil); ok {
+		t.Fatal("an empty store has a newest edition")
+	}
+	e := Build(sample())
+	if err := s.Publish(e); err != nil {
+		t.Fatal(err)
+	}
+	damaged, err := s.path("2026-12-31")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(damaged, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := s.Archive()
+	if err != nil || len(archive) != 2 {
+		t.Fatalf("archive = %+v, %v", archive, err)
+	}
+	if got, ok := s.Newest(archive); !ok || got.Date != e.Date {
+		t.Fatalf("newest = %q, %v, want %q", got.Date, ok, e.Date)
+	}
+}
+
 func TestPublisherOffPublishesNothing(t *testing.T) {
 	now, ready := end.Add(time.Hour), true
 	set := Settings{PublishAt: 6 * time.Hour, Window: 24 * time.Hour, Location: time.UTC}

@@ -219,6 +219,9 @@ global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { e
   assert.equal(draws, 3);
 
   hiveNewsShow(null);
+  const before = draws;
+  hiveNewsShow(null);
+  assert.equal(draws, before, 'before the first edition a refresh draws nothing either');
   assert.ok(host.innerHTML.includes('There is no edition yet'));
   global.fetch = async () => ({ ok: true, json: async () => ({ enabled: false, archive: [] }) });
   await hiveNewsLoad();

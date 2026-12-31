@@ -9,7 +9,7 @@
     const HIVE_NEWS_THEME_STORIES = 6;
     const HIVE_NEWS_STATES = Object.freeze({ merged: 'finished', open: 'being worked on', reported: 'reported' });
     // shown is the date on the page; follow is true while it is the newest.
-    var _hiveNews = { archive: [], shown: '', follow: true, seq: 0, nextAt: '' };
+    var _hiveNews = { archive: [], shown: '', follow: true, seq: 0, nextAt: '', html: '' };
     // The stylesheet is a served file of its own, like the Flow panel's
     // (#28792): the 1 MiB initial-HTML budget (#23619) has no room for a
     // section's CSS inline, so the sheet is added when the news first loads.
@@ -147,17 +147,24 @@
 
     function hiveNewsNote(text, role) { return '<p class="news-note" role="' + (role || 'status') + '">' + esc(text) + '</p>'; }
 
+    // Text that is already on the page is not drawn again.
+    function hiveNewsPut(host, html) {
+      if (html === _hiveNews.html) return;
+      _hiveNews.html = html;
+      host.innerHTML = html;
+    }
+
     function hiveNewsShow(e) {
       const host = document.getElementById('hive-news');
       if (!host) return;
       refreshSectionCardShell('hive-news-section');
       if (!e) {
         _hiveNews.shown = '';
-        host.innerHTML = hiveNewsNote('There is no edition yet. The first one comes out ' + (_hiveNews.nextAt ? 'at ' + formatDashboardDateTime(_hiveNews.nextAt) + ' or a few minutes after the hive has read your projects' : 'soon') + '.');
+        hiveNewsPut(host, hiveNewsNote('There is no edition yet. The first one comes out ' + (_hiveNews.nextAt ? 'at ' + formatDashboardDateTime(_hiveNews.nextAt) + ' or a few minutes after the hive has read your projects' : 'soon') + '.'));
         return;
       }
       _hiveNews.shown = e.date;
-      host.innerHTML = hiveNewsHTML(e, _hiveNews.archive);
+      hiveNewsPut(host, hiveNewsHTML(e, _hiveNews.archive));
       setSectionSummary('hive-news-section', hiveNewsDate(e.date, { month: 'short', day: 'numeric' }) + ' · ' + e.headline);
     }
 
@@ -182,7 +189,7 @@
       let body;
       try { body = await hiveNewsFetch('/api/news'); } catch (err) {
         const host = document.getElementById('hive-news');
-        if (host && !_hiveNews.shown) host.innerHTML = hiveNewsNote('Hive News could not be opened. The page tries again in a few minutes.', 'alert');
+        if (host && !_hiveNews.shown) hiveNewsPut(host, hiveNewsNote('Hive News could not be opened. The page tries again in a few minutes.', 'alert'));
         return;
       }
       hiveNewsSetEnabled(body.enabled !== false);

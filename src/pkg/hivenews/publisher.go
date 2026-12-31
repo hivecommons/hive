@@ -18,6 +18,7 @@ const (
 	// lateAfter is how long after its hour an edition can still say what is
 	// open "now" and mean its own day.
 	lateAfter = 12 * time.Hour
+	day       = 24 * time.Hour
 )
 
 // Settings are the owner's choices, read before every edition.
@@ -69,19 +70,34 @@ func lastDue(now time.Time, s Settings) time.Time {
 	if loc == nil {
 		loc = time.UTC
 	}
-	n := now.In(loc)
-	minutes := int(s.PublishAt / time.Minute)
-	due := time.Date(n.Year(), n.Month(), n.Day(), 0, minutes, 0, 0, loc)
+	today := now.In(loc)
+	due := dueOn(today, 0, s)
 	if due.After(now) {
-		due = time.Date(n.Year(), n.Month(), n.Day()-1, 0, minutes, 0, 0, loc)
+		due = dueOn(today, -1, s)
 	}
 	return due
 }
 
+// dueOn is the time an edition is due, days after the date of t, in t's zone. It goes by the calendar, so every caller gets the same instant
+// for the same day, also around a clock change.
+func dueOn(t time.Time, days int, s Settings) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day()+days, 0, int(s.PublishAt/time.Minute), 0, 0, t.Location())
+}
+
+// windowStart is where the edition that is due at end begins. A window of
+// whole days begins when the edition that many days earlier was due, so the
+// editions follow each other without a gap or an overlap on the days the
+// clock changes, which have 23 or 25 hours.
+func windowStart(end time.Time, s Settings) time.Time {
+	if s.Window%day == 0 {
+		return dueOn(end, -int(s.Window/day), s)
+	}
+	return end.Add(-s.Window)
+}
+
 // NextDue is when the next edition is due after now.
 func NextDue(now time.Time, s Settings) time.Time {
-	d := lastDue(now, s)
-	return time.Date(d.Year(), d.Month(), d.Day()+1, d.Hour(), d.Minute(), 0, 0, d.Location())
+	return dueOn(lastDue(now, s), 1, s)
 }
 
 // PublishDue publishes the newest due edition and the days missed before
@@ -101,12 +117,12 @@ func (p *Publisher) PublishDue(ctx context.Context) []string {
 		if ctx.Err() != nil {
 			break
 		}
-		end := time.Date(due.Year(), due.Month(), due.Day()-back, due.Hour(), due.Minute(), 0, 0, due.Location())
+		end := dueOn(due, -back, set)
 		date := end.Format(DateLayout)
 		if p.Store.Has(date) {
 			continue
 		}
-		start := end.Add(-set.Window)
+		start := windowStart(end, set)
 		late := now.Sub(end) > lateAfter
 		c, ok := p.Collect(ctx, start, end, !late)
 		if !ok {

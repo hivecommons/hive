@@ -39169,7 +39169,7 @@
           "System"
         ],
         "summary": "Newest Hive News edition and the archive",
-        "description": "The newest daily edition, the list of every stored edition (newest first) and when the next one is due. edition is null until the first is published. enabled is false when dashboard.news.enabled is false. Reads stored files only; no request reaches a code host.",
+        "description": "The newest daily edition that can be read, the list of every stored edition (newest first) and when the next one is due. edition is null until the first is published. enabled is false when dashboard.news.enabled is false. Reads stored files only; no request reaches a code host.",
         "responses": {
           "200": {
             "description": "OK",
