@@ -88,10 +88,14 @@ type FlowStage struct {
 	Time   *FlowTime   `json:"time,omitempty"`
 	Usual  *FlowTime   `json:"usual,omitempty"`
 	Oldest *FlowOldest `json:"oldest,omitempty"`
-	// HalfSince: half of the items have stood there since then or longer.
-	HalfSince time.Time `json:"half_since,omitzero"`
-	Slow      bool      `json:"slow,omitempty"`
-	Old       bool      `json:"old,omitempty"`
+	// HalfSince is the median start among items with a known start here.
+	HalfSince     time.Time     `json:"half_since,omitzero"`
+	StandingCount int           `json:"standing_count,omitempty"`
+	UsualStanding *FlowUsualNow `json:"usual_standing,omitempty"`
+	// Age counts from opening, independently of time spent at this stop.
+	Age  *FlowAge `json:"age,omitempty"`
+	Slow bool     `json:"slow,omitempty"`
+	Old  bool     `json:"old,omitempty"`
 	// OldItems is how many items there are old, without the ones "Not moving"
 	// reports. oldestOld is the oldest of them, for the sentence.
 	OldItems  int `json:"old_items,omitempty"`
@@ -110,9 +114,11 @@ type FlowStage struct {
 type FlowStagesView struct {
 	Stages []FlowStage `json:"stages"`
 	// Age is how old the items in work are.
-	Age    *FlowAge `json:"age,omitempty"`
-	Line   string   `json:"line"`
-	Source string   `json:"source"`
+	Age *FlowAge `json:"age,omitempty"`
+	// Excluded counts the open items outside Working.
+	Excluded int    `json:"excluded"`
+	Line     string `json:"line"`
+	Source   string `json:"source"`
 	// UsualFrom is when "usual" can be said, zero once it is.
 	UsualFrom time.Time `json:"usual_from,omitzero"`
 }
@@ -120,10 +126,34 @@ type FlowStagesView struct {
 // FlowAge says since when the items in work are open: the oldest, and half of
 // them. A change counts from when its issue was opened.
 type FlowAge struct {
-	Item       string    `json:"item"`
-	Opened     time.Time `json:"opened"`
-	HalfOpened time.Time `json:"half_opened"`
-	Count      int       `json:"count"`
+	Item       string        `json:"item"`
+	Opened     time.Time     `json:"opened"`
+	HalfOpened time.Time     `json:"half_opened"`
+	Count      int           `json:"count"`
+	Usual      *FlowUsualNow `json:"usual,omitempty"`
+}
+
+type flowAgeSamples struct {
+	oldest *FlowAge
+	ages   []time.Duration
+}
+
+func (s *flowAgeSamples) add(it FlowItem, now time.Time) {
+	if !it.Working || it.Opened.IsZero() || it.Opened.After(now) {
+		return
+	}
+	s.ages = append(s.ages, now.Sub(it.Opened))
+	if s.oldest == nil || it.Opened.Before(s.oldest.Opened) {
+		s.oldest = &FlowAge{Item: flowItemName(it.Key), Opened: it.Opened}
+	}
+}
+
+func (s *flowAgeSamples) median(now time.Time) *FlowAge {
+	if s.oldest != nil {
+		s.oldest.Count = len(s.ages)
+		s.oldest.HalfOpened = now.Add(-flowMedian(s.ages)).Truncate(time.Minute)
+	}
+	return s.oldest
 }
 
 type flowStopStay struct {
@@ -221,8 +251,10 @@ func ViewFlowStages(f FlowFilter, stops []FlowStop, items []FlowItem, standing m
 		last[s.key] = i
 	}
 	stood := make([][]time.Duration, len(stops))
+	knownStarts := make([][]time.Duration, len(stops))
 	hourAgo, came := now.Add(-time.Hour), make([]int, len(stops))
-	var open []time.Duration
+	var open flowAgeSamples
+	atStop := make([]flowAgeSamples, len(stops))
 	for i, stop := range stops {
 		v.Stages[i].Label = stop.Label
 		if i < len(usual) {
@@ -233,12 +265,10 @@ func ViewFlowStages(f FlowFilter, stops []FlowStop, items []FlowItem, standing m
 		if !f.Match(it.Tags) {
 			continue
 		}
-		if it.Working && !it.Opened.IsZero() {
-			open = append(open, now.Sub(it.Opened))
-			if v.Age == nil || it.Opened.Before(v.Age.Opened) {
-				v.Age = &FlowAge{Item: flowItemName(it.Key), Opened: it.Opened}
-			}
+		if !it.Working {
+			v.Excluded++
 		}
+		open.add(it, now)
 		i := flowStopOf(stops, it.Stage, it.Column)
 		if i < 0 {
 			continue
@@ -257,6 +287,7 @@ func ViewFlowStages(f FlowFilter, stops []FlowStop, items []FlowItem, standing m
 			continue
 		}
 		st.Count++
+		atStop[i].add(it, now)
 		if !ok || at.Since.IsZero() {
 			continue
 		}
@@ -264,12 +295,16 @@ func ViewFlowStages(f FlowFilter, stops []FlowStop, items []FlowItem, standing m
 		if joined {
 			since = since.Add(-stays[n].time)
 		}
-		stood[i] = append(stood[i], now.Sub(since))
+		age := now.Sub(since)
+		stood[i] = append(stood[i], age)
+		if at.Known {
+			knownStarts[i] = append(knownStarts[i], age)
+		}
 		this := &FlowOldest{Item: flowItemName(it.Key), Since: since, AtLeast: !at.Known, Opened: it.Opened}
 		if st.Oldest == nil || since.Before(st.Oldest.Since) {
 			st.Oldest = this
 		}
-		if age := now.Sub(since); !it.Reported && st.Usual != nil && age >= rules.OldMin && age.Minutes() > float64(rules.OldTimes)*st.Usual.Minutes {
+		if !it.Reported && st.Usual != nil && age >= rules.OldMin && age.Minutes() > float64(rules.OldTimes)*st.Usual.Minutes {
 			st.OldItems++
 			st.Old = true
 			if st.oldestOld == nil || since.Before(st.oldestOld.Since) {
@@ -277,9 +312,7 @@ func ViewFlowStages(f FlowFilter, stops []FlowStop, items []FlowItem, standing m
 			}
 		}
 	}
-	if v.Age != nil {
-		v.Age.Count, v.Age.HalfOpened = len(open), now.Add(-flowMedian(open)).Truncate(time.Minute)
-	}
+	v.Age = open.median(now)
 	if flowHourSeen(lines, now) {
 		left := make([]int, len(stops))
 		for _, s := range stays {
@@ -297,8 +330,10 @@ func ViewFlowStages(f FlowFilter, stops []FlowStop, items []FlowItem, standing m
 	times := flowTimes(stays, len(stops), now.Add(-flowTimeWindow), now)
 	for i := range v.Stages {
 		st := &v.Stages[i]
-		if len(stood[i]) > 0 {
-			st.HalfSince = now.Add(-flowMedian(slices.Clone(stood[i]))).Truncate(time.Minute)
+		st.Age = atStop[i].median(now)
+		if len(knownStarts[i]) > 0 {
+			st.StandingCount = len(knownStarts[i])
+			st.HalfSince = now.Add(-flowMedian(knownStarts[i])).Truncate(time.Minute)
 		}
 		if g, ok := given[st.Label]; ok {
 			st.Time = &g

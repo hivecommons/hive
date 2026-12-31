@@ -1,0 +1,15 @@
+fields +2
+methods +2
+root-files +2
+The producer rotation flag (#28769) needs the Server state its evidence lives
+in: repoVisitStore/repoVisitOnce (the visit ledger, loaded on first use, the
+same pair roleTurnStore/roleTurnOnce already are) and the two methods that
+reach it, repoVisits() and noteProducerVisits (the recording hook a
+producer-class role's turn report calls). The two root files follow existing
+precedents rather than a subpackage move: repo_visits.go is the visit ledger
+and the rotation arithmetic, a sibling of the role turn ledger's file in the
+package root (roleTurnStore cannot leave the package for a subpackage
+either); role_turn_report.go is handleContributeRoleTurn and its wire types,
+split out of role_cadence.go (now 790 lines, back under the 800-line ratchet
+limit and off its baseline) the same way role_turn_detail.go was — the
+handler is the report boundary the visit recording hooks into.

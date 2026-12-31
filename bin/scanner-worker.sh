@@ -1666,7 +1666,8 @@ Hard rules:
   DCO-safe (git commit -s), following the target repository's own AGENTS.md /
   CLAUDE.md, PR title and base-branch rules.
 - Sign off only as the committer (git commit -s does that); never add a
-  Signed-off-by line for a model or a tool.
+  Signed-off-by line for a model, a tool or another person (including a
+  third-party DCO remediation), and never state an approval you cannot cite.
 - Never merge, never approve, never close the issue yourself, and never push to
   a branch this hive did not author. The hive records the result on the forge.
 - When Source is rework_author_owned, the item is a pull request in rework

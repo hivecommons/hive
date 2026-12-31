@@ -37,8 +37,7 @@ const (
 // isolationFork copies hive-default the way the dashboard's Duplicate does:
 // a new name, version and provenance, and a lineage block naming the copy's
 // source (#28760). The tool strings mirror the dashboard's duplicate route
-// (api_workflows_lineage.go); hive-default carries no block of its own yet
-// (#28654), so there is nothing to inherit beyond the fork itself.
+// (api_workflows_lineage.go); the rest of the block is hive-default's own.
 func isolationFork(t *testing.T, st *wfstore.Store, name string) *workflowmodel.Model {
 	t.Helper()
 	m, _, err := st.Get(hivedefault.Name, hivedefault.Version)

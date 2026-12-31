@@ -78,6 +78,72 @@ func TestUsualNeedsItsDays(t *testing.T) {
 	}
 }
 
+func TestUsualAgeUsesHourlyMediansOfMatchingWork(t *testing.T) {
+	tags := FlowTags{Repo: "acme/console", Workflow: "default", EndUser: true, Author: FlowAuthorHive}
+	f := FlowFilter{Repo: "acme/console", Workflow: "default", For: FlowForEndUser, Author: FlowAuthorHive}
+	var lines []FlowLine
+	for day := 7; day >= 0; day-- {
+		if day == 1 {
+			continue // the missing day contributes neither age nor zero
+		}
+		h := usualAt.AddDate(0, 0, -day)
+		// 20:00 has three matching items, split across stages. Their median
+		// is 20 minutes, not the mean of two group medians. 21:00 has one.
+		read := func(at time.Time, stage string, ages ...int64) FlowLine {
+			return FlowLine{At: at, Kind: FlowLineRead, FlowTags: tags, Stage: stage, Working: true, Count: len(ages), Ages: &flowReadAges{Opened: ages}}
+		}
+		progress := read(h, "PR in progress", 2400)
+		progress.Ages.Standing = []flowStandingAge{{Seconds: 600, Previous: &flowPrior{Stage: "Claimed", Seconds: 300}}}
+		other := read(h, "CI", 9000)
+		other.Author = FlowAuthorContributor
+		lines = append(lines,
+			read(h.Add(-time.Hour), "Claimed", 600, 1200),
+			read(h.Add(-time.Hour), "Review", 6000),
+			progress, other,
+			FlowLine{At: h, Kind: FlowLineRead, FlowTags: tags, Stage: "CI", Count: 1},
+			FlowLine{At: h.Add(time.Hour), Kind: FlowLineRead, FlowTags: tags, Stage: "CI", Working: true, Count: 1}, // old record
+		)
+	}
+	u := UsualFlow(f, stageStops, lines, nil, 7, usualAt)
+	if got := u.Age.Current(usualAt); got.Value == nil || *got.Value != 30 || got.Hours != 12 || got.Days != 6 || got.Series != nil {
+		t.Errorf("work: %+v, want 30 minutes over 12 readings", got)
+	}
+	if got := u.StopAges[0].Current(usualAt); got.Value == nil || *got.Value != 27.5 {
+		t.Errorf("opened: %+v, want the average of 15 and 40 minutes", got)
+	}
+	if got := u.Standing[0].Current(usualAt); got.Value == nil || *got.Value != 15 || got.Hours != 6 {
+		t.Errorf("standing: %+v, want 10 minutes plus 5 at the same stop", got)
+	}
+	if got := u.StopAges[1].Current(usualAt); got.Value != nil {
+		t.Errorf("CI: %+v, want no samples for this choice", got)
+	}
+	if got := UsualFlow(FlowFilter{Repo: "acme/other"}, stageStops, lines, nil, 7, usualAt).Age.Current(usualAt); got.Value != nil {
+		t.Errorf("another repository: %+v", got)
+	}
+	if got := UsualFlow(f, stageStops, lines[6:], nil, 7, usualAt).Age.Current(usualAt); got.Value != nil || got.From.IsZero() {
+		t.Errorf("six days: %+v, want no usual yet", got)
+	}
+	if got := UsualFlow(f, stageStops, lines[:len(lines)-6], nil, 7, usualAt).Age.Current(usualAt); got.Value != nil {
+		t.Errorf("only six recorded days despite the elapsed week: %+v", got)
+	}
+}
+
+func TestUsualAgeEmptyAndZero(t *testing.T) {
+	lines := board(7, func(int) int { return 1 }, nil)
+	if got := UsualFlow(FlowFilter{}, stageStops, lines, nil, 7, usualAt).Age.Current(usualAt); got.Value != nil {
+		t.Errorf("count-only record: %+v", got)
+	}
+	for i := range lines {
+		lines[i].Ages = &flowReadAges{Opened: []int64{0}}
+		if usualAt.Sub(lines[i].At) < 24*time.Hour {
+			lines[i].Ages.Opened[0] = 3600
+		}
+	}
+	if got := UsualFlow(FlowFilter{}, stageStops, lines, nil, 7, usualAt).Age.Current(usualAt); got.Value == nil || *got.Value != 0 {
+		t.Errorf("zero age: %+v, want zero without the last day", got)
+	}
+}
+
 func TestUsualOfOpenedAndMerged(t *testing.T) {
 	var merged []FlowEvent
 	lines := board(30, func(int) int { return 1 }, nil)

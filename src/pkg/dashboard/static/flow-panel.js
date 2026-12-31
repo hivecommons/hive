@@ -496,21 +496,24 @@
   // Pure: a figure against what is usual at this time of day. The mark and the
   // words carry it, and it has no colour: above usual is not bad by itself.
   // '' while either is not known.
-  function usualWords(now, u) {
+  function usualWords(now, u, minutes) {
     var usual = u && u.value;
     if (!known(now) || !known(usual)) return '';
     var gap = now - usual, up = gap > 0, mark = up ? '\u25B2 ' : '\u25BC ';
     if (usual < 5) {
       var n = Math.round(Math.abs(gap));
-      return n ? mark + n + (up ? ' more' : ' fewer') + ' than usual' : '\u25AC about usual';
+      var unit = minutes ? (n === 1 ? ' minute' : ' minutes') : '';
+      return n ? mark + n + unit + (up ? ' more' : ' fewer') + ' than usual' : '\u25AC about usual';
     }
     return Math.abs(gap) <= usual / 10 ? '\u25AC about usual' : mark + Math.round(Math.abs(gap) / usual * 100) + '% ' + (up ? 'above' : 'below') + ' usual';
   }
-  function usualSource(u, now, at) {
+  function usualSource(u, now, at, minutes) {
     if (!u || !known(u.value)) return '';
     var hour = new Date(now);
-    hour.setMinutes(0, 0, 0);
-    return 'Usual: ' + r1(u.value) + ', the average for ' + clock(+hour - 36e5) + ' to ' + clock(+hour + 72e5) + ' over the last 30 days, ' + u.days + ' days of data, from ' + u.record + '. Worked out ' + when(at) + '.';
+    hour.setUTCMinutes(0, 0, 0);
+    var value = minutes ? r1(u.value) + ' min' : r1(u.value);
+    var average = minutes ? 'average of ' + u.hours + ' hourly medians' : 'the average';
+    return 'Usual: ' + value + ', ' + average + ' for ' + clock(+hour - 36e5) + ' to ' + clock(+hour + 72e5) + ' over the last 30 days, ' + u.days + ' days of data, from ' + u.record + '. Worked out ' + when(at) + '.';
   }
 
   // Pure: what Details says about usual, one line for each figure and one for
@@ -526,8 +529,27 @@
     if (none.length) lines.push('Not enough history yet to say what is usual for ' + none.join(', ') + '.' + (from ? ' It is known from ' + when(from) + '.' : ''));
     return lines;
   }
-  function ageWords(age, at) {
-    return !age ? '' : 'Of the ' + age.count + ' items in work the oldest, ' + age.item + ', is open ' + sinceWords(age.opened, at) + ', and half of them ' + sinceWords(age.half_opened, at) + ' or longer. Without what is on hold, blocked or waiting for a person. ' + sourceOf('From the activity monitor.', at);
+  // Both figures use the same working items. The server gives the median
+  // timestamp, so the comparison uses the board's time, never the browser's.
+  function ageComparison(label, since, count, usual, at, workedOut) {
+    if (!since || !count) return '';
+    // The median timestamp has minute precision. Compare on that same grid.
+    var minutes = Math.floor((new Date(at) - new Date(since)) / 60000);
+    if (!known(minutes) || minutes < 0) return '';
+    var words = usualWords(minutes, usual, true);
+    var line = label + ': ' + took(minutes) + ' for ' + count + (count === 1 ? ' item' : ' items');
+    if (words) return line + ', ' + words + '. ' + usualSource(usual, at, workedOut, true);
+    return line + '. Not enough history yet for this median.' + (usual && usual.from ? ' It is known from ' + when(usual.from) + '.' : '');
+  }
+  function ageWords(stages, at, workedOut) {
+    var age = stages.age;
+    if (!age) return '';
+    var excluded = stages.excluded;
+    var scope = 'Age of the ' + age.count + ' in work' + (excluded ? ', without ' + excluded + ' outside Working' : '') + '.';
+    if (excluded) scope += ' This leaves out items on hold, blocked, stuck or waiting for a person.';
+    var oldest = 'The oldest, ' + age.item + ', is open ' + sinceWords(age.opened, at) + '.';
+    var median = ageComparison('Median age since opening', age.half_opened, age.count, age.usual, at, workedOut);
+    return sourceOf(scope + ' ' + oldest + ' From the activity monitor. ' + median, at);
   }
 
   // Pure: minutes in words, as the server words them in its sentence.
@@ -558,12 +580,20 @@
       if (st.usual) { says.push('usual is ' + took(st.usual.minutes)); from.push('Usual: ' + timeSource(st.usual)); }
       if (o) {
         says.push('oldest ' + (o.at_least ? 'at least ' : '') + sinceWords(o.since, at));
-        from.push('Oldest there: ' + o.item + (o.opened ? ', opened ' + sinceWords(o.opened, at) + ' ago' : '') + '. Half of them have stood there ' + sinceWords(st.half_since, at) + ' or longer. From the hive\u2019s flow record.');
+        from.push('Oldest there: ' + o.item + (o.opened ? ', opened ' + sinceWords(o.opened, at) + ' ago' : '') + '. From the hive\u2019s flow record.');
+      }
+      var workedOut = a.usual && a.usual.at;
+      if (st.half_since) {
+        from.push(ageComparison('Median time here now', st.half_since, st.standing_count || st.count, st.usual_standing, at, workedOut));
+      }
+      if (st.age) {
+        from.push('Oldest since opening: ' + st.age.item + ', open ' + sinceWords(st.age.opened, at) + '.');
+        from.push(ageComparison('Median age since opening', st.age.half_opened, st.age.count, st.age.usual, at, workedOut));
       }
       var wait = st.runner_wait;
       if (wait) from.push('A job in ' + wait.repo + ' waits ' + took(wait.minutes) + ' for a runner, the median of ' + wait.jobs + (wait.jobs === 1 ? ' job' : ' jobs') + spanSource(wait.window_hours) + ', from ' + wait.record + '.');
       if (st.count && !st.time) says.push('time not known yet');
-      return { label: st.label, count: st.count, words: says.join(' \u00b7 '), mark: [st.slow ? '\u25CE slowest' : '', !st.old ? '' : st.old_items > 1 ? '\u25A0 ' + st.old_items + ' are old' : '\u25A0 one is old'].filter(Boolean).join(' \u00b7 '), slow: !!st.slow, old: !!st.old, source: from.join(' ') };
+      return { label: st.label, count: st.count, words: says.join(' \u00b7 '), mark: [st.slow ? '\u25CE slowest' : '', !st.old ? '' : st.old_items > 1 ? '\u25A0 ' + st.old_items + ' are old' : '\u25A0 one is old'].filter(Boolean).join(' \u00b7 '), slow: !!st.slow, old: !!st.old, source: sourceOf(from.join(' '), at) };
     });
     return {
       lead: s.line || 'No stage holds enough items to be called slow.', lines: lines,
@@ -1488,8 +1518,13 @@
       setText(el, usualWords(v.now[n], usual[n]));
       el.title = el.textContent ? usualSource(usual[n], at, usual.at) : '';
     });
-    card.querySelector('[data-flow="working"]').title = ageWords(stages.age, at);
-    v.details = v.details.concat(v.details.length && st.answer ? usualLines(v.now, st.answer.usual, at).concat(ageWords(stages.age, at) || []) : []);
+    var age = ageWords(stages, at, usual.at);
+    card.querySelector('[data-flow="open"]').title = age;
+    card.querySelector('[data-flow="working"]').title = age;
+    if (v.details.length && st.answer) {
+      v.details = v.details.concat(usualLines(v.now, st.answer.usual, at));
+      if (age) v.details.push(age);
+    }
     var gap = gapSvg(v.queue, LINE_W, LINE_H);
     Object.keys(v.lines).forEach(function (n) {
       var series = v.lines[n], short = v.short && series.length < 2, often = usualLine(n, series, v.short, (usual[n] || {}).series), key = short ? NO_HISTORY : series.join() + often.key;
@@ -1596,7 +1631,7 @@
     note(card);
   }
 
-  var api = { filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, trackSteps: trackSteps, dotSeconds: dotSeconds, usualWords: usualWords, usualLines: usualLines, usualLine: usualLine, stagesView: stagesView, dotsFor: dotsFor, notMoving: notMoving, startFixShows: startFixShows, baseRedDetails: baseRedDetails, targetsOf: targetsOf, reposView: reposView, figureWords: figureWords, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw };
+  var api = { filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, trackSteps: trackSteps, dotSeconds: dotSeconds, usualWords: usualWords, usualLines: usualLines, usualLine: usualLine, ageWords: ageWords, stagesView: stagesView, dotsFor: dotsFor, notMoving: notMoving, startFixShows: startFixShows, baseRedDetails: baseRedDetails, targetsOf: targetsOf, reposView: reposView, figureWords: figureWords, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.HiveFlowPanel = api;
 })(typeof window !== 'undefined' ? window : this);
