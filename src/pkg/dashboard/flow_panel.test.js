@@ -37,7 +37,9 @@ test('the top level is four numbers, one sentence and one switch, with no target
   const [state, turn] = top.split('<section');
   assert.ok((state.match(/<button/g) || []).length <= 1, 'at most one action beside the sentence');
   assert.equal((turn.match(/<button/g) || []).length, 2, 'Your turn: select all, approve');
-  assert.equal(count(/<(form|select|textarea)|type="(number|text|checkbox)"/g), 0, 'no setting');
+  assert.deepEqual([...top.matchAll(/<select data-flow-filter="([^"]*)"/g)].map(m => m[1]), ['repo', 'workflow', 'for', 'author'], 'the four choices of what to show');
+  assert.equal(count(/<select/g), 4, 'and no other');
+  assert.equal(count(/<(form|textarea)|type="(number|text|checkbox)"/g), 0, 'no setting');
   assert.doesNotMatch(top, /cadence|lane|acmm|governor|bucket|github|pull request/i);
   assert.match(panel.markup(), /<details class="flow-details"><summary>/, 'Details is closed');
 });
@@ -134,15 +136,15 @@ test('the card is made once, first in the section, and drawn from the last answe
     getElementById: id => id === 'flow-panel' ? card : counts };
   class IntersectionObserver { constructor(fn) { see = fn; } observe() {} disconnect() {} }
   const window = {};
-  const sync = new Function('document', 'window', 'IntersectionObserver', code + '\nreturn flowPanelSync;')(document, window, IntersectionObserver);
+  const sync = new Function('document', 'window', 'IntersectionObserver', 'prtRepo', 'setPRThroughputRepo', code + '\nreturn flowPanelSync;')(document, window, IntersectionObserver, 'acme/console', () => {});
   sync(null); sync({ flow: { n: 1 } }); sync({ flow: { n: 2 } });
-  assert.equal(card.style.minHeight, '20rem');
+  assert.equal(card.style.minHeight, '23rem');
   assert.equal(added.length, 0, 'nothing is fetched while the section is folded or off screen');
   see([{ isIntersecting: true }]);
   assert.deepEqual(added.map(el => el.href || el.src), ['/flow-panel.css', '/flow-panel.js']);
-  window.HiveFlowPanel = { update: (el, d) => drawn.push([el === card, d && d.flow.n]) };
+  window.HiveFlowPanel = { update: (el, d, section) => drawn.push([el === card, d && d.flow.n, section.repo]) };
   added[1].onload();
-  assert.deepEqual(drawn, [[true, 2]]);
+  assert.deepEqual(drawn, [[true, 2, 'acme/console']]);
 });
 
 // Test data, not a record: CI fills to 49 while merges slow down.
@@ -401,6 +403,44 @@ test('when what was really opened differs from the aim, the line says both', () 
     { repo: 'hivecommons/hive', share: 0.003, reason: 'Held back.', issues_opened_share: 0.3, inputs: [] },
   ], { state: 'off', message: 'Weighting is off. Producers visit every repository in turn.' }));
   assert.equal(off.lines[0].share, '0%');
+});
+
+// The card narrowed (hivecommons/hive#28911).
+const narrowed = over => ({ generated_at: '2026-12-31T15:20:00Z', view: Object.assign({
+  say: { about: 'filtered', line: 'CI holds the most: 4 of 6 items in work.', source: 'Rows the hive can move now, from the activity monitor: CI 4, Review 2.' },
+  open: 9, working: 6, produced: 2, merged: 0, began: '2026-12-30T03:00:00Z',
+  series: { produced: [null, 1, 2], open: [null, 8, 9], working: [null, 5, 6], merged: [null, 0, 0] },
+  queue: { change: 1, arriving: [null, 2, 1], leaving: [null, 1, 0], stages: [], hours: [] } }, over) });
+
+test('a filter is said in plain words', () => {
+  assert.equal(panel.filterWords({}), '');
+  assert.equal(panel.filterWords({ repo: 'acme/buzzsaw', for: 'end-user' }), 'buzzsaw, end users');
+  assert.equal(panel.filterWords({ workflow: 'default@1', author: 'hive' }), 'default@1, written by the hive');
+});
+
+test('a narrowed card has the hive\u2019s numbers for the filter and no target or advice', () => {
+  const v = panel.filtered(answer(), narrowed(), { repo: 'acme/buzzsaw' });
+  assert.deepEqual([v.produced, v.open, v.working, v.merged], ['2 per hour', '9 items', '6 in work', '0 per hour']);
+  assert.equal(v.mergedOutside, false, 'the target is for the whole hive');
+  assert.equal(v.say, 'CI holds the most: 4 of 6 items in work.');
+  assert.match(v.source, /activity monitor: CI 4, Review 2\. Read /);
+  assert.match(v.mergedSource, /^0 merged in the last hour for buzzsaw, from the hive.s record of merges\. Read /);
+  assert.deepEqual(v.lines.open, [8, 9], 'an hour that is not known is no point, and no 0');
+  assert.doesNotMatch(v.details.join(), /limit|target|producers|Not enough/);
+  assert.deepEqual(v.targets, panel.view(answer()).targets, 'the form keeps the hive\u2019s targets');
+});
+
+test('what is not known for a filter is said, and never filled with the whole hive\u2019s number', () => {
+  const whole = answer({ your_turn: [] });
+  const v = panel.filtered(whole, narrowed({ produced: null, merged: null, queue: { change: null } }), { author: 'hive' });
+  assert.deepEqual([v.produced, v.merged, v.net], ['\u2013 per hour', '\u2013 per hour', '']);
+  assert.match(v.details.join('\n'), /Not enough history yet for written by the hive\. The record that tells these apart began /);
+  assert.deepEqual(v.turn, [], 'Your turn is not narrowed');
+  for (const [failed, say] of [[false, /^Reading the numbers for buzzsaw/], [true, /could not be read/]]) {
+    const none = panel.filtered(whole, null, { repo: 'acme/buzzsaw' }, failed);
+    assert.deepEqual([none.produced, none.open, none.working, none.merged, none.queue, none.details], ['\u2013 per hour', '\u2013 items', '\u2013 in work', '\u2013 per hour', null, []]);
+    assert.match(none.say, say);
+  }
 });
 
 // The adjudicator's half of Details (hivecommons/hive#28825): the track

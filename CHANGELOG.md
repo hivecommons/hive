@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.497.0)
+
+### Added
+
+- The hive now keeps a 35-day record of how work flows, split by repository, workflow, end user and author, so the Flow panel can be filtered by them later. Nothing on the screen changes yet, and earlier days cannot be filled in ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+- Scheduled producers can favour the repositories with room, so one full repository no longer slows issue production in all the others. Turn it on with `governor.producer_repo_weighting.enabled` (off by default); `GET /api/producers/repo-weights` shows each repository's weight, the figures behind it and why, also while it is off ([#28991](https://github.com/hivecommons/hive/issues/28991)).
+
+### Changed
+
+- Settings > Extensions now hydrates from a small relay-peer list instead of the full contributor fleet snapshot, so opening the tab no longer downloads megabytes of work rows and policy to show a short list of connected contributors (#28841).
+
+### Fixed
+
+- Flow panel: "up 12 in the last hour" under Open says which two counts it compares and where they are from, and is left out while a scan of the repositories is not complete. What came in and left is drawn by the same clock hours as the stages, and Open keeps its plain line until there is enough history ([#28887](https://github.com/hivecommons/hive/issues/28887)).
+
 ## 2026-12-31 (v6.496.0)
 
 ### Added

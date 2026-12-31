@@ -84,17 +84,34 @@ It shows what `GET /api/producers/repo-weights` says ([#28991](https://github.co
 Every figure's source is in the line's hover and as text under it, so it is also there on a phone and with a keyboard: the measure, the time it covers, the sample size, the record it is from, and when it was worked out.
 A figure the endpoint gives no source for says "source not given"; the panel does not make one up.
 
-## The record behind the filters
+## Show only a part
 
-A record of how work flows is written for the filters to come ([#28911](https://github.com/hivecommons/hive/issues/28911)).
-It has one file per day in `flow-record/` in the data directory, kept for 35 days.
+One row of choices narrows the whole card: the four numbers, their lines, the sentence, and the chart in Details.
+
+| Choice | What it means |
+|---|---|
+| **Repo** | One repository. It is the same choice as the Repo of the Throughput section, so one changes the other |
+| **Workflow** | The workflow the repository used when the reading was made. Shown when the hive uses more than one |
+| **For** | *End users*: opened by a person Customers tags `end-user`, or a change that closes such an issue. *Internal*: everything else. Shown when the hive has work for end users |
+| **Author** | *Hive*: opened by the hive's own agents. An issue goes by the origin its labels name, because an agent may use a person's account. *Contributors*: everybody else, but not another bot such as Renovate, which is in neither |
+
+The choices narrow together, and the card says so: "Showing: buzzsaw, end users". **Show all** goes back.
+Your choice is kept for your account, so it is there on another device too.
+
+- **What is not known is said.** The hive can split the past only from the day its record began. Until then a number is a dash and its line says "Not enough history yet". The number of the whole hive never stands in for it. The merges and new issues of a repository are known from before.
+- **Targets and advice are for the whole hive**, so a narrowed card shows none. Its sentence says which stage holds the most.
+- **Your turn is never narrowed**, so no decision hides behind a choice.
+- A repository or workflow the hive has no longer is left out, and the card says so.
+
+The numbers come from `GET /api/stage-tracker/flow`, which takes `repo`, `workflow`, `for` and `author`.
+
+### The record behind it
+
+The hive writes one file per day in `flow-record/` in its data directory, and keeps it for 35 days.
 It says how many items stood at each stage each hour, when an item came and left, and how long it stood at a stage.
-Each line names the repository, its workflow, whether it is for an end user, and whether the hive or a contributor wrote it.
+A line names the repository, its workflow, whether it is for an end user, and whether the hive or a contributor wrote it, when the hive can tell.
 It holds no names of people.
 What happened while the hive did not look is not in it.
-An item came in when it was not on the board before, and left when it is gone, so the two sides add up to the change in the open count.
-An item that comes and goes between two readings is not counted.
-An hour nobody recorded stays empty, and until there are two hours in a row it says "Not enough history yet". Nothing is filled in afterwards.
 
 ## Details
 
