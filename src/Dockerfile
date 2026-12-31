@@ -1201,7 +1201,7 @@ RUN WHEEL="/tmp/specify-dl/specify_cli-${SPECIFY_CLI_VERSION}-py3-none-any.whl" 
 # No fallback to the superseded @kubestellar/pluk scope: it stopped at 0.8.6,
 # and a pin it lacks must fail the build rather than silently install a stale
 # release from the old package (#27031). cli-pin-bump.sh keeps the pin current.
-ARG PLUK_VERSION=0.14.0
+ARG PLUK_VERSION=0.15.0
 RUN npm install -g --ignore-scripts --no-fund --no-audit "@hivecommons/pluk@${PLUK_VERSION}" && npm cache clean --force
 # Hive-shipped pluk pattern sets for backends the pinned pluk lacks; pluk is
 # pointed at this dir with --patterns-dir (see plukPatternsDirFor).

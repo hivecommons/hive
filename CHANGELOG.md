@@ -11,6 +11,40 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.504.0)
+
+### Added
+
+- Hive News gains a search box over every stored edition: one query reaches the whole archive, a story matches when every word appears somewhere in it (headline, summary, why-it-matters, item title, project or number; `42` and `#42` both find item 42), results are newest edition first and each opens the story inside its edition; an edition whose file cannot be read is skipped, not searched ([#28899](https://github.com/hivecommons/hive/issues/28899)). The box is above both the Newspaper and the Feed.
+- The Flow panel has a thin track of dots under its four figures and, in Details, a Stages of Working list that rings the stage holding the most items. The dots stand still until stage times are measured, and a card narrowed to one part draws its dots from that part's own rates and shows no stages list ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+
+### Changed
+
+- The Settings → Labels tab's tooltips and help text are rewritten in short plain sentences, with each product term (governor, kick, bead, relay, clanker, sweep, lane, soak, dwell, hub) explained in a few words the first time the tab uses it, so a reader who has never used Hive can follow what each setting does (#28843). The offline-adoption help line now states the real 15m defaults for both adoption waits, correcting the stale 30m/2h figures it carried before.
+
+### Fixed
+
+- A producer worker's repository list now comes from the hive itself (`GET /api/contribute/role-repos` serves every managed repository of the role, minus those a pause holds back entirely, with each restricted repository named alongside its setting — a pull-request or auto-merge restriction keeps the repository covered, since `open_prs: off` still allows the analyse-comment-file-issues work a producer turn is for) instead of a hand-kept worker-side `HIVE_PRODUCER_REPOS`, which is now only the fallback for an unreachable hive and is reported in the turn's log when used; a turn with no list from either side is released as a named failure rather than running across none — so a managed repository can no longer silently miss every producer pass ([#28769](https://github.com/hivecommons/hive/issues/28769)).
+- The left menu shows the same entries in every browser you sign in with. The view level (Beginner, Intermediate, Advanced) is now kept with your account on the hive instead of only in the browser, and a choice you already made in a browser is taken over. The first line of the menu names the view and says how many sections it hides, with a "Show all" button, and Settings, Appearance has the same choice as "Menu view". Entries keep one left edge with or without an arrow. When a request the menu needs fails, entries no longer go away until a reload: the menu says that a part could not be loaded and tries again ([#28959](https://github.com/hivecommons/hive/issues/28959)).
+
+### Security
+
+- The weekly image CVE scan now also gates the published `hive-mx` and `hive-relays` images (both verified clean with trivy 0.77.0 against their `v6-latest` tags), extending the `hive-hub` coverage; the Node-based images (`hive`, `hive-contributor`, `hive-fakehub`) stay out until npm ships a tar-8 dependency tree and their remaining fixable debt is cleared (#28731).
+
+## 2026-12-31 (v6.503.0)
+
+### Added
+
+- **Hive News has a second view, the Feed.** A switch at the top of the section changes between the newspaper and one long list of cards, newest first, across all days, that loads more as you scroll and already shows what was finished or reported since the last edition. New cards wait behind an "N new" bar until you click it, so the list never jumps ([#28914](https://github.com/hivecommons/hive/issues/28914)).
+
+### Fixed
+
+- A failing AI credit check — or a squash sign-off check failing on a credit line in the pull request's own commits — is no longer taken for a shared CI failure or marked red on the base branch, so the pull request stays with whoever may rewrite its commits, its kick row names that person, and a `[shared-ci]` issue calls the base branch red only when a run there was read ([#29016](https://github.com/hivecommons/hive/issues/29016)).
+
+### Security
+
+- The gosec HIGH gate now judges every pull request with scan inputs produced by trusted code only: the gosec job runs the base branch's copies of the toolchain guards and the gosec scope selection, extracted from the commit pinned right after checkout, and an inline copy of the module download step in the workflow file, instead of the pull request's own scripts and composite action, and the gate's self-test moved to its own job that merge admission requires, so a pull request can no longer narrow its own scan or poison the environment the gosec binary is installed and run in; the trusted changelog-fragment guard likewise runs with a PATH collected before any pull-request code executed, so its internal git, grep and sed can no longer be impostors ([#29013](https://github.com/hivecommons/hive/issues/29013)).
+
 ## 2026-12-31 (v6.502.0)
 
 ### Added
