@@ -887,6 +887,11 @@ type selectPassState struct {
 	// skippedForkArchived counts hand-outs rolled back because the
 	// contributor's fork of the repository is archived (#28935).
 	skippedForkArchived int
+	// archivedForks maps each repository rolled back for an archived fork to
+	// that fork, so the retry-cap answer names every one (#28935).
+	archivedForks map[string]string
+	// archivedForkItems counts the issues those rollbacks withheld.
+	archivedForkItems int
 }
 
 // selectTaskPass is one selection scan. It returns nil when it dropped a
@@ -2674,18 +2679,28 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	if !canPush && chosen.forge != config.ForgeForgejo {
 		if fork, archived := h.contributorForkArchived(context.Background(), chosen.repoFull, ownUsername); archived {
 			h.rollbackAssignment(c, taskID)
+			// The selection lock was released before this forge read, and
+			// rotationRelayUngrant's contract is to be called with it held.
+			h.selectMu.Lock()
 			h.rotationRelayUngrant(c)
+			h.selectMu.Unlock()
 			h.logger.Warn("[contribute-ws] contributor's fork is archived — not offering its repository to them",
 				"username", ownUsername, "repo", chosen.repoFull, "fork", fork, "issue", chosen.number)
 			h.recordDecision(decisionUsername(c), decisionRefused, taskID, chosen.repoFull, chosen.number,
 				"the fork "+fork+" is archived, so a push to it would be refused; to fix it, "+forkArchivedFix(false))
 			pass.skippedForkArchived++
+			pass.archivedForkItems++
+			if pass.archivedForks == nil {
+				pass.archivedForks = map[string]string{}
+			}
+			pass.archivedForks[chosen.repoFull] = fork
 			if pass.skippedForkArchived <= maxForkArchivedRetries {
 				pass.retry = true
 				return nil
 			}
 			msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
-			msg.Message = forkArchivedIdleMessage(map[string]string{chosen.repoFull: fork})
+			msg.Message = forkArchivedIdleMessage(pass.archivedForks)
+			msg.Filtered = map[string]int{filterForkArchived: pass.archivedForkItems}
 			return msg
 		}
 	}

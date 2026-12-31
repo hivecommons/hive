@@ -355,6 +355,14 @@ func (h *ContributeWSHub) assignStandbyTask(c *ContributorConnection, item Ready
 		return nil, fmt.Errorf("standby token mint failed: %w", err)
 	}
 	canPush := h.contributorCanPush(item.Repo, c.profile.GitHubUsername)
+	// hivecommons/hive#28935: a contributor who pushes to a fork must not be
+	// dispatched against an archived one; every push would be refused.
+	if !canPush {
+		if fork, archived := h.contributorForkArchived(context.Background(), item.Repo, c.profile.GitHubUsername); archived {
+			h.rollbackAssignment(c, taskID)
+			return nil, fmt.Errorf("standby dispatch refused: fork %s of %s is archived; %s", fork, item.Repo, forkArchivedFix(false))
+		}
+	}
 	hints := h.taskPromptRepoHints(item.Repo)
 	hints.UnparkDecision = item.UnparkDecision
 	hints.RemainderAsk = item.RemainderAsk
