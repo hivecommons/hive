@@ -269,9 +269,11 @@ func TestFlowChangeLogKeptWithTheHistory(t *testing.T) {
 	if got = newFlowHistory(path).ChangesBetween(time.Time{}, flowHourNow); len(got) != 2 || got[1].What != "scanner" {
 		t.Fatalf("after a restart changes = %+v, want the same two", got)
 	}
-	// Kept for as long as the flow history.
-	h.NoteChange(autobalance.FlowChange{What: "reviewer", From: "2h", To: "1h", By: autobalance.FlowChangeByDrain}, flowHourNow.Add(flowHistoryRetention+time.Hour))
-	if got = h.ChangesBetween(time.Time{}, flowHourNow.Add(flowHistoryRetention+time.Hour)); len(got) != 1 || got[0].What != "reviewer" {
+	// Kept for as long as the flow history. The window is [from, to), so the
+	// query ends after the change, not on it.
+	future := flowHourNow.Add(flowHistoryRetention + time.Hour)
+	h.NoteChange(autobalance.FlowChange{What: "reviewer", From: "2h", To: "1h", By: autobalance.FlowChangeByDrain}, future)
+	if got = h.ChangesBetween(time.Time{}, future.Add(time.Minute)); len(got) != 1 || got[0].What != "reviewer" {
 		t.Fatalf("past the retention changes = %+v, want only the newest", got)
 	}
 }
