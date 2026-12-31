@@ -1,6 +1,7 @@
 # Wire-contract ratchet baseline (hivecommons/hive#28450).
 #
-# Each entry below is an X-Hive-* header or a /data/..., /tmp/.hive-* or
+# Each entry below is an X-Hive-* header, a claim-marker comment literal
+# (since hivecommons/hive#29271) or a /data/..., /tmp/.hive-* or
 # /var/run/hive* path literal (the last two since hivecommons/hive#28606) that is
 # currently declared in more than one package without a shared constant or a
 # mirrors comment — the hand-copies the ratchet in

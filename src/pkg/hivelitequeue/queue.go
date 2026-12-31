@@ -72,8 +72,10 @@ const (
 	// which name the hive that touched an issue and are never holds.
 	ProvenanceLabelPrefix = "hive/"
 	// ContributorClaimMarker opens the contributor MCP's own claim ledger
-	// marker, `<!-- contributor-claim: <agent>:<expiry RFC3339> -->`.
-	ContributorClaimMarker = "<!-- contributor-claim:"
+	// marker, `<!-- contributor-claim: <agent>:<expiry RFC3339> -->`, owned
+	// by pkg/issueclaim so the writer (pkg/contributorqueue) and this reader
+	// cannot drift (hivecommons/hive#29271).
+	ContributorClaimMarker = issueclaim.ContributorMarkerPrefix
 
 	// ClaimTTL is how long a hive-lite lease stands without a heartbeat. It
 	// is the lease length only; hive claim markers on the issue keep their
@@ -305,37 +307,15 @@ func liveClaim(is Issue, now time.Time) (string, bool) {
 }
 
 // ParseContributorClaim reads the contributor MCP's claim ledger marker,
-// `<!-- contributor-claim: <agent>:<expiry RFC3339> -->`. The agent identity
-// is `<sponsor>/<name>` without whitespace or colons; the expiry follows the
-// first colon.
+// `<!-- contributor-claim: <agent>:<expiry RFC3339> -->`, with the one parser
+// the writer also uses (issueclaim.ParseContributorMarker): the agent identity
+// is `<sponsor>/<name>`; the expiry follows the first colon.
 func ParseContributorClaim(body string) (agent string, expiry time.Time, ok bool) {
-	start := strings.Index(body, ContributorClaimMarker)
-	if start < 0 {
-		return "", time.Time{}, false
-	}
-	rest := body[start+len(ContributorClaimMarker):]
-	end := strings.Index(rest, issueclaim.MarkerSuffix)
-	if end < 0 {
-		return "", time.Time{}, false
-	}
-	record := strings.TrimSpace(rest[:end])
-	colon := strings.Index(record, ":")
-	if colon <= 0 {
-		return "", time.Time{}, false
-	}
-	agent = record[:colon]
-	if strings.ContainsAny(agent, " \t\n") {
-		return "", time.Time{}, false
-	}
-	expiry, err := time.Parse(time.RFC3339, strings.TrimSpace(record[colon+1:]))
-	if err != nil {
-		return "", time.Time{}, false
-	}
-	return agent, expiry.UTC(), true
+	return issueclaim.ParseContributorMarker(body)
 }
 
 // ContributorClaimMarkerFor renders the contributor MCP's claim ledger
 // marker for ParseContributorClaim to read back.
 func ContributorClaimMarkerFor(agent string, expiry time.Time) string {
-	return fmt.Sprintf("%s %s:%s %s", ContributorClaimMarker, agent, expiry.UTC().Format(time.RFC3339), issueclaim.MarkerSuffix)
+	return issueclaim.ContributorMarker(agent, expiry)
 }

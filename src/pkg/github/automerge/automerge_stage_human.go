@@ -716,14 +716,12 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 	// (the workflow-path fence an approval releases, hivecommons/hive#28409)
 	// is that owner's to rule on even when a check the base does not
 	// require is red: such a check often cannot pass before the merge, and
-	// routing it to the fixing stage hid the approval ask behind "the hive
-	// is fixing this head" for hours (hivecommons/hive#29149). The base's
-	// required set decides, read here as the digest's own Missing is: only
-	// when it is known and holds none of the head's red checks does the
-	// approval ask keep the PR, with the red check left in the digest the
-	// 085 comment prints for the owner to weigh. A red required check, or a
-	// set that could not be read, still sends the head to its author.
-	e.ApprovalOverOptionalRed = e.ApprovalReleasesFence && approvalOverOptionalRed(e, c.headRequiredChecks(ctx, tracker, obs, now))
+	// the fixing stage hid the approval ask (hivecommons/hive#29149). The red
+	// check stays in the digest the 085 comment prints. A red required check,
+	// or a set that could not be read, still sends the head to its author.
+	if e.ApprovalReleasesFence {
+		_, e.ApprovalOverOptionalRed = e.OnlyOptionalRed(c.headRequiredChecks(ctx, tracker, obs, now))
+	}
 	if c.hiveSupersedingPR(obs) {
 		e.HiveSuperseder = true
 		e.HiveSupersederHardStop, _ = hiveSupersederHardStop(e, contributorVerdict, c.sentinelAcknowledgedFor(obs.Owner+"/"+obs.Repo, obs.Number, obs.HeadSHA))

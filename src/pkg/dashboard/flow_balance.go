@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -392,7 +393,8 @@ type StageTrackerFlowControl struct {
 	// for it and whether it was undone: the panel's change log, kept for undo
 	// (plan step 2). Empty while nothing was applied.
 	Changes []autobalance.FlowChangeEntry `json:"changes,omitempty"`
-	// Hours are the hourly summaries of the last day, newest first
+	// Hours are the hourly summaries of the last day, newest first, each
+	// ending with the setting changes saved inside its hour
 	// (hivecommons/hive#28750).
 	Hours []autobalance.FlowHour `json:"hours,omitempty"`
 
@@ -466,6 +468,7 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 		r.Cooldown = time.Duration(gov.FlowAutoBounds().WaitAfterChangeS) * time.Second
 	}
 	r.Times, r.RunnerWait = flowLimitTimes(s, resp, now)
+	r.CISplit = flowCISplit(s, now)
 	if open := flowBoardOpen(resp); open != nil {
 		r.Open = *open
 	}
@@ -750,6 +753,9 @@ func (s *Server) handleFlowBalanceSettingsPut(w http.ResponseWriter, r *http.Req
 		jsonError(w, "flow settings not saved: "+err.Error(), status)
 		return
 	}
+	for _, c := range flowTargetChanges(prev.Targets, next.Targets) {
+		s.flowHistory().NoteChange(c, time.Now().UTC())
+	}
 	s.auditFromRequest(r, "config_flow_balance", auditDetail(detail...), "")
 	s.refreshAndPersist()
 	jsonResponse(w, map[string]any{"ok": true, "enabled": s.deps.Config.Governor.FlowBalanceEnabled(), "mode": s.deps.Config.Governor.FlowMode(), "targets": fb.Targets, "average_since": fb.AverageSince, "bounds": fb.Bounds})
@@ -758,6 +764,37 @@ func (s *Server) handleFlowBalanceSettingsPut(w http.ResponseWriter, r *http.Req
 // flowTargetsText is the targets in one audit value, 0 for one not set.
 func flowTargetsText(t config.FlowTargetsConfig) string {
 	return fmt.Sprintf("merges %d to %d per hour; in work %d; waiting for a person %d", t.MergesPerHourMin, t.MergesPerHourMax, t.InWorkMax, t.WaitingForPersonMax)
+}
+
+// flowTargetChanges lists what one targets save changed, in a fixed order, as
+// the hourly record of what changed keeps it (hivecommons/hive#28750).
+func flowTargetChanges(prev, next config.FlowTargetsConfig) []autobalance.FlowChange {
+	rows := []struct {
+		what     string
+		from, to int
+	}{
+		{"minimum merges per hour", prev.MergesPerHourMin, next.MergesPerHourMin},
+		{"maximum merges per hour", prev.MergesPerHourMax, next.MergesPerHourMax},
+		{"maximum in work", prev.InWorkMax, next.InWorkMax},
+		{"maximum waiting for a person", prev.WaitingForPersonMax, next.WaitingForPersonMax},
+	}
+	var out []autobalance.FlowChange
+	for _, r := range rows {
+		if r.from == r.to {
+			continue
+		}
+		out = append(out, autobalance.FlowChange{What: r.what, From: flowTargetValue(r.from), To: flowTargetValue(r.to), By: autobalance.FlowChangeByOwner})
+	}
+	return out
+}
+
+// flowTargetValue is one target's value as the change log says it, "none" for
+// one not set.
+func flowTargetValue(n int) string {
+	if n == 0 {
+		return "none"
+	}
+	return strconv.Itoa(n)
 }
 
 // flowAutoBoundsText is Auto's bounds in one audit value.

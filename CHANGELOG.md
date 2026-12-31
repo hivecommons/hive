@@ -11,6 +11,65 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.521.0)
+
+### Added
+
+- Hive News stories can now be worded by the hive's model, with a daily token budget of their own (`dashboard.news.model_daily_tokens`, default 20000, negative turns it off). A story is kept only when it names exactly its own items, invents no item, number or repository, ties every comparison to a recorded measurement and uses plain words; otherwise, and with no model or no budget left, the plain story is published on time. Stories of private repositories keep their plain words unless the owner turns `dashboard.news.model_writes_private` on, so no title from a private repository is sent to any model by default. The page marks the stories a model wrote, item titles pass the `ioscan` scan before the model reads them, and a published edition is never written again ([#28898](https://github.com/hivecommons/hive/issues/28898)).
+- Live Activity now says when a relay leaves to update itself and when it reconnects after a relay update or a hive upgrade, so contributors can tell a planned restart from a dropped connection ([#29197](https://github.com/hivecommons/hive/issues/29197)).
+
+## 2026-12-31 (v6.520.0)
+
+### Added
+
+- Workflow models can declare `spec.engine: "1"` to name their engine contract. Omitted contracts follow the current engine, and unsupported contracts produce a warning during the transition release ([#28664](https://github.com/hivecommons/hive/issues/28664)).
+
+## 2026-12-31 (v6.519.0)
+
+### Added
+
+- The Flow panel's hourly entry now ends with what changed in the hour: every change to a producer's cadence or to a flow target, made by the owner, by the hive (a suggestion or advice the owner applied, or an undo) or by drain mode, is recorded where the setting is saved with what, from what, to what, who and when, and kept with the flow history, so each entry ends with the hour's changes ("Changed: quality from 3h to 4h, by the owner.") or says "Nothing changed." The plans the panel's Apply moved keep their own change log with Undo. ([#28750](https://github.com/hivecommons/hive/issues/28750), refs [#28692](https://github.com/hivecommons/hive/issues/28692)).
+
+## 2026-12-31 (v6.518.0)
+
+### Added
+
+- When checks are the limit, the Flow panel's sentence and the CI stage say how a change's time in checks divides between waiting for a runner and running, from Buzzsaw's per-change measurement of the repository it measures: both numbers come off the same changes, and the card says the two parts need not sum to the whole. Where Buzzsaw does not report the split it says nothing about it and keeps to how long a job waits for a runner ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+
+### Changed
+
+- Rewrote the Settings Dashboard tab's copy in plain, short sentences that explain the hub, the relay and issue bands at first use, and added help to the agent poll interval, display names and stale-days fields. A regression test now keeps every sentence on the tab at 20 words or fewer (Refs #28843).
+
+## 2026-12-31 (v6.517.0)
+
+### Added
+
+- The Flow panel's advice can be applied with one click on the button beside the sentence, every applied change is recorded in Details with who asked, what moved, from, to and why, and each entry can be undone unless somebody changed a value since (hivecommons/hive#28692).
+
+### Fixed
+
+- A pull request in "PR in progress" no longer offers "Approve and merge" or "Let hive decide", on its own row or its issue's, and shows no "Why you" or adjudicator note there. Any reviewer's change request on the current commit goes first, also one with only low findings, or beside a question marked high risk or escalated (`self_authored_decision_policy: escalate`). Red CI goes first too: where the base branch requires no check by name, every red check counts, so a workflow-file question no longer parks such a pull request. It goes to its fixing stage, where the takeover runs by itself, also over a security notice that does not block the merge. The question comes back once a new commit has passed review, and the merge stays held until then. An issue whose only park is a worker's "could not finish" note reads "stuck" instead of asking (#29211).
+
+## 2026-12-31 (v6.516.1)
+
+### Changed
+
+- No code compares a workflow's name with `hive-default` any more; it asks what the workflow declares. Nothing changes for repositories on hive-default. In the Activity Monitor, a repository bound to an unedited copy of hive-default is now drawn exactly like one on hive-default, without a workflow badge. The new setting `workflow.unbound_path` (default `true`) can be set to `false` to run repositories with no workflow of their own through the built-in hive-default file, as a bound repository runs its workflow ([#28655](https://github.com/hivecommons/hive/issues/28655)).
+
+### Fixed
+
+- Claude token totals no longer count the same API message several times: expect Claude tokens, estimated cost and budget use to drop (by roughly half on the hive this was measured on), and review token budgets that were set against the old numbers. Spend in the open budget window can read as zero once, right after the upgrade. The report-only ccusage comparison also keeps agents such as `scanner-2` and `ci-maintainer` apart, and Hive's own per-agent rows re-attribute the same way: sessions in a numbered or dashed agent's tree that were counted under the first part of the name (`scanner-2` as `scanner`) now count under the agent that owns the tree ([#26111](https://github.com/hivecommons/hive/issues/26111)).
+- A relay scanner's workspace no longer keeps every checkout it ever worked: with `HIVE_RELAY_RETIRE_CHECKOUTS=1`, set by the generated task-pod ConfigMap of the brokered relay manifests (and honoured by both the relay and the task-pod runner that owns every checkout there), a checkout is removed after a task exit once it provably holds nothing that is not pushed (clean tree, no ignored file, no file hidden by a skip-worktree or assume-unchanged mark, no gitlink or initialized submodule holding a repository of its own, no stash, every commit on a remote, no linked worktree, and no running task, parked task, parallel fix session or preempting fix still on it — a task pod's keep set keyed on the repository the task works, the fix repository of a #28829 fix-repo task rather than the issue's), so the disk a relay fills stops growing without end ([#29083](https://github.com/hivecommons/hive/issues/29083)).
+- The hive re-runs an optional check once when its own agents found the failure was a network or runner problem, instead of holding the merge until a person re-runs it ([#29147](https://github.com/hivecommons/hive/issues/29147)).
+- The stall fallback no longer adds `needs-human` while the build jobs before a required check are still running ([#29146](https://github.com/hivecommons/hive/issues/29146)), or to a pull request the board has not read again since a restart ([#29192](https://github.com/hivecommons/hive/issues/29192)).
+- A pull request on a branch the hive did not write that conflicts with its base is now carried on in the hive's own pull request after `hub.pr_copy_after`, without waiting for a worker's "not writable" report; the clock counts from when it began to conflict, so a push that leaves the conflict no longer restarts it, a conflict back within a day goes on from the earlier time, and the hive waits while the author is online ([#29180](https://github.com/hivecommons/hive/issues/29180)).
+- A pull request the merge gate holds on a failed or cancelled optional run no longer reads "In the merge queue: it is ready". The row names the run and is on the waiting list, as on the Overview card ([#29193](https://github.com/hivecommons/hive/issues/29193)).
+- A security-flagged fork pull request no longer promises that the hive updates its branch or takes it over. The row and the hive's comment name the flag, and the row shows whether the author's relay is online ([#29176](https://github.com/hivecommons/hive/issues/29176)).
+
+### Security
+
+- The widening walk that repairs an agent's world-writable inference HOME (`ensureWorldWritable`) now runs its directory reads and chmods through an `os.Root` pinned at the tree root, closing the rename race that let an agent swap a walked entry for a symlink between the walk's type check and the chmod and aim the hive's privileged `chmod 0666/0777` at any file the hive user can reach ([#29219](https://github.com/hivecommons/hive/issues/29219)); a won race can now at worst widen another entry inside the agent's own tree, the same descriptor discipline the permissions watcher's `pinEntry` already follows.
+
 ## 2026-12-31 (v6.516.0)
 
 ### Added
