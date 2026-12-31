@@ -450,21 +450,26 @@ func TestCIQueueFixerQueueStatusCarried(t *testing.T) {
 	}
 }
 
-// TestCIQueueHeldPRsOffered pins that a red PR on the snapshot's held list is
-// on the lane and marked held: the hold removed it from Items before CI was
-// enriched, but Held keeps the full PR so its red can still be repaired
-// (hivecommons/hive#7438).
+// TestCIQueueHeldPRsOffered pins that the HIVE'S OWN red PR on the snapshot's
+// held list is on the lane and marked held: the hold removed it from Items
+// before CI was enriched, but Held keeps the full PR so its red can still be
+// repaired (hivecommons/hive#7438). A held PR a person opened is the person's
+// and stays off the lane (hivecommons/hive#29094), so the offered held PR here
+// is App-authored.
 func TestCIQueueHeldPRsOffered(t *testing.T) {
 	now := time.Now()
+	heldHive := ciQueueRedPR(2, now.Add(-time.Hour))
+	heldHive.AppAuthored = true
+	heldPerson := ciQueueRedPR(4, now.Add(-30*time.Minute))
 	s := ciQueueTestServer(t, ciQueueRedPR(1, now.Add(-2*time.Hour)))
 	s.deps.Scheduler = metricsSchedulerStub{actionable: &ghpkg.ActionableResult{PRs: ghpkg.PRResult{
 		Items: []ghpkg.PullRequest{ciQueueRedPR(1, now.Add(-2*time.Hour))},
-		Held:  []ghpkg.PullRequest{ciQueueRedPR(2, now.Add(-time.Hour)), ciQueueGreenPR(3, now)},
+		Held:  []ghpkg.PullRequest{heldHive, ciQueueGreenPR(3, now), heldPerson},
 	}}}
 
 	resp := ciQueueList(t, s, "alice")
 	if resp.Total != 2 || len(resp.Items) != 2 {
-		t.Fatalf("items = %+v, want the red item and the red held PR", resp.Items)
+		t.Fatalf("items = %+v, want the red item and the hive's red held PR", resp.Items)
 	}
 	if resp.Items[0].Number != 2 || !resp.Items[0].Held {
 		t.Fatalf("newest = %+v, want held #2 marked held", resp.Items[0])
