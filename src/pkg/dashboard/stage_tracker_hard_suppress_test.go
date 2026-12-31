@@ -61,33 +61,32 @@ func TestStageTrackerStaleDecisionRecordWith_CustomHardSuppressLabels(t *testing
 
 func TestBuildStageTracker_HonorsConfiguredHardSuppressLabels(t *testing.T) {
 	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
-	s := newTestServer()
+	s := newFullServer(t)
 	s.deps.Config.Project.IssueFilter.HardSuppressLabels = config.HardSuppressLabelsConfig{
 		NeedsHuman:    []string{"triage/human"},
 		NeedsDecision: []string{"triage/decision"},
 	}
 	store := stagelabels.NewStore("", func() time.Time { return now })
-	store.Set(stagelabels.Key("o/r", 102), stagelabels.Record{
-		Stage:     stagelabels.ReviewPending,
-		EnteredAt: now.Add(-time.Hour),
-		Reason:    "open PR #7 covers it (PR at 050-review-pending)",
-	})
+	s.stageStore = store
+	// #102 rides its covering PR (#7 at 050) via a store record whose reason
+	// names that PR, the way the stage engine records it.
+	store.Observe(stagelabels.Key("testorg/testrepo", 102), stagelabels.ReviewPending,
+		"open PR #7 covers it (PR at 050-review-pending)")
 	status := &StatusPayload{
-		HiveID: "hv-test",
-		Repos: []any{RepoStatus{
-			Name: "o/r",
+		HiveID: "hive",
+		Repos: []FrontendRepo{{
+			Name: "testrepo", Full: "testorg/testrepo",
 			ActionableIssues: []any{
-				github.Issue{Number: 101, Title: "Custom needs human", Author: "pat", AuthorIsHuman: true, Labels: []string{"triage/human"}},
-				github.Issue{Number: 102, Title: "Mirrored with custom gate", Author: "pat", AuthorIsHuman: true, Labels: []string{"triage/human"}},
-				github.Issue{Number: 103, Title: "Custom needs decision", Author: "pat", AuthorIsHuman: true, Labels: []string{"triage/decision"}},
+				github.Issue{Repo: "testorg/testrepo", Number: 101, Title: "Custom needs human", State: "open", Author: "pat", AuthorIsHuman: true, Labels: []string{"triage/human"}},
+				github.Issue{Repo: "testorg/testrepo", Number: 102, Title: "Mirrored with custom gate", State: "open", Author: "pat", AuthorIsHuman: true, Labels: []string{"triage/human"}},
+				github.Issue{Repo: "testorg/testrepo", Number: 103, Title: "Custom needs decision", State: "open", Author: "pat", AuthorIsHuman: true, Labels: []string{"triage/decision"}},
 			},
 			OpenPrs: []any{
-				FrontendPR{PullRequest: github.PullRequest{Number: 7, Title: "Covering PR", Author: "pat", HeadSHA: "abc1234"}},
+				FrontendPR{PullRequest: github.PullRequest{Repo: "testorg/testrepo", Number: 7, Title: "Covering PR", Author: "pat", HeadSHA: "abc1234"}},
 			},
 		}},
 	}
-	s.UpdateStatus(status)
-	resp := s.buildStageTracker(s.status, store, now)
+	resp := s.buildStageTracker(status, store, now)
 
 	it101 := trackerItem(t, resp, "issue", 101)
 	if !slices.Contains(it101.Modifiers, modNeedsHuman) || !it101.NeedsHuman || it101.NeedsHumanWhy == nil {

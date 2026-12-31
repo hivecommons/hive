@@ -1817,28 +1817,6 @@ func stageTrackerFallsTo(d stagelabels.Definition) []int {
 	return out
 }
 
-// stageByNumber resolves a table number to its stage (None when absent).
-func stageByNumber(number int) stagelabels.Stage {
-	for _, d := range stagelabels.Table {
-		if d.Number == number {
-			return d.Stage
-		}
-	}
-	return stagelabels.None
-}
-
-// labelStage returns the stage carried by a `stage/NNN-slug` label, or None.
-func labelStage(labels []string) stagelabels.Stage {
-	for _, l := range labels {
-		if n := stageNumber(l); n > 0 {
-			if s := stageByNumber(n); s != stagelabels.None {
-				return s
-			}
-		}
-	}
-	return stagelabels.None
-}
-
 var trackerPRNumberRE = regexp.MustCompile(`#(\d+)`)
 
 // stageTrackerAuthorKind classifies the author from an explicit
