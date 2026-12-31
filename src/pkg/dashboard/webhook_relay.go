@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/github/replaycache"
 )
 
 // Hub relay signature on relayed GitHub webhooks (hivecommons/hive#17911).
@@ -55,10 +56,11 @@ func verifyWebhookRelaySignature(body []byte, timestamp, delivery, event, signat
 }
 
 // webhookRelayReplayCache remembers recently accepted relay delivery IDs
-// through the shared github.DeliveryReplayCache (hivecommons/hive#29272), with
-// the spoke's own TTL and bound. The zero value is ready to use.
+// through the shared replaycache.Cache (pkg/github/replaycache,
+// hivecommons/hive#29272), with the spoke's own TTL and bound. The zero value
+// is ready to use.
 type webhookRelayReplayCache struct {
-	seen github.DeliveryReplayCache
+	seen replaycache.Cache
 }
 
 // firstSeen records id at now and reports whether it was new. Expired

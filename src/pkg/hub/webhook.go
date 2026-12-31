@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	ghauth "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/github/replaycache"
 )
 
 const (
@@ -58,9 +58,10 @@ const (
 )
 
 // hubWebhookReplayCache is the hub's GitHub-delivery memory, the shared
-// ghauth.DeliveryReplayCache the spoke also uses. The zero value is ready.
+// replaycache.Cache (pkg/github/replaycache) the spoke also uses. The zero
+// value is ready.
 type hubWebhookReplayCache struct {
-	seen ghauth.DeliveryReplayCache
+	seen replaycache.Cache
 }
 
 // firstDispatch records body as dispatched at now and reports whether it was

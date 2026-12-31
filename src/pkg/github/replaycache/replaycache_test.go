@@ -1,4 +1,4 @@
-package github
+package replaycache
 
 import (
 	"strconv"
@@ -7,7 +7,7 @@ import (
 )
 
 func TestDeliveryReplayCache(t *testing.T) {
-	var c DeliveryReplayCache
+	var c Cache
 	now := time.Now()
 	const ttl, limit = time.Minute, 3
 	if !c.FirstSeen("a", now, ttl, limit) || c.FirstSeen("a", now.Add(ttl-time.Second), ttl, limit) {
