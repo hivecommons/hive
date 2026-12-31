@@ -263,7 +263,7 @@ The dots are a hint. The numbers and the sentences carry the facts, and pointing
 | How many dots | Items an hour through the step, in the last hour. One dot for each 5, from 1 to 8, none at 0: issues opened, items that left the first stage, changes merged |
 | How fast they go | The median time in the stage ahead: 3 seconds for a moment, 9 for a day. The first step goes by the first stage of Working, the middle one by its slowest, the last by its last |
 | Dots stand close at the end | More came to that stage than left it in the last hour |
-| A stopped square | An old item, at most three of them. Click Working to see where |
+| A stopped square | An old item, at most three of them. The hover has the number |
 | Dots stand still, evenly spaced | The time is not known, or your system asks for reduced motion |
 
 Nothing else on the card moves.
@@ -278,8 +278,9 @@ Each stage says how many items stand there now, how long an item usually stays, 
 - **Usual** is the median of the 30 days before the last 24 hours. It needs 7 days of record; until then the list says from when it is known.
 - **Time on hold, blocked or waiting for a person does not count**, and neither do the items that stand there for that.
 - **The slowest stage** is ringed and named above the list. It is the one with the longest median, among those holding at least 3 items, so a full stage that moves fast is not called slow. Without times yet, the line names the stage holding the most and says that how long they take is not known.
-- **An old item** is marked: it has stood more than 6 times the usual time there, and an hour or more. It is said beside a slow stage too, so it does not hide behind a busy one.
+- **An old item** is marked: it has stood more than 6 times the usual time there, and an hour or more. It is said beside a slow stage too, so it does not hide behind a busy one. What "Not moving" in Details counts already is not said again.
 - **CI and Review of the repository Buzzsaw measures** take Buzzsaw's times when only that repository is chosen, because it reads the runs themselves.
+- **The wait for a runner** is in the source of CI, for the repository Buzzsaw measures. A change has many jobs, some side by side, so the wait is never taken off the time in CI.
 - An item that stood there before the record began reads "oldest at least 3 hours".
 
 The list follows the card's choices.

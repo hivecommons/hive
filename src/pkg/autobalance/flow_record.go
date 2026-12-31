@@ -85,7 +85,9 @@ type FlowItem struct {
 	Column string
 	// Opened is when the item was opened, or the issue it belongs to.
 	Opened time.Time
-	Tags   FlowTags
+	// Reported is whether "Not moving" counts it, so it is no old item too.
+	Reported bool
+	Tags     FlowTags
 }
 
 // FlowLine is one line of the record.

@@ -224,7 +224,8 @@ func flowFilterItems(s *Server, now time.Time) ([]autobalance.FlowItem, bool) {
 	s.stageTrackerCacheMu.Lock()
 	rows := s.stageTrackerCache.items
 	s.stageTrackerCacheMu.Unlock()
-	return flowRecordItems(&StageTrackerResponse{Items: rows, Workflows: stageTrackerWorkflows(s.deps.Config, s.workflowProfileLookup(), s.mergedRepoQualifier())}), true
+	items := flowRecordItems(&StageTrackerResponse{Items: rows, Workflows: stageTrackerWorkflows(s.deps.Config, s.workflowProfileLookup(), s.mergedRepoQualifier())})
+	return flowMarkReported(items, rows, now), true
 }
 
 func flowFilterChoices(items []autobalance.FlowItem) flowFilterOptions {
@@ -445,6 +446,13 @@ func flowStageView(s *Server, f autobalance.FlowFilter, items []autobalance.Flow
 			v.Stages[i].UsualCount = &u
 		}
 	}
+	if w := flowRunnerWait(s, now); w != nil && (f.Repo == "" || strings.EqualFold(f.Repo, w.Repo)) {
+		for i := range v.Stages {
+			if v.Stages[i].Label == flowStopCI {
+				v.Stages[i].RunnerWait = w
+			}
+		}
+	}
 	u := long.figures
 	return v, flowUsualView{Produced: u.Produced.At(now), Open: u.Open.At(now), Working: u.Working.At(now), Merged: u.Merged.At(now), At: long.at}
 }
@@ -459,14 +467,15 @@ func flowGivenTimes(s *Server, f autobalance.FlowFilter) map[string]autobalance.
 	if f.Repo == "" || f != (autobalance.FlowFilter{Repo: f.Repo}) {
 		return nil
 	}
-	measured := readBuzzsawStages(s.buzzsaw.last())
-	if !strings.EqualFold(measured.repo, f.Repo) {
+	panel, readAt := s.buzzsaw.last()
+	measured := readBuzzsawStages(panel, readAt)
+	if flowBuzzsawStale(readAt, time.Now()) || !strings.EqualFold(measured.repo, f.Repo) {
 		return nil
 	}
 	out := map[string]autobalance.FlowTime{}
 	for label, st := range map[string]*repoweight.Stage{flowStopCI: measured.checks, flowStopReview: measured.review} {
 		if st != nil {
-			out[label] = autobalance.FlowTime{Minutes: st.Minutes, Samples: st.Samples, WindowHours: int(st.Window.Hours() + 0.5), Record: st.Record + "'s records of " + f.Repo}
+			out[label] = autobalance.FlowTime{Minutes: st.Minutes, Samples: st.Samples, WindowHours: flowHours(st), Record: st.Record + "'s records of " + f.Repo}
 		}
 	}
 	return out

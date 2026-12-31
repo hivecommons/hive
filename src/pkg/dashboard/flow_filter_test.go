@@ -94,7 +94,8 @@ func TestFlowStagesFollowTheCard(t *testing.T) {
 		t.Errorf("usual without a history: %+v, want not known", got.Usual)
 	}
 	s.buzzsaw.mu.Lock()
-	s.buzzsaw.panel = json.RawMessage(`{"repo":"Acme/Console","since":"2026-12-24T00:00:00Z","until":"2026-12-31T00:00:00Z","change_ci":{"wall_minutes_p50":34,"n":212}}`)
+	s.buzzsaw.panel = json.RawMessage(`{"repo":"Acme/Console","since":"2026-12-24T00:00:00Z","until":"2026-12-31T00:00:00Z","change_ci":{"wall_minutes_p50":34,"n":212},"queue_seconds":{"p50":720,"n":840}}`)
+	s.buzzsaw.fetchedAt = time.Now()
 	s.buzzsaw.mu.Unlock()
 	if given := flowGivenTimes(s, autobalance.FlowFilter{Repo: "acme/console"}); given[flowStopCI].Samples != 212 || given[flowStopCI].WindowHours != 168 || !strings.Contains(given[flowStopCI].Record, "acme/console") {
 		t.Errorf("Buzzsaw's repository: %+v", given)
@@ -152,6 +153,38 @@ func TestFlowUsualReadingIsShared(t *testing.T) {
 	}
 	if n := reads.Load(); n != 1 {
 		t.Errorf("%d readings, want the one shared by both callers", n)
+	}
+}
+
+// The wait for a runner is said for the repository it was measured in, while the
+// measurement is fresh.
+func TestFlowRunnerWait(t *testing.T) {
+	s, ask := flowFilterServer(t)
+	set := func(readAt time.Time) {
+		s.buzzsaw.mu.Lock()
+		defer s.buzzsaw.mu.Unlock()
+		s.buzzsaw.panel, s.buzzsaw.fetchedAt = json.RawMessage(`{"repo":"acme/console","queue_seconds":{"p50":720,"n":840}}`), readAt
+	}
+	set(time.Now())
+	for query, want := range map[string]bool{"": true, "?repo=acme/console": true, "?repo=acme/docs": false} {
+		_, got := ask(http.MethodGet, query, "rita", "")
+		if w := got.Stages.Stages[2].RunnerWait; (w != nil) != want || w != nil && (w.Minutes != 12 || w.Jobs != 840) {
+			t.Errorf("%q: %+v", query, w)
+		}
+	}
+	set(time.Now().Add(-48 * time.Hour))
+	if w := flowRunnerWait(s, time.Now()); w != nil {
+		t.Errorf("two days old: %+v", w)
+	}
+}
+
+func TestFlowMarkReported(t *testing.T) {
+	rows := []StageTrackerItem{
+		{Kind: "pr", Repo: "acme/console", Number: 1, ConflictsWithBase: true, Simple: &StageTrackerSimple{Stage: simpleStageReview}},
+		{Kind: "pr", Repo: "acme/console", Number: 2, Simple: &StageTrackerSimple{Stage: simpleStageReview}},
+	}
+	if items := flowMarkReported(flowRecordItems(&StageTrackerResponse{Items: rows}), rows, time.Now()); !items[0].Reported || items[1].Reported {
+		t.Errorf("%+v, want the one with a conflict", items)
 	}
 }
 

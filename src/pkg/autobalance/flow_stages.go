@@ -15,6 +15,8 @@ import (
 const (
 	flowTimeWindow  = 24 * time.Hour
 	flowUsualWindow = 30 * 24 * time.Hour
+	// flowReadingDue is how far into an hour its first reading may be missing.
+	flowReadingDue = 15 * time.Minute
 	// flowTimeMinSamples is how many stays a median needs.
 	flowTimeMinSamples = 3
 	flowStageRecord    = "the hive's flow record"
@@ -90,8 +92,12 @@ type FlowStage struct {
 	HalfSince time.Time `json:"half_since,omitzero"`
 	Slow      bool      `json:"slow,omitempty"`
 	Old       bool      `json:"old,omitempty"`
-	// OldItems is how many items there are old.
+	// OldItems is how many items there are old, without the ones "Not moving"
+	// reports. old is the oldest of them, for the sentence.
 	OldItems int `json:"old_items,omitempty"`
+	old      *FlowOldest
+	// RunnerWait is how long a job waits for a runner, at CI.
+	RunnerWait *FlowWait `json:"runner_wait,omitempty"`
 	// In and Out are how many items came to the stage and left it in the last
 	// hour, null when the record does not cover it.
 	In  *int `json:"in"`
@@ -259,14 +265,22 @@ func ViewFlowStages(f FlowFilter, stops []FlowStop, items []FlowItem, standing m
 			since = since.Add(-stays[n].time)
 		}
 		stood[i] = append(stood[i], now.Sub(since))
+		this := &FlowOldest{Item: flowItemName(it.Key), Since: since, AtLeast: !at.Known, Opened: it.Opened}
 		if st.Oldest == nil || since.Before(st.Oldest.Since) {
-			st.Oldest = &FlowOldest{Item: flowItemName(it.Key), Since: since, AtLeast: !at.Known, Opened: it.Opened}
+			st.Oldest = this
+		}
+		if age := now.Sub(since); !it.Reported && st.Usual != nil && age >= rules.OldMin && age.Minutes() > float64(rules.OldTimes)*st.Usual.Minutes {
+			st.OldItems++
+			st.Old = true
+			if st.old == nil || since.Before(st.old.Since) {
+				st.old = this
+			}
 		}
 	}
 	if v.Age != nil {
 		v.Age.Count, v.Age.HalfOpened = len(open), now.Add(-flowMedian(open)).Truncate(time.Minute)
 	}
-	if len(lines) > 0 && !lines[0].At.After(hourAgo) {
+	if flowHourSeen(lines, now) {
 		left := make([]int, len(stops))
 		for _, s := range stays {
 			if s.since.After(hourAgo) {
@@ -291,17 +305,26 @@ func ViewFlowStages(f FlowFilter, stops []FlowStop, items []FlowItem, standing m
 		} else if times[i] != nil {
 			st.Time = flowTimeWithStanding(*times[i], stays, i, stood[i], now)
 		}
-		if st.Usual != nil {
-			for _, age := range stood[i] {
-				if age >= rules.OldMin && age.Minutes() > float64(rules.OldTimes)*st.Usual.Minutes {
-					st.OldItems++
-				}
-			}
-			st.Old = st.OldItems > 0
-		}
 	}
 	v.say(rules, now)
 	return v
+}
+
+// flowHourSeen reports whether the record has two readings in a row up to now.
+// With one missing, what moved in between was not seen. A new hour has a moment
+// before its first reading.
+func flowHourSeen(lines []FlowLine, now time.Time) bool {
+	hour := now.UTC().Truncate(time.Hour)
+	read := map[time.Time]bool{}
+	for _, line := range lines {
+		if line.Kind == FlowLineRead {
+			read[line.At.UTC().Truncate(time.Hour)] = true
+		}
+	}
+	if !read[hour] && now.Sub(hour) < flowReadingDue {
+		hour = hour.Add(-time.Hour)
+	}
+	return read[hour] && read[hour.Add(-time.Hour)]
 }
 
 // flowTimeWithStanding counts what stands longer than the median too. A stage
@@ -356,34 +379,37 @@ func (v *FlowStagesView) say(rules FlowStageRules, now time.Time) {
 	}
 	old := -1
 	for i, st := range v.Stages {
-		if st.Old && i != slow && (old < 0 || now.Sub(st.Oldest.Since).Minutes()/max(st.Usual.Minutes, 1) > now.Sub(v.Stages[old].Oldest.Since).Minutes()/max(v.Stages[old].Usual.Minutes, 1)) {
+		if st.Old && i != slow && (old < 0 || now.Sub(st.old.Since).Minutes()/max(st.Usual.Minutes, 1) > now.Sub(v.Stages[old].old.Since).Minutes()/max(v.Stages[old].Usual.Minutes, 1)) {
 			old = i
 		}
 	}
 	if old >= 0 {
 		st, atLeast := v.Stages[old], ""
-		if st.Oldest.AtLeast {
+		if st.old.AtLeast {
 			atLeast = "at least "
 		}
-		line = append(line, fmt.Sprintf("One item in %s has waited %s%s, usual is %s.", st.Label, atLeast, flowDuration(now.Sub(st.Oldest.Since).Minutes()), flowDuration(st.Usual.Minutes)))
-		source = append(source, fmt.Sprintf("%s is the oldest of %s in %s, from %s. Usual: %s", st.Oldest.Item, flowCount(st.Count, "item", "items"), st.Label, flowStageRecord, st.Usual.words(st.Label)))
+		line = append(line, fmt.Sprintf("One item in %s has waited %s%s, usual is %s.", st.Label, atLeast, flowDuration(now.Sub(st.old.Since).Minutes()), flowDuration(st.Usual.Minutes)))
+		source = append(source, fmt.Sprintf("It is %s, one of %s in %s, from %s. Usual: %s", st.old.Item, flowCount(st.Count, "item", "items"), st.Label, flowStageRecord, st.Usual.words(st.Label)))
 	}
 	v.Line, v.Source = strings.Join(line, " "), strings.Join(source, " ")
 }
 
 func (t FlowTime) words(label string) string {
-	window := ""
-	switch {
-	case t.WindowHours > 0 && t.WindowHours%24 == 0 && t.WindowHours > 24:
-		window = fmt.Sprintf(" over %d days", t.WindowHours/24)
-	case t.WindowHours > 0:
-		window = fmt.Sprintf(" in the last %d hours", t.WindowHours)
-	}
 	of := "a median"
 	if t.Samples > 0 {
 		of = "median of " + flowCount(t.Samples, "stay", "stays")
 	}
-	return fmt.Sprintf("%s in %s, %s%s, from %s.", flowDuration(t.Minutes), label, of, window, t.Record)
+	return fmt.Sprintf("%s in %s, %s%s, from %s.", flowDuration(t.Minutes), label, of, flowWindow(t.WindowHours), t.Record)
+}
+
+func flowWindow(hours int) string {
+	switch {
+	case hours > 24 && hours%24 == 0:
+		return fmt.Sprintf(" over %d days", hours/24)
+	case hours > 0:
+		return fmt.Sprintf(" in the last %d hours", hours)
+	}
+	return ""
 }
 
 // flowItemName words a record key: acme/console/pr#12 is change 12 of
