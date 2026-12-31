@@ -806,7 +806,9 @@ with `recent`, which covers 30 minutes.
   - `approved`: `human` or `none`.
 - **Answer:** `entries`, newest first, each with `repo`, `number`, `title`,
   `url`, `merged_at`, `merged_by`, `lane`, `issue`, `author`, `author_kind`
-  (`agent`, `bot` or `human`), `approved_by` and `approvals_known`. `counts`
+  (`agent`, `bot` or `human`), `approved_by`, `approvals_known`, `labels`,
+  `linked_issues` and `folders` (the top folders the PR changed; empty when the
+  forge cannot list a change's files or the entry predates them). `counts`
   (`total`, `by_hive`, `by_human`, `unknown`) cover the window after `repo` and
   `lane`, before the other filters. `matched` counts what all the filters let
   through; `limit` (1-500, default 50) and `offset` page it, with
