@@ -18,6 +18,17 @@ fail=0
 pass() { echo "  ok: $1"; }
 bad() { echo "  FAIL: $1"; fail=1; }
 
+# Search $output without a pipe. `printf '%s\n' "$output" | grep -q PAT` is a
+# race under `set -o pipefail`: grep -q exits at the first match and closes the
+# pipe, and when printf still has a write pending it takes EPIPE, which
+# pipefail turns into a failed pipeline even though the match succeeded. Run
+# 52828403011 on #28853 failed exactly this way - `FAIL: a bot named in
+# Co-authored-by cannot sign off for a human` beside a broken-pipe printf,
+# with the expected FAIL line sitting in the captured output it printed. The
+# same fix as test-check-dco-trailers.sh (#7080): a herestring has no pipe
+# for pipefail to see.
+out_grep() { grep "$@" <<<"$output"; }
+
 repo="$TMP/repo"
 mkdir -p "$repo"
 cd "$repo" || exit 1
@@ -103,7 +114,7 @@ else
 fi
 
 run botsignoff alice
-if [ "$rc" -eq 1 ] && printf '%s\n' "$output" | grep -q 'bot-signoff'; then
+if [ "$rc" -eq 1 ] && out_grep -q 'bot-signoff'; then
   pass "a bot Signed-off-by on a human PR is rejected"
 else
   bad "bot sign-off was not rejected (rc=${rc})"
@@ -130,7 +141,7 @@ fi
 
 # The remediation has to be actionable, so the message must name it.
 run botsignoff alice
-if printf '%s\n' "$output" | grep -q 'commit --amend -s'; then
+if out_grep -q 'commit --amend -s'; then
   pass "the failure explains how to fix it"
 else
   bad "failure output does not give the remediation command"
@@ -144,7 +155,7 @@ fi
 set +e
 output=$(bash "$CHECKER" "$release_base_sha" releasecommit clubanderson 2>&1); rc=$?
 set -e
-if [ "$rc" -eq 0 ] && printf '%s\n' "$output" | grep -q 'release commit authored and signed by hive-release-bot'; then
+if [ "$rc" -eq 0 ] && out_grep -q 'release commit authored and signed by hive-release-bot'; then
   pass "the automated release commit is exempt on a human-opened release PR"
 else
   bad "release commit was rejected (rc=${rc})"
@@ -235,7 +246,7 @@ else
   bad "sync PR should pass once landed commits are excluded (rc=${rc})"
   printf '%s\n' "$output" | sed 's/^/      | /'
 fi
-if printf '%s\n' "$output" | grep -q 'Skipped 1 commit'; then
+if out_grep -q 'Skipped 1 commit'; then
   pass "the skip is reported rather than silent"
 else
   bad "excluded commits must be reported for auditability"
@@ -253,7 +264,7 @@ set +e
 output=$(LANDED_REFS=landed bash "$CHECKER" "$v5_sha" syncplusnew alice 2>&1)
 rc=$?
 set -e
-if [ "$rc" -ne 0 ] && printf '%s\n' "$output" | grep -q 'original to the PR'; then
+if [ "$rc" -ne 0 ] && out_grep -q 'original to the PR'; then
   pass "excluding landed commits does not hide a new bot-signed commit"
 else
   bad "a commit original to the PR must still fail (rc=${rc})"
@@ -297,7 +308,7 @@ GIT_AUTHOR_NAME='Andy Anderson' GIT_AUTHOR_EMAIL='andy@clubanderson.com' \
 foreignnoreply_sha=$(git rev-parse HEAD)
 
 run_map foreignnoreply clubanderson "${foreignnoreply_sha}=clubanderson"
-if [ "$rc" -eq 1 ] && printf '%s\n' "$output" | grep -q "^FAIL ${foreignnoreply_sha} foreign-signoff"; then
+if [ "$rc" -eq 1 ] && out_grep -q "^FAIL ${foreignnoreply_sha} foreign-signoff"; then
   pass "a different human's GitHub noreply sign-off is rejected (the 01bd2469 case)"
 else
   bad "different-human noreply sign-off was not rejected (rc=${rc})"
@@ -366,7 +377,7 @@ GIT_AUTHOR_NAME='Andy Anderson' GIT_AUTHOR_EMAIL='andy@clubanderson.com' \
 foreignplain_sha=$(git rev-parse HEAD)
 
 run_map foreignplain clubanderson "${foreignplain_sha}=clubanderson"
-if [ "$rc" -eq 1 ] && printf '%s\n' "$output" | grep -q "^FAIL ${foreignplain_sha} foreign-signoff"; then
+if [ "$rc" -eq 1 ] && out_grep -q "^FAIL ${foreignplain_sha} foreign-signoff"; then
   pass "a different human's plain-email sign-off is rejected too"
 else
   bad "different-human plain-email sign-off was not rejected (rc=${rc})"
@@ -467,7 +478,7 @@ GIT_AUTHOR_NAME='hive-release[bot]' GIT_AUTHOR_EMAIL='hive-release@hive.kubestel
 pinbump_sha=$(git rev-parse HEAD)
 
 run pinbump clubanderson
-if [ "$rc" -eq 1 ] && printf '%s\n' "$output" | grep -q "^FAIL ${pinbump_sha} bot-signoff"; then
+if [ "$rc" -eq 1 ] && out_grep -q "^FAIL ${pinbump_sha} bot-signoff"; then
   pass "a hive-release[bot] self-signed commit on a human PR is rejected (the #11407 case)"
 else
   bad "the #11407 pin-bump shape was not caught (rc=${rc})"
@@ -485,7 +496,7 @@ GIT_AUTHOR_NAME='some-app[bot]' GIT_AUTHOR_EMAIL='bot@automation.example.com' \
 otherbot_sha=$(git rev-parse HEAD)
 
 run otherbot clubanderson
-if [ "$rc" -eq 1 ] && printf '%s\n' "$output" | grep -q "^FAIL ${otherbot_sha} bot-signoff"; then
+if [ "$rc" -eq 1 ] && out_grep -q "^FAIL ${otherbot_sha} bot-signoff"; then
   pass "a [bot]-named author signing off as itself is rejected on a human PR"
 else
   bad "a [bot]-named self-sign-off was not caught (rc=${rc})"
@@ -537,7 +548,7 @@ set +e
 output=$(DCO_AUTHOR_LOGIN_MAP="$mixed_map" bash "$CHECKER" "$base_sha" mixedauthorship alice 2>&1)
 rc=$?
 set -e
-if [ "$rc" -eq 1 ] && printf '%s\n' "$output" | grep -q "^FAIL ${mixed_bot_sha} bot-signoff"; then
+if [ "$rc" -eq 1 ] && out_grep -q "^FAIL ${mixed_bot_sha} bot-signoff"; then
   pass "without the label a self-signed App commit on a human PR is rejected"
 else
   bad "the unlabelled mixed-authorship head was not caught (rc=${rc})"
@@ -548,7 +559,7 @@ set +e
 output=$(DCO_AUTHOR_LOGIN_MAP="$mixed_map" PR_MERGE_METHOD=merge bash "$CHECKER" "$base_sha" mixedauthorship alice 2>&1)
 rc=$?
 set -e
-if [ "$rc" -eq 0 ] && printf '%s\n' "$output" | grep -q "^Skipping ${mixed_bot_sha}: bot-authored and self-signed"; then
+if [ "$rc" -eq 0 ] && out_grep -q "^Skipping ${mixed_bot_sha}: bot-authored and self-signed"; then
   pass "with merge-method/merge a self-signed App commit beside the contributor's passes"
 else
   bad "the labelled mixed-authorship head was rejected (rc=${rc})"
@@ -612,7 +623,7 @@ expect_pass() { # expect_pass <desc>
     bad "$1 (rc=${rc})"; printf '%s\n' "$output" | sed 's/^/      | /'; fi
 }
 expect_fail() { # expect_fail <desc> <pattern>
-  if [ "$rc" -eq 1 ] && printf '%s\n' "$output" | grep -q "$2"; then pass "$1"; else
+  if [ "$rc" -eq 1 ] && out_grep -q "$2"; then pass "$1"; else
     bad "$1 (rc=${rc})"; printf '%s\n' "$output" | sed 's/^/      | /'; fi
 }
 
@@ -727,7 +738,7 @@ set +e
 output=$(DCO_AUTHOR_LOGIN_MAP="${maintainerfix_sha}=maintainer" bash "$CHECKER" "$base_sha" maintainerfix alice 2>&1)
 rc=$?
 set -e
-if [ "$rc" -eq 0 ] && ! printf '%s\n' "$output" | grep -q "^Skipping ${maintainerfix_sha}:"; then
+if [ "$rc" -eq 0 ] && ! out_grep -q "^Skipping ${maintainerfix_sha}:"; then
   pass "without the label a maintainer's self-signed fix passes the multi-author squash rule"
 else
   bad "the unlabelled maintainer fix did not pass the squash rule (rc=${rc})"
@@ -739,7 +750,7 @@ set +e
 output=$(DCO_AUTHOR_LOGIN_MAP="${maintainerfix_sha}=maintainer" PR_MERGE_METHOD=merge bash "$CHECKER" "$base_sha" maintainerfix alice 2>&1)
 rc=$?
 set -e
-if [ "$rc" -eq 0 ] && printf '%s\n' "$output" | grep -q "^Skipping ${maintainerfix_sha}: authored and self-signed"; then
+if [ "$rc" -eq 0 ] && out_grep -q "^Skipping ${maintainerfix_sha}: authored and self-signed"; then
   pass "with merge-method/merge a maintainer's self-signed fix on another person's PR passes"
 else
   bad "the labelled maintainer fix was rejected (rc=${rc})"
@@ -761,7 +772,7 @@ set +e
 output=$(DCO_AUTHOR_LOGIN_MAP="${maintainerfixnoreply_sha}=maintainer" PR_MERGE_METHOD=merge bash "$CHECKER" "$base_sha" maintainerfixnoreply alice 2>&1)
 rc=$?
 set -e
-if [ "$rc" -eq 0 ] && printf '%s\n' "$output" | grep -q "^Skipping ${maintainerfixnoreply_sha}: authored and self-signed"; then
+if [ "$rc" -eq 0 ] && out_grep -q "^Skipping ${maintainerfixnoreply_sha}: authored and self-signed"; then
   pass "with merge-method/merge the maintainer's own noreply sign-off passes"
 else
   bad "the labelled maintainer noreply fix was rejected (rc=${rc})"
@@ -782,7 +793,7 @@ set +e
 output=$(DCO_AUTHOR_LOGIN_MAP="${maintainerforeign_sha}=maintainer" PR_MERGE_METHOD=merge bash "$CHECKER" "$base_sha" maintainerforeign alice 2>&1)
 rc=$?
 set -e
-if [ "$rc" -eq 1 ] && printf '%s\n' "$output" | grep -q "^FAIL ${maintainerforeign_sha} foreign-signoff"; then
+if [ "$rc" -eq 1 ] && out_grep -q "^FAIL ${maintainerforeign_sha} foreign-signoff"; then
   pass "with merge-method/merge a commit authored by B but signed off by C is still rejected"
 else
   bad "the label excused a different person's sign-off on the maintainer's commit (rc=${rc})"
@@ -807,8 +818,8 @@ output=$(bash "$CHECKER" "$base_sha" toolsignoff 2>&1)
 rc=$?
 set -e
 if [ "$rc" -eq 1 ] &&
-   printf '%s\n' "$output" | grep -qF "FAIL ${toolsignoff_sha} tool-signoff Signed-off-by: Claude Opus 5.5 <noreply@anthropic.com>" &&
-   ! printf '%s\n' "$output" | grep -q "ai-attribution"; then
+   out_grep -qF "FAIL ${toolsignoff_sha} tool-signoff Signed-off-by: Claude Opus 5.5 <noreply@anthropic.com>" &&
+   ! out_grep -q "ai-attribution"; then
   pass "a model's sign-off beside the author's own is rejected, and its co-author line is not judged"
 else
   bad "a model's sign-off beside a human one passed (rc=${rc})"
@@ -831,7 +842,7 @@ set +e
 output=$(bash "$CHECKER" "$base_sha" agentcredit 2>&1)
 rc=$?
 set -e
-if [ "$rc" -eq 0 ] && ! printf '%s\n' "$output" | grep -q "ai-attribution\|tool-signoff"; then
+if [ "$rc" -eq 0 ] && ! out_grep -q "ai-attribution\|tool-signoff"; then
   pass "an agent Co-authored-by and Assisted-by pass untouched by default"
 else
   bad "a welcome agent co-author was reported or failed (rc=${rc})"
@@ -843,8 +854,8 @@ output=$(AI_TRAILER_CHECK_MODE=warn bash "$CHECKER" "$base_sha" agentcredit 2>&1
 rc=$?
 set -e
 if [ "$rc" -eq 0 ] &&
-   printf '%s\n' "$output" | grep -qF "WARN ${agentcredit_sha} ai-attribution Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" &&
-   printf '%s\n' "$output" | grep -qF "WARN ${agentcredit_sha} ai-attribution Assisted-by: Claude Code"; then
+   out_grep -qF "WARN ${agentcredit_sha} ai-attribution Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" &&
+   out_grep -qF "WARN ${agentcredit_sha} ai-attribution Assisted-by: Claude Code"; then
   pass "AI_TRAILER_CHECK_MODE=warn reports agent attribution without changing the verdict"
 else
   bad "warn mode did not report agent attribution (rc=${rc})"
@@ -855,7 +866,7 @@ set +e
 output=$(AI_TRAILER_CHECK_MODE=fail bash "$CHECKER" "$base_sha" agentcredit 2>&1)
 rc=$?
 set -e
-if [ "$rc" -eq 1 ] && printf '%s\n' "$output" | grep -qF "FAIL ${agentcredit_sha} ai-attribution Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"; then
+if [ "$rc" -eq 1 ] && out_grep -qF "FAIL ${agentcredit_sha} ai-attribution Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"; then
   pass "AI_TRAILER_CHECK_MODE=fail fails agent attribution"
 else
   bad "fail mode did not fail agent attribution (rc=${rc})"
@@ -876,7 +887,7 @@ set +e
 output=$(AI_TRAILER_CHECK_MODE=fail bash "$CHECKER" "$base_sha" aimerge 2>&1)
 rc=$?
 set -e
-if [ "$rc" -eq 1 ] && printf '%s\n' "$output" | grep -qF "FAIL ${aimerge_sha} ai-attribution Co-Authored-By: Claude Code <noreply@anthropic.com>"; then
+if [ "$rc" -eq 1 ] && out_grep -qF "FAIL ${aimerge_sha} ai-attribution Co-Authored-By: Claude Code <noreply@anthropic.com>"; then
   pass "fail mode reads a merge commit's lines"
 else
   bad "fail mode missed a merge commit's agent co-author (rc=${rc})"
@@ -891,7 +902,7 @@ set +e
 output=$(AI_TRAILER_CHECK_MODE=fail bash "$CHECKER" "$base_sha" aiauthor 2>&1)
 rc=$?
 set -e
-if [ "$rc" -eq 1 ] && printf '%s\n' "$output" | grep -qF "FAIL ${aiauthor_sha} ai-attribution author Claude Code <noreply@anthropic.com>"; then
+if [ "$rc" -eq 1 ] && out_grep -qF "FAIL ${aiauthor_sha} ai-attribution author Claude Code <noreply@anthropic.com>"; then
   pass "fail mode rejects a commit written under a tool's own address"
 else
   bad "fail mode missed a commit written as the tool (rc=${rc})"

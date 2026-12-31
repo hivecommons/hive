@@ -1,0 +1,2 @@
+methods +1
+The settings route takes the config lock, saves and audits through Server, like the Flow panel settings route it follows. The rule and the validation are in pkg/repoweight and pkg/config.

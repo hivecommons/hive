@@ -7,7 +7,9 @@ does — extracted from the shipped YAML, with a fake gh and git on PATH —
 because no other gate reaches inline workflow scripts (the extract-and-run
 pattern the applier approval suite in src/pkg/github uses).
 """
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -58,24 +60,25 @@ class BranchGuardTests(unittest.TestCase):
         self.assertIn("default branch", hc.branch_refusal("refs/heads/dev", "dev"))
 
     def test_release_lines_refused(self):
-        for b in ("main", "master", "v6", "release/1.2", "release-2", ""):
+        for b in ("main", "master", "v6", "1.2", "Main", "MAIN", "V6", "Release-2",
+                  "release/1.2", "releases/9", ""):
             self.assertIsNotNone(hc.branch_refusal(b, "other"), b)
 
     def test_dedicated_branch_allowed(self):
         for b in ("hive-coverage", "quality-badges", "coverage/data"):
             self.assertIsNone(hc.branch_refusal(b, "main"), b)
 
-    def test_cli(self):
-        self.assertEqual(hc.main(["check-branch", "--branch", "main", "--default", "main"]), 1)
-        self.assertEqual(hc.main(["check-branch", "--branch", "hive-coverage", "--default", "main"]), 0)
-
     def test_protected_branch_refused(self):
         why = hc.branch_refusal("hive-coverage", "main", protected=True)
         self.assertIn("protection rules", why)
+        self.assertIsNone(hc.branch_refusal("hive-coverage", "main", protected=False))
 
     def test_open_change_request_head_refused(self):
-        why = hc.branch_refusal("hive-coverage", "main", open_prs=3)
+        why = hc.branch_refusal("hive-coverage", "main", open_prs=1)
         self.assertIn("open change request", why)
+        self.assertIn("2 open change request",
+                      hc.branch_refusal("hive-coverage", "main", open_prs=2))
+        self.assertIsNone(hc.branch_refusal("hive-coverage", "main", open_prs=0))
 
     def test_unguarded_dedicated_branch_allowed(self):
         self.assertIsNone(hc.branch_refusal("hive-coverage", "main", protected=False, open_prs=0))
@@ -97,6 +100,21 @@ class BranchGuardTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             hc.main(["check-branch", "--branch", "hive-coverage", "--default", "main",
                      "--protected", "null"])
+
+
+class BuildCliTests(unittest.TestCase):
+    def test_missing_report_file_clear_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = str(pathlib.Path(tmp) / "jacoco.xml")
+            out = str(pathlib.Path(tmp) / "hive-coverage.json")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = hc.main(["build", "--format", "jacoco", "--input", missing,
+                              "--tool", "JaCoCo", "--out", out])
+            self.assertEqual(rc, 1)
+            self.assertIn("jacoco.xml", err.getvalue())
+            self.assertNotIn("Traceback", err.getvalue())
+            self.assertFalse(pathlib.Path(out).exists())
 
 
 # The publish-target guard of .github/workflows/coverage-report.yml, run as

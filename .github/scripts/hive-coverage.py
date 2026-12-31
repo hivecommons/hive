@@ -125,7 +125,9 @@ def read_contract(raw):
     return doc if not validate(doc) else None
 
 
-PROTECTED_BRANCH = re.compile(r"(main|master|trunk|develop|v\d+(\.\d+)*|release([/-].*)?|releases/.*)")
+# Release-line names, with or without a `v`, dotted or not, in any case: a
+# force-push must never land on them (#29019: `1.2` and `Main` used to pass).
+PROTECTED_BRANCH = re.compile(r"(main|master|trunk|develop|v?\d+(\.\d+)*|release([/-].*)?|releases/.*)", re.IGNORECASE)
 
 
 def branch_refusal(branch, default, protected=False, open_prs=0):
@@ -178,8 +180,13 @@ def main(argv):
             return 1
         return 0
     if a.cmd == "build":
-        with open(a.input, encoding="utf-8", errors="replace") as f:
-            doc = build(a.format, f.read(), a.tool)
+        try:
+            with open(a.input, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError as e:
+            print("cannot read coverage report %r: %s" % (a.input, e.strerror), file=sys.stderr)
+            return 1
+        doc = build(a.format, text, a.tool)
         with open(a.out, "w", encoding="utf-8") as f:
             json.dump(doc, f, indent=2)
             f.write("\n")

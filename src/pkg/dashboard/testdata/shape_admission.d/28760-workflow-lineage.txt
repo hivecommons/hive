@@ -1,0 +1,3 @@
+methods +1
+root-files +1
+handleWorkflowDuplicate (#28760): the workflow lineage route follows the api_workflows*.go family in the package root — one handler method in a new api_workflows_lineage.go, whose remaining helpers are package-level functions — rather than a subpackage move.

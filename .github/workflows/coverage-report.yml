@@ -85,6 +85,13 @@ jobs:
             *) echo "unknown ecosystem: $ECOSYSTEM" >&2; exit 2 ;;
           esac
           bash -c "$cmd"
+          # A green command that wrote no report (java and js defaults can do
+          # this when the build skips tests or the reporter) must fail here
+          # with a message naming what is missing, not in the builder (#29019).
+          if [ ! -f "$rpt" ]; then
+            echo "$ECOSYSTEM coverage command succeeded but wrote no report at '$rpt'; make the command (or report-path for custom) write it there" >&2
+            exit 1
+          fi
           python3 "$GITHUB_WORKSPACE/.hive-contract/.github/scripts/hive-coverage.py" build \
             --format "$fmt" --input "$rpt" --tool "$tool" --out "$GITHUB_WORKSPACE/hive-coverage.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
