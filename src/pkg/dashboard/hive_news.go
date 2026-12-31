@@ -353,6 +353,32 @@ func registerHiveNewsRoutes(s *Server) {
 			jsonResponse(w, page)
 		}
 	})
+	// A copy is served only for an edition that lists it, to the same readers
+	// as the edition. The original file is never linked.
+	s.mux.HandleFunc("GET /api/news/{year}/{month}/{day}/image/{file}", func(w http.ResponseWriter, r *http.Request) {
+		file := r.PathValue("file")
+		if !hiveNewsSettings(s).Enabled || !hivenews.ImageFileName.MatchString(file) {
+			jsonError(w, "there is no such picture", http.StatusNotFound)
+			return
+		}
+		date := r.PathValue("year") + "-" + r.PathValue("month") + "-" + r.PathValue("day")
+		e, err := store.Get(date)
+		if err != nil || !slices.ContainsFunc(e.Stories, func(st hivenews.Story) bool { return st.Photo != nil && st.Photo.File == file }) {
+			jsonError(w, "there is no such picture", http.StatusNotFound)
+			return
+		}
+		data, err := store.Image(date, file)
+		if err != nil {
+			jsonError(w, "there is no such picture", http.StatusNotFound)
+			return
+		}
+		h := w.Header()
+		h.Set("Content-Type", hivenews.MIME(file))
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+		h.Set("Cache-Control", "private, max-age=31536000, immutable")
+		_, _ = w.Write(data)
+	})
 }
 
 // recentHiveNews is what the hive recorded from start until now, for the
@@ -413,7 +439,44 @@ func hiveNewsPublisher(s *Server) *hivenews.Publisher {
 		},
 		Now:    time.Now,
 		Logger: s.logger,
+		Images: hiveNewsImageSource(s),
+		Limits: func() hivenews.ImageLimits {
+			var cfg *config.Config
+			if s != nil && s.deps != nil {
+				cfg = s.deps.Config
+			}
+			per, one, total := cfg.NewsImageLimits()
+			return hivenews.ImageLimits{PerEdition: per, MaxBytes: one, TotalBytes: total}
+		},
 	}
+}
+
+// hiveNewsImageSource reads pictures through the forge layer and fetches only
+// from the hosts the forge serves attachments from. A hive whose forge has no
+// picture reader keeps the drawn pictures.
+func hiveNewsImageSource(s *Server) hivenews.ImageSource {
+	if s == nil || s.deps == nil || s.deps.GHClient == nil {
+		return hivenews.ImageSource{}
+	}
+	reader := forge.NewGitHubItemImageReader(s.deps.GHClient)
+	return hivenews.ImageSource{
+		List: func(ctx context.Context, repo string, number int) ([]hivenews.ImageRef, error) {
+			refs, err := reader.ItemImages(ctx, repo, number)
+			out := make([]hivenews.ImageRef, 0, len(refs))
+			for _, r := range refs {
+				out = append(out, hivenews.ImageRef{URL: r.URL, Alt: r.Alt})
+			}
+			return out, err
+		},
+		Get: hivenews.HTTPGet(func(u *url.URL) bool { return forge.GitHubImageHost(u) || githubImageRedirectHost(u) }),
+	}
+}
+
+// githubImageRedirectHost is where GitHub sends an attachment download: its
+// own storage hosts, reached only by a redirect from a listed address.
+func githubImageRedirectHost(u *url.URL) bool {
+	h := strings.ToLower(u.Hostname())
+	return h == "objects.githubusercontent.com" || h == "private-user-images.githubusercontent.com"
 }
 
 // collectHiveNews reads the window from the hive's own records: merges from

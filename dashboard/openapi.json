@@ -40668,6 +40668,63 @@
         }
       }
     },
+    "/api/news/{year}/{month}/{day}/image/{file}": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "A real picture of a Hive News story",
+        "description": "The hive's own copy of a picture from the work behind a story, served only when that day's edition lists it, to the same readers as the edition. 404 otherwise.",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "month",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "day",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "image/gif": {"schema": {"type": "string", "format": "binary"}},
+              "image/jpeg": {"schema": {"type": "string", "format": "binary"}},
+              "image/png": {"schema": {"type": "string", "format": "binary"}},
+              "image/webp": {"schema": {"type": "string", "format": "binary"}}
+            }
+          },
+          "404": {
+            "description": "No such picture"
+          }
+        }
+      }
+    },
     "/api/news/{year}/{month}/{day}": {
       "get": {
         "tags": [

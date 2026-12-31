@@ -641,3 +641,37 @@ const frame = async () => { frames.splice(0).forEach(fn => fn()); await settle()
 })().catch(err => { console.error(err); process.exit(1); });
 `)
 }
+
+// A copy of a real picture is served only when the edition lists it, with
+// a type from its content, and nothing else under the folder is reachable.
+func TestHiveNewsServesOnlyListedPictures(t *testing.T) {
+	s := hiveNewsFixture(t, time.Now())
+	store := hivenews.NewStore(hiveNewsDir)
+	png := append([]byte("\x89PNG\r\n\x1a\n"), 1, 2, 3)
+	listed, unlisted := strings.Repeat("a", 32)+".png", strings.Repeat("b", 32)+".png"
+	for _, f := range []string{listed, unlisted} {
+		if err := store.SaveImage("2026-12-30", f, png); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := hivenews.Edition{Version: hivenews.SchemaVersion, Date: "2026-12-30", Stories: []hivenews.Story{{ID: "a", Photo: &hivenews.Photo{File: listed, Alt: "x"}}}}
+	if err := store.Publish(e); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	registerHiveNewsRoutes(&Server{mux: mux, deps: s.deps, logger: s.logger})
+	get := func(path string) *httptest.ResponseRecorder {
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil))
+		return rr
+	}
+	base := "/api/news/2026/12/30/image/"
+	if rr := get(base + listed); rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != "image/png" || rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("listed: %d %v", rr.Code, rr.Header())
+	}
+	for _, p := range []string{base + unlisted, base + "..%2f30.json", base + "x.png", "/api/news/2026/12/29/image/" + listed} {
+		if rr := get(p); rr.Code != http.StatusNotFound {
+			t.Errorf("%s answered %d", p, rr.Code)
+		}
+	}
+}
