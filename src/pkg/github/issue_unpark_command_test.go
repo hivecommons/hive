@@ -518,6 +518,9 @@ func TestSweepIssueUnparkCommandsApproveClearsParkingLabels(t *testing.T) {
 	if result.Unparked[0].Actor != "maintainer" {
 		t.Fatalf("actor = %q", result.Unparked[0].Actor)
 	}
+	if result.Unparked[0].Command != "approve" {
+		t.Fatalf("command = %q, want the command the person wrote", result.Unparked[0].Command)
+	}
 	removed := strings.Join(rec.removed[7], ",")
 	if !strings.Contains(removed, "needs-decision") {
 		t.Fatalf("expected the decision park label removed, got %v", rec.removed[7])

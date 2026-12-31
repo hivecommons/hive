@@ -305,9 +305,11 @@ const (
 // lane reason the stage record already carries, so the dashboard, the
 // comments and the logs name the same cause (hivecommons/hive#14658).
 const (
-	// HumanMergeReasonWorkflowFiles: the PR edits .github/workflows/** or
-	// action files; the hive never merges those (and its App lacks the
-	// `workflows` permission).
+	// HumanMergeReasonWorkflowFiles: the PR edits a fenced file — CI
+	// workflow / action files, the workflow boundary guard's rule files,
+	// or pinned workflow golden files (#28724); the hive never merges
+	// those (and its App lacks the `workflows` permission for workflow
+	// files).
 	HumanMergeReasonWorkflowFiles = "workflow-files"
 	// HumanMergeReasonTestsRemoved: the PR deletes tests.
 	HumanMergeReasonTestsRemoved = "tests-removed"
@@ -498,7 +500,7 @@ func HumanMergeReason(reason string) string {
 // 090 entry comment both read them, so the two never disagree. Plain words,
 // one short sentence each, no config keys (hivecommons/hive#15394).
 var humanMergeReasonWords = map[string][2]string{
-	HumanMergeReasonWorkflowFiles:     {"workflow files", "It changes GitHub workflow files, which hive never merges on its own"},
+	HumanMergeReasonWorkflowFiles:     {"fenced files", "It changes " + FencedFileList + ", which hive never merges on its own"},
 	HumanMergeReasonTestsRemoved:      {"tests removed", "It removes tests, which hive never merges on its own"},
 	HumanMergeReasonManualMergePolicy: {"manual-merge policy", "It touches files this repo reserves for a person to merge"},
 	HumanMergeReasonBranchProtection:  {"branch protection", "Branch protection wants a review hive cannot give; approve on GitHub or merge it"},

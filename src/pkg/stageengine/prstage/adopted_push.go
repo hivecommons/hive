@@ -26,8 +26,12 @@ const AdoptStallForkRehomeRefused = stagelabels.AdoptBlockedForkRehomeRefused
 type AdoptedPushFacts struct {
 	Fork                bool
 	MaintainerCanModify bool
-	// WorkflowPath: the PR's diff against the base changes
-	// .github/workflows/ (known only where the files were listed).
+	// WorkflowPath: the PR's diff against the base edits a fenced file —
+	// a CI workflow / action definition, a boundary guard rule file or a
+	// pinned workflow golden file (FencedFileList; known only where the
+	// files were listed). GitHub refuses the App a fork push that carries
+	// a workflow edit, and the adoption fence publishes none of them, so
+	// the branch is not the hive's to push either way.
 	WorkflowPath bool
 	// RehomeRefused: the adoption engine recorded fork-rehome-refused on
 	// this head (it can neither push the fork in place nor supersede it).
@@ -66,9 +70,9 @@ func (f AdoptedPushFacts) Refusal() string {
 	case f.Fork && !f.MaintainerCanModify:
 		return "the fork does not allow edits by maintainers"
 	case f.Fork && f.WorkflowPath:
-		return "the PR changes .github/workflows/, which the hive cannot push to a fork"
+		return "the PR changes " + FencedFileList + ", which the hive cannot push to a fork"
 	case strings.Contains(esc, ContributorLaneReasonWorkflowPath):
-		return "the adoption stalled because the PR changes .github/workflows/ (" + f.Escalation + ")"
+		return "the adoption stalled because the PR changes " + FencedFileList + " (" + f.Escalation + ")"
 	case f.Capability != "":
 		return "the hive's fixer reported it cannot push: " + f.Capability
 	case f.PersonPRGuard:
