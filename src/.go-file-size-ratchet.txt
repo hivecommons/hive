@@ -159,7 +159,7 @@
 806 pkg/github/automerge/automerge_merge_train_front.go
 973 pkg/github/automerge/automerge_native_queue.go
 1111 pkg/github/automerge/automerge_self_satisfy.go
-1584 pkg/github/automerge/automerge_stage_human.go
+1583 pkg/github/automerge/automerge_stage_human.go
 3249 pkg/github/automerge/automerge_stage_labels.go
 1473 pkg/github/automerge/automerge_sweep.go
 1075 pkg/github/automerge/automerge_sweep_loop.go
@@ -275,7 +275,7 @@
 828 pkg/scheduler/workflow_dispatch.go
 945 pkg/spektacular/runner.go
 1555 pkg/stageengine/derive_pr_classify.go
-1708 pkg/stagelabels/human.go
+1679 pkg/stagelabels/human.go
 1149 pkg/stagelabels/stagelabels.go
 4376 pkg/stagelabels/store.go
 845 pkg/startrec/startrec.go
