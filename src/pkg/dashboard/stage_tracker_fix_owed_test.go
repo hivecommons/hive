@@ -95,6 +95,61 @@ func TestFixOwedAsksNobody(t *testing.T) {
 	}
 }
 
+// hivecommons/docs#1098: one reviewer asked for a small change, the folded
+// verdict approves, and the workflow-file fence parks the head on a person.
+// Neither the pull request's row nor its issue's asks, gives a reason to, or
+// carries the adjudicator's note.
+func TestFixOwedOnALaneParkCoversTheIssueRow(t *testing.T) {
+	it := fixOwedRow(reviewStateUnverified, "approve", reviewStateChangesRequested)
+	it.Reason = "contributor-lane:workflow-path"
+	wantFixOwed(t, it)
+
+	issue := StageTrackerItem{Repo: it.Repo, Number: it.Number + 1, Kind: "issue", Stage: stagelabels.CoveredByPR.Number(),
+		LinkedPRs: []StageTrackerLinkedPR{{Number: it.Number, State: "open"}}}
+	s := &Server{deps: &Dependencies{Config: testConfigForAskPolicy()}}
+	resp := StageTrackerResponse{Items: []StageTrackerItem{it, issue}}
+	s.stageTrackerApplyConsistency(&resp)
+	s.stageTrackerApplyRecommendations(resp.Items)
+	for _, got := range resp.Items {
+		row := got.Simple
+		if row.Stage != simpleStagePR || row.Fact != simpleFactFixOwed || row.NeedsDecision || row.SendBack || len(row.Surface.Buttons) != 0 {
+			t.Errorf("%s row = %+v (surface %+v), want fix owed with nothing to press", got.Kind, *row, row.Surface)
+		}
+		if got.Recommendation != nil || got.AdjudicatorSays != "" {
+			t.Errorf("%s row carries the adjudicator's note: %q", got.Kind, got.AdjudicatorSays)
+		}
+	}
+
+	it.ReviewActivity.Perspectives[1].Verdict = "approve"
+	if stageTrackerFixOwed(it) {
+		t.Error("a review with no change request reads fix owed")
+	}
+}
+
+// hivecommons/hive#29135: workers could not get CI green and the fence parked
+// the head. Red CI is the hive's to clear, never a question.
+func TestRedCIAsksNobody(t *testing.T) {
+	it := fixOwedRow(reviewStateHumanDecision, reviewVerdictRequiresHuman, "approve")
+	it.Reason, it.workerFinding = "contributor-lane:workflow-path", "Workers could not get CI green."
+	it.CIActivity.State, it.CIActivity.ChecksFailed, it.CIActivity.ChecksFailing = "failing", 1, []string{"build-and-test"}
+	resp, refused := boardAndEndpoint(it)
+	if row := resp.Items[0].Simple; row.Stage != simpleStagePR || row.NeedsDecision || len(row.Surface.Buttons) != 0 || !refused {
+		t.Errorf("row = %+v (surface %+v, refused %v), want PR in progress with nothing to press", *row, row.Surface, refused)
+	}
+}
+
+// hivecommons/hive#26111: a worker's note that names its next step is not a
+// choice for a person, and the park it left behind is the hive's to clear.
+func TestWorkerNoteWithOneNextStepAsksNobody(t *testing.T) {
+	note := "A worker says a person has to decide: repeat the comparison?; recommended: yes."
+	it := StageTrackerItem{Repo: "acme/api", Number: 26111, Kind: "issue", Stage: stagelabels.Actionable.Number(), Labels: []string{askpolicy.LabelNeedsHuman},
+		NeedsHuman: true, workerFinding: note, DecisionNeeded: &StageTrackerDecision{Question: note, BlockerReason: "worker-finding"}}
+	resp, _ := boardAndEndpoint(it)
+	if row := resp.Items[0].Simple; row.NeedsDecision || len(row.Surface.Buttons) != 0 || row.Outcome.State != string(askpolicy.StateStuck) {
+		t.Errorf("row = %+v (outcome %+v), want it stuck with nothing to press", *row, row.Outcome)
+	}
+}
+
 // A new head goes back to review without a question, and the question returns
 // only once that review has passed.
 func TestFixOwedQuestionReturnsAfterTheNewHeadPasses(t *testing.T) {

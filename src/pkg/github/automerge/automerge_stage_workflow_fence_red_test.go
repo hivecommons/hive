@@ -22,26 +22,32 @@ import (
 // and no ask in the owner's inbox. The approval ask must keep the PR, with
 // the red check named in the head digest for the owner to weigh.
 
+// requireChecks makes the base's protection endpoint answer required for main;
+// nil leaves the branch unprotected.
+func requireChecks(api *stageAPI, required []string) {
+	if required == nil {
+		return
+	}
+	api.extra = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodGet || r.URL.Path != "/repos/acme/widget/branches/main/protection/required_status_checks" {
+			return false
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"contexts": required})
+		return true
+	}
+}
+
 // workflowFenceRedSweep runs one stage pass over PR number, observed by lane
 // under contributor-lane:workflow-path, with an approve verdict, the
 // redOptionalChecks digest (one red check "e2e") and a PR whose base branch
-// is main. required, when non-nil, is what the base's protection endpoint
-// answers for main's required checks (nil: none — an unprotected branch, so
-// every red check is optional). It returns the record the pass stored and
+// is main and requires the checks in required (nil: none by name, so every red
+// check counts). It returns the record the pass stored and
 // the fake API.
 func workflowFenceRedSweep(t *testing.T, lane string, number int, required []string) (stagelabels.Record, *stageAPI) {
 	t.Helper()
 	api, closeAPI := seededStageAPI(t)
 	defer closeAPI()
-	if required != nil {
-		api.extra = func(w http.ResponseWriter, r *http.Request) bool {
-			if r.Method != http.MethodGet || r.URL.Path != "/repos/acme/widget/branches/main/protection/required_status_checks" {
-				return false
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"contexts": required})
-			return true
-		}
-	}
+	requireChecks(api, required)
 	clock := &contributorLaneClock{at: time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)}
 	verdict := &ContributorLaneVerdict{Configured: true, Approved: true, Verdict: "approve"}
 	e, store := humanStageEngine(t, api.url, clock, verdict, 0)
@@ -75,7 +81,7 @@ func workflowFenceRedSweep(t *testing.T, lane string, number int, required []str
 func TestWorkflowFenceApprovalKeepsAskOverOptionalRedCheck(t *testing.T) {
 	for _, lane := range []string{stageLaneSelf, stageLaneContributor} {
 		t.Run(lane, func(t *testing.T) {
-			rec, api := workflowFenceRedSweep(t, lane, 90, nil)
+			rec, api := workflowFenceRedSweep(t, lane, 90, []string{"unit"})
 			if rec.Stage != stagelabels.NeedsDecision || rec.Reason != contributorLaneReasonWorkflowPath {
 				t.Fatalf("stage=%v reason=%q, want 085 under %q: a red optional check must not hide the approval the lane waits for", rec.Stage, rec.Reason, contributorLaneReasonWorkflowPath)
 			}
@@ -108,7 +114,13 @@ func TestWorkflowFenceApprovalKeepsAskOverOptionalRedCheck(t *testing.T) {
 // under the same fence, with the base's required set holding the red check,
 // is red CI as before — the owner's approval cannot lead to a merge the
 // required check refuses, so the head is its author's to fix.
+//
+// So is any red check where the base requires none by name
+// (hivecommons/hive#29135).
 func TestWorkflowFenceRequiredRedCheckStillRoutesToFixing(t *testing.T) {
+	if rec, _ := workflowFenceRedSweep(t, stageLaneSelf, 97, nil); rec.Stage != stagelabels.Fixing || rec.Reason != "check-failing:e2e" {
+		t.Fatalf("nothing required by name: stage=%v reason=%q, want 070 under check-failing:e2e", rec.Stage, rec.Reason)
+	}
 	rec, api := workflowFenceRedSweep(t, stageLaneSelf, 95, []string{"e2e"})
 	if rec.Stage != stagelabels.Fixing || rec.Reason != "check-failing:e2e" {
 		t.Fatalf("stage=%v reason=%q, want 070 under check-failing:e2e", rec.Stage, rec.Reason)
@@ -131,6 +143,7 @@ func TestWorkflowFenceApprovalRouteDerivesTheSameFromItsEvidence(t *testing.T) {
 	defer closeAPI()
 	clock := &contributorLaneClock{at: time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)}
 	verdict := &ContributorLaneVerdict{Configured: true, Approved: true, Verdict: "approve"}
+	requireChecks(api, []string{"unit"})
 	e, _ := humanStageEngine(t, api.url, clock, verdict, 0)
 	releaseWorkflowFence(e)
 	e.checkSummary = redOptionalChecks

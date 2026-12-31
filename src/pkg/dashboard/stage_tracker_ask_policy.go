@@ -259,17 +259,19 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 				// The row said a person was owed; say what the hive is doing.
 				it.Simple.Why, it.Simple.WhyFull = o.Line(), ""
 			}
-		} else if (o.State == askpolicy.StateMoving || o.State == askpolicy.StateOutsideWait || asked && o.State == askpolicy.StateHeld && !stageTrackerPersonHeld(*it)) && stageTrackerStillParked(*it) && !stageTrackerParkIsHandOff(*it) && !stageTrackerAskNotOpen(stageTrackerShownPR(resp.Items, prs, key, *it)) {
-			// The rule says nobody is asked, and the item is still parked on
-			// GitHub: no lane touches it until a person lifts the park. The
-			// row may stop asking only when the park is lifted, so it keeps
-			// its ask and says why it is parked; the count above names it.
-			// Not a row whose question is not open yet: the next stage pass
-			// moves its label (hivecommons/hive#28794).
-			parked := askpolicy.Outcome{State: askpolicy.StateParked}
-			outcomes[i] = &parked
+		} else if parked, asks := stageTrackerPark(*it, o); asks {
+			// The rule asks nobody, and the item is still parked on GitHub with
+			// its question: no lane touches it until a person lifts the park,
+			// so the row keeps the ask and says why.
+			outcomes[i] = &askpolicy.Outcome{State: askpolicy.StateParked}
 			it.Simple.Outcome = &StageTrackerOutcome{State: string(askpolicy.StateParked), Line: stageTrackerParkedLine(*it, o)}
 		} else {
+			if parked {
+				// Parked with no question a person has to answer: the hive's
+				// own failure, counted as stuck (hivecommons/hive#29211).
+				o = askpolicy.Outcome{State: askpolicy.StateStuck, Stuck: &askpolicy.Stuck{Obstacle: "still parked on GitHub", Tried: []string{}}}
+				outcomes[i], it.Simple.Outcome = &o, stageTrackerOutcomeOf(o)
+			}
 			stageTrackerSetRowFromOutcome(it.Simple, o)
 			stageTrackerSayOpenWait(it, o, now)
 		}
@@ -409,7 +411,9 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 			if row.Fact == simpleFactOwnerChooses {
 				f.Options = optionsWhenOffered
 			}
-			if d := it.DecisionNeeded; d != nil && strings.Contains(strings.ToLower(d.Question+" "+d.Blocker+" "+d.Detail), "recommend") {
+			// A worker's "could not finish" note is not a proposal, whatever it
+			// recommends.
+			if d := it.DecisionNeeded; d != nil && it.workerFinding == "" && strings.Contains(strings.ToLower(d.Question+" "+d.Blocker+" "+d.Detail), "recommend") {
 				f.Recommendation = true
 			}
 			if it.likelyDone || stageTrackerAsksVerifiedDone(it, it.Labels) {
@@ -778,6 +782,32 @@ func stageTrackerParkIsHandOff(it StageTrackerItem) bool {
 // has a question, and nobody asked for it to be left alone.
 func stageTrackerPersonHeld(it StageTrackerItem) bool {
 	return stageTrackerHeldAside(it) || it.Simple != nil && it.Simple.Marker == simpleMarkerHold
+}
+
+// stageTrackerPark reports a row the rule asks nobody about though GitHub still
+// parks it, and whether the row keeps the question it was parked with. Only a
+// finished review keeps one, or an issue at stage/045. A pull request in
+// progress, or one whose review has not passed, is never such a row: it says
+// what the hive does next, and the stage pass sends it on.
+func stageTrackerPark(it StageTrackerItem, o askpolicy.Outcome) (parked, asks bool) {
+	row := it.Simple
+	if !stageTrackerStillParked(it) || stageTrackerParkIsHandOff(it) {
+		return false, false
+	}
+	switch o.State {
+	case askpolicy.StateMoving, askpolicy.StateOutsideWait:
+	case askpolicy.StateHeld:
+		if !row.NeedsDecision || stageTrackerPersonHeld(it) {
+			return false, false
+		}
+	default:
+		return false, false
+	}
+	if it.Kind == "pr" || row.PR != 0 && !row.Own {
+		reviewed := row.Stage == simpleStageReview && (row.Fact == simpleFactPassed || row.Fact == simpleFactFixPushed || row.reviewAsks)
+		return reviewed, reviewed
+	}
+	return true, it.Stage == trackerNumberIssueDecision
 }
 
 // stageTrackerParkedLine says why a row still asks though the rule does not:

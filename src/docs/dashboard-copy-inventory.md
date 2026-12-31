@@ -1268,7 +1268,7 @@ nothing.
   *fix owed* (the review or a maintainer asked for changes on this head, [#28794](https://github.com/hivecommons/hive/issues/28794)),
   *fix pushed*,
   *stuck: needs you* (at
-  *PR in progress*: the one state outside a finished review that asks),
+  *PR in progress*, only with `decisions.one_rule.mode: off`),
   *re-running a check*,
   *12/14* (1); the Simple chevron shows the fact only where `stageTrackerSimpleLabel` keeps it
 - **Held by** — `TestStageTrackerResolveRow`, `TestStageTrackerResolveRowCoversEveryState`, `TestStageTrackerChevronSaysWhoIsNext`

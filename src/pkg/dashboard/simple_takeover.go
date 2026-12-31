@@ -121,10 +121,12 @@ func simpleTakeoverBarred(it StageTrackerItem) bool {
 }
 
 // simpleReviewAsksPerson reports that the review of the row's current head
-// hands it to a person. Not while it owes changes: those are the hive's to make
-// when their author does not (hivecommons/hive#28794).
+// hands it to a person. Not while it owes changes or its CI is red: those are
+// the hive's to clear when their author does not, and the question is asked
+// about the head that comes of it (hivecommons/hive#28794,
+// hivecommons/hive#29211).
 func simpleReviewAsksPerson(it StageTrackerItem) bool {
-	if stageTrackerFixOwed(it) {
+	if ci := it.CIActivity; stageTrackerFixOwed(it) || stageTrackerHumanGateOnHead(ci, it.Head) && stageTrackerActivityRed(*ci) {
 		return false
 	}
 	a := it.ReviewActivity
@@ -453,7 +455,7 @@ func unwritableCopyAt(s *Server, it StageTrackerItem, rec stagelabels.Record, re
 		return time.Time{}, false
 	}
 	wait, on := s.deps.Config.HubView().PRCopyAfterWait()
-	if !on || it.FromFork || it.AuthorKind == authorKindHuman || it.SentinelAlert || slices.Contains(it.Modifiers, modUnauthorized) ||
+	if !on || it.FromFork || it.AuthorKind == authorKindHuman || stageTrackerSentinelHeld(it) || slices.Contains(it.Modifiers, modUnauthorized) ||
 		!s.stageAdoptionEnabled() || s.stageTrackerMaintainerPolicy() != config.AdoptionMaintainerPolicyAdopt {
 		return time.Time{}, false
 	}

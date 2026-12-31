@@ -121,7 +121,7 @@ that is spent.
 ### Parks lifted at their source
 
 Under `enforce` the stage engine no longer derives `stage/085-needs-decision`
-for the two reasons the rule asks nobody about:
+for two reasons the rule asks nobody about:
 
 - A pull request whose linked issue waits on a decision stays at
   `stage/050-review-pending`, or `stage/060-reviewed` once approved, with the
@@ -133,6 +133,12 @@ for the two reasons the rule asks nobody about:
 
 A linked issue's hold, and every reason the pull request has of its own for a
 person, park it as before. Under `report` and `off` nothing changes.
+
+In every mode, a pull request that has something to fix is not parked over a
+question about what it changes. A reviewer's change request sends it to its
+fixing stage, and so does red CI. Where the base branch requires no check by
+name, every red check counts. The question is asked once a new commit has passed
+review. A person's hold, a trust hold and a linked issue's hold still come first.
 
 ### Still parked
 
@@ -147,14 +153,23 @@ When a trusted author's pull request is stopped by its linked issue and also
 owes a security decision (a sensitive path, the Sentinel flag), the lane
 reports the security decision, so the parked issue does not hide the ask.
 
-Where the rule says nobody is asked and GitHub still parks the item (it wears
-a park label or stands at a decision stage), no lane will move it, so the row does not pretend
-the hive is: it keeps its ask, its outcome reads `parked`, and the hover says
-"Still parked on GitHub (<reason>). Once the park is lifted: <the next step>".
-Such a row counts under "Your turn" when it has a question to answer, and under
-"Waiting on something else" when it has none. Both are counted under the
-consistency rule `ask-outside-the-rule`. A reason the rule does not know lands
-here, so an unknown reason fails towards asking.
+Where the rule says nobody is asked and GitHub still parks the item, the row
+says what is true of it
+([#29211](https://github.com/hivecommons/hive/issues/29211)):
+
+- **A pull request in progress, or one whose review has not passed,** asks
+  nothing, whatever parks it. It says what the hive does next.
+- **A pull request whose review is finished, or an issue at
+  `stage/045-needs-decision`,** keeps the question it was parked with. Its
+  outcome reads `parked`, and the hover says "Still parked on GitHub (<reason>).
+  Once the park is lifted: <the next step>". A reason the rule does not know
+  lands here, so an unknown reason on a finished pull request fails towards
+  asking.
+- **Any other parked issue** is stuck: no lane will move it and there is no
+  question to answer. It is counted under **Stuck**, and its menu still lets the
+  owner act.
+
+These rows are counted under the consistency rule `ask-outside-the-rule`.
 
 ### The hive's own open pull request comes first
 

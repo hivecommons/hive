@@ -298,8 +298,12 @@ func stageTrackerFixOwed(it StageTrackerItem) bool {
 		return false
 	}
 	review := StageTrackerActivity{}
-	if stageTrackerHumanGateOnHead(it.ReviewActivity, it.Head) && it.ReviewActivity.State == reviewStateChangesRequested {
-		review = *it.ReviewActivity
+	if a := it.ReviewActivity; stageTrackerHumanGateOnHead(a, it.Head) && (a.State == reviewStateChangesRequested ||
+		it.Stage == trackerNumberNeedsDecision && a.State == reviewStateUnverified && a.PerspectivesDone >= a.PerspectivesTotal) {
+		// The second case is a finished review whose only change request is
+		// rated low. It is a note while the head moves on by itself, and a fix
+		// owed once a lane parks the head on a person (hivecommons/hive#29211).
+		review = *a
 	}
 	it.RequestedChanges = nil // its open points go back through the review verdict
 	f := askpolicy.Facts{
@@ -309,13 +313,6 @@ func stageTrackerFixOwed(it StageTrackerItem) bool {
 	}
 	stageTrackerSetChangeRequests(it, review, &f)
 	return f.FixOwed()
-}
-
-// stageTrackerAskNotOpen reports a pull request at the decision stage whose
-// question waits for the hive's own work, not for a person: its fix is owed, or
-// a security flag stands on a head the rule does not ask about yet.
-func stageTrackerAskNotOpen(it StageTrackerItem) bool {
-	return stageTrackerFixOwed(it) || it.Kind == "pr" && stageTrackerSentinelHeld(it) && !stageTrackerHasLabel(it.Labels, askpolicy.LabelNeedsHuman)
 }
 
 // stageTrackerSettleFixOwed takes the decision off the rows whose fix is owed
