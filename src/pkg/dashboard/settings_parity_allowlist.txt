@@ -301,6 +301,7 @@ dashboard.matrix.repos[] # experimental default-off Matrix block; nothing reads 
 dashboard.news.images_per_edition # limit on real pictures in Hive News; owner tuning knob, no Settings control (#28915)
 dashboard.news.image_max_mb # limit on one real picture in Hive News; owner tuning knob, no Settings control (#28915)
 dashboard.news.images_total_mb # limit on all real pictures in Hive News; owner tuning knob, no Settings control (#28915)
+dashboard.news.image_model_gateway # optional gateway name for Hive News image model; owner tuning knob, no Settings control (#28916)
 dashboard.work_flow.cache_ttl_s # how long the Throughput chart is served before it is recomputed; tuning knob, no Settings control (#28087)
 dashboard.work_flow.feeds[] # addresses of other tools' flow charts, read hourly; set by the owner in hive.yaml, no Settings control (#28383)
 dashboard.work_flow.stage_history_days # how long every stage change is kept for the Throughput charts; retention knob, no Settings control (#28364)

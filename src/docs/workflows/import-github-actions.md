@@ -88,7 +88,7 @@ The response is a JSON object:
 | Field | Meaning |
 |---|---|
 | `model` | The proposed `WorkflowModel` |
-| `compiled` | Whether the model compiles; ingested models normally compile with `inferred-element` warnings |
+| `compiled` | Whether the model compiles; ingested models normally compile with `inferred-element` warnings, and with a `gate-not-enforced` warning when branch rules require more than one approval |
 | `diagnostics` | Compiler diagnostics (`code`, `severity`, `subject`, `detail`) |
 | `profile` | The compiled profile, when the model compiles |
 | `ref` | The branch read (empty for pasted files) |
