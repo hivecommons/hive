@@ -33,11 +33,18 @@ func (c *Client) holdLabelForCommands() string {
 // they were, so a parked issue stays parked and an actionable one keeps its
 // stage; the hold is the override the hive names when it takes an
 // engineering decision itself (issue_request_watcher.go) and the way a
-// maintainer keeps agents off an item through a decision.
-func (c *Client) holdIssueByCommand(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, candidate *gh.IssueComment, command unparkCommand, result *IssueUnparkSweepResult) (bool, error) {
+// maintainer keeps agents off an item through a decision. A note that states a
+// condition the hive can check (`until #N`) makes it a wait the hive ends
+// itself instead (issue_hold_until.go).
+func (c *Client) holdIssueByCommand(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, candidate *gh.IssueComment, command unparkCommand, mayUnpark bool, result *IssueUnparkSweepResult) (bool, error) {
 	number := issue.GetNumber()
 	actor := safeGetLogin(candidate.GetUser())
 	label := c.holdLabelForCommands()
+	self := BlockedRef{Repo: owner + "/" + repo, Number: number}
+	until, untilWhy, err := c.holdUntilTargets(ctx, self, issue.IsPullRequest(), parseHoldUntil(self.Repo, command.Decision))
+	if err != nil {
+		return false, err
+	}
 	// A failure to pre-create the label is not fatal: adding a missing
 	// label creates it, as labelAndCloseSupersededPR relies on.
 	if err := c.EnsureIssueLabel(ctx, owner+"/"+repo, label, "8250df", "Hive dashboard hold: agents will not act on this item until an operator removes this label."); err != nil && c.logger != nil {
@@ -48,7 +55,12 @@ func (c *Client) holdIssueByCommand(ctx context.Context, displayRepo, owner, rep
 	}
 	c.recordWriteAudit(AuditActionHiveLabelApplied, hiveWriteMeta(),
 		WriteTarget{Repo: owner + "/" + repo, Number: number}, "label", label)
-	if err := c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), renderUnparkHoldReply(actor, label, command.Decision)); err != nil {
+	if len(until) > 0 {
+		err = c.holdIssueUntil(ctx, owner, repo, issue, candidate, label, command.Decision, until, mayUnpark)
+	} else {
+		err = c.postUnparkReply(ctx, owner, repo, number, candidate.GetID(), renderUnparkHoldReply(actor, label, command.Decision)+holdUntilHint(command.Decision, untilWhy))
+	}
+	if err != nil {
 		return false, err
 	}
 	notifyItemRefresh(owner+"/"+repo, number, issue.IsPullRequest())
@@ -95,7 +107,7 @@ func (c *Client) tryHoldCommand(ctx context.Context, displayRepo, owner, repo st
 	if err != nil {
 		return false, err
 	}
-	acted, err := c.answerPendingHold(ctx, displayRepo, owner, repo, issue, comments, c.answeredUnparkCommentIDs(comments), cutoff, false, result)
+	acted, err := c.answerPendingHold(ctx, displayRepo, owner, repo, issue, comments, c.answeredUnparkCommentIDs(comments), cutoff, false, false, result)
 	if acted {
 		result.Seen++
 	}
@@ -103,8 +115,10 @@ func (c *Client) tryHoldCommand(ctx context.Context, displayRepo, owner, repo st
 }
 
 // answerPendingHold applies the hold pendingHoldCommand finds, if any. Every
-// path of the sweep runs it before it reads the newest command.
-func (c *Client) answerPendingHold(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, comments []*gh.IssueComment, answered map[int64]bool, cutoff time.Time, allowTriage bool, result *IssueUnparkSweepResult) (bool, error) {
+// path of the sweep runs it before it reads the newest command. mayUnpark: a
+// hold with a checkable condition also answers a parked issue's question; false
+// where the park labels are the repository's own.
+func (c *Client) answerPendingHold(ctx context.Context, displayRepo, owner, repo string, issue *gh.Issue, comments []*gh.IssueComment, answered map[int64]bool, cutoff time.Time, allowTriage, mayUnpark bool, result *IssueUnparkSweepResult) (bool, error) {
 	candidate, command, err := c.pendingHoldCommand(ctx, owner, repo, comments, answered, cutoff, allowTriage)
 	if err != nil || candidate == nil {
 		return false, err
@@ -112,7 +126,7 @@ func (c *Client) answerPendingHold(ctx context.Context, displayRepo, owner, repo
 	if command.Kind == unparkCommandRefusedAIAuthor {
 		return c.refuseUnparkAIAuthor(ctx, displayRepo, owner, repo, issue.GetNumber(), candidate, result)
 	}
-	return c.holdIssueByCommand(ctx, displayRepo, owner, repo, issue, candidate, command, result)
+	return c.holdIssueByCommand(ctx, displayRepo, owner, repo, issue, candidate, command, mayUnpark, result)
 }
 
 // pendingHoldCommand returns the newest unanswered `/hive hold` from someone
