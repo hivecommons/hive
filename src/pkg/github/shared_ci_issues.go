@@ -261,6 +261,12 @@ func SharedCIClusters(prs []PullRequest, facts map[string]*redmain.Fact, repoKey
 			if strings.TrimSpace(check) == "" || ForkGuardChecksFor(pr.FromFork, []string{check}, pr.CIFailureExcerpt) != nil || pr.CheckRedIsOwnVerdict(check) {
 				continue
 			}
+			// A credit line sits in each PR's own commit messages: no
+			// change to the base or a workflow clears it, so it is never
+			// a shared failure (hivecommons/hive#29016).
+			if IsAICreditCheck(check) {
+				continue
+			}
 			k := (SharedCICluster{Repo: repo, Check: check}).key()
 			if byKey[k] == nil {
 				byKey[k] = newBuilder(repo, check)

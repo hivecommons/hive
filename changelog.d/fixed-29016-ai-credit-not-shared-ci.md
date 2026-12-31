@@ -1,0 +1,1 @@
+- A failing AI credit check is no longer taken for a shared CI failure or marked red on the base branch, so authors keep the request to rewrite their commit messages and no `[shared-ci]` issue is opened for it ([#29016](https://github.com/hivecommons/hive/issues/29016)).

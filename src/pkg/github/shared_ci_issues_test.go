@@ -735,3 +735,18 @@ func TestRenderSharedCIIssueBodyListsEveryWaitingPR(t *testing.T) {
 		t.Fatalf("body trips the issue template guard on %q", span)
 	}
 }
+
+// A credit line is in each PR's own commit messages: four PRs failing the AI
+// credit check are no shared CI failure, while an ordinary check still is
+// (#29016).
+func TestSharedCIClustersSkipsTheAICreditCheck(t *testing.T) {
+	var prs []PullRequest
+	for n := 1; n <= 4; n++ {
+		prs = append(prs, PullRequest{Repo: "acme/widget", Number: n, CIStatus: "failure",
+			FailingChecks: []string{AICreditCheck, "unit"}})
+	}
+	got := SharedCIClusters(prs, nil, nil, 3)
+	if len(got) != 1 || got[0].Check != "unit" {
+		t.Fatalf("clusters = %+v, want only unit", got)
+	}
+}
