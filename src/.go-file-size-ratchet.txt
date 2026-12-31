@@ -227,10 +227,10 @@
 1853 pkg/hub/saas_upgrade.go
 909 pkg/hub/saas_users_admin.go
 1128 pkg/hub/selfservice_api.go
-6291 pkg/hub/server.go
+6299 pkg/hub/server.go
 997 pkg/hub/skinmarket.go
 1243 pkg/hub/skinmarket_store.go
-3550 pkg/hub/spoke/heartbeat.go
+3556 pkg/hub/spoke/heartbeat.go
 903 pkg/hub/spoke/self_upgrade.go
 844 pkg/hub/top_repo.go
 810 pkg/hubbackup/backup.go
