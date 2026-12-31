@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -417,6 +418,11 @@ func rewriteRefsIssueLinkToClosing(body, repo string, issue int) (string, bool) 
 	if _, ok := FindClosingKeywordReference(body, repo, repo, issue); ok {
 		return "", false
 	}
+	// A firm `Fixes` beside a conditional close would release the
+	// ClosingContradictions gate (hivecommons/hive#29126).
+	if closesOnlyConditionally(body, repo, issue) {
+		return "", false
+	}
 	repoPrefix := `(?:` + regexp.QuoteMeta(repo) + `)?`
 	pattern := regexp.MustCompile(`(?i)\brefs?\b([^\n#]{0,40}?)` + repoPrefix + `#` + strconv.Itoa(issue))
 	loc := pattern.FindStringSubmatchIndex(body)
@@ -588,7 +594,18 @@ func bodySaysIssueStaysOpen(body, repo string, issue int) bool {
 			return true
 		}
 	}
-	return issueStaysOpenPhrase(stripClosingFalsePositiveText(body), issue)
+	return closesOnlyConditionally(body, repo, issue) ||
+		issueStaysOpenPhrase(stripClosingFalsePositiveText(body), issue)
+}
+
+// closesOnlyConditionally reports whether every GitHub-form closing keyword
+// body aims at repo#issue sits in conditional prose (conditionalClosePattern).
+func closesOnlyConditionally(body, repo string, issue int) bool {
+	if !slices.Contains(GitHubClosingRefs(body, repo), issue) {
+		return false
+	}
+	firm := stripConditionalClose(stripClosingFalsePositiveText(body))
+	return !slices.Contains(GitHubClosingRefs(firm, repo), issue)
 }
 
 // issueStaysOpenPhrase reports whether text (already stripped of code spans
@@ -645,7 +662,8 @@ var partialReferenceNotePattern = regexp.MustCompile(`(?i)\b(?:partial(?:ly)?|re
 
 // ClosingContradictions returns each repo issue that body both closes with a
 // GitHub closing keyword and says stays open or is only partly done
-// (hivecommons/hive#15025): GitHub closes the issue when the PR merges, which
+// (hivecommons/hive#15025), or closes only in conditional prose
+// (hivecommons/hive#29126): GitHub closes the issue when the PR merges, which
 // is exactly what the rest of the body says must not happen. "Stays open or
 // partial" is a phrase issueStaysOpenPhrase recognises, or a reference line
 // (`Refs`, `References`, `Part of`, …) naming the issue that also says
@@ -660,7 +678,8 @@ func ClosingContradictions(body, repo string) []int {
 	text := stripClosingFalsePositiveText(body)
 	var out []int
 	for _, n := range closed {
-		if issueStaysOpenPhrase(text, n) || referenceLineSaysPartial(text, repo, n) {
+		if issueStaysOpenPhrase(text, n) || referenceLineSaysPartial(text, repo, n) ||
+			closesOnlyConditionally(body, repo, n) {
 			out = append(out, n)
 		}
 	}
