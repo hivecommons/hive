@@ -205,6 +205,8 @@ func stageTrackerWaitingFor(it StageTrackerItem, others int, now time.Time) stri
 	author := strings.TrimPrefix(strings.TrimSpace(it.Author), "@")
 	draft := slices.Contains(it.Modifiers, modDraft)
 	switch {
+	case stageTrackerTakeoverStep(it) != "":
+		return "a maintainer to " + stageTrackerTakeoverStep(it)
 	case it.PRWait != nil && it.PRWait.State == prWaitStuck:
 		if it.PRWait.For == prWaitForNoTaker {
 			// An offer past its limit that no relay can be handed: the take
