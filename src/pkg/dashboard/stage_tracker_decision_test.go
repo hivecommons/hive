@@ -124,7 +124,10 @@ func TestStageTrackerDecisionNeeded(t *testing.T) {
 
 	t.Run("adoption stalled on a lane rule", func(t *testing.T) {
 		d := stageTrackerDecisionNeeded(pr(stagelabels.LaneReasonAdoptionStalledPrefix+stageengineprstage.ContributorLaneReasonWorkflowPath), nil, "")
-		if d == nil || !strings.Contains(d.Question, "took this PR over") || !strings.Contains(d.Question, "edits CI workflow files") || d.AskedBy != decisionAskedByLane {
+		// Since #28724 the fence holds more than CI definitions, so the
+		// question names every class FencedFileList holds, not just
+		// workflow files.
+		if d == nil || !strings.Contains(d.Question, "took this PR over") || !strings.Contains(d.Question, "it edits "+stageengineprstage.FencedFileList) || d.AskedBy != decisionAskedByLane {
 			t.Fatalf("decision = %+v", d)
 		}
 		if d.BlockerReason != "adoption-stalled:contributor-lane:workflow-path" {

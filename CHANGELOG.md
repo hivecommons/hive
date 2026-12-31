@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.493.1)
+
+### Changed
+
+- The switch that shows the Experiment Lab (nous) in the left menu is now called "Show Experiment Lab in the left menu" in Settings, Dashboard. It stays off by default. A link to the section while it is off now says that the section is switched off and links to the switch, instead of opening Overview without a word (#28946).
+- ioscan red-team score totals are now derived from each case's expected outcome instead of hand-counted in `scorecard_baseline.json` and three docs, so two case PRs no longer conflict on them; the gate still fails by case id when a blocked case regresses ([#28953](https://github.com/hivecommons/hive/issues/28953)).
+- Settings and dialogs open faster. Settings shows the last values at once and unlocks them when the hive has confirmed them, a tab starts all of its reads together, and going back to a tab no longer loads it again. The largest dashboard answers are now compressed, so the board no longer sends over 1 MB every two seconds to each open page, and the public fleet answer is marked `Cache-Control: private` so a shared cache cannot serve one viewer's role-filtered copy to another ([#28832](https://github.com/hivecommons/hive/issues/28832)).
+
+### Fixed
+
+- Kicks, the adjudication lane, the ownership dashboard and standby hand-outs now honour a repository's own lower ACMM level (`project.repo_policies[].acmm_level`): an agent is no longer told it may open pull requests where the relays refuse them, a repository held below L5 keeps its needs-human queue for people, a repository held below L6 is adjudicated without close authority, and an agent's kicks tell it the ready-for-review gate its PRs in a repository held at L3-L5 carry (#28677).
+- A ready pull request that shares no file with an open merge train now merges beside it from its place in the lane, not only when it fronts its lane's group ([#28944](https://github.com/hivecommons/hive/issues/28944)). On a served base the ready members form one group whatever they touch and the open train's own members ride it, so the front was often one the train held; every disjoint ready pull request behind it waited for the whole train for nothing. A head that skipped its refresh for a train still waits, and a pass that meets the merge guard busy still asks again next pass.
+
+### Security
+
+- The proxy's response-body taint observation now also covers the GitHub read routes whose bodies carry outside-authored text beyond issue, pull and comment bodies: pull-request files (patch text), pull-request commits, the commit list and single-commit reads, and check-run and check-run annotation reads, so a session that reads a PR diff, a commit message or CI output through the proxy is tainted the same way. The relay stays byte-identical and the observer stays observe-only; label and reaction sub-routes remain unobserved ([#28973](https://github.com/hivecommons/hive/issues/28973)).
+
 ## 2026-12-31 (v6.493.0)
 
 ### Added

@@ -2,8 +2,10 @@ package automerge
 
 // Workflow fence scope (auto_merge.contributor_lane.workflow_fence_scope).
 //
-// The contributor lane's workflow-path fence keeps a PR that edits CI
-// workflow / action definitions (contributorLaneWorkflowPaths) from merging
+// The contributor lane's workflow-path fence keeps a PR that edits a fenced
+// file — a CI workflow / action definition, a workflow boundary guard rule
+// file, or a pinned workflow golden file (contributorLaneWorkflowPaths,
+// widened by #28724) — from merging
 // without a hive owner's approval of its head (automerge_contributor_workflow_approval.go).
 // With the default scope, "all", every such edit trips it. With
 // "human_merge_paths" only an edit to a file that also matches the
@@ -15,15 +17,15 @@ package automerge
 // second one.
 //
 // Fail closed: a repository with no human_merge_paths entry keeps the full
-// fence, as does a renamed workflow / action file (the files API reports the
+// fence, as does a renamed fenced file (the files API reports the
 // new name only, so a listed file renamed away would otherwise escape) and a
 // head the App could not merge for want of `workflows: write`.
 //
-// Only the MERGE fence is scoped. Two guards stay on every workflow edit:
+// Only the MERGE fence is scoped. Two guards stay on every fenced-file edit:
 //   - automerge_contributor_held_runs.go never approves held fork Actions
-//     runs for a diff that touches CI definitions (contributorLaneTouchesWorkflowFiles):
+//     runs for a diff that touches a fenced file (contributorLaneTouchesWorkflowFiles):
 //     that decides what code runs in CI, not what merges.
-//   - adoption never publishes a workflow edit as an upstream branch
+//   - adoption never publishes a fenced-file edit as an upstream branch
 //     (adoptionDiffRefusal, hivecommons/hive#14055): pull_request workflows
 //     there run with repository context before any merge gate.
 // The tests-removed fence, Sentinel, the human-merge hold and the pin-only
@@ -61,30 +63,39 @@ func (p ContributorLanePolicy) workflowFenceScopedToHumanMergePaths(repo string)
 	return strings.EqualFold(strings.TrimSpace(scope), config.ContributorLaneWorkflowFenceScopeHumanMergePaths)
 }
 
-// contributorLaneWorkflowFiles returns the changed files that are CI
-// workflow / action definitions (contributorLaneWorkflowPaths).
+// contributorLaneWorkflowFiles returns the changed files that trip the
+// workflow fence (contributorLaneWorkflowPaths). A fenced file renamed
+// away is listed under its new path only, so the old path counts too
+// (AdoptionWorkflowFenced, GHSA-g7f3-mc7r-ffvm): without it, the scoped
+// fence and the held-run guard would both let a rename slip a fenced file
+// out from under them.
 func contributorLaneWorkflowFiles(files []intent.ChangedFile) []intent.ChangedFile {
 	var out []intent.ChangedFile
 	for _, f := range files {
 		if intent.PathMatchesAny(f.Filename, contributorLaneWorkflowPaths) {
+			out = append(out, f)
+			continue
+		}
+		if prev := strings.TrimSpace(f.PreviousFilename); prev != "" && intent.PathMatchesAny(prev, contributorLaneWorkflowPaths) {
 			out = append(out, f)
 		}
 	}
 	return out
 }
 
-// contributorLaneTouchesWorkflowFiles reports whether the diff edits any CI
-// workflow / action definition, whatever the fence scope. Execution guards
-// (held-run approval) use it; merge decisions use contributorLaneMergeFence.
+// contributorLaneTouchesWorkflowFiles reports whether the diff edits any
+// fenced file (contributorLaneWorkflowPaths), whatever the fence scope.
+// Execution guards (held-run approval) use it; merge decisions use
+// contributorLaneMergeFence.
 func contributorLaneTouchesWorkflowFiles(files []intent.ChangedFile) bool {
 	return len(contributorLaneWorkflowFiles(files)) > 0
 }
 
 // workflowFenceCovers reports whether the workflow-path fence applies to
-// this head's workflow / action edits under policy's scope: always for the
+// this head's fenced-file edits under policy's scope: always for the
 // full fence; under human_merge_paths when the repository lists no paths,
-// when a workflow / action file was renamed, when the App was refused this
-// head's merge for want of `workflows: write`, or when a workflow / action
+// when a fenced file was renamed, when the App was refused this
+// head's merge for want of `workflows: write`, or when a fenced
 // file matches the repository's human_merge_paths.
 func (c *Engine) workflowFenceCovers(policy ContributorLanePolicy, owner, repo string, number int, headSHA string, files []intent.ChangedFile) bool {
 	if !policy.workflowFenceScopedToHumanMergePaths(owner + "/" + repo) {
@@ -108,7 +119,7 @@ func (c *Engine) workflowFenceCovers(policy ContributorLanePolicy, owner, repo s
 
 // contributorLaneMergeFence is the contributor lane's merge diff fence for a
 // head: contributorLaneDiffReason with the workflow-path verdict scoped by
-// auto_merge.contributor_lane.workflow_fence_scope. A workflow edit outside
+// auto_merge.contributor_lane.workflow_fence_scope. A fenced-file edit outside
 // the scope falls through to the tests-removed check, so test deletion
 // still stops the merge. It returns "" when the diff may merge unattended.
 func (c *Engine) contributorLaneMergeFence(policy ContributorLanePolicy, owner, repo string, number int, headSHA string, files []intent.ChangedFile) string {

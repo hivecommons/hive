@@ -38,8 +38,8 @@ func TestAutoMergeUpdateSetsRepoFenceScopeAndNamesWidening(t *testing.T) {
 		t.Fatalf("body = %s, want %s", got, want)
 	}
 	if !strings.HasPrefix(preview.WideningDisclosure, "Widening:") ||
-		!strings.Contains(preview.WideningDisclosure, "workflow edits outside human-merge paths in org/a merge without an owner Approve") ||
-		!strings.Contains(preview.WideningDisclosure, "workflow edits outside human-merge paths in org/c merge without an owner Approve (org/c has no human_merge_paths entry yet, so it keeps the full fence until one is set)") {
+		!strings.Contains(preview.WideningDisclosure, "fenced-file edits outside human-merge paths in org/a merge without an owner Approve") ||
+		!strings.Contains(preview.WideningDisclosure, "fenced-file edits outside human-merge paths in org/c merge without an owner Approve (org/c has no human_merge_paths entry yet, so it keeps the full fence until one is set)") {
 		t.Fatalf("disclosure = %q", preview.WideningDisclosure)
 	}
 	effects := strings.Join(preview.Effects, "\n")
@@ -80,7 +80,7 @@ func TestAutoMergeUpdateClearsRepoFenceScope(t *testing.T) {
 	cl["workflow_fence_scope"] = "human_merge_paths"
 	cl["workflow_fence_scope_repos"] = []any{map[string]any{"repo": "org/b", "workflow_fence_scope": "all"}}
 	preview, _ = autoMergePreview(t, autoMergeHandler(&autoMergeProvider{settings: f}), fenceReposArgs(map[string]any{"org/b": nil}))
-	if !strings.Contains(preview.WideningDisclosure, "contributor_lane.workflow_fence_scope_repos[org/b] all → hive-wide (human_merge_paths): workflow edits outside human-merge paths in org/b merge without an owner Approve") {
+	if !strings.Contains(preview.WideningDisclosure, "contributor_lane.workflow_fence_scope_repos[org/b] all → hive-wide (human_merge_paths): fenced-file edits outside human-merge paths in org/b merge without an owner Approve") {
 		t.Fatalf("disclosure = %q", preview.WideningDisclosure)
 	}
 }
