@@ -14,6 +14,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	"github.com/hivecommons/hive/pkg/github"
 )
 
@@ -373,10 +374,14 @@ func (h *flowHistory) Hours(now time.Time) []autobalance.FlowHour {
 	return out
 }
 
-// flowHistoryOnce is the server's history and the guard that loads it once.
+// flowHistoryOnce is the server's sampled history and the guard that loads the
+// flow history once.
 type flowHistoryOnce struct {
 	once    sync.Once
 	history *flowHistory
+	// agentScale is the left menu's history of how many workers each agent
+	// had. It is a day of samples kept beside the merged ledger too.
+	agentScale collect.AgentScaleRecorder
 
 	// The last cadence change found, and when the audit files were last read
 	// for one (flowLastCadenceChange).
@@ -460,7 +465,7 @@ func (s *Server) stageTrackerFlow(resp *StageTrackerResponse, status *StatusPayl
 	s.recordOpenedStatus(status, now)
 	h.NoteProducerTurns(s.roleTurns().list(), now)
 	if resp.Health != nil && resp.freshness.restoredAt.IsZero() {
-		open, person := resp.OpenIssues+resp.OpenPRs, resp.Health.WaitingForYou
+		open, person := resp.OpenIssues+resp.OpenPRs, stageTrackerYourTurnCount(resp)
 		h.Sample(flowMovingSample{Moving: resp.Health.Moving, Open: &open, Person: &person}, now)
 	}
 	out := &StageTrackerFlow{WindowMinutes: int(window / time.Minute), SustainedHours: sustained,

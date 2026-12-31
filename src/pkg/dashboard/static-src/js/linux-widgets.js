@@ -38,8 +38,8 @@
         `<label class="linux-widgets-choice"><input type="radio" name="linux-widgets-target" value="${id}"${i === 0 ? ' checked' : ''}> ${linuxWidgetsEsc(LINUX_WIDGET_DESKTOPS[id])}</label>`).join(' ');
       overlay.innerHTML = `<div class="config-modal linux-widgets-modal" role="dialog" aria-modal="true" aria-labelledby="linux-widgets-title-h">
         <header class="feedback-header">
-          <div><h2 id="linux-widgets-title-h" class="modal-h">Linux widgets</h2><p class="feedback-intro">Hive widgets for KDE Plasma 6 and GNOME Shell 45+. Each widget you export gets its own read-only key, so creating or revoking one never disconnects any other widget.</p></div>
-          <button data-ux-tier="intermediate" class="config-close" data-action="closeLinuxWidgetsDialog" aria-label="Close Linux widgets dialog">&times;</button>
+          <div><h2 id="linux-widgets-title-h" class="config-title">Linux widgets</h2><p class="feedback-intro">Hive widgets for KDE Plasma 6 and GNOME Shell 45+. Each widget you export gets its own read-only key, so creating or revoking one never disconnects any other widget.</p></div>
+          <button data-ux-tier="beginner" class="config-close" data-action="closeLinuxWidgetsDialog" aria-label="Close Linux widgets dialog">&times;</button>
         </header>
         <div class="feedback-body modal-scroll">
           <fieldset class="linux-widgets-group"><legend>Desktop</legend>${desktops}</fieldset>

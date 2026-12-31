@@ -281,7 +281,14 @@ jobs:
             const stuck = canaries.filter(j => j.status === 'queued');
             core.info(`canary jobs: ${canaries.length}, still queued after ${process.env.CANARY_PICKUP_MINUTES}m: ${stuck.length}`);
             if (canaries.length === 0) failures.push('no canary jobs found in this run');
-            if (stuck.length > 0) failures.push(`${stuck.length}/${canaries.length} canary job(s) not picked up by a runner within ${process.env.CANARY_PICKUP_MINUTES} minutes`);
+            // #28868: the pickup failure is the canary's own (it runs on
+            // HIVE_RUNNER_LABELS), and the tracking issue tells the responder
+            // to "start with the pool in the watchdog reason" — so name it,
+            // with the same plain-label sanitising poolOf already applies.
+            if (stuck.length > 0) {
+              const stuckPools = [...new Set(stuck.map(poolOf))].join(',');
+              failures.push(`${stuck.length}/${canaries.length} canary job(s) on \`${stuckPools}\` not picked up by a runner within ${process.env.CANARY_PICKUP_MINUTES} minutes`);
+            }
 
             // 3. Read the canaries' own result here. `report` must not `needs:`
             //    them: a job no runner picks up stays queued, so a dead pool
@@ -352,6 +359,7 @@ jobs:
               '',
               '- `hive-runners-lke`: runbook `src/deploy/ci-runners/lke/README.md` section 3b (pool autoscaler/labels, tool-cache race).',
               '  Check `kubectl --context hive-ci -n arc-hive get autoscalingrunnersets,pods` and `kubectl --context hive-ci get nodes -l hive-ci-runner=true`.',
+              '  To send new runs to OKE meanwhile, raise `HIVE_RUNNER_OKE_SHARE` to 100: `unset GITHUB_TOKEN && src/deploy/ci-runners/oke/set-share.sh 100`.',
               '- `hive-runners-oke`: runbook `src/deploy/ci-runners/oke/README.md`. Check `kubectl --context hive-oke -n arc-hive get autoscalingrunnersets,pods`',
               '  and `kubectl --context hive-oke get nodes -l hive-ci-pool=oke`. To send new runs to LKE meanwhile, lower `HIVE_RUNNER_OKE_SHARE`: `unset GITHUB_TOKEN && src/deploy/ci-runners/oke/set-share.sh <n>`.',
               '',

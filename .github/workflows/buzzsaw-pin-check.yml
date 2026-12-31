@@ -1,0 +1,145 @@
+name: Buzzsaw pin check
+
+# Drift gate over the pinned buzzsaw merge queue contract (#28857).
+#
+# src/pkg/forge/testdata/buzzsaw/ is a hand-maintained copy of buzzsaw's
+# merge queue contract, fake and conformance suite, pinned to one buzzsaw
+# commit in its PIN.md. All four QueueForge adapters (GitHub, GitLab, Gitea,
+# Forgejo) are conformance-tested against that copy, so the copy IS the
+# contract hive's queue implementations are held to — but nothing checked
+# that it tracks its pin. The pin's maintenance procedure was purely manual
+# ("change buzzsaw, then re-copy and bump the commit"), and buzzsaw main
+# had already moved past the pin when that was filed: RefusedLanding, the
+# FastForward tightening and the RetryReporter/RateReporter interfaces all
+# postdate it, so hive's adapters were being tested against a stale
+# snapshot of the upstream contract while staying green.
+#
+# Two lanes, deliberately different verdicts:
+#
+#   pull_request (paths: the pinned copy, the checker, this workflow)
+#     Runs the hermetic suite over src/scripts/check-buzzsaw-pin.sh, then
+#     the real check: read the commit in PIN.md, fetch buzzsaw at it, and
+#     diff the mapped files with the single allowed difference (the
+#     import-path rewrite PIN.md records). A copy that does not match its
+#     pin — a local edit or an unfaithful re-copy — FAILS the pull request
+#     that caused it. Upstream movement is printed but never fails a PR:
+#     no hive PR can make buzzsaw main younger.
+#
+#   schedule / workflow_dispatch (default branch only, weekly)
+#     The same check, plus the upstream watch: when buzzsaw main has moved
+#     past the pinned commit or published a newer tag, ONE tracking issue
+#     (stable title below) is opened or commented on, so the re-copy is
+#     prompted instead of remembered. This mirrors buzzsaw's own
+#     pin-check.yml digest watch, extended across the repository boundary
+#     the way the wire-contract ratchet
+#     (src/docs/knowledge/wire-contract-ratchet.md) guards hand-copied
+#     contracts inside the repo.
+#
+# No repository secrets: only the workflow's own GITHUB_TOKEN, and only the
+# file-drift job holds issues: write. The pull_request lane is read-only,
+# so a fork PR touching the pinned copy runs the verify too and can never
+# gain a write scope from it.
+
+on:
+  schedule:
+    - cron: '31 7 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'src/pkg/forge/testdata/buzzsaw/**'
+      - 'src/scripts/check-buzzsaw-pin.sh'
+      - 'src/scripts/test-check-buzzsaw-pin.sh'
+      - '.github/workflows/buzzsaw-pin-check.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: buzzsaw-pin-check-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'scheduled' }}
+  cancel-in-progress: false
+
+env:
+  TRACKING_TITLE: '[buzzsaw-pin] merge queue contract copy is behind buzzsaw'
+
+jobs:
+  check:
+    name: verify the pinned copy against its pin
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',buzzsaw-pin-check,') || contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',all,')) && fromJSON(vars.HIVE_LIGHT_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    outputs:
+      drift: ${{ steps.pin.outputs.drift }}
+      report: ${{ steps.pin.outputs.report }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Hermetic tests for the pin gate (no network)
+        run: |
+          set -euo pipefail
+          bash -n src/scripts/check-buzzsaw-pin.sh
+          bash -n src/scripts/test-check-buzzsaw-pin.sh
+          bash src/scripts/test-check-buzzsaw-pin.sh
+
+      # The real check: clones buzzsaw at the pinned commit over the
+      # network and diffs the mapped files. Fails here when the copy does
+      # not match its pin; upstream movement only feeds the report output.
+      - name: Check the pinned copy against buzzsaw at its pin
+        id: pin
+        run: |
+          set -euo pipefail
+          bash src/scripts/check-buzzsaw-pin.sh --drift-file "$RUNNER_TEMP/drift.md"
+          if [ -s "$RUNNER_TEMP/drift.md" ]; then
+            echo "drift=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "report<<DRIFT_EOF"
+              cat "$RUNNER_TEMP/drift.md"
+              echo "DRIFT_EOF"
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "drift=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Files or refreshes the tracking issue. Gated to the schedule and
+  # workflow_dispatch triggers so a pull request never runs it, and it is
+  # the only place this workflow holds issues: write.
+  file-drift:
+    name: file or refresh the drift issue
+    needs: check
+    if: >-
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      && needs.check.outputs.drift == 'true'
+    permissions:
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Open or comment on the pin drift issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Interpolated through env, never the shell line (zizmor: code injection).
+          TITLE: ${{ env.TRACKING_TITLE }}
+          REPORT: ${{ needs.check.outputs.report }}
+        run: |
+          set -euo pipefail
+          bodyfile="$(mktemp)"
+          {
+            echo "The weekly buzzsaw pin check found the pinned merge queue contract copy behind upstream:"
+            echo
+            printf '%s' "$REPORT"
+            echo
+            echo "The copy itself still matches its pin — nothing in this repository is broken — but every semantic refinement buzzsaw has made since the pin is missing here, so the GitHub, GitLab, Gitea and Forgejo QueueForge adapters are conformance-tested against a stale snapshot of the upstream contract."
+            echo
+            echo "Re-copy per the procedure in \`src/pkg/forge/testdata/buzzsaw/PIN.md\`: change buzzsaw if the fix belongs there, re-copy the mapped files, and bump the pin — landing it on a buzzsaw tag when one covers it, as buzzsaw's \`docs/design-merge-queue.md\` section 3 prescribes. The pull-request lane of this workflow verifies the re-copy."
+            echo
+            echo "_Updated by [${GITHUB_WORKFLOW}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}) on $(date -u +%Y-%m-%d)._"
+          } > "$bodyfile"
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 \
+            --json number,title --jq '.[] | select(.title == "'"$TITLE"'") | .number')"
+          existing="${existing%%$'\n'*}"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body-file "$bodyfile"
+            echo "Commented on #$existing."
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$bodyfile"
+          fi

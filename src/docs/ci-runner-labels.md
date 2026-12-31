@@ -85,6 +85,65 @@ Set nothing and CI runs on GitHub-hosted runners. If your fork *does* have its
 own fleet, set `HIVE_RUNNER_LABELS` to its labels and the same workflows will
 use it.
 
+## Splitting runs between two runner pools
+
+A job names one runner scale set, so a queue on one pool never drains into
+another by itself. The heavy workflows (`v2-tests.yml`, `v2-ci.yml`,
+`docker.yml`, `go-security-analysis.yml`, `coverage-hourly.yml`,
+`dashboard-mobile-shots.yml`) therefore pick a pool per run:
+
+| Variable | Meaning |
+| --- | --- |
+| `HIVE_RUNNER_LABELS_OKE` | labels of the second pool; empty sends everything to the primary pool |
+| `HIVE_RUNNER_OKE_SHARE` | percent of runs on the second pool, 0 to 100 in steps of 10, default 0 |
+
+The last digit of the run id decides, so all jobs of a run land on one pool.
+Set the share in proportion to what each pool can hold, not to its queue. Only
+new runs use a changed share:
+
+```sh
+src/deploy/ci-runners/oke/set-share.sh 30
+```
+
+The share does not limit how many runners start: `maxRunners` on the scale set
+does, and it is what protects other services on shared nodes. A fork sets
+neither variable and still gets `ubuntu-latest`.
+
+`src/deploy/test_runner_labels_portable.sh` fails when a job of these workflows
+bypasses the split. The arm64 lane is exempt.
+
+## Light jobs do not wait behind heavy ones
+
+Gates such as `native-queue-policy`, `changelog-fragment-guard` and
+`Sign-off survives the squash` run for seconds, but on the heavy pool they
+waited about 8 minutes for a runner (median, 2026-12-30), and several run again
+on every label change. They use their own variable, which defaults to a
+GitHub-hosted runner:
+
+```yaml
+runs-on: ${{ fromJSON(vars.HIVE_LIGHT_RUNNER_LABELS || '["ubuntu-latest"]') }}
+```
+
+Leave `HIVE_LIGHT_RUNNER_LABELS` unset to run them on `ubuntu-latest`. To send
+them to a pool instead, set it to that pool's labels, for example
+`["hive-runners-lke"]`; deleting the variable undoes it. Workflows that also
+read `HIVE_HOSTED_TO_POOL` need their switch listed there before this variable
+applies to them. The variable is only read where its expression is reached:
+fork pull requests keep the fork guard's `ubuntu-latest` fallback, and the
+switch-gated workflows consult it only on same-repository pull requests — on
+push and schedule events the expression's trailing fallback picks the runner.
+
+A job is light if it finishes in under two minutes and does not build or test
+Go, run a browser or containers, or need tools from the pool image. To move one:
+
+```sh
+python3 src/deploy/ci-runners/apply-light-routing.py .github/workflows/<file>.yml:<job>
+```
+
+`src/deploy/test_runner_labels_portable.sh` lists the jobs that stay on the
+heavy pool, with the reason. A new job there fails the test until it is moved
+or added to the list.
+
 ## What still runs on GitHub-hosted runners, and why
 
 The current runner image has the Go/Node toolchains and a Docker daemon, so
@@ -92,8 +151,8 @@ gh-free Docker, coverage, license and shell-test lanes can use the same
 fork-safe fleet expression as the rest of CI. This includes `docker.yml`'s
 `gate`, amd64 image build legs, arm64 image build legs via QEMU, and manifest
 `merge*` jobs, the remaining `v2-ci.yml` Docker smoke job,
-`coverage-hourly.yml`, `dco-post-merge.yml`, `fossa.yml`,
-`pr-auto-update-test.yml` and `notice-autofix.yml`.
+`coverage-hourly.yml`, `dco-post-merge.yml`, `fossa.yml` and
+`notice-autofix.yml`.
 
 A few jobs are still pinned to `ubuntu-latest` on purpose:
 

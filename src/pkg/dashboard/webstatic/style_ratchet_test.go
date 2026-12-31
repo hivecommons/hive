@@ -30,11 +30,16 @@ var styleRatchetBaselines = map[string]styleRatchetCounts{
 	// operator page holds eleven more inline styles from v5 markup the top-up
 	// merged (raw colors 133→135, raw padding 206→207).
 	"operator static/index.html": {
-		inlineStyles:   1422,
-		rawColors:      135,
-		rawFontSizes:   588,
-		rawPadding:     207,
-		rawBorderRadii: 174,
+		// Lowered with the dialog element recipes (#28842): field labels,
+		// inputs, tables, badges and help notes moved to shared recipes in
+		// components.css, and the repeated inline help/callout styles in the
+		// Settings tab templates became classes (muted-xs, eyebrow,
+		// config-callout).
+		inlineStyles:   1315,
+		rawColors:      127,
+		rawFontSizes:   463,
+		rawPadding:     193,
+		rawBorderRadii: 170,
 	},
 	"contributor landing": {
 		inlineStyles:   86,
