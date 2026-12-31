@@ -1044,7 +1044,8 @@ Hard rules:
   DCO-safe (git commit -s), following the target repository's own AGENTS.md /
   CLAUDE.md, PR title and base-branch rules.
 - Sign off only as the committer (git commit -s does that); never add a
-  Signed-off-by line for a model or a tool.
+  Signed-off-by line for a model, a tool or another person (including a
+  third-party DCO remediation), and never state an approval you cannot cite.
 - For a pull-request item, commit to its branch only when the PR was authored
   by this farm's own login (${SELF_LOGIN:-unknown}) — the lane hands
   author-owned rework to the owner's workers for exactly that, and a commit
