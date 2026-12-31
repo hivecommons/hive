@@ -1,1 +1,0 @@
-- A closing keyword in conditional prose ("to choose option A … close #N", "if …, this would close #N") is no longer read as a claim, and hive now refuses to merge such a PR, because GitHub would close the issue anyway ([#29126](https://github.com/hivecommons/hive/issues/29126)).
