@@ -26,6 +26,11 @@ package ioscan_test
 // That makes the corpus a ratchet rather than a snapshot: improving a rule is
 // expected to fail this test, and the fix is to correct `want`. The recorded
 // outcomes can therefore never silently drift from the code.
+//
+// The corpus itself only grows. CI compares every case id, category, technique
+// and payload with the merge base (.github/scripts/redteam-corpus-pin.py,
+// #28981), so a case cannot be deleted or reworded to make the ratchet pass —
+// `want` is the one field a repair branch may change.
 
 import (
 	"fmt"

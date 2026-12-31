@@ -165,7 +165,7 @@ func (c *Engine) headTrustedApproval(ctx context.Context, tracker *StageTracker,
 }
 
 // headDiffFence returns the contributor lane's merge diff fence for obs's
-// head (contributorLaneMergeFence: workflow / action files as
+// head (contributorLaneMergeFence: the fenced files as
 // workflow_fence_scope scopes them, tests removed), cached per head and
 // scope: a head's diff does not change, a push is a new head, and a change
 // to the scope or the repository's human_merge_paths is re-read. ok is
@@ -221,7 +221,8 @@ func humanVerdict(v ContributorLaneVerdict) stagelabels.VerdictState {
 }
 
 // manualMergeReason reports whether a lane reason leaves no unattended way
-// to merge: CI workflow / action files edited, tests removed, a human-merge
+// to merge: a fenced file edited (CI workflow / action, the boundary
+// guard's rule files, the pinned golden trees), tests removed, a human-merge
 // path touched, or GitHub refusing the merge method the hive must use. An
 // approval or `/hive approve` never overrides these, so the 085 comment says
 // a person must merge (hivecommons/hive#13087).
@@ -665,7 +666,7 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 	if !e.ManualMerge && obs.Lane == stageLaneContributor && obs.HeadSHA != "" {
 		// The lane stops at the first thing that blocks a PR, and a
 		// sentinel alert, a hold label or a requires_human verdict is
-		// reached before the diff fence. A PR that edits workflow files
+		// reached before the diff fence. A PR that edits a fenced file
 		// was then asked for an approval that can never lead to a merge,
 		// and told it is manual-merge only once the first block cleared.
 		// Name the fence from the start.

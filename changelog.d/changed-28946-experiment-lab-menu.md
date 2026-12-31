@@ -1,1 +1,0 @@
-- The switch that shows the Experiment Lab (nous) in the left menu is now called "Show Experiment Lab in the left menu" in Settings, Dashboard. It stays off by default. A link to the section while it is off now says that the section is switched off and links to the switch, instead of opening Overview without a word (#28946).

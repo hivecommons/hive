@@ -239,7 +239,7 @@ func TestHiveCausedSignoffAttributionUnderManualMergeRuleAsksHandMerge(t *testin
 			if len(notes) != 1 {
 				t.Fatalf("maintainer note: %q", api.comments)
 			}
-			rule := "edits CI workflow / action files, which the lane never merges unattended"
+			rule := "edits " + contributorLaneFencedFileList + ", which the lane never merges unattended"
 			if tc.reason == contributorLaneReasonTestsRemoved {
 				rule = "removes tests, which the lane never merges unattended"
 			}

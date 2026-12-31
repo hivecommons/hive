@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/review"
 )
 
 // evalCycleSource says where an eval cycle gets its actionable snapshot.
@@ -258,8 +259,24 @@ func (b *boot) applyWebhookItemsFunc() func([]github.WebhookItemSnapshot) {
 		// (hivecommons/hive#24084).
 		github.SetIssueReopenCooldownHook(b.clearReopenedIssueCooldown)
 		// A maintainer's answer to a parked issue ends the cooldown the
-		// parked task booked (hivecommons/hive#25536).
-		github.SetIssueUnparkedHook(b.clearDecidedIssueCooldown)
+		// parked task booked (hivecommons/hive#25536), and a command read
+		// off the forge counts as that person's decision in the
+		// adjudicator's track record (hivecommons/hive#28820).
+		github.SetIssueUnparkedHook(func(event github.IssueUnparkEvent, at time.Time) {
+			b.clearDecidedIssueCooldown(event, at)
+			if b.dashSrv != nil {
+				b.dashSrv.AdjudicatorNoteForgeCommand(event, at)
+			}
+		})
+		// A maintainer's answer recorded against a pull request head — a
+		// trusted review, a `/hive decision`, a `/hive approve` that
+		// released a hold — counts the same way (hivecommons/hive#28820).
+		// Every lane records those answers in the process-wide store.
+		review.DefaultHumanChangeRequests().SetObserver(func(req review.HumanChangeRequest) {
+			if b.dashSrv != nil {
+				b.dashSrv.AdjudicatorNoteForgeChangeRequest(req)
+			}
+		})
 	}
 	return func(snaps []github.WebhookItemSnapshot) { b.snapshotPatch.apply(snaps) }
 }
