@@ -5,20 +5,20 @@ import "context"
 // Agent is one entry from GET /api/agents.
 //
 // Fields are transcribed from the dashboard handler, pkg/dashboard/api_agents.go
-// (handleAgentsList / agentListEntry), which the published spec now matches
-// exactly (kubestellar/hive#5023 widened dashboard/openapi.json from 32
-// documented operations to 255 paths, and /api/agents is one of them — the
-// design doc's §2.1 gap this task was filed against is now closed). Both
-// sources agree field-for-field; nothing here is invented or guessed from the
-// live response.
+// (handleAgentsList / agentListEntry) — the authoritative source; nothing here
+// is invented or guessed from the live response. dashboard/openapi.json
+// documents /api/agents too (kubestellar/hive#5023 widened it from 32
+// documented operations to 255 paths), but its response schema lags the
+// handler: it still lists only the identity fields, not pauseOwner/repos/
+// watchedRepos (schema drift tracked by #28740).
 //
 // Two things the design doc's contract table implied this struct might need —
 // a "last activity" timestamp and a running/paused/idle status string — are
-// NOT part of this payload. handleAgentsList only ever sets Name, ID,
-// DisplayName, Enabled, Managed, Backend and Model; activity and live state
-// live elsewhere (e.g. /api/status), not here. A future task that needs those
-// fields renders from a different endpoint rather than this struct growing
-// fields the server never sends.
+// NOT part of this payload. handleAgentsList sets Name, ID, DisplayName,
+// Enabled, Managed, Backend, Model, PauseOwner, Repos and WatchedRepos;
+// activity and live state live elsewhere (e.g. /api/status), not here. A
+// future task that needs those fields renders from a different endpoint
+// rather than this struct inventing fields outside the handler's payload.
 type Agent struct {
 	// Name is the agent's config key — what hivectl and the dashboard use to
 	// address it in every other endpoint (/api/pause/{name}, /api/kick/{name},
@@ -49,6 +49,21 @@ type Agent struct {
 
 	// Model is the agent's configured model.
 	Model string `json:"model"`
+
+	// PauseOwner is an ownership claim on the agent's pause/run state, not a
+	// "paused by" label: the dashboard stamps it "operator"
+	// (config.FieldOwnerOperator) when an operator creates the agent by hand
+	// or explicitly resumes it, and never clears it, so a running
+	// operator-created agent still carries pauseOwner "operator". Empty means
+	// no operator claim (pack-created agents). Whether the agent is actually
+	// paused is /api/status's answer, not this field's.
+	PauseOwner string `json:"pauseOwner,omitempty"`
+
+	// Repos is the agent's declared repository scope and WatchedRepos that
+	// scope intersected with project.repos (dashboard agentListEntry, #6204).
+	// Both are absent for an unscoped agent.
+	Repos        []string `json:"repos,omitempty"`
+	WatchedRepos []string `json:"watchedRepos,omitempty"`
 }
 
 // Agents lists every configured agent (managed and pack-defined) with its

@@ -229,7 +229,11 @@ The new hover, verbatim (title line omitted):
 - **Reaches** — lit chevron holder suffix, chevron hover, row caption
 - **Before** — *PR in progress · @odttlnt's clanker 🤖* (no live state; a fork PR the gate kept label-less read as unclassified even when the engine held it at 085)
 - **After** — *PR in progress · @odttlnt's clanker 🤖 · ■ offline 3h* (muted;
-  *· ○ not registered* for a login with no profile here; nothing when online); caption "@odttlnt's clanker is offline 3h; a green PR is reviewed and merged without its author — hive adopts it only once it is returned (red CI, conflicts or review asks) and nothing is pushed for 15m"; a suppressed-label 085 record keeps
+  *· ○ not registered* for a login with no profile here;
+  nothing when online);
+  caption "@odttlnt's clanker is offline 3h;
+  a green PR is reviewed and merged without its author — hive adopts it only once it is returned (red CI, conflicts or review asks) and nothing is pushed for 15m";
+  a suppressed-label 085 record keeps
   *Needs human decision*
 - **Held by** — `TestStageTrackerHolderPresenceJS`, `TestStageTrackerUnclassifiedClankerPROfflineCaption`, `TestStageTrackerSuppressedDecisionRecordKeepsStage`
 
@@ -239,7 +243,8 @@ The new hover, verbatim (title line omitted):
 - **Before** — three or four controls for one gate — *Needs human · review* chevron word (3) + `sentinel` chip (1) + `Approve ▸` (1) + `Let hive decide ▸` (3) — and no verb at all for a sentinel alert or a held 090
   (*Held · sentinel · confirm intent*, 4)
 - **After** — one pill: always the one word *Needs human* (2; reasons ride `data-ham-gate-reasons`, hover and popover; a sentinel alert is the row's own
-  *Sentinel* badge) + fixed verbs per reason (1–2 words each, ≤ 3 visible, the rest behind `…`); hover = one line per reason (`review: <question>`, `sentinel: <rule>`) plus a `finishing: …` line when the server's finisher is a person;
+  *Sentinel* badge) + fixed verbs per reason (1–2 words each, ≤ 3 visible, the rest behind `…`);
+  hover = one line per reason (`review: <question>`, `sentinel: <rule>`) plus a `finishing: …` line when the server's finisher is a person;
   *settling…* (1) after a verb runs
 - **Held by** — `TestStageTrackerHumanGateRows`, `TestStageTrackerHumanGateWiring`, `TestStageTrackerSentinelLaneText`
 
@@ -363,7 +368,9 @@ The new hover, verbatim (title line omitted):
 ### `stageTrackerTriageNeededCaption` (`stageTrackerCaption` 015, `stageTrackerNewState` hold text)
 
 - **Reaches** — row caption, feed
-- **Before** — 110 ("Actionable, but no maintainer has looked at it yet; waiting for triage — triage needed: carries needs triage": *triage* ×3 after the chevron word) / 84 ("New · waiting for a maintainer's triage (add `triage/accepted`); the hive's next pass in 7m")
+- **Before** — 110 ("Actionable, but no maintainer has looked at it yet;
+  waiting for triage — triage needed: carries needs triage": *triage* ×3 after the chevron word) / 84 ("New · waiting for a maintainer's triage (add `triage/accepted`);
+  the hive's next pass in 7m")
 - **After** — 31 ("Triage needed — accept or close"; the next-mover and next-pass narration stay on the chevron hover)
 - **Held by** — `TestStageTracker_TriageNeededStage`, `TestStageTracker_ReporterTrustHoldReadsTriageNeeded`, `TestStageTrackerNewState`
 
@@ -447,7 +454,9 @@ old name).
 - **After** — a state chip beside the rail — *merge train · front* /
   *rebase possible* /
   *rebasing* /
-  *rebase failed · needs a person* (error colour); visible text, no hover of its own; rows held out of the train (a duplicate, a claim conflict, an admitted candidate) render none — the gate pill and the overlap badge keep their words
+  *rebase failed · needs a person* (error colour);
+  visible text, no hover of its own;
+  rows held out of the train (a duplicate, a claim conflict, an admitted candidate) render none — the gate pill and the overlap badge keep their words
 - **Held by** — `TestMergeTrainStatePhraseTableIsComplete`, `stage_tracker_merge_train_state_label.test.js`
 
 ### `STAGE_TRACKER_TRAIN_STATE_WORD` (`tracker-words.js`)
@@ -699,7 +708,9 @@ projects the same durable ledgers the lanes write —
   *1. #42 · hive-train/main/9/1 · required checks passed, merges when the ones ahead have merged* /
   *waiting for required check build* /
   *required checks running*; foot
-  *6 members merged in 4 CI cycles (1.5 per cycle; one at a time: 1) · 10 refs built · 3 wasted · 1 members ejected · 0 heads pushed to stacked pull requests (must stay 0; one at a time: at least one refresh head per merged pull request)*
+  *6 members merged in 4 CI cycles (1.5 per cycle;
+  one at a time: 1) · 10 refs built · 3 wasted · 1 members ejected · 0 heads pushed to stacked pull requests (must stay 0;
+  one at a time: at least one refresh head per merged pull request)*
 - **Held by** — `TestStageTrackerMergeTrainStacksProjectsLedgerWithSettings`, `TestStageTrackerMergeTrainStacksOptedOutAndPaused`
 
 ## Contribute page model label (hivecommons/hive#25990)
@@ -936,7 +947,8 @@ nothing.
 
 ### Go `blockedCycleSentence` (`stage_tracker_quiet_wait.go`)
 
-- **Reaches** — the blocked line, in place of `github.BlockedSentence`, when the issue and what it waits for wait for each other: *Waiting for #12, which waits for this issue. Neither moves until one is unblocked.*
+- **Reaches** — the blocked line, in place of `github.BlockedSentence`, when the issue and what it waits for wait for each other: *Waiting for #12, which waits for this issue.
+  Neither moves until one is unblocked.*
 - **Words** — ≤ 14
 - **Held by** — `TestStageTrackerQuietWaits` (*two issues that wait for each other…*)
 
@@ -944,7 +956,9 @@ nothing.
 
 - **Reaches** — the one health line for workers and CI runners: *Workers: 6 reviewers, 3 producers. CI queue: 12 waiting, oldest 14 min.*, with a live worker fleet report
   *Workers: 6 of 8 reviewers, 2 evicted for disk, 3 producers.*, and the one sentence naming a stage whose work waits with no worker, never a second one:
-  *Review is the limit: 21 changes wait and no reviewer is running.* A hive with no report, or a forge that reports no CI queue, leaves that half out rather than showing a 0. New (hivecommons/hive#28746)
+  *Review is the limit: 21 changes wait and no reviewer is running.*
+  A hive with no report, or a forge that reports no CI queue, leaves that half out rather than showing a 0.
+  New (hivecommons/hive#28746)
 - **Words** — 1 line, or the one limit sentence
 - **Held by** — `TestFlowWorkerHealthLineFromKnownFacts`, `TestFlowWorkerHealthLineWithFleetReport`, `TestFlowWorkerHealthNoWorkersWithWorkWaiting` (`flow_worker_health_test.go`)
 
@@ -966,7 +980,9 @@ nothing.
 
 ### Go `gateAskReview` / `gateAskQuestion` (`stage_tracker_next_step.go`), on the Simple pill
 
-- **Reaches** — the ask that replaces the hold marker on a finished pull request held only by a gate label of the hive's own: its answer line *Waits for a maintainer's review. Anyone with write access may release it to merge.* /
+- **Reaches** — the ask that replaces the hold marker on a finished pull request held only by a gate label of the hive's own: its answer line *Waits for a maintainer's review.
+  Anyone with write access may release it to merge.*
+  /
   *Waits for an answer to the hive's comment. Anyone with write access may release it.*, its one button
   *Release*, and its `why` appending
   *Label: ready-for-review*
@@ -993,6 +1009,35 @@ nothing.
 - **Words** — 1 each + 2
 - **Held by** — the view choice by `stage_tracker_simple_view.test.js` (*Simple is the default; the browser choice wins over the hub default*); the settings markup itself has no test
 
+### `hive-news.js` (`hiveNewsHTML`, `hiveNewsStoryHTML`) and `Build` (Go, `pkg/hivenews`)
+
+- **Reaches** — the *Hive News* section:
+  *300 changes finished in 17 projects*,
+  a story's headline
+  (*app: 3 problems fixed about “settings”*),
+  its counts,
+  *Why it matters*,
+  and *Generated from 490 items at …*.
+  New (hivecommons/hive#28901)
+- **Words** — one story ≤ 60 + the quoted titles
+- **Held by** — `TestHiveNewsPage`, `TestBuildGroupsByTopicAndAcrossProjects`
+
+### `hive-news-feed.js` (`hiveNewsCardHTML`, `HIVE_NEWS_FEED_SAY`) and `Feed` (Go, `pkg/hivenews`)
+
+- **Reaches** — the Feed view of *Hive News*, new with hivecommons/hive#28914:
+  the switch
+  (*Newspaper*
+  or
+  *Feed*),
+  a card's kind of work, project, state and time over its headline, summary and
+  *Why it matters*,
+  the bar
+  (*3 new*),
+  and the end of the list
+  (*That is all the news there is.*).
+- **Words** — one card ≤ 60 + the quoted titles
+- **Held by** — `TestHiveNewsFeedPage`, `TestFeedPagesJoinWithoutGapOrRepeat`
+
 ### Go `nextStepOwnerActions` (`stage_tracker_next_step.go`)
 
 - **Reaches** — the owner's own buttons that stand in for *Let hive decide* once the hive answered:
@@ -1007,7 +1052,8 @@ nothing.
 
 ### Go `permissionBlock.sentence` (`permission_block.go`)
 
-- **Reaches** — the second line and the chevron's hover of a row that stands still on a missing permission: *Blocked: the hive is not allowed to re-run CI on acme/api (its GitHub App has read-only access to Actions there, and the repository has no re-run workflow). To unblock it, press Re-run on GitHub, or ...*
+- **Reaches** — the second line and the chevron's hover of a row that stands still on a missing permission: *Blocked: the hive is not allowed to re-run CI on acme/api (its GitHub App has read-only access to Actions there, and the repository has no re-run workflow).
+  To unblock it, press Re-run on GitHub, or ...*
 - **Words** — ≤ 60
 - **Held by** — `TestARowThatNeedsARerunNamesThePermissionAndOffersIt`, `TestOtherPermissionBlocksNameThePermissionToo`
 
@@ -1214,8 +1260,11 @@ nothing.
 
 ### `stageTrackerRestartHtml` (`tracker-health.js`), Go `simpleWhyUnread` (`stage_tracker_freshness.go`)
 
-- **Reaches** — the one line above the table, in place of the health counts, only when the saved board has no row still current (no usable file, or all of it past its limits): *The hive restarted at 03:36 and is reading the board again.*; a row not read since (its `unread`) shows its stage alone, and its hover says
-  *As it was before the hive restarted. The hive is reading the board again.* While a saved row is current the board shows the previous process's rows with no notice, and a row past a limit or not on the saved board reads
+- **Reaches** — the one line above the table, in place of the health counts, only when the saved board has no row still current (no usable file, or all of it past its limits): *The hive restarted at 03:36 and is reading the board again.*;
+  a row not read since (its `unread`) shows its stage alone, and its hover says
+  *As it was before the hive restarted.
+  The hive is reading the board again.*
+  While a saved row is current the board shows the previous process's rows with no notice, and a row past a limit or not on the saved board reads
   *checking* instead ([#28006](https://github.com/hivecommons/hive/issues/28006))
 - **Words** — one line; the row's stage alone
 - **Held by** — `stage_tracker_restart_notice.test.js` (*one notice takes the place of the counts while the board is unread*,
@@ -1229,7 +1278,8 @@ nothing.
 
 ### Go `stageTrackerSayOpenWait` + `stageTrackerBlockedLine` / `stageTrackerLikelyDoneLine` / `stageTrackerOnOfferLine` (`stage_tracker_open_wait.go`)
 
-- **Reaches** — what an Open issue row nobody is asked about waits for, as the line under its title and the quiet chevron's hover (`stageTrackerQuietLabel`, `outcome.line`), said once — beside the *Blocked* marker on a blocked row, whose marker, fact and chevron word it also sets; the chevron gets no word for it beyond
+- **Reaches** — what an Open issue row nobody is asked about waits for, as the line under its title and the quiet chevron's hover (`stageTrackerQuietLabel`, `outcome.line`), said once — beside the *Blocked* marker on a blocked row, whose marker, fact and chevron word it also sets;
+  the chevron gets no word for it beyond
   *blocked*:
   *Waiting until 29 Jun 2027: no owner for the enforcement phases.* (the date on record, read out of the marker or a worker's report) /
   *A worker says this issue is blocked: the test needs a real cluster.* / the blocked sentence's own shapes (see `github.BlockedSentence`) /
@@ -1237,7 +1287,10 @@ nothing.
   *Waiting: no worker is offered it: its owner has it first* /
   *On offer to workers for 3 h. 2 workers gave it back.*
 - **Words** — ≤ 12 a shape, or the reason on record whole (the line is drawn whole, its #N as links)
-- **Held by** — `TestAnOpenRowSaysWhatItWaitsFor`; `stage_tracker_simple_view.test.js` (*an Open issue nobody is asked about says what it waits for under its title; its chevron gets no new word*); `stage_tracker_work_mark.test.js`
+- **Held by** — `TestAnOpenRowSaysWhatItWaitsFor`;
+  `stage_tracker_simple_view.test.js` (*an Open issue nobody is asked about says what it waits for under its title;
+  its chevron gets no new word*);
+  `stage_tracker_work_mark.test.js`
   (*the quiet chevron says the same words from the same fields, one word at most*)
 
 ### `stageTrackerSimpleActiveHtml` (`tracker-row-simple.js`)
@@ -1317,7 +1370,9 @@ nothing.
 
 ### `stageTrackerSimpleWhyHtml` (`STAGE_TRACKER_SIMPLE_WHY_LINE_MAX`)
 
-- **Reaches** — the one line under the title: *Why you: …* on a row that asks you, the server's `why` without its lead-in, clipped at 160 characters, the full text in its tooltip; the Open-wait line of the row below, drawn whole, on an Open row that asks nobody; and, on any row whose review checked a maintainer's requested changes, a line with the count
+- **Reaches** — the one line under the title: *Why you: …* on a row that asks you, the server's `why` without its lead-in, clipped at 160 characters, the full text in its tooltip;
+  the Open-wait line of the row below, drawn whole, on an Open row that asks nobody;
+  and, on any row whose review checked a maintainer's requested changes, a line with the count
   (*2 of 2 requested changes done*), each point and its evidence on hover; and, on a row that asks you and has a record from the adjudicator, that record as one plain line with nothing to press
   (*The adjudicator has looked at this. Only a person can do the next step: …*), which the preview shows too
 - **Words** — ≤ 160 characters; the adjudicator's line is as long as its record
@@ -1396,8 +1451,10 @@ Working is the Throughput menu chip's middle number.
 - *Producing 12 per hour*
 - *Working 62 in work*
 
-The card shows the switch *Off / Advise* and one sentence.
+The card shows the switch *Off / Advise*, one sentence and, when the hive offers it,
+the one button *Request upgrade* (its words in The Flow card's upgrade words below).
 
+- *An upgrade of the hive is being applied. It restarts when it lands, and the numbers settle within 20 minutes.*
 - *Merging is the limit: 14 changes are approved but not merging.*
 - *On target. Nothing needs you.*
 - *Review is the limit: 21 changes are in review.*
@@ -1410,7 +1467,10 @@ Under *Open*, in place of its line, whether the queue grew, and the chart of wha
 - *▼ down 8 in the last hour*
 - *▬ the same as an hour ago*
 - *Open items: 201 now, 189 an hour ago, from the hive's own readings of the board, one every 15 minutes. Read Dec 30, 21:05.* (its hover, and a line in Details)
-- *Coming in and leaving per hour, last 24 hours. Latest recorded hour: 26 came in, 19 left.* (the chart's accessible name)
+- *Coming in and leaving per hour, last 9 hours.
+  Latest recorded hour: 26 came in, 19 left.*
+  (the chart's accessible name;
+  the count runs from the first hour on record to the last, so it says 24 only once a full day is on record)
 - *Solid line: came in. Dashed line: left. Filled between them: growing or shrinking.* (the chart's hover)
 
 The sentence's hover and the first line of Details say:
@@ -1420,6 +1480,7 @@ The sentence's hover and the first line of Details say:
 The rest of Details explains what the numbers are made of.
 
 - *Forge requests: 1320 of 5000 left. They go on at …*
+- the running build against its target, its lines in The Flow card's upgrade words below
 - *How often they would run: quality from 3h to 4h.*
 - *Not moving: 9 ready but not merging, oldest 2 h. 4 conflicts. 2 failed checks. 1 AI credit line.* (each number opens the activity monitor on its rows)
 - *What limits the flow: …*
@@ -1453,10 +1514,69 @@ Loading and failure messages:
 - *The Flow panel could not be loaded. Reload the page to try again.*
 
 It says *change* for a pull request or a merge request, so it reads the same on every forge.
-New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28745](https://github.com/hivecommons/hive/issues/28745), [#28747](https://github.com/hivecommons/hive/issues/28747), [#28887](https://github.com/hivecommons/hive/issues/28887)).
+New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28744](https://github.com/hivecommons/hive/issues/28744), [#28745](https://github.com/hivecommons/hive/issues/28745), [#28747](https://github.com/hivecommons/hive/issues/28747), [#28887](https://github.com/hivecommons/hive/issues/28887)).
 
 - **Words** — 2 sentences; notes and refusals ≤ 12
 - **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`
+
+### The Flow card's upgrade words
+
+The upgrade copy of the Flow card's section above (hivecommons/hive#28744):
+
+- the sentence while an upgrade runs, fourth in the sentence's order:
+  *An upgrade of the hive is being applied. It restarts when it lands, and the numbers settle within 20 minutes.*
+- its source line:
+  *An upgrade is under way, from the hive's own record of it: the marker the upgrade writes, the hub's report of the roll, or the panel's own request.*
+- the button *Request upgrade*, with its tooltip:
+  *Ask for one upgrade of the hive itself. It restarts when the upgrade lands*
+- its notes:
+  *Requesting the upgrade…*
+  *Requested. The hive restarts when the upgrade lands, and the numbers settle within 20 minutes.*
+  *Not requested: …*
+- the running build against its target, one line per state, with unknown said as unknown and never as up to date:
+  *Running build is 14 commits behind, 3 of them fixes. Last upgrade 5 h ago.*
+  *Running build is 14 commits behind.*
+  *Running build is up to date.*
+  *Upgrades are paused by the hub.*
+  *An upgrade of the hive is being applied.*
+  *The last upgrade failed, so the running build is still behind. Last upgrade 5 h ago.*
+  *How far the running build is behind is not known.*
+- the ending every line but the one about an upgrade being applied carries, said as not known when nothing is recorded:
+  *Last upgrade 5 h ago.*
+  *Last upgrade is not known.*
+### `static/flow-panel.js` (`reposView`, `figureWords`, `repoLine`), the list *Producing* opens
+
+The heading is *Where producers work now*, with one line under it, from `GET /api/producers/repo-weights`:
+
+- *Nothing was merged in the time looked at, so there is nothing to weigh by yet. …* (not learned yet: no share is shown)
+- *Producers favour the repositories with room. Worked out at Dec 30, 15:10.* (the endpoint's own message)
+- *Reading where producers work…*
+- *The hive has not said where producers work yet.*
+- *Weighting is off. Producers visit every repository in turn. The shares are what the weights would do. Worked out at …*
+
+One line per repository — the name, its share, the endpoint's own reason — with each figure's source under it:
+
+- *hivecommons/docs 45% · Has room: 3 items in flight.*
+- *hivecommons/hive under 1% · Held back: 170 items in flight, about 14 hours of work at 12 merged an hour; checks take 34 minutes.*
+- *hivecommons/hive aims for 45%, 30% of the last hour's issues · …* (when what was really opened differs from the aim)
+- *median time a merged change spent in checks: 34 minutes over the last 24 hours, 57 samples. From Buzzsaw, worked out at …* (the source rule: measure, time covered, sample size, record, when)
+- *How we know* (opens the sources)
+- *The share is of the whole hive.* (with a repository chosen)
+- *There is no line for docs.*
+- *source not given* (a figure the endpoint gives no source for)
+
+The rest:
+
+- *and 4 more*
+- *Show fewer* (the same button, once the rest is shown)
+- *Issues opened in the last hour. Opens where producers work now, per repository* (the figure's hover)
+- *Issues opened in the last hour. One repository is nothing to compare* (its hover then)
+
+Read-only: nothing in the list changes a weight.
+New ([#28989](https://github.com/hivecommons/hive/issues/28989)).
+
+- **Words** — heading 5; lead ≤ 2 sentences; each line's source as long as the source rule needs
+- **Held by** — `flow_panel.test.js`
 
 ### `static/flow-panel.js` (`drawFilters`, `filterWords`, `filtered`) and `SayFlowView` (Go, `pkg/autobalance`), the card narrowed
 

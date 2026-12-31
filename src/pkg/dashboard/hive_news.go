@@ -1,0 +1,237 @@
+package dashboard
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/hivenews"
+)
+
+// Hive News (hivecommons/hive#28901): the daily summary of what was finished
+// and what is being worked on. pkg/hivenews builds, dates and stores the
+// editions; this file hands it the hive's own records (the merged ledger and
+// the stage tracker, which every supported forge feeds) and serves what it
+// stored. No request here reaches a code host.
+
+// hiveNewsDir is where the editions are kept; tests point it elsewhere.
+var hiveNewsDir = "/data/hive-news"
+
+const (
+	// hiveNewsFeedCards is how many cards one page of the Feed has, and
+	// hiveNewsFeedMaxCards the most a reader can ask for.
+	hiveNewsFeedCards    = 12
+	hiveNewsFeedMaxCards = 50
+)
+
+// hiveNewsResponse is GET /api/news.
+type hiveNewsResponse struct {
+	Enabled bool `json:"enabled"`
+	// NextAt is when the next edition is due.
+	NextAt time.Time `json:"next_at"`
+	// Edition is the newest edition that can be read; nil until the first is published.
+	Edition *hivenews.Edition `json:"edition"`
+	// Archive lists every edition, newest first.
+	Archive []hivenews.Summary `json:"archive"`
+}
+
+func hiveNewsSettings(s *Server) hivenews.Settings {
+	var cfg *config.Config
+	if s != nil && s.deps != nil {
+		cfg = s.deps.Config
+	}
+	return hivenews.Settings{Enabled: cfg.NewsEnabled(), PublishAt: cfg.NewsPublishAt(), Window: cfg.NewsWindow(), Location: time.Local}
+}
+
+// registerHiveNewsRoutes serves the stored editions to anyone who may read
+// the dashboard: the titles in them are the ones the activity monitor shows
+// the same reader.
+func registerHiveNewsRoutes(s *Server) {
+	store := hivenews.NewStore(hiveNewsDir)
+	s.mux.HandleFunc("GET /api/news", func(w http.ResponseWriter, _ *http.Request) {
+		set := hiveNewsSettings(s)
+		resp := hiveNewsResponse{Enabled: set.Enabled, Archive: []hivenews.Summary{}}
+		if set.Enabled {
+			resp.NextAt = hivenews.NextDue(time.Now(), set).UTC()
+			archive, err := store.Archive()
+			if err != nil {
+				jsonError(w, "the editions could not be listed", http.StatusInternalServerError)
+				return
+			}
+			resp.Archive = archive
+			if e, ok := store.Newest(archive); ok {
+				resp.Edition = e.Illustrated()
+			}
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		jsonResponse(w, resp)
+	})
+	s.mux.HandleFunc("GET /api/news/{year}/{month}/{day}", func(w http.ResponseWriter, r *http.Request) {
+		if !hiveNewsSettings(s).Enabled {
+			jsonError(w, "Hive News is off", http.StatusNotFound)
+			return
+		}
+		e, err := store.Get(r.PathValue("year") + "-" + r.PathValue("month") + "-" + r.PathValue("day"))
+		switch {
+		case errors.Is(err, hivenews.ErrBadDate):
+			jsonError(w, "write the day as /api/news/YYYY/MM/DD", http.StatusBadRequest)
+		case errors.Is(err, hivenews.ErrNotFound):
+			jsonError(w, "there is no edition for this day", http.StatusNotFound)
+		case err != nil:
+			s.logger.Warn("hive news: edition not read", "error", err)
+			jsonError(w, "this edition could not be read", http.StatusInternalServerError)
+		default:
+			w.Header().Set("Cache-Control", "no-store")
+			jsonResponse(w, e.Illustrated())
+		}
+	})
+	s.mux.HandleFunc("GET /api/news/feed", func(w http.ResponseWriter, r *http.Request) {
+		set := hiveNewsSettings(s)
+		if !set.Enabled {
+			jsonError(w, "Hive News is off", http.StatusNotFound)
+			return
+		}
+		feed := hivenews.Feed{
+			Store: store, Now: time.Now, Fallback: set.Window,
+			Since: func(start time.Time) hivenews.Collected { return recentHiveNews(r.Context(), s, start) },
+		}
+		page, err := feed.Page(r.URL.Query().Get("after"), boundedQueryInt(r, "limit", hiveNewsFeedCards, hiveNewsFeedMaxCards))
+		switch {
+		case errors.Is(err, hivenews.ErrBadCursor):
+			jsonError(w, "after is not a place in the feed: pass the next value of the page before it", http.StatusBadRequest)
+		case err != nil:
+			s.logger.Warn("hive news: feed not read", "error", err)
+			jsonError(w, "the feed could not be read", http.StatusInternalServerError)
+		default:
+			w.Header().Set("Cache-Control", "no-store")
+			jsonResponse(w, page)
+		}
+	})
+}
+
+// recentHiveNews is what the hive recorded from start until now, for the
+// cards of the Feed that are newer than the newest edition
+// (hivecommons/hive#28914): merges from the merged ledger, new issues from
+// the tracker body as it is. A reader waits for this, so a body that is being
+// rebuilt is taken stale; the next look has the rest.
+func recentHiveNews(ctx context.Context, s *Server, start time.Time) hivenews.Collected {
+	now := time.Now()
+	out, ok := collectHiveNews(ctx, s, start, now.Add(time.Minute), false)
+	if !ok {
+		return hivenews.Collected{}
+	}
+	s.statusMu.RLock()
+	status := s.status
+	s.statusMu.RUnlock()
+	body, _, _, _ := s.stageTrackerPayloadFrom(ctx, status, now.UTC(), false, true)
+	var tracker struct {
+		Items []StageTrackerItem `json:"items"`
+	}
+	if body == nil || json.Unmarshal(body, &tracker) != nil {
+		return out
+	}
+	public := s.publicRepos()
+	for _, it := range tracker.Items {
+		if it.Kind != "issue" || it.CreatedAt == nil || it.CreatedAt.Before(start) {
+			continue
+		}
+		// A repository that is listed twice keeps its first entry.
+		out.Repos = append(out.Repos, hivenews.Repo{Name: it.Repo, Private: !public.allows(it.Repo)})
+		out.Items = append(out.Items, hivenews.Item{Repo: it.Repo, Number: it.Number, Title: it.Title, URL: it.URL, Labels: it.Labels, State: hivenews.StateReported, At: *it.CreatedAt})
+	}
+	return out
+}
+
+// startHiveNews publishes the daily edition until ctx ends. Without a data
+// volume there is nowhere to keep one, so nothing is started and the operator
+// is told once, rather than the page waiting for an edition that never comes.
+func startHiveNews(ctx context.Context, s *Server) {
+	if _, err := os.Stat(filepath.Dir(hiveNewsDir)); err != nil {
+		if hiveNewsSettings(s).Enabled {
+			s.logger.Warn("hive news: no data volume, so no edition is published", "dir", hiveNewsDir, "error", err)
+		}
+		return
+	}
+	go hiveNewsPublisher(s).Run(ctx)
+}
+
+func hiveNewsPublisher(s *Server) *hivenews.Publisher {
+	return &hivenews.Publisher{
+		Store:    hivenews.NewStore(hiveNewsDir),
+		Settings: func() hivenews.Settings { return hiveNewsSettings(s) },
+		Collect: func(ctx context.Context, start, end time.Time, withOpen bool) (hivenews.Collected, bool) {
+			return collectHiveNews(ctx, s, start, end, withOpen)
+		},
+		Now:    time.Now,
+		Logger: s.logger,
+	}
+}
+
+// collectHiveNews reads the window from the hive's own records: merges from
+// the merged ledger, open work from the tracker. Every repository of the
+// status snapshot is listed. A repository is private unless publicRepos
+// says otherwise, the test the activity monitor's rows use.
+func collectHiveNews(ctx context.Context, s *Server, start, end time.Time, withOpen bool) (hivenews.Collected, bool) {
+	s.statusMu.RLock()
+	status := s.status
+	s.statusMu.RUnlock()
+	if status == nil {
+		return hivenews.Collected{}, false
+	}
+	var out hivenews.Collected
+	public := s.publicRepos()
+	named := map[string]bool{}
+	addRepo := func(name string) {
+		if name != "" && !named[name] {
+			named[name] = true
+			out.Repos = append(out.Repos, hivenews.Repo{Name: name, Private: !public.allows(name)})
+		}
+	}
+	for _, repo := range status.Repos {
+		addRepo(overviewRepoName(repo))
+	}
+	for _, m := range s.mergedLedger().Since(start, end) {
+		if !m.MergedAt.Before(end) || s.isTrainPullRequest(m.Repo, m.Number) {
+			continue
+		}
+		addRepo(m.Repo)
+		out.Items = append(out.Items, hivenews.Item{Repo: m.Repo, Number: m.Number, Title: m.Title, URL: m.URL, State: hivenews.StateMerged, At: m.MergedAt})
+	}
+	if !withOpen {
+		return out, true
+	}
+	// The collect is not latency-bound and an edition can never be corrected,
+	// so it waits for a fresh tracker body instead of taking a stale one: an
+	// item recorded after the last completed build would otherwise be left
+	// out of every edition, this day's included.
+	body, _, _, _ := s.stageTrackerPayloadFrom(ctx, status, time.Now().UTC(), false, false)
+	var tracker struct {
+		Items []StageTrackerItem `json:"items"`
+	}
+	if body == nil || json.Unmarshal(body, &tracker) != nil {
+		return hivenews.Collected{}, false
+	}
+	for _, it := range tracker.Items {
+		item := hivenews.Item{Repo: it.Repo, Number: it.Number, Title: it.Title, URL: it.URL, Labels: it.Labels}
+		switch {
+		case it.Kind == "pr" && it.UpdatedAt != nil && !it.UpdatedAt.Before(start) && !s.isTrainPullRequest(it.Repo, it.Number):
+			// An open pull request says what is open now, so its update
+			// time may pass end (publisher.go's lateAfter).
+			item.State, item.At = hivenews.StateOpen, *it.UpdatedAt
+		case it.Kind == "issue" && it.CreatedAt != nil && !it.CreatedAt.Before(start) && it.CreatedAt.Before(end):
+			// A reported issue is an event of the window, like a merge:
+			// one created after end belongs to the next edition.
+			item.State, item.At = hivenews.StateReported, *it.CreatedAt
+		default:
+			continue
+		}
+		addRepo(it.Repo)
+		out.Items = append(out.Items, item)
+	}
+	return out, true
+}

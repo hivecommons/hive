@@ -478,6 +478,7 @@ func (c *Engine) commitCIForPRSkippingWith(ctx context.Context, owner, repo, bra
 	if err != nil {
 		return st, actualKnown, err
 	}
+	c.noteCIWallTime(owner, repo, branch, sha, st)
 	if prNumber > 0 {
 		// A check GitHub refused the enqueue for reads red or running here
 		// too (it failed, or a re-run has started): the remembered refusal

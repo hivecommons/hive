@@ -1250,7 +1250,12 @@ until code-owner review is required in branch protection.
   [contributor-relay.md](contributor-relay.md) "Hardened mode") does not
   change the isolation of the hive's own agents.
 * **Container images are not signed.**
-* **No CodeQL or container CVE scan** runs in this repo's CI.
+* **CodeQL is one custom query and the container CVE scan covers one
+  image.** The CodeQL run of `static-security.yml` is the hive taint query
+  — fixture-gated on every PR, report-only on `src/` — not the default
+  suites. The weekly Trivy scan of the published images
+  ([releases.md](releases.md#image-cve-scanning)) gates `hive-hub` today;
+  the other published images join the scan as each scans clean.
 * **Branch protection is GitHub's.** Hive does not configure or verify it.
 * **Gate-integrity invariants are a proposal.** Refusing agent force-pushes
   and history rewrites is designed

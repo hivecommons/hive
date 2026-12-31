@@ -3362,7 +3362,8 @@ type HeartbeatUpgradePolicy struct {
 	// SpokeManaged is true when the spoke self-upgrades on UpgradeTo
 	// instructions from the heartbeat. Mutually exclusive with HubManaged.
 	SpokeManaged bool `json:"spoke_managed"`
-	// Schedule is the hub-side cadence: "instant", "daily" or "weekly".
+	// Schedule is the hub-side cadence: "instant", "daily", "weekly" or
+	// "interval".
 	Schedule string `json:"schedule,omitempty"`
 	// ScheduleHour is the 24h local hour at/after which scheduled daily/weekly
 	// auto-upgrades may fire. Omitted for instant/manual policies.
@@ -3392,6 +3393,14 @@ type HeartbeatUpgradePolicy struct {
 	// send it — and must not be rendered as "no update coming".
 	NextUpdateAt     string `json:"next_update_at,omitempty"`
 	NextUpdateStatus string `json:"next_update_status,omitempty"`
+	// CooldownSeconds is the per-hive minimum interval between automatic
+	// upgrades for a hub-managed instant hive, and an interval hive's own
+	// minimum; omitted when the minimum does not apply or is disabled.
+	// NextEligibleAt (RFC3339 UTC) is when the hive may next auto-upgrade,
+	// present only while it is inside that minimum. Both are empty when the
+	// hub is too old to send them.
+	CooldownSeconds int    `json:"cooldown_seconds,omitempty"`
+	NextEligibleAt  string `json:"next_eligible_at,omitempty"`
 	// ScheduledHoldReason is why the hub did not apply this hive's daily/weekly
 	// upgrade while its window was open; ScheduledHoldAt (RFC3339 UTC) is when
 	// it was recorded. Empty when nothing is held or the hub is too old to say.
@@ -3419,9 +3428,10 @@ type HeartbeatUpgradePolicy struct {
 // Schedule values carried by HeartbeatUpgradePolicy.Schedule. These mirror
 // pkg/hub's AutoUpgradeMode* constants; the spoke package cannot import pkg/hub.
 const (
-	AutoUpgradeModeInstant = "instant"
-	AutoUpgradeModeDaily   = "daily"
-	AutoUpgradeModeWeekly  = "weekly"
+	AutoUpgradeModeInstant  = "instant"
+	AutoUpgradeModeDaily    = "daily"
+	AutoUpgradeModeWeekly   = "weekly"
+	AutoUpgradeModeInterval = "interval"
 )
 
 // UpgradePolicyCallback is called on every beat whose response carries an

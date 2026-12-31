@@ -105,7 +105,7 @@ const acmmRefreshDebounce = time.Minute
 
 const acmmLevelThreshold = 0.70
 
-const acmmEvalTimeout = 30 * time.Second
+var acmmEvalTimeout = 30 * time.Second // a variable for tests only
 
 const acmmPerRepoTimeout = 20 * time.Second
 
@@ -391,14 +391,14 @@ func (s *Server) acmmIssueDestination(tracker string) string {
 // text (before the attribution trailer), so an operator switching trackers
 // sees the same issue either way.
 func acmmIssueContent(criterion *ACMMCriterion) (title, body string) {
-	return acmmIssueContentFor(criterion, nil, "")
+	return acmmIssueContentFor(criterion, nil, "", false)
 }
 
 // acmmIssueContentFor is acmmIssueContent for one repository of the hive
 // described by cfg: its hive-use line and "How to fix" say whether this hive
 // reads what the issue asks for in that repository (#22276). A nil cfg gives
 // the catalogue's static text.
-func acmmIssueContentFor(criterion *ACMMCriterion, cfg *config.Config, fullRepo string) (title, body string) {
+func acmmIssueContentFor(criterion *ACMMCriterion, cfg *config.Config, fullRepo string, agentsPushWorkflows bool) (title, body string) {
 	levelName := acmmLevelNames[criterion.Level]
 	if levelName == "" {
 		levelName = "Unknown"
@@ -454,7 +454,7 @@ func acmmIssueContentFor(criterion *ACMMCriterion, cfg *config.Config, fullRepo 
 		acmmCriterionWhyItMatters(criterion.Level, criterion.Category),
 		howToFix,
 		acmmIssueHiveReadsNote(hiveUse),
-		acmmIssueDoNotChange(criterion),
+		acmmIssueDoNotChange(criterion, agentsPushWorkflows),
 		acmmIssueCheckStep(criterion),
 	)
 	return title, body
