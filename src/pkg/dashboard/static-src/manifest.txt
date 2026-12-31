@@ -112,6 +112,7 @@ js/skin-studio.js
 js/kick-outcomes.js
 js/agent-detail.js
 js/agent-queue-effect.js
+js/agent-scale.js
 js/sidebar.js
 js/nav-groups.js
 js/history-sparklines.js
@@ -248,6 +249,7 @@ js/ask.js
 js/ask-needs-hub.js
 js/config-state.js
 js/settings-search.js
+js/config-reads.js
 js/config-dialog.js
 js/config-tabs.js
 js/config-webhooks.js

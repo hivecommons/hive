@@ -29,6 +29,8 @@ import (
 //	10a. 📚 REFERENCE REPOS                  semi-static (project.reference_repos; rendered inside 10, after
 //	                                         the authorized/paused lists and before its ⛔ scope lines, so
 //	                                         "repos not listed above" covers them — #18015/#18020)
+//	10b. producer issue cap                  semi-static (producer agents only; governor.producer_max_issues,
+//	                                         hivecommons/hive#28748)
 //	11. hold-gated PR coordination           dynamic (held PR snapshot)
 //	12. red-PR fix-before-new                dynamic (ci-failing.json)
 //	13. review-thread fix-before-new         dynamic (review-threads.json)
@@ -116,6 +118,11 @@ func (s *Scheduler) assembleKick(a kickAssembly, message string) string {
 		// would name repos it cannot write to (#6204).
 		message = appendKickSection(message, s.buildReposSectionFor(a.agent))
 	}
+	// hivecommons/hive#28748: the hive's producer issue cap. Semi-static like
+	// the repos block — it changes when the operator edits
+	// governor.producer_max_issues, not per kick — and only a producer agent
+	// whose cap the hive states gets one.
+	message = s.addProducerIssueCap(a.agent, message)
 
 	// Dynamic tail, in reading order.
 	message = s.addHeldPRCoordination(a.agent, a.actionable, message)

@@ -39,11 +39,13 @@ type SpokeOptions struct {
 	OnForward func(method, path string)
 }
 
-var connected atomic.Bool
+// connected counts live tunnels, so a stale spoke tearing down cannot mask a
+// newer one that is already up.
+var connected atomic.Int32
 
 // Connected reports whether this process's tunnel is currently up, for the
 // heartbeat to report.
-func Connected() bool { return connected.Load() }
+func Connected() bool { return connected.Load() > 0 }
 
 // AskActorHeader is internal to the tunnel, not an HTTP client credential.
 // It is defined in askai so pkg/dashboard reads it without importing hubtunnel.
@@ -140,8 +142,8 @@ func runOnce(ctx context.Context, o SpokeOptions) error {
 		max = DefaultMaxStreams
 	}
 	s := newSession(ws, 2, max, true)
-	connected.Store(true)
-	defer connected.Store(false)
+	connected.Add(1)
+	defer connected.Add(-1)
 
 	dashboard := GuardHandler(o.Handler, o.AllowedPrefixes, o.OnForward)
 	srv := &http.Server{

@@ -285,7 +285,10 @@
       if (typeof oneSectionActive === 'function' && oneSectionActive()) { oneSectionNavigate(section); return; }
       section = dashboardAliasSectionId(section);
       if (typeof hiveSkinCoachRecordSection === 'function') hiveSkinCoachRecordSection(section);
-      if (dashboardFeatureSectionHidden(section)) return;
+      if (dashboardFeatureSectionHidden(section)) {
+        if (section === 'nous-section' && window._lastStatus) experimentLabOffLine(true);
+        return;
+      }
       if (dashboardSectionHidden(section)) dashboardSetSectionHidden(section,false);
       // A skin (basic-view's only-view) or the experience layer may hide this
       // destination. The sidebar entry is still shown, so a click is an explicit
@@ -322,8 +325,23 @@
       if (typeof hfOnNavigate === 'function') hfOnNavigate(section);
     }
 
+    // A link to the Experiment Lab while its switch (dashboard.experiment_lab)
+    // is off gets a line that says so (hivecommons/hive#28946). The address is
+    // read here, before the layout rewrites it and before the status that
+    // carries the switch has come.
+    function experimentLabInAddress() { return /^#(section-)?nous-section(\?|$)/.test(location.hash); }
+    let _experimentLabAsked = experimentLabInAddress();
+    function experimentLabOffLine(show) {
+      const line = document.getElementById('experiment-lab-off');
+      if (line) line.hidden = !show;
+    }
+    function experimentLabOffDismiss() { experimentLabOffLine(false); }
+
     function applyDashboardFeatureVisibility() {
       const experimentOn = experimentLabEnabled();
+      if (experimentOn) experimentLabOffLine(false);
+      else if (_experimentLabAsked || experimentLabInAddress()) experimentLabOffLine(true);
+      _experimentLabAsked = false;
       document.querySelectorAll('[data-feature="experiment_lab"]').forEach(el => {
         if (experimentOn) {
           el.hidden = false;
@@ -339,7 +357,7 @@
         const panel = document.getElementById('nous-panel');
         if (panel) panel.innerHTML = '';
         _nousCache = null;
-        if (location.hash === '#nous-section' || location.hash === '#section-nous-section') {
+        if (experimentLabInAddress()) {
           history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#') : '#');
         }
       } else {
@@ -941,7 +959,7 @@
           <span class="status-dot ${dotState}" data-status="${statusAttr(dotState)}"${dotTitle ? ` title="${esc(dotTitle)}"` : ''}></span>
           <span class="agent-name-big">${esc(a.displayName || a.name)}</span>${a.sandboxed ? ' ' + statusBadgeHTML('ready', 'sandboxed', 'Sandboxed runner active', 'done') : ''}${needsLoginDown ? '<span title="' + esc(needsLoginBadgeTitle(a)) + '" style="margin-left:var(--sp-3)">\uD83D\uDD11</span>' : ''}
           ${agentRunLineHtml(a)}
-          <span style="font-size:0.78rem;color:var(--muted);margin-left:auto">${stateLabel}${pauseInfoIcon(a)}</span>
+          <span class="muted-xs" style="margin-left:auto">${stateLabel}${pauseInfoIcon(a)}</span>
         </div>
         <div class="oc-detail-actions">
           ${agentIsDisabled(a)

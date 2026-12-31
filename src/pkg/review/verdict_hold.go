@@ -31,6 +31,9 @@ type VerdictHold struct {
 	// PR's own commits, so a person's release after an earlier verdict on the
 	// same content still stands (hivecommons/hive#13086).
 	Verdicts []HeldVerdict `json:"verdicts,omitempty"`
+	// ChangesOwed: the holding verdict asked for changes first
+	// (Aggregate.PersonQuestionWaits). It holds the merge and asks nobody.
+	ChangesOwed bool `json:"changes_owed,omitempty"`
 }
 
 // HeldVerdict is one blocking verdict behind a VerdictHold: the head it was
@@ -41,14 +44,16 @@ type HeldVerdict struct {
 }
 
 // BlocksSelfMerge reports whether an aggregate asks for a person:
-// requires_human or reject. An aggregate with no perspectives means no report
+// requires_human or reject, or a change request that a question for a person
+// waits behind (PersonQuestionWaits): that question holds the merge exactly as
+// it did before the changes were put first. An aggregate with no perspectives means no report
 // was ever collected; that is an unreviewed PR, not one awaiting a decision,
 // the same rule holdForHuman applies.
 func BlocksSelfMerge(a Aggregate) bool {
 	if len(a.Perspectives) == 0 {
 		return false
 	}
-	return a.RequiresHuman || a.Verdict == VerdictRequiresHuman || a.Verdict == VerdictReject
+	return a.RequiresHuman || a.PersonQuestionWaits || a.Verdict == VerdictRequiresHuman || a.Verdict == VerdictReject
 }
 
 func clearsVerdictHold(a Aggregate) bool {
@@ -58,8 +63,9 @@ func clearsVerdictHold(a Aggregate) bool {
 // LatestVerdictHold returns the hold one pull request's verdicts place on it.
 // items must all belong to that pull request; their heads may differ. The
 // most recently first-recorded decisive aggregate wins: a blocking one holds the PR, a
-// merge-eligible approve releases it. changes_requested and incomplete
-// aggregates neither hold nor release.
+// merge-eligible approve releases it. incomplete aggregates, and
+// changes_requested ones with no question waiting behind them, neither hold
+// nor release.
 //
 // Verdicts lists the blocking verdicts first-recorded after the latest
 // clearing one, oldest first, ending with the hold's own verdict.
@@ -92,7 +98,7 @@ func LatestVerdictHold(items []Aggregate) (VerdictHold, bool) {
 	if verdict != VerdictReject {
 		verdict = VerdictRequiresHuman
 	}
-	return VerdictHold{Verdict: verdict, HeadSHA: latest.HeadSHA, RecordedAt: latest.FirstRecorded(), Reasons: latest.Reasons, Verdicts: held}, true
+	return VerdictHold{Verdict: verdict, HeadSHA: latest.HeadSHA, RecordedAt: latest.FirstRecorded(), Reasons: latest.Reasons, Verdicts: held, ChangesOwed: latest.PersonQuestionWaits}, true
 }
 
 // VerdictHoldFor is LatestVerdictHold over the artifact's entries for

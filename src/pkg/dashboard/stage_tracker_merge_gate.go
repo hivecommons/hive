@@ -26,7 +26,7 @@ const (
 	// approved, waiting for the automerge lane's next pass.
 	MergeGateStateReady = "ready"
 	// MergeGateStateSoaking: 095 pre-merge soak — admitted, the soak window
-	// is running; SoakRemainingSeconds counts down.
+	// is running; SoakUntil carries its end and the page counts down.
 	MergeGateStateSoaking = "soaking"
 	// MergeGateStateMerging: 100 merge queue — admitted and soaked, the
 	// merge is being attempted (GitHub merge queue / tide / merge window).
@@ -60,9 +60,10 @@ type StageTrackerMergeGate struct {
 	// NextSweepAt is when the next full pass is due. A GitHub event on the
 	// PR (check run, review, push) triggers a targeted pass sooner.
 	NextSweepAt *time.Time `json:"next_sweep_at,omitempty"`
-	// SoakUntil / SoakRemainingSeconds: the soak window's end, at 095.
-	SoakUntil            *time.Time `json:"soak_until,omitempty"`
-	SoakRemainingSeconds int64      `json:"soak_remaining_seconds,omitempty"`
+	// SoakUntil is the soak window's end, at 095. The SPA works the
+	// countdown out from this end time; no seconds-left field ships, so a
+	// rebuild that changed nothing keeps its ETag (hivecommons/hive#28840).
+	SoakUntil *time.Time `json:"soak_until,omitempty"`
 	// SoakOver is true at 095 when the record's soak clock is known and has
 	// run out. A soak with no clock at all (no SoakUntil, no SoakOver) is
 	// still a soak whose time left the hive does not know: the Simple row
@@ -165,9 +166,7 @@ func stageTrackerMergeGate(repo string, number int, stage stagelabels.Stage, rec
 			t := rec.LastSeen
 			mg.LastSweepAt = &t
 		}
-		if left := stageTrackerSoakRemaining(rec, now); left > 0 {
-			mg.SoakRemainingSeconds = int64(left / time.Second)
-			until := now.Add(left)
+		if until, ok := stageTrackerSoakUntil(rec); ok && until.After(now) {
 			mg.SoakUntil = &until
 		} else if _, known := stageTrackerSoakUntil(rec); known {
 			mg.SoakOver = true
@@ -281,7 +280,7 @@ func stageTrackerMergeGateAttempt(mg *StageTrackerMergeGate, a github.MergeAttem
 		mg.State = MergeGateStateMerging
 		mg.MergingSince = &since
 		mg.MergePath = a.Path
-		mg.SoakUntil, mg.SoakRemainingSeconds, mg.SoakOver, mg.NextSweepAt = nil, 0, false, nil
+		mg.SoakUntil, mg.SoakOver, mg.NextSweepAt = nil, false, nil
 	case stageTrackerMergeAttemptStale(a, head, stage, rec, hasRec):
 		mg.PriorHeadMergeFailed = a.Error
 		mg.PriorHeadMergeFailedKind, mg.PriorHeadMergeFailedText, _ = stageTrackerMergeRefusal(a.Error)

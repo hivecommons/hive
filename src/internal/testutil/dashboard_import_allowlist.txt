@@ -61,6 +61,11 @@ github.com/hivecommons/hive/pkg/acmmadvisor
 # turns the ledger trail plus role-credit markers into the ordered stage list
 # (hivecommons/hive#23935).
 github.com/hivecommons/hive/pkg/actortrail
+# adjudication: the recommendation route (POST /api/contribute/role-work/
+# recommendation) checks an adjudicator's approve against the facts through the
+# same fail-closed record check every reader of the record consumes; a leaf
+# importing only the standard library (hivecommons/hive#28793, #28737).
+github.com/hivecommons/hive/pkg/adjudication
 github.com/hivecommons/hive/pkg/adminmcp
 github.com/hivecommons/hive/pkg/advisor
 github.com/hivecommons/hive/pkg/advisory
@@ -136,6 +141,11 @@ github.com/hivecommons/hive/pkg/feedbackbundle
 github.com/hivecommons/hive/pkg/filelock
 github.com/hivecommons/hive/pkg/fixqueue
 github.com/hivecommons/hive/pkg/fleetreport
+# forge: ChangeFactsReader is the OPTIONAL seam the recommendation route reads a
+# change request's checks, commits and changed paths through, so the dashboard
+# never reads a forge itself and a forge without a reader refuses every
+# approval (hivecommons/hive#28793).
+github.com/hivecommons/hive/pkg/forge
 github.com/hivecommons/hive/pkg/forgestate
 github.com/hivecommons/hive/pkg/gfi
 github.com/hivecommons/hive/pkg/github
@@ -188,6 +198,11 @@ github.com/hivecommons/hive/pkg/policies
 # (hivecommons/hive#25216); a leaf importing config and atomicfile.
 github.com/hivecommons/hive/pkg/prnotice
 github.com/hivecommons/hive/pkg/promptsrc
+# prosefilter: the recommendation check names the commit messages that credit an
+# AI tool with the same shared attribution rule the merge-credit strip and the
+# egress proxy apply, so an approval refused here matches what a merge would
+# have stripped (hivecommons/hive#28737).
+github.com/hivecommons/hive/pkg/prosefilter
 github.com/hivecommons/hive/pkg/rebasemerge
 github.com/hivecommons/hive/pkg/releasenotes
 # repoagents: /api/agents/discovered* handlers list and approve the .hive/agents/ discoverer's entries; the discoverer itself routes through Dependencies.RepoAgents (hivecommons/hive#18491).

@@ -322,6 +322,12 @@ type Governor struct {
 	// ObservePaceOffload logged, so each change is logged once.
 	paceRoster             []PaceContributor
 	paceLastRecommendation string
+
+	// adjudicatorWaiting is how many rows await each adjudication-lane
+	// agent, fed by SetAdjudicatorLaneWaiting once per eval tick from the
+	// scheduler's lane read. It is what makes the in-pod adjudicator's
+	// cadence due when something waits (#28822, adjudicator_rekick.go).
+	adjudicatorWaiting map[string]int
 }
 
 func New(cfg config.GovernorConfig, agents map[string]config.AgentConfig, logger *slog.Logger) *Governor {
@@ -1076,6 +1082,12 @@ func (g *Governor) agentsDueForKickReport() kickReport {
 		} else if g.questionRekickDueLocked(agentName, lastKick, now) {
 			// #7421: the last kick ended on a clarifying question — nothing was
 			// produced, so waiting out the full interval is waiting for nothing.
+			due = true
+		} else if g.adjudicatorWorkRekickDueLocked(agentName, lastKick, now) {
+			// #28822: the adjudication lane has work waiting — the cadence is
+			// due now, not at the next interval an operator set for quiet
+			// hours. The lane's own gate still skips the kick (and spends no
+			// turn) if the work is gone by the time the message is built.
 			due = true
 		}
 		if !due {

@@ -22,7 +22,7 @@ func TestStageTrackerSoakWithoutClock28611(t *testing.T) {
 	idle := automerge.SweepState{}
 	noClock := stagelabels.Record{Stage: stagelabels.PreMergeSoak, Reason: "reviewer-verdict:requires_human:human-approved@Danathar", LastSeen: now.Add(-time.Minute)}
 	mg := stageTrackerMergeGate("projectbluefin/documentation", 2070, stagelabels.PreMergeSoak, noClock, true, idle, now)
-	if mg == nil || mg.State != MergeGateStateSoaking || mg.SoakUntil != nil || mg.SoakRemainingSeconds != 0 || mg.SoakOver {
+	if mg == nil || mg.State != MergeGateStateSoaking || mg.SoakUntil != nil || mg.SoakOver {
 		t.Fatalf("095 with no clock: %+v, want soaking with no time and not over", mg)
 	}
 	over := noClock
@@ -32,7 +32,7 @@ func TestStageTrackerSoakWithoutClock28611(t *testing.T) {
 	}
 	running := over
 	running.SoakStartedAt = now.Add(-10 * time.Minute)
-	if mg = stageTrackerMergeGate("projectbluefin/documentation", 2070, stagelabels.PreMergeSoak, running, true, idle, now); mg == nil || mg.SoakOver || mg.SoakRemainingSeconds != 20*60 {
+	if mg = stageTrackerMergeGate("projectbluefin/documentation", 2070, stagelabels.PreMergeSoak, running, true, idle, now); mg == nil || mg.SoakOver || mg.SoakUntil == nil || !mg.SoakUntil.Equal(now.Add(20*time.Minute)) {
 		t.Fatalf("095 soaking with 20m left: %+v", mg)
 	}
 
@@ -58,7 +58,7 @@ func TestStageTrackerSoakWithoutClock28611(t *testing.T) {
 const assert = require('assert');
 const merge = { stage: 'Merge queue', fact: '' };
 assert.strictEqual(stageTrackerSimpleWords(merge, { stage: 95, merge_gate: { state: 'soaking' } }, 0), 'Soaking', 'no clock: still soaking');
-assert.strictEqual(stageTrackerSimpleWords(merge, { stage: 95, merge_gate: { state: 'soaking', soak_remaining_seconds: 600 } }, 0), 'Soaking · 10m left');
+assert.strictEqual(stageTrackerSimpleWords(merge, { stage: 95, merge_gate: { state: 'soaking', soak_until: new Date(Date.now() + 600000).toISOString() } }, 0), 'Soaking · 10m left');
 assert.strictEqual(stageTrackerSimpleWords(merge, { stage: 95, merge_gate: { state: 'soaking', soak_over: true } }, 2), 'Merge queue · 2nd', 'a soak that is over leaves the row its place');
 `), 0o600); err != nil {
 		t.Fatal(err)

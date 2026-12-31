@@ -973,7 +973,13 @@
        itself stays the server's count. Hidden (old hive / no payload) is
        the element's hidden attribute, so nothing shifts until a value
        arrives. */
-    .ham-merged-count .ham-merged-vel { color: var(--text-faint); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); white-space: nowrap; }
+    .ham-merged-count .ham-merged-vel, .ham-merged-count .ham-merged-avg { color: var(--text-faint); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); white-space: nowrap; }
+    /* Both rates keep room for "100.0/hr" and the projections for six digits,
+       so a digit more or less moves nothing in the strip. */
+    .ham-merged-count .ham-merged-vel, .ham-merged-count .ham-merged-avg { box-sizing: border-box; text-align: right; }
+    .ham-merged-count .ham-merged-vel { min-width: 13ch; }
+    .ham-merged-count .ham-merged-avg { min-width: 16ch; }
+    .ham-merged-count .ham-merged-proj { box-sizing: border-box; min-width: 19.5ch; text-align: right; }
 
     /* Projections: week/year extrapolations from the hourly velocity.
        Same visual treatment as velocity -- faint, tabular, separated by a hairline.
@@ -1757,7 +1763,8 @@
       #activity-monitor-section .ham-merged-count { flex-wrap: wrap; align-content: center; padding-top: var(--sp-1); padding-bottom: var(--sp-1); row-gap: 0; }
       #activity-monitor-section .ham-merged-line { display: flex; flex: 1 1 100%; order: 10; align-items: center; min-width: 0; overflow: hidden; font-size: var(--ham-odo-summary-fs); line-height: var(--lh-control); white-space: nowrap; }
       #activity-monitor-section .ham-merged-sub, #activity-monitor-section .ham-merged-vel { display: inline; padding-left: 0; border-left: 0; font-size: var(--ham-odo-summary-fs); }
-      #activity-monitor-section .ham-merged-vel[hidden] { display: none; }
+      #activity-monitor-section .ham-merged-vel[hidden], #activity-monitor-section .ham-merged-avg { display: none; }
+      #activity-monitor-section .ham-merged-vel { min-width: 0; }
       #activity-monitor-section .ham-merged-vel:not([hidden])::before { content: "· "; }
       /* Reserve the fixed Ask Hive button's column below the rows: its size
          plus its corner inset, from the same tokens chat.css paints with. */
