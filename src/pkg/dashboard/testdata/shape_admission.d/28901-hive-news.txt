@@ -1,0 +1,4 @@
+root-files +1
+hive_news.go. Hive News lives in pkg/hivenews. This one file of plain functions
+hands it the merged ledger, the activity monitor's rows and publicRepos, which
+only the package root can read. It adds no Server field or method.

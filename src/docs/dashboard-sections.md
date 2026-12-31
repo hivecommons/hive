@@ -293,6 +293,12 @@ The pause/resume control is owner-only but never absent: below the owner role, o
 
 Full entry: [Control panel](dashboard-sections/workflow-and-agents.md#agents).
 
+## Hive News
+
+A daily newspaper about your projects: what was finished, what is being worked on, why it matters, and every past day to read again.
+
+Full entry: [Hive News](dashboard-sections/overview-and-metrics.md#hive-news).
+
 ## Hive activity monitor
 
 A progress strip per open issue and pull request showing which step of the pipeline it is on and who must act next.

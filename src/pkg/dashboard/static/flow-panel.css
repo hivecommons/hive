@@ -83,6 +83,8 @@
 .flow-repos li { margin: var(--sp-2) var(--sp-0) var(--sp-0); }
 .flow-repos li > p { margin: var(--sp-0); }
 .flow-repo-source { color: var(--text-muted); }
+/* A button that can do nothing now does not look like one that can. */
+.flow-panel .hv-btn:disabled { background: transparent; border-color: var(--line-subtle); color: var(--text-muted); cursor: not-allowed; }
 /* The adjudicator's half of Details (issue 28825): the track record in two small
    tables. Tokens only, like the rest of the panel. */
 .flow-adj { margin-top: var(--sp-5); }
