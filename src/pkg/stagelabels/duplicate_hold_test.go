@@ -64,6 +64,9 @@ func TestStoreDuplicateHold(t *testing.T) {
 
 	// The hold lasts on disk, and the zero value clears it.
 	reloaded := NewStore(path, func() time.Time { return t0 })
+	if err := reloaded.Load(); err != nil {
+		t.Fatal(err)
+	}
 	if got := reloaded.DuplicateHeldBy("acme/widget", 28983); got != 28979 {
 		t.Fatalf("reloaded held = #%d, want #28979", got)
 	}
