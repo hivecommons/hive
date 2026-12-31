@@ -25,7 +25,7 @@
 .flow-panel p.flow-note { min-height: 1.5em; color: var(--text-muted); }
 /* The "Not moving" line: each number opens the activity monitor on its rows. */
 .flow-notmoving-part { padding: var(--sp-0); border: none; background: none; color: var(--status-info); font: inherit; font-variant-numeric: tabular-nums; text-decoration: underline; cursor: pointer; }
-/* The adjudicator's half of Details (#28825): the track record in two small
+/* The adjudicator's half of Details (issue 28825): the track record in two small
    tables. Tokens only, like the rest of the panel. */
 .flow-adj { margin-top: var(--sp-5); }
 .flow-adj-title { color: var(--text-muted); }
