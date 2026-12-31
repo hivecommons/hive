@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.506.4)
+
+### Changed
+
+- The agent settings General tab's tooltips and help text are rewritten in short plain sentences, with each product term it uses (bead, lane, kick, governor, ACMM level, cadence, relay) explained in a few words the first time the tab uses it, so a reader who has never used Hive can follow what each setting does (#28843).
+
+### Fixed
+
+- fix: correct stale Go file-size ratchet entries and run the check on v6 pushes (#29134)
+
 ## 2026-12-31 (v6.506.3)
 
 ### Fixed
