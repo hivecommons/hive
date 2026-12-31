@@ -1044,8 +1044,14 @@ in exactly one band, while non-winning states remain as badges on the pill:
 4. **Parked** (`parked`) — the parking labels and `blocked` by default:
    `needs-human`, `stage/045-needs-decision` (plus its retired pre-045
    `stage/085-needs-decision`, `needs-direction` / `needs-decision` spellings
-   until the issue stage reconciler migrates them), `needs-spec` and `blocked`. `blocked` is a gate only a person lifts, so it is parked
-   whatever it waits on; the Your turn decision still tells a block on another
+   until the issue stage reconciler migrates them), `needs-spec` and `blocked`. `blocked` parks an issue only while the item it names is
+   still open — whether it is blocked is read from GitHub at every listing
+   and before every claim, not remembered
+   ([#29179](https://github.com/hivecommons/hive/issues/29179)) — so the
+   issue stops being parked the moment that item closes (the label itself can
+   stay on for up to half an hour, until the sweep takes it off), and a
+   `blocked` with nothing behind it parks nothing; the Your turn decision
+   still tells a block on another
    item (waiting elsewhere) from one nothing explains (`blocked_unexplained`)
    ([#12376](https://github.com/hivecommons/hive/issues/12376)).
    `2-discussing`, `Epic` and `needs-triage` do not place an issue here by

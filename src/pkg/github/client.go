@@ -2983,7 +2983,7 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 		// Blocked on an item that is still open: out of the actionable set
 		// while it is. A label nothing backs any more counts as gone, for
 		// this pass and for everything that reads its rows.
-		blocked, labels := c.blockedRow(ctx, repo, issue, labels, blockedCounts[issue.GetNumber()], blockedReads)
+		blocked, labels := c.blockedRow(ctx, repo, issue, labels, nativeBlockedOpen(blockedCounts, issue.GetNumber()), blockedReads)
 		if blocked != nil {
 			breakdown.Filtered++
 			breakdown.Blocked++

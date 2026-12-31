@@ -52,6 +52,9 @@ func TestBlockedNow(t *testing.T) {
 		{name: "an open \"blocked by\" link is one", native: 1, answers: map[string]string{
 			issue + "/dependencies/blocked_by": `[{"number":5,"state":"open","repository_url":"https://api.github.com/repos/o/r"}]`, "/repos/o/r/issues/5": `{"number":5,"state":"open"}`}, want: "blocked on issue o/r#5"},
 		{name: "links GitHub counts but does not list still hold it", native: 1, want: "blocked"},
+		{name: "an absent count is unknown, not zero: an open \"blocked by\" link holds it", native: -1, answers: map[string]string{
+			issue + "/dependencies/blocked_by": `[{"number":5,"state":"open","repository_url":"https://api.github.com/repos/o/r"}]`, "/repos/o/r/issues/5": `{"number":5,"state":"open"}`}, want: "blocked on issue o/r#5"},
+		{name: "a server without issue dependencies holds nothing", native: -1},
 		{name: "a date that has passed does not hold it", comment: BlockedOutsideEventMarker("a release", past)},
 		{name: "one that has not does", body: BlockedOutsideEventMarker("a release", future), want: blockedFilterReason(BlockedOutsideEventMarker("a release", future))},
 	} {
@@ -91,6 +94,27 @@ func TestBlockedNowUnreadable(t *testing.T) {
 	c := testClient(t, srv.URL)
 	if got := blockedReasonRead(c, "o/r", 1, ""); got != "blocked" {
 		t.Fatalf("unreadable comments = %q, want the bare label", got)
+	}
+}
+
+// A blocker whose state cannot be read is not named as the truth: the
+// fallback reason, unread, so the record keeps what it held rather than
+// recording the named ref as a wait a failed read never confirmed
+// (hivecommons/hive#29201 review of #29179).
+func TestBlockedNowFailedRefReadIsUnread(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.TrimPrefix(r.URL.Path, "/api/v3") == "/repos/o/r/issues/1/comments" {
+			_ = json.NewEncoder(w).Encode([]map[string]any{{"id": 1, "body": "<!-- hive:blocked-on issue=o/r#5 -->"}})
+			return
+		}
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+	reason, unread := c.blockedNowBudgeted(context.Background(), "o/r", &gh.Issue{Number: gh.Ptr(1)}, 0, nil)
+	if reason != "blocked" || !unread {
+		t.Fatalf("reason = %q, unread %v; want the bare label and unread", reason, unread)
 	}
 }
 
@@ -137,6 +161,17 @@ func TestBlockedNowUnreadKeepsTheRecordedReason(t *testing.T) {
 	store.ObserveProgress(other, stagelabels.Excluded, "blocked", false)
 	if got := keepRecordedBlockedReason(store, other, "blocked", true); got != "blocked" {
 		t.Fatalf("no recorded reason = %q, want the bare label", got)
+	}
+}
+
+// The listing's count is only in GitHub's payload when it is nonzero: an
+// absent count is unknown (-1), never a zero to trust.
+func TestNativeBlockedOpen(t *testing.T) {
+	if got := nativeBlockedOpen(map[int]int{5: 2}, 5); got != 2 {
+		t.Fatalf("counted = %d, want GitHub's 2", got)
+	}
+	if got := nativeBlockedOpen(map[int]int{5: 2}, 6); got != -1 {
+		t.Fatalf("absent = %d, want -1 (unknown)", got)
 	}
 }
 

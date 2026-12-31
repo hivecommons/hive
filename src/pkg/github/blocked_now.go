@@ -21,9 +21,12 @@ import (
 // taken the label off.
 
 // blockedReadBudget bounds how many blocked issues have their comments read
-// live in one listing pass: the same bound the blocked sweep gives itself
-// (blockedSweepCommentLookups), so a listing that asks every blocked issue
-// costs no more than the sweep whose job it shares. A nil budget always
+// live in one repository's listing pass — fetchIssues gives each repository
+// its own budget, like the cited-lines and person-comment budgets beside it,
+// so an enumeration cycle across many repositories spends the bound per
+// repository, not once for them all: the same bound the blocked sweep gives
+// itself (blockedSweepCommentLookups), so a listing that asks every blocked
+// issue costs no more than the sweep whose job it shares. A nil budget always
 // allows the read (the claim gate and a webhook's row ask for one issue).
 type blockedReadBudget struct{ spent int }
 
@@ -49,8 +52,9 @@ func (c *Client) blockedNow(ctx context.Context, repo string, issue *gh.Issue, n
 }
 
 // blockedNowBudgeted is blockedNow with the listing pass's read budget, and
-// also reports unread: a read the answer needed failed (or the budget ended
-// before it), so the reason is the body's or the bare `blocked` rather than
+// also reports unread: a read the answer needed — the comments, a named
+// blocker's state, the native links — failed (or the budget ended before
+// it), so the reason is the body's or the bare `blocked` rather than
 // GitHub's answer. A row carrying it must not overwrite the reason the stage
 // record kept (keepRecordedBlockedReason): a transient 5xx, a secondary rate
 // limit or a budget-exhaustion 403 is the #27631 bug's restart, fired by an
@@ -107,11 +111,32 @@ func (c *Client) blockedNowBudgeted(ctx context.Context, repo string, issue *gh.
 	}
 	for _, ref := range refs {
 		cur, holds, _, err := c.blockedOnRefState(ctx, blockedIssueTarget{repo: repo, number: number}, ref)
-		if err != nil || holds {
+		if err != nil {
+			// The blocker's state could not be read. The issue stays
+			// blocked, but this pass cannot name what holds it as the
+			// truth: the body's or bare reason, unread, so the record
+			// keeps what it held rather than recording the named ref
+			// as a wait a failed read never confirmed.
+			return said, true
+		}
+		if holds {
 			return blockedFilterReasonPrefix + " on " + cur.reasonRef(), false
 		}
 	}
 	return "", false
+}
+
+// nativeBlockedOpen reads the listing's open-"blocked by" count for an
+// issue. GitHub's payload carries the count only when it is nonzero, and
+// the listing may be a cached snapshot, so an absent count is unknown
+// (-1), never a zero to trust: the row then reads the links live, the same
+// read the claim gate makes, instead of offering as work an issue that
+// gained a native link the snapshot never counted.
+func nativeBlockedOpen(counts map[int]int, number int) int {
+	if n, ok := counts[number]; ok {
+		return n
+	}
+	return -1
 }
 
 // blockedRow is the listed row of an issue blockedNow holds, or nil. rest is
@@ -128,7 +153,10 @@ func (c *Client) blockedRow(ctx context.Context, repo string, issue *gh.Issue, l
 	}
 	work := c.workIssue(repo, issue, labels, "filtered", reason)
 	work.BlockedUnread = unread
-	setBlockedRowFacts(&work, issue.GetBody(), nativeOpen)
+	// The row's facts carry a count of listed blockers; -1, which says the
+	// count is unknown rather than zero, reads as none listed — every
+	// reader of the row asks only whether any is.
+	setBlockedRowFacts(&work, issue.GetBody(), max(nativeOpen, 0))
 	return &work, labels
 }
 
