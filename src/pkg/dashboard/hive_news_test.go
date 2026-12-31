@@ -190,11 +190,15 @@ func TestHiveNewsItemsFromMergedLedger(t *testing.T) {
 		t.Fatalf("item = %+v", it)
 	}
 	// The URL is passed through, never hand-built: an entry without one
-	// stays empty.
+	// stays empty. Since lists newest first, so the later-merged URL-less
+	// entry leads the second call's result.
 	s.mergedLedger().Record(MergedLedgerEntry{Repo: "acme/hive", Number: 8, MergedAt: now.Add(-30 * time.Minute)}, now)
 	items = hiveNewsItems(s, now.Add(-24*time.Hour), now)
-	if items[1].URL != "" {
-		t.Fatalf("entry without URL got one: %+v", items[1])
+	if len(items) != 2 || items[0].Number != 8 || items[1].Number != 7 {
+		t.Fatalf("items = %+v", items)
+	}
+	if items[0].URL != "" {
+		t.Fatalf("entry without URL got one: %+v", items[0])
 	}
 }
 

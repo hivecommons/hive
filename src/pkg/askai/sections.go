@@ -50,6 +50,7 @@ var sectionLabels = map[string]string{
 	"faq-section":                "FAQ",
 	"search-section":             "Search",
 	"runs-section":               "Runs",
+	"hive-news-section":          "Hive News",
 	"settings":                   "Settings",
 	"settings-features":          "Settings, Features",
 }
