@@ -169,6 +169,9 @@ func (s *CIFailureSignalStore) Record(sig CIFailureSignal) bool {
 		if sig.Title == "" {
 			sig.Title = prev.Title
 		}
+		if sig.HeadRef == "" {
+			sig.HeadRef = prev.HeadRef
+		}
 	}
 	s.signals[key] = sig
 	s.last = &sig

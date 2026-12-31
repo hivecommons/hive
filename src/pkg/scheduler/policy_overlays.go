@@ -358,7 +358,8 @@ func reroutedNoPushNote(owner string) string {
 // branch (github.IsForwardMergeHead) is never listed: its workflow and a
 // maintainer carry it (hivecommons/hive#29094). A held red PR
 // (hivecommons/hive#7438) is listed like any other — with heldRedPRNote —
-// except for outreach's. A red PR already deferred to a still-open shared-CI
+// except for outreach's, and except a person-authored one (person_authored):
+// a person's held PR is never a repair target (hivecommons/hive#29094). A red PR already deferred to a still-open shared-CI
 // incident (deferred_incident, hivecommons/hive#10528), or triaged as failing
 // upstream at its current head (deferred_external, hivecommons/hive#11609),
 // has nothing to repair: it is named in one line without repair instructions,
@@ -525,6 +526,14 @@ func formatRedPRFixDataWithTopics(data []byte, agent string, signals []github.CI
 		}
 		if pr.Held && owner == heldRedPRExemptAgent {
 			continue // a human may already be reading it; leave it alone
+		}
+		if pr.Held && pr.PersonAuthored {
+			// The #7438 exception routes the hive's own held PRs back for
+			// repair: the hold is the level gate's merge checkpoint. A
+			// held PR a person opened (and the hive has not adopted) is
+			// the person's: 'hold' keeps the fix lane off it
+			// (hivecommons/hive#29094).
+			continue
 		}
 		if pr.DeferredIncident > 0 {
 			deferred = append(deferred, pr)

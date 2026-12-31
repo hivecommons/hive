@@ -113,3 +113,20 @@ func TestCIFailureKickMessageSkipsForwardMergeSyncBranch(t *testing.T) {
 		}
 	}
 }
+
+// 'hold' keeps the fix lane off a person's pull request on any branch, not
+// only a sync branch (#29094): a held, person-authored row with a red DCO
+// check is never listed, while the hive's own held PR is still routed back
+// for repair (#7438).
+func TestFormatRedPRFixDataSkipsHeldPersonAuthoredPR(t *testing.T) {
+	data := `{"ci_failing":[` +
+		`{"number":96,"repo":"test-org/console","title":"person held","author":"maint","head_sha":"aaae","head_ref":"fix/dco","held":true,"person_authored":true,"failing_checks":["dco"],"reachable_action":"push"},` +
+		`{"number":97,"repo":"test-org/console","title":"hive held","agent":"scanner","app_authored":true,"head_sha":"aaaf","head_ref":"fix/y","held":true,"failing_checks":["lint"],"reachable_action":"push"}]}`
+	out := formatRedPRFixData([]byte(data), "scanner")
+	if strings.Contains(out, "#96 ") {
+		t.Fatalf("held person-authored PR listed in FIX-BEFORE-NEW:\n%s", out)
+	}
+	if !strings.Contains(out, "#97 ") || !strings.Contains(out, heldRedPRNote) {
+		t.Fatalf("the hive's own held red PR must stay listed with the held note (#7438):\n%s", out)
+	}
+}
