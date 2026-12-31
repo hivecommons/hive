@@ -848,6 +848,9 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Registered last so the api-reference citations stay put.
 	s.mux.HandleFunc("GET /api/flow-worker-health", s.handleFlowWorkerHealth)
 	s.mux.HandleFunc("POST /api/contribute/worker-fleet-report", s.workerRoute(s.handleWorkerFleetReport))
+	// How producers are spread over the repositories (hivecommons/hive#28991).
+	// Registered last so the api-reference citations stay put.
+	s.mux.HandleFunc("GET /api/producers/repo-weights", s.handleProducerRepoWeights)
 }
 
 var (
