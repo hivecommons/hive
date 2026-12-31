@@ -169,8 +169,11 @@ lanes cannot create a green aggregate.
 
 The Podman cleanup contract reads every tracked file once, checking all
 forbidden literal patterns together rather than spawning a grep for each
-pattern in each file. Go security CI caches the version-pinned gosec binary;
-the scan itself still runs every time. Gosec's recursive discovery includes
+pattern in each file. Go security CI installs the version-pinned gosec
+binary on every run of the job (#29210: the actions cache it used was a
+pull-request-writable input to the judging job); the runner pool's
+persistent GOCACHE/GOMODCACHE keep the rebuild to seconds, and the scan
+itself still runs every time. Gosec's recursive discovery includes
 nested modules, so its `./...` scan covers Crux without scanning it twice.
 Other Go tools still need both `./...` and `./crux/...`.
 Gosec retains the four package-loading workers established by #16045 rather
