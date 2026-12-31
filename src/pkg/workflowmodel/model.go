@@ -117,6 +117,10 @@ type Spec struct {
 	Pipelines   []Pipeline   `json:"pipelines,omitempty"`
 	Coverage    Coverage     `json:"coverage"`
 	Intake      Intake       `json:"intake,omitzero"`
+	// Candidates declares release candidates, the third kind of work next
+	// to issues and pull requests (hivecommons/hive#28730). Nil — every
+	// model today — means the workflow declares none of it.
+	Candidates *Candidates `json:"candidates,omitzero"`
 }
 
 // Intake declares how the model's request form is read beyond the state

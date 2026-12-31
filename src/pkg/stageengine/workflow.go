@@ -55,12 +55,27 @@ func DeriveFromModel(p *workflowmodel.Profile, kind stagelabels.Item) Deriver {
 	if p == nil {
 		return builtinDeriver(kind)
 	}
+	if kind == stagelabels.CandidateItem {
+		// A candidate is derived by the model's own candidate rules
+		// (spec.candidates) whatever the derivation mode is: there is no
+		// built-in candidate behaviour to delegate to, so a copy of
+		// hive-default in builtin mode can still declare candidates
+		// (hivecommons/hive#28730).
+		return DeriverFunc(kind, func(f Facts) Decision { return DeriveCandidate(p, f) })
+	}
 	return modelDeriver{p: p, kind: kind, inner: builtinDeriver(kind)}
 }
 
 func builtinDeriver(kind stagelabels.Item) Deriver {
 	if kind == stagelabels.PRItem {
 		return prDeriverF
+	}
+	if kind == stagelabels.CandidateItem {
+		// hive-default declares no release candidates, so its built-in
+		// candidate deriver has nothing to say.
+		return DeriverFunc(kind, func(Facts) Decision {
+			return abstain(ReasonNotCovered + ": hive-default declares no release candidates")
+		})
 	}
 	return issueDeriverF
 }
@@ -305,6 +320,10 @@ func boolFact(f Facts, name string) (bool, bool) {
 		return f.PR != nil && f.PR.Conflicting, true
 	case "pr.head_fresh":
 		return f.PR != nil && f.PR.HeadFresh, true
+	case "candidate.replaced":
+		return f.Candidate != nil && f.Candidate.Replaced, true
+	case "candidate.promoted":
+		return f.Candidate != nil && f.Candidate.Promoted, true
 	}
 	return false, false
 }
@@ -347,6 +366,8 @@ func scalarFact(f Facts, name string) (string, bool) {
 		return f.PR.BaseRef, true
 	case "pipeline.status":
 		return pipelineStatus(f), true
+	case "candidate.tests":
+		return candidateTests(f), true
 	}
 	return "", false
 }
