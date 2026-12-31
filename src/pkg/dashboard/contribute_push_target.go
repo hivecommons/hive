@@ -56,6 +56,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/forge"
@@ -80,6 +81,21 @@ type forkPushTargetEntry struct {
 	fork     string
 	archived bool
 	at       time.Time
+}
+
+// forkArchivedState is the hub's archived-fork state, one field on
+// ContributeWSHub so the god file stops growing with it: the fork push-target
+// cache (whether a contributor's fork of a repository is archived, by
+// repository and login, for forkPushTargetCacheTTL), the set of issues that
+// already carry the one release comment (so a refusal posts it once, advanced
+// only by a successful post), and the WaitGroup tracking the detached comment
+// posts so tests can wait for them.
+type forkArchivedState struct {
+	targetsMu sync.Mutex
+	targets   map[string]forkPushTargetEntry
+	notedMu   sync.Mutex
+	noted     map[string]struct{}
+	posts     sync.WaitGroup
 }
 
 // forkPushTargetKey keys the cache on the repository and the account.
@@ -150,12 +166,12 @@ func (h *ContributeWSHub) contributorForkArchived(ctx context.Context, repoFull,
 		entry.fork = repo.FullName
 	}
 	entry.archived = repo.Archived && strings.EqualFold(strings.TrimSpace(repo.Parent), strings.TrimSpace(repoFull))
-	h.forkPushTargetsMu.Lock()
-	if h.forkPushTargets == nil {
-		h.forkPushTargets = map[string]forkPushTargetEntry{}
+	h.forkArchived.targetsMu.Lock()
+	if h.forkArchived.targets == nil {
+		h.forkArchived.targets = map[string]forkPushTargetEntry{}
 	}
-	h.forkPushTargets[forkPushTargetKey(repoFull, login)] = entry
-	h.forkPushTargetsMu.Unlock()
+	h.forkArchived.targets[forkPushTargetKey(repoFull, login)] = entry
+	h.forkArchived.targetsMu.Unlock()
 	return entry.fork, entry.archived
 }
 
@@ -165,15 +181,15 @@ func (h *ContributeWSHub) cachedForkPushTarget(repoFull, login string, now time.
 	if h == nil {
 		return forkPushTargetEntry{}, false
 	}
-	h.forkPushTargetsMu.Lock()
-	defer h.forkPushTargetsMu.Unlock()
+	h.forkArchived.targetsMu.Lock()
+	defer h.forkArchived.targetsMu.Unlock()
 	key := forkPushTargetKey(repoFull, login)
-	e, hit := h.forkPushTargets[key]
+	e, hit := h.forkArchived.targets[key]
 	if !hit {
 		return forkPushTargetEntry{}, false
 	}
 	if now.Sub(e.at) >= forkPushTargetCacheTTL {
-		delete(h.forkPushTargets, key)
+		delete(h.forkArchived.targets, key)
 		return forkPushTargetEntry{}, false
 	}
 	return e, true
@@ -253,12 +269,12 @@ func (h *ContributeWSHub) noteContributorForkArchived(repoFull, login, fork stri
 	if fork == "" {
 		fork = login + "/" + name
 	}
-	h.forkPushTargetsMu.Lock()
-	if h.forkPushTargets == nil {
-		h.forkPushTargets = map[string]forkPushTargetEntry{}
+	h.forkArchived.targetsMu.Lock()
+	if h.forkArchived.targets == nil {
+		h.forkArchived.targets = map[string]forkPushTargetEntry{}
 	}
-	h.forkPushTargets[forkPushTargetKey(repoFull, login)] = forkPushTargetEntry{fork: fork, archived: true, at: now}
-	h.forkPushTargetsMu.Unlock()
+	h.forkArchived.targets[forkPushTargetKey(repoFull, login)] = forkPushTargetEntry{fork: fork, archived: true, at: now}
+	h.forkArchived.targetsMu.Unlock()
 }
 
 // forkArchivedNoteDue reports whether the one release comment for this item
@@ -267,21 +283,21 @@ func (h *ContributeWSHub) noteContributorForkArchived(repoFull, login, fork stri
 // and is only advanced by a successful post, exactly as fixRepoSkipChanged is
 // for the fix-repository note: a failed post is retried on the next refusal.
 func (h *ContributeWSHub) forkArchivedNoteDue(itemKey string) bool {
-	h.forkArchivedNotedMu.Lock()
-	defer h.forkArchivedNotedMu.Unlock()
-	if h.forkArchivedNoted == nil {
-		h.forkArchivedNoted = make(map[string]struct{})
+	h.forkArchived.notedMu.Lock()
+	defer h.forkArchived.notedMu.Unlock()
+	if h.forkArchived.noted == nil {
+		h.forkArchived.noted = make(map[string]struct{})
 	}
-	if _, noted := h.forkArchivedNoted[itemKey]; noted {
+	if _, noted := h.forkArchived.noted[itemKey]; noted {
 		return false
 	}
-	if len(h.forkArchivedNoted) >= admissionSkipLogLimit {
-		for key := range h.forkArchivedNoted {
-			delete(h.forkArchivedNoted, key)
+	if len(h.forkArchived.noted) >= admissionSkipLogLimit {
+		for key := range h.forkArchived.noted {
+			delete(h.forkArchived.noted, key)
 			break
 		}
 	}
-	h.forkArchivedNoted[itemKey] = struct{}{}
+	h.forkArchived.noted[itemKey] = struct{}{}
 	return true
 }
 
@@ -366,9 +382,9 @@ func (h *ContributeWSHub) noteForkArchivedRefusal(c *ContributorConnection, task
 	if err != nil {
 		// Roll the dedupe back so the next refusal retries the note: the
 		// issue must not sit silent because one post failed.
-		h.forkArchivedNotedMu.Lock()
-		delete(h.forkArchivedNoted, key)
-		h.forkArchivedNotedMu.Unlock()
+		h.forkArchived.notedMu.Lock()
+		delete(h.forkArchived.noted, key)
+		h.forkArchived.notedMu.Unlock()
 		h.logger.Warn("[contribute-ws] archived-fork refusal note could not be posted; will retry on the next refusal",
 			"repo", task.Repo, "number", task.Number, "username", login, "fork", fork, "error", err)
 		return

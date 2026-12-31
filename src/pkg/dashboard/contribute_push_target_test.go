@@ -175,7 +175,7 @@ func TestForkArchived_RefusalReleasesAndNotesOnce(t *testing.T) {
 		t.Fatal("the report must carry the archived flag")
 	}
 	hub.announceRepoPushHold(walled, task, forkArchivedReason567, report)
-	hub.forkArchivedNotes.Wait()
+	hub.forkArchived.posts.Wait()
 
 	// Not a failed attempt: nothing is booked against the issue.
 	if hub.isTaskInFailureCooldown("myorg/repo", 320) || hub.recentFailureCount("myorg/repo", 320) != 0 {
@@ -208,7 +208,7 @@ func TestForkArchived_RefusalReleasesAndNotesOnce(t *testing.T) {
 		t.Fatalf("a report inside the standing hold must change nothing, got %+v", again)
 	}
 	hub.announceRepoPushHold(walled, task, forkArchivedReason581, again)
-	hub.forkArchivedNotes.Wait()
+	hub.forkArchived.posts.Wait()
 	if rec.count() != 1 {
 		t.Fatalf("the note must not be repeated, got %d", rec.count())
 	}
@@ -254,7 +254,7 @@ func TestForkArchived_RefusalWireShape(t *testing.T) {
 		t.Errorf("the notice must not diagnose a missing workflow scope for an archived fork, got %q", notice.Message)
 	}
 
-	s.contributeHub.forkArchivedNotes.Wait()
+	s.contributeHub.forkArchived.posts.Wait()
 	if rec.count() != 1 {
 		t.Fatalf("the issue must carry exactly one archived-fork note, got %d", rec.count())
 	}
@@ -294,7 +294,7 @@ func TestForkArchived_RefusalUsesFixRepoPushTarget(t *testing.T) {
 
 	report := hub.recordRepoPushHoldReport(walled, task, forkArchivedReason567)
 	hub.announceRepoPushHold(walled, task, forkArchivedReason567, report)
-	hub.forkArchivedNotes.Wait()
+	hub.forkArchived.posts.Wait()
 
 	if fork, archived := hub.forkArchivedSkip("myorg/repo", "walled", time.Now()); !archived || fork != "walled/repo" {
 		t.Fatalf("the cached answer must land on the fix repository (the push target), got fork=%q archived=%v", fork, archived)

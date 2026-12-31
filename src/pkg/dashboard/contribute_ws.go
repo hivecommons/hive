@@ -2021,19 +2021,10 @@ type ContributeWSHub struct {
 	fixPushFacts    map[string]fixPushFactsEntry
 	fixPushLevelsMu sync.Mutex
 	fixPushLevels   map[string]fixPushLevelEntry
-	// forkPushTargets caches whether a contributor's fork of a repository is
-	// archived, by repository and login, for forkPushTargetCacheTTL
+	// forkArchived is the archived-fork state — the fork push-target cache,
+	// the release-comment dedup set and its detached-post tracker
 	// (hivecommons/hive#28935, contribute_push_target.go).
-	forkPushTargetsMu sync.Mutex
-	forkPushTargets   map[string]forkPushTargetEntry
-	// forkArchivedNoted remembers the issues that already carry the
-	// archived-fork release comment, so one refusal posts it once
-	// (#28935, contribute_push_target.go). Guarded by forkArchivedNotedMu.
-	forkArchivedNotedMu sync.Mutex
-	forkArchivedNoted   map[string]struct{}
-	// forkArchivedNotes tracks the detached archived-fork note posts, so
-	// tests can wait for them (#28935).
-	forkArchivedNotes sync.WaitGroup
+	forkArchived forkArchivedState
 	// forkRepoReaderHook replaces the forge read of a contributor's fork; a
 	// test hook.
 	forkRepoReaderHook forge.RepoReader
