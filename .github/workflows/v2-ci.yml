@@ -930,6 +930,22 @@ jobs:
         working-directory: .
         run: bash bin/test_kick_governor.sh
 
+      # kick-agents.sh's ci-maintainer kick carries an "URGENT — RED
+      # INDICATORS" preamble built from dashboard/health-check.sh's JSON, and
+      # the deploy-job arm of it could never fire (#29063): the lookup
+      # interpolated the raw hyphenated job name into the jq program (a
+      # compile error for .deploy-staging, hidden by 2>/dev/null) while the
+      # producer emits the key with hyphens converted to underscores — a red
+      # deploy job was silently dropped from the alert the ci-maintainer
+      # agent is told to fix first. kick-agents.sh itself cannot run in CI
+      # (it kicks real agents through tmux), so this EXTRACTS the deploy-job
+      # block (sed markers, asserted to land) and evals it against fixture
+      # health JSON, running the real python3 name extraction and the real
+      # jq lookup. Hermetic, ~1s, no network.
+      - name: kick-agents health RED lookup contract tests
+        working-directory: .
+        run: bash bin/test_kick_agents_health_reds.sh
+
       # bin/merge-gate.sh reads actionable.json (enumerate-actionable.sh's
       # output) and writes merge-eligible.json — the ONE file agents are told
       # to trust before running `gh pr merge`. Every CI-check/mergeable/hold-

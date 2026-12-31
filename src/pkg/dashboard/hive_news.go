@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -97,7 +98,13 @@ type hiveNewsSettingsBody struct {
 	ShowProjects   *bool   `json:"showProjects"`
 }
 
+// hiveNewsSettingsMu guards cfg.Dashboard.News: a save writes it while the
+// page and the publisher read it (hivecommons/hive#29100).
+var hiveNewsSettingsMu sync.RWMutex
+
 func hiveNewsSettingsView(cfg *config.Config) hiveNewsSettingsBody {
+	hiveNewsSettingsMu.RLock()
+	defer hiveNewsSettingsMu.RUnlock()
 	enabled, at, window, show := cfg.NewsEnabled(), cfg.NewsPublishAt(), int(cfg.NewsWindow()/time.Hour), cfg.NewsShownSections()
 	clock := fmt.Sprintf("%02d:%02d", int(at.Hours()), int(at.Minutes())%60)
 	return hiveNewsSettingsBody{
@@ -133,6 +140,15 @@ func applyHiveNewsSettings(news *config.DashboardNewsConfig, body hiveNewsSettin
 	return nil
 }
 
+func hiveNewsShownSections(cfg *config.Config) config.NewsSections {
+	hiveNewsSettingsMu.RLock()
+	defer hiveNewsSettingsMu.RUnlock()
+	return cfg.NewsShownSections()
+}
+
+// hiveNewsSaveMu keeps two saves from interleaving their read-modify-write.
+var hiveNewsSaveMu sync.Mutex
+
 // hiveNewsSettingsHandler reads and saves dashboard.news. Owner only. The
 // publisher and the page read the settings every time, so a save needs no
 // restart.
@@ -152,23 +168,34 @@ func hiveNewsSettingsHandler(s *Server) http.HandlerFunc {
 				jsonError(w, "invalid body", http.StatusBadRequest)
 				return
 			}
+			hiveNewsSaveMu.Lock()
+			defer hiveNewsSaveMu.Unlock()
+			hiveNewsSettingsMu.RLock()
 			previous := cfg.Dashboard.News
+			hiveNewsSettingsMu.RUnlock()
 			next := previous
 			if err := applyHiveNewsSettings(&next, body); err != nil {
 				jsonError(w, err.Error(), http.StatusBadRequest)
 				return
 			}
 			config.MarkDashboardSave()
+			hiveNewsSettingsMu.Lock()
 			cfg.Dashboard.News = next
+			hiveNewsSettingsMu.Unlock()
 			if status, err := s.saveConfigStrict(); err != nil {
+				hiveNewsSettingsMu.Lock()
 				cfg.Dashboard.News = previous
+				hiveNewsSettingsMu.Unlock()
 				s.logger.Error("hive news: settings not saved", "error", err)
 				jsonError(w, "the settings could not be saved: "+err.Error(), status)
 				return
 			}
 			view := hiveNewsSettingsView(cfg)
 			s.auditFromRequest(r, "config_news", auditDetail("section", "news",
-				"enabled", strconv.FormatBool(*view.Enabled), "publish_at", *view.PublishAt, "window_h", strconv.Itoa(*view.WindowH)), "")
+				"enabled", strconv.FormatBool(*view.Enabled), "publish_at", *view.PublishAt, "window_h", strconv.Itoa(*view.WindowH),
+				"show_highlights", strconv.FormatBool(*view.ShowHighlights),
+				"show_themes", strconv.FormatBool(*view.ShowThemes),
+				"show_projects", strconv.FormatBool(*view.ShowProjects)), "")
 		}
 		jsonResponse(w, hiveNewsSettingsView(cfg))
 	}
@@ -264,6 +291,8 @@ func hiveNewsSettings(s *Server) hivenews.Settings {
 	if s != nil && s.deps != nil {
 		cfg = s.deps.Config
 	}
+	hiveNewsSettingsMu.RLock()
+	defer hiveNewsSettingsMu.RUnlock()
 	return hivenews.Settings{Enabled: cfg.NewsEnabled(), PublishAt: cfg.NewsPublishAt(), Window: cfg.NewsWindow(), Location: time.Local}
 }
 
@@ -282,7 +311,7 @@ func registerHiveNewsRoutes(s *Server) {
 		if s.deps != nil {
 			cfg = s.deps.Config
 		}
-		resp := hiveNewsResponse{Enabled: set.Enabled, Archive: []hivenews.Summary{}, Sections: cfg.NewsShownSections()}
+		resp := hiveNewsResponse{Enabled: set.Enabled, Archive: []hivenews.Summary{}, Sections: hiveNewsShownSections(cfg)}
 		if set.Enabled {
 			resp.NextAt = hivenews.NextDue(time.Now(), set).UTC()
 			archive, err := store.Archive()

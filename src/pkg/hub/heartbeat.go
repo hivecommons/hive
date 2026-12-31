@@ -402,6 +402,7 @@ type HeartbeatPayload struct {
 	GitHubAppKeyFingerprint      string                          `json:"github_app_key_fingerprint,omitempty"`
 	GitHubAppKeyPerHive          bool                            `json:"github_app_key_per_hive,omitempty"`
 	WebhookRelayKeyFingerprint   string                          `json:"webhook_relay_key_fingerprint,omitempty"`
+	WebhookRelayEventBound       bool                            `json:"webhook_relay_event_bound,omitempty"`
 	GitHubAppID                  int64                           `json:"github_app_id,omitempty"`
 	GitHubAppSlug                string                          `json:"github_app_slug,omitempty"`
 	GitHubInstallationID         int64                           `json:"github_installation_id,omitempty"`

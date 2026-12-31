@@ -149,6 +149,10 @@ type HumanChangeRequestStore interface {
 	Record(req HumanChangeRequest) error
 	// For returns the newest request recorded against repo#number at head.
 	For(repo string, number int, head string) (HumanChangeRequest, bool)
+	// NewestByPerson returns the newest request recorded against repo#number
+	// at any head, without the directions the hive recorded as its owner's
+	// delegate.
+	NewestByPerson(repo string, number int) (HumanChangeRequest, bool)
 	// Forget drops the entry recorded from source/sourceID against
 	// repo#number, leaving every other entry (an older instruction on the
 	// same head included) standing. Unknown entries are a no-op.
@@ -348,10 +352,9 @@ func (s *HumanChangeRequests) Forget(repo string, number int, source string, sou
 	return s.persist()
 }
 
-// Newest returns the newest request recorded against repo#number at any
-// head. It is how the base-refresh carry finds the decision the PR's
-// previous head still holds.
-func (s *HumanChangeRequests) Newest(repo string, number int) (HumanChangeRequest, bool) {
+// newest is the one scan behind Newest and NewestByPerson: the newest request
+// recorded against repo#number at any head, skipping the items skip refuses.
+func (s *HumanChangeRequests) newest(repo string, number int, skip func(HumanChangeRequest) bool) (HumanChangeRequest, bool) {
 	if s == nil {
 		return HumanChangeRequest{}, false
 	}
@@ -362,36 +365,28 @@ func (s *HumanChangeRequests) Newest(repo string, number int) (HumanChangeReques
 	var newest HumanChangeRequest
 	found := false
 	for _, item := range s.items {
-		if item.Number != number || !strings.EqualFold(item.Repo, repo) {
+		if item.Number != number || !strings.EqualFold(item.Repo, repo) || found && !item.RecordedAt.After(newest.RecordedAt) {
 			continue
 		}
-		if !found || item.RecordedAt.After(newest.RecordedAt) {
-			newest = item
-			found = true
-		}
-	}
-	return newest, found
-}
-
-// NewestByPerson is Newest without the directions the hive recorded as its
-// owner's delegate.
-func (s *HumanChangeRequests) NewestByPerson(repo string, number int) (HumanChangeRequest, bool) {
-	if s == nil {
-		return HumanChangeRequest{}, false
-	}
-	repo = strings.TrimSpace(repo)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.load()
-	var newest HumanChangeRequest
-	found := false
-	for _, item := range s.items {
-		if item.Delegated || item.Number != number || !strings.EqualFold(item.Repo, repo) || found && !item.RecordedAt.After(newest.RecordedAt) {
+		if skip != nil && skip(item) {
 			continue
 		}
 		newest, found = item, true
 	}
 	return newest, found
+}
+
+// Newest returns the newest request recorded against repo#number at any
+// head. It is how the base-refresh carry finds the decision the PR's
+// previous head still holds.
+func (s *HumanChangeRequests) Newest(repo string, number int) (HumanChangeRequest, bool) {
+	return s.newest(repo, number, nil)
+}
+
+// NewestByPerson is Newest without the directions the hive recorded as its
+// owner's delegate.
+func (s *HumanChangeRequests) NewestByPerson(repo string, number int) (HumanChangeRequest, bool) {
+	return s.newest(repo, number, func(item HumanChangeRequest) bool { return item.Delegated })
 }
 
 // CarriedFor returns the newest request carried onto repo#number at head

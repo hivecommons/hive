@@ -192,6 +192,20 @@ func (s *Sweeper) now() time.Time {
 	return time.Now()
 }
 
+// logSelfUnknown logs a failed read of the hive's own forge user. When the
+// forge itself could not answer (a 5xx, 429, timeout or network error) the
+// pass is retried on the next sweep, so it logs at INFO without the
+// forgejo.login hint: a WARN per repo per pass during a brief Forgejo outage
+// self-reported as unclassified_error_repeated with advice about token scope
+// that did not apply (hivecommons/hive#29101). Any other failure stays a WARN.
+func (s *Sweeper) logSelfUnknown(scope, repo string, err error) {
+	if forge.IsUnavailable(err) || errors.Is(err, context.Canceled) {
+		s.log().Info(scope+": forge unavailable reading the token user; retrying next sweep", "repo", repo, "error", err)
+		return
+	}
+	s.log().Warn(scope+": token user unknown (if the token is limited to specific repositories, set forgejo.login to the token's own user)", "repo", repo, "error", err)
+}
+
 func (s *Sweeper) log() *slog.Logger {
 	if s.Logger != nil {
 		return s.Logger
@@ -431,7 +445,7 @@ func (s *Sweeper) CloseOnMerge(ctx context.Context) []CloseOutcome {
 		}
 		self, err := api.Self(ctx)
 		if err != nil {
-			s.log().Warn("forgejo close-on-merge: token user unknown (if the token is limited to specific repositories, set forgejo.login to the token's own user)", "repo", repo, "error", err)
+			s.logSelfUnknown("forgejo close-on-merge", repo, err)
 			continue
 		}
 		pulls, err := api.RecentlyMergedPulls(ctx, repo, DefaultMergedPullsScanned)

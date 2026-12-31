@@ -1245,7 +1245,9 @@ nothing.
   *Who has been on this* with one line a person:
   *alice reviewed it for security 2 h ago (…). Commit abc1234. 3 actions in all.* /
   *worked on a fix* /
-  *claimed it*;
+  *claimed it*, then
+  *Attempts to fix it (2)* with one line a turn, newest first:
+  *cyd with opus: pushed, still red on unit 30 min ago.*;
   *Loading…*,
   *Could not load this. Close it and open it again to retry.*,
   *Nothing is recorded for this item yet.* The

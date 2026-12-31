@@ -319,14 +319,43 @@ func TestLeaseRestart_RestoredLeaseHoldsItsIssue(t *testing.T) {
 			"lease holder was still reconnecting — a real double assignment")
 	}
 
-	// The HOLDER is never blocked by its own lease: asking for work is itself the
-	// statement that it is not holding that task any more.
+	// The HOLDER asking again is not handed its own leased item either
+	// (hivecommons/hive#29086): one identity now runs many connections, and a
+	// second connection asking says nothing about the task the first is still
+	// running. #10 stays held until the holder releases it or the lease lapses.
 	holder := &ContributorConnection{
 		profile:  &ContributorProfile{GitHubUsername: "holder", ContributorID: "c-holder", TrustTier: "contributor"},
 		lastPong: time.Now(),
 	}
-	if own := hub2.selectTask(holder); own == nil || own.Type != "task_assign" {
-		t.Fatalf("a contributor's own restored lease must not lock it out of work: %+v", own)
+	if own := hub2.selectTask(holder); own != nil && own.Type == "task_assign" && own.Number == 10 {
+		t.Fatalf("#29086: the holder's own connection was re-offered its leased issue #10: %+v", own)
+	}
+}
+
+// TestLeaseRestart_OwnLiveLeaseHoldsItsIssueForTheHolderToo is #29086's exact
+// shape. One contributor identity runs several relay connections; the
+// connection running a task on an issue drops while its lease stays live and
+// resumable; the identity's OTHER connection asks for work. The lease used to
+// be skipped for the asker's own identity — "asking for work is the statement
+// it is not holding that task" — so the second connection was handed the SAME
+// issue and both ended in pull requests minutes apart (#29075/#29076,
+// homebrew-hive#588/#589). The asker's own live lease must hold the issue
+// exactly as another identity's does; the free issue is handed out instead.
+func TestLeaseRestart_OwnLiveLeaseHoldsItsIssueForTheHolderToo(t *testing.T) {
+	hub, s := covK2Hub(t)
+	seedTwoIssues(s, 10, 20)
+	// A task on #10 was assigned to c-holder and its connection dropped; the
+	// lease is still live — the relay is reconnecting to resume it.
+	if err := hub.recordLease("c-holder", "ct-held", "myorg/repo1", 10, "contributor", 12, time.Now()); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	sameIdentity := &ContributorConnection{
+		profile:  &ContributorProfile{GitHubUsername: "holder", ContributorID: "c-holder", TrustTier: "contributor"},
+		lastPong: time.Now(),
+	}
+	msg := hub.selectTask(sameIdentity)
+	if msg == nil || msg.Type != "task_assign" || msg.Number != 20 {
+		t.Fatalf("#29086: the identity's new connection must be handed the free issue #20, not the issue its own dropped task still holds a live lease on; got %+v", msg)
 	}
 }
 
@@ -346,16 +375,16 @@ func TestLeaseRestart_HoldLastsWhileResumable(t *testing.T) {
 	hub.leaseForLocked("c-holder", "ct-held").restored = true // as if loaded at boot
 	hub.leaseMu.Unlock()
 
-	if len(hub.leasedIssueKeys("c-other", now)) != 1 {
+	if len(hub.leasedIssueKeys(now)) != 1 {
 		t.Fatalf("a restored lease must hold its item")
 	}
 	// Well past the old two-minute grace, well inside the lease: still held.
-	if got := hub.leasedIssueKeys("c-other", now.Add(12*time.Minute)); len(got) != 1 {
+	if got := hub.leasedIssueKeys(now.Add(12 * time.Minute)); len(got) != 1 {
 		t.Fatalf("#7773: twelve minutes after a disconnect the lease is still re-adoptable, "+
 			"so its item must still be held; got %v", got)
 	}
 	// Past expiry: nothing.
-	if got := hub.leasedIssueKeys("c-other", now.Add(leaseTTL+time.Second)); len(got) != 0 {
+	if got := hub.leasedIssueKeys(now.Add(leaseTTL + time.Second)); len(got) != 0 {
 		t.Fatalf("an expired lease must contribute no hold, got %v", got)
 	}
 
@@ -363,17 +392,19 @@ func TestLeaseRestart_HoldLastsWhileResumable(t *testing.T) {
 	// live-connection guard covers it while the holder is connected, and this
 	// covers it after the holder drops.
 	hub.recordLease("c-fresh", "ct-fresh", "myorg/repo1", 77, "contributor", 13, now)
-	if !hub.leasedIssueKeys("c-other", now.Add(12*time.Minute))["myorg/repo1#77"] {
+	if !hub.leasedIssueKeys(now.Add(12 * time.Minute))["myorg/repo1#77"] {
 		t.Fatalf("a lease minted in this process must hold its item while it is re-adoptable")
 	}
 	// Releasing it clears the hold at once.
 	hub.revokeLease("c-fresh", "ct-fresh")
-	if hub.leasedIssueKeys("c-other", now)["myorg/repo1#77"] {
+	if hub.leasedIssueKeys(now)["myorg/repo1#77"] {
 		t.Fatalf("a revoked lease must not hold its item")
 	}
-	// The holder itself is never blocked by its own lease.
-	if len(hub.leasedIssueKeys("c-holder", now)) != 0 {
-		t.Fatalf("a contributor's own lease must not lock it out of work")
+	// The holder itself is blocked by its own lease now (hivecommons/hive#29086):
+	// c-holder's live lease on #10 is the only one left, and it holds #10
+	// against c-holder's own next ask exactly as it does against anyone else's.
+	if keys := hub.leasedIssueKeys(now); len(keys) != 1 || !keys["myorg/repo1#10"] {
+		t.Fatalf("#29086: the holder's own live lease must hold its item for the holder too, got %v", keys)
 	}
 }
 

@@ -343,18 +343,24 @@
     // new one is here.
     async function hiveNewsOnDemand(query, pressed) {
       const seq = ++_hiveNews.seq;
-      const follow = _hiveNews.follow;
+      // A picked window is drawn into the newspaper page; the Feed hides it.
+      hiveNewsView('paper', false);
+      // Keep what follow was before the first pick, so a second pick that
+      // fails does not leave automatic refresh off.
+      if (_hiveNews.resumeFollow === undefined) _hiveNews.resumeFollow = _hiveNews.follow;
       _hiveNews.follow = false;
       hiveNewsStatus('Loading…');
       try {
         const body = await hiveNewsFetch('/api/news/on-demand?' + query);
         if (seq !== _hiveNews.seq) return;
+        _hiveNews.resumeFollow = undefined;
         hiveNewsPressed(pressed);
         hiveNewsStatus('');
         hiveNewsShow(body.edition, body);
       } catch (err) {
         if (seq !== _hiveNews.seq) return;
-        _hiveNews.follow = follow;
+        _hiveNews.follow = _hiveNews.resumeFollow;
+        _hiveNews.resumeFollow = undefined;
         hiveNewsStatus('That time could not be shown: ' + err.message);
       }
     }
@@ -367,6 +373,8 @@
 
     function hiveNewsLatest() {
       _hiveNews.seq++;
+      _hiveNews.resumeFollow = undefined;
+      hiveNewsView('paper', false);
       _hiveNews.follow = true;
       _hiveNews.shown = '';
       hiveNewsPressed('');

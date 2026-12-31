@@ -89,6 +89,8 @@ func adoptionCloseFirstCause(reason, forcedBy string) string {
 		return "an operator asked for it with Adopt now"
 	case AdoptReasonPersonTimer:
 		return "it stayed idle past this repository's takeover timer and nobody answered the notice"
+	case AdoptReasonGraceForced:
+		return "its adoption grace window ran out and the hive took it over on its own"
 	case AdoptReasonDCORehome, AdoptReasonSignoffRehome:
 		return "its commits needed a sign-off only a hive-owned branch can carry"
 	case AdoptReasonInPlaceStalled, AdoptReasonRebaseRehome, AdoptReasonPushRehome:
@@ -104,7 +106,7 @@ func adoptionCloseFirstCause(reason, forcedBy string) string {
 // operator login behind an operator-forced adoption, "" otherwise.
 func AdoptionCloseFirstComment(obs stageObservation, hiveID string, superseding int, reason, forcedBy string) string {
 	cause := adoptionCloseFirstCause(reason, forcedBy)
-	if obs.Draft && (reason == AdoptReasonGrace || reason == AdoptReasonOffline || reason == AdoptReasonUnregistered || reason == AdoptReasonForkRefusedRehome) {
+	if obs.Draft && (reason == AdoptReasonGrace || reason == AdoptReasonOffline || reason == AdoptReasonUnregistered || reason == AdoptReasonForkRefusedRehome || reason == AdoptReasonGraceForced) {
 		cause = "nothing moved this draft for the takeover wait"
 	}
 	return fmt.Sprintf("%s by=%s reason=%s mode=%s superseded_by=%d head=%s close_first=true -->\n"+
