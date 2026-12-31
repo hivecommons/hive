@@ -169,7 +169,9 @@ func OwnerWaitOf(f Facts) *OwnerWait {
 	}
 	switch {
 	case strings.TrimSpace(f.OwnerOnlyStep) != "":
-		return &OwnerWait{Kind: WaitOwnerOnlyStep, What: strings.TrimSpace(f.OwnerOnlyStep)}
+		return &OwnerWait{Kind: WaitOwnerOnlyStep, What: strings.TrimSpace(f.OwnerOnlyStep), Listed: strings.TrimSpace(f.MergeHeld) != ""}
+	case strings.TrimSpace(f.MergeHeld) != "":
+		return &OwnerWait{Kind: WaitOwnerOnlyStep, What: strings.TrimSpace(f.MergeHeld), Listed: true}
 	case f.PrivateSecurityReport:
 		return &OwnerWait{Kind: WaitPrivateSecurityReport, What: "report this security finding privately; the hive cannot file it"}
 	case strings.TrimSpace(f.OwnerQuestion) != "":

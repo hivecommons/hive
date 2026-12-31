@@ -25,11 +25,18 @@
 // Design and threat model: src/docs/clanker-isolation.md.
 'use strict';
 
-const { spawn, spawnSync } = require('node:child_process');
+const { spawn, spawnSync, execFile } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+// The checkout-retirement rule (hivecommons/hive#29083 step 3), shared with
+// the relay (bin/contributor-relay.js): in this split the task pods own every
+// checkout — the relay container spawns no CLI and never clones — so the
+// retirement must run HERE, or the long-lived task pods keep one checkout per
+// repository they ever served forever and the node's disk fills (#29118
+// review).
+const { createCheckoutRetirement } = require('./lib/checkout-retirement.js');
 
 const BROKER_URL = (process.env.HIVE_CLANKER_BROKER_URL || '').replace(/\/+$/, '');
 const WORKSPACE_DIR = process.env.HIVE_WORKSPACE_DIR || path.join(process.env.HOME || process.cwd(), 'workspace');
@@ -49,6 +56,10 @@ const MAX_KNOWLEDGE_BYTES = 2 * 1024 * 1024;
 // The workspace layout every task prompt names: $HIVE_WORKSPACE_DIR/<owner>/<name>.
 const REPO_SHAPE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const WORKER_ID = `task-pod-${os.hostname()}-${process.pid}`;
+// Off by default, like the relay's: HIVE_RELAY_RETIRE_CHECKOUTS=1 opts in
+// (the generated brokered manifests set it on the TASK pod, where the
+// checkouts are). See bin/lib/checkout-retirement.js for the rule.
+const RETIRE_CHECKOUTS_ON_EXIT = String(process.env.HIVE_RELAY_RETIRE_CHECKOUTS || '').trim() === '1';
 
 function positiveInt(name, fallback) {
   const raw = process.env[name];
@@ -126,6 +137,23 @@ function repoCheckoutDir(repo) {
   if (typeof repo !== 'string' || !REPO_SHAPE.test(repo)) return '';
   if (repo.split('/').some((seg) => seg === '.' || seg === '..')) return '';
   return path.join(WORKSPACE_DIR, repo);
+}
+
+// bundleWorkRepo is the repository this task's WORK happens in — the one the
+// task prompt's checkout, base-branch and push instructions name: the fix
+// repository the hub declared with #28829's issue-body routing (work_repo,
+// the relay's taskWorkRepo of the task at hand), the issue's own repository
+// otherwise. A work_repo that is missing (a relay older than the field) or
+// malformed falls back to the issue's repository rather than being trusted:
+// the relay sends only one it resolved against its managed set. Statuses,
+// results and the claim log keep naming bundle.repo — the issue's repository,
+// which is what the hub's ledger keys on — while everything that follows the
+// CHECKOUT (the pre-task clone, the leftovers stash, the retirement's keep
+// set) keys here, exactly as the relay keys its own on taskWorkRepo.
+function bundleWorkRepo(bundle) {
+  const work = String(bundle && bundle.work_repo || '').trim();
+  if (work && REPO_SHAPE.test(work) && !work.split('/').some((seg) => seg === '.' || seg === '..')) return work;
+  return String(bundle && bundle.repo || '');
 }
 
 // ensureCheckout clones the task's repository when this pod has no checkout
@@ -224,6 +252,58 @@ function stashLeftovers(repo, taskId) {
   log(`stashed uncommitted changes left by ${taskId}`);
 }
 
+// The checkout of the run in flight, claimed SYNCHRONOUSLY at task start (the
+// claim handler runs runOne's preparation without yielding), so the
+// retirement's keep-set rebuild — same thread, same synchronous step as its
+// removal — can never pull a tree out from under a task this pod just
+// claimed while an earlier sweep's git reads were still in flight.
+let runCheckoutDir = '';
+
+// runCheckoutGitRead runs one read of the retirement's rule. Async like the
+// relay's gitAsync: a sweep over a workspace of hundreds of checkouts must
+// not stop this pod claiming its next task behind it. The pod holds no
+// credential, so its whole environment is the agent's environment already;
+// the fetch-only insteadOf rewrite the wrapper installed is what routes the
+// call at the broker.
+function runCheckoutGitRead(dir, args) {
+  return new Promise((resolve, reject) => {
+    execFile('git', ['-C', dir, ...args], {
+      encoding: 'utf8', timeout: 15000,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: 0 },
+    }, (err, stdout) => (err ? reject(err) : resolve(String(stdout || ''))));
+  });
+}
+
+const checkoutRetirement = createCheckoutRetirement({
+  root: WORKSPACE_DIR,
+  runGit: runCheckoutGitRead,
+  chmod: dir => new Promise((resolve, reject) => {
+    execFile('chmod', ['-R', 'u+rwX', '--', dir], { encoding: 'utf8', timeout: 120000 }, err => (err ? reject(err) : resolve()));
+  }),
+  log,
+  error: log,
+});
+
+// retirePushedCheckouts is this pod's half of #29083 step 3: after a task's
+// leftovers are stashed — the one moment its trees are quiescent and the pod
+// is between tasks — remove the checkouts that provably hold nothing that is
+// not pushed. The leaving task's own checkout is kept (the next task on that
+// repo is told to reuse it), and so is whatever this pod claimed while the
+// sweep runs. Both key on the WORK repository (bundleWorkRepo): a #28829
+// fix-repo task's checkout is the fix repository's, not the issue's. Not
+// awaited, like the relay's: the claim loop keeps serving while the sweep's
+// git reads run.
+function retirePushedCheckouts(repo, taskId) {
+  if (!RETIRE_CHECKOUTS_ON_EXIT) return;
+  const leaving = repoCheckoutDir(repo);
+  checkoutRetirement.sweep(`task ${taskId} exited`, () => {
+    const keep = new Set();
+    if (leaving) keep.add(leaving);
+    if (runCheckoutDir) keep.add(runCheckoutDir);
+    return keep;
+  });
+}
+
 function validBundle(bundle) {
   return !!bundle && typeof bundle === 'object' &&
     typeof bundle.task_id === 'string' && bundle.task_id &&
@@ -247,7 +327,21 @@ async function runOne(bundle) {
   const taskId = bundle.task_id;
   writeStatus('working', { task_id: taskId, task_gen: bundle.task_gen, repo: bundle.repo, number: bundle.number, result: 'working' });
   log(`task ${taskId} claimed (${bundle.repo || 'no repo'}#${bundle.number || '-'}); preparing`);
-  const checkout = validBundle(bundle) && bundle.repo ? ensureCheckout(bundle.repo) : '';
+  // #29118 review: the run's checkout is the WORK repository's — a #28829
+  // fix-repo task's prompt works the fix repository, not the issue's — so
+  // the clone, the stash and the retirement's keep set all key on
+  // bundleWorkRepo, exactly as the relay keys its own on taskWorkRepo.
+  const workRepo = bundleWorkRepo(bundle);
+  const checkout = validBundle(bundle) && workRepo ? ensureCheckout(workRepo) : '';
+  // Claimed before anything yields (see runCheckoutDir): a sweep still
+  // running from the previous task must spare this run's checkout. That is
+  // repoCheckoutDir(workRepo), NOT ensureCheckout's return: a clone that
+  // failed leaves this runner with no checkout, but the task prompt's own
+  // fallback clone then builds the SAME directory while the run is live, and
+  // the sweep must spare that too (#29118 review). Over-keeping a directory
+  // that exists on no disk is harmless: the sweep enumerates the workspace,
+  // not the keep set.
+  runCheckoutDir = repoCheckoutDir(workRepo);
   // A toolchain this pod cannot install (no route to a package index) is
   // lost, not hidden: the flag travels with the result and the relay logs it.
   let toolchainLost = false;
@@ -431,7 +525,8 @@ async function runOne(bundle) {
   const failed = !!spawnError || timedOut || startupTimedOut || code.code !== 0 || code.signal;
   log(`task ${taskId} CLI exited (${spawnError ? spawnError.message : timedOut || startupTimedOut ? 'killed at its deadline' : `code ${code.code}${code.signal ? ` signal ${code.signal}` : ''}`})`);
   await report(code.code, code.signal);
-  stashLeftovers(bundle.repo, taskId);
+  stashLeftovers(workRepo, taskId);
+  retirePushedCheckouts(workRepo, taskId);
   writeStatus(failed ? 'failed' : 'done', {
     task_id: taskId, task_gen: bundle.task_gen,
     result: failed ? 'failed' : 'completed',
@@ -506,4 +601,10 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { boundedCapture, repoCheckoutDir, validBundle, runOne, request, installRepoToolchain, stashLeftovers, WORKER_ID };
+module.exports = {
+  boundedCapture, repoCheckoutDir, validBundle, runOne, request, installRepoToolchain, stashLeftovers, WORKER_ID,
+  // Test hook: the keep-set half of the retirement (what a sweep in flight
+  // must spare), pinned where the clone-failure path leaves it (#29118
+  // review). Not used by the runner itself.
+  getRunCheckoutDir: () => runCheckoutDir,
+};

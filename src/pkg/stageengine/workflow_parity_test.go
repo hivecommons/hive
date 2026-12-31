@@ -111,7 +111,7 @@ func TestDeriveForRepoKeepsSameContentApart(t *testing.T) {
 	profiles := map[string]*workflowmodel.Profile{}
 	for _, name := range []string{"one", "two"} {
 		m := hivedefault.Generate()
-		m.Metadata.Name = name
+		m.Metadata.Name, m.Spec.Meta.Provenance = name, workflowmodel.ProvenanceLocal
 		p, _, err := workflowmodel.Compile(m)
 		if err != nil {
 			t.Fatal(err)

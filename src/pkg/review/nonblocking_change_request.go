@@ -1,6 +1,8 @@
 package review
 
 import (
+	"slices"
+
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/outputschema"
 )
@@ -67,6 +69,19 @@ func NonBlockingChangeRequest(r PerspectiveReport, blockAt string) bool {
 		inScope++
 	}
 	return inScope > 0
+}
+
+// notedChangeRequests lists the perspectives in reports whose change request
+// NonBlockingChangeRequest reads as notes, sorted.
+func notedChangeRequests(reports []PerspectiveReport, blockAt string) []Perspective {
+	var out []Perspective
+	for _, r := range reports {
+		if NonBlockingChangeRequest(r, blockAt) {
+			out = append(out, r.Perspective)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // NonBlockingNote reports whether finding f of report r is one of the notes

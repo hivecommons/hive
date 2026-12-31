@@ -180,7 +180,7 @@ One exception to rules 2–3: on a **hive superseding PR** (the App's own PR dec
 
 Out-of-scope findings alone are normalized to an approving perspective for aggregation and confidence. They remain in the structured record, but they never lower the verdict or the 0–5 confidence score for the PR.
 
-A `changes_requested` perspective whose in-scope findings are all `low` or `info` is likewise normalized to `approve` on a PR the hive did not author (`review.NonBlockingChangeRequest`, hivecommons/hive#23644). The findings stay on the report as non-blocking notes, and the posted review says so plainly: when every `changes_requested` perspective of a review is such a non-blocking request and no perspective is `requires_human` or `reject`, the hive appends one sentence to the posted body naming the requests as low or info notes that do not block the merge, so a maintainer reading the review knows approving is fine ([#29138](https://github.com/hivecommons/hive/issues/29138)). This applies to every perspective, security included: a security finding the reviewer rated `low` does not hold a contributor's or another bot's PR. It never applies to:
+A `changes_requested` perspective whose in-scope findings are all `low` or `info` is likewise normalized to `approve` on a PR the hive did not author (`review.NonBlockingChangeRequest`, hivecommons/hive#23644). The findings stay on the report as non-blocking notes, and the posted review says so plainly: when every `changes_requested` perspective of a review is such a non-blocking request and no perspective is `requires_human` or `reject`, the hive appends one sentence to the posted body naming the requests as low or info notes that do not block the merge, so a maintainer reading the review knows approving is fine ([#29138](https://github.com/hivecommons/hive/issues/29138)). When another perspective wants a person on the same head, such a request is changes owed after all and goes ahead of the question (**Requested changes come first**, below). This applies to every perspective, security included: a security finding the reviewer rated `low` does not hold a contributor's or another bot's PR. It never applies to:
 
 - a **Hive-authored PR**: the hive's own fixer acts on the request, so the `changes_requested` stands;
 - a perspective with any in-scope finding rated `medium` or higher, or with a severity outside the five known ones (`required`, empty, a typo);
@@ -526,12 +526,14 @@ a commit that is about to be replaced
 not lost. The finding stays recorded, `person_question_waits` keeps the
 self-merge hold the question placed until a later review approves, and the new
 head is reviewed by the perspective that asked, so it asks again if the
-question still stands. Four cases keep `requires_human` or `reject`: a head
-whose fix cycle is spent (the hive has no fix left to ask for), a head a
-perspective rejected, a question the operator escalated
-(`SelfAuthoredDecisionPolicy=escalate`), and a question the reviewer marked
-high risk. The last two are a person's by an explicit ruling, ahead of any
-change a sibling perspective wants.
+question still stands. Every perspective's change request counts, also one
+whose findings are all `low` or `info`: on its own that request is notes and
+does not hold the head, but where a question for a person holds the head anyway,
+the notes are fixed before the person is asked. A question the reviewer marked
+high risk, or one the operator escalates
+(`self_authored_decision_policy: escalate`), waits the same way. Two cases keep
+`requires_human` or `reject`: a head whose fix cycle is spent (the hive has no
+fix left to ask for) and a head a perspective rejected.
 
 The rule makes a question advisory, not another perspective's `reject`. A
 contributor PR where one perspective rejects and another asks a

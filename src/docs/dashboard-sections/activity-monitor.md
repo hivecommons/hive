@@ -365,7 +365,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   *Review · changes requested* (the review's verdict asks for changes;
   until the hive has taken the verdicts together the row reads their count, *Review · 5/5*), *Review · fix pushed* (a change request stands and the author pushed since: its reviewer is asked to look again, unless `dismiss_stale_change_request` is on and the review found every requested point done;
   a read that could not account for every standing request — a second maintainer's request still unanswered — keeps the ask even then, and the row's count names only the points the hive could read in full), *PR in progress · stuck: needs you* (the hive has no move left on a head that is not through its review: red or conflicting with no worker offered it again, parked by a gate before its review ended, or left by a contributor who went offline;
-  this is the one state outside a finished review in which a pull request asks), *PR in progress · stuck* (a worker reported that it cannot do what is owed and nobody is offered it: the hover has the report, [#27998](https://github.com/hivecommons/hive/issues/27998);
+  only with `decisions.one_rule.mode: off`: otherwise a pull request in progress never asks, and such a row says what the hive does next, or *stuck*, [#29211](https://github.com/hivecommons/hive/issues/29211)), *PR in progress · stuck* (a worker reported that it cannot do what is owed and nobody is offered it: the hover has the report, [#27998](https://github.com/hivecommons/hive/issues/27998);
   or, asking nothing, a row that `pr_wait` calls `stuck`, described below — a head between its retry rounds, or the hive's own draft past its idle limit — where the one rule would otherwise read it as moving or waiting outside;
   not while `decisions.one_rule.mode` is `off`), *PR in progress · fix owed* (the hive's review or a maintainer asked for changes on this head: that comes before any question about it, so the row asks nothing and waits for the next commit, [#28794](https://github.com/hivecommons/hive/issues/28794)) ([#27631](https://github.com/hivecommons/hive/issues/27631)), *Review · filed for help* (the PR's agent filed its issue for outside help, [#26992](https://github.com/hivecommons/hive/issues/26992));
   *Merge queue · 2nd*, *Merge queue · testing in batch* (a member of the batch an open merge train pull request is testing now: `simple.fact` is `testing in batch`, from the row's `train_batch`, [#27656](https://github.com/hivecommons/hive/issues/27656)), *Merge queue · waiting its turn* (every refresh slot of the base is in use and the row has no place in a train of two or more;
@@ -448,6 +448,10 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   means the issue names nothing;
   `consistency.by_rule` counts it as `blocked-without-reason`.
   To give a reason, name the issue in a `hive:blocked-on` marker, or write what it waits for in the marker's `reason`.
+  Hover a linked number in that sentence (or reach it with the keyboard, or tap it) to see the linked item's own row in a small card, without leaving the row you are on ([#29213](https://github.com/hivecommons/hive/issues/29213)).
+  A pull request drawn under its issue, or an issue its pull request closes, shows the row it is part of; an item with no row shows its title and state as far as the board knows them.
+  With a mouse or the keyboard the number is still a link to the item; on a touch screen the link is inside the card. Escape, or moving away, closes the card.
+  The card uses only what the board already loaded.
   A row that is both reads *hold*.
   Neither carries a work mark.
 - **A narrow chevron keeps the word that matters.**
@@ -467,7 +471,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   There is no **Send back** button: *Give direction*, the closes, *Hold* and *Adopt* are in the row menu, and the menu of a blocked issue that does not ask opens with *Unblock*.
   A pull request that is listed under one issue while that issue's row speaks for a different pull request has its pill and buttons on the row of the other issue it names.
   A pull request asks only at *Review · passed* (*Review · filed for help* is that state under its policy's name), *Review · fix pushed*, *Review* with the shield icon, whether a count stands (*Review · 2/5*) or nothing is counted yet (a security sign-off on a flagged head that is still parked before its review has passed, or on a hive with no reviewer;
-  it offers no merge) and *PR in progress · stuck: needs you*: the resolver moves every other ask to the stuck state, so a pill never stands beside a chevron that says work is in progress, waiting or running.
+  it offers no merge). *PR in progress* never asks, so a pill never stands beside a chevron that says work is in progress, waiting or running.
   The payload's `consistency.by_rule` counts what does not fit: `ask-outside-allowed-stage` (always zero), `approve-offered-not-mergeable`, `chevron-text-not-in-vocabulary`, `asking-row-off-grammar` (a reason that is missing or too long, a lead button that is not an approval), `needs-decision-but-nothing-to-press` (no row can draw the ask), and, for visibility and not as a fault, `stuck-needs-you`.
   A row whose review checked a maintainer's requested changes also carries a line such as *2 of 2 requested changes done*, with each point and its evidence on hover.
   One line under the title says why, always as one sentence of at most 90 characters from a fixed set (a reviewer's own question is shown whole instead), picked by what parked the row (`stage_tracker_simple_why.go`);
@@ -504,7 +508,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   A new push, a later verdict that asks a person again, a standing sentinel flag and a breaking change still ask ([#28611](https://github.com/hivecommons/hive/issues/28611)).
 
   A head that cannot merge (it conflicts, a check is red, or its review asked for changes) never offers **Approve and merge**;
-  when it asks at all it reads *PR in progress · stuck: needs you*.
+  it is in *PR in progress* and asks nothing.
   A pull request the loop guard parked on an earlier commit asks nothing while its new head is rebased, fixed, checked or reviewed.
   If the label is still on when that review is finished, it asks then ([#28265](https://github.com/hivecommons/hive/issues/28265)).
   When the review's question names one other person, the pill is a grey *Waiting for sam* with nothing to press;
@@ -828,6 +832,8 @@ Different filters combine with AND, and every number on a chip is the rows it wo
 - Label chips, described below, alphabetical and case-insensitive.
   Chips within one family OR;
   families AND.
+  The **blocked** chip reads the row, not the raw GitHub label: it lists the rows that say *blocked*.
+  An issue that keeps the label while its row shows *Claimed*, *CI* or *On hold* is not among them.
   The former 🙋 **Needs human** chip is retired;
   a stored filter or an old `am.needsHuman=1` link migrates to **Your turn**.
 
@@ -1078,7 +1084,7 @@ Besides the stages and pills above, the server (not a label anyone applies) mark
 | `source` | Row | Example reason |
 |---|---|---|
 | `blocked-on-owner` | A `blocked` issue whose blocker is a person's action (`<!-- hive:blocked-on kind=owner-action reason="..." -->`, posted by the contributor relay when a blocked verdict names no PR or issue); the blocked sweep keeps the label — unless the reason names one of the hive's own automatic steps (a re-run, an update from base, opening the PR for a pushed branch, a re-offer), which the sweep takes itself and lifts the block with a note ([#27719](https://github.com/hivecommons/hive/issues/27719)) | needs an owner action: grant the hub app contents:write on another repository |
-| `ci-reporting-stalled` | A PR GitHub still shows with a blocking check unfinished after its Actions job finished, confirmed past the propagation grace on the row's head (the your-turn decision `ci_reporting_stalled`). The row keeps its CI-pending stage and shows the whole reason, rerun command included; the hive re-runs nothing. A new head or a verdict without the stall clears it | GitHub still shows check 'Runtime contract' running though its job finished (run 45586913599, attempt 1). Look at the run (link), then re-run that job: gh run rerun 45586913599 --job 139110732147 -R owner/repo. |
+| `ci-reporting-stalled` | A PR GitHub still shows with a blocking check unfinished after its Actions job finished, confirmed past the propagation grace on the row's head (the your-turn decision `ci_reporting_stalled`). The row keeps its CI-pending stage and shows the whole reason, rerun command included. On the hive's own (App-authored) PRs the hive asks for one re-run of that job itself and the PR is not in Your turn while that is pending — a person sees it only when the re-run cannot be made or did not help, or while CI pressure parks the repo ([#29015](https://github.com/hivecommons/hive/issues/29015)); on everybody else's PR the hive re-runs nothing. A new head or a verdict without the stall clears it | GitHub still shows check 'Runtime contract' running though its job finished (run 45586913599, attempt 1). Look at the run (link), then re-run that job: gh run rerun 45586913599 --job 139110732147 -R owner/repo. |
 | `hive-fix-stalled` | A hive-authored PR stalled at 070 that nothing in the hive is moving (the your-turn decision `hive_pr_fix_stalled`). The row keeps 070; its next move is a person's instead of "the hive re-kicks it on its next cycle", and it is in Your turn. It clears on the first refresh after the stalled label goes (a new head, a comment, a review or a person's answer), CI starts, a fix is dispatched, a lane claims it or an agent picks it up; a new head drops it from the row at once. A stalled 070 hive PR whose red is deferred to an open `[shared-ci]` incident or to external CI is left out: it is not in Your turn, its finisher is elsewhere, and its next move is nobody's with the reason "Red because of shared-CI incident #N; it moves on once the incident closes" until the incident closes, or, for external CI, "Red on checks an agent traced to an upstream repository; it waits on the upstream fix, and a re-run of the check or a new head clears the deferral" until a push, a newly failing check or a re-run clears it (past the stale period such a PR keeps the stale safety net instead) | Stalled at 070 fixing, and nothing in the hive is moving it: request changes or reply `/hive decision <instruction>` to send it to its author agent, or fix, merge or close it yourself |
 | `decision-pending` | A decision was requested and not answered (045 / 085, `needs-decision`, the `decision-needed` gate label) | the decision's own question |
 | `level-gate` | A PR held for a maintainer by the ACMM level gate (the `ready-for-review` gate label) | held for a maintainer by the level gate; review it, then remove the label |
@@ -1310,6 +1316,7 @@ CI running (*n/m*);
 the review re-run on the new head;
 the merge queue.
 A required check that has been queued or in progress longer than `HIVE_TRACKER_CHECK_STUCK_AFTER` (default two hours — well past the slowest pipeline) is **stuck**, not running: the CI track reads *CI 67/69 · 'PR Type', 'PR Issue' stuck* (*13 running · 2 stuck (…)* while other checks still move), its hover says nothing finishes a stuck check on its own, and when every pending check is stuck the track stops pulsing.
+A check of a confirmed CI reporting stall — its Actions job finished while the check still reads unfinished — is stuck at once, however long it has read pending: the hover names the check and says who re-runs its job, the hive on its own pull requests and a person on everybody else's ([#29015](https://github.com/hivecommons/hive/issues/29015)).
 A check that finished as **skipped** or **neutral** (a deploy job whose own `if:` leaves it out on pull requests) is finished, not pending: the merge gate does not block on it, so it counts toward the passed tally (*CI 2/2 passed*) and is never called stuck;
 its hover names it as skipped.
 A verb clicked from a stale view — the row re-rendered between the paint and the click — answers *nothing to act on — #N is waiting on required checks stuck: PR Type, PR Issue* and the tracker re-reads the server at once so the row drops the verb.

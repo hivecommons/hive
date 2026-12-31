@@ -30,13 +30,14 @@ func (c *Engine) workflowFenceManual(owner, repo string, number int, headSHA str
 
 // approvalOverOptionalRed reports whether every red check the route would
 // send the head to its author for is one the base's required set does not
-// hold, so the workflow-fence approval ask can keep the PR: required nil
-// (the set could not be read, an unknown base is not an empty one) and an
-// unreadable digest keep today's fixing route, and a fork-guard or held
+// hold, so the workflow-fence approval ask can keep the PR. A base that
+// requires no check by name has no optional one either: every red check counts
+// there and is fixed first (hivecommons/hive#29211). A required set or a digest
+// that could not be read keep today's fixing route, and a fork-guard or held
 // check is skipped the way the route itself skips it. A head with no red
 // check needs no flag: nothing sends it to a repair stage.
 func approvalOverOptionalRed(e stagelabels.Evidence, required map[string]bool) bool {
-	if !e.Checks.Known || required == nil {
+	if !e.Checks.Known || len(required) == 0 {
 		return false
 	}
 	sawRed := false

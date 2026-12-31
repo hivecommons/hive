@@ -119,13 +119,12 @@
 1182 pkg/dashboard/overview_export.go
 1775 pkg/dashboard/ownership.go
 850 pkg/dashboard/ownership_review_holds.go
-901 pkg/dashboard/role_cadence.go
 6914 pkg/dashboard/server.go
 2398 pkg/dashboard/spek_hub_executor.go
 1647 pkg/dashboard/stage_leases.go
 1965 pkg/dashboard/stage_tracker.go
 1529 pkg/dashboard/stage_tracker_activity.go
-873 pkg/dashboard/stage_tracker_ask_policy.go
+812 pkg/dashboard/stage_tracker_ask_policy.go
 1696 pkg/dashboard/stage_tracker_build.go
 1298 pkg/dashboard/stage_tracker_caption.go
 1329 pkg/dashboard/stage_tracker_consistency.go
@@ -277,7 +276,7 @@
 1555 pkg/stageengine/derive_pr_classify.go
 1679 pkg/stagelabels/human.go
 1149 pkg/stagelabels/stagelabels.go
-4376 pkg/stagelabels/store.go
+4342 pkg/stagelabels/store.go
 845 pkg/startrec/startrec.go
 1308 pkg/taskworkflow/engine.go
 1102 pkg/taskworkflow/importer.go

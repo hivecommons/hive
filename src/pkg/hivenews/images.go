@@ -22,19 +22,25 @@ import (
 // keeps its pictures after the original is gone. No picture is added to an
 // edition once it is published.
 
-// Photo is the real picture of a story. Stored with the edition.
+// Photo is the picture of a story: either a real picture from the work or
+// an optional illustration made by an image model. Stored with the edition.
 type Photo struct {
 	// File is the copy's name in the edition's folder.
 	File string `json:"file"`
-	// Alt is the author's own text, or says which item the picture is from.
+	// Alt is the author's own text, or says which item the picture is from,
+	// or states that it was made by a machine and by which model.
 	Alt  string `json:"alt"`
-	Repo string `json:"repo"`
+	Repo string `json:"repo,omitempty"`
 	// Number is the item the picture is from.
-	Number int `json:"number"`
+	Number int `json:"number,omitempty"`
 	// Day is the edition whose folder holds the copy. It is empty in a stored
 	// edition, which is its own day, and set where a copy is shown outside
 	// its edition: on a feed card or in an on-demand edition.
 	Day string `json:"day,omitempty"`
+	// Generated is true when the picture was made by an image model (#28916).
+	Generated bool `json:"generated,omitempty"`
+	// Model names the image model that made the picture when Generated is true.
+	Model string `json:"model,omitempty"`
 }
 
 // borrowLookback is how many editions an on-demand edition looks through for

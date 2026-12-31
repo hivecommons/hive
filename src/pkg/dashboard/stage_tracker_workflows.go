@@ -119,7 +119,7 @@ func stageTrackerWorkflowBlock(p *workflowmodel.Profile) StageTrackerWorkflow {
 }
 
 // workflowProfileForRepo is the compiled model the repository is bound to
-// — nil when unbound, bound to hive-default, or when the binding does not
+// — nil when unbound, bound to the built-in workflow, or when the binding does not
 // resolve (hivecommons/hive#17620). An unresolved binding is the one place
 // the dashboard and the stage engine differ: the engine answers a stopped
 // profile for it, while the dashboard treats the repository as unbound, so
@@ -137,7 +137,7 @@ func (s *Server) workflowProfileForRepo(repoFull string) *workflowmodel.Profile 
 		return nil
 	}
 	p, err := lookup(b.Name, b.Version)
-	if err != nil || p == nil || p.Name == hivedefault.Name {
+	if err != nil || p == nil || p.BuiltIn {
 		return nil
 	}
 	return p

@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/outputschema"
 )
 
 // secAndChanges is a contributor's head whose security review wants a person
@@ -34,28 +36,57 @@ func TestChangesFirstLeavesASecurityQuestionAloneAsk(t *testing.T) {
 	}
 }
 
-// An operator's escalate rule and a reviewer's explicit high-risk marker are
-// a person's ruling on the question: a sibling change request waits behind
-// them instead of going ahead, on a stored verdict as on a fresh one
-// (hivecommons/hive#28794).
-func TestChangesFirstLeavesAnEscalatedQuestionAhead(t *testing.T) {
-	ruling := func(mark func(*Aggregate)) Aggregate {
-		a := Aggregate{
-			Repo: "o/r", Number: 7, HeadSHA: "abc", HiveAuthoredKnown: true,
-			Verdict: VerdictRequiresHuman, RequiresHuman: true,
-			DecisionRequested: true, DecisionQuestion: "Is the new credential acceptable?", DecisionFinding: "security review withheld approval",
-			Perspectives: map[Perspective]Verdict{PerspectiveSecurity: VerdictRequiresHuman, PerspectiveCorrectness: VerdictChangesRequested},
+// hivecommons/hive#29029: the only change request was docs-currency's, with
+// low findings on a pull request the hive did not write. It read as notes, so
+// the security question went to a person over changes nobody had made.
+func TestChangesFirstCountsALowRatedRequest(t *testing.T) {
+	sec := secAndChanges()[0]
+	docs := baseReport(PerspectiveDocsCurrency, VerdictChangesRequested,
+		outputschema.Finding{Title: "required-check list is stale", Severity: outputschema.SeverityLow, Summary: "add the new check"})
+	got := AggregateReports([]PerspectiveReport{sec, docs}, AggregateOptions{})
+	if got.Verdict != VerdictChangesRequested || !got.FixCycle || got.RequiresHuman || !got.PersonQuestionWaits || got.DecisionFinding == "" {
+		t.Fatalf("aggregate = %+v, want the changes owed first with the finding kept", got)
+	}
+	if got.Perspectives[PerspectiveDocsCurrency] != VerdictChangesRequested {
+		t.Fatalf("docs-currency = %q, want its request on record", got.Perspectives[PerspectiveDocsCurrency])
+	}
+	if again := got.Normalize(); !sameRecordedVerdict(got, again) {
+		t.Fatalf("Normalize = %+v, want no further change", again)
+	}
+	capped := AggregateReports([]PerspectiveReport{sec, docs}, AggregateOptions{FixAttempts: DefaultFixCycleCap})
+	if capped.Verdict != VerdictRequiresHuman || capped.PersonQuestionWaits {
+		t.Fatalf("spent fix cycle = %+v, want the person asked", capped)
+	}
+}
+
+// A question marked high risk waits behind a change request like any other,
+// and is not lost: the self-merge hold stays.
+func TestChangesFirstGoesAheadOfAHighRiskQuestion(t *testing.T) {
+	reports := secAndChanges()
+	reports[0].AskPerson("Is the new credential acceptable?", true)
+	got := AggregateReports(reports, AggregateOptions{})
+	if got.Verdict != VerdictChangesRequested || got.DecisionRequested || !got.PersonQuestionWaits || !BlocksSelfMerge(got) {
+		t.Fatalf("aggregate = %+v, want the changes first and the merge still held", got)
+	}
+}
+
+// A question asked for a whole combined review does not erase the changes one
+// of its perspectives named.
+func TestAskPersonKeepsANamedChangeRequest(t *testing.T) {
+	finding := outputschema.Finding{Title: "stale doc", Severity: outputschema.SeverityLow, Summary: "update it"}
+	for _, tt := range []struct {
+		name   string
+		report PerspectiveReport
+		want   Verdict
+	}{
+		{"names changes", baseReport(PerspectiveDocsCurrency, VerdictChangesRequested, finding), VerdictChangesRequested},
+		{"names none", baseReport(PerspectiveDocsCurrency, VerdictChangesRequested), VerdictRequiresHuman},
+		{"approves", baseReport(PerspectiveStyle, VerdictApprove, finding), VerdictRequiresHuman},
+	} {
+		tt.report.AskPerson("Accept it?", true)
+		if tt.report.Verdict != tt.want || !tt.report.DecisionRequested || tt.report.DecisionQuestion != "Accept it?" || !tt.report.DecisionRiskHigh {
+			t.Errorf("%s: report = %+v, want verdict %s with the question", tt.name, tt.report, tt.want)
 		}
-		mark(&a)
-		return a.Normalize()
-	}
-	escalated := ruling(func(a *Aggregate) { a.DecisionEscalated = true })
-	if escalated.Verdict != VerdictRequiresHuman || !escalated.RequiresHuman || !escalated.DecisionRequested || escalated.PersonQuestionWaits {
-		t.Fatalf("escalate = %+v, want the question kept a person's ahead of the change", escalated)
-	}
-	highRisk := ruling(func(a *Aggregate) { a.DecisionRiskHigh = true })
-	if highRisk.Verdict != VerdictRequiresHuman || highRisk.PersonQuestionWaits {
-		t.Fatalf("high-risk marker = %+v, want the question kept a person's", highRisk)
 	}
 }
 
