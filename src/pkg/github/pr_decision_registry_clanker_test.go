@@ -13,7 +13,9 @@ import (
 // author/<kind> label. Both ways of sending it back refused it. The registry
 // half demands the profile has proven it owns the login (GitHubVerifiedAt):
 // registration alone is self-asserted, so it must not make a person's PR
-// take a direction.
+// a clanker's. A maintainer's typed /hive note is recorded either way
+// (hivecommons/hive#29138); only the reply and the dashboard's send back tell
+// them apart.
 func TestADirectionReachesAClankerKnownFromTheRegistry(t *testing.T) {
 	verified := func(login string) bool { return login == "relayer" }
 	for _, tc := range []struct {
@@ -39,10 +41,10 @@ func TestADirectionReachesAClankerKnownFromTheRegistry(t *testing.T) {
 				t.Fatal(err)
 			}
 			req, ok := store.For("org/repo", 79, liveDecisionHead)
-			if ok != tc.want || (len(result.PRDecisions) == 1) != tc.want || ok && (req.IsApproval() || req.Body != "update the two documents") {
-				t.Fatalf("/hive note recorded %+v (%v), want %v; result %+v", req, ok, tc.want, result)
+			if !ok || len(result.PRDecisions) != 1 || req.IsApproval() || req.Body != "update the two documents" {
+				t.Fatalf("/hive note recorded %+v (%v), want the note; result %+v", req, ok, result)
 			}
-			if posted := strings.Join(rec.posted[79], "\n"); strings.Contains(posted, "Direction recorded by") != tc.want {
+			if posted := strings.Join(rec.posted[79], "\n"); !strings.Contains(posted, "Direction recorded by") || strings.Contains(posted, "'s hive") != tc.want {
 				t.Fatalf("reply = %q", posted)
 			}
 			_, err = c.RecordOperatorPullRequestDecision(context.Background(), "org/repo", 79, "maintainer", "update the two documents", review.NewHumanChangeRequests(""))

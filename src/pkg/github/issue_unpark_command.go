@@ -645,25 +645,10 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 						if parkAskedAt.After(prCutoff) {
 							prCutoff = parkAskedAt
 						}
-					} else if asked = prOpenDecisionQuestion(opts, owner, repoName, issue.GetNumber()); asked.head == "" {
-						// Nothing reads a `/hive decision` here; a trusted
-						// maintainer's gets one reply saying so rather than
-						// silence. Read only for a PR commented on lately,
-						// as the approve reply above is.
-						if issue.GetComments() > 0 && !issue.GetUpdatedAt().Time.Before(cutoff) {
-							replied, err := c.replyPRDecisionNotAsked(ctx, owner, repoName, issue, cutoff, opts)
-							if replied || err != nil {
-								c.forgetUnparkRead(ctx, owner, repoName, issue.GetNumber())
-							}
-							if err != nil {
-								if c.logger != nil {
-									c.logger.Warn("unpark sweep skipped PR decision reply", "repo", repo, "pr", issue.GetNumber(), "error", err)
-								}
-								result.Skipped++
-							} else if replied {
-								result.Replies++
-							}
-						}
+					} else if asked = prOpenDecisionQuestion(opts, owner, repoName, issue.GetNumber()); asked.head == "" &&
+						!c.takePRNoteOrReplyNotAsked(ctx, repo, owner, repoName, issue, cutoff, opts, result) {
+						// Nothing asks here: only a trusted maintainer's
+						// `/hive note` is taken below.
 						continue
 					}
 				}

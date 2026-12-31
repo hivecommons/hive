@@ -1,0 +1,1 @@
+- A maintainer's `/hive note` on any open pull request is now recorded and handed out as work, instead of being dropped when the hive was not asking for a decision there, and reviewers are told to say plainly when a requested change does not block the merge ([#29138](https://github.com/hivecommons/hive/issues/29138)).

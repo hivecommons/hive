@@ -50,6 +50,15 @@ func TestNonBlockingChangeRequestAggregatesAsApprove(t *testing.T) {
 	}
 }
 
+// hivecommons/hive#29138: a review asked for a change "before merge" that the
+// hive then recorded as approve, so nobody knew it did not block.
+func TestNonBlockingFindingsGuidanceAsksTheReviewToSaySo(t *testing.T) {
+	const want = "does not block the merge"
+	if !strings.Contains(nonBlockingFindingsGuidanceFor(""), want) || strings.Contains(nonBlockingFindingsGuidanceFor("P3"), want) {
+		t.Fatalf("guidance must ask for %q exactly when low findings do not block", want)
+	}
+}
+
 // Under block_at P3 the reviewer must not be told to approve a low-only
 // change request: the aggregation keeps such a verdict, but an approve the
 // reviewer hands in directly could not be blocked again.

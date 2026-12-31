@@ -148,3 +148,62 @@ func TestSweepIssueUnparkCommandsDecisionNotAskedWithoutReviewer(t *testing.T) {
 		t.Fatalf("reply names a verdict this hive never reads:\n%s", reply)
 	}
 }
+
+// hivecommons/hive#29138: a maintainer's `/hive note` was answered with
+// "nothing was recorded" on a PR the hive had approved and asked nothing on
+// (hivecommons/quorum-companion#610), so nobody was given the work.
+func TestSweepIssueUnparkCommandsNoteIsTakenOnAnyOpenPR(t *testing.T) {
+	const note = "Add the changelog entry the review asks for."
+	for _, tc := range []struct {
+		name, author string
+		labels       []string
+		self         bool
+		asked        map[int]string
+	}{
+		{name: "a person's PR with no stage label", author: "someone", labels: []string{"size/S"}},
+		{name: "a question asked on an older head", author: "someone", asked: map[int]string{41: "1111111111111111111111111111111111111111"}},
+		{name: "a clanker's PR", author: "contributor", labels: []string{stagelabels.Reviewed.Label(), "author/clanker"}},
+		{name: "the hive's own PR", author: "hive[bot]", labels: []string{stagelabels.Reviewed.Label(), "author/hive"}, self: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := parkedPR(41, tc.author, tc.labels, humanComment(70, "danathar", "/hive note "+note))
+			pr.CommentCount = 1
+			pr.UpdatedAt = unparkNow()
+			c, rec := newUnparkPRClient(t, []unparkWireIssue{pr}, map[string]string{"danathar": "admin"})
+			store := review.NewHumanChangeRequests("")
+			result, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{
+				HumanChangeRequests: store,
+				TrustedMerger:       trustedMergerSet("danathar"),
+				PRDecisionAsked:     newAskedVerdicts(tc.asked).fn,
+			})
+			if err != nil {
+				t.Fatalf("sweep: %v", err)
+			}
+			req, ok := store.For("org/repo", 41, liveDecisionHead)
+			if !ok || req.IsApproval() || req.Body != note || req.Actor != "danathar" || len(result.PRDecisions) != 1 {
+				t.Fatalf("recorded = %+v, %v; result = %+v; want the note as a change request", req, ok, result)
+			}
+			facts := prDecisionFacts(t, c)
+			if len(facts) != 1 || !facts[0].Instruction || facts[0].SelfAuthored != tc.self {
+				t.Fatalf("stage facts = %+v, want one instruction (self-authored %v)", facts, tc.self)
+			}
+			if posted := strings.Join(rec.posted[41], "\n"); len(rec.posted[41]) != 1 || strings.Contains(posted, "Nothing was recorded") || !strings.Contains(posted, "recorded by @danathar") {
+				t.Fatalf("posted = %v, want one acknowledgement", rec.posted[41])
+			}
+		})
+	}
+}
+
+// A note that reads as an approval still needs an open question.
+func TestSweepIssueUnparkCommandsApprovingNoteNeedsAQuestion(t *testing.T) {
+	pr := notAskedPR("danathar")
+	pr.Comments = []unparkWireComment{humanComment(70, "danathar", "/hive note approve")}
+	c, rec := newUnparkPRClient(t, []unparkWireIssue{pr}, map[string]string{"danathar": "admin"})
+	store := review.NewHumanChangeRequests("")
+	if _, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{HumanChangeRequests: store, TrustedMerger: trustedMergerSet("danathar")}); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if store.Len() != 0 || len(rec.posted[41]) != 1 || !strings.Contains(rec.posted[41][0], "Nothing was recorded") {
+		t.Fatalf("store=%d posted=%v, want nothing recorded", store.Len(), rec.posted[41])
+	}
+}

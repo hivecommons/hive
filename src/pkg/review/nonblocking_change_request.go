@@ -7,7 +7,7 @@ import (
 
 // nonBlockingFindingsGuidance tells the reviewer what a change request made
 // only of low or info findings becomes (NonBlockingChangeRequest).
-const nonBlockingFindingsGuidance = "On a PR the hive did not author, low and info findings are non-blocking notes: when every in-scope finding of a perspective is low or info, that perspective's verdict is approve, with the findings listed as notes, not changes_requested. The hive records such a changes_requested as approve.\n"
+const nonBlockingFindingsGuidance = "On a PR the hive did not author, low and info findings are non-blocking notes: when every in-scope finding of a perspective is low or info, that perspective's verdict is approve, with the findings listed as notes, not changes_requested. The hive records such a changes_requested as approve. Say so in the review text: next to each such finding, and in the conclusion when it names one, write \"does not block the merge\"; never call it needed before merge.\n"
 
 // nonBlockingFindingsGuidanceAtP3 replaces nonBlockingFindingsGuidance under
 // review.severity.block_at: P3, where low and info findings block too.

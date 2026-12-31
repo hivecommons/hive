@@ -177,7 +177,7 @@
 828 pkg/github/issue_park_recheck.go
 3672 pkg/github/issue_request_watcher.go
 1503 pkg/github/issue_stage_labels.go
-2649 pkg/github/issue_unpark_command.go
+2634 pkg/github/issue_unpark_command.go
 1141 pkg/github/issue_unpark_menu.go
 1102 pkg/github/merge_request_watcher.go
 1132 pkg/github/pr_decision_operator.go
@@ -186,7 +186,7 @@
 925 pkg/github/pr_request_claims.go
 1114 pkg/github/pr_request_watcher.go
 911 pkg/github/pr_supersession_sweep.go
-1367 pkg/github/pr_unpark_decision.go
+1261 pkg/github/pr_unpark_decision.go
 3260 pkg/github/prclaims.go
 891 pkg/github/pullrequest.go
 1091 pkg/github/push_branch_request_watcher.go
