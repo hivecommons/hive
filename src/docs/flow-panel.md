@@ -9,7 +9,7 @@ It works with nothing set and changes nothing by itself ([#28692](https://github
 - **Four numbers** in the order work goes, each with a line for the last 24 hours: **Producing** (issues opened in the last hour), **Open** (every open issue and change), **Working** (what the hive can move now) and **Merging** (changes merged in the last hour). Merging is coloured only when it is outside the target.
 - Under **Open**, whether the queue grew: "▲ up 12 in the last hour". Its line has two sides: what came in (solid) and what left (dashed), per hour. The space between is orange while the queue grows and blue while it shrinks.
 - **A track** under the four numbers, with dots on each step (see below).
-- **One sentence** that says how things are, such as "On target. Nothing needs you." or "Review is the limit: 21 changes are in review." When the base branch is red and the hive knows the likely cause, the sentence names it: "Probably #123."
+- **One sentence** that says how things are, such as "On target. Nothing needs you." or "Review is the limit: 21 changes are in review, about 40 minutes each." When the limiting stage is measured, the sentence says how long a change usually takes there; when checks are the limit, it also says how long a job waits for a runner. When the base branch is red and the hive knows the likely cause, the sentence names it: "Probably #123."
 - Beside that sentence, and only for it, a button: **Start a fix**, shown while the base is red and no fix is under way ([#28743](https://github.com/hivecommons/hive/issues/28743)). It files or reuses the shared `[shared-ci]` tracking issue for the checks failing on the base, at most five checks a click, and kicks the agent that issue is routed to, the `ci-maintainer`. It never reverts or merges anything. It is the owner's: the endpoint refuses anybody else, and the button is hidden for one. A second click reuses the tracker the first filed; it files nothing twice. Which checks, since when and the fix under way are in Details.
 - **How we know**: point at the sentence, or open Details, for the numbers behind it, the time they cover, the record they are from and when they were read.
 - **One switch**: **Off** says how things are and suggests nothing. It also turns off the auto-balancer, which uses the same setting. **Advise** also suggests what to change.
@@ -138,7 +138,7 @@ It says how many items stood at each stage each hour, when an item came and left
 It also keeps when each issue was opened, which the 48 hours of `flow-history.json` forget.
 A line names the repository, its workflow, whether it is for an end user, and whether the hive or a contributor wrote it, when the hive can tell.
 It holds no names of people.
-What happened while the hive did not look is not in it.
+What happened while the hive did not look is not in it, and how long that was is noted.
 
 ## Details
 
@@ -285,7 +285,7 @@ The dots are a hint. The numbers and the sentences carry the facts, and pointing
 | How many dots | Items an hour through the step, in the last hour. One dot for each 5, from 1 to 8, none at 0: issues opened, items that left the first stage, changes merged |
 | How fast they go | The median time in the stage ahead: 3 seconds for a moment, 9 for a day. The first step goes by the first stage of Working, the middle one by its slowest, the last by its last |
 | Dots stand close at the end | More came to that stage than left it in the last hour |
-| A stopped square | An old item, at most three of them. Click Working to see where |
+| A stopped square | An old item, at most three of them. The hover has the number |
 | Dots stand still, evenly spaced | The time is not known, or your system asks for reduced motion |
 
 Nothing else on the card moves.
@@ -300,8 +300,9 @@ Each stage says how many items stand there now, how long an item usually stays, 
 - **Usual** is the median of the 30 days before the last 24 hours. It needs 7 days of record; until then the list says from when it is known.
 - **Time on hold, blocked or waiting for a person does not count**, and neither do the items that stand there for that.
 - **The slowest stage** is ringed and named above the list. It is the one with the longest median, among those holding at least 3 items, so a full stage that moves fast is not called slow. Without times yet, the line names the stage holding the most and says that how long they take is not known.
-- **An old item** is marked: it has stood more than 6 times the usual time there, and an hour or more. It is said beside a slow stage too, so it does not hide behind a busy one.
+- **An old item** is marked: it has stood more than 6 times the usual time there, and an hour or more. It is said beside a slow stage too, so it does not hide behind a busy one. What "Not moving" in Details counts already is not said again.
 - **CI and Review of the repository Buzzsaw measures** take Buzzsaw's times when only that repository is chosen, because it reads the runs themselves.
+- **The wait for a runner** is in the source of CI, for the repository Buzzsaw measures. A change has many jobs, some side by side, so the wait is never taken off the time in CI.
 - An item that stood there before the record began reads "oldest at least 3 hours".
 
 The list follows the card's choices.

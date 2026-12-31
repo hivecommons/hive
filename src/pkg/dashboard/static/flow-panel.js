@@ -475,14 +475,14 @@
     var c = !narrowed && d && d.flow && d.flow.control, a = (narrowed && answer && answer.view) || {};
     var stops = (answer && answer.stages && answer.stages.stages) || [], first = stops[0], last = stops[stops.length - 1];
     var slow = stops.reduce(function (best, s) { return s.time && (!best || s.time.minutes > best.time.minutes) ? s : best; }, null);
-    var old = function (list) { return Math.min(3, list.reduce(function (n, s) { return n + (s.old_items || 0); }, 0)); };
+    var old = function (list) { return list.reduce(function (n, s) { return n + (s.old_items || 0); }, 0); };
     var step = function (rate, words, ahead, stopped) {
       var dots = dotsFor(rate), secs = dots && ahead && ahead.time ? dotSeconds(ahead.time.minutes) : 0;
       var bunch = !!(secs && ahead.in > ahead.out), says = !known(rate) ? words.replace('{n}', 'Not known how many') : words.replace('{n}', rate) + (dots ? ' One dot for each 5.' : '');
       if (secs) says += ' Slower dots, longer time: ' + ahead.label + ' takes ' + timeSource(ahead.time);
       if (bunch) says += ' They bunch because more came to ' + ahead.label + ' than left it in the last hour, ' + ahead.in + ' and ' + ahead.out + ', from the hive\u2019s flow record.';
-      if (stopped) says += ' A stopped square is an old item. Click Working to see where.';
-      return { dots: dots, seconds: secs, bunch: bunch, stopped: stopped, title: says };
+      if (stopped) says += (stopped === 1 ? ' The stopped square is an old item. Click Working to see where.' : ' Stopped squares are old items, ' + stopped + ' now. Click Working to see where.');
+      return { dots: dots, seconds: secs, bunch: bunch, stopped: Math.min(3, stopped), title: says };
     };
     return [
       step(c ? c.by_producers + c.by_people + c.by_unknown : a.produced, '{n} issues opened in the last hour.', first, 0),
@@ -534,12 +534,12 @@
     return !(m >= 1) ? 'under 1 minute' : m < 60 ? of(m, 'minute') : m < 2880 ? of(Math.round(m / 60), 'hour') : of(Math.round(m / 1440), 'day');
   }
   function sinceWords(iso, now) { return took((new Date(now) - new Date(iso)) / 60000); }
+  function spanSource(h) { return !h ? '' : h > 24 && h % 24 === 0 ? ' over ' + h / 24 + ' days' : ' in the last ' + h + ' hours'; }
   // Pure: a median time, and where it is from.
   function timeSource(t) {
     if (!t) return '';
-    var h = t.window_hours || 0;
     return took(t.minutes) + ', ' + (t.samples ? 'the median of ' + t.samples + (t.samples === 1 ? ' stay' : ' stays') : 'a median')
-      + (!h ? '' : h > 24 && h % 24 === 0 ? ' over ' + h / 24 + ' days' : ' in the last ' + h + ' hours') + ', from ' + t.record + '.';
+      + spanSource(t.window_hours) + ', from ' + t.record + '.';
   }
 
   // Pure: the stages Working opens into (#28911), as the hive's answer has
@@ -558,6 +558,8 @@
         says.push('oldest ' + (o.at_least ? 'at least ' : '') + sinceWords(o.since, at));
         from.push('Oldest there: ' + o.item + (o.opened ? ', opened ' + sinceWords(o.opened, at) + ' ago' : '') + '. Half of them have stood there ' + sinceWords(st.half_since, at) + ' or longer. From the hive\u2019s flow record.');
       }
+      var wait = st.runner_wait;
+      if (wait) from.push('A job in ' + wait.repo + ' waits ' + took(wait.minutes) + ' for a runner, the median of ' + wait.jobs + (wait.jobs === 1 ? ' job' : ' jobs') + spanSource(wait.window_hours) + ', from ' + wait.record + '.');
       if (st.count && !st.time) says.push('time not known yet');
       return { label: st.label, count: st.count, words: says.join(' \u00b7 '), mark: [st.slow ? '\u25CE slowest' : '', !st.old ? '' : st.old_items > 1 ? '\u25A0 ' + st.old_items + ' are old' : '\u25A0 one is old'].filter(Boolean).join(' \u00b7 '), slow: !!st.slow, old: !!st.old, source: from.join(' ') };
     });

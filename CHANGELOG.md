@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.509.0)
+
+### Added
+
+- The dashboard's repo cards now show role coverage per repository: which of the hive's running agent roles cover each managed repository (the per-repo transpose of the `GET /api/contribute/role-repos` answer the workers act on), a `🛡 n/m` pill on the card when a role does not cover it, and the restricting setting named in the tooltip — a pause holds the repository back entirely while `open_prs:off`/`workflow_only` and `auto_merge:off` keep it covered with its writes held, so "not covered" is distinguishable from "covered but held" and the two-repositories-no-producer-visited incident of [#28769](https://github.com/hivecommons/hive/issues/28769) is visible on the Projects page instead of reported by no one.
+
+### Fixed
+
+- A closing keyword in conditional prose ("to choose option A … close #N", "if …, this would close #N") is no longer read as a claim, and hive now refuses to merge such a PR, because GitHub would close the issue anyway ([#29126](https://github.com/hivecommons/hive/issues/29126)).
+
 ## 2026-12-31 (v6.508.0)
 
 ### Added

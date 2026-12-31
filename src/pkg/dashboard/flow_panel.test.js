@@ -428,6 +428,8 @@ test('the track\u2019s dots follow what is measured (#28911)', () => {
   assert.deepEqual([a.dots, a.seconds, a.bunch, a.stopped], [3, 5, false, 0]);
   assert.deepEqual([b.dots, b.seconds, b.bunch, b.stopped], [3, 7, true, 3], 'the slowest stage of Working sets its speed, and three stopped dots are the most');
   assert.deepEqual([c.dots, c.seconds, c.bunch, c.stopped], [5, 0, false, 1], 'no time known: the dots stand still');
+  assert.match(b.title, /Stopped squares are old items, 5 now\./);
+  assert.match(c.title, /The stopped square is an old item\. Click/);
   assert.match(b.title, /11 items left Ready for a worker in the last hour, from .*CI takes 2 hours, the median of 36 stays in the last 24 hours, from .*more came to CI than left it in the last hour, 30 and 12, from /);
   for (const t of panel.trackSteps(answer(), undefined, false)) assert.equal(t.seconds, 0, 'before the stages are read nothing moves');
   assert.deepEqual(panel.trackSteps(null, null, false).map(t => t.dots), [0, 0, 0]);
@@ -485,6 +487,9 @@ test('Working opens into the hive\u2019s stages: count, time, usual and oldest (
   ]);
   assert.match(v.lines[1].source, /Now: 32.*activity monitor\. Time there: 40 minutes, the median of 36 stays in the last 24 hours, from the hive's flow record\. Usual: 19 minutes, the median of 900 stays over 30 days, from .*Oldest there: change 12 of acme\/console, opened 2 days ago\. Half of them have stood there 30 minutes or longer\./);
   assert.match(v.lines[2].source, /the median of 1 stay, from Buzzsaw\./);
+  const wait = stagesAnswer();
+  wait.stages.stages[1].runner_wait = { repo: 'acme/console', minutes: 12, jobs: 840, window_hours: 168, record: 'Buzzsaw' };
+  assert.match(panel.stagesView(wait).lines[1].source, /A job in acme\/console waits 12 minutes for a runner, the median of 840 jobs over 7 days, from Buzzsaw\./);
   assert.match(v.source, /flow record\. Time on hold, blocked or waiting for a person does not count\. Read /);
 });
 

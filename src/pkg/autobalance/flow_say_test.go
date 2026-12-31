@@ -177,3 +177,33 @@ func TestFlowBaseRedFixUnderWay(t *testing.T) {
 		}
 	}
 }
+
+// The sentence says how long the stage it names takes, and where that is from
+// (hivecommons/hive#28911). Without a measurement it says nothing about it.
+func TestSayFlowTimesTheLimit(t *testing.T) {
+	times := map[string]FlowTime{}
+	for limit, minutes := range map[string]float64{FlowLimitCI: 40, FlowLimitReview: 90, FlowLimitMerge: 5} {
+		times[limit] = FlowTime{Minutes: minutes, Samples: 36, WindowHours: 24, Record: flowStageRecord}
+	}
+	wait := &FlowWait{Repo: "acme/console", Minutes: 12, Jobs: 840, WindowHours: 168, Record: "Buzzsaw"}
+	for name, c := range map[string]struct {
+		busy   func(*FlowStages)
+		line   string
+		source string
+	}{
+		"checks":  {func(s *FlowStages) { s.CI = 32 }, "Checks are the limit: 32 changes wait for them, about 40 minutes each. A job in acme/console waits about 12 minutes for a runner.", "40 minutes in checks, median of 36 stays in the last 24 hours, from the hive's flow record. A job's wait: median of 840 jobs in acme/console over 7 days, from Buzzsaw."},
+		"review":  {func(s *FlowStages) { s.Review = 21 }, "Review is the limit: 21 changes are in review, about 2 hours each.", "2 hours in review, median of 36 stays"},
+		"merging": {func(s *FlowStages) { s.Merging = 34 }, "Merging is the limit: 34 changes are ready but not merged yet, about 5 minutes each.", "5 minutes in merging, median"},
+	} {
+		r, want := flowBase()
+		r.MergedLastHour, r.Times, r.RunnerWait = 8, times, wait
+		c.busy(&r.Stages)
+		if got := SayFlow(r, want, true); got.Line != c.line || !strings.Contains(got.Source, c.source) {
+			t.Errorf("%s: %q from %q", name, got.Line, got.Source)
+		}
+		r.Times, r.RunnerWait = nil, nil
+		if got := SayFlow(r, want, true); strings.Contains(got.Line, "each") || strings.Contains(got.Line, "runner") || strings.Contains(got.Source, "median") {
+			t.Errorf("%s, not measured: %q from %q", name, got.Line, got.Source)
+		}
+	}
+}

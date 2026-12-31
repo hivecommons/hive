@@ -73,6 +73,7 @@
 }
 /* Room for the longest sentence, so a new one does not move the page. */
 .flow-panel p.flow-say { min-height: 3em; margin: var(--sp-0); font-size: var(--fs-md); }
+@media (max-width: 640px) { .flow-panel p.flow-say { min-height: 4.75em; } }
 /* The Start a fix button beside it, and its answer line. */
 .flow-panel [data-flow-start-fix] { margin-top: var(--sp-2); }
 .flow-fix-note { margin-left: var(--sp-3); color: var(--text-muted); }
