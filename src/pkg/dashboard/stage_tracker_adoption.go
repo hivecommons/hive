@@ -590,6 +590,9 @@ func stageTrackerAdoptionText(author string, a StageTrackerAdoption, now time.Ti
 	if a.QueuedBy == stagelabels.AdoptForcedByAbandoned {
 		return "Adopting… (no worker can push to this fork's branch; the hive opens its copy on the next stage pass)"
 	}
+	if a.QueuedBy == stagelabels.AdoptForcedByUnwritable {
+		return "Adopting… (no worker may push the fix to this branch; the hive opens its copy on the next stage pass)"
+	}
 	if a.QueuedBy != "" {
 		if a.PoolOffered {
 			return "released — the shared clanker lane will take the rework (adoption queued by @" + a.QueuedBy + ")"
@@ -682,6 +685,8 @@ func stageTrackerAdoptionBlockedText(blockedBy, policy string) string {
 		return "PR is self-authored"
 	case stagelabels.AdoptBlockedSupersedeConflict:
 		return "supersede conflicts with base"
+	case stagelabels.AdoptBlockedTakeoverGuarded:
+		return "the hive did not take it over: a security flag, a hold, a new commit or the adoption policy came in between"
 	}
 	if blockedBy != "" {
 		return "adoption blocked: " + blockedBy

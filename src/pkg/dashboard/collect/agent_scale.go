@@ -109,7 +109,8 @@ type AgentScaleRecorder struct {
 	bucket   int64 // the current bucket: Unix seconds / agentScaleStepSeconds
 	series   map[string]*AgentScaleSeries
 	unsaved  bool
-	fileLock sync.Mutex // held while the file is written, never with mu waiting on it
+	fileLock sync.Mutex     // held while the file is written, never with mu waiting on it
+	saves    sync.WaitGroup // the background writes Observe started, waited on by SaveAndWait
 }
 
 func agentScaleKey(role, login string) string {
@@ -227,7 +228,11 @@ func agentScaleLastReading(values []int) int {
 // in the background, so a slow volume never holds the caller.
 func (r *AgentScaleRecorder) Observe(now time.Time, rows []AgentScaleRow) {
 	if r.sample(now, rows) {
-		go r.Save()
+		r.saves.Add(1)
+		go func() {
+			defer r.saves.Done()
+			r.Save()
+		}()
 	}
 }
 
@@ -332,6 +337,15 @@ func (r *AgentScaleRecorder) Save() {
 		r.unsaved = true
 		r.mu.Unlock()
 	}
+}
+
+// SaveAndWait waits for the background writes Observe started and then writes
+// the history itself. A caller that is about to remove the file's directory
+// (a test taking down its temp folder) calls it so no write is still in
+// flight, or lands in, a directory that is being removed.
+func (r *AgentScaleRecorder) SaveAndWait() {
+	r.saves.Wait()
+	r.Save()
 }
 
 // ServeHTTP answers GET /api/clankers/scale-history.

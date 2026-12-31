@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -50,11 +51,10 @@ func hiveNewsFixture(t *testing.T, end time.Time) *Server {
 
 func getNews(t *testing.T, s *Server, path string, into any) int {
 	t.Helper()
-	mux := http.NewServeMux()
-	routes := &Server{mux: mux, deps: s.deps, logger: s.logger}
-	registerHiveNewsRoutes(routes)
+	s.mux = http.NewServeMux()
+	registerHiveNewsRoutes(s)
 	rr := httptest.NewRecorder()
-	mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil))
+	s.mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil))
 	if into != nil {
 		if err := json.Unmarshal(rr.Body.Bytes(), into); err != nil {
 			t.Fatalf("GET %s: %v: %s", path, err, rr.Body.String())
@@ -105,6 +105,16 @@ func TestHiveNewsPublishesFromTheHivesRecords(t *testing.T) {
 	var day hivenews.Edition
 	if code := getNews(t, s, "/api/news/"+strings.ReplaceAll(e.Date, "-", "/"), &day); code != http.StatusOK || day.Headline != e.Headline {
 		t.Fatalf("day route: %d %q", code, day.Headline)
+	}
+	// Both routes draw every story's picture; the stored edition keeps none
+	// (hivecommons/hive#28912).
+	for name, served := range map[string]*hivenews.Edition{"newest": e, "day": &day} {
+		if served.Art == nil || len(served.Art.Pictures) != len(served.Stories) || len(served.Art.Signs) != len(served.Themes) {
+			t.Fatalf("%s route pictures = %+v", name, served.Art)
+		}
+	}
+	if stored, err := hivenews.NewStore(hiveNewsDir).Get(e.Date); err != nil || stored.Art != nil {
+		t.Fatalf("stored edition: %v, pictures %+v", err, stored.Art)
 	}
 }
 
@@ -217,9 +227,10 @@ global.document = { getElementById: id => els[id] || null, querySelector: () => 
 global.formatDashboardDateTime = v => String(v);
 global.refreshSectionCardShell = () => {}; global.showToast = m => { throw new Error(m); };
 const summaries = {}; global.setSectionSummary = (id, t) => { summaries[id] = t; };
-global.dashboardScheduleWork = () => Promise.resolve(); global.dashboardSetInterval = () => {};
+global.hiveNewsView = () => {}; global.dashboardScheduleWork = () => Promise.resolve(); global.dashboardSetInterval = () => {};
 const story = (id, over) => Object.assign({ id, theme: 'fix', headline: id + ' <b>', summary: 'S', why: 'W', repos: ['o/r'], counts: {}, items: [{ repo: 'o/r', number: 1, title: 'T', url: 'https://forge.test/1', state: 'merged' }] }, over);
-const edition = date => ({ date, start: 'a', end: 'b', generated_at: 'c', generated_from: 9, headline: 'Head ' + date, overview: 'O', counts: {},
+const art = { pictures: { s0: '<svg id="p0"></svg>' }, signs: { fix: '<svg id="sign-fix"></svg>' }, sources: { s0: 'Measured <i>' } };
+const edition = date => ({ date, art, start: 'a', end: 'b', generated_at: 'c', generated_from: 9, headline: 'Head ' + date, overview: 'O', counts: {},
   lead: 's0', highlights: ['s1'], themes: [{ theme: 'fix', title: 'Problems and fixes', stories: ['s0', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9'] }],
   repos: [{ repo: 'o/r', counts: { merged: 1 }, stories: ['s0', 's9'] }, { repo: 'o/quiet', counts: {}, stories: [] }],
   stories: [story('s0', { private: true, items: [{ repo: 'o/r', number: 2, title: 'bad', url: 'javascript:alert(1)', state: 'open' }] })].concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => story('s' + n))) });
@@ -237,6 +248,9 @@ global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { e
   assert.ok(!out.includes('javascript:') && out.includes('href="https://forge.test/1"'), 'only web links are links');
   assert.equal(out.split('🔒 private').length - 1, 1);
   for (let i = 0; i < 10; i++) assert.equal(out.split('id="news-story-s' + i + '"').length - 1, 1, 'story s' + i + ' is told once');
+  assert.equal(out.split('<svg id="p0"></svg>').length - 1, 1, 'the story carries its picture');
+  assert.ok(out.includes('<svg id="sign-fix"></svg>Problems and fixes'), 'the section heading carries its sign');
+  assert.ok(out.includes('How we know</strong> Measured &lt;i&gt;'), 'a comparison shows its source, escaped');
   assert.ok(out.includes('Show 2 more stories'));
   assert.ok(out.includes('No news from: quiet.'));
   // The archive's folds are pinned by their data-keep keys, not their labels:
@@ -288,6 +302,13 @@ global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { e
   global.fetch = pageFetch;
   await hiveNewsOpenStory('2026-12-29', 's2');
   assert.equal(_hiveNews.shown, '2026-12-29', 'opening a result shows its edition');
+  // From the Feed, a result of the day that is already open shows the Newspaper.
+  const viewBefore = global.hiveNewsView;
+  let switched = '';
+  global.hiveNewsView = v => { switched = v; };
+  await hiveNewsOpenStory('2026-12-29', 's2');
+  assert.equal(switched, 'paper', 'a result opened from the Feed switches to the Newspaper');
+  global.hiveNewsView = viewBefore;
   // An emptied box hides the results again.
   els['hive-news-search'].value = '';
   await hiveNewsSearch();
@@ -296,6 +317,173 @@ global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { e
   global.fetch = async () => ({ ok: true, json: async () => ({ enabled: false, archive: [] }) });
   await hiveNewsLoad();
   assert.ok(els['hive-news-section'].hidden && nav.hidden, 'switched off, the section and its menu entry go');
+})().catch(err => { console.error(err); process.exit(1); });
+`)
+}
+
+// The Feed has what was recorded after the newest edition on top, without
+// asking a code host, and pages back through the editions.
+func TestHiveNewsFeedRoute(t *testing.T) {
+	now := time.Now()
+	due := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	s := hiveNewsFixture(t, due)
+	s.deps.Config.Dashboard.News.PublishAt = "00:00"
+	p := hiveNewsPublisher(s)
+	p.Now = func() time.Time { return due.Add(time.Hour) }
+	if got := p.PublishDue(context.Background()); len(got) == 0 {
+		t.Fatal("nothing published")
+	}
+	var first, second hivenews.FeedPage
+	if code := getNews(t, s, "/api/news/feed?limit=2", &first); code != http.StatusOK || len(first.Cards) != 2 || first.Next == "" {
+		t.Fatalf("first page: %d %+v", code, first)
+	}
+	// Reported and merged after the edition's end: on top, not in it.
+	for i, want := range []string{"Next day's plan", "Next day"} {
+		if c := first.Cards[i]; c.Headline != want || c.Kind != hivenews.CardItem {
+			t.Fatalf("card %d is %q (%s), want %q", i, c.Headline, c.Kind, want)
+		}
+	}
+	if code := getNews(t, s, "/api/news/feed?limit=50&after="+url.QueryEscape(first.Next), &second); code != http.StatusOK || second.Next != "" {
+		t.Fatalf("second page: %d %+v", code, second)
+	}
+	seen := map[string]bool{}
+	for _, c := range append(first.Cards, second.Cards...) {
+		if seen[c.Key] {
+			t.Errorf("card %s is there twice", c.Key)
+		}
+		seen[c.Key] = true
+		if c.Private != (c.Repos[0] == "myorg/repo2") {
+			t.Errorf("card %s of %v has private %v", c.Key, c.Repos, c.Private)
+		}
+	}
+	if len(seen) < 4 {
+		t.Fatalf("the feed has %d cards: %v", len(seen), seen)
+	}
+	if code := getNews(t, s, "/api/news/feed?after=nonsense", nil); code != http.StatusBadRequest {
+		t.Errorf("a made-up place = %d", code)
+	}
+	off := false
+	s.deps.Config.Dashboard.News.Enabled = &off
+	if code := getNews(t, s, "/api/news/feed", nil); code != http.StatusNotFound {
+		t.Errorf("the feed while switched off = %d", code)
+	}
+}
+
+// The Feed adds older cards below what is on the page, counts newer ones
+// without drawing them, and starts again only when the reader asks.
+func TestHiveNewsFeedPage(t *testing.T) {
+	html := indexHTML(t)
+	paper := indexSliceBetween(t, html, "    // ---- Hive News (hivecommons/hive#28901)", "    // ---- end Hive News")
+	feed := indexSliceBetween(t, html, "    // ---- Hive News: the Feed (hivecommons/hive#28914)", "    // ---- end Hive News: the Feed")
+	runNodeScript(t, `
+const assert = require('node:assert/strict');
+`+jsFunc(t, html, "esc")+`
+const mk = over => Object.assign({ hidden: false, attrs: {}, _h: '', writes: 0, scrollTop: 0, rect: { top: 5000 }, focused: 0,
+  get innerHTML() { return this._h; }, set innerHTML(v) { this._h = v; this.writes++; },
+  insertAdjacentHTML(where, h) { assert.equal(where, 'beforeend'); this._h += h; },
+  setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k]; }, addEventListener() {},
+  getClientRects() { return feedHost.hidden ? [] : [1]; }, getBoundingClientRect() { return this.rect; },
+  querySelector(q) { return q === 'button' && this._h.includes('<button') ? {} : null; }, focus() { this.focused++; } }, over);
+const bar = mk(), end = mk(), firstCard = mk(), list = mk({ get firstElementChild() { return firstCard; } });
+const feedHost = mk({ hidden: true, querySelector: q => ({ '.news-feed-bar': bar, '.news-feed-list': list, '.news-feed-end': end })[q], get firstElementChild() { return this._h ? bar : null; } });
+const paperHost = mk(), section = mk({ id: 'hive-news-section', scrollHeight: 9000, clientHeight: 800 });
+const buttons = ['paper', 'feed'].map(v => mk({ attrs: { 'data-arg0': v } }));
+const els = { 'hive-news': paperHost, 'hive-news-feed': feedHost, 'hive-news-feed-end': end, 'hive-news-section': section };
+global.document = { getElementById: id => els[id] || null, querySelectorAll: () => buttons, querySelector: () => null, addEventListener() {}, createElement: () => ({}), head: { appendChild() {} }, scrollingElement: mk() };
+global.window = { innerHeight: 800, addEventListener() {} };
+global.getComputedStyle = () => ({ overflowY: 'auto' });
+const frames = []; global.requestAnimationFrame = fn => frames.push(fn);
+const store = {}, tab = {}; global.hivePrefs = { text: k => store[k] || '', set: (k, v) => { store[k] = v; }, session: { get: k => tab[k] || null, set: (k, v) => { tab[k] = v; } } };
+global.setTimeout = () => 1; global.sectionReaderScrolledAt = () => 0; global.sectionScrollIntended = () => {}; global.sectionToTop = s => { s.scrollTop = 0; };
+global.formatDashboardDateTime = v => String(v); global.refreshSectionCardShell = global.setSectionSummary = () => {};
+global.dashboardScheduleWork = () => Promise.resolve(); global.dashboardSetInterval = () => {};
+const card = (n, over) => Object.assign({ key: 'k' + n, kind: 'item', at: new Date(1e12 + n * 1e6).toISOString(), theme: 'fix', theme_title: 'Problems and fixes', headline: 'H' + n + ' <b>', summary: 'S', why: 'W', repos: ['o/r'], counts: {}, picture: '<svg></svg>', items: [{ repo: 'o/r', number: n, title: 'T', url: 'https://forge.test/' + n, state: 'merged' }] }, over);
+let cards = [9, 8, 7, 6, 5, 4, 3, 2, 1].map(n => card(n)), asked = [], fail = false;
+cards[1] = card(8, { kind: 'story', private: true, items: [{ repo: 'o/r', number: 80, title: 'bad', url: 'javascript:alert(1)', state: 'open' }, { repo: 'o/r', number: 81, title: 'T', state: 'merged' }] });
+global.fetch = async p => { asked.push(p); if (fail) throw new Error('down'); const after = new URL(p, 'http://x').searchParams.get('after'); const from = after ? cards.findIndex(c => c.key === after) + 1 : 0; const got = cards.slice(from, from + 3); return { ok: true, json: async () => ({ cards: got, next: from + 3 < cards.length ? got[2].key : '' }) }; };
+`+paper+feed+`
+const drawn = () => [...list.innerHTML.matchAll(/data-news-card="([^"]*)"/g)].map(m => m[1]);
+const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+const frame = async () => { frames.splice(0).forEach(fn => fn()); await settle(); };
+(async () => {
+  hiveNewsView('', false);
+  assert.ok(feedHost.hidden && !paperHost.hidden && !store['hive.dashboard.newsView'], 'the newspaper is what a new reader gets');
+  assert.equal(asked.length, 0, 'the feed is not loaded before it is asked for');
+  section.scrollTop = 300;
+  hiveNewsView('feed'); await settle();
+  assert.ok(!feedHost.hidden && paperHost.hidden);
+  assert.equal(store['hive.dashboard.newsView'], 'feed', 'the choice is remembered');
+  assert.deepEqual(buttons.map(b => b.attrs['aria-pressed']), ['false', 'true']);
+  assert.deepEqual(drawn(), ['k9', 'k8', 'k7']);
+  assert.ok(!list.innerHTML.includes('<b>') && !list.innerHTML.includes('javascript:'), 'text is escaped and only web links are links');
+  assert.equal(list.innerHTML.split('🔒 private').length - 1, 1);
+  assert.ok(list.innerHTML.includes('Read the 2 items behind this story') && list.innerHTML.includes('Open #9 in r'));
+  assert.equal(list.attrs['aria-busy'], 'false');
+
+  await frame();
+  assert.equal(drawn().length, 3, 'the end is far below the screen: nothing is loaded');
+  end.rect = { top: 1500 };
+  const before = list.innerHTML, writes = list.writes;
+  hiveNewsFeedQueue(); hiveNewsFeedQueue(); await frame();
+  assert.deepEqual(drawn(), ['k9', 'k8', 'k7', 'k6', 'k5', 'k4'], 'near the end the next page comes');
+  assert.ok(list.innerHTML.startsWith(before) && list.writes === writes, 'the cards on the page are not drawn again');
+
+  // Newer cards arrive while the reader is in the middle.
+  end.rect = { top: 5000 }; section.scrollTop = 2000;
+  await frame(); await hiveNewsFeedCheck();
+  assert.equal(bar.innerHTML, '', 'nothing new, no bar');
+  cards = [card(11), card(10)].concat(cards);
+  const page = list.innerHTML;
+  await hiveNewsFeedCheck();
+  assert.ok(bar.innerHTML.includes('>2 new<'), bar.innerHTML);
+  assert.ok(list.innerHTML === page && section.scrollTop === 2000, 'the page stands still');
+  const barWrites = bar.writes;
+  await hiveNewsFeedCheck();
+  assert.equal(bar.writes, barWrites, 'the same count is not drawn again');
+  end.rect = { top: 100 };
+  hiveNewsFeedQueue(); await frame();
+  assert.deepEqual(drawn(), ['k9', 'k8', 'k7', 'k6', 'k5', 'k4', 'k3', 'k2', 'k1'], 'reading on neither repeats nor pulls in new cards');
+  assert.equal(end.innerHTML, 'That is all the news there is.');
+  cards = [14, 13, 12].map(n => card(n)).concat(cards);
+  await hiveNewsFeedCheck();
+  assert.ok(bar.innerHTML.includes('>3+ new<'), 'a whole page of new cards may not be all');
+  end.rect = { top: 5000 };
+  await hiveNewsFeedNew();
+  assert.deepEqual(drawn(), ['k14', 'k13', 'k12']);
+  assert.ok(section.scrollTop === 0 && firstCard.focused === 1 && bar.innerHTML === '', 'the click goes to the newest card');
+
+  // An older card that was never reached is not news.
+  assert.deepEqual(hiveNewsFeedFresh([card(9), card(3)], new Set(['k9']), card(8).at), { n: 0, more: false });
+
+  // The way back to each view's own place.
+  section.scrollTop = 700;
+  hiveNewsView('paper');
+  assert.equal(section.scrollTop, 300);
+  const count = asked.length;
+  await hiveNewsFeedCheck(); hiveNewsFeedQueue(); await frame();
+  assert.equal(asked.length, count, 'the feed asks nothing while the newspaper is open');
+  hiveNewsView('feed'); await settle();
+  assert.equal(section.scrollTop, 700);
+  assert.equal(drawn().length, 3, 'the cards are still there');
+
+  assert.ok(hiveNewsFeedKeepsPlace('hive-news-section') && !hiveNewsFeedKeepsPlace('repos-section'), 'the menu comes back to the card');
+  // A reload goes down to the card the reader was at.
+  Object.assign(_hiveNewsFeed, { view: '', open: false, keys: new Set(), next: '' });
+  tab['hive.dashboard.newsFeedPlace'] = { key: 'k7', off: -40 };
+  const cardEl = mk({ attrs: { 'data-news-card': 'k7' }, rect: { top: 900 } });
+  document.querySelectorAll = q => q.includes('data-news-card') ? [cardEl] : buttons;
+  section.rect = { top: 100 }; section.scrollTop = 0; asked = [];
+  hiveNewsView('feed', false); await settle(); await settle();
+  assert.deepEqual(drawn(), ['k14', 'k13', 'k12', 'k11', 'k10', 'k9', 'k8', 'k7', 'k6']);
+  assert.equal(section.scrollTop, 840, 'the card is back where it was');
+  assert.ok(asked.every(a => a.includes('limit=50')));
+  hiveNewsView('paper', false); await hiveNewsFeedMore(true); hiveNewsView('feed', false);
+
+  fail = true; end.rect = { top: 100 }; hiveNewsFeedQueue(); await frame();
+  assert.ok(end.innerHTML.includes('could not be loaded') && end.innerHTML.includes('hiveNewsFeedMore'));
+  const tries = asked.length; hiveNewsFeedQueue(); await frame();
+  assert.equal(asked.length, tries, 'a failed page is not asked for again and again');
+  fail = false; await hiveNewsFeedMore(); assert.equal(drawn().length, 6);
 })().catch(err => { console.error(err); process.exit(1); });
 `)
 }

@@ -9,8 +9,9 @@
     // Stories of a theme shown before "Show more".
     const HIVE_NEWS_THEME_STORIES = 6;
     const HIVE_NEWS_STATES = Object.freeze({ merged: 'finished', open: 'being worked on', reported: 'reported' });
+    const HIVE_NEWS_PRIVATE = '<span class="news-private" title="This story uses text from a private project. Do not share it outside your team.">🔒 private</span>';
     // shown is the date on the page; follow is true while it is the newest.
-    var _hiveNews = { archive: [], shown: '', follow: true, seq: 0, nextAt: '', html: '' };
+    var _hiveNews = { archive: [], shown: '', follow: true, seq: 0, nextAt: '', html: '', art: {} };
     // The stylesheet is a served file of its own, like the Flow panel's
     // (#28792): the 1 MiB initial-HTML budget (#23619) has no room for a
     // section's CSS inline, so the sheet is added when the news first loads.
@@ -47,15 +48,25 @@
       return '<details class="news-items" data-keep="news:items:' + esc(story.id) + '"><summary>Read the ' + (rows.length === 1 ? 'item' : rows.length + ' items') + ' behind this story</summary><ul>' + rows.join('') + '</ul></details>';
     }
 
+    // Pictures, section signs and "How we know" lines come drawn and escaped
+    // from the hive (pkg/hivenews/picture.go, hivecommons/hive#28912).
+    function hiveNewsArt(kind, key) {
+      const set = _hiveNews.art[kind] || {};
+      return Object.prototype.hasOwnProperty.call(set, key) ? set[key] : '';
+    }
+
     function hiveNewsStoryHTML(story, titles, place) {
       const repos = story.repos || [];
       const where = repos.length > 1 ? repos.length + ' projects' : hiveNewsShortRepo(repos[0]);
-      const lock = story.private ? '<span class="news-private" title="This story uses text from a private project. Do not share it outside your team.">🔒 private</span>' : '';
+      const lock = story.private ? HIVE_NEWS_PRIVATE : '';
+      const source = hiveNewsArt('sources', story.id);
       return '<article class="news-story' + (place ? ' news-' + place : '') + '" id="' + hiveNewsStoryDomId(story.id) + '" tabindex="-1">'
+        + hiveNewsArt('pictures', story.id)
         + '<p class="news-kicker"><span>' + esc(titles[story.theme] || 'News') + '</span><span>' + esc(where) + '</span>' + lock + '</p>'
         + '<h4 class="news-headline">' + esc(story.headline) + '</h4>'
         + '<p class="news-text">' + esc(story.summary) + '</p>'
         + '<p class="news-why"><strong>Why it matters</strong> ' + esc(story.why) + '</p>'
+        + (source ? '<p class="news-source"><strong>How we know</strong> ' + esc(source) + '</p>' : '')
         + hiveNewsItemsHTML(story) + '</article>';
     }
 
@@ -65,7 +76,7 @@
         if (!ids.length) return '';
         const cards = function(list) { return '<div class="news-grid">' + list.map(function(id) { return hiveNewsStoryHTML(byId[id], titles); }).join('') + '</div>'; };
         const rest = ids.slice(HIVE_NEWS_THEME_STORIES);
-        return '<section class="news-section"><h3 class="news-section-title">' + esc(t.title) + '</h3>' + cards(ids.slice(0, HIVE_NEWS_THEME_STORIES))
+        return '<section class="news-section"><h3 class="news-section-title">' + hiveNewsArt('signs', t.theme) + esc(t.title) + '</h3>' + cards(ids.slice(0, HIVE_NEWS_THEME_STORIES))
           + (rest.length ? '<details class="news-more" data-keep="news:more:' + esc(t.theme) + '"><summary>Show ' + hiveNewsPlural(rest.length, 'more story', 'more stories') + '</summary>' + cards(rest) + '</details>' : '') + '</section>';
       }).join('');
     }
@@ -124,6 +135,7 @@
 
     function hiveNewsHTML(e, archive) {
       const byId = {}, titles = {}, front = {};
+      _hiveNews.art = e.art || {};
       (e.stories || []).forEach(function(s) { byId[s.id] = s; });
       (e.themes || []).forEach(function(t) { titles[t.theme] = t.title; });
       [e.lead].concat(e.highlights || []).forEach(function(id) { front[id] = true; });
@@ -208,6 +220,7 @@
         const e = await hiveNewsFetch('/api/news/' + date.replace(/-/g, '/'));
         if (seq !== _hiveNews.seq) return;
         _hiveNews.follow = !_hiveNews.archive.length || _hiveNews.archive[0].date === date;
+        hiveNewsView('paper', false);
         hiveNewsShow(e);
         const title = document.getElementById('news-title');
         if (title) { title.focus({ preventScroll: true }); title.scrollIntoView({ block: 'nearest' }); }
@@ -274,6 +287,7 @@
     // jumped to with the same fold-opening jump the project lists use.
     async function hiveNewsOpenStory(date, storyId) {
       if (_hiveNews.shown !== date) await hiveNewsOpen(date);
+      else hiveNewsView('paper', false); // the search box is above the Feed too
       setTimeout(function() { hiveNewsJump(storyId); }, 50);
     }
 
