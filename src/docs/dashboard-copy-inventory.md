@@ -1459,7 +1459,13 @@ Details also has four target boxes, form notes and two validation messages.
 - *The higher number of merges per hour is below the lower one.*
 - *Use whole numbers from 0 to 10000. Empty means the default.*
 
-Details also has *Hour by hour, newest first:* and one entry per hour from `SummarizeFlowHour`, sent as *Hive: the last hour* when Settings → Notifications → *Hourly flow summary* (*Off*, *Every hour*, *Only an hour under the merge target*) asks for it ([#28750](https://github.com/hivecommons/hive/issues/28750)).
+Details also has *Hour by hour, newest first:* and one entry per hour from `SummarizeFlowHour`.
+Each hour can also be sent as the notification *Hive: the last hour* ([#28750](https://github.com/hivecommons/hive/issues/28750)).
+Settings → Notifications → *Hourly flow summary* decides when it is sent:
+
+- *Off*
+- *Every hour*
+- *Only an hour under the merge target*
 
 - *15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: review, 21 waiting.*
 - *The base branch was failing its checks.* (added to an hour's entry when it applies)
