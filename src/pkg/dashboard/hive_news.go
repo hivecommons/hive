@@ -161,7 +161,7 @@ func collectHiveNews(ctx context.Context, s *Server, start, end time.Time, withO
 			continue
 		}
 		addRepo(m.Repo)
-		m = s.hiveNewsFolders(ctx, paths, m, &reads)
+		m = hiveNewsFolders(ctx, s, paths, m, &reads)
 		out.Items = append(out.Items, hivenews.Item{Repo: m.Repo, Number: m.Number, Title: m.Title, URL: m.URL, State: hivenews.StateMerged, At: m.MergedAt,
 			Labels: m.Labels, Issues: mergedEntryIssues(m), Folders: m.Folders})
 	}
@@ -202,8 +202,10 @@ func collectHiveNews(ctx context.Context, s *Server, start, end time.Time, withO
 // hiveNewsFolders fills in the top folders a merged pull request changed when
 // its ledger entry does not have them yet, and keeps them in the ledger so
 // the next edition does not read them again. A read that fails, or a forge
-// without the seam, leaves the entry as it was.
-func (s *Server) hiveNewsFolders(ctx context.Context, reader forge.ChangedPathsReader, m MergedLedgerEntry, reads *int) MergedLedgerEntry {
+// without the seam, leaves the entry as it was. It is a plain function
+// handed the Server, like collectHiveNews above it, so the file keeps the
+// shape its admission entry describes: no Server method.
+func hiveNewsFolders(ctx context.Context, s *Server, reader forge.ChangedPathsReader, m MergedLedgerEntry, reads *int) MergedLedgerEntry {
 	if len(m.Folders) > 0 || reader == nil || *reads >= hiveNewsMaxPathReads || ctx.Err() != nil {
 		return m
 	}
