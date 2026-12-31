@@ -1,0 +1,1 @@
+- fix: correct stale Go file-size ratchet entries and run the check on v6 pushes (#29134)
