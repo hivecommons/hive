@@ -1456,7 +1456,8 @@ One line per repository — the name, its share, the endpoint's own reason — w
 
 The rest:
 
-- *and 4 more* / *Show fewer*
+- *and 4 more*
+- *Show fewer* (the same button, once the rest is shown)
 - *Issues opened in the last hour. Opens where producers work now, per repository* (the figure's hover)
 - *Issues opened in the last hour. One repository is nothing to compare* (its hover then)
 
