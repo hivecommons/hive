@@ -2,7 +2,6 @@ package stageengine
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
@@ -719,10 +718,4 @@ func prFixingWorker(opener Opener, pr *EvalPRFacts) string {
 	default:
 		return "author"
 	}
-}
-
-func hasLabelFold(labels []string, want string) bool {
-	return slices.ContainsFunc(labels, func(l string) bool {
-		return strings.EqualFold(strings.TrimSpace(l), want)
-	})
 }
