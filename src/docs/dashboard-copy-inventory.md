@@ -1565,7 +1565,8 @@ Settings → Notifications → *Hourly flow summary* decides when it is sent:
 - *Only an hour under the merge target*
 
 - *15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: review, 21 waiting.*
-- *16:00 to 17:00 UTC: 31 merged, over the target of 30. Average 18.2 per hour.* (an hour over the upper target; *on target* says neither)
+- *16:00 to 17:00 UTC: 31 merged, over the target of 30. Average 18.2 per hour.*
+  (an hour over the upper target; *on target* says neither)
 - *The base branch was failing its checks.* (added to an hour's entry when it applies)
 - *The forge request budget was used up.* (same)
 - *The hive restarted.* (same)
