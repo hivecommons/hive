@@ -300,12 +300,15 @@ func TestFlowHourEntrySaysTheChanges(t *testing.T) {
 	}
 }
 
-// A cadence the owner saves is in the hourly record, with what it was before.
+// A cadence the owner saves is in the hourly record, with what it was before:
+// one entry per save that moved it, oldest first. Both saves here move the
+// value — the fixture starts idle at 15m, the first save takes it to 10m and
+// the second to 30m — because a save that changes nothing records nothing.
 func TestFlowChangeLogCadenceSave(t *testing.T) {
 	flowTestPath(t)
 	s, deps := apiServer(t)
 	writableConfig(t, deps.Config)
-	if rec := doPut(s, "/api/config/agent/scanner/cadences", map[string]int64{"idle": 900}); rec.Code != http.StatusOK {
+	if rec := doPut(s, "/api/config/agent/scanner/cadences", map[string]int64{"idle": 600}); rec.Code != http.StatusOK {
 		t.Fatalf("first save: status %d body %s", rec.Code, rec.Body.String())
 	}
 	if rec := doPut(s, "/api/config/agent/scanner/cadences", map[string]int64{"idle": 1800}); rec.Code != http.StatusOK {
@@ -315,11 +318,15 @@ func TestFlowChangeLogCadenceSave(t *testing.T) {
 	if len(changes) < 2 {
 		t.Fatalf("changes = %+v, want one per save, oldest first", changes)
 	}
-	last := changes[len(changes)-1]
-	if last.What != "scanner" || last.From != "15m" || last.To != "30m" || last.By != autobalance.FlowChangeByOwner {
-		t.Fatalf("changes = %+v, want the last save scanner from 15m to 30m by the owner", changes)
+	first := changes[0]
+	if first.What != "scanner" || first.From != "15m" || first.To != "10m" || first.By != autobalance.FlowChangeByOwner {
+		t.Fatalf("changes = %+v, want the first save scanner from 15m to 10m by the owner", changes)
 	}
-	if last.Line != "scanner from 15m to 30m, by the owner" {
+	last := changes[len(changes)-1]
+	if last.What != "scanner" || last.From != "10m" || last.To != "30m" || last.By != autobalance.FlowChangeByOwner {
+		t.Fatalf("changes = %+v, want the last save scanner from 10m to 30m by the owner", changes)
+	}
+	if last.Line != "scanner from 10m to 30m, by the owner" {
 		t.Fatalf("line = %q", last.Line)
 	}
 	// A save that changes nothing records nothing.
