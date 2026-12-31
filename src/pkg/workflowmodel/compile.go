@@ -45,6 +45,7 @@ const (
 	CodeUnknownGate      = "unknown-gate"
 	CodeUnknownEvent     = "unknown-event"
 	CodeNoVersion        = "no-version"
+	CodeUnknownEngine    = "unknown-engine-contract"
 	CodeInferred         = "inferred-element"
 	// CodeGateNotEnforced warns that a gate declares merge rules the hive
 	// does not enforce yet: merging follows the hive-wide auto_merge and
@@ -59,6 +60,11 @@ const (
 	CodeBadStageLabel = "bad-stage-label"
 )
 
+// CurrentEngineContract changes when a shipped workflow needs a new
+// golden transcript because the engine changes its facts or verdicts,
+// including the application of the ACMM cap.
+const CurrentEngineContract = "1"
+
 // ErrCompile wraps a compile refused by error diagnostics.
 var ErrCompile = errors.New("workflow model does not compile")
 
@@ -68,6 +74,8 @@ type Profile struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
 	Hash    string `json:"hash"`
+	// Engine is the effective contract. It is derived from the model.
+	Engine string `json:"-"`
 	// Mode is the derivation mode.
 	Mode DerivationMode `json:"mode"`
 	// HiveLifecycle is Model.RunsHiveLifecycle.
@@ -177,6 +185,13 @@ func (c *compiler) warnf(code, subject, format string, a ...any) {
 func (c *compiler) run() {
 	m := c.m
 	c.p = &Profile{Name: m.Metadata.Name, Version: m.Spec.Meta.Version, Hash: m.Hash(), Mode: m.Spec.Derivation.Mode, HiveLifecycle: m.RunsHiveLifecycle(), BuiltIn: m.Spec.Meta.Provenance == ProvenanceBuiltIn, Initial: m.Spec.Initial, Events: m.Spec.Events, Transitions: m.Spec.Transitions, States: map[string]*State{}, ColumnOf: map[string]string{}, StateOfNumber: map[int]string{}, Terminal: map[string]bool{}, Replies: map[string][]string{}, Labels: m.Spec.Labels}
+	c.p.Engine = CurrentEngineContract
+	switch m.Spec.Engine {
+	case "", CurrentEngineContract:
+	default:
+		// Warn during the transition release so existing workflows keep running.
+		c.warnf(CodeUnknownEngine, "spec.engine", "engine contract %q is unsupported; using contract %q (supported: %q)", m.Spec.Engine, c.p.Engine, CurrentEngineContract)
+	}
 	for _, e := range m.Spec.Events {
 		if c.p.HiveLifecycle && e.Fact.Value == m.Spec.Labels.Prefix+"*" {
 			continue // the engine's own stage labels are not outside evidence

@@ -42,8 +42,12 @@ type Card struct {
 	Why        string    `json:"why"`
 	Repos      []string  `json:"repos"`
 	Private    bool      `json:"private,omitempty"`
-	Counts     Counts    `json:"counts"`
-	Items      []Item    `json:"items"`
+	// WrittenBy is "model" when the story's words were written by the
+	// hive's model, as Story.WrittenBy: the card carries the same mark as
+	// the Newspaper view.
+	WrittenBy string `json:"written_by,omitempty"`
+	Counts    Counts `json:"counts"`
+	Items     []Item `json:"items"`
 	// Picture is the drawn SVG and Source the "How we know" line, as in Art.
 	Picture string `json:"picture"`
 	Source  string `json:"source,omitempty"`
@@ -346,7 +350,7 @@ func sortCards(cards []Card) []Card {
 func storyCard(e Edition, s Story) Card {
 	c := Card{
 		Key: "story:" + e.Date + ":" + s.ID, Kind: CardStory, Theme: s.Theme, ThemeTitle: themeOf(s.Theme).title,
-		Headline: s.Headline, Summary: s.Summary, Why: s.Why, Repos: s.Repos, Private: s.Private, Counts: s.Counts, Items: s.Items, comparison: s.Comparison,
+		Headline: s.Headline, Summary: s.Summary, Why: s.Why, Repos: s.Repos, Private: s.Private, WrittenBy: s.WrittenBy, Counts: s.Counts, Items: s.Items, comparison: s.Comparison,
 	}
 	for _, it := range s.Items {
 		if it.At.After(c.At) {

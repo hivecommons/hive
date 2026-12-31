@@ -3110,6 +3110,9 @@ contribute-hive backend="" mode="docker": check-version
       # only so the value stays out of the runtime argv.
       QUOTA_POOL_ARGS=()
       INSTANCE_STATE_ARGS=()
+      if [[ "${HIVE_RELAY_IMAGE_UPDATE_RESTART:-}" == "1" ]]; then
+        INSTANCE_STATE_ARGS+=(-e HIVE_RELAY_IMAGE_UPDATE_RESTART=1)
+      fi
       if [[ -n "${HIVE_CONTRIBUTOR_INSTANCE:-}" ]]; then
         INSTANCE_STATE_ARGS+=(
           -e HIVE_CONTRIBUTOR_CONFIG_DIR=/home/dev/.config/hive
@@ -3696,6 +3699,7 @@ contribute-hive backend="" mode="docker": check-version
         # only writes its launcher script, and this shell runs that instead.
         NEXT_LAUNCHER="$0.next"
         RENDER_STATUS=0
+        export HIVE_RELAY_IMAGE_UPDATE_RESTART=1
         HIVE_SKIP_VERSION_CHECK=true HIVE_LAUNCHER_RENDER="${NEXT_LAUNCHER}" \
           "{{just_executable()}}" --justfile "{{justfile()}}" contribute-hive "{{backend}}" "{{mode}}" || RENDER_STATUS=$?
         # No script: it failed, or the checkout has no render step and the call

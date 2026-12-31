@@ -122,6 +122,9 @@ func TestRelayImageUpdateDrainsARelayOnAnOlderImage(t *testing.T) {
 	r.write(r.status, relayImageUpdateWorking)
 	out := r.pass("sha256:new")
 	control := r.read(r.control)
+	if strings.Contains(control, "update_restart") {
+		t.Fatalf("a pending drain is not an update stop: %s", control)
+	}
 	for _, want := range []string{
 		`"schema":"hive.relay.control/v1"`, `"directive":"drain"`, `"pid":95`,
 		`"started_at":"2026-12-23T17:59:42.784Z"`, `"requested_by":"launcher-auto-update"`,
@@ -157,6 +160,9 @@ func TestRelayImageUpdateRestartsADrainedIdleRelay(t *testing.T) {
 	}
 	if !relayImageUpdatePathExists(r.marker) {
 		t.Errorf("restart marker for a drained idle relay on an older image: missing")
+	}
+	if control := r.read(r.control); !strings.Contains(control, `"update_restart":true`) {
+		t.Errorf("the relay cannot identify the update stop: %s", control)
 	}
 	if !strings.Contains(out, "stopping the container to restart on the new image") {
 		t.Errorf("output when the container is stopped: got %q", out)
@@ -243,7 +249,7 @@ func runRelayImageUpdateRestart(t *testing.T, withMarker bool) string {
 	if strings.Contains(block, "{{") {
 		t.Fatalf("unhandled just interpolation in the auto-update restart block: %s", block)
 	}
-	fake := "#!/usr/bin/env bash\necho \"just $* skip=${HIVE_SKIP_VERSION_CHECK:-}\"\n"
+	fake := "#!/usr/bin/env bash\necho \"just $* skip=${HIVE_SKIP_VERSION_CHECK:-} update=${HIVE_RELAY_IMAGE_UPDATE_RESTART:-}\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "just"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +273,7 @@ func runRelayImageUpdateRestart(t *testing.T, withMarker bool) string {
 func TestContributeHiveRestartsAfterAnImageUpdate(t *testing.T) {
 	out := runRelayImageUpdateRestart(t, true)
 	cleanup := strings.Index(out, "cleanup\n")
-	relaunch := strings.Index(out, "just --justfile Justfile contribute-hive claude docker skip=true")
+	relaunch := strings.Index(out, "just --justfile Justfile contribute-hive claude docker skip=true update=1")
 	if cleanup < 0 || relaunch < 0 || cleanup > relaunch {
 		t.Errorf("restart after an image update: got %q, want the cleanup and then the launcher started again with the version check skipped", out)
 	}

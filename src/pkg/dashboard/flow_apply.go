@@ -114,6 +114,10 @@ func (s *Server) handleFlowBalanceApply(w http.ResponseWriter, r *http.Request) 
 		if mode.Cadences == nil {
 			mode.Cadences = map[string]config.Cadence{}
 		}
+		// What the click replaced, stamped on the recorded change so undo puts
+		// it back (hivecommons/hive#28750): the plan's own From is what it saw
+		// when it was built, not what the apply moved.
+		c.From = string(mode.Cadences[c.Agent])
 		mode.Cadences[c.Agent] = config.Cadence(c.To)
 		gov.ClaimCadenceOwnership(c.Mode, c.Agent)
 		gov.Modes[c.Mode] = mode
@@ -128,6 +132,13 @@ func (s *Server) handleFlowBalanceApply(w http.ResponseWriter, r *http.Request) 
 	}
 
 	now := time.Now().UTC()
+	// The hourly record (hivecommons/hive#28750): the hive moved these, the
+	// owner applied its plan. A change that moved nothing records nothing.
+	for _, c := range applied {
+		if c.From != c.To {
+			s.flowHistory().NoteChange(autobalance.FlowChange{What: c.Agent, From: c.From, To: c.To, By: autobalance.FlowChangeByHive}, now)
+		}
+	}
 	if cur != nil {
 		s.flowBalance.clearCurrent(now, cur.Fingerprint)
 	} else {
@@ -217,6 +228,14 @@ func (s *Server) handleFlowBalanceUndo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now().UTC()
+	// The hourly record (hivecommons/hive#28750): an undo is a change too,
+	// the owner's, putting each value back where the plan found it.
+	for _, c := range entry.Changes {
+		if c.To == c.From {
+			continue
+		}
+		s.flowHistory().NoteChange(autobalance.FlowChange{What: c.Agent, From: c.To, To: c.From, By: autobalance.FlowChangeByOwner}, now)
+	}
 	s.flow.changes.MarkUndone(id, requestUser(r), now)
 	s.auditFromRequest(r, "flow_balance_undo", auditDetail(
 		"change", entry.ID,
