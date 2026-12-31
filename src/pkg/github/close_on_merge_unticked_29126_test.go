@@ -254,7 +254,7 @@ func TestSyncIssueStageLabels_MergedFullFixPRLeavesIssueWithUntickedBoxes(t *tes
 	if closed || commentCount != 0 {
 		t.Fatalf("unticked: closed=%v comments=%d, want false and 0", closed, commentCount)
 	}
-	if rec, ok := store.Get(key); !ok || rec.Stage != stagelabels.Actionable || rec.LastRegression != "" {
+	if rec, ok := store.Get(key); !ok || rec.Stage != stagelabels.Actionable || rec.Regressed() {
 		t.Fatalf("unticked: store record = %+v (ok=%v), want 010-actionable with no regression", rec, ok)
 	}
 
