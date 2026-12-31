@@ -34,9 +34,9 @@ func marketplaceTestHub(t *testing.T, fetch marketplaceTreeFetcher) *HubServer {
 	old := hubMarketplaceDir
 	hubMarketplaceDir = filepath.Join(t.TempDir(), "marketplace")
 	t.Cleanup(func() { hubMarketplaceDir = old })
-	oldPause := marketplaceRepoPause
-	marketplaceRepoPause = 0
-	t.Cleanup(func() { marketplaceRepoPause = oldPause })
+	oldPause := marketplaceRepoPause.Load()
+	marketplaceRepoPause.Store(0)
+	t.Cleanup(func() { marketplaceRepoPause.Store(oldPause) })
 	t.Setenv(hubMarketplaceDisableEnv, "")
 	t.Setenv(hubMarketplaceExtraReposEnv, "")
 
@@ -612,11 +612,23 @@ func TestMarketplaceRefreshRoutesAndStatus(t *testing.T) {
 	if rec = mktDo(s, admin("/api/marketplace/refresh")); rec.Code != 202 {
 		t.Fatalf("full: %d %s", rec.Code, rec.Body.String())
 	}
-	testutil.Eventually(t, 5*time.Second, func() bool {
-		rf.mu.Lock()
-		defer rf.mu.Unlock()
-		return !rf.running && rf.last != nil && rf.last != previous && strings.HasPrefix(rf.last.Trigger, "on-demand:")
-	}, "background refresh did not finish")
+	// A full refresh walks the whole embedded corpus with disk writes per
+	// repo; a loaded CI runner can exceed a few seconds (waitRefresh below
+	// already allows 30s for the same crawl).
+	waitFull := func() {
+		t.Helper()
+		testutil.Eventually(t, 30*time.Second, func() bool {
+			rf.mu.Lock()
+			defer rf.mu.Unlock()
+			return !rf.running && rf.last != nil && rf.last != previous && strings.HasPrefix(rf.last.Trigger, "on-demand:")
+		}, "background refresh did not finish")
+	}
+	// Even a later fatal must not tear the fixture down (restoring
+	// marketplaceRepoPause and hubMarketplaceDir) while the accepted full
+	// run is still crawling; waitRefresh below guards its calls the same
+	// way.
+	t.Cleanup(waitFull)
+	waitFull()
 
 	rec = mktDo(s, httptest.NewRequest(http.MethodGet, "/api/marketplace/status", nil))
 	if rec.Code != 200 {

@@ -11,6 +11,32 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.497.0)
+
+### Added
+
+- The hive now keeps a 35-day record of how work flows, split by repository, workflow, end user and author, so the Flow panel can be filtered by them later. Nothing on the screen changes yet, and earlier days cannot be filled in ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+- Scheduled producers can favour the repositories with room, so one full repository no longer slows issue production in all the others. Turn it on with `governor.producer_repo_weighting.enabled` (off by default); `GET /api/producers/repo-weights` shows each repository's weight, the figures behind it and why, also while it is off ([#28991](https://github.com/hivecommons/hive/issues/28991)).
+
+### Changed
+
+- Settings > Extensions now hydrates from a small relay-peer list instead of the full contributor fleet snapshot, so opening the tab no longer downloads megabytes of work rows and policy to show a short list of connected contributors (#28841).
+
+### Fixed
+
+- Flow panel: "up 12 in the last hour" under Open says which two counts it compares and where they are from, and is left out while a scan of the repositories is not complete. What came in and left is drawn by the same clock hours as the stages, and Open keeps its plain line until there is enough history ([#28887](https://github.com/hivecommons/hive/issues/28887)).
+
+## 2026-12-31 (v6.496.0)
+
+### Added
+
+- The Flow panel shows whether the queue grows or shrinks: how many more or fewer items are open than an hour ago, what came in against what left per hour, and, under Details, how many rows stood at each stage over the last 24 hours. The card reserves a little more room for the chart (20rem on desktop, 27rem on a phone), and the hive records this from the upgrade on, so the lines fill in over the first day ([#28887](https://github.com/hivecommons/hive/issues/28887)).
+
+### Fixed
+
+- `src/scripts/check-docs-citations.py --fix` now re-places a bare-name citation whose symbol the cited Go file only calls: the unique call site, or when several lines call it, the only one within ten lines of the cited range. Call-site citations no longer stay permanently red on the v7 forward-merge when the pinned external Crux drifts from v6's in-tree copy by the port lag, because the sync build's re-anchor step can now place them on every rebuild (#28430).
+- What #28828's release of the adjudicator's exit from the review swarm left behind: the enforcing review gate no longer counts the adjudicator as a configured reviewer when `review.reviewer_agents` is unset, so it no longer turns the review swarm on with no reviewer to dispatch, and the relay keeps the reviewer adjudication marker unquoted in the adjudicator's own review bodies, so the stall fallback's needs-human lift still fires on a pull request it repaired ([#28781](https://github.com/hivecommons/hive/issues/28781)).
+
 ## 2026-12-31 (v6.495.0)
 
 ### Added

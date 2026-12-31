@@ -32,7 +32,7 @@ function load() {
     window: { open: url => calls.push(['open', url]) },
   };
   vm.createContext(ctx);
-  vm.runInContext(consts + '\n' + ['stageTrackerPlanSentence', 'stageTrackerDelegatePlanView', 'stageTrackerPlanChoicesHtml', 'stageTrackerOwnerStepButtonHtml', 'stageTrackerDelegatePlanHtml', 'stageTrackerRunOwnerStep'].map(fn).join('\n'), ctx);
+  vm.runInContext(consts + '\n' + ['stageTrackerPlanSentence', 'stageTrackerPlanWithAdjudicator', 'stageTrackerDelegatePlanView', 'stageTrackerPlanChoicesHtml', 'stageTrackerOwnerStepButtonHtml', 'stageTrackerDelegatePlanHtml', 'stageTrackerRunOwnerStep'].map(fn).join('\n'), ctx);
   return ctx;
 }
 
@@ -49,6 +49,18 @@ test('a step the hive takes keeps its own button', () => {
   const app = load();
   const html = app.stageTrackerDelegatePlanHtml(app.stageTrackerDelegatePlanView([{ ref: 'acme/api#8', summary: 'Close #8 as superseded by #41.' }], ''));
   assert.ok(html.includes('Hive would') && html.includes('>Let hive do that</button>'));
+});
+
+// hivecommons/hive#28783: the adjudicator informs, it changes no choice.
+test('the preview shows what the adjudicator recorded as one line, and is the same without it', () => {
+  const app = load();
+  const plan = { ref: 'acme/api#8', summary: 'Close #8 as superseded by #41.', why: 'It is covered.' };
+  const draw = item => app.stageTrackerDelegatePlanHtml(app.stageTrackerDelegatePlanView([app.stageTrackerPlanWithAdjudicator(plan, item)], ''));
+  const line = '<p class="ham-plan-why">The adjudicator would recommend: hold it. &lt;Wait.</p>';
+  const said = draw({ adjudicator_says: 'The adjudicator would recommend: hold it. <Wait.' });
+  assert.ok(said.includes(line));
+  assert.equal(said.replace(line, ''), draw({}));
+  assert.equal(app.stageTrackerPlanWithAdjudicator(null, { adjudicator_says: 'x' }), null);
 });
 
 // hivecommons/hive#27810, with #27251 as the fixture: something only a

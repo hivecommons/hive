@@ -923,6 +923,11 @@ type WSMessage struct {
 	Forge    string `json:"forge,omitempty"`
 	Host     string `json:"host,omitempty"`
 	ForgeURL string `json:"forge_url,omitempty"`
+	// FixRepo and FixForge mirror WSTaskAssign on task_assign frames whose
+	// fix belongs in a different managed repository than the issue
+	// (hivecommons/hive#28829). Additive and omitted on ordinary tasks.
+	FixRepo  string `json:"fix_repo,omitempty"`
+	FixForge string `json:"fix_forge,omitempty"`
 	// ForgeLogin is the forge user the task credential acts as, when it is
 	// not the contributor's GitHub login: the integration contributor_login
 	// on a Forgejo task. The relay attributes a PR to the task only when that
@@ -1344,6 +1349,13 @@ type WSTaskAssign struct {
 	Forge      string `json:"forge,omitempty"`
 	Host       string `json:"host,omitempty"`
 	ForgeURL   string `json:"forge_url,omitempty"`
+	// FixRepo and FixForge name the MANAGED repository the task's fix
+	// belongs to when it is not the repository the issue is in
+	// (hivecommons/hive#28829): the credential is scoped to FixRepo, on
+	// FixForge, while Repo/Number keep naming the issue itself. Additive and
+	// omitted on every ordinary task.
+	FixRepo  string `json:"fix_repo,omitempty"`
+	FixForge string `json:"fix_forge,omitempty"`
 	// Labels are the assigned issue's labels as of dispatch. The wrong-base
 	// verdict resolver reads them to refuse re-routing a task onto a frozen
 	// release line it is not exempt for (hivecommons/hive#26399); the
@@ -2092,6 +2104,14 @@ type ContributeWSHub struct {
 	// See contribute_admission_log.go.
 	admissionSkipLogged map[string]string
 	admissionSkipMu     sync.Mutex
+	// fixRepoNoted is the set of item keys a fix-repository withholding note
+	// has been posted for, so the one-shot issue note (contribute_select.go's
+	// fix-repository block, #28829) is delivered once per item rather than on
+	// every selection pass — keyed on the item alone, never on the reason,
+	// which embeds issue-body text (review on hivecommons/hive#28886). Its
+	// own mutex for the same reason as admissionSkipMu.
+	fixRepoNoted   map[string]struct{}
+	fixRepoNotedMu sync.Mutex
 	// taskGen is the monotonically increasing source of assignment GENERATION tokens
 	// (kubestellar/hive#2568, the Gate). nextTaskGen() hands out a fresh value for
 	// every assignment and every release, so a generation is never reused across the
@@ -2982,18 +3002,25 @@ func (h *ContributeWSHub) verifyReportedPR(assignedRepo, prURL, contributorUsern
 // a same-named GitHub repository must never verify a Forgejo task. A
 // non-GitHub task's PR stays unverified, which withholds the PR-gated
 // rewards, the claim and the PR-issue link (hivecommons/hive#20413).
+//
+// #28829: the PR a fix-repository task opens lives in the repository the
+// fix belongs to, so it is verified against THAT repository (and the fix
+// target's forge), not the issue's — without this every delivered fix-repo
+// PR would fail verification, book a short cooldown and hand the issue to a
+// second worker that repeats the fix (review on hivecommons/hive#28886).
 func (h *ContributeWSHub) verifyReportedPRForTask(task *WSTaskAssign, prURL, contributorUsername string) ghpkg.PRVerification {
 	if task == nil {
 		return ghpkg.PRVerification{Reason: "no task"}
 	}
-	if forge := strings.TrimSpace(task.Forge); forge != "" && forge != config.ForgeGitHub {
+	targetRepo, targetForge := task.taskCredentialTarget()
+	if forge := strings.TrimSpace(targetForge); forge != "" && forge != config.ForgeGitHub {
 		if prURL != "" {
 			h.logger.Info("[contribute-ws] reported PR not verified: task is not on GitHub",
-				"repo", task.Repo, "forge", forge, "pr_url", prURL, "username", contributorUsername)
+				"repo", targetRepo, "forge", forge, "pr_url", prURL, "username", contributorUsername)
 		}
 		return ghpkg.PRVerification{Reason: "task forge " + forge + " has no PR verification; completion is treated as no-PR"}
 	}
-	return h.verifyReportedPRDetail(task.Repo, prURL, contributorUsername)
+	return h.verifyReportedPRDetail(targetRepo, prURL, contributorUsername)
 }
 
 // verifyReportedPRDetail is verifyReportedPR's full result. Callers that need
@@ -6233,6 +6260,18 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 					return
 				}
 				resumeHost, resumeForgeURL = host, forgeURL
+				// #28829: the forge identity the relay engages (host, forge
+				// URL, forge login) describes the repository the resumed
+				// session's credential is scoped to — the fix repository when
+				// the lease carries one, which may live on another instance
+				// than the issue's. resolveTaskFixRepo refuses a fix target on
+				// a different forge than the issue's, so the forge kind the
+				// admission above checked is unchanged.
+				if strings.TrimSpace(lease.fixRepo) != "" {
+					if _, fixHost, fixURL, fixEligible := contributorRepoIdentity(cfg, lease.fixRepo); fixEligible {
+						resumeHost, resumeForgeURL = fixHost, fixURL
+					}
+				}
 				// The admission check may perform network I/O; the original lease
 				// must still exist before its task can be adopted.
 				if h.lookupLease(identity, lease.taskID, lease.repo, lease.number, lease.gen, time.Now()) == nil {
@@ -6242,6 +6281,10 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 					return
 				}
 			}
+			// The forge login is resolved from the credential target
+			// repository (#28829): the fix repository when the lease carries
+			// one, the issue's own otherwise.
+			loginRepo, _ := lease.leaseCredentialTarget()
 			// Adopt the task from the AUTHORITATIVE lease record, not the client
 			// fields: repo/number/tier are the server's, and the task keeps its
 			// ORIGINAL generation so it stays fenced against any older-generation
@@ -6263,16 +6306,22 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			// "#0"; SourceType is not in the lease and a client-declared value is
 			// not adopted here, exactly as repo and number are not.
 			rebuilt := &WSTaskAssign{
-				TaskID:   lease.taskID,
-				Kind:     msg.Kind,
-				Stage:    lease.stage,
-				Repo:     lease.repo,
-				Forge:    lease.forge,
+				TaskID: lease.taskID,
+				Kind:   msg.Kind,
+				Stage:  lease.stage,
+				Repo:   lease.repo,
+				Forge:  lease.forge,
+				// #28829: a resumed fix-repository task keeps its credential
+				// target, so the refresh cycle re-mints for the repository the
+				// fix belongs to.
+				FixRepo:  lease.fixRepo,
+				FixForge: lease.fixForge,
 				Host:     resumeHost,
 				ForgeURL: resumeForgeURL,
 				// The relay credits a Forgejo PR to the task only when this user
-				// opened it; rebuild it per contributor, as task_assign does.
-				ForgeLogin: forgejoContributorLogin(h, lease.forge, lease.repo, s.contributor.profile.GitHubUsername),
+				// opened it; rebuild it per contributor, as task_assign does —
+				// resolved from the credential target repository (#28829).
+				ForgeLogin: forgejoContributorLogin(h, lease.forge, loginRepo, s.contributor.profile.GitHubUsername),
 				Number:     lease.number,
 				Key:        lease.key,
 				Title:      msg.Title,

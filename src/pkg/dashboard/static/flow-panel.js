@@ -5,8 +5,10 @@
 // Served on its own and loaded by static-src/js/throughput.js when the section
 // first comes into view. It draws `flow` of GET /api/stage-tracker, the hive's
 // own reading of whichever forge the work is on, and counts nothing itself.
-// The markup is built once and a refresh only changes texts, so it cannot move
-// the page, take the focus or undo what somebody types.
+// Details also carries the adjudicator's track record, read from its own
+// endpoint (#28825). The markup is built once and a refresh only changes
+// texts, so it cannot move the page, take the focus or undo what somebody
+// types.
 (function (root) {
   'use strict';
 
@@ -28,9 +30,62 @@
   var GROWS = 'var(--status-attention)', SHRINKS = 'var(--status-info)';
   var NO_HISTORY = 'Not enough history yet';
 
+  // The card narrowed (hivecommons/hive#28911). Repo is the section's own
+  // choice; the hive keeps all four for the account and does the counting.
+  var FILTER_API = '/api/stage-tracker/flow', FILTER_EVERY_MS = 10000;
+  var FILTERS = ['repo', 'workflow', 'for', 'author'];
+  var FILTER_WORDS = { 'end-user': 'end users', internal: 'internal work', hive: 'written by the hive', contributor: 'written by contributors' };
+  // The adjudicator's half of Details (#28825): the track record of
+  // GET /api/adjudicator/track-record, the endpoint #28817 added. The panel
+  // counts nothing itself and decides nothing: it never turns shadow mode
+  // off, and picking items stays a person's click (#28793). The window it
+  // asks for, how often it asks again while the card is on the page, and the
+  // least decided cases before a share is said out loud — the same 20 the
+  // self-tuning rules hold themselves to (#28793).
+  var ADJ_API = '/api/adjudicator/track-record';
+  var ADJ_DAYS = 14, ADJ_REFRESH_MS = 60000, ADJ_MIN_DECIDED = 20;
+  var ADJ_HEADERS = ['Made', 'Accepted', 'Overridden', 'Agreement', 'Refused by the fact check', 'Minutes to recommend'];
+  // Why the fact check refused an approval, in the panel's words. The keys are
+  // the facts pkg/adjudication names; one it does not know yet shows as its
+  // own token, never as nothing.
+  var ADJ_FACTS = {
+    revision_unread: 'the version could not be read',
+    item_closed: 'it was already closed',
+    revision_moved: 'it changed after the adjudicator read it',
+    checks_unread: 'the checks could not be read',
+    no_checks: 'no check had reported',
+    check_failed: 'a check failed',
+    check_cancelled: 'a check was cancelled',
+    check_running: 'a check was still running',
+    required_checks_unread: 'the checks the target branch requires could not be read',
+    required_check_not_reported: 'a check the target branch requires had not reported',
+    review_unfinished: 'the review had not finished',
+    review_blocks: 'the review did not approve',
+    review_defect: 'the review named a defect',
+    person_requested_changes: 'a person had asked for changes',
+    commits_unread: 'the commits could not be read',
+    ai_credit_in_commit: 'a commit credits an AI tool',
+    changed_files_unread: 'the changed files could not be read',
+    protected_path: 'a file only a person approves',
+    adopters_change: 'the list of adopters',
+    person_merges: 'a person must merge it',
+    security_alert: 'a security alert was open',
+    red_team_item: 'a red-team item',
+    author_not_trusted: 'the author is not trusted',
+    level_too_low: 'the ACMM level is too low',
+    merging_switched_off: 'merging was switched off'
+  };
+  // The freeze switch's three states, as the panel words them (#28821).
+  var ADJ_TUNING = {
+    off: 'Self-tuning is frozen: nothing changes by itself.',
+    observe: 'Self-tuning is in observe: it logs what it would change and changes nothing.',
+    on: 'Self-tuning is on: it moves one step at a time, and every change is listed below.'
+  };
+
   function known(v) { return typeof v === 'number' && isFinite(v); }
   function num(v) { return known(v) ? String(v) : UNKNOWN; }
-  function list(v) { return Array.isArray(v) ? v.map(Number).filter(isFinite) : []; }
+  // An hour that is not known has no point in a line, and is not 0.
+  function list(v) { return Array.isArray(v) ? v.filter(function (x) { return x != null; }).map(Number).filter(isFinite) : []; }
   function when(iso) {
     var at = new Date(iso);
     return isNaN(at) ? UNKNOWN : at.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -83,6 +138,125 @@
   // too much, under, over or the limit goes through here.
   function sourceOf(source, at) { return source ? source + (at ? ' Read ' + when(at) + '.' : '') : ''; }
 
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  // Pure: minutes as the panel words them: "28 m", "2 h", "3 d". "" with
+  // none or 0.
+  function adjMinutes(m) {
+    var minutes = Math.floor(Number(m));
+    if (!isFinite(minutes) || minutes <= 0) return '';
+    if (minutes < 60) return minutes + ' m';
+    var hours = Math.floor(minutes / 60);
+    if (hours < 48) return hours + ' h';
+    return Math.floor(hours / 24) + ' d';
+  }
+
+  // Pure: a wait the server sends as seconds, in words: "12 minutes", "3
+  // hours", "2 days", "less than a minute".
+  function adjWait(s) {
+    var minutes = Math.floor(Number(s) / 60);
+    if (!isFinite(minutes) || minutes < 1) return 'less than a minute';
+    if (minutes < 60) return minutes + (minutes === 1 ? ' minute' : ' minutes');
+    var hours = Math.floor(minutes / 60);
+    if (hours < 48) return hours + (hours === 1 ? ' hour' : ' hours');
+    return Math.floor(hours / 24) + ' days';
+  }
+
+  // Pure: how often people agreed, or "not enough yet" below ADJ_MIN_DECIDED
+  // decided cases — a share of a handful says nothing (#28825).
+  function adjAgreement(t) {
+    var decided = (t.accepted || 0) + (t.overridden || 0);
+    if (decided < ADJ_MIN_DECIDED) return 'not enough yet';
+    return Math.round((t.accepted || 0) / decided * 100) + '%';
+  }
+
+  // Pure: the refusals behind one tally: "2 (a check failed 2)".
+  function adjRefused(t) {
+    var n = t.refused || 0;
+    if (!n) return '0';
+    var why = Object.keys(t.refused_facts || {}).sort().map(function (f) { return (ADJ_FACTS[f] || f) + ' ' + t.refused_facts[f]; });
+    return n + (why.length ? ' (' + why.join(', ') + ')' : '');
+  }
+
+  // Pure: a kind's name: its type and the sentence that asked.
+  function adjKindName(k) {
+    var type = k && k.type ? String(k.type) : UNKNOWN;
+    return k && k.ask ? type + ' \u2014 ' + k.ask : type;
+  }
+
+  // Pure: one tally as a row of the adjudicator's tables.
+  function adjRow(label, t) {
+    t = t || {};
+    return { label: label, cells: [num(t.made), num(t.accepted), num(t.overridden), adjAgreement(t), adjRefused(t), adjMinutes(t.median_wait_minutes) || UNKNOWN] };
+  }
+
+  // Pure: every text of the adjudicator's half for one track-record answer.
+  // null is still reading; {unreadable: true} is an answer that could not be
+  // read. The change log and the freeze switch ride on the same answer: the
+  // endpoint does not carry them yet, and the panel shows them the moment it
+  // does (#28821), nothing before.
+  function adjView(a) {
+    var v = { say: '', shadow: '', lane: '', kinds: [], days: [], tuning: '', changes: [] };
+    if (a == null) { v.say = 'Reading how the adjudicator does\u2026'; return v; }
+    if (a.unreadable) { v.say = 'The adjudicator\u2019s track record could not be read; the hive\u2019s log says why.'; return v; }
+    var total = a.total || {}, decided = (total.accepted || 0) + (total.overridden || 0);
+    v.shadow = a.shadow_mode === false
+      ? 'Shadow mode is off: a recommendation reads as the adjudicator\u2019s own. A person still decides.'
+      : 'Shadow mode is on: the adjudicator recommends, nothing acts on it, and a person decides.';
+    v.say = !(total.made > 0)
+      ? 'The adjudicator has no recommendations in the last ' + ADJ_DAYS + ' days yet.'
+      : decided < ADJ_MIN_DECIDED
+        ? 'Not enough decided recommendations yet: ' + decided + ' of the ' + ADJ_MIN_DECIDED + ' that say how often people agree.'
+        : 'People accepted ' + total.accepted + ' of ' + decided + ' decided recommendations: ' + Math.round((total.accepted || 0) / decided * 100) + '%.';
+    var lane = a.lane || {}, waiting = lane.waiting || 0;
+    v.lane = waiting < 1 ? 'No item waits for a recommendation now.'
+      : waiting + (waiting === 1 ? ' item waits' : ' items wait') + ' for a recommendation now'
+        + (lane.oldest_wait_s > 0 ? '; the oldest has waited ' + adjWait(lane.oldest_wait_s) : '') + '.'
+        + (lane.target_wait_s ? ' The target is ' + adjWait(lane.target_wait_s) + '.' : '');
+    v.kinds = (a.kinds || []).map(function (k) { return adjRow(adjKindName(k), k); });
+    v.days = (a.days || []).map(function (d) { return adjRow(d && d.day, d); });
+    v.tuning = ADJ_TUNING[a.self_tuning] || '';
+    v.changes = (a.changes || []).map(function (c) {
+      c = c || {};
+      var why = c.why || c.evidence || '', at = new Date(c.at);
+      return { words: (c.what || 'a threshold') + ': from ' + (c.from || UNKNOWN) + ' to ' + (c.to || UNKNOWN)
+        + (why ? ', because ' + why : '') + (isNaN(at) ? '.' : '. ' + when(c.at) + '.') };
+    });
+    return v;
+  }
+
+  // Pure: the adjudicator's half as HTML. Everything the endpoint said is
+  // escaped, and there is no box and no button in it: the panel never turns
+  // shadow mode off and never selects items (#28825).
+  function adjTable(title, first, rows) {
+    var out = '<div class="flow-adj-caption">' + esc(title) + '</div><table class="flow-adj-table"><thead><tr><th scope="col">' + esc(first) + '</th>';
+    ADJ_HEADERS.forEach(function (h) { out += '<th scope="col">' + esc(h) + '</th>'; });
+    out += '</tr></thead><tbody>';
+    rows.forEach(function (r) {
+      out += '<tr><th scope="row">' + esc(r.label) + '</th>';
+      r.cells.forEach(function (c) { out += '<td>' + esc(c) + '</td>'; });
+      out += '</tr>';
+    });
+    return out + '</tbody></table>';
+  }
+
+  function adjHtml(v) {
+    var parts = [];
+    if (v.say) parts.push('<p>' + esc(v.say) + '</p>');
+    if (v.shadow) parts.push('<p>' + esc(v.shadow) + '</p>');
+    if (v.lane) parts.push('<p>' + esc(v.lane) + '</p>');
+    if (v.kinds.length) parts.push(adjTable('By kind of item, last ' + ADJ_DAYS + ' days', 'Kind', v.kinds));
+    if (v.days.length) parts.push(adjTable('By day', 'Day', v.days));
+    if (v.tuning) parts.push('<p>' + esc(v.tuning) + '</p>');
+    if (v.changes.length) {
+      parts.push('<div class="flow-adj-caption">Changes the adjudicator made to itself</div>');
+      v.changes.forEach(function (c) { parts.push('<p class="flow-adj-change">' + esc(c.words) + '</p>'); });
+    }
+    return parts.join('');
+  }
+
   // Pure: every text of the panel for one stage-tracker answer. An answer
   // without the numbers gives dashes, never zeros.
   function view(d) {
@@ -128,6 +302,47 @@
     };
   }
 
+  // Pure: what the card is narrowed to, in words; '' for all of it.
+  function filterWords(f) {
+    return FILTERS.map(function (n) {
+      var v = (f || {})[n];
+      return !v ? '' : n === 'repo' ? v.split('/').pop() : FILTER_WORDS[v] || v;
+    }).filter(Boolean).join(', ');
+  }
+
+  // Pure: the card's texts for a filter. What the hive does not know for it is
+  // a dash and is said. The numbers without the filter never stand in: `whole`
+  // gives only what no filter narrows, Your turn, the targets and the switch.
+  function filtered(whole, answer, filter, failed) {
+    var v = view(whole), a = (answer && answer.view) || null, words = filterWords(filter), s = (a && a.series) || {}, at = a && answer.generated_at;
+    var short = a && (a.produced == null || a.merged == null || (a.queue || {}).change == null);
+    var history = !a ? '' : NO_HISTORY + ' for ' + words + '. ' + (a.began ? 'The record that tells these apart began ' + when(a.began) + '.' : 'The record that tells these apart has not begun.');
+    var of = ' for ' + words + ', from the hive\u2019s record of ';
+    v.produced = num(a && a.produced) + ' per hour';
+    v.open = num(a && a.open) + ' items';
+    v.working = num(a && a.working) + ' in work';
+    v.merged = num(a && a.merged) + ' per hour';
+    v.mergedOutside = false;
+    v.mergedSource = !a ? '' : known(a.merged) ? sourceOf(a.merged + ' merged in the last hour' + of + 'merges.', at) : history;
+    v.net = a ? netWords((a.queue || {}).change) : '';
+    v.netSource = v.net ? sourceOf('Open items' + of + 'what came onto the board and left it in the last hour.', at) : '';
+    v.queue = a ? a.queue : null;
+    v.say = a ? a.say.line : failed ? 'The numbers for ' + words + ' could not be read. The next refresh tries again.' : 'Reading the numbers for ' + words + '…';
+    v.source = a ? sourceOf(a.say.source, at) : '';
+    v.notMoving = [];
+    v.details = !a ? [] : [
+      'How we know: ' + v.source,
+      known(a.produced) ? 'Opened in the last hour: ' + a.produced + '.' : '',
+      v.netSource ? v.netSource : '',
+      v.mergedSource,
+      a.untold ? a.untold + ' more opened or merged in the last hour cannot be told apart, so they are in none of these numbers.' : '',
+      short ? history : '',
+    ].filter(function (line, i, all) { return line && all.indexOf(line) === i; });
+    v.short = !!a;
+    v.lines = { produced: list(s.produced), working: list(s.working), open: list(s.open), merged: list(s.merged) };
+    return v;
+  }
+
   // Pure: the form's texts as targets, or what is wrong with them.
   function targetsOf(values) {
     var out = {};
@@ -150,7 +365,9 @@
     return known(change) ? sourceOf('Open items: ' + open + ' now, ' + (open - change) + ' an hour ago, from the hive\u2019s own readings of the board, one every 15 minutes.', at) : '';
   }
   function r1(v) { return Math.round(v * 10) / 10; }
-  function esc(s) { return String(s).replace(/[&<>"]/g, function (ch) { return '&#' + ch.charCodeAt(0) + ';'; }); }
+  // esc is the one shared helper near the top of this closure: it escapes
+  // quotes too, so every text the panel draws — the bands and the adjudicator
+  // half alike — goes out through the same named entities.
 
   // Pure: the stretches of hours with a number, as [first, last]. A line never
   // crosses an hour nobody recorded.
@@ -319,10 +536,15 @@
   }
   function choice(value, label, tip) { return '<label title="' + tip + '"><input type="radio" name="flow-mode" value="' + value + '"> ' + label + '</label>'; }
   function field(name, label) { return '<label>' + label + ' <input type="number" min="0" max="' + TARGET_MAX + '" step="1" inputmode="numeric" name="' + name + '"></label>'; }
+  function filterBox(name, label, tip) { return '<label title="' + tip + '" data-flow-filter-box="' + name + '" hidden>' + label + ' <select data-flow-filter="' + name + '"></select></label>'; }
   function markup() {
     return '<div class="flow-head"><h3 class="flow-title">Flow</h3><fieldset class="flow-switch" aria-label="What the panel does">'
       + choice('off', 'Off', 'Show how things are and suggest nothing') + choice('advise', 'Advise', 'Suggest what to change. Nothing changes by itself')
-      + '</fieldset></div><div class="flow-numbers">'
+      + '</fieldset></div><div class="flow-filters" role="group" aria-label="Show only">'
+      + filterBox('repo', 'Repo', 'Also narrows the rest of Throughput') + filterBox('workflow', 'Workflow', 'The workflow the repository uses')
+      + filterBox('for', 'For', 'End users: opened by a person Customers tags end-user, or a change that closes such an issue') + filterBox('author', 'Author', 'Hive: opened by the hive\u2019s own agents, also under a person\u2019s account')
+      + '<div class="flow-shown"><span role="status" data-flow-showing></span> <button type="button" class="hv-btn btn-secondary btn-sm" data-flow-all hidden>Show all</button></div>'
+      + '</div><div class="flow-numbers">'
       + number('Producing', 'produced', 'Issues opened in the last hour')
       // In the order work goes through the hive.
       + number('Open', 'open', 'Every open issue and change, also those on hold, blocked or waiting for a person')
@@ -341,7 +563,9 @@
       + field('in_work_max', 'In work, at most') + field('waiting_for_person_max', 'Waiting for a person, at most')
       + '<button type="submit" class="hv-btn btn-primary btn-sm">Save targets</button>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-flow-since title="Count the average merge rate from this moment on">Start the average now</button>'
-      + '</form><p class="flow-note" role="status" data-flow-note></p></details>';
+      + '</form><p class="flow-note" role="status" data-flow-note></p>'
+      // The adjudicator's track record (#28825): read-only, no control in it.
+      + '<div class="flow-adj"><div class="flow-adj-title">The adjudicator</div><div data-flow-adj-body></div></div></details>';
   }
 
   function setText(el, text) { if (el && el.textContent !== text) el.textContent = text; }
@@ -441,7 +665,7 @@
       t.el.remove();
       return false;
     });
-    setText(card.querySelector('[data-turn-title]'), 'Your turn (' + rows.length + ')');
+    setText(card.querySelector('[data-turn-title]'), 'Your turn (' + rows.length + ')' + (isFiltered(st.filter) ? ', all repos' : ''));
     if (!st.turnHeight) {
       // Set once, at the first answer that has rows: later ones scroll in here
       // and move nothing below.
@@ -492,6 +716,39 @@
     root.hamFilter('q', refs.join(' '));
   }
 
+  // The adjudicator's half is asked for on its own, at most once a minute
+  // while the card is on the page: the stage tracker's answers say nothing
+  // about it. An answer the hive could not read is shown as that; a request
+  // that never arrived leaves the last answer standing and tries again on the
+  // next refresh.
+  function adjRefresh(card) {
+    var st = card._flow;
+    if (!st || st.adjBusy) return Promise.resolve();
+    var now = Date.now();
+    if (st.adjAt && now - st.adjAt < ADJ_REFRESH_MS) return Promise.resolve();
+    st.adjAt = now;
+    st.adjBusy = true;
+    return fetch(ADJ_API + '?days=' + ADJ_DAYS).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (a) {
+        st.adj = r.ok ? a : { unreadable: true };
+      });
+    }).catch(function () { /* keep the last answer; the next refresh asks again */ })
+      .then(function () { st.adjBusy = false; adjDraw(card); });
+  }
+
+  // Draws the adjudicator's half, and only when the answer changed, so a
+  // refresh cannot move the page.
+  function adjDraw(card) {
+    var st = card._flow;
+    if (!st) return;
+    var el = card.querySelector('[data-flow-adj-body]');
+    if (!el) return;
+    var html = adjHtml(adjView(st.adj));
+    if (st.adjHtml === html) return;
+    st.adjHtml = html;
+    el.innerHTML = html;
+  }
+
   // Marks one stage in one hour and says it. The box has a fixed height, so
   // nothing moves.
   function showSpot(card, spot) {
@@ -508,6 +765,12 @@
   // Only drawn while Details is open: a closed one has no width.
   function drawBands(card) {
     var st = card._flow, box = card.querySelector('[data-flow-bands]'), q = st.queue;
+    if (!q && st.bandsKey) {
+      // Another filter was chosen and its numbers are not here yet.
+      st.bandsKey = '';
+      box.textContent = '';
+      card.querySelector('[data-flow-table]').textContent = '';
+    }
     if (!q || !card.querySelector('.flow-details').open) return;
     var width = Math.max(BANDS_MIN_W, Math.floor(box.clientWidth)), key = width + JSON.stringify([q.hours, q.stages]);
     if (st.bandsKey === key) return;
@@ -547,12 +810,23 @@
 
   function build(card) {
     card.innerHTML = markup();
-    card._flow = { turn: [], lines: {}, dirty: false, busy: false, said: '', owner: false, saved: null };
+    card._flow = { section: { repo: '', repos: [] }, filter: {}, drawn: {}, asks: 0, askedAt: 0, turn: [], lines: {}, dirty: false, busy: false, said: '', owner: false, saved: null };
     card.querySelector('[data-flow-details]').addEventListener('click', function (e) {
       var b = e.target.closest ? e.target.closest('[data-flow-notmoving]') : null;
       if (b) showInMonitor(card, b.getAttribute('data-flow-notmoving'));
     });
     listenBands(card);
+    card.querySelectorAll('[data-flow-filter]').forEach(function (el) {
+      el.addEventListener('change', function () {
+        var next = Object.assign({}, card._flow.filter);
+        next[el.getAttribute('data-flow-filter')] = el.value;
+        choose(card, next);
+      });
+    });
+    card.querySelector('[data-flow-all]').addEventListener('click', function () {
+      choose(card, {});
+      card.querySelector('[data-flow-filter="repo"]').focus({ preventScroll: true });
+    });
     var form = card.querySelector('form');
     form.addEventListener('input', function () { card._flow.dirty = true; });
     form.addEventListener('submit', function (e) {
@@ -584,10 +858,121 @@
     });
   }
 
-  // Draws one answer; null draws dashes. Called on every refresh.
-  function update(card, d) {
+  function isFiltered(f) { return FILTERS.some(function (n) { return !!f[n]; }); }
+
+  // The four choices. One that could choose nothing is not shown.
+  function drawFilters(card) {
+    var st = card._flow, f = st.filter, have = st.options || {}, words = filterWords(f), gone = (st.gone || []).map(function (g) { return g.split('/').pop(); }).join(', ');
+    var choices = {
+      repo: [['', 'All repos']].concat(st.section.repos.map(function (r) { return [r, r]; })),
+      workflow: [['', 'All workflows']].concat((have.workflows || []).map(function (w) { return [w, w]; })),
+      'for': [['', 'Everyone'], ['end-user', 'End users'], ['internal', 'Internal']],
+      author: [['', 'Everyone'], ['hive', 'Hive'], ['contributor', 'Contributors']],
+    };
+    var show = { repo: st.section.repos.length > 1, workflow: (have.workflows || []).length > 1, 'for': !!have.end_users, author: !!st.options };
+    FILTERS.forEach(function (n) {
+      var box = card.querySelector('[data-flow-filter-box="' + n + '"]'), el = box.querySelector('select'), key = JSON.stringify(choices[n]);
+      box.hidden = !show[n] && !f[n];
+      if (st.drawn[n] !== key && document.activeElement !== el) {
+        st.drawn[n] = key;
+        el.textContent = '';
+        choices[n].forEach(function (c) { var o = document.createElement('option'); o.value = c[0]; o.textContent = c[1]; el.appendChild(o); });
+      }
+      if (document.activeElement !== el || !st.asking) el.value = f[n] || '';
+    });
+    setText(card.querySelector('[data-flow-showing]'), (words ? 'Showing: ' + words : '') + (gone ? (words ? '. ' : '') + 'Not here any more: ' + gone : '') + (st.unsaved ? '. Not kept: ' + st.unsaved : ''));
+    card.querySelector('[data-flow-all]').hidden = !words;
+  }
+
+  // Asks the hive for the filter's numbers. An answer to an older choice is
+  // dropped. Somebody who may not save still sees what they chose.
+  function askFiltered(card, save) {
+    var st = card._flow, ask = ++st.asks, body = {}, query = '';
+    FILTERS.forEach(function (n) { body[n] = st.filter[n] || ''; query += (query ? '&' : '?') + n + '=' + encodeURIComponent(body[n]); });
+    st.asking = true;
+    st.askedAt = Date.now();
+    var get = function (why) { st.unsaved = why; return root.fetch(FILTER_API + query, { cache: 'no-store' }); };
+    // What somebody chose before the saved choice was read wins.
+    var first = !st.started && !save;
+    if (save) st.started = true;
+    (first ? root.fetch(FILTER_API, { cache: 'no-store' }) : !save ? get(st.unsaved) : root.fetch(FILTER_API, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(function (r) {
+      if (r.ok || r.status === 404 || r.status === 400) { st.unsaved = ''; return r; }
+      return get('the hive answered ' + r.status);
+    })).then(function (r) {
+      if (!r.ok) throw new Error('' + r.status);
+      return r.json();
+    }).then(function (answer) {
+      if (ask !== st.asks) return;
+      st.asking = false;
+      st.failed = false;
+      st.options = answer.options;
+      if (first) {
+        st.started = true;
+        st.gone = answer.gone;
+        if (answer.saved || !st.section.repo) {
+          st.filter = answer.filter || {};
+          st.answer = answer;
+          pickRepo(card);
+        } else {
+          // Chosen in this browser before the hive kept it.
+          st.filter = { repo: st.section.repo };
+          askFiltered(card, true);
+          return;
+        }
+      } else {
+        st.filter = answer.filter || {};
+        st.answer = answer;
+      }
+      redraw(card);
+    }).catch(function () {
+      if (ask !== st.asks) return;
+      st.asking = false;
+      st.failed = true;
+      if (!isFiltered(st.filter)) return;
+      st.answer = null;
+      redraw(card);
+    });
+  }
+
+  // The section's Repo choice and the card's are one.
+  function pickRepo(card) {
+    var st = card._flow, repo = st.filter.repo || '';
+    if (repo.toLowerCase() === (st.section.repo || '').toLowerCase()) return;
+    st.section.repo = repo;
+    if (st.section.pick) st.section.pick(repo);
+  }
+
+  function choose(card, filter) {
+    var st = card._flow;
+    st.filter = filter;
+    st.answer = null;
+    st.gone = null;
+    askFiltered(card, true);
+    pickRepo(card);
+    redraw(card);
+  }
+
+  function redraw(card) { update(card, card._flow.whole, null); }
+
+  // Draws one answer; null draws dashes. Called on every refresh, with the
+  // section's Repo choice: { repo, repos, pick }.
+  function update(card, d, section) {
     if (!card._flow) build(card);
-    var v = view(d), st = card._flow, form = card.querySelector('form');
+    var st = card._flow, form = card.querySelector('form'), refreshed = d && d !== st.whole;
+    if (d) st.whole = d; else d = st.whole;
+    if (section) {
+      var was = st.section.repo;
+      st.section = { repo: section.repo || '', repos: section.repos || [], pick: section.pick };
+      // Chosen in the section, not here.
+      if (st.started && was !== st.section.repo && st.section.repo.toLowerCase() !== (st.filter.repo || '').toLowerCase()) {
+        choose(card, Object.assign({}, st.filter, { repo: st.section.repo }));
+        return;
+      }
+    }
+    if (d && !st.started && !st.asking && Date.now() - st.askedAt > FILTER_EVERY_MS) askFiltered(card, false);
+    else if (refreshed && st.started && isFiltered(st.filter) && !st.asking && Date.now() - st.askedAt > FILTER_EVERY_MS) askFiltered(card, false);
+    drawFilters(card);
+    var v = isFiltered(st.filter) ? filtered(d, st.answer, st.filter, st.failed) : view(d);
     ['produced', 'working', 'open', 'net', 'merged', 'say'].forEach(function (n) { setText(card.querySelector('[data-flow="' + n + '"]'), v[n]); });
     var merged = card.querySelector('[data-flow="merged"]');
     merged.classList.toggle('is-outside', v.mergedOutside);
@@ -596,7 +981,7 @@
     card.querySelector('[data-flow="net"]').title = v.netSource;
     var gap = gapSvg(v.queue, LINE_W, LINE_H);
     Object.keys(v.lines).forEach(function (n) {
-      var series = v.lines[n], key = series.join();
+      var series = v.lines[n], short = v.short && series.length < 2, key = short ? NO_HISTORY : series.join();
       // The queue chart takes Open's line once two hours in a row are on
       // record. Until then it is the open count.
       if (n === 'open' && gap) {
@@ -606,10 +991,10 @@
       }
       if (st.lines[n] === key) return;
       st.lines[n] = key;
-      card.querySelector('[data-flow-line="' + n + '"]').innerHTML = series.length > 1 && root.renderSparkline
+      card.querySelector('[data-flow-line="' + n + '"]').innerHTML = short ? NO_HISTORY : series.length > 1 && root.renderSparkline
         ? root.renderSparkline(null, series, { width: LINE_W, height: LINE_H, min: 0, color: 'var(--text-muted)', dot: false, id: 'flow-panel:' + n, label: n + ', last 24 hours' }) : '';
     });
-    if (v.queue) st.queue = v.queue;
+    if (v.queue || isFiltered(st.filter)) st.queue = v.queue;
     drawBands(card);
     var details = card.querySelector('[data-flow-details]'), text = v.details.join('\n');
     if (st.details !== text) {
@@ -661,10 +1046,12 @@
       var mode = (st.enabled === undefined ? v.enabled : st.enabled) ? 'advise' : 'off';
       card.querySelectorAll('[name="flow-mode"]').forEach(function (el) { if (el.checked !== (el.value === mode)) el.checked = el.value === mode; });
     }
+    adjRefresh(card);
+    adjDraw(card);
     note(card);
   }
 
-  var api = { netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, notMoving: notMoving, targetsOf: targetsOf, update: update, markup: markup };
+  var api = { filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, notMoving: notMoving, targetsOf: targetsOf, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.HiveFlowPanel = api;
 })(typeof window !== 'undefined' ? window : this);
