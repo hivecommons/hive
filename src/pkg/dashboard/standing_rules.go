@@ -64,25 +64,8 @@ var standingRulesTeachingActions = map[string]bool{
 	operatorActionWontFix:         true,
 	operatorActionCloseRead:       true,
 	operatorActionAdopt:           true,
+	operatorActionAdoptNow:        true,
 	operatorActionAcceptTriage:    true,
-}
-
-// standingRulesItemApprovingActions decide the item itself (approve, merge,
-// close, adopt), against allow-ci, which answers only the question of
-// whether GitHub may start the held runs. The distinction is the issue's own
-// example: a rule may cover "allow the runs of a caller that changes this
-// workflow file", because the workflow change itself still asks a person
-// before it merges; a rule that approved the item would cover a protected
-// path, and never may.
-var standingRulesItemApprovingActions = map[string]bool{
-	operatorActionApprove:         true,
-	operatorActionMergeNow:        true,
-	operatorActionQueueMerge:      true,
-	operatorActionCloseIssue:      true,
-	operatorActionCloseSuperseded: true,
-	operatorActionWontFix:         true,
-	operatorActionCloseRead:       true,
-	operatorActionAdopt:           true,
 }
 
 // standingRulesFactsFunc reads one decided item's author, GitHub author
@@ -210,7 +193,7 @@ func (s *Server) noteStandingRuleDecision(repoFull string, number int, action, a
 	if outcome != operatorActionOutcomeApplied || !standingRulesTeachingActions[action] {
 		return
 	}
-	resolve := s.stageTrackerItemFor
+	resolve := s.standingRulesCachedRow
 	if standingRulesItemForFunc != nil {
 		resolve = func(repoFull string, number int) (StageTrackerItem, bool) {
 			return standingRulesItemForFunc(s, repoFull, number)
@@ -242,14 +225,17 @@ func (s *Server) noteStandingRuleDecision(repoFull string, number int, action, a
 			AuthorTrusted: authorTrusted,
 		},
 		Number: number, Action: action,
-		// The decide endpoints' own authorization (owner, or a signed-in
-		// GitHub user with write on the repository) is the trusted-person
-		// bar for a decision that teaches.
-		Actor: actor, ActorTrusted: true, At: now,
+		// Only the owner's own decisions teach: a repository writer may
+		// decide a row, but the pattern the owner is asked to accept must
+		// be the owner's. A writer's decision is kept as history and never
+		// counts as evidence.
+		Actor: actor, ActorTrusted: s.isOwnerLogin(actor), At: now,
 		Excluded: s.standingRulesExclusions(item, action, files, s.standingRulesSensitivePaths(repoFull)),
 	}
-	if err := s.standingRules().Record(d); err != nil && s.logger != nil {
-		s.logger.Warn("[standing-rules] decision not recorded", "repo", repoFull, "number", number, "error", err.Error())
+	if err := s.standingRules().Record(d); err != nil {
+		if s.logger != nil {
+			s.logger.Warn("[standing-rules] decision not recorded", "repo", repoFull, "number", number, "error", err.Error())
+		}
 		return
 	}
 	if s.adjudicatorSelfTuningMode() != config.AdjudicatorSelfTuningOn {
@@ -261,6 +247,22 @@ func (s *Server) noteStandingRuleDecision(repoFull string, number int, action, a
 		s.logger.Info("[standing-rules] proposed a standing rule for the owner",
 			"rule", r.ID, "repo", r.Facts.Repo, "action", r.Action, "decisions", r.Evidence.Count)
 	}
+}
+
+// standingRulesCachedRow finds repo#number among the rows the tracker cache
+// already holds, stale or not, and never builds one: the decide request must
+// not pay the tracker rebuild, and a cached row is the snapshot the person
+// decided on by construction. No cached row means no classification.
+func (s *Server) standingRulesCachedRow(repoFull string, number int) (StageTrackerItem, bool) {
+	s.stageTrackerCacheMu.Lock()
+	items := s.stageTrackerCache.items
+	s.stageTrackerCacheMu.Unlock()
+	for _, it := range items {
+		if it.Number == number && strings.EqualFold(it.Repo, repoFull) {
+			return it, true
+		}
+	}
+	return StageTrackerItem{}, false
 }
 
 // standingRulesAuthorTrusted is the feed's author-trust rule: the hive's own
@@ -283,23 +285,24 @@ func (s *Server) standingRulesAuthorTrusted(author, association string) bool {
 // decided item always needs the owner whatever a rule says: the sentinel
 // flagged it, it is the red-team lane's work, it says who is listed as an
 // adopter, or the ACMM level caps this decision to a person. A change on a
-// sensitive path excludes the decisions that approve the item itself; the
-// allow-ci ask is only whether GitHub may start the held runs, so a rule may
-// answer it for a caller that changes a workflow file — the change itself
-// still asks a person before it merges (the issue's own example).
-func (s *Server) standingRulesExclusions(item StageTrackerItem, action string, files []string, sensitivePaths []string) standingrules.Exclusions {
+// sensitive path excludes every decision, whatever the verb (action is kept
+// for callers and future per-verb bounds).
+func (s *Server) standingRulesExclusions(item StageTrackerItem, _ string, files []string, sensitivePaths []string) standingrules.Exclusions {
 	ex := standingrules.Exclusions{
 		Sentinel:    item.SentinelAlert,
 		RedTeam:     s.standingRulesRedTeamItem(item),
 		Adopters:    standingRulesTouchesAdopters(files),
 		LevelCapped: standingRulesLevelCapped(item),
 	}
-	if standingRulesItemApprovingActions[action] {
-		for _, f := range files {
-			if intent.PathMatchesAny(f, sensitivePaths) {
-				ex.ProtectedPath = true
-				break
-			}
+	// Every teaching verb is excluded on a protected path, allow-ci
+	// included: a rule that recommended starting the held runs of a change
+	// to what CI executes would rest on a merge-gate property this layer
+	// neither enforces nor tests, and the issue bounds protected paths
+	// absolutely (hivecommons/hive#28824).
+	for _, f := range files {
+		if intent.PathMatchesAny(f, sensitivePaths) {
+			ex.ProtectedPath = true
+			break
 		}
 	}
 	return ex

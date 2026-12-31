@@ -208,17 +208,15 @@ func TestStandingRulesExclusions(t *testing.T) {
 	base := StageTrackerItem{Repo: "testorg/testrepo", Kind: "pr", Author: "someone"}
 	plain := []string{"src/main.go"}
 	// A change on a sensitive path excludes the decisions that approve the
-	// item itself...
+	// item...
 	got := s.standingRulesExclusions(base, operatorActionApprove, []string{"src/main.go", "go.mod"}, s.standingRulesSensitivePaths("testorg/testrepo"))
 	if !got.ProtectedPath {
 		t.Fatalf("approving a change on a sensitive path was not excluded: %+v", got)
 	}
-	// ...but not the allow-ci ask, which answers only whether GitHub may
-	// start the held runs — the issue's own example (the change itself
-	// still asks a person before it merges).
+	// ...and allow-ci too: no verb's rule covers a protected path.
 	got = s.standingRulesExclusions(base, operatorActionAllowCI, []string{".github/workflows/ci.yml"}, s.standingRulesSensitivePaths("testorg/testrepo"))
-	if got.ProtectedPath {
-		t.Fatalf("allowing the runs of a workflow-file caller was excluded: %+v", got)
+	if !got.ProtectedPath {
+		t.Fatalf("allowing the runs of a workflow-file caller was not excluded: %+v", got)
 	}
 	if got := s.standingRulesExclusions(base, operatorActionApprove, plain, s.standingRulesSensitivePaths("testorg/testrepo")); got.Any() {
 		t.Fatalf("a plain change by a trusted author was excluded: %+v", got)
@@ -367,5 +365,35 @@ func TestStandingRulesTeachingActionsAreTypedVerbs(t *testing.T) {
 		if standingRulesTeachingActions[notTeaching] {
 			t.Fatalf("%q must not teach a standing rule", notTeaching)
 		}
+	}
+}
+
+func TestStandingRulesAdoptNowTeachesAndOwnerOnly(t *testing.T) {
+	if !standingRulesTeachingActions[operatorActionAdoptNow] {
+		t.Fatal("adopt-now is decided through the same endpoint as adopt and must teach")
+	}
+	s := standingRulesTestServer(t, "")
+	row := StageTrackerItem{Repo: "testorg/testrepo", Number: 7, Kind: "issue", Author: "someone"}
+	swapStandingRulesSeams(t, row, func(repoFull string, number int) (string, string, []string, error) {
+		return "someone", "COLLABORATOR", nil, nil
+	})
+	// A writer who is not an owner is kept as history, never as evidence.
+	s.noteStandingRuleDecision("testorg/testrepo", 7, operatorActionAdoptNow, "writer", operatorActionOutcomeApplied)
+	if _, decisions := s.standingRules().List(); decisions != 1 {
+		t.Fatalf("decisions = %d, want 1", decisions)
+	}
+}
+
+func TestStandingRulesCachedRowNeverBuilds(t *testing.T) {
+	s := standingRulesTestServer(t, "")
+	if _, ok := s.standingRulesCachedRow("testorg/testrepo", 7); ok {
+		t.Fatal("an empty cache produced a row")
+	}
+	s.stageTrackerCacheMu.Lock()
+	s.stageTrackerCache.items = []StageTrackerItem{{Repo: "TestOrg/TestRepo", Number: 7}}
+	s.stageTrackerCache.stale = true
+	s.stageTrackerCacheMu.Unlock()
+	if it, ok := s.standingRulesCachedRow("testorg/testrepo", 7); !ok || it.Number != 7 {
+		t.Fatalf("a stale cached row was not found: %+v %v", it, ok)
 	}
 }
