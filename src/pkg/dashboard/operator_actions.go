@@ -727,14 +727,7 @@ func (s *Server) recordOperatorAction(h http.HandlerFunc) http.HandlerFunc {
 		if err := s.operatorActions().Record(repoFull, number, a); err != nil && s.logger != nil {
 			s.logger.Warn("operator action ledger write failed", "path", operatorActionsPath, "error", err)
 		}
-		s.adjudicatorNoteDecision(repoFull, number, a)
-		// The feed classifies from the rows the tracker cache already
-		// holds and never rebuilds it (standingRulesCachedRow), so the
-		// decide request pays no tracker rebuild and the row is the
-		// snapshot the person decided on. It does read the forge for a pull
-		// request's author and changed files, bounded by
-		// standingRulesFactsTimeout (standing_rules.go, hivecommons/hive#28824).
-		s.noteStandingRuleDecision(repoFull, number, req.Action, a.Actor, outcome)
+		s.noteOperatorDecision(repoFull, number, a)
 		s.invalidateStageTrackerCache()
 	}
 }

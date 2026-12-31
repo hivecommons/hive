@@ -801,15 +801,8 @@ type HubConfig struct {
 	// (GET /api/adjudicator/track-record) is good enough
 	// (hivecommons/hive#28793).
 	AdjudicatorShadowMode *bool `yaml:"adjudicator_shadow_mode,omitempty" json:"adjudicator_shadow_mode,omitempty"`
-	// AdjudicatorSelfTuning is hub.adjudicator_self_tuning
-	// (hivecommons/hive#28824): the one switch that freezes every layer of
-	// the adjudicator's self-tuning. The standing-rules layer it gates today
-	// proposes, at most one a week, that the owner's own repeated decisions
-	// on one exact kind of item become a rule the owner accepts or declines;
-	// the hive never adopts a rule by itself. Values: off, observe (the
-	// default — the bounds are scanned and what would be proposed is listed,
-	// nothing is proposed), on. Read live, so a change applies to the next
-	// decision without a restart.
+	// AdjudicatorSelfTuning is hub.adjudicator_self_tuning (hivecommons/hive#28824):
+	// off, observe (the default) or on; see AdjudicatorSelfTuningMode.
 	AdjudicatorSelfTuning string `yaml:"adjudicator_self_tuning,omitempty" json:"adjudicator_self_tuning,omitempty"`
 	// ClankerLaneHolderBootGraceS is how long after the hive process starts
 	// a lane claim holder's missing presence is NOT read as the holder being
@@ -981,12 +974,6 @@ func (h HubConfig) TaskMCPHistoryLimitOrDefault() int {
 		return h.TaskMCPHistoryLimit
 	}
 	return DefaultTaskMCPHistoryLimit
-}
-
-// AdjudicatorShadow reports whether the adjudicator's recommendations are only
-// watched. Anything but an explicit false is on.
-func (h HubConfig) AdjudicatorShadow() bool {
-	return h.AdjudicatorShadowMode == nil || *h.AdjudicatorShadowMode
 }
 
 func (h HubConfig) TaskMCPKnowledgeLimitOrDefault() int {

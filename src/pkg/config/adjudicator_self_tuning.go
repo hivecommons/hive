@@ -28,3 +28,9 @@ func (c HubConfig) AdjudicatorSelfTuningMode() string {
 	}
 	return AdjudicatorSelfTuningObserve
 }
+
+// AdjudicatorShadow reports whether the adjudicator's recommendations are only
+// watched. Anything but an explicit false is on.
+func (h HubConfig) AdjudicatorShadow() bool {
+	return h.AdjudicatorShadowMode == nil || *h.AdjudicatorShadowMode
+}

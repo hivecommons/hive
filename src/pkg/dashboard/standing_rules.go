@@ -451,3 +451,27 @@ func (s *Server) standingRuleOwnerCall(w http.ResponseWriter, r *http.Request, a
 	s.auditFromRequest(r, audit, auditDetail("rule", rule.ID, "state", rule.State), rule.Action)
 	jsonResponse(w, map[string]any{"ok": true, "rule": rule})
 }
+
+// registerStandingRulesRoutes mounts the owner's standing-rules page
+// (hivecommons/hive#28824): the listing of proposals, accepted rules and what
+// observe mode would propose, and the three mutations, the owner's accept,
+// decline and one-click remove. Called last from RegisterAPI so the
+// api-reference citations stay put.
+func registerStandingRulesRoutes(s *Server) {
+	s.mux.HandleFunc("GET /api/adjudicator/standing-rules", s.handleStandingRulesList)
+	s.mux.HandleFunc("POST /api/adjudicator/standing-rules/{id}/accept", s.handleStandingRuleAccept)
+	s.mux.HandleFunc("POST /api/adjudicator/standing-rules/{id}/decline", s.handleStandingRuleDecline)
+	s.mux.HandleFunc("POST /api/adjudicator/standing-rules/{id}/remove", s.handleStandingRuleRemove)
+}
+
+// noteOperatorDecision records one owner row action with everything that
+// learns from decisions: the adjudicator's track record, then the
+// standing-rules feed. The feed classifies from the rows the tracker cache
+// already holds and never rebuilds it (standingRulesCachedRow), so the decide
+// request pays no tracker rebuild and the row is the snapshot the person
+// decided on. It does read the forge for a pull request's author and changed
+// files, bounded by standingRulesFactsTimeout.
+func (s *Server) noteOperatorDecision(repoFull string, number int, a OperatorAction) {
+	s.adjudicatorNoteDecision(repoFull, number, a)
+	s.noteStandingRuleDecision(repoFull, number, a.Action, a.Actor, a.Outcome)
+}
