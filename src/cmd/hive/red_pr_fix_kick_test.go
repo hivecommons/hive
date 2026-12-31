@@ -59,6 +59,9 @@ func TestReapStuckRedPRsRefusesForwardMergeSyncHead(t *testing.T) {
 	if len(kicker.kicks) != 1 {
 		t.Fatalf("ordinary head got %d kicks, want the one targeted repair", len(kicker.kicks))
 	}
+	if got := store.ReEngagements("acme/widgets", 7); got != 1 {
+		t.Fatalf("ordinary head charged %d re-engagements, want the one its kick earned", got)
+	}
 }
 
 // TestMergeReEngageHookRefusesForwardMergeSyncHead pins the merge watcher's
