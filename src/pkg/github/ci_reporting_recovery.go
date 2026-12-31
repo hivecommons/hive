@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/writeback"
@@ -41,6 +42,11 @@ type stalledRerun struct {
 	failures    int
 }
 
+var (
+	stalledRerunMu sync.Mutex
+	stalledReruns  = map[string]stalledRerun{}
+)
+
 // RerunStalledCheck asks for one re-run of the job behind stall, a confirmed
 // reporting stall on pr's current head, and returns the observation's new
 // Recovery. maxPerHead is auto_merge.ci_rerun.max_per_head: the run is not
@@ -61,17 +67,17 @@ func (c *Client) RerunStalledCheck(ctx context.Context, pr PullRequest, stall CI
 	}
 	owner, name := c.splitRepo(pr.Repo)
 	repo := owner + "/" + name
-	key := ciReportingStallKey(repo, pr.Number, pr.HeadSHA) + ":" + stall.Check
+	key := fmt.Sprintf("%p:%s:%s", c, ciReportingStallKey(repo, pr.Number, pr.HeadSHA), stall.Check)
 	now := time.Now()
 
-	c.sharedCIRerunMu.Lock()
-	for k, r := range c.ciRerunRequest.stalled {
+	stalledRerunMu.Lock()
+	for k, r := range stalledReruns {
 		if now.Sub(r.at) >= stalledRerunKeptFor {
-			delete(c.ciRerunRequest.stalled, k)
+			delete(stalledReruns, k)
 		}
 	}
-	memo := c.ciRerunRequest.stalled[key]
-	c.sharedCIRerunMu.Unlock()
+	memo := stalledReruns[key]
+	stalledRerunMu.Unlock()
 	switch {
 	case memo.given:
 		return CIReportingRecoveryOwner
@@ -84,12 +90,9 @@ func (c *Client) RerunStalledCheck(ctx context.Context, pr PullRequest, stall CI
 
 	keep := func(r stalledRerun) {
 		r.at, r.run, r.attempt = now, stall.RunID, stall.Attempt
-		c.sharedCIRerunMu.Lock()
-		defer c.sharedCIRerunMu.Unlock()
-		if c.ciRerunRequest.stalled == nil {
-			c.ciRerunRequest.stalled = make(map[string]stalledRerun)
-		}
-		c.ciRerunRequest.stalled[key] = r
+		stalledRerunMu.Lock()
+		defer stalledRerunMu.Unlock()
+		stalledReruns[key] = r
 	}
 	giveUp := func(why string, err error) string {
 		keep(stalledRerun{given: true})
