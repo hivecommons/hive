@@ -114,6 +114,9 @@ func TestClaudeLaunchModelTargetsInClaudeLists(t *testing.T) {
 	}
 }
 
+// TestCopilotPinnedCLIModelsCanonicalize checks that picker IDs already use
+// the pinned CLI's spelling and that dashed variants round-trip through Crux
+// to the corresponding dotted IDs, guarding against the fallback in #9927.
 func TestCopilotPinnedCLIModelsCanonicalize(t *testing.T) {
 	for _, id := range copilotPinnedCLIModels {
 		if got := crux.CanonicalizeCopilotModel(id); got != id {
