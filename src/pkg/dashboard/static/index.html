@@ -2130,7 +2130,11 @@
     .ham-merged-count .ham-merged-ico .oc-version-bee-head { fill: var(--text-muted); }
     .ham-merged-count .ham-merged-n { font-variant-numeric: tabular-nums; font-weight: var(--fw-semibold); font-size: var(--ham-odo-digit); color: var(--text); }
     .ham-merged-count .ham-merged-sub { color: var(--text-muted); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); }
-    .ham-merged-count .ham-merged-vel { color: var(--text-faint); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); white-space: nowrap; }
+    .ham-merged-count .ham-merged-vel, .ham-merged-count .ham-merged-avg { color: var(--text-faint); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); white-space: nowrap; }
+    .ham-merged-count .ham-merged-vel, .ham-merged-count .ham-merged-avg { box-sizing: border-box; text-align: right; }
+    .ham-merged-count .ham-merged-vel { min-width: 13ch; }
+    .ham-merged-count .ham-merged-avg { min-width: 16ch; }
+    .ham-merged-count .ham-merged-proj { box-sizing: border-box; min-width: 19.5ch; text-align: right; }
 
     .ham-merged-count .ham-merged-proj { color: var(--text-faint); font-variant-numeric: tabular-nums; font-size: var(--fs-xs); padding-left: var(--sp-2); border-left: var(--line-width) solid var(--line-subtle); white-space: nowrap; }
 
@@ -2618,7 +2622,8 @@
       #activity-monitor-section .ham-merged-count { flex-wrap: wrap; align-content: center; padding-top: var(--sp-1); padding-bottom: var(--sp-1); row-gap: 0; }
       #activity-monitor-section .ham-merged-line { display: flex; flex: 1 1 100%; order: 10; align-items: center; min-width: 0; overflow: hidden; font-size: var(--ham-odo-summary-fs); line-height: var(--lh-control); white-space: nowrap; }
       #activity-monitor-section .ham-merged-sub, #activity-monitor-section .ham-merged-vel { display: inline; padding-left: 0; border-left: 0; font-size: var(--ham-odo-summary-fs); }
-      #activity-monitor-section .ham-merged-vel[hidden] { display: none; }
+      #activity-monitor-section .ham-merged-vel[hidden], #activity-monitor-section .ham-merged-avg { display: none; }
+      #activity-monitor-section .ham-merged-vel { min-width: 0; }
       #activity-monitor-section .ham-merged-vel:not([hidden])::before { content: "· "; }
       #activity-monitor-section #activity-monitor-panel { padding-bottom: var(--chat-fab-clearance); }
     }
@@ -12322,7 +12327,7 @@ function sectionSizeMigrateLegacy() {
            the health line and what waits on the viewer. Hidden on the long page. -->
       <div id="one-overview" class="one-overview" hidden>
         <div id="one-overview-health" class="one-overview-health" role="group" aria-label="How smoothly the hive is working"></div>
-        <div class="one-overview-block"><h3>Waiting for you</h3><div id="one-overview-waiting"></div></div>
+        <div class="one-overview-block"><h3>Your turn</h3><div id="one-overview-waiting"></div></div>
       </div>
       <div id="acmm-preflight-checklist" role="region" aria-label="ACMM setup checklist" hidden></div>
       <div class="overview-usage-gauge" id="overview-usage-gauge" role="region" aria-label="Plan usage" hidden></div>
@@ -12743,7 +12748,7 @@ function sectionSizeMigrateLegacy() {
           <button type="button" class="ham-chip ham-compact-more" id="activity-monitor-filters" data-action="openStageTrackerFilterSheet" aria-haspopup="dialog" aria-expanded="false" title="Repo, search, since, author, decisions, sort, group, per page and labels">⋯ Filters<span class="ham-chip-n" hidden>0</span></button>
         </div>
         <span class="ham-sticky-live" id="activity-monitor-merged-live" role="status" aria-live="polite"></span>
-        <button type="button" class="ham-chip ham-merged-count" id="activity-monitor-merged" data-action="hamMergedToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-merged-pop" title="Merged: 0 all time"><svg class="ham-merged-ico" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg><span class="ham-merged-word">Merged </span><span class="ham-merged-n">0</span><span class="ham-merged-line"><span class="ham-merged-sub">0 today · 0 this week</span><span class="ham-merged-vel" hidden></span></span><span class="ham-merged-proj" hidden></span><span class="ham-merged-spark" hidden></span></button>
+        <button type="button" class="ham-chip ham-merged-count" id="activity-monitor-merged" data-action="hamMergedToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-merged-pop" title="Merged: 0 all time"><svg class="ham-merged-ico" viewBox="0 0 18 12" focusable="false" aria-hidden="true"><ellipse class="oc-version-bee-wing" cx="7" cy="3.6" rx="3" ry="1.5" transform="rotate(-18 7 3.6)"/><ellipse class="oc-version-bee-wing" cx="11" cy="3.4" rx="3" ry="1.5" transform="rotate(18 11 3.4)"/><ellipse class="oc-version-bee-body" cx="9.2" cy="7" rx="5.8" ry="3.3"/><path class="oc-version-bee-stripe" d="M7.2 4.2v5.6M10 3.8v6.4"/><circle class="oc-version-bee-head" cx="15" cy="7" r="1.7"/></svg><span class="ham-merged-word">Merged </span><span class="ham-merged-n">0</span><span class="ham-merged-line"><span class="ham-merged-sub">0 today · 0 this week</span><span class="ham-merged-vel" hidden></span><span class="ham-merged-avg" hidden></span></span><span class="ham-merged-proj" hidden></span><span class="ham-merged-spark" hidden></span></button>
         <div class="ham-merged-pop" id="activity-monitor-merged-pop" role="dialog" aria-label="Recent merges" hidden></div>
         <button type="button" class="ham-chip ham-queue-chip" id="activity-monitor-queue" data-action="hamQueueToggle" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-controls="activity-monitor-queue-pop" title="Merge queue: empty" hidden>⛓ Merge queue <span class="ham-queue-n">0</span></button>
         <div class="ham-merged-pop ham-queue-pop" id="activity-monitor-queue-pop" role="dialog" aria-label="Merge queue" hidden></div>
@@ -36017,7 +36022,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       f.needsHuman = !!f.needsHuman;
       f.starred = !!f.starred;
       f.waitingOnYou = !!f.waitingOnYou;
-      f.health = typeof f.health === 'string' ? f.health : '';
+      // A saved filter from before "Your turn" and "Moving" took these two over
+      // (hivecommons/hive#28903) becomes the count that replaced it.
+      if (f.health === 'waiting-for-you') f.waitingOnYou = true;
+      else if (f.health === 'checking') f.health = 'moving';
+      if (['moving', 'waiting-outside', 'stuck'].indexOf(f.health) < 0) f.health = '';
       // The 🙋 needs-human chip is retired (hivecommons/hive#24141 P0-3):
       // its filter folds into Your turn, so a stored filter or an old
       // am.needsHuman=1 link migrates here instead of surviving as an
@@ -36075,7 +36084,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (f.kind !== 'all' && item.kind !== f.kind) return false;
       if (f.stages && f.stages.length && f.stages.indexOf(stageTrackerRowStage(item)) < 0) return false;
       if (f.waitingOnYou && !members.some(m => m.waiting_on_you && (f.yourTurnKind === 'all' || typeof stageTrackerYourTurnMatch !== 'function' || stageTrackerYourTurnMatch(m, f.yourTurnKind)))) return false;
-      if (f.health && typeof stageTrackerHealthMatch === 'function' && !members.some(m => stageTrackerHealthMatch(m, f.health))) return false;
+      if (f.health && typeof stageTrackerHealthMatch === 'function' && !stageTrackerHealthMatch(item, f.health)) return false;
       if (f.repo && item.repo !== f.repo) return false;
       const q = f.q.trim().toLowerCase();
       const authorQuery = q.startsWith('author:') && /^author:(@?[\w-]+(?:\[bot\])?)$/.exec(q);
@@ -37069,10 +37078,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         case 'needsHuman': f.needsHuman = value === 'toggle' ? !f.needsHuman : !!value; break;
         case 'stage': f.stages = f.stages.indexOf(value) >= 0 ? f.stages.filter(s => s !== value) : f.stages.concat(value); break;
         case 'starred': f.starred = value === 'toggle' ? !f.starred : !!value; break;
-        case 'waitingOnYou': f.waitingOnYou = value === 'toggle' ? !f.waitingOnYou : !!value; if (!f.waitingOnYou) f.yourTurnKind = 'all'; break;
-        // One of the four health counts (tracker-health.js); pressing the
-        // count that is on turns it off.
-        case 'health': f.health = f.health === String(value || '') ? '' : String(value || ''); break;
+        case 'waitingOnYou': f.waitingOnYou = value === 'toggle' ? !f.waitingOnYou : !!value; if (f.waitingOnYou) f.health = ''; else f.yourTurnKind = 'all'; break;
+        // One of the health counts (tracker-health.js); pressing the count
+        // that is on turns it off. A row is in one count only, so choosing one
+        // lets go of Your turn, and the other way round.
+        case 'health': f.health = f.health === String(value || '') ? '' : String(value || ''); if (f.health) { f.waitingOnYou = false; f.yourTurnKind = 'all'; } break;
         // The dialog's Clear button counts the Your turn and stage chips
         // in what it clears (stageTrackerLabelDialogData selected), so the
         // reset covers both, not just the labels.
@@ -37094,6 +37104,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function hamYourTurnFilter(which) {
       const valid = typeof STAGE_TRACKER_YOUR_TURN_FILTERS !== 'undefined' && STAGE_TRACKER_YOUR_TURN_FILTERS.some(f => f.id === which);
       _stageTrackerFilter.waitingOnYou = true;
+      _stageTrackerFilter.health = '';
       _stageTrackerFilter.yourTurn = true;
       _stageTrackerFilter.yourTurnKind = valid ? which : 'all';
       _stageTrackerFilter.page = 1;
@@ -45611,6 +45622,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // drawing a fake zero; a genuine 0 renders "0.0/hr".
         velocity_per_hour: m.velocity_per_hour == null || !Number.isFinite(Number(m.velocity_per_hour)) ? null : Number(m.velocity_per_hour),
         velocity_window_minutes: Number(m.velocity_window_minutes) || 0,
+        // The average beside it, and the hours it covers: 24, or fewer while
+        // the ledger is younger than that. null hides it.
+        average_per_hour: m.average_per_hour == null || !Number.isFinite(Number(m.average_per_hour)) ? null : Number(m.average_per_hour),
+        average_hours: Number(m.average_hours) || 0,
         // Sparkline series: the server's 24 hourly buckets. null (not [])
         // when the payload predates the field, so the chip hides the
         // sparkline rather than drawing a fake empty one; a live hive's
@@ -45675,6 +45690,12 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const velocityWindow = Math.max(1, Math.floor(Number(server.velocity_window_minutes) || 60));
       const velocityText = velocity == null ? '' : velocity.toFixed(1) + '/hr';
       const velocityTip = 'Merges per hour · trailing ' + velocityWindow + ' min';
+      const fullDayHours = 24;
+      const averageHours = Math.floor(Number(server.average_hours) || 0);
+      const average = server.average_per_hour == null || averageHours < 1 ? null : Math.max(0, server.average_per_hour);
+      const averageText = average == null ? '' : average.toFixed(1) + '/hr ' + averageHours + 'h avg';
+      const averageTip = average == null ? '' : 'Average merges per hour · past ' + averageHours + (averageHours === 1 ? ' hour' : ' hours')
+        + (averageHours < fullDayHours ? ', all this hive has recorded so far; it becomes a ' + fullDayHours + ' hour average' : '');
       // Projections: week = velocity * 168, year = velocity * 8760.
       // Format: a measured zero is the integer "0" (0/wk, 0/yr) the way the
       // velocity keeps its "0.0/hr"; one decimal under 10, rounded integers
@@ -45690,10 +45711,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const projectionTip = 'Projected from the trailing ' + velocityWindow + ' min merge rate';
       const projectionWeekTip = projectionWeekText ? projectionWeekText + ' · ' + projectionTip : '';
       const projectionYearTip = projectionYearText ? projectionYearText + ' · ' + projectionTip : '';
-      const velocityHead = velocity == null ? '' : `\n${velocityText} · ${velocityTip}`;
+      const velocityHead = (velocity == null ? '' : `\n${velocityText} · ${velocityTip}`) + (average == null ? '' : `\n${average.toFixed(1)}/hr · ${averageTip}`);
       const head = `Merged: ${count} all time\n${sub}${server.tz ? ' (' + server.tz + ')' : ''}${velocityHead}`;
       const title = (lines.length ? head + '\n' + lines.join('\n') : head) + '\nClick for the recent list';
-      return { count, today, week, sub, title, recent, allTime: server.all_time, total30d: server.total_30d + local.length, tz: server.tz, velocity, velocityText, velocityTip, velocityWindow, projectionWeekText, projectionYearText, projectionWeekTip, projectionYearTip, velocitySeries: server.velocity_series || null };
+      return { count, today, week, sub, title, recent, allTime: server.all_time, total30d: server.total_30d + local.length, tz: server.tz, velocity, velocityText, velocityTip, velocityWindow, average, averageText, averageTip, projectionWeekText, projectionYearText, projectionWeekTip, projectionYearTip, velocitySeries: server.velocity_series || null };
     }
     // Pure: who merged, for a list line — the hive, a login, or nothing known.
     function stageTrackerMergedByText(by) {
@@ -46047,12 +46068,22 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // genuine zero still draws "0.0/hr" rather than blank.
       const vel = chip.querySelector('.ham-merged-vel');
       if (vel) {
-        const velText = txt.velocityText || '';
+        const velText = txt.velocityText ? txt.velocityText + ' now' : '';
         if (vel.textContent !== velText) vel.textContent = velText;
         if (vel.hidden !== !velText) vel.hidden = !velText;
         if (vel.title !== txt.velocityTip) vel.title = txt.velocityTip;
         const velLabel = txt.velocity == null ? '' : txt.velocityText + ' · ' + txt.velocityTip;
         if (vel.getAttribute('aria-label') !== velLabel) vel.setAttribute('aria-label', velLabel);
+      }
+      // The average over the past day, beside the last hour's rate.
+      const avg = chip.querySelector('.ham-merged-avg');
+      if (avg) {
+        const avgText = txt.averageText || '';
+        if (avg.textContent !== avgText) avg.textContent = avgText;
+        if (avg.hidden !== !avgText) avg.hidden = !avgText;
+        if (avg.title !== txt.averageTip) avg.title = txt.averageTip;
+        const avgLabel = avgText ? txt.average.toFixed(1) + '/hr · ' + txt.averageTip : '';
+        if (avg.getAttribute('aria-label') !== avgLabel) avg.setAttribute('aria-label', avgLabel);
       }
       // Projections: week/year extrapolations from the hourly velocity.
       // Hidden when velocity is null (older hive), shown (including 0) when velocity is present.
@@ -47824,7 +47855,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     function stageTrackerWaitingTitle(w, nowMs) {
       // Beside the decisions: plain waits on you, and rows the hive could not
       // move. Neither is a decision, and neither is silent.
-      const beyond = (w.ownerWaits ? '\n' + w.ownerWaits + ' waiting for something only you can do' : '') + (w.stuck ? '\n' + w.stuck + ' stuck: the hive ran out of steps' : '');
+      const beyond = (w.ownerWaits ? '\n' + w.ownerWaits + ' waiting on a step only you can take' : '') + (w.stuck ? '\n' + w.stuck + ' stuck: the hive ran out of steps' : '');
       if (!w.count) return 'Nothing is in your turn' + beyond;
       const lines = w.items.slice(0, STAGE_TRACKER_WAITING_TOOLTIP_MAX).map(it => {
         const since = it.since ? Date.parse(it.since) : NaN;
@@ -47935,7 +47966,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // The one-line health summary at the top of the activity monitor
     // (hivecommons/hive#27691): how smoothly the hive is working. The server
     // counts it from the same answer each row is drawn from (`health` on the
-    // tracker payload, `simple.outcome` on a row), so this file counts
+    // tracker payload, `health_group` on a row), so this file counts
     // nothing: it words the line, and each count filters the table.
     const STAGE_TRACKER_HEALTH_ASK_WORDS = [
       ['pr-security', 'security'],
@@ -47945,43 +47976,34 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       ['pr-hive-may-not-merge', 'merge is yours'],
     ];
 
-    // Whether a row belongs to one of the health counts.
+    // Whether a row belongs to one of the health counts: the server names the
+    // count each row is in (stageTrackerCountHealth), so no rule is repeated here.
     function stageTrackerHealthMatch(item, filter) {
-      const simple = item && item.simple;
-      const o = simple && simple.outcome;
-      if (filter === 'checking') return !!(simple && simple.checking);
-      if (!o) return false;
-      switch (filter) {
-        case 'moving': return o.state === 'moving';
-        case 'waiting-for-you': return o.state === 'asks' || o.state === 'waiting-for-you' || o.state === 'parked';
-        case 'waiting-outside': return o.state === 'waiting-outside';
-        case 'stuck': return o.state === 'stuck';
-      }
-      return false;
+      return !!item && !!filter && item.health_group === filter;
     }
 
-    function stageTrackerHealthHtml(h, active) {
+    // yourTurn is the number on the "Your turn" button (stageTrackerYourTurn),
+    // and pressing it here is pressing that button (hivecommons/hive#28903).
+    function stageTrackerHealthHtml(h, active, yourTurn) {
       if (!h) return '';
       const n = v => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
-      const part = (filter, label, count, extra, attention) =>
-        `<button type="button" class="ham-health__part${attention && count ? ' ham-health__part--attention' : ''}" data-ux-tier="beginner" data-action="hamFilter" data-arg0="health" data-arg1="${filter}" aria-pressed="${active === filter ? 'true' : 'false'}" title="Show only these rows; press again to show all">${label} ${count}${extra}</button>`;
+      const part = (filter, label, count, about, attention) => {
+        const turn = filter === 'your-turn';
+        const tip = (about ? about + ' ' : '') + 'Press to show only these rows; press again to show all.';
+        return `<button type="button" class="ham-health__part${attention && count ? ' ham-health__part--attention' : ''}" data-ux-tier="beginner" data-action="hamFilter" data-arg0="${turn ? 'waitingOnYou' : 'health'}" data-arg1="${turn ? 'toggle' : filter}" aria-pressed="${active === filter ? 'true' : 'false'}" title="${esc(tip)}">${label} ${count}</button>`;
+      };
+      const list = pairs => pairs.filter(p => p[1] > 0).map(p => p[0] + ' ' + p[1]).join(', ');
       const decisions = h.decisions || {};
-      const kinds = STAGE_TRACKER_HEALTH_ASK_WORDS.filter(k => n(decisions[k[0]]) > 0).map(k => k[1] + ' ' + n(decisions[k[0]]));
-      let ownerOnly = 0;
-      Object.keys(h.owner_waits || {}).forEach(k => { ownerOnly += n(h.owner_waits[k]); });
-      if (ownerOnly) kinds.push('only you can do ' + ownerOnly);
-      if (n(h.parked)) kinds.push('still parked ' + n(h.parked));
-      const breakdown = kinds.length ? ' (' + kinds.join(', ') + ')' : '';
+      const kinds = list(STAGE_TRACKER_HEALTH_ASK_WORDS.map(k => [k[1], n(decisions[k[0]])]).concat([['still parked on GitHub', n(h.parked)]]));
+      const ownerOnly = Object.keys(h.owner_waits || {}).reduce((sum, k) => sum + n(h.owner_waits[k]), 0);
+      const outside = list([['a step only you can take', ownerOnly], ['parked on GitHub with no question for you', n(h.parked_outside)]]);
       const sep = '<span class="ham-health__sep" aria-hidden="true">·</span>';
       const parts = [
-        part('moving', 'Moving', n(h.moving), '', false),
-        part('waiting-for-you', 'Waiting for you', n(h.waiting_for_you), breakdown, false),
-        part('waiting-outside', 'Waiting on something else', n(h.waiting_outside), '', false),
-        part('stuck', 'Stuck', n(h.stuck), '', true),
+        part('moving', 'Moving', n(h.moving), n(h.checking) ? 'Includes ' + n(h.checking) + ' the hive is checking again.' : '', false),
+        part('your-turn', STAGE_TRACKER_YOUR_TURN_WORD, n(yourTurn), 'Decisions that wait for you' + (kinds ? ': ' + kinds : '') + '.', false),
+        part('waiting-outside', 'Waiting on something else', n(h.waiting_outside), outside ? 'Includes: ' + outside + '.' : '', false),
+        part('stuck', 'Stuck', n(h.stuck), 'The hive ran out of steps on these.', true),
       ];
-      // Rows the hive is still checking say so when there are any
-      // (hivecommons/hive#27710): nothing shown may be out of date.
-      if (n(h.checking)) parts.push(part('checking', 'Checking', n(h.checking), '', false));
       // Pull requests workers keep failing on (hivecommons/hive#28269). They are
       // in the counts above too, so this one filters nothing.
       if (n(h.failing)) parts.push('<span class="ham-health__part" title="Workers keep trying these and have not got them through. Each row\'s history lists the attempts.">' + n(h.failing) + (n(h.failing) === 1 ? ' PR' : ' PRs') + ' failing for over ' + n(h.failing_over_hours) + ' h</span>');
@@ -48004,8 +48026,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const h = d && d.health;
       const restart = stageTrackerRestartHtml(d && d.restart);
       el.hidden = !h && !restart;
-      const active = typeof _stageTrackerFilter === 'object' && _stageTrackerFilter ? String(_stageTrackerFilter.health || '') : '';
-      const html = restart || stageTrackerHealthHtml(h, active);
+      const f = (typeof _stageTrackerFilter === 'object' && _stageTrackerFilter) || {};
+      const html = restart || stageTrackerHealthHtml(h, f.waitingOnYou ? 'your-turn' : String(f.health || ''), stageTrackerYourTurn(d).count);
       if (el.innerHTML !== html) el.innerHTML = html;
     }
 
@@ -64669,7 +64691,7 @@ function burnAreaChart() {
     const FLOW_PANEL_STYLE = '/flow-panel.css';
     // The card's height from the first paint, so nothing below it moves when it
     // fills.
-    const FLOW_PANEL_HEIGHT = '11rem';
+    const FLOW_PANEL_HEIGHT = '12rem', FLOW_PANEL_PHONE_HEIGHT = '17rem';
     let _flowPanelLast = null, _flowPanelAsked = false;
     function flowPanelCard() {
       const card = document.getElementById('flow-panel');
@@ -64678,7 +64700,7 @@ function burnAreaChart() {
       const made = document.createElement('div');
       made.id = 'flow-panel';
       made.className = 'prt-card advisory-subsection-card flow-panel';
-      made.style.minHeight = FLOW_PANEL_HEIGHT;
+      made.style.minHeight = document.documentElement.getAttribute('data-ff') === 'phone' ? FLOW_PANEL_PHONE_HEIGHT : FLOW_PANEL_HEIGHT;
       made.textContent = 'Reading what the hive produces, works on and merges…';
       counts.parentNode.insertBefore(made, counts.parentNode.firstChild);
       return made;
@@ -87675,12 +87697,13 @@ function burnAreaChart() {
       return hit && /^https?:\/\//.test(String(hit.url || '')) ? hit.url : '';
     }
     // Pure: the health line's four counts, each opening its rows.
-    function oneSectionHealthHtml(h) {
+    function oneSectionHealthHtml(h, yourTurn) {
       if (!h) return '';
       const part = (filter, word, n, warn) => '<button type="button" class="one-health-part' + (warn && n ? ' one-health-part--attention' : '') + '" data-ux-tier="beginner" data-action="oneSectionHealth" data-arg0="' + filter + '"><b>' + (Number(n) || 0) + '</b> ' + word + '</button>';
-      return part('moving', 'moving', h.moving) + part('waiting-for-you', 'waiting for you', h.waiting_for_you) + part('waiting-outside', 'waiting on something else', h.waiting_outside) + part('stuck', 'stuck', h.stuck, true);
+      return part('moving', 'moving', h.moving) + part('your-turn', 'your turn', yourTurn) + part('waiting-outside', 'waiting on something else', h.waiting_outside) + part('stuck', 'stuck', h.stuck, true);
     }
     function oneSectionHealth(filter) {
+      if (filter === 'your-turn') { showYourTurn('all'); return; }
       ocNavigate(ONE_SECTION_MONITOR);
       if (_onePage === ONE_SECTION_MONITOR && String(_stageTrackerFilter.health || '') !== filter) hamFilter('health', filter);
     }
@@ -87693,7 +87716,7 @@ function burnAreaChart() {
       box.hidden = false;
       const d = typeof _stageTracker !== 'undefined' ? _stageTracker : null;
       const health = document.getElementById('one-overview-health');
-      setIfChanged(health, oneSectionHealthHtml(d && d.health) || '<span class="one-wait-none">The health line is still loading.</span>');
+      setIfChanged(health, oneSectionHealthHtml(d && d.health, d ? stageTrackerYourTurn(d).count : null) || '<span class="one-wait-none">The health line is still loading.</span>');
       setIfChanged(document.getElementById('one-overview-waiting'), oneSectionWaitingHtml(d ? stageTrackerYourTurn(d) : null, oneSectionItemUrl, stageTrackerWaitKindWords));
     }
 

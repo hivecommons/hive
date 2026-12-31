@@ -62,10 +62,27 @@ import (
 // request budget this stack adds is free functions and payload fields, no
 // Server methods, so the count does not move.
 //
-// baselineServerMethods was bumped 3,255 → 3,256 for handleFeedbackPrepare
-// (#28867): the store-nothing half of the feedback report reuses the form's
+// baselineServerMethods was bumped 3,255 → 3,263 and baselineRootGoFiles
+// 1,038 → 1,039 for clanker_adjudication_recommendation.go (#28737): the
+// adjudicator recommendation route and its helpers read Server state (lane
+// config, claim ledger, stage tracker, forge) like the neighbouring
+// clanker_adjudication_*.go handlers, following that pattern rather than a
+// subpackage move. The method count is measured on the tree after merging v6
+// (which carried #28692's Flow panel bump) into this branch: both bumps land
+// together here.
+//
+// baselineServerMethods was bumped again 3,263 → 3,264 when merging v6
+// (which carried #28867's handleFeedbackPrepare bump, 3,255 → 3,256 on the
+// base): the store-nothing half of the feedback report reuses the form's
 // builders and the diagnostics collector in feedback.go, so it follows that
-// file's Server-method pattern rather than a subpackage move.
+// file's Server-method pattern rather than a subpackage move. Both bumps land
+// together in this merge.
+//
+// baselineServerMethods was bumped 3,264 → 3,281 and baselineRootGoFiles
+// 1,039 → 1,040 for your_turn_lane.go (#28793): the adjudicator's lane over
+// the board's own asking rows sits on the role-work claim store and the board
+// build. What needs neither, the record, the check and the track record, is in
+// pkg/adjudication.
 //
 // Then the Flow worker health line (#28746) bumped baselineServerMethods
 // 3,256 → 3,258 and baselineRootGoFiles 1,038 → 1,039: the two route handlers
@@ -92,10 +109,20 @@ import (
 // (#28746) after the branch's last merge, so the merged tree now carries
 // that file beside per_repo_coverage.go and conn_timing.go, and its two
 // route handlers take the Server-method count with them.
+//
+// baselineServerMethods was bumped 3,258 → 3,283 and baselineRootGoFiles
+// 1,041 → 1,043 merging v6 into #28738 once more: v6 moved again (through
+// c94cabde2c, #28908) and added clanker_adjudication_recommendation.go and
+// your_turn_lane.go (#28817) to the package root beside flow_worker_health.go
+// and conn_timing.go, and their route handlers take the Server-method count
+// with them. This branch's per_repo_coverage.go adds free functions and
+// payload fields only, so the method count stays v6's own 3,283 and the
+// root-file count stacks its one file on v6's 1,042. baselineServerFields
+// does not move.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3258
-	baselineRootGoFiles   = 1041
+	baselineServerMethods = 3283
+	baselineRootGoFiles   = 1043
 )
 
 // packageShape is what the walker measures for one package directory.
