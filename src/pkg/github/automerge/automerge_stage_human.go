@@ -753,30 +753,6 @@ func (c *Engine) humanEvidence(ctx context.Context, tracker *StageTracker, key s
 	return e
 }
 
-// approvalOverOptionalRed reports whether every red check the route would
-// send the head to its author for is one the base's required set does not
-// hold, so the workflow-fence approval ask can keep the PR: required nil
-// (the set could not be read, an unknown base is not an empty one) and an
-// unreadable digest keep today's fixing route, and a fork-guard or held
-// check is skipped the way the route itself skips it. A head with no red
-// check needs no flag: nothing sends it to a repair stage.
-func approvalOverOptionalRed(e stagelabels.Evidence, required map[string]bool) bool {
-	if !e.Checks.Known || required == nil {
-		return false
-	}
-	any := false
-	for _, name := range e.Checks.Red {
-		if slices.Contains(e.ForkGuard, name) || slices.Contains(e.HeldChecks, name) {
-			continue
-		}
-		any = true
-		if required[strings.TrimSpace(name)] {
-			return false
-		}
-	}
-	return any
-}
-
 // humanForkGuard is the fork guard the human route weighs for obs: the
 // head's red checks that refuse it only because it is from a fork. A
 // `fork-guard:` reason is the stage's own verdict and stands as recorded.
@@ -814,19 +790,6 @@ func manualMergeRuleReasonFor(reason string, workflowManual bool) bool {
 		return true
 	}
 	return false
-}
-
-// workflowFenceManual reports whether a workflow-path PR at this head is
-// one a person must merge: the owner-approval release is off, or the lane
-// has learnt the App cannot merge the head (unauthorized merge-workflow-path).
-func (c *Engine) workflowFenceManual(owner, repo string, number int, headSHA string) bool {
-	if c == nil {
-		return true
-	}
-	if !c.currentContributorLanePolicy().OwnerApprovalReleasesWorkflowFence {
-		return true
-	}
-	return c.unauthorizedStep(owner, repo, number, headSHA) == unauthorizedStepMergeWorkflowPath
 }
 
 // routeHuman refines a lane's human hand-off into the stage the evidence
