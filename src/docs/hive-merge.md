@@ -3930,10 +3930,11 @@ A PR merges through this tier only when all of the following hold:
   settings and the fix, but only while the lane evaluates some repository
   (auto-merge on for it, or switched off at L6 and staged observe-only):
   below ACMM level 6 the lane skips every repository and holds nothing, so
-  the alert stays down there (hivecommons/hive#27108); the held rows read "waiting for a review that is
-  switched off" with the same fix, and the review-stall fleet report keeps
-  firing until the pair is resolved. Neither setting is changed for the
-  owner (hivecommons/hive#25484). A `requires_human` verdict a
+  the alert stays down there (hivecommons/hive#27108). Held rows read
+  "waiting for a review that is switched off" with the same fix. The
+  dispatch-disabled review-stall fleet report covers only repositories with
+  auto-merge enabled and stays quiet below ACMM level 6. Neither setting is
+  changed for the owner (hivecommons/hive#25484). A `requires_human` verdict a
   trusted merger answered on the head clears this gate; on a PR no diff
   fence trips, the lane itself records a trusted merger's typed
   `/hive decision approve` posted after the head as that answer (the same
