@@ -1380,23 +1380,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			continue
 		}
 		forge, host, forgeURL, eligible := contributorRepoIdentity(cfg, repo.Full)
-		onGitHub := cfg == nil || cfg.RepoOnGitHub(repo.Full)
-		inScope := false
-		if eligible {
-			inScope = repoScope.allows(repoScopeID(forge, host, repo.Full))
-		} else {
-			inScope = repoScope.allows(repoScopeID(repoScopeDefaultForge, scopeHost, repo.Full))
-		}
-		if !eligible && !inScope && !onGitHub {
-			forge := cfg.ForgeKindForRepo(repo.Full)
-			if u, err := url.Parse(cfg.ForgeURLForRepo(repo.Full)); err == nil && u.Host != "" {
-				inScope = repoScope.allows(repoScopeID(forge, u.Host, repo.Full))
-				if !inScope && forge == config.ForgeForgejo {
-					inScope = repoScope.allows(repoScopeID(config.ForgeGitea, u.Host, repo.Full))
-				}
-			}
-		}
-		if !inScope {
+		if !repoInAcknowledgedScope(cfg, repo.Full, repoScope, scopeHost) {
 			// Counted, not silent (the 2026-12-20 role-work incident). A scoped
 			// relay's refused-ready
 			// summary must account for every listed item; an out-of-scope
@@ -2836,6 +2820,21 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		h.recordAgentClaim(context.Background(), c, taskID, chosen.repoFull, chosen.number, time.Now())
 	}
 
+	// #28829 review: the forge identity fields below (Forge, Host, ForgeURL,
+	// ForgeLogin) describe the repository the relay runs the session against
+	// — the one its token cache, clone route and PR route engage — so they
+	// are resolved from the repository the credential is scoped to: the fix
+	// repository when the issue declares one, the issue's own otherwise.
+	// resolveTaskFixRepo refuses a target on a different forge than the
+	// issue's, so this never changes the forge KIND, only which host and
+	// forge login the relay engages (a Forgejo fix target may live on
+	// another instance than the issue's repository).
+	frameRepo, frameForge, frameHost, frameForgeURL := chosen.repoFull, chosen.forge, chosen.host, chosen.forgeURL
+	if chosen.fixRepo != "" {
+		if f, hst, fu, eligible := contributorRepoIdentity(h.fixRepoConfig(), chosen.fixRepo); eligible {
+			frameRepo, frameForge, frameHost, frameForgeURL = chosen.fixRepo, f, hst, fu
+		}
+	}
 	return &WSMessage{
 		Type:       "task_assign",
 		Seq:        h.nextSeq(),
@@ -2848,12 +2847,12 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		Number:     chosen.number,
 		Title:      chosen.title,
 		URL:        chosen.url,
-		Forge:      chosen.forge,
+		Forge:      frameForge,
 		FixRepo:    chosen.fixRepo,
 		FixForge:   chosen.fixForge,
-		Host:       chosen.host,
-		ForgeURL:   chosen.forgeURL,
-		ForgeLogin: forgejoContributorLogin(h, chosen.forge, chosen.repoFull, ownUsername),
+		Host:       frameHost,
+		ForgeURL:   frameForgeURL,
+		ForgeLogin: forgejoContributorLogin(h, frameForge, frameRepo, ownUsername),
 		// #23930: a contributor without push access works from a fork whose
 		// base branch the relay brings up to date before the agent starts.
 		BaseBranch: taskBaseBranchForIssue(chosen.title, chosen.body, chosen.targetBranch, credentialRepo, upstreamBranch(), chosen.labels),
@@ -2932,13 +2931,20 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 //	… prose. Fix repository: hivecommons/vexa (issues are off there).
 //
 // A declaration key starts a line (optionally behind a list marker) or
-// follows a sentence boundary. The VALUE is read by fixRepositoryFromBody as
-// the first non-space token after the colon, with backticks and trailing
-// sentence punctuation stripped. Prose that merely mentions a repository
+// follows a sentence boundary. The capture group records whether the key
+// spelled the routing word out ("fix repository", "fix repo", "fix-repo")
+// or used the bare short form ("Fix:"): a value that is not an owner/repo
+// slug is only refused as a malformed declaration behind the EXPLICIT key —
+// behind the short key it is ordinary prose ("Fix: owner/repo#141", "Fix:
+// cmd/foo/bar.go"), which must not withhold a legitimate issue (review on
+// hivecommons/hive#28829: the short key is collision-prone, so it fails
+// safe). The VALUE is read by fixRepositoryFromBody as the first non-space
+// token after the colon, with backticks and trailing sentence punctuation
+// stripped. Prose that merely mentions a repository
 // ("the fix repository for this is undecided") has no colon-anchored
 // `fix …:` key, and a bare single name is not a routing directive: only an
 // "owner/repo" slug is.
-var fixRepoDeclarationKeyPattern = regexp.MustCompile("(?im)(?:^[ \t]*(?:[-*+][ \t]+)?|[.;)][ \t]+)(?:\\*\\*)?fix(?:[ \t-](?:repository|repo))?(?:\\*\\*)?:(?:\\*\\*)?[ \t]*")
+var fixRepoDeclarationKeyPattern = regexp.MustCompile("(?im)(?:^[ \t]*(?:[-*+][ \t]+)?|[.;)][ \t]+)(?:\\*\\*)?fix(?:[ \t-](repository|repo))?(?:\\*\\*)?:(?:\\*\\*)?[ \t]*")
 
 // fixRepoSlugPattern is the VALUE a declaration accepts: an "owner/repo"
 // slug, each side made of letters, digits, underscores, hyphens and dots.
@@ -2948,15 +2954,22 @@ var fixRepoSlugPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)
 // declaration (see fixRepoDeclarationKeyPattern): the declared value when
 // the body carries one, "" when it does not. A value that contains a slash
 // but is not a well-formed slug — a pasted URL, a path with extra slashes
-// or stray characters — is returned as-is, so resolveTaskFixRepo can refuse
-// it instead of silently treating the issue as ordinary; a value with no
-// slash is a bare name, which is not a routing directive.
+// or stray characters — is returned as-is behind the EXPLICIT key ("fix
+// repository:", "fix repo:", "fix-repo:"), so resolveTaskFixRepo can refuse
+// it instead of silently treating the issue as ordinary. Behind the bare
+// short key ("Fix:") a non-slug value is ordinary prose — a cross-reference
+// like "Fix: owner/repo#141" or a path like "Fix: cmd/foo/bar.go" — and
+// yields "" (review on hivecommons/hive#28829: the short key collides with
+// ordinary sentence shape, so it fails safe instead of withholding a
+// legitimate issue); a value with no slash is a bare name, which is not a
+// routing directive either way.
 func fixRepositoryFromBody(body string) string {
-	loc := fixRepoDeclarationKeyPattern.FindStringIndex(body)
-	if loc == nil {
+	groups := fixRepoDeclarationKeyPattern.FindStringSubmatchIndex(body)
+	if groups == nil {
 		return ""
 	}
-	rest := body[loc[1]:]
+	explicitKey := groups[2] >= 0
+	rest := body[groups[1]:]
 	if i := strings.IndexByte(rest, '\n'); i >= 0 {
 		rest = rest[:i]
 	}
@@ -2967,6 +2980,9 @@ func fixRepositoryFromBody(body string) string {
 	token = strings.Trim(token, "`")
 	token = strings.TrimRight(token, ".,;)")
 	if token == "" || !strings.Contains(token, "/") {
+		return ""
+	}
+	if !explicitKey && !fixRepoSlugPattern.MatchString(token) {
 		return ""
 	}
 	return token
@@ -3007,6 +3023,18 @@ func resolveTaskFixRepo(cfg *config.Config, body, issueRepo string) (string, err
 		// The fix belongs where the issue already is: an ordinary task.
 		return "", nil
 	}
+	// The relay branches on the assignment's forge identity — token cache,
+	// clone and PR routes — for the repository the WORK happens in, so a
+	// target on a different forge than the issue would reach the worker as
+	// a task of the issue's forge holding a credential for the other: the
+	// same undeliverable dead end this feature exists to remove, in a shape
+	// the relay cannot be taught cheaply. Refused here, at the declaration,
+	// before any worker is handed the item (hivecommons/hive#28886 review:
+	// gate the feature to the modes that work).
+	if issueRepo != "" && !strings.EqualFold(cfg.ForgeKindForRepo(canonical), cfg.ForgeKindForRepo(issueRepo)) {
+		return "", fmt.Errorf("fix repository %q is on forge %q while the issue is in %s on forge %q; a fix may only route to a repository on the issue's own forge",
+			canonical, cfg.ForgeKindForRepo(canonical), issueRepo, cfg.ForgeKindForRepo(issueRepo))
+	}
 	// The routing decision must not depend on one forge's credential type:
 	// resolve the target's forge from the config, exactly as mintTaskToken
 	// will, and refuse here — before any worker is handed the item — when
@@ -3024,6 +3052,33 @@ func resolveTaskFixRepo(cfg *config.Config, body, issueRepo string) (string, err
 		return "", fmt.Errorf("fix repository %q is on forge %q, for which this hive cannot start a task session", canonical, kind)
 	}
 	return canonical, nil
+}
+
+// repoInAcknowledgedScope reports whether repo falls inside a connection's
+// acknowledged repository scope (#12805). It is the one scope computation
+// both the repository loop in selectTaskPass and fixRepoAdmissionRefusal
+// gate with — the fix-repository refusal must answer exactly what the loop
+// would answer for an issue in that repository, so the two share this
+// helper instead of a copy that can drift (review on hivecommons/hive#28886).
+func repoInAcknowledgedScope(cfg *config.Config, repo string, repoScope *contributorRepoScope, scopeHost string) bool {
+	forge, host, _, eligible := contributorRepoIdentity(cfg, repo)
+	onGitHub := cfg == nil || cfg.RepoOnGitHub(repo)
+	inScope := false
+	if eligible {
+		inScope = repoScope.allows(repoScopeID(forge, host, repo))
+	} else {
+		inScope = repoScope.allows(repoScopeID(repoScopeDefaultForge, scopeHost, repo))
+	}
+	if !eligible && !inScope && !onGitHub {
+		kind := cfg.ForgeKindForRepo(repo)
+		if u, err := url.Parse(cfg.ForgeURLForRepo(repo)); err == nil && u.Host != "" {
+			inScope = repoScope.allows(repoScopeID(kind, u.Host, repo))
+			if !inScope && kind == config.ForgeForgejo {
+				inScope = repoScope.allows(repoScopeID(config.ForgeGitea, u.Host, repo))
+			}
+		}
+	}
+	return inScope
 }
 
 // fixRepoAdmissionRefusal mirrors selectTaskPass's repository-level gates
@@ -3047,25 +3102,11 @@ func (h *ContributeWSHub) fixRepoAdmissionRefusal(fixRepo string, cfg *config.Co
 	}
 	// The relay's acknowledged repository scope: its documented contract is
 	// "skips every repo outside it here, before any lease or mint", and the
-	// mint here is for the FIX repository.
-	forge, host, _, eligible := contributorRepoIdentity(cfg, fixRepo)
-	onGitHub := cfg == nil || cfg.RepoOnGitHub(fixRepo)
-	inScope := false
-	if eligible {
-		inScope = repoScope.allows(repoScopeID(forge, host, fixRepo))
-	} else {
-		inScope = repoScope.allows(repoScopeID(repoScopeDefaultForge, scopeHost, fixRepo))
-	}
-	if !eligible && !inScope && !onGitHub {
-		kind := cfg.ForgeKindForRepo(fixRepo)
-		if u, err := url.Parse(cfg.ForgeURLForRepo(fixRepo)); err == nil && u.Host != "" {
-			inScope = repoScope.allows(repoScopeID(kind, u.Host, fixRepo))
-			if !inScope && kind == config.ForgeForgejo {
-				inScope = repoScope.allows(repoScopeID(config.ForgeGitea, u.Host, fixRepo))
-			}
-		}
-	}
-	if !inScope {
+	// mint here is for the FIX repository. The same helper the repository
+	// loop gates with, so the two can never drift (the gate-parity contract
+	// this refusal exists to uphold).
+	forge, _, _, eligible := contributorRepoIdentity(cfg, fixRepo)
+	if !repoInAcknowledgedScope(cfg, fixRepo, repoScope, scopeHost) {
 		return filterRepoOutOfScope
 	}
 	if !eligible {
@@ -3128,16 +3169,29 @@ type fixRepoWithheld struct {
 // it offerable again, so a person reading the issue knows the work is not
 // being silently dropped (hivecommons/hive#28829: "the hive says so before
 // a worker starts, and does not hand the issue to a second worker").
+//
+// The declared value and the reason both originate in issue-body text, and
+// the note is posted under the hive's identity: neither may carry markdown
+// into it (review on hivecommons/hive#28886). Both are run through
+// fixRepoNoteText (backticks neutralised) and the value is %q-quoted, so an
+// interior backtick in a declared slug cannot break out of the quoting into
+// a live mention or arbitrary formatting.
 func fixRepoWithheldComment(w fixRepoWithheld) string {
 	var b strings.Builder
 	b.WriteString("<!-- hive:fix-repo-withheld -->\n")
-	b.WriteString("hive: this issue declares its fix belongs in `")
-	b.WriteString(w.declared)
-	b.WriteString("`, but this hive cannot start a task session for that repository:\n\n> ")
-	b.WriteString(w.reason)
+	b.WriteString(fmt.Sprintf("hive: this issue declares its fix belongs in %q, but this hive cannot start a task session for that repository:\n\n> ", fixRepoNoteText(w.declared)))
+	b.WriteString(fixRepoNoteText(w.reason))
 	b.WriteString("\n\nNo worker is offered this issue while that stands — a worker would take it, prepare the fix, and be unable to deliver it. ")
 	b.WriteString("Add the repository to this hive's managed repositories (`project.repos`) and make sure the hive's credential covers it, or drop the declaration, and the issue is offered again.")
 	return b.String()
+}
+
+// fixRepoNoteText makes a withholding reason safe to interpolate into the
+// issue note: reasons embed the issue-body's declared value verbatim
+// (ErrNotManagedRepo wraps it with %s), so a backtick in it must not open a
+// markdown code span inside the note's blockquote.
+func fixRepoNoteText(reason string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(reason, "`", "'"), "\r", " ")
 }
 
 // fixRepoPromptNote is the sentence the assignment prompt carries when the
@@ -3155,21 +3209,31 @@ func fixRepoPromptNote(issueRepo, fixRepo string) string {
 		issueRepo, fixRepo, fixRepo, fixRepo, fixRepo, issueRepo, issueRepo)
 }
 
-// fixRepoSkipChanged reports whether this withholding reason for this item
-// should be acted on: true the first time an item is withheld for a reason,
-// and again only when the reason changes — the same dedupe contract as
-// admissionSkipChanged, on its own map because the value also gates the
-// one-shot issue note below.
-func (h *ContributeWSHub) fixRepoSkipChanged(itemKey, reason string) bool {
+// fixRepoSkipChanged reports whether the one-shot note for this item should
+// be acted on: true the first time an item is withheld, never again for the
+// same item. The dedupe is keyed on the ITEM alone, not on the reason: a
+// reason string embeds the issue-body's declared value, so keying on it
+// would let editing the issue body re-arm the note without bound
+// (review on hivecommons/hive#28886 — the map is a bound on how often the
+// hive comments on one issue, and the bound holds only if the item key is
+// the whole key). At the cap one entry is evicted rather than the map
+// wiped, so a busy hive does not re-arm every previously noted item at
+// once; the map is only advanced by a successful delivery below.
+func (h *ContributeWSHub) fixRepoSkipChanged(itemKey string) bool {
 	h.fixRepoNotedMu.Lock()
 	defer h.fixRepoNotedMu.Unlock()
-	if h.fixRepoNoted == nil || len(h.fixRepoNoted) >= admissionSkipLogLimit {
-		h.fixRepoNoted = make(map[string]string)
+	if h.fixRepoNoted == nil {
+		h.fixRepoNoted = make(map[string]struct{})
+	} else if len(h.fixRepoNoted) >= admissionSkipLogLimit {
+		for key := range h.fixRepoNoted {
+			delete(h.fixRepoNoted, key)
+			break
+		}
 	}
-	if h.fixRepoNoted[itemKey] == reason {
+	if _, noted := h.fixRepoNoted[itemKey]; noted {
 		return false
 	}
-	h.fixRepoNoted[itemKey] = reason
+	h.fixRepoNoted[itemKey] = struct{}{}
 	return true
 }
 
@@ -3177,8 +3241,8 @@ func (h *ContributeWSHub) fixRepoSkipChanged(itemKey, reason string) bool {
 // pass withheld for an unhonourable fix-repository declaration. Called from
 // selectTaskInTurn AFTER the selection pass returned, so the comment post
 // (a forge round-trip) never runs under selectMu; a failed post is logged
-// and retried on the next pass that withholds the item unchanged, because
-// the dedupe map is only advanced by a successful delivery.
+// and retried on the next pass that withholds the item, because the dedupe
+// map is only advanced by a successful delivery.
 func (h *ContributeWSHub) deliverFixRepoWithheldNotes(pass *selectPassState) {
 	if h == nil || pass == nil {
 		return
@@ -3192,7 +3256,7 @@ func (h *ContributeWSHub) deliverFixRepoWithheldNotes(pass *selectPassState) {
 				"repo", w.repo, "number", w.number, "declared", w.declared, "reason", w.reason)
 			continue
 		}
-		if !h.fixRepoSkipChanged(w.key, w.reason) {
+		if !h.fixRepoSkipChanged(w.key) {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), claimCommentTimeout)

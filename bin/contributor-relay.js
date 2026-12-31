@@ -4378,18 +4378,23 @@ function forkSyncBranchOK(branch) {
 // push_to_fork (the contributor cannot push upstream, so the agent pushes to
 // its fork) is synced; an older hub sends no mark and gets today's behaviour.
 // base is empty when the hub resolved none; the fork's parent's default branch
-// is used then.
+// is used then. The fork synced is of the repository the WORK happens in —
+// the fix repository a #28829 fix-repo task declares (the hub marks
+// push_to_fork and resolves base_branch from that repository too), the
+// task's own repository otherwise: syncing a fork of the issue's repository
+// would leave the fork the PR actually comes from stale.
 function forkSyncPlan(task, login = CONTRIBUTOR_LOGIN) {
   if (!task || task.push_to_fork !== true) return null;
   if (task.forge && task.forge !== 'github') return null;
   if (task.kind && task.kind !== 'issue') return null;
   login = String(login || '').trim();
   if (!FORK_SYNC_LOGIN_RE.test(login)) return null;
-  const m = FORK_SYNC_REPO_RE.exec(String(task.repo || ''));
+  const workRepo = taskWorkRepo(task) || String(task.repo || '');
+  const m = FORK_SYNC_REPO_RE.exec(workRepo);
   if (!m || m[1].toLowerCase() === login.toLowerCase()) return null;
   const base = String(task.base_branch || '').trim();
   if (base && !forkSyncBranchOK(base)) return null;
-  return { repo: task.repo, upstreamOwner: m[1], fork: `${login}/${m[2]}`, base };
+  return { repo: workRepo, upstreamOwner: m[1], fork: `${login}/${m[2]}`, base };
 }
 
 // ghAPIForForkSync runs one `gh api` call with the relay's own credential (the
@@ -6372,11 +6377,18 @@ function assignmentRepositoryID(msg) {
 // a task-scoped token and MCP config, none of which may reach the store.
 function activityTaskFacts(hub, msg) {
   const number = Number(msg.number);
+  const repo = typeof msg.repo === 'string' ? msg.repo : '';
+  // #28829: the repository the work happens in (the fix repository when the
+  // task declares one) — what the checkout and command-audit paths key on.
+  // repo stays the issue's repository for identity; work_repo is carried
+  // only when the two differ, so ordinary rows are unchanged.
+  const work = taskWorkRepo(msg);
   return {
     hub: hub ? (hub.sourceURL || hubPublicURL(hub.url)) : '',
     contributor_id: (hub && hub.contributorId) || '',
     repository: assignmentRepositoryID(msg) || '',
-    repo: typeof msg.repo === 'string' ? msg.repo : '',
+    repo,
+    work_repo: work && work !== repo ? work : undefined,
     number: Number.isSafeInteger(number) && number > 0 ? number : undefined,
     kind: typeof msg.kind === 'string' ? msg.kind : '',
     task_id: String(msg.task_id),
@@ -6725,7 +6737,7 @@ function beginCommandAudit(facts) {
       level: facts.audit_level,
       task_id: facts.task_id,
       task_gen: facts.task_gen,
-      checkout: taskCheckoutDir(facts.repo) || AGENT_CWD || activeWorkspaceDir,
+      checkout: taskCheckoutDir(facts.work_repo || facts.repo) || AGENT_CWD || activeWorkspaceDir,
       spool: RELAY_AUDIT_SPOOL_FILE,
       real: { gh: resolve('gh'), git: resolve('git') },
       secret_patterns: relayAudit.serializeSecretPatterns(RELAY_SECRET_PATTERNS),
@@ -6895,10 +6907,14 @@ function forgejoTaskBranch(task) {
 
 // forgejoAPIAllowed keeps the relay's own Forgejo calls on the task's
 // repository (plus GET /user): the credential is meant for that repository
-// alone, so the relay never sends it anywhere else.
+// alone, so the relay never sends it anywhere else. #28829: on a fix-repo
+// task the credential is scoped to the fix repository, so THAT is the one
+// repository the calls target.
 function forgejoAPIAllowed(task, method, endpoint) {
   if (endpoint === '/user') return method === 'GET';
-  const prefix = `/repos/${task.repo}/`;
+  const repo = taskWorkRepo(task);
+  if (!repo) return false;
+  const prefix = `/repos/${repo}/`;
   return endpoint.startsWith(prefix) && !endpoint.slice(prefix.length).split('/').some(part => part === '..' || part === '.' || part === '');
 }
 
@@ -10626,7 +10642,7 @@ const REPO_TOOLCHAIN_MANIFEST = path.join('.hive', 'tools');
 const REPO_TOOLCHAIN_TIMEOUT_MS = Number(process.env.HIVE_REPO_TOOLCHAIN_TIMEOUT_MS || 180000);
 
 function installRepoToolchain(task, then) {
-  const dir = taskCheckoutDir(task && task.repo);
+  const dir = taskCheckoutDir(task && taskWorkRepo(task));
   if (!dir || !fs.existsSync(path.join(dir, REPO_TOOLCHAIN_MANIFEST))) { then(); return; }
   let done = false;
   const finish = () => { if (done) return; done = true; then(); };
@@ -12212,11 +12228,14 @@ function brokerLocalRequest(method, brokerPath, body) {
 }
 
 // remoteTaskWriteRepos names the repositories the task in hand may write to:
-// the task's own repository, the contributor's fork of it when the hub marked
-// the task push-to-fork, and each fix-pr's head repository (where the branch
-// an existing pull request waits on lives). Reads through the broker are
-// wider (the operator's HIVE_BROKER_REPOS list plus these); writes are
-// exactly these, and only while the task runs.
+// the task's own repository, the fix repository a #28829 fix-repo task's
+// credential is scoped to (the issue's repository stays in the list too —
+// the hub may still post the completion's claim comment on it), the
+// contributor's fork of the work repository when the hub marked the task
+// push-to-fork, and each fix-pr's head repository (where the branch an
+// existing pull request waits on lives). Reads through the broker are wider
+// (the operator's HIVE_BROKER_REPOS list plus these); writes are exactly
+// these, and only while the task runs.
 function remoteTaskWriteRepos(task) {
   const repos = new Set();
   const add = (value) => {
@@ -12224,8 +12243,9 @@ function remoteTaskWriteRepos(task) {
     if (TASK_REPO_SHAPE.test(entry) && !entry.split('/').some((seg) => seg === '.' || seg === '..')) repos.add(entry);
   };
   add(task.repo);
+  add(task.fix_repo);
   if (task.push_to_fork === true && CONTRIBUTOR_LOGIN) {
-    const name = String(task.repo || '').split('/')[1];
+    const name = String(taskWorkRepo(task) || '').split('/')[1];
     if (name) add(`${CONTRIBUTOR_LOGIN}/${name}`);
   }
   for (const pr of Array.isArray(task.fix_prs) ? task.fix_prs : []) add(pr && pr.head_repo);
@@ -14857,6 +14877,12 @@ function detectPRURLs(lines, repo, task) {
   // Verdict lines only: a bare "#42" elsewhere in a transcript is usually an
   // issue.
   const PR_REF_RE = /\b(?:PR|pull[ -]request)\s*#(\d+)/gi;
+  // #28829: a fix-repo task opens its pull request in the fix repository, so
+  // a URL there is this task's candidate exactly like one in the issue's
+  // repository, and a bare "PR #N" on a verdict line names a pull request in
+  // the work repository.
+  const workRepo = taskWorkRepo(task) || '';
+  const repoOK = (named) => !repo || named === repo || (!!workRepo && named === workRepo);
   const onVerdictLine = [];
   const elsewhere = [];
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -14869,13 +14895,13 @@ function detectPRURLs(lines, repo, task) {
     while ((m = PR_URL_RE.exec(line)) !== null) {
       // With no task repo to compare against there is nothing to attribute the
       // URL to either way; every URL is a candidate, as the old code allowed.
-      if (repo && m[1] !== repo) continue;
+      if (!repoOK(m[1])) continue;
       bucket.push(m[0]);
     }
     if (verdictLine && repo) {
       PR_REF_RE.lastIndex = 0;
       while ((m = PR_REF_RE.exec(line)) !== null) {
-        bucket.push(`${base}/${repo}/${task && task.forge === 'forgejo' ? 'pulls' : 'pull'}/${m[1]}`);
+        bucket.push(`${base}/${workRepo || repo}/${task && task.forge === 'forgejo' ? 'pulls' : 'pull'}/${m[1]}`);
       }
     }
   }
@@ -15199,9 +15225,12 @@ function verifyTaskPR(url, opts) {
     try {
       const task = opts.task;
       const base = forgejoBase(task);
-      const prefix = `${base}/${task.repo}/pulls/`;
+      // #28829: a fix-repo task's pull request is opened in the fix
+      // repository, and its credential is scoped there.
+      const prRepo = taskWorkRepo(task) || task.repo;
+      const prefix = `${base}/${prRepo}/pulls/`;
       if (!base || !url.startsWith(prefix) || !/^\d+$/.test(url.slice(prefix.length))) throw new Error('invalid PR');
-      const pr = forgejoAPI(task, 'GET', `/repos/${task.repo}/pulls/${url.slice(prefix.length)}`);
+      const pr = forgejoAPI(task, 'GET', `/repos/${prRepo}/pulls/${url.slice(prefix.length)}`);
       // The hub names the Forgejo user the credential acts as; GET /user is
       // only the fallback, since a repository-limited credential may not read it.
       let login = typeof task.forge_login === 'string' ? task.forge_login.trim() : '';
@@ -16341,6 +16370,23 @@ function dropTaskCredential() {
 // checkout at all rather than to a guess.
 const TASK_REPO_SHAPE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
+// taskWorkRepo is the repository a task's WORK happens in: the fix
+// repository the hub declared with #28829's issue-body routing (task.fix_repo,
+// which rides task_assign and the persisted task file), the task's own — the
+// issue's — repository otherwise. The prompt's checkout, base-branch and PR
+// instructions name this repository, so every relay behaviour that follows
+// the CHECKOUT (the fork sync, the broker's write scope, the leftovers
+// sweep, the work answer's commit lookup) keys on it; claims, claim asks and
+// completions keep naming the issue's repository (task.repo), which is what
+// the hub keys its ledger on. A malformed fix_repo is ignored rather than
+// trusted: the hub only sends one it resolved against its managed set.
+function taskWorkRepo(task) {
+  if (!task) return '';
+  const fix = String(task.fix_repo || '').trim();
+  if (fix && TASK_REPO_SHAPE.test(fix) && !fix.split('/').some((seg) => seg === '.' || seg === '..')) return fix;
+  return String(task.repo || '');
+}
+
 // taskCheckoutDir is where the task prompt tells the agent to put (or reuse)
 // the checkout for `repo`: $HIVE_WORKSPACE_DIR/<owner>/<name>, as
 // buildTaskPromptBodyForAccess in src/pkg/dashboard/contribute_task_prompt.go
@@ -16406,7 +16452,9 @@ function taskCheckoutDir(repo, workspace = activeWorkspaceDir) {
 // already cleared currentTask pass it explicitly.
 function preserveTaskLeftovers(task, reason, workspace = activeWorkspaceDir) {
   if (!task || !task.repo) return;
-  const dir = taskCheckoutDir(task.repo, workspace);
+  // #28829: a fix-repository task's checkout is of the fix repository, so
+  // the sweep keys on the work repository, not the issue's.
+  const dir = taskCheckoutDir(taskWorkRepo(task), workspace);
   if (!dir) return;
   const label = `${task.repo}#${task.number}`;
   let status = '';
@@ -19947,7 +19995,12 @@ function handleMessage(data, hub) {
       // is where the review cycle's scope is earned. Recorded before anything
       // below can fail, and never cleared, so a PR opened during this task
       // stays reviewable for the rest of the session.
-      if (msg.forge !== 'forgejo') recordAuthorizedRepo(msg.repo);
+      if (msg.forge !== 'forgejo') {
+        recordAuthorizedRepo(msg.repo);
+        // #28829: a fix-repository task opens its PR in the fix repository,
+        // so the review cycle's scope must cover it as well.
+        recordAuthorizedRepo(taskWorkRepo(msg));
+      }
       // A continue-once override authorized exactly this one admission; consume
       // it now so it can never become a standing authorization to keep spending
       // (kubestellar/hive#6953). And claim this relay's share of the shared pool
@@ -20044,7 +20097,7 @@ function handleMessage(data, hub) {
       const headless = CONTRIBUTOR_MODE === MODE_HEADLESS;
       let commit = '';
       try {
-        const dir = taskCheckoutDir(currentTask.repo);
+        const dir = taskCheckoutDir(taskWorkRepo(currentTask));
         if (dir) commit = execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 5000 }).trim();
       } catch (_) { /* no checkout yet: answer without a commit */ }
       const { note, noteMtimeMs } = readNote(workNoteFile());
@@ -21177,6 +21230,7 @@ if (CHECK_ADMISSION) {
     dropTaskCredential,
     // Task-exit checkout sweep (hivecommons/hive#7790).
     taskCheckoutDir,
+    taskWorkRepo,
     preserveTaskLeftovers,
     CLI_GONE_CONFIRMATIONS,
     PANE_STALL_TIMEOUT_MS,

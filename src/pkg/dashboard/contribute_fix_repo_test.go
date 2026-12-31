@@ -141,9 +141,14 @@ func TestFixRepositoryFromBody(t *testing.T) {
 		{name: "dotted names", body: "Fix repository: my.name.vexa/my.repo.name", want: "my.name.vexa/my.repo.name"},
 		{name: "list item", body: "- Fix repository: myorg/vexa\n- other", want: "myorg/vexa"},
 		{name: "malformed url value is carried, not dropped", body: "Fix repository: https://evil.example/x", want: "https://evil.example/x"},
+		{name: "malformed url behind the short key is prose", body: "Fix: https://evil.example/x"},
+		{name: "cross-reference behind the short key is prose", body: "Fix: myorg/vexa#141"},
+		{name: "path behind the short key is prose", body: "Fix: cmd/foo/bar.go"},
+		{name: "malformed value behind the explicit hyphen key is carried", body: "fix-repo: myorg/vexa#141", want: "myorg/vexa#141"},
 		{name: "prose mention is not a directive", body: "The fix repository for this is not decided yet."},
 		{name: "no colon", body: "Fix repository myorg/vexa"},
 		{name: "bare repo is not a slug", body: "Fix repository: vexa"},
+		{name: "bare repo behind the short key is not a slug", body: "Fix: vexa"},
 		{name: "empty body", body: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -165,6 +170,8 @@ func TestResolveTaskFixRepo(t *testing.T) {
 		{name: "no declaration", body: "ordinary issue", issueRepo: "myorg/repo1", wantRepo: ""},
 		{name: "managed sibling", body: "Fix repository: myorg/vexa", issueRepo: "myorg/repo1", wantRepo: "myorg/vexa"},
 		{name: "bare name is not a directive", body: "Fix repository: vexa", issueRepo: "myorg/repo1", wantRepo: ""},
+		{name: "short-key cross-reference is prose, not a declaration", body: "Fix: myorg/vexa#141", issueRepo: "myorg/repo1", wantRepo: ""},
+		{name: "short-key path is prose, not a declaration", body: "Fix: cmd/foo/bar.go", issueRepo: "myorg/repo1", wantRepo: ""},
 		{name: "same repository as the issue is ordinary", body: "Fix repository: myorg/repo1", issueRepo: "myorg/repo1", wantRepo: ""},
 		{name: "unmanaged repository refused", body: "Fix repository: other/target", issueRepo: "myorg/repo1", wantErr: true},
 		{name: "malformed slug refused", body: "Fix repository: https://evil.example/x", issueRepo: "myorg/repo1", wantErr: true},
@@ -208,6 +215,22 @@ func TestResolveTaskFixRepo_ForgeRestriction(t *testing.T) {
 	if _, err := resolveTaskFixRepo(cfg, "Fix repository: myorg/gitlabone", "myorg/repo1"); err == nil {
 		t.Fatal("a GitLab fix repository must be refused: no task session can be started for it")
 	}
+	// A GitHub issue may not route its fix to a Forgejo managed repository
+	// either: the relay would run the session as a GitHub task holding a
+	// Forgejo credential — the undeliverable dead end this feature exists to
+	// remove, so the declaration is refused at resolution (review on #28886).
+	forgejoCfg := &config.Config{
+		Project: config.ProjectConfig{
+			Org:   "myorg",
+			Repos: []string{"repo1", "vexa", "forgeone"},
+			RepoPolicies: []config.RepoPolicy{
+				{Repo: "myorg/forgeone", Forge: "forgejo"},
+			},
+		},
+	}
+	if _, err := resolveTaskFixRepo(forgejoCfg, "Fix repository: myorg/forgeone", "myorg/repo1"); err == nil {
+		t.Fatal("a cross-forge fix repository must be refused: the relay runs the session as the issue's forge")
+	}
 }
 
 // TestSelectTask_FixRepoDeclarationMintsForTargetRepo is the acceptance test
@@ -240,8 +263,18 @@ func TestSelectTask_FixRepoDeclarationMintsForTargetRepo(t *testing.T) {
 	if !strings.Contains(msg.Prompt, "its fix belongs in myorg/vexa") {
 		t.Fatalf("prompt does not name the fix repository: %q", msg.Prompt)
 	}
-	if !strings.Contains(msg.Prompt, "gh repo clone myorg/vexa") && !strings.Contains(msg.Prompt, "myorg/vexa") {
-		t.Fatalf("prompt does not instruct work in myorg/vexa: %q", msg.Prompt)
+	// The prompt's WORK instructions name the fix repository — the checkout
+	// and the PR both target it — and never send the work back to the issue's
+	// own repository (review on #28886: the earlier form was satisfiable by
+	// any mention of the slug).
+	if !strings.Contains(msg.Prompt, "gh repo clone myorg/vexa") && !strings.Contains(msg.Prompt, "gh repo fork myorg/vexa") {
+		t.Fatalf("prompt does not check out the fix repository: %q", msg.Prompt)
+	}
+	if !strings.Contains(msg.Prompt, "gh pr create --repo myorg/vexa") && !strings.Contains(msg.Prompt, "open the PR against myorg/vexa") {
+		t.Fatalf("prompt does not open the PR in the fix repository: %q", msg.Prompt)
+	}
+	if strings.Contains(msg.Prompt, "gh pr create --repo myorg/repo1") {
+		t.Fatalf("prompt must not open the PR in the issue's repository: %q", msg.Prompt)
 	}
 	// The connection's task fences the credential on the fix repository, so
 	// the heartbeat refresh re-mints for it too.
@@ -311,8 +344,7 @@ func TestSelectTask_FixRepoUnmanagedWithholdsIssueAndNotesOnce(t *testing.T) {
 	// Honouring the declaration later re-offers the issue: add the
 	// repository to the managed set and the filter lifts.
 	s.deps.Config.Project.Repos = []string{"repo1", "vexa", "notmanaged"}
-	fresh := fixRepoIssueStatusReload(s, "Fix repository: myorg/notmanaged")
-	_ = fresh
+	fixRepoIssueStatusReload(s, "Fix repository: myorg/notmanaged", 102)
 	hub.fixRepoNotedMu.Lock()
 	hub.fixRepoNoted = nil
 	hub.fixRepoNotedMu.Unlock()
@@ -322,22 +354,22 @@ func TestSelectTask_FixRepoUnmanagedWithholdsIssueAndNotesOnce(t *testing.T) {
 	}
 }
 
-// fixRepoIssueStatusReload re-installs the same single-issue status (a fresh
-// issue number, so the completed-task cooldown of an earlier assignment in
-// the same test cannot hold it).
-func fixRepoIssueStatusReload(s *Server, body string) int {
+// fixRepoIssueStatusReload re-installs the same single-issue status under a
+// fresh issue number (so the completed-task cooldown of an earlier assignment
+// in the same test cannot hold it) or the same one (for tests that need the
+// ITEM, not a new one).
+func fixRepoIssueStatusReload(s *Server, body string, number int) {
 	s.statusMu.Lock()
 	s.status.Repos[0].ActionableIssues = []any{
 		map[string]any{
-			"number": float64(102),
+			"number": float64(number),
 			"title":  "Finding about another repository",
 			"body":   body,
-			"url":    "https://github.com/myorg/repo1/issues/102",
+			"url":    fmt.Sprintf("https://github.com/myorg/repo1/issues/%d", number),
 			"author": "someone-else",
 		},
 	}
 	s.statusMu.Unlock()
-	return 102
 }
 
 // TestSelectTask_FixRepoUnmintableTargetWithholdsIssue: when the target IS
@@ -395,6 +427,53 @@ func TestSelectTask_FixRepoNoteRetriedAfterFailedPost(t *testing.T) {
 	}
 	if rec.count() != 1 {
 		t.Fatalf("the note must be retried on the next pass, got %d", rec.count())
+	}
+}
+
+// TestSelectTask_FixRepoNoteNotReArmedByReasonChange: the note is one-shot
+// per ITEM, not per reason — the reason embeds the issue body's declared
+// value, so keying on it would let editing the body re-post the note without
+// bound (review on #28886).
+func TestSelectTask_FixRepoNoteNotReArmedByReasonChange(t *testing.T) {
+	hub, s := covK2Hub(t)
+	fixRepoTestConfig(s)
+	fixRepoIssueStatus(s, "Fix repository: myorg/notmanaged")
+	rec := &noteRecorder{}
+	hub.claimCommenter = rec
+
+	if msg := hub.selectTask(lockScopeConn(hub, "alice", "c-alice")); msg == nil || msg.Type != "task_unavailable" {
+		t.Fatalf("expected the issue withheld, got %+v", msg)
+	}
+	if rec.count() != 1 {
+		t.Fatalf("expected exactly one note, got %d", rec.count())
+	}
+	// The declaration changes to a different unmanaged repository on the SAME
+	// issue: a new reason for the same item must not re-arm the note.
+	fixRepoIssueStatusReload(s, "Fix repository: myorg/alsonotmanaged", 101)
+	if msg := hub.selectTask(lockScopeConn(hub, "bob", "c-bob")); msg == nil || msg.Type != "task_unavailable" {
+		t.Fatalf("expected the issue still withheld, got %+v", msg)
+	}
+	if rec.count() != 1 {
+		t.Fatalf("a changed reason must not re-post the one-shot note, got %d notes", rec.count())
+	}
+}
+
+// TestFixRepoWithheldCommentSanitizesDeclaredValue: the declared value and
+// the reason both originate in issue-body text; neither may carry markdown
+// into a comment posted under the hive's identity (review on #28886).
+func TestFixRepoWithheldCommentSanitizesDeclaredValue(t *testing.T) {
+	got := fixRepoWithheldComment(fixRepoWithheld{
+		repo: "myorg/repo1", number: 101,
+		declared: "x/y`@victim",
+		reason:   "repository x/y`@victim is not managed: x/y`@victim",
+	})
+	if strings.ContainsRune(got, '`') {
+		t.Fatalf("an interior backtick must not survive into the note: %q", got)
+	}
+	// The value stays readable (quoted, backtick neutralised) so a person can
+	// still see what the issue declared.
+	if !strings.Contains(got, "x/y'@victim") {
+		t.Fatalf("the note should still name the declared value readably: %q", got)
 	}
 }
 
@@ -482,6 +561,42 @@ func TestFixRepoWithheldComment(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("comment missing %q: %q", want, got)
 		}
+	}
+}
+
+// TestRecordCompletionPRClaimAcceptsFixRepoPR: the PR a fix-repository task
+// opens lives in the fix repository; the claim it backs stays on the ISSUE,
+// with the PR recorded against the repository it was opened in (review on
+// #28886: without this, every delivered fix-repo PR failed the ledger's
+// repo comparison and the claim was not held for it).
+func TestRecordCompletionPRClaimAcceptsFixRepoPR(t *testing.T) {
+	hub, s := covK2Hub(t)
+	var recorded []ghpkg.IssueClaim
+	s.deps.RecordIssueClaim = func(c ghpkg.IssueClaim) error {
+		recorded = append(recorded, c)
+		return nil
+	}
+	task := &WSTaskAssign{
+		TaskID: "t-1", Kind: "issue", SourceType: "github",
+		Repo: "myorg/repo1", Number: 101,
+		FixRepo: "myorg/vexa", FixForge: "github",
+	}
+	// A PR in the fix repository is this task's PR.
+	hub.recordCompletionPRClaim(task, "https://github.com/myorg/vexa/pull/7", "alice", ghpkg.PRVerification{Verified: true})
+	if len(recorded) != 1 {
+		t.Fatalf("expected the fix-repo PR recorded, got %d claims", len(recorded))
+	}
+	c := recorded[0]
+	if c.Repo != "myorg/repo1" || c.Issue != 101 || c.PRRepo != "myorg/vexa" || c.PRNumber != 7 {
+		t.Fatalf("claim = %+v, want the issue claimed for a PR in myorg/vexa", c)
+	}
+	// A PR in the issue's repository is NOT this task's PR: the work was
+	// routed elsewhere, so a PR opened where the issue lives belongs to
+	// another task.
+	recorded = nil
+	hub.recordCompletionPRClaim(task, "https://github.com/myorg/repo1/pull/9", "alice", ghpkg.PRVerification{Verified: true})
+	if len(recorded) != 0 {
+		t.Fatalf("a PR in the issue's repository must not claim a fix-repo task, got %+v", recorded)
 	}
 }
 

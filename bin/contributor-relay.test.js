@@ -14385,6 +14385,15 @@ test('#23930 forkSyncPlan syncs only a fork-backed GitHub issue task of a contri
     assert.strictEqual(relay.forkSyncPlan(FORK_TASK, ''), null);
     assert.strictEqual(relay.forkSyncPlan(FORK_TASK, 'UP'), null, 'the owner works in the repository itself');
     assert.strictEqual(relay.forkSyncPlan({ ...FORK_TASK, base_branch: 'a..b' }, 'me'), null);
+    // #28829: a fix-repo task's fork sync targets the fix repository — the
+    // hub marks push_to_fork and resolves base_branch from it — never the
+    // issue's repository the PR does not come from.
+    assert.deepStrictEqual(
+      relay.forkSyncPlan({ ...FORK_TASK, fix_repo: 'up/target' }, 'me'),
+      { repo: 'up/target', upstreamOwner: 'up', fork: 'me/target', base: 'v6' });
+    assert.strictEqual(relay.taskWorkRepo({ ...FORK_TASK, fix_repo: 'up/target' }), 'up/target');
+    assert.strictEqual(relay.taskWorkRepo(FORK_TASK), 'up/proj', 'an ordinary task works in its own repository');
+    assert.strictEqual(relay.taskWorkRepo({ ...FORK_TASK, fix_repo: '../climb' }), 'up/proj', 'a malformed fix repository is ignored, not trusted');
   } finally { teardown(relay); }
 });
 
@@ -16889,6 +16898,16 @@ test('#7789 detectPRURLs ranks the verdict line first, then newest-printed, and 
     // Junk in, nothing out.
     assert.deepStrictEqual(relay.detectPRURLs(null, 'foo/bar'), []);
     assert.deepStrictEqual(relay.detectPRURLs([], 'foo/bar'), []);
+    // #28829: a fix-repo task's pull request is opened in the fix repository,
+    // so a URL there is a candidate exactly like one in the issue's, and a
+    // bare "PR #N" on a verdict line names the fix repository's pull request.
+    const fixTask = { kind: 'issue', repo: 'foo/bar', fix_repo: 'foo/target' };
+    assert.deepStrictEqual(relay.detectPRURLs(['opened https://github.com/foo/target/pull/9'], 'foo/bar', fixTask),
+      ['https://github.com/foo/target/pull/9']);
+    assert.deepStrictEqual(relay.detectPRURLs(['HIVE_VERDICT: complete — delivered as PR #9'], 'foo/bar', fixTask),
+      ['https://github.com/foo/target/pull/9']);
+    assert.deepStrictEqual(relay.detectPRURLs(['https://github.com/other/repo/pull/5'], 'foo/bar', fixTask),
+      [], 'a third repository is still not this task\'s pull request');
     assert.deepStrictEqual(relay.detectPRURLs([undefined, 42, 'https://github.com/foo/bar/issues/9'], 'foo/bar'), []);
   } finally { teardown(relay); }
 });
@@ -28657,6 +28676,15 @@ test('remote-task mode: the write scope is the task\'s repositories, its fork an
       relay.remoteTaskWriteRepos({ repo: 'org/widget', fix_prs: [{ repo: 'org/widget', head_repo: 'Fork/widget' }] }),
       ['org/widget', 'fork/widget']);
     assert.deepStrictEqual(relay.remoteTaskWriteRepos({ repo: '../climb' }), [], 'a malformed repo names no writable repository');
+    // #28829: a fix-repo task's credential is scoped to the fix repository,
+    // so the broker's write allowlist must carry it — and the fork the PR
+    // comes from is of the fix repository, not the issue's.
+    assert.deepStrictEqual(
+      relay.remoteTaskWriteRepos({ repo: 'org/issue', fix_repo: 'org/widget', push_to_fork: true }),
+      ['org/issue', 'org/widget', 'test-login/widget']);
+    assert.deepStrictEqual(
+      relay.remoteTaskWriteRepos({ repo: 'org/issue', fix_repo: '../climb' }),
+      ['org/issue'], 'a malformed fix repository names no writable repository');
   } finally { teardown(relay); }
 });
 
