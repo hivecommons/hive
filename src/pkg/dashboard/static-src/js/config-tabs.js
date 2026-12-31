@@ -29,6 +29,7 @@
       // A tab click after a failed load must not render the placeholder data
       // as if it were the agent's config (#7405).
       if (_configState.loadError) { renderConfigLoadError(); return; }
+      if (_configState.type === 'governor' && typeof configWarmTab === 'function') configWarmTab(tabId);
       if (_configState.type === 'agent') {
         body.innerHTML = renderAgentTab(tabId);
         // The Prompts tab renders a shell synchronously, then loads this
@@ -91,6 +92,7 @@
       // invariant on every render (requirement #4). Cheap and idempotent — a
       // no-op on tabs/dialogs without a repos list.
       if (typeof syncRepoSaveGuard === 'function') syncRepoSaveGuard();
+      if (typeof configMarkChecking === 'function') configMarkChecking(body);
     }
 
     // Safety-gate regression banner (#16438): /api/status config.gate_regressions
