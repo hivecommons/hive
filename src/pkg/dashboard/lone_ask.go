@@ -68,6 +68,8 @@ func (s *Server) personDecidedAt(repo string, number int) time.Time {
 	return at
 }
 
+// loneAskHead is the head a lone ask waits on: the pull request's own, or the
+// loneAskIssueHead stand-in for an issue, which has no head of its own.
 func loneAskHead(it StageTrackerItem) string {
 	if it.Kind == "issue" {
 		return loneAskIssueHead

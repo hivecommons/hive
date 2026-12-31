@@ -8,6 +8,14 @@ import "time"
 // GitHub login never contains ':', so it cannot name a person.
 const AdoptForcedByAbandoned = "hive:abandoned"
 
+// AdoptForcedByGraceElapsed is the Record.AdoptForcedBy the dashboard records
+// when the delegate's adopt-now rule ran unattended because the adoption
+// grace had already elapsed: the hive opens its own pull request on the pass
+// now running, whatever branch the work sits on — not only a fork no worker
+// may push to, which takes AdoptForcedByAbandoned. A GitHub login never
+// contains ':', so it cannot name a person.
+const AdoptForcedByGraceElapsed = "hive:grace-elapsed"
+
 // WorkerTakeover is what the hive did by itself with Head after the workers on
 // it gave up (hivecommons/hive#28269): how often it went on, and when it last
 // did. A new head starts over.

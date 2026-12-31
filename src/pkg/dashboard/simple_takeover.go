@@ -124,7 +124,7 @@ func (s *Server) simpleTakeoverComing(it StageTrackerItem, claims *clankerLaneCl
 		by, _ := rec.AdoptionForced()
 		adopted := rec.AdoptionLive(it.Head)
 		if adopted && rec.AdoptedBy > 0 ||
-			(adopted || by == stagelabels.AdoptForcedByAbandoned) && simpleLaneNow(claims).Before(rec.WorkerTakeover.At.Add(s.simpleTakeoverWait())) {
+			(adopted || by == stagelabels.AdoptForcedByAbandoned || by == stagelabels.AdoptForcedByGraceElapsed) && simpleLaneNow(claims).Before(rec.WorkerTakeover.At.Add(s.simpleTakeoverWait())) {
 			return takeoverRunning, time.Time{}
 		}
 		if rec.Rerouted(it.Head) != "" && (simpleLaneNow(claims).Before(rec.WorkerTakeover.At.Add(s.reroutePickupTimeout())) || !s.simpleReworkUnheld(it, simpleLaneNow(claims))) {
@@ -207,12 +207,12 @@ func (s *Server) simpleTakeOver(ctx context.Context, it StageTrackerItem, rec cl
 				store.NoteAdoptDiffFence(key, prstage.ContributorLaneReasonWorkflowPath)
 			}
 		}
-		to := ""
-		if how, to = s.forkStepFor(it, now); how == takeoverNone {
+		step, to := s.forkStepFor(it, now)
+		if step == takeoverNone {
 			return false
 		}
 		var err error
-		if how == takeoverFork {
+		if step == takeoverFork {
 			what = "open its own pull request on the author's commits"
 			err = s.requestForkTakeover(ctx, repo, it, store, now)
 		} else {

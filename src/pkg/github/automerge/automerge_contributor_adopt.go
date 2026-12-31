@@ -166,17 +166,26 @@ const (
 	// place of an operator: everything an operator-forced adoption bypasses,
 	// it bypasses too (adoptReasonForced). The marker carries by=<hive>.
 	AdoptReasonPersonTimer = "person-timer"
+	// AdoptReasonGraceForced marks the same forced adoption when the
+	// delegate's adopt-now rule ran unattended because the adoption grace
+	// had already elapsed (api_repo_item_decide_delegated.go): everything an
+	// operator-forced adoption bypasses, it bypasses too (adoptReasonForced),
+	// but its cause is the elapsed grace, not a fork no worker may push to.
+	// The marker carries by=<hive>.
+	AdoptReasonGraceForced = "grace-elapsed-forced"
 )
 
 // adoptReasonForced reports whether reason is an Adopt now adoption, by an
-// operator or by the person-PR takeover timer.
+// operator, by the person-PR takeover timer, or by the delegate's unattended
+// adopt-now after the grace elapsed.
 func adoptReasonForced(reason string) bool {
-	return reason == AdoptReasonOperatorForced || reason == AdoptReasonPersonTimer
+	return reason == AdoptReasonOperatorForced || reason == AdoptReasonPersonTimer || reason == AdoptReasonGraceForced
 }
 
 // forcedAdoptReason is the adoption reason for a forced mark recorded by
 // forcedBy: the timer's own, the fork takeover for a branch no worker may push
-// to (hivecommons/hive#28269), or an operator's.
+// to (hivecommons/hive#28269), the delegate's unattended adopt-now after the
+// grace elapsed, or an operator's.
 func forcedAdoptReason(forcedBy string) string {
 	switch forcedBy {
 	case stagelabels.AdoptForcedByPersonTimer:
@@ -185,15 +194,22 @@ func forcedAdoptReason(forcedBy string) string {
 		// The hive's own takeover, not a person's: the fork takeover's guards
 		// (forkRehomeSupersedeEligible) and maintainer_policy: never hold it.
 		return AdoptReasonForkRefusedRehome
+	case stagelabels.AdoptForcedByGraceElapsed:
+		// The hive's own adopt-now after the grace elapsed, not a person's
+		// and not a fork takeover: maintainer_policy never holds it, the fork
+		// takeover's guards still do (forkSupersedeAllowed).
+		return AdoptReasonGraceForced
 	}
 	return AdoptReasonOperatorForced
 }
 
 // operatorAdoptRequest reports whether reason is a person's explicit adopt:
 // the owner-delegate's adoption/supersede request or an Adopt now (by an
-// operator or the person-PR takeover timer). These, not the automatic clock,
-// are the triggers allowed to supersede an editable fork (hivecommons/hive
-// #24311).
+// operator, the person-PR takeover timer, or the delegate's unattended
+// adopt-now after the grace elapsed). These, not the automatic clock, are the
+// triggers allowed to supersede an editable fork (hivecommons/hive
+// #24311) — except the unattended adopt-now, which forkSupersedeAllowed
+// still holds to the fork takeover's guards.
 func operatorAdoptRequest(reason string) bool {
 	return reason == AdoptReasonOperator || adoptReasonForced(reason)
 }
@@ -322,6 +338,8 @@ func adoptReasonText(reason string, grace time.Duration, online bool, wait adopt
 		return "a maintainer asked the hive to take it over now rather than wait out the offline grace window"
 	case AdoptReasonPersonTimer:
 		return "it went without a push, comment or review past this repository's takeover timer, and nobody answered the notice above"
+	case AdoptReasonGraceForced:
+		return "its adoption grace window ran out without your hive picking it up, so this hive took it over on its own"
 	}
 	if online {
 		return fmt.Sprintf("%s for %s after the nudge and the relay nudge went unanswered", wait.stayed(), formatGrace(grace))
@@ -663,6 +681,8 @@ func adoptionBodyCause(reason, forcedBy string, wait adoptionWait) string {
 		return "adopted at an operator's request with Adopt now"
 	case AdoptReasonPersonTimer:
 		return "adopted after its author stayed idle past the repository's takeover timer and its notice"
+	case AdoptReasonGraceForced:
+		return "adopted at once after its adoption grace window ran out, on the hive's own decision"
 	case AdoptReasonPushHeld:
 		return "adopted because GitHub refused the contributor's push to this repository"
 	}
@@ -1269,8 +1289,9 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		// An operator's "Adopt now" (hivecommons/hive#15038): adopt at
 		// once by supersession, whatever the author's presence, the grace
 		// window and maintainer_policy say. Only a hold label stops it. The
-		// person-PR takeover timer's mark takes the same path under its own
-		// reason.
+		// person-PR takeover timer's mark and the delegate's unattended
+		// adopt-now after the grace elapsed take the same path under their
+		// own reasons.
 		due, reason = true, forcedAdoptReason(forcedBy)
 	} else if requested && obs.HeadSHA != "" && !(rec.Adopted(obs.HeadSHA) && rec.AdoptedBy > 0 && !rec.AdoptionCopyFailed()) {
 		// An explicit owner-delegate decision bypasses the nudge/grace and
@@ -1357,6 +1378,11 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 			// (governor.labels.stage.adoption.person_*); the timer, not an
 			// operator, recorded the mark after its notice and grace.
 			c.info("stage labels: takeover-timer adoption over a person-authored PR", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "author_kind", obs.AuthorKind.String(), "head", obs.HeadSHA, "by", forcedBy)
+		case reason == AdoptReasonGraceForced:
+			// The delegate's adopt-now rule ran unattended once the adoption
+			// grace had elapsed; the hive, not an operator, recorded the mark
+			// on whatever branch the work sits on.
+			c.info("stage labels: adopt-now after the grace elapsed", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "author_kind", obs.AuthorKind.String(), "head", obs.HeadSHA, "by", forcedBy)
 		case person:
 			// An operator may take over anyone's PR, owners and
 			// maintainers included: the click is the decision, logged
@@ -2148,7 +2174,8 @@ func (c *Engine) settleAdoption(ctx context.Context, store *stagelabels.Store, k
 	}
 	if adoptReasonForced(rec.AdoptReason) {
 		// An operator (or the person-PR takeover timer an owner opted
-		// into) forced this adoption; maintainer_policy: never does not
+		// into, or the delegate's unattended adopt-now after the grace
+		// elapsed) forced this adoption; maintainer_policy: never does not
 		// hand it back.
 	} else if maintainer, deferred := c.maintainerReleasesAdoption(ctx, obs, policy, now); deferred {
 		// No evidence either way: neither re-home nor release this pass.
@@ -2749,12 +2776,14 @@ func (c *Engine) forkRehomeSupersedeEligible(ctx context.Context, obs stageObser
 // forkSupersedeAllowed is the one gate supersedeAdoptedPR reads before it
 // copies a fork head into the base repository: an operator's adopt of an
 // editable fork (hivecommons/hive#24311), or the automatic takeover of a
-// fork the hive declined to re-home (AdoptReasonForkRefusedRehome) while
-// forkRehomeSupersedeEligible still holds. The eligibility is re-read here,
-// not trusted from the caller, so a head that grew a workflow change, a
-// sentinel alert, a pause or a lock between the two reads is still refused.
+// fork the hive declined to re-home (AdoptReasonForkRefusedRehome) and the
+// delegate's unattended adopt-now after the grace elapsed
+// (AdoptReasonGraceForced) while forkRehomeSupersedeEligible still holds.
+// The eligibility is re-read here, not trusted from the caller, so a head
+// that grew a workflow change, a sentinel alert, a pause or a lock between
+// the two reads is still refused.
 func (c *Engine) forkSupersedeAllowed(ctx context.Context, obs stageObservation, policy StageLabelPolicy, reason string) bool {
-	if reason == AdoptReasonForkRefusedRehome {
+	if reason == AdoptReasonForkRefusedRehome || reason == AdoptReasonGraceForced {
 		_, _, ok := c.forkRehomeSupersedeEligible(ctx, obs, policy)
 		return ok
 	}

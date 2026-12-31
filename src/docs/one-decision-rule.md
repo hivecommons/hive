@@ -320,10 +320,14 @@ and audited (`one_rule_park_label_dropped`).
 
 At the top of the activity monitor:
 
-`Moving 74 · Your turn 4 · Waiting on something else 11 · Stuck 2`
+`Moving 74 · Your turn 4 · Waiting on something else 11 · Stuck 2 · Failing over 6 h 3`
 
-Each count filters the table, and every row is in one count
-([#28903](https://github.com/hivecommons/hive/issues/28903)):
+Each count but the last filters the table, and every row is in one count
+([#28903](https://github.com/hivecommons/hive/issues/28903)). The failing
+count is the exception: it is not a filter, and a pull request workers have
+been failing on for longer than the longest retry pause
+([#28269](https://github.com/hivecommons/hive/issues/28269)) is in another
+count too:
 
 - **Moving**: the hive is taking a step, or the row is in a queue that ends by
   itself. A row whose facts the hive is checking again counts here; the row
@@ -337,6 +341,9 @@ Each count filters the table, and every row is in one count
   nothing. None of these rows has a question to answer. The hover names the last
   two.
 - **Stuck**: the hive ran out of steps.
+- **Failing over 6 h**: pull requests workers have been failing on for longer
+  than the longest pause between two rounds of retries. Each is in another
+  count too, and this one does not filter the table.
 
 A row on hold is in no count. Only a non-zero "Stuck" is coloured.
 
