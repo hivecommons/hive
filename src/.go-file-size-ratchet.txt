@@ -71,7 +71,7 @@
 851 pkg/dashboard/api_meetings.go
 1575 pkg/dashboard/api_packs.go
 849 pkg/dashboard/api_repo_hold.go
-1815 pkg/dashboard/api_repo_item_decide_delegated.go
+1817 pkg/dashboard/api_repo_item_decide_delegated.go
 1013 pkg/dashboard/api_repo_item_decide_delegated_plan.go
 1561 pkg/dashboard/api_repo_item_decision.go
 1812 pkg/dashboard/api_runs.go
@@ -123,7 +123,7 @@
 1647 pkg/dashboard/stage_leases.go
 1965 pkg/dashboard/stage_tracker.go
 1529 pkg/dashboard/stage_tracker_activity.go
-820 pkg/dashboard/stage_tracker_adoption.go
+823 pkg/dashboard/stage_tracker_adoption.go
 874 pkg/dashboard/stage_tracker_ask_policy.go
 1696 pkg/dashboard/stage_tracker_build.go
 1298 pkg/dashboard/stage_tracker_caption.go
@@ -150,7 +150,7 @@
 1171 pkg/github/attributed_pr_history.go
 1224 pkg/github/attribution.go
 1134 pkg/github/automerge/automerge_ci_awareness.go
-4061 pkg/github/automerge/automerge_contributor_adopt.go
+4090 pkg/github/automerge/automerge_contributor_adopt.go
 2191 pkg/github/automerge/automerge_contributor_lane.go
 1275 pkg/github/automerge/automerge_contributor_nudge.go
 841 pkg/github/automerge/automerge_held_runs.go
@@ -276,7 +276,7 @@
 1555 pkg/stageengine/derive_pr_classify.go
 1708 pkg/stagelabels/human.go
 1149 pkg/stagelabels/stagelabels.go
-4458 pkg/stagelabels/store.go
+4463 pkg/stagelabels/store.go
 845 pkg/startrec/startrec.go
 1308 pkg/taskworkflow/engine.go
 1102 pkg/taskworkflow/importer.go
