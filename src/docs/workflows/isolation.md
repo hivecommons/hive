@@ -26,7 +26,8 @@ copy from before hive-default carried assumptions of its own
 takes; a duplicate made now inherits them.
 
 An unedited copy behaves as hive-default does: the hive's own agents keep working its issues, its
-replies stay dashboard actions, and the engine keeps its stage labels. A copy takes over what it
+replies stay dashboard actions, the engine keeps its stage labels, and the Activity Monitor draws it
+with hive-default's columns, without a workflow badge. A copy takes over what it
 declares itself:
 
 - an agent profile gets items only from a grant with its own `dispatch` block;
@@ -46,15 +47,27 @@ does. A model that changes either is a workflow of its own: its agent grants han
   issue to a merged pull request, and compares each with its own transcript. An engine change that
   moves a workflow fails the test that carries that workflow's name. Each transcript's header names
   the ACMM level its script ran under, L6 today: the scripts feed the engine a merge lane's reason,
-  and merge lanes stage pull requests only at L6. The level becomes a test input with the evaluator
-  ([#28656](https://github.com/hivecommons/hive/issues/28656)), which is what scenarios at the other
-  levels and for restricted openers
-  ([#28679](https://github.com/hivecommons/hive/issues/28679)) wait on.
+  and merge lanes stage pull requests only at L6. The engine takes no level yet; that input arrives
+  with the evaluator ([#28656](https://github.com/hivecommons/hive/issues/28656)).
+- `src/pkg/workflowmodel/conformance/scenarios_test.go` runs the scenario table of
+  [#28679](https://github.com/hivecommons/hive/issues/28679) — every ACMM level L1–L6 and the
+  restricted openers — next to the engine, so the level and the opener are test inputs without
+  waiting on the evaluator: each scenario carries its own level (the hive's and the repository's)
+  and the agent that opened the item, and its verdicts come from the functions that apply both
+  today — the pull-request relay's per-repository gate, the agent-PR review hold, the auto-merge
+  switch every merge lane reads, the write-back gate and the workflow hand-off qualification —
+  compared with a transcript of its own under
+  `src/pkg/workflowmodel/conformance/testdata/scenarios/`. The rows whose answer is the engine's
+  alone — a workflow that asks for no approvals and automatic merge at L5, and the
+  forge-neutrality openers (the hive as an app, a bot account, a token user) — still wait on the
+  evaluator ([#28656](https://github.com/hivecommons/hive/issues/28656)).
 - `src/cmd/hive/workflow_isolation_test.go` edits one workflow and checks that hive-default stays
   byte for byte the same, and the other way round. It also runs two repositories on two workflows
   through one engine, and a broken workflow next to hive-default.
 - `src/cmd/hive/workflow_bluefin_test.go` checks that `bluefin-default` is still an exact copy of
   hive-default and behaves as one, and that an edit to it reaches only its own repositories.
+- `src/cmd/hive/workflow_no_hivedefault_name_test.go` fails when Go code compares a workflow's name
+  with hive-default's. Code asks what a workflow declares instead.
 
 The golden files change only when a workflow is meant to change:
 
@@ -116,5 +129,8 @@ this fence, like the workflow-file one, to the files the repository lists under
 held under that scope, add the two golden folders, `src/pkg/workflowmodel/conformance/testdata/**`
 and `src/pkg/workflowmodel/hivedefault/testdata/**`, to that list.
 
-This protects what the golden files hold: stages, labels and hand-outs, at ACMM level 6. Merging,
-reviews and worker lanes are not covered until scenarios for them exist.
+This protects what the golden files hold: stages, labels and hand-outs, at ACMM level 6, and — in
+the scenario transcripts — the merge, hold and hand-off verdicts at every level and for the
+restricted openers. Worker-lane behaviour below L6 through the engine itself is not covered until
+the level becomes an engine input
+([#28656](https://github.com/hivecommons/hive/issues/28656)).
