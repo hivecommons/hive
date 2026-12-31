@@ -33,6 +33,30 @@
 .news-lead .news-picture { max-width: 30rem; }
 .news-sign { margin-right: var(--sp-3); vertical-align: text-bottom; color: var(--news-accent); }
 .news-source { max-width: 75ch; color: var(--muted); font-size: var(--fs-sm); }
+/* The Feed (hivecommons/hive#28914): one column of cards. The bar above it
+   keeps its height with and without news in it, and stays in reach. */
+.news-views { display: inline-flex; margin-bottom: var(--sp-6); border: var(--line-width) solid var(--line-strong); border-radius: var(--r); overflow: hidden; }
+.news-views button { min-height: var(--tap-target); padding: 0 var(--sp-6); border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-base); cursor: pointer; }
+.news-views button:hover { background: var(--panel); }
+.news-views button[aria-pressed="true"] { background: var(--text); color: var(--bg); font-weight: var(--fw-semibold); }
+.news-views button:focus-visible, .news-feed-new:focus-visible { outline: 2px solid var(--accent); outline-offset: calc(-1 * var(--sp-2)); }
+/* clip, not hidden: hidden would make the body a scroll box of its own, and
+   the bar would stick to that instead of to the section. */
+#hive-news-section .section-body { overflow: clip; }
+.news-feed { max-width: 54rem; margin: 0 auto; }
+.news-feed-bar { position: sticky; top: 0; z-index: 1; height: var(--tap-target); margin-bottom: var(--sp-5); }
+.news-feed-new { width: 100%; height: 100%; border: 0; border-radius: var(--r); background: color-mix(in srgb, var(--accent) 22%, var(--bg)); color: var(--text); font: inherit; font-weight: var(--fw-semibold); cursor: pointer; }
+.news-feed .news-story { scroll-margin-top: calc(var(--tap-target) + var(--sp-6)); padding-bottom: var(--sp-7); margin-bottom: var(--sp-7); border-bottom: var(--line-width) solid var(--line); }
+.news-feed .news-picture { max-width: 14rem; }
+@container (min-width: 40rem) {
+  .news-feed .news-story { position: relative; padding-left: 16rem; min-height: calc(5.25rem + var(--sp-7)); }
+  .news-feed .news-picture { position: absolute; top: 0; left: 0; }
+  .news-feed .news-picture + * { margin-top: 0 !important; }
+}
+.news-feed-end { min-height: calc(2 * var(--tap-target)); color: var(--muted); }
+.news-feed-skip { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.news-feed-skip:focus { position: static; width: auto; height: auto; clip-path: none; color: var(--news-accent); }
+@media (forced-colors: active) { .news-views button[aria-pressed="true"] { background: Highlight; color: HighlightText; forced-color-adjust: none; } }
 @media (forced-colors: active) { .news-picture, .news-sign { color: CanvasText; } }
 .news-kicker { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); color: var(--muted); font-size: var(--fs-sm); }
 .news-kicker > span:first-child { color: var(--news-accent); font-weight: var(--fw-semibold); }
