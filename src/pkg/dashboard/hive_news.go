@@ -194,7 +194,9 @@ func hiveNewsOnDemandHandler(s *Server) http.HandlerFunc {
 			jsonError(w, "the hive is still reading your projects; try again in a few minutes", http.StatusServiceUnavailable)
 			return
 		}
-		resp := hiveNewsOnDemandResponse{Edition: e, RecordShort: true}
+		// The reader picks a window, but the page is the same one, so the
+		// edition carries its pictures like a published one (#28912).
+		resp := hiveNewsOnDemandResponse{Edition: *e.Illustrated(), RecordShort: true}
 		// Since lists newest first, so the last entry is the oldest merge.
 		if record := s.mergedLedger().Since(time.Time{}, now); len(record) > 0 {
 			since := record[len(record)-1].MergedAt

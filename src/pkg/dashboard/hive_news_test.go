@@ -356,6 +356,11 @@ func TestHiveNewsOnDemandIsNotArchived(t *testing.T) {
 	if e := day.Edition; !e.OnDemand || e.GeneratedFrom != 4 || e.Counts.Merged != 2 || len(e.Repos) != 3 {
 		t.Errorf("on demand edition = %+v", e)
 	}
+	// An on-demand edition is drawn on the same page, so it is illustrated
+	// like a published one (hivecommons/hive#28912).
+	if day.Edition.Art == nil || len(day.Edition.Art.Pictures) != len(day.Edition.Stories) || len(day.Edition.Art.Signs) != len(day.Edition.Themes) {
+		t.Errorf("on demand pictures = %+v", day.Edition.Art)
+	}
 	if day.RecordShort {
 		t.Error("a 24 hour window is inside the record")
 	}
