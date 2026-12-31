@@ -1,0 +1,12 @@
+# Evaluate vs Today Differences (#28656)
+
+## Level-only differences (right answer: the repository's own ACMM level)
+
+- [level:L1] today-engine-no-level=080-awaiting-merge-admission/merge vs evaluate=090-ready-for-human-merge/ask (a person merges it: this repository is at L1)
+- [level:L2] today-engine-no-level=080-awaiting-merge-admission/merge vs evaluate=090-ready-for-human-merge/ask (a person merges it: this repository is at L2)
+- [level:L3] today-engine-no-level=080-awaiting-merge-admission/merge vs evaluate=090-ready-for-human-merge/ask (a person merges it: this repository is at L3)
+- [level:L4] today-engine-no-level=080-awaiting-merge-admission/merge vs evaluate=090-ready-for-human-merge/ask (a person merges it: this repository is at L4)
+- [level:L5] today-engine-no-level=080-awaiting-merge-admission/merge vs evaluate=090-ready-for-human-merge/ask (a person merges it: this repository is at L5)
+
+## Other disagreements
+
