@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -173,6 +175,7 @@ func TestPublisherPublishesOnFailureAndKeepsPublishedPicturesWhenTurnedOff(t *te
 			}, true
 		},
 		Now:    func() time.Time { return now },
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Limits: func() ImageLimits { return roomy },
 		ImageModelSettings: func() ImageModelSettings {
 			return ImageModelSettings{Enabled: enabled, Model: "gpt-image-1", SpendLimitUSD: 0.50}
