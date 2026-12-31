@@ -87,9 +87,10 @@ type Dependencies struct {
 	// rollback and auto-update routes (RFC #22969 S-38). Nil disables them.
 	SkinLibrary *skinlib.Store
 	// WorkflowRepoFiles fetches a repository's default-branch CI definition
-	// files (repo-relative slash path -> contents) and the ref read, for
-	// POST /api/workflows/ingest. Nil disables ingest from a repository.
-	WorkflowRepoFiles func(ctx context.Context, repo string) (files map[string][]byte, ref string, err error)
+	// files (repo-relative slash path -> contents), the ref read and the
+	// commit it resolved to ("" when unknown), for POST
+	// /api/workflows/ingest. Nil disables ingest from a repository.
+	WorkflowRepoFiles func(ctx context.Context, repo string) (files map[string][]byte, ref, commit string, err error)
 	// WorkflowItemSnapshot reads one issue or PR head-level for
 	// POST /api/workflows/{name}/{version}/simulate (RFC #17620 phase 3c)
 	// so the operator can simulate a real item. Nil disables the fetch; the

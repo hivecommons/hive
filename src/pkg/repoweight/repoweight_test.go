@@ -39,12 +39,12 @@ func openedAgo(n int, ago time.Duration) []time.Time {
 // The day the shared limit starved the fast repositories.
 func TestSaturatedRepoIsHeldBackAndTheOthersGetItsShare(t *testing.T) {
 	a := Compute(board(
-		Input{Repo: "o/big", OpenIssues: 109, InFlight: 170, Merged: 288, Checks: &Stage{Minutes: 34, Samples: 57}},
+		Input{Repo: "o/big", OpenIssues: 109, WorkableIssues: 60, InFlight: 170, Merged: 288, Checks: &Stage{Minutes: 34, Samples: 57}},
 		Input{Repo: "o/a", InFlight: 4, Merged: 30},
 		Input{Repo: "o/b", InFlight: 6, Merged: 30},
 	), testSettings)
 	big := find(t, a, "o/big")
-	if a.State != StateOn || !big.HeldBack || *big.Weight != 0.05 || *big.Share > 0.03 {
+	if a.Settings != testSettings || big.WorkableIssues != 60 || a.State != StateOn || !big.HeldBack || *big.Weight != 0.05 || *big.Share > 0.03 {
 		t.Fatalf("big = %+v, state %s", big, a.State)
 	}
 	want := "Held back: 170 items in flight, about 14 hours of work at 12 merged an hour; checks take 34 minutes."

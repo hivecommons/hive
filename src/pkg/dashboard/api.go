@@ -858,6 +858,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("GET /api/producers/repo-weights", s.handleProducerRepoWeights)
 	// Hive News (#28901). Registered last so the api-reference citations stay put.
 	registerHiveNewsRoutes(s)
+	s.mux.HandleFunc("PUT /api/config/governor/producer-repo-weighting", s.handleProducerRepoWeightingPut)
 }
 
 var (
