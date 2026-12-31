@@ -152,16 +152,15 @@ pinned:
   v2-tests.yml: []
   old.yml: []
 EOF
-  printf "const TRUSTED_SCRIPTS_TREE = '%s';\n" \
-    0000000000000000000000000000000000000000 > .github/scripts/integration-governance.cjs
+  echo "100755 0000000000000000000000000000000000000000 src/scripts/stale.sh" \
+    > .github/scripts/trusted-scripts.pin
   echo "# Changelog" > CHANGELOG.md
 }
 
 pin_governance() {
-  local tree
-  tree="$(git rev-parse HEAD:src/scripts)"
-  printf "const TRUSTED_SCRIPTS_TREE = '%s';\n" "$tree" \
-    > .github/scripts/integration-governance.cjs
+  git add -A
+  git ls-tree -r -z --format='%(objectmode) %(objectname) %(path)' "$(git write-tree)" -- src/scripts \
+    | tr '\0' '\n' | LC_ALL=C sort -t' ' -k3 > .github/scripts/trusted-scripts.pin
 }
 
 drop_crux_entry() {
@@ -320,8 +319,9 @@ case_resolves() {
   ! grep -rqE '^(<<<<<<<|=======|>>>>>>>)' src .github CHANGELOG.md || { echo "markers remain"; return 1; }
   # `:src/scripts` cannot name a directory (it is index-entry syntax), so
   # read the subtree the same way the resolver does: from the written tree.
-  grep -qF "const TRUSTED_SCRIPTS_TREE = '$(git rev-parse "$(git write-tree)":src/scripts)';" \
-    .github/scripts/integration-governance.cjs || { echo "pin not re-pinned"; return 1; }
+  git ls-tree -r -z --format='%(objectmode) %(objectname) %(path)' "$(git write-tree)" -- src/scripts \
+    | tr '\0' '\n' | LC_ALL=C sort -t' ' -k3 | cmp -s - .github/scripts/trusted-scripts.pin \
+    || { echo "pin not re-pinned"; return 1; }
 }
 
 case_no_merge_refused() {

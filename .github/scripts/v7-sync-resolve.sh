@@ -87,7 +87,7 @@ ALLOWLIST='src/internal/testutil/dashboard_import_allowlist.txt'
 WIRE_ALLOWLIST='src/internal/testutil/wire_contract_allowlist.txt'
 RELEASE_LINES='.github/release-lines.yml'
 SHELLCHECK_RATCHET='.shellcheck-ratchet.txt'
-GOVERNANCE='.github/scripts/integration-governance.cjs'
+GOVERNANCE='.github/scripts/trusted-scripts.pin'
 
 # Files v7 owns semantically (not just by the import rewrite) because they
 # describe or enforce the external-module boundary, plus the v7-line CI
@@ -520,18 +520,15 @@ if git grep --cached -qE '^(<<<<<<< |\|\|\|\|\|\|\| |>>>>>>> )'; then
   die "conflict markers remain"
 fi
 
-# Re-pin the integration-governance trusted tree to the merged src/scripts
-# tree, the same way v6-topup-autoresolve.sh does for the v5 -> v6 top-up.
-if [ -f "${GOVERNANCE}" ] \
-   && grep -qE "^const TRUSTED_SCRIPTS_TREE = '[0-9a-f]{40}';$" "${GOVERNANCE}"; then
+# Re-pin the trusted scripts list to the merged src/scripts tree, the same way
+# v6-topup-autoresolve.sh does for the v5 -> v6 top-up. The list is derived, so
+# it is rebuilt whole (same pipeline as trusted-scripts-pin.sh).
+if [ -f "${GOVERNANCE}" ]; then
   tree="$(git write-tree)"
-  scripts_tree="$(git rev-parse "${tree}:src/scripts")"
-  sed -i.bak -E \
-    "s/^const TRUSTED_SCRIPTS_TREE = '[0-9a-f]{40}';$/const TRUSTED_SCRIPTS_TREE = '${scripts_tree}';/" \
-    "${GOVERNANCE}"
-  rm -f -- "${GOVERNANCE}.bak"
+  git ls-tree -r -z --format='%(objectmode) %(objectname) %(path)' "${tree}" -- src/scripts \
+    | tr '\0' '\n' | LC_ALL=C sort -t' ' -k3 > "${GOVERNANCE}"
   git add -- "${GOVERNANCE}"
-  say "re-pinned TRUSTED_SCRIPTS_TREE to ${scripts_tree}"
+  say "re-pinned ${GOVERNANCE} to the merged src/scripts tree"
 fi
 
 # Every path the merge did not touch is untouched; every path it did touch is
