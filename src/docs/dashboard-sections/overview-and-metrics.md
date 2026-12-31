@@ -492,10 +492,12 @@ Each story has a headline, a short summary, a line that says what this kind of w
 - The line under the date says how many items the edition was made from, when, and which hours it covers.
 - An edition is never changed after it is out. If the newest file is damaged, the page opens the one before it, and the list of past editions says which day cannot be read. If the hive was off when one was due, it makes the missed days when it is back, up to 7. Those leave out what was still open, because that was not recorded, and say so.
 
+**A time of your own.** Pick the last 6 hours, the last 24 hours, the last 7 days, or a from and a to date. The page shows an edition for that time, marked **On demand**. It is made for you: it is not added to the past editions and changes none of them. If the time starts before the oldest merge the hive has on record, the page says so.
+
 **Private projects.** A story from a project that is not known to be public is marked **🔒 private**. Such a story never mixes in public projects, and every edition records which projects it used. Hive News sends nothing anywhere: it is only shown here.
 
 **What it is good for.** Read it in the morning to see what changed while you were away, or go back to a day to see when something was finished.
 
 **When it appears.** From ACMM level 2, on the v6 line. Anyone who can open the dashboard can read it. It needs the hive's data volume, because editions are kept there under `/data/hive-news/`, one file per day. The hive does not remove old editions, so the folder grows by one file a day; delete the files of days you no longer need.
 
-**Settings that change it.** `dashboard.news.enabled`, `dashboard.news.publish_at` and `dashboard.news.window_h`. See [`dashboard`](../operator-reference/runtime-and-quota.md) in the operator reference.
+**Settings that change it.** The owner has a settings button on the section: on or off, publishing time, how many hours an edition covers, and whether highlights, themes and projects are shown. A save needs no restart. The same settings are `dashboard.news.enabled`, `publish_at`, `window_h`, `show_highlights`, `show_themes` and `show_projects`. While the news is off only the owner sees the section. See [`dashboard`](../operator-reference/runtime-and-quota.md) in the operator reference.

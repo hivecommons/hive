@@ -43,7 +43,7 @@ type buildItem struct {
 // Build makes an edition. The same input always gives the same edition.
 func Build(in Input) Edition {
 	e := Edition{
-		Version: SchemaVersion, Date: in.Date, Start: in.Start.UTC(), End: in.End.UTC(), GeneratedAt: in.Now.UTC(), Late: in.Late,
+		Version: SchemaVersion, Date: in.Date, Start: in.Start.UTC(), End: in.End.UTC(), GeneratedAt: in.Now.UTC(), Late: in.Late, OnDemand: in.OnDemand,
 		Highlights: []string{}, Themes: []ThemeSection{}, Repos: []RepoSection{}, Stories: []Story{},
 	}
 	repos, private := repoList(in)
@@ -463,6 +463,9 @@ func overview(e Edition) (headline, text string) {
 	c := e.Counts
 	if c.Merged == 0 {
 		headline = "A quiet day: nothing was finished"
+		if e.OnDemand {
+			headline = "A quiet time: nothing was finished"
+		}
 	} else {
 		headline = fmt.Sprintf("%d %s finished in %d %s", c.Merged, plural(c.Merged, "change", "changes"), busy, plural(busy, "project", "projects"))
 	}
@@ -485,6 +488,8 @@ func overview(e Edition) (headline, text string) {
 		out = append(out, "There "+plural(first, "was ", "were ")+joinWords(parts)+".")
 	}
 	switch {
+	case e.Late && e.OnDemand:
+		out = append(out, "This time ended a while ago. What was still open then was not recorded.")
 	case e.Late:
 		out = append(out, "This page was made after its own day. What was still open that day was not recorded.")
 	case c.Open+c.Reported > 0:

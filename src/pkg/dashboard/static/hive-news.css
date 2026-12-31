@@ -61,3 +61,14 @@
 .news-day[aria-current] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 @container (min-width: 64rem) { .news-page { grid-template-columns: minmax(0, 1fr) 17rem; } }
 @container (max-width: 34rem) { .news-masthead { grid-template-columns: minmax(0, 1fr); } .news-title { font-size: var(--fs-2xl); } }
+.news-tools { margin-bottom: var(--sp-5); font-size: var(--fs-sm); color: var(--text); }
+.news-windows { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+.news-windows button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.news-status { min-height: 1.55em; margin: var(--sp-2) 0 0; line-height: 1.55; color: var(--muted); }
+.news-on-demand { font-weight: var(--fw-semibold); color: var(--news-accent); }
+.news-short { grid-column: 1 / -1; color: color-mix(in srgb, var(--yellow) 55%, var(--text)); font-size: var(--fs-sm); }
+.news-settings { max-width: min(32rem, 92vw); padding: var(--sp-6); border: var(--line-width) solid var(--line); border-radius: var(--r); background: var(--panel); color: var(--text); }
+.news-settings label { display: block; min-height: var(--tap-target); margin-top: var(--sp-4); }
+.news-settings fieldset { margin-top: var(--sp-5); }
+.news-settings-actions { display: flex; justify-content: flex-end; gap: var(--sp-3); margin-top: var(--sp-4); }
+#hive-news-section .section-settings-gear[hidden] { display: none; }

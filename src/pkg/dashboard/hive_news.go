@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -31,6 +35,174 @@ type hiveNewsResponse struct {
 	Edition *hivenews.Edition `json:"edition"`
 	// Archive lists every edition, newest first.
 	Archive []hivenews.Summary `json:"archive"`
+	// Sections are the parts of the page the owner chose to show.
+	Sections config.NewsSections `json:"sections"`
+}
+
+// hiveNewsOnDemandResponse is GET /api/news/on-demand.
+type hiveNewsOnDemandResponse struct {
+	Edition hivenews.Edition `json:"edition"`
+	// RecordShort is true when the window starts before the oldest merge on
+	// record, so merges from the start of it may be missing. RecordSince is
+	// that oldest merge; nil when there is none.
+	RecordShort bool       `json:"record_short"`
+	RecordSince *time.Time `json:"record_since,omitempty"`
+}
+
+// hiveNewsConfigPath is the Hive News settings (hivecommons/hive#28896).
+const hiveNewsConfigPath = "/api/config/news"
+
+// hiveNewsSettingsBody is the body of hiveNewsConfigPath. Every field is a
+// pointer: a PUT changes only what it sends.
+type hiveNewsSettingsBody struct {
+	Enabled        *bool   `json:"enabled"`
+	PublishAt      *string `json:"publishAt"`
+	WindowH        *int    `json:"windowH"`
+	ShowHighlights *bool   `json:"showHighlights"`
+	ShowThemes     *bool   `json:"showThemes"`
+	ShowProjects   *bool   `json:"showProjects"`
+}
+
+func hiveNewsSettingsView(cfg *config.Config) hiveNewsSettingsBody {
+	enabled, at, window, show := cfg.NewsEnabled(), cfg.NewsPublishAt(), int(cfg.NewsWindow()/time.Hour), cfg.NewsShownSections()
+	clock := fmt.Sprintf("%02d:%02d", int(at.Hours()), int(at.Minutes())%60)
+	return hiveNewsSettingsBody{
+		Enabled: &enabled, PublishAt: &clock, WindowH: &window,
+		ShowHighlights: &show.Highlights, ShowThemes: &show.Themes, ShowProjects: &show.Projects,
+	}
+}
+
+// applyHiveNewsSettings checks the whole body before it changes anything.
+func applyHiveNewsSettings(news *config.DashboardNewsConfig, body hiveNewsSettingsBody) error {
+	if body.PublishAt != nil {
+		if _, err := config.ParseNewsPublishAt(*body.PublishAt); err != nil {
+			return err
+		}
+	}
+	if body.WindowH != nil && (*body.WindowH < 1 || *body.WindowH > config.MaxNewsWindowH) {
+		return fmt.Errorf("an edition covers 1 to %d hours", config.MaxNewsWindowH)
+	}
+	if body.PublishAt != nil {
+		news.PublishAt = strings.TrimSpace(*body.PublishAt)
+	}
+	if body.WindowH != nil {
+		news.WindowH = *body.WindowH
+	}
+	for _, f := range []struct{ to, from **bool }{
+		{&news.Enabled, &body.Enabled}, {&news.ShowHighlights, &body.ShowHighlights},
+		{&news.ShowThemes, &body.ShowThemes}, {&news.ShowProjects, &body.ShowProjects},
+	} {
+		if *f.from != nil {
+			*f.to = *f.from
+		}
+	}
+	return nil
+}
+
+// hiveNewsSettingsHandler reads and saves dashboard.news. Owner only. The
+// publisher and the page read the settings every time, so a save needs no
+// restart.
+func hiveNewsSettingsHandler(s *Server) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireOwnerRole(w, r) {
+			return
+		}
+		if s.deps == nil || s.deps.Config == nil {
+			jsonError(w, "config unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		cfg := s.deps.Config
+		if r.Method == http.MethodPut {
+			var body hiveNewsSettingsBody
+			if err := decodeBody(r, &body); err != nil {
+				jsonError(w, "invalid body", http.StatusBadRequest)
+				return
+			}
+			previous := cfg.Dashboard.News
+			next := previous
+			if err := applyHiveNewsSettings(&next, body); err != nil {
+				jsonError(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			cfg.Dashboard.News = next
+			if status, err := s.saveConfigStrict(); err != nil {
+				cfg.Dashboard.News = previous
+				s.logger.Error("hive news: settings not saved", "error", err)
+				jsonError(w, "the settings could not be saved: "+err.Error(), status)
+				return
+			}
+			view := hiveNewsSettingsView(cfg)
+			s.auditFromRequest(r, "config_news", auditDetail("section", "news",
+				"enabled", strconv.FormatBool(*view.Enabled), "publish_at", *view.PublishAt, "window_h", strconv.Itoa(*view.WindowH)), "")
+		}
+		jsonResponse(w, hiveNewsSettingsView(cfg))
+	}
+}
+
+// hiveNewsPickedWindow reads the window of an on-demand edition: either the
+// last ?hours=N, or the days ?from= to ?to= in the hive's time zone, both
+// included. A window never ends after now.
+func hiveNewsPickedWindow(q url.Values, now time.Time, loc *time.Location) (start, end time.Time, err error) {
+	if raw := q.Get("hours"); raw != "" {
+		h, err := strconv.Atoi(raw)
+		if err != nil || h < 1 || h > config.MaxNewsWindowH {
+			return start, end, fmt.Errorf("hours is a number from 1 to %d", config.MaxNewsWindowH)
+		}
+		return now.Add(-time.Duration(h) * time.Hour), now, nil
+	}
+	start, errFrom := time.ParseInLocation(hivenews.DateLayout, q.Get("from"), loc)
+	last, errTo := time.ParseInLocation(hivenews.DateLayout, q.Get("to"), loc)
+	switch {
+	case errFrom != nil || errTo != nil:
+		return start, end, errors.New("give hours, or from and to as YYYY-MM-DD")
+	case last.Before(start):
+		return start, end, errors.New("the from date is after the to date")
+	case start.After(now):
+		return start, end, errors.New("the from date is in the future")
+	}
+	end = last.AddDate(0, 0, 1)
+	if end.After(now) {
+		end = now
+	}
+	return start, end, nil
+}
+
+// hiveNewsOnDemandHandler builds an edition for a window the reader picked.
+// Nothing is stored.
+func hiveNewsOnDemandHandler(s *Server) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		set := hiveNewsSettings(s)
+		if !set.Enabled {
+			jsonError(w, "Hive News is off", http.StatusNotFound)
+			return
+		}
+		now := time.Now()
+		start, end, err := hiveNewsPickedWindow(r.URL.Query(), now, set.Location)
+		if err != nil {
+			jsonError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		p := hiveNewsPublisher(s)
+		// A reader is waiting, so a tracker body that is a little old will
+		// do: unlike a published edition this one can be asked for again.
+		p.Collect = func(ctx context.Context, start, end time.Time, withOpen bool) (hivenews.Collected, bool) {
+			return collectHiveNews(ctx, s, start, end, withOpen, true)
+		}
+		p.Now = func() time.Time { return now }
+		e, ok := p.OnDemand(r.Context(), start, end)
+		if !ok {
+			jsonError(w, "the hive is still reading your projects; try again in a few minutes", http.StatusServiceUnavailable)
+			return
+		}
+		resp := hiveNewsOnDemandResponse{Edition: e, RecordShort: true}
+		// Since lists newest first, so the last entry is the oldest merge.
+		if record := s.mergedLedger().Since(time.Time{}, now); len(record) > 0 {
+			since := record[len(record)-1].MergedAt
+			resp.RecordShort, resp.RecordSince = since.After(start), &since
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		jsonResponse(w, resp)
+	}
 }
 
 func hiveNewsSettings(s *Server) hivenews.Settings {
@@ -46,9 +218,17 @@ func hiveNewsSettings(s *Server) hivenews.Settings {
 // the same reader.
 func registerHiveNewsRoutes(s *Server) {
 	store := hivenews.NewStore(hiveNewsDir)
+	settings := hiveNewsSettingsHandler(s)
+	s.mux.HandleFunc("GET "+hiveNewsConfigPath, settings)
+	s.mux.HandleFunc("PUT "+hiveNewsConfigPath, settings)
+	s.mux.HandleFunc("GET /api/news/on-demand", hiveNewsOnDemandHandler(s))
 	s.mux.HandleFunc("GET /api/news", func(w http.ResponseWriter, _ *http.Request) {
 		set := hiveNewsSettings(s)
-		resp := hiveNewsResponse{Enabled: set.Enabled, Archive: []hivenews.Summary{}}
+		var cfg *config.Config
+		if s.deps != nil {
+			cfg = s.deps.Config
+		}
+		resp := hiveNewsResponse{Enabled: set.Enabled, Archive: []hivenews.Summary{}, Sections: cfg.NewsShownSections()}
 		if set.Enabled {
 			resp.NextAt = hivenews.NextDue(time.Now(), set).UTC()
 			archive, err := store.Archive()
@@ -103,7 +283,7 @@ func hiveNewsPublisher(s *Server) *hivenews.Publisher {
 		Store:    hivenews.NewStore(hiveNewsDir),
 		Settings: func() hivenews.Settings { return hiveNewsSettings(s) },
 		Collect: func(ctx context.Context, start, end time.Time, withOpen bool) (hivenews.Collected, bool) {
-			return collectHiveNews(ctx, s, start, end, withOpen)
+			return collectHiveNews(ctx, s, start, end, withOpen, false)
 		},
 		Now:    time.Now,
 		Logger: s.logger,
@@ -114,7 +294,7 @@ func hiveNewsPublisher(s *Server) *hivenews.Publisher {
 // the merged ledger, open work from the tracker. Every repository of the
 // status snapshot is listed. A repository is private unless publicRepos
 // says otherwise, the test the activity monitor's rows use.
-func collectHiveNews(ctx context.Context, s *Server, start, end time.Time, withOpen bool) (hivenews.Collected, bool) {
+func collectHiveNews(ctx context.Context, s *Server, start, end time.Time, withOpen, preferStale bool) (hivenews.Collected, bool) {
 	s.statusMu.RLock()
 	status := s.status
 	s.statusMu.RUnlock()
@@ -143,11 +323,11 @@ func collectHiveNews(ctx context.Context, s *Server, start, end time.Time, withO
 	if !withOpen {
 		return out, true
 	}
-	// The collect is not latency-bound and an edition can never be corrected,
-	// so it waits for a fresh tracker body instead of taking a stale one: an
+	// For a published edition the collect is not latency-bound and can never
+	// be corrected, so it waits for a fresh tracker body instead of taking a stale one: an
 	// item recorded after the last completed build would otherwise be left
 	// out of every edition, this day's included.
-	body, _, _, _ := s.stageTrackerPayloadFrom(ctx, status, time.Now().UTC(), false, false)
+	body, _, _, _ := s.stageTrackerPayloadFrom(ctx, status, time.Now().UTC(), false, preferStale)
 	var tracker struct {
 		Items []StageTrackerItem `json:"items"`
 	}
