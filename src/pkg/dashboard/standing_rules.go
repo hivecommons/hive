@@ -68,6 +68,19 @@ var standingRulesTeachingActions = map[string]bool{
 	operatorActionAcceptTriage:    true,
 }
 
+// standingRulesTakeBackActions are the owner's row decisions that reverse an
+// earlier teaching decision on the same item: releasing a queued merge, or
+// putting the item on hold, back to the agents, or back for re-authoring.
+// Applied by the owner on an item the log holds a decision for, each marks
+// that decision taken back, so it stops counting as evidence and stops an
+// accepted rule of its kind (the issue's "none taken back" bound).
+var standingRulesTakeBackActions = map[string]bool{
+	operatorActionReleaseQueue:     true,
+	operatorActionHold:             true,
+	operatorActionGiveBackToAgents: true,
+	operatorActionReauthor:         true,
+}
+
 // standingRulesFactsFunc reads one decided item's author, GitHub author
 // association and changed files from the forge for the feed. A test seam;
 // nil in production means the forge reads in standingRulesItemFacts.
@@ -190,7 +203,14 @@ func (s *Server) noteStandingRuleDecision(repoFull string, number int, action, a
 	if s.adjudicatorSelfTuningMode() == config.AdjudicatorSelfTuningOff {
 		return
 	}
-	if outcome != operatorActionOutcomeApplied || !standingRulesTeachingActions[action] {
+	if outcome != operatorActionOutcomeApplied {
+		return
+	}
+	if standingRulesTakeBackActions[action] {
+		s.noteStandingRuleTakeBack(repoFull, number, action, actor)
+		return
+	}
+	if !standingRulesTeachingActions[action] {
 		return
 	}
 	resolve := s.standingRulesCachedRow
@@ -202,7 +222,12 @@ func (s *Server) noteStandingRuleDecision(repoFull string, number int, action, a
 	item, ok := resolve(repoFull, number)
 	if !ok {
 		// No row, no facts the hive read itself: the decision cannot be
-		// classified, so it teaches nothing.
+		// classified, so it teaches nothing. Say so, so a quiet log does
+		// not hide a cold tracker cache.
+		if s.logger != nil {
+			s.logger.Info("[standing-rules] decision not recorded; the item is not in the tracker cache (board not served yet, or the item is not on it)",
+				"repo", repoFull, "number", number, "action", action)
+		}
 		return
 	}
 	ctx := context.Background()
@@ -246,6 +271,23 @@ func (s *Server) noteStandingRuleDecision(repoFull string, number int, action, a
 	} else if r != nil && s.logger != nil {
 		s.logger.Info("[standing-rules] proposed a standing rule for the owner",
 			"rule", r.ID, "repo", r.Facts.Repo, "action", r.Action, "decisions", r.Evidence.Count)
+	}
+}
+
+// noteStandingRuleTakeBack folds the owner's reversal of an earlier decision
+// into the store. It needs no forge read: the store matches on the item's
+// ref, and a reversal of an item it holds nothing for changes nothing.
+func (s *Server) noteStandingRuleTakeBack(repoFull string, number int, action, actor string) {
+	if !s.isOwnerLogin(actor) {
+		return
+	}
+	err := s.standingRules().Record(standingrules.Decision{
+		Facts:  standingrules.Facts{Repo: repoFull},
+		Number: number, Action: action, Actor: actor, ActorTrusted: true,
+		At: time.Now().UTC(), TakenBack: true,
+	})
+	if err != nil && s.logger != nil {
+		s.logger.Warn("[standing-rules] reversal not recorded", "repo", repoFull, "number", number, "error", err.Error())
 	}
 }
 
@@ -354,6 +396,7 @@ func (s *Server) handleStandingRulesList(w http.ResponseWriter, r *http.Request)
 	}
 	jsonResponse(w, map[string]any{
 		"mode": mode, "rules": rules, "candidates": candidates, "decisions_recorded": decisions,
+		"store_notice": s.standingRules().Notice(),
 	})
 }
 

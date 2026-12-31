@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -395,5 +396,34 @@ func TestStandingRulesCachedRowNeverBuilds(t *testing.T) {
 	s.stageTrackerCacheMu.Unlock()
 	if it, ok := s.standingRulesCachedRow("testorg/testrepo", 7); !ok || it.Number != 7 {
 		t.Fatalf("a stale cached row was not found: %+v %v", it, ok)
+	}
+}
+
+func TestStandingRuleOwnerReversalTakesDecisionBack(t *testing.T) {
+	s := standingRulesTestServer(t, "")
+	s.deps.Config.Dashboard.AuthorizedUsers = append(s.deps.Config.Dashboard.AuthorizedUsers, "boss:owner")
+	row := StageTrackerItem{Repo: "testorg/testrepo", Number: 7, Kind: "issue", Author: "someone"}
+	swapStandingRulesSeams(t, row, func(repoFull string, number int) (string, string, []string, error) {
+		return "someone", "COLLABORATOR", nil, nil
+	})
+	taken := func() bool {
+		data, err := os.ReadFile(standingRulesPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Contains(string(data), `"taken_back": true`)
+	}
+	s.noteStandingRuleDecision("testorg/testrepo", 7, operatorActionApprove, "boss", operatorActionOutcomeApplied)
+	// A non-owner's reversal does not take an owner's decision back.
+	s.noteStandingRuleDecision("testorg/testrepo", 7, operatorActionHold, "writer", operatorActionOutcomeApplied)
+	if taken() {
+		t.Fatal("a non-owner's reversal took a decision back")
+	}
+	s.noteStandingRuleDecision("testorg/testrepo", 7, operatorActionHold, "boss", operatorActionOutcomeApplied)
+	if !taken() {
+		t.Fatal("the owner's reversal did not mark the decision taken back")
+	}
+	if _, n := s.standingRules().List(); n != 1 {
+		t.Fatalf("decisions = %d; a reversal must not add to the log", n)
 	}
 }

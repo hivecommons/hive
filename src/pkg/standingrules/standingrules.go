@@ -234,6 +234,11 @@ type Store struct {
 	path   string
 	loaded bool
 	file   storeFile
+	// readErr is a read failure other than "no file yet": the file may hold
+	// history this process could not see, so persist refuses to overwrite it.
+	readErr error
+	// notice says what load did about a damaged file, for the caller to log.
+	notice string
 }
 
 // New returns the store at path.
@@ -251,17 +256,49 @@ func (st *Store) load() {
 	}
 	data, err := os.ReadFile(st.path)
 	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			st.readErr = fmt.Errorf("standing-rules store unreadable, not overwriting it: %w", err)
+			st.notice = st.readErr.Error()
+		}
 		return
 	}
 	var f storeFile
-	if json.Unmarshal(data, &f) == nil {
-		st.file = f
+	if err := json.Unmarshal(data, &f); err != nil {
+		// A damaged file is never silently reset: move it aside so the next
+		// persist cannot destroy the history it may still hold.
+		backup := st.path + ".corrupt"
+		for i := 1; ; i++ {
+			if _, statErr := os.Stat(backup); errors.Is(statErr, os.ErrNotExist) {
+				break
+			}
+			backup = st.path + ".corrupt." + strconv.Itoa(i)
+		}
+		if renameErr := os.Rename(st.path, backup); renameErr != nil {
+			st.readErr = fmt.Errorf("standing-rules store damaged (%v) and could not be set aside: %w", err, renameErr)
+			st.notice = st.readErr.Error()
+			return
+		}
+		st.notice = fmt.Sprintf("standing-rules store damaged (%v); set aside as %s and started empty", err, backup)
+		return
 	}
+	st.file = f
+}
+
+// Notice reports what loading the store did about a damaged or unreadable
+// file ("" when the file was fine or absent), so the caller can surface it.
+func (st *Store) Notice() string {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.load()
+	return st.notice
 }
 
 func (st *Store) persist() error {
 	if st.path == "" {
 		return nil
+	}
+	if st.readErr != nil {
+		return st.readErr
 	}
 	if err := os.MkdirAll(filepath.Dir(st.path), 0o755); err != nil {
 		return err

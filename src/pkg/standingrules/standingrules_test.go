@@ -383,3 +383,34 @@ func TestRecordRefusesIncompleteDecision(t *testing.T) {
 		t.Fatalf("a decision without a number was recorded")
 	}
 }
+
+func TestDamagedStoreIsSetAsideNotReset(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sr.json")
+	if err := os.WriteFile(path, []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st := New(path)
+	if st.Notice() == "" {
+		t.Fatal("a damaged store produced no notice")
+	}
+	decide(t, st, workflowFacts, "allow-ci", 1)
+	got, err := os.ReadFile(path + ".corrupt")
+	if err != nil || string(got) != "{not json" {
+		t.Fatalf("the damaged file was not kept: %q %v", got, err)
+	}
+	if _, n := st.List(); n != 1 {
+		t.Fatalf("decisions = %d, want 1 after starting empty", n)
+	}
+}
+
+func TestUnreadableStoreIsNeverOverwritten(t *testing.T) {
+	// A directory at the path reads with an error that is not "not exist".
+	path := filepath.Join(t.TempDir(), "sr.json")
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	st := New(path)
+	if err := st.Record(Decision{Facts: workflowFacts, Number: 1, Action: "approve", At: day0}); err == nil {
+		t.Fatal("persist overwrote a store it could not read")
+	}
+}
