@@ -482,6 +482,14 @@ A daily newspaper about your projects: what was finished, what is being worked o
 
 Each story has a headline, a short summary, a line that says what this kind of work is for, and a list of the issues and pull requests behind it. A pull request is one proposed change to a project; it is *finished* when it is merged, which means it became part of the project.
 
+**Two ways to read.** The switch at the top changes the view, and this browser remembers which one you picked.
+
+- **Newspaper** is the front page described above, one day at a time.
+- **Feed** is one long list of cards, newest first, across all days. Older cards load as you scroll, down to the oldest edition, where the list says it has ended. A story is one card. An item that is not part of a named story is a card of its own. What was finished or reported after the newest edition is already here, on top.
+
+Going to another section and back, or a reload of the page, returns to the card you were at.
+The Feed does not move by itself. New cards wait behind a bar that says, for example, **3 new**, until you click it. An item is not shown again as its own card right after a story told it. On a keyboard, Page Down and Page Up go from card to card, and Control+End leaves the list.
+
 **How the numbers are worked out.**
 
 - An edition covers 24 hours and comes out once a day, at 06:00 in the hive's time zone unless you change it. A few minutes pass first, so the last merges are counted. On the day the clocks change it covers 23 or 25 hours, so nothing is missed or told twice.
@@ -499,8 +507,10 @@ The same story always gets the same picture, editions published earlier get pict
 
 **Private projects.** A story from a project that is not known to be public is marked **🔒 private**. Such a story never mixes in public projects, and every edition records which projects it used. Hive News sends nothing anywhere: it is only shown here.
 
-**What it is good for.** Read it in the morning to see what changed while you were away, or go back to a day to see when something was finished.
+**Search.** One box above the Newspaper and the Feed reaches every stored edition, not just the day on the page. A story matches when every word of your query appears somewhere in it: the headline, the summary, the why-it-matters line, an item's title, its project or its number (`42` and `#42` both find item 42). Results are listed newest edition first, and each one opens the story inside its edition, in the Newspaper view. Work that is on the Feed but not yet in an edition is found once the next edition is out. An edition whose file cannot be read is skipped, not searched, so one damaged file cannot blank the memory.
 
-**When it appears.** From ACMM level 2, on the v6 line. Anyone who can open the dashboard can read it. It needs the hive's data volume, because editions are kept there under `/data/hive-news/`, one file per day. The hive does not remove old editions, so the folder grows by one file a day; delete the files of days you no longer need.
+**What it is good for.** Read it in the morning to see what changed while you were away, go back to a day to see when something was finished, or search the whole archive to find the day a change landed.
+
+**When it appears.** From ACMM level 2, on the v6 line. Anyone who can open the dashboard can read it. Editions need the hive's data volume, because they are kept there under `/data/hive-news/`, one file per day. The hive does not remove old editions, so the folder grows by one file a day; delete the files of days you no longer need.
 
 **Settings that change it.** `dashboard.news.enabled`, `dashboard.news.publish_at` and `dashboard.news.window_h`. See [`dashboard`](../operator-reference/runtime-and-quota.md) in the operator reference.

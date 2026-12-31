@@ -1,8 +1,13 @@
 package github
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -93,5 +98,60 @@ func TestAICreditRepairNoteCopies(t *testing.T) {
 		if !strings.Contains(string(data), AICreditRewritePipeline) {
 			t.Errorf("%s does not carry the repair pipeline %q", path, AICreditRewritePipeline)
 		}
+	}
+}
+
+// The failing checks a commit of the PR's own branch credits an AI tool for
+// are the message-rewrite checks' own verdict: the AI credit check needs no
+// commit read, and the squash sign-off check's is read from the branch
+// (hivecommons/hive#29016). A branch with no such line, or one that cannot
+// be read, keeps the red's ordinary handling.
+func TestAICreditLineChecks(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/acme/widget/pulls/7/commits", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{"sha": "a1", "commit": map[string]any{
+				"message": "fix: one",
+				"author":  map[string]any{"name": "Ann", "email": "ann@example.com", "date": "2026-12-31T00:00:00Z"},
+			}},
+			{"sha": "a2", "commit": map[string]any{
+				"message": "fix: two\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\n",
+				"author":  map[string]any{"name": "Ann", "email": "ann@example.com", "date": "2026-12-31T00:00:00Z"},
+			}},
+		})
+	})
+	mux.HandleFunc("/repos/acme/widget/pulls/8/commits", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{"sha": "b1", "commit": map[string]any{
+				"message": "fix: three",
+				"author":  map[string]any{"name": "Ann", "email": "ann@example.com", "date": "2026-12-31T00:00:00Z"},
+			}},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	ctx := context.Background()
+
+	credit := &PullRequest{Repo: "acme/widget", Number: 7}
+	credit.AICreditLineChecks = c.aiCreditLineChecks(ctx, credit, []string{SquashSignoffCheck, "unit"})
+	if !reflect.DeepEqual(credit.AICreditLineChecks, []string{SquashSignoffCheck}) {
+		t.Fatalf("squash sign-off failing on a credit line: AICreditLineChecks=%v, want [Sign-off survives the squash]", credit.AICreditLineChecks)
+	}
+	clean := &PullRequest{Repo: "acme/widget", Number: 8}
+	if got := c.aiCreditLineChecks(ctx, clean, []string{SquashSignoffCheck, "unit"}); got != nil {
+		t.Fatalf("squash sign-off failing for another reason: AICreditLineChecks=%v, want none", got)
+	}
+	// The AI credit check fails only for a credit line, so it needs no commit
+	// read: an unreadable branch still names it.
+	unread := &PullRequest{Repo: "acme/widget", Number: 9}
+	if got := c.aiCreditLineChecks(ctx, unread, []string{AICreditCheck, "unit"}); !reflect.DeepEqual(got, []string{AICreditCheck}) {
+		t.Fatalf("AI credit check: AICreditLineChecks=%v, want the check itself", got)
+	}
+	if got := c.aiCreditLineChecks(ctx, unread, []string{"unit"}); got != nil {
+		t.Fatalf("an ordinary check is never a credit line: %v", got)
+	}
+	if !credit.FailsOnAICreditLine(SquashSignoffCheck) || credit.FailsOnAICreditLine("unit") {
+		t.Fatal("FailsOnAICreditLine must match the stamped checks only")
 	}
 }

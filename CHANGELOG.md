@@ -11,6 +11,51 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.503.0)
+
+### Added
+
+- **Hive News has a second view, the Feed.** A switch at the top of the section changes between the newspaper and one long list of cards, newest first, across all days, that loads more as you scroll and already shows what was finished or reported since the last edition. New cards wait behind an "N new" bar until you click it, so the list never jumps ([#28914](https://github.com/hivecommons/hive/issues/28914)).
+
+### Fixed
+
+- A failing AI credit check — or a squash sign-off check failing on a credit line in the pull request's own commits — is no longer taken for a shared CI failure or marked red on the base branch, so the pull request stays with whoever may rewrite its commits, its kick row names that person, and a `[shared-ci]` issue calls the base branch red only when a run there was read ([#29016](https://github.com/hivecommons/hive/issues/29016)).
+
+### Security
+
+- The gosec HIGH gate now judges every pull request with scan inputs produced by trusted code only: the gosec job runs the base branch's copies of the toolchain guards and the gosec scope selection, extracted from the commit pinned right after checkout, and an inline copy of the module download step in the workflow file, instead of the pull request's own scripts and composite action, and the gate's self-test moved to its own job that merge admission requires, so a pull request can no longer narrow its own scan or poison the environment the gosec binary is installed and run in; the trusted changelog-fragment guard likewise runs with a PATH collected before any pull-request code executed, so its internal git, grep and sed can no longer be impostors ([#29013](https://github.com/hivecommons/hive/issues/29013)).
+
+## 2026-12-31 (v6.502.0)
+
+### Added
+
+- The Flow panel's Details now say how far the running build is behind, how many of the missing changes are fixes, and when the last upgrade landed — unknown is said as unknown, never as up to date, and a changelog gap too large to read whole is unknown rather than an undercount — and offer one Request upgrade button when no other suggestion shows, merged fixes are not deployed and the last upgrade is longer ago than six hours; while an upgrade runs the panel's sentence says so. The hub also gains an `interval` auto-upgrade mode (at most one upgrade per minimum number of hours, default 12, `HIVE_UPGRADE_INTERVAL_HOURS`), beside instant, daily and weekly, and relays that minimum to the spoke on the heartbeat policy's cooldown fields. (#28744)
+- When no worker may push the fix a pull request needs, for example because its commit messages must be rewritten, the hive no longer offers the branch to one worker after another. Its author gets 30 minutes (`hub.pr_copy_after`). Then the hive opens its own pull request on the same commits, or hands them to a worker that can push. An offer nobody who can push takes ends after an hour (`hub.pr_stuck_after`). The original stays open until the copy merges, and nobody's branch is rewritten ([#28951](https://github.com/hivecommons/hive/issues/28951)). Every copy the hive makes of a contributor's pull request, in any workflow mode, now leaves out commit message lines that credit an AI tool, because the copy would fail the same check.
+
+### Fixed
+
+- The `action pins resolve` CI gate no longer fails when a pinned action's repository sits in an organization whose IP allow list blocks the self-hosted runner fleet (first hit: `aquasecurity/trivy-action`, #28837). The refusal is deterministic, so the old "re-run" advice could never clear it; the gate now reports the pin as `UNVERIFIED` and leaves it to the workflow's own run to prove the pin fetches, while a definite 404/422 still fails as `MISSING-SHA`.
+
+### Security
+
+- Add a weekly Trivy HIGH/CRITICAL scan of the published hub image (new `image-cve-scan.yml` workflow) with an expiring reviewed-exceptions allow list for the kubectl 1.36.8 release binary's residual CVEs. The hub's Alpine findings are already cleared at build time by the `apk upgrade --no-cache` that #28765 landed for #28733 (it is in this branch's base), so the image scans clean apart from the reviewed kubectl exceptions (#28731).
+
+## 2026-12-31 (v6.501.0)
+
+### Added
+
+- A workflow model can now carry a `metadata.lineage` block saying which forge and repository it came from, the commit and files it was read at, what tool made it, what it was copied from and which forge facts it assumes; the ingest writes it, duplicating a workflow records its source and saves the copy at version 1 when that slot is free and the next free version otherwise — never overwriting a workflow that already exists — editing sets `editedSince`, and binding or importing a workflow whose assumption the repository's forge does not report warns (`assumption-not-available`) instead of failing silently. `hivectl workflow copy` posts to the duplicate endpoint so a copy from the terminal records its source too, and the shipped `bluefin-default` example carries the block saying it was forked from `hive-default` (hivecommons/hive#28760).
+
+### Changed
+
+- The Settings → Features tab now explains itself in short plain sentences: every setting tooltip the tab's own settings file (config-features.js) defines was rewritten where it ran over 20 words, and product terms (sweep, lane, soak, kick, bead, relay, Sentinel, governor, cadence) are explained at first use, so somebody who has never used Hive can read the tab. Setting names and YAML keys are unchanged (#28843).
+- Closing the contribute hub no longer leaves a window where a late activity-feed entry spawns a save nobody waits for: a row appended after Close has already waited the detached saves out (a relay's "left" row, written while the websocket read loops unwind) is now saved on the caller's own goroutine, so a caller removing the contributors directory right after Close cannot race the save's directory recreation and rename — the residual window the earlier wait ([#28096](https://github.com/hivecommons/hive/issues/28096)) left open.
+- Flow panel: the list under *Producing* follows the Repo choice of the card, folds the sources under *How we know*, and says "under 1%" for a repository that is held back instead of "0%". *Producing* has an arrow, so it shows that it opens. The weights are read once a minute at most ([#28989](https://github.com/hivecommons/hive/issues/28989)).
+
+### Fixed
+
+- The hub now logs a warning and counts `hub.webhook.pending.dropped` (`reason` `expired` or `no_hive`) when it discards a GitHub App installation webhook it had parked for heartbeat matching, so a lost installation is no longer silent ([#29018](https://github.com/hivecommons/hive/issues/29018)).
+
 ## 2026-12-31 (v6.500.0)
 
 ### Added

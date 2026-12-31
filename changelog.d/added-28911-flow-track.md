@@ -1,0 +1,1 @@
+- The Flow panel has a thin track of dots under its four figures and, in Details, a Stages of Working list that rings the stage holding the most items. The dots stand still until stage times are measured, and a card narrowed to one part draws its dots from that part's own rates and shows no stages list ([#28911](https://github.com/hivecommons/hive/issues/28911)).

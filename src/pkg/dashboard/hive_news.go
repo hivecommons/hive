@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -22,6 +23,17 @@ import (
 // hiveNewsDir is where the editions are kept; tests point it elsewhere.
 var hiveNewsDir = "/data/hive-news"
 
+// hiveNewsSearchLimit caps one search's results (#28899): enough to scan,
+// small enough that one broad query cannot flood the page.
+const hiveNewsSearchLimit = 50
+
+const (
+	// hiveNewsFeedCards is how many cards one page of the Feed has, and
+	// hiveNewsFeedMaxCards the most a reader can ask for.
+	hiveNewsFeedCards    = 12
+	hiveNewsFeedMaxCards = 50
+)
+
 // hiveNewsResponse is GET /api/news.
 type hiveNewsResponse struct {
 	Enabled bool `json:"enabled"`
@@ -31,6 +43,15 @@ type hiveNewsResponse struct {
 	Edition *hivenews.Edition `json:"edition"`
 	// Archive lists every edition, newest first.
 	Archive []hivenews.Summary `json:"archive"`
+}
+
+// hiveNewsSearchResponse is GET /api/news/search (#28899).
+type hiveNewsSearchResponse struct {
+	// Query is the query as it was asked, trimmed.
+	Query string `json:"query"`
+	// Results are the matching stories, newest edition first; each carries
+	// its edition date and story id so it opens the story in its edition.
+	Results []hivenews.SearchResult `json:"results"`
 }
 
 func hiveNewsSettings(s *Server) hivenews.Settings {
@@ -83,6 +104,81 @@ func registerHiveNewsRoutes(s *Server) {
 			jsonResponse(w, e.Illustrated())
 		}
 	})
+	// Search every stored edition (#28899): the same reader who may open an
+	// edition may search it, and a story matches when every query term
+	// appears somewhere in it. An edition that cannot be read is skipped,
+	// not searched, so one damaged file cannot blank the memory.
+	s.mux.HandleFunc("GET /api/news/search", func(w http.ResponseWriter, r *http.Request) {
+		if !hiveNewsSettings(s).Enabled {
+			jsonError(w, "Hive News is off", http.StatusNotFound)
+			return
+		}
+		query := strings.TrimSpace(r.URL.Query().Get("q"))
+		results := hivenews.SearchStore(store, query)
+		if results == nil {
+			results = []hivenews.SearchResult{}
+		}
+		if len(results) > hiveNewsSearchLimit {
+			results = results[:hiveNewsSearchLimit]
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		jsonResponse(w, hiveNewsSearchResponse{Query: query, Results: results})
+	})
+	s.mux.HandleFunc("GET /api/news/feed", func(w http.ResponseWriter, r *http.Request) {
+		set := hiveNewsSettings(s)
+		if !set.Enabled {
+			jsonError(w, "Hive News is off", http.StatusNotFound)
+			return
+		}
+		feed := hivenews.Feed{
+			Store: store, Now: time.Now, Fallback: set.Window,
+			Since: func(start time.Time) hivenews.Collected { return recentHiveNews(r.Context(), s, start) },
+		}
+		page, err := feed.Page(r.URL.Query().Get("after"), boundedQueryInt(r, "limit", hiveNewsFeedCards, hiveNewsFeedMaxCards))
+		switch {
+		case errors.Is(err, hivenews.ErrBadCursor):
+			jsonError(w, "after is not a place in the feed: pass the next value of the page before it", http.StatusBadRequest)
+		case err != nil:
+			s.logger.Warn("hive news: feed not read", "error", err)
+			jsonError(w, "the feed could not be read", http.StatusInternalServerError)
+		default:
+			w.Header().Set("Cache-Control", "no-store")
+			jsonResponse(w, page)
+		}
+	})
+}
+
+// recentHiveNews is what the hive recorded from start until now, for the
+// cards of the Feed that are newer than the newest edition
+// (hivecommons/hive#28914): merges from the merged ledger, new issues from
+// the tracker body as it is. A reader waits for this, so a body that is being
+// rebuilt is taken stale; the next look has the rest.
+func recentHiveNews(ctx context.Context, s *Server, start time.Time) hivenews.Collected {
+	now := time.Now()
+	out, ok := collectHiveNews(ctx, s, start, now.Add(time.Minute), false)
+	if !ok {
+		return hivenews.Collected{}
+	}
+	s.statusMu.RLock()
+	status := s.status
+	s.statusMu.RUnlock()
+	body, _, _, _ := s.stageTrackerPayloadFrom(ctx, status, now.UTC(), false, true)
+	var tracker struct {
+		Items []StageTrackerItem `json:"items"`
+	}
+	if body == nil || json.Unmarshal(body, &tracker) != nil {
+		return out
+	}
+	public := s.publicRepos()
+	for _, it := range tracker.Items {
+		if it.Kind != "issue" || it.CreatedAt == nil || it.CreatedAt.Before(start) {
+			continue
+		}
+		// A repository that is listed twice keeps its first entry.
+		out.Repos = append(out.Repos, hivenews.Repo{Name: it.Repo, Private: !public.allows(it.Repo)})
+		out.Items = append(out.Items, hivenews.Item{Repo: it.Repo, Number: it.Number, Title: it.Title, URL: it.URL, Labels: it.Labels, State: hivenews.StateReported, At: *it.CreatedAt})
+	}
+	return out
 }
 
 // startHiveNews publishes the daily edition until ctx ends. Without a data
