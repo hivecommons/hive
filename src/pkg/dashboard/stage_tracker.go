@@ -1304,6 +1304,10 @@ type StageTrackerItem struct {
 	// it read. A record on another revision, or on a row that no longer asks,
 	// is not shown.
 	Recommendation *adjudication.Record `json:"recommendation,omitempty"`
+	// AdjudicatorSays is what the adjudicator recorded about this version of
+	// the item, as one plain line beside the choice. It is information only:
+	// nothing that decides reads it (hivecommons/hive#28783).
+	AdjudicatorSays string `json:"adjudicator_says,omitempty"`
 	// bodyDigest is an issue's title-and-body digest, the issue's stand-in
 	// for a head when a recommendation is read.
 	bodyDigest string
