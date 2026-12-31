@@ -2746,6 +2746,10 @@ func referenceRepoSourceURL(derivedFrom, base string) string {
 
 func buildReposWithForge(cfg *config.Config, actionable *github.ActionableResult, govState governor.State, forge forgeOpenCounter) []FrontendRepo {
 	repos := make([]FrontendRepo, 0, len(cfg.Project.Repos))
+	// The running roles whose coverage each repo row reports (#28769), the
+	// per-repo transpose of the role-repos answer: resolved once, before the
+	// loop, so every card answers against the same roster.
+	coverageRoles := repoCoverageRoles(cfg)
 	repoRows := make(map[string]string, len(cfg.Project.Repos)*2)
 	qualify := func(repoName string) string {
 		if cfg.Project.Org != "" && !strings.Contains(repoName, "/") {
@@ -2857,6 +2861,8 @@ func buildReposWithForge(cfg *config.Config, actionable *github.ActionableResult
 			ForgeURL:             forgeURL,
 			OpenPRsMode:          string(cfg.RepoOpenPRsSetting(repoName)),
 			OpenPRsModeEffective: string(cfg.RepoOpenPRsMode(repoName)),
+			RoleCoverage:         buildRepoRoleCoverage(cfg, coverageRoles, repoName),
+			CoverageHeld:         repoCoverageHeld(cfg, full),
 		}
 		if cp, ok := github.CIPressureFor(repoName); ok {
 			r.CIPressure = &cp

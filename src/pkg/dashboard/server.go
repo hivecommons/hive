@@ -2069,6 +2069,17 @@ type FrontendRepo struct {
 	// (hivecommons/hive#18495): file size, effective cap, injected size and
 	// any sections dropped by the cap. Nil until a kick has read the file.
 	AgentsMd *agentsmd.InjectionStatus `json:"agentsMd,omitempty"`
+	// RoleCoverage is every running agent role's coverage of this repository
+	// (hivecommons/hive#28769): the per-repo transpose of the role-repos
+	// answer the workers act on, so the dashboard shows which roles cover it
+	// and names the setting that restricts a role that does not. Empty while
+	// the hive has no running role.
+	RoleCoverage []FrontendRepoRoleCoverage `json:"roleCoverage,omitempty"`
+	// CoverageHeld names the write-restricting settings in force on this
+	// repository (open_prs:off, open_prs:workflow_only, auto_merge:off, the
+	// role-repos vocabulary): the repository stays covered by its roles
+	// while these hold its writes back (hivecommons/hive#28769).
+	CoverageHeld []string `json:"coverageHeld,omitempty"`
 }
 
 type FrontendBeads struct {
