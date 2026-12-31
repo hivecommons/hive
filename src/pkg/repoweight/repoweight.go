@@ -43,14 +43,15 @@ const (
 
 // Settings are governor.producer_repo_weighting, resolved.
 type Settings struct {
-	Enabled bool
+	Enabled bool `json:"-"` // the answer's state says it
 	// FreeHours is the wait up to which a repository has full weight, and
 	// HeldHours the wait from which it is held back at HeldWeight.
-	FreeHours, HeldHours float64
-	HeldWeight           float64
+	FreeHours  float64 `json:"free_hours"`
+	HeldHours  float64 `json:"held_hours"`
+	HeldWeight float64 `json:"held_weight"`
 	// MinInFlight is the number of items below which a repository always has
 	// room: a quiet one merges little because it has little to merge.
-	MinInFlight int
+	MinInFlight int `json:"min_in_flight"`
 }
 
 // Stage is a duration somebody else learned, with what it rests on.
@@ -71,6 +72,8 @@ type Input struct {
 	// OpenIssues is every open issue; InFlight the issues and changes the
 	// hive may work on.
 	OpenIssues, InFlight int
+	// WorkableIssues are the issues in InFlight.
+	WorkableIssues int
 	Merged               int
 	// ChangesOpenedAt is when each change in flight was opened.
 	ChangesOpenedAt []time.Time
@@ -115,7 +118,10 @@ type Repo struct {
 	Reason            string   `json:"reason"`
 	IssuesOpened      int      `json:"issues_opened"`
 	IssuesOpenedShare *float64 `json:"issues_opened_share,omitempty"`
-	OpenIssues        int      `json:"open_issues"`
+	OpenIssues         int      `json:"open_issues"`
+	// WorkableIssues leaves out what is held, blocked, parked or covered by
+	// a change. The autoscaler throttles on these.
+	WorkableIssues int `json:"workable_issues"`
 	Inputs            []Figure `json:"inputs"`
 	weight            float64
 }
@@ -127,7 +133,9 @@ type Answer struct {
 	AsOf                string `json:"as_of,omitempty"`
 	OpenedWindowMinutes int    `json:"opened_window_minutes"`
 	IssuesOpened        int    `json:"issues_opened"`
-	Repos               []Repo `json:"repos"`
+	// Settings are the ones in force.
+	Settings Settings `json:"settings"`
+	Repos []Repo `json:"repos"`
 }
 
 // Applies reports whether producers follow the weights.
@@ -135,7 +143,7 @@ func (a Answer) Applies() bool { return a.State == StateOn }
 
 // Compute weighs every repository.
 func Compute(b Board, s Settings) Answer {
-	a := Answer{AsOf: b.AsOf, OpenedWindowMinutes: int(b.OpenedWindow.Minutes()), Repos: make([]Repo, 0, len(b.Repos))}
+	a := Answer{Settings: s, AsOf: b.AsOf, OpenedWindowMinutes: int(b.OpenedWindow.Minutes()), Repos: make([]Repo, 0, len(b.Repos))}
 	merged, total := 0, 0.0
 	for _, in := range b.Repos {
 		merged += in.Merged
@@ -184,7 +192,7 @@ func Compute(b Board, s Settings) Answer {
 
 // weigh applies the rule to one repository.
 func weigh(in Input, b Board, s Settings) Repo {
-	r := Repo{Repo: in.Repo, State: RepoMeasured, OpenIssues: in.OpenIssues, IssuesOpened: in.IssuesOpened, Inputs: figures(in, b), weight: fullWeight}
+	r := Repo{Repo: in.Repo, State: RepoMeasured, OpenIssues: in.OpenIssues, WorkableIssues: in.WorkableIssues, IssuesOpened: in.IssuesOpened, Inputs: figures(in, b), weight: fullWeight}
 	items := count(in.InFlight, "item", "items") + " in flight"
 	switch {
 	case in.Paused:
