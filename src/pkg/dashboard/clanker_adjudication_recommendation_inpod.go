@@ -32,7 +32,10 @@ import (
 // registerInPodAdjudicator wires the in-pod adjudicator's two halves into the
 // processes that serve them: the github client's recommendation relay and the
 // scheduler's your-turn seam. Called from registerContributeRoutes, where the
-// dashboard's routes and seams are installed.
+// dashboard's routes and seams are installed, and again from
+// UpdateGitHubClient, so a client adopted after an App credential rebuild
+// keeps the relay; the seam setters re-install the same bound methods, so the
+// second call is idempotent.
 func (s *Server) registerInPodAdjudicator() {
 	if s.deps != nil && s.deps.GHClient != nil {
 		s.deps.GHClient.SetRecommendationRelay(s.recordInPodRecommendation)

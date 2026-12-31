@@ -112,6 +112,12 @@ var clientSetterAllowlist = map[string]string{
 	"SetExternalVerdictReviewerLimitFunc": "owned by the same external verdict route, which installs the " +
 		"per-login reviewer limit resolver (sized from the login's granted reviewer runners) from the " +
 		"live config before submitting each verdict, including on a rebuilt client (#25951)",
+	"SetRecommendationRelay": "owned by the dashboard's in-pod adjudicator wiring " +
+		"(registerInPodAdjudicator, pkg/dashboard/clanker_adjudication_recommendation_inpod.go): the relay " +
+		"is a bound method of the dashboard server, which does not exist when configureGitHubClient builds " +
+		"a client. UpdateGitHubClient re-runs that wiring on every client the hive adopts, before " +
+		"armRequestRelays starts the review-request watcher that reads the relay, so a rebuilt client " +
+		"keeps recording recommendations rather than denying them fail-closed (#28818)",
 }
 
 // clientResyncSetters may be called directly on b.ghClient outside

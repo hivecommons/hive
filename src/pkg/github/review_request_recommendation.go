@@ -91,6 +91,14 @@ func (c *Client) recommendationRelayFunc() RecommendationRelay {
 	return c.recommendationRelay
 }
 
+// RecommendationRelayInstalledForTest reports whether a recommendation relay
+// is installed, so the dashboard's client-swap test can assert the wiring
+// survived a client adopted after an App credential rebuild, when nothing has
+// called the relay yet (hivecommons/hive#28818).
+func (c *Client) RecommendationRelayInstalledForTest() bool {
+	return c.recommendationRelayFunc() != nil
+}
+
 // recommendationShapeError names the first thing wrong with a recommendation
 // request, "" when it is well formed. These are the common mistakes, caught
 // here so the agent reads the fix in its own shell's result file; the

@@ -2,6 +2,8 @@ package dashboard
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -145,5 +147,27 @@ func TestInPodYourTurnItemsAndHold(t *testing.T) {
 	row := yourTurnRow{Repo: adjTestRepo, ID: "991", Number: 991, Type: adjudication.TypeIssue, Revision: "digest-1"}
 	if why := s.yourTurnWithheld(row); why != withheldReasonInPodAdjudicator {
 		t.Fatalf("withheld reason = %q, want %q", why, withheldReasonInPodAdjudicator)
+	}
+}
+
+// A client adopted after an App credential rebuild must carry the relay: the
+// review-request watcher that calls it runs on that same client, and a client
+// without it denies every recommendation fail-closed (#9614,
+// hivecommons/hive#28818). The dashboard here booted without a GitHub client
+// at all, the case where registration itself could not install the relay.
+func TestUpdateGitHubClientReinstallsInPodRecommendationRelay(t *testing.T) {
+	t.Cleanup(func() {
+		scheduler.SetReviewerLaneYourTurn(nil)
+		scheduler.SetReviewerLaneYourTurnHandOut(nil)
+	})
+	deps := testDeps(t)
+	s := covStateServer()
+	s.RegisterAPI(deps)
+	ts := httptest.NewServer(http.NotFoundHandler())
+	defer ts.Close()
+	adopted := github.NewClientForTest(ts.URL, "myorg", []string{"repo1"}, deps.Logger)
+	s.UpdateGitHubClient(adopted, nil)
+	if !adopted.RecommendationRelayInstalledForTest() {
+		t.Fatal("UpdateGitHubClient did not reinstall the in-pod adjudicator's recommendation relay on the adopted client")
 	}
 }

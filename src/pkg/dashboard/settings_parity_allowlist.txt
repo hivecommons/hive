@@ -1163,4 +1163,3 @@ meetings.quorum.pod.tolerations[].effect # see meetings.quorum.pod.node_selector
 meetings.quorum.pod.tolerations[].key # see meetings.quorum.pod.node_selector.<key>
 meetings.quorum.pod.tolerations[].operator # see meetings.quorum.pod.node_selector.<key>
 meetings.quorum.pod.tolerations[].value # see meetings.quorum.pod.node_selector.<key>
-hub.adjudicator_shadow_mode # the adjudicator only recommends while this is on (default); leaving it is a deliberate owner edit in hive.yaml (#28793)
