@@ -7,7 +7,6 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
-	"github.com/hivecommons/hive/pkg/workflowmodel/hivedefault"
 	wfstore "github.com/hivecommons/hive/pkg/workflowmodel/store"
 )
 
@@ -82,7 +81,10 @@ func reviewPerspectiveSetForRepo(cfg *config.Config, logger *slog.Logger) func(r
 // back to the hive setting and warns once per workflow, version and repository,
 // rather than disabling review for that repository.
 func reviewPerspectiveSetForProfile(p *workflowmodel.Profile, base review.PerspectiveSet, cfg *config.Config, logger *slog.Logger, warned *sync.Map, repo string) review.PerspectiveSet {
-	if p == nil || p.Name == hivedefault.Name {
+	// The built-in workflow is recognised by its BuiltIn flag, never by
+	// name: non-test code outside pkg/workflowmodel must not ask for
+	// hivedefault.Name (TestNoCodeAsksForHiveDefaultName, #28655).
+	if p == nil || p.BuiltIn {
 		return base
 	}
 	names, focus, ok := p.ReviewPerspectives()
