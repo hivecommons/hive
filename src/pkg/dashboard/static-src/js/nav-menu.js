@@ -6,9 +6,14 @@
     const NAV_MENU_RETRY_MS = [3000, 6000, 15000, 30000, 60000];
     // The requests the menu waits for.
     const NAV_MENU_SOURCES = ['view', 'layers', 'role', 'sessions', 'customers'];
+    // The entries the menu draws itself when their own request is still out.
+    const NAV_MENU_OWN = { 'sessions-section': 'sessions', 'customers-section': 'customers' };
+    const NAV_MENU_STYLE_ID = 'nav-menu-held';
     const _navMenuAnswered = new Set();
     // The requests that failed: source -> the function that asks again.
     const _navMenuFailed = new Map();
+    // The last visit's menu, parsed once taken over from the body-top script.
+    let _navMenuLast = null;
     let _navMenuRetryTimer = 0;
     let _navMenuRetries = 0;
 
@@ -67,23 +72,66 @@
         };
       });
     }
+    // Pure: the last visit's menu, or null: { on: [ids], off: [ids] }. The
+    // ids are validated: they build selectors.
+    function navMenuLastParse(raw) {
+      if (!raw || typeof raw !== 'object' || raw.v !== NAV_MENU_LAST_VERSION) return null;
+      const ids = list => (Array.isArray(list) ? list : []).filter(id => /^[a-z][a-z0-9-]*$/.test(id));
+      const on = ids(raw.on);
+      return on.length ? { on: on, off: ids(raw.off) } : null;
+    }
+    // Pure: the style that holds the menu as it was; settled(source) marks an
+    // answer in. Stored with the last visit so the body-top script
+    // (js/nav-menu-boot.js) can put it back before the first paint without
+    // computing it there: the served shell is capped at 1 MiB (#23619).
+    function navMenuHeldCSS(last, settled) {
+      if (!last) return '';
+      const item = id => '#oc-sidebar .oc-nav-item[data-section="' + id + '"]';
+      const row = id => '#oc-sidebar .oc-nav-expandable[data-nav-expandable="' + id + '"]';
+      const viewKnown = settled('view') && settled('layers');
+      let css = '';
+      if (!viewKnown) last.off.forEach(id => { css += item(id) + ',' + row(id) + '{display:none !important;}'; });
+      last.on.forEach(id => {
+        const own = NAV_MENU_OWN[id];
+        if (own && !settled(own)) css += item(id) + '{display:flex !important;}' + row(id) + '{display:block !important;}';
+      });
+      return css;
+    }
+    // The body-top script (js/nav-menu-boot.js) made the style element and
+    // owns _navMenuWaiting until this script takes over; its constant is the
+    // marker that it ran, the same cross-script guard every caller of a
+    // body-top global uses. Without it the menu is simply not held.
+    function navMenuHold(settled) {
+      if (typeof NAV_MENU_LAST_KEY === 'undefined') return;
+      if (!_navMenuLast) _navMenuLast = navMenuLastParse(hivePrefs.get(NAV_MENU_LAST_KEY, null));
+      let el = document.getElementById(NAV_MENU_STYLE_ID);
+      const css = _navMenuWaiting ? '#oc-sidebar .oc-nav-group{visibility:hidden;}' : navMenuHeldCSS(_navMenuLast, settled);
+      if (!el) {
+        if (!css) return;
+        el = document.createElement('style');
+        el.id = NAV_MENU_STYLE_ID;
+        el.textContent = css;
+        document.head.appendChild(el);
+        return;
+      }
+      if (el.textContent !== css) el.textContent = css;
+    }
     function navMenuSync() {
       const settled = source => _navMenuAnswered.has(source);
       const viewKnown = settled('view') && settled('layers') && !!window._lastStatus;
       const all = viewKnown && NAV_MENU_SOURCES.every(settled);
       if (all || _navMenuFailed.size) _navMenuWaiting = false;
-      // navMenuHold lives in the body-top script (js/nav-menu-boot.js), a
-      // separate classic script some harnesses evaluate apart from this one,
-      // so it is reached through the same typeof guard as every other
-      // cross-script call; without it the menu is simply not held.
-      if (typeof navMenuHold === 'function') navMenuHold(source => (source === 'view' || source === 'layers') ? viewKnown : settled(source));
+      navMenuHold(source => (source === 'view' || source === 'layers') ? viewKnown : settled(source));
       const entries = navMenuEntries();
       navMenuLine(entries);
-      // Kept for the next visit once every answer is in.
+      // Kept for the next visit once every answer is in: the ids, and the
+      // style that held the menu for the body-top script to put back.
       if (all) {
         const ids = shown => entries.filter(e => (!e.off && !e.view) === shown).map(e => e.id);
-        const last = JSON.stringify({ v: NAV_MENU_LAST_VERSION, on: ids(true), off: ids(false) });
-        if (hivePrefs.text(NAV_MENU_LAST_KEY) !== last) hivePrefs.set(NAV_MENU_LAST_KEY, last);
+        const last = { v: NAV_MENU_LAST_VERSION, on: ids(true), off: ids(false) };
+        last.css = navMenuHeldCSS(last, () => false);
+        const text = JSON.stringify(last);
+        if (hivePrefs.text(NAV_MENU_LAST_KEY) !== text) hivePrefs.set(NAV_MENU_LAST_KEY, text);
       }
     }
     function navMenuLine(entries) {
