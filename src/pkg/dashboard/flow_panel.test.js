@@ -395,6 +395,26 @@ test('the hourly summaries are in Details, newest first, and the card has no con
   assert.doesNotMatch(panel.markup(), /flow_summary|flowSummary|notif/i);
 });
 
+// The steady state after a day: both lists are in Details, and each heading
+// stands over its own lines, the change log after the hourly entries.
+test('the change log follows the hourly entries in Details, each under its own heading (#28750)', () => {
+  const hours = [
+    { start: '2026-12-30T15:00:00Z', line: '15:00 to 16:00 UTC: 14 merged, under the target of 20.' },
+    { start: '2026-12-30T14:00:00Z', line: '14:00 to 15:00 UTC: 22 merged, on target.' },
+  ];
+  const changes = [
+    { at: '2026-12-30T15:20:00Z', what: 'scanner', from: '15m', to: '1h', by: 'hive', line: 'scanner from 15m to 1h, by the hive' },
+    { at: '2026-12-30T14:20:00Z', what: 'quality', from: '3h', to: '4h', by: 'owner', line: 'quality from 3h to 4h, by the owner' },
+  ];
+  const details = panel.view(answer({ hours, changes })).details;
+  const atHours = details.indexOf('Hour by hour, newest first:');
+  const atChanges = details.indexOf('What changed, newest first:');
+  assert.ok(atHours >= 0, 'a heading before the hourly entries');
+  assert.ok(atChanges > atHours, 'the change log heading comes after it');
+  assert.deepEqual(details.slice(atHours + 1, atChanges), hours.map(h => h.line), 'the hourly entries under their heading');
+  assert.deepEqual(details.slice(atChanges + 1), changes.map(c => c.line), 'the change lines under theirs');
+});
+
 // The menu's Throughput chip and the card read one number (health.moving) and
 // one line, so they cannot disagree; what is open is another fact.
 test('Working is the Throughput chip\u2019s middle number, and never what is open', () => {

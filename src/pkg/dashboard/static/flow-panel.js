@@ -450,8 +450,8 @@
         changes ? 'How often they would run: ' + changes + '.' : '',
         upgradeLine(upgrade, d && d.generated_at),
         (c.hours || []).length ? 'Hour by hour, newest first:' : '',
-        (c.changes || []).length ? 'What changed, newest first:' : '',
       ].concat((c.hours || []).map(function (h) { return h.line || ''; }))
+       .concat((c.changes || []).length ? ['What changed, newest first:'] : [])
        .concat((c.changes || []).map(function (ch) { return ch.line || ''; })).filter(Boolean)),
       requestUpgrade: !!(upgrade && upgrade.request),
       lines: { produced: list(flow.produced_series), working: list(flow.moving_series).concat(working == null ? [] : [working]), open: list(c.open_series).concat(open == null ? [] : [open]), merged: list(((d && d.merged) || {}).velocity_series) },
