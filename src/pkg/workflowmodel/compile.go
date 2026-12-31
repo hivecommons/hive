@@ -72,6 +72,9 @@ type Profile struct {
 	Mode DerivationMode `json:"mode"`
 	// HiveLifecycle is Model.RunsHiveLifecycle.
 	HiveLifecycle bool `json:"-"`
+	// BuiltIn is true when the model's metadata declares ProvenanceBuiltIn.
+	// A local or ingested copy has BuiltIn false even when HiveLifecycle is true.
+	BuiltIn bool `json:"-"`
 	// Initial is the model's initial state.
 	Initial string `json:"initial,omitempty"`
 	// InputLabels are label predicates, including patterns, that represent
@@ -170,7 +173,7 @@ func (c *compiler) warnf(code, subject, format string, a ...any) {
 
 func (c *compiler) run() {
 	m := c.m
-	c.p = &Profile{Name: m.Metadata.Name, Version: m.Spec.Meta.Version, Hash: m.Hash(), Mode: m.Spec.Derivation.Mode, HiveLifecycle: m.RunsHiveLifecycle(), Initial: m.Spec.Initial, Events: m.Spec.Events, Transitions: m.Spec.Transitions, States: map[string]*State{}, ColumnOf: map[string]string{}, StateOfNumber: map[int]string{}, Terminal: map[string]bool{}, Replies: map[string][]string{}, Labels: m.Spec.Labels}
+	c.p = &Profile{Name: m.Metadata.Name, Version: m.Spec.Meta.Version, Hash: m.Hash(), Mode: m.Spec.Derivation.Mode, HiveLifecycle: m.RunsHiveLifecycle(), BuiltIn: m.Spec.Meta.Provenance == ProvenanceBuiltIn, Initial: m.Spec.Initial, Events: m.Spec.Events, Transitions: m.Spec.Transitions, States: map[string]*State{}, ColumnOf: map[string]string{}, StateOfNumber: map[int]string{}, Terminal: map[string]bool{}, Replies: map[string][]string{}, Labels: m.Spec.Labels}
 	for _, e := range m.Spec.Events {
 		if c.p.HiveLifecycle && e.Fact.Value == m.Spec.Labels.Prefix+"*" {
 			continue // the engine's own stage labels are not outside evidence

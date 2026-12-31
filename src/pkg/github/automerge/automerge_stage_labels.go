@@ -39,7 +39,6 @@ import (
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
-	"github.com/hivecommons/hive/pkg/workflowmodel/hivedefault"
 )
 
 // StageLabelPolicy is the live `governor.labels.stage` policy.
@@ -3187,7 +3186,7 @@ func (c *Engine) workflowProfile(owner, repo string) *workflowmodel.Profile {
 		return nil
 	}
 	p := c.stageEngine.WorkflowFor(owner, repo)
-	if p == nil || p.Name == hivedefault.Name {
+	if p == nil || p.BuiltIn {
 		return nil
 	}
 	return p

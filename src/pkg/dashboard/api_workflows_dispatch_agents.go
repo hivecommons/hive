@@ -8,7 +8,6 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
-	"github.com/hivecommons/hive/pkg/workflowmodel/hivedefault"
 )
 
 // Which hive agent fills each profile a bound model hands items to, and the
@@ -72,7 +71,7 @@ func workflowDispatchProfiles(cfg *config.Config, lookup workflowProfileLookup) 
 	}
 	for _, b := range cfg.Project.WorkflowBindings {
 		p, err := lookup(b.Name, b.Version)
-		if err != nil || p == nil || p.Name == hivedefault.Name {
+		if err != nil || p == nil || p.BuiltIn || !p.Dispatches() {
 			continue
 		}
 		byProfile := map[string]*WorkflowDispatchProfileStatus{}

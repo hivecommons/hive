@@ -83,11 +83,15 @@ const td = { name: 'cncf-techdocs', version: '1', columns: [
   { id: 'writing', label: 'Writing', states: ['drafting'], numbers: [40, 50, 70] },
   { id: 'done', label: 'Published', terminal: true, states: ['published'], numbers: [] },
 ]};
-const ctx = { workflows: { default: def, repos: { 'cncf/techdocs': td, 'cncf/plain': def, 'cncf/broken': { name: 'x', version: '1', error: 'not found' } } } };
+const copy = { name: 'bluefin-default', version: '1', columns: def.columns };
+const copyReply = { name: 'bluefin-default', version: '1', columns: def.columns, replies: { '45': ['approve'] } };
+const ctx = { workflows: { default: def, repos: { 'cncf/techdocs': td, 'cncf/plain': def, 'cncf/copy': copy, 'cncf/copy-reply': copyReply, 'cncf/broken': { name: 'x', version: '1', error: 'not found' } } } };
 assert.strictEqual(stageTrackerWorkflowOf({}, 'cncf/techdocs'), null, 'no payload block → built-in strip');
 assert.strictEqual(stageTrackerWorkflowOf({ workflows: null }, 'cncf/techdocs'), null);
 assert.strictEqual(stageTrackerWorkflowOf(ctx, 'cncf/other'), null, 'unbound repo');
 assert.strictEqual(stageTrackerWorkflowOf(ctx, 'cncf/plain'), null, 'bound to hive-default is the built-in strip');
+assert.strictEqual(stageTrackerWorkflowOf(ctx, 'cncf/copy'), null, 'unedited copy of default uses the built-in strip');
+assert.strictEqual(stageTrackerWorkflowOf(ctx, 'cncf/copy-reply'), copyReply, 'copy with replies uses the model renderer');
 assert.strictEqual(stageTrackerWorkflowOf(ctx, 'cncf/broken'), null, 'unusable binding falls back');
 assert.strictEqual(stageTrackerWorkflowOf(ctx, 'cncf/techdocs'), td);
 

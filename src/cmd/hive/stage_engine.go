@@ -11,6 +11,7 @@ import (
 	"github.com/hivecommons/hive/pkg/stageengine"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
+	"github.com/hivecommons/hive/pkg/workflowmodel/hivedefault"
 	wfstore "github.com/hivecommons/hive/pkg/workflowmodel/store"
 )
 
@@ -91,12 +92,18 @@ func stageEngineWorkflowFor(cfg *config.Config, st *wfstore.Store, logger *slog.
 		}
 		b, ok := cfg.WorkflowBindingFor(full)
 		if !ok {
-			return nil
+			if cfg.Workflow.UnboundPathEnabled() {
+				return nil
+			}
+			return hivedefault.Profile()
 		}
 		p, err := st.Profile(b.Name, b.Version)
 		if err != nil {
 			if wfstore.IsBuiltin(b.Name) {
-				return nil
+				if cfg.Workflow.UnboundPathEnabled() {
+					return nil
+				}
+				return hivedefault.Profile()
 			}
 			if _, dup := warned.LoadOrStore(b.Key()+"|"+err.Error(), true); !dup && logger != nil {
 				logger.Warn("workflow binding unusable; the repository is stopped until it is fixed", "repo", full, "workflow", b.Key(), "err", err)
