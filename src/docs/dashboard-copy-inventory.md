@@ -1452,11 +1452,15 @@ A verdict on an escalated pull request, or nothing yet:
 
 The buttons:
 
-- *Select all recommended* (hover *Ticks what the adjudicator recommends and nothing flags*)
+- *Select all recommended*
+- *Ticks what the adjudicator recommends and nothing flags* (its hover)
 - *Approve 3*
-- *Decide* (hover *Go to this row in the activity monitor, where every choice is*)
+- *Decide*
+- *Go to this row in the activity monitor, where every choice is* (its hover)
 
-About the author: *rita, not trusted · waiting 2 h* (or *min*, *days*).
+About the author and the wait, in minutes, hours or days:
+
+- *rita, not trusted · waiting 2 h*
 
 The flags:
 
