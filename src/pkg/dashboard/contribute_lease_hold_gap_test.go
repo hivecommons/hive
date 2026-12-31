@@ -130,7 +130,7 @@ func TestLeaseHold_OutageBetweenCooldownAndLeaseDoesNotDoubleAssign(t *testing.T
 		// Per-task registry (#7774): look the lease up by {identity, task}.
 		return s.contributeHub.leaseForLocked(identity, assign.TaskID) == nil
 	}, "task_complete did not revoke the lease")
-	if keys := s.contributeHub.leasedIssueKeys("anyone-else", time.Now()); keys[key] {
+	if keys := s.contributeHub.leasedIssueKeys(time.Now()); keys[key] {
 		t.Fatalf("a released task must not stay held: %v", keys)
 	}
 }
@@ -167,7 +167,7 @@ func TestLeaseHold_ExpiredLeaseReleasesTheIssue(t *testing.T) {
 	if msg == nil || msg.Type != "task_assign" || msg.Number != 10 {
 		t.Fatalf("expected #10 to be re-offered once its lease expired (and #20 to stay held by its live lease), got %+v", msg)
 	}
-	if hub.leasedIssueKeys("c-later", time.Now())["myorg/repo1#10"] {
+	if hub.leasedIssueKeys(time.Now())["myorg/repo1#10"] {
 		t.Fatalf("an expired lease must not hold #10")
 	}
 }

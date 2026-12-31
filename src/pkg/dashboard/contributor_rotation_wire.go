@@ -579,7 +579,7 @@ func (h *ContributeWSHub) issueHeldByAnyone(key string, now time.Time) bool {
 	if h == nil || key == "" {
 		return false
 	}
-	if h.leasedIssueKeys("", now)[key] {
+	if h.leasedIssueKeys(now)[key] {
 		return true
 	}
 	if ledger := h.claimsLedger(); ledger != nil {

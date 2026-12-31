@@ -509,7 +509,7 @@ func TestBundleClaim_RootWithSameFileChildrenIsOfferedAsWorkPackage(t *testing.T
 		}
 	}
 	// One lease on the root holds the whole bundle for everyone else.
-	held := hub.leasedIssueKeys("someone-else", time.Now())
+	held := hub.leasedIssueKeys(time.Now())
 	for _, key := range []string{parentKey, "acme/widgets#602", "acme/widgets#603"} {
 		if !held[key] {
 			t.Errorf("lease does not hold %s; held %v", key, held)
