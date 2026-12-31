@@ -1,0 +1,6 @@
+root-files +1
+contribute_push_target.go holds the fork-archived check behind the contribute
+hub's hand-outs (hivecommons/hive#28942, refs #28935): it is reached from
+selectTaskPass (contribute_select.go) and reads the ContributeWSHub state the
+other contribute_* helpers hold, so it follows contribute_repo_push_hold.go's
+contribute-hub-in-the-root pattern rather than a subpackage move.

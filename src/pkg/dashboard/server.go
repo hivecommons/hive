@@ -4597,6 +4597,15 @@ func (s *Server) UpdateGitHubClient(client *github.Client, auth *github.AppAuth)
 		s.deps.GHClient = client
 		s.deps.GHAppAuth = auth
 	}
+	// The in-pod adjudicator's recommendation relay is a hook on the client,
+	// not a dashboard field: the review-request watcher that calls it runs on
+	// this same client, so a client adopted after a rebuild starts without
+	// the relay and every recommendation would be denied fail-closed (#9614).
+	// adoptGitHubClient calls this before it re-arms the request relays, so
+	// the relay is in place before the new watcher generation reads it. The
+	// scheduler seams the same wiring sets are idempotent re-installs of the
+	// same bound methods.
+	s.registerInPodAdjudicator()
 }
 
 // UpdateGitHubAppAuth swaps only the App credential the installation-discovery

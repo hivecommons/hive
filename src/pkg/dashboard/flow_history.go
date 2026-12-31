@@ -137,6 +137,8 @@ type flowHistory struct {
 	mu     sync.Mutex
 	path   string
 	issues []flowOpenedIssue // oldest first
+	// opened is told every issue once, for the long record.
+	opened func(flowOpenedIssue)
 	seen   map[string]bool
 	moving []flowMovingSample // oldest first
 	queue  *flowOpenSet       // nil until a complete board was read
@@ -197,6 +199,9 @@ func (h *flowHistory) RecordOpened(issues []flowOpenedIssue, now time.Time) int 
 		e.OpenedAt = e.OpenedAt.UTC()
 		if h.addLocked(e) {
 			added++
+			if h.opened != nil {
+				h.opened(e)
+			}
 		} else if e.By != "" {
 			learned = h.noteByLocked(mergedLedgerKey(e.Repo, e.Number), e.By) || learned
 		}
@@ -385,6 +390,10 @@ func (s *Server) flowHistory() *flowHistory {
 			dir = filepath.Join(filepath.Dir(path), flowRecordDir)
 		}
 		s.flow.record = autobalance.OpenFlowRecorder(dir)
+		record := s.flow.record
+		s.flow.history.opened = func(e flowOpenedIssue) {
+			record.NoteOpened(autobalance.FlowEvent{Key: flowRecordKey("issue", e.Repo, e.Number), Repo: e.Repo, At: e.OpenedAt}, time.Now())
+		}
 		s.flow.filters.path = flowFilterPath(path)
 	})
 	return s.flow.history
@@ -548,6 +557,11 @@ var flowDefaultWorkflow = sync.OnceValue(func() string {
 	return p.Name + "@" + p.Version
 })
 
+// flowRecordKey names an item in the long record.
+func flowRecordKey(kind, repo string, number int) string {
+	return strings.ToLower(repo) + "/" + kind + "#" + strconv.Itoa(number)
+}
+
 // flowRecordItems are the board's open items as the long record keeps them: an
 // item drawn on another item's row has no stage of its own. A change that
 // closes an end user's issue is for that end user too.
@@ -560,9 +574,7 @@ func flowRecordItems(resp *StageTrackerResponse) []autobalance.FlowItem {
 		}
 		return flowDefaultWorkflow()
 	}
-	key := func(kind, repo string, number int) string {
-		return strings.ToLower(repo) + "/" + kind + "#" + strconv.Itoa(number)
-	}
+	key := flowRecordKey
 	// The column of a workflow of its own. The monitor's are in Simple.Stage.
 	column := func(it StageTrackerItem) string {
 		if resp.Workflows == nil {
