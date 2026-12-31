@@ -10,7 +10,7 @@ import (
 	"github.com/hivecommons/hive/crux/logread"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/consolediag"
-	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
+	"github.com/hivecommons/hive/pkg/terminalassert"
 )
 
 // registerLogReadRoutes serves this hive's logs to operators with no shell on
@@ -108,7 +108,7 @@ func (s *Server) logReadOptions(secrets *logread.SecretScrubber) logread.Options
 // file outside the secret roots), secret files, and secret-named environment
 // values.
 func (s *Server) logSecretSources() logread.SecretSources {
-	values := []string{s.authToken, os.Getenv("HIVE_TTYD_CREDENTIAL"), spoke.TerminalSigningKey(), claude.OperatorToken()}
+	values := []string{s.authToken, os.Getenv("HIVE_TTYD_CREDENTIAL"), terminalassert.SigningKey(), claude.OperatorToken()}
 	if s.authToken != "" {
 		values = append(values, "hive:"+s.authToken)
 	}

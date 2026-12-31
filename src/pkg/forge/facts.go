@@ -23,6 +23,34 @@ const (
 	// (lgtm, approved) the forge itself does not interpret. The Gitea
 	// family's review gate works this way (gitea_review_gate.go).
 	FactApprovalsByLabel Fact = "approvals by label"
+
+	// The rest are what hive-default assumes (hivecommons/hive#28654). Only the
+	// GitHub adapter reports them so far.
+
+	// FactAppIdentity: the hive can act as an installed app with a login of its own.
+	FactAppIdentity Fact = "acts as an installed app"
+	// FactQueueMerge: a merge can be left to a queue bot that reads
+	// labels, or to the forge's own merge queue.
+	FactQueueMerge Fact = "merges through a queue"
+	// FactRequiredChecks: the forge says which checks must pass.
+	FactRequiredChecks Fact = "says which checks are required"
+	// FactCheckRuns: checks have runs, jobs and logs, and a run can wait
+	// for approval.
+	FactCheckRuns Fact = "checks have runs, jobs and logs"
+	// FactMergeBlockReason: the forge says why a change request cannot
+	// merge: behind, blocked or in conflict.
+	FactMergeBlockReason Fact = "says why a change request cannot merge"
+	// FactRoleFromWriteAccess: a person's role follows from write access to
+	// the repository.
+	FactRoleFromWriteAccess Fact = "role follows write access"
+	// FactApprovalNamesCommit: an approval names the commit it was given
+	// on, so a newer commit is known to be unapproved.
+	FactApprovalNamesCommit Fact = "approvals name their commit"
+	// FactCodeOwnersFile: code owners are read from a file in the repository.
+	FactCodeOwnersFile Fact = "code owners come from a file"
+	// FactCIPaths: CI definitions live under known paths, so a change to
+	// them can be told apart.
+	FactCIPaths Fact = "CI definitions live under known paths"
 )
 
 // adapterFacts are the facts each adapter reports today. An adapter with no

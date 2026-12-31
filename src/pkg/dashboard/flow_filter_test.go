@@ -178,6 +178,34 @@ func TestFlowRunnerWait(t *testing.T) {
 	}
 }
 
+func TestFlowAgeFollowsTheChoice(t *testing.T) {
+	s, _ := flowFilterServer(t)
+	s.flowHistory()
+	s.flow.record = autobalance.OpenFlowRecorder(t.TempDir())
+	now := time.Date(2026, 12, 31, 15, 20, 0, 0, time.UTC)
+	var items []autobalance.FlowItem
+	for day := 7; day >= 0; day-- {
+		at := now.AddDate(0, 0, -day)
+		items = []autobalance.FlowItem{
+			{Key: "a", Stage: simpleStageCI, Working: true, Opened: at.Add(-time.Hour), Tags: autobalance.FlowTags{Repo: "acme/console"}},
+			{Key: "b", Stage: simpleStageCI, Working: true, Opened: at.Add(-3 * time.Hour), Tags: autobalance.FlowTags{Repo: "acme/docs"}},
+			{Key: "held", Stage: simpleStageCI, Opened: at.Add(-100 * time.Hour), Tags: autobalance.FlowTags{Repo: "acme/console"}},
+		}
+		s.flow.record.Observe(items, at)
+	}
+	for repo, want := range map[string]float64{"": 120, "acme/console": 60, "acme/docs": 180} {
+		v, usual := flowStageView(s, autobalance.FlowFilter{Repo: repo}, items, now)
+		for _, age := range []*autobalance.FlowAge{v.Age, v.Stages[2].Age} {
+			if age == nil || age.Usual == nil || age.Usual.Value == nil || *age.Usual.Value != want || age.Usual.Series != nil {
+				t.Errorf("%s: age %+v, want %v minutes", repo, age, want)
+			}
+		}
+		if !usual.At.Equal(now) || v.Stages[2].UsualStanding != nil {
+			t.Errorf("%s: only openings are known: %+v", repo, v.Stages[2])
+		}
+	}
+}
+
 // The sentence's times are the ones of the stage it names.
 func TestFlowLimitTimes(t *testing.T) {
 	s, _ := flowFilterServer(t)

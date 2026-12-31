@@ -1,7 +1,6 @@
 package autobalance
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -102,20 +101,45 @@ type FlowLine struct {
 	Column  string `json:"c,omitempty"`
 	Working bool   `json:"m,omitempty"`
 	Count   int    `json:"n,omitempty"`
+	// Ages holds samples for working items. Older readings have counts only.
+	Ages *flowReadAges `json:"ages,omitempty"`
 	// Since is when a stay began, and IdleSeconds how much of it the item was
 	// not Working.
 	Since       time.Time `json:"from,omitzero"`
 	IdleSeconds int64     `json:"idle,omitempty"`
 }
 
+// Keep the samples together under the reading's tags. A median of repository
+// medians would give a repository with one item the same weight as a busy one.
+// The samples have no item identifiers.
+type flowReadAges struct {
+	Opened   []int64           `json:"opened,omitempty"` // seconds since opening
+	Standing []flowStandingAge `json:"standing,omitempty"`
+}
+
+type flowStandingAge struct {
+	Seconds  int64      `json:"seconds"`
+	Previous *flowPrior `json:"previous,omitempty"`
+}
+
+// A move can stay within one stop (e.g. Claimed to PR in progress). Keep the
+// previous part so the reader can join it using the selected workflow's stops.
+type flowPrior struct {
+	Stage   string `json:"s"`
+	Column  string `json:"c,omitempty"`
+	Seconds int64  `json:"seconds"`
+}
+
 type flowStay struct {
-	Stage   string        `json:"s,omitempty"`
-	Column  string        `json:"c,omitempty"`
-	Since   time.Time     `json:"from"`
-	Known   bool          `json:"known,omitempty"` // the start was seen
-	Working bool          `json:"m,omitempty"`
-	Idle    time.Duration `json:"idle,omitempty"`
-	Tags    FlowTags      `json:"t"`
+	Stage    string        `json:"s,omitempty"`
+	Column   string        `json:"c,omitempty"`
+	Since    time.Time     `json:"from"`
+	Known    bool          `json:"known,omitempty"` // the start was seen
+	Working  bool          `json:"m,omitempty"`
+	Idle     time.Duration `json:"idle,omitempty"`
+	Tags     FlowTags      `json:"t"`
+	Previous *flowPrior    `json:"previous,omitempty"`
+	Opened   time.Time     `json:"-"` // supplied by the current board
 }
 
 type flowRecordFile struct {
@@ -191,6 +215,7 @@ func (f *FlowRecorder) observe(items []FlowItem, now time.Time) {
 		}
 		if had && was.Stage == it.Stage && was.Column == it.Column {
 			was.Working, was.Tags = it.Working, it.Tags
+			was.Opened = it.Opened
 			next[it.Key] = was
 			continue
 		}
@@ -201,7 +226,11 @@ func (f *FlowRecorder) observe(items []FlowItem, now time.Time) {
 				f.addLocked(FlowLine{At: now, Kind: FlowLineIn, FlowTags: it.Tags, Key: it.Key})
 			}
 		}
-		next[it.Key] = flowStay{Stage: it.Stage, Column: it.Column, Since: now, Known: seen, Working: it.Working, Tags: it.Tags}
+		stay := flowStay{Stage: it.Stage, Column: it.Column, Since: now, Known: seen, Working: it.Working, Tags: it.Tags, Opened: it.Opened}
+		if seen && had && was.Known && was.Stage != "" && was.Tags == it.Tags {
+			stay.Previous = &flowPrior{Stage: was.Stage, Column: was.Column, Seconds: int64(max(now.Sub(was.Since)-was.Idle, 0) / time.Second)}
+		}
+		next[it.Key] = stay
 	}
 	if seen {
 		for _, key := range sortedKeys(f.state.Items) {
@@ -260,6 +289,20 @@ func (f *FlowRecorder) readLocked(now time.Time) {
 			lines = append(lines, line)
 		}
 		lines[i].Count++
+		if !it.Working {
+			continue
+		}
+		if lines[i].Ages == nil {
+			lines[i].Ages = &flowReadAges{}
+		}
+		ages := lines[i].Ages
+		if !it.Opened.IsZero() && !it.Opened.After(now) {
+			ages.Opened = append(ages.Opened, int64(now.Sub(it.Opened)/time.Second))
+		}
+		if it.Known && it.Stage != "" {
+			seconds := int64(max(now.Sub(it.Since)-it.Idle, 0) / time.Second)
+			ages.Standing = append(ages.Standing, flowStandingAge{Seconds: seconds, Previous: it.Previous})
+		}
 	}
 	if len(lines) == 0 {
 		lines = []FlowLine{{At: now, Kind: FlowLineRead}}
@@ -363,8 +406,7 @@ func (f *FlowRecorder) prune(now time.Time) {
 }
 
 // Lines reads the record from since on, oldest first, with what is not saved
-// yet. A line that cannot be
-// read is skipped, and one written twice counts once.
+// yet. An unreadable line is skipped, and one written twice counts once.
 func (f *FlowRecorder) Lines(since time.Time) []FlowLine {
 	if f == nil || f.dir == "" {
 		return nil
@@ -376,6 +418,16 @@ func (f *FlowRecorder) Lines(since time.Time) []FlowLine {
 	defer f.files.Unlock()
 	var out []FlowLine
 	seen := map[FlowLine]bool{}
+	add := func(line FlowLine) {
+		// The samples belong to the reading, whose identity is its time and
+		// group. A retry can decode the same samples at a different address.
+		key := line
+		key.Ages = nil
+		if line.Kind != "" && !line.At.Before(since) && !seen[key] {
+			seen[key] = true
+			out = append(out, line)
+		}
+	}
 	for _, day := range f.days() {
 		if !day.Add(24 * time.Hour).After(since) {
 			continue
@@ -385,21 +437,18 @@ func (f *FlowRecorder) Lines(since time.Time) []FlowLine {
 			slog.Warn("flow record day unreadable", "error", err)
 			continue
 		}
-		scan := bufio.NewScanner(bytes.NewReader(data))
-		for scan.Scan() {
+		// One busy group can exceed Scanner's 64 KiB token limit.
+		for len(data) > 0 {
+			var raw []byte
+			raw, data, _ = bytes.Cut(data, []byte{'\n'})
 			var line FlowLine
-			if json.Unmarshal(scan.Bytes(), &line) != nil || line.Kind == "" || line.At.Before(since) || seen[line] {
-				continue
+			if json.Unmarshal(raw, &line) == nil {
+				add(line)
 			}
-			seen[line] = true
-			out = append(out, line)
 		}
 	}
 	for _, line := range waiting {
-		if !line.At.Before(since) && !seen[line] {
-			seen[line] = true
-			out = append(out, line)
-		}
+		add(line)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At.Before(out[j].At) })
 	return out
