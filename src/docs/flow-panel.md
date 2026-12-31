@@ -274,14 +274,14 @@ Once you set a target, [the auto-balancer](agent-configuration.md#the-determinis
 
 ## Auto
 
-**Auto** is the switch's third position ([#28692](https://github.com/hivecommons/hive/issues/28692), plan step 3): the hive applies the advice itself, where **Advise** waits for the owner's click. The rules are the same — `AdviseFlow` decides what to change, one step at a time — and every hold that stops the advice stops Auto with it: a restart, unread repositories, Drain mode, a red base branch, a spent forge request budget, and the cool-down after a change.
+**Auto** is the switch's third position ([#28692](https://github.com/hivecommons/hive/issues/28692), plan step 3): the hive applies the advice itself, where **Advise** waits for the owner's click. The rules are the same — `AdviseFlow` decides what to change, one step at a time — and every hold that stops the advice stops Auto with it: a restart, unread repositories, an upgrade being applied, Drain mode, a red base branch, a spent forge request budget, the one rule being off, and the cool-down after a change.
 
 - **Auto is allowed at level 5 and 6 only.** Cadences are per hive, so the lowest level in force on any watched repository decides: one repository held at L4 keeps the whole hive on Advise. The switch keeps showing what you set, and Details says why Auto is held.
 - **What Auto changes is bounded** (see the keys above): which producers it may move (empty is every one the advice names), the least and most time between turns it leaves in place (the ladder's own 30 minutes to 8 hours), and how long it waits after a change (the advice's own hour). A step that would leave the bounds is not taken; a plan the bounds clip to nothing changes nothing, and is tried again once you widen them. One step at a time is fixed, not a setting.
 - **Every change Auto makes is recorded** in the change log as the *flow controller*, with what, from, to and why, and can be undone there like any other. It is audited (`flow_auto_apply`) and starts the cool-down, so Auto moves one step and then waits.
 - A value you change by hand always wins: Auto never writes over it, and your change starts the cool-down for Auto as it does for the advice.
 - Auto moves cadences only. It never approves, merges, labels, pauses the hub or changes autonomy, and it does not decide how many workers run or move the per-turn issue limit.
-- The per-turn issue limit's range and reviewer capacity are bounds the issue names for later: nothing moves either today, so no setting for them is offered yet.
+- Reviewer capacity is the one bound the issue names for later, and no setting for it is offered while nothing moves it. The per-turn issue limit is not a bound waiting for a mover: the worker autoscaler already sets it ([#28779](https://github.com/hivecommons/hive/pull/28779)), and Auto does not.
 
 ## The change log
 

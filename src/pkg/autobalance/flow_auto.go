@@ -22,11 +22,13 @@ func (r FlowReadings) cooldown() time.Duration {
 	return FlowCooldown
 }
 
-// FlowAutoBound is what Auto may change, in the shape the rules read: the
+// FlowAutoBounds is what Auto may change, in the shape the rules read: the
 // producers it may move (empty is every one the advice names) and the least
 // and most time between turns it leaves in place. The wait after a change
-// rules through FlowReadings.Cooldown, like every holder.
-type FlowAutoBound struct {
+// rules through FlowReadings.Cooldown, like every holder. The name is plural
+// like the config pair it reads (config.FlowAutoBoundsConfig), as
+// FlowTargets pairs with FlowTargetsConfig.
+type FlowAutoBounds struct {
 	Producers map[string]bool
 	Min, Max  time.Duration
 }
@@ -36,7 +38,7 @@ type FlowAutoBound struct {
 // outside the range set. What survives is what Auto applies; with no bounds
 // set (Min and Max 0) every change survives, so Auto left unbounded moves
 // exactly what the advice says.
-func BoundFlowChanges(changes []Change, b FlowAutoBound) []Change {
+func BoundFlowChanges(changes []Change, b FlowAutoBounds) []Change {
 	var out []Change
 	for _, c := range changes {
 		if len(b.Producers) > 0 && !b.Producers[c.Agent] {

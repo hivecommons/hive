@@ -1,12 +1,16 @@
 package dashboard
 
 import (
+	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/config"
 )
 
@@ -174,6 +178,71 @@ func TestFlowAutoWaitAfterAChange(t *testing.T) {
 	s.flowControl(resp, status, nil, now)
 	if got := s.flowControl(resp, status, nil, now); got.Advice == nil || got.Advice.State != "hold" || !strings.Contains(got.Advice.Line, "2 minutes") {
 		t.Fatalf("advice after the change = %+v, want a hold naming the wait", got.Advice)
+	}
+}
+
+func TestFlowAutoWaitOutlastsTheHour(t *testing.T) {
+	s, g, now := flowAutoServer(t)
+	g.FlowBalance.Targets = config.FlowTargetsConfig{InWorkMax: 3}
+	// A wait of three hours, and a cadence change two hours ago in the audit
+	// files: the change is past the default hour but inside the wait the
+	// bounds set, so the advice still holds and Auto does not move the next
+	// rung early.
+	g.FlowBalance.Bounds = config.FlowAutoBoundsConfig{WaitAfterChangeS: 3 * 60 * 60}
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	t.Cleanup(setAuditLogPathForTest(path))
+	s.audit = &AuditLog{}
+	at := now.Add(-2 * time.Hour).UTC().Truncate(time.Second)
+	line, err := json.Marshal(AuditEntry{Timestamp: at.Format(time.RFC3339), Action: "config_agent_cadences"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(line, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resp, status := flowAutoBoard(s, now)
+	got := s.flowControl(resp, status, nil, now)
+	if got.Advice == nil || got.Advice.State != "hold" || !strings.Contains(got.Advice.Line, "3 hours") {
+		t.Fatalf("advice with a change two hours ago = %+v, want a hold naming the three-hour wait", got.Advice)
+	}
+	if cadence := g.Modes["busy"].Cadences["strategist"]; cadence != "1h" {
+		t.Fatalf("cadence = %q, want 1h: a change inside the wait holds Auto", cadence)
+	}
+	if entries := s.flow.changes.Since(now.Add(-3 * time.Hour)); len(entries) != 0 {
+		t.Fatalf("change log = %+v, want nothing while the wait holds", entries)
+	}
+}
+
+func TestFlowAutoRecordsOnlyWhatItWrote(t *testing.T) {
+	s, g, now := flowAutoServer(t)
+	// A plan one of whose changes names a governor mode the owner removed
+	// after the board that remembered it: the change that still has its mode
+	// is written and recorded, the one whose mode is gone is neither, so the
+	// log claims no move that did not happen and Undo finds every change the
+	// entry names.
+	s.flowBalance.rememberAdvice(&autobalance.FlowAdvice{
+		ID: "plan", Line: "why", Changes: []autobalance.Change{
+			{Mode: "busy", Agent: "strategist", From: "1h", To: "2h"},
+			{Mode: "gone", Agent: "scanner", From: "30m", To: "1h"},
+		},
+	})
+	s.flowAutoApply("plan", now)
+	if cadence := g.Modes["busy"].Cadences["strategist"]; cadence != "2h" {
+		t.Fatalf("cadence = %q, want 2h written", cadence)
+	}
+	entries := s.flow.changes.Since(now.Add(-time.Hour))
+	if len(entries) != 1 || len(entries[0].Changes) != 1 || entries[0].Changes[0].Agent != "strategist" {
+		t.Fatalf("change log = %+v, want one entry carrying the strategist change only", entries)
+	}
+
+	// A plan every one of whose changes names a mode that is gone writes
+	// nothing and records nothing at all.
+	s.flowBalance.rememberAdvice(&autobalance.FlowAdvice{
+		ID: "gone-plan", Line: "why", Changes: []autobalance.Change{{Mode: "gone", Agent: "scanner", From: "30m", To: "1h"}},
+	})
+	s.flowAutoApply("gone-plan", now)
+	if entries := s.flow.changes.Since(now.Add(-time.Hour)); len(entries) != 1 {
+		t.Fatalf("change log = %+v, want the one earlier entry only", entries)
 	}
 }
 

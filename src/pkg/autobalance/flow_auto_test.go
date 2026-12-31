@@ -23,15 +23,15 @@ func TestBoundFlowChanges(t *testing.T) {
 		return out
 	}
 	for name, c := range map[string]struct {
-		bound FlowAutoBound
+		bound FlowAutoBounds
 		want  string
 	}{
-		"no bounds keep the whole plan":            {FlowAutoBound{}, "strategist,scanner,odd,"},
-		"a producer left out is dropped":           {FlowAutoBound{Producers: map[string]bool{"scanner": true}}, "scanner,"},
-		"a floor drops a step that is too fast":    {FlowAutoBound{Min: 3 * time.Hour}, "scanner,"},
-		"a ceiling drops a step that is too slow":  {FlowAutoBound{Max: 3 * time.Hour}, "strategist,"},
-		"a range the steps stay inside keeps them": {FlowAutoBound{Min: time.Hour, Max: 8 * time.Hour}, "strategist,scanner,"},
-		"a value not of the ladder is dropped":     {FlowAutoBound{Min: time.Hour, Max: 8 * time.Hour}, "strategist,scanner,"},
+		"no bounds keep the whole plan":            {FlowAutoBounds{}, "strategist,scanner,odd,"},
+		"a producer left out is dropped":           {FlowAutoBounds{Producers: map[string]bool{"scanner": true}}, "scanner,"},
+		"a floor drops a step that is too fast":    {FlowAutoBounds{Min: 3 * time.Hour}, "scanner,"},
+		"a ceiling drops a step that is too slow":  {FlowAutoBounds{Max: 3 * time.Hour}, "strategist,"},
+		"a range the steps stay inside keeps them": {FlowAutoBounds{Min: time.Hour, Max: 8 * time.Hour}, "strategist,scanner,"},
+		"a value not of the ladder is dropped":     {FlowAutoBounds{Min: time.Hour, Max: 8 * time.Hour}, "strategist,scanner,"},
 	} {
 		if got := names(BoundFlowChanges(plan, c.bound)); got != c.want {
 			t.Errorf("%s: %s, want %s", name, got, c.want)

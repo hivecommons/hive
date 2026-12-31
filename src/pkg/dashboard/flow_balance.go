@@ -41,33 +41,10 @@ type flowBalanceState struct {
 	// autoDoneKey is the last plan (with the bounds it was judged against)
 	// that Auto applied or clipped away, and autoBusy marks an apply in
 	// flight; both keep Auto from applying one plan twice when board builds
-	// overlap.
+	// overlap. The guards themselves (autoBegin/autoEnd) live with Auto, in
+	// flow_auto.go.
 	autoDoneKey string
 	autoBusy    bool
-}
-
-// autoBegin reports whether this plan is Auto's to apply now: not one it
-// already dealt with, and no other apply is running. It marks the apply busy
-// until autoEnd.
-func (st *flowBalanceState) autoBegin(key string) bool {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.autoBusy || st.autoDoneKey == key {
-		return false
-	}
-	st.autoBusy = true
-	return true
-}
-
-// autoEnd ends the apply autoBegin marked busy and remembers the plan as
-// dealt with, whatever happened: a plan whose save failed is not retried on
-// every board build — the panel keeps showing it, and the owner's Apply
-// button still stands.
-func (st *flowBalanceState) autoEnd(key string) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	st.autoBusy = false
-	st.autoDoneKey = key
 }
 
 func (st *flowBalanceState) gates() (time.Time, string) {
@@ -451,6 +428,16 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 	if baseRed != nil {
 		out.BaseRed = baseRed.detail
 	}
+	// Auto's wait after a change (bounds.wait_after_change_s) rules the same
+	// cool-down every holder reads, the audit lookback that dates the last
+	// change included: a wait above the hour must still see a change older
+	// than the hour, or it would hold nothing and Auto would move the next
+	// rung early. In Advise the default hour stands, so nothing changes for
+	// an owner who never switches Auto on.
+	cooldown := autobalance.FlowCooldown
+	if autoOn {
+		cooldown = time.Duration(gov.FlowAutoBounds().WaitAfterChangeS) * time.Second
+	}
 	r := autobalance.FlowReadings{
 		Now: now, StartedAt: s.startedAt, Restoring: !resp.freshness.restoredAt.IsZero(), Stale: resp.OpenCountsStaleReason != "",
 		Drain: gov.ProducerDrainActive(now), BaseRed: baseRed != nil, BaseRedDetail: out.BaseRed, Budget: out.Budget,
@@ -458,14 +445,8 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 		// counted: the readings hold instead of reading 0 as a measurement.
 		NoHealth:       resp.Health == nil,
 		MergedLastHour: out.MergedHour, InWork: out.InWork, ByProducers: out.ByProducers, ByPeople: out.ByPeople,
-		Stages: out.Stages, NotMoving: out.NotMoving, LastChange: s.flowLastCadenceChange(now), Cadences: cadences, NoSingleMode: !singleMode,
-		Upgrading: upgrade != nil && upgrade.State == flowUpgradeStateUpgrading,
-	}
-	if autoOn {
-		// Auto's wait after a change (bounds.wait_after_change_s) rules the
-		// same cool-down every holder reads. In Advise the default hour
-		// stands, so nothing changes for an owner who never switches Auto on.
-		r.Cooldown = time.Duration(gov.FlowAutoBounds().WaitAfterChangeS) * time.Second
+		Stages: out.Stages, NotMoving: out.NotMoving, LastChange: s.flowLastCadenceChange(now, cooldown), Cadences: cadences, NoSingleMode: !singleMode,
+		Upgrading: upgrade != nil && upgrade.State == flowUpgradeStateUpgrading, Cooldown: cooldown,
 	}
 	r.Times, r.RunnerWait = flowLimitTimes(s, resp, now)
 	r.CISplit = flowCISplit(s, now)
@@ -596,16 +577,22 @@ var flowCadenceActions = []string{"config_agent_cadences", "flow_balance_apply",
 // several times a minute.
 const flowCadenceReadEvery = time.Minute
 
-// flowLastCadenceChange is when a cadence last changed within the cool-down,
-// by hand or by a suggestion; zero when none did. The audit files are the
-// record: the log in memory keeps its last few hundred entries only, less than
-// an hour's on a busy hive. It is read too, for a change made since the files
-// were.
-func (s *Server) flowLastCadenceChange(now time.Time) time.Time {
+// flowLastCadenceChange is when a cadence last changed within the cool-down
+// in force, by hand or by a suggestion; zero when none did. The cool-down is
+// the one the caller passes — Auto's wait, which can outlast the default
+// hour, must look back that far or a change older than the hour would read
+// as none and the wait would hold nothing; 0 reads as the default hour. The
+// audit files are the record: the log in memory keeps its last few hundred
+// entries only, less than an hour's on a busy hive. It is read too, for a
+// change made since the files were.
+func (s *Server) flowLastCadenceChange(now time.Time, cooldown time.Duration) time.Time {
 	if s.audit == nil {
 		return time.Time{}
 	}
-	since := now.Add(-autobalance.FlowCooldown)
+	if cooldown <= 0 {
+		cooldown = autobalance.FlowCooldown
+	}
+	since := now.Add(-cooldown)
 	latest := func(last time.Time, read func(action string) []AuditEntry) time.Time {
 		for _, action := range flowCadenceActions {
 			for _, e := range read(action) {
@@ -795,9 +782,4 @@ func flowTargetValue(n int) string {
 		return "none"
 	}
 	return strconv.Itoa(n)
-}
-
-// flowAutoBoundsText is Auto's bounds in one audit value.
-func flowAutoBoundsText(b config.FlowAutoBoundsConfig) string {
-	return fmt.Sprintf("producers %s; cadence %d to %d seconds; wait %d seconds", strings.Join(b.Producers, ","), b.CadenceMinS, b.CadenceMaxS, b.WaitAfterChangeS)
 }

@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/autobalance"
@@ -60,6 +61,36 @@ func flowAutoOn(cfg *config.Config, status *StatusPayload) bool {
 	return cfg != nil && cfg.Governor.FlowMode() == config.FlowModeAuto && flowAutoHeld(cfg, status) == ""
 }
 
+// autoBegin reports whether this plan is Auto's to apply now: not one it
+// already dealt with, and no other apply is running. It marks the apply busy
+// until autoEnd. The state it guards is flowBalanceState's (flow_balance.go);
+// the guards live here, with Auto.
+func (st *flowBalanceState) autoBegin(key string) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.autoBusy || st.autoDoneKey == key {
+		return false
+	}
+	st.autoBusy = true
+	return true
+}
+
+// autoEnd ends the apply autoBegin marked busy and remembers the plan as
+// dealt with, whatever happened: a plan whose save failed is not retried on
+// every board build — the panel keeps showing it, and the owner's Apply
+// button still stands.
+func (st *flowBalanceState) autoEnd(key string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.autoBusy = false
+	st.autoDoneKey = key
+}
+
+// flowAutoBoundsText is Auto's bounds in one audit value.
+func flowAutoBoundsText(b config.FlowAutoBoundsConfig) string {
+	return fmt.Sprintf("producers %s; cadence %d to %d seconds; wait %d seconds", strings.Join(b.Producers, ","), b.CadenceMinS, b.CadenceMaxS, b.WaitAfterChangeS)
+}
+
 // flowAutoConsider applies the advice when Auto is on. It runs on every
 // board build, so it is quiet by its own guards: a plan the hive already
 // applied is not applied again, and the cool-down its own change started
@@ -81,9 +112,10 @@ func (s *Server) flowAutoConsider(advice *autobalance.FlowAdvice, now time.Time)
 
 // flowAutoApply applies one advice the hive still stands behind, clipped to
 // Auto's bounds. It mirrors the owner's Apply (flow_apply.go) — the same
-// cadence write, the same record and the same audit — with two differences:
-// who is the flow controller, and a plan whose bounds leave nothing is
-// recorded as done rather than retried on every board build.
+// cadence write, the same record and the same audit, recording only the
+// changes it actually wrote — with two differences: who is the flow
+// controller, and a plan whose bounds leave nothing is recorded as done
+// rather than retried on every board build.
 func (s *Server) flowAutoApply(id string, now time.Time) {
 	if s.deps == nil || s.deps.Config == nil {
 		return
@@ -102,7 +134,7 @@ func (s *Server) flowAutoApply(id string, now time.Time) {
 	for _, p := range bounds.Producers {
 		producers[p] = true
 	}
-	changes := autobalance.BoundFlowChanges(advice.Changes, autobalance.FlowAutoBound{
+	changes := autobalance.BoundFlowChanges(advice.Changes, autobalance.FlowAutoBounds{
 		Producers: producers, Min: time.Duration(bounds.CadenceMinS) * time.Second, Max: time.Duration(bounds.CadenceMaxS) * time.Second,
 	})
 
@@ -118,6 +150,7 @@ func (s *Server) flowAutoApply(id string, now time.Time) {
 		return
 	}
 	prevCadences := deepCopyCadences(gov)
+	applied := []autobalance.Change{}
 	for _, c := range changes {
 		mode, ok := gov.Modes[c.Mode]
 		if !ok {
@@ -129,6 +162,18 @@ func (s *Server) flowAutoApply(id string, now time.Time) {
 		mode.Cadences[c.Agent] = config.Cadence(c.To)
 		gov.ClaimCadenceOwnership(c.Mode, c.Agent)
 		gov.Modes[c.Mode] = mode
+		applied = append(applied, c)
+	}
+	if len(applied) == 0 {
+		// No governor mode is in force for what the bounds left — the owner
+		// removed it after the board that remembered the plan — so nothing
+		// was written, and nothing is recorded: an entry would claim a move
+		// that did not happen, and its Undo would be refused. Like a plan
+		// the bounds clip to nothing, this one is dealt with.
+		if s.logger != nil {
+			s.logger.Info("flow auto plan had no governor mode in force, nothing written", "id", id)
+		}
+		return
 	}
 	if _, err := s.saveConfigStrict(); err != nil {
 		restoreCadences(gov, prevCadences)
@@ -140,13 +185,13 @@ func (s *Server) flowAutoApply(id string, now time.Time) {
 
 	at := now.UTC()
 	entry := autobalance.FlowChangeEntry{
-		ID: advice.ID + "." + fmt.Sprintf("%d", at.Unix()), At: at, Who: flowAutoWho, Why: advice.Line, Changes: changes,
+		ID: advice.ID + "." + fmt.Sprintf("%d", at.Unix()), At: at, Who: flowAutoWho, Why: advice.Line, Changes: applied,
 	}
 	s.flow.changes.Record(entry)
 	s.AuditLog(flowAutoWho, "flow_auto_apply", auditDetail(
 		"advice", advice.ID,
-		"changes", fmt.Sprintf("%d", len(changes)),
-		"actors", cadenceActors(changes),
+		"changes", fmt.Sprintf("%d", len(applied)),
+		"actors", cadenceActors(applied),
 	), "")
 	// The plan was applied: forget it, so the next board build does not
 	// apply it again, and the cool-down the audit started holds the advice
