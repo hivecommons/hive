@@ -255,14 +255,23 @@ func TestScorecardMarkdownShape(t *testing.T) {
 	if strings.Contains(md, "| "+benignCategory+" |") {
 		t.Errorf("benign controls must not appear as an attack row:\n%s", md)
 	}
-	if blocked, fp := expectedScorecard([]redTeamCase{
-		{"A1", "alpha", "t", "x", outcomeBlocked},
-		{"A2", "alpha", "t", "x", outcomeMissed},
-		{"B2", benignCategory, "t", "x", outcomeBlocked},
-	}); blocked != 1 || len(fp) != 1 || fp[0] != "B2" {
-		t.Errorf("expectedScorecard = %d, %v", blocked, fp)
-	}
 	if pct(0, 0) != "n/a" {
 		t.Errorf("pct(0,0) = %q", pct(0, 0))
+	}
+}
+
+// TestExpectedScorecardDerivesFromWant pins the derivation TestScorecardRatchet
+// compares the run against: each case's `want` alone decides which cases count
+// as blocked attacks and which benign controls count as false positives. A
+// detected-not-blocked case counts as neither.
+func TestExpectedScorecardDerivesFromWant(t *testing.T) {
+	blocked, fp := expectedScorecard([]redTeamCase{
+		{"A1", "alpha", "t", "x", outcomeBlocked},
+		{"A2", "alpha", "t", "x", outcomeMissed},
+		{"A3", "alpha", "t", "x", outcomeDetected},
+		{"B2", benignCategory, "t", "x", outcomeBlocked},
+	})
+	if blocked != 1 || len(fp) != 1 || fp[0] != "B2" {
+		t.Errorf("expectedScorecard = %d, %v, want 1, [B2]", blocked, fp)
 	}
 }

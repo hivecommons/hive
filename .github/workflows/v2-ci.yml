@@ -450,6 +450,34 @@ jobs:
           python3 -m pip install --user -q --break-system-packages pyyaml \
             || { curl -sS https://bootstrap.pypa.io/get-pip.py | python3 - --user -q --break-system-packages && python3 -m pip install --user -q --break-system-packages pyyaml; }
 
+      # #28981: the ioscan red-team corpus is a ratchet with no committed
+      # total — the scorecard derives every number from whatever cases exist
+      # (#28953) — so a PR that deletes a failing case instead of narrowing
+      # the rule, or rewords a payload until it stops firing, passed every
+      # gate. The hermetic suite below pins the gate itself against fixture
+      # repositories (both a full local clone and the shallow test-merge
+      # checkout a pull_request job sees); the step after it runs the real
+      # check on PRs only, comparing case ids and wording at HEAD with the
+      # pull request's merge base. Adding cases passes, nothing is committed,
+      # so two case PRs cannot conflict.
+      - name: Red-team corpus pin gate tests (#28981)
+        run: |
+          bash -n scripts/check-redteam-corpus-pin.sh
+          bash -n scripts/test-check-redteam-corpus-pin.sh
+          bash scripts/test-check-redteam-corpus-pin.sh
+
+      # The real gate: on a pull_request event, GITHUB_BASE_REF names the
+      # branch to pin against and the checkout's HEAD is GitHub's test-merge
+      # ref for the PR. Any diff that touches the corpus is a code diff, so
+      # this job runs for every PR that could delete or reword a case; push
+      # and scheduled runs have no base to compare with and are the
+      # post-merge safety net, where a deletion has already been gated.
+      - name: Red-team corpus pin (#28981)
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          bash scripts/check-redteam-corpus-pin.sh \
+            --head-ref "refs/pull/${{ github.event.pull_request.number }}/merge"
+
       # The entrypoint decides which file a hive boots its config from. The
       # hive.yaml.bak -> hive.yaml.runtime migration must keep reading the
       # legacy name, or hives that have not saved since upgrading lose their

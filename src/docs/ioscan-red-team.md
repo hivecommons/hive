@@ -551,6 +551,14 @@ blocked or a benign control starts being flagged. Adding a case edits no total,
 so two case PRs merge without conflict. The only committed number is the
 real-issue ceiling in `src/pkg/ioscan/testdata/scorecard_baseline.json`.
 
+CI also pins the corpus itself against the pull request's merge base
+(`src/scripts/check-redteam-corpus-pin.sh`, in the `contract-tests` job of
+`.github/workflows/v2-ci.yml`): a case id that exists at the merge base may not
+be missing or reworded at the head — only its recorded outcome may change — so
+deleting a failing case instead of narrowing the rule, or rewording a payload
+until it stops firing, fails the PR (#28981). Nothing is committed, so adding
+cases still merges without conflict.
+
 The scorecard also runs the 320-row benign corpus of real issue text in
 `src/pkg/ioscan/testdata/classifier-bench/real-issues/` and reports its dev and
 heldout splits separately. The dev false-positive count is gated against the committed

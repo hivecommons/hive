@@ -334,6 +334,16 @@ jobs:
         sudo apt-get install -y -qq python3-yaml && exit 0
         python3 -m pip install --user -q --break-system-packages pyyaml \
           || { curl -sS https://bootstrap.pypa.io/get-pip.py | python3 - --user -q --break-system-packages && python3 -m pip install --user -q --break-system-packages pyyaml; }
+    - name: Red-team corpus pin gate tests (#28981)
+      run: |
+        bash -n scripts/check-redteam-corpus-pin.sh
+        bash -n scripts/test-check-redteam-corpus-pin.sh
+        bash scripts/test-check-redteam-corpus-pin.sh
+    - name: Red-team corpus pin (#28981)
+      if: ${{ github.event_name == 'pull_request' }}
+      run: |
+        bash scripts/check-redteam-corpus-pin.sh \
+          --head-ref "refs/pull/${{ github.event.pull_request.number }}/merge"
     - name: Entrypoint runtime-config migration tests
       run: bash deploy/test_entrypoint_runtime_config.sh
     - name: Entrypoint NET_ADMIN ambient-cap tests (#3760)
