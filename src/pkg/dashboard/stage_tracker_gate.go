@@ -62,6 +62,16 @@ const (
 	stageTrackerProwApprovedLabel = "approved"
 )
 
+// simpleWhyTrainLine is the hover of a row that stands in line for a merge
+// train, however it got its approval (hivecommons/hive#28920).
+const simpleWhyTrainLine = "In line for a merge train: the hive tests the ready pull requests together and merges them. If no second one is ready soon, this one merges alone."
+
+// stageTrackerInTrainLine reports the hive's own mark of a pull request that
+// stands in line for a merge train.
+func stageTrackerInTrainLine(labels []string) bool {
+	return slices.ContainsFunc(labels, func(l string) bool { return strings.EqualFold(strings.TrimSpace(l), github.TrainTideHoldLabel) })
+}
+
 // stageTrackerMergeQueueMissingLabels names the Tide labels absent from the
 // row's labels, in the order Tide needs them. Only called when Tide is
 // pending on the head, so a non-Prow repo (no Tide status) never gets a claim

@@ -31,8 +31,8 @@ The lit chevron ends with an ink-coloured icon of whose move it is — person (h
 That icon is about the current step only.
 The one **👤 Needs human** pill marks a row Hive cannot finish on its own (there is no separate *needs a person* chip): the your-turn decision (the one behind the Overview's *Your turn* tile and the Hive Advice card) says a person must act, now or at a gate further on such as an approving review branch protection requires or a hand merge, so the pill can show while the lit step is still Hive's move.
 Its hover text gives the decision's verb and reason, and an issue riding one covering PR takes the PR's answer.
-A row at `090 Ready for human merge` always says *why* a person and not the hive merges it (#14658): the lit word ends `· workflow files`, `· tests removed`, `· manual-merge policy`, `· branch protection`, `· merge method`, `· auto-merge off`, `· untrusted author`, `· unauthorized`, `· reviewer deferred` or `· policy` (payload `human_merge_reason`, a `prstage.HumanMergeReason*` code derived from the stage record's lane reason — no second store), the chevron tooltip leads with the one-sentence `human_merge_reason_text` ("Changes .github/workflows/** — the hive never merges workflow changes …;
-click Merge on GitHub"), the manual-merge word reads `Awaiting human merge · workflow files · approved by @login`, the search / needs-attention headline carries the same tail, and a PR nested under its issue mirrors `human_approver`, `manual_merge`, `human_merge_reason` and `human_merge_reason_text` onto its `linked_prs` entry so the sub-row says the same.
+A row at `090 Ready for human merge` always says *why* a person and not the hive merges it (#14658): the lit word ends `· fenced files`, `· tests removed`, `· manual-merge policy`, `· branch protection`, `· merge method`, `· auto-merge off`, `· untrusted author`, `· unauthorized`, `· reviewer deferred` or `· policy` (payload `human_merge_reason`, a `prstage.HumanMergeReason*` code derived from the stage record's lane reason — no second store), the chevron tooltip leads with the one-sentence `human_merge_reason_text` ("It changes CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files, which hive never merges on its own …;
+click Merge on GitHub"), the manual-merge word reads `Awaiting human merge · fenced files · approved by @login`, the search / needs-attention headline carries the same tail, and a PR nested under its issue mirrors `human_approver`, `manual_merge`, `human_merge_reason` and `human_merge_reason_text` onto its `linked_prs` entry so the sub-row says the same.
 `040 Covered by PR` shares the *PR in progress* column with 030;
 `060 Reviewed`, `080 Awaiting merge admission` and `100 Merge queue` all light *Merge gate* as "Ready for auto merge" (the chevron tooltip says "not yet admitted — <reason>" for 060/080 and "admitted, merging" for 100);
 `095 Pre-merge soak` lights the same column as "Soaking" (hive's move;
@@ -278,11 +278,11 @@ Hive owns review, adoption and auto-merge work;
 a human owns a human decision or manual merge.
 The payload's `stage_actor` is the authoritative actor (see [Who is on it](#who-is-on-it-actor-icons)).
 
-At 090 the row explains why: `· workflow files`, `· tests removed`, `· manual-merge policy`, `· branch protection`, `· merge method`, `· auto-merge off`, `· untrusted author`, `· unauthorized`, `· reviewer deferred`, `· policy` or `· human merge` (a ⚠️-titled or `needs-owner-merge` PR — the caption reads *Ready for human merge (breaking change — owner merges)*, `human_merge_reason` is `breaking-change`, and hive never merges it, so **Approve and let hive merge** is greyed and **Merge PR…** leads) ([#14658](https://github.com/hivecommons/hive/issues/14658)).
+At 090 the row explains why: `· fenced files`, `· tests removed`, `· manual-merge policy`, `· branch protection`, `· merge method`, `· auto-merge off`, `· untrusted author`, `· unauthorized`, `· reviewer deferred`, `· policy` or `· human merge` (a ⚠️-titled or `needs-owner-merge` PR — the caption reads *Ready for human merge (breaking change — owner merges)*, `human_merge_reason` is `breaking-change`, and hive never merges it, so **Approve and let hive merge** is greyed and **Merge PR…** leads) ([#14658](https://github.com/hivecommons/hive/issues/14658)).
 `human_merge_reason` is a `prstage.HumanMergeReason*` code from the stage record's lane reason;
 `human_merge_reason_text` supplies the sentence and next step.
 For example, workflow-file changes require Merge on GitHub.
-Manual-merge text can read *Awaiting human merge · workflow files · approved by @login*;
+Manual-merge text can read *Awaiting human merge · fenced files · approved by @login*;
 search and needs-attention text carry the same reason.
 A nested PR mirrors `human_approver`, `manual_merge` and both reason fields on `linked_prs`.
 
@@ -376,7 +376,8 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   What the server calls the row's fact (`simple.fact`: *draft*, *red*, *conflicts*, *fix owed*, *red, decision deferred*, *released to agents*, *owner must choose an option* and the like) is no longer on the chevron: the hover says it as a sentence (*A check is red.*, *The branch has conflicts.*, *A fix is owed.*, *Owner must choose an option.*)
   with the row's reason.
   *decided, still held: failure cooldown* reads *Actionable · hold*, with the reason in the hover.
-  A train member whose CI runs again reads *CI · 85/86*, and its hover says *2nd in the merge queue, behind #6.* — the place stays, and names the front it waits behind ([#28786](https://github.com/hivecommons/hive/issues/28786)).
+  A train member whose CI runs again reads *CI · 85/86*, and its hover says *2nd in the merge queue, behind #6.*
+  — the place stays, and names the front it waits behind ([#28786](https://github.com/hivecommons/hive/issues/28786)).
   When signals disagree the first of these wins: a conflict (*PR in progress*);
   the hive re-running a failed check (*CI · re-running a check*, even while the last reading of it is still red), unless a worker is on the row, the review asked for changes, the row is parked on a decision or a deferred fix, or the re-run is for another head, which read *PR in progress*;
   a red check or a fix owed (*PR in progress*);
@@ -410,6 +411,9 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   The hover explains that the hive is reading the facts again.
   The row shows no decision pill or decision buttons until the facts are current.
   The health line counts these rows under **Moving**, and its hover says how many there are ([#27710](https://github.com/hivecommons/hive/issues/27710), [#28903](https://github.com/hivecommons/hive/issues/28903)).
+  A pull request that conflicts with its base, or whose current head has a failed check (the sign-off check included), never reads `checking`: no check runs on it, and the row reads *PR in progress · conflicts* or names the failed check, with who acts.
+  A stale reading of a check still running does not hide either.
+  A row that has read `checking` for more than two hours reads *stuck* instead, and the hover names the reading the hive could not renew ([#28997](https://github.com/hivecommons/hive/issues/28997)).
   A row the hive has not read again since it restarted is shown as the previous process left it while its facts are within their limits;
   past them, or when it is not on the saved board, it is this `checking` row like any stale one ([below](#payload-freshness-and-stage-engine-reference), [#28006](https://github.com/hivecommons/hive/issues/28006)).
   Only without a usable saved board, or when none of its rows is current any more, does such a row carry `unread` instead: it shows its stage alone with no qualifier, and the one line above the table says why once ([#27873](https://github.com/hivecommons/hive/issues/27873)).
@@ -430,6 +434,9 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   for anybody else, and for a claim the hive did not record, it is greyed and says what is missing.
   It asks once, naming the holder and the time, and the row animates until it leaves Claimed.
   If the same claim is still there after half an hour the hover says *Release was recorded but the claim came back.*
+- **The face at the start of an issue row is the person who opened the issue**, whoever has claimed it, and its hover says *Opened by*.
+  The claimant's face is on the stage chevron only.
+  An issue a bot opened keeps the issue icon.
 - **On hold and blocked say so in the chevron**, in place of the column's own fact at any column while the row is current: *Open · hold*, *Review · hold*, *Open · blocked*.
   The same goes for the Detailed row, with one exception: a parent blocked on its own open child issues reads *Actionable · blocked* in the Simple view, while the Detailed row keeps `Tracking · 3/4` ([#27312](https://github.com/hivecommons/hive/issues/27312)).
   A held row's hover says who parked it, when, and the reason given with `/hive hold` (*On hold since Dec 20, 2026 by ann: the counts are read first.*).
@@ -458,7 +465,8 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   The first button drawn is the filled one.
   There is no **Send back** button: *Give direction*, the closes, *Hold* and *Adopt* are in the row menu, and the menu of a blocked issue that does not ask opens with *Unblock*.
   A pull request that is listed under one issue while that issue's row speaks for a different pull request has its pill and buttons on the row of the other issue it names.
-  A pull request asks only at *Review · passed* (*Review · filed for help* is that state under its policy's name), *Review · fix pushed*, *Review* with the shield icon, whether a count stands (*Review · 2/5*) or nothing is counted yet (a security sign-off on a flagged head that is still parked before its review has passed, or on a hive with no reviewer; it offers no merge) and *PR in progress · stuck: needs you*: the resolver moves every other ask to the stuck state, so a pill never stands beside a chevron that says work is in progress, waiting or running.
+  A pull request asks only at *Review · passed* (*Review · filed for help* is that state under its policy's name), *Review · fix pushed*, *Review* with the shield icon, whether a count stands (*Review · 2/5*) or nothing is counted yet (a security sign-off on a flagged head that is still parked before its review has passed, or on a hive with no reviewer;
+  it offers no merge) and *PR in progress · stuck: needs you*: the resolver moves every other ask to the stuck state, so a pill never stands beside a chevron that says work is in progress, waiting or running.
   The payload's `consistency.by_rule` counts what does not fit: `ask-outside-allowed-stage` (always zero), `approve-offered-not-mergeable`, `chevron-text-not-in-vocabulary`, `asking-row-off-grammar` (a reason that is missing or too long, a lead button that is not an approval), `needs-decision-but-nothing-to-press` (no row can draw the ask), and, for visibility and not as a fault, `stuck-needs-you`.
   A row whose review checked a maintainer's requested changes also carries a line such as *2 of 2 requested changes done*, with each point and its evidence on hover.
   One line under the title says why, always as one sentence of at most 90 characters from a fixed set (a reviewer's own question is shown whole instead), picked by what parked the row (`stage_tracker_simple_why.go`);
@@ -532,7 +540,8 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   Rows are sorted oldest first, with rows on hold at the end (starred rows come before both);
   members of a merge train stay together under one *Merge queue · one at a time · 12 PRs · front #26031* line with trains off, *Merge train · …* with them on ([#28786](https://github.com/hivecommons/hive/issues/28786)).
   The places on their chevrons run from 1st to the count in that line, and the front is the row marked 1st.
-  A member whose CI runs again keeps its place, as it does in the train: its chevron reads *CI · 85/86* and its hover says *1st in the merge queue.*, and a member behind it *2nd in the merge queue, behind #6.* — the place stays and names the front it waits behind ([#28786](https://github.com/hivecommons/hive/issues/28786));
+  A member whose CI runs again keeps its place, as it does in the train: its chevron reads *CI · 85/86* and its hover says *1st in the merge queue.*, and a member behind it *2nd in the merge queue, behind #6.*
+  — the place stays and names the front it waits behind ([#28786](https://github.com/hivecommons/hive/issues/28786));
   one that merged, expired or is held is not counted and everyone behind it moves up.
 - **Issues fixed by one pull request** are a group, drawn like a merge train: one line for the pull request (*Pull request #26674 · fixes 10 issues*, then its title) with the one chevron strip, its age and its buttons, and a short line under it for each issue: star, repository, base, number and title.
   An issue's line carries a marker or buttons only for something of its own: its own hold, its own question, or a blocker the pull request does not share (`simple.own`).
@@ -606,6 +615,7 @@ A pull request that reads *PR waiting* (in progress, asking nobody, with nobody 
 past its limit the row is handed out first — the lane carries it under the `offer_past_limit` priority reason, ahead of ordinary work with the starvation guard, whatever `hub.priority_items` says — and where no relay can be handed lane rework (the relay hand-out is on and none that can take rework is connected) it reads `stuck` with that reason instead.
 `contributor-online` and `contributor-offline`: it waits for its author, and `deadline` is when the adoption clock runs out (`presence.adopt_at` where the adoption engine already runs one;
 on a draft, the same `contributor_grace_online`, `adoption.after_offline` or `adoption.after_unregistered` counted from the draft's last update).
+A head whose fix no worker may push waits for its author too: `for` says what they would have to do, and `deadline` is when the hive [carries it on](../simple-workflow.md#when-no-worker-may-push-the-fix-the-hive-carries-it-on) (`hub.pr_copy_after`).
 `outside`: a bot's next run, or a step the hive already started, with `deadline` as the time the hive looks again (`hub.pr_wait_recheck`);
 for a pull request a merged one replaced, the end of the grace window, when the hive closes it.
 `hold`: a person held it, with no deadline.
@@ -1584,7 +1594,7 @@ This PR closes as superseded when #M merges."
 The tracker sets `superseded_by: M` on the original (omitted for an in-place adoption, cleared when the copy is closed / closed-twice / copy-failed so the original counts again) and `adopted_from.state` / `lineage.from_state` on the copy (`"open"` or `"closed"`).
 A closed original is listed in this muted form only while #M is open and listed;
 it leaves the tracker once #M merges or closes.
-Agent-authored originals close in the adopting pass by policy (`governor.labels.stage.adoption.close_superseded`, default `on_adopt`);
+Agent-authored originals close in the adopting pass by policy (`governor.labels.stage.adoption.close_superseded`, default `on_adopt`), except one whose fix no worker may push, which [stays open until the copy merges](../simple-workflow.md#when-no-worker-may-push-the-fix-the-hive-carries-it-on);
 a person's PR closes then only with the write-back opt-in label, else when the copy merges — see [hive-merge.md](../hive-merge.md).
 
 A copy that then fails (closed unmerged, or red at two heads) reopens the original: `adopted_by_state: "copy-failed"` renders "Adopted → #N (copy failed) · reopened, needs a person" at 085 with the caption "The hive's copy #N failed;
@@ -2258,7 +2268,7 @@ Issues riding one covering PR take that PR's actor;
 nested PR sub-rows carry their own.
 While a live holder works a 070/072 PR the actor is the holder's, not the author's — the row's two faces and which one the holder takes are under *Live holder (070/072)* above (*Whose face the row wears*).
 
-Every item whose next move is a person's also carries `stage_actor.human_reason`, one shared phrase of at most 40 characters that the lit chevron prints after its word: *PR in progress · #15759 needs a decision* on an issue riding a PR parked on a decision, *Needs human decision · workflow path* on the PR itself, *Ready for human merge · workflow files* at 090 (where the word already carries it, nothing is repeated).
+Every item whose next move is a person's also carries `stage_actor.human_reason`, one shared phrase of at most 40 characters that the lit chevron prints after its word: *PR in progress · #15759 needs a decision* on an issue riding a PR parked on a decision, *Needs human decision · workflow path* on the PR itself, *Ready for human merge · fenced files* at 090 (where the word already carries it, nothing is repeated).
 The full question stays in the chevron's tooltip.
 A test walks every stage, author kind and modifier and fails if a 👤 marker ships without a reason ([#15773](https://github.com/hivecommons/hive/issues/15773)).
 
@@ -2564,7 +2574,7 @@ These are different operations, not interchangeable approvals:
 
 | Action | Effect and result |
 | --- | --- |
-| **Approve and let hive merge** (lead) | The default way a maintainer exercises their last word on an untrusted-author PR. Records your owner decision as an APPROVE review, admits the head (`admitted_by: operator-approval:<you>`) and adds the automerge label — on a Prow repository, Prow's `approved` label beside `lgtm`, since Tide needs both; the hive's auto-merge sweep merges it through its own App on the next tick once CI is green — soak and the self-merge ban still apply, and the merge comment names you. On a PR that is in line for a merge train (it already wears `lands-with-merge-train`, on a base the hive lands with [merge trains](../hive-merge.md#the-train-pull-request-one-pull-request-lands-a-train)) it adds the automerge label and not `approved`, and the PR lands with the next train; every other PR is approved as before ([#27720](https://github.com/hivecommons/hive/issues/27720)). Inline lead button: *Let hive merge*. Toast: *queued for merge — hive merges it on its next pass once CI is green*; badge: `queue-merge`. Refused with `409`, writing nothing, when a gating check on the head is already red — the DCO sign-off included — and the refusal names the check; checks still running do not refuse ([#25635](https://github.com/hivecommons/hive/issues/25635)). |
+| **Approve and let hive merge** (lead) | The default way a maintainer exercises their last word on an untrusted-author PR. Records your owner decision as an APPROVE review, admits the head (`admitted_by: operator-approval:<you>`) and adds the automerge label — on a Prow repository, Prow's `approved` label beside `lgtm`, since Tide needs both; the hive's auto-merge sweep merges it through its own App on the next tick once CI is green — soak and the self-merge ban still apply, and the merge comment names you. On a base the hive lands with [merge trains](../hive-merge.md#the-train-pull-request-one-pull-request-lands-a-train) it asks for a place in line first ([#28920](https://github.com/hivecommons/hive/issues/28920)): a PR it puts in line still gets its labels, as the record of the approval — the line's `lands-with-merge-train` label keeps them from merging anything — and a PR already in line gets the automerge label and not `approved` ([#27720](https://github.com/hivecommons/hive/issues/27720)); the PR lands with the next train, or alone once its wait for a partner (`partner_wait`) runs out. Every other PR is approved as before. Inline lead button: *Let hive merge*. Toast: *queued for merge — hive merges it on its next pass once CI is green*; badge: `queue-merge`. Refused with `409`, writing nothing, when a gating check on the head is already red — the DCO sign-off included — and the refusal names the check; checks still running do not refuse ([#25635](https://github.com/hivecommons/hive/issues/25635)). |
 | **Merge PR…** (secondary) | Merges #N into its base now through Hive's identity, attributed to you in a PR comment, but only after re-reading the PR at click time. Nothing is merged and the refusal says why (`409`) when the head is not the one the row showed, when its checks could not be read, when no CI checks reported on it (an unbuilt head is not green), when a check failed (the DCO sign-off included), or when a check is still running. On a row that needs a rebase it reads *Rebase, then merge as maintainer*; the head check still applies there, so a stale row never approves and rebases a commit you did not see. Leads only when queueing is greyed (a breaking change hive never merges, or a head somebody already admitted). Audit: `repo_item_decision_merge`, `source: dashboard`. Toast: *merged*; badge: `merge-now`. |
 | **Let hive decide** | At 090, does **not** run the delegation policy. It returns a no-effect explanation, such as *I can't merge this: author @Karibhou is untrusted on hotshot — …*, with the two approval actions and the 👥 Contributors remedy. |
 | **Re-author as hive PR** | A separate, explicit choice when the commit check finds missing `Signed-off-by`: re-home commits on a signed-off Hive branch and open a superseding PR, not merge the original as-is. Disabled with a reason on a person's PR. |

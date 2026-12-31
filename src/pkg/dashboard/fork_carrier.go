@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -18,8 +17,8 @@ import (
 // (hivecommons/hive#28269). Two ways, tried in this order:
 //
 //   - The hive opens its own pull request on the author's commits (the adoption
-//     engine's supersede path). GitHub refuses the hive that where the pull
-//     request itself changes workflow files, and where the fork allows no
+//     engine's supersede path). The engine refuses the hive that where the
+//     pull request itself edits a fenced file, and where the fork allows no
 //     maintainer edits the hive does not do it.
 //   - Another connected worker takes it under its own login: it pushes the fix
 //     where the branch lets it, or opens a pull request that supersedes this one
@@ -122,7 +121,8 @@ func (s *Server) adoptWriteAllowed(repo string, it StageTrackerItem) bool {
 // requestForkTakeover asks the adoption engine for the hive's own copy: the mark
 // on the stage record and the request label Adopt now puts on. The gate was
 // asked in forkStepFor (adoptWriteAllowed).
-func (s *Server) requestForkTakeover(ctx context.Context, repo string, it StageTrackerItem, store *stagelabels.Store, now time.Time) error {
+// by says which takeover it is (stagelabels.AdoptForcedByTakeover).
+func (s *Server) requestForkTakeover(ctx context.Context, repo string, it StageTrackerItem, by string, store *stagelabels.Store, now time.Time) error {
 	gh := s.deps.GHClient
 	if err := gh.EnsureIssueLabel(ctx, repo, delegatedecision.LabelAdoptSupersede, adoptRequestLabelColor, adoptRequestLabelDesc); err != nil {
 		return err
@@ -130,14 +130,14 @@ func (s *Server) requestForkTakeover(ctx context.Context, repo string, it StageT
 	if err := gh.AddLabels(ctx, repo, it.Number, []string{delegatedecision.LabelAdoptSupersede}); err != nil { // writeback:gated by adoptWriteAllowed, before a takeover is chosen
 		return err
 	}
-	store.NoteAdoptionForced(stagelabels.Key(repo, it.Number), stagelabels.AdoptForcedByAbandoned, now)
+	store.NoteAdoptionForced(stagelabels.Key(repo, it.Number), by, now)
 	if s.deps.SweepNudge != nil {
 		s.deps.SweepNudge(repo, it.Number)
 	}
 	return nil
 }
 
-// pullChangesWorkflows reads whether the pull request itself changes a workflow
+// pullChangesWorkflows reads whether the pull request itself changes a fenced
 // file, which the row knows only once the engine tripped over it.
 func (s *Server) pullChangesWorkflows(ctx context.Context, repo string, number int) (bool, error) {
 	owner, name, ok := strings.Cut(repo, "/")
@@ -149,9 +149,7 @@ func (s *Server) pullChangesWorkflows(ctx context.Context, repo string, number i
 	if err != nil {
 		return false, err
 	}
-	return slices.ContainsFunc(files, func(f *gh.CommitFile) bool {
-		return delegatedWorkflowPath(f.GetFilename()) || delegatedWorkflowPath(f.GetPreviousFilename())
-	}), nil
+	return delegatedWorkflowPath(files), nil
 }
 
 // handForkOn gives the pull request to login, which pushes the fix or opens a
@@ -162,11 +160,20 @@ func (s *Server) handForkOn(ctx context.Context, repo string, it StageTrackerIte
 	if rec, _ := s.stageStoreOrShared().Get(key); rec.RerouteTo != "" {
 		s.contributeHub.CancelReroute(rec.RerouteTo, repo, it.Number) // the last one's turn is over
 	}
-	if _, _, err := s.rerouteRepoItem(ctx, repo, it.Number, s.delegateHiveID(), s.takeoverTitle(it, "Bring it up to date with its base and get it green"), login); err != nil {
+	if _, _, err := s.rerouteRepoItem(ctx, repo, it.Number, s.delegateHiveID(), s.takeoverTitle(it, carryOnTitle(it)), login); err != nil {
 		return err
 	}
 	s.openFixAttempt(repo, it.Number, it.Head, login, "", now)
 	return nil
+}
+
+// carryOnTitle is the work a worker carries on from somebody else's branch.
+func carryOnTitle(it StageTrackerItem) string {
+	title := "Bring it up to date with its base and get it green"
+	if needsMessageRewrite(it) {
+		title += ". Open a pull request of your own on the author's commits, without the message lines that credit an AI tool, and do not push to the author's branch"
+	}
+	return title
 }
 
 // freshRunOwed reports a red head that needs only a CI run the hive may not

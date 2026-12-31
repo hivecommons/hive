@@ -2,11 +2,13 @@ package dashboard
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github/automerge"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // A waiting pull request has an owner and a deadline (hivecommons/hive#27329).
@@ -115,6 +117,10 @@ const (
 	prWaitForNoTaker = "a worker to take it: no relay that can be handed lane rework is connected"
 )
 
+// prWaitForCovered is the `for` of a row whose change another open pull request
+// already carries; the number follows.
+const prWaitForCovered = "the pull request that already carries this change: #"
+
 // words is what the chevron says the row waits for, and until is when that
 // wait ends on its own (nil where the row names no time worth showing: an
 // offer's deadline only says when it is counted, and a wait whose time has
@@ -158,6 +164,8 @@ func (w *StageTrackerPRWait) words() (text string, until *time.Time) {
 			text = prWaitWordsHiveReruns
 		case w.For == noChangeWaitRunning:
 			text = prWaitWordsCIRunning
+		case strings.HasPrefix(w.For, prWaitForCovered):
+			text = "carried on in " + strings.TrimPrefix(w.For, strings.TrimSuffix(prWaitForCovered, "#"))
 		case strings.HasPrefix(w.Then, "the hive closes it"):
 			// The one outside wait that may show a time already past: the
 			// supersession sweep owns the close, and its lateness is
@@ -209,6 +217,9 @@ type prWaitFacts struct {
 	// them again, and failing how often and how it failed (fix_attempts.go).
 	retryAt time.Time
 	failing string
+	// copyAt is when the hive copies a head no worker may push the fix to
+	// (simple_takeover.go).
+	copyAt time.Time
 	// reofferedAt is when the hive last put a failing head back on offer: its
 	// offer limit counts from then (retryOfferedAt).
 	reofferedAt time.Time
@@ -275,6 +286,13 @@ func stageTrackerPRWaitOf(it StageTrackerItem, simple StageTrackerSimple, f prWa
 		ends := it.Superseded.GraceEndsAt
 		out.State, out.Owner, out.For = prWaitOutside, prWaitOwnerHive, "the grace window before the hive closes it as replaced by a merged pull request"
 		out.Deadline, out.Then = &ends, "the hive closes it, unless someone replied on it"
+	case !f.copyAt.IsZero():
+		out.State, out.Owner, out.For = prWaitContributorOffline, nonEmpty(author, "its author"), unwritableFor(it)
+		if stageTrackerAuthorOnline(it) {
+			out.State = prWaitContributorOnline
+		}
+		at := f.copyAt
+		out.Deadline, out.Then = &at, unwritableThen
 	case !f.retryAt.IsZero():
 		out.State, out.Owner, out.For, out.retry = prWaitStuck, prWaitOwnerWorker, simpleHeldRetry, true
 		if f.failing != "" {
@@ -451,9 +469,16 @@ func (s *Server) stageTrackerPRWaitFacts(it StageTrackerItem, now time.Time) prW
 			f.retryAt = it.retryAt
 		}
 	}
+	if v.takeover == takeoverAuthorFirst && !it.loneAsk {
+		f.copyAt = v.retryAt
+	}
 	if v.takeover != takeoverNone || it.loneAsk {
 		// Nobody is asked: the next sweep hands it to somebody else.
 		v.withheldReason, v.detail = withheldReasonInFlight, simpleHeldTakeover
+		if v.takeover == takeoverCovered && !it.loneAsk {
+			rec, _ := s.stageStoreOrShared().Get(stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number))
+			v.detail = prWaitForCovered + strconv.Itoa(rec.CopyOutcomeOf(it.Head).CoveredBy)
+		}
 	}
 	inFlight := v.withheldReason == withheldReasonInFlight || v.withheldReason == withheldReasonSettledAfterPush
 	f.noWorker = !v.admitted && v.withheldReason == completionVerdictNeedsDecision

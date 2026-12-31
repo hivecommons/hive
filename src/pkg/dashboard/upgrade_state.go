@@ -3,7 +3,9 @@ package dashboard
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -27,6 +29,17 @@ type dashboardUpgradeState struct {
 	Action      string    `json:"action,omitempty"`
 }
 
+// dashboardUpgradeStateMu serialises every write of the dashboard's
+// upgrade-state file and makes each write atomic (a temp file beside it,
+// renamed over it). The record is reconciled from the board builds the Flow
+// panel's upgrade card runs (#28744) as well as from /api/version, so two
+// builds can settle the same outstanding request at once; an unlocked
+// in-place WriteFile would let a reader catch the file mid-truncation, and
+// the resulting torn JSON makes readDashboardUpgradeState drop a live
+// upgrade request as undecodable. The temp path is derived from the (test
+// overridable) path var at call time, never cached.
+var dashboardUpgradeStateMu sync.Mutex
+
 func readDashboardUpgradeState() *dashboardUpgradeState {
 	data, err := os.ReadFile(dashboardUpgradeStatePath)
 	if err != nil {
@@ -47,7 +60,17 @@ func writeDashboardUpgradeState(st dashboardUpgradeState) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(dashboardUpgradeStatePath, data, 0o644)
+	dashboardUpgradeStateMu.Lock()
+	defer dashboardUpgradeStateMu.Unlock()
+	tmp := filepath.Join(filepath.Dir(dashboardUpgradeStatePath), filepath.Base(dashboardUpgradeStatePath)+".tmp")
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, dashboardUpgradeStatePath); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func (s *Server) rememberDashboardUpgradeState(st dashboardUpgradeState) {

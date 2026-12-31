@@ -184,6 +184,11 @@ func TestRecommendationApproveRefused(t *testing.T) {
 		}, ""},
 		{"forge down", func(_ *Server, f *recWorld) { f.changeErr = errors.New("forge down") }, adjudication.FactRevisionUnread},
 		{"head moved", func(_ *Server, f *recWorld) { f.change.Head = "bbbb" }, adjudication.FactRevisionMoved},
+		{"closed", func(_ *Server, f *recWorld) { f.change.Open = false }, adjudication.FactClosed},
+		{"checks unread", func(_ *Server, f *recWorld) { f.change.ChecksRead = false }, adjudication.FactChecksUnread},
+		{"no checks", func(_ *Server, f *recWorld) { f.change.Checks = nil }, adjudication.FactNoChecks},
+		{"commits unread", func(_ *Server, f *recWorld) { f.change.CommitsRead = false }, adjudication.FactCommitsUnread},
+		{"changed files unread", func(_ *Server, f *recWorld) { f.change.PathsRead = false }, adjudication.FactPathsUnread},
 		{"no review", func(_ *Server, f *recWorld) { f.reviewFound = false }, adjudication.FactReviewUnfinished},
 		{"review incomplete", func(_ *Server, f *recWorld) { f.review.Verdict = review.VerdictIncomplete }, adjudication.FactReviewUnfinished},
 		{"perspective owed", func(_ *Server, f *recWorld) { f.review.Owed = []review.Perspective{review.PerspectiveSecurity} }, adjudication.FactReviewUnfinished},
@@ -309,6 +314,14 @@ func TestRecommendationApproveRecheckedOnRead(t *testing.T) {
 		"breaking-change title": {func(it *StageTrackerItem) {
 			it.Title = "\u26a0\ufe0f drop the old key"
 		}, adjudication.FactPersonMerges},
+		// ... and the red-team mark the same way: a label that arrives after
+		// the record takes the approval back too.
+		"red-team label": {func(it *StageTrackerItem) {
+			it.Labels = []string{"agent/redteam"}
+		}, adjudication.FactRedTeam},
+		"red-team title": {func(it *StageTrackerItem) {
+			it.Title = "red team: probe the relay"
+		}, adjudication.FactRedTeam},
 		"alert": {func(it *StageTrackerItem) { it.SentinelAlert = true }, adjudication.FactSecurityAlert},
 	} {
 		it := recRow(recHead, true)
@@ -409,5 +422,48 @@ func TestRecommendationSurvivesRestart(t *testing.T) {
 	got, ok := second.recommendationFor(adjTestRepo, recID)
 	if !ok || got.Reason != "newer" || got.Requested != adjudication.Approve || len(got.Refusals) != 1 {
 		t.Fatalf("after restart = %+v %v, want the newest record with its refusal", got, ok)
+	}
+}
+
+// The row's one line about the adjudicator (hivecommons/hive#28783): what it
+// recorded about this version, with a hand-off's next step, and nothing else.
+func TestAdjudicatorSaysOneLineOrNothing(t *testing.T) {
+	const looked = "The adjudicator has looked at this. "
+	handOff := &clankerLaneRuling{Outcome: adjudicationOutcomeHandOff, NextStep: "Add the missing secret."}
+	labelled := recRow(recHead, true)
+	labelled.Labels = []string{"reviewer-handoff"}
+	for name, c := range map[string]struct {
+		ruling *clankerLaneRuling
+		posted map[string]any
+		row    StageTrackerItem
+		want   string
+	}{
+		"nothing recorded":     {row: recRow(recHead, true)},
+		"only a label":         {row: labelled},
+		"a recommendation":     {posted: map[string]any{"recommendation": "hold", "reason": "Two lines\nof reason."}, row: recRow(recHead, true), want: "The adjudicator would recommend: hold it. Two lines of reason."},
+		"a hand-off":           {ruling: handOff, row: recRow(recHead, true), want: looked + "Only a person can do the next step: Add the missing secret."},
+		"an older hand-off":    {ruling: &clankerLaneRuling{Outcome: adjudicationOutcomeHandOff}, row: recRow(recHead, true), want: looked + "Only a person can do the next step. Its comment names it."},
+		"a repair":             {ruling: &clankerLaneRuling{Outcome: adjudicationOutcomeRepair}, row: recRow(recHead, true)},
+		"newer commits":        {ruling: handOff, row: recRow("bbb", true)},
+		"a row asking nothing": {ruling: handOff, row: recRow(recHead, false)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := recServer(t)
+			if c.posted != nil {
+				recStored(t, s, c.posted)
+			}
+			if c.ruling != nil {
+				rec := *c.ruling
+				rec.HeadSHA, rec.Holder = recHead, "sam"
+				if !s.clankerLaneClaims().recordRuling(s.canonicalLaneRepo(adjTestRepo), 70, rec) {
+					t.Fatal("the verdict was not stored")
+				}
+			}
+			items := []StageTrackerItem{c.row}
+			s.stageTrackerApplyRecommendations(items)
+			if got := items[0].AdjudicatorSays; got != c.want {
+				t.Errorf("%q, want %q", got, c.want)
+			}
+		})
 	}
 }

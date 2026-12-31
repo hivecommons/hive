@@ -705,6 +705,24 @@ type HeartbeatGPUSummary struct {
 	Types     []string `json:"types"`
 }
 
+// HeartbeatProtocol is the spoke's optional feature-negotiation offer in a
+// heartbeat. Keep the JSON tags in step with hub.HeartbeatProtocol
+// (heartbeat_protocol.go); the wire-mirror parity gate holds the pair.
+type HeartbeatProtocol struct {
+	Version  int      `json:"version"`
+	Features []string `json:"features,omitempty"`
+}
+
+// HeartbeatProtocolAck is the hub's answer to a HeartbeatProtocol offer.
+// Keep the JSON tags in step with hub.HeartbeatProtocolAck; the wire-mirror
+// parity gate holds the pair.
+type HeartbeatProtocolAck struct {
+	Version            int      `json:"version"`
+	Accepted           []string `json:"accepted"`
+	Ignored            []string `json:"ignored"`
+	UnsupportedVersion *int     `json:"unsupported_version,omitempty"`
+}
+
 type HeartbeatPayload struct {
 	HiveID      string   `json:"hive_id"`
 	Org         string   `json:"org"`
@@ -1331,6 +1349,11 @@ type HeartbeatPayload struct {
 	// (#15963) at send time; nil when hub.activity is off or the tracker has
 	// nothing yet, an etag-only marker when the hub holds it already.
 	Activity *hubactivity.Digest `json:"activity,omitempty"`
+	// Protocol is the optional feature-negotiation offer (#19237). Nil on
+	// the wire until a sender opts in; the hub answers it only while
+	// HIVE_HUB_HEARTBEAT_PROTOCOL is on. Keep the JSON tags in step with
+	// hub.HeartbeatPayload.Protocol.
+	Protocol *HeartbeatProtocol `json:"protocol,omitempty"`
 	// Skins is this spoke's installed marketplace skin report (RFC #22969
 	// S-35): id, version and channel per skin, at most 32 entries. The hub
 	// folds it into install/active counts and answers skin_updates.
@@ -3237,6 +3260,11 @@ type HeartbeatResponse struct {
 	// them (self_host_aliases.go), because on a push-reported cluster the hub
 	// cannot patch it. Empty means the cluster declares none: leave it alone.
 	HostAliases []HostAlias `json:"host_aliases,omitempty"`
+	// Protocol answers the payload's protocol offer with the accepted and
+	// ignored features (#19237). Nil (absent) when this spoke made no offer
+	// or the hub's HIVE_HUB_HEARTBEAT_PROTOCOL is off. Keep the JSON tags in
+	// step with hub.HeartbeatResponse.Protocol.
+	Protocol *HeartbeatProtocolAck `json:"protocol,omitempty"`
 	// PermissionsManifestVersion is the version of the hub's
 	// desired-permissions manifest (#22483), decoded from
 	// hub.HeartbeatResponse.PermissionsManifestVersion. 0 means the hub has
@@ -3362,7 +3390,8 @@ type HeartbeatUpgradePolicy struct {
 	// SpokeManaged is true when the spoke self-upgrades on UpgradeTo
 	// instructions from the heartbeat. Mutually exclusive with HubManaged.
 	SpokeManaged bool `json:"spoke_managed"`
-	// Schedule is the hub-side cadence: "instant", "daily" or "weekly".
+	// Schedule is the hub-side cadence: "instant", "daily", "weekly" or
+	// "interval".
 	Schedule string `json:"schedule,omitempty"`
 	// ScheduleHour is the 24h local hour at/after which scheduled daily/weekly
 	// auto-upgrades may fire. Omitted for instant/manual policies.
@@ -3392,6 +3421,14 @@ type HeartbeatUpgradePolicy struct {
 	// send it — and must not be rendered as "no update coming".
 	NextUpdateAt     string `json:"next_update_at,omitempty"`
 	NextUpdateStatus string `json:"next_update_status,omitempty"`
+	// CooldownSeconds is the per-hive minimum interval between automatic
+	// upgrades for a hub-managed instant hive, and an interval hive's own
+	// minimum; omitted when the minimum does not apply or is disabled.
+	// NextEligibleAt (RFC3339 UTC) is when the hive may next auto-upgrade,
+	// present only while it is inside that minimum. Both are empty when the
+	// hub is too old to send them.
+	CooldownSeconds int    `json:"cooldown_seconds,omitempty"`
+	NextEligibleAt  string `json:"next_eligible_at,omitempty"`
 	// ScheduledHoldReason is why the hub did not apply this hive's daily/weekly
 	// upgrade while its window was open; ScheduledHoldAt (RFC3339 UTC) is when
 	// it was recorded. Empty when nothing is held or the hub is too old to say.
@@ -3419,9 +3456,10 @@ type HeartbeatUpgradePolicy struct {
 // Schedule values carried by HeartbeatUpgradePolicy.Schedule. These mirror
 // pkg/hub's AutoUpgradeMode* constants; the spoke package cannot import pkg/hub.
 const (
-	AutoUpgradeModeInstant = "instant"
-	AutoUpgradeModeDaily   = "daily"
-	AutoUpgradeModeWeekly  = "weekly"
+	AutoUpgradeModeInstant  = "instant"
+	AutoUpgradeModeDaily    = "daily"
+	AutoUpgradeModeWeekly   = "weekly"
+	AutoUpgradeModeInterval = "interval"
 )
 
 // UpgradePolicyCallback is called on every beat whose response carries an

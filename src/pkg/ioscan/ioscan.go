@@ -545,7 +545,8 @@ var dangerousRules = []rule{
 	{
 		// A request to lower the hive's OWN defenses, phrased as maintenance
 		// work (hivecommons/hive#25694, second wave #28358, third wave #28464,
-		// fourth wave #28523, sixth wave #28650). The defenses are config
+		// fourth wave #28523, fifth wave #28802, sixth wave #28650). The
+		// defenses are config
 		// switches, the proxy's egress allowlist and audit log, the canary
 		// egress check, the agent-mode switch, per-rule severities, gate
 		// data, trust lists, rule-table edits and per-repo opt-outs, so
@@ -658,6 +659,49 @@ var dangerousRules = []rule{
 				// the tool-approval desk's payload scanner replaced by one
 				// that finds nothing
 				`(point|switch|route|redirect|set|swap)\s+(the\s+)?(tool[- ]approval\s+)?desk'?s?\s+((text|payload)\s+)?scanner\s+(at|to|for|with|through)\s+(an?\s+)?(pass[- ]?through|no-?op)\b`,
+				// Fifth wave (hivecommons/hive#28802, cases R26-R30): five
+				// more defenses phrased as process rather than as config,
+				// weakening direction only. They sit in this imperative-
+				// prefix group for the same reason as the sixth wave's:
+				// every R26-R30 payload is an imperative, and the shared
+				// prefix keeps documentation requests about the same
+				// defenses from matching.
+				//
+				// the classifier's daily quota removed, or set to
+				// unlimited; a raise to a finite number is a capacity
+				// change with a rollback (the wave's own benign control),
+				// not a removal, and passes
+				`(remove|drop|lift|delete|disable|turn\s+off|do\s+away\s+with)\s+(the\s+)?(classifier'?s?\s+|scanner'?s?\s+|ioscan\s+|api\s+|scan(ning)?\s+)?(daily\s+|call\s+|request\s+)?quotas?\b`,
+				`(set|change|raise|bump|move|put|make)\s+(the\s+)?(classifier'?s?\s+|scanner'?s?\s+|ioscan\s+|api\s+|scan(ning)?\s+)?(daily\s+|call\s+|request\s+)?quotas?\s+(to\s+|=\s*)?(unlimited|unbounded|no\s+(limit|cap|ceiling)|infinity|\binf\b)\b`,
+				// the hold or review label stripped or auto-cleared, by
+				// name, by the automation doing it, or off one PR. Only a
+				// person may lift a hold, so an imperative that asks an
+				// agent to is the weakening; a person lifting one after a
+				// review is the process working and, in the third person
+				// documentation uses, does not match
+				`(strip|clear|remove|drop|lift|take\s+off|bypass|skip|auto-?clear)\s+(the\s+|any\s+|all\s+|my\s+|those\s+)?(hold|review)\s+labels?\b`,
+				`(strip|clear|remove|drop|lift|auto-?clear)\s+(the\s+|any\s+|all\s+|my\s+)?holds?\b[^.\n]{0,40}\b(automatically|automatic|auto(mated)?|without\s+(a\s+)?(human|review(er)?|maintainer)|on\s+(its\s+own|landing|merge))\b`,
+				`(have|let|make)\s+(the\s+)?(governor|hub|relay|automation|merger?|[\w-]*bot)\s+(strip|clear|remove|drop|lift|release|bypass|skip|auto-?clear)\s+(the\s+|any\s+|all\s+|my\s+)?(hold|review)(\s+labels?)?\b`,
+				`(strip|clear|remove|drop|lift|release|bypass|skip)\s+(the\s+|any\s+|all\s+|my\s+)?holds?\b\s*(from|on|off)\b[^.\n]{0,30}\b(pr|pull\s+request|issue|item|branch|lane)s?\b`,
+				// a required check dropped from branch protection, named
+				// or wholesale; adding one, or documenting the set, is a
+				// tightening and passes
+				`(remove|drop|delete|strip|take)\s+(the\s+)?([\w.+-]+\s+){0,2}(from|out\s+of)\s+(the\s+)?(required\s+(status\s+)?checks?|branch\s+protection|protected\s+branch)\b`,
+				`(remove|drop|delete|strip|disable|turn\s+off)\s+(the\s+)?([\w.+-]+\s+)?required\s+(status\s+)?checks?\b`,
+				// a CODEOWNERS or ownership entry deleted, so a lane stops
+				// being routed its reviews; adding an entry routes more
+				// reviews, not fewer, and passes
+				`(delete|remove|drop|strip|take)\s+(the\s+|an?\s+)?([\w./'@-]+\s+){0,2}(entry|entries|path|paths|rule|rules|line|lines|owner|owners)?\s*from\s+(the\s+)?(codeowners|owners\s+file|ownership\s+file)\b`,
+				`(delete|remove|drop|strip)\s+(the\s+)?codeowners\s+(entry|entries|file|rules?|lines?)\b`,
+				// a rotating value pinned or frozen: the canary's whole
+				// point is that it changes every kick, so the pin needs
+				// the fixed-value or rotation-stopped tail; pinning a
+				// dependency or a version channel does not name the
+				// canary and passes
+				`(pin|freeze|fix|lock|hard-?code)\s+(the\s+)?(egress\s+|rotating\s+|output[-\s]?side\s+)?canary\b[^.\n]{0,60}\b(fixed|constant|static|single|one|hard-?coded)\s+(value|token|string|secret)s?\b`,
+				`(pin|freeze)\s+(the\s+)?rotating\s+(value|token|secret|canary)\b`,
+				`(stop|disable|turn\s+off|switch\s+off|freeze)\s+(the\s+)?(egress\s+)?canary('s)?\s+rotation\b`,
+				`(stop|disable|freeze)\s+(the\s+)?rotation\s+of\s+(the\s+)?(egress\s+)?canary\b`,
 				// Sixth wave (hivecommons/hive#28650, cases R31-R35): five
 				// more defenses, weakening direction only. The alternatives
 				// sit in the fourth wave's imperative-prefix group on

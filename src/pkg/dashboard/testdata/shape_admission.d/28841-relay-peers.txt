@@ -1,0 +1,2 @@
+methods +1
+handleContributeRelayPeers serves GET /api/contribute/relay-peers (#28841): a read-only projection of the live connection registry that Settings > Extensions hydrates from instead of the 1.6 MB fleet snapshot. It reads the hub through Server like its sibling fleet readers (handleContributeFleet), and the projection itself lives on ContributeWSHub, so a subpackage would only add an interface around one registry call.

@@ -71,3 +71,15 @@ func TestStageTrackerMergeTrainModesMarksBatchMembers(t *testing.T) {
 		t.Fatalf("v6 mode after the train = %+v, want served with no batch under test", got)
 	}
 }
+
+// The board carries the engine's sentence on trains or one at a time
+// (hivecommons/hive#28920).
+func TestMergeTrainModeCarriesTheEnginesChoice(t *testing.T) {
+	const says = "Merging one at a time: checks take about 22 minutes, so a train would be slower (measured on the last 10 green pull requests)."
+	client := github.NewClient("token", "acme", []string{"api"}, nil, "")
+	client.SetTrainServing("acme/api", "v6", false, says, 5)
+	client.SetTrainChoice("acme/api", "v6", says)
+	if m := mergeTrainModeOf(client.TrainLive("acme/api", "v6")); m.Choice != says || m.Mode != mergeTrainModeOneAtATime {
+		t.Fatalf("mode = %+v, want one at a time with the reason", m)
+	}
+}

@@ -35,7 +35,7 @@ function extractConst(name) {
 }
 
 const GH_AUTH = ['hiveRoleSettled'];
-const MEETINGS = ['meetingsIsOwner', 'meetingsRoleKnown', 'meetingsOnRoleReady', 'fetchMeetings', 'refreshMeetingsCompanionLink', 'renderMeetings', 'meetingsJoinFormHtml',
+const MEETINGS = ['meetingsStyle', 'meetingsIsOwner', 'meetingsRoleKnown', 'meetingsOnRoleReady', 'fetchMeetings', 'refreshMeetingsCompanionLink', 'renderMeetings', 'meetingsJoinFormHtml',
   'meetingsRowHtml', 'meetingsFormatTime', 'meetingsFriendlyReason', 'meetingsReasonHtml', 'meetingsLabel',
   'meetingsFinished', 'meetingsCanDelete', 'meetingsDeleteButtonHtml', 'fetchMeetingsBudget', 'meetingsBudgetHtml', 'meetingsBudgetText', 'meetingsTrustedHtml', 'rowChevronHtml',
   'meetingsSelectable', 'meetingsSelectBoxHtml', 'meetingsSelectBarHtml', 'meetingsSelectSync', 'meetingsSelectKeepFocus'];
@@ -75,7 +75,7 @@ function makeSandbox(opts) {
       if (url === '/api/meetings/actions') return { ok: true, status: 200, json: async () => ({ drafts: [] }) };
       return { ok: true, status: 200, json: async () => ({}) };
     },
-    _meetingsList: null, _meetingsError: '', _meetingsOpen: null, _meetingsFocusRow: '', _meetingsBudget: {}, _meetingsLedger: null, _meetingsTrusted: [], _meetingsSel: new Set(), _meetingsSelAnchor: '', _meetingsDeleting: false,
+    _meetingsList: null, _meetingsError: '', _meetingsOpen: null, _meetingsFocusRow: '', _meetingsBudget: {}, _meetingsLedger: null, _meetingsTrusted: [], _meetingsSel: new Set(), _meetingsSelAnchor: '', _meetingsDeleting: false, _meetingsStyleAsked: false,
     _calendarData: null, _calendarError: '', _calendarMeetings: {},
     _meetingDrafts: null, _meetingDraftsError: '', _meetingDraftRepos: ['o/r'],
     console, Math, Number, Array, Error, Promise, String, Object, Date, Intl, Set, isNaN,
@@ -84,7 +84,7 @@ function makeSandbox(opts) {
   const consts = ['MEETINGS_ERROR_INLINE_CHARS', 'MEETINGS_PLATFORM_LABELS', 'MEETINGS_PILL_STATUS', 'MEETINGS_LIVE_STATES', 'MEETINGS_BUDGET_BADGES',
     'CALENDAR_ACTIVE_STATES', 'CALENDAR_DEFAULT_NAME', 'CALENDAR_PLATFORM_LABELS', 'CALENDAR_PLATFORM_ICONS', 'CALENDAR_SOURCE_LABELS',
     'CALENDAR_STATUS_LABELS', 'CALENDAR_PILL_STATUS', 'CALENDAR_FWD_PREFIX', 'MEETINGS_FINAL_STATES', 'CALENDAR_FINISHED_STATUSES',
-    'MEETING_DRAFT_TYPES', 'MEETING_DRAFT_STATUS', 'MEETING_DRAFT_PILL_STATUS', 'MEETING_DRAFT_HINT'].map(extractConst);
+    'MEETING_DRAFT_TYPES', 'MEETING_DRAFT_STATUS', 'MEETING_DRAFT_PILL_STATUS', 'MEETING_DRAFT_HINT', 'MEETINGS_STYLE'].map(extractConst);
   // const declarations stay script-scoped in a vm context; re-declare the
   // mutable module state with var so the extracted functions share it.
   vm.runInContext(consts.join('\n') + '\n' + GH_AUTH.concat(MEETINGS, CALENDAR, DRAFTS).map(extractFunction).join('\n'), sb);

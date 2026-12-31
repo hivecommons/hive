@@ -181,7 +181,17 @@ func (s *Server) simpleReworkLaneVerdict(it StageTrackerItem, claims *clankerLan
 			return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: offer.detail(), baseMerge: offer.detail()}
 		}
 		how, at := s.simpleTakeoverComing(it, claims)
+		if rec, _ := s.stageStoreOrShared().Get(stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number)); how == takeoverNone && rec.CopyOutcomeOf(it.Head).Refused != "" {
+			finding += " The hive opens no copy of it: " + rec.CopyOutcomeOf(it.Head).Refused + "."
+		}
 		return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: finding, parkedFix: parkedFix, takeover: how, retryAt: at}
+	}
+	if !finishDraft {
+		// On offer for hub.pr_stuck_after and nobody who can push it came: the
+		// hive takes the next step (simple_takeover.go).
+		if how, _ := s.simpleTakeoverComing(it, claims); how.elsewhere(it) && how != takeoverAuthorFirst {
+			return authorOwnedLaneVerdict{withheldReason: completionVerdictNeedsDecision, detail: simpleHeldTakeover, takeover: how}
+		}
 	}
 	if at := s.redPushRetryAt(it); !finishDraft && simpleLaneNow(claims).Before(at) {
 		return authorOwnedLaneVerdict{withheldReason: withheldReasonInFlight, detail: simpleHeldRetry, takeover: takeoverPaused, retryAt: at}
@@ -431,7 +441,8 @@ func (s *Server) simpleParkUnmoved(ctx context.Context, it StageTrackerItem, sto
 		// or to get CI green, it does that now (simple_auto_action.go).
 		// Neither step delivers a workflow change no worker can push
 		// (hivecommons/hive#28151).
-		if s.simpleWorkflowsFinding(it) == "" && s.simpleActBeforeAsking(ctx, it, rec, standing, store, now) {
+		// Nor does either make a push no worker may make (simple_takeover.go).
+		if !v.takeover.elsewhere(it) && s.simpleWorkflowsFinding(it) == "" && s.simpleActBeforeAsking(ctx, it, rec, standing, store, now) {
 			return true
 		}
 		// Nor does it ask while another worker, or the hive itself, may still

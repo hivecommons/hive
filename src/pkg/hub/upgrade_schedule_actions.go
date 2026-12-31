@@ -40,7 +40,7 @@ func scheduledWindowToday(mode, lastFired, channel string, now time.Time) autoUp
 }
 
 func hiveUpgradeSchedule(h *SaaSHive, channel string, now time.Time) (autoUpgradeDecision, *upgradeReschedule) {
-	decision := shouldAutoUpgradeNowForChannel(h.AutoUpgradeMode, h.AutoUpgradeLastFired, channel, now)
+	decision := shouldAutoUpgradeNowForChannelSince(h.AutoUpgradeMode, h.AutoUpgradeLastFired, h.AutoUpgradeLastAt, channel, now)
 	if r := h.AutoUpgradeReschedule; r.today(now) {
 		if today := scheduledWindowToday(h.AutoUpgradeMode, h.AutoUpgradeLastFired, channel, now); today.FireDate != "" {
 			if now.Before(r.At) {
@@ -67,7 +67,7 @@ func (s *HubServer) consumeManualUpgradeWindow(h *SaaSHive, channel, actor strin
 	now := autoUpgradeHoldNow()
 	// A manual upgrade can replace the normal open window even if it was
 	// moved later today. An override can also open the window early.
-	decision := shouldAutoUpgradeNowForChannel(h.AutoUpgradeMode, h.AutoUpgradeLastFired, channel, now)
+	decision := shouldAutoUpgradeNowForChannelSince(h.AutoUpgradeMode, h.AutoUpgradeLastFired, h.AutoUpgradeLastAt, channel, now)
 	if decision.FireDate == "" {
 		decision, _ = hiveUpgradeSchedule(h, channel, now)
 	}
