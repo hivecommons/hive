@@ -184,9 +184,7 @@ type unparkCommand struct {
 	// park that named no recommendation and was handled as `/hive decision`
 	// (hivecommons/hive#23246).
 	treatedAsDecision bool
-	// note is true when the command was spelled `/hive note <text>`, which
-	// parses as the decision it names (hivecommons/hive#29138).
-	note bool
+	note              bool // spelled `/hive note <text>`, parsed as the decision it names (#29138)
 }
 
 // decisionApprovalWordPunct is the trailing punctuation an approving word
@@ -650,9 +648,7 @@ func (c *Client) SweepIssueUnparkCommands(ctx context.Context, opts IssueUnparkS
 						}
 					} else if asked = prOpenDecisionQuestion(opts, owner, repoName, issue.GetNumber()); asked.head == "" &&
 						!c.takePRNoteOrReplyNotAsked(ctx, repo, owner, repoName, issue, cutoff, opts, result) {
-						// Nothing asks here: only a trusted maintainer's
-						// `/hive note` is taken below.
-						continue
+						continue // nothing asks here; only a maintainer's `/hive note` is taken below
 					}
 				}
 				result.Seen++
