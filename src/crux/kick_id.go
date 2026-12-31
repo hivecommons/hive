@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -29,8 +31,10 @@ const (
 	// KickSourceClass of the trigger, never the trigger itself.
 	KickSourceAttrKey = "kick.source"
 
-	// kickIDRandomBytes is the random tail of a minted kick id: enough that
-	// two kicks minted in the same millisecond never collide.
+	// kickIDRandomBytes is the random tail of a minted kick id. Four bytes
+	// make a same-millisecond collision negligible (about one in four
+	// billion per pair) — probabilistic, like any random id, not a
+	// guarantee.
 	kickIDRandomBytes = 4
 )
 
@@ -57,14 +61,26 @@ func KickIDFromContext(ctx context.Context) string {
 
 // NewKickID mints a kick id: a millisecond timestamp, so ids sort
 // chronologically in logs and span backends, plus random bytes for
-// same-millisecond uniqueness. It never returns empty and never fails;
-// crypto/rand panics only on unsupported platforms.
+// same-millisecond uniqueness. It never returns empty and never fails: the
+// id is telemetry metadata, not a delivery precondition, so a crypto/rand
+// failure degrades the tail to the process id and a counter (kickIDFallback)
+// instead of taking the kick down with it.
 func NewKickID() string {
 	var b [kickIDRandomBytes]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		panic(fmt.Sprintf("crux: crypto/rand: %v", err))
+		return kickIDFallback()
 	}
 	return fmt.Sprintf("kick-%x-%s", time.Now().UnixMilli(), hex.EncodeToString(b[:]))
+}
+
+// kickIDSeq numbers the fallback ids minted inside one process; with the
+// process id it keeps fallback ids distinct without a CSPRNG.
+var kickIDSeq atomic.Uint64
+
+// kickIDFallback mints the id NewKickID falls back to when crypto/rand
+// fails: same shape and ordering, a weaker but still process-unique tail.
+func kickIDFallback() string {
+	return fmt.Sprintf("kick-%x-p%d-%d", time.Now().UnixMilli(), os.Getpid(), kickIDSeq.Add(1))
 }
 
 // kickSourceClassMax bounds the value KickSourceClass returns. The known

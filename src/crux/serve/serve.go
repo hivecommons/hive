@@ -541,10 +541,15 @@ func (s *Server) handleKick(w http.ResponseWriter, r *http.Request) {
 	// the runtime's agent.send_kick span joins the caller's trace instead
 	// of rooting at Background. The span context is detached onto a fresh
 	// Background: the delivery keeps typing after this request is answered,
-	// so it must not be cancelled with the request. A request without a
-	// traceparent extracts no span context and behaves exactly as before.
-	kickCtx := trace.ContextWithSpanContext(context.Background(),
-		trace.SpanContextFromContext(otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))))
+	// so it must not be cancelled with the request. Only a valid extracted
+	// context is attached — a request without a traceparent must behave
+	// exactly as before, and the request context already carries the
+	// middleware's serve span (metrics.go instrument), which must not
+	// silently become the delivery span's parent.
+	kickCtx := context.Background()
+	if sc := trace.SpanContextFromContext(otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))); sc.IsValid() {
+		kickCtx = trace.ContextWithSpanContext(kickCtx, sc)
+	}
 	// SendKickWithContext keeps the empty-source call on the runtime's own
 	// SendKick when the runtime has no context-aware variant.
 	err := crux.SendKickWithContext(kickCtx, s.Runtime, name, req.Message, req.Source)

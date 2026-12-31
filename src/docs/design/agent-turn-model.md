@@ -72,7 +72,7 @@ Nothing in the kick path ever spawns a process. `deliverKickLocked`
 `deliverKickLocked` (`src/crux/agent/manager_kick.go:320`), which:
 
 - clears stale input with `C-c` then `C-u` (Codex uses only `C-u`; Goose skips clearing)
-  (`src/crux/agent/manager_kick.go:318-330`),
+  (`src/crux/agent/manager_kick.go:373-389`),
 - types the prompt literally, chunked, via
   `tmuxSendLiteralForAgent` (`src/crux/agent/manager_tmux.go:669` → `tmux send-keys -l`),
 - submits with `tmuxSendEntersForAgent` (`src/crux/agent/manager_tmux.go:674`).

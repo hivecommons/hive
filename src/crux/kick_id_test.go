@@ -26,6 +26,26 @@ func TestNewKickIDDistinctAndShaped(t *testing.T) {
 	}
 }
 
+// TestKickIDFallbackDistinctAndShaped pins the crypto/rand-failure path of
+// NewKickID: the id degrades to a pid- and counter-qualified tail rather
+// than failing the kick — telemetry must never be a delivery precondition.
+func TestKickIDFallbackDistinctAndShaped(t *testing.T) {
+	seen := map[string]bool{}
+	for i := 0; i < 100; i++ {
+		id := kickIDFallback()
+		if id == "" {
+			t.Fatal("kickIDFallback returned empty")
+		}
+		if id[:5] != "kick-" {
+			t.Fatalf("id %q lacks the kick- prefix", id)
+		}
+		if seen[id] {
+			t.Fatalf("duplicate fallback id %q", id)
+		}
+		seen[id] = true
+	}
+}
+
 func TestKickIDRoundTripsThroughContext(t *testing.T) {
 	if got := KickIDFromContext(context.Background()); got != "" {
 		t.Fatalf("empty context id = %q, want \"\"", got)
