@@ -11,102 +11,37 @@ import (
 	"github.com/hivecommons/hive/pkg/workflowmodel"
 )
 
-func evalTestBundle() *workflowmodel.Profile {
-	states := map[string]*workflowmodel.State{}
-	byNum := map[int]string{}
+// evalTestBundle is a builtin-derivation profile covering every stage in
+// stagelabels.Table: StateForNumber resolves each stage number the way the
+// compiled hive-default profile does in production, without importing
+// hivedefault (which would cycle through this package's test).
+func evalTestBundle(t *testing.T) *workflowmodel.Profile {
+	t.Helper()
+	p := &workflowmodel.Profile{
+		Name:          "test-bundle",
+		Version:       "1",
+		Mode:          workflowmodel.DerivationBuiltin,
+		BuiltIn:       true,
+		States:        map[string]*workflowmodel.State{},
+		StateOfNumber: map[int]string{},
+	}
 	for _, def := range stagelabels.Table {
 		if def.Number == 0 {
 			continue
 		}
-		name := def.Stage.String()
-		states[name] = &workflowmodel.State{
-			Lifecycle: workflowmodel.Lifecycle{
-				Number:     def.Number,
-				StageLabel: def.Stage.Label(),
-			},
-		}
-		byNum[def.Number] = name
-	}
-	return &workflowmodel.Profile{
-		Name:    "test-bundle",
-		Version: "1",
-		Mode:    workflowmodel.DerivationBuiltin,
-		BuiltIn: true,
-		States:  states,
-		// StateForNumber reads the compiled index, so we populate States and use
-		// a non-builtin or helper? Let's check Compile on a minimal Model.
-	}
-}
-
-func compiledEvalTestBundle(t *testing.T) *workflowmodel.Profile {
-	t.Helper()
-	states := map[string]workflowmodel.State{
-		"open":   {Column: "open", Transitions: []workflowmodel.Transition{{On: "opened", To: "actionable"}}},
-		"merged": {Column: "merged", Terminal: true},
-	}
-	for _, def := range stagelabels.Table {
-		if def.Number == 0 || def.Number == 5 {
-			continue
-		}
-		col := "ci-review"
-		if def.Number < 20 || def.Number == 45 {
-			col = "actionable"
-		} else if def.Number == 20 {
-			col = "claimed"
-		} else if def.Number <= 40 {
-			col = "pr-in-progress"
-		} else if def.Number >= 80 {
-			col = "merge-queue"
-		}
-		kinds := []workflowmodel.ItemKind{workflowmodel.KindIssue}
-		if def.PR {
-			kinds = []workflowmodel.ItemKind{workflowmodel.KindPR}
-		}
-		states[def.Stage.String()] = workflowmodel.State{
-			Column: col,
-			Lifecycle: workflowmodel.Lifecycle{
-				Number:     def.Number,
-				StageLabel: def.Stage.Label(),
-				Kinds:      kinds,
-			},
-			Transitions: []workflowmodel.Transition{{On: "merged", To: "merged"}},
-		}
-	}
-	m := &workflowmodel.Model{
-		APIVersion: workflowmodel.APIVersion,
-		Kind:       workflowmodel.Kind,
-		Metadata:   workflowmodel.Metadata{Name: "test-bundle"},
-		Spec: workflowmodel.Spec{
-			Meta:       workflowmodel.Meta{Version: "1", Source: workflowmodel.ProvenanceBuiltIn},
-			Derivation: workflowmodel.Derivation{Mode: workflowmodel.DerivationBuiltin},
-			Columns: []workflowmodel.Column{
-				{ID: "open", Name: "Open"},
-				{ID: "actionable", Name: "Actionable"},
-				{ID: "claimed", Name: "Claimed"},
-				{ID: "pr-in-progress", Name: "PR in progress"},
-				{ID: "ci-review", Name: "CI & Review"},
-				{ID: "merge-queue", Name: "Merge queue"},
-				{ID: "merged", Name: "Merged", Terminal: true},
-			},
-			Events: []workflowmodel.Event{
-				{ID: "opened", Fact: workflowmodel.Predicate{Fact: "open", Op: workflowmodel.OpIs, Value: true}},
-				{ID: "merged", Fact: workflowmodel.Predicate{Fact: "merged", Op: workflowmodel.OpIs, Value: true}},
-			},
-			Initial: "open",
-			States:  states,
-		},
-	}
-	p, diags := workflowmodel.Compile(m)
-	for _, d := range diags {
-		if d.Severity == workflowmodel.DiagError {
-			t.Fatalf("compile test bundle: %s: %s", d.Code, d.Detail)
+		id := def.Stage.String()
+		p.StateOfNumber[def.Number] = id
+		p.States[id] = &workflowmodel.State{
+			ID:        id,
+			Label:     def.Stage.Label(),
+			Lifecycle: workflowmodel.StateLifecycle{Number: def.Number, StageLabel: def.Stage.Label()},
 		}
 	}
 	return p
 }
 
 func TestEvaluateUnknownNeverCountsAsYes(t *testing.T) {
-	b := compiledEvalTestBundle(t)
+	b := evalTestBundle(t)
 	cap6 := Cap{Level: 6, Opener: Opener{Class: OpenerHive, Trusted: true}}
 
 	// Unknown checks -> never ready, stays 050-review-pending.
@@ -156,7 +91,7 @@ func TestEvaluateUnknownNeverCountsAsYes(t *testing.T) {
 }
 
 func TestEvaluateWrittenRulesAndCap(t *testing.T) {
-	b := compiledEvalTestBundle(t)
+	b := evalTestBundle(t)
 
 	// Issue in 030-pr-in-progress never asks a person.
 	v := Evaluate(b, EvalFacts{
@@ -219,7 +154,7 @@ func TestEvaluateWrittenRulesAndCap(t *testing.T) {
 }
 
 func TestEvaluateFakeNonGitHubAdapterMatchesGitHubAdapter(t *testing.T) {
-	b := compiledEvalTestBundle(t)
+	b := evalTestBundle(t)
 
 	// Scenario 1: Hive's own PR with failing commit status on a non-GitHub forge
 	// (token identity, commit statuses only, no merge queue).
@@ -243,7 +178,7 @@ func TestEvaluateFakeNonGitHubAdapterMatchesGitHubAdapter(t *testing.T) {
 		PR: &PRFacts{
 			HeadSHA: "abc123",
 			BaseRef: "main",
-			Checks:  stagelabels.ChecksRed,
+			Checks:  stagelabels.CheckSummary{Known: true, Total: 1, Red: []string{"ci"}},
 		},
 	}, 6, nil)
 
@@ -277,7 +212,7 @@ func TestEvaluateFakeNonGitHubAdapterMatchesGitHubAdapter(t *testing.T) {
 		PR: &PRFacts{
 			HeadSHA: "def456",
 			BaseRef: "main",
-			Checks:  stagelabels.ChecksGreen,
+			Checks:  stagelabels.CheckSummary{Known: true, Total: 1, Green: 1},
 			Review:  ReviewFacts{State: stagelabels.VerdictApproved},
 		},
 	}, 6, nil)

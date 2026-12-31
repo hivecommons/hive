@@ -1,6 +1,7 @@
 package stageengine
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,13 +16,40 @@ import (
 
 const evaluateDiffReportPath = "testdata/evaluate_differences.txt"
 
+// loadStageGoldens reads every stage-golden fixture file into one case list
+// (the same corpus TestStageGoldens replays), for Evaluate to be compared
+// against today's derivation.
+func loadStageGoldens(t *testing.T) []stageGoldenCase {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(stageGoldenDir, "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) == 0 {
+		t.Fatalf("no fixtures under %s", stageGoldenDir)
+	}
+	var all []stageGoldenCase
+	for _, path := range files {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cases []stageGoldenCase
+		if err := json.Unmarshal(raw, &cases); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		all = append(all, cases...)
+	}
+	return all
+}
+
 // TestEvaluateCompareWithToday runs Evaluate over the engine's PR fact corpus
 // (testdata/stage_goldens/*.json), the issue fact corpus, scripted scenarios,
 // and the known live disagreements from #28656, compares its answers against
 // today's functions, and records every difference in
 // testdata/evaluate_differences.txt (with level-only differences listed apart).
 func TestEvaluateCompareWithToday(t *testing.T) {
-	b := compiledEvalTestBundle(t)
+	b := evalTestBundle(t)
 
 	var levelOnly []string
 	var disagreements []string
@@ -32,7 +60,7 @@ func TestEvaluateCompareWithToday(t *testing.T) {
 
 	prEngine := DeriveFromModel(b, stagelabels.PRItem)
 	for _, fx := range fixtures {
-		want, facts := runStageGoldenWithFacts(fx.In)
+		want, facts := runStageGoldenWithFacts(fx.Input)
 		if want.Skipped {
 			continue
 		}
@@ -108,7 +136,7 @@ func TestEvaluateCompareWithToday(t *testing.T) {
 		// askpolicy.NextStep without MergeKind says StepMerge / ready.
 		ns := askpolicy.NextStep(askpolicy.Facts{
 			Kind: askpolicy.KindPR, Author: askpolicy.TrustHive, CI: askpolicy.CIGreen, ReviewFinished: true,
-		})
+		}, nil)
 		if ns.Kind == askpolicy.StepMerge && ev.Next.Kind != ActionMerge {
 			disagreements = append(disagreements, fmt.Sprintf("[known:ready-vs-writer-refuses] askpolicy.NextStep=%s vs evaluate.Next=%s (%s)",
 				ns.Kind, ev.Next.Kind, ev.Row.Why))

@@ -116,6 +116,28 @@ func EvalFactsFromEngine(f Facts, hiveLevel int, repoOverride *int) (EvalFacts, 
 		} else {
 			ep.Conflicting = TriNo
 		}
+		// The engine's fact corpus carries CI through lane reasons when no
+		// forge read filled PRFacts.Checks (the golden corpus is exactly
+		// that shape): classify the lane vocabulary with the package's own
+		// CI classifier so Evaluate sees red and pending, not unknown.
+		if ep.Checks == ChecksUnknown {
+			for _, lane := range pr.Lanes {
+				switch ClassifyCIReason(lane.Reason) {
+				case CIReasonRed:
+					ep.Checks = ChecksFailed
+				case CIReasonPending:
+					if ep.Checks != ChecksFailed {
+						ep.Checks = ChecksPending
+					}
+				}
+			}
+			// The human-route evidence gathers the head's check digest when
+			// the lane observations could not; it is the same CheckSummary
+			// a forge read would have filled in.
+			if pr.Pass != nil && pr.Pass.Route != nil && pr.Pass.Route.Checks.Known {
+				ep.Checks = checksFromEngine(pr.Pass.Route.Checks)
+			}
+		}
 		if pr.Review.DecisionRequested && !pr.Review.DecisionAnswered {
 			ef.DecisionRequested = true
 			ef.DecisionQuestion = pr.Review.Verdict
@@ -198,7 +220,7 @@ func EvalFactsFromEngine(f Facts, hiveLevel int, repoOverride *int) (EvalFacts, 
 
 func openerFromEngine(a AuthorFacts) Opener {
 	op := Opener{
-		Trusted: a.Role == stagelabels.RoleMaintainer || a.Role == stagelabels.RoleTrusted || a.Role == stagelabels.RoleOwner,
+		Trusted: a.Role == stagelabels.RoleTrusted,
 	}
 	if a.SelfAuthored || a.Kind == authorkind.Hive {
 		op.Class = OpenerHive
@@ -216,17 +238,19 @@ func openerFromEngine(a AuthorFacts) Opener {
 	return op
 }
 
+// checksFromEngine maps the engine's CheckSummary into the forge-neutral
+// ChecksState, mirroring checksName: an unreadable head is unknown, a red or
+// missing required check is never green, and pending means still owed.
 func checksFromEngine(c stagelabels.CheckSummary) ChecksState {
-	switch c {
-	case stagelabels.ChecksGreen:
-		return ChecksPassed
-	case stagelabels.ChecksPending:
-		return ChecksPending
-	case stagelabels.ChecksRed:
-		return ChecksFailed
-	default:
+	switch {
+	case !c.Known:
 		return ChecksUnknown
+	case len(c.Red) > 0:
+		return ChecksFailed
+	case len(c.Missing) > 0, c.Pending > 0:
+		return ChecksPending
 	}
+	return ChecksPassed
 }
 
 func reviewFromEngine(r stagelabels.VerdictState) TriState {

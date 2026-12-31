@@ -14,7 +14,7 @@ import (
 // Forgejo where a red PR of the hive's own is staged as 071-author-update
 // instead of 070-fixing.
 func TestForgePRStageCompareWithEvaluate(t *testing.T) {
-	bundle := hivedefault.Model()
+	bundle := hivedefault.Profile()
 	capHive := stageengine.Cap{Level: 6, Opener: stageengine.Opener{Class: stageengine.OpenerHive, Trusted: true}}
 	capPerson := stageengine.Cap{Level: 6, Opener: stageengine.Opener{Class: stageengine.OpenerPerson, Trusted: true}}
 
@@ -72,7 +72,7 @@ func TestForgePRStageCompareWithEvaluate(t *testing.T) {
 			eligible: false,
 			verdict:  "",
 			ciState:  "failure",
-			fixing:   stagelabels.AuthorUpdate, // Forgejo leaves AppAuthored empty
+			fixing:   stagelabels.NeedsAuthor, // Forgejo leaves AppAuthored empty
 			evalFacts: stageengine.EvalFacts{
 				Kind: stagelabels.PRItem,
 				Open: true,
@@ -91,7 +91,7 @@ func TestForgePRStageCompareWithEvaluate(t *testing.T) {
 			eligible: false,
 			verdict:  "",
 			ciState:  "failure",
-			fixing:   stagelabels.AuthorUpdate,
+			fixing:   stagelabels.NeedsAuthor,
 			evalFacts: stageengine.EvalFacts{
 				Kind: stagelabels.PRItem,
 				Open: true,
