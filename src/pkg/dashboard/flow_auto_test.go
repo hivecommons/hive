@@ -127,8 +127,8 @@ func TestFlowAutoBoundsClipAndRetry(t *testing.T) {
 	resp, status := flowAutoBoard(s, now)
 
 	// The plan moves strategist from 1h to 2h; a bound that leaves at least
-	// two hours between turns drops the step, and nothing is recorded.
-	g.FlowBalance.Bounds = config.FlowAutoBoundsConfig{CadenceMinS: 2 * 60 * 60}
+	// three hours between turns drops the step, and nothing is recorded.
+	g.FlowBalance.Bounds = config.FlowAutoBoundsConfig{CadenceMinS: 3 * 60 * 60}
 	s.flowControl(resp, status, nil, now)
 	if g.Modes["busy"].Cadences["strategist"] != "1h" {
 		t.Fatalf("cadence moved to %q outside the bounds", g.Modes["busy"].Cadences["strategist"])
@@ -137,8 +137,11 @@ func TestFlowAutoBoundsClipAndRetry(t *testing.T) {
 		t.Fatalf("change log = %+v, want nothing clipped away", entries)
 	}
 
-	// The owner widens the bounds: the same plan is tried again and applies.
-	g.FlowBalance.Bounds = config.FlowAutoBoundsConfig{CadenceMinS: 60 * 60}
+	// The owner widens the bounds to two hours: a step that lands exactly on
+	// the floor is taken — the least time between turns, as the ladder's own
+	// fastest rung is the default — and the same plan is tried again and
+	// applies.
+	g.FlowBalance.Bounds = config.FlowAutoBoundsConfig{CadenceMinS: 2 * 60 * 60}
 	s.flowControl(resp, status, nil, now)
 	if g.Modes["busy"].Cadences["strategist"] != "2h" {
 		t.Fatalf("cadence = %q, want 2h inside the bounds", g.Modes["busy"].Cadences["strategist"])

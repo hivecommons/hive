@@ -656,8 +656,11 @@ func flowCadences(cfg *config.Config, mode string, now time.Time) ([]autobalance
 
 // handleFlowBalanceSettingsPut stores what the Flow panel's controls set:
 // governor.flow_balance.enabled, governor.flow_balance.mode (the switch's
-// off/advise/auto, hivecommons/hive#28692 plan step 3),
-// governor.flow_balance.bounds (what Auto may change),
+// off/advise/auto, hivecommons/hive#28692 plan step 3), the Auto bounds
+// governor.flow_balance.bounds.producers[],
+// governor.flow_balance.bounds.cadence_min_s,
+// governor.flow_balance.bounds.cadence_max_s and
+// governor.flow_balance.bounds.wait_after_change_s (what Auto may change),
 // governor.flow_balance.average_since and
 // governor.flow_balance.targets.merges_per_hour_min,
 // governor.flow_balance.targets.merges_per_hour_max,
