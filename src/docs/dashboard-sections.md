@@ -295,7 +295,7 @@ Full entry: [Control panel](dashboard-sections/workflow-and-agents.md#agents).
 
 ## Hive News
 
-A daily newspaper about your projects: what was finished, what is being worked on, why it matters, every past day to read again, and one search box over every edition.
+A daily newspaper about your projects: what was finished, what is being worked on, why it matters, and every past day to read again.
 
 Full entry: [Hive News](dashboard-sections/overview-and-metrics.md#hive-news).
 
