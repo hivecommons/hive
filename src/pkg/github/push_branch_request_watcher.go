@@ -453,7 +453,7 @@ func (c *Client) ProcessPushBranchRequestsOnce(ctx context.Context) {
 }
 
 func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, nowFn func() time.Time) {
-	data, _, err := readUntrustedFile(path, requestMaxBytes)
+	data, fi, err := readUntrustedFile(path, requestMaxBytes)
 	if err != nil {
 		if errors.Is(err, errDropBoxFileRejected) {
 			_ = os.Rename(path, path+".rejected")
@@ -477,8 +477,10 @@ func (c *Client) handleOnePushBranchRequest(ctx context.Context, path string, no
 	}
 
 	// AUTHORIZE before pushing — the same forge-resistance + CanPush ACMM gate
-	// a direct push would need. A nil authorizer fails closed.
-	fileUID := statUID(data, path)
+	// a direct push would need. A nil authorizer fails closed. The UID is the
+	// owner of the inode the bytes were read from (fi above), not a re-stat of
+	// the path.
+	fileUID := fileOwnerUID(fi)
 	if c.pushBranchAuthz == nil {
 		c.denyPushBranchRequest(path, req, "no authorizer configured (fail closed)", nowFn)
 		return

@@ -265,6 +265,10 @@ func (s *Server) registerContributeRoutes() {
 	// The in-pod adjudication lane leaves out rows a farm adjudicator holds
 	// (clanker_adjudication_lane.go).
 	scheduler.SetReviewerLaneFarmClaimed(s.adjudicationFarmClaimed)
+	// The hive's own adjudicator's halves: recommendations through the
+	// review-request drop box, and the items that ask a person on its kick
+	// (clanker_adjudication_recommendation_inpod.go).
+	s.registerInPodAdjudicator()
 	// First put back any profile quarantined by mistake: an allowlisted login,
 	// or one with verified ownership or completed work (#24354). Then
 	// quarantine any bot/app/test contributor profiles that predate the

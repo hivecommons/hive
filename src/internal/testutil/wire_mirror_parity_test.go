@@ -90,7 +90,9 @@ var wireMirrorPairs = []wireMirrorPair{
 	// crux/api sidecar mirrors whose originals carry json tags. The
 	// tag-less originals (PauseCausation, ResumeHandle,
 	// StartFailureSnapshot, PauseTransition) are gated by Go field-name
-	// parity in crux/api/mirror_parity_test.go instead.
+	// parity in crux/api/mirror_parity_test.go instead. Both sides of
+	// these pairs live in the in-tree src/crux module; TestWireMirrorParity
+	// skips them on the v7 line, where that module is retired.
 	{"crux-kick-dispatch",
 		wireMirrorSide{"crux/kick.go", "KickDispatch"},
 		wireMirrorSide{"crux/api/runtime.go", "KickDispatch"}},
@@ -228,10 +230,35 @@ func checkWireMirror(diffs []string, allow map[string]bool) (violations, stale [
 	return violations, stale
 }
 
+// wireMirrorInCrux reports whether a mirror side is declared inside the
+// in-tree Crux module (any path under src/crux).
+func wireMirrorInCrux(s wireMirrorSide) bool {
+	return s.file == "crux" || strings.HasPrefix(s.file, "crux/")
+}
+
 func TestWireMirrorParity(t *testing.T) {
 	allow := readWireMirrorAllowlist(t, wireMirrorAllowlistFile)
+	// The crux/* sides in the registry name the in-tree Crux module,
+	// src/crux, which the v7 line retires in favour of the external
+	// module github.com/hivecommons/crux (#22792). Without it those pairs
+	// have no file to read on that line; their parity is enforced here on
+	// the v6 line and by the published module's own crux/api tests, so
+	// skip them and their allowlist entries instead of failing on the
+	// missing files. TestWireContractRatchet carries the same tolerance
+	// for the external-module line.
+	cruxDir := filepath.Join(wireContractRoot, "crux")
+	_, statErr := os.Stat(cruxDir)
+	skipCrux := os.IsNotExist(statErr)
+	if !skipCrux && statErr != nil {
+		t.Fatalf("stat %s: %v", cruxDir, statErr)
+	}
+	skipped := map[string]bool{}
 	var diffs []string
 	for _, p := range wireMirrorPairs {
+		if skipCrux && (wireMirrorInCrux(p.left) || wireMirrorInCrux(p.right)) {
+			skipped[p.name] = true
+			continue
+		}
 		sides := [2]map[string]bool{}
 		for i, s := range []wireMirrorSide{p.left, p.right} {
 			path := filepath.Join(wireContractRoot, filepath.FromSlash(s.file))
@@ -246,6 +273,18 @@ func TestWireMirrorParity(t *testing.T) {
 			sides[i] = fields
 		}
 		diffs = append(diffs, wireMirrorDiff(p.name, sides[0], sides[1])...)
+	}
+	if skipCrux {
+		t.Logf("no src/crux on this line; skipped %d crux-side pair(s) judged only on the v6 line", len(skipped))
+		// Allowlist entries are "<pair> <left-only|right-only> <json-name>"
+		// (readWireMirrorAllowlist pins the shape), so the pair is the
+		// first field. Entries for skipped pairs are data for the v6 line
+		// and must not read as stale here.
+		for e := range allow {
+			if pair := strings.Fields(e)[0]; skipped[pair] {
+				delete(allow, e)
+			}
+		}
 	}
 	violations, stale := checkWireMirror(diffs, allow)
 	if len(violations) > 0 {
