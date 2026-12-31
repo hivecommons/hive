@@ -7,7 +7,7 @@
 100755 65391cddef3ede22fcb3580d85fb3668027643a6 src/scripts/check-cli-model-lists.sh
 100755 624e538b4f050f6f901f80488965a9e53e46276e src/scripts/check-crux-drift.sh
 100755 f9b7d52378c730b7b21a822e6491cbe23c5ef49b src/scripts/check-dco-trailers.sh
-100755 3eebea25822a36657a236c72a826a9ab23836f92 src/scripts/check-docs-citations.py
+100755 41f06694380dddf76581c0d34a4615c8d85bb235 src/scripts/check-docs-citations.py
 100755 f58cbc4e74d247d7fe102fff5e6ff6693e2c6cf5 src/scripts/check-docs-links.py
 100755 65e8593d520e542c5989de06687de2dfdf79cf02 src/scripts/check-go-file-size-ratchet.sh
 100755 76328db8737fa5a8ab73e1f161fd83dde25543b6 src/scripts/check-no-image-attestations.sh

@@ -2856,8 +2856,7 @@ type reviewQueueSnapshotResultOrErr struct {
 
 // reviewQueueBuilds shares one reviewer-lane queue rebuild among the
 // worker-route callers of one server that ask while it runs. It lives here
-// rather than on Server so server.go, which the api-reference cites by line,
-// does not move.
+// rather than on Server, beside its only callers.
 var reviewQueueBuilds inflightGroup[reviewQueueSnapshotResultOrErr]
 
 // reviewQueueSnapshotBuilder replaces the builder sharedReviewQueueSnapshot

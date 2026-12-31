@@ -626,8 +626,7 @@ func safeReturnPath(to string) string {
 	}
 	// A string that starts with a single "/" has no scheme and no authority,
 	// so the prefix checks above are the whole same-origin argument; no URL
-	// parsing is needed (and none is done, to keep this file's route
-	// registrations — cited by line in api-reference.md — where they are).
+	// parsing is needed, and none is done.
 	return to
 }
 
