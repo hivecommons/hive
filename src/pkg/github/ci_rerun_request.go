@@ -71,6 +71,8 @@ type ciRerunRequestState struct {
 	noWay map[string]CIRerunNoWay
 	// asked is the requests made for each run attempt.
 	asked map[ciRerunAttempt]ciRerunAsk
+	// stalled remembers recovery attempts for confirmed reporting stalls.
+	stalled map[string]stalledRerun
 }
 
 // ciRerunAsk is the last request for one run attempt.
