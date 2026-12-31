@@ -134,5 +134,10 @@ func TestEnrichSignatureBaseRedSkipsMessageRewriteChecks(t *testing.T) {
 		if !reflect.DeepEqual(pr.BaseRedChecks, []string{"unit"}) {
 			t.Fatalf("PR %d: BaseRedChecks=%v, want [unit] only", pr.Number, pr.BaseRedChecks)
 		}
+		// No run on the base was read for it, so a tracker may not call the
+		// base branch red for the signature rule's mark (#29016).
+		if len(pr.BaseRedChecksRunRead) != 0 {
+			t.Fatalf("PR %d: BaseRedChecksRunRead=%v, want none", pr.Number, pr.BaseRedChecksRunRead)
+		}
 	}
 }

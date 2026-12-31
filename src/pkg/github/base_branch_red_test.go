@@ -114,6 +114,11 @@ func TestEnrichBaseBranchRed(t *testing.T) {
 	if want := []string{"docker (hive)", "overlayfs-exec-guard"}; !reflect.DeepEqual(prs[0].BaseRedChecks, want) || !prs[0].AllFailuresBaseRed() {
 		t.Fatalf("CSS-only PR red on the base's checks: BaseRedChecks=%v want %v", prs[0].BaseRedChecks, want)
 	}
+	// The tip rule read the base's runs, so a tracker may call the base red
+	// for these checks (hivecommons/hive#29016).
+	if !reflect.DeepEqual(prs[0].BaseRedChecksRunRead, want) {
+		t.Fatalf("BaseRedChecksRunRead=%v, want %v", prs[0].BaseRedChecksRunRead, want)
+	}
 	if len(prs[1].BaseRedChecks) != 0 {
 		t.Fatalf("Dockerfile PR must stay author-facing, got %v", prs[1].BaseRedChecks)
 	}

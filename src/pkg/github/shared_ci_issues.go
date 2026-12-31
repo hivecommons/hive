@@ -118,9 +118,15 @@ type SharedCICluster struct {
 	// signature's group plus the PRs with no signature — ascending. A
 	// red-main or base-red cluster lists every PR failing the check.
 	PRs []int
-	// BaseRed is set when Check is also red on the newest run of one of
-	// those PRs' base branch tip (PullRequest.BaseRedChecks).
+	// BaseRed is set when Check is also red on the base branch of one of
+	// those PRs (PullRequest.BaseRedChecks): by a run read on the base, or
+	// by the signature or derived rule without one.
 	BaseRed bool
+	// BaseRedRunRead is set when that base red was read from a run on the
+	// base branch (PullRequest.BaseRedChecksRunRead), not only inferred
+	// from the PRs' shared failure. The tracker body may call the base
+	// branch red only then (hivecommons/hive#29016).
+	BaseRedRunRead bool
 	// Main is the red-main fact when the breaker tripped on Check.
 	Main *redmain.Fact
 	// Excerpt are the distinct annotation lines the failing runs of the
@@ -159,6 +165,11 @@ func (b *sharedCIClusterBuilder) observe(pr PullRequest, check, sig string) {
 	for _, name := range pr.BaseRedChecks {
 		if strings.EqualFold(name, check) {
 			b.cl.BaseRed = true
+		}
+	}
+	for _, name := range pr.BaseRedChecksRunRead {
+		if strings.EqualFold(name, check) {
+			b.cl.BaseRedRunRead = true
 		}
 	}
 	for _, line := range strings.Split(pr.CIFailureExcerpt, "\n") {
@@ -263,8 +274,11 @@ func SharedCIClusters(prs []PullRequest, facts map[string]*redmain.Fact, repoKey
 			}
 			// A credit line sits in each PR's own commit messages: no
 			// change to the base or a workflow clears it, so it is never
-			// a shared failure (hivecommons/hive#29016).
-			if IsAICreditCheck(check) {
+			// a shared failure (hivecommons/hive#29016). The AI credit
+			// check fails only for that; the squash sign-off check fails
+			// for other reasons too, so only the PRs whose own commits
+			// carry the line are skipped.
+			if IsAICreditCheck(check) || pr.FailsOnAICreditLine(check) {
 				continue
 			}
 			k := (SharedCICluster{Repo: repo, Check: check}).key()
@@ -351,7 +365,7 @@ func RenderSharedCIIssueBody(cl SharedCICluster) string {
 			fmt.Fprintf(&b, " (%s failing it now)", sharedCIIssuePRCount(n))
 		}
 		b.WriteString(". The hive opened this issue so the failure is looked at once, here, instead of once per pull request.\n\n")
-	case cl.BaseRed:
+	case cl.BaseRed && cl.BaseRedRunRead:
 		fmt.Fprintf(&b, "**Summary:** The `%s` check is red on the base branch, so pull requests opened against it are "+
 			"red too (%s failing it now). The hive opened this issue so the failure is looked at once, here, instead of "+
 			"once per pull request.\n\n", cl.Check, sharedCIIssuePRCount(len(cl.PRs)))
@@ -381,8 +395,11 @@ func RenderSharedCIIssueBody(cl SharedCICluster) string {
 			fmt.Fprintf(&b, " (failing run: %s)", cl.Main.RunURL)
 		}
 		b.WriteString("\n")
-	case cl.BaseRed:
+	case cl.BaseRed && cl.BaseRedRunRead:
 		b.WriteString("- Default branch: the newest run of this check on the pull requests' base branch is red too.\n")
+	case cl.BaseRed:
+		b.WriteString("- Default branch: no run of this check was read on the base branch, so none says it is red there; " +
+			"the pull requests' shared base commit is the evidence.\n")
 	default:
 		b.WriteString("- Default branch: the newest run of this check on the base branch is not red. Either these pull " +
 			"requests are behind their base, or something outside the branch changed since that run (a moved action " +

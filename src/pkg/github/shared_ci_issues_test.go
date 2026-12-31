@@ -750,3 +750,74 @@ func TestSharedCIClustersSkipsTheAICreditCheck(t *testing.T) {
 		t.Fatalf("clusters = %+v, want only unit", got)
 	}
 }
+
+// A squash sign-off check failing on a credit line in each PR's own commit
+// messages is no shared CI failure either, while the same check failing for
+// another reason still is (#29016): the tracker that would hold such PRs for
+// a repair that cannot come never opens.
+func TestSharedCIClustersSkipsCreditLineFailuresOfTheSquashSignoffCheck(t *testing.T) {
+	var prs []PullRequest
+	for n := 11; n <= 16; n++ {
+		pr := zizmorPR(n, false)
+		pr.FailingChecks = []string{SquashSignoffCheck, "unit"}
+		prs = append(prs, pr)
+	}
+	// 11-13 fail the check on a credit line in their own commit messages;
+	// 14-16 fail it for a reason a repair on the base could clear.
+	for _, n := range []int{11, 12, 13} {
+		prs[n-11].AICreditLineChecks = []string{SquashSignoffCheck}
+	}
+	got := SharedCIClusters(prs, nil, nil, 3)
+	if len(got) != 2 {
+		t.Fatalf("clusters = %+v, want the squash sign-off check and unit", got)
+	}
+	for _, cl := range got {
+		if cl.Check == SquashSignoffCheck && !slices.Equal(cl.PRs, []int{14, 15, 16}) {
+			t.Fatalf("squash sign-off cluster = %+v, want only the PRs without a credit line", cl)
+		}
+	}
+}
+
+// A tracker may call the base branch red only when a run on it was read: the
+// signature rule marks a check base red with no base read at all, and the
+// tracker body must not claim a red run for it (#29016).
+func TestRenderSharedCIIssueBodyNamesTheBaseRunOnlyWhenRead(t *testing.T) {
+	sig := SharedCICluster{Repo: "acme/widget", Check: "zizmor", PRs: []int{594, 637}, BaseRed: true}
+	if body := RenderSharedCIIssueBody(sig); strings.Contains(body, "red on the base branch") || strings.Contains(body, "is red too") {
+		t.Fatalf("body claims a red base run that was not read:\n%s", body)
+	} else if !strings.Contains(body, "no run of this check was read on the base branch") {
+		t.Fatalf("body does not say no base run was read:\n%s", body)
+	}
+	read := sig
+	read.BaseRedRunRead = true
+	if body := RenderSharedCIIssueBody(read); !strings.Contains(body, "red on the base branch") || !strings.Contains(body, "is red too") {
+		t.Fatalf("body must name the red base run it read:\n%s", body)
+	}
+	if span, bad := bodyPlaceholder(body); bad {
+		t.Fatalf("body trips the issue template guard on %q", span)
+	}
+}
+
+// The PR whose failing check is a credit line in its own commit messages
+// stays with whoever may rewrite them: an open tracker that lists it and
+// covers the check does not hold it (#29016).
+func TestSharedCIOwnedTrackerForPRKeepsACreditLineFailureWithItsAuthor(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	c.sharedCITrackersMu.Lock()
+	c.sharedCITrackers = []sharedCIOwnedTracker{{repo: "acme/widget", check: strings.ToLower(SquashSignoffCheck), issue: 77, prs: map[int]bool{594: true}}}
+	c.sharedCITrackersMu.Unlock()
+
+	credit := zizmorPR(594, false)
+	credit.FailingChecks = []string{SquashSignoffCheck}
+	credit.AICreditLineChecks = []string{SquashSignoffCheck}
+	if got := c.sharedCIOwnedTrackerForPR(&credit); got != 0 {
+		t.Fatalf("a credit line failure is held on tracker #%d, want none", got)
+	}
+	other := zizmorPR(594, false)
+	other.FailingChecks = []string{SquashSignoffCheck}
+	if got := c.sharedCIOwnedTrackerForPR(&other); got != 77 {
+		t.Fatalf("the same check failing for a shared reason must stay held on #%d, got #%d", 77, got)
+	}
+}
