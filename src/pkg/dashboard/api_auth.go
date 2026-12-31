@@ -18,6 +18,12 @@ import (
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
+// secureCompare answers whether two strings are equal without leaking where
+// they differ; every token and proof check in the package goes through it.
+func secureCompare(a, b string) bool {
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
 func (s *Server) handleGHAuth(w http.ResponseWriter, r *http.Request) {
 	cfg := s.deps.Config.GitHub
 	authType := "token"

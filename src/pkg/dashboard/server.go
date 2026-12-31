@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"compress/gzip"
 	"context"
-	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -53,10 +52,6 @@ import (
 
 //go:embed static
 var staticFS embed.FS
-
-func secureCompare(a, b string) bool {
-	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
-}
 
 func dashboardTimeZoneName() string {
 	name := time.Now().Location().String()
@@ -682,6 +677,9 @@ type Server struct {
 	// meetingsActions is the queue of drafts people asked the meeting
 	// persona for (hivecommons/hive#18406); nil while meetings are off.
 	meetingsActions atomic.Pointer[meetingsActionsHolder]
+	// hiveNewsModel resolves the model Hive News words its stories with
+	// (SetHiveNewsModel, hivecommons/hive#28898); nil keeps the plain words.
+	hiveNewsModel atomic.Pointer[HiveNewsModel]
 	// meetingsGaps is the persona's unanswered-question store behind the
 	// Meetings panel (meetings.persona.gaps); nil while it is off.
 	meetingsGaps atomic.Pointer[meetingsGapsHolder]

@@ -290,7 +290,7 @@ and the last upgrade is longer ago than the minimum interval). See
 | `POST` | `/api/hives/{id}/heartbeat` | Dashboard auth/session | Hives Heartbeat | `pkg/dashboard/api_contribute.go:509` |
 | `DELETE` | `/api/hives/{id}` | Owner only | Hives Delete | `pkg/dashboard/api_contribute.go:510` |
 | `POST` | `/api/hives/onboard` | Dashboard auth/session | Hives Onboard | `pkg/dashboard/api_contribute.go:511` |
-| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2536` |
+| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2534` |
 
 ### Activity observation provenance
 
