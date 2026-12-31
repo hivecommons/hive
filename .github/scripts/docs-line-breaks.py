@@ -26,10 +26,15 @@ import sys
 import tempfile
 
 # The pages that pull requests conflicted on most (hivecommons/hive#28177).
+COPY_INVENTORY = "src/docs/dashboard-copy-inventory.md"
 PAGES = (
-    "src/docs/dashboard-copy-inventory.md",
+    COPY_INVENTORY,
     "src/docs/dashboard-sections/activity-monitor.md",
 )
+# These two tables compare word counts. Copy belongs in component sections.
+COPY_SUMMARY_SECTIONS = ("## The reference case:", "## Totals")
+COPY_LABEL = re.compile(r"(?<!\*)\*{1,2}(?![\s*])[^*\n]+?(?<!\s)\*{1,2}(?!\*)")
+COPY_FIELD = re.compile(r"^- \*\*[^*]+\*\* — ")
 
 # A prose line longer than this is broken by --fix and --merge.
 BREAK_ABOVE = 200
@@ -96,9 +101,25 @@ def break_text(text, above=BREAK_ABOVE):
 
 
 def problems(path, text):
+    summary = component = False
     for number, line, prose in prose_lines(text):
         if not prose:
             continue
+        if path == COPY_INVENTORY:
+            if line.startswith("## "):
+                summary = line.startswith(COPY_SUMMARY_SECTIONS)
+                component = False
+            elif line.startswith("### "):
+                component = True
+                continue
+            if line.lstrip().startswith("|") and not summary:
+                yield f"{path}:{number}: use a component heading and put each copy label on its own line"
+                continue
+            if component:
+                body = COPY_FIELD.sub("", line)
+                body = SPANS.sub("", body)
+                if len(COPY_LABEL.findall(body)) > 1:
+                    yield f"{path}:{number}: put each emphasized copy label on its own line"
         if line.lstrip().startswith("|"):
             if len(line) > TABLE_ROW_MAX:
                 yield f"{path}:{number}: table row of {len(line)} characters (at most {TABLE_ROW_MAX}); move the long cell to a list below the table"
