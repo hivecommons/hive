@@ -255,8 +255,8 @@ func (s *Server) simpleTakeOver(ctx context.Context, it StageTrackerItem, rec cl
 				store.NoteAdoptDiffFence(key, prstage.ContributorLaneReasonWorkflowPath)
 			}
 		}
-		to := ""
-		step := how
+		var to string
+		var step simpleTakeover
 		if it.FromFork {
 			step, to = s.forkStepFor(it, now)
 		} else {
