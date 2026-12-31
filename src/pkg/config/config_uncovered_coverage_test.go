@@ -1262,3 +1262,309 @@ func TestWatcher_ReloadHandlesLoadFailure(t *testing.T) {
 		t.Error("onChange should not be invoked when the config file cannot be loaded")
 	}
 }
+
+// ---------------------------------------------------------------------------
+// ShouldHoldAgentPR / IsOutreachAgent (agent_pr_hold.go)
+//
+// ShouldHoldAgentPR landed with #29196 exercised only from cmd/hive and the
+// workflow conformance scenarios, so pkg/config's own in-package coverage
+// never saw it and the package slid under its 90% floor (#29253). These
+// cases pin every reason the decider can hold a PR.
+// ---------------------------------------------------------------------------
+
+func TestShouldHoldAgentPR(t *testing.T) {
+	tests := []struct {
+		name       string
+		agentName  string
+		repo       string
+		level      int
+		ownsRepo   func(agent, repo string) bool
+		alwaysHold func(agent string) bool
+		want       bool
+	}{
+		{
+			name:       "red-team alwaysHold holds even at L6",
+			agentName:  "redteam",
+			repo:       "hivecommons/hive",
+			level:      6,
+			ownsRepo:   nil,
+			alwaysHold: func(string) bool { return true },
+			want:       true,
+		},
+		{
+			name:       "alwaysHold is consulted with the agent name",
+			agentName:  "redteam",
+			repo:       "org/repo",
+			level:      1,
+			ownsRepo:   nil,
+			alwaysHold: func(a string) bool { return a == "redteam" },
+			want:       true,
+		},
+		{
+			name:       "alwaysHold false falls through to the level gate",
+			agentName:  "scanner",
+			repo:       "org/repo",
+			level:      4,
+			ownsRepo:   nil,
+			alwaysHold: func(string) bool { return false },
+			want:       true,
+		},
+		{
+			name:      "outreach into another repo holds at L6",
+			agentName: "outreach",
+			repo:      "other/project",
+			level:     6,
+			ownsRepo:  func(agent, repo string) bool { return false },
+			want:      true,
+		},
+		{
+			name:      "outreach with nil ownsRepo fails closed to cross-repo",
+			agentName: "Outreach",
+			repo:      "other/project",
+			level:     6,
+			ownsRepo:  nil,
+			want:      true,
+		},
+		{
+			name:      "outreach into its own repo at L6 needs no hold",
+			agentName: "outreach",
+			repo:      "hivecommons/hive",
+			level:     6,
+			ownsRepo:  func(agent, repo string) bool { return true },
+			want:      false,
+		},
+		{
+			name:      "outreach into its own repo still holds at L4",
+			agentName: "outreach",
+			repo:      "hivecommons/hive",
+			level:     4,
+			ownsRepo:  func(agent, repo string) bool { return true },
+			want:      true,
+		},
+		{
+			name:      "ordinary agent at L2 opens no hold",
+			agentName: "scanner",
+			repo:      "org/repo",
+			level:     2,
+			want:      false,
+		},
+		{
+			name:      "ordinary agent at L3 holds",
+			agentName: "scanner",
+			repo:      "org/repo",
+			level:     3,
+			want:      true,
+		},
+		{
+			name:      "ordinary agent at L5 holds",
+			agentName: "scanner",
+			repo:      "org/repo",
+			level:     5,
+			want:      true,
+		},
+		{
+			name:      "ordinary agent at L6 auto-merges",
+			agentName: "scanner",
+			repo:      "org/repo",
+			level:     6,
+			want:      false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ShouldHoldAgentPR(tt.agentName, tt.repo, tt.level, tt.ownsRepo, tt.alwaysHold); got != tt.want {
+				t.Errorf("ShouldHoldAgentPR(%q, %q, %d) = %v, want %v", tt.agentName, tt.repo, tt.level, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestIsOutreachAgent(t *testing.T) {
+	tests := []struct {
+		name  string
+		agent string
+		want  bool
+	}{
+		{"exact name", "outreach", true},
+		{"case-insensitive with padding", "  Outreach ", true},
+		{"another lane", "scanner", false},
+		{"empty name", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := IsOutreachAgent(tt.agent); got != tt.want {
+				t.Errorf("IsOutreachAgent(%q) = %v, want %v", tt.agent, got, tt.want)
+			}
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// SelfExperimentSchedulerConfig.Active / .Interval (self_experiments.go)
+// ---------------------------------------------------------------------------
+
+func TestSelfExperimentSchedulerConfig_Active(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  SelfExperimentSchedulerConfig
+		want bool
+	}{
+		{"default off", SelfExperimentSchedulerConfig{}, false},
+		{"enabled but not the background mode", SelfExperimentSchedulerConfig{Enabled: true, Mode: "foreground"}, false},
+		{"enabled background mode", SelfExperimentSchedulerConfig{Enabled: true, Mode: SelfExperimentSchedulerModeBackground}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.cfg.Active(); got != tt.want {
+				t.Errorf("Active() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSelfExperimentSchedulerConfig_Interval(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  SelfExperimentSchedulerConfig
+		want time.Duration
+	}{
+		{"unset means the default", SelfExperimentSchedulerConfig{}, DefaultSelfExperimentSchedulerInterval},
+		{"negative means the default", SelfExperimentSchedulerConfig{IntervalS: -1}, DefaultSelfExperimentSchedulerInterval},
+		{"positive seconds are honoured", SelfExperimentSchedulerConfig{IntervalS: 30}, 30 * time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.cfg.Interval(); got != tt.want {
+				t.Errorf("Interval() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Config.StageTrackerFlowWindow / .StageTrackerFlowSustainedHours
+// (stage_tracker_flow.go)
+// ---------------------------------------------------------------------------
+
+func TestStageTrackerFlowWindow(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  *Config
+		want time.Duration
+	}{
+		{"nil config means the default hour", nil, time.Hour},
+		{"unset means the default hour", &Config{}, time.Hour},
+		{"configured minutes are honoured", &Config{Dashboard: DashboardConfig{StageTracker: DashboardStageTrackerConfig{FlowWindowM: 30}}}, 30 * time.Minute},
+		{"capped at 24 hours", &Config{Dashboard: DashboardConfig{StageTracker: DashboardStageTrackerConfig{FlowWindowM: 60 * 24 * 7}}}, 24 * time.Hour},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.cfg.StageTrackerFlowWindow(); got != tt.want {
+				t.Errorf("StageTrackerFlowWindow() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestStageTrackerFlowSustainedHours(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  *Config
+		want int
+	}{
+		{"nil config means the default 3", nil, 3},
+		{"unset means the default 3", &Config{}, 3},
+		{"configured hours are honoured", &Config{Dashboard: DashboardConfig{StageTracker: DashboardStageTrackerConfig{FlowSustainedH: 5}}}, 5},
+		{"capped at 24", &Config{Dashboard: DashboardConfig{StageTracker: DashboardStageTrackerConfig{FlowSustainedH: 100}}}, 24},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.cfg.StageTrackerFlowSustainedHours(); got != tt.want {
+				t.Errorf("StageTrackerFlowSustainedHours() = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// KnowledgeCodeMaps.IsEnabled (knowledge_codemaps.go)
+// ---------------------------------------------------------------------------
+
+func TestKnowledgeCodeMaps_IsEnabled(t *testing.T) {
+	trueVal, falseVal := true, false
+	tests := []struct {
+		name string
+		cfg  KnowledgeCodeMaps
+		want bool
+	}{
+		{"absent means opt-in off", KnowledgeCodeMaps{}, false},
+		{"explicit true", KnowledgeCodeMaps{Enabled: &trueVal}, true},
+		{"explicit false", KnowledgeCodeMaps{Enabled: &falseVal}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.cfg.IsEnabled(); got != tt.want {
+				t.Errorf("IsEnabled() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// MarkDashboardSave / DashboardSaveSeq (dashboard_save_seq.go)
+// ---------------------------------------------------------------------------
+
+func TestMarkDashboardSave(t *testing.T) {
+	before := DashboardSaveSeq()
+	MarkDashboardSave()
+	MarkDashboardSave()
+	if after := DashboardSaveSeq(); after < before+2 {
+		t.Errorf("two MarkDashboardSave calls moved the seq from %d to %d, want at least %d", before, after, before+2)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// IntegrationExecutionScope.ProviderProfileDigest
+// (integration_execution_profile.go)
+// ---------------------------------------------------------------------------
+
+func TestIntegrationExecutionScope_ProviderProfileDigest(t *testing.T) {
+	base := IntegrationExecutionScope{
+		Repo:                    "hivecommons/hive",
+		RepositoryID:            1,
+		RequestActorID:          2,
+		CandidateActorID:        3,
+		ProducerAppID:           4,
+		PromotionAppID:          5,
+		PromotionInstallationID: 6,
+		MaterializerID:          7,
+		CandidateWorkflowID:     8,
+		DefaultBranch:           "v6",
+		Policy:                  "default",
+		WorkflowTree:            "abc123",
+		RequiredJobs:            []string{"test", "coverage"},
+		ExecutorID:              "executor-1",
+		QualificationID:         "qual-1",
+	}
+
+	if first, second := base.ProviderProfileDigest(), base.ProviderProfileDigest(); first != second {
+		t.Errorf("ProviderProfileDigest is not deterministic: %q then %q", first, second)
+	}
+
+	// A producer-identity field changes the digest.
+	changedProducer := base
+	changedProducer.ProducerAppID++
+	if changedProducer.ProviderProfileDigest() == base.ProviderProfileDigest() {
+		t.Error("changing ProducerAppID must change ProviderProfileDigest")
+	}
+
+	// Destination and enrollment fields are not producer identity: the same
+	// producer profile in another destination digests identically.
+	otherDestination := base
+	otherDestination.Repo = "other/org"
+	otherDestination.ExecutorID = "executor-2"
+	otherDestination.QualificationID = "qual-2"
+	if otherDestination.ProviderProfileDigest() != base.ProviderProfileDigest() {
+		t.Error("destination and enrollment fields must not change ProviderProfileDigest")
+	}
+}
