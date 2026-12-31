@@ -161,7 +161,9 @@ func TestSharedCIClustersKeepsABaseRedCheckBelowTheThreshold(t *testing.T) {
 		t.Fatalf("PRs = %v, want only #642", got[0].PRs)
 	}
 	body := RenderSharedCIIssueBody(got[0])
-	for _, want := range []string{"`zizmor` check is red on the base branch", "1 open pull request", "#642", "base branch is red too"} {
+	// The signature rule marked the check base red without reading a run
+	// there, so the body names the shared base commit, not a red run.
+	for _, want := range []string{"`zizmor` check is failing on 1 open pull request", "#642", "no run of this check was read on the base branch"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("body lacks %q:\n%s", want, body)
 		}
@@ -469,8 +471,8 @@ func TestSweepSharedCIIssuesFilesOneTrackerForASingleBaseRedPR(t *testing.T) {
 		t.Fatalf("title = %v", title)
 	}
 	body, _ := s.created[0]["body"].(string)
-	if !strings.Contains(body, "#594") || !strings.Contains(body, "red on the base branch") {
-		t.Fatalf("body must list the pull request and say the base is red:\n%s", body)
+	if !strings.Contains(body, "#594") || !strings.Contains(body, "no run of this check was read on the base branch") {
+		t.Fatalf("body must list the pull request and say no base run was read:\n%s", body)
 	}
 	if len(events) != 1 || events[0].Action != "filed" || events[0].Issue != 77 || !sharedCIIssueEventLists(events[0], 594) {
 		t.Fatalf("events = %+v", events)
