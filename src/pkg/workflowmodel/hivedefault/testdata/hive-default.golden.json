@@ -3,7 +3,112 @@
     "apiVersion": "workflow.hivecommons.dev/v1alpha1",
     "kind": "WorkflowModel",
     "metadata": {
-      "name": "hive-default"
+      "name": "hive-default",
+      "lineage": {
+        "forge": {
+          "kind": "github",
+          "host": "github.com"
+        },
+        "repository": "hivecommons/hive",
+        "derivedFrom": [
+          {
+            "kind": "engine-table",
+            "path": "src/pkg/stagelabels/stagelabels.go"
+          },
+          {
+            "kind": "engine-table",
+            "path": "src/pkg/stageengine/transition.go"
+          }
+        ],
+        "made": {
+          "how": "generated",
+          "tool": "hivedefault",
+          "version": "1"
+        },
+        "assumptions": [
+          {
+            "id": "app-identity",
+            "fact": "acts as an installed app",
+            "text": "that the hive acts as an installed app with its own login",
+            "nativeOn": [
+              "github"
+            ],
+            "elsewhere": "name a bot account or a token user in the config"
+          },
+          {
+            "id": "queue-merge",
+            "fact": "merges through a queue",
+            "text": "that a queue bot reading two labels, or the forge's own merge queue, does the merge",
+            "nativeOn": [
+              "github"
+            ],
+            "elsewhere": "let the hive merge through the forge's API, or use the forge's own queue"
+          },
+          {
+            "id": "required-checks",
+            "fact": "says which checks are required",
+            "text": "that the forge says which checks must pass",
+            "nativeOn": [
+              "github"
+            ],
+            "elsewhere": "list the required checks in the workflow"
+          },
+          {
+            "id": "check-runs",
+            "fact": "checks have runs, jobs and logs",
+            "text": "that checks have runs, jobs and logs, and that a run can wait for approval",
+            "nativeOn": [
+              "github"
+            ],
+            "elsewhere": "read commit statuses only; the cases where a run waits for approval never occur"
+          },
+          {
+            "id": "merge-block-reason",
+            "fact": "says why a change request cannot merge",
+            "text": "that the forge says why a change request cannot merge: behind, blocked or in conflict",
+            "nativeOn": [
+              "github"
+            ],
+            "elsewhere": "read only yes, no or unknown; unknown is never ready"
+          },
+          {
+            "id": "role-from-write-access",
+            "fact": "role follows write access",
+            "text": "that a person's role follows from write access to the repository",
+            "nativeOn": [
+              "github"
+            ],
+            "elsewhere": "use the adapter's access level, or list the people in the workflow"
+          },
+          {
+            "id": "approval-names-commit",
+            "fact": "approvals name their commit",
+            "text": "that an approval names the commit it was given on",
+            "nativeOn": [
+              "github"
+            ],
+            "elsewhere": "ask for the approval again after a new commit, or say in the workflow that an older one is accepted"
+          },
+          {
+            "id": "code-owners-file",
+            "fact": "code owners come from a file",
+            "text": "that code owners come from a file",
+            "nativeOn": [
+              "github"
+            ],
+            "elsewhere": "name the role in the workflow"
+          },
+          {
+            "id": "ci-paths",
+            "fact": "CI definitions live under known paths",
+            "text": "that CI definitions live under known paths, and that changing them needs a person",
+            "nativeOn": [
+              "github"
+            ],
+            "elsewhere": "list the paths in the workflow"
+          }
+        ]
+      }
     },
     "spec": {
       "meta": {

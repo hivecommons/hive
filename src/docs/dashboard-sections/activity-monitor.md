@@ -37,6 +37,7 @@ click Merge on GitHub"), the manual-merge word reads `Awaiting human merge · fe
 `060 Reviewed`, `080 Awaiting merge admission` and `100 Merge queue` all light *Merge gate* as "Ready for auto merge" (the chevron tooltip says "not yet admitted — <reason>" for 060/080 and "admitted, merging" for 100);
 `095 Pre-merge soak` lights the same column as "Soaking" (hive's move;
 tooltip "admitted, soaking — Xm left", headline "Pre-merge soak — Xm left" counted down in the page from the payload's `soak.until` / `merge_gate.soak_until` and re-derived on the 15 s cue tick while the poll answers 304, aged from the lane's last sweep), so an admitted PR inside its soak window is no longer drawn as merging;
+the lane's soak clock is kept on the record also when a person's approval answered the review, whose stage reason (`reviewer-verdict:requires_human:human-approved@login`) then stands in place of `contributor-lane:soaking` ([#28611](https://github.com/hivecommons/hive/issues/28611));
 the chevron's own tooltip names the exact stage.
 Covering pull requests nest under their issue.
 An issue with no PR yet draws the whole strip like any other row, lit at Open, Actionable or Claimed with the steps ahead faint.
@@ -393,7 +394,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   | --- | --- | --- |
   | 1 | *Merging*, *Merged* | It is happening or done; nothing else matters |
   | 2 | *Merge queue · testing in batch* | Its checks run now, together with the others |
-  | 3 | *Soaking · 4m left* | A wait with a known end, which being first in the train does not shorten. Once the soak is over the next line applies |
+  | 3 | *Soaking · 4m left* | A wait with a known end, which being first in the train does not shorten. A soak whose time left the hive does not know reads *Soaking* alone; only once the soak clock is known to be over (`merge_gate.soak_over`) does the next line apply ([#28611](https://github.com/hivecommons/hive/issues/28611)) |
   | 4 | *Merge queue · 2nd* | The place in a train of two or more, in the header's order. A row that also waits for a refresh slot shows its place, since the place says when its turn comes |
   | 5 | *Merge queue · waiting its turn* | No place in a train, and every refresh slot of the base is in use |
 
@@ -495,6 +496,12 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   | An issue marked likely done, its one verification spent | *A merged pull request may have finished this — close it, or say what is left.* |
   | An issue the hive verified done but could not close (`hive/verify-close`, `hive/already-done`, `hive/covered-by-pr`) | *The hive verified this is done but could not close it — close it?* |
   | Anything else | the row's own question, or *Nothing says what this needs. It was parked as …* with the reason's name. A row with neither does not ask: it reads stuck |
+
+  The whole *Why you:* line is drawn in the skin's warning yellow (`--status-warn`) so it stands out under the title, in dark mode, light mode and every skin; a link in it takes the same colour and keeps an underline.
+  The other lines drawn under a title (what an open issue waits for, a wait for somebody else, a *Waiting for you* outcome, requested changes, the facts line under *Why you:*) keep the plain text colour ([#28611](https://github.com/hivecommons/hive/issues/28611)).
+  A GitHub Approve review answers the review's question as a recorded `/hive decision approve` does: when the newest trusted review on the head approves it, was given after the verdict that asked, comes from the person the stage pass accepted as the head's approver, and no change request stands beside it, the row stops asking for that question — the security perspective's included — and the ownership pass no longer counts it as your turn; it waits for the hive with *@login approved this head on GitHub, which answers Hive's review; …*.
+  That wait says the hive merges the pull request, so where no Hive lane merges it (a hand-merge verdict, an author no merge lane admits) the hand-merge decision still asks instead ([#28620](https://github.com/hivecommons/hive/pull/28620)).
+  A new push, a later verdict that asks a person again, a standing sentinel flag and a breaking change still ask ([#28611](https://github.com/hivecommons/hive/issues/28611)).
 
   A head that cannot merge (it conflicts, a check is red, or its review asked for changes) never offers **Approve and merge**;
   when it asks at all it reads *PR in progress · stuck: needs you*.
@@ -821,6 +828,8 @@ Different filters combine with AND, and every number on a chip is the rows it wo
 - Label chips, described below, alphabetical and case-insensitive.
   Chips within one family OR;
   families AND.
+  The **blocked** chip reads the row, not the raw GitHub label: it lists the rows that say *blocked*.
+  An issue that keeps the label while its row shows *Claimed*, *CI* or *On hold* is not among them.
   The former 🙋 **Needs human** chip is retired;
   a stored filter or an old `am.needsHuman=1` link migrates to **Your turn**.
 
@@ -1071,7 +1080,7 @@ Besides the stages and pills above, the server (not a label anyone applies) mark
 | `source` | Row | Example reason |
 |---|---|---|
 | `blocked-on-owner` | A `blocked` issue whose blocker is a person's action (`<!-- hive:blocked-on kind=owner-action reason="..." -->`, posted by the contributor relay when a blocked verdict names no PR or issue); the blocked sweep keeps the label — unless the reason names one of the hive's own automatic steps (a re-run, an update from base, opening the PR for a pushed branch, a re-offer), which the sweep takes itself and lifts the block with a note ([#27719](https://github.com/hivecommons/hive/issues/27719)) | needs an owner action: grant the hub app contents:write on another repository |
-| `ci-reporting-stalled` | A PR GitHub still shows with a blocking check unfinished after its Actions job finished, confirmed past the propagation grace on the row's head (the your-turn decision `ci_reporting_stalled`). The row keeps its CI-pending stage and shows the whole reason, rerun command included; the hive re-runs nothing. A new head or a verdict without the stall clears it | GitHub still shows check 'Runtime contract' running though its job finished (run 45586913599, attempt 1). Look at the run (link), then re-run that job: gh run rerun 45586913599 --job 139110732147 -R owner/repo. |
+| `ci-reporting-stalled` | A PR GitHub still shows with a blocking check unfinished after its Actions job finished, confirmed past the propagation grace on the row's head (the your-turn decision `ci_reporting_stalled`). The row keeps its CI-pending stage and shows the whole reason, rerun command included. On the hive's own (App-authored) PRs the hive asks for one re-run of that job itself and the PR is not in Your turn while that is pending — a person sees it only when the re-run cannot be made or did not help, or while CI pressure parks the repo ([#29015](https://github.com/hivecommons/hive/issues/29015)); on everybody else's PR the hive re-runs nothing. A new head or a verdict without the stall clears it | GitHub still shows check 'Runtime contract' running though its job finished (run 45586913599, attempt 1). Look at the run (link), then re-run that job: gh run rerun 45586913599 --job 139110732147 -R owner/repo. |
 | `hive-fix-stalled` | A hive-authored PR stalled at 070 that nothing in the hive is moving (the your-turn decision `hive_pr_fix_stalled`). The row keeps 070; its next move is a person's instead of "the hive re-kicks it on its next cycle", and it is in Your turn. It clears on the first refresh after the stalled label goes (a new head, a comment, a review or a person's answer), CI starts, a fix is dispatched, a lane claims it or an agent picks it up; a new head drops it from the row at once. A stalled 070 hive PR whose red is deferred to an open `[shared-ci]` incident or to external CI is left out: it is not in Your turn, its finisher is elsewhere, and its next move is nobody's with the reason "Red because of shared-CI incident #N; it moves on once the incident closes" until the incident closes, or, for external CI, "Red on checks an agent traced to an upstream repository; it waits on the upstream fix, and a re-run of the check or a new head clears the deferral" until a push, a newly failing check or a re-run clears it (past the stale period such a PR keeps the stale safety net instead) | Stalled at 070 fixing, and nothing in the hive is moving it: request changes or reply `/hive decision <instruction>` to send it to its author agent, or fix, merge or close it yourself |
 | `decision-pending` | A decision was requested and not answered (045 / 085, `needs-decision`, the `decision-needed` gate label) | the decision's own question |
 | `level-gate` | A PR held for a maintainer by the ACMM level gate (the `ready-for-review` gate label) | held for a maintainer by the level gate; review it, then remove the label |
@@ -1303,6 +1312,7 @@ CI running (*n/m*);
 the review re-run on the new head;
 the merge queue.
 A required check that has been queued or in progress longer than `HIVE_TRACKER_CHECK_STUCK_AFTER` (default two hours — well past the slowest pipeline) is **stuck**, not running: the CI track reads *CI 67/69 · 'PR Type', 'PR Issue' stuck* (*13 running · 2 stuck (…)* while other checks still move), its hover says nothing finishes a stuck check on its own, and when every pending check is stuck the track stops pulsing.
+A check of a confirmed CI reporting stall — its Actions job finished while the check still reads unfinished — is stuck at once, however long it has read pending: the hover names the check and says who re-runs its job, the hive on its own pull requests and a person on everybody else's ([#29015](https://github.com/hivecommons/hive/issues/29015)).
 A check that finished as **skipped** or **neutral** (a deploy job whose own `if:` leaves it out on pull requests) is finished, not pending: the merge gate does not block on it, so it counts toward the passed tally (*CI 2/2 passed*) and is never called stuck;
 its hover names it as skipped.
 A verb clicked from a stale view — the row re-rendered between the paint and the click — answers *nothing to act on — #N is waiting on required checks stuck: PR Type, PR Issue* and the tracker re-reads the server at once so the row drops the verb.
@@ -2481,7 +2491,7 @@ Stages 080, 095 and 100 share the **Merge queue** column (the column was *Merge 
 ids, classes and JSON keys — `merge_gate`, `trackerColumnMergeGate` — keep the old name) (060 *reviewed* is pre-admission — it can still regress to 070 — so it lights **CI / Review** with the word *Review passed*), but they do not mean the same thing.
 Use the stage word and live detail, not the presence of a working glyph, to judge merge progress ([#15073](https://github.com/hivecommons/hive/issues/15073)).
 
-Every PR at the gate now carries `merge_gate: {state, reason, sweep_running, last_sweep_at, next_sweep_at, soak_until}` in the payload (mirrored on the issue's nested `linked_prs`;
+Every PR at the gate now carries `merge_gate: {state, reason, sweep_running, last_sweep_at, next_sweep_at, soak_until, soak_over}` in the payload (mirrored on the issue's nested `linked_prs`;
 the countdown is worked out in the page from the end time, never shipped as seconds left — and the 095 caption ships without its countdown, the page appending the words from the same end time — so an unchanged board keeps its ETag, #28840;
 the merge train's estimate `eta_s` / `eta_at` / `eta_basis`, the head reason's countdown words and `stalled_s` are still served but left out of the ETag hash the same way `generated_at` is, so a train riding a quiet board does not move it either), and the lit chevron reads one word per state, in pipeline order, with the live detail after a `·`:
 

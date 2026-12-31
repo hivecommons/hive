@@ -156,8 +156,8 @@ func TestWorkflowDuplicateRecordsForkedFrom(t *testing.T) {
 		t.Fatalf("allocated copy must still record its origin: %+v", got.Metadata.Lineage)
 	}
 
-	// Duplicating hive-default, the bluefin-default shape: the copy has no
-	// source block to inherit, so it records only where it was copied from.
+	// Duplicating hive-default, the bluefin-default shape: the copy
+	// records where it was copied from and inherits what hive-default assumes.
 	rec = wfReq(s, http.MethodPost, "/api/workflows/hive-default/1/duplicate", map[string]string{"name": "bluefin-default"}, true)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("duplicate hive-default: %d %s", rec.Code, rec.Body)
@@ -166,7 +166,7 @@ func TestWorkflowDuplicateRecordsForkedFrom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l := got.Metadata.Lineage; l == nil || l.ForkedFrom == nil || l.ForkedFrom.Name != hivedefault.Name || l.ForkedFrom.Version != hivedefault.Version {
+	if l := got.Metadata.Lineage; l == nil || l.ForkedFrom == nil || l.ForkedFrom.Name != hivedefault.Name || l.ForkedFrom.Version != hivedefault.Version || len(l.Assumptions) == 0 {
 		t.Fatalf("bluefin lineage = %+v", l)
 	}
 

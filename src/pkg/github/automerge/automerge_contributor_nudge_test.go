@@ -542,11 +542,17 @@ func TestContributorNudgeClosingLinkReasons(t *testing.T) {
 	for _, tc := range []struct {
 		reason   string
 		ask      []string
+		notAsk   []string
 		sentence string
 	}{
 		{
-			reason:   "closing-contradiction:#1023",
-			ask:      []string{"The body says #1023 stays open", "also `Closes #1023`", "No new commit is needed."},
+			reason: "closing-contradiction:#1023",
+			ask:    []string{"The body says #1023 stays open", "also `Closes #1023`", "`same change as #1023`", "No new commit is needed."},
+			// The advice must stay keyword-free (review of #29137):
+			// "close issue #N" still matches the claim parser's bounded
+			// prose gap, so a contributor following it would arm the very
+			// close the ask exists to prevent.
+			notAsk:   []string{"close issue #1023"},
 			sentence: "The hive will not merge it until the PR body is fixed.",
 		},
 		{
@@ -563,6 +569,11 @@ func TestContributorNudgeClosingLinkReasons(t *testing.T) {
 			for _, w := range tc.ask {
 				if !strings.Contains(asks[0], w) {
 					t.Fatalf("ask %q does not contain %q", asks[0], w)
+				}
+			}
+			for _, w := range tc.notAsk {
+				if strings.Contains(asks[0], w) {
+					t.Fatalf("ask %q contains %q", asks[0], w)
 				}
 			}
 			body := ContributorNudgeComment(ContributorNudge{Author: "alice", HeadSHA: "abc1234", Nudge: 1, Reason: tc.reason, ReviewAsks: asks}, ContributorNudgeOutcome{})

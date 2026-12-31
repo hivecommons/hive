@@ -599,9 +599,20 @@ governor's own snapshot every ~15 minutes:
   through the write-back gate as `issue_file` and is audited as
   `shared-ci-issue-filed` or `shared-ci-issue-updated`.
 
+The Flow panel's **Start a fix** button is a third way a tracker comes to
+exist (hivecommons/hive#28743): the owner's click on a red base branch files
+or reuses the tracker for the checks failing on the primary repository's
+base, at most five checks a click, through the same path as the sweep with
+every gate above (an open tracker reused, a foreign incident left alone, the
+wait after a close, the write-back gate) — but with no `min_prs` minimum and
+no 30-minute settling, since the base's own red is the evidence and the click
+is a person's deliberate ask. It then kicks the `ci-maintainer` agent the
+issue is routed to. It files nothing while `shared_ci_issues.enabled` is
+`false`.
+
 | Key | Default | Meaning |
 |---|---|---|
-| `shared_ci_issues.enabled` | `true` (unset) | Set `false` to stop filing `[shared-ci]` tracking issues. |
+| `shared_ci_issues.enabled` | `true` (unset) | Set `false` to stop filing `[shared-ci]` tracking issues, from the sweep and from the Flow panel's Start a fix button (`POST /api/stage-tracker/flow/base-red/start-fix` answers 409). |
 | `shared_ci_issues.min_prs` | `3` (unset) | Minimum open PRs in one repository failing the same check with the same error signature. Unread errors count with the check's largest group. The red-main breaker and a check red on the base branch bypass this threshold. The sweep treats `1` as `2`. |
 
 ## Stale-red base refresh (`stale_red_base_refresh`)
@@ -1702,7 +1713,7 @@ Both floors are on Settings → Forge App, and the admin MCP operation `github.s
 
 **Sweeps that read "everything since a time" round that time down to the hour.** A free `304` answer needs the request URL to match the one the hive fetched before, query string included. The un-park sweep's comment reads (comments from the last seven days), the closed-issue stage sweep and the review backlog split (issues closed since the last pass), the shared-CI rerun sweep (incidents closed in its lookback) and the same-component check when an agent files an issue all used to build that time from the current clock, so the URL changed on every pass and every pass was charged in full. Now the time sent to GitHub is rounded down to the hour, so every pass in the same hour asks for the same URL. The window only gets wider, by less than an hour, and each sweep still filters on its exact cutoff, so nothing is missed and no old command is answered again.
 
-**`/api/gh-rate-limits` names the sweep behind each call.** In `top_consumers`, the calls a periodic sweep makes are listed as `hive:<sweep name>` (for example `hive:issue_unpark` or `hive:closed_issue_stage`), the governor cycle's calls as `hive:eval_cycle` (its issue listing as `hive:enumerate_actionable`), the state cache's as `hive:forgestate`, the dashboard metrics as `hive:metrics_collector`, and the calls made while serving a dashboard request as `hive:dashboard_api`. A call that a sweep already tags more narrowly keeps that name. Plain `hive` is now only what none of these cover.
+**`/api/gh-rate-limits` names the sweep behind each call.** In `top_consumers`, the calls a periodic sweep makes are listed as `hive:<sweep name>` (for example `hive:issue_unpark` or `hive:closed_issue_stage`), the governor cycle's calls as `hive:eval_cycle` (its issue listing as `hive:enumerate_actionable`), the state cache's as `hive:forgestate`, the dashboard metrics as `hive:metrics_collector` (the per-repo coverage scan's workflow-run, job and job-log reads as `hive:metrics_per_repo_coverage`), and the calls made while serving a dashboard request as `hive:dashboard_api`. A call that a sweep already tags more narrowly keeps that name. Plain `hive` is now only what none of these cover.
 
 - Recovery from a provider spending limit is automatic, via a probe. Withholding kicks also withholds the inference calls that would reveal the provider is serving again, so the hive suppresses only while the last refusal is recent and then lets a single kick through to test the gateway; the probe re-arms suppression the moment it is released, so at most one probe run flies per interval. A still-clipped key refuses the probe and suppression resumes for another interval; once the provider's window resets the probe succeeds, normal kicking resumes with no operator action, and a one-time recovery notification is sent (the entering notification is likewise sent once per clip, not once per cycle). Tune with `governor.provider_budget.probe_interval_s` (default 1800 — 30 minutes):
 

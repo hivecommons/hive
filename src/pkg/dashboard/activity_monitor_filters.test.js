@@ -91,7 +91,7 @@ add('decisions', 'awaiting', { acted: 'awaiting' }, it => it.simple.needs_decisi
 add('decisions', 'acted', { acted: 'acted' }, it => onRow(it).some(m => m.last_operator_action || (m.linked_prs || []).some(lp => lp.last_operator_action)));
 add('decisions', 'stuck', { acted: 'stuck' }, () => true);
 add('starred', 'on', { starred: true }, it => onRow(it).some(m => stars.has(app.hamStarKey(m))));
-facets({}).all.forEach(c => add('label:' + (app.stageTrackerLabelFamily(c.label) || c.label), c.label, { labels: [c.label] }, it => onRow(it).some(m => m.labels.some(l => l.toLowerCase() === c.label))));
+facets({}).all.forEach(c => add('label:' + (app.stageTrackerLabelFamily(c.label) || c.label), c.label, { labels: [c.label] }, it => c.label === 'blocked' ? app.stageTrackerParkedWord(it) === 'blocked' : onRow(it).some(m => m.labels.some(l => l.toLowerCase() === c.label))));
 const prRow = data.items.find(it => it.kind === 'pr' && it.nested_under);
 add('search', 'number', { q: '#' + prRow.number }, it => id(it) === prRow.repo + '#' + prRow.nested_under || (it.linked_prs || []).some(lp => lp.number === prRow.number));
 add('search', 'a list of references', { q: 'nobody/else#1 ' + prRow.repo.toUpperCase() + '#' + prRow.number }, it => id(it) === prRow.repo + '#' + prRow.nested_under);
@@ -137,6 +137,21 @@ test('(b) every row shown reads what the filter says, and no such row is left ou
     if (['stale', 'stuck', 'awaiting', 'title', 'number'].includes(c.name)) continue;
     assert.deepEqual(ids(rows), ids(show({}).filter(c.ok)), `${c.group} ${c.name} misses rows`);
   }
+});
+
+test('the blocked chip lists the rows that say blocked, not every row with the label', () => {
+  const labelled = show({}).filter(it => it.labels.includes('blocked'));
+  const working = labelled.find(it => it.simple.stage === 'PR in progress' && !it.simple.marker);
+  const held = labelled.find(it => it.simple.marker === 'hold');
+  assert.ok(working && held, 'the recorded board has a row at work and a row on hold that carry the label');
+  const rows = ids(show({ labels: ['blocked'] }));
+  assert.ok(rows.length > 0);
+  assert.ok(!rows.includes(id(working)) && !rows.includes(id(held)));
+  const lists = (labels, simple) => app.stageTrackerVisible([{ kind: 'issue', repo: 'a/b', number: 1, labels, simple }], F({ labels: ['blocked'] }), ctx).length;
+  assert.equal(lists(['blocked'], { stage: 'CI', pr: 2 }), 0, 'covered by a pull request whose CI runs');
+  assert.equal(lists(['blocked'], { stage: 'Claimed' }), 0, 'claimed');
+  assert.equal(lists(['blocked'], { stage: 'Open', marker: 'blocked', blocked: true }), 1);
+  assert.equal(lists([], { stage: 'Actionable', blocked: true }), 1, 'waits for its child issues, with no label');
 });
 
 test('(c) the nine stage chips put every row of every tab in exactly one stage', () => {

@@ -334,7 +334,11 @@ func (p *GitHubProxy) dialTunnelUpstream(host string) (net.Conn, error) {
 	if p.tunnelDial != nil {
 		return p.tunnelDial(host)
 	}
-	return p.dialUpstreamRaw(host+":443", transparentProxyTimeout)
+	// JoinHostPort, not "host+\":443\"": a bare IPv6 SNI literal would otherwise
+	// produce an unparseable dial address that fails inside net.Dial before the
+	// destination guard's Control hook runs, so the client gets an opaque dial
+	// error instead of the plainForwardDenied refusal the guard owes it.
+	return p.dialUpstreamRaw(net.JoinHostPort(host, "443"), transparentProxyTimeout)
 }
 
 // handleConnectDirect handles CONNECT requests on a raw connection (no http.Server).

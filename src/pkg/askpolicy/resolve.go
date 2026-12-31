@@ -213,5 +213,7 @@ func outsideWait(f Facts) bool {
 	if f.Kind == KindIssue {
 		return strings.TrimSpace(f.BlockedOn) != ""
 	}
-	return f.BaseRed || strings.TrimSpace(f.SharedCIFailure) != ""
+	// A stuck check nothing of the hive's re-runs is not motion either.
+	return f.BaseRed || strings.TrimSpace(f.SharedCIFailure) != "" ||
+		(f.CI == CIPending && strings.TrimSpace(f.StuckCheck) != "" && !f.StuckCheckRerun)
 }

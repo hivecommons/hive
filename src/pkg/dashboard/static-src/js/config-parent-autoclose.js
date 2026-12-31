@@ -52,7 +52,7 @@
       host.appendChild(parentAutoCloseNode('p', 'config-help',
         'When every child of a split-up parent issue is closed, the hive can close the parent too. Choose, per repo, how far that goes. ' +
         'A parent that a person reopened after the hive closed it is never closed again, whatever you choose. ' +
-        'Issues marked as tracking issues (the hive/tracking label, the hive:tracking marker or "Keep this issue open") are never auto-closed; only you closing them from the dashboard does that. ' +
+        'Issues marked as tracking issues are never auto-closed. That means the hive/tracking label, the hive:tracking marker, or "Keep this issue open". Only you closing them from the dashboard does that. ' +
         'Saving applies the change without a restart.'));
       const list = parentAutoCloseNode('div', 'config-list');
       host.appendChild(list);

@@ -2,6 +2,7 @@ package autobalance
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -46,7 +47,7 @@ type FlowSentence struct {
 // off: it then says how things are and suggests nothing.
 func SayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 	said := sayFlow(r, t, advise)
-	said.Source = flowSource(said.About, r, t)
+	said.Source = flowSource(said.About, r, t) + r.eachSource(said)
 	return said
 }
 
@@ -59,7 +60,7 @@ func sayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 	s := r.Stages
 	switch {
 	case r.BaseRed:
-		return FlowSentence{About: FlowSayBase, Line: "The base branch is failing its checks, so nothing can merge until that is fixed."}
+		return FlowSentence{About: FlowSayBase, Line: flowBaseRedLine(r.BaseRedDetail)}
 	case r.Budget.UsedUp(r.Now):
 		return FlowSentence{About: FlowSayBudget, Line: flowBudgetLine(r.Budget, r.Now)}
 	case !r.StartedAt.IsZero() && r.Now.Before(r.StartedAt.Add(FlowRestartHold)):
@@ -75,11 +76,11 @@ func sayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 	case limit == FlowLimitReadyNotMerging:
 		return FlowSentence{About: FlowSayMerging, Line: "Merging is the limit: " + flowCount(r.NotMoving.ReadyNotMerging, "change is", "changes are") + " approved but not merging."}
 	case limit == FlowLimitMerge:
-		return FlowSentence{About: FlowSayMerging, Line: "Merging is the limit: " + flowCount(s.Merging, "change is", "changes are") + " ready but not merged yet."}
+		return FlowSentence{About: FlowSayMerging, Line: "Merging is the limit: " + flowCount(s.Merging, "change is", "changes are") + " ready but not merged yet" + r.each(FlowLimitMerge) + "."}
 	case limit == FlowLimitReview:
-		return FlowSentence{About: FlowSayReview, Line: "Review is the limit: " + flowCount(s.Review, "change is", "changes are") + " in review."}
+		return FlowSentence{About: FlowSayReview, Line: "Review is the limit: " + flowCount(s.Review, "change is", "changes are") + " in review" + r.each(FlowLimitReview) + "."}
 	case limit == FlowLimitCI:
-		return FlowSentence{About: FlowSayChecks, Line: "Checks are the limit: " + flowCount(s.CI, "change waits", "changes wait") + " for them."}
+		return FlowSentence{About: FlowSayChecks, Line: "Checks are the limit: " + flowCount(s.CI, "change waits", "changes wait") + " for them" + r.each(FlowLimitCI) + "." + r.RunnerWait.line()}
 	case t.InWorkMax > 0 && r.InWork > t.InWorkMax:
 		return FlowSentence{About: FlowSayTooMuch, Line: fmt.Sprintf("Too much in work: %d items against a limit of %d.", r.InWork, t.InWorkMax) + flowNext(r, t, advise)}
 	case flowTooLittle(r, t) != "":
@@ -94,6 +95,54 @@ func sayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 	return FlowSentence{About: FlowSayOnTarget, Line: "On target. Nothing needs you."}
 }
 
+// each is what the sentence adds when the stage it names is measured.
+func (r FlowReadings) each(limit string) string {
+	t, ok := r.Times[limit]
+	if !ok {
+		return ""
+	}
+	return ", " + flowAbout(t.Minutes) + " each"
+}
+
+// eachSource is where the times in a sentence are from, "" when it says none.
+func (r FlowReadings) eachSource(said FlowSentence) string {
+	limit := map[string]string{FlowSayMerging: FlowLimitMerge, FlowSayReview: FlowLimitReview, FlowSayChecks: FlowLimitCI}[said.About]
+	out := ""
+	// A change that is approved and does not merge is said without a time.
+	if t, ok := r.Times[limit]; ok && strings.Contains(said.Line, r.each(limit)) {
+		out = " " + t.words(map[string]string{FlowLimitMerge: "merging", FlowLimitReview: "review", FlowLimitCI: "checks"}[limit])
+	}
+	if said.About == FlowSayChecks {
+		out += r.RunnerWait.source()
+	}
+	return out
+}
+
+// FlowWait is how long a job waits for a runner, in the one repository that is
+// measured. A change has many jobs, some side by side, so it is said beside the
+// time a change spends in checks and never taken off it.
+type FlowWait struct {
+	Repo        string  `json:"repo"`
+	Minutes     float64 `json:"minutes"`
+	Jobs        int     `json:"jobs"`
+	WindowHours int     `json:"window_hours,omitempty"`
+	Record      string  `json:"record"`
+}
+
+func (w *FlowWait) line() string {
+	if w == nil {
+		return ""
+	}
+	return " A job in " + w.Repo + " waits " + flowAbout(w.Minutes) + " for a runner."
+}
+
+func (w *FlowWait) source() string {
+	if w == nil {
+		return ""
+	}
+	return fmt.Sprintf(" A job's wait: median of %s in %s%s, from %s.", flowCount(w.Jobs, "job", "jobs"), w.Repo, flowWindow(w.WindowHours), w.Record)
+}
+
 // flowBudgetLine is the sentence about a used-up forge request budget
 // (hivecommons/hive#28747). The clock is UTC and says so, as the repo's other
 // copy about a forge reset does, so it is not read as the reader's own;
@@ -102,6 +151,19 @@ func flowBudgetLine(b *FlowBudget, now time.Time) string {
 	line := "The hive has used up its requests to the forge."
 	if b != nil && b.ResetAt != nil && now.Before(*b.ResetAt) {
 		line += " It goes on at " + b.ResetAt.UTC().Format("15:04Z") + "."
+	}
+	return line
+}
+
+// flowBaseRedLine is the sentence about a red base branch
+// (hivecommons/hive#28743). With a likely cause known it names it — "the
+// operator reads the failing checks, finds the change that broke it" is what
+// the sentence does for them — and where the cause is not known it stops at
+// the problem.
+func flowBaseRedLine(d *FlowBaseRed) string {
+	line := "The base branch is failing its checks, so nothing can merge until that is fixed."
+	if d != nil && d.Suspect != "" {
+		line += " Probably " + d.Suspect + "."
 	}
 	return line
 }
@@ -151,7 +213,11 @@ func flowSource(about string, r FlowReadings, t FlowTargets) string {
 	}
 	switch about {
 	case FlowSayBase:
-		return "A change in the primary repository fails only checks that fail on its base branch too, from the check results the hive read last."
+		src := "A change in the primary repository fails only checks that fail on its base branch too, from the check results the hive read last."
+		if d := r.BaseRedDetail; d != nil && d.Suspect != "" {
+			src += " The likely cause is the change that merged the commit the failing run settled at, from the forge's own record of the commit."
+		}
+		return src
 	case FlowSayBudget:
 		if r.Budget != nil && r.Budget.Limit > 0 {
 			return fmt.Sprintf("%d of %d requests left in this window, from the forge's own answer.", r.Budget.Remaining, r.Budget.Limit)

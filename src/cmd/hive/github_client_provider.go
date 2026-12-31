@@ -109,6 +109,12 @@ func (b *boot) armRequestRelays(client *github.Client) bool {
 	if b == nil || b.requestRelays == nil || client == nil || b.cfg == nil || !b.cfg.GitHub.HasUsableApp() {
 		return false
 	}
+	// The mechanical derived-conflict merge (hivecommons/hive#28957) pushes
+	// on this client's credential, so it is installed with every client the
+	// relays take, like the lane gate the relay closure installs. A client
+	// the relays never take (no usable App, no bot identity) installs
+	// nothing and the conflict bucket stays agent-only.
+	setDerivedConflictResolver(derivedConflictResolverFor(client))
 	return b.requestRelays.switchTo(client)
 }
 

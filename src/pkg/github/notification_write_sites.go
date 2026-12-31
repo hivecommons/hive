@@ -110,6 +110,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"dashboard.(*ContributeWSHub).deliverFixRepoWithheldNotes": {Class: NotificationClassAttention},
 	"dashboard.(*ContributeWSHub).needsDecisionParkPost":       {Class: NotificationClassAttention},
 	"dashboard.(*ContributeWSHub).noteAlreadyDoneUnverified":   {Class: NotificationClassAttention},
+	"dashboard.(*ContributeWSHub).noteForkArchivedRefusal":     {Class: NotificationClassAttention},
 	"dashboard.(*ContributeWSHub).parkWrongBase":               {Class: NotificationClassAttention},
 	"dashboard.(*Server).applyStallFallback":                   {Class: NotificationClassAttention},
 	"dashboard.(*Server).handleReviewPipelineSendToHuman":      {Class: NotificationClassAttention},

@@ -135,6 +135,7 @@ func producerTurnRepos(list string) []string {
 type buzzsawStages struct {
 	repo           string // lower case
 	checks, review *repoweight.Stage
+	wait           *repoweight.Stage // a job's, for a runner
 }
 
 // readBuzzsawStages takes the durations out of a panel document. What is
@@ -157,6 +158,7 @@ func readBuzzsawStages(panel json.RawMessage, readAt time.Time) buzzsawStages {
 			Wait     median `json:"wait_minutes"`
 			InReview median `json:"in_review_minutes"`
 		} `json:"review_time"`
+		Queue *median `json:"queue_seconds"`
 	}
 	if len(panel) == 0 || json.Unmarshal(panel, &p) != nil {
 		return buzzsawStages{}
@@ -170,6 +172,9 @@ func readBuzzsawStages(panel json.RawMessage, readAt time.Time) buzzsawStages {
 	}
 	if p.ChangeCI != nil && p.ChangeCI.N > 0 {
 		out.checks = stage(p.ChangeCI.Wall, p.ChangeCI.N)
+	}
+	if p.Queue != nil && p.Queue.N > 0 {
+		out.wait = stage(p.Queue.P50/60, p.Queue.N)
 	}
 	if p.Review != nil {
 		if n := min(p.Review.Wait.N, p.Review.InReview.N); n >= buzzsawMinReviews {

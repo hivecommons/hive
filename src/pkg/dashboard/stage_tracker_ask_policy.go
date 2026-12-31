@@ -508,6 +508,10 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 	default:
 		f.CI = askpolicy.CIUnknown
 	}
+	if f.CI == askpolicy.CIPending && stageTrackerAllChecksStuck(ci) {
+		f.StuckCheck = strings.Join(ci.ChecksStuck, ", ")
+		f.StuckCheckRerun = ci.stallRerun
+	}
 	f.ReviewFinished = review.State == reviewStateApproved || review.State == reviewStateHumanDecision
 	f.RequestedChangesChecked = it.RequestedChanges.Settled()
 	stageTrackerSetChangeRequests(it, review, &f)
@@ -541,9 +545,8 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 		if stageTrackerBaseMergeOwed(it) {
 			f.Conflicting, reason = true, ""
 		}
-		// A review verdict's reason is read from the review itself, above,
-		// where the perspective that asked is known.
-		if reason != stagelabels.LaneReasonReviewerQuestion && !(reason == simpleReasonNeedsHumanLabel && it.guardParkOfOldHead() && !f.ReviewFinished) {
+		// A review verdict's reason (bare or human-approved, hivecommons/hive#28611) is read from the review itself, above.
+		if !reasonIsReviewerQuestion(reason) && !(reason == simpleReasonNeedsHumanLabel && it.guardParkOfOldHead() && !f.ReviewFinished) {
 			f = askpolicy.ApplyReason(f, reason)
 		}
 	}
@@ -847,28 +850,4 @@ func stageTrackerWithholdPassed(row *StageTrackerSimple, ci askpolicy.CIState, a
 	default:
 		row.Fact = simpleFactChecking
 	}
-}
-
-// stageTrackerCIKnownGreen reports positive knowledge that the checks on the
-// current head passed: the required set is green, or, with no required set
-// known, every check that reported passed and none is red or pending.
-// A head no CI runs on, read and found so, has nothing left to pass. Missing,
-// stale or another head's checks are not knowledge.
-func stageTrackerCIKnownGreen(ci *StageTrackerActivity) bool {
-	if ci == nil {
-		return false
-	}
-	if ci.noCI || stageTrackerCIGateState(ci) == gateCIGreen {
-		return true
-	}
-	return ci.State == "unknown" && ci.ChecksTotal > 0 && ci.ChecksPassed >= ci.ChecksTotal && ci.ChecksFailed == 0 && len(ci.ChecksPending) == 0
-}
-
-// onePassedNeedsGreenCI is decisions.one_rule.passed_needs_green_ci for this
-// server.
-func (s *Server) onePassedNeedsGreenCI() bool {
-	if s == nil || s.deps == nil || s.deps.Config == nil {
-		return false
-	}
-	return s.deps.Config.Decisions.OneRulePassedNeedsGreenCI()
 }

@@ -713,6 +713,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		activityPR.CIActivity = github.HeadCIActivity(activityPR.Repo, pr.HeadSHA, pr.CIActivity)
 		s.stageTrackerRelistStaleCI(activityPR, now)
 		it.CIActivity = stageTrackerCIActivity(activityPR, now)
+		stageTrackerMarkStalledCheck(it.CIActivity, verdict)
 		if it.CIActivity != nil {
 			allowed := s.deps != nil && s.deps.GHClient.HeldRunsAllowed(activityPR.Repo, pr.Number, pr.HeadSHA)
 			it.CIActivity.HeldRuns = stageTrackerHeldRunsOf(activityPR, it.authorTrusted, allowed)
@@ -736,12 +737,12 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			a.Repo = activityPR.Repo
 			currentAggregate = &a
 		}
-		// A person's recorded approval decision on this head answers the
-		// verdict that asked it, so the row must not ask again
-		// (hivecommons/hive#25370). recordedReviewAnswer applies the same
-		// approval-kind, decision-source filter the ownership pass does, so
-		// a changes_requested directive never clears the ask.
+		// A person's recorded approval decision, or the accepted approver's GitHub
+		// Approve (hivecommons/hive#28611), on this head answers the verdict that
+		// asked it (hivecommons/hive#25370). recordedReviewAnswer applies the
+		// ownership pass's approval-kind, decision-source filter.
 		_, it.reviewAnswered = recordedReviewAnswer([]string{activityPR.Repo, repoName}, pr.Number, pr.HeadSHA, currentAggregate)
+		it.reviewAnswered = it.reviewAnswered || stageTrackerApprovalAnswersReview(it, pr, rec, currentAggregate) // #28611
 		it.reviewRefusedChecks, it.personReview, it.reviewByPerson = pr.ReviewBlockingChecks(), stageTrackerPersonReview(pr), !reviewerLane
 		if currentAggregate != nil && currentAggregate.HeadSHA == pr.HeadSHA && currentAggregate.BodyDigest == pr.BodyDigest {
 			it.RequestedChanges = currentAggregate.RequestedChanges
@@ -1645,26 +1646,6 @@ func stageTrackerSinceUnblock(it *StageTrackerItem, rec stagelabels.Record, hasR
 	}
 	t := rec.UnblockedAt
 	it.StageSince = &t
-}
-
-// stageTrackerRelistStaleCI asks for one fresh check-run listing of a head
-// whose CI snapshot still claims a check running or queued after
-// dashboard.stage_tracker.ci_activity_stale_m (default 10). The cycle's
-// listing can outlive the checks it describes — the GraphQL batch skips a
-// clean repository, an ETag replays — and nothing else re-reads a head
-// whose PR has not changed; promptargs#467 rendered `CI 2/3 · running` for
-// eight hours after every check had passed (hivecommons/hive#17508). The
-// listing is coalesced and budget-aware; it lands in the webhook CI
-// evidence store for the next build.
-func (s *Server) stageTrackerRelistStaleCI(pr github.PullRequest, now time.Time) bool {
-	if s == nil || s.deps == nil || s.deps.GHClient == nil || pr.HeadSHA == "" {
-		return false
-	}
-	maxAge := s.deps.Config.StageTrackerCIActivityStale()
-	if !github.CIActivityStale(pr.CIActivity, now, maxAge) {
-		return false
-	}
-	return s.deps.GHClient.RequestHeadCIRelist(pr.Repo, pr.Number, pr.HeadSHA, pr.BaseRef, maxAge)
 }
 
 // stageTrackerApplyIssueChurn rewrites an actionable issue row the
