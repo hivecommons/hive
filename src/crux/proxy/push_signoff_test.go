@@ -419,3 +419,110 @@ func TestPushSignoffRefusalTooManyRetainedCommitBytes(t *testing.T) {
 		t.Fatalf("pack over the retained commit cap: refused=%v reason=%q, want refused", refused, reason)
 	}
 }
+
+// packObjHeader encodes a pack object header for typ claiming size, whatever
+// the zlib stream that follows it inflates to.
+func packObjHeader(typ int, size int64) []byte {
+	var out []byte
+	b := byte(typ<<4) | byte(size&0x0f)
+	size >>= 4
+	for size > 0 {
+		out = append(out, b|0x80)
+		b = byte(size & 0x7f)
+		size >>= 7
+	}
+	return append(out, b)
+}
+
+func zlibStream(t *testing.T, payload []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zlib.NewWriter(&buf)
+	_, _ = zw.Write(payload)
+	_ = zw.Close()
+	return buf.Bytes()
+}
+
+// A non-commit object's declared size comes from the pusher-controlled pack
+// header; one claiming more than maxPushObject is refused before any of it is
+// inflated, like a commit over maxPushDelta (#29220).
+func TestPushSignoffRefusalOversizeTreeObject(t *testing.T) {
+	t.Setenv("HIVE_GIT_BOT_EMAIL_DOMAIN", "")
+	obj := append(packObjHeader(2, maxPushObject+1), zlibStream(t, []byte("tree data"))...)
+	body := append(pktCmd(" report-status"), wrapPack(obj)...)
+	reason, refused, _ := pushSignoffRefusal(pushReq(body), "scanner", nil)
+	if !refused || !strings.Contains(reason, "too large to check") {
+		t.Fatalf("oversize tree object: refused=%v reason=%q, want refused as too large", refused, reason)
+	}
+}
+
+// A zlib stream that inflates past its object's declared size is cut off by
+// the LimitReader and refused, and so is one that falls short: without the
+// bound, a single object inside the 64 MiB body could cost tens of GiB of
+// hashing or discarding before the parse finishes (#29220).
+func TestPushSignoffRefusalInflationPastDeclaredSize(t *testing.T) {
+	t.Setenv("HIVE_GIT_BOT_EMAIL_DOMAIN", "")
+	thin := insertOnlyDelta(10, "plain file text far longer than the header claims")
+	for _, tc := range []struct {
+		name     string
+		typ      int
+		extra    []byte
+		declared int64
+		payload  []byte
+	}{
+		{"blob inflating past its header", 3, nil, 5, []byte("hello world, longer than five bytes")},
+		{"blob falling short of its header", 3, nil, 100, []byte("short")},
+		{"tree inflating past its header", 2, nil, 4, []byte("tree payload")},
+		{"thin delta inflating past its header", 7, make([]byte, 20), 5, thin},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			obj := append(packObjHeader(tc.typ, tc.declared), tc.extra...)
+			obj = append(obj, zlibStream(t, tc.payload)...)
+			body := append(pktCmd(" report-status"), wrapPack(obj)...)
+			reason, refused, _ := pushSignoffRefusal(pushReq(body), "scanner", nil)
+			if !refused || !strings.Contains(reason, "header said") {
+				t.Fatalf("size-dishonest object: refused=%v reason=%q, want refused on size mismatch", refused, reason)
+			}
+		})
+	}
+}
+
+// The pack's total inflation is budgeted, not only each object's: a 64 MiB
+// body can hide ~64 GiB of zlib inflation across many objects that each stay
+// under maxPushObject, so per-object caps alone cannot bound the CPU cost
+// (#29220).
+func TestPushSignoffRefusalPackInflationBudget(t *testing.T) {
+	t.Setenv("HIVE_GIT_BOT_EMAIL_DOMAIN", "")
+	// One honest 1 MiB tree, repeated until the repeats alone pass the budget.
+	tree := packObjBytes(2, nil, make([]byte, 1<<20))
+	objs := make([][]byte, int(maxPushInflation)/(1<<20)+2)
+	for i := range objs {
+		objs[i] = tree
+	}
+	body := append(pktCmd(" report-status"), wrapPack(objs...)...)
+	reason, refused, _ := pushSignoffRefusal(pushReq(body), "scanner", nil)
+	if !refused || !strings.Contains(reason, "inflates past") {
+		t.Fatalf("pack over the inflation budget: refused=%v reason=%q, want refused", refused, reason)
+	}
+}
+
+// A REF_DELTA whose base is an in-pack tree resolves through the tree's sha,
+// so the tree's hash must stay exact behind the inflation bound: if it
+// drifted, the delta would fall to the thin-push path and be refused for
+// visibly starting a commit.
+func TestPushSignoffRefusalDeltaOfInPackTree(t *testing.T) {
+	t.Setenv("HIVE_GIT_BOT_EMAIL_DOMAIN", "")
+	payload := []byte("tree payload")
+	tree := packObjBytes(2, nil, payload)
+	h := sha1.New()
+	fmt.Fprintf(h, "tree %d\x00", len(payload))
+	_, _ = h.Write(payload)
+	// The delta's literal starts a commit header, so only a resolved base
+	// keeps the push unrefused.
+	delta := packObjBytes(7, h.Sum(nil), insertOnlyDelta(len(payload), "tree 4b825dc looks like a commit"))
+	body := append(pktCmd(" report-status"), wrapPack(tree, delta)...)
+	reason, refused, _ := pushSignoffRefusal(pushReq(body), "scanner", nil)
+	if refused {
+		t.Fatalf("delta of an in-pack tree must resolve by sha and be skipped, not refused: %s", reason)
+	}
+}
