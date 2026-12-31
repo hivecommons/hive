@@ -110,7 +110,7 @@ Until there are two hours in a row, Open keeps the plain line of its count, and 
 While a scan of the repositories is not complete, no change is said, because items it did not read would look as if they had left.
 Point at "up 12 in the last hour", or open Details, to see the two counts and where they are from.
 
-Details has what the numbers are made of, what is left of the forge's requests and when they go on again (when the forge says when), the stage that limits the flow, the full advice with how often each producer would run, and the targets.
+Details has what the numbers are made of, what is left of the forge's requests and when they go on again (when the forge says when), the stage that limits the flow, the full advice with how often each producer would run, the targets, and *The adjudicator*: the adjudicator's track record ([#28825](https://github.com/hivecommons/hive/issues/28825)) — how often people accepted its recommendations, the shadow-mode line, what waits for a recommendation and how long, and tables by kind and by day. That half is read-only: the panel never turns shadow mode off and never selects items.
 
 One line counts what is not moving, by reason, such as:
 

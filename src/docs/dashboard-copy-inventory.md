@@ -1318,9 +1318,10 @@ nothing.
 ### `stageTrackerSimpleWhyHtml` (`STAGE_TRACKER_SIMPLE_WHY_LINE_MAX`)
 
 - **Reaches** — the one line under the title: *Why you: …* on a row that asks you, the server's `why` without its lead-in, clipped at 160 characters, the full text in its tooltip; the Open-wait line of the row below, drawn whole, on an Open row that asks nobody; and, on any row whose review checked a maintainer's requested changes, a line with the count
-  (*2 of 2 requested changes done*), each point and its evidence on hover
-- **Words** — ≤ 160 characters
-- **Held by** — `TestStageTrackerSimpleRowSaysWhatItWants`
+  (*2 of 2 requested changes done*), each point and its evidence on hover; and, on a row that asks you and has a record from the adjudicator, that record as one plain line with nothing to press
+  (*The adjudicator has looked at this. Only a person can do the next step: …*), which the preview shows too
+- **Words** — ≤ 160 characters; the adjudicator's line is as long as its record
+- **Held by** — `TestStageTrackerSimpleRowSaysWhatItWants`; `TestAdjudicatorSaysOneLineOrNothing`
 
 ### `stageTrackerSimpleWords` + `STAGE_TRACKER_SIMPLE_COLUMNS` / `STAGE_TRACKER_SIMPLE_WORDS` (`tracker-row-simple.js`)
 
@@ -1496,6 +1497,69 @@ The title of the list that no choice narrows:
 - **Words** — 1 sentence; choices ≤ 2
 - **Held by** — `flow_panel.test.js`, `flow_filter_test.go`, `pkg/autobalance/flow_filter_test.go`
 
+### `static/flow-panel.js` (`adjView`, `adjHtml`, `adjRefresh`)
+
+The adjudicator half of the Flow card's Details, titled *The adjudicator*
+([#28825](https://github.com/hivecommons/hive/issues/28825)).
+One sentence says whether bulk approval is safe to rely on.
+
+- *Not enough decided recommendations yet: 7 of the 20 that say how often people agree.*
+- *People accepted 18 of 24 decided recommendations: 75%.*
+- *The adjudicator has no recommendations in the last 14 days yet.* (with none made in the window)
+
+The shadow-mode line:
+
+- *Shadow mode is off: a recommendation reads as the adjudicator's own. A person still decides.*
+- *Shadow mode is on: the adjudicator recommends, nothing acts on it, and a person decides.*
+
+The waiting line:
+
+- *3 items wait for a recommendation now; the oldest has waited 12 minutes. The target is 5 minutes.*
+- *No item waits for a recommendation now.*
+
+Two tables. The first is captioned *By kind of item, last 14 days*; the second
+is captioned *By day*. The first column of each table names its grouping, and
+both then have the same six columns after it, one label per source line:
+
+- *Kind* (the by-kind table's grouping column)
+- *Day* (the by-day table's grouping column)
+- *Made*
+- *Accepted*
+- *Overridden*
+- *Agreement*
+- *Refused by the fact check*
+- *Minutes to recommend*
+
+Cells that say more than a number:
+
+- *2 (the author is not trusted 1, a check failed 1)* (refusals, with why)
+- *21 m* (minutes to a recommendation)
+- *75%* (agreement)
+- *not enough yet* (agreement below 20 decided cases)
+
+The self-tuning change log and freeze switch show when the endpoint carries them
+(#28821). The freeze switch says one of:
+
+- *Self-tuning is frozen: nothing changes by itself.*
+- *Self-tuning is in observe: it logs what it would change and changes nothing.*
+- *Self-tuning is on: it moves one step at a time, and every change is listed below.*
+
+The change log is captioned *Changes the adjudicator made to itself*, one
+sentence per change:
+
+- *the needs-owner threshold for changes that ask for CI: from 70% to 75%, because people decided otherwise in 8 of 10 decided cases. Dec 30, 14:00.*
+
+While it loads, and when the record could not be read:
+
+- *Reading how the adjudicator does…*
+- *The adjudicator's track record could not be read; the hive's log says why.*
+
+No control in it: the panel never turns shadow mode off and never selects items.
+New ([#28825](https://github.com/hivecommons/hive/issues/28825)).
+
+- **Words** — 4 sentences + 2 tables of 7 columns, plus one sentence per self-tuning change
+- **Held by** — `flow_panel.test.js`
+
 ### `static/flow-panel.js` (`turnView`, `untick`, `drawTurn`, `approveTicked`), the *Your turn* list
 
 The recommendation on record, followed by its reason:
@@ -1508,6 +1572,7 @@ A verdict on an escalated pull request, or nothing yet:
 
 - *Adjudicator: needs the owner. It recommends closing this. Its comment says why.*
 - *Adjudicator: needs the owner. Only a person can do the next step. Its comment names it.*
+- *Adjudicator: needs the owner. Only a person can do the next step: …* (a hand-off whose record names the step, hivecommons/hive#28783)
 - *Waiting for the adjudicator.*
 
 The buttons:
