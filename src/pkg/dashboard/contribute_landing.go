@@ -4912,9 +4912,9 @@ function meLoadFieldLog(username){
       return e.username&&e.username.toLowerCase()===username.toLowerCase();
     });
     if(!acts.length)return;
-    var verbs={joined:'entered the hive',left:'left the hive','picked up':'picked up',completed:'shipped',failed:'failed'};
+    var verbs={'picked up':'picked up',completed:'shipped',failed:'failed'};
     var rows=acts.slice(-6).reverse().map(function(e){
-      var what=(verbs[e.action]||esc(e.action))+(e.task?(' <b>'+esc(e.task)+'</b>'):'')
+      var what=(ccPresenceVerb(e)||verbs[e.action]||esc(e.action))+(e.task?(' <b>'+esc(e.task)+'</b>'):'')
         +(e.cli?(' <span>via '+esc(e.cli)+(ccPrewalkLabel(e)?(' · '+ccPrewalkLabel(e)):(e.model?(' · '+esc(e.model)):''))+(ccAdvisorLabel(e)?(' + '+ccAdvisorLabel(e)):'')+'</span>'):'');
       return '<div class="dz-frow"><span class="f-when">'+esc(meTimeAgo(e.timestamp)||'')+'</span><span class="f-what">'+what+'</span></div>';
     });
@@ -9308,6 +9308,22 @@ onEl('cc-log','toggle',function(e){
   if(d.open)ccOpenReasons[k]=true;else delete ccOpenReasons[k];
 },true);
 
+// The two Live Activity views and the personal log share the same wording.
+// Only these fixed causes change a presence verb, including on replay.
+function ccPresenceVerb(e){
+  if(e.action==='joined'){
+    if(e.reason==='relay_update')return 'reconnected after a relay update';
+    if(e.reason==='hive_upgrade')return 'reconnected after the hive upgrade';
+    return 'entered the hive';
+  }
+  if(e.action==='left'){
+    if(e.reason==='relay_update')return 'left to update the relay';
+    if(e.reason==='hive_upgrade')return 'disconnected while the hive restarted for an upgrade';
+    return 'left the hive';
+  }
+  return '';
+}
+window.ccPresenceVerb=ccPresenceVerb;
 function ccNarrate(e){
   var icons={joined:'🟢',left:'⚪',"picked up":'🔧',completed:'✅',failed:'❌',promoted:'🎖️','switched model':'🔀'};
   var ic=icons[e.action]||'⚡';
@@ -9317,8 +9333,7 @@ function ccNarrate(e){
   var loadout=ccFormatLoadout(e,'ref');
   var body;
   switch(e.action){
-    case 'joined': body=who+' entered the hive'; break;
-    case 'left': body=who+' left the hive'; break;
+    case 'joined': case 'left': body=who+' '+ccPresenceVerb(e); break;
     case 'picked up': body=who+' grabbed'+pickedRef; break;
     case 'completed': {var look=ccCompletedLook(e);ic=look.ic;body=who+' '+(look.cls?'<span class="'+look.cls+'">'+look.verb+'</span>':look.verb)+(e.task?' '+ccTaskRefLink(e.task):'')+ccPRLine(e)+(!look.ok&&e.reason?(e.reason.length>140?ccLongReason(e,'ref'):' <span class="ref">('+esc(e.reason)+')</span>'):'')+ccDurationLine(e);} break;
     case 'failed': body=who+' hit a snag on'+(e.task?' '+ccTaskRefLink(e.task):'')+(e.reason?(e.reason.length>140?ccLongReason(e,'ref cc-log-err'):' <span class="ref cc-log-err">('+esc(e.reason)+')</span>'):'')+ccDurationLine(e); break;
@@ -9422,19 +9437,32 @@ function ccTravel(e){
 // the rail from that reliable endpoint and layer SSE on top for liveness, via a
 // shared deduped store. ccActivity is chronological (oldest→newest); ccActivitySeen
 // keys events by timestamp+username+action+task so an event arriving via BOTH poll
-// and SSE is counted once.
+// and SSE is counted once. Presence rows also carry the socket key.
 // NOTE: ccActivity + ccActivitySeen are declared+initialized at the top of this
 // IIFE (init-order hoist) so ccIngestActivity()/ccCompletedWorkItems() — which run
 // via opsPoll long before this line — can never see them undefined.
 var ccActivityCap=200;
 var ccActivityPollTimer=null;
 var ccSSEDelivered=false;
-function ccActivityKey(e){return (e.timestamp||'')+'|'+(e.username||'')+'|'+(e.action||'')+'|'+(e.task||'');}
+function ccActivityKey(e){return (e.timestamp||'')+'|'+(e.username||'')+'|'+(e.action||'')+'|'+(e.task||'')+'|'+(e.relay_key||'');}
 function ccIngestActivity(e){
   if(!e||!e.action)return false;
   var k=ccActivityKey(e);
   if(ccActivitySeen[k])return false;
+  // An in-flight poll can still contain a departure already replaced by SSE.
+  if(e.relay_key&&ccActivity.some(function(old){return old.username===e.username&&old.replaces===e.relay_key;}))return false;
   ccActivitySeen[k]=1;
+  // A viewer who saw the departure live should see the same collapsed
+  // update as a viewer who opened the page after the return.
+  if(e.action==='joined'&&e.replaces){
+    for(var i=ccActivity.length-1;i>=0;i--){
+      var old=ccActivity[i];
+      if(old.username===e.username&&old.relay_key===e.replaces&&(old.action==='left'||old.action==='joined')){
+        ccActivity.splice(i,1);
+        delete ccActivitySeen[ccActivityKey(old)];
+      }
+    }
+  }
   ccActivity.push(e);
   if(ccActivity.length>ccActivityCap){
     var drop=ccActivity.splice(0,ccActivity.length-ccActivityCap);
@@ -10075,6 +10103,7 @@ const feedEsc=(typeof window!=='undefined'&&window.esc)||function(s){return (s==
   .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
   .replace(/"/g,'&quot;').replace(/'/g,'&#39;');};
 const feedLoadout=(typeof window!=='undefined'&&window.ccFormatLoadout)||function(){return '';};
+const feedPresence=(typeof window!=='undefined'&&window.ccPresenceVerb)||function(){return '';};
 async function poll(){try{
 const[statusRes,actRes]=await Promise.all([fetch('/api/contribute/status'),fetch('/api/contribute/activity')]);
 const status=await statusRes.json();
@@ -10092,7 +10121,7 @@ const verbs={joined:'entered the hive',left:'left the hive','picked up':'picked 
 const look=(e.action==='completed'&&typeof window!=='undefined'&&window.ccCompletedLook)?window.ccCompletedLook(e):null;
 const push=(typeof window!=='undefined'&&window.ccFixPushLook)?window.ccFixPushLook(e):null;
 const icon=look?look.ic:push?push.ic:(icons[e.action]||'⚡');
-const verb=look?(look.cls?'<span class="'+look.cls+'">'+look.verb+'</span>':look.verb):(verbs[e.action]||e.action);
+const verb=look?(look.cls?'<span class="'+look.cls+'">'+look.verb+'</span>':look.verb):(feedPresence(e)||verbs[e.action]||e.action);
 const taskInfo=e.task?' <span class="feed-cli">'+feedEsc(e.task)+'</span>':'';
 const role=e.role?' as <span class="feed-role">'+feedEsc(e.role)+'</span>':'';
 const cliModel=feedLoadout(e,'feed-cli');

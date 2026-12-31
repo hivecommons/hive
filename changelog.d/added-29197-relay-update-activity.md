@@ -1,0 +1,1 @@
+- Live Activity now says when a relay leaves to update itself and when it reconnects after a relay update or a hive upgrade, so contributors can tell a planned restart from a dropped connection ([#29197](https://github.com/hivecommons/hive/issues/29197)).
