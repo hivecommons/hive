@@ -2410,7 +2410,7 @@ test('#29083 a checkout that may hold unpushed work is kept', () => {
         return FULLY_PUSHED_GIT(null)(args);
       } },
     { name: '.git is a file (a worktree)', onDisk: other => fs.writeFileSync(path.join(other, '.git'), 'gitdir: ../elsewhere\n') },
-    { name: 'initialized submodules', onDisk: other => fs.mkdirSync(path.join(other, '.git', 'modules', 'sub')) },
+    { name: 'initialized submodules', onDisk: other => fs.mkdirSync(path.join(other, '.git', 'modules', 'sub'), { recursive: true }) },
   ];
   for (const tc of cases) {
     const { ws, other } = workspaceWithSecondCheckout();
