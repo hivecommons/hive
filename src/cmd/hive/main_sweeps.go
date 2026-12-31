@@ -1721,6 +1721,7 @@ func runSupersessionSweepIfDue(ctx context.Context, ghClient *github.Client, cfg
 		CloseContributorPRs: supersessionCfg.CloseContributorPRs,
 		GracePeriod:         supersessionCfg.GracePeriod,
 		HumanChangeRequests: review.DefaultHumanChangeRequests(),
+		DuplicateHeldBy:     stagelabels.Shared().DuplicateHeldBy,
 		AutoCloseSuperseded: func() bool { return cfg == nil || cfg.Governor.AutoCloseSupersededEnabled() },
 		ACMMLevelForRepo: func(repo string) int {
 			if cfg == nil {
@@ -3785,6 +3786,7 @@ func planReviewDispatchForCycle(ctx context.Context, cfg *config.Config, actiona
 		// original, but its fixes go to the hive's copy: the fix gate must
 		// not read the label as an in-place adoption of this branch.
 		item.SupersedingPR, item.SupersededByHive = reviewSupersedingCopy(fullRepo, pr.Number)
+		item.DuplicateHeldBy = stagelabels.Shared().DuplicateHeldBy(fullRepo, pr.Number)
 		// The base's required checks on this head, for the one re-review of
 		// another bot's changes_requested head after a check that was red
 		// when the verdict arrived has passed.
@@ -4398,7 +4400,7 @@ func auditWithheldReviewFixes(plan review.DispatchPlan, auditor reviewFixAuditor
 		key := reviewFixExcludedWarnKey(x)
 		active[key] = struct{}{}
 		level := reviewFixExcludedWarn.level(key)
-		if x.Reason == review.FixDispatchExcludedNotHiveAuthored || x.Reason == review.FixDispatchExcludedNotHiveAuthoredDCO || x.Reason == review.FixDispatchExcludedOtherBotAuthor || x.Reason == review.FixDispatchExcludedSupersededByHive {
+		if x.Reason == review.FixDispatchExcludedNotHiveAuthored || x.Reason == review.FixDispatchExcludedNotHiveAuthoredDCO || x.Reason == review.FixDispatchExcludedOtherBotAuthor || x.Reason == review.FixDispatchExcludedSupersededByHive || x.Reason == review.FixDispatchExcludedDuplicateHeld {
 			// Policy skip (the hive never pushes to PRs it did not author), not a fault.
 			if level == slog.LevelWarn {
 				level = slog.LevelInfo

@@ -1102,6 +1102,15 @@ func (h *ContributeWSHub) dropClosedFixes(user string, items []fixqueue.Item) (d
 			dropped = true
 			continue
 		}
+		if winner := h.stageStoreOrShared().DuplicateHeldBy(h.canonicalRepoKey(it.Repo), it.Number); winner > 0 {
+			sched.RemoveFor("", it.Repo, it.Number, fixRemoveDuplicate)
+			h.forgetFixOwner("", it.Key())
+			h.rotationUnkeepFix(it)
+			h.noteReleaseDropped(it, fixRemoveDuplicate)
+			h.logger.Info("[contribute-ws] fix queue: dropped a PR held as a duplicate", "pr", it.Key(), "winner", winner)
+			dropped = true
+			continue
+		}
 		// In the global queue model, push-held checks are done at dispatch time
 		// by selecting only relays that can push to the repo.
 		if it.Cause.Signature == authorDirectionReason {

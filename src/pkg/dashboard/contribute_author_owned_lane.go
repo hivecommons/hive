@@ -299,6 +299,10 @@ func openTrainHoldDetail(train int) string {
 // reworkLaneVerdictOf is authorOwnedReworkLaneVerdict before the open train
 // pull request's hold.
 func (s *Server) reworkLaneVerdictOf(it StageTrackerItem, role string, presence func(string) (automerge.ContributorPresence, bool), claims *clankerLaneClaimStore) authorOwnedLaneVerdict {
+	if it.duplicateHeldBy > 0 {
+		// Not rework: no push lifts the hold (hivecommons/hive#29023).
+		return authorOwnedLaneVerdict{skip: true}
+	}
 	if s.simpleWorkflow() {
 		return s.simpleReworkLaneVerdict(it, claims)
 	}

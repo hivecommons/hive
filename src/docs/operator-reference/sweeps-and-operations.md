@@ -93,6 +93,9 @@ keeps one `<!-- hive:pr-supersession-sweep -->` notice per PR, edited in place.
 - **Human-authored PRs** get the notice and are surfaced to operators in the
   dashboard Review Queue and inbox (below); they are never closed automatically
   unless `supersession_sweep.close_contributor_prs` is set (and the repo is at L6).
+  One exception: a registered relay's PR that the hive held as a duplicate of
+  the PR that then merged is closed under the same guards without that key
+  (hivecommons/hive#29023).
   With it set, the sweep closes the PR, a draft included, only when **all** of these hold: every
   file it touches was also touched by the merged PR; it is
   `size/XS`–`size/M` (or under 100 changed lines when unlabeled);
@@ -132,7 +135,7 @@ keeps one `<!-- hive:pr-supersession-sweep -->` notice per PR, edited in place.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `supersession_sweep.close_contributor_prs` | `false` | Allows closing superseded human-authored PRs after the grace window. Off: they get the notice and a Review Queue close/keep-open decision, but are never closed automatically. On, at ACMM L6, it also covers drafts and other PRs wearing `do-not-merge/work-in-progress`, which the sweep skipped before hivecommons/hive#27304; a hold label or another exempt label still keeps the PR open for a person. |
+| `supersession_sweep.close_contributor_prs` | `false` | Allows closing superseded human-authored PRs after the grace window. Off: they get the notice and a Review Queue close/keep-open decision, and only a relay's held duplicate (above) is closed automatically. On, at ACMM L6, it also covers drafts and other PRs wearing `do-not-merge/work-in-progress`, which the sweep skipped before hivecommons/hive#27304; a hold label or another exempt label still keeps the PR open for a person. |
 | `supersession_sweep.grace_period` | `24h` (`DefaultSupersessionGracePeriod`) when 0/unset | How long a human-authored PR stays open after the grace-window notice. Changing it rewrites the notice and restarts the window. |
 
 ## Stage labels (`governor.labels.stage`)

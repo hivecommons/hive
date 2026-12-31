@@ -161,9 +161,11 @@ type Record struct {
 	// hive push the intent check refuses is released once the reviewer
 	// approves that exact head (hivecommons/hive#16816 follow-up,
 	// projectbluefin/utah-packages#943). An adoption for red CI never sets it.
-	AdoptedForReview bool      `json:"adopted_for_review,omitempty"`
-	AdoptedBy        int       `json:"adopted_by,omitempty"`
-	AdoptedAt        time.Time `json:"adopted_at,omitempty"`
+	AdoptedForReview bool `json:"adopted_for_review,omitempty"`
+	AdoptedBy        int  `json:"adopted_by,omitempty"`
+	// DuplicateHold is the one-PR-per-issue hold (duplicate_hold.go).
+	DuplicateHold DuplicateHold `json:"duplicate_hold,omitzero"`
+	AdoptedAt     time.Time     `json:"adopted_at,omitempty"`
 	// AdoptCheckedAt is the last time the superseding PR's state was polled.
 	AdoptCheckedAt time.Time `json:"adopt_checked_at,omitempty"`
 	// SupersededBy / SupersededAt record that the superseding App PR merged

@@ -218,6 +218,36 @@ func stageTrackerApplyDuplicateHold(it *StageTrackerItem, mt *StageTrackerMergeT
 	}
 }
 
+// stageTrackerApplyRecordedDuplicate keeps a held duplicate reading as one
+// after a push has replaced the lane's reason (hivecommons/hive#29023).
+func stageTrackerApplyRecordedDuplicate(it *StageTrackerItem, rec stagelabels.Record, hasRec bool) {
+	if it == nil || it.Kind != "pr" || !hasRec || rec.DuplicateHold.Winner <= 0 {
+		return
+	}
+	hold := rec.DuplicateHold
+	it.duplicateHeldBy = hold.Winner
+	if it.MergeGate == nil {
+		it.MergeGate = &StageTrackerMergeGate{}
+	}
+	it.MergeGate.State = MergeGateStateDuplicateOf(hold.Winner)
+	it.MergeGate.Reason = prstage.MergeTrain{State: prstage.MergeTrainStateDuplicateOf, Front: hold.Winner, Position: hold.Issue}.Sentence()
+	it.MergeGate.DuplicateOf = hold.Winner
+	it.MergeGate.DuplicateIssue = hold.Issue
+	it.MergeTrain = nil
+	if !slices.Contains(it.Modifiers, modNeedsDecision) {
+		it.Modifiers = append(it.Modifiers, modNeedsDecision)
+	}
+}
+
+// stageTrackerDuplicateCaption is the row caption of a PR with a recorded
+// duplicate hold, "" for every other row.
+func stageTrackerDuplicateCaption(it *StageTrackerItem) string {
+	if it == nil || it.duplicateHeldBy <= 0 {
+		return ""
+	}
+	return "held · waits for #" + strconv.Itoa(it.duplicateHeldBy) + ", which fixes the same issue"
+}
+
 // stageTrackerApplyClaimConflict decorates a PR the sweep held because an
 // open PR in another lane claims the same issue and nobody has decided
 // which lands (hivecommons/hive#15810): the gate reads

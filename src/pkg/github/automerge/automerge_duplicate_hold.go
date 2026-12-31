@@ -1,0 +1,99 @@
+package automerge
+
+import (
+	"context"
+	"slices"
+	"strings"
+
+	hgithub "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+// trackDuplicateHold keeps the one-PR-per-issue hold on obs's record across
+// head changes and reports the PR it is held behind, 0 when it is not held
+// (hivecommons/hive#29023). The lane records its duplicate-of reason only
+// for a head at the merge gate, so every repair push used to drop the hold,
+// send the PR back to a worker and return it to the same hold. want is the
+// stage this pass gave the PR.
+func (c *Engine) trackDuplicateHold(ctx context.Context, store *stagelabels.Store, key string, obs prstage.Observation, want stagelabels.Stage) int {
+	rec, ok := store.Get(key)
+	if !ok {
+		return 0
+	}
+	hold := rec.DuplicateHold
+	train, isTrain := prstage.ParseMergeTrain(obs.Reason)
+	named := stagelabels.DuplicateHold{}
+	switch {
+	case isTrain && train.State == prstage.MergeTrainStateDuplicateOf:
+		named = stagelabels.DuplicateHold{Winner: train.Front, Issue: train.Position}
+	case isTrain && train.State != prstage.MergeTrainStateClaimConflict:
+		// The queue gave this PR a seat, so it is no longer the loser.
+		if hold.Winner > 0 {
+			store.SetDuplicateHold(key, stagelabels.DuplicateHold{})
+		}
+		return 0
+	case want == stagelabels.ReturnedToContributor || want == stagelabels.NeedsAuthor:
+		// The duplicate-fix sweep's notice settles a pair before the lane's
+		// reason catches up (hivecommons/hive#26367).
+		if w := c.duplicateFixSupersededOnHead(ctx, obs); w > 0 && w != hold.Winner {
+			named.Winner = w
+		}
+	}
+	fresh := named.Winner > 0 && named.Winner != obs.Number
+	if fresh {
+		hold = named
+	}
+	if hold.Winner <= 0 {
+		return 0
+	}
+	if !c.duplicateHoldStands(ctx, obs, hold) {
+		c.info("stage labels: duplicate hold lifted", "repo", obs.Display, "pr", obs.Number, "winner", hold.Winner, "issue", hold.Issue)
+		store.SetDuplicateHold(key, stagelabels.DuplicateHold{})
+		return 0
+	}
+	if fresh {
+		store.SetDuplicateHold(key, hold)
+		// The queue may swap the pair; two PRs must never wait on each other.
+		winnerKey := stagelabels.Key(obs.Display, hold.Winner)
+		if other, ok := store.Get(winnerKey); ok && other.DuplicateHold.Winner == obs.Number {
+			store.SetDuplicateHold(winnerKey, stagelabels.DuplicateHold{})
+		}
+	}
+	return hold.Winner
+}
+
+// duplicateHoldStands reports whether hold still binds: the winner is open,
+// or it merged and closed the issue and this PR still claims it, which
+// leaves the PR to the supersession sweep to settle rather than to a worker.
+// A winner closed unmerged, or a merge that left the issue open, puts the PR
+// back on its normal path. A read that fails keeps the hold.
+func (c *Engine) duplicateHoldStands(ctx context.Context, obs prstage.Observation, hold stagelabels.DuplicateHold) bool {
+	if c.gh == nil {
+		return true
+	}
+	ctx = hgithub.WithRESTCaller(ctx, "hive:automerge_duplicate_hold")
+	winner, _, err := c.gh.PullRequests.Get(ctx, obs.Owner, obs.Repo, hold.Winner)
+	if err != nil {
+		c.debug("duplicate hold: could not read the winner; the hold stands", "repo", obs.Display, "pr", obs.Number, "winner", hold.Winner, "error", err)
+		return true
+	}
+	if strings.EqualFold(winner.GetState(), "open") {
+		return true
+	}
+	if !winner.GetMerged() || hold.Issue <= 0 {
+		return false
+	}
+	issue, _, err := c.gh.Issues.Get(ctx, obs.Owner, obs.Repo, hold.Issue)
+	if err != nil {
+		return true
+	}
+	if !strings.EqualFold(issue.GetState(), "closed") {
+		return false
+	}
+	pr, _, err := c.gh.PullRequests.Get(ctx, obs.Owner, obs.Repo, obs.Number)
+	if err != nil {
+		return true
+	}
+	return slices.Contains(mergeTrainClosedIssues(pr, obs.Display), hold.Issue)
+}

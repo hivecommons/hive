@@ -79,6 +79,11 @@ type SupersessionSweepOptions struct {
 	// promises the merge path but the supersession park never lifts
 	// (hivecommons/hive#22165). nil disables the check.
 	HumanChangeRequests review.HumanChangeRequestStore
+	// DuplicateHeldBy names the PR repo#number is held as a duplicate of,
+	// 0 when it is not. A relay's held PR whose winner merged, with nothing
+	// left beyond it, is closed under the usual contributor guards without
+	// CloseContributorPRs (hivecommons/hive#29023). nil disables it.
+	DuplicateHeldBy func(repo string, number int) int
 }
 
 // autoCloseSupersededOn resolves AutoCloseSuperseded (nil → on).
@@ -359,7 +364,9 @@ func (c *Client) trySweepSupersededPR(ctx context.Context, prRepo, prOwner, prRe
 		}
 		reason = supersessionReasonKeptOpen
 	}
-	if reason == "" && opts.CloseContributorPRs && level >= acmmLevelAutonomous &&
+	settlesDuplicate := opts.DuplicateHeldBy != nil && c.duplicateFixIsRelay(pr) &&
+		opts.DuplicateHeldBy(prRepo, pr.GetNumber()) == closer.Number
+	if reason == "" && (opts.CloseContributorPRs || settlesDuplicate) && level >= acmmLevelAutonomous &&
 		c.WritebackAllowed(prRepo, c.sentinelWritebackItem(pr), writeback.KindSupersessionClose, "close superseded PR").Allowed {
 		return c.trySupersessionAutoCloseContributorPR(ctx, prOwner, prRepoName, pr, event, closer, identity, now, opts.GracePeriod, candidate.Closing)
 	}
