@@ -1,1 +1,0 @@
-- The face at the start of an issue row in the Activity monitor is now always the person who opened the issue, and its hover says "Opened by". It used to switch to whoever had claimed the issue, which read as if they had opened it. The claimant stays on the stage chevron ([#29027](https://github.com/hivecommons/hive/issues/29027)).

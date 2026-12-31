@@ -76,7 +76,8 @@ const (
 	DefaultPRWaitOfferLimit = 30 * time.Minute
 	// DefaultPRWaitRecheck is hub.pr_wait_recheck.
 	DefaultPRWaitRecheck = time.Hour
-	// PRWaitOff is the value that switches hub.pr_wait_own_draft_idle off.
+	// PRWaitOff is the value that switches hub.pr_wait_own_draft_idle,
+	// hub.pr_copy_after or hub.pr_stuck_after off.
 	PRWaitOff = "off"
 )
 
@@ -114,7 +115,29 @@ const (
 	DefaultPRTakeoverLimit = 1
 	// DefaultPRRetryPauseMax is hub.pr_retry_pause_max.
 	DefaultPRRetryPauseMax = 6 * time.Hour
+	// DefaultPRCopyAfter is hub.pr_copy_after.
+	DefaultPRCopyAfter = 30 * time.Minute
+	// DefaultPRStuckAfter is hub.pr_stuck_after.
+	DefaultPRStuckAfter = time.Hour
 )
+
+// PRStuckAfterWait resolves hub.pr_stuck_after. on is false when it is "off", or
+// when hub.pr_copy_after leaves no step to take.
+func (h HubConfig) PRStuckAfterWait() (wait time.Duration, on bool) {
+	if _, copies := h.PRCopyAfterWait(); !copies || strings.EqualFold(strings.TrimSpace(h.PRStuckAfter), PRWaitOff) {
+		return 0, false
+	}
+	return parseDurationOr(h.PRStuckAfter, DefaultPRStuckAfter), true
+}
+
+// PRCopyAfterWait resolves hub.pr_copy_after. on is false when it is "off", or
+// when hub.pr_takeover_limit switches every takeover off.
+func (h HubConfig) PRCopyAfterWait() (wait time.Duration, on bool) {
+	if _, takeovers := h.EffectivePRTakeoverLimit(); !takeovers || strings.EqualFold(strings.TrimSpace(h.PRCopyAfter), PRWaitOff) {
+		return 0, false
+	}
+	return parseDurationOr(h.PRCopyAfter, DefaultPRCopyAfter), true
+}
 
 // EffectivePRTakeoverLimit resolves hub.pr_takeover_limit. on is false when it
 // is negative: no pull request is offered again, and its owner is asked.

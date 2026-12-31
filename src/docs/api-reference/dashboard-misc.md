@@ -136,6 +136,34 @@ gives the same answer. `park` is the plain reason the hive parked the
 PR when a person was asked for a decision. The field is absent on a PR whose CI and
 review are settled.
 
+The response also carries `flow.control`, the Flow panel's block
+([#28692](https://github.com/hivecommons/hive/issues/28692)): `enabled`
+(false when the owner switched the advice off; `advice` is then absent),
+`say` (the one sentence, with the record it is from), `targets` and
+`targets_in_force` (the owner's `governor.flow_balance` targets as set, and
+with the defaults filled in), `by_producers`, `by_people` and `by_unknown`
+(issues opened in the last hour, by who opened them), `stages` (the counts
+behind the Working number), `not_moving` (what is finished or nearly
+finished and does not move, by reason,
+[#28745](https://github.com/hivecommons/hive/issues/28745)), `in_work`,
+`open_series` (the open items sampled over the last day, oldest first),
+`merged_recent` with `recent_minutes`, `merged_hour`, `merged_average` and
+`average_since` (the merge counts, and the average since the owner's start
+or the last 24 hours), `forge_budget` (what is left of the forge's requests
+and when they reset; absent when the forge reports none,
+[#28747](https://github.com/hivecommons/hive/issues/28747)), `advice` (the
+auto-balancer's suggestion, if any), `your_turn` (the rows that ask a
+person, longest waiting first) and `upgrade` — the running build against
+its target ([#28744](https://github.com/hivecommons/hive/issues/28744)):
+`state` (one of `behind`, `up_to_date`, `unknown`, `paused`, `failed`, or
+`upgrading` while a roll is under way), `commits_behind` and `fixes_behind`
+(nil when not known: the panel says unknown, never up to date),
+`last_upgrade_at` (RFC3339; empty when none is recorded) and `request`
+(true when the panel's one **Request upgrade** button may show: the
+sentence names no other problem, merged fixes are known to be undeployed,
+and the last upgrade is longer ago than the minimum interval). See
+[The Flow panel](../flow-panel.md).
+
 | Method | Path | Auth | Purpose | Source |
 |---|---|---|---|---|
 | `GET` | `/api/audit` | Read-write role | Audit Log — `{"entries": [...]}` envelope, newest first, capped at 200; response shape and the serve-time `user_name` field in [audit-log.md](../audit-log.md#get-apiaudit) | `pkg/dashboard/api.go:83` |
@@ -230,7 +258,7 @@ review are settled.
 | `POST` | `/api/hives/{id}/heartbeat` | Dashboard auth/session | Hives Heartbeat | `pkg/dashboard/api_contribute.go:505` |
 | `DELETE` | `/api/hives/{id}` | Owner only | Hives Delete | `pkg/dashboard/api_contribute.go:506` |
 | `POST` | `/api/hives/onboard` | Dashboard auth/session | Hives Onboard | `pkg/dashboard/api_contribute.go:507` |
-| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2504` |
+| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2508` |
 
 ### Activity observation provenance
 

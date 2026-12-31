@@ -1845,8 +1845,10 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
      close as `superseded-agent-pr` by policy
      (`governor.labels.stage.adoption.close_superseded`, `on_adopt` by
      default, `on_merge` to keep it open until the copy merges), because
-     the copy carries the same commits and sign-off
-     (hivecommons/hive#15526). `close_first: false` restores the keep-open behaviour
+     the copy carries the same commits and sign-off, without message lines
+     that credit an AI tool (hivecommons/hive#15526). An original whose fix no
+     worker may push is not closed first: it stays open until the copy merges
+     ([simple-workflow.md](../simple-workflow.md#when-no-worker-may-push-the-fix-the-hive-carries-it-on)). `close_first: false` restores the keep-open behaviour
      below: the note has no `close_first` field, the original moves to
      `stage/074-adopted-by-hive` (its linked issue mirrors the stage) and
      closes only when the copy merges. The hub drops the PR from the

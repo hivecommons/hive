@@ -9,6 +9,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/delegatedecision"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
@@ -24,6 +25,8 @@ import (
 //     zero, other logins first, each told what the earlier ones reported.
 //   - A fork no worker may push to is superseded, by the hive or by another
 //     worker (fork_carrier.go).
+//   - A branch of the repository no worker may push the fix to is superseded by
+//     the hive once its author had hub.pr_copy_after to act (below).
 //
 // hub.pr_takeover_limit rounds follow at once. After that each round waits
 // longer than the last (prRetryPause), and it never ends in an ask: every turn
@@ -48,7 +51,31 @@ const (
 	takeoverRunning
 	// takeoverPaused: the head is offered again when its pause is over.
 	takeoverPaused
+	// takeoverAuthorFirst: no worker may push the fix. Its author has a little
+	// time, then the hive opens its own pull request on the same commits.
+	takeoverAuthorFirst
+	// takeoverCopy: that time is over.
+	takeoverCopy
+	// takeoverCovered: another open pull request already carries the change.
+	takeoverCovered
 )
+
+// elsewhere reports a step that leaves the row's branch alone: the work goes on
+// in another pull request, so the branch is offered to nobody and not sent back.
+func (how simpleTakeover) elsewhere(it StageTrackerItem) bool {
+	switch how {
+	case takeoverAuthorFirst, takeoverCopy, takeoverCovered:
+		return true
+	case takeoverReroute:
+		return !it.FromFork
+	}
+	return false
+}
+
+// takeable reports a step that is the hive's to take now or after a pause.
+func (how simpleTakeover) takeable() bool {
+	return how != takeoverNone && how != takeoverRunning && how != takeoverCovered
+}
 
 const (
 	// simpleHeldTakeover is why the lane does not offer a head in the minutes
@@ -119,12 +146,15 @@ func (s *Server) simpleTakeoverComing(it StageTrackerItem, claims *clankerLaneCl
 	if !ok {
 		return takeoverNone, time.Time{} // nothing to count it on
 	}
+	if copyCoveredBy(s, it, rec) > 0 {
+		return takeoverCovered, time.Time{}
+	}
 	used := rec.WorkerTakeovers(it.Head, s.personDecidedAt(repo, it.Number))
 	if used > 0 {
 		by, _ := rec.AdoptionForced()
 		adopted := rec.AdoptionLive(it.Head)
 		if adopted && rec.AdoptedBy > 0 ||
-			(adopted || by == stagelabels.AdoptForcedByAbandoned) && simpleLaneNow(claims).Before(rec.WorkerTakeover.At.Add(s.simpleTakeoverWait())) {
+			(adopted || stagelabels.AdoptForcedByTakeover(by)) && simpleLaneNow(claims).Before(rec.WorkerTakeover.At.Add(s.simpleTakeoverWait())) {
 			return takeoverRunning, time.Time{}
 		}
 		if rec.Rerouted(it.Head) != "" && (simpleLaneNow(claims).Before(rec.WorkerTakeover.At.Add(s.reroutePickupTimeout())) || !s.simpleReworkUnheld(it, simpleLaneNow(claims))) {
@@ -133,7 +163,25 @@ func (s *Server) simpleTakeoverComing(it StageTrackerItem, claims *clankerLaneCl
 	}
 	report, standing := s.standingNoWork(claims, repo, it.Number, it.Head)
 	how := s.simpleTakeoverFor(it, report, standing)
-	if how == takeoverNone || used < limit {
+	stuck := unwritableStuck(s, it, rec, report, standing, simpleLaneNow(claims))
+	if how == takeoverWorkers || stuck {
+		if at, copies := unwritableCopyAt(s, it, rec, report, standing, stuck || used >= limit && !report.TakenOver); copies && simpleLaneNow(claims).Before(at) {
+			return takeoverAuthorFirst, at
+		} else if copies {
+			step, _ := unwritableStepFor(s, it, simpleLaneNow(claims))
+			switch {
+			case step != takeoverNone:
+				how = step
+			case needsMessageRewrite(it) || rec.CopyOutcomeOf(it.Head).Refused != "":
+				// No worker's push can help and there will be no copy: the
+				// owner is asked.
+				return takeoverNone, time.Time{}
+			}
+			// Otherwise a login that may push can still come: the head is
+			// offered as before.
+		}
+	}
+	if how == takeoverNone || used < limit || how == takeoverCopy && !rec.Adopted(it.Head) {
 		return how, time.Time{}
 	}
 	// The pause counts from when the last round failed.
@@ -189,14 +237,14 @@ func (s *Server) simpleTakeOver(ctx context.Context, it StageTrackerItem, rec cl
 	repo := s.canonicalLaneRepo(it.Repo)
 	key := stagelabels.Key(repo, it.Number)
 	what := "offer it to another worker"
-	if how == takeoverFork || how == takeoverReroute {
+	if how == takeoverFork || how == takeoverReroute || how == takeoverCopy {
 		if _, paused := s.repoWritesPaused(repo); paused || s.deps.GHClient == nil {
 			return false
 		}
-		if how == takeoverFork {
+		if how == takeoverFork || how == takeoverCopy {
 			workflow, err := s.pullChangesWorkflows(ctx, repo, it.Number)
 			if err != nil {
-				s.logger.Warn("simple workflow: the files of a fork were not read; the next sweep tries again", "repo", repo, "number", it.Number, "error", err)
+				s.logger.Warn("simple workflow: the files of a pull request were not read; the next sweep tries again", "repo", repo, "number", it.Number, "error", err)
 				return false
 			}
 			if workflow {
@@ -208,19 +256,28 @@ func (s *Server) simpleTakeOver(ctx context.Context, it StageTrackerItem, rec cl
 			}
 		}
 		to := ""
-		if how, to = s.forkStepFor(it, now); how == takeoverNone {
+		if it.FromFork {
+			how, to = s.forkStepFor(it, now)
+		} else {
+			how, to = unwritableStepFor(s, it, now)
+		}
+		if how == takeoverNone {
 			return false
 		}
 		var err error
-		if how == takeoverFork {
+		switch how {
+		case takeoverCopy:
+			what = "open its own pull request on the author's commits, because no worker may push the fix to this branch"
+			err = s.requestForkTakeover(ctx, repo, it, stagelabels.AdoptForcedByUnwritable, store, now)
+		case takeoverFork:
 			what = "open its own pull request on the author's commits"
-			err = s.requestForkTakeover(ctx, repo, it, store, now)
-		} else {
+			err = s.requestForkTakeover(ctx, repo, it, stagelabels.AdoptForcedByAbandoned, store, now)
+		default:
 			what = "hand it to " + to + ", who pushes the fix or opens a pull request that supersedes this one"
 			err = s.handForkOn(ctx, repo, it, to, now)
 		}
 		if err != nil {
-			s.logger.Warn("simple workflow: a fork no worker may push to was not carried on; the next sweep tries again", "repo", repo, "number", it.Number, "what", what, "error", err)
+			s.logger.Warn("simple workflow: a branch no worker may push to was not carried on; the next sweep tries again", "repo", repo, "number", it.Number, "what", what, "error", err)
 			return false
 		}
 	} else if how != takeoverWorkers {
@@ -231,8 +288,11 @@ func (s *Server) simpleTakeOver(ctx context.Context, it StageTrackerItem, rec cl
 		return false
 	}
 	store.SetReworkRequeue(key, stagelabels.ReworkRequeue{})
-	if how == takeoverWorkers {
+	switch {
+	case how == takeoverWorkers:
 		s.clankerLaneClaims().takeOverNoWork(repo, it.Number, rec)
+	case !it.FromFork:
+		s.clankerLaneClaims().keepOffLanes(repo, it.Number, it.Head, rec, now)
 	}
 	if err := s.operatorActions().Record(repo, it.Number, OperatorAction{
 		Action: operatorActionLetHiveDecide, Actor: s.delegateHiveID(), At: now, HeadSHA: it.Head, Stage: it.Stage,
@@ -340,3 +400,162 @@ func (s *Server) engineTakesOver(it StageTrackerItem, store *stagelabels.Store, 
 	}
 	return stageTrackerAutoAdoption(it, rec, true, s.stageTrackerPresence(), clock, now).Running
 }
+
+// A pull request whose fix no worker may push is copied, not offered for ever
+// (hivecommons/hive#28951).
+//
+// The fix can be one no worker is allowed to make: a check that reads the commit
+// messages goes green only when they are rewritten, and only the owner of a
+// branch may do that. Or every login that tried may not push to the branch.
+// Offering such a head to the next worker cannot help. hivecommons/hive#28620
+// had four workers in thirteen hours, and each left the same report.
+//
+// So the author gets hub.pr_copy_after from the worker's report; their own relay
+// may push the fix meanwhile. After that the work goes to whoever can push it,
+// and nobody rewrites the author's branch:
+//
+//   - The hive opens its own pull request on the same commits, with their
+//     authors and sign-offs, and leaves the original open until that merges. The
+//     copy is the hive's own pull request, so what it still needs is offered like
+//     any other rework: to the hive's own agents, and to a worker that can push
+//     there with its own login or a lent key.
+//   - Where the hive may not push the copy (it changes a workflow file, or the
+//     engine tried and failed), a connected worker that can carries the change on
+//     under its own login: the same hand-out as for a fork (fork_carrier.go).
+//
+// A branch another login may still push to is offered to the others first. When
+// nobody took it for hub.pr_stuck_after, or a head that needs its messages
+// rewritten sat that long without a report, the same step follows.
+//
+// simpleTakeoverComing decides it, as it does every takeover.
+
+// needsMessageRewrite reports a head with a red check that no added commit can
+// clear.
+func needsMessageRewrite(it StageTrackerItem) bool {
+	ci := it.CIActivity
+	if ci == nil || it.Head == "" || ci.Head != "" && !strings.EqualFold(ci.Head, it.Head) {
+		return false
+	}
+	return slices.ContainsFunc(ci.ChecksFailing, ghpkg.IsMessageRewriteCheck) || ghpkg.IsMessageRewriteCheck(ci.Blocker)
+}
+
+// unwritableCopyAt is when the row's head may be carried on without its author,
+// and whether it is such a head at all. othersTried: other logins had their round
+// on it.
+//
+// Not carried on: a fork (fork_carrier.go has its own guards), an author the
+// lanes do not trust, a pull request a person wrote by hand
+// (hivecommons/hive#15202), and any pull request where adoption is off or the
+// write-back gate refuses it.
+func unwritableCopyAt(s *Server, it StageTrackerItem, rec stagelabels.Record, report clankerLaneNoWork, standing, othersTried bool) (time.Time, bool) {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return time.Time{}, false
+	}
+	wait, on := s.deps.Config.HubView().PRCopyAfterWait()
+	if !on || it.FromFork || it.AuthorKind == authorKindHuman || it.SentinelAlert || slices.Contains(it.Modifiers, modUnauthorized) ||
+		!s.stageAdoptionEnabled() || s.stageTrackerMaintainerPolicy() != config.AdoptionMaintainerPolicyAdopt {
+		return time.Time{}, false
+	}
+	notWritable := standing && report.Outcome == clankerLaneOutcomeNotWritable
+	if !needsMessageRewrite(it) && !(notWritable && othersTried) {
+		return time.Time{}, false
+	}
+	if !it.authorTrusted && !it.laneTakesAuthor && !s.authorOwnedReworkItem(it) && !s.hiveAuthoredReworkItem(it) {
+		return time.Time{}, false
+	}
+	if !s.adoptWriteAllowed(s.canonicalLaneRepo(it.Repo), it) {
+		return time.Time{}, false
+	}
+	since := rec.ReworkRequeue.At
+	if standing {
+		since = report.At
+	}
+	return since.Add(wait), true
+}
+
+// unwritableStuck reports a head that stayed on offer for hub.pr_stuck_after while
+// nobody who can push it took it.
+func unwritableStuck(s *Server, it StageTrackerItem, rec stagelabels.Record, report clankerLaneNoWork, standing bool, now time.Time) bool {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return false
+	}
+	wait, on := s.deps.Config.HubView().PRStuckAfterWait()
+	if !on || it.FromFork || it.LiveHolder != nil {
+		return false
+	}
+	var since time.Time
+	switch {
+	case standing && report.TakenOver && report.Outcome == clankerLaneOutcomeNotWritable:
+		since = rec.TakeoverOf(it.Head, s.personDecidedAt(s.canonicalLaneRepo(it.Repo), it.Number)).At
+	case !standing && needsMessageRewrite(it):
+		since = laterOf(stageTrackerQuietSince(it), s.retryOfferedAt(it))
+	}
+	return !since.IsZero() && !now.Before(since.Add(wait))
+}
+
+// keepOffLanes keeps a head the hive carries on elsewhere off the lanes until it
+// moves: the report that led to it stands again, or a new one is written.
+func (st *clankerLaneClaimStore) keepOffLanes(repo string, number int, head string, rec clankerLaneNoWork, now time.Time) {
+	if rec.Outcome == "" {
+		st.recordNoWork(repo, number, clankerLaneNoWork{HeadSHA: head, At: now, Outcome: clankerLaneOutcomeUnmoved})
+		return
+	}
+	if rec.TakenOver {
+		st.changeNoWork(repo, number, rec, func(key string, cur clankerLaneNoWork) {
+			cur.TakenOver = false
+			st.noWork[key] = cur
+		})
+	}
+}
+
+// copyCoveredBy is the open pull request that already carries the row's change
+// on, 0 when none does. A listing that has the row but no longer that pull request
+// ends it: the engine then reads whether it was merged.
+func copyCoveredBy(s *Server, it StageTrackerItem, rec stagelabels.Record) int {
+	o := rec.CopyOutcomeOf(it.Head)
+	if o.CoveredBy <= 0 || o.Refused != "" || it.FromFork || s.deps == nil || s.deps.Config == nil {
+		return 0
+	}
+	if _, on := s.deps.Config.HubView().PRCopyAfterWait(); !on {
+		return 0
+	}
+	repo := s.canonicalLaneRepo(it.Repo)
+	if _, listed := s.listedPR(repo, it.Number); listed {
+		if _, open := s.listedPR(repo, o.CoveredBy); !open {
+			return 0
+		}
+	}
+	return o.CoveredBy
+}
+
+// unwritableStepFor is who carries such a head on now: the hive with its own copy,
+// or the worker to hand it to. takeoverNone when nobody can push it.
+func unwritableStepFor(s *Server, it StageTrackerItem, now time.Time) (how simpleTakeover, to string) {
+	rec, ok := s.stageStoreOrShared().Get(stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number))
+	workflow := it.WorkflowPath || stageTrackerWorkflowPathHeld(it.Reason, rec, ok)
+	copied := rec.CopyOutcomeOf(it.Head)
+	if copied.Refused != "" && copied.CoveredBy > 0 {
+		return takeoverNone, "" // the change is on the base already
+	}
+	if !workflow && copied.Refused == "" && (!rec.Adopted(it.Head) || copied.CoveredBy > 0) {
+		return takeoverCopy, ""
+	}
+	if to = s.forkCarrier(it, workflow, now); to != "" {
+		return takeoverReroute, to
+	}
+	if !workflow && copied.Refused == "" {
+		return takeoverCopy, "" // failed once; its cause may be gone
+	}
+	return takeoverNone, ""
+}
+
+// unwritableFor is what a row waits for while its author has the time.
+func unwritableFor(it StageTrackerItem) string {
+	if needsMessageRewrite(it) {
+		return nonEmpty(strings.TrimPrefix(strings.TrimSpace(it.Author), "@"), "its author") + " to rewrite the commit messages, which only the owner of a branch may do"
+	}
+	return nonEmpty(strings.TrimPrefix(strings.TrimSpace(it.Author), "@"), "its author") + " to push: no worker may push to this branch"
+}
+
+// unwritableThen is what the hive does after that.
+const unwritableThen = "the hive, or a worker that can push it, carries the same commits on in a pull request of its own; nothing is pushed to this branch, and it stays open until that merges"

@@ -1090,7 +1090,7 @@ func (s *HubServer) handleToggleAutoUpgrade(w http.ResponseWriter, r *http.Reque
 	if !isValidAutoUpgradeMode(body.Mode) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
-		_, _ = fmt.Fprint(w, `{"error":"invalid auto_upgrade_mode (expected \"instant\", \"daily\" or \"weekly\")"}`)
+		_, _ = fmt.Fprint(w, `{"error":"invalid auto_upgrade_mode (expected \"instant\", \"daily\", \"weekly\" or \"interval\")"}`)
 		return
 	}
 	if h.AutoUpgrade != body.AutoUpgrade || normalizeAutoUpgradeMode(h.AutoUpgradeMode) != normalizeAutoUpgradeMode(body.Mode) {
