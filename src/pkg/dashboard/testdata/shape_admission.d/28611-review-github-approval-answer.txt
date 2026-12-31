@@ -1,0 +1,2 @@
+root-files +1
+review_github_approval_answer.go (#28611) is shared by the stage tracker and the ownership pass and reads both passes' unexported helpers (adoptedPushStore, stageTrackerReasonOnOtherHead, StageTrackerItem), so a subpackage move would have to export them — an intentional, review-visible addition rather than a subpackage move.

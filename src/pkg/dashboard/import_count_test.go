@@ -197,12 +197,16 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// and pkg/repoweight, the leaf (it imports no other hive package) whose
 	// one rule weighs how much new work each repository gets, served by
 	// GET /api/producers/repo-weights and the producer-allowed turn answer
-	// so the panel and the focus order cannot drift (hivecommons/hive#28991).
-	// The workflow lineage warnings (hivecommons/hive#28760) share the same
+	// so the panel and the focus order cannot drift (hivecommons/hive#28991),
+	// plus pkg/redmain, whose FixesMainLabel the Flow panel's base-red
+	// fallback matches board pull requests by instead of a private copy of
+	// the fixes-main string, so renaming the label cannot leave the panel
+	// matching what the sweep stopped writing (hivecommons/hive#28743). The
+	// workflow lineage warnings (hivecommons/hive#28760) share the same
 	// pkg/forge import, consulting the adapters' fact table
 	// (forge.ReportsFact) so a model's assumptions are judged by the adapter
 	// that owns them.
-	const maxDashboardInternalImports = 114
+	const maxDashboardInternalImports = 115
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

@@ -88,13 +88,30 @@
       return Object.prototype.hasOwnProperty.call(set, key) ? set[key] : '';
     }
 
+    // A real picture sits over the drawn one in the same box, so a copy that
+    // is missing or broken is removed and the drawn picture shows, with
+    // nothing moving (hivecommons/hive#28915). The page only ever asks the
+    // hive for its own copy.
+    // The file and day patterns mirror hivenews.ImageFileName
+    // (pkg/hivenews/images.go) and hivenews.DateLayout (pkg/hivenews/hivenews.go).
+    // A photo names its own day when it is shown outside its edition.
+    function hiveNewsPhoto(story) {
+      const p = story.photo, day = (p && p.day) || _hiveNews.day;
+      if (!p || !/^[0-9a-f]{32}\.(png|jpg|gif|webp)$/.test(p.file || '') || !/^\d{4}-\d{2}-\d{2}$/.test(day || '')) return '';
+      return '<img class="news-photo" src="/api/news/' + day.split('-').join('/') + '/image/' + p.file + '" alt="' + esc(p.alt) + '" loading="lazy" decoding="async">';
+    }
+    document.addEventListener('error', function(ev) {
+      const t = ev.target;
+      if (t && t.classList && t.classList.contains('news-photo')) t.remove();
+    }, true);
+
     function hiveNewsStoryHTML(story, titles, place) {
       const repos = story.repos || [];
       const where = repos.length > 1 ? repos.length + ' projects' : hiveNewsShortRepo(repos[0]);
       const lock = story.private ? HIVE_NEWS_PRIVATE : '';
       const source = hiveNewsArt('sources', story.id);
       return '<article class="news-story' + (place ? ' news-' + place : '') + '" id="' + hiveNewsStoryDomId(story.id) + '" tabindex="-1">'
-        + hiveNewsArt('pictures', story.id)
+        + '<div class="news-pic">' + hiveNewsArt('pictures', story.id) + hiveNewsPhoto(story) + '</div>'
         + '<p class="news-kicker"><span>' + esc(titles[story.theme] || 'News') + '</span><span>' + esc(where) + '</span>' + lock + (story.written_by === 'model' ? '<span class="news-model" title="The words of this story were written by an AI model from the items behind it.">written by an AI model</span>' : '') + '</p>'
         + '<h4 class="news-headline">' + esc(story.headline) + '</h4>'
         + '<p class="news-text">' + esc(story.summary) + '</p>'
@@ -178,6 +195,7 @@
     function hiveNewsHTML(e, archive, sections, record) {
       const byId = {}, titles = {}, front = {};
       _hiveNews.art = e.art || {};
+      _hiveNews.day = e.date;
       (e.stories || []).forEach(function(s) { byId[s.id] = s; });
       (e.themes || []).forEach(function(t) { titles[t.theme] = t.title; });
       // Highlights that are not shown stay in their sections.

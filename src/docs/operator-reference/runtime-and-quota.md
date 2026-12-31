@@ -1155,6 +1155,9 @@ dashboard:
     show_highlights: true          # show the highlights under the lead story
     show_themes: true              # show a section for each kind of work
     show_projects: true            # show the list project by project
+    images_per_edition: 5          # real pictures from pull requests and issues one edition keeps (default 5; -1 turns real pictures off)
+    image_max_mb: 2                # largest picture kept, in megabytes (default 2)
+    images_total_mb: 256           # space all kept pictures of all editions may use, in megabytes (default 256)
   work_flow:
     windows_h: [24, 168, 720]      # windows Throughput's "Where the work went" chart offers, in hours (1 to 4320, at most 6); it opens on the first
     cache_ttl_s: 300               # how long a computed chart is served before it is computed again
