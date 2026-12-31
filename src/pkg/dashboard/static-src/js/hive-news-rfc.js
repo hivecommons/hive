@@ -161,7 +161,7 @@
         say('');
         publish.hidden = true;
         at('.cancel').textContent = 'Close';
-        at('.cancel').focus();
+        at('.cancel').focus({ preventScroll: true });
         if (!ref) hiveNewsRFCClear();
       }, false);
     }
