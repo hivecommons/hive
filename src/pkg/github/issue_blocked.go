@@ -19,9 +19,12 @@ package github
 // tracked PR merges or closes. The issue form, `<!-- hive:blocked-on
 // issue=owner/repo#N -->`, names an issue the block waits on instead (a
 // contributor's blocked verdict on another repository's work); the sweep
-// lifts that label once the issue closes and never as marker-less. A blocker
-// issue closed as a duplicate of, or replaced by, an issue that is still
-// open moves the block to that issue instead (blocked_successor.go).
+// lifts that label once the issue closes and never as marker-less — unless
+// the blocker is the issue's own parent, which closes only after the issue
+// itself does: that block ends once a pull request that belongs to the parent
+// has merged after it began (issue_blocked_parent.go, hivecommons/hive#29166).
+// A blocker issue closed as a duplicate of, or replaced by, an issue that is
+// still open moves the block to that issue instead (blocked_successor.go).
 //
 // A blocked issue with no tracked PR may instead carry a deadline,
 // `<!-- hive:recheck-after <RFC3339> -->` (hivecommons/hive#13310): the
@@ -1437,9 +1440,12 @@ func parseBlockedOnReason(reason string) (repo string, number int, issue bool, o
 // reconcileBlockedOnIssue settles a block whose marker names an issue
 // (`<!-- hive:blocked-on issue=owner/repo#N -->`): once that issue is closed
 // the label comes off with one unblocked note; while it is open the block
-// stays and only `help wanted` is stripped. A contributor's blocked verdict
-// on another repository's work is not a marker-less defect: lifting it sent
-// projectbluefin/utah#10 and #855 back to triage, where contributor after
+// stays and only `help wanted` is stripped — unless the blocker is the issue's
+// own parent, which closes only after this issue does: that block ends once a
+// pull request that belongs to the parent has merged after it began
+// (liftBlockedOnOwnParent, hivecommons/hive#29166). A contributor's blocked
+// verdict on another repository's work is not a marker-less defect: lifting it
+// sent projectbluefin/utah#10 and #855 back to triage, where contributor after
 // contributor re-verified "still blocked" and re-applied it. A lookup error
 // is counted and leaves the block; a missing issue reads as open, so a
 // mistyped reference never lifts it. A transferred issue is not closed
@@ -1461,6 +1467,9 @@ func reconcileBlockedOnIssue(ctx context.Context, c *Client, t blockedIssueTarge
 		return
 	}
 	if !closed {
+		if c.liftBlockedOnOwnParent(ctx, t, repo, number, res, logger) {
+			return
+		}
 		stripBlockedHelpWanted(ctx, c, t, res, logger)
 		return
 	}
