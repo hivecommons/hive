@@ -333,6 +333,7 @@ func TestRecorderState(t *testing.T) {
 // so a test can assert the id crossed the runtime seam.
 func TestRecorderSendKickWithContextRecordsKickID(t *testing.T) {
 	r := NewRecorder()
+	r.Add("alpha", "a1", crux.StateRunning)
 	ctx := crux.WithKickID(context.Background(), "kick-7")
 	if err := r.SendKickWithContext(ctx, "alpha", "go", "governor-eval"); err != nil {
 		t.Fatal(err)

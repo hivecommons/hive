@@ -69,14 +69,14 @@ Nothing in the kick path ever spawns a process. `deliverKickLocked`
 ### 1.2 A turn starts with simulated keystrokes
 
 `SendKick` (`src/crux/agent/manager_kick.go:119`) is the entry point; it delegates to
-`deliverKickLocked` (`src/crux/agent/manager_kick.go:299`), which:
+`deliverKickLocked` (`src/crux/agent/manager_kick.go:320`), which:
 
 - clears stale input with `C-c` then `C-u` (Codex uses only `C-u`; Goose skips clearing)
   (`src/crux/agent/manager_kick.go:318-330`),
 - types the prompt literally, chunked, via
-  `tmuxSendLiteralForAgent` (`src/crux/agent/manager_kick.go:425`, implementation at
+  `tmuxSendLiteralForAgent` (`src/crux/agent/manager_kick.go:439`, implementation at
   `src/crux/agent/manager_tmux.go:669` → `tmux send-keys -l`),
-- submits with `tmuxSendEntersForAgent` (`src/crux/agent/manager_kick.go:455`).
+- submits with `tmuxSendEntersForAgent` (`src/crux/agent/manager_kick.go:469`).
 
 Pane writes return errors to the kick caller. A failed clear, prompt chunk, or
 Enter stops delivery, increments the existing undeliverable counter, and leaves
