@@ -34,7 +34,7 @@ const (
 	// be dated.
 	flowRecordGapMax = 45 * time.Minute
 	// flowRecordSaveEvery keeps the disk out of most board builds. The lines and
-	// the state are saved together, so after a crash the next look finds what
+	// the state are saved in one go, so after a crash the next look finds what
 	// was not saved again, dated by that look.
 	flowRecordSaveEvery = 5 * time.Minute
 	// flowRecordPendingMax bounds the lines kept while the disk refuses them.
@@ -79,7 +79,11 @@ type FlowItem struct {
 	// Working is whether the hive can move it now: not held, blocked, stuck or
 	// waiting for a person.
 	Working bool
-	Tags    FlowTags
+	// Column is the workflow's own column, "" where the monitor's are used.
+	Column string
+	// Opened is when the item was opened, or the issue it belongs to.
+	Opened time.Time
+	Tags   FlowTags
 }
 
 // FlowLine is one line of the record.
@@ -89,6 +93,7 @@ type FlowLine struct {
 	FlowTags
 	Key     string `json:"i,omitempty"`
 	Stage   string `json:"s,omitempty"`
+	Column  string `json:"c,omitempty"`
 	Working bool   `json:"m,omitempty"`
 	Count   int    `json:"n,omitempty"`
 	// Since is when a stay began, and IdleSeconds how much of it the item was
@@ -99,6 +104,7 @@ type FlowLine struct {
 
 type flowStay struct {
 	Stage   string        `json:"s,omitempty"`
+	Column  string        `json:"c,omitempty"`
 	Since   time.Time     `json:"from"`
 	Known   bool          `json:"known,omitempty"` // the start was seen
 	Working bool          `json:"m,omitempty"`
@@ -114,12 +120,18 @@ type flowRecordFile struct {
 
 // FlowRecorder keeps the record in a directory; use OpenFlowRecorder.
 type FlowRecorder struct {
+	dir string
+
 	mu      sync.Mutex
-	dir     string
 	state   flowRecordFile
 	pending []FlowLine
+	saving  []FlowLine // on their way to the disk
 	savedAt time.Time
-	pruned  time.Time
+
+	// files is held while the disk is read or written, and mu is not: a slow
+	// volume holds up the one build that saves and no other.
+	files  sync.Mutex
+	pruned time.Time
 }
 
 // OpenFlowRecorder reads where the record in dir stopped. An empty dir records
@@ -146,9 +158,14 @@ func (f *FlowRecorder) Observe(items []FlowItem, now time.Time) {
 	if f == nil || f.dir == "" {
 		return
 	}
+	now = now.UTC()
+	f.observe(items, now)
+	f.save(now)
+}
+
+func (f *FlowRecorder) observe(items []FlowItem, now time.Time) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	now = now.UTC()
 	if now.Before(f.state.At) {
 		return // an older build that finished late
 	}
@@ -163,7 +180,7 @@ func (f *FlowRecorder) Observe(items []FlowItem, now time.Time) {
 		if had && !was.Working {
 			was.Idle += since
 		}
-		if had && was.Stage == it.Stage {
+		if had && was.Stage == it.Stage && was.Column == it.Column {
 			was.Working, was.Tags = it.Working, it.Tags
 			next[it.Key] = was
 			continue
@@ -175,7 +192,7 @@ func (f *FlowRecorder) Observe(items []FlowItem, now time.Time) {
 				f.addLocked(FlowLine{At: now, Kind: FlowLineIn, FlowTags: it.Tags, Key: it.Key})
 			}
 		}
-		next[it.Key] = flowStay{Stage: it.Stage, Since: now, Known: seen, Working: it.Working, Tags: it.Tags}
+		next[it.Key] = flowStay{Stage: it.Stage, Column: it.Column, Since: now, Known: seen, Working: it.Working, Tags: it.Tags}
 	}
 	if seen {
 		for _, key := range sortedKeys(f.state.Items) {
@@ -195,7 +212,6 @@ func (f *FlowRecorder) Observe(items []FlowItem, now time.Time) {
 		f.state.ReadAt = now
 		f.readLocked(now)
 	}
-	f.saveLocked(now)
 }
 
 func (f *FlowRecorder) addLocked(line FlowLine) {
@@ -207,7 +223,7 @@ func (f *FlowRecorder) addLocked(line FlowLine) {
 
 func (f *FlowRecorder) endStayLocked(key string, was flowStay, now time.Time) {
 	if was.Known && was.Stage != "" {
-		f.addLocked(FlowLine{At: now, Kind: FlowLineStay, FlowTags: was.Tags, Key: key, Stage: was.Stage, Since: was.Since, IdleSeconds: int64(was.Idle / time.Second)})
+		f.addLocked(FlowLine{At: now, Kind: FlowLineStay, FlowTags: was.Tags, Key: key, Stage: was.Stage, Column: was.Column, Since: was.Since, IdleSeconds: int64(was.Idle / time.Second)})
 	}
 }
 
@@ -217,7 +233,7 @@ func (f *FlowRecorder) readLocked(now time.Time) {
 	var lines []FlowLine
 	for _, key := range sortedKeys(f.state.Items) {
 		it := f.state.Items[key]
-		line := FlowLine{At: now, Kind: FlowLineRead, FlowTags: it.Tags, Stage: it.Stage, Working: it.Working}
+		line := FlowLine{At: now, Kind: FlowLineRead, FlowTags: it.Tags, Stage: it.Stage, Column: it.Column, Working: it.Working}
 		i, ok := at[line]
 		if !ok {
 			i = len(lines)
@@ -234,37 +250,41 @@ func (f *FlowRecorder) readLocked(now time.Time) {
 	}
 }
 
-// saveLocked appends the lines first and then moves the state on, so a crash in
-// between repeats a line, which Lines drops, and never loses one.
-func (f *FlowRecorder) saveLocked(now time.Time) {
-	if now.Sub(f.savedAt) < flowRecordSaveEvery {
+// save writes what came since the last save. The caller does not hold f.mu.
+func (f *FlowRecorder) save(now time.Time) {
+	f.mu.Lock()
+	if f.saving != nil || now.Sub(f.savedAt) < flowRecordSaveEvery {
+		f.mu.Unlock()
 		return
 	}
-	err := f.appendLocked()
+	state, err := json.Marshal(f.state)
+	// After a failure too: a full disk is not tried on every build.
+	lines := append([]FlowLine{}, f.pending...)
+	f.pending, f.saving, f.savedAt = nil, lines, now
+	f.mu.Unlock()
 	if err == nil {
-		f.pending = nil
-		var data []byte
-		if data, err = json.Marshal(f.state); err == nil {
-			err = atomicfile.WriteFile(filepath.Join(f.dir, flowRecordState), data, 0o600)
-		}
+		err = f.write(lines, state, now)
 	}
-	f.savedAt = now // after a failure too: a full disk is not tried on every build
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.saving = nil
 	if err != nil {
 		slog.Warn("flow record not saved; tried again later", "dir", f.dir, "error", err)
-		return
-	}
-	if now.Sub(f.pruned) >= 24*time.Hour {
-		f.pruned = now
-		f.pruneLocked(now)
+		f.pending = append(lines, f.pending...)
+		f.pending = f.pending[max(0, len(f.pending)-flowRecordPendingMax):]
 	}
 }
 
-func (f *FlowRecorder) appendLocked() error {
+// write appends the lines first and then moves the state on. A crash in between
+// notes the same moves again at the next look, and ViewFlow counts them once.
+func (f *FlowRecorder) write(lines []FlowLine, state []byte, now time.Time) error {
+	f.files.Lock()
+	defer f.files.Unlock()
 	if err := os.MkdirAll(f.dir, 0o755); err != nil {
 		return err
 	}
 	days := map[string]*bytes.Buffer{}
-	for _, line := range f.pending {
+	for _, line := range lines {
 		data, err := json.Marshal(line)
 		if err != nil {
 			return err
@@ -288,11 +308,18 @@ func (f *FlowRecorder) appendLocked() error {
 			return err
 		}
 	}
+	if err := atomicfile.WriteFile(filepath.Join(f.dir, flowRecordState), state, 0o600); err != nil {
+		return err
+	}
+	if now.Sub(f.pruned) >= 24*time.Hour {
+		f.pruned = now
+		f.prune(now)
+	}
 	return nil
 }
 
-// daysLocked lists the days on disk, oldest first.
-func (f *FlowRecorder) daysLocked() []time.Time {
+// days lists the days on disk, oldest first. Callers hold f.files.
+func (f *FlowRecorder) days() []time.Time {
 	entries, err := os.ReadDir(f.dir)
 	if err != nil {
 		return nil
@@ -306,8 +333,8 @@ func (f *FlowRecorder) daysLocked() []time.Time {
 	return days
 }
 
-func (f *FlowRecorder) pruneLocked(now time.Time) {
-	for _, day := range f.daysLocked() {
+func (f *FlowRecorder) prune(now time.Time) {
+	for _, day := range f.days() {
 		if day.Add(24 * time.Hour).Before(now.Add(-FlowRecordRetention)) {
 			if err := os.Remove(filepath.Join(f.dir, day.Format(flowRecordDay)+flowRecordExt)); err != nil {
 				slog.Warn("old flow record not removed", "error", err)
@@ -316,17 +343,21 @@ func (f *FlowRecorder) pruneLocked(now time.Time) {
 	}
 }
 
-// Lines reads the record from since on, oldest first. A line that cannot be
+// Lines reads the record from since on, oldest first, with what is not saved
+// yet. A line that cannot be
 // read is skipped, and one written twice counts once.
 func (f *FlowRecorder) Lines(since time.Time) []FlowLine {
 	if f == nil || f.dir == "" {
 		return nil
 	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
+	waiting := append(append([]FlowLine{}, f.saving...), f.pending...)
+	f.mu.Unlock()
+	f.files.Lock()
+	defer f.files.Unlock()
 	var out []FlowLine
 	seen := map[FlowLine]bool{}
-	for _, day := range f.daysLocked() {
+	for _, day := range f.days() {
 		if !day.Add(24 * time.Hour).After(since) {
 			continue
 		}
@@ -341,6 +372,12 @@ func (f *FlowRecorder) Lines(since time.Time) []FlowLine {
 			if json.Unmarshal(scan.Bytes(), &line) != nil || line.Kind == "" || line.At.Before(since) || seen[line] {
 				continue
 			}
+			seen[line] = true
+			out = append(out, line)
+		}
+	}
+	for _, line := range waiting {
+		if !line.At.Before(since) && !seen[line] {
 			seen[line] = true
 			out = append(out, line)
 		}

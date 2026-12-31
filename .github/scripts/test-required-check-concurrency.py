@@ -49,6 +49,10 @@ REQUIRED_CONTEXTS = {
     "Sign-off survives the squash",
     # Listed ahead of branch protection: #26399 marks it required on v5.
     "freeze-gate",
+    # Listed ahead of branch protection: #29013 split the gosec gate's
+    # self-test out of the gosec job, and #29031 requires it so a PR that
+    # breaks the gate script or its baseline cannot pass admission.
+    "gosec HIGH gate self-test",
 }
 
 PR_EVENTS = ("pull_request", "pull_request_target")

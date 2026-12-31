@@ -1,9 +1,11 @@
 // The Throughput section's Flow panel (hivecommons/hive#28692):
 // static/flow-panel.js words what `flow` of /api/stage-tracker counted.
+// The upgrade card and its one button are hivecommons/hive#28744.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const panel = require('./static/flow-panel.js');
 
 const read = f => fs.readFileSync(path.join(__dirname, f), 'utf8');
@@ -35,9 +37,11 @@ test('the top level is four numbers, one sentence and one switch, with no target
   assert.deepEqual([...top.matchAll(/class="flow-name">([^<]*)</g)].map(m => m[1]), ['Producing', 'Open', 'Working', 'Merging'], 'in the order work goes');
   assert.equal(count(/<fieldset/g), 1, 'one switch');
   const [state, turn] = top.split('<section');
-  assert.ok((state.match(/<button/g) || []).length <= 1, 'at most one action beside the sentence');
+  assert.ok((state.match(/<button/g) || []).length <= 2, 'beside the sentence: Show all and Request upgrade, each hidden until it applies');
   assert.equal((turn.match(/<button/g) || []).length, 2, 'Your turn: select all, approve');
-  assert.equal(count(/<(form|select|textarea)|type="(number|text|checkbox)"/g), 0, 'no setting');
+  assert.deepEqual([...top.matchAll(/<select data-flow-filter="([^"]*)"/g)].map(m => m[1]), ['repo', 'workflow', 'for', 'author'], 'the four choices of what to show');
+  assert.equal(count(/<select/g), 4, 'and no other');
+  assert.equal(count(/<(form|textarea)|type="(number|text|checkbox)"/g), 0, 'no setting');
   assert.doesNotMatch(top, /cadence|lane|acmm|governor|bucket|github|pull request/i);
   assert.match(panel.markup(), /<details class="flow-details"><summary>/, 'Details is closed');
 });
@@ -115,6 +119,108 @@ test('targets: empty is the default, and a wrong number is refused with a plain 
   assert.match(panel.targetsOf({ merges_per_hour_min: '30', merges_per_hour_max: '20' }).error, /below the lower/);
 });
 
+test('Details says how far the running build is behind, and unknown as unknown', () => {
+  const at = '2026-12-30T14:00:00Z';
+  const line = u => panel.view(Object.assign({ generated_at: at }, answer({ upgrade: u }))).details.pop();
+  assert.equal(line({ state: 'behind', commits_behind: 14, fixes_behind: 3, last_upgrade_at: '2026-12-30T09:00:00Z' }),
+    'Running build is 14 commits behind, 3 of them fixes. Last upgrade 5 h ago.');
+  assert.equal(line({ state: 'behind', commits_behind: 14 }),
+    'Running build is 14 commits behind. Last upgrade is not known.');
+  assert.equal(line({ state: 'up_to_date', commits_behind: 0 }), 'Running build is up to date. Last upgrade is not known.');
+  assert.equal(line({ state: 'unknown' }), 'How far the running build is behind is not known. Last upgrade is not known.');
+  assert.equal(line({ state: 'paused' }), 'Upgrades are paused by the hub. Last upgrade is not known.');
+  assert.equal(line({ state: 'upgrading' }), 'An upgrade of the hive is being applied.');
+  assert.doesNotMatch(panel.view(answer()).details.join('\n'), /Running build|Last upgrade/,
+    'no upgrade card leaves no line about the running build');
+  for (const d of [null, {}]) assert.equal(panel.view(d).requestUpgrade, false);
+});
+
+// The panel is loaded a second time inside a context with a window, a document
+// and a fetch, so the button's wiring (not just its texts) is testable. The
+// document carries what update touches beyond the card: the Details rendering
+// makes its <p> elements with createElement/createTextNode, and the ownership
+// gate asks each input and button whether it is a "Not moving" number.
+const fakeNode = () => ({
+  textContent: '', innerHTML: '', title: '', value: '', placeholder: '', checked: false,
+  disabled: false, hidden: false, open: false, style: {}, attrs: {},
+  classList: { toggle() {}, add() {}, remove() {} },
+  listeners: {},
+  addEventListener(type, fn) { this.listeners[type] = fn; },
+  contains: () => false,
+  querySelector() { return fakeNode(); },
+  appendChild() {},
+  setAttribute(k, v) { this.attrs[k] = v; },
+  getAttribute(k) { return this.attrs[k]; },
+  hasAttribute(k) { return k in this.attrs; },
+});
+
+function loadPanel(handler) {
+  const window = { addEventListener() {} };
+  const posts = [];
+  const fetch = (url, opts) => {
+    posts.push([url, opts]);
+    return Promise.resolve(handler(url, opts));
+  };
+  const document = { activeElement: null, createElement: fakeNode, createTextNode: t => ({ text: t }) };
+  window.fetch = fetch;
+  const ctx = vm.createContext({ window, document, fetch, console });
+  vm.runInContext(read('static/flow-panel.js'), ctx);
+  return { panel: window.HiveFlowPanel, window, posts };
+}
+
+function fakeCard() {
+  const bySel = new Map();
+  const mk = fakeNode;
+  const card = {
+    innerHTML: '',
+    querySelector: sel => { if (!bySel.has(sel)) bySel.set(sel, mk()); return bySel.get(sel); },
+    querySelectorAll: sel => {
+      if (sel === 'input, button') return ['[data-flow-upgrade]', '[data-flow-since]'].map(s => card.querySelector(s));
+      if (sel === '[name="flow-mode"]') return ['mode-off', 'mode-advise'].map(s => card.querySelector(s));
+      return [];
+    },
+  };
+  const form = card.querySelector('form');
+  form.elements = {};
+  for (const n of ['merges_per_hour_min', 'merges_per_hour_max', 'in_work_max', 'waiting_for_person_max']) form.elements[n] = mk();
+  return card;
+}
+
+const okJson = body => ({ ok: true, status: 200, json: () => Promise.resolve(body) });
+
+test('the Request upgrade button shows when the hive offers it, asks the hive once, and only the owner can press it', async () => {
+  const { panel: p, window, posts } = loadPanel(() => okJson({ status: 'accepted' }));
+  const card = fakeCard();
+  window._hiveRole = 'owner';
+  p.update(card, answer({ upgrade: { state: 'behind', request: true } }));
+  const btn = card.querySelector('[data-flow-upgrade]');
+  assert.equal(btn.hidden, false, 'the button shows when the hive says it may');
+  assert.equal(btn.disabled, false, 'the owner may press it');
+
+  btn.listeners.click();
+  await new Promise(setImmediate);
+  assert.deepEqual(posts.filter(x => x[0] === '/api/self-upgrade').map(x => [x[0], x[1].method]), [['/api/self-upgrade', 'POST']], 'it calls the existing upgrade endpoint');
+  assert.match(card.querySelector('[data-flow-note]').textContent, /Requested\./);
+  p.update(card, answer({ upgrade: { state: 'behind', request: true } }));
+  assert.equal(btn.hidden, true, 'a request already made keeps the button away');
+
+  // Not the owner: the button stays disabled even when the hive offers it.
+  const other = fakeCard();
+  window._hiveRole = 'viewer';
+  p.update(other, answer({ upgrade: { state: 'behind', request: true } }));
+  assert.equal(other.querySelector('[data-flow-upgrade]').hidden, false);
+  assert.equal(other.querySelector('[data-flow-upgrade]').disabled, true, 'only the owner can press it');
+
+  // Nothing to request: the button stays away.
+  const quiet = fakeCard();
+  p.update(quiet, answer({ upgrade: { state: 'up_to_date' } }));
+  assert.equal(quiet.querySelector('[data-flow-upgrade]').hidden, true);
+});
+
+test('a hidden button of the panel is not shown', () => {
+  assert.match(read('static/flow-panel.css'), /\.flow-panel \.hv-btn\[hidden\] \{ display: none; \}/);
+});
+
 test('the page carries the loader only, and the panel uses theme variables', () => {
   const page = read('static/index.html');
   assert.ok(page.includes("const FLOW_PANEL_SCRIPT = '/flow-panel.js'"));
@@ -134,15 +240,15 @@ test('the card is made once, first in the section, and drawn from the last answe
     getElementById: id => id === 'flow-panel' ? card : counts };
   class IntersectionObserver { constructor(fn) { see = fn; } observe() {} disconnect() {} }
   const window = {};
-  const sync = new Function('document', 'window', 'IntersectionObserver', code + '\nreturn flowPanelSync;')(document, window, IntersectionObserver);
+  const sync = new Function('document', 'window', 'IntersectionObserver', 'prtRepo', 'setPRThroughputRepo', code + '\nreturn flowPanelSync;')(document, window, IntersectionObserver, 'acme/console', () => {});
   sync(null); sync({ flow: { n: 1 } }); sync({ flow: { n: 2 } });
-  assert.equal(card.style.minHeight, '20rem');
+  assert.equal(card.style.minHeight, '23rem');
   assert.equal(added.length, 0, 'nothing is fetched while the section is folded or off screen');
   see([{ isIntersecting: true }]);
   assert.deepEqual(added.map(el => el.href || el.src), ['/flow-panel.css', '/flow-panel.js']);
-  window.HiveFlowPanel = { update: (el, d) => drawn.push([el === card, d && d.flow.n]) };
+  window.HiveFlowPanel = { update: (el, d, section) => drawn.push([el === card, d && d.flow.n, section.repo]) };
   added[1].onload();
-  assert.deepEqual(drawn, [[true, 2]]);
+  assert.deepEqual(drawn, [[true, 2, 'acme/console']]);
 });
 
 // Test data, not a record: CI fills to 49 while merges slow down.
@@ -174,6 +280,13 @@ test('the gap line fills growing and shrinking apart, and splits where the lines
   assert.equal((lines.match(/[ML]/g) || []).length, 4, 'the hour nobody recorded has no point');
   const only = panel.gapSvg({ arriving: [5, 6], leaving: [1, 1] }, 240, 28);
   assert.match(only, /class="flow-gap-down" d=""/);
+});
+
+test('the gap line stands level with the lines beside it: from 0, from edge to edge', () => {
+  const svg = panel.gapSvg({ arriving: [null, null, 10, 20], leaving: [null, null, 5, 10] }, 240, 28);
+  assert.match(svg, /class="flow-gap-line" d="M0 14L240 1"/, 'the first recorded hour is at the left, the highest number at the top');
+  assert.match(svg, /is-leaving" d="M0 20\.5L240 14"/);
+  assert.match(svg, /last 2 hours\. Latest recorded hour: 20 came in, 10 left/);
 });
 
 test('one recorded hour is no history: nothing is drawn or made up', () => {
@@ -281,6 +394,229 @@ test('no comparative word on the card without a source', () => {
   // nothing else at the top level compares.
   const top = panel.markup().split('<details')[0];
   assert.doesNotMatch(top, /faster|slower|above|below|usual|normal|too (much|little)|slow step|backing up/i);
+});
+
+test('the track has dots by the measured rate and none where none is measured (#28911)', () => {
+  assert.deepEqual([0, 1, 5, 6, 40, 41, 400].map(panel.dotsFor), [0, 1, 1, 2, 8, 8, 8]);
+  assert.equal(panel.dotsFor(null), 0);
+  assert.deepEqual(panel.trackView(answer()), [3, 0, 5]);
+  assert.deepEqual(panel.trackView(null), [0, 0, 0]);
+  assert.match(panel.markup(), /data-flow-track aria-hidden="true"/);
+});
+
+const stagesAnswer = over => ({ generated_at: '2026-12-31T15:20:00Z', stages: Object.assign({
+  line: 'CI takes the longest: about 40 minutes each, 32 items there now, usual is 19 minutes.', source: '40 minutes in CI, median of 36 stays in the last 24 hours, from the hive\'s flow record.',
+  stages: [
+    { label: 'Ready for a worker', count: 2 },
+    { label: 'CI', count: 32, slow: true, time: { minutes: 40, samples: 36, window_hours: 24, record: 'the hive\'s flow record' }, usual: { minutes: 19, samples: 900, window_hours: 720, record: 'the hive\'s flow record' },
+      oldest: { item: 'change 12 of acme/console', since: '2026-12-31T13:20:00Z', opened: '2026-12-29T13:20:00Z' }, half_since: '2026-12-31T14:50:00Z' },
+    { label: 'Review', count: 1, old: true, time: { minutes: 0.4, samples: 1, record: 'Buzzsaw' }, usual: { minutes: 15, samples: 9, window_hours: 720, record: 'the hive\'s flow record' },
+      oldest: { item: 'change 3 of acme/docs', since: '2026-12-31T12:20:00Z', at_least: true }, half_since: '2026-12-31T12:20:00Z' },
+  ] }, over) });
+
+test('Working opens into the hive\u2019s stages: count, time, usual and oldest (#28911)', () => {
+  const v = panel.stagesView(stagesAnswer());
+  assert.equal(v.lead, 'CI takes the longest: about 40 minutes each, 32 items there now, usual is 19 minutes.');
+  assert.deepEqual(v.lines.map(l => [l.label, l.count, l.words, l.mark]), [
+    ['Ready for a worker', 2, 'time not known yet', ''],
+    ['CI', 32, 'about 40 minutes each \u00b7 usual is 19 minutes \u00b7 oldest 2 hours', '\u25CE slowest'],
+    ['Review', 1, 'under 1 minute each \u00b7 usual is 15 minutes \u00b7 oldest at least 3 hours', '\u25A0 one is old'],
+  ]);
+  assert.match(v.lines[1].source, /Now: 32.*activity monitor\. Time there: 40 minutes, the median of 36 stays in the last 24 hours, from the hive's flow record\. Usual: 19 minutes, the median of 900 stays over 30 days, from .*Oldest there: change 12 of acme\/console, opened 2 days ago\. Half of them have stood there 30 minutes or longer\./);
+  assert.match(v.lines[2].source, /the median of 1 stay, from Buzzsaw\./);
+  assert.match(v.source, /flow record\. Time on hold, blocked or waiting for a person does not count\. Read /);
+});
+
+test('the stages say what is missing, and every comparison has its source (#28911)', () => {
+  assert.match(panel.stagesView(undefined).lead, /^Reading/);
+  assert.match(panel.stagesView(null).lead, /could not be read/);
+  const early = panel.stagesView(stagesAnswer({ line: '', source: '', usual_from: '2027-01-07T00:00:00Z' }));
+  assert.equal(early.lead, 'No stage holds enough items to be called slow.');
+  assert.match(early.source, /What is usual is known from /);
+  for (const l of panel.stagesView(stagesAnswer()).lines) if (/usual|oldest|slow|old/.test(l.words + l.mark)) assert.match(l.source, /from /i);
+  assert.match(panel.markup(), /data-flow-stages hidden><\/div>/);
+});
+
+// The list Producing opens (#28989): where producers work now, per
+// repository, from GET /api/producers/repo-weights (#28991's contract). The
+// panel shows what the endpoint says and works out no share, reason or rank
+// of its own.
+const weightsAnswer = (repos, over) => Object.assign({
+  state: 'on', message: 'Producers favour the repositories with room.', as_of: '2026-12-30T15:10:00Z',
+  opened_window_minutes: 60, issues_opened: 20,
+  repos: repos || [
+    { repo: 'hivecommons/docs', state: 'measured', weight: 0.9, share: 0.45, held_back: false,
+      reason: 'Has room: 3 items in flight.', issues_opened: 9, issues_opened_share: 0.45, open_issues: 12,
+      inputs: [
+        { key: 'in_flight', value: 3, unit: 'items', measure: 'open issues and changes the hive may work on', record: 'the hive\u2019s board', as_of: '2026-12-30T15:10:00Z' },
+        { key: 'merges_per_hour', value: 6, unit: 'per hour', measure: 'changes merged', window_minutes: 1440, samples: 144, record: 'the hive\u2019s merge record', as_of: '2026-12-30T15:10:00Z' },
+      ] },
+    { repo: 'hivecommons/crux', state: 'measured', weight: 0.7, share: 0.35, held_back: false, reason: 'Has room: 2 items in flight.', open_issues: 8, inputs: [] },
+    { repo: 'hivecommons/hive', state: 'measured', weight: 0.05, share: 0.003, held_back: true,
+      reason: 'Held back: 170 items in flight, about 14 hours of work at 12 merged an hour; checks take 34 minutes.',
+      open_issues: 109,
+      inputs: [
+        { key: 'checks_minutes', value: 34, unit: 'minutes', measure: 'median time a merged change spent in checks', window_minutes: 1440, samples: 57, record: 'Buzzsaw', as_of: '2026-12-30T15:05:00Z' },
+        { key: 'changes_opened_at', at: '2026-12-30T09:00:00Z', measure: 'median time the open changes were opened', samples: 61, record: 'the hive\u2019s board', as_of: '2026-12-30T15:10:00Z' },
+      ] },
+  ],
+}, over);
+
+test('Producing and Working open, each into a list that is closed until then', () => {
+  const whole = panel.markup();
+  assert.deepEqual([...whole.matchAll(/data-flow-open="([^"]+)"/g)].map(m => m[1]), ['producing', 'working']);
+  assert.match(whole, /<div title="[^"]*" data-flow-open="producing" role="button" tabindex="0" aria-expanded="false">/);
+  // Read-only, and empty until it is opened: no switch, box or button in it.
+  const list = whole.slice(whole.indexOf('data-flow-repos'), whole.indexOf('<p class="flow-say"'));
+  assert.equal(list, 'data-flow-repos hidden></div>');
+});
+
+test('Producing opens into where producers work now, per repository', () => {
+  const v = panel.reposView(weightsAnswer());
+  assert.equal(v.heading, 'Where producers work now');
+  assert.equal(v.canOpen, true);
+  assert.deepEqual(v.lines.map(l => l.repo), ['hivecommons/docs', 'hivecommons/crux', 'hivecommons/hive'], 'the endpoint\u2019s own order');
+  assert.deepEqual(v.lines.map(l => l.share), ['45%', '35%', 'under 1%'], 'a small share does not read as paused');
+  assert.equal(panel.reposView(weightsAnswer([{ repo: 'a', share: 0, inputs: [] }, { repo: 'b', share: 1, inputs: [] }])).lines[0].share, '0%', 'a share of 0 is listed too');
+  assert.equal(v.lines[2].reason, 'Held back: 170 items in flight, about 14 hours of work at 12 merged an hour; checks take 34 minutes.');
+  assert.match(v.lead, /^Producers favour the repositories with room\. Worked out at /);
+  assert.equal(v.more, 0);
+});
+
+test('the order is the endpoint\u2019s; the panel ranks nothing', () => {
+  const given = ['b', 'a', 'c'].map((name, i) => ({ repo: name, share: [0.2, 0.5, 0.3][i], reason: 'r ' + name, inputs: [] }));
+  assert.deepEqual(panel.reposView(weightsAnswer(given)).lines.map(l => l.repo), ['b', 'a', 'c']);
+});
+
+test('with one repository there is nothing to compare, so Producing does not open', () => {
+  assert.equal(panel.reposView(weightsAnswer([{ repo: 'only', share: 1, reason: 'Has room.', inputs: [] }])).canOpen, false);
+  assert.equal(panel.reposView(weightsAnswer([])).canOpen, false);
+  // Nothing asked yet, or no answer given: it opens and says so.
+  assert.equal(panel.reposView(undefined).canOpen, true);
+  assert.equal(panel.reposView(null).canOpen, true);
+});
+
+test('more than five: the first five, then "and N more"', () => {
+  const seven = Array.from({ length: 7 }, (_, i) => ({ repo: 'r' + i, share: 0.1, reason: 'x', inputs: [] }));
+  const v = panel.reposView(weightsAnswer(seven));
+  assert.equal(v.lines.length, 7);
+  assert.equal(v.more, 2);
+});
+
+test('weighting off is said, and the shares are only what the weights would do', () => {
+  const v = panel.reposView(weightsAnswer(null, { state: 'off', message: 'Weighting is off. Producers visit every repository in turn.' }));
+  assert.match(v.lead, /^Weighting is off\. Producers visit every repository in turn\. The shares are what the weights would do\. Worked out at .+\.$/);
+  assert.equal(v.lines[0].share, '45%');
+});
+
+test('the list follows the card\u2019s Repo choice, and the share stays that of the whole hive', () => {
+  const v = panel.reposView(weightsAnswer(), 'HiveCommons/docs');
+  assert.deepEqual(v.lines.map(l => [l.repo, l.share]), [['hivecommons/docs', '45%']]);
+  assert.match(v.lead, /The share is of the whole hive\.$/);
+  assert.equal(v.canOpen, true, 'the hive has others to compare with');
+  const learning = panel.reposView(weightsAnswer([{ repo: 'a', reason: 'Nothing to weigh by yet.', inputs: [] }], { state: 'learning' }), 'a');
+  assert.doesNotMatch(learning.lead, /share/, 'without a share nothing is said about one');
+  const gone = panel.reposView(weightsAnswer(), 'hivecommons/other');
+  assert.deepEqual([gone.lines, gone.lead.endsWith('There is no line for other.')], [[], true]);
+});
+
+test('not learned yet: no share is shown, and it says so', () => {
+  const v = panel.reposView(weightsAnswer([
+    { repo: 'a', state: 'not_measured', reason: 'Nothing to weigh by yet.', inputs: [] },
+    { repo: 'b', state: 'not_measured', reason: 'Nothing to weigh by yet.', inputs: [] },
+  ], { state: 'learning', message: 'Nothing was merged in the time looked at, so there is nothing to weigh by yet. Producers visit every repository in turn.', as_of: '' }));
+  assert.deepEqual(v.lines.map(l => l.share), ['', ''], 'no share, never an equal one made up');
+  assert.ok(v.lines.every(l => !l.share.includes('%')));
+  assert.match(v.lead, /Nothing was merged/);
+});
+
+test('no answer says so, and nothing is listed', () => {
+  assert.equal(panel.reposView(null).lead, 'The hive has not said where producers work yet.');
+  assert.deepEqual(panel.reposView(null).lines, []);
+  assert.equal(panel.reposView(undefined).lead, 'Reading where producers work\u2026');
+});
+
+test('every figure says where it is from: measure, window, samples, record, when', () => {
+  const hive = panel.reposView(weightsAnswer()).lines[2].source;
+  assert.match(hive, /median time a merged change spent in checks: 34 minutes over the last 24 hours, 57 samples\. From Buzzsaw, worked out at /);
+  assert.match(hive, /median time the open changes were opened: at .+, 61 samples\. From the hive.s board/);
+  // A figure the endpoint gives no source for says so; none is made up.
+  assert.equal(panel.figureWords({ key: 'checks_minutes', value: 40, unit: 'minutes', measure: 'median time a merged change spent in checks' }),
+    'median time a merged change spent in checks: source not given');
+});
+
+test('a line with a reason never lacks source text', () => {
+  const answers = [weightsAnswer(), weightsAnswer([
+    { repo: 'x', reason: 'Nothing to weigh by yet.', inputs: [] },
+    { repo: 'y', reason: 'Nothing to weigh by yet.', inputs: [] },
+  ])];
+  answers.forEach(a => panel.reposView(a).lines.forEach(l => assert.ok(l.source.length, l.repo)));
+  // A reason with no inputs at all says so, not nothing.
+  assert.equal(panel.reposView(weightsAnswer()).lines[1].source, 'source not given');
+});
+
+test('the aim and what was opened are not told apart when they read the same', () => {
+  const [line] = panel.reposView(weightsAnswer([{ repo: 'a', share: 0.003, issues_opened_share: 0.006, inputs: [] }, { repo: 'b', share: 0.997, inputs: [] }])).lines;
+  assert.equal(line.share, 'under 1%');
+});
+
+test('when what was really opened differs from the aim, the line says both', () => {
+  const v = panel.reposView(weightsAnswer([
+    { repo: 'hivecommons/docs', share: 0.45, reason: 'Has room: 3 items in flight.', issues_opened_share: 0.45, inputs: [] },
+    { repo: 'hivecommons/hive', share: 0.003, reason: 'Held back.', issues_opened_share: 0.3, inputs: [] },
+  ]));
+  assert.equal(v.lines[0].share, '45%', 'the aim alone when they agree');
+  assert.equal(v.lines[1].share, 'aims for under 1%, 30% of the last hour\u2019s issues');
+  // With weighting off nothing aims, so the share stands alone.
+  const off = panel.reposView(weightsAnswer([
+    { repo: 'hivecommons/hive', share: 0.003, reason: 'Held back.', issues_opened_share: 0.3, inputs: [] },
+  ], { state: 'off', message: 'Weighting is off. Producers visit every repository in turn.' }));
+  assert.equal(off.lines[0].share, 'under 1%');
+});
+
+// The card narrowed (hivecommons/hive#28911).
+const narrowed = over => ({ generated_at: '2026-12-31T15:20:00Z', view: Object.assign({
+  say: { about: 'filtered', line: 'CI holds the most: 4 of 6 items in work.', source: 'Rows the hive can move now, from the activity monitor: CI 4, Review 2.' },
+  open: 9, working: 6, produced: 2, merged: 0, began: '2026-12-30T03:00:00Z',
+  series: { produced: [null, 1, 2], open: [null, 8, 9], working: [null, 5, 6], merged: [null, 0, 0] },
+  queue: { change: 1, arriving: [null, 2, 1], leaving: [null, 1, 0], stages: [], hours: [] } }, over) });
+
+test('a filter is said in plain words', () => {
+  assert.equal(panel.filterWords({}), '');
+  assert.equal(panel.filterWords({ repo: 'acme/buzzsaw', for: 'end-user' }), 'buzzsaw, end users');
+  assert.equal(panel.filterWords({ workflow: 'default@1', author: 'hive' }), 'default@1, written by the hive');
+});
+
+test('a narrowed card has the hive\u2019s numbers for the filter and no target or advice', () => {
+  const v = panel.filtered(answer(), narrowed(), { repo: 'acme/buzzsaw' });
+  assert.deepEqual([v.produced, v.open, v.working, v.merged], ['2 per hour', '9 items', '6 in work', '0 per hour']);
+  assert.equal(v.mergedOutside, false, 'the target is for the whole hive');
+  assert.equal(v.say, 'CI holds the most: 4 of 6 items in work.');
+  assert.match(v.source, /activity monitor: CI 4, Review 2\. Read /);
+  assert.match(v.mergedSource, /^0 merged in the last hour for buzzsaw, from the hive.s record of merges\. Read /);
+  assert.deepEqual(v.lines.open, [8, 9], 'an hour that is not known is no point, and no 0');
+  assert.doesNotMatch(v.details.join(), /limit|target|producers|Not enough/);
+  assert.deepEqual(v.targets, panel.view(answer()).targets, 'the form keeps the hive\u2019s targets');
+});
+
+test('what is not known for a filter is said, and never filled with the whole hive\u2019s number', () => {
+  const whole = answer({ your_turn: [] });
+  const v = panel.filtered(whole, narrowed({ produced: null, merged: null, queue: { change: null } }), { author: 'hive' });
+  assert.deepEqual([v.produced, v.merged, v.net], ['\u2013 per hour', '\u2013 per hour', '']);
+  assert.match(v.details.join('\n'), /Not enough history yet for written by the hive\. The record that tells these apart began /);
+  assert.deepEqual(v.turn, [], 'Your turn is not narrowed');
+  for (const [failed, say] of [[false, /^Reading the numbers for buzzsaw/], [true, /could not be read/]]) {
+    const none = panel.filtered(whole, null, { repo: 'acme/buzzsaw' }, failed);
+    assert.deepEqual([none.produced, none.open, none.working, none.merged, none.queue, none.details], ['\u2013 per hour', '\u2013 items', '\u2013 in work', '\u2013 per hour', null, []]);
+    assert.match(none.say, say);
+  }
+});
+
+test('a narrowed card\u2019s track follows its filter (#28911)', () => {
+  assert.deepEqual(panel.trackDots(answer(), null), [3, 0, 5], 'no filter: the hive\u2019s rates');
+  assert.deepEqual(panel.trackDots(answer(), narrowed().view), [1, 0, 0], 'a filter: its own rates, never the hive\u2019s');
+  assert.deepEqual(panel.trackDots(answer(), narrowed({ produced: null, merged: null }).view), [0, 0, 0], 'not known for the filter: no dots');
+  assert.deepEqual(panel.trackDots(answer(), {}), [0, 0, 0], 'still being read: no dots either');
 });
 
 // The adjudicator's half of Details (hivecommons/hive#28825): the track

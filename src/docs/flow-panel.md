@@ -8,10 +8,13 @@ It works with nothing set and changes nothing by itself ([#28692](https://github
 
 - **Four numbers** in the order work goes, each with a line for the last 24 hours: **Producing** (issues opened in the last hour), **Open** (every open issue and change), **Working** (what the hive can move now) and **Merging** (changes merged in the last hour). Merging is coloured only when it is outside the target.
 - Under **Open**, whether the queue grew: "▲ up 12 in the last hour". Its line has two sides: what came in (solid) and what left (dashed), per hour. The space between is orange while the queue grows and blue while it shrinks.
+- **A track** under the four numbers, with dots on each step (see below).
 - **One sentence** that says how things are, such as "On target. Nothing needs you." or "Review is the limit: 21 changes are in review."
 - **How we know**: point at the sentence, or open Details, for the numbers behind it, the time they cover, the record they are from and when they were read.
 - **One switch**: **Off** says how things are and suggests nothing. It also turns off the auto-balancer, which uses the same setting. **Advise** also suggests what to change.
+- **One button**, **Request upgrade**, only when it is worth asking for one upgrade of the hive itself: the sentence names no other problem, merged fixes are not deployed, and the last upgrade is longer ago than the minimum interval. It asks the hive's own upgrade endpoint, and only the owner can press it.
 - **Your turn**: what waits for you, with what the adjudicator recommends.
+- **Producing opens into a list** of where producers work now, per repository. Click it again to close it. It is read-only: no switch, box or button in it changes a weight.
 - **Details**, closed until you open it.
 
 **Working is not Open.** Working is the middle number of the Throughput menu entry and the activity monitor's *Moving*: rows that are ready for a worker, claimed, in progress, in checks, in review or about to merge.
@@ -20,6 +23,7 @@ Working is counted by [the one rule](one-decision-rule.md)'s summary of the boar
 
 A "change" is a pull request or a merge request.
 The panel reads the hive's own board and history, so it says the same on every [forge](forge-app-setup.md) and shows what the hive knows there.
+The running build is about the hive itself, which is published in one place, so it does not depend on where the work is.
 
 ## Which sentence shows
 
@@ -28,14 +32,15 @@ The sentence names one problem, the first in this list that holds.
 1. The base branch is failing its checks.
 2. The hive has used up its requests to the forge. It goes on at 15:42Z.
 3. The hive restarted less than 20 minutes ago, or is still reading the repositories.
-4. The one rule is off, so what is in work is not counted.
-5. More items wait for you than the target allows.
-6. Merges are under the target, and merging, review or checks hold the most work. The largest of the three is named. When the largest is work the hive itself calls ready that is not merging, the sentence says so: "Merging is the limit: 14 changes are approved but not merging."
-7. There is too much in work.
-8. There is too little in work.
-9. Merges are under the target for another reason.
-10. Merges are over the target.
-11. On target. If a few items wait for you, it says how many.
+4. An upgrade of the hive is being applied. It restarts when it lands, and the numbers settle within 20 minutes.
+5. The one rule is off, so what is in work is not counted.
+6. More items wait for you than the target allows.
+7. Merges are under the target, and merging, review or checks hold the most work. The largest of the three is named. When the largest is work the hive itself calls ready that is not merging, the sentence says so: "Merging is the limit: 14 changes are approved but not merging."
+8. There is too much in work.
+9. There is too little in work.
+10. Merges are under the target for another reason.
+11. Merges are over the target.
+12. On target. If a few items wait for you, it says how many.
 
 The base branch counts as failing when a change in the primary repository fails only on checks that fail on the base too.
 The hive does not know that on every forge. Where it does not, the sentence never shows.
@@ -67,17 +72,52 @@ The facts that refuse an approval are the record's own, the same ones everywhere
 They turn "approve" into "needs the owner".
 Each approval is in the audit log with who, the item, its head, the name of the press that covered it, and the adjudicator's reason.
 
-## The record behind the filters
+## Where producers work now
 
-A record of how work flows is written for the filters to come ([#28911](https://github.com/hivecommons/hive/issues/28911)).
-It has one file per day in `flow-record/` in the data directory, kept for 35 days.
+Click **Producing** and a short list opens under the numbers; click it again and it closes ([#28989](https://github.com/hivecommons/hive/issues/28989)).
+The card looks the same until then, and a refresh changes the list's texts only, never whether it is open.
+It shows what `GET /api/producers/repo-weights` says ([#28991](https://github.com/hivecommons/hive/issues/28991)): the panel works out no share, reason or rank of its own.
+
+- One line per repository, in the endpoint's order: the name, its share of the whole hive, and the endpoint's own reason for it. A repository with a share of 0 is listed too, with its reason, so it does not seem forgotten.
+- The first five lines, then "and 4 more", which shows the rest.
+- When what was really opened in the last hour differs from the aim, the line says both: "aims for 45%, 30% of the last hour's issues".
+- It says when weighting is off — the shares are then what the weights would do — or not learned yet, in which case no share is shown. It never shows equal shares as if they had been worked out.
+- With one repository there is nothing to compare, so Producing does not open.
+- With no answer, the list says the hive has not said where producers work yet.
+- With a repository chosen on the card, the list has that line only. Its share is still of the whole hive.
+- A share between 0 and 1% reads "under 1%": the repository is held back, not paused.
+
+Every figure's source is in the line's hover and under **How we know**, so it is also there on a phone and with a keyboard: the measure, the time it covers, the sample size, the record it is from, and when it was worked out.
+A figure the endpoint gives no source for says "source not given"; the panel does not make one up.
+
+## Show only a part
+
+One row of choices narrows the whole card: the four numbers, their lines, the sentence, and the chart in Details.
+
+| Choice | What it means |
+|---|---|
+| **Repo** | One repository. It is the same choice as the Repo of the Throughput section, so one changes the other |
+| **Workflow** | The workflow the repository used when the reading was made. Shown when the hive uses more than one |
+| **For** | *End users*: opened by a person Customers tags `end-user`, or a change that closes such an issue. *Internal*: everything else. Shown when the hive has work for end users |
+| **Author** | *Hive*: opened by the hive's own agents. An issue goes by the origin its labels name, because an agent may use a person's account. *Contributors*: everybody else, but not another bot such as Renovate, which is in neither |
+
+The choices narrow together, and the card says so: "Showing: buzzsaw, end users". **Show all** goes back.
+Your choice is kept for your account, so it is there on another device too.
+
+- **What is not known is said.** The hive can split the past only from the day its record began. Until then a number is a dash and its line says "Not enough history yet". The number of the whole hive never stands in for it. The merges and new issues of a repository are known from before.
+- **Targets and advice are for the whole hive**, so a narrowed card shows none. Its sentence says which stage holds the most.
+- **Your turn is never narrowed**, so no decision hides behind a choice.
+- A repository or workflow the hive has no longer is left out, and the card says so.
+
+The numbers and the [stages of Working](#the-track-and-the-stages-of-working) come from `GET /api/stage-tracker/flow`, which takes `repo`, `workflow`, `for` and `author`.
+
+### The record behind it
+
+The hive writes one file per day in `flow-record/` in its data directory, and keeps it for 35 days.
 It says how many items stood at each stage each hour, when an item came and left, and how long it stood at a stage.
-Each line names the repository, its workflow, whether it is for an end user, and whether the hive or a contributor wrote it.
+A line names the repository, its workflow, whether it is for an end user, and whether the hive or a contributor wrote it, when the hive can tell.
 It holds no names of people.
 What happened while the hive did not look is not in it.
-An item came in when it was not on the board before, and left when it is gone, so the two sides add up to the change in the open count.
-An item that comes and goes between two readings is not counted.
-An hour nobody recorded stays empty, and until there are two hours in a row it says "Not enough history yet". Nothing is filled in afterwards.
 
 ## Details
 
@@ -93,14 +133,14 @@ Until there are two hours in a row, Open keeps the plain line of its count, and 
 While a scan of the repositories is not complete, no change is said, because items it did not read would look as if they had left.
 Point at "up 12 in the last hour", or open Details, to see the two counts and where they are from.
 
-Details has what the numbers are made of, what is left of the forge's requests and when they go on again (when the forge says when), the stage that limits the flow, the full advice with how often each producer would run, the targets, and *The adjudicator*: the adjudicator's track record ([#28825](https://github.com/hivecommons/hive/issues/28825)) — how often people accepted its recommendations, the shadow-mode line, what waits for a recommendation and how long, and tables by kind and by day. That half is read-only: the panel never turns shadow mode off and never selects items.
+Details has what the numbers are made of, what is left of the forge's requests and when they go on again (when the forge says when), the stage that limits the flow, the full advice with how often each producer would run, the running build against its target, the targets, and *The adjudicator*: the adjudicator's track record ([#28825](https://github.com/hivecommons/hive/issues/28825)) — how often people accepted its recommendations, the shadow-mode line, what waits for a recommendation and how long, and tables by kind and by day. That half is read-only: the panel never turns shadow mode off and never selects items.
 
 One line counts what is not moving, by reason, such as:
 
 > Not moving: 9 ready but not merging, oldest 2 h. 4 conflicts. 2 failed checks. 1 AI credit line.
 
 Each number opens the activity monitor on the rows behind it, up to 50 of them; a number can count more rows than it names.
-There are no action buttons: the hive's own paths fix every reason, so a number that stays up says one of those paths is failing.
+These numbers are not action buttons: the hive's own paths fix every reason, so a number that stays up says one of those paths is failing.
 
 | Reason | What it means | The hive's own path |
 |---|---|---|
@@ -118,6 +158,15 @@ A row on hold is paused on purpose, a finished row is done, and a row still bein
 An issue counts as a producer's when an account that is not a person opened it, or when a producer's turn named it.
 "Not known yet" is an issue the hive has not read in full.
 The average covers the last 24 hours until you press **Start the average now**.
+
+The running build says how many commits behind it is, how many of them are fixes, and when the last upgrade landed, such as "Running build is 14 commits behind, 3 of them fixes. Last upgrade 5 h ago."
+A fix is a merged change with a `fixed` or `security` changelog fragment, counted from the changelog gap between the running build and its target.
+What is not known is said as unknown, never as up to date, and while upgrades are paused by the hub it says so.
+The count is built in the background, so the first reading after a new target may say unknown.
+The card measures against the same target, and with the same published-image rule, as the version chip at the top of the dashboard, so the two never disagree; a target whose image is not published yet counts as unknown, not as behind.
+
+**Request upgrade** waits until the last upgrade that landed is at least six hours old — a fixed window the panel is built with, not a setting — because every restart makes the readings unreliable for about 20 minutes.
+It is the panel's one suggestion: it never shows while the sentence names another problem, and pressing it asks `POST /api/self-upgrade`, the same endpoint the version menu's upgrade uses.
 
 ## Targets
 
@@ -153,7 +202,7 @@ governor:
 Once you set a target, [the auto-balancer](agent-configuration.md#the-deterministic-auto-balancer)'s own alert stays silent, so there is one adviser.
 
 The panel saves through `PUT /api/config/governor/flow-balance` with any of `enabled`, `targets` and `average_since`.
-Its numbers are the `flow.control` block of `GET /api/stage-tracker`.
+Its numbers are the `flow.control` block of `GET /api/stage-tracker`, whose field-level shape is in [the API reference](api-reference/dashboard-misc.md).
 
 ## How the advice is made
 
@@ -162,6 +211,7 @@ The rules are one function, `AdviseFlow` in `src/pkg/autobalance/flow.go`. The f
 | Situation | Advice |
 |---|---|
 | The hive started less than 20 minutes ago, or has not finished reading the repositories | Wait |
+| An upgrade of the hive itself is being applied | Wait: the restart it causes is about to change the numbers |
 | Drain mode is on | Wait |
 | Changes in the primary repository fail only on checks that are red on the base branch too | Wait, and fix the base branch first |
 | The hive has used up its requests to the forge | Wait until they reset |
@@ -185,4 +235,37 @@ To act on the advice, change the producers' cadences in **Settings → Governor*
 
 The advice and the auto-balancer do not merge, approve, label, pause or change autonomy, and they do not decide how many workers run.
 The [worker autoscaler](clanker-autoscaler.md) does that, and has its own merge target for the per-turn issue limit.
-The [Your turn](#your-turn) list is the one exception: its **Approve** records the approvals you give it, and nothing is approved without your click.
+The [Your turn](#your-turn) list and the [Request upgrade](#details) button are the exceptions: **Approve** records the approvals you give it, **Request upgrade** asks for one upgrade of the hive itself, and nothing is approved or upgraded without your click.
+
+## The track and the stages of Working
+
+A thin track under the four figures has three steps: Producing to Open, Open to Working, Working to Merging.
+Dots sit on a step, one for each 5 items an hour through it, from 1 to 8, and none at 0.
+Only the opened and merged rates are recorded, so the middle step has no dots yet.
+The dots stand still and evenly spaced; nothing on the card moves.
+The track is hidden on a phone and reads in forced colours.
+
+Click **Working** and its stages open under the numbers; click it again and they close.
+Each stage says how many items stand there now, how long an item usually stays, what is usual, and how long the oldest there has stood:
+"CI 32 · about 40 minutes each · usual is 19 minutes · oldest 2 hours".
+
+- **The stages** are the activity monitor's. With a repository or workflow chosen that has a workflow of its own, they are that workflow's columns.
+- **The time** is the median of the stays that ended in the last 24 hours, and of what stands there longer than that. It needs three stays.
+- **Usual** is the median of the 30 days before the last 24 hours. It needs 7 days of record; until then the list says from when it is known.
+- **Time on hold, blocked or waiting for a person does not count**, and neither do the items that stand there for that.
+- **The slowest stage** is ringed and named above the list. It is the one with the longest median, among those holding at least 3 items, so a full stage that moves fast is not called slow. Without times yet, the line names the stage holding the most and says that how long they take is not known.
+- **An old item** is marked: it has stood more than 6 times the usual time there, and an hour or more. It is said beside a slow stage too, so it does not hide behind a busy one.
+- **CI and Review of the repository Buzzsaw measures** take Buzzsaw's times when only that repository is chosen, because it reads the runs themselves.
+- An item that stood there before the record began reads "oldest at least 3 hours".
+
+The list follows the card's choices.
+Where each figure is from is in the line's hover and under **How we know**: the measure, the time it covers, the sample size and the record.
+
+You do not have to set anything. The rules can be changed in `hive.yaml`:
+
+| Key under `governor.flow_balance.stages` | Default | What it is |
+|---|---|---|
+| `slow_min_items` | 3 | Items a stage holds before it can be the slowest |
+| `old_times_usual` | 6 | An item is old past this many times the usual time |
+| `old_min_minutes` | 60 | And not before it stood there this long |
+| `usual_min_days` | 7 | Days of record before "usual" is said |

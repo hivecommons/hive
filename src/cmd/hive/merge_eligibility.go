@@ -749,6 +749,18 @@ func relayNativeQueueOptedIn(opts automerge.Options) func(*github.Client) func(r
 	}
 }
 
+// relayTrainAdmission builds the approvals' question to the merge engine, "put
+// this pull request in line for a merge train", over the same options (and so
+// the same live auto_merge.train_pull_request policy) the lanes use.
+func relayTrainAdmission(opts automerge.Options) func(*github.Client) func(ctx context.Context, repo string, number int) bool {
+	return func(c *github.Client) func(ctx context.Context, repo string, number int) bool {
+		if c == nil {
+			return nil
+		}
+		return automerge.New(c, opts).AdmitApprovedToTrain
+	}
+}
+
 // relayMergeTrainLandGate builds the merge train's last tested-tree check for
 // the client the relays run on (hivecommons/hive#26341): the auto-merge
 // engine's MergeTrainLastCheck and MergeTrainLanded over the same options

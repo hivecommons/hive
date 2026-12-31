@@ -136,6 +136,10 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 	prs := map[string]int{}
 	// ciOf is what is known of the checks on each pull request's head.
 	ciOf := map[int]askpolicy.CIState{}
+	// conflictOf is whether each pull request conflicts with its base: no
+	// check runs on such a head, so its unknown CI is not "checking"
+	// (hivecommons/hive#28997).
+	conflictOf := map[int]bool{}
 	// One check failing on several open pull requests at once is one problem,
 	// not one stuck row each: those rows wait for its fix.
 	shared := stageTrackerSharedCIFailures(resp.Items, settings.Limits.SharedCIFailureMinPRs)
@@ -153,7 +157,7 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			}
 		}
 		if it.Kind == "pr" {
-			ciOf[i] = facts.CI
+			ciOf[i], conflictOf[i] = facts.CI, facts.Conflicting
 		}
 		o := settings.Resolve(facts, stageTrackerAskTried(*it))
 		if w := it.PRWait; w != nil && w.State == prWaitStuck && (o.State == askpolicy.StateMoving || o.State == askpolicy.StateOutsideWait) {
@@ -219,9 +223,11 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		// the current head are green. The row follows the pull request it
 		// shows: its own, or the one an issue's row rides.
 		ci, isPR := ciOf[i]
+		conflicting := conflictOf[i]
 		if it.Kind == "issue" && it.Simple.PR != 0 && !it.Simple.Own {
 			if j, ok := prs[key(it.Repo, it.Simple.PR)]; ok {
 				ci, isPR = ciOf[j]
+				conflicting = conflictOf[j]
 			}
 		}
 		withheld := isPR && ci != askpolicy.CIGreen && stageTrackerClaimsPassed(*it.Simple)
@@ -240,7 +246,8 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		}
 		it.Simple.Outcome = stageTrackerOutcomeOf(o)
 		it.Simple.Outcome.Checking = isPR && ci == askpolicy.CIUnknown && !o.Asks() && o.State == askpolicy.StateMoving &&
-			it.Simple.Fact != simpleFactDraft // a draft waits for its author, whatever its checks say
+			it.Simple.Fact != simpleFactDraft && // a draft waits for its author, whatever its checks say
+			!conflicting // nothing checks a branch that cannot merge: the conflict is what it waits on
 		if withheld {
 			// Ahead of everything below, a parked row included: no approval
 			// of a review is offered on a head whose checks are not known to
@@ -487,6 +494,11 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 		f.CI = askpolicy.CIGreen
 	case stageTrackerCIGateState(ci) == gateCIRunning:
 		f.CI = askpolicy.CIPending
+	case stageTrackerListingRed(it):
+		// The listing's verdict on the current head: a failed status such as
+		// the sign-off check has no check run on the CI track, and the row is
+		// red, not "checking" (hivecommons/hive#28997).
+		f.CI = askpolicy.CIRed
 	case row == nil:
 		f.CI = askpolicy.CIUnknown
 	case row.Fact == simpleFactRed || row.stuckOn == simpleFactRed || strings.HasPrefix(row.Fact, simpleFactRed+","):

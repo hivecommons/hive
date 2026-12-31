@@ -40,8 +40,8 @@ test('the block shows the saved values and both cautions', () => {
   assert.match(input(advanced, 'am-train-pr-builds'), /value="4"/);
   assert.match(input(advanced, 'am-train-pr-proof'), /value="45m0s"/);
   assert.match(input(advanced, 'am-train-pr-every'), /value="2m0s"/);
-  assert.match(html, /every other pull request on that base waits behind it/);
-  assert.match(html, /a merge bot that acts on labels, the train pull request is thrown away and built and tested again/);
+  assert.match(html, /While a train pull request is open, every other PR on that base waits behind the train/);
+  assert.match(html, /the train pull request is thrown away\. A merge bot that acts on labels is one example/);
 });
 
 test('an unset block is off with the defaults, and a staged edit wins', () => {

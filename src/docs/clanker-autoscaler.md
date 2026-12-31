@@ -455,8 +455,10 @@ The autoscaler also republishes `HIVE_PRODUCER_MAX_ISSUES` in the
 rate. Only producer CronJobs that read that ConfigMap follow the republished
 cap: the CronJobs `bin/clanker-worker-k8s.sh` emits `envFrom` their own
 `clanker-<role>-config` ConfigMap, which carries the role's required
-`HIVE_URL`, `HIVE_PRODUCER_ROLE` and `HIVE_PRODUCER_REPOS` — do not replace
-that reference (the producer entry point exits without those settings). To
+`HIVE_URL` and `HIVE_PRODUCER_ROLE` (and the optional fallback
+`HIVE_PRODUCER_REPOS`, [#28769](https://github.com/hivecommons/hive/issues/28769))
+— do not replace that reference (the producer entry point exits without the
+required settings). To
 let the autoscaler pace such a CronJob, add `clanker-producer-config` as a
 second `envFrom` entry after the role's own: the later source wins, so only
 `HIVE_PRODUCER_MAX_ISSUES` is overridden. Create that ConfigMap yourself (or
@@ -467,11 +469,12 @@ mark the added reference `optional: true`); the generator does not emit it.
 | `PRODUCER_CONFIGMAP` | `clanker-producer-config` | ConfigMap carrying the producer cap. The shipped Role is scoped to this name; another name needs the Role widened to match. |
 | `BP_HIGH_THRESHOLD` | `40` | Open-issue count above which producers are throttled when the merge rate is behind. The shipped ConfigMap sets `80`. |
 | `MERGE_TARGET_PER_HR` | `20` | Merge-rate target. The shipped ConfigMap sets `30`. |
+| `WORKABLE_HIGH_THRESHOLD` | `0` | Used in place of `BP_HIGH_THRESHOLD` while the hive weighs repositories: the issues agents can work on, above which producers are throttled when the merge rate is behind. `0` means three hours of merges at `MERGE_TARGET_PER_HR`. |
 | `PRODUCER_CAP_LOW` | `1` | Cap applied when throttling. The shipped ConfigMap sets `3`. |
 | `PRODUCER_CAP_HIGH` | `2` | Cap restored when the merge rate meets the target and the backlog is below the threshold. The shipped ConfigMap sets `4`. |
 | `SHARED_CI_CHECKS` | `coverage,mutation,native-queue-policy,dco,shared-ci` | Check names owned by shared CI: a row whose only failure is one of these is not remediation work. The shipped ConfigMap sets the same list without `shared-ci`. |
 
-**Repositories that are held back** ([#28991](https://github.com/hivecommons/hive/issues/28991)). While the hive favours repositories with room ([`governor.producer_repo_weighting`](agent-configuration.md)), the autoscaler reads `GET /api/producers/repo-weights` and leaves the open issues of repositories that are held back out of the count it compares with `BP_HIGH_THRESHOLD`. The cap is then restored as soon as the rest is below the threshold, without waiting for the merge target. With the setting off, or on a hive without the route, the rule above is unchanged.
+**While the hive weighs repositories** ([#28991](https://github.com/hivecommons/hive/issues/28991)). With [`governor.producer_repo_weighting`](agent-configuration.md) on, the autoscaler reads `GET /api/producers/repo-weights` and counts only the issues agents can work on, in the repositories with room. Issues that are held, blocked, parked or covered by a change that is already open do not count, because slowing the producers does nothing about them. The count is compared with `WORKABLE_HIGH_THRESHOLD`. Under it the cap is restored at once, without waiting for the merge target. When no repository has room the cap stays at `PRODUCER_CAP_LOW`. With the setting off, or on a hive without the count, the rule above is unchanged.
 
 **Standing back when the hive states the cap** ([#28748](https://github.com/hivecommons/hive/issues/28748)). While the hive states its own per-turn issue cap (`governor.producer_max_issues`, with or without per-role overrides) — published as `producerMaxIssues` / `producerMaxIssuesByRole` in the `governor` block of `/api/status`, which every round already reads — the autoscaler leaves `HIVE_PRODUCER_MAX_ISSUES` alone and says so in its log (`producer cap: the hive states producer_max_issues …; leaving HIVE_PRODUCER_MAX_ISSUES alone`), so two controllers never steer the same knob. The workers then read the hive's number from the `producer-allowed` answer and file under the lower of it and their own. A hive without the field (older than #28748) publishes nothing, which reads as "the hive states no number" and changes nothing. When `/api/status` itself is unreadable, the autoscaler cannot tell whether the hive states a cap, so it holds `HIVE_PRODUCER_MAX_ISSUES` at its current value for that round rather than patch it on a bad read.
 

@@ -815,6 +815,9 @@ type Client struct {
 	// MergeRequestPolicyGate). nil installs no gate: the relay then applies
 	// only its own authz, label and CI checks, as before the gate existed.
 	mergePolicyGate MergeRequestPolicyGate
+	// trainAdmission puts an approved pull request in line for a merge
+	// train (see SetTrainAdmission). nil: no trains.
+	trainAdmission func(ctx context.Context, repo string, number int) bool
 	// forgeMergeSelector routes a relayed merge for a repo on a non-GitHub
 	// forge to that forge's merger (see ForgeMergeSelector). nil keeps every
 	// repo on the GitHub path.
@@ -1804,6 +1807,18 @@ type PullRequest struct {
 	// Only that in-process filer reads it, so like FailingCheckRunIDs it is
 	// never persisted (last-actionable.json).
 	CIFailureAnnotations string `json:"-"`
+	// AICreditLineChecks names the failing checks of FailingChecks that a
+	// commit of this PR's own branch credits an AI tool for: the checks
+	// IsMessageRewriteCheck accepts (ai_credit_repair.go) — the AI credit
+	// check fails only for that, and the squash sign-off check's branch
+	// commits are read when it fails. Such a red is the PR's own commit
+	// messages: only a rewrite of them clears it, and only whoever owns the
+	// branch may do that, so it is never a shared CI failure and never a
+	// reason to hold the PR for a repair that cannot come
+	// (hivecommons/hive#29016). Empty when no message-rewrite check fails
+	// or the commits could not be read, in which case the red keeps its
+	// ordinary handling.
+	AICreditLineChecks []string `json:"ai_credit_line_checks,omitempty"`
 	// CIChecksRunning reports that CI has NOT settled: at least one non-meta
 	// check on the head is still running. It is set alongside a "failure"
 	// CIStatus when a shard has already failed while others report — the
@@ -1854,6 +1869,14 @@ type PullRequest struct {
 	// base branch's, not this PR's: no 070/071/072, no fix kick, no
 	// escalation attempt counted.
 	BaseRedChecks []string `json:"base_red_checks,omitempty"`
+	// BaseRedChecksRunRead names the failing checks of BaseRedChecks that a
+	// run on the base branch was read red for (the tip rule in
+	// base_branch_red.go, this pass or remembered within its TTL). The
+	// signature rule (base_red_signature.go) and the derived rule
+	// (base_red_derived.go) mark a check base red without reading any run
+	// of it on the base, so a shared-CI tracker may call the base branch
+	// red only for the checks in this list (hivecommons/hive#29016).
+	BaseRedChecksRunRead []string `json:"base_red_run_checks,omitempty"`
 	// BaseSHA is the commit on the base branch the PR targets — the tree a
 	// reviewer should read to judge the change in context. It is carried so a
 	// repo-grounded review can be pinned to a specific commit rather than to
@@ -4077,6 +4100,7 @@ func (c *Client) enrichPRCI(ctx context.Context, pr *PullRequest) map[string]boo
 		// than still reporting (hivecommons/hive#9472).
 		pr.CIChecksRunning = !allDone
 		pr.CIFailureExcerpt, pr.CIFailureAnnotations = c.fetchFailureExcerpts(ctx, owner, repoName, failingIDs, failingNames)
+		pr.AICreditLineChecks = c.aiCreditLineChecks(ctx, pr, failingNames)
 		pr.HeadTree = c.headTreeOID(ctx, owner, repoName, pr)
 	case allDone:
 		pr.CIStatus = ciStatusSuccess
@@ -4768,6 +4792,15 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 	switch {
 	case (inLine || riding) && c.TrainLandsBase(full, pr.GetBase().GetRef()):
 		res.LandsWithTrain = true
+	case c.AdmitToTrain(ctx, full, number):
+		// In line now: the hold label is on, so both labels record the
+		// approval and hand the pull request to nobody until the train
+		// lands it or its wait for a partner is over
+		// (hivecommons/hive#28920).
+		res.LandsWithTrain = true
+		if strings.EqualFold(label, prowLgtmLabel) {
+			labels = append(labels, prowApprovedLabel)
+		}
 	case inLine:
 		if err := c.RemoveLabelsFresh(ctx, full, number, TrainTideHoldLabel); err != nil { // writeback:solicited the approver's own approval of this pull request; the label is the hive's own
 			return res, fmt.Errorf("removing %s label: %w", TrainTideHoldLabel, err)

@@ -53,6 +53,7 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 	if imageSource == spoke.SelfImageSourcePodmanEnv {
 		tracking = spoke.PodmanSelfImageTrackingMode(imageRef)
 	}
+	deployment := s.detectDeployment()
 	resp := map[string]interface{}{
 		"version":     "2.0.0",
 		"go":          strings.TrimPrefix(runtime.Version(), "go"),
@@ -61,7 +62,7 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 		"branch":      upstreamBranch(),
 		"tracking":    tracking,
 		"imageSource": imageSource,
-		"deployment":  s.detectDeployment(),
+		"deployment":  deployment,
 		"hub_build":   versionShort,
 	}
 	if build, at := s.LastSeenStdio(); build != "" {
@@ -166,14 +167,11 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 	// or its branch head), which is exactly what the hub card measures against
 	// — else the tip of the branch this build came from. Never a hard-wired
 	// stable branch: a v5 spoke measured against v4 said "35 behind" while its
-	// real distance to anything it could reach was 28.
-	target := resolveUpgradeTarget(policy, upstreamBranch(), cached)
-	deployment := s.detectDeployment()
-	if deployment.Runtime == deploymentRuntimePodmanQuadlet || deployment.Runtime == deploymentRuntimeDockerCompose {
-		if ref := standaloneTrackedChannelRef(); ref != "" {
-			target = resolveStandaloneChannelTarget(ref)
-		}
-	}
+	// real distance to anything it could reach was 28. Resolved through
+	// resolveReportedUpgradeTarget, which the Flow panel's upgrade card
+	// (#28744) shares so the version chip and the card measure the same hive
+	// against the same target.
+	target := resolveReportedUpgradeTarget(policy, cached, deployment)
 
 	if cached != "" {
 		latestShort := shortSHADashboard(cached)
@@ -207,23 +205,22 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 		// upgrade to, compare never attempted) from "the compare failed"
 		// (genuinely unknown). Without this the frontend renders a yellow
 		// "? behind" next to the green ✓ whenever the tip is unbuilt (#4804).
-		targetImageReady := target.Resolved && (target.Source == "channel" || ghcrTagExistsCached(target.Short))
+		targetImageReady := upgradeTargetImageReady(target)
 		resp["stableV4ImageReady"] = targetImageReady
-		if sameCommitDashboard(versionHash, target.SHA) {
-			resp["behind"] = false
-			resp["commitsBehind"] = 0
-		} else if targetImageReady {
+		if behind := s.commitsBehindReportedTarget(target); behind != nil {
 			// A differing target is not necessarily newer: right after a
 			// channel promotion the hub's cached target can lag the commit
 			// the spoke already runs. Offering an upgrade then only earns a
 			// "not armed — already at target" refusal from the hub, so treat
 			// a zero-commit distance as up to date, mirroring the hub's
 			// commitAtOrAheadOfTarget check.
-			count, ok := s.commitsBehindStableTip(versionHash, target.SHA)
-			resp["behind"] = !ok || count > 0
-			if ok {
-				resp["commitsBehind"] = count
-			}
+			resp["behind"] = *behind > 0
+			resp["commitsBehind"] = *behind
+		} else if targetImageReady {
+			// The pair differs but the compare failed: the distance is
+			// genuinely unknown, and a hive that cannot prove it is at the
+			// target is reported as behind.
+			resp["behind"] = true
 		} else {
 			resp["behind"] = false
 		}
@@ -407,6 +404,24 @@ func resolveUpgradeTarget(policy *spoke.HeartbeatUpgradePolicy, branch, branchTi
 	return t
 }
 
+// resolveReportedUpgradeTarget picks the target every version surface
+// measures against, standalone deployments included: resolveUpgradeTarget's
+// hub-or-branch answer, overridden by the tracked channel of a Podman
+// quadlet or Docker Compose deployment when it has one. Extracted from the
+// /api/version handler (#7262) so the Flow panel's upgrade card (#28744)
+// resolves the very same target instead of re-deriving it — the version chip
+// and the card cannot report different distances for the same hive. Pure so
+// tests pin the precedence directly, like resolveUpgradeTarget.
+func resolveReportedUpgradeTarget(policy *spoke.HeartbeatUpgradePolicy, branchTip string, deployment deploymentInfo) upgradeTarget {
+	target := resolveUpgradeTarget(policy, upstreamBranch(), branchTip)
+	if deployment.Runtime == deploymentRuntimePodmanQuadlet || deployment.Runtime == deploymentRuntimeDockerCompose {
+		if ref := standaloneTrackedChannelRef(); ref != "" {
+			target = resolveStandaloneChannelTarget(ref)
+		}
+	}
+	return target
+}
+
 // SetHubUpgradePolicy records the hub's upgrade posture for this spoke as
 // delivered on the heartbeat (#7262). Called from the heartbeat callback; the
 // next /api/version measures against it.
@@ -506,6 +521,38 @@ func readUpgradeMarker() map[string]any {
 		out["lastError"] = m.LastError
 	}
 	return out
+}
+
+// upgradeTargetImageReady reports whether a target's image is published: a
+// channel target is resolved by the hub or the registry, any other target
+// needs its GHCR tag to exist (#4804) — a tip whose image is not built yet
+// is a known state the commit compare must not read as a distance.
+func upgradeTargetImageReady(target upgradeTarget) bool {
+	return target.Resolved && (target.Source == "channel" || ghcrTagExistsCached(target.Short))
+}
+
+// commitsBehindReportedTarget measures the running commit against a resolved
+// upgrade target with the reading /api/version reports (#7262, #4804): zero
+// on an identical pair, the compare's count when the target's image is
+// published, nil when the comparison was not made (no target, image not
+// built yet) or failed — callers say unknown rather than assuming zero
+// (#6963's invariant). Shared by the /api/version handler and the Flow
+// panel's upgrade card (#28744) so the two surfaces agree.
+func (s *Server) commitsBehindReportedTarget(target upgradeTarget) *int {
+	if target.SHA == "" {
+		return nil
+	}
+	if sameCommitDashboard(versionHash, target.SHA) {
+		zero := 0
+		return &zero
+	}
+	if !upgradeTargetImageReady(target) {
+		return nil
+	}
+	if n, ok := s.commitsBehindStableTip(versionHash, target.SHA); ok {
+		return &n
+	}
+	return nil
 }
 
 func (s *Server) commitsBehindStableTip(base, head string) (int, bool) {

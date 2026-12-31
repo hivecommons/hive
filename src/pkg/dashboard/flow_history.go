@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -332,6 +333,14 @@ func (h *flowHistory) Produced(now time.Time, window time.Duration) (int, []floa
 	return count, series
 }
 
+// OpenedSince lists the issues opened at or after since, oldest first.
+func (h *flowHistory) OpenedSince(since time.Time) []flowOpenedIssue {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	i := sort.Search(len(h.issues), func(i int) bool { return !h.issues[i].OpenedAt.Before(since) })
+	return append([]flowOpenedIssue(nil), h.issues[i:]...)
+}
+
 // MovingSince lists the samples taken at or after since, oldest first.
 func (h *flowHistory) MovingSince(since time.Time) []flowMovingSample {
 	h.mu.Lock()
@@ -348,6 +357,9 @@ type flowHistoryOnce struct {
 	// record is the long record the Flow card is narrowed with
 	// (hivecommons/hive#28911).
 	record *autobalance.FlowRecorder
+	// filters is what each account narrowed the Flow card to (flow_filter.go).
+	filters flowFilterStore
+	usual   flowUsualCache
 	// agentScale is the left menu's history of how many workers each agent
 	// had. It is a day of samples kept beside the merged ledger too.
 	agentScale collect.AgentScaleRecorder
@@ -373,6 +385,7 @@ func (s *Server) flowHistory() *flowHistory {
 			dir = filepath.Join(filepath.Dir(path), flowRecordDir)
 		}
 		s.flow.record = autobalance.OpenFlowRecorder(dir)
+		s.flow.filters.path = flowFilterPath(path)
 	})
 	return s.flow.history
 }
@@ -550,6 +563,38 @@ func flowRecordItems(resp *StageTrackerResponse) []autobalance.FlowItem {
 	key := func(kind, repo string, number int) string {
 		return strings.ToLower(repo) + "/" + kind + "#" + strconv.Itoa(number)
 	}
+	// The column of a workflow of its own. The monitor's are in Simple.Stage.
+	column := func(it StageTrackerItem) string {
+		if resp.Workflows == nil {
+			return ""
+		}
+		w := resp.Workflows.Repos[it.Repo]
+		if w.Error != "" || w.Hash == resp.Workflows.Default.Hash {
+			return ""
+		}
+		for _, c := range w.Columns {
+			if slices.Contains(c.Numbers, it.Stage) {
+				return c.Label
+			}
+		}
+		return ""
+	}
+	created := map[string]time.Time{}
+	for _, it := range resp.Items {
+		if it.Kind == "issue" && it.CreatedAt != nil {
+			created[key("issue", it.Repo, it.Number)] = *it.CreatedAt
+		}
+	}
+	// A change counts from when the issue it belongs to was opened.
+	opened := func(it StageTrackerItem) time.Time {
+		if at, ok := created[key("issue", it.Repo, it.NestedUnder)]; ok && it.Kind == "pr" {
+			return at
+		}
+		if it.CreatedAt == nil {
+			return time.Time{}
+		}
+		return *it.CreatedAt
+	}
 	endUser := map[string]bool{}
 	for _, it := range resp.Items {
 		if it.Kind == "issue" && it.EndUserIssue {
@@ -570,11 +615,13 @@ func flowRecordItems(resp *StageTrackerResponse) []autobalance.FlowItem {
 			}
 		}
 		item.Tags.Author = flowRecordAuthor(it)
+		item.Opened = opened(it)
 		if rows[i] {
 			item.Working = it.HealthGroup == askpolicy.GroupMoving
 			if it.Simple != nil {
 				item.Stage = it.Simple.Stage
 			}
+			item.Column = column(it)
 		}
 		out = append(out, item)
 	}
