@@ -416,6 +416,8 @@ type Server struct {
 	operatorActionsOnce            sync.Once
 	starStoreInst, noticeStoreInst *starStore
 	starsOnce, noticesOnce         sync.Once
+	viewLevelStoreInst             *viewLevelStore
+	viewLevelsOnce                 sync.Once
 	// acmmLinearBaseURL overrides the Linear GraphQL endpoint the ACMM
 	// "Open Issue" path posts issueCreate to. Empty = production; tests
 	// point it at an httptest server.
@@ -2470,6 +2472,8 @@ func (s *Server) registerCoreRoutes() {
 	s.mux.HandleFunc("GET /api/status/summary", s.handleStatusSummary)
 	s.mux.HandleFunc("GET /api/onboarding/status", s.handleOnboardingStatus)
 	s.mux.HandleFunc("GET /api/experience/layers", s.handleExperienceLayers)
+	s.mux.HandleFunc("GET /api/experience/tier", s.handleViewLevelGet)
+	s.mux.HandleFunc("PUT /api/experience/tier", s.handleViewLevelPut)
 	s.mux.HandleFunc("GET /api/classifier/stats", s.handleClassifierStats)
 	s.mux.HandleFunc("POST "+adminMCPEndpointPath, s.handleAdminMCP)
 	s.mux.HandleFunc("GET /api/overview/issues.csv", s.handleOverviewIssuesCSV)
@@ -3904,8 +3908,10 @@ func (s *Server) roleEnforcement(next http.Handler) http.Handler {
 			// "/api/contributors/...", letting a "read" viewer promote/revoke/delete
 			// contributors past this gate.
 			isContributeFlow := r.URL.Path == "/api/contribute" || strings.HasPrefix(r.URL.Path, "/api/contribute/")
-			// /api/stars is a personal view preference (api_stars.go), not hive state.
-			if !isContributeFlow && r.URL.Path != "/api/gh-user-auth/status" && r.URL.Path != "/api/stars" {
+			// /api/stars and /api/experience/tier are personal view preferences
+			// (api_stars.go, api_view_level.go), not hive state.
+			isViewPreference := r.URL.Path == "/api/stars" || r.URL.Path == "/api/experience/tier"
+			if !isContributeFlow && r.URL.Path != "/api/gh-user-auth/status" && !isViewPreference {
 				http.Error(w, `{"error":"your permissions on this hive are read-only, so changes are not allowed. Contact the owner of this hive to ask for write permissions."}`, http.StatusForbidden)
 				return
 			}

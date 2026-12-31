@@ -19,6 +19,16 @@
     // the same key before the first paint).
     var EXPERIENCE_LAST_KEY = 'hive.dashboard.experienceLast';
     var EXPERIENCE_LAST_VERSION = 1;
+    var EXPERIENCE_TIER_URL = '/api/experience/tier';
+    // The view level the account chose, as the hive keeps it: '' when it never
+    // chose one, null while the hive has not said. It counts before the copy in
+    // this browser, which is only a cache (hivecommons/hive#28959).
+    var _experienceAccountTier = null;
+    // False on a hive without sign-in: the choice then stays in the browser.
+    var _experienceHasAccount = false;
+    var _experienceTierSaves = Promise.resolve();
+    var _experienceTierSaving = '';
+    var _experienceTierPicks = 0;
     var _experienceMatrix = null;
     var _experienceLoadPromise = null;
     var _experienceLastStatus = null;
@@ -59,6 +69,7 @@
       return hiveExperienceClampLevel((status && status.acmmLevel) || (window._lastStatus && window._lastStatus.acmmLevel) || 0);
     }
     function hiveExperiencePersistedTier(hiveID) {
+      if (_experienceTierSaving || _experienceAccountTier) return _experienceTierSaving || _experienceAccountTier;
       return hiveExperienceNormalizeTier(hiveExperienceStorageGet(hiveExperienceKey('experience.tier', hiveID)));
     }
     function hiveExperienceTierLabel(tier, level) {
@@ -96,9 +107,62 @@
         .then(function (matrix) {
           _experienceLoadPromise = null;
           if (matrix && _experienceLastStatus) hiveApplyExperienceLayer(_experienceLastStatus);
+          hiveExperienceTellMenu('layers', !!matrix, hiveExperienceLoadMatrix);
           return matrix;
         });
       return _experienceLoadPromise;
+    }
+    // Tells the left menu (js/nav-menu.js) whether a request it waits for was
+    // answered, and how to ask again when it was not.
+    function hiveExperienceTellMenu(source, answered, again) {
+      if (typeof navMenuAnswered !== 'function') return;
+      if (answered) navMenuAnswered(source); else navMenuRequestFailed(source, again);
+    }
+    // The account's own choice. It is read again when the page comes back into
+    // view, so a choice made in another browser shows up here too.
+    async function hiveExperienceLoadAccountTier() {
+      var answer = null, picks = _experienceTierPicks;
+      try {
+        var r = await fetch(EXPERIENCE_TIER_URL, { credentials: 'same-origin', cache: 'no-store' });
+        answer = r.ok ? await r.json() : null;
+      } catch (e) { answer = null; }
+      if (!answer || typeof answer.account !== 'boolean') { hiveExperienceTellMenu('view', false, hiveExperienceLoadAccountTier); return; }
+      _experienceHasAccount = answer.account;
+      // A choice made since this was asked is newer than the answer.
+      if (picks === _experienceTierPicks) _experienceAccountTier = answer.tier ? hiveExperienceNormalizeTier(answer.tier) : '';
+      if (_experienceLastStatus || window._lastStatus) hiveApplyExperienceLayer(_experienceLastStatus);
+      hiveExperienceTellMenu('view', true);
+    }
+    // Once the hive is known: the browser's copy follows the account, and a
+    // choice this browser made before the hive kept them is taken over.
+    // Beginner is what a browser without a choice shows, so it is not one.
+    function hiveExperienceSyncTier(hiveID) {
+      if (!_experienceHasAccount || _experienceTierSaving || _experienceAccountTier === null) return;
+      var key = hiveExperienceKey('experience.tier', hiveID), unsaved = hiveExperienceKey('experience.tierUnsaved', hiveID);
+      var local = hiveExperienceStorageGet(key);
+      if (hiveExperienceStorageGet(unsaved) === '1' || (!_experienceAccountTier && local && hiveExperienceTierRank(local) > 0)) {
+        hiveExperienceSaveTier(hiveExperienceNormalizeTier(local), hiveID);
+      } else if (_experienceAccountTier && local !== _experienceAccountTier) hiveExperienceStorageSet(key, _experienceAccountTier);
+    }
+    // Saves run one after the other, so the last choice is the one that stays.
+    function hiveExperienceSaveTier(tier, hiveID) {
+      var unsaved = hiveExperienceKey('experience.tierUnsaved', hiveID);
+      hiveExperienceStorageSet(unsaved, '1');
+      _experienceTierSaving = tier;
+      _experienceTierPicks++;
+      _experienceTierSaves = _experienceTierSaves.then(async function () {
+        if (_experienceTierSaving !== tier) return; // a later choice replaced it
+        try {
+          await hiveSaveWithRetry(EXPERIENCE_TIER_URL, { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tier: tier }) });
+          if (_experienceTierSaving !== tier) return;
+          _experienceAccountTier = tier;
+          hiveExperienceStorageSet(unsaved, '0');
+          _experienceTierSaving = '';
+        } catch (e) {
+          if (_experienceTierSaving === tier && typeof showToast === 'function') showToast('Your view is kept in this browser only for now: ' + e.message, 'error');
+        }
+      });
+      return _experienceTierSaves;
     }
     function hiveExperienceSectionVisible(layer, sectionID) {
       if (!layer || !Array.isArray(layer.visibleSections)) return true;
@@ -309,7 +373,7 @@
       var level = now.level;
       var hiveID = now.hiveID;
       var tier = now.tier;
-      if (now.known) hiveExperienceRemember(hiveID, level, tier);
+      if (now.known) { hiveExperienceRemember(hiveID, level, tier); hiveExperienceSyncTier(hiveID); }
       var layer = hiveExperienceResolve(level, tier);
       hiveExperienceApplyClasses(level, tier);
       hiveExperienceApplySections(layer, level);
@@ -325,12 +389,22 @@
         }
       }
       if (!layer) hiveExperienceLoadMatrix();
+      if (typeof navMenuSync === 'function') navMenuSync();
       return layer;
+    }
+    // The first-run pass sets where a new browser starts. It is not a choice:
+    // one the account made stands, and nothing is saved with the account.
+    function hiveExperienceStartTier(tier, status) {
+      if (_experienceAccountTier || _experienceTierSaving) return;
+      hiveExperienceStorageSet(hiveExperienceKey('experience.tier', hiveExperienceHiveID(status)), hiveExperienceNormalizeTier(tier));
+      hiveApplyExperienceLayer(status);
     }
     function hiveExperienceSetTier(tier, status) {
       var normalized = hiveExperienceNormalizeTier(tier);
       var hiveID = hiveExperienceHiveID(status || _experienceLastStatus);
       hiveExperienceStorageSet(hiveExperienceKey('experience.tier', hiveID), normalized);
+      if (_experienceHasAccount) hiveExperienceSaveTier(normalized, hiveID);
+      else hiveExperienceStorageSet(hiveExperienceKey('experience.tierUnsaved', hiveID), '1');
       if (status) _experienceLastStatus = status;
       hiveApplyExperienceLayer(_experienceLastStatus);
       return normalized;
@@ -372,6 +446,10 @@
     document.addEventListener('keydown', hiveExperienceTierKeydown);
     document.addEventListener('DOMContentLoaded', function () {
       hiveExperienceLoadMatrix();
+      hiveExperienceLoadAccountTier();
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden && !_experienceTierSaving) hiveExperienceLoadAccountTier();
     });
     // The tier class this page starts from is applied before any markup is
     // parsed, beside the skins pre-paint step (js/experience-boot.js); the

@@ -186,6 +186,7 @@
       oneSectionLeaveAgent();
       oneSectionShow(ONE_SECTION_HOME, { top: true, focus: true, address: 'replace' });
       if (!known || typeof showToast !== 'function') return;
+      if (typeof navMenuWaitsFor === 'function' && navMenuWaitsFor(page)) { showToast(oneSectionName(page) + ' is not loaded yet. Try again in a moment.', 'info'); return; }
       const bySkin = typeof hiveSkinSectionHidden === 'function' && hiveSkinSectionHidden(oneSectionHost(page));
       const opts = typeof openSkinCoach === 'function' ? { actionLabel: 'Change view', onAction: openSkinCoach } : undefined;
       showToast((bySkin ? 'This skin' : 'Your current view') + ' does not show ' + oneSectionName(page) + '. Showing Overview.', 'info', opts);
