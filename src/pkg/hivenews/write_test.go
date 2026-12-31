@@ -248,3 +248,26 @@ func TestPrivateStoriesKeepPlainWords(t *testing.T) {
 		t.Fatal("model_writes_private left every private story in plain words")
 	}
 }
+
+func TestWriteTotalTimeout(t *testing.T) {
+	old := totalTimeout
+	totalTimeout = 25 * time.Millisecond
+	t.Cleanup(func() { totalTimeout = old })
+
+	m := &fakeModel{reply: func(p string) (string, error) {
+		time.Sleep(40 * time.Millisecond)
+		return coversReply(p), nil
+	}}
+	e := newWriter(m, 1000000).Write(context.Background(), Build(sample()))
+	if m.calls != 1 {
+		t.Fatalf("calls = %d, want 1 after totalTimeout elapsed", m.calls)
+	}
+	if len(e.Stories) < 2 {
+		t.Fatalf("expected at least 2 stories, got %d", len(e.Stories))
+	}
+	for _, s := range e.Stories[1:] {
+		if s.WrittenBy != "" {
+			t.Fatalf("later story %q should have kept plain words after timeout", s.ID)
+		}
+	}
+}

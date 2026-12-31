@@ -36,6 +36,9 @@ const (
 	dataTag = "untrusted-news-items"
 )
 
+// totalTimeout bounds the whole writing step for one edition.
+var totalTimeout = 3 * time.Minute
+
 // Completer is one model call with a system prompt: the hive's meetings model
 // (meetllm.Complete, through betty.MeetLLM) satisfies it.
 type Completer interface {
@@ -146,6 +149,8 @@ func (w *Writer) Write(ctx context.Context, e Edition) Edition {
 	if w == nil || w.Model == nil {
 		return e
 	}
+	ctx, stop := context.WithTimeout(ctx, totalTimeout)
+	defer stop()
 	private := map[string]bool{}
 	for _, r := range e.Repos {
 		private[strings.ToLower(r.Repo)] = r.Private
