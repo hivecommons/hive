@@ -433,6 +433,13 @@ type RegistryEntry struct {
 	// rendered as stale/unknown unless the beat explicitly carried a fresh
 	// in-memory agent overlay.
 	StatsStale bool `json:"statsStale,omitempty"`
+	// WebhookRelayEventBound is the spoke-reported flag that it verifies
+	// relay signatures with the X-GitHub-Event bound into the MAC
+	// (hivecommons/hive#29067). The hub signs a GitHub relay bound only for
+	// an entry with it set; an older spoke omits it and keeps getting the
+	// unbound shape it verifies. Set from every beat, so a spoke rolled back
+	// to a version that cannot verify the bound shape clears it.
+	WebhookRelayEventBound bool `json:"webhookRelayEventBound,omitempty"`
 	// ForgeUnreachable is the spoke-reported flag that the GitHub host in
 	// GitHubHost cannot be reached from the pod (forge probe timed out or
 	// failed at the transport layer). The pod is healthy; the break is egress,
@@ -2498,6 +2505,7 @@ func (s *HubServer) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 		// yet sanitize away to nothing.
 		VersionAbsent:           s.noteVersionAbsent(payload.HiveID, shortSHA(sanitizeHeartbeatField(payload.GitHash))),
 		GitHubAppID:             payload.GitHubAppID,
+		WebhookRelayEventBound:  payload.WebhookRelayEventBound,
 		GitHubAppSlug:           payload.GitHubAppSlug,
 		GitHubInstallationID:    payload.GitHubInstallationID,
 		GitHubAPIURL:            payload.GitHubAPIURL,

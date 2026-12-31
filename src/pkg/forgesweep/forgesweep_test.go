@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"reflect"
 	"strconv"
 	"strings"
@@ -717,6 +718,38 @@ func TestCloseOnMergeRepoErrors(t *testing.T) {
 	// far in the future, so only check it does not panic.
 	s := sweeperFor(closeAPI())
 	_ = s.CloseOnMerge(ctx)
+}
+
+// TestSelfUnknownForgeOutageLogsInfo: a forge outage while reading the token
+// user (here a network error) logs at INFO without the forgejo.login hint, so
+// a brief Forgejo 503 is not self-reported as a repeated error; any other
+// failure stays a WARN with the hint (hivecommons/hive#29101).
+func TestSelfUnknownForgeOutageLogsInfo(t *testing.T) {
+	outage := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+	for name, tc := range map[string]struct {
+		err       error
+		wantLevel string
+		wantHint  bool
+	}{
+		"outage": {outage, "level=INFO", false},
+		"other":  {errBoom, "level=WARN", true},
+	} {
+		api := closeAPI()
+		api.selfErr = tc.err
+		var logs bytes.Buffer
+		s := closeSweeper(api)
+		s.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+		if got := s.CloseOnMerge(context.Background()); len(got) != 0 {
+			t.Errorf("%s: outcomes = %+v, want none", name, got)
+		}
+		out := logs.String()
+		if !strings.Contains(out, tc.wantLevel) || !strings.Contains(out, "forgejo close-on-merge") {
+			t.Errorf("%s: log = %q, want %s close-on-merge line", name, out, tc.wantLevel)
+		}
+		if got := strings.Contains(out, "forgejo.login"); got != tc.wantHint {
+			t.Errorf("%s: forgejo.login hint present = %v, want %v; log = %q", name, got, tc.wantHint, out)
+		}
+	}
 }
 
 // TestCloseOnMergeWarnsOncePerStateAcrossSweeps: a Sweeper is rebuilt for each

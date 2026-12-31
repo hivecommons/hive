@@ -229,9 +229,14 @@ func TestFailureStreak_StallAndFastDoNotMix(t *testing.T) {
 	bookStallFailures(hub, identityOf(c), contributorStallStreakThreshold-1)
 	hub.recordContributorFastFailure(identityOf(c), contributorFastFailureMax+time.Second, "task failed on its merits")
 	bookStallFailures(hub, identityOf(c), 1)
-	if msg := hub.selectTask(c); msg == nil || msg.Type != "task_assign" {
-		t.Fatalf("want task_assign after a merits failure reset the stall streak, got %+v", msg)
+	first := hub.selectTask(c)
+	if first == nil || first.Type != "task_assign" {
+		t.Fatalf("want task_assign after a merits failure reset the stall streak, got %+v", first)
 	}
+	// Release that assignment as the failure paths do (#29086: a live lease
+	// holds its item against the holder's own next ask too, so an unreleased
+	// one would mask the streak verdict this second ask exists to check).
+	hub.revokeLease(identityOf(c), first.TaskID)
 
 	bookFastFailures(hub, identityOf(c), 1)
 	bookStallFailures(hub, identityOf(c), 1)

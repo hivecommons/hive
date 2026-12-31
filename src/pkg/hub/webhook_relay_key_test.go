@@ -88,14 +88,65 @@ func TestRelayWebhookSignsWithTargetHiveRelayKey(t *testing.T) {
 		t.Fatalf("relay timestamp = %q, want unix seconds at relay time", ts)
 	}
 	sig := r.header.Get(github.WebhookRelaySignatureHeader)
-	if sig == "" || sig != github.WebhookRelaySignature("relay-key-h1", ts, "delivery-1", body) {
+	if sig == "" || sig != github.WebhookRelaySignature("relay-key-h1", ts, "delivery-1", "", body) {
 		t.Fatalf("relay signature %q does not verify with the target hive's relay key", sig)
 	}
-	if sig == github.WebhookRelaySignature("relay-key-h2", ts, "delivery-1", body) {
+	if sig == github.WebhookRelaySignature("relay-key-h2", ts, "delivery-1", "", body) {
 		t.Fatal("relay signature verifies with another hive's relay key")
 	}
-	if sig == github.WebhookRelaySignature("relay-key-h1", ts, "delivery-2", body) {
+	if sig == github.WebhookRelaySignature("relay-key-h1", ts, "delivery-2", "", body) {
 		t.Fatal("relay signature must bind the delivery ID")
+	}
+}
+
+// TestRelayWebhookBindsEventForEventBoundSpoke (hivecommons/hive#29067): a
+// spoke whose heartbeat reported webhook_relay_event_bound gets a relay MAC
+// that binds X-GitHub-Event, so the same body re-sent under another event
+// name does not verify; a spoke that has not reported it keeps the unbound
+// shape (TestRelayWebhookSignsWithTargetHiveRelayKey), which it verifies.
+func TestRelayWebhookBindsEventForEventBoundSpoke(t *testing.T) {
+	allowLoopbackRelay(t)
+	useTempSaaSHivesDir(t)
+	if err := saveSaaSHive(&SaaSHive{ID: "h1", WebhookRelayKey: "relay-key-h1"}); err != nil {
+		t.Fatal(err)
+	}
+	spokeSrv, got := captureRelaySpoke(t)
+
+	s := newWebhookHub()
+	s.registry.Hives = []RegistryEntry{{ID: "h1", Org: "acme", Repos: []string{"widgets"}, DashboardURL: spokeSrv.URL, WebhookRelayEventBound: true}}
+	body := []byte(`{"repository":{"name":"widgets","full_name":"acme/widgets","owner":{"login":"acme"}}}`)
+	hdr := http.Header{}
+	hdr.Set("X-GitHub-Event", "push")
+	hdr.Set("X-GitHub-Delivery", "delivery-1")
+	s.relayWebhookToSpoke("push", hdr, body)
+
+	var r relayedSignedWebhook
+	select {
+	case r = <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("delivery was not relayed to the managing spoke")
+	}
+	if r.header.Get("X-GitHub-Event") != "push" {
+		t.Fatalf("X-GitHub-Event = %q, want push forwarded", r.header.Get("X-GitHub-Event"))
+	}
+	ts := r.header.Get(github.WebhookRelayTimestampHeader)
+	sig := r.header.Get(github.WebhookRelaySignatureHeader)
+	if !github.VerifyWebhookRelaySignature(body, ts, "delivery-1", "push", sig, "relay-key-h1") {
+		t.Fatalf("relay signature %q does not verify bound to the forwarded event", sig)
+	}
+	if github.VerifyWebhookRelaySignatureCrossing(body, ts, "delivery-1", "issue_comment", sig, "relay-key-h1") {
+		t.Fatal("event-bound relay signature verifies under another event name")
+	}
+}
+
+// TestRelayEventForMAC pins the crossing rule: the hub binds the event only
+// for a spoke that reported it verifies the bound shape.
+func TestRelayEventForMAC(t *testing.T) {
+	if got := relayEventForMAC("push", true); got != "push" {
+		t.Fatalf("event-bound spoke: %q, want push", got)
+	}
+	if got := relayEventForMAC("push", false); got != "" {
+		t.Fatalf("older spoke: %q, want unbound", got)
 	}
 }
 
