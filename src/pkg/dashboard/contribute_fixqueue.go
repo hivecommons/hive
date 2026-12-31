@@ -1665,11 +1665,8 @@ func (h *ContributeWSHub) selectFixOnlyTask(c *ContributorConnection) *WSMessage
 // selectFixOnlyTaskInTurn is the fix-only selection itself, inside the
 // rotation's record of the `ready`.
 func (h *ContributeWSHub) selectFixOnlyTaskInTurn(c *ContributorConnection) *WSMessage {
-	if msg := h.relayWriteVersionGate(c); msg != nil {
+	if msg := h.selectionAdmissionGate(c); msg != nil {
 		return msg
-	}
-	if reason := repoScopeGateReason(c); reason != "" {
-		return h.taskUnavailable(reason)
 	}
 	if msg := h.modelPendingGate(c); msg != nil {
 		return msg

@@ -58,3 +58,16 @@ func (h *ContributeWSHub) relayWriteVersionGate(c *ContributorConnection) *WSMes
 	msg.Message = notice
 	return msg
 }
+
+// selectionAdmissionGate answers a `ready` that may take no work at all: a
+// relay held for its version, then an unusable repository scope
+// (hivecommons/hive#12805). Nothing is leased or minted when it answers.
+func (h *ContributeWSHub) selectionAdmissionGate(c *ContributorConnection) *WSMessage {
+	if msg := h.relayWriteVersionGate(c); msg != nil {
+		return msg
+	}
+	if reason := repoScopeGateReason(c); reason != "" {
+		return h.taskUnavailable(reason)
+	}
+	return nil
+}
