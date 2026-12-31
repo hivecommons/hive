@@ -108,10 +108,13 @@ type flowMovingSample struct {
 	Person *int      `json:"person,omitempty"`
 	// In and Out are how many items came into and left the open set since the
 	// sample before (flow_queue.go); nil when that is not known. Stages is how
-	// many rows stood at each stage.
+	// many rows stood at each stage: nil when the board was not complete, an
+	// empty map a complete board with nothing staged. The empty map is kept,
+	// not omitted: a restart must not turn an hour that was recorded into one
+	// that reads "not recorded".
 	In     *int           `json:"in,omitempty"`
 	Out    *int           `json:"out,omitempty"`
-	Stages map[string]int `json:"stages,omitempty"`
+	Stages map[string]int `json:"stages"`
 }
 
 type flowHistoryFile struct {

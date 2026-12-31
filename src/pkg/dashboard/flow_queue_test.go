@@ -86,6 +86,25 @@ func TestFlowQueueLeavesGapsAsGaps(t *testing.T) {
 	}
 }
 
+// A complete board with nothing staged still records its hour: an empty stage
+// count is a reading, not a gap, also across a restart.
+func TestFlowQueueKeepsAnEmptyStageCountAcrossARestart(t *testing.T) {
+	path := flowTestPath(t)
+	h := newFlowHistory(path)
+	queueSample(h, nil, map[string]int{}, queueNow.Add(-10*time.Minute))
+	h = newFlowHistory(path) // a restart
+	q := flowQueue(h.MovingSince(queueNow.Add(-time.Hour)), 0, queueNow)
+	last := q.Hours[len(q.Hours)-1]
+	if last.Counts == nil {
+		t.Fatalf("this hour = %+v, want one with nothing staged recorded", last)
+	}
+	for _, n := range last.Counts {
+		if n != 0 {
+			t.Errorf("count %d in an hour nothing was staged in", n)
+		}
+	}
+}
+
 func TestFlowQueueChange(t *testing.T) {
 	open := 185
 	for ago, want := range map[time.Duration]bool{59 * time.Minute: false, 60 * time.Minute: true, 90 * time.Minute: true, 91 * time.Minute: false} {
