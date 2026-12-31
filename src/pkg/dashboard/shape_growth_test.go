@@ -93,6 +93,14 @@ func parseShapeGrowth(text string) (packageShape, error) {
 		}
 		lines = lines[1:]
 	}
+	// Everything from the first non-count line on is the reason, so a count
+	// line there means the entry is malformed: reject it rather than let a
+	// count hide inside the reason.
+	for _, line := range lines {
+		if shapeGrowthLine.MatchString(strings.TrimSpace(line)) {
+			return growth, errors.New("all counts must come before the reason")
+		}
+	}
 	if len(seen) == 0 {
 		return growth, errors.New("the first line must be a count, such as \"methods +1\"")
 	}
@@ -145,6 +153,7 @@ func TestShapeGrowthRejectsMalformedEntries(t *testing.T) {
 		{"unsigned count", "1-slug.txt", "methods 1\nReason.\n"},
 		{"zero count", "1-slug.txt", "methods +0\nReason.\n"},
 		{"count listed twice", "1-slug.txt", "methods +1\nmethods +1\nReason.\n"},
+		{"count after the reason", "1-slug.txt", "methods +1\nReason.\nfields +1\n"},
 		{"no reason", "1-slug.txt", "methods +1\n"},
 		{"empty", "1-slug.txt", ""},
 	} {
