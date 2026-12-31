@@ -171,7 +171,7 @@ assert.strictEqual(stageTrackerLinkedRiding(issue(14911, [lp(14921, 14910, { sta
 // the soak word — #17302 used to show "Soaking" in the PR in progress lane.
 const soakUntil = new Date(now + 47000).toISOString();
 const soaking = (under) => ({ number: 17308, title: 'fix', url: 'https://x/17308', author: 'hive-bot', author_kind: 'hive', stage: 95, stage_since: since, drawn_under: under, head: 'head',
-  caption: 'Soaking', merge_gate: { state: 'soaking', soak_until: soakUntil, soak_remaining_seconds: 47 }, soak_remaining_seconds: 47, stage_actor: { kind: 'hive', login: '', why: 'the lane holds it for the soak' } });
+  caption: 'Soaking', merge_gate: { state: 'soaking', soak_until: soakUntil }, stage_actor: { kind: 'hive', login: '', why: 'the lane holds it for the soak' } });
 const primary = stageTrackerRowHtml(Object.assign(issue(17292, [soaking(17292)]), { stage: 40 }), stages, ctx);
 const secondary = stageTrackerRowHtml(Object.assign(issue(17302, [soaking(17292)]), { stage: 30 }), stages, ctx);
 const lit = (html) => (/<li class="ham-seg active[^"]*"[^>]*data-ham-stage="(\d+)"/.exec(strip(html)) || [])[1] || (/<li class="ham-seg active[^"]*"[^>]*title="([^"]*)"/.exec(strip(html)) || [])[1] || '';

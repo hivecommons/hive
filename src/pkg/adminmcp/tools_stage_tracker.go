@@ -56,7 +56,7 @@ var stageTrackerSummaryKeys = []string{
 	"blocked_on", "blocked_on_pr", "blocker", "decision_needed",
 	"created_at", "first_commit_at", "stage_chip",
 	"linked_prs", "linked_issues", "nested_under", "superseded_by",
-	"sentinel_alert", "sentinel_notice", "sentinel_reason", "merge_gate", "soak_remaining_seconds",
+	"sentinel_alert", "sentinel_notice", "sentinel_reason", "merge_gate", "soak",
 	"regressed_from", "regressed_to", "regressed_reason",
 	"stall_cycles", "stall_budget", "stall_action", "stall_actor",
 	"last_operator_action", "decided", "updated_at",
