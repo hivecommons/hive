@@ -191,6 +191,46 @@ func TestReplacementWordings(t *testing.T) {
 	}
 }
 
+// The other wordings count in the closed item's own body on every path, as
+// "Superseded by #N" always has.
+func TestReplacementWordingsInTheClosedItemsOwnBody(t *testing.T) {
+	for text, want := range map[string]int{
+		"Superseded by #7.":                          7,
+		"Replaced by #28950. It has the same files.": 28950,
+		"Closing in favour of #28907.":               28907,
+		"The helper was replaced by #12's version.":  0,
+		"Replaced by 3 smaller functions.":           0,
+	} {
+		if got, ok := supersededByBody(text); got != want || ok != (want != 0) {
+			t.Errorf("supersededByBody(%q) = (%d, %v), want %d", text, got, ok, want)
+		}
+	}
+}
+
+// A condition that names the held item itself is refused, like the other
+// conditions the hive cannot follow.
+func TestHoldUntilNamingItselfIsRefused(t *testing.T) {
+	c := testClient(t, "http://127.0.0.1:1")
+	blockers, why, err := c.holdUntilTargets(context.Background(), BlockedRef{Repo: "org/repo", Number: 486}, false, parseHoldUntil("org/repo", "until #486 and #481 merge"))
+	if err != nil || len(blockers) != 0 || why != "it names this item itself" {
+		t.Fatalf("blockers = %v, why = %q, err = %v; want the item itself refused", blockers, why, err)
+	}
+}
+
+// A pull request can only wait for pull requests: a hold told to wait for an
+// issue stays a person's hold.
+func TestHoldUntilOnAPullRequestRefusesAnIssue(t *testing.T) {
+	issue := parkedIssue(487, humanComment(63, "maintainer", "/hive hold until #488"))
+	issue.CommentCount = 1
+	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, map[string]string{"maintainer": "write"})
+	rec.register(unparkWireIssue{Number: 488, State: "open"})
+	c := newTestClient(t, server, "org", []string{"repo"})
+	blockers, why, err := c.holdUntilTargets(context.Background(), BlockedRef{Repo: "org/repo", Number: 487}, true, parseHoldUntil("org/repo", "until #488"))
+	if err != nil || len(blockers) != 0 || !strings.Contains(why, "#488 is an issue, and a pull request can only wait for pull requests") {
+		t.Fatalf("blockers = %v, why = %q, err = %v; want the issue refused", blockers, why, err)
+	}
+}
+
 func unparkGHComment(body, login, association string) *gh.IssueComment {
 	return &gh.IssueComment{Body: &body, User: &gh.User{Login: &login}, AuthorAssociation: &association}
 }

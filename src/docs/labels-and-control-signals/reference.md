@@ -186,7 +186,7 @@ Exact, hive-scoped dashboard hold. It is not provenance and intentionally avoids
 
 **Checked by:** GitHub enumeration, dashboard hold toggle, auto-merge sweeps, task-list sweep. **When:** Enumeration and sweeps.
 
-**Release or override.** Dashboard Release removes labels causing the hold, including this one
+**Release or override.** Dashboard Release removes labels causing the hold, including this one. The hive itself takes it off, and puts `blocked` on instead, while answering a maintainer's `/hive hold until #N` ([maintainer commands](../maintainer-commands.md#a-hold-that-ends-by-itself)): that hold ends by itself when the named item merges or closes.
 
 **Configuration and implementation.** Canonicalized from hive id (`src/pkg/github/client.go:3371-3380`, `src/pkg/github/client.go:3386-3392`, `src/docs/dashboard.md:80-96`)
 

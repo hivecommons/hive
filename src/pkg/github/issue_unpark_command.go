@@ -436,7 +436,11 @@ func (r *IssueUnparkSweepResult) actions() int {
 //     label goes on and agents stay off it until a person removes that
 //     label; parking labels are left exactly as they were
 //     (hivecommons/hive#27697). On an issue that is not parked it is the
-//     override the hive names when it takes an engineering decision itself;
+//     override the hive names when it takes an engineering decision itself.
+//     A note that starts with a condition (`/hive hold until #N`) is a wait
+//     the hive lifts itself: `blocked` with a marker goes on instead of the
+//     hold label, and on a parked issue the park labels come off too
+//     (issue_hold_until.go);
 //   - `/hive done` — the owner did a step only they could do; the issue
 //     goes back to the queue to be verified and closed;
 //   - `/hive wait-for-run [why]` — on a self-closing workflow issue, parked

@@ -249,12 +249,17 @@ condition:
 - `/hive hold until #12 merges. It has the code this needs.`
 - `/hive hold waits for #12 and owner/repo#3 to merge, then rebase`
 
-The condition is one or more issues or pull requests, joined with commas or
-"and", after `until`, `waits for` or `waiting for`. It ends at a full stop, a
-semicolon, a colon, " - " or "then"; everything after that is a note. A
-condition that says more than "is done" (`until #12 merges and legal agrees`,
-`until #12 is reviewed`, `until #12 or #13`) is not one Hive can check, so the
-hold stays a plain one.
+The condition is one or more items — `#N` or `owner/repo#N`, each optionally
+prefixed with `issue`, `pr`, `pull request` or `change request` — joined with
+commas or "and", after `until`, or after `wait`, `waits` or `waiting` with
+`for`, `on` or `until`. It may end with a word for "is done": `merges`,
+`merged`, `lands`, `landed`, `closes`, `closed` or `done`, optionally led by
+`is`, `are`, `has` or `have`, or written `to merge`, `to land`, `to close`,
+`to be merged`, `to be closed` or `to be done`. The condition ends at a full
+stop, a semicolon, a colon, " - ", "then" (a comma may come before it) or the
+end of the note; everything after that is a note. A condition that says more
+than "is done" (`until #12 merges and legal agrees`, `until #12 is reviewed`,
+`until #12 or #13`) is not one Hive can check, so the hold stays a plain one.
 
 Such a hold is Hive's ordinary [`blocked`](labels-and-control-signals/reference.md#blocked)
 label with a marker that names each item. The row says what it waits for, and
@@ -264,10 +269,11 @@ another one ("Superseded by #N", "Replaced by #N", "Closing in favour of #N")
 is followed to that one. A newer `/hive hold until` replaces the older
 condition, and removing `blocked` by hand releases the item at once.
 
-Hive keeps a plain hold, and its reply says why, when it cannot read an item,
-when a pull request is told to wait for an issue, and when an issue is told to
-wait for the pull request that closes it: a held issue keeps that pull request
-from merging, so neither would ever move.
+Hive keeps a plain hold, and its reply says why, when the condition names the
+held item itself, when it cannot read an item, when a pull request is told to
+wait for an issue, and when an issue is told to wait for the pull request that
+closes it: a held issue keeps that pull request from merging, so neither would
+ever move.
 
 ### A direction makes the issue work
 

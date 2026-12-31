@@ -1935,7 +1935,7 @@ func (c *Client) pullRequestSupersededBy(ctx context.Context, repo string, numbe
 	if err != nil || pr == nil {
 		return 0, false
 	}
-	if n, ok := ParseSupersededBy(pr.GetBody()); ok && n != number {
+	if n, ok := supersededByBody(pr.GetBody()); ok && n != number {
 		return c.followSupersededChain(ctx, repo, n, 1)
 	}
 	comments, err := c.listIssueComments(ctx, owner, name, number)
@@ -1974,7 +1974,7 @@ func (c *Client) followSupersededChain(ctx context.Context, repo string, number,
 	if err != nil || pr == nil || !strings.EqualFold(pr.GetState(), "closed") {
 		return number, true
 	}
-	if n, ok := ParseSupersededBy(pr.GetBody()); ok && n != number {
+	if n, ok := supersededByBody(pr.GetBody()); ok && n != number {
 		return c.followSupersededChain(ctx, repo, n, depth+1)
 	}
 	comments, err := c.listIssueComments(ctx, owner, name, number)
