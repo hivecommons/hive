@@ -102,7 +102,9 @@ func TestEnqueueKick_ValidatesAndDedupesIDs(t *testing.T) {
 		t.Fatalf("duplicate id err = %v, want ErrKickIDInUse", err)
 	}
 	gen, err := m.EnqueueKick(kqTestAgent, "", "hi")
-	if err != nil || !strings.HasPrefix(gen, generatedKickIDPrefix) || len(gen) != len(generatedKickIDPrefix)+2*generatedKickIDBytes {
+	// The generated shape is pinned in crux (NewKickID, the one shared
+	// generator, #28931): "k-" plus 16 hex chars.
+	if err != nil || !strings.HasPrefix(gen, "k-") || len(gen) != 18 {
 		t.Fatalf("generated id = %q err = %v", gen, err)
 	}
 	st, ok := m.KickStatus(gen)

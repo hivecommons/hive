@@ -1161,6 +1161,10 @@ governor.producer_repo_weighting.window_hours # TODO #28991 (time over which mer
 governor.producer_repo_weighting.full_list_roles[] # TODO #28991 (roles whose prompt always names every repository, sec-check by default; set through PUT /api/config/governor/producer-repo-weighting, Settings control pending)
 governor.clanker_cadence_classes[] # TODO #26195 (queue-effect classes whose Clanker-run roles follow the governor cadence, produces by default; edited in hive.yaml and reported per role as cadence.enforced by GET /api/contribute/producer-allowed, Settings control pending)
 governor.flow_balance.interval_s # TODO #22459 (spacing of the auto-balancer's alert; edited in hive.yaml. The other flow_balance keys are set on the Flow panel in Throughput, #28692)
+governor.flow_balance.stages.slow_min_items # TODO #28911 (items a stage must hold before it can be called the slowest; edited in hive.yaml, Settings control pending)
+governor.flow_balance.stages.old_times_usual # TODO #28911 (times the usual stay that makes an item old at a stage; edited in hive.yaml, Settings control pending)
+governor.flow_balance.stages.old_min_minutes # TODO #28911 (minutes an item must have stood at a stage before it can be called old; edited in hive.yaml, Settings control pending)
+governor.flow_balance.stages.usual_min_days # TODO #28911 (days of record before a stage's usual time is said; edited in hive.yaml, Settings control pending)
 hub.owner_actions[] # opt-in owner-action allowlist for self-service hives; yaml-only on the spoke hub config, no Settings control yet (#24408 follow-up)
 hub.owner_action_public_key # owner approval key enrolled locally in the spoke's YAML, not managed by the hub
 hub.tunnel # outbound spoke tunnel opt-in; yaml-only, see register-self-hosted-hive.md (#24407)
