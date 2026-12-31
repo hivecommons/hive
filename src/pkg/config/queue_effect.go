@@ -107,6 +107,11 @@ const (
 // and whose queue effect is `resolves`. The role is `reviewer` only because
 // that routes it to its contract; it is no reviewer of the review swarm
 // (hivecommons/hive#28781).
+//
+// The dashboard's agentAdjudicates
+// (src/pkg/dashboard/clanker_adjudication_lane.go) delegates to this
+// function, so the Clanker adjudication lane admits the same agents
+// (hivecommons/hive#26216).
 func AgentAdjudicates(name string, a AgentConfig) bool {
 	base := name
 	if a.ReplicaOf != "" {
