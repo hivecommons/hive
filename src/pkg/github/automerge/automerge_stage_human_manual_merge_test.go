@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -171,7 +172,7 @@ func TestWorkflowFenceApprovalReleaseNamedWhileSentinelBlocks(t *testing.T) {
 		"a sentinel alert is open on this PR",
 		"awaiting owner approval",
 		"with a GitHub **Approve** review",
-		"releases the CI workflow-file fence and settles the reviewer's `requires_human` verdict",
+		"releases the workflow-path fence (it holds " + prstage.FencedFileList + ") and settles the reviewer's `requires_human` verdict",
 		"- one action answers both the approval above and the sentinel alert: **Approve** on this PR's row in the hive dashboard's Activity monitor",
 		"a typed `/hive decision approve` reply approves but leaves the label for a maintainer to remove",
 	} {

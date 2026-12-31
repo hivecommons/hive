@@ -225,11 +225,36 @@ func TestStandbyModeCeilingRefusesNonPRLane(t *testing.T) {
 			Agents: map[string]config.AgentConfig{"quality": {Mode: "ADVISORY"}},
 		},
 	}
-	if got := standbyModeCeilingReason(cfg, "quality"); got == "" {
+	if got := standbyModeCeilingReason(cfg, "quality", ""); got == "" {
 		t.Fatal("standbyModeCeilingReason = empty, want refusal")
 	}
 	cfg.Agents["quality"] = config.AgentConfig{Mode: "ISSUES_AND_PRS"}
-	if got := standbyModeCeilingReason(cfg, "quality"); got != "" {
+	if got := standbyModeCeilingReason(cfg, "quality", ""); got != "" {
 		t.Fatalf("standbyModeCeilingReason = %q, want allowed", got)
+	}
+}
+
+// A repository held below the hive's ACMM level is written at its own level
+// (hivecommons/hive#28677): a lane whose agent cannot create PRs at that level
+// is refused a standby hand-out there, while a repository without an override
+// (or one whose level still allows the lane) is not.
+func TestStandbyModeCeilingHonorsRepoLevel(t *testing.T) {
+	hive, low := 6, 3
+	cfg := &config.Config{
+		ACMMLevel: &hive,
+		AgentRuntimeConfig: config.AgentRuntimeConfig{
+			Agents: map[string]config.AgentConfig{"scanner": {}},
+		},
+	}
+	cfg.Project.Org = "o"
+	cfg.Project.Repos = []string{"held", "open"}
+	low3 := low
+	cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "o/held", ACMMLevel: &low3}}
+
+	if got := standbyModeCeilingReason(cfg, "scanner", "o/held"); got == "" {
+		t.Fatal("standbyModeCeilingReason = empty, want refusal for the repository held at L3")
+	}
+	if got := standbyModeCeilingReason(cfg, "scanner", "o/open"); got != "" {
+		t.Fatalf("standbyModeCeilingReason = %q, want allowed for a repository without an override", got)
 	}
 }

@@ -26,6 +26,7 @@ https://github.com/hivecommons/hive/blob/v5/src/docs/maintainer-commands.md
 | `/hive note <text>` | Sends the item back with a note: the row action **Send back with a note**. On a parked issue it records `<text>` as the standing direction, exactly as `/hive decision <text>` does (it is parsed as that command); on a hive-authored pull request parked for a decision the hive's fixer gets `<text>` as a change request ([#27697](https://github.com/hivecommons/hive/issues/27697)); on a clanker's pull request it goes back to its author's own hive, as the row action does ([#28341](https://github.com/hivecommons/hive/issues/28341)). | Human commenter with `write`, `maintain`, or `admin` repository permission; on a pull request, a trusted merger. | Everywhere `/hive decision <text>` works: parked issues, issues that still carry the hive's unpark notice, and pull requests parked at `stage/085-needs-decision` (or `stage/070-fixing`). | Next un-park sweep, normally within 5 minutes. | The same as `/hive decision <text>`. |
 | `/hive close [note]` | Closes the item: the row action **Close**. On a parked issue it closes the issue as completed and clears Hive's park labels, exactly as `/fixed` does; on a pull request parked for a decision it closes the pull request ([#27697](https://github.com/hivecommons/hive/issues/27697)). `/hive decision <text>` still does not execute close instructions — reply `/hive close` instead. | Human commenter with `write`, `maintain`, or `admin` repository permission; on a pull request, a trusted merger. | Parked issues, and pull requests the un-park sweep reads for decisions (`stage/085-needs-decision`, `stage/070-fixing`, or a review verdict asking a person). An issue that is not parked is left to the repository's own `/fixed` workflow. | Next un-park sweep, normally within 5 minutes. | Issue: closes it as completed (`state_reason: completed`), removes Hive's park labels, and the stage engine strips `stage/*`; `hold` is never touched. Pull request: closes it. |
 | `/hive hold [note]` | Puts the item on hold: the row action **Hold**. Hive's own hold label (`hive-pause/<hive-id>`, or `hold` without a hive id — the same label the dashboard's Hold button writes) goes on and agents stay off the item until a person removes that label. Parking labels and everything else are left exactly as they were. A hold is applied whatever other commands surround it: a newer command does not cancel it, and a command posted before it is still answered, on a later sweep. This is the override Hive names when it takes an engineering decision itself ([#27697](https://github.com/hivecommons/hive/issues/27697)). | Human commenter with `write`, `maintain`, or `admin` repository permission. | Any open issue, parked or not; on pull requests, wherever the un-park sweep reads `/hive` commands. | Next un-park sweep, normally within 5 minutes. | Adds Hive's hold label; nothing else changes. |
+| `/hive hold until #N [note]` | Puts the item on hold until something else is done, and Hive lifts the hold by itself: see [A hold that ends by itself](#a-hold-that-ends-by-itself). | Same as `/hive hold`. | Same as `/hive hold`. | Next un-park sweep; lifted by the blocked sweep, normally within 5 minutes of the merge or close. | Adds `blocked`, removes Hive's own hold label. On a parked issue it also clears the park labels, as `/hive note` does, but records no direction. |
 | `/hive decision reroute [@login]` | Hands a contributor pull request's follow-up work to another online contributor's hive, as **Reroute** on the dashboard row does: their hive pushes the fix to the PR's branch if it allows that, or opens a replacement PR carrying the author's commits and sign-off; if nobody picks it up within `governor.reroute.pickup_timeout` the hive falls back to Adopt now. `@login` names the contributor; without it (or with `any`) any online one is chosen. It answers the question Hive asks on a fork PR it cannot adopt while its author is away ([#23077](https://github.com/hivecommons/hive/issues/23077)); to leave such a PR with its author instead, move it back to `stage/072-returned-to-contributor` by hand, or add `hold`. | A trusted merger with `write`, `maintain`, or `admin` repository permission. | Open pull requests parked at `stage/085-needs-decision`, on a hive with stage adoption enabled and a contributor hub. When no contributor is online the reply says so and nothing changes. | Next un-park sweep, normally within 5 minutes. | None directly; one reroute note and one reply on the PR. |
 | `/hive done` *(deprecated)* | Says you did a step only the owner can do (a repository setting, secret, app install, …). Hive un-parks the issue exactly as `/hive approve` does and records the decision "the owner-only step is done; Hive re-checks it and closes the issue once the fix is verified" in its reply; that reply is the hand-off — the lane that next picks the issue up reads it, re-checks the step and closes the issue once verified. No label or queue state carries the decision. The "What to reply" notice offers it on issues an agent parked with `hive-open-issue comment --needs-decision` or filed with `hive-open-issue issue --needs-decision`, while that text lists no lettered options. `/hive help` does not answer the step; only `/hive approve`, `/hive decision` or `/hive done` does. | Human commenter with `write`, `maintain`, or `admin` repository permission. | Open issues carrying `needs-human` or `stage/045-needs-decision` (or the retired `needs-decision` / `needs-direction` / a pre-045 `stage/085-needs-decision`, until migrated); pull requests are ignored. | Next un-park sweep, normally within 5 minutes. | Removes `stage/045-needs-decision` (and the retired spellings) when present; adds `approved-direction`; removes `needs-human` **whoever added it**, exactly as for `/hive approve` ([#13075](https://github.com/hivecommons/hive/issues/13075), [docs#419](https://github.com/hivecommons/docs/issues/419)); never removes `hold`. |
 | `/hive wait-for-run [why]` *(deprecated)* | Leaves an issue for the workflow that opened it: the workflow closes it after its next passing run, with no fix to make (the failing finding only ages out of the workflow's window, say). Hive records the decision in a reply carrying `<!-- hive:waits-for-next-run -->`; while it stands the issue is not offered to agents or contributors and sits under **Waiting on another item** ("Its workflow closes it after the next run passes."). A new comment from a maintainer (`OWNER`, `MEMBER` or `COLLABORATOR`) ends it and the issue is work again; the workflow's own comments do not. Same as `/hive decision wait-for-run [why]` ([#22381](https://github.com/hivecommons/hive/issues/22381)). | Human commenter with `write`, `maintain`, or `admin` repository permission. | Open issues a bot or App opened with the [`<!-- hive:closes-on-next-run -->`](labels-and-control-signals/reference.md) marker, parked or not; on any other issue Hive replies that nothing changed. The "What to reply" notice offers it on such an issue. | Next un-park sweep, normally within 5 minutes. | On a parked issue, the same as `/hive decision`: park labels removed, `approved-direction` added. On an issue that is not parked, none. |
@@ -236,6 +237,52 @@ In a comment, `/hive decision <text>` is read on a parked issue and on an
 issue that still carries the hive's "What to reply" notice (above). On an
 issue that was never parked a comment is not read; send the direction to the
 decision endpoint as described above.
+
+### A hold that ends by itself
+
+A plain `/hive hold` stays until a person removes the label, whatever its note
+says: "the hold comes off when the other one merges" is text for people, and
+Hive does not guess at it. To have Hive end the hold, start the note with the
+condition:
+
+- `/hive hold until #12`
+- `/hive hold until #12 merges. It has the code this needs.`
+- `/hive hold waits for #12 and owner/repo#3 to merge, then rebase`
+
+The condition is one or more items — `#N` or `owner/repo#N`, each optionally
+prefixed with `issue`, `pr`, `pull request` or `change request` — joined with
+commas or "and", after `until`, or after `wait`, `waits` or `waiting` with
+`for`, `on` or `until`. It may end with a word for "is done": `merges`,
+`merged`, `lands`, `landed`, `closes`, `closed` or `done`, optionally led by
+`is`, `are`, `has` or `have`, or written `to merge`, `to land`, `to close`,
+`to be merged`, `to be closed` or `to be done`. The condition ends at a full
+stop, a semicolon, a colon, " - ", "then" (a comma may come before it) or the
+end of the note; everything after that is a note. A condition that says more
+than "is done" (`until #12 merges and legal agrees`, `until #12 is reviewed`,
+`until #12 or #13`) is not one Hive can check, so the hold stays a plain one.
+
+Such a hold is Hive's ordinary [`blocked`](labels-and-control-signals/reference.md#blocked)
+label with a marker that names each item. Hive's reply opens with the
+`<!-- hive:hold-until -->` marker beside one blocked-on marker per named item
+(`<!-- hive:blocked-on pr=owner/repo#N -->`, or the `issue=` form), and the
+blocked sweep reads the wait back from that reply. The row says what it waits
+for, and the blocked sweep, which already does this for blocks that workers
+report, lifts it once every item is merged or closed. An item closed in favour
+of another one ("Superseded by #N", "Replaced by #N", "Closing in favour of
+#N") is followed to that one. A newer `/hive hold until` replaces the older
+condition, and removing `blocked` by hand releases the item at once. What the
+hold waits for is read from Hive's own reply and nothing else: a marker any
+other account writes cannot lift or re-target it. A hold label that was
+already on the item for another reason — one a person applied, not a write of
+Hive's own — stays beside `blocked`, and the reply says so.
+
+Hive keeps a plain hold, and its reply says why, when the condition names the
+held item itself, when it cannot read an item, when a pull request is told to
+wait for an issue, and when an issue is told to wait for the pull request that
+closes it: a held issue keeps that pull request from merging, so neither would
+ever move. The named item already waiting for this one is refused for the same
+reason — two holds waiting for each other could never lift — as is a chain of
+such waits that leads back to this item.
 
 ### A direction makes the issue work
 
@@ -456,7 +503,7 @@ approve` reply on a parked PR gets one reply (deduplicated per comment)
 saying exactly that; a reply from someone who is not a trusted merger is
 ignored in silence, like every other ineligible command.
 
-A pull request that edits CI workflow or action files is not one of those
+A pull request that edits CI workflow or action files, the boundary guard's rule files, or the pinned workflow golden files is not one of those
 hand-merge lanes ([#28409](https://github.com/hivecommons/hive/issues/28409)):
 the workflow-path fence holds on every merge path, whoever wrote the pull
 request, and where
@@ -668,8 +715,10 @@ hive did not open is
 recorded as the approval for the current head, as the dashboard's approval
 is, and answers its `requires_human` question: on the owner's own PR GitHub
 refuses the Approve review, so this is the owner's command. On a PR that
-edits workflow files it also releases the workflow-path fence, which
-`/hive approve` never does, unless the reason on the command line carries a
+edits a fenced file — CI workflow or action files, the boundary guard's
+rule files, or the pinned workflow golden files — it also releases the
+workflow-path fence, which `/hive approve` never does, unless the reason on
+the command line carries a
 condition word anywhere (`but`, `after`, `once`, `if`, `when`, `until`,
 `unless`, `pending`, `provided`, `only`, `however`, `though`, `although`,
 `except`, `contingent`, `conditional`, `assuming`, `caveat`): the fence then

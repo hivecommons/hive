@@ -830,6 +830,9 @@ func deliverReEngagement(
 	if kicker == nil {
 		return false
 	}
+	// The repository's own level decides the hold (hivecommons/hive#28677): a
+	// repository held below the hive's level is written at that level, so a PR
+	// there is held as it would be if the whole hive ran at it.
 	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.EffectiveACMMLevelForRepo(o.Repo), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
 	kick := redPRFixKickFor(o, fixer != redPRFixOwner(o.Agent), cfg.AgentPushBlocked(redPRFixOwner(o.Agent)), held)
 	if err := kicker.Kick(fixer, kick); err != nil {
@@ -885,6 +888,9 @@ func deliverDiagnosedFix(
 	if fixer == "" {
 		return
 	}
+	// The repository's own level decides the hold (hivecommons/hive#28677): a
+	// repository held below the hive's level is written at that level, so a PR
+	// there is held as it would be if the whole hive ran at it.
 	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.EffectiveACMMLevelForRepo(o.Repo), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
 	kick := redPRFixKickFor(o, fixer != redPRFixOwner(o.Agent), cfg.AgentPushBlocked(redPRFixOwner(o.Agent)), held) +
 		diagnosedFixKickSection(note)
@@ -1582,7 +1588,8 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 		}
 		opts.TrainPullRequest = func() automerge.TrainPullRequestPolicy {
 			t := cfg.AutoMerge.TrainPullRequest
-			return automerge.TrainPullRequestPolicy{Enabled: t.Enabled, Repos: t.RepoSet(), Bases: t.BaseSet(), BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery(), MemberWait: t.EffectiveMemberWait()}
+			return automerge.TrainPullRequestPolicy{Enabled: t.Enabled, Repos: t.RepoSet(), Bases: t.BaseSet(), BatchSize: t.EffectiveBatchSize(), MaxBuilds: t.EffectiveMaxBuilds(), ProofTTL: t.EffectiveProofTTL(), CheckEvery: t.EffectiveCheckEvery(), MemberWait: t.EffectiveMemberWait(), PartnerWait: t.EffectivePartnerWait(),
+				OnlyWhenFaster: t.OpensOnlyWhenFaster(), SingleMergeTime: t.EffectiveSingleMergeTime(), MinSaving: t.EffectiveMinSaving()}
 		}
 	}
 	return opts
@@ -2953,11 +2960,16 @@ func installReviewRelaySettings(client *github.Client, cfg *config.Config, logge
 // verdict by: the perspectives it may name, which lanes are reviewers, and
 // how a lane resolves to its base agent for the self-approval guard. The
 // GitHub client and the forge relay's verdict client (forge_review_relay.go)
-// share it, so the two cannot drift.
+// share it, so the two cannot drift. The adjudication-lane func beside them
+// keeps the review-request watcher quoting the adjudication marker for every
+// lane but a reviewer or the adjudicator (hivecommons/hive#28781).
 func installReviewVerdictSettings(client *github.Client, cfg *config.Config, logger *slog.Logger) {
 	client.SetPerspectives(reviewPerspectiveSet(cfg, logger))
 	client.SetReviewerAgentFunc(func(agent string) bool {
 		return review.ReviewsOrAdjudicates(reviewAgentCapability(cfg, agent), review.ReviewerAgentSet(cfg.Review.ReviewerAgents))
+	})
+	client.SetAdjudicatorAgentFunc(func(agent string) bool {
+		return reviewAgentCapability(cfg, agent).Adjudicates
 	})
 	client.SetAgentBaseFunc(func(agent string) string {
 		return reviewAuthorBase(cfg, agent)

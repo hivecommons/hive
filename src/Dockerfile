@@ -108,7 +108,7 @@ RUN --mount=type=cache,id=hive-go-build,target=/tmp/gobuild \
 # cross-compiling and to $GOPATH/bin/ when the target equals the host, and it
 # refuses GOBIN for cross builds, so the copy below checks both locations.
 FROM --platform=$BUILDPLATFORM ${BASE_REGISTRY}/golang:1.27-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS go-sec-tools
-ARG GOVULNCHECK_VERSION=1.1.4
+ARG GOVULNCHECK_VERSION=1.11.0
 ARG GOSEC_VERSION=2.29.0
 ARG TARGETOS
 ARG TARGETARCH
@@ -1081,6 +1081,8 @@ COPY bin/hive-status.sh /usr/local/bin/hive-status
 COPY bin/hive-step-done.sh /usr/local/bin/hive-step-done
 COPY bin/hive-step-progress.sh /usr/local/bin/hive-step-progress
 COPY bin/hive-baseline-check.sh /usr/local/bin/hive-baseline-check.sh
+# The sec-check lane's known-vulnerability sweep over every repository.
+COPY bin/cve-sweep.py /usr/local/bin/hive-cve-sweep
 # issue-coauthor prints the Co-authored-by trailer that credits an issue's
 # author. Default policies tell agents to run `issue-coauthor --amend <n>`, and
 # hive-open-pr uses it to check the trailer; it needs only bash, gh and git.
@@ -1095,6 +1097,7 @@ COPY bin/go-wrapper.sh /usr/local/go/bin/go
 COPY bin/copilot-models.mjs /usr/local/bin/copilot-models.mjs
 COPY config/backends.conf /usr/local/etc/hive/backends.conf
 RUN chmod +x /usr/local/bin/ttyd-tmux.sh /usr/local/bin/hive-panes /usr/local/bin/gh-app-token.sh \
+    /usr/local/bin/hive-cve-sweep \
     /usr/local/bin/hive-config.sh /usr/local/bin/agent-launch.sh /usr/local/bin/gh /usr/local/go/bin/go \
     /usr/local/bin/git-credential-hive.sh /usr/local/bin/hive-open-pr /usr/local/bin/hive-open-issue /usr/local/bin/hive-merge /usr/local/bin/hive-review /usr/local/bin/hive-topic \
     /usr/local/bin/hive-push-branch /usr/local/bin/hive-clone /usr/local/bin/hive-gh /usr/local/bin/hive-status /usr/local/bin/hive-step-done /usr/local/bin/hive-step-progress \
@@ -1197,7 +1200,7 @@ RUN WHEEL="/tmp/specify-dl/specify_cli-${SPECIFY_CLI_VERSION}-py3-none-any.whl" 
 # No fallback to the superseded @kubestellar/pluk scope: it stopped at 0.8.6,
 # and a pin it lacks must fail the build rather than silently install a stale
 # release from the old package (#27031). cli-pin-bump.sh keeps the pin current.
-ARG PLUK_VERSION=0.14.0
+ARG PLUK_VERSION=0.15.0
 RUN npm install -g --ignore-scripts --no-fund --no-audit "@hivecommons/pluk@${PLUK_VERSION}" && npm cache clean --force
 # Hive-shipped pluk pattern sets for backends the pinned pluk lacks; pluk is
 # pointed at this dir with --patterns-dir (see plukPatternsDirFor).

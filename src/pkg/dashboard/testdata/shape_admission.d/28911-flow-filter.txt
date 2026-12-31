@@ -1,0 +1,5 @@
+root-files +1
+flow_filter.go answers the Flow card narrowed to a repository, workflow, end user
+and author from the board and the flow record this package holds unexported. The
+numbers are made in pkg/autobalance; the handler is a plain function, so no
+Server method or field is added (hivecommons/hive#28911).

@@ -570,11 +570,6 @@ jobs:
       # resolved by the pin step, before anything could touch PATH). A
       # missing or unreadable extraction fails closed, exactly like a missing
       # report or baseline.
-      #
-      # v7 shape: this branch consumes Crux as the external module
-      # github.com/hivecommons/crux (#22792), so this job writes only the
-      # src module's report; the v6 gate step's second, crux-module report
-      # has no counterpart here.
       - name: Fail on HIGH-severity findings
         env:
           # The base commit pinned above, before any PR-head code ran (#28988).

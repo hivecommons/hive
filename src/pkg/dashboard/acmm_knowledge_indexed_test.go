@@ -96,7 +96,7 @@ func TestACMMIssueContentFor_CrossSessionKnowledgePerRepo(t *testing.T) {
 	c := crossSessionKnowledgeCriterion(t)
 	cfg := acmmKnowledgeCfg()
 
-	_, other := acmmIssueContentFor(c, cfg, "myorg/other")
+	_, other := acmmIssueContentFor(c, cfg, "myorg/other", false)
 	if strings.Contains(other, "**Used by the hive:**") {
 		t.Errorf("non-primary issue claims the hive uses it:\n%s", other)
 	}
@@ -106,7 +106,7 @@ func TestACMMIssueContentFor_CrossSessionKnowledgePerRepo(t *testing.T) {
 		}
 	}
 
-	_, primary := acmmIssueContentFor(c, cfg, "myorg/main")
+	_, primary := acmmIssueContentFor(c, cfg, "myorg/main", false)
 	if !strings.Contains(primary, "**Used by the hive:**") {
 		t.Errorf("primary issue lost the used line:\n%s", primary)
 	}
