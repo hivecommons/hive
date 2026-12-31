@@ -160,7 +160,7 @@ v7_owned() {
     *.go) return 1 ;;
     # The sync's own scripts name Crux but are maintained on v6. Keeping v7's
     # hunks left v7 a stale resolver and a test that skipped its cases.
-    .github/scripts/v7-sync-*.sh|.github/scripts/test-v7-sync-resolve.sh) return 1 ;;
+    .github/scripts/v7-sync-*|.github/scripts/test-v7-sync-*) return 1 ;;
     # Its comments name Crux packages, but v6 maintains the list. Keeping v7's
     # hunks dropped an entry v6 added (#28879).
     "${WIRE_ALLOWLIST}") return 1 ;;

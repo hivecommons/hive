@@ -258,6 +258,29 @@ jobs:
             exit 1
           fi
 
+      # The ioscan red-team corpus only grows. #28965 derived the scorecard
+      # totals from each case's `want`, which retired the hand-recounted
+      # totals but left nothing pinning the corpus size: deleting a failing
+      # case, or rewording its payload and flipping `want` to match, passed
+      # every gate and improved the published detection numbers with no rule
+      # change (#28981). This compares every case id, category, technique and
+      # payload at HEAD with their merge base — deletion and rewording fail,
+      # additions and `want` corrections (the ratchet's repair lever) pass.
+      # It sits in this required context for the same reason as the
+      # api-reference step above. Pure git and python3.
+      - name: Red-team corpus cases are never deleted or reworded
+        if: ${{ steps.sync_branch.outputs.skip != 'true' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if ! git diff --name-only "origin/${BASE_REF}...HEAD" | grep -Fxq 'src/pkg/ioscan/redteam_test.go'; then
+            echo "No red-team corpus change in this PR — nothing to check."
+            exit 0
+          fi
+          python3 .github/scripts/test-redteam-corpus-pin.py
+          python3 .github/scripts/redteam-corpus-pin.py "origin/${BASE_REF}"
+
       # docs/README.md must link every top-level docs/*.md page. The Go test
       # TestRepoDocsIndexListsEveryPage (src/pkg/config/docs_index_completeness_test.go)
       # enforces the same rule, but v2-tests skips its shards on docs-only PRs, so
