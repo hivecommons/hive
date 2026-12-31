@@ -497,7 +497,7 @@ The Feed does not move by itself. New cards wait behind a bar that says, for exa
 - The figures come from the hive's own records, the same ones the Hive activity monitor uses. Nothing is written by an AI model yet, and every item is in exactly one story. The hive groups the work in this order:
   1. Issues and pull requests of one project linked to the same issue are one story, whatever kind of work each is.
   2. Then, within a project and a kind of work, two or more items with the same label. Labels that only say where an item is in review, or how big it is, do not count.
-  3. Then two or more merged pull requests that changed files in the same folder. The hive reads which files a merged pull request changed once, from the code host, and keeps the top folders with the merge. A code host that cannot list the files is grouped by labels and titles only.
+  3. Then two or more merged pull requests that changed files in the same folder. The hive reads which files a merged pull request changed once, from the code host, while an edition is collected, and keeps the top folders with the merge; opening the page asks the code host for nothing. A code host that cannot list the files is grouped by labels and titles only.
   4. Then the words three or more titles share.
 - The page does not say that something got better, faster or worse. Nothing here measures that, and such a claim needs a source you can check.
 - A change that three or more projects got with the same title is told as one story.

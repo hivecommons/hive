@@ -35,7 +35,7 @@ func withHiveNewsPaths(t *testing.T, r forge.ChangedPathsReader) {
 
 func collectedMerged(t *testing.T, s *Server, end time.Time) map[int]hivenews.Item {
 	t.Helper()
-	c, ok := collectHiveNews(context.Background(), s, end.Add(-24*time.Hour), end, false)
+	c, ok := collectHiveNews(context.Background(), s, end.Add(-24*time.Hour), end, false, true)
 	if !ok {
 		t.Fatal("collect refused")
 	}
@@ -108,6 +108,24 @@ func TestHiveNewsWithoutChangedFiles(t *testing.T) {
 				t.Fatalf("ledger folders = %q, want none", f)
 			}
 		})
+	}
+}
+
+// A reader's page never reaches a code host: the folder read belongs to the
+// publisher, so the Feed serves what the merged ledger already holds and the
+// changed-files seam is not asked, even for an entry whose folders are not
+// known yet (hivecommons/hive#28897).
+func TestHiveNewsFeedAsksNoChangedPaths(t *testing.T) {
+	end := time.Now().Truncate(time.Minute)
+	s := hiveNewsFixture(t, end)
+	reader := &fakeChangedPaths{paths: map[int][]string{1: {"web/ui/a.js"}}}
+	withHiveNewsPaths(t, reader)
+	var page hivenews.FeedPage
+	if code := getNews(t, s, "/api/news/feed?limit=5", &page); code != http.StatusOK || len(page.Cards) == 0 {
+		t.Fatalf("feed: %d, %d cards", code, len(page.Cards))
+	}
+	if len(reader.calls) != 0 {
+		t.Fatalf("the feed read changed files for %v", reader.calls)
 	}
 }
 
