@@ -87,7 +87,8 @@ The neutral interface is `forge.Forge` in `src/pkg/forge/forge.go`. Merging is a
 | `CreateIssueComment`, `AddLabels`, `RemoveLabel` | Yes | Yes | Yes | Yes |
 | `SetHold` (the `hold` label gate) | Yes | Yes | Yes | Yes |
 | `Merge` (`forge.Merger`) | Yes: a hold gate and an optional head-SHA guard, then the GitHub client's merge. GitHub merges in production call the GitHub client directly | Yes: accepts the MR with `merge`, `squash` or `rebase` (rebase, then merge), an optional head-SHA guard and branch removal | Yes: with a hold gate, a changes-requested review gate and an optional head-SHA guard | As Gitea, run against a real Forgejo by the nightly smoke workflow |
-| `CreateIssue`, `FindIssueByMarker` (`forge.IssueSeam`) | Yes | No | Yes: the issue is created, then its labels are added by name | As Gitea |
+| `CreateIssue` (`forge.IssueCreator`) | Yes | Yes: the labels go with the create and GitLab makes the ones the project does not have yet; the dashboard's Hive News RFC publishing files through it | Yes: the issue is created, then its labels are added by name | As Gitea |
+| `FindIssueByMarker` (`forge.IssueFinder`) | Yes | No, so the paired `forge.IssueSeam` is not satisfiable on GitLab | Yes | Yes |
 | `CreateChangeRequest` (`forge.ChangeRequestCreator`) | No: GitHub opens pull requests through the GitHub client | No | Yes: reuses an open pull request from the same head, and resolves an empty base to the default branch | As Gitea |
 | Pull request, review, comment, commit status and Actions job reads (`forge.ReadAPI`) | No: the GitHub client reads them | Yes | Yes: the same read code as Forgejo, on the shared REST client ([#22079](https://github.com/hivecommons/hive/issues/22079)) | Yes |
 | Automerge and close-on-merge sweep reads (`forge.SweepAPI`) | No: the GitHub sweeps use the GitHub client | No | No | Yes |
