@@ -8,22 +8,50 @@ import (
 // The sentences an ask is given. One per case, so every surface words the
 // same ask the same way. The exported ones are the sentences other packages
 // word an ask with too (stageengine's Evaluate builds its asks from them), so
-// the one evaluator and the legacy surfaces can never drift apart.
+// a reword reaches every surface at once. Where a surface still words an ask
+// its own way, the differences report of hivecommons/hive#28656 carries the
+// divergence for the owner to settle before anything reads the evaluator.
 const (
-	ReasonSentinel        = "A security flag stands on this pull request and the review found nothing to change."
-	ReasonSecurityReview  = "The hive's security review wants a person to look before this merges."
-	ReasonUnreadableLead  = "The hive could not read "
-	ReasonUnreadableTail  = "; a person must look."
-	ReasonUntrusted       = "An outside contributor wrote this; it passed review and CI and is ready to merge."
-	ReasonTriage          = "This issue waits for triage to be accepted before any work starts."
-	ReasonChoice          = "The hive proposed a way forward and needs your choice."
+	// ReasonSentinel is the ask of a pull request a security flag stands on
+	// after the review found nothing to change.
+	ReasonSentinel = "A security flag stands on this pull request and the review found nothing to change."
+
+	// ReasonSecurityReview is the ask of the hive's own security review
+	// wanting a person to look before the merge.
+	ReasonSecurityReview = "The hive's security review wants a person to look before this merges."
+
+	// ReasonUnreadableLead and ReasonUnreadableTail wrap what could not be
+	// read: the ask of a pull request the hive cannot tell is
+	// security-relevant.
+	ReasonUnreadableLead = "The hive could not read "
+	ReasonUnreadableTail = "; a person must look."
+
+	// ReasonUntrusted is the ask of a ready pull request an outside
+	// contributor wrote.
+	ReasonUntrusted = "An outside contributor wrote this; it passed review and CI and is ready to merge."
+
+	// ReasonTriage is the ask of an issue whose triage has not been
+	// accepted.
+	ReasonTriage = "This issue waits for triage to be accepted before any work starts."
+
+	// ReasonChoice is the ask of an issue the hive proposed a way forward
+	// on and a choice is owed.
+	ReasonChoice = "The hive proposed a way forward and needs your choice."
+
+	// ReasonMayNotMergeLead and ReasonMayNotMergeTail wrap the merge kind:
+	// the ask of a ready pull request of a kind the hive may not merge
+	// itself.
 	ReasonMayNotMergeLead = "Ready: the hive may not merge this kind ("
 	ReasonMayNotMergeTail = ")."
+
+	// ReasonPersonMerges is the ask of a ready pull request the repository
+	// reserves to a person: its auto-merge switch, or a level below the
+	// one where the hive merges.
+	ReasonPersonMerges = "Ready: a person merges it — auto-merge is off for this repository (its setting, or the hive is below ACMM L6)."
 
 	reasonRiskHigh       = "High risk: "
 	reasonSentinelUnread = "A security flag stands on this pull request: it needs your security sign-off."
 	reasonAuthorHold     = "The person behind this work is not trusted here yet: admit them, or close it?"
-	reasonPersonMerges   = "Ready: a person merges it — auto-merge is off for this repository (its setting, or the hive is below ACMM L6)."
 	reasonFixPushed      = "A change request stands and the author pushed a fix: look again."
 )
 
@@ -157,7 +185,7 @@ func (s Settings) decidePR(f Facts) *Ask {
 		// Not a lane's reason: below the level where the hive merges no lane
 		// runs to give one, so the caller stated it from the repository's own
 		// level and switch. The kind is the one the lane gives where it runs.
-		return &Ask{Kind: AskPRHiveMayNotMerge, Reason: reasonPersonMerges, MergeKind: MergeKindAutoMergeOff}
+		return &Ask{Kind: AskPRHiveMayNotMerge, Reason: ReasonPersonMerges, MergeKind: MergeKindAutoMergeOff}
 	}
 	return nil
 }

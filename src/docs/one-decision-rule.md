@@ -7,7 +7,13 @@ where it lives in the code, its settings, and what changed for the dashboard
 and the comment commands.
 
 The rule is one package, `pkg/askpolicy`. Nothing else in the hive may conclude
-that a person is asked.
+that a person is asked. One exception is on the way and not in service yet:
+the forge-neutral verdict evaluator `stageengine.Evaluate`
+([hivecommons/hive#28656](https://github.com/hivecommons/hive/issues/28656))
+also concludes asks, and while nothing reads it, every place it disagrees with
+this rule is listed for the owner in
+`src/pkg/stageengine/testdata/evaluate_differences.txt`; the step that wires
+it in settles each one against this page.
 
 ## The five decisions
 

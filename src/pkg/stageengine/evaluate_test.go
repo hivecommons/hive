@@ -9,6 +9,7 @@ import (
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/claims"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
 )
@@ -152,6 +153,28 @@ func TestEvaluateWrittenRulesAndCap(t *testing.T) {
 	}, Cap{Level: 6, Opener: Opener{Class: OpenerHive, Agent: "redteam", Role: "redteam", AlwaysHold: true, Trusted: true}})
 	if vRed.Hold == nil || vRed.Hold.By != "cap" || vRed.Stage.Stage != stagelabels.ReadyForHumanMerge {
 		t.Fatalf("redteam at L6: got stage=%s hold=%+v", vRed.Stage.Stage, vRed.Hold)
+	}
+}
+
+// TestEvalFactsFromEngineMapsMergeableUnknown pins the owner's decided rule
+// (hivecommons/hive#28656): what the engine knows it does not know — the lane
+// stopped at mergeable-unknown because GitHub was still computing the merge —
+// is TriUnknown in the neutral facts, never a quiet yes, so a head nobody
+// vouched for cannot evaluate to merge.
+func TestEvalFactsFromEngineMapsMergeableUnknown(t *testing.T) {
+	f := scriptedPRFacts(func(f *Facts) {
+		f.PR.Lanes = []LaneFact{{Lane: "contributor-lane", Reason: prstage.StageReasonMergeableUnknown}}
+	})
+	ef, cap6 := EvalFactsFromEngine(f, 6, nil)
+	if ef.PR.Mergeable != TriUnknown {
+		t.Fatalf("mergeable-unknown lane: Mergeable = %v, want TriUnknown", ef.PR.Mergeable)
+	}
+	v := Evaluate(evalTestBundle(t), ef, cap6)
+	if v.Next.Kind == ActionMerge {
+		t.Fatalf("mergeable-unknown head evaluated to merge: next=%+v why=%q", v.Next, v.Row.Why)
+	}
+	if v.Next.WaitFor != "mergeability" {
+		t.Fatalf("mergeable-unknown head: next waits for %q, want mergeability (why %q)", v.Next.WaitFor, v.Row.Why)
 	}
 }
 

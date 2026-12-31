@@ -355,7 +355,7 @@ func evaluatePR(bundle *workflowmodel.Profile, f EvalFacts, cap Cap) Verdict {
 	}
 
 	// Held CI workflow run requiring maintainer approval (only ahead of readiness).
-	if pr.WorkflowRunNeedsApproval && (cap.Opener.Class != OpenerHive && !cap.Opener.Trusted || pr.WorkflowRunIsPersons) {
+	if pr.WorkflowRunNeedsApproval && ((cap.Opener.Class != OpenerHive && !cap.Opener.Trusted) || pr.WorkflowRunIsPersons) {
 		ask := &EvalAsk{
 			Kind:        askpolicy.AskPRUntrustedAuthor,
 			Who:         "maintainer",
@@ -588,7 +588,7 @@ func evaluatePR(bundle *workflowmodel.Profile, f EvalFacts, cap Cap) Verdict {
 
 	// Cap: opener hold (L3-L5 agent PR, redteam, cross-repo outreach) when not yet human-approved.
 	if ShouldHoldOpener(cap) && !pr.HumanApproved {
-		why := fmt.Sprintf("a person merges it: this repository is at L%d", cap.Level)
+		why := askpolicy.ReasonPersonMerges
 		if cap.Opener.AlwaysHold || strings.EqualFold(cap.Opener.Role, "redteam") || strings.EqualFold(cap.Opener.Agent, "redteam") {
 			why = "held for review: red-team pull request"
 		} else if strings.EqualFold(cap.Opener.Agent, "outreach") && !cap.Opener.OwnsRepo {
@@ -650,10 +650,7 @@ func evaluatePR(bundle *workflowmodel.Profile, f EvalFacts, cap Cap) Verdict {
 
 	// Cap: repository ACMM level < 6 or repo auto-merge off -> a person merges it.
 	if cap.Level < 6 || (cap.RepoAutoMergeKnown && !cap.RepoAutoMerge) {
-		why := fmt.Sprintf("a person merges it: this repository is at L%d", cap.Level)
-		if cap.Level == 6 && cap.RepoAutoMergeKnown && !cap.RepoAutoMerge {
-			why = "a person merges it: auto-merge is off for this repository"
-		}
+		why := askpolicy.ReasonPersonMerges
 		ask := &EvalAsk{
 			Kind:      askpolicy.AskPRHiveMayNotMerge,
 			Who:       "maintainer",

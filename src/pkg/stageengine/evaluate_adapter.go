@@ -55,9 +55,7 @@ func EvalFactsFromEngine(f Facts, hiveLevel int, repoOverride *int) (EvalFacts, 
 		partial := iss.Claim != nil && iss.Claim.Partial
 		claimed := iss.Claim != nil || iss.Bucket == BucketClaimed || iss.Bucket == BucketInProgress
 		prStarted := iss.Claim != nil && iss.Claim.PRStarted
-		if ef.Issue == nil {
-			ef.Issue = &EvalIssueFacts{}
-		}
+		ef.Issue = &EvalIssueFacts{}
 		ef.Issue.Bucket = iss.Bucket
 		ef.Issue.FilteredReason = iss.FilteredReason
 		ef.Issue.TriagePending = iss.TriageAwaiting != "" || iss.Bucket == BucketReporterTriage
@@ -142,6 +140,14 @@ func EvalFactsFromEngine(f Facts, hiveLevel int, repoOverride *int) (EvalFacts, 
 		for _, lane := range pr.Lanes {
 			if lane.Reason == prstage.AutoMergeReasonMergeQueueRequired {
 				ep.MergeQueued = true
+			}
+			// The owner's decided rule (hivecommons/hive#28656): what a
+			// forge does not report is unknown, and unknown never counts
+			// as mergeable. The lane stopped at mergeable-unknown because
+			// GitHub was still computing the merge, so the head's
+			// mergeability is unknown here too, never a quiet yes.
+			if lane.Reason == prstage.StageReasonMergeableUnknown {
+				ep.Mergeable = TriUnknown
 			}
 			if strings.HasPrefix(lane.Reason, prstage.MergeTrainReasonPrefix) {
 				if train, ok := prstage.ParseMergeTrain(lane.Reason); ok {

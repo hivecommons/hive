@@ -1,12 +1,34 @@
 # Evaluate vs Today Differences (#28656)
 
+Every line is one place where the one verdict evaluator,
+stageengine.Evaluate, and today's answers disagree on the same facts.
+The list is this step's deliverable: the owner picks the right answer
+before anything reads the evaluator (hivecommons/hive#28656).
+
+"Today" is the code that answers now, run on the same facts: the stage
+engine's own deriver (DeriveFromModel(...).Derive) for stages, and
+pkg/askpolicy for asks. Rows marked read-not-run state a legacy half
+that cannot run from this package — pkg/dashboard sits behind an import
+cycle, and cmd/hive's forgePRStage lives in package main — as read in
+the cited code; the runnable half is still executed, and the row names
+the test that pins the legacy half where one can run it.
+
+Row classes: [stage_golden:...] the engine's PR fact corpus
+(testdata/stage_goldens/*.json); [issue:...] the issue fact corpus;
+[known:...] scripted scenarios for the disagreements #28656 names;
+[level:...] level-only differences, listed apart below.
+
+Regenerate with HIVE_UPDATE_GOLDEN=1 go test ./pkg/stageengine -run
+TestEvaluateCompareWithToday from src/, and review the diff: this file
+is the deliverable, not noise.
+
 ## Level-only differences (right answer: the repository's own ACMM level)
 
-- [level:L1] today-engine-no-level=080-awaiting-merge-admission/merge vs evaluate=090-ready-for-human-merge/ask (a person merges it: this repository is at L1)
-- [level:L2] today-engine-no-level=080-awaiting-merge-admission/merge vs evaluate=090-ready-for-human-merge/ask (a person merges it: this repository is at L2)
-- [level:L3] today-engine-no-level=080-awaiting-merge-admission/merge vs evaluate=090-ready-for-human-merge/ask (a person merges it: this repository is at L3)
-- [level:L4] today-engine-no-level=080-awaiting-merge-admission/merge vs evaluate=090-ready-for-human-merge/ask (a person merges it: this repository is at L4)
-- [level:L5] today-engine-no-level=080-awaiting-merge-admission/merge vs evaluate=090-ready-for-human-merge/ask (a person merges it: this repository is at L5)
+- [level:L1] today-engine-no-level=080-awaiting-merge-admission/merge vs evaluate=090-ready-for-human-merge/ask (Ready: a person merges it — auto-merge is off for this repository (its setting, or the hive is below ACMM L6).)
+- [level:L2] today-engine-no-level=080-awaiting-merge-admission/merge vs evaluate=090-ready-for-human-merge/ask (Ready: a person merges it — auto-merge is off for this repository (its setting, or the hive is below ACMM L6).)
+- [level:L3] today-engine-no-level=080-awaiting-merge-admission/merge vs evaluate=090-ready-for-human-merge/ask (Ready: a person merges it — auto-merge is off for this repository (its setting, or the hive is below ACMM L6).)
+- [level:L4] today-engine-no-level=080-awaiting-merge-admission/merge vs evaluate=090-ready-for-human-merge/ask (Ready: a person merges it — auto-merge is off for this repository (its setting, or the hive is below ACMM L6).)
+- [level:L5] today-engine-no-level=080-awaiting-merge-admission/merge vs evaluate=090-ready-for-human-merge/ask (Ready: a person merges it — auto-merge is off for this repository (its setting, or the hive is below ACMM L6).)
 
 ## Other disagreements
 
@@ -5464,7 +5486,8 @@
 - [stage_golden:workflow-approval-required=ci.yml/route=unknown/verdict=none/kind=human] stage: today=085-needs-decision (workflow-approval-required:ci.yml) vs evaluate=050-review-pending (checks unknown)
 - [stage_golden:workflow-approval-required=ci.yml/route=unknown/verdict=requires_human/kind=human] stage: today=085-needs-decision (workflow-approval-required:ci.yml) vs evaluate=050-review-pending (checks unknown)
 - [known:ready-vs-writer-refuses] today: next-step=merge, ask=pr-hive-may-not-merge (Ready: the hive may not merge this kind (human-merge-path).) vs evaluate.Next=ask (Ready: the hive may not merge this kind (human-merge-path).)
+- [known:merge-train-with-trains-off] today: the row's words — pkg/dashboard's stageTrackerWaitsForTrainSlot (src/pkg/dashboard/stage_tracker_consistency.go:1129, read-not-run; its caption use at src/pkg/dashboard/stage_tracker_train_queued_caption.go:29 carries no trains-disabled check) reads a base-refresh reason as waiting for a merge train slot with trains off, while the engine answers 050-review-pending (base-refresh:queued) vs evaluate=050-review-pending (base-refresh:queued)
 - [known:approval-recorded-stale-park] stage: today=085-needs-decision (parked on a person: needs-human) vs evaluate=080-awaiting-merge-admission (ready to merge)
 - [known:two-gates-one-pr] today: stage=085-needs-decision (sentinel-decision) + ask=pr-security (A security flag stands on this pull request and the review found nothing to change.) vs evaluate: one verdict stage=085-needs-decision ask=pr-security hold=sentinel
 - [known:approved-head-keeps-sentinel-ask] today: ask=pr-security (A security flag stands on this pull request and the review found nothing to change.) with the head already owner-approved vs evaluate.Next=merge (ready to merge)
-- [known:mergeable-unknown-laundered-to-yes] today: abstains (mergeable-unknown: no opinion) vs evaluate.Next=merge (ready to merge)
+- [known:forgejo-appauthored-empty] today: forgePRStage on Forgejo stages a red change request of the hive's own as 071-needs-author, because the listing leaves AppAuthored empty (src/cmd/hive/forge_enumerate.go:282, read-not-run; pinned by TestForgePRStageCompareWithEvaluate in src/cmd/hive/forge_evaluate_compare_test.go) — the opener the forge can see answers the same vs evaluate=070-fixing (checks failing) with the opener known to be the hive
