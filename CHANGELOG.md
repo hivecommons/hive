@@ -11,6 +11,21 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.508.0)
+
+### Added
+
+- Hive News search results can now be narrowed to one project and one theme, each cleared on its own; the choices offered are only those in the archived editions, and `project` and `theme` go to `/api/news/search` as parameters (hivecommons/hive#28978). The controls above the paper (the view switch, the search box, the narrowing lists) are drawn by the page's script instead of being served in the initial HTML, keeping the initial page inside the 1 MiB budget its shell is capped at.
+
+### Changed
+
+- The Settings → Repos tab's tooltips, help text, per-repo row titles and the parent auto-close option notes are rewritten in short plain sentences, with each product term it uses (kick, sweep, lane, ClankeR relay, hub, forge, advisory issue) explained in a few words the first time the tab uses it, so a reader who has never used Hive can follow what each setting does (#28843).
+
+### Fixed
+
+- A worker whose finished fix was refused because its fork of the repository is archived no longer costs the issue a failed attempt or the next worker the same wall: the refusal's report books the contributor's repository push hold at once (it names what broke, so it is not a strike), the issue is released with the ten-minute release cooldown instead of a failure or completion cooldown, the archived answer is cached so the repository is withheld from that account under `fork_archived`, the relay's notice names the archived fork and how to unarchive it rather than the workflow-scope repair, and one comment naming the cause and the one-step fix is posted on the issue so the lost work is visible where a person reads ([#28935](https://github.com/hivecommons/hive/issues/28935)).
+- One issue, one worker, now for claims as well as leases: a contributor identity's own live claim in the claims ledger holds its issue against that identity's next ask, so a second relay connection of the same identity is handed other work instead of the issue the first already claims. Rework of the identity's own pull request and contributor continuity still hand work back through the fix queue and lane rework, which this hold does not touch ([#29114](https://github.com/hivecommons/hive/issues/29114)).
+
 ## 2026-12-31 (v6.507.0)
 
 ### Added
