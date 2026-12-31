@@ -23,7 +23,7 @@ func repoWeights(t *testing.T, s *Server) repoweight.Answer {
 	return a
 }
 
-// fullAndFreeRepos puts 60 items in myorg/full and none in myorg/free, with 24
+// fullAndFreeRepos puts 60 workable items and 20 others in myorg/full and none in myorg/free, with 24
 // merges in each over the last day, so full holds 60 hours of work.
 func fullAndFreeRepos(t *testing.T, s *Server) {
 	t.Helper()
@@ -31,7 +31,7 @@ func fullAndFreeRepos(t *testing.T, s *Server) {
 	now := time.Now().UTC()
 	s.statusMu.Lock()
 	s.status = &StatusPayload{Timestamp: now.Format(time.RFC3339), Repos: []FrontendRepo{
-		{Name: "full", Full: "myorg/full", Issues: items, ActionableIssues: make([]any, items)},
+		{Name: "full", Full: "myorg/full", Issues: items + 20, ActionableIssues: make([]any, items)},
 		{Name: "free", Full: "myorg/free"},
 	}}
 	s.statusMu.Unlock()
@@ -67,7 +67,7 @@ func TestProducerTurnFollowsTheWeights(t *testing.T) {
 	if a.State != repoweight.StateOn || a.IssuesOpened != 1 || a.Repos[0].Repo != "myorg/free" {
 		t.Fatalf("answer = %+v", a)
 	}
-	if full := a.Repos[1]; !full.HeldBack || full.IssuesOpened != 1 || full.OpenIssues != 60 || !strings.HasPrefix(full.Reason, "Held back: 60 items in flight") {
+	if full := a.Repos[1]; !full.HeldBack || full.IssuesOpened != 1 || full.OpenIssues != 80 || full.WorkableIssues != 60 || !strings.HasPrefix(full.Reason, "Held back: 60 items in flight") {
 		t.Fatalf("full = %+v", full)
 	}
 	got := producerAllowed(t, s, "role=quality&peek=true&repos=myorg/full,myorg/free", "alice")
@@ -81,6 +81,33 @@ func TestProducerTurnFollowsTheWeights(t *testing.T) {
 	// An older worker names no repositories and keeps its own rotation.
 	if got = producerAllowed(t, s, "role=quality&peek=true", "alice"); got.RepoWeighting != nil {
 		t.Fatalf("no list, no turn: %+v", got.RepoWeighting)
+	}
+}
+
+func TestProducerRepoWeightingPut(t *testing.T) {
+	s, g, _ := flowPanelServer(t)
+	const path = "/api/config/governor/producer-repo-weighting"
+	put := func(raw string) int { return doPut(s, path, json.RawMessage(raw)).Code }
+	c := &g.ProducerRepoWeighting
+	if code := put(`{"enabled":true,"held_weight_percent":0,"full_list_roles":["guide"]}`); code != http.StatusOK || !c.Enabled || c.Settings().HeldWeight != 0 || !c.FullListRole("guide") {
+		t.Fatalf("status %d, stored %+v", code, *c)
+	}
+	if code := put(`{"free_hours":2,"held_hours":6}`); code != http.StatusOK || !c.Enabled || c.FreeHours != 2 || c.HeldHours != 6 || c.Settings().HeldWeight != 0 {
+		t.Fatalf("an absent key must be left alone: status %d, stored %+v", code, *c)
+	}
+	for _, bad := range []string{`{"held_hours":1}`, `{"held_weight_percent":101}`, `{"full_list_roles":["x"],"window_hours":-1}`, `[]`} {
+		if code := put(bad); code != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", bad, code)
+		}
+	}
+	if c.HeldHours != 6 || *c.HeldWeightPercent != 0 || !c.FullListRole("guide") {
+		t.Fatalf("a refused write changed the settings: %+v", *c)
+	}
+	if code := put(`{"enabled":false,"held_weight_percent":null,"full_list_roles":null}`); code != http.StatusOK || c.Enabled || c.Settings().HeldWeight != 0.05 || !c.FullListRole("sec-check") {
+		t.Fatalf("null must put the default back: status %d, stored %+v", code, *c)
+	}
+	if rec := doPutNoRole(s, path, `{"enabled":true}`); rec.Code != http.StatusForbidden || c.Enabled {
+		t.Fatalf("a caller who is not the owner got %d", rec.Code)
 	}
 }
 

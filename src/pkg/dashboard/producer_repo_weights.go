@@ -2,10 +2,12 @@ package dashboard
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/repoweight"
 )
 
@@ -53,7 +55,7 @@ func (s *Server) producerRepoWeights(now time.Time) repoweight.Answer {
 			key := strings.ToLower(name)
 			in := repoweight.Input{
 				Repo: name, Paused: repo.Paused, Unread: repo.CountsIncomplete || repo.IssuesSyncing,
-				OpenIssues: repo.Issues, InFlight: len(repo.ActionableIssues) + len(repo.OpenPrs),
+				OpenIssues: repo.Issues, WorkableIssues: len(repo.ActionableIssues), InFlight: len(repo.ActionableIssues) + len(repo.OpenPrs),
 				Merged: merged[key], IssuesOpened: opened[key],
 			}
 			for _, pr := range frontendRepoPRs(repo, false) {
@@ -73,6 +75,48 @@ func (s *Server) producerRepoWeights(now time.Time) repoweight.Answer {
 // handleProducerRepoWeights serves GET /api/producers/repo-weights.
 func (s *Server) handleProducerRepoWeights(w http.ResponseWriter, _ *http.Request) {
 	jsonResponse(w, s.producerRepoWeights(time.Now().UTC()))
+}
+
+// handleProducerRepoWeightingPut serves
+// PUT /api/config/governor/producer-repo-weighting: any of the keys of
+// governor.producer_repo_weighting. An absent key is left alone, and null puts
+// held_weight_percent or full_list_roles back to its default.
+func (s *Server) handleProducerRepoWeightingPut(w http.ResponseWriter, r *http.Request) {
+	if !requireOwnerRole(w, r) {
+		return
+	}
+	if s.deps == nil || s.deps.Config == nil {
+		jsonError(w, "config unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	s.agentConfigMu.Lock()
+	defer s.agentConfigMu.Unlock()
+	stored := &s.deps.Config.Governor.ProducerRepoWeighting
+	prev, next := *stored, stored.Clone()
+	if err := decodeBody(r, &next); err != nil {
+		jsonError(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	if err := next.Validate(); err != nil {
+		jsonError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	*stored = next
+	if status, err := s.saveConfigStrict(); err != nil {
+		*stored = prev
+		s.logger.Error("failed to persist config after producer weighting update", "error", err)
+		jsonError(w, "producer weighting not saved: "+err.Error(), status)
+		return
+	}
+	s.auditFromRequest(r, "config_producer_repo_weighting", auditDetail("section", "producer_repo_weighting", "settings", auditChange(repoWeightingText(prev), repoWeightingText(next))), "")
+	s.refreshAndPersist()
+	jsonResponse(w, map[string]any{"ok": true, "enabled": next.Enabled, "stored": next, "in_force": next.Settings()})
+}
+
+// repoWeightingText is the settings in force in one audit value.
+func repoWeightingText(c config.ProducerRepoWeightingConfig) string {
+	v := c.Settings()
+	return fmt.Sprintf("enabled %t; full weight to %v h; held back from %v h at %v; room under %d items; merges over %v", v.Enabled, v.FreeHours, v.HeldHours, v.HeldWeight, v.MinInFlight, c.Window())
 }
 
 // producerTurnRepos reads the worker's own list from the query.

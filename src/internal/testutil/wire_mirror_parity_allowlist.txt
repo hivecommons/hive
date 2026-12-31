@@ -14,8 +14,3 @@
 # has no counterpart: the offer half has no in-tree sender (#28740).
 heartbeat-payload left-only protocol
 heartbeat-response left-only protocol
-# The TUI client's Agent copy predates the scope fields the dashboard emits
-# (#28740).
-tui-agent right-only pauseOwner
-tui-agent right-only repos
-tui-agent right-only watchedRepos
