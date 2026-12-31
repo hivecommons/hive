@@ -1,0 +1,1 @@
+- The Settings → Labels tab's tooltips and help text are rewritten in short plain sentences, with each product term (governor, kick, bead, relay, clanker, sweep, lane, soak, dwell, hub) explained in a few words the first time the tab uses it, so a reader who has never used Hive can follow what each setting does (#28843).
