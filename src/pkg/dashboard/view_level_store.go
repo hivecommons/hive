@@ -21,6 +21,8 @@ type viewLevelStore struct {
 	mu     sync.Mutex
 	path   string
 	loaded bool
+	// unread is set while the file cannot be read, so that is logged once.
+	unread bool
 	levels map[string]string
 }
 
@@ -40,8 +42,13 @@ func (st *viewLevelStore) load() error {
 		return nil
 	}
 	if err != nil {
+		if !st.unread {
+			slog.Warn("saved view levels cannot be read; trying again on the next request", "path", st.path, "error", err)
+		}
+		st.unread = true
 		return err
 	}
+	st.unread = false
 	var levels map[string]string
 	if err := json.Unmarshal(data, &levels); err != nil {
 		slog.Warn("saved view levels are not valid JSON; starting empty", "path", st.path, "error", err)

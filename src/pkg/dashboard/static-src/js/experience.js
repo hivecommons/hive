@@ -29,6 +29,8 @@
     var _experienceTierSaves = Promise.resolve();
     var _experienceTierSaving = '';
     var _experienceTierPicks = 0;
+    // Set when a save gave up; it is made again when the page is looked at again.
+    var _experienceTierSaveFailed = false;
     var _experienceMatrix = null;
     var _experienceLoadPromise = null;
     var _experienceLastStatus = null;
@@ -149,6 +151,7 @@
       var unsaved = hiveExperienceKey('experience.tierUnsaved', hiveID);
       hiveExperienceStorageSet(unsaved, '1');
       _experienceTierSaving = tier;
+      _experienceTierSaveFailed = false;
       _experienceTierPicks++;
       _experienceTierSaves = _experienceTierSaves.then(async function () {
         if (_experienceTierSaving !== tier) return; // a later choice replaced it
@@ -159,7 +162,9 @@
           hiveExperienceStorageSet(unsaved, '0');
           _experienceTierSaving = '';
         } catch (e) {
-          if (_experienceTierSaving === tier && typeof showToast === 'function') showToast('Your view is kept in this browser only for now: ' + e.message, 'error');
+          if (_experienceTierSaving !== tier) return;
+          _experienceTierSaveFailed = true;
+          if (typeof showToast === 'function') showToast('Your view is kept in this browser only for now: ' + e.message, 'error');
         }
       });
       return _experienceTierSaves;
@@ -449,7 +454,9 @@
       hiveExperienceLoadAccountTier();
     });
     document.addEventListener('visibilitychange', function () {
-      if (!document.hidden && !_experienceTierSaving) hiveExperienceLoadAccountTier();
+      if (document.hidden) return;
+      if (_experienceTierSaveFailed) hiveExperienceSaveTier(_experienceTierSaving, hiveExperienceHiveID(null));
+      else if (!_experienceTierSaving) hiveExperienceLoadAccountTier();
     });
     // The tier class this page starts from is applied before any markup is
     // parsed, beside the skins pre-paint step (js/experience-boot.js); the

@@ -107,7 +107,7 @@ test('the first-run pass never changes the view the account chose', async () => 
   assert.deepEqual(b.shown(), SECTIONS);
   assert.deepEqual(server.puts, []);
 });
-test('a choice the hive could not keep is said, stays here, and is saved on the next load', async () => {
+test('a choice the hive could not keep is said, stays here, and is saved later', async () => {
   const server = hive();
   const b = await open(server);
   server.fail['/api/experience/tier'] = true;
@@ -115,9 +115,13 @@ test('a choice the hive could not keep is said, stays here, and is saved on the 
   await settle();
   assert.deepEqual(b.shown(), SECTIONS);
   assert.ok(b.toasts.some(([kind, text]) => kind === 'error' && /kept in this browser only/.test(text)));
+  const store = Object.assign({}, b.store);
   server.fail = {};
-  await open(server, b.store);
-  assert.equal(server.tier, 'advanced');
+  await b.back();
+  assert.equal(server.tier, 'advanced', 'saved when the page is looked at again');
+  server.tier = '';
+  await open(server, store);
+  assert.equal(server.tier, 'advanced', 'or on the next load');
 });
 test('without sign-in the choice stays in the browser and nothing is sent', async () => {
   const server = hive(); server.account = false;
