@@ -18,20 +18,27 @@ import (
 // trigger to some workflow. That event runs the DEFAULT branch's copy of the
 // workflow in the base repository's context — with a read/write GITHUB_TOKEN
 // and every repository secret in reach — while a pull_request_target job that
-// checks out the PR head executes fork-controlled code with them. Several
-// workflows here run on workflow_run with secrets in reach
-// (.github/workflows/static-security.yml), so a single pull_request_target
-// trigger reintroduced anywhere is one careless checkout away from handing a
-// fork author the repository.
+// checks out the PR head executes fork-controlled code with them. Workflows
+// here already run on workflow_run with secrets in reach
+// (.github/workflows/notice-autofix.yml and
+// .github/workflows/dashboard-render-evidence-comment.yml), so a single
+// pull_request_target trigger reintroduced anywhere is one careless checkout
+// away from handing a fork author the repository.
 //
-// Today every mention of pull_request_target in .github/workflows is a comment
+// Every mention of pull_request_target in .github/workflows is a comment
 // explaining why a workflow does NOT use it (see greetings.yml,
-// native-queue-policy.yml, notice-autofix.yml, static-security.yml and
-// src/docs/github-actions-trigger.md). That position is enforced only by
-// convention: nothing failed if a PR turned a comment into a trigger key.
-// This test fails instead. It accepts the string in comments, prose and job
-// step bodies — YAML parsing strips those — and objects only to the event
-// name in an `on:` block, in mapping, sequence or scalar form.
+// native-queue-policy.yml, notice-autofix.yml and static-security.yml), and
+// the written rule is src/docs/podman-ci-runner-map.md's "No secrets, and
+// therefore no `pull_request_target`". The same invariant is pinned from
+// the oktotest package by workflow_triggers_redteam_test.go (#29058);
+// this test is a second, independent scanner in the github package, kept
+// as deliberate defense in depth so the invariant survives if either
+// copy is refactored away. Where the two differ, this
+// one fails closed: a workflow document without an `on:` block, or a
+// workflow directory too small to be the real one, is an error rather than
+// a pass. Like its sibling it accepts the string in comments, prose and
+// job step bodies — YAML parsing strips those — and objects only to the
+// event name in an `on:` block, in mapping, sequence or scalar form.
 func TestNoWorkflowTriggersOnPullRequestTarget(t *testing.T) {
 	_, current, _, ok := runtime.Caller(0)
 	if !ok {
@@ -72,7 +79,7 @@ func TestNoWorkflowTriggersOnPullRequestTarget(t *testing.T) {
 		t.Fatal("no workflow files were checked; the workflows directory moved?")
 	}
 	if checked < 100 {
-		t.Fatalf("expected to scan at least 100 workflow files, found %d; the workflows directory moved?", checked)
+		t.Fatalf("expected to scan at least 100 workflow files (the repository carried 127 when this pin was written), found %d; if the directory did not move and the shrink is deliberate, lower the floor to match", checked)
 	}
 }
 
