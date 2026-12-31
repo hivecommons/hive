@@ -229,12 +229,13 @@ func (s *Server) handleFlowBalanceUndo(w http.ResponseWriter, r *http.Request) {
 
 // undoRefused says why an undo did not happen: the value somebody would get
 // back is not the one the change left behind. current is "" when the mode no
-// longer has the entry at all.
+// longer has the entry at all. The panel frames these words with "Not
+// undone: ", so they do not say it themselves.
 func undoRefused(c autobalance.Change, current string) string {
 	if current == "" {
-		return fmt.Sprintf("not undone: %s no longer has a cadence for %s, so somebody changed it since", c.Mode, c.Agent)
+		return fmt.Sprintf("%s no longer has a cadence for %s, so somebody changed it since", c.Mode, c.Agent)
 	}
-	return fmt.Sprintf("not undone: %s runs %s in %s now, not %s, so somebody changed it since", c.Agent, current, c.Mode, c.To)
+	return fmt.Sprintf("%s runs %s in %s now, not %s, so somebody changed it since", c.Agent, current, c.Mode, c.To)
 }
 
 // cadenceActors names the agents a set of changes touches, for the audit line.

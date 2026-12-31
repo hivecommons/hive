@@ -120,7 +120,7 @@ func TestFlowUndoRefusedWhenAValueChangedSince(t *testing.T) {
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("undo over a hand edit: status %d, want 409", rec.Code)
 	}
-	if want := "not undone: strategist runs 4h in busy now, not 2h, so somebody changed it since"; flowApplyBody(rec)["error"] != want {
+	if want := "strategist runs 4h in busy now, not 2h, so somebody changed it since"; flowApplyBody(rec)["error"] != want {
 		t.Errorf("refusal = %v", flowApplyBody(rec)["error"])
 	}
 	if g.Modes["busy"].Cadences["strategist"] != "4h" {

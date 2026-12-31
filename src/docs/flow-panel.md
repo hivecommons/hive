@@ -242,7 +242,7 @@ Once you set a target, [the auto-balancer](agent-configuration.md#the-determinis
 
 ## The change log
 
-Every applied plan is recorded: who asked for it, which producer in which governor mode, from which value to which, and why the advice said to move it. The log is in Details, under the targets, newest first, and it is kept for 30 days.
+Every applied plan is recorded: who asked for it, which producer in which governor mode, from which value to which, and why the advice said to move it. The log is in Details, under the targets, newest first. It is kept for 30 days, but the board's answer carries only the last 7 days of it, so Details shows a week and no more; what is older stays stored, out of sight and without an Undo.
 
 - Each entry has one **Undo**. Undo puts the from-values back, one click, and it is the owner's like the apply. It starts the cool-down too, as any change of how often a producer runs does.
 - Undo is refused when somebody changed a value since the apply, and the refusal says which producer now runs what: quietly putting back an older value would discard their change.
