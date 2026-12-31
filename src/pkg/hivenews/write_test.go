@@ -249,15 +249,23 @@ func TestPrivateStoriesKeepPlainWords(t *testing.T) {
 	}
 }
 
+// stallModel holds each call open until the writer's own deadline cuts the
+// call context, so the timeout under test is also the observable condition
+// the test waits on — no fixed clock margin involved.
+type stallModel struct{ calls int }
+
+func (s *stallModel) Complete(ctx context.Context, _, _ string) (string, error) {
+	s.calls++
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
 func TestWriteTotalTimeout(t *testing.T) {
 	old := totalTimeout
 	totalTimeout = 25 * time.Millisecond
 	t.Cleanup(func() { totalTimeout = old })
 
-	m := &fakeModel{reply: func(p string) (string, error) {
-		time.Sleep(40 * time.Millisecond)
-		return coversReply(p), nil
-	}}
+	m := &stallModel{}
 	e := newWriter(m, 1000000).Write(context.Background(), Build(sample()))
 	if m.calls != 1 {
 		t.Fatalf("calls = %d, want 1 after totalTimeout elapsed", m.calls)
@@ -265,9 +273,9 @@ func TestWriteTotalTimeout(t *testing.T) {
 	if len(e.Stories) < 2 {
 		t.Fatalf("expected at least 2 stories, got %d", len(e.Stories))
 	}
-	for _, s := range e.Stories[1:] {
+	for _, s := range e.Stories {
 		if s.WrittenBy != "" {
-			t.Fatalf("later story %q should have kept plain words after timeout", s.ID)
+			t.Fatalf("story %q should have kept plain words after timeout", s.ID)
 		}
 	}
 }
