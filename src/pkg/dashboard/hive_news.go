@@ -9,11 +9,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/forge"
 	"github.com/hivecommons/hive/pkg/hivenews"
 )
 
@@ -21,7 +23,28 @@ import (
 // and what is being worked on. pkg/hivenews builds, dates and stores the
 // editions; this file hands it the hive's own records (the merged ledger and
 // the stage tracker, which every supported forge feeds) and serves what it
-// stored. No request here reaches a code host.
+// stored. The one request that reaches a code host is the folder read
+// below: the files a merged pull request changed, read once through the
+// forge layer's optional ChangedPathsReader by the background publisher and
+// kept in the merged ledger (hivecommons/hive#28897) — a request from a
+// reader never reaches a code host. A forge without that seam gives no
+// folders, and the stories are grouped by issues, labels and titles alone.
+
+// hiveNewsPathsReader is the forge seam changed files are read through; nil
+// when the hive has none. Tests replace it.
+var hiveNewsPathsReader = func(s *Server) forge.ChangedPathsReader {
+	if s == nil || s.deps == nil {
+		return nil
+	}
+	return forge.NewGitHubChangedPathsReader(s.deps.GHClient)
+}
+
+const (
+	// hiveNewsMaxPathReads bounds the folder reads one edition makes.
+	hiveNewsMaxPathReads = 300
+	// hiveNewsPathReadTimeout bounds one folder read.
+	hiveNewsPathReadTimeout = 20 * time.Second
+)
 
 // hiveNewsDir is where the editions are kept; tests point it elsewhere.
 var hiveNewsDir = "/data/hive-news"
@@ -197,8 +220,10 @@ func hiveNewsOnDemandHandler(s *Server) http.HandlerFunc {
 		p := hiveNewsPublisher(s)
 		// A reader is waiting, so a tracker body that is a little old will
 		// do: unlike a published edition this one can be asked for again.
+		// The folder read stays with the background publisher: this page
+		// serves what the ledger already holds.
 		p.Collect = func(ctx context.Context, start, end time.Time, withOpen bool) (hivenews.Collected, bool) {
-			return collectHiveNews(ctx, s, start, end, withOpen, true)
+			return collectHiveNews(ctx, s, start, end, withOpen, true, false)
 		}
 		p.Now = func() time.Time { return now }
 		e, ok := p.OnDemand(r.Context(), start, end)
@@ -334,10 +359,13 @@ func registerHiveNewsRoutes(s *Server) {
 // cards of the Feed that are newer than the newest edition
 // (hivecommons/hive#28914): merges from the merged ledger, new issues from
 // the tracker body as it is. A reader waits for this, so a body that is being
-// rebuilt is taken stale; the next look has the rest.
+// rebuilt is taken stale; the next look has the rest. It reads only what the
+// records already hold — collectHiveNews is called without the folder read,
+// which belongs to the background publisher, so a reader's page never
+// reaches a code host.
 func recentHiveNews(ctx context.Context, s *Server, start time.Time) hivenews.Collected {
 	now := time.Now()
-	out, ok := collectHiveNews(ctx, s, start, now.Add(time.Minute), false, true)
+	out, ok := collectHiveNews(ctx, s, start, now.Add(time.Minute), false, true, false)
 	if !ok {
 		return hivenews.Collected{}
 	}
@@ -381,7 +409,7 @@ func hiveNewsPublisher(s *Server) *hivenews.Publisher {
 		Store:    hivenews.NewStore(hiveNewsDir),
 		Settings: func() hivenews.Settings { return hiveNewsSettings(s) },
 		Collect: func(ctx context.Context, start, end time.Time, withOpen bool) (hivenews.Collected, bool) {
-			return collectHiveNews(ctx, s, start, end, withOpen, false)
+			return collectHiveNews(ctx, s, start, end, withOpen, false, true)
 		},
 		Now:    time.Now,
 		Logger: s.logger,
@@ -391,8 +419,12 @@ func hiveNewsPublisher(s *Server) *hivenews.Publisher {
 // collectHiveNews reads the window from the hive's own records: merges from
 // the merged ledger, open work from the tracker. Every repository of the
 // status snapshot is listed. A repository is private unless publicRepos
-// says otherwise, the test the activity monitor's rows use.
-func collectHiveNews(ctx context.Context, s *Server, start, end time.Time, withOpen, preferStale bool) (hivenews.Collected, bool) {
+// says otherwise, the test the activity monitor's rows use. With folders it
+// also fills in the top folders a merged pull request changed through the
+// forge layer's ChangedPathsReader — the only read that reaches a code host,
+// so it is asked for by the background publisher alone; a reader's page
+// (recentHiveNews below) passes false and serves what the ledger holds.
+func collectHiveNews(ctx context.Context, s *Server, start, end time.Time, withOpen, preferStale, folders bool) (hivenews.Collected, bool) {
 	s.statusMu.RLock()
 	status := s.status
 	s.statusMu.RUnlock()
@@ -411,12 +443,19 @@ func collectHiveNews(ctx context.Context, s *Server, start, end time.Time, withO
 	for _, repo := range status.Repos {
 		addRepo(overviewRepoName(repo))
 	}
+	var paths forge.ChangedPathsReader
+	reads := 0
+	if folders {
+		paths = hiveNewsPathsReader(s)
+	}
 	for _, m := range s.mergedLedger().Since(start, end) {
 		if !m.MergedAt.Before(end) || s.isTrainPullRequest(m.Repo, m.Number) {
 			continue
 		}
 		addRepo(m.Repo)
-		out.Items = append(out.Items, hivenews.Item{Repo: m.Repo, Number: m.Number, Title: m.Title, URL: m.URL, State: hivenews.StateMerged, At: m.MergedAt})
+		m = hiveNewsFolders(ctx, s, paths, m, &reads)
+		out.Items = append(out.Items, hivenews.Item{Repo: m.Repo, Number: m.Number, Title: m.Title, URL: m.URL, State: hivenews.StateMerged, At: m.MergedAt,
+			Labels: m.Labels, Issues: mergedEntryIssues(m), Folders: m.Folders})
 	}
 	if !withOpen {
 		return out, true
@@ -433,7 +472,7 @@ func collectHiveNews(ctx context.Context, s *Server, start, end time.Time, withO
 		return hivenews.Collected{}, false
 	}
 	for _, it := range tracker.Items {
-		item := hivenews.Item{Repo: it.Repo, Number: it.Number, Title: it.Title, URL: it.URL, Labels: it.Labels}
+		item := hivenews.Item{Repo: it.Repo, Number: it.Number, Title: it.Title, URL: it.URL, Labels: it.Labels, Issues: trackerLinkedIssues(it)}
 		switch {
 		case it.Kind == "pr" && it.UpdatedAt != nil && !it.UpdatedAt.Before(start) && !s.isTrainPullRequest(it.Repo, it.Number):
 			// An open pull request says what is open now, so its update
@@ -450,4 +489,54 @@ func collectHiveNews(ctx context.Context, s *Server, start, end time.Time, withO
 		out.Items = append(out.Items, item)
 	}
 	return out, true
+}
+
+// hiveNewsFolders fills in the top folders a merged pull request changed when
+// its ledger entry does not have them yet, and keeps them in the ledger so
+// the next edition does not read them again. It runs only while an edition
+// is collected: collectHiveNews hands it a reader only on the publisher's
+// path, so a reader's page never waits for (or triggers) a code host. A read
+// that fails, or a forge without the seam, leaves the entry as it was. It is
+// a plain function handed the Server, like collectHiveNews above it, so the
+// file keeps the shape its admission entry describes: no Server method.
+func hiveNewsFolders(ctx context.Context, s *Server, reader forge.ChangedPathsReader, m MergedLedgerEntry, reads *int) MergedLedgerEntry {
+	if len(m.Folders) > 0 || reader == nil || *reads >= hiveNewsMaxPathReads || ctx.Err() != nil {
+		return m
+	}
+	*reads++
+	rctx, cancel := context.WithTimeout(ctx, hiveNewsPathReadTimeout)
+	defer cancel()
+	paths, err := reader.ChangedPaths(rctx, m.Repo, m.Number)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Debug("hive news: changed files not read", "repo", m.Repo, "number", m.Number, "error", err)
+		}
+		return m
+	}
+	if m.Folders = hivenews.TopFolders(paths); len(m.Folders) > 0 {
+		s.mergedLedger().Record(m, time.Now())
+	}
+	return m
+}
+
+// mergedEntryIssues is every issue a merged entry is linked to.
+func mergedEntryIssues(m MergedLedgerEntry) []int {
+	return appendIssue(append([]int(nil), m.LinkedIssues...), m.Issue)
+}
+
+// trackerLinkedIssues is every issue a tracker row is linked to in its own
+// repository: the one it is nested under and the ones it closes or refers to.
+func trackerLinkedIssues(it StageTrackerItem) []int {
+	out := appendIssue(nil, it.NestedUnder)
+	for _, l := range it.LinkedIssues {
+		out = appendIssue(out, l.Number)
+	}
+	return out
+}
+
+func appendIssue(out []int, n int) []int {
+	if n <= 0 || slices.Contains(out, n) {
+		return out
+	}
+	return append(out, n)
 }

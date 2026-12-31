@@ -10778,11 +10778,9 @@ var hivePrefs = (function() {
   root.setAttribute('data-xp-tier', last.tier);
 })();
 // ── The left menu before the first paint ────────────────────────────
-// The style that held the menu at the end of the last visit is stored with
-// the visit — js/nav-menu.js computes it — so this script only puts it back
-// before the page is painted and nothing moves when the answers arrive
-// (hivecommons/hive#28959). A browser without a last visit keeps the menu
-// hidden until the answers are in, or this long a wait has passed.
+// js/nav-menu.js stores the menu's last style with the visit; this script
+// puts it back before the paint (#28959). Without one the menu stays hidden
+// until the answers arrive, or this long a wait has passed.
 var NAV_MENU_LAST_KEY = 'hive.dashboard.menuLast';
 var NAV_MENU_LAST_VERSION = 2;
 var NAV_MENU_WAIT_MS = 4000;
@@ -10790,8 +10788,7 @@ var NAV_MENU_WAIT_MS = 4000;
 var _navMenuWaiting = false;
 (function() {
   var raw = hivePrefs.get(NAV_MENU_LAST_KEY, null);
-  // The record is checked, not trusted: its style comes back as a style
-  // sheet on the next visit.
+  // Checked, not trusted: the stored css comes back as a style sheet.
   var held = !!(raw && typeof raw === 'object' && raw.v === NAV_MENU_LAST_VERSION &&
     typeof raw.css === 'string' && /^[-#.,()[\]"='a-z0-9{}:; !]*$/i.test(raw.css));
   _navMenuWaiting = !held;
@@ -11895,8 +11892,7 @@ function sectionSizeMigrateLegacy() {
         <div class="oc-logo-sub">GATEWAY DASHBOARD</div>
       </div>
     </div>
-    <!-- Which view the menu shows (js/nav-menu.js); its height is kept free so
-         the menu does not move when the text arrives. -->
+    <!-- Which view the menu shows; height kept free so it does not move (js/nav-menu.js) -->
     <div class="oc-nav-view" id="oc-nav-view" role="status">
       <span id="oc-nav-view-text"></span>
       <button type="button" class="oc-nav-view-action" id="oc-nav-view-action" data-ux-tier="beginner" hidden></button>
@@ -11912,9 +11908,9 @@ function sectionSizeMigrateLegacy() {
     </div>
     <div class="oc-nav-group" id="collaborate-nav-group">
       <div class="oc-nav-label">Collaborate</div>
-      <!-- Expandable rows (#nav-expand): a disclosure button beside the link
-           shows the section's children, loaded on first expand by
-           ocNavRenderChildren() in sidebar.js. Never persisted. -->
+      <!-- Expandable rows (#nav-expand): the button shows the section's
+           children, loaded on first expand (ocNavRenderChildren, sidebar.js).
+           Never persisted. -->
       <div class="oc-nav-expandable" data-nav-expandable="inbox-section">
         <div class="oc-nav-row">
           <button type="button" class="oc-nav-disclosure" data-ux-tier="intermediate" data-action="ocToggleNavSection" data-arg-types="t" data-arg0="inbox-section" data-nav-label="Inbox folders" aria-expanded="false" aria-controls="oc-nav-children-inbox-section" aria-label="Show Inbox folders" title="Show Inbox folders"><span class="oc-nav-disclosure-arrow" aria-hidden="true">▼</span></button>
@@ -11947,9 +11943,9 @@ function sectionSizeMigrateLegacy() {
     </div>
     <div class="oc-nav-group" id="oc-agent-nav-group">
       <div class="oc-nav-label">Agents</div>
-      <!-- Drain mode (#22459): one control that pauses every producing agent
-           in every governor mode until released. Producers below render dimmed
-           while engaged. State and toggle live in sidebar.js. -->
+      <!-- Drain mode (#22459): pauses every producing agent in every governor
+           mode until released (the label title has the details; state and
+           toggle live in sidebar.js). -->
       <div class="oc-drain" id="oc-drain">
         <label class="oc-drain-toggle" title="Drain mode pauses every producer (strategist, outreach, architect, quality, sec-check, redteam, telemetry, guide, operations): the hive's own producing agents in every governor mode, and Clanker producers, which are handed no work and start no producer turn. Drainers and checkers keep working, and exempt roles (brainstorm unless configured otherwise) are never paused. Producers resume by themselves when it ends.">
           <input type="checkbox" id="oc-drain-toggle" data-change-action="toggleDrainMode" data-arg-types="t" data-stop="1" aria-label="Drain mode: pause every producing agent">
@@ -11965,8 +11961,7 @@ function sectionSizeMigrateLegacy() {
           <input type="text" id="oc-drain-reason" placeholder="reason (optional)" aria-label="Drain reason" maxlength="200" />
         </div>
       </div>
-      <!-- The control panel and activity links sit outside the collapsible
-           tree body, so collapsing "All agents" keeps them visible. -->
+      <!-- Outside the tree body, so collapsing "All agents" keeps these visible. -->
       <a class="oc-nav-item" data-ux-tier="beginner" data-section="agents-section" data-action="ocNavigate" data-arg0="agents-section"><span class="oc-nav-emoji">🎛</span><span class="oc-nav-text">Control panel</span></a>
       <a class="oc-nav-item" data-section="agent-activity-section" data-action="ocNavigate" data-arg0="agent-activity-section"><span class="oc-nav-emoji">📡</span><span class="oc-nav-text">Activity</span></a>
       <div class="oc-tree-toggle" data-action="ocToggleAgentTree" data-arg-types="t">
@@ -11975,25 +11970,22 @@ function sectionSizeMigrateLegacy() {
       <div class="oc-tree-children" id="oc-agent-tree-body">
         <div id="oc-agent-qe-chips" class="oc-qe-chips" role="group" aria-label="Filter agents by queue effect"></div>
         <div id="oc-agent-tree">
-          <!-- Agent and Clanker rows are drawn by ocUpdateSidebarAgents(): they
-               are live connection state, so none are in the markup. -->
+          <!-- Rows drawn by ocUpdateSidebarAgents(): live state, none in the markup. -->
         </div>
         <div class="oc-agent-actions" aria-label="Agent actions">
           <button type="button" class="hv-btn btn-primary btn-sm oc-agent-add-btn" data-action="openAddAgentDialog" title="Add a new agent from a template or from scratch">＋ Add agent</button>
           <button type="button" class="hv-btn btn-secondary btn-sm oc-agent-group-btn" data-action="ocAddSidebarGroup" title="Create a sidebar group for organizing agents">＋ Group</button>
         </div>
       </div>
-      <!-- Hive Doctors (#24939): its own collapsible section AFTER All agents,
-           inside the Agents group so it follows the group's order and
-           visibility without introducing a second reorderable group. -->
+      <!-- Hive Doctors (#24939): its own collapsible section after All agents,
+           inside the Agents group so no second reorderable group is needed. -->
       <div class="oc-tree-toggle" id="oc-doctor-tree-toggle" data-ux-tier="advanced" data-action="ocToggleDoctorTree" data-arg-types="t">
         <span class="oc-tree-arrow" aria-hidden="true">▼</span> <span class="oc-tree-label">Hive Doctors <span id="oc-doctor-tree-count" class="oc-tree-count">(0)</span></span>
       </div>
       <div class="oc-tree-children" id="oc-doctor-tree-body">
         <div id="oc-doctor-tree">
-          <!-- Doctor rows rendered dynamically by ocUpdateSidebarDoctors(). An
-               empty section keeps its header and (0) count and renders NO
-               placeholder line: the count already says it is empty. -->
+          <!-- Rows drawn by ocUpdateSidebarDoctors(); an empty section keeps its
+               header and (0) count, no placeholder line. -->
         </div>
       </div>
     </div>
@@ -12037,9 +12029,8 @@ function sectionSizeMigrateLegacy() {
       <a class="oc-nav-item" data-section="debug-section" data-action="ocNavigate" data-arg0="debug-section"><span class="oc-nav-emoji">🩺</span><span class="oc-nav-text">Diagnostics</span></a>
       <a class="oc-nav-item" data-section="audit-section" data-action="ocNavigate" data-arg0="audit-section"><span class="oc-nav-emoji">📜</span><span class="oc-nav-text">Audit log</span></a>
     </div>
-    <!-- Help mirrors the top bar "? Help" menu (#oc-help-menu): same labels,
-         same targets. Ask Hive starts hidden and is shown by askShowHelpItems()
-         only once the Ask panel is built (ask_enabled on). -->
+    <!-- Help mirrors the top bar "? Help" menu (#oc-help-menu); Ask Hive starts
+         hidden and is shown by askShowHelpItems() once the Ask panel is built. -->
     <div class="oc-nav-group" id="help-nav-group">
       <div class="oc-nav-label">Help</div>
       <a class="oc-nav-item" id="welcome-nav-item" style="display:none" data-action="openWelcomeDialog" title="Open the Getting started checklist: one-time setup steps for a new hive, with a link to the full guide"><span class="oc-nav-emoji">🚀</span><span class="oc-nav-text">Getting started</span></a>
@@ -12054,8 +12045,7 @@ function sectionSizeMigrateLegacy() {
       <a class="oc-nav-item" href="https://hivecommons.dev/discord" target="_blank" rel="noopener"><span class="oc-nav-emoji">💬</span><span class="oc-nav-text">Discord</span></a>
       <a class="oc-nav-item" href="https://www.twitch.tv/hivecommons" target="_blank" rel="noopener" title="Live stream of the hosted hive's Activity Monitor"><span class="oc-nav-emoji">📺</span><span class="oc-nav-text">Live on Twitch</span></a>
     </div>
-    <!-- Pinned label filters (#12172): one entry per pinned saved filter /
-         preset with a live count across every project. Rendered by hfRenderPinned(). -->
+    <!-- Pinned label filters (#12172), rendered by hfRenderPinned(). -->
     <div class="oc-nav-group" id="hf-nav-group" hidden>
       <div class="oc-nav-label">Filters</div>
       <div id="hf-nav-items"></div>
@@ -12090,9 +12080,8 @@ function sectionSizeMigrateLegacy() {
     </div>
   </nav>
 
-  <!-- Dim layer behind the mobile drawer. display:none on desktop; the ≤1024px
-       block turns it on. Its id is registered in OVERLAY_SELECTOR so the
-       existing installModalScrollLock() observer body-locks scroll for free. -->
+  <!-- Dim layer behind the mobile drawer (≤1024px turns it on). In
+       OVERLAY_SELECTOR, so installModalScrollLock() body-locks scroll. -->
   <div id="oc-drawer-backdrop"></div>
 
   <!-- Phone bottom bar (RFC #22969 S-19): four destinations plus More (the
@@ -12756,13 +12745,8 @@ function sectionSizeMigrateLegacy() {
   <div id="hive-news-section" data-dashboard-section="hive-news-section">
     <h2 class="section-label section-header-toggle mb-4" data-ux-tier="beginner" data-action="toggleSection" data-arg0="hive-news-section"><button type="button" class="dashboard-grip" data-dashboard-grip data-stop="1" aria-label="Move Hive News section" aria-pressed="false">⠿</button><span class="section-chevron">▼</span> 📰 Hive News</h2>
     <div class="section-body">
-      <div class="news-views" role="group" aria-label="How to read the news"><button type="button" data-ux-tier="beginner" data-action="hiveNewsView" data-arg0="paper" aria-pressed="true">Newspaper</button><button type="button" data-ux-tier="beginner" data-action="hiveNewsView" data-arg0="feed" aria-pressed="false">Feed</button></div>
-      <div id="hive-news-tools" class="news-tools"></div>
-      <div class="hive-news-search-row">
-        <label for="hive-news-search" class="hive-news-search-label">Search</label>
-        <input id="hive-news-search" class="hive-news-search" type="search" placeholder="Search every edition…" autocomplete="off" data-ux-tier="beginner" data-input-action="hiveNewsSearchInput" aria-controls="hive-news-results">
-        <span id="hive-news-search-count" class="hive-news-search-count" aria-live="polite"></span>
-      </div>
+      <!-- js/hive-news.js (hiveNewsControls) draws the view buttons, the window picker's host and the search box in front of #hive-news-results: the served shell is capped at 1 MiB (#23619). -->
+
       <div id="hive-news-results" class="hive-news-results" hidden></div>
       <div id="hive-news" class="news">Opening…</div>
       <div id="hive-news-feed" class="news news-feed" hidden></div>
@@ -66859,6 +66843,27 @@ function burnAreaChart() {
       document.head.appendChild(link);
     }
 
+    // The view buttons, the window picker's host and the search box are
+    // drawn here rather than served in the page: nothing can use them before
+    // this script runs (their actions are dispatched by it), and the served shell is capped at
+    // 1 MiB (#23619) — the same reason the stylesheet above is a file of
+    // its own. They are put in front of #hive-news-results, which stays in
+    // the page as the anchor. The node harnesses stub a document without
+    // insertAdjacentHTML; the guard leaves them their own element stubs.
+    var _hiveNewsControlsAsked = false;
+    function hiveNewsControls() {
+      if (_hiveNewsControlsAsked) return;
+      _hiveNewsControlsAsked = true;
+      const results = document.getElementById('hive-news-results');
+      if (!results || typeof results.insertAdjacentHTML !== 'function') return;
+      results.insertAdjacentHTML('beforebegin',
+        '<div class="news-views" role="group" aria-label="How to read the news"><button type="button" data-ux-tier="beginner" data-action="hiveNewsView" data-arg0="paper" aria-pressed="true">Newspaper</button><button type="button" data-ux-tier="beginner" data-action="hiveNewsView" data-arg0="feed" aria-pressed="false">Feed</button></div>' +
+        '<div id="hive-news-tools" class="news-tools"></div>' +
+        '<div class="hive-news-search-row"><label for="hive-news-search" class="hive-news-search-label">Search</label>' +
+        '<input id="hive-news-search" class="hive-news-search" type="search" placeholder="Search every edition…" autocomplete="off" data-ux-tier="beginner" data-input-action="hiveNewsSearchInput" aria-controls="hive-news-results">' +
+        '<span id="hive-news-search-count" class="hive-news-search-count" aria-live="polite"></span></div>');
+    }
+
     function hiveNewsPlural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
     // Noon, so that no time zone turns the edition's date into the day before.
     // Dates go through the shared dashboard timezone helper so an edition
@@ -67300,6 +67305,7 @@ function burnAreaChart() {
       setTimeout(function() { hiveNewsJump(storyId); }, 50);
     }
 
+    hiveNewsControls();
     dashboardScheduleWork('hive-news', hiveNewsLoad).catch(console.error);
     dashboardSetInterval('hive-news', hiveNewsLoad, HIVE_NEWS_POLL_MS);
     // ---- end Hive News --------------------------------------------------

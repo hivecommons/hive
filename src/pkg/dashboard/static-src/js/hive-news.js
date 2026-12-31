@@ -29,6 +29,27 @@
       document.head.appendChild(link);
     }
 
+    // The view buttons, the window picker's host and the search box are
+    // drawn here rather than served in the page: nothing can use them before
+    // this script runs (their actions are dispatched by it), and the served shell is capped at
+    // 1 MiB (#23619) — the same reason the stylesheet above is a file of
+    // its own. They are put in front of #hive-news-results, which stays in
+    // the page as the anchor. The node harnesses stub a document without
+    // insertAdjacentHTML; the guard leaves them their own element stubs.
+    var _hiveNewsControlsAsked = false;
+    function hiveNewsControls() {
+      if (_hiveNewsControlsAsked) return;
+      _hiveNewsControlsAsked = true;
+      const results = document.getElementById('hive-news-results');
+      if (!results || typeof results.insertAdjacentHTML !== 'function') return;
+      results.insertAdjacentHTML('beforebegin',
+        '<div class="news-views" role="group" aria-label="How to read the news"><button type="button" data-ux-tier="beginner" data-action="hiveNewsView" data-arg0="paper" aria-pressed="true">Newspaper</button><button type="button" data-ux-tier="beginner" data-action="hiveNewsView" data-arg0="feed" aria-pressed="false">Feed</button></div>' +
+        '<div id="hive-news-tools" class="news-tools"></div>' +
+        '<div class="hive-news-search-row"><label for="hive-news-search" class="hive-news-search-label">Search</label>' +
+        '<input id="hive-news-search" class="hive-news-search" type="search" placeholder="Search every edition…" autocomplete="off" data-ux-tier="beginner" data-input-action="hiveNewsSearchInput" aria-controls="hive-news-results">' +
+        '<span id="hive-news-search-count" class="hive-news-search-count" aria-live="polite"></span></div>');
+    }
+
     function hiveNewsPlural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
     // Noon, so that no time zone turns the edition's date into the day before.
     // Dates go through the shared dashboard timezone helper so an edition
@@ -470,6 +491,7 @@
       setTimeout(function() { hiveNewsJump(storyId); }, 50);
     }
 
+    hiveNewsControls();
     dashboardScheduleWork('hive-news', hiveNewsLoad).catch(console.error);
     dashboardSetInterval('hive-news', hiveNewsLoad, HIVE_NEWS_POLL_MS);
     // ---- end Hive News --------------------------------------------------
