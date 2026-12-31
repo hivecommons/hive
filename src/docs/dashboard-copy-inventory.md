@@ -1063,7 +1063,9 @@ nothing.
   (*Pick a repository*,
   *Publish*,
   *1 story from a private project is left out: …*,
-  *Your RFC is filed: …*)
+  *Your changes were replaced, because the text may not name a private project there.*,
+  *Your RFC is filed: …*,
+  *An open issue with this title was there already, so no new one was filed: …*)
   and the headings of the drafted text.
 - **Words** — the dialog's explanation ≤ 45
 - **Held by** — `TestHiveNewsRFCPage`, `TestDraftRFC`

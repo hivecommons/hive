@@ -41189,7 +41189,7 @@
           "System"
         ],
         "summary": "Whether this reader may start an RFC from Hive News",
-        "description": "allowed is true for a signed-in owner or read-write user while dashboard.sessions.publish is on. repos are the managed repositories that are not paused.",
+        "description": "allowed is true for a signed-in owner or read-write user while dashboard.sessions.publish is on, and false when every managed repository is paused. repos are the managed repositories that are not paused.",
         "responses": {
           "200": {
             "description": "OK",
