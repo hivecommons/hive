@@ -449,11 +449,10 @@ type WorkflowConfig struct {
 	// first. nil means true; false makes the stage engine re-add a removed
 	// label on its next pass. Applied live.
 	StickyLabelRemoval *bool `yaml:"sticky_label_removal,omitempty" json:"sticky_label_removal,omitempty"`
-	// UnboundPath keeps unbound repositories on the nil-profile path
-	// (beside the workflow engine) while true (the default,
-	// hivecommons/hive#28655). Setting it to false resolves unbound
-	// repositories to the built-in bundle so they run through the same
-	// workflow path as bound repositories.
+	// UnboundPath runs repositories with no workflow of their own beside
+	// the workflow path, as before hivecommons/hive#28655. nil means true.
+	// false runs them through the built-in hive-default bundle, the way a
+	// bound repository runs its workflow. Needs Enabled; applied live.
 	UnboundPath *bool `yaml:"unbound_path,omitempty" json:"unbound_path,omitempty"`
 	// Marketplace configures the spoke's view of the hub workflow catalogue
 	// (hivecommons/hive#17620 phase 7).

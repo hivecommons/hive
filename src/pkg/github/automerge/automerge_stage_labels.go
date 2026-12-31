@@ -3178,9 +3178,8 @@ func (c *Engine) ensureStageLabels(ctx context.Context, owner, repo string, trac
 
 // workflowProfile is the compiled workflow model bound to owner/repo, or
 // nil when the engine has no stage-engine options, no lookup (P2's
-// Options.WorkflowFor), the repository is unbound, or the binding is
-// hive-default (whose labels are the built-in family already provisioned
-// above).
+// Options.WorkflowFor), the repository is unbound, or the workflow is
+// the built-in one (whose labels are the family already provisioned above).
 func (c *Engine) workflowProfile(owner, repo string) *workflowmodel.Profile {
 	if c == nil || c.stageEngine == nil || c.stageEngine.WorkflowFor == nil {
 		return nil

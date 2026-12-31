@@ -160,7 +160,10 @@ numbered state starts a new built-in stage record.
   kicks until the model is fixed or the repository is unbound. Review dispatch still plans from
   the raw actionable set, so a reviewer can still be kicked for a stopped repository's pull
   request. Other repositories carry on. A binding to any version of `hive-default` is the
-  built-in workflow and never stops.
+  built-in workflow and never stops. With `workflow.unbound_path: false` (default `true`) an
+  unbound repository runs through the `hive-default` bundle instead of beside the workflow path
+  ([#28655](https://github.com/hivecommons/hive/issues/28655)); stages, labels and hand-outs are the
+  same either way.
 - **Tracker**: the response gains `workflows: {default: {...}, repos: {<repo>: {name, version,
   columns, numbers, error}}}` (nil when nothing is bound). The JS labels the model column,
   renders a per-row column strip by stage number, and shows an amber "Not covered" chevron for

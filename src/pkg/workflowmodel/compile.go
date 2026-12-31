@@ -72,8 +72,11 @@ type Profile struct {
 	Mode DerivationMode `json:"mode"`
 	// HiveLifecycle is Model.RunsHiveLifecycle.
 	HiveLifecycle bool `json:"-"`
-	// BuiltIn is true when the model's metadata declares ProvenanceBuiltIn.
-	// A local or ingested copy has BuiltIn false even when HiveLifecycle is true.
+	// BuiltIn is true for the workflow the binary ships, which declares
+	// provenance built-in. Its states and labels are the engine's own, so the
+	// engine names no model state and provisions no labels for it. A copy
+	// declares another provenance, and the store never answers a saved model
+	// as built in, whatever its file says.
 	BuiltIn bool `json:"-"`
 	// Initial is the model's initial state.
 	Initial string `json:"initial,omitempty"`

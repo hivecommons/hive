@@ -71,7 +71,7 @@ func workflowDispatchProfiles(cfg *config.Config, lookup workflowProfileLookup) 
 	}
 	for _, b := range cfg.Project.WorkflowBindings {
 		p, err := lookup(b.Name, b.Version)
-		if err != nil || p == nil || p.BuiltIn || !p.Dispatches() {
+		if err != nil || p == nil {
 			continue
 		}
 		byProfile := map[string]*WorkflowDispatchProfileStatus{}

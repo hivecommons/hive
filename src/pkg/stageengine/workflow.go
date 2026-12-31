@@ -86,7 +86,7 @@ func (d modelDeriver) Derive(f Facts) Decision {
 	switch d.p.Mode {
 	case workflowmodel.DerivationBuiltin:
 		dec := d.inner.Derive(f)
-		if !d.p.BuiltIn && f.Ref.Kind == stagelabels.IssueItem && f.Open && !dec.Abstain &&
+		if f.Ref.Kind == stagelabels.IssueItem && f.Open && !dec.Abstain &&
 			(dec.Stage == stagelabels.None || dec.Stage == stagelabels.Actionable || dec.Stage == stagelabels.TriageNeeded) {
 			if state := intakeState(d.p, f); state != "" {
 				dec.ModelState, dec.ModelProfile = state, d.p
@@ -104,7 +104,7 @@ func (d modelDeriver) Derive(f Facts) Decision {
 		if !ok {
 			return abstain(fmt.Sprintf("%s: %s@%s has no state for stage %s", ReasonNotCovered, d.p.Name, d.p.Version, dec.Stage))
 		}
-		if !d.p.BuiltIn {
+		if !d.p.BuiltIn { // the built-in workflow's states are the stages themselves
 			dec.ModelState, dec.ModelProfile = state, d.p
 			dec.StageLabel = d.p.States[state].Lifecycle.StageLabel
 		}
@@ -148,10 +148,7 @@ func (d modelDeriver) decisionFor(state, reason string, f Facts) Decision {
 	if st == nil {
 		return abstain(fmt.Sprintf("%s: state %q is not in %s@%s", ReasonNotCovered, state, d.p.Name, d.p.Version))
 	}
-	dec := Decision{Reason: reason, Kind: f.Author.Kind, Role: f.Author.Role}
-	if !d.p.BuiltIn {
-		dec.ModelState, dec.ModelProfile = state, d.p
-	}
+	dec := Decision{Reason: reason, Kind: f.Author.Kind, Role: f.Author.Role, ModelState: state, ModelProfile: d.p}
 	if st.Lifecycle.Number == 0 {
 		dec.Terminal = d.p.Terminal[state]
 		return dec

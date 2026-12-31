@@ -11,17 +11,18 @@
     const STAGE_TRACKER_WORKFLOW_UNCOVERED_WORD = 'Not covered';
 
     // The model block for repo, or null when the repo follows hive-default
-    // (unbound, bound to hive-default itself, or bound to a model the
-    // server reported as unusable — the row then falls back to the
-    // built-in strip, which is what the engine does too).
+    // (unbound, bound to a model that draws the same as it, such as an
+    // unedited copy, or bound to a model the server reported as unusable —
+    // the row then falls back to the built-in strip).
     function stageTrackerWorkflowOf(ctx, repo) {
       const w = ctx && ctx.workflows;
       if (!w || !w.repos) return null;
       const wf = w.repos[String(repo || '')];
       if (!wf || wf.error || !Array.isArray(wf.columns) || !wf.columns.length) return null;
-      const def = w.default;
-      if (def && (!wf.replies || !Object.keys(wf.replies).length) && (!wf.dispatch || !Object.keys(wf.dispatch).length) && Array.isArray(def.columns) && wf.columns.length === def.columns.length && wf.columns.every((c, i) => { const d = def.columns[i]; if (!d || c.id !== d.id || c.label !== d.label || !!c.terminal !== !!d.terminal) return false; const cn = Array.isArray(c.numbers) ? c.numbers : [], dn = Array.isArray(d.numbers) ? d.numbers : []; return cn.length === dn.length && cn.every((n, j) => n === dn[j]); })) return null;
-      if (def && wf.name === def.name && wf.version === def.version) return null;
+      // The default's columns, replies and hand-offs are the built-in strip,
+      // whatever the model is called.
+      const drawn = m => JSON.stringify([m.columns, m.replies, m.dispatch]);
+      if (w.default && drawn(wf) === drawn(w.default)) return null;
       return wf;
     }
 

@@ -6,11 +6,16 @@ import (
 	"go/token"
 	"io/fs"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/scheduler"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/workflowmodel/hivedefault"
 	wfstore "github.com/hivecommons/hive/pkg/workflowmodel/store"
 )
@@ -89,5 +94,55 @@ func TestStageEngineWorkflowForUnboundPath(t *testing.T) {
 	p := stageEngineWorkflowFor(cfg, st, discardLogger())("acme", "widgets")
 	if p == nil || !p.BuiltIn || p.Name != hivedefault.Name {
 		t.Fatalf("unbound_path=false returned %+v, want built-in profile", p)
+	}
+}
+
+// A repository on the shipped bundle, unbound with unbound_path off or bound
+// to hive-default by name, does what an unbound one does beside the workflow
+// path: same stages and labels, and nothing taken from the hive's own agents.
+func TestBuiltInBundleBehavesAsTheUnboundPath(t *testing.T) {
+	st := wfstore.Open(t.TempDir())
+	want := isolationRun(t, nil, isolationDefaultRepo)[isolationDefaultRepo]
+	off := false
+	for name, bindings := range map[string]map[string]string{
+		"unbound": nil,
+		"bound":   {isolationDefaultRepo: hivedefault.Name},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := isolationConfig(t, bindings)
+			cfg.Workflow.UnboundPath = &off
+			lookup := stageEngineWorkflowFor(cfg, st, discardLogger())
+			if got := isolationRun(t, lookup, isolationDefaultRepo)[isolationDefaultRepo]; !reflect.DeepEqual(got, want) {
+				t.Errorf("stages and labels\n bundle  %v\n unbound %v", got, want)
+			}
+			client := github.NewClient("", isolationOrg, []string{isolationDefaultRepo}, discardLogger(), "")
+			client.SetStageWorkflowFor(lookup)
+			for _, stage := range []stagelabels.Stage{stagelabels.Actionable, stagelabels.TriageNeeded, stagelabels.Claimed} {
+				offered := &github.ActionableResult{Issues: github.IssueResultFromItems([]github.Issue{
+					{Repo: isolationDefaultRepo, Number: isolationItem, Labels: []string{stage.Label()}},
+				})}
+				if _, withheld := scheduler.WithholdWorkflowOwned(offered, client); withheld != 0 {
+					t.Errorf("%s: %d issue(s) taken from the hive's own agents", stage, withheld)
+				}
+			}
+		})
+	}
+}
+
+// A saved workflow is never the built-in one, even when its file still
+// carries hive-default's provenance.
+func TestSavedWorkflowIsNeverBuiltIn(t *testing.T) {
+	st := wfstore.Open(t.TempDir())
+	m := hivedefault.Generate()
+	m.Metadata.Name = isolationWorkflow
+	if _, err := st.Save(m, "test", time.Unix(0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	p, err := st.Profile(isolationWorkflow, hivedefault.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.BuiltIn {
+		t.Error("a saved workflow passed as the built-in one")
 	}
 }
