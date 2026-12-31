@@ -660,7 +660,7 @@ trailer:
 
 | Label | Colour | Meaning |
 |---|---|---|
-| `dco` | green (`role/trusted`'s `#0e8a16`), description "All commits are DCO signed-off" | every non-merge commit on the head carries a `Signed-off-by:` trailer |
+| `dco` | green (`role/trusted`'s `#0e8a16`), description "All commits are DCO signed-off" | every non-merge commit on the head carries a `Signed-off-by:` trailer, or its author repaired it with a remediation commit (below) |
 | `no-dco` | red (`stage/stalled`'s `#d73a4a`), description "A commit is missing Signed-off-by — run `git rebase --signoff`" | at least one does not |
 | `merge-method/merge` | stage orange, description "Hive merges this PR with a merge commit (mixed authorship, each commit self-signed); never squash" | the same commit read found App-linked commits signed as the App beside the contributor's own on a `role/trusted` PR, every commit self-signed, repo not `auto_merge.squash_only`: the lane merges with a merge commit (see the attribution paragraph under [Stage 07x by author kind](#stage-07x-by-author-kind)). Reconciled per head like the DCO pair; left as found while the commit check is unread. |
 
@@ -675,6 +675,20 @@ wearing `no-dco`; see "Stage 07x by author kind"). Signing and force-pushing pro
 is re-read and returns the PR to the normal path. A PR with no non-merge
 commits, or whose commits could not be read, is *unknown*: its existing DCO
 pills are left alone and no stage decision is made from DCO.
+
+An author can also repair an unsigned commit with the DCO app's own *remediation
+commit*: a later, signed commit that says "I, Name <email>, hereby add my
+Signed-off-by to this commit: <sha>". Hive counts the repaired commit as signed
+when all of these hold ([#29175](https://github.com/hivecommons/hive/issues/29175)):
+
+- both commits have the same author email and the same GitHub account;
+- the repository's `.github/dco.yml` sets `allowRemediationCommits.individual: true`
+  (without that file, the one in the organization's `.github` repository counts);
+- the DCO app's check passed on the current head.
+
+A sign-off for somebody else ("On behalf of ...") is never accepted. The merge
+gate and the `no-dco` label use the same answer. The nudge names the commits that
+are still unsigned.
 
 When a hive agent repairs a red `no-dco` PR (the FIX-BEFORE-NEW kick,
 `redPRFixKick` in `cmd/hive/main_sweeps.go`), it signs off **only the commits

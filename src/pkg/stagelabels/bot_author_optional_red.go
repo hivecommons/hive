@@ -1,8 +1,40 @@
 package stagelabels
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
-// This file holds the bot-author optional-red park's vocabulary: the 085
+// AuthorRedChecks are the red checks on the head that the code can answer for.
+// A fork guard waits for a maintainer's run, and a held check is red for a
+// label (HeldChecks); neither is a reason to send the head to its author.
+func (e Evidence) AuthorRedChecks() []string {
+	if !e.Checks.Known {
+		return nil
+	}
+	var red []string
+	for _, name := range e.Checks.Red {
+		if name = strings.TrimSpace(name); name != "" && !slices.Contains(e.ForkGuard, name) && !slices.Contains(e.HeldChecks, name) {
+			red = append(red, name)
+		}
+	}
+	return red
+}
+
+// OnlyOptionalRed is the one ruling on "only checks the base does not require
+// are red": it returns those checks and true when the head has a red check of
+// its own (AuthorRedChecks) and the base's required set holds none of them.
+// required nil means the set could not be read; an unknown base is not an
+// empty one, so the answer is false.
+func (e Evidence) OnlyOptionalRed(required map[string]bool) ([]string, bool) {
+	red := e.AuthorRedChecks()
+	if required == nil || len(red) == 0 || slices.ContainsFunc(red, func(name string) bool { return required[name] }) {
+		return nil, false
+	}
+	return red, true
+}
+
+// The rest of this file holds the bot-author optional-red park's vocabulary: the 085
 // reason the human route records for a bot's PR whose only red checks are
 // ones the base branch does not require, and the route that hands the PR
 // to a person with the check named.
