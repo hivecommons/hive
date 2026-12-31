@@ -65,7 +65,7 @@ func (c *Client) stageWorkflowFor(owner, repo string) *workflowmodel.Profile {
 func (c *Client) modelOwnsStageLabel(issue Issue, label string) bool {
 	owner, name := c.splitRepo(issue.Repo)
 	p := c.stageWorkflowFor(owner, name)
-	if p == nil || p.Name == hiveDefaultWorkflowName {
+	if p == nil || p.IsStock() {
 		return false
 	}
 	if p.Stopped() != "" {
@@ -79,7 +79,3 @@ func (c *Client) modelOwnsStageLabel(issue Issue, label string) bool {
 	}
 	return d.Stage.Label() == label
 }
-
-// hiveDefaultWorkflowName is the built-in model's name
-// (workflowmodel.Default); binding it changes nothing about derivation.
-const hiveDefaultWorkflowName = "hive-default"

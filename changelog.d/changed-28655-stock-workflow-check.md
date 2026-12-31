@@ -1,0 +1,1 @@
+- The built-in `hive-default` workflow is now recognised through one `Profile.IsStock` check instead of its name being compared in the stage engine, dispatch, auto-merge and dashboard code; behaviour is unchanged, and copies under another name still behave as their own workflow (#28655).

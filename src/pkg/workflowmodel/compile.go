@@ -59,8 +59,17 @@ const (
 	CodeBadStageLabel = "bad-stage-label"
 )
 
+// StockName is the name of the built-in model Hive ships. Code outside the
+// hivedefault package asks Profile.IsStock instead of comparing names.
+const StockName = "hive-default"
+
 // ErrCompile wraps a compile refused by error diagnostics.
 var ErrCompile = errors.New("workflow model does not compile")
+
+// IsStock reports whether p is the built-in model itself: Hive's derivers
+// run it and it names no model state of its own (hivecommons/hive#28655).
+// A copy under another name is not stock. Nil-safe.
+func (p *Profile) IsStock() bool { return p != nil && p.Name == StockName }
 
 // Profile is a compiled model: what the engine and the monitor consume.
 // It is derived, never edited; recompile from the Model instead.

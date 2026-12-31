@@ -30,7 +30,7 @@ import (
 // Name is the model's metadata.name; Version its spec.meta.version. The
 // version is bumped by hand when the generator's output changes shape.
 const (
-	Name    = "hive-default"
+	Name    = workflowmodel.StockName
 	Version = "1"
 )
 

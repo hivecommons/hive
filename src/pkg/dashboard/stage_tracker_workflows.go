@@ -137,7 +137,7 @@ func (s *Server) workflowProfileForRepo(repoFull string) *workflowmodel.Profile 
 		return nil
 	}
 	p, err := lookup(b.Name, b.Version)
-	if err != nil || p == nil || p.Name == hivedefault.Name {
+	if err != nil || p == nil || p.IsStock() {
 		return nil
 	}
 	return p
