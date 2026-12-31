@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.494.0)
+
+### Added
+
+- The board's re-check of a standing adjudicator approval also re-reads the red-team mark from the row's current title, labels and origin, so a red-team marker that arrives after the record was made turns the approval into "needs the owner" with that fact named the next time the board is built, instead of standing until the item's head moves ([#28801](https://github.com/hivecommons/hive/issues/28801)). The stage-tracker row's `recommendation` field list names `repo`, `id`, `type` and `revision`, and says where `requested` and `refusals` come from: the record-time check, or the board's re-check of a copy, while the stored record keeps what was stored.
+
 ## 2026-12-31 (v6.493.1)
 
 ### Changed
