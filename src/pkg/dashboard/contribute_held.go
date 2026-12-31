@@ -60,7 +60,7 @@ var issueHoldHumanLabel = humanClaimHoldPrefix + claims.ClaimedByHumanLabel + " 
 // issueHolds returns every issue key held against exceptIdentity ("" for the
 // contributor-neutral queue), mapped to the name of the hold:
 //   - a live relay task on any connection, bundled children included;
-//   - an unexpired lease of another identity (#7773);
+//   - an unexpired lease, the requester's own included (#7773, #29086);
 //   - a live claims-ledger claim of another holder (#8380), a person's
 //     claim among them (a kick listing is not a hold);
 //   - a person's claim on the forge the enumerator carries: the
@@ -97,7 +97,7 @@ func (h *ContributeWSHub) issueHolds(exceptIdentity string, repos []FrontendRepo
 	}
 	h.mu.RUnlock()
 
-	for key := range h.leasedIssueKeys(exceptIdentity, now) {
+	for key := range h.leasedIssueKeys(now) {
 		add(key, issueHoldLease)
 	}
 
@@ -226,5 +226,5 @@ func (h *ContributeWSHub) ContributorIssueActive(repo string, number int, now ti
 		}
 	}
 	h.mu.RUnlock()
-	return h.leasedIssueKeys("", now)[key]
+	return h.leasedIssueKeys(now)[key]
 }

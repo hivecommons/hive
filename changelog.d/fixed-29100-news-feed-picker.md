@@ -1,0 +1,1 @@
+- Hive News: picking a time window while reading the Feed now switches to the newspaper page where it is drawn, a failed second pick no longer leaves automatic refresh off, the `config_news` audit entry records the three `show_*` settings, and settings are read and written under a lock (#29100).

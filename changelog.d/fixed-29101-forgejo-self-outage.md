@@ -1,0 +1,1 @@
+- A Forgejo server error (5xx, 429, timeout or network failure) while the forgejo close-on-merge and queue sweeps read the hive's own user now logs at INFO and retries on the next sweep, instead of a WARN per repo that self-reported as `unclassified_error_repeated` with a misleading `forgejo.login` hint ([#29101](https://github.com/hivecommons/hive/issues/29101)).

@@ -1769,9 +1769,10 @@ func (h *ContributeWSHub) recordWavefrontUnknown(l taskLease, now time.Time) {
 }
 
 // leasedIssueKeys returns the canonical work-item keys that an unexpired lease is
-// holding for some identity OTHER than exceptIdentity. selectTask adds them to its
-// in-flight exclusions, so an item that is still RE-ADOPTABLE is never OFFERABLE
-// (hivecommons/hive#7773).
+// holding, for EVERY asker including the identity the lease belongs to
+// (hivecommons/hive#7773, extended to the requester's own lease by
+// hivecommons/hive#29086). selectTask adds them to its in-flight exclusions, so
+// an item that is still RE-ADOPTABLE is never OFFERABLE.
 //
 // Those two windows used to be allowed to overlap. A dropped socket keeps its lease
 // so the relay can resume (#4260), and the item was left merely cooling down under
@@ -1795,13 +1796,26 @@ func (h *ContributeWSHub) recordWavefrontUnknown(l taskLease, now time.Time) {
 // two-minute post-restart grace was this rule applied to restored leases only; it
 // is now the rule for every lease, so the restored flag no longer gates anything.
 //
-// A lease belonging to the REQUESTER is deliberately never an exclusion: asking for
-// work is itself the statement that it is not holding that task any more. An
-// identity that runs several connections and loses one mid-task can therefore be
-// re-offered that task on its other connection while the first could still resume
-// it — a duplicate within one account, in a configuration the docs discourage —
-// which is narrower than the cross-contributor duplicate this closes.
-func (h *ContributeWSHub) leasedIssueKeys(exceptIdentity string, now time.Time) map[string]bool {
+// A lease belonging to the REQUESTER is an exclusion no longer
+// (hivecommons/hive#29086). It used to be skipped — "asking for work is itself
+// the statement that it is not holding that task any more" — a rule written for
+// one relay with one connection, where a re-offer of its own dropped item was a
+// retry, not a duplicate. The fleet now runs many connections under one
+// contributor identity (concurrent isolated relays, #24315), and one connection
+// asking for work says nothing about the task another connection of the same
+// identity is still running: the same issue was handed out twice within a
+// minute (two pull requests minutes apart, #29086) because the first task's
+// connection had dropped while its lease stayed live and resumable. A live
+// lease now holds its item against every new hand-out, whatever the identity
+// asking. Nothing a relay legitimately does is blocked by that:
+//   - completing, failing, abandoning or being requeued revokes the lease at
+//     once, so the item is offerable again on the next ask;
+//   - a wedged holder is auto-released by the reclaim backstop;
+//   - a relay that never returns parks the item for at most the lease TTL —
+//     the same park any other contributor has always seen (#7773's invariant);
+//   - RESUMING the task goes through task_progress and lookupLease, never
+//     through selection, so a reconnecting relay still gets its task back.
+func (h *ContributeWSHub) leasedIssueKeys(now time.Time) map[string]bool {
 	keys := make(map[string]bool)
 	if h == nil {
 		return keys
@@ -1812,7 +1826,7 @@ func (h *ContributeWSHub) leasedIssueKeys(exceptIdentity string, now time.Time) 
 		h.adoptPeerLeasesLocked(now)
 	}
 	for _, l := range h.leases {
-		if l == nil || l.identity == exceptIdentity {
+		if l == nil {
 			continue
 		}
 		if l.expiresAt.IsZero() || now.After(l.expiresAt) {
