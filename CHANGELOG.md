@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.521.1)
+
+### Fixed
+
+- The automerge sweep's open-PR listing (the one behind the fork-pr automation sweep and every lane sharing it) now retries a transient GitHub transport failure — a timeout awaiting headers, a connection reset mid-read, a 5xx — twice with backoff before the pass gives up on the repo, so one slow API answer no longer fails the fork-pr automation sweep for a whole tick; a quota refusal and a spent deadline are still not retried ([#29269](https://github.com/hivecommons/hive/issues/29269)).
+- hive-lite's queue and the contributor MCP now read the `<!-- contributor-claim: -->` ledger marker with one shared parser in `pkg/issueclaim`, so hive-lite no longer counts a marker with a malformed agent identity as a live claim the contributor MCP would never end, and the wire-contract ratchet now fails CI on any hand-copied claim-marker comment literal ([#29271](https://github.com/hivecommons/hive/issues/29271)).
+
 ## 2026-12-31 (v6.521.0)
 
 ### Added
