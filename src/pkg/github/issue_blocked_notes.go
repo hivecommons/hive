@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // mentionPattern matches a GitHub @login that is not part of a path, an
@@ -57,4 +58,50 @@ func blockedTargetNotFoundNote(repo string, pr int, body string) string {
 		return notice + "\n\n" + b
 	}
 	return notice
+}
+
+// blockedAllSettledNote is the note posted when every one of several
+// blockers is settled. It names the first right after "Unblocked: " so
+// unblockAlreadyNoted recognises a repeat. A blocker the issue's own parent
+// settled by its next merged part is in parentAnswered, keyed by blockedOnRef
+// key: the note says a part of it merged, because the parent is still open.
+func blockedAllSettledNote(settled []blockedOnRef, parentAnswered map[string]time.Time, admission string) string {
+	lead := blockedUnblockedMarker + "\nUnblocked: "
+	if len(parentAnswered) == 0 {
+		lead += blockedOnRefList(settled) + " are no longer open."
+	} else {
+		names := make([]string, 0, len(settled))
+		for _, r := range settled {
+			if _, part := parentAnswered[r.key()]; part {
+				names = append(names, "a part of "+r.ref()+" has merged")
+				continue
+			}
+			names = append(names, r.ref()+" is no longer open")
+		}
+		lead += blockedOnPhraseList(names) + "."
+	}
+	if admission != "" {
+		return lead + " Waiting for a maintainer to admit it: " + admission
+	}
+	return lead + " This issue is actionable again."
+}
+
+// blockedOnRefList names refs as prose: "a", "a and b", "a, b and c".
+func blockedOnRefList(refs []blockedOnRef) string {
+	names := make([]string, 0, len(refs))
+	for _, r := range refs {
+		names = append(names, r.ref())
+	}
+	return blockedOnPhraseList(names)
+}
+
+// blockedOnPhraseList joins phrases as prose: "a", "a and b", "a, b and c".
+func blockedOnPhraseList(phrases []string) string {
+	switch len(phrases) {
+	case 0:
+		return ""
+	case 1:
+		return phrases[0]
+	}
+	return strings.Join(phrases[:len(phrases)-1], ", ") + " and " + phrases[len(phrases)-1]
 }

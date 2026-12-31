@@ -15,8 +15,10 @@ import (
 // A blocked verdict's `blocked` label is a gate only a human lifts unless the
 // hive can read what it waits on (hivecommons/hive#15023). When the reason
 // names its blocker, the hub records it — a native "blocked by" link for an
-// open issue, a blocked-on marker for an open PR — so the existing reconciles
-// lift `blocked` once the blocker closes. A reason with no resolvable
+// open issue, a blocked-on marker for an open PR or the issue's own parent —
+// so the existing reconciles lift `blocked` once the blocker closes (a
+// parent, once a part of it merges: it closes only after the issue itself,
+// hivecommons/hive#29166). A reason with no resolvable
 // reference, a closed blocker or a failed read records nothing: the block
 // stays human-lifted, as before.
 

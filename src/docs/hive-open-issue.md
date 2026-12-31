@@ -574,8 +574,11 @@ release tracked as an issue) is named by the issue form of the marker,
 `<!-- hive:blocked-on issue=owner/repo#N -->`, in the issue body or a
 comment; a contributor's `blocked` verdict comment carries it. The sweep keeps
 `blocked` while that issue is open, never lifts it as marker-less, and lifts
-it with one `<!-- hive:unblocked -->` note once the issue closes. A malformed
-marker counts as none.
+it with one `<!-- hive:unblocked -->` note once the issue closes — unless that
+issue is this one's own parent, in which case the block ends with the parent's
+next merged part instead (a parent closes only after the issue itself; see the
+`blocked` label in the [label reference](labels-and-control-signals/reference.md#blocked)).
+A malformed marker counts as none.
 
 A posted comment is the agent's **start signal** on that issue only when it
 says work is starting. The hub records a 2h agent claim the first time the

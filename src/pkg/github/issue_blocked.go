@@ -1489,7 +1489,8 @@ func reconcileBlockedOnIssue(ctx context.Context, c *Client, t blockedIssueTarge
 // comment; the sweep read only the first and lifted `blocked` ("actionable
 // again") the moment it closed, while the second was still open. The block
 // now lifts, with one note naming every blocker, only once all of them are
-// settled: a PR merged or closed, an issue closed. A closed blocker replaced
+// settled: a PR merged or closed, an issue closed, an open parent settled by
+// its next merged part (blockedOnRefState). A closed blocker replaced
 // by one still open (a superseding PR, an issue's duplicate or successor)
 // holds as that replacement, and the pass that finds it posts one comment
 // carrying the marker of every blocker still open, so the newest
@@ -1500,8 +1501,13 @@ func reconcileBlockedOnIssue(ctx context.Context, c *Client, t blockedIssueTarge
 func reconcileBlockedOnAll(ctx context.Context, c *Client, t blockedIssueTarget, blockers []blockedOnRef, scanned bool, res *BlockedIssueResult, logger *slog.Logger) {
 	var open, settled []blockedOnRef
 	var moves []string
+	// parentAnswered maps a blocker the issue's own parent settled by its
+	// next merged part to that part's merge time: the lift records it
+	// (noteBlockersClosed cannot, the parent being open), and the note names
+	// the part instead of claiming the parent closed.
+	parentAnswered := map[string]time.Time{}
 	for _, b := range blockers {
-		cur, holds, move, err := c.blockedOnRefState(ctx, t, b)
+		cur, holds, move, answered, err := c.blockedOnRefState(ctx, t, b)
 		if err != nil {
 			res.Errors++
 			logger.Warn("blocked sweep: blocker lookup failed; block kept", "repo", t.repo, "issue", t.number, "blocker", b.ref(), "error", err)
@@ -1509,6 +1515,9 @@ func reconcileBlockedOnAll(ctx context.Context, c *Client, t blockedIssueTarget,
 		}
 		if !holds {
 			settled = append(settled, b)
+			if !answered.IsZero() {
+				parentAnswered[b.key()] = answered
+			}
 			continue
 		}
 		if !blockedOnRefsInclude(open, cur) {
@@ -1520,12 +1529,15 @@ func reconcileBlockedOnAll(ctx context.Context, c *Client, t blockedIssueTarget,
 	}
 	if len(open) == 0 {
 		c.noteBlockersClosed(ctx, t.repo, t.number, settled...)
+		for _, at := range parentAnswered {
+			c.noteBlockerClosedAt(t.repo, t.number, at)
+		}
 		if err := c.unblockIssue(ctx, t.repo, t.number); err != nil {
 			res.Errors++
 			logger.Warn("blocked sweep: unblock failed", "repo", t.repo, "issue", t.number, "error", err)
 			return
 		}
-		c.postUnblockedNote(ctx, t.repo, t.number, blockedAllSettledNote(settled, c.unblockAdmission(t.labels)), logger)
+		c.postUnblockedNote(ctx, t.repo, t.number, blockedAllSettledNote(settled, parentAnswered, c.unblockAdmission(t.labels)), logger)
 		res.Unblocked++
 		logger.Info("blocked sweep: issue unblocked; every blocker settled", "repo", t.repo, "issue", t.number, "blockers", blockedOnRefList(settled))
 		return
@@ -1542,37 +1554,43 @@ func reconcileBlockedOnAll(ctx context.Context, c *Client, t blockedIssueTarget,
 // or a closed issue replaced by one still open (blockedIssueSuccessorOf),
 // holds as that replacement, and move says so for the re-target note. A
 // merged PR, or a closed one or a closed issue with no open replacement, is
-// settled. A successor read that keeps failing past
+// settled. An open issue blocker that is the issue's own parent settles with
+// the parent's next merged part (blockedOnParentPart); answered then carries
+// that part's merge time, which noteBlockersClosed cannot read for itself:
+// the parent is still open. A successor read that keeps failing past
 // blockedSuccessorLookupGrace releases the issue blocker, as the
 // single-blocker path does.
-func (c *Client) blockedOnRefState(ctx context.Context, t blockedIssueTarget, b blockedOnRef) (cur blockedOnRef, holds bool, move string, err error) {
+func (c *Client) blockedOnRefState(ctx context.Context, t blockedIssueTarget, b blockedOnRef) (cur blockedOnRef, holds bool, move string, answered time.Time, err error) {
 	if b.issue {
 		owner, name := c.splitRepo(b.repo)
 		_, closed, err := c.IssueClosedAt(ctx, owner, name, b.number)
 		if err != nil {
-			return b, false, "", err
+			return b, false, "", time.Time{}, err
 		}
 		if !closed {
-			_, partMerged, err := c.blockedOnParentPart(ctx, t, b.repo, b.number)
-			return b, !partMerged, "", err
+			part, partMerged, err := c.blockedOnParentPart(ctx, t, b.repo, b.number)
+			if err != nil || !partMerged {
+				return b, true, "", time.Time{}, err
+			}
+			return b, false, "", part.mergedAt, nil
 		}
 		key := blockedSuccessorLookupKey(t.repo, t.number, b.ref())
 		succ, ok, err := c.blockedIssueSuccessorOf(ctx, t, b.repo, b.number)
 		if err != nil {
 			if giveUp, _ := blockedSuccessorLookupFailed(key); !giveUp {
-				return b, false, "", err
+				return b, false, "", time.Time{}, err
 			}
-			return b, false, "", nil
+			return b, false, "", time.Time{}, nil
 		}
 		blockedSuccessorLookupSettled(key)
 		if !ok {
-			return b, false, "", nil
+			return b, false, "", time.Time{}, nil
 		}
 		how := "was replaced by"
 		if succ.duplicate {
 			how = "is a duplicate of"
 		}
-		return blockedOnRef{repo: succ.repo, number: succ.number, issue: true}, true, fmt.Sprintf("blocker %s %s %s", b.ref(), how, succ.ref()), nil
+		return blockedOnRef{repo: succ.repo, number: succ.number, issue: true}, true, fmt.Sprintf("blocker %s %s %s", b.ref(), how, succ.ref()), time.Time{}, nil
 	}
 	settled, merged, err := c.pullRequestSettledDetails(ctx, b.repo, b.number)
 	if err != nil {
@@ -1580,26 +1598,26 @@ func (c *Client) blockedOnRefState(ctx context.Context, t blockedIssueTarget, b 
 			b.issue = true
 			return c.blockedOnRefState(ctx, t, b)
 		}
-		return b, false, "", err
+		return b, false, "", time.Time{}, err
 	}
 	if !settled {
-		return b, true, "", nil
+		return b, true, "", time.Time{}, nil
 	}
 	if merged {
-		return b, false, "", nil
+		return b, false, "", time.Time{}, nil
 	}
 	sup, ok := c.pullRequestSupersededBy(ctx, b.repo, b.number)
 	if !ok || sup <= 0 || sup == b.number {
-		return b, false, "", nil
+		return b, false, "", time.Time{}, nil
 	}
 	supSettled, _, err := c.pullRequestSettledDetails(ctx, b.repo, sup)
 	if err != nil {
-		return b, false, "", err
+		return b, false, "", time.Time{}, err
 	}
 	if supSettled {
-		return b, false, "", nil
+		return b, false, "", time.Time{}, nil
 	}
-	return blockedOnRef{repo: b.repo, number: sup}, true, fmt.Sprintf("blocker %s was superseded by #%d", b.ref(), sup), nil
+	return blockedOnRef{repo: b.repo, number: sup}, true, fmt.Sprintf("blocker %s was superseded by #%d", b.ref(), sup), time.Time{}, nil
 }
 
 // retargetBlockedOnAll posts blockedOnAllRetargetNote through the write-back
@@ -1658,32 +1676,6 @@ func blockedOnAllRetargetNote(open []blockedOnRef, moves []string) string {
 	}
 	b.WriteString("Re-targeted: " + strings.Join(moves, "; ") + ". Still blocked on " + blockedOnRefList(open) + ".")
 	return b.String()
-}
-
-// blockedAllSettledNote is the note posted when every one of several
-// blockers is settled. It names the first right after "Unblocked: " so
-// unblockAlreadyNoted recognises a repeat.
-func blockedAllSettledNote(settled []blockedOnRef, admission string) string {
-	lead := blockedUnblockedMarker + "\nUnblocked: " + blockedOnRefList(settled) + " are no longer open."
-	if admission != "" {
-		return lead + " Unblocked — waiting for a maintainer to admit it: " + admission
-	}
-	return lead + " This issue is actionable again."
-}
-
-// blockedOnRefList names refs as prose: "a", "a and b", "a, b and c".
-func blockedOnRefList(refs []blockedOnRef) string {
-	names := make([]string, 0, len(refs))
-	for _, r := range refs {
-		names = append(names, r.ref())
-	}
-	switch len(names) {
-	case 0:
-		return ""
-	case 1:
-		return names[0]
-	}
-	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // blockedOnRefsInclude reports whether refs names r (same form, repository

@@ -13,6 +13,13 @@ package github
 // after `blocked` went on. Which part the worker meant is prose; when it was
 // another one, the next worker reports the block again and it waits for the
 // part after that.
+//
+// The evidence is trusted on both ends. The parent is GitHub's native
+// sub-issue link only, not a marker in the issue's own body, which its author
+// could edit in to name any blocker as the parent. And the part must be a
+// pull request in a repository the hive manages: there merging went through
+// that repository's own review, while anyone can merge a "Refs #N" pull
+// request in a repository they control and so lift the block themselves.
 
 import (
 	"context"
@@ -27,8 +34,9 @@ import (
 )
 
 // issueParentIs reports whether parentRepo#parent is the parent of
-// repo#number: the native sub-issue link, or the parent marker in the body.
-// An issue that does not exist has no parent.
+// repo#number: GitHub's native sub-issue link. A parent marker in the issue's
+// own body does not count (see the file comment). An issue that does not
+// exist has no parent.
 func (c *Client) issueParentIs(ctx context.Context, repo string, number int, parentRepo string, parent int) (bool, error) {
 	owner, name := c.splitRepo(repo)
 	req, err := c.client.NewRequest(http.MethodGet, fmt.Sprintf("repos/%s/%s/issues/%d", owner, name, number), nil)
@@ -42,13 +50,18 @@ func (c *Client) issueParentIs(ctx context.Context, repo string, number int, par
 		}
 		return false, fmt.Errorf("reading the parent of %s/%s#%d: %w", owner, name, number, err)
 	}
+	m := issueActivityParentURL.FindStringSubmatch(issue.ParentIssueURL)
+	if m == nil {
+		return false, nil
+	}
 	pOwner, pName := c.splitRepo(parentRepo)
-	return strings.EqualFold(issueActivityParent(owner+"/"+name, issue.ParentIssueURL, issue.GetBody()), pOwner+"/"+pName+"#"+strconv.Itoa(parent)), nil
+	return strings.EqualFold(m[1]+"#"+m[2], pOwner+"/"+pName+"#"+strconv.Itoa(parent)), nil
 }
 
 // parentPartMergedSince returns the first pull request that merged after since
-// and whose body says it belongs to parentRepo#parent. ok is false when there
-// is none.
+// and whose body says it belongs to parentRepo#parent. Only a pull request in
+// a repository the hive manages counts (see the file comment). ok is false
+// when there is none.
 func (c *Client) parentPartMergedSince(ctx context.Context, parentRepo string, parent int, since time.Time) (part parkRef, ok bool, err error) {
 	owner, name := c.splitRepo(parentRepo)
 	events, err := collectPages(
@@ -61,7 +74,7 @@ func (c *Client) parentPartMergedSince(ctx context.Context, parentRepo string, p
 		return parkRef{}, false, fmt.Errorf("reading the timeline of %s/%s#%d: %w", owner, name, parent, err)
 	}
 	for _, ref := range parkRefsFromTimeline(events) {
-		if !ref.isPR || !ref.mergedAt.After(since) || !parkRefersTo(ref.body, ref.repo, owner+"/"+name, parent) {
+		if !ref.isPR || !ref.mergedAt.After(since) || !c.isManagedRepo(ref.repo) || !parkRefersTo(ref.body, ref.repo, owner+"/"+name, parent) {
 			continue
 		}
 		if !ok || ref.mergedAt.Before(part.mergedAt) {

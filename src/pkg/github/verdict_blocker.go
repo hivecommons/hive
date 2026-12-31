@@ -11,6 +11,10 @@ package github
 //
 //   - an open issue becomes a native GitHub "blocked by" link, which
 //     ReconcileHiveHardSuppress lifts once every native blocker is closed;
+//   - the issue's own parent becomes a `<!-- hive:blocked-on … -->` marker
+//     comment instead, which the blocked sweep lifts once a part of the
+//     parent merges (a native link could never close first: the parent
+//     closes only after the issue itself, hivecommons/hive#29166);
 //   - an open pull request becomes a `<!-- hive:blocked-on pr=… -->` marker
 //     comment, which ReconcileBlockedIssues lifts once it merges or closes;
 //   - anything else (closed target, unreadable target) records nothing and

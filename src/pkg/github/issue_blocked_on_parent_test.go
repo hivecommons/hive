@@ -9,15 +9,20 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // parentBlockForge serves o/parent#10, blocked at 12:00 on the open issue #1,
-// and the timeline of #1. Issue #2 is another open issue.
+// and the timeline of #1. Issue #2 is another open issue, closed when second
+// carries its extra JSON fields.
 type parentBlockForge struct {
 	mu       sync.Mutex
 	child    string // issue #10's extra JSON fields
 	marker   string // the blocked-on comment on #10
 	events   string // the timeline of #1
+	second   string // issue #2's JSON from `"number":2` on, closing brace included; "" is open
 	failRead bool   // the timeline of #1 answers 500
 	lifted   int
 	linked   int
@@ -36,6 +41,10 @@ func (f *parentBlockForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && path == base+"/10":
 		_, _ = io.WriteString(w, issue)
 	case r.Method == "GET" && (path == base+"/1" || path == base+"/2"):
+		if n := path[len(base)+1:]; n == "2" && f.second != "" {
+			_, _ = fmt.Fprintf(w, `{"id":77,"number":2%s`, f.second)
+			return
+		}
 		_, _ = fmt.Fprintf(w, `{"id":77,"number":%s,"state":"open"}`, path[len(base)+1:])
 	case r.Method == "GET" && path == base+"/10/comments":
 		if f.marker == "" {
@@ -74,16 +83,24 @@ func (f *parentBlockForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 const (
 	nativeParentField = `,"body":"text","parent_issue_url":"https://api.github.com/repos/o/parent/issues/1"`
 	noParentField     = `,"body":"Best after #1."`
+	// A parent marker the issue's own body carries, with no native link: the
+	// lift must not read it, its author can edit one in.
+	bodyParentField = `,"body":"<!-- hive:parent o/parent#1 -->"`
 )
 
-// parentPartEvent is pull request #7 naming #1 on #1's timeline. An empty
-// mergedAt is an open one.
+// parentPartEvent is pull request #7 in o/parent naming #1 on #1's timeline.
+// An empty mergedAt is an open one.
 func parentPartEvent(body, mergedAt string) string {
+	return parentPartEventIn("o/parent", body, mergedAt)
+}
+
+// parentPartEventIn is parentPartEvent for a pull request in repo.
+func parentPartEventIn(repo, body, mergedAt string) string {
 	state, merged := "open", "null"
 	if mergedAt != "" {
 		state, merged = "closed", `"`+mergedAt+`"`
 	}
-	return fmt.Sprintf(`[{"event":"cross-referenced","created_at":"2026-12-30T11:00:00Z","source":{"type":"issue","issue":{"number":7,"state":%q,"body":%q,"repository":{"full_name":"o/parent"},"pull_request":{"merged_at":%s}}}}]`, state, body, merged)
+	return fmt.Sprintf(`[{"event":"cross-referenced","created_at":"2026-12-30T11:00:00Z","source":{"type":"issue","issue":{"number":7,"state":%q,"body":%q,"repository":{"full_name":%q},"pull_request":{"merged_at":%s}}}}]`, state, body, repo, merged)
 }
 
 // hivecommons/hive#28900 waited for slice 1 of its parent #28901. The slice
@@ -105,6 +122,8 @@ func TestABlockOnTheParentEndsWithItsNextMergedPart(t *testing.T) {
 		{name: "the part merged before the block", child: nativeParentField, marker: onParent, events: parentPartEvent("Refs #1", before)},
 		{name: "the pull request only mentions the parent", child: nativeParentField, marker: onParent, events: parentPartEvent("Seen while reading #1", after)},
 		{name: "the blocker is not the parent", child: noParentField, marker: onParent, events: parentPartEvent("Refs #1", after)},
+		{name: "a parent marker in the body is not the parent", child: bodyParentField, marker: onParent, events: parentPartEvent("Refs #1", after)},
+		{name: "the part is in a repository the hive does not manage", child: nativeParentField, marker: onParent, events: parentPartEventIn("evil/repo", "Refs o/parent#1", after)},
 		{name: "the timeline cannot be read", child: nativeParentField, marker: onParent, failRead: true, errors: 1},
 		{name: "another blocker is still open", child: nativeParentField, marker: onParent + "\n" + blockedOnIssueMarker("o/parent", 2), events: parentPartEvent("Refs #1", after)},
 	} {
@@ -112,7 +131,9 @@ func TestABlockOnTheParentEndsWithItsNextMergedPart(t *testing.T) {
 			f := &parentBlockForge{child: tc.child, marker: tc.marker, events: tc.events, failRead: tc.failRead}
 			srv := httptest.NewServer(f)
 			defer srv.Close()
-			res, err := testClient(t, srv.URL).SweepBlockedIssues(context.Background(), BlockedSweepOptions{Repos: []string{"o/parent"}})
+			c := testClient(t, srv.URL)
+			c.SetRepos([]string{"o/parent"})
+			res, err := c.SweepBlockedIssues(context.Background(), BlockedSweepOptions{Repos: []string{"o/parent"}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -135,12 +156,15 @@ func TestAVerdictThatNamesTheParentIsMarkedNotLinked(t *testing.T) {
 	}{
 		{"the parent", nativeParentField, VerdictBlockerMarked},
 		{"another issue", noParentField, VerdictBlockerLinked},
+		{"a parent marker in the body", bodyParentField, VerdictBlockerLinked},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &parentBlockForge{child: tc.child, events: `[]`}
 			srv := httptest.NewServer(f)
 			defer srv.Close()
-			got, err := testClient(t, srv.URL).writeVerdictBlocker(context.Background(), "o", "parent", 10, VerdictBlocker{Repo: "o/parent", Number: 1})
+			c := testClient(t, srv.URL)
+			c.SetRepos([]string{"o/parent"})
+			got, err := c.writeVerdictBlocker(context.Background(), "o", "parent", 10, VerdictBlocker{Repo: "o/parent", Number: 1})
 			if err != nil || got != tc.want {
 				t.Fatalf("outcome = %q, %v; want %q", got, err, tc.want)
 			}
@@ -149,5 +173,41 @@ func TestAVerdictThatNamesTheParentIsMarkedNotLinked(t *testing.T) {
 				t.Errorf("comments = %q, links = %d", f.comments, f.linked)
 			}
 		})
+	}
+}
+
+// Among several blockers the parent settles with its merged part, not with
+// its close: the lift records the part's merge time (the parent is still
+// open, so noteBlockersClosed cannot read it) and the all-settled note names
+// the part instead of claiming the parent is no longer open.
+func TestAllSettledWithAParentRecordsThePartNotItsClose(t *testing.T) {
+	const after = "2026-12-30T18:00:00Z"
+	f := &parentBlockForge{
+		child:  nativeParentField,
+		marker: BlockedOnMarker("o/parent", 1) + "\n" + blockedOnIssueMarker("o/parent", 2),
+		events: parentPartEvent("Refs #1", after),
+		second: `,"state":"closed","closed_at":"2026-12-30T13:00:00Z"}`,
+	}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	c := testClient(t, srv.URL)
+	c.SetRepos([]string{"o/parent"})
+	res, err := c.SweepBlockedIssues(context.Background(), BlockedSweepOptions{Repos: []string{"o/parent"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.lifted != 1 || res.Unblocked != 1 || res.Errors != 0 {
+		t.Fatalf("lifted = %d, result = %+v; want 1 lifted and no errors", f.lifted, res)
+	}
+	wantNote := blockedUnblockedMarker + "\nUnblocked: a part of o/parent#1 has merged and o/parent#2 is no longer open. This issue is actionable again."
+	if len(f.comments) != 1 || f.comments[0] != wantNote {
+		t.Errorf("comments = %q, want exactly %q", f.comments, wantNote)
+	}
+	mergedAt, err := time.Parse(time.RFC3339, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec, ok := stagelabels.Shared().Get(stagelabels.Key("o/parent", 10)); !ok || !rec.BlockerClosedAt.Equal(mergedAt) {
+		t.Errorf("blocker closed at = %v, ok = %v; want the part's merge time %v", rec.BlockerClosedAt, ok, mergedAt)
 	}
 }
