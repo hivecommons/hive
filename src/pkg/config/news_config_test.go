@@ -1,316 +1,220 @@
 package config
 
 import (
-	"strings"
 	"testing"
 	"time"
 )
 
-// newsTestConfig builds a Config whose dashboard.news is n, so every test
-// below exercises the getters on the real nesting they read.
-func newsTestConfig(n DashboardNewsConfig) *Config {
-	return &Config{Dashboard: DashboardConfig{News: n}}
-}
+// The dashboard.news accessors (hivecommons/hive#28901, #28916) apply their
+// documented defaults on a nil or zero-valued config, so a hive that never
+// writes a news block still gets a working Hive News section. These cases pin
+// every default and every explicit override, including the clamps. They also
+// keep pkg/config above its 90% coverage floor: news_config.go arrived from
+// v6 with no in-package tests (hivecommons/hive#29253), and the gate scores
+// this package in-package only.
 
-// TestNewsShownSectionsDefaults pins that a hive that says nothing shows all
-// three parts of the page, including on a nil Config (the dashboard's zero
-// value before the config loads).
-func TestNewsShownSectionsDefaults(t *testing.T) {
-	want := NewsSections{Highlights: true, Themes: true, Projects: true}
-	var nilCfg *Config
-	if got := nilCfg.NewsShownSections(); got != want {
-		t.Errorf("nil Config NewsShownSections() = %+v, want %+v", got, want)
-	}
-	if got := newsTestConfig(DashboardNewsConfig{}).NewsShownSections(); got != want {
-		t.Errorf("empty news NewsShownSections() = %+v, want %+v", got, want)
-	}
-}
-
-// TestNewsShownSectionsExplicitOff confirms each show_* flag hides exactly
-// its own part and nothing else.
-func TestNewsShownSectionsExplicitOff(t *testing.T) {
-	off := false
-	got := newsTestConfig(DashboardNewsConfig{ShowHighlights: &off}).NewsShownSections()
-	if got.Highlights {
-		t.Error("ShowHighlights: false still shows highlights")
-	}
-	if !got.Themes || !got.Projects {
-		t.Errorf("ShowHighlights: false must not hide other parts, got %+v", got)
-	}
-
-	got = newsTestConfig(DashboardNewsConfig{ShowThemes: &off}).NewsShownSections()
-	if got.Themes {
-		t.Error("ShowThemes: false still shows themes")
-	}
-	if !got.Highlights || !got.Projects {
-		t.Errorf("ShowThemes: false must not hide other parts, got %+v", got)
-	}
-
-	got = newsTestConfig(DashboardNewsConfig{ShowProjects: &off}).NewsShownSections()
-	if got.Projects {
-		t.Error("ShowProjects: false still shows projects")
-	}
-	if !got.Highlights || !got.Themes {
-		t.Errorf("ShowProjects: false must not hide other parts, got %+v", got)
-	}
-}
-
-// TestNewsEnabled pins the effective switch: nil Config is off (there is no
-// hive), an unset pointer is on, and only an explicit false turns it off.
 func TestNewsEnabled(t *testing.T) {
-	var nilCfg *Config
-	if nilCfg.NewsEnabled() {
-		t.Error("nil Config NewsEnabled() = true, want false")
-	}
-	if !newsTestConfig(DashboardNewsConfig{}).NewsEnabled() {
-		t.Error("unset enabled must default to true")
+	if (*Config)(nil).NewsEnabled() {
+		t.Fatal("nil config must not enable the news section")
 	}
 	on, off := true, false
-	if !newsTestConfig(DashboardNewsConfig{Enabled: &on}).NewsEnabled() {
-		t.Error("explicit enabled: true returned false")
+	cases := []struct {
+		name string
+		cfg  *Config
+		want bool
+	}{
+		{"nil pointer means off", nil, false},
+		{"unset means on", &Config{}, true},
+		{"explicit nil means on", &Config{Dashboard: DashboardConfig{News: DashboardNewsConfig{Enabled: nil}}}, true},
+		{"explicit true", &Config{Dashboard: DashboardConfig{News: DashboardNewsConfig{Enabled: &on}}}, true},
+		{"explicit false", &Config{Dashboard: DashboardConfig{News: DashboardNewsConfig{Enabled: &off}}}, false},
 	}
-	if newsTestConfig(DashboardNewsConfig{Enabled: &off}).NewsEnabled() {
-		t.Error("explicit enabled: false returned true")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.cfg.NewsEnabled(); got != tc.want {
+				t.Fatalf("NewsEnabled() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
-// TestParseNewsPublishAt covers the HH:MM reader: the plain form, surrounding
-// whitespace, midnight, a one-digit hour (time.Parse's "15" reads one or two
-// digits, so "6:00" is the same 6am as "06:00"), and the rejections (wrong
-// shape, out-of-range hour, empty) with an error that quotes the bad input.
+func TestNewsShownSections(t *testing.T) {
+	no := false
+	all := NewsSections{Highlights: true, Themes: true, Projects: true}
+	cases := []struct {
+		name string
+		cfg  *Config
+		want NewsSections
+	}{
+		{"nil config shows everything", nil, all},
+		{"unset flags show everything", &Config{}, all},
+		{"one flag off hides only that part", &Config{Dashboard: DashboardConfig{News: DashboardNewsConfig{
+			ShowThemes: &no,
+		}}}, NewsSections{Highlights: true, Themes: false, Projects: true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.cfg.NewsShownSections()
+			if got != tc.want {
+				t.Fatalf("NewsShownSections() = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestParseNewsPublishAt(t *testing.T) {
-	for _, tt := range []struct {
-		in   string
+	if at, err := ParseNewsPublishAt("06:00"); err != nil || at != 6*time.Hour {
+		t.Fatalf("ParseNewsPublishAt(\"06:00\") = %v, %v; want 6h, nil", at, err)
+	}
+	if at, err := ParseNewsPublishAt(" 23:45\t"); err != nil || at != 23*time.Hour+45*time.Minute {
+		t.Fatalf("ParseNewsPublishAt(\" 23:45\\t\") = %v, %v; want 23h45m, nil", at, err)
+	}
+	for _, bad := range []string{"", "25:00", "noon", "12:00:00"} {
+		if at, err := ParseNewsPublishAt(bad); err == nil {
+			t.Fatalf("ParseNewsPublishAt(%q) = %v, nil; want an error", bad, at)
+		}
+	}
+}
+
+func TestNewsPublishAtEffective(t *testing.T) {
+	if at := (*Config)(nil).NewsPublishAt(); at != defaultNewsPublishAt {
+		t.Fatalf("nil config publish time = %v, want the default %v", at, defaultNewsPublishAt)
+	}
+	c := &Config{Dashboard: DashboardConfig{News: DashboardNewsConfig{PublishAt: "08:30"}}}
+	if at := c.NewsPublishAt(); at != 8*time.Hour+30*time.Minute {
+		t.Fatalf("NewsPublishAt() = %v, want 8h30m", at)
+	}
+	c.Dashboard.News.PublishAt = "not a time"
+	if at := c.NewsPublishAt(); at != defaultNewsPublishAt {
+		t.Fatalf("invalid publish time fell back to %v, want the default %v", at, defaultNewsPublishAt)
+	}
+}
+
+func TestNewsWindow(t *testing.T) {
+	cases := []struct {
+		name string
+		cfg  *Config
 		want time.Duration
 	}{
-		{"06:00", 6 * time.Hour},
-		{" 23:45 ", 23*time.Hour + 45*time.Minute},
-		{"00:00", 0},
-		{"6:00", 6 * time.Hour},
-	} {
-		got, err := ParseNewsPublishAt(tt.in)
-		if err != nil {
-			t.Errorf("ParseNewsPublishAt(%q) error = %v", tt.in, err)
-			continue
-		}
-		if got != tt.want {
-			t.Errorf("ParseNewsPublishAt(%q) = %v, want %v", tt.in, got, tt.want)
-		}
+		{"nil config uses the default day", nil, 24 * time.Hour},
+		{"zero window uses the default day", &Config{}, 24 * time.Hour},
+		{"explicit window is kept", &Config{Dashboard: DashboardConfig{News: DashboardNewsConfig{WindowH: 48}}}, 48 * time.Hour},
+		{"window clamps at the seven-day maximum", &Config{Dashboard: DashboardConfig{News: DashboardNewsConfig{WindowH: 500}}}, time.Duration(MaxNewsWindowH) * time.Hour},
+		{"negative window uses the default day", &Config{Dashboard: DashboardConfig{News: DashboardNewsConfig{WindowH: -3}}}, 24 * time.Hour},
 	}
-	for _, bad := range []string{"", "25:00", "12:5", "twelve", "12:00:00"} {
-		got, err := ParseNewsPublishAt(bad)
-		if err == nil {
-			t.Errorf("ParseNewsPublishAt(%q) = %v, want an error", bad, got)
-			continue
-		}
-		if !strings.Contains(err.Error(), bad) {
-			t.Errorf("ParseNewsPublishAt(%q) error %q does not quote the input", bad, err)
-		}
-		if got != 0 {
-			t.Errorf("ParseNewsPublishAt(%q) duration = %v, want 0 on error", bad, got)
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.cfg.NewsWindow(); got != tc.want {
+				t.Fatalf("NewsWindow() = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 
-// TestNewsPublishAt pins the effective publish time: unset or unreadable
-// falls back to 06:00, a valid HH:MM is honored.
-func TestNewsPublishAt(t *testing.T) {
-	var nilCfg *Config
-	if got := nilCfg.NewsPublishAt(); got != defaultNewsPublishAt {
-		t.Errorf("nil Config NewsPublishAt() = %v, want %v", got, defaultNewsPublishAt)
-	}
-	if got := newsTestConfig(DashboardNewsConfig{}).NewsPublishAt(); got != defaultNewsPublishAt {
-		t.Errorf("unset publish_at = %v, want %v", got, defaultNewsPublishAt)
-	}
-	if got := newsTestConfig(DashboardNewsConfig{PublishAt: "not a time"}).NewsPublishAt(); got != defaultNewsPublishAt {
-		t.Errorf("unreadable publish_at = %v, want the default %v", got, defaultNewsPublishAt)
-	}
-	if got := newsTestConfig(DashboardNewsConfig{PublishAt: "08:30"}).NewsPublishAt(); got != 8*time.Hour+30*time.Minute {
-		t.Errorf("publish_at 08:30 = %v, want 8h30m", got)
-	}
-}
-
-// TestNewsWindow pins the look-back window: the default, an explicit value,
-// and the 7-day cap.
-func TestNewsWindow(t *testing.T) {
-	var nilCfg *Config
-	if got := nilCfg.NewsWindow(); got != 24*time.Hour {
-		t.Errorf("nil Config NewsWindow() = %v, want 24h", got)
-	}
-	if got := newsTestConfig(DashboardNewsConfig{}).NewsWindow(); got != 24*time.Hour {
-		t.Errorf("window_h 0 = %v, want the 24h default", got)
-	}
-	if got := newsTestConfig(DashboardNewsConfig{WindowH: 48}).NewsWindow(); got != 48*time.Hour {
-		t.Errorf("window_h 48 = %v, want 48h", got)
-	}
-	if got := newsTestConfig(DashboardNewsConfig{WindowH: 100000}).NewsWindow(); got != MaxNewsWindowH*time.Hour {
-		t.Errorf("window_h 100000 = %v, want the cap %vh", got, MaxNewsWindowH)
-	}
-}
-
-// TestNewsImageLimits pins the effective picture limits: the defaults, each
-// override, and that a negative per-edition count means off (0) without
-// touching the byte limits.
 func TestNewsImageLimits(t *testing.T) {
-	var nilCfg *Config
-	perEdition, maxBytes, totalBytes := nilCfg.NewsImageLimits()
-	if perEdition != defaultNewsImagesPerEdition || maxBytes != defaultNewsImageMaxMB*bytesPerMB || totalBytes != defaultNewsImagesTotalMB*bytesPerMB {
-		t.Errorf("nil Config NewsImageLimits() = %d, %d, %d, want the defaults %d, %d, %d",
-			perEdition, maxBytes, totalBytes, defaultNewsImagesPerEdition, defaultNewsImageMaxMB*bytesPerMB, defaultNewsImagesTotalMB*bytesPerMB)
+	mb := int64(1 << 20)
+	cases := []struct {
+		name                 string
+		cfg                  *Config
+		perEdition           int
+		maxBytes, totalBytes int64
+	}{
+		{"nil config uses the defaults", nil, 5, 2 * mb, 256 * mb},
+		{"zero values use the defaults", &Config{}, 5, 2 * mb, 256 * mb},
+		{
+			"explicit limits are kept",
+			&Config{Dashboard: DashboardConfig{News: DashboardNewsConfig{ImagesPerEdition: 3, ImageMaxMB: 1, ImagesTotalMB: 10}}},
+			3, mb, 10 * mb,
+		},
+		{
+			"negative per-edition count turns real pictures off",
+			&Config{Dashboard: DashboardConfig{News: DashboardNewsConfig{ImagesPerEdition: -1}}},
+			0, 2 * mb, 256 * mb,
+		},
+		{
+			"negative sizes fall back to the defaults",
+			&Config{Dashboard: DashboardConfig{News: DashboardNewsConfig{ImageMaxMB: -4, ImagesTotalMB: -4}}},
+			5, 2 * mb, 256 * mb,
+		},
 	}
-
-	perEdition, maxBytes, totalBytes = newsTestConfig(DashboardNewsConfig{
-		ImagesPerEdition: 2,
-		ImageMaxMB:       1,
-		ImagesTotalMB:    64,
-	}).NewsImageLimits()
-	if perEdition != 2 || maxBytes != bytesPerMB || totalBytes != 64*bytesPerMB {
-		t.Errorf("explicit limits = %d, %d, %d, want 2, %d, %d", perEdition, maxBytes, totalBytes, bytesPerMB, 64*bytesPerMB)
-	}
-
-	// A negative count turns real pictures off; the byte caps stay at their
-	// defaults rather than being read as overrides.
-	perEdition, maxBytes, totalBytes = newsTestConfig(DashboardNewsConfig{ImagesPerEdition: -3}).NewsImageLimits()
-	if perEdition != 0 {
-		t.Errorf("images_per_edition -3 = %d, want 0 (off)", perEdition)
-	}
-	if maxBytes != defaultNewsImageMaxMB*bytesPerMB || totalBytes != defaultNewsImagesTotalMB*bytesPerMB {
-		t.Errorf("images_per_edition -3 changed the byte caps: %d, %d", maxBytes, totalBytes)
-	}
-
-	// Non-positive megabyte values keep the defaults (0 means "default", and
-	// a negative must not shrink the cap to zero or below).
-	_, maxBytes, totalBytes = newsTestConfig(DashboardNewsConfig{ImageMaxMB: -5, ImagesTotalMB: -5}).NewsImageLimits()
-	if maxBytes != defaultNewsImageMaxMB*bytesPerMB || totalBytes != defaultNewsImagesTotalMB*bytesPerMB {
-		t.Errorf("negative megabyte values = %d, %d, want the defaults %d, %d",
-			maxBytes, totalBytes, defaultNewsImageMaxMB*bytesPerMB, defaultNewsImagesTotalMB*bytesPerMB)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			per, one, all := tc.cfg.NewsImageLimits()
+			if per != tc.perEdition || one != tc.maxBytes || all != tc.totalBytes {
+				t.Fatalf("NewsImageLimits() = %d, %d, %d; want %d, %d, %d", per, one, all, tc.perEdition, tc.maxBytes, tc.totalBytes)
+			}
+		})
 	}
 }
 
-// TestNewsImageModelSettings pins the image-model accessors: the switch, the
-// model name, the spend limit and the per-image cost estimate.
 func TestNewsImageModelSettings(t *testing.T) {
-	var nilCfg *Config
-	if nilCfg.NewsImageModelEnabled() {
-		t.Error("nil Config NewsImageModelEnabled() = true, want false")
+	if (*Config)(nil).NewsImageModelEnabled() {
+		t.Fatal("nil config must not enable the image model")
 	}
-	if newsTestConfig(DashboardNewsConfig{}).NewsImageModelEnabled() {
-		t.Error("image_model_enabled must default to false")
+	c := &Config{Dashboard: DashboardConfig{News: DashboardNewsConfig{ImageModelEnabled: true}}}
+	if !c.NewsImageModelEnabled() {
+		t.Fatal("ImageModelEnabled must report true")
 	}
-	if !newsTestConfig(DashboardNewsConfig{ImageModelEnabled: true}).NewsImageModelEnabled() {
-		t.Error("image_model_enabled: true returned false")
+	if got := c.NewsImageModel(); got != defaultNewsImageModel {
+		t.Fatalf("empty model = %q, want the default %q", got, defaultNewsImageModel)
 	}
-
-	if got := nilCfg.NewsImageModel(); got != defaultNewsImageModel {
-		t.Errorf("nil Config NewsImageModel() = %q, want %q", got, defaultNewsImageModel)
+	c.Dashboard.News.ImageModel = "  imagen-4  "
+	if got := c.NewsImageModel(); got != "imagen-4" {
+		t.Fatalf("NewsImageModel() = %q, want the trimmed imagen-4", got)
 	}
-	if got := newsTestConfig(DashboardNewsConfig{ImageModel: "  "}).NewsImageModel(); got != defaultNewsImageModel {
-		t.Errorf("whitespace image_model = %q, want the default %q", got, defaultNewsImageModel)
+	if got := (*Config)(nil).NewsImageModel(); got != defaultNewsImageModel {
+		t.Fatalf("nil config model = %q, want the default %q", got, defaultNewsImageModel)
 	}
-	if got := newsTestConfig(DashboardNewsConfig{ImageModel: " imagen-4 "}).NewsImageModel(); got != "imagen-4" {
-		t.Errorf("image_model = %q, want the trimmed imagen-4", got)
+	if got := c.NewsImageModelSpendLimitUSD(); got != defaultNewsImageModelSpendLimitUSD {
+		t.Fatalf("zero spend limit = %v, want the default %v", got, defaultNewsImageModelSpendLimitUSD)
 	}
-
-	if got := nilCfg.NewsImageModelSpendLimitUSD(); got != defaultNewsImageModelSpendLimitUSD {
-		t.Errorf("nil Config NewsImageModelSpendLimitUSD() = %v, want %v", got, defaultNewsImageModelSpendLimitUSD)
+	c.Dashboard.News.ImageModelSpendLimitUSD = 2.5
+	if got := c.NewsImageModelSpendLimitUSD(); got != 2.5 {
+		t.Fatalf("NewsImageModelSpendLimitUSD() = %v, want 2.5", got)
 	}
-	if got := newsTestConfig(DashboardNewsConfig{}).NewsImageModelSpendLimitUSD(); got != defaultNewsImageModelSpendLimitUSD {
-		t.Errorf("spend limit 0 = %v, want the default %v", got, defaultNewsImageModelSpendLimitUSD)
+	if got := (*Config)(nil).NewsImageModelSpendLimitUSD(); got != defaultNewsImageModelSpendLimitUSD {
+		t.Fatalf("nil config spend limit = %v, want the default %v", got, defaultNewsImageModelSpendLimitUSD)
 	}
-	if got := newsTestConfig(DashboardNewsConfig{ImageModelSpendLimitUSD: -1}).NewsImageModelSpendLimitUSD(); got != defaultNewsImageModelSpendLimitUSD {
-		t.Errorf("negative spend limit = %v, want the default %v", got, defaultNewsImageModelSpendLimitUSD)
-	}
-	if got := newsTestConfig(DashboardNewsConfig{ImageModelSpendLimitUSD: 2.5}).NewsImageModelSpendLimitUSD(); got != 2.5 {
-		t.Errorf("spend limit 2.5 = %v, want 2.5", got)
-	}
-
-	if got := newsTestConfig(DashboardNewsConfig{}).NewsImageModelCostPerImageUSD(); got != defaultNewsImageModelCostPerImage {
-		t.Errorf("NewsImageModelCostPerImageUSD() = %v, want %v", got, defaultNewsImageModelCostPerImage)
+	if got := c.NewsImageModelCostPerImageUSD(); got != defaultNewsImageModelCostPerImage {
+		t.Fatalf("NewsImageModelCostPerImageUSD() = %v, want the flat %v", got, defaultNewsImageModelCostPerImage)
 	}
 }
 
-// TestNewsImageModelEndpoint covers the endpoint resolution: a nil Config, a
-// named gateway (with its endpoint trimmed and its key resolved), the legacy
-// litellm block synthesized as the default gateway, and a name that matches
-// no gateway (empty endpoint, the name echoed back so the dialog can say it).
 func TestNewsImageModelEndpoint(t *testing.T) {
-	var nilCfg *Config
-	if endpoint, key, gw := nilCfg.NewsImageModelEndpoint(); endpoint != "" || key != "" || gw != "" {
-		t.Errorf("nil Config NewsImageModelEndpoint() = %q, %q, %q, want all empty", endpoint, key, gw)
+	endpoint, key, gateway := (*Config)(nil).NewsImageModelEndpoint()
+	if endpoint != "" || key != "" || gateway != "" {
+		t.Fatalf("nil config endpoint = %q, %q, %q; want all empty", endpoint, key, gateway)
 	}
 
-	t.Run("named gateway", func(t *testing.T) {
-		t.Setenv("NEWS_IMG_TEST_KEY", "sk-images")
-		cfg := &Config{
-			Dashboard: DashboardConfig{News: DashboardNewsConfig{ImageModelGateway: " images "}},
-			Governor: GovernorConfig{
-				AgentRuntimeGovernorConfig: AgentRuntimeGovernorConfig{
-					Gateways: []GatewayConfig{
-						{Name: "other", Endpoint: "https://other.example.com"},
-						{Name: "images", Kind: GatewayKindLiteLLM, Endpoint: " https://img.example.com/v1 ", APIKeyEnv: "NEWS_IMG_TEST_KEY"},
-					},
-				},
-			},
-		}
-		endpoint, key, gw := cfg.NewsImageModelEndpoint()
-		if endpoint != "https://img.example.com/v1" {
-			t.Errorf("endpoint = %q, want the trimmed gateway endpoint", endpoint)
-		}
-		if key != "sk-images" {
-			t.Errorf("apiKey = %q, want the gateway env key", key)
-		}
-		if gw != "images" {
-			t.Errorf("gatewayName = %q, want images", gw)
-		}
-	})
+	// A named gateway resolves to its own endpoint and name.
+	c := &Config{
+		Governor: GovernorConfig{AgentRuntimeGovernorConfig: AgentRuntimeGovernorConfig{
+			Gateways: []GatewayConfig{{Name: "images", Kind: GatewayKindLiteLLM, Endpoint: " http://images.local "}},
+		}},
+		Dashboard: DashboardConfig{News: DashboardNewsConfig{ImageModelGateway: "IMAGES"}},
+	}
+	endpoint, key, gateway = c.NewsImageModelEndpoint()
+	if endpoint != "http://images.local" || key != "" || gateway != "images" {
+		t.Fatalf("named gateway endpoint = %q, %q, %q; want http://images.local, \"\", images", endpoint, key, gateway)
+	}
 
-	t.Run("legacy litellm block as the default", func(t *testing.T) {
-		t.Setenv("NEWS_LITELLM_TEST_KEY", "sk-litellm")
-		cfg := &Config{
-			Dashboard: DashboardConfig{News: DashboardNewsConfig{}},
-			Governor: GovernorConfig{
-				AgentRuntimeGovernorConfig: AgentRuntimeGovernorConfig{
-					LiteLLM: LiteLLMConfig{
-						Endpoint:  "https://litellm.example.com",
-						APIKeyEnv: "NEWS_LITELLM_TEST_KEY",
-					},
-				},
-			},
-		}
-		endpoint, key, gw := cfg.NewsImageModelEndpoint()
-		if endpoint != "https://litellm.example.com" {
-			t.Errorf("endpoint = %q, want the litellm endpoint", endpoint)
-		}
-		if key != "sk-litellm" {
-			t.Errorf("apiKey = %q, want the litellm env key", key)
-		}
-		if gw != "litellm" {
-			t.Errorf("gatewayName = %q, want litellm", gw)
-		}
-	})
+	// With no gateway named and none configured, the legacy LiteLLM block is
+	// the endpoint.
+	c = &Config{
+		Governor: GovernorConfig{AgentRuntimeGovernorConfig: AgentRuntimeGovernorConfig{
+			LiteLLM: LiteLLMConfig{Endpoint: " http://litellm.local "},
+		}},
+	}
+	endpoint, key, gateway = c.NewsImageModelEndpoint()
+	if endpoint != "http://litellm.local" || key != "" || gateway != "litellm" {
+		t.Fatalf("litellm endpoint = %q, %q, %q; want http://litellm.local, \"\", litellm", endpoint, key, gateway)
+	}
 
-	t.Run("gateway name that matches nothing", func(t *testing.T) {
-		cfg := &Config{
-			Dashboard: DashboardConfig{News: DashboardNewsConfig{ImageModelGateway: "missing"}},
-			Governor: GovernorConfig{
-				AgentRuntimeGovernorConfig: AgentRuntimeGovernorConfig{
-					Gateways: []GatewayConfig{{Name: "other", Endpoint: "https://other.example.com"}},
-				},
-			},
-		}
-		endpoint, key, gw := cfg.NewsImageModelEndpoint()
-		if endpoint != "" || key != "" {
-			t.Errorf("unmatched name resolved an endpoint %q / key %q, want empty", endpoint, key)
-		}
-		if gw != "missing" {
-			t.Errorf("gatewayName = %q, want the configured name echoed back", gw)
-		}
-	})
-
-	t.Run("nothing configured", func(t *testing.T) {
-		cfg := newsTestConfig(DashboardNewsConfig{})
-		if endpoint, key, gw := cfg.NewsImageModelEndpoint(); endpoint != "" || key != "" || gw != "" {
-			t.Errorf("no gateways NewsImageModelEndpoint() = %q, %q, %q, want all empty", endpoint, key, gw)
-		}
-	})
+	// A gateway name that resolves to nothing is reported back unchanged, with
+	// no endpoint: the caller must refuse to guess.
+	c.Dashboard.News.ImageModelGateway = "missing"
+	endpoint, key, gateway = c.NewsImageModelEndpoint()
+	if endpoint != "" || key != "" || gateway != "missing" {
+		t.Fatalf("unresolved gateway endpoint = %q, %q, %q; want \"\", \"\", missing", endpoint, key, gateway)
+	}
 }

@@ -1517,6 +1517,7 @@ Working opens its stages (`stagesView`, with the sentence from Go `ViewFlowStage
 
 - *Ready for a worker 4 · time not known yet*
 - *CI 32 · about 40 minutes each · usual is 19 minutes · oldest 2 hours ◎ slowest*
+- *CI 32 · about 40 minutes each · usual is 19 minutes · oldest 2 hours · 25 minutes waiting for a runner, 9 minutes running* (where Buzzsaw reports the split)
 - *Review 5 · about 12 minutes each · usual is 15 minutes · oldest at least 3 hours ■ one is old*
 
 One sentence stands above them:
@@ -1533,7 +1534,9 @@ Where the figures are from is in each hover and under *How we know*:
 - *Now: 32, the rows the hive can move, from the activity monitor.*
 - *Time there: 40 minutes, the median of 36 stays in the last 24 hours, from the hive's flow record.*
 - *A job in acme/console waits 12 minutes for a runner, the median of 840 jobs over 7 days, from Buzzsaw.*
+- *In acme/console a change spends 34 minutes in checks: 25 minutes waiting for a runner and 9 minutes running, the medians of 212 changes over 7 days, from Buzzsaw. The two need not sum to the whole.*
 - *A job's wait: median of 840 jobs in acme/console over 7 days, from Buzzsaw.*
+- *The split of checks: 25 minutes waiting for a runner and 9 minutes running, of 34 in checks, medians of 212 changes in acme/console over 7 days, from Buzzsaw. Waiting and running need not sum to the whole.* (the sentence's)
 - *It is change 3 of acme/docs, one of 14 items in Review, from the hive's flow record.*
 - *Oldest there: change 12 of acme/console, opened 2 days ago.*
 - *Oldest since opening: issue 9, open 4 days.*
@@ -1555,6 +1558,7 @@ producers and the hive stands behind the plan (its words below) or
 - *On target. Nothing needs you.*
 - *Review is the limit: 21 changes are in review, about 40 minutes each.* (without the time while it is not known)
 - *Checks are the limit: 32 changes wait for them, about 40 minutes each. A job in acme/console waits about 12 minutes for a runner.*
+- *Checks are the limit: 32 changes wait for them, about 40 minutes each. In acme/console a change spends about 34 minutes in checks, about 25 minutes of it waiting for a runner.* (where Buzzsaw reports the split)
 - *The base branch is failing its checks, so nothing can merge until that is fixed. Probably #123.* (the likely cause is left out where the hive does not know it, hivecommons/hive#28743)
 - *The hive has used up its requests to the forge. It goes on at 15:42Z.*
 - *The one rule is off, so what is in work is not counted.*
