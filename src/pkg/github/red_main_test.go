@@ -545,3 +545,48 @@ func TestBaseRedSuspect(t *testing.T) {
 		t.Fatalf("second ask made a call (asks %d -> %d) or answered differently: %+v", before, asks, again)
 	}
 }
+
+// A failed suspect lookup is not cached (hivecommons/hive#28743): one
+// transient 5xx or rate limit answers no suspect for that sweep only, so
+// the next sweep asks again and the cause is named as soon as it is read.
+func TestBaseRedSuspectRetriesFailedLookup(t *testing.T) {
+	var asks int
+	failing := true
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/acme/widget/commits/sha1/pulls", func(w http.ResponseWriter, r *http.Request) {
+		asks++
+		if failing {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{"number": 150, "state": "closed", "merged_at": "2026-12-01T09:00:00Z", "merge_commit_sha": "sha1", "html_url": "https://github.test/acme/widget/pull/150"},
+		})
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected %s %s", r.Method, r.URL.String())
+		w.WriteHeader(http.StatusNotFound)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	ctx := context.Background()
+
+	if s := c.baseRedSuspect(ctx, "acme/widget", "acme", "widget", "sha1"); s != nil {
+		t.Fatal("a failed lookup answers no suspect")
+	}
+	if asks != 1 {
+		t.Fatalf("asks = %d, want 1", asks)
+	}
+	failing = false
+	s := c.baseRedSuspect(ctx, "acme/widget", "acme", "widget", "sha1")
+	if s == nil || s.number != 150 || s.url != "https://github.test/acme/widget/pull/150" {
+		t.Fatalf("suspect = %+v, want #150 with its page once the lookup succeeds", s)
+	}
+	if asks != 2 {
+		t.Fatalf("asks = %d, want 2: a failed lookup must not be cached", asks)
+	}
+	if again := c.baseRedSuspect(ctx, "acme/widget", "acme", "widget", "sha1"); again != s || asks != 2 {
+		t.Fatalf("successful answer not cached (asks %d): %+v", asks, again)
+	}
+}

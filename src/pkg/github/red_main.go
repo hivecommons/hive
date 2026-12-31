@@ -66,8 +66,8 @@ type redMainState struct {
 	// by "owner/repo@sha" — the likely cause of a red base branch
 	// (hivecommons/hive#28743). A merge never changes which pull request
 	// carried a commit, so the answer is final; a nil entry marks a commit
-	// with no merged pull request or a lookup that failed, so a red base
-	// costs one call per commit for as long as it is red.
+	// with no merged pull request. A lookup that failed writes no entry, so
+	// the next sweep asks again until one succeeds.
 	suspects map[string]*redMainSuspect
 	// settled caches the settled check results of base commits whose runs
 	// have all completed, by "owner/repo@sha", for the base-red and red-main
@@ -363,7 +363,9 @@ type redMainSuspect struct {
 // run settled at a commit a stack merged through — the newest merged pull
 // request that carries the commit is named. nil when sha is empty, no merged
 // pull request carried the commit, or the lookup failed: the cause is left
-// out rather than guessed. The answer is cached per repository and commit.
+// out rather than guessed. The answer is cached per repository and commit; a
+// lookup that failed is transient (a 5xx, a rate limit) and is retried by
+// the next sweep instead of being cached as no cause.
 func (c *Client) baseRedSuspect(ctx context.Context, repo, owner, name, sha string) *redMainSuspect {
 	sha = strings.TrimSpace(sha)
 	if sha == "" {
@@ -379,26 +381,30 @@ func (c *Client) baseRedSuspect(ctx context.Context, repo, owner, name, sha stri
 	if ok {
 		return cached
 	}
+	prs, _, err := c.client.PullRequests.ListPullRequestsWithCommit(ctx, owner, name, sha, nil)
+	if err != nil {
+		// Not cached, so the next sweep asks again and the cause is named
+		// as soon as it is read.
+		return nil
+	}
 	var suspect *redMainSuspect
-	if prs, _, err := c.client.PullRequests.ListPullRequestsWithCommit(ctx, owner, name, sha, nil); err == nil {
-		exact, newest := -1, -1
-		for i, pr := range prs {
-			if pr == nil || pr.GetState() != "closed" || pr.GetMergedAt().IsZero() {
-				continue
-			}
-			if pr.GetMergeCommitSHA() == sha {
-				if exact < 0 || pr.GetNumber() < prs[exact].GetNumber() {
-					exact = i
-				}
-			} else if newest < 0 || pr.GetNumber() > prs[newest].GetNumber() {
-				newest = i
-			}
+	exact, newest := -1, -1
+	for i, pr := range prs {
+		if pr == nil || pr.GetState() != "closed" || pr.GetMergedAt().IsZero() {
+			continue
 		}
-		if exact >= 0 {
-			suspect = &redMainSuspect{number: prs[exact].GetNumber(), url: prs[exact].GetHTMLURL()}
-		} else if newest >= 0 {
-			suspect = &redMainSuspect{number: prs[newest].GetNumber(), url: prs[newest].GetHTMLURL()}
+		if pr.GetMergeCommitSHA() == sha {
+			if exact < 0 || pr.GetNumber() < prs[exact].GetNumber() {
+				exact = i
+			}
+		} else if newest < 0 || pr.GetNumber() > prs[newest].GetNumber() {
+			newest = i
 		}
+	}
+	if exact >= 0 {
+		suspect = &redMainSuspect{number: prs[exact].GetNumber(), url: prs[exact].GetHTMLURL()}
+	} else if newest >= 0 {
+		suspect = &redMainSuspect{number: prs[newest].GetNumber(), url: prs[newest].GetHTMLURL()}
 	}
 	c.redMainMu.Lock()
 	if len(c.redMain.suspects) > 1000 {
