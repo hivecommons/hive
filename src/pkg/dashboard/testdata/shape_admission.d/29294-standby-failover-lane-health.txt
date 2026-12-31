@@ -1,0 +1,12 @@
+fields +1
+methods +4
+root-files +1
+lane_health.go (#29294): the lane-health latch reads Server state
+(deps.Config, deps.RotationMgr, the published status) to fold the same
+provider-guard inputs the autoscale controller reads into
+StatusPayload.laneHealth rows and the standby dispatch lane set, like the
+neighbouring contribute_standby_dispatch.go helpers it feeds; the pure
+verdicts live in pkg/lanehealth, and the one root file follows the root's
+one-file-per-status-concern pattern (status_builder.go,
+contribute_standby_dispatch.go) rather than a subpackage move, because the
+rows are built inside the status pass that publishes them.

@@ -189,9 +189,8 @@ func TestStandbyFailoverGateStillAcceptsPausedLane(t *testing.T) {
 // wiring: two published statuses with the budget latch set latch the lane
 // degraded in the payload, and two published after it clears recover it.
 func TestUpdateStatusIfFreshLatchesDegradedLane(t *testing.T) {
-	prev := func() (string, time.Time, time.Time, int) { return "", time.Time{}, time.Time{}, 0 }
 	inferenceBudgetMu.RLock()
-	prev = inferenceBudgetFn
+	prev := inferenceBudgetFn
 	inferenceBudgetMu.RUnlock()
 	t.Cleanup(func() { SetInferenceBudgetProvider(prev) })
 
