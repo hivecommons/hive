@@ -73,7 +73,13 @@ env:
 jobs:
   report:
     name: measure the drift between v6 src/crux and hivecommons/crux
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',crux-drift-report,') || contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',all,')) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    # Routed through vars.HIVE_LIGHT_RUNNER_LABELS, the same shape as
+    # buzzsaw-pin-check.yml: a bash test suite, one checkout and one
+    # shallow clone plus a diff — no Go build, browser, container or
+    # pool-image tool — so it finishes well under the two minutes that
+    # make a job light and must not queue behind the heavy pool
+    # (test_runner_labels_portable.sh, #6083).
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',crux-drift-report,') || contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',all,')) && fromJSON(vars.HIVE_LIGHT_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     outputs:
       drift: ${{ steps.drift.outputs.drift }}
