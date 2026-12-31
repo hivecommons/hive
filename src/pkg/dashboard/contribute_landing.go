@@ -9398,7 +9398,7 @@ function ccTravel(e){
 var ccActivityCap=200;
 var ccActivityPollTimer=null;
 var ccSSEDelivered=false;
-function ccActivityKey(e){return (e.timestamp||'')+'|'+(e.username||'')+'|'+(e.action||'')+'|'+(e.task||'')+'|'+(e.relay_key||'');}
+function ccActivityKey(e){var k=(e.timestamp||'')+'|'+(e.username||'')+'|'+(e.action||'')+'|'+(e.task||'');return e.relay_key?k+'|'+e.relay_key:k;}
 function ccIngestActivity(e){
   if(!e||!e.action)return false;
   var k=ccActivityKey(e);
