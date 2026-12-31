@@ -2250,9 +2250,11 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		// WHO gets the next item (hivecommons/hive#26265). The order above
 		// decided which item is next; an item that is another contributor's
 		// turn is left for that contributor, before any forge read.
-		// An issue this contributor already holds (its own unexpired lease
-		// or claim: it passed this ready's hold filter, so the hold is its
-		// own) is its work in progress, not new work: it is not rotated.
+		// An issue this contributor already holds is its work in progress,
+		// not new work: it is not rotated. The hold filter has already
+		// withheld every lease and live task, this contributor's own
+		// included (#29086), so a candidate that passed it can only be
+		// held by the contributor's own ledger claim.
 		if !h.issueHeldByAnyone(cand.ref.Key(), time.Now()) {
 			if turn := h.rotationIssueVerdictFor(c, cand.repoFull, cand.ref, cand.issue,
 				h.server.rotationPriorityItem(turnPriority, cand.repoFull, cand.number, cand.labels, cand.issueRank.EndUser), time.Now()); turn.Withheld {
