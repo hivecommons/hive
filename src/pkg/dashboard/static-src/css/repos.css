@@ -21,9 +21,10 @@
     .repo-grid { --repo-cols: 4; --repo-gap: var(--sp-4); display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--repo-gap); }
     /* The cross-repo filtered view swaps the grid out; display:flex above would otherwise beat the hidden attribute. */
     .repo-grid[hidden], .swarm-panel[hidden] { display: none; }
-    @media (max-width: 1400px) { .repo-grid { --repo-cols: 3; } }
-    @media (max-width: 1000px) { .repo-grid { --repo-cols: 2; } }
-    @media (max-width: 640px) { .repo-grid { --repo-cols: 1; } }
+    @media (--bp-phone) { .repo-grid { --repo-cols: 1; } }
+    @media (--bp-tablet) { .repo-grid { --repo-cols: 2; } }
+    /* Leave enough room for pill titles before fitting a fourth card. */
+    @media (--bp-desktop) and (max-width: 1400px) { .repo-grid { --repo-cols: 3; } }
     .repo-card {
       background: var(--surface-2); border: var(--line-width) solid var(--line-subtle);
       border-radius: var(--r-lg); padding: var(--sp-5); overflow: hidden;

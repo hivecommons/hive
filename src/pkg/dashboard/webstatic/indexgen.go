@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"regexp"
 	"strings"
 )
 
 // static/index.html is a GENERATED artifact. Its sources live in
 // src/pkg/dashboard/static-src/ (one file per dashboard area, listed in
-// manifest.txt) and are concatenated by gen/concat.go after stripping CSS
-// authoring comments. The artifact stays in the tree so `//go:embed static`, the
+// manifest.txt) and are concatenated by gen/concat.go after preparing the CSS.
+// The artifact stays in the tree so `//go:embed static`, the
 // node test harnesses and every test that reads static/index.html keep
 // working unchanged — but edits belong in static-src/**, never in the
 // artifact; TestIndexHTMLIsGenerated fails when the two drift.
@@ -49,9 +50,8 @@ func ParseIndexManifest(data []byte) ([]string, error) {
 
 // ConcatIndex builds the index document from the source tree rooted at src:
 // the bytes of every file named in manifest.txt, in order, with no separators.
-// The only rewrite is stripping comments from *.css sources: their comments are
-// authoring notes (issue refs, rationale) that cost ~130 KB of the served
-// shell, which TestDashboardScriptRealIndexShellBudget caps at 1 MiB (#23619).
+// CSS parts expand named breakpoints and drop authoring comments to stay
+// within the served shell's 1 MiB budget (#23619).
 // Every other source is copied byte for byte.
 func ConcatIndex(src fs.FS) ([]byte, error) {
 	manifest, err := fs.ReadFile(src, IndexManifestName)
@@ -70,10 +70,50 @@ func ConcatIndex(src fs.FS) ([]byte, error) {
 		}
 		if path.Ext(name) == ".css" {
 			b = stripCSSComments(b)
+			b, err = expandBreakpoints(b)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
 		}
 		buf.Write(b)
 	}
 	return buf.Bytes(), nil
+}
+
+// Viewport bands (#21298 Q2) meet at the same edges, including at fractional
+// widths. Device overrides and touch detection belong to data-ff.
+const (
+	tabletStart  = "640px"
+	desktopStart = "1024px"
+)
+
+var (
+	mediaPreludeRE   = regexp.MustCompile(`(?i)@media\b[^{}"']*\{`)
+	breakpointTokens = strings.NewReplacer(
+		"(--bp-phone)", "(width < "+tabletStart+")",
+		"(--bp-tablet)", "("+tabletStart+" <= width < "+desktopStart+")",
+		"(--bp-desktop)", "(width >= "+desktopStart+")",
+	)
+)
+
+// CSS var() cannot supply a media condition. Resolve the tokens at generation
+// time so the browser can apply ordinary media queries before the boot script.
+func expandBreakpoints(css []byte) ([]byte, error) {
+	if !bytes.Contains(css, []byte("--bp-")) {
+		return css, nil
+	}
+	var unresolved string
+	css = mediaPreludeRE.ReplaceAllFunc(css, func(prelude []byte) []byte {
+		expanded := breakpointTokens.Replace(string(prelude))
+		if strings.Contains(expanded, "--bp-") {
+			unresolved = strings.TrimSpace(expanded)
+		}
+		return []byte(expanded)
+	})
+	if unresolved != "" {
+		return nil, fmt.Errorf("unknown breakpoint in %q", unresolved)
+	}
+	return css, nil
 }
 
 // stripCSSComments removes authoring comments from a CSS source.

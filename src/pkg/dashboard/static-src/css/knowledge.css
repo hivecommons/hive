@@ -162,7 +162,7 @@
     .kb-effective-reason { border-radius: var(--r-pill); padding: 0 var(--sp-2); font-size: var(--fs-xs); font-weight: 700; color: var(--yellow); border: var(--line-width) solid var(--yellow); }
     .kb-notice { margin-bottom: var(--sp-5); padding: var(--sp-4) var(--sp-5); background: var(--bg); border-radius: var(--r); font-size: var(--fs-sm); color: var(--muted); border-left: 3px solid var(--yellow); }
     .kb-setup-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-6); margin-top: var(--sp-6); }
-    @media (max-width: 640px) { .kb-setup-grid { grid-template-columns: 1fr; } }
+    @media (--bp-phone) { .kb-setup-grid { grid-template-columns: 1fr; } }
     .kb-setup-card { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: var(--sp-7); cursor: pointer; transition: all 0.2s; text-align: left; }
     .kb-setup-card:hover { border-color: var(--accent); box-shadow: 0 2px 12px rgba(88,166,255,0.12); }
     .kb-setup-card-icon { font-size: var(--fs-3xl); margin-bottom: 10px; }

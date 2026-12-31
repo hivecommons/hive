@@ -74,7 +74,7 @@
     .feedback-thumb button { position:absolute; top:-8px; right:-8px; border-radius:var(--r-pill); width:22px; height:22px; border:1px solid var(--border); background: var(--panel); color: var(--text); cursor:pointer; }
     .feedback-preview { white-space: pre-wrap; max-height: 240px; overflow:auto; background: var(--bg); border:1px solid var(--border); border-radius: var(--r); padding: var(--sp-4); color: var(--muted); font-family: var(--font-mono); font-size: var(--fs-sm); }
     .feedback-success { border:1px solid color-mix(in srgb, var(--green) 45%, var(--line)); background: color-mix(in srgb, var(--green) 12%, transparent); padding: var(--sp-5); border-radius: var(--r); margin-top: var(--sp-4); }
-    @media (max-width: 640px) {
+    @media (--bp-phone) {
       .feedback-modal { width:100vw; max-width:none; height:100vh; max-height:100vh; border-radius:var(--sp-0); }
       .feedback-grid-row { grid-template-columns:1fr; }
       .feedback-header, .feedback-body, .feedback-footer { padding-left:var(--sp-6); padding-right:var(--sp-6); }

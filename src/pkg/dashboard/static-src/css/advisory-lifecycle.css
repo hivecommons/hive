@@ -57,7 +57,7 @@
     .advisory-subsection-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: var(--r); padding: var(--dash-card-inner-padding, var(--sp-6)); }
     .dash-card-subtitle, .section-subtitle { color: var(--muted); font-size: var(--fs-xs); line-height: 1.35; font-weight: 500; letter-spacing: 0; text-transform: none; margin: var(--sp-1) 0 0; }
     .lc-fleet { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--dash-tile-gap, var(--sp-3)); margin: 0; min-width: min(100%, 26rem); }
-    @media (max-width: 640px) { .lc-fleet { grid-template-columns: 1fr; } }
+    @media (--bp-phone) { .lc-fleet { grid-template-columns: 1fr; } }
     .lc-fleet-stat { min-width: 0; background: var(--bg); border: 1px solid var(--border);
       border-radius: var(--r); padding: var(--sp-4) var(--sp-5); }
     .lc-fleet-stat .val { font-size: 1.3rem; font-weight: 700; }

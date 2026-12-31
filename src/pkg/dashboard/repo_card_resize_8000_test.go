@@ -54,8 +54,9 @@ func TestRepoGridSizesItemsNotTracks(t *testing.T) {
 		// The default basis is a quarter of the row: at most four cards
 		// across, so pill rows are readable instead of squashed six-wide.
 		"flex: 1 1 calc((100% - (var(--repo-cols) - 1) * var(--repo-gap)) / var(--repo-cols));",
-		"@media (max-width: 1400px) { .repo-grid { --repo-cols: 3; } }",
-		"@media (max-width: 640px) { .repo-grid { --repo-cols: 1; } }",
+		"@media (width < 640px) { .repo-grid { --repo-cols: 1; } }",
+		"@media (640px <= width < 1024px) { .repo-grid { --repo-cols: 2; } }",
+		"@media (width >= 1024px) and (max-width: 1400px) { .repo-grid { --repo-cols: 3; } }",
 		// A sized card keeps its width instead of sharing the row's slack.
 		".repo-card.repo-card-sized { flex-grow: 0; }",
 	} {

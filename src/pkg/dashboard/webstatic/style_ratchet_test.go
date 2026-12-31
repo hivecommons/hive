@@ -196,125 +196,86 @@ type styleRatchetSurface struct {
 	contents string
 }
 
-// rawMaxWidthMediaRE matches an @media prelude gated on max-width — a raw
-// breakpoint, the styling debt the form-factor system (RFC #22969 S-18)
-// replaces: <html data-ff="…"> classes keyed by js/form-factors.js instead
-// of per-sheet width cutoffs.
-var rawMaxWidthMediaRE = regexp.MustCompile(`(?s)@media[^{]*max-width[^{]*`)
+// The rules and the individual cutoffs are separate ratchets. One comma-joined
+// @media can have several max-width arms. Lower both baselines in the PR that
+// removes raw widths. Use --bp-phone, --bp-tablet and --bp-desktop for viewport
+// bands (#21298 Q2), or data-ff for device-specific styling (#22969 S-18).
+const rawMaxWidthMediaBaseline = 65
 
-// rawMaxWidthMediaBaseline is the count of raw max-width @media rules across
-// static-src/css/ after the dashboard shell moved its cutoffs to the agreed
-// breakpoints (#28376, ruling in #21298 Q2: phone below 640px, tablet below
-// 1024px, desktop above), which also merged the topbar's two identical
-// tablet-band rules into one. Earlier history: the form-factor wave (RFC
-// #22969 S-22) and the skins.css rules that merged alongside it (#23085).
-// A ratchet, not a target: the count may go DOWN freely — lower the constant
-// in the same PR that removes raw breakpoints — but never up. New per-device
-// styling belongs in css/form-factors.css keyed on data-ff.
-const rawMaxWidthMediaBaseline = 76
-
-// rawMaxWidthValueRE extracts each raw max-width cutoff literal from an
-// @media prelude, so the ratchet below can track WHICH widths are in play:
-// swapping one odd width for another keeps the rule count but not this set.
-var rawMaxWidthValueRE = regexp.MustCompile(`(?i)max-width:\s*([0-9.]+)\s*(px|rem|em)?`)
-
-// rawMaxWidthValuesAllowed is the set of raw max-width cutoffs allowed in
-// static-src/css @media preludes after the shell moved to the agreed
-// breakpoints (#28376): phone below 640px, tablet below 1024px, desktop
-// above (#21298 Q2). Values not on this list are new breakpoint debt and
-// fail the ratchet; the agreed cutoffs (640px, 1024px) and the documented
-// very-narrow-phone refinements in the shell sheets (360px, 480px, and the
-// coarse-pointer 820px phone-tier edge from js/form-factors.js) are the
-// widths new rules should use. A ratchet, not a target: a value may come
-// OFF this list freely — remove it in the same PR that retires it — but the
-// list may never gain an entry.
-var rawMaxWidthValuesAllowed = []string{
-	"360px", "480px", "500px", "600px", "620px", "640px", "720px", "760px", "768px",
-	"48rem", "800px", "820px", "899px", "900px", "1000px", "1024px", "1100px",
-	"1399px", "1400px", "1799px",
+// Each width has its own ceiling so even replacing one legacy cutoff with
+// another already in use cannot increase the latter's count. The first token
+// migration (#21298) retired 1000px and nine uses of 640px.
+var rawMaxWidthValuesAllowed = map[string]int{
+	"360px": 1, "480px": 9, "500px": 1, "600px": 7, "620px": 3, "640px": 12,
+	"720px": 5, "760px": 2, "768px": 5, "48rem": 1, "800px": 2, "820px": 13,
+	"899px": 2, "900px": 4, "1024px": 10, "1100px": 1, "1399px": 2, "1400px": 1, "1799px": 1,
 }
 
-// TestStyleRatchetRawBreakpoints fails when a new raw max-width breakpoint
-// appears outside the form-factor system. The count is per @media rule
-// (a comma-joined media list counts once), comments stripped so a
-// commented-out rule is not debt.
+var rawMaxWidthValueRE = regexp.MustCompile("(?i)\\bmax-width\\s*:\\s*([^)]*)")
+
+// Count the sources before token expansion. A declaration or a container
+// query can constrain a component without introducing a viewport breakpoint.
+func countRawBreakpoints(css []byte) (int, map[string]int) {
+	rules := 0
+	values := map[string]int{}
+	for _, prelude := range mediaPreludeRE.FindAll(stripCSSComments(css), -1) {
+		matches := rawMaxWidthValueRE.FindAllSubmatch(prelude, -1)
+		if len(matches) != 0 {
+			rules++
+		}
+		for _, match := range matches {
+			value := strings.ToLower(strings.TrimSpace(string(match[1])))
+			values[value]++
+		}
+	}
+	return rules, values
+}
+
 func TestStyleRatchetRawBreakpoints(t *testing.T) {
 	files, err := filepath.Glob("../static-src/css/*.css")
 	if err != nil {
 		t.Fatalf("globbing static-src/css: %v", err)
 	}
 	if len(files) == 0 {
-		t.Fatalf("no css sources found under static-src/css")
+		t.Fatal("no css sources found under static-src/css")
 	}
 	total := 0
+	seen := map[string]int{}
 	for _, path := range files {
-		css := cssCommentRE.ReplaceAllString(readStyleRatchetFile(t, path), "")
-		total += len(rawMaxWidthMediaRE.FindAllString(css, -1))
+		rules, values := countRawBreakpoints([]byte(readStyleRatchetFile(t, path)))
+		total += rules
+		for value, count := range values {
+			seen[value] += count
+		}
 	}
-	switch {
-	case total > rawMaxWidthMediaBaseline:
-		t.Errorf("static-src/css has %d raw @media max-width rules, above the baseline of %d.\n"+
-			"Breakpoint debt may only go down: key the new rule on <html data-ff=\"…\"> in css/form-factors.css (written by js/form-factors.js) instead of a width cutoff, or remove an existing raw breakpoint so the count stays at or below the baseline. "+
-			"When cleanup makes this count lower, lower rawMaxWidthMediaBaseline in pkg/dashboard/webstatic/style_ratchet_test.go to the new value in the same PR.",
-			total, rawMaxWidthMediaBaseline)
-	case total < rawMaxWidthMediaBaseline:
-		t.Logf("static-src/css has %d raw @media max-width rules, below the baseline of %d — lower rawMaxWidthMediaBaseline to %d so the ratchet keeps biting",
-			total, rawMaxWidthMediaBaseline, total)
+	const guidance = "Use @media (--bp-phone) below 640px, (--bp-tablet) from 640px to below 1024px, or (--bp-desktop) from 1024px. For device-specific rules use data-ff."
+	if total > rawMaxWidthMediaBaseline {
+		t.Errorf("static-src/css has %d raw max-width media rules, above the baseline of %d. %s", total, rawMaxWidthMediaBaseline, guidance)
+	} else if total < rawMaxWidthMediaBaseline {
+		t.Logf("lower rawMaxWidthMediaBaseline to %d in this PR", total)
+	}
+	for value, count := range seen {
+		if limit := rawMaxWidthValuesAllowed[value]; count > limit {
+			t.Errorf("static-src/css has %d raw max-width occurrences of %q, above the baseline of %d. %s", count, value, limit, guidance)
+		}
+	}
+	for value, limit := range rawMaxWidthValuesAllowed {
+		if seen[value] < limit {
+			t.Logf("lower rawMaxWidthValuesAllowed[%q] to %d in this PR, removing the entry at zero", value, seen[value])
+		}
 	}
 }
 
-// TestStyleRatchetRawBreakpointValues fails when a raw max-width cutoff
-// appears that is not on the allowed list. The rule-count ratchet above
-// cannot catch a new odd width replacing an old one; this one can. Like the
-// count ratchet it reads every static-src/css/*.css file with comments
-// stripped, and it collects the value of every max-width token in each raw
-// @media prelude (a comma-joined media list contributes one token per arm).
 func TestStyleRatchetRawBreakpointValues(t *testing.T) {
-	files, err := filepath.Glob("../static-src/css/*.css")
-	if err != nil {
-		t.Fatalf("globbing static-src/css: %v", err)
+	const css = "/* @media (max-width: 123px) {} */\n" +
+		"@media (--bp-phone) { .card { max-width: 640px; } }\n" +
+		"@container (max-width: 500px) { .card { display: block; } }\n" +
+		"@media (max-width: 640px), ((pointer: coarse) and (max-width: 820px)) { .a {} }\n" +
+		"@media (--bp-desktop) and (MAX-WIDTH : 640PX) { .b {} }"
+	rules, values := countRawBreakpoints([]byte(css))
+	if rules != 2 || len(values) != 2 || values["640px"] != 2 || values["820px"] != 1 {
+		t.Fatalf("want two rules and three raw cutoffs, got %d rules with %v", rules, values)
 	}
-	if len(files) == 0 {
-		t.Fatalf("no css sources found under static-src/css")
-	}
-	allowed := map[string]bool{}
-	for _, value := range rawMaxWidthValuesAllowed {
-		allowed[value] = true
-	}
-	seen := map[string]bool{}
-	for _, path := range files {
-		css := cssCommentRE.ReplaceAllString(readStyleRatchetFile(t, path), "")
-		for _, prelude := range rawMaxWidthMediaRE.FindAllString(css, -1) {
-			for _, match := range rawMaxWidthValueRE.FindAllStringSubmatch(prelude, -1) {
-				seen[match[1]+match[2]] = true
-			}
-		}
-	}
-	var unexpected []string
-	for value := range seen {
-		if !allowed[value] {
-			unexpected = append(unexpected, value)
-		}
-	}
-	sort.Strings(unexpected)
-	if len(unexpected) > 0 {
-		t.Errorf("static-src/css uses raw max-width value(s) %s, which are not on the allowed list.\n"+
-			"Breakpoint debt may only go down: use the agreed breakpoints (phone below 640px, tablet below 1024px, desktop above, #21298 Q2) or key the rule on <html data-ff=\"…\"> in css/form-factors.css (written by js/form-factors.js) instead of a width cutoff. "+
-			"Retiring a raw width for good? Remove it from rawMaxWidthValuesAllowed in pkg/dashboard/webstatic/style_ratchet_test.go in the same PR.",
-			strings.Join(unexpected, ", "))
-	}
-	var stale []string
-	for value := range allowed {
-		if !seen[value] {
-			stale = append(stale, value)
-		}
-	}
-	sort.Strings(stale)
-	if len(stale) > 0 {
-		t.Logf("allowed raw max-width value(s) %s are no longer used — remove them from rawMaxWidthValuesAllowed so the ratchet keeps biting",
-			strings.Join(stale, ", "))
-	}
-	t.Logf("static-src/css uses %d different raw max-width values (allowed list: %d)", len(seen), len(rawMaxWidthValuesAllowed))
 }
 
 func loadStyleRatchetSurfaces(t *testing.T) []styleRatchetSurface {

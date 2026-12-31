@@ -134,6 +134,32 @@ func TestConcatIndexErrors(t *testing.T) {
 	}
 }
 
+func TestConcatIndexExpandsBreakpoints(t *testing.T) {
+	fsys := fstest.MapFS{
+		IndexManifestName: {Data: []byte("css/a.css\njs/b.js\n")},
+		"css/a.css": {Data: []byte(`/* @media (--bp-typo) {} */
+@media (--bp-phone) { .card { content: "(--bp-phone)"; } }
+@media (--bp-tablet), (--bp-desktop) and (pointer: coarse) { .card { display: flex; } }
+`)},
+		"js/b.js": {Data: []byte(`const example = "@media (--bp-phone) {}";`)},
+	}
+	got, err := ConcatIndex(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `@media (width < 640px) { .card { content: "(--bp-phone)"; } }
+@media (640px <= width < 1024px), (width >= 1024px) and (pointer: coarse) { .card { display: flex; } }
+const example = "@media (--bp-phone) {}";`
+	if string(got) != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+
+	fsys["css/a.css"] = &fstest.MapFile{Data: []byte("@media (--bp-typo) {}")}
+	if _, err := ConcatIndex(fsys); err == nil || !strings.Contains(err.Error(), "css/a.css") || !strings.Contains(err.Error(), "--bp-typo") {
+		t.Fatalf("unknown breakpoint should identify the source and token, got %v", err)
+	}
+}
+
 func TestStripCSSComments(t *testing.T) {
 	for _, tc := range []struct{ name, in, want string }{
 		{"no comments", "a{b:c}", "a{b:c}"},

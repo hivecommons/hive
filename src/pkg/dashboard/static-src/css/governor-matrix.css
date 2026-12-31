@@ -3,7 +3,7 @@
        locally instead of squeezing identifiers into narrow vertical pills. */
     .gov-matrix-wrap { overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
     .mobile-table-hint { display: none; margin: 0 0 var(--sp-2); color: var(--muted); font-size: var(--fs-xs); line-height: 1.4; }
-    @media (max-width: 640px) {
+    @media (--bp-phone) {
       .mobile-table-hint { display: block; position: sticky; left: 0; max-width: 100%; }
     }
     .gov-matrix-templates-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-top: var(--sp-3); flex-wrap: wrap; }

@@ -1,0 +1,1 @@
+- The dashboard now uses shared phone, tablet and desktop breakpoints for repository cards and several phone layouts. At 640px the repository grid switches to two columns, and at 1024px it makes room for a third ([#21298](https://github.com/hivecommons/hive/issues/21298)).
