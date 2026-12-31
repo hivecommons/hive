@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/askpolicy"
 )
 
 // Whether the open work grows or shrinks (hivecommons/hive#28887).
@@ -23,6 +25,8 @@ func queueSample(h *flowHistory, keys []string, stages map[string]int, at time.T
 	h.NoteOpen(keys, at)
 	h.Sample(flowMovingSample{Open: &open, Stages: stages}, at)
 }
+
+func intOf(n int) *int { return &n }
 
 func sum(series []*int) (total, hours int) {
 	for _, v := range series {
@@ -50,7 +54,7 @@ func TestFlowQueueAddsUpAcrossARestart(t *testing.T) {
 	h = newFlowHistory(path)                                           // a restart
 	queueSample(h, queueKeys(30, 118), stages, at.Add(35*time.Minute)) // 20 out
 
-	q := flowQueue(h.MovingSince(at), 88, queueNow)
+	q := flowQueue(h.MovingSince(at), intOf(88), queueNow)
 	in, _ := sum(q.Arriving)
 	out, _ := sum(q.Leaving)
 	if in != 18 || out != 30 || 100+in-out != 88 {
@@ -63,7 +67,7 @@ func TestFlowQueueLeavesGapsAsGaps(t *testing.T) {
 	stages := map[string]int{simpleStageCI: 1}
 	queueSample(h, queueKeys(0, 10), stages, queueNow.Add(-5*time.Hour))
 	queueSample(h, queueKeys(0, 40), stages, queueNow.Add(-10*time.Minute)) // five silent hours
-	q := flowQueue(h.MovingSince(queueNow.Add(-24*time.Hour)), 40, queueNow)
+	q := flowQueue(h.MovingSince(queueNow.Add(-24*time.Hour)), intOf(40), queueNow)
 	if _, hours := sum(q.Arriving); hours != 0 {
 		t.Errorf("30 items are dated although nobody watched for five hours: %d hours", hours)
 	}
@@ -93,7 +97,7 @@ func TestFlowQueueKeepsAnEmptyStageCountAcrossARestart(t *testing.T) {
 	h := newFlowHistory(path)
 	queueSample(h, nil, map[string]int{}, queueNow.Add(-10*time.Minute))
 	h = newFlowHistory(path) // a restart
-	q := flowQueue(h.MovingSince(queueNow.Add(-time.Hour)), 0, queueNow)
+	q := flowQueue(h.MovingSince(queueNow.Add(-time.Hour)), intOf(0), queueNow)
 	last := q.Hours[len(q.Hours)-1]
 	if last.Counts == nil {
 		t.Fatalf("this hour = %+v, want one with nothing staged recorded", last)
@@ -108,7 +112,7 @@ func TestFlowQueueKeepsAnEmptyStageCountAcrossARestart(t *testing.T) {
 func TestFlowQueueChange(t *testing.T) {
 	open := 185
 	for ago, want := range map[time.Duration]bool{59 * time.Minute: false, 60 * time.Minute: true, 90 * time.Minute: true, 91 * time.Minute: false} {
-		q := flowQueue([]flowMovingSample{{At: queueNow.Add(-ago), Open: &open}}, 197, queueNow)
+		q := flowQueue([]flowMovingSample{{At: queueNow.Add(-ago), Open: &open}}, intOf(197), queueNow)
 		if (q.Change != nil) != want || want && *q.Change != 12 {
 			t.Errorf("a reading %s old: change = %v, want one: %v", ago, q.Change, want)
 		}
@@ -125,9 +129,44 @@ func TestFlowStageCounts(t *testing.T) {
 	if len(flowOpenKeys(items)) != 4 {
 		t.Error("the open set must hold every item the open count counts")
 	}
-	q := flowQueue([]flowMovingSample{{At: queueNow, Stages: got}}, 4, queueNow)
+	q := flowQueue([]flowMovingSample{{At: queueNow, Stages: got}}, intOf(4), queueNow)
 	last := q.Hours[len(q.Hours)-1]
 	if !last.At.Equal(queueNow.Truncate(time.Hour)) || len(last.Counts) != len(q.Stages) || last.Counts[4] != 2 {
 		t.Errorf("this hour = %+v for %v", last, q.Stages)
+	}
+}
+
+// A partial scan, or the board of before a restart, is not compared and not
+// kept as the reading a later one is compared with.
+func TestFlowQueueReadsOnlyACompleteBoard(t *testing.T) {
+	hourAgo := []flowMovingSample{{At: queueNow.Add(-time.Hour), Open: intOf(185)}}
+	if q := flowQueue(hourAgo, nil, queueNow); q.Change != nil {
+		t.Errorf("change = %d without a board", *q.Change)
+	}
+	resp := &StageTrackerResponse{OpenIssues: 122, OpenPRs: 75}
+	if got := flowBoardOpen(resp); got == nil || *got != 197 {
+		t.Errorf("open = %v, want 197", got)
+	}
+	resp.freshness.restoredAt = queueNow
+	if got := flowBoardOpen(resp); got != nil {
+		t.Errorf("open = %d from the board of before a restart", *got)
+	}
+
+	s, _, now := flowPanelServer(t)
+	status := minimalPayload()
+	partial := &StageTrackerResponse{OpenIssues: 5, OpenPRs: 25, OpenCountsStaleReason: "scan failed", Health: &askpolicy.Health{Moving: 5}}
+	s.stageTrackerFlow(partial, status, now)
+	if samples := s.flowHistory().MovingSince(now.Add(-time.Minute)); len(samples) != 1 || samples[0].Open != nil || samples[0].Stages != nil {
+		t.Errorf("samples = %+v, want one without an open count", samples)
+	}
+}
+
+// What came in is in the same clock hour as the stages of that reading.
+func TestFlowQueueChartsShareTheirHours(t *testing.T) {
+	at := queueNow.Truncate(time.Hour).Add(-10 * time.Minute) // the hour before, less than an hour ago
+	q := flowQueue([]flowMovingSample{{At: at, In: intOf(3), Out: intOf(1), Stages: map[string]int{simpleStageCI: 1}}}, nil, queueNow)
+	n := len(q.Hours) - 2
+	if q.Hours[n].Counts == nil || q.Arriving[n] == nil || *q.Arriving[n] != 3 || q.Arriving[n+1] != nil {
+		t.Errorf("arriving %v, hours %+v: want both in the hour before this one", q.Arriving, q.Hours[n:])
 	}
 }
