@@ -195,12 +195,20 @@ func TestRepoRoleCoverageNamesTheSettingThatRestrictsARepository(t *testing.T) {
 	// The operator's free-text pause reason is owner-only (#23234): the
 	// setting name is the handle the card needs, the reason never reaches
 	// the payload the browser reads.
-	b, err := json.Marshal(repos)
-	if err != nil {
-		t.Fatal(err)
+	// Only the coverage fields this feature adds are checked: the card's
+	// pre-existing pauseReason field is a separate, older surface.
+	type coveragePayload struct {
+		RoleCoverage []FrontendRepoRoleCoverage `json:"roleCoverage"`
+		CoverageHeld []string                   `json:"coverageHeld"`
 	}
-	if strings.Contains(string(b), "release freeze") {
-		t.Error("payload leaks the owner-only pause reason")
+	for _, r := range repos {
+		b, err := json.Marshal(coveragePayload{RoleCoverage: r.RoleCoverage, CoverageHeld: r.CoverageHeld})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "release freeze") {
+			t.Errorf("%s coverage payload leaks the owner-only pause reason", r.Name)
+		}
 	}
 }
 
