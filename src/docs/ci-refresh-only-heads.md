@@ -87,7 +87,7 @@ The detector reads the head commit and this workflow's runs on earlier heads
 with the job's `GITHUB_TOKEN`, so `docker.yml`'s `gate` job, `fossa.yml` and
 `mutation-advisory.yml` add `actions: read`. The script lives under
 `.github/scripts/`, not `src/scripts/`, so it is outside the
-`TRUSTED_SCRIPTS_TREE` pin in `.github/scripts/integration-governance.cjs`;
+`.github/scripts/trusted-scripts.pin` list enforced by `.github/scripts/integration-governance.cjs`;
 changes to it are covered by the `.github` tree that integration candidates
 already record. A change to the script is itself in the sensitive list, so a
 base refresh that brings one in always runs everything.
