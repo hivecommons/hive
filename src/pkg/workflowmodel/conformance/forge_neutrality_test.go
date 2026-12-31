@@ -19,31 +19,36 @@ import (
 	"github.com/hivecommons/hive/pkg/writeback"
 )
 
+// githubOnlyTokens are the shapes of text only a GitHub-shaped forge
+// produces: URLs, app and bot logins, check-run and run ids. A conformance
+// or scenario transcript names facts and verdicts, never any of these.
+var githubOnlyTokens = []string{
+	"http://",
+	"https://",
+	"github.com",
+	"[bot]",
+	"github-actions",
+	"/actions/runs/",
+	"check_run",
+	"check-run",
+	"run_id",
+}
+
+// assertNoGitHubOnlyTokens fails when text names a GitHub-only token.
+func assertNoGitHubOnlyTokens(t *testing.T, name, text string) {
+	t.Helper()
+	lower := strings.ToLower(text)
+	for _, tok := range githubOnlyTokens {
+		if strings.Contains(lower, tok) {
+			t.Errorf("%s contains GitHub-only token %q", name, tok)
+		}
+	}
+}
+
 // TestTranscriptsHaveNoGitHubOnlyFields pins the forge-neutrality rule of
 // hivecommons/hive#28679: conformance and scenario transcripts name facts and
 // verdicts only, with no check-run names or ids, app logins, run ids, or URLs.
 func TestTranscriptsHaveNoGitHubOnlyFields(t *testing.T) {
-	forbidden := []string{
-		"http://",
-		"https://",
-		"github.com",
-		"[bot]",
-		"github-actions",
-		"/actions/runs/",
-		"check_run",
-		"check-run",
-		"run_id",
-	}
-	checkText := func(name, text string) {
-		t.Helper()
-		lower := strings.ToLower(text)
-		for _, tok := range forbidden {
-			if strings.Contains(lower, tok) {
-				t.Errorf("%s contains GitHub-only token %q", name, tok)
-			}
-		}
-	}
-
 	for _, pattern := range []string{"testdata/*.golden", "testdata/scenarios/*.golden"} {
 		files, err := filepath.Glob(pattern)
 		if err != nil {
@@ -57,20 +62,20 @@ func TestTranscriptsHaveNoGitHubOnlyFields(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			checkText(f, string(b))
+			assertNoGitHubOnlyTokens(t, f, string(b))
 		}
 	}
 
 	sections := scenarioSections()
 	for key, m := range registered(t) {
-		checkText("transcript("+key+")", transcript(t, m))
+		assertNoGitHubOnlyTokens(t, "transcript("+key+")", transcript(t, m))
 		p, _, err := workflowmodel.Compile(m)
 		if err != nil {
 			t.Fatal(err)
 		}
 		lines := append([]string{"workflow " + p.Name + "@" + p.Version, "definition " + p.Hash, ""}, sections...)
 		lines = append(lines, dispatchSections(p)...)
-		checkText("scenario("+key+")", strings.Join(lines, "\n")+"\n")
+		assertNoGitHubOnlyTokens(t, "scenario("+key+")", strings.Join(lines, "\n")+"\n")
 	}
 }
 
