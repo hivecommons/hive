@@ -1318,9 +1318,10 @@ nothing.
 ### `stageTrackerSimpleWhyHtml` (`STAGE_TRACKER_SIMPLE_WHY_LINE_MAX`)
 
 - **Reaches** — the one line under the title: *Why you: …* on a row that asks you, the server's `why` without its lead-in, clipped at 160 characters, the full text in its tooltip; the Open-wait line of the row below, drawn whole, on an Open row that asks nobody; and, on any row whose review checked a maintainer's requested changes, a line with the count
-  (*2 of 2 requested changes done*), each point and its evidence on hover
-- **Words** — ≤ 160 characters
-- **Held by** — `TestStageTrackerSimpleRowSaysWhatItWants`
+  (*2 of 2 requested changes done*), each point and its evidence on hover; and, on a row that asks you and has a record from the adjudicator, that record as one plain line with nothing to press
+  (*The adjudicator has looked at this. Only a person can do the next step: …*), which the *Let hive decide* preview shows too
+- **Words** — ≤ 160 characters; the adjudicator's line is as long as its record
+- **Held by** — `TestStageTrackerSimpleRowSaysWhatItWants`; `TestAdjudicatorSaysOneLineOrNothing`
 
 ### `stageTrackerSimpleWords` + `STAGE_TRACKER_SIMPLE_COLUMNS` / `STAGE_TRACKER_SIMPLE_WORDS` (`tracker-row-simple.js`)
 
