@@ -1160,6 +1160,10 @@ dashboard:
     images_per_edition: 5          # real pictures from pull requests and issues one edition keeps (default 5; -1 turns real pictures off)
     image_max_mb: 2                # largest picture kept, in megabytes (default 2)
     images_total_mb: 256           # space all kept pictures of all editions may use, in megabytes (default 256)
+    image_model_enabled: false     # optional pictures made by an image model for public stories without a real picture (#28916); off by default because it sends story text to a model
+    image_model: "gpt-image-1"     # the image model called while image_model_enabled is true (default gpt-image-1)
+    image_model_gateway: ""        # gateway the image requests are routed to; empty uses the hive's default gateway or LiteLLM endpoint, and only hive.yaml sets it (never the dashboard)
+    image_model_spend_limit_usd: 0.50   # most one edition may spend on image-model pictures, in USD (default 0.50; one picture is estimated at $0.04, and the limit is $0.01 to $100)
   work_flow:
     windows_h: [24, 168, 720]      # windows Throughput's "Where the work went" chart offers, in hours (1 to 4320, at most 6); it opens on the first
     cache_ttl_s: 300               # how long a computed chart is served before it is computed again

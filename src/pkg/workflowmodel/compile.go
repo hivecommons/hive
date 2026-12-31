@@ -525,7 +525,7 @@ func (c *compiler) inferred() {
 }
 
 // gatesNotEnforced warns about every gate that asks for more than a single
-// release: nothing evaluates minApprovals yet, so merging follows the
+// approval: nothing evaluates minApprovals yet, so merging follows the
 // hive-wide settings and the gate's own count is ignored.
 func (c *compiler) gatesNotEnforced() {
 	for _, g := range c.m.Spec.Gates {

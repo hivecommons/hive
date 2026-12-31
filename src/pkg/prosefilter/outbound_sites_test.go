@@ -165,6 +165,7 @@ var outboundSites = map[string]outboundSite{
 	"hivectl.Register":                                   machine(reasonInternalAPI),
 	"hivectl.Reissue":                                    machine(reasonInternalAPI),
 	"hivectl.SetContributorLeaderboardOptOut":            machine(reasonInternalAPI),
+	"hivenews.GenerateOpenAIImage":                       machine(reasonModelPrompt),
 	"hub.(*HubServer).exchangeGitHubLogin":               machine(reasonAuth),
 	"hub.(*HubServer).handleAskTunnel":                   machine(reasonSpokeToHub),
 	"hub.(*HubServer).hubMCPWrite":                       machine(reasonSpokeToHub),

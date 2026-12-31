@@ -11,6 +11,28 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.515.0)
+
+### Added
+
+- Hive News now supports optional illustrations made by an image model (`dashboard.news.image_model_enabled`, off by default) for public-repository stories without a real picture: private repositories, customer records, and meetings are never sent, real pictures always take precedence, each edition enforces `dashboard.news.image_model_spend_limit_usd` with drawn-SVG fallback, and machine-made pictures are labeled next to the image and in alt text ([#28916](https://github.com/hivecommons/hive/issues/28916)).
+
+### Fixed
+
+- Name the one owner of the terminal key and hub secret in the registry (#29216)
+
+## 2026-12-31 (v6.514.0)
+
+### Added
+
+- The dashboard's repo cards now flag a managed repository no producer has visited within its expected rotation: producer-class roles' turn reports record each repository's last producer visit (the turn's focus repository and the issues and pull requests it opened), and a `🕘 producer overdue`/`🕘 producer unvisited` pill appears on a card whose repository has gone past its expected rotation (a producer cadence times the repositories that role covers, one extra rotation of grace) or was never visited while the hive's producers visit other repositories — the "covered on paper, no producer pass ever reached it" gap of [#28769](https://github.com/hivecommons/hive/issues/28769), visible on the Projects page instead of reported by no one.
+
+### Fixed
+
+- A check GitHub leaves "in progress" after its job finished no longer holds the hive's own pull request unseen: the hive re-runs that job once, the board names the stuck check instead of saying CI is running, and a person is asked only if that re-run fails or cannot be made ([#29015](https://github.com/hivecommons/hive/issues/29015)).
+- An issue whose own body still has unticked task-list boxes is no longer closed when its claiming PR merges, on either close path: close-on-merge withholds the close with one `<!-- hive:close-on-merge-unticked -->` note naming the merged PR, the issue-stage lane's merged-PR close skips such an issue too, and a later sweep closes the issue once the boxes are ticked ([#29126](https://github.com/hivecommons/hive/issues/29126)).
+- The Activity monitor's **blocked** filter lists the rows that say *blocked*. It used to match the raw GitHub label, so it also listed issues whose row showed Claimed, CI or On hold ([#29190](https://github.com/hivecommons/hive/issues/29190)).
+
 ## 2026-12-31 (v6.513.0)
 
 ### Added

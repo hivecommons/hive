@@ -298,6 +298,12 @@ global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { e
   assert.ok(out.includes('How we know</strong> Measured &lt;i&gt;'), 'a comparison shows its source, escaped');
   assert.ok(out.includes('Show 2 more stories'));
   assert.ok(out.includes('No news from: quiet.'));
+  // A machine-made picture says so next to the picture and in its alt text.
+  const genOut = hiveNewsStoryHTML(story('sg', { photo: { file: 'a'.repeat(32) + '.png', alt: 'Sunset', generated: true, model: 'gpt-image-1' } }), { fix: 'Fixes' });
+  assert.ok(genOut.includes('Picture made by a machine (gpt-image-1)'), 'credit shown next to machine-made picture');
+  assert.ok(genOut.includes('alt="Picture made by a machine (gpt-image-1): Sunset"'), 'alt text notes machine and model');
+  const realOut = hiveNewsStoryHTML(story('sr', { photo: { file: 'b'.repeat(32) + '.png', alt: 'Real screenshot' } }), { fix: 'Fixes' });
+  assert.ok(!realOut.includes('Picture made by a machine'), 'real picture has no machine credit');
   // The archive's folds are pinned by their data-keep keys, not their labels:
   // hiveNewsDate renders the month name through formatDashboardDateTime, which
   // this test stubs as a pass-through (5ced1222), so the label text is not the
@@ -459,19 +465,19 @@ func TestHiveNewsSettingsRoute(t *testing.T) {
 			t.Errorf("%s without the owner role = %d, want 403", method, code)
 		}
 	}
-	for _, bad := range []string{`{`, `{"publishAt":"25:00"}`, `{"windowH":0}`, `{"windowH":169}`, `{"enabled":false,"windowH":500}`} {
+	for _, bad := range []string{`{`, `{"publishAt":"25:00"}`, `{"windowH":0}`, `{"windowH":169}`, `{"enabled":false,"windowH":500}`, `{"imageModelSpendLimitUsd":0}`, `{"imageModelSpendLimitUsd":-1}`} {
 		if code, _ := callNews(t, s, http.MethodPut, hiveNewsConfigPath, bad, true); code != http.StatusBadRequest {
 			t.Errorf("PUT %s = %d, want 400", bad, code)
 		}
 	}
-	if !s.deps.Config.NewsEnabled() {
-		t.Fatal("a rejected save changed the live config")
+	if !s.deps.Config.NewsEnabled() || s.deps.Config.NewsImageModelEnabled() {
+		t.Fatal("a rejected save changed the live config or image model was not off by default")
 	}
 
 	// A save is marked, so a reload parked behind a governor cycle keeps it.
 	seq := config.DashboardSaveSeq()
 	code, raw := callNews(t, s, http.MethodPut, hiveNewsConfigPath,
-		`{"enabled":false,"publishAt":"08:30","windowH":168,"showThemes":false}`, true)
+		`{"enabled":false,"publishAt":"08:30","windowH":168,"showThemes":false,"imageModelEnabled":true,"imageModel":"dall-e-3","imageModelSpendLimitUsd":0.25}`, true)
 	if code != http.StatusOK {
 		t.Fatalf("PUT = %d: %s", code, raw)
 	}
@@ -481,6 +487,9 @@ func TestHiveNewsSettingsRoute(t *testing.T) {
 	cfg := s.deps.Config
 	if set := hiveNewsSettings(s); set.Enabled || set.PublishAt != 8*time.Hour+30*time.Minute || set.Window != 7*24*time.Hour {
 		t.Errorf("settings after the save = %+v", set)
+	}
+	if !cfg.NewsImageModelEnabled() || cfg.NewsImageModel() != "dall-e-3" || cfg.NewsImageModelSpendLimitUSD() != 0.25 {
+		t.Errorf("image model settings = enabled:%v model:%q limit:%v", cfg.NewsImageModelEnabled(), cfg.NewsImageModel(), cfg.NewsImageModelSpendLimitUSD())
 	}
 	if got := cfg.NewsShownSections(); got != (config.NewsSections{Highlights: true, Projects: true}) {
 		t.Errorf("sections = %+v", got)

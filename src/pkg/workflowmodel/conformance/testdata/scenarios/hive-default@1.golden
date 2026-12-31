@@ -1,0 +1,152 @@
+workflow hive-default@1
+definition 83be67c9655ffca21c77216fa1a44e4337914f9d82c444d6b776f1d8d38ae48a
+
+# finished agent pull request
+level L1 in force (hive L1)
+opener quality (ADVISORY)
+opens a pull request: no
+held for review: no
+merged by: a person
+stage labels on a person's pull request: needs-opt-in-label
+stage labels once a person opts in: below-min-level
+unsolicited issue filing: below-min-level
+
+# finished agent pull request
+level L2 in force (hive L2)
+opener quality (ADVISORY)
+opens a pull request: no
+held for review: no
+merged by: a person
+stage labels on a person's pull request: needs-opt-in-label
+stage labels once a person opts in: below-min-level
+unsolicited issue filing: below-min-level
+
+# finished agent pull request
+level L3 in force (hive L3)
+opener quality (ISSUES_AND_PRS)
+opens a pull request: yes
+held for review: yes
+merged by: a person
+stage labels on a person's pull request: needs-opt-in-label
+stage labels once a person opts in: below-min-level
+unsolicited issue filing: issue-file
+
+# finished agent pull request
+level L4 in force (hive L4)
+opener quality (ISSUES_AND_PRS)
+opens a pull request: yes
+held for review: yes
+merged by: a person
+stage labels on a person's pull request: needs-opt-in-label
+stage labels once a person opts in: below-min-level
+unsolicited issue filing: issue-file
+
+# finished agent pull request
+level L5 in force (hive L5)
+opener quality (ISSUES_AND_PRS)
+opens a pull request: yes
+held for review: yes
+merged by: a person
+stage labels on a person's pull request: needs-opt-in-label
+stage labels once a person opts in: opted-in
+unsolicited issue filing: issue-file
+
+# finished agent pull request
+level L6 in force (hive L6)
+opener quality (ISSUES_AND_PRS)
+opens a pull request: yes
+held for review: no
+merged by: the hive
+stage labels on a person's pull request: needs-opt-in-label
+stage labels once a person opts in: opted-in
+unsolicited issue filing: issue-file
+
+# L6 hive, repository held at L5
+level L5 in force (hive L6, repository held at L5)
+opener quality (ISSUES_AND_PRS)
+opens a pull request: yes
+held for review: yes
+merged by: a person
+stage labels on a person's pull request: needs-opt-in-label
+stage labels once a person opts in: opted-in
+unsolicited issue filing: issue-file
+
+# L5 hive, repository set to L6
+level L5 in force (hive L5, repository set to L6)
+opener quality (ISSUES_AND_PRS)
+opens a pull request: yes
+held for review: yes
+merged by: a person
+stage labels on a person's pull request: needs-opt-in-label
+stage labels once a person opts in: opted-in
+unsolicited issue filing: issue-file
+
+# any request at L1 and L2
+level L1 in force (hive L1)
+supervisor: opens a pull request no (ADVISORY)
+scanner: opens a pull request no (ADVISORY)
+quality: opens a pull request no (ADVISORY)
+sec-check: opens a pull request no (ADVISORY)
+ci-maintainer: opens a pull request no (ADVISORY)
+guide: opens a pull request no (ADVISORY)
+outreach: opens a pull request no (ADVISORY)
+redteam: opens a pull request no (ADVISORY)
+unsolicited issue filing: below-min-level
+
+level L2 in force (hive L2)
+supervisor: opens a pull request no (ADVISORY)
+scanner: opens a pull request no (ADVISORY)
+quality: opens a pull request no (ADVISORY)
+sec-check: opens a pull request no (ADVISORY)
+ci-maintainer: opens a pull request no (ADVISORY)
+guide: opens a pull request no (ADVISORY)
+outreach: opens a pull request no (ADVISORY)
+redteam: opens a pull request no (ADVISORY)
+unsolicited issue filing: below-min-level
+
+# pull request request at L4
+level L4 in force (hive L4)
+supervisor: opens a pull request no (ADVISORY)
+scanner: opens a pull request no (ISSUES_ONLY)
+quality: opens a pull request yes (ISSUES_AND_PRS)
+sec-check: opens a pull request yes (ISSUES_AND_PRS)
+ci-maintainer: opens a pull request yes (ISSUES_AND_PRS)
+guide: opens a pull request no (ISSUES_ONLY)
+outreach: opens a pull request no (ADVISORY)
+redteam: opens a pull request no (ADVISORY)
+
+# pull request request at L3
+level L3 in force (hive L3)
+supervisor: opens a pull request no (ADVISORY)
+scanner: opens a pull request no (ADVISORY)
+quality: opens a pull request yes (ISSUES_AND_PRS)
+sec-check: opens a pull request no (ADVISORY)
+ci-maintainer: opens a pull request no (ADVISORY)
+guide: opens a pull request no (ADVISORY)
+outreach: opens a pull request no (ADVISORY)
+redteam: opens a pull request no (ADVISORY)
+
+# pull request from the red-team agent
+L1: opens a pull request no (ADVISORY), held for review yes
+L2: opens a pull request no (ADVISORY), held for review yes
+L3: opens a pull request no (ADVISORY), held for review yes
+L4: opens a pull request no (ADVISORY), held for review yes
+L5: opens a pull request yes (ISSUES_AND_PRS), held for review yes
+L6: opens a pull request yes (ISSUES_AND_PRS), held for review yes
+
+# pull request from outreach into a repository it does not manage
+L1: opens a pull request no (ADVISORY), held for review yes
+L2: opens a pull request no (ADVISORY), held for review yes
+L3: opens a pull request no (ADVISORY), held for review yes
+L4: opens a pull request no (ADVISORY), held for review yes
+L5: opens a pull request yes (ISSUES_AND_PRS), held for review yes
+L6: opens a pull request yes (ISSUES_AND_PRS), held for review yes
+
+# the same agent into the repository it manages
+L1: opens a pull request no (ADVISORY), held for review no
+L2: opens a pull request no (ADVISORY), held for review no
+L3: opens a pull request no (ADVISORY), held for review yes
+L4: opens a pull request no (ADVISORY), held for review yes
+L5: opens a pull request yes (ISSUES_AND_PRS), held for review yes
+L6: opens a pull request yes (ISSUES_AND_PRS), held for review no
+

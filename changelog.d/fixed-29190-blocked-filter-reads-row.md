@@ -1,1 +1,0 @@
-- The Activity monitor's **blocked** filter lists the rows that say *blocked*. It used to match the raw GitHub label, so it also listed issues whose row showed Claimed, CI or On hold ([#29190](https://github.com/hivecommons/hive/issues/29190)).
