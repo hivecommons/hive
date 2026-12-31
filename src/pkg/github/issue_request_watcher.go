@@ -668,8 +668,9 @@ func (c *Client) handleOneIssueRequestFrom(ctx context.Context, path string, src
 
 	// Authorize with the same UID forge-resistance + agent-mode gate as the PR
 	// watcher. A nil authorizer fails closed. Denials quarantine (.denied) —
-	// retrying can never change policy.
-	fileUID := statUID(data, path)
+	// retrying can never change policy. The UID is the owner of the inode the
+	// bytes were read from (fi above), not a re-stat of the path.
+	fileUID := fileOwnerUID(fi)
 	authz := c.issueAuthz
 	if src.agent != "" {
 		// A staged spool file is owned by hive, so its UID proves nothing;
