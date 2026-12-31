@@ -1140,40 +1140,6 @@ func (c *Client) SetReviseRepos(repos []string) {
 	c.reviseRepos = cleaned
 }
 
-// SetPerspectives tells the relay which review perspectives this hive defines,
-// so a verdict claiming anything else is refused.
-//
-// The relay is where an agent-supplied verdict crosses into hive state, so it
-// must judge names against what this hive actually reviews with rather than a
-// compiled-in list — otherwise a hive that adds its own perspective would have
-// every verdict for it rejected as unknown, and a hive that removed one would
-// still accept verdicts nothing asked for.
-func (c *Client) SetPerspectives(set review.PerspectiveSet) {
-	if c == nil {
-		return
-	}
-	c.perspectives = set
-}
-
-// SetPerspectivesFor tells the relay which review perspectives each
-// repository's workflow defines, falling back to SetPerspectives when unset.
-func (c *Client) SetPerspectivesFor(fn func(repo string) review.PerspectiveSet) {
-	if c == nil {
-		return
-	}
-	c.perspectivesFor = fn
-}
-
-func (c *Client) perspectivesForRepo(repo string) review.PerspectiveSet {
-	if c != nil && c.perspectivesFor != nil {
-		return c.perspectivesFor(repo)
-	}
-	if c != nil {
-		return c.perspectives
-	}
-	return review.PerspectiveSet{}
-}
-
 // SetReviewerAgentFunc tells the relay which lanes are reviewers. A verdict
 // with no matching dispatch row is recorded only when the submitting agent
 // passes this check, so a non-reviewer lane cannot satisfy or veto the

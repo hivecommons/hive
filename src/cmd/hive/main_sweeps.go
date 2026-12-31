@@ -38,8 +38,6 @@ import (
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/tracing"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
-	"github.com/hivecommons/hive/pkg/workflowmodel/hivedefault"
-	wfstore "github.com/hivecommons/hive/pkg/workflowmodel/store"
 	"github.com/hivecommons/hive/pkg/worksource"
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -3136,98 +3134,6 @@ func applyHumanDecisionLabels(ctx context.Context, cfg *config.Config, ghClient 
 	}
 }
 
-// parseReviseCutoff reads Review.ReviseVerdictsBefore. A malformed value is
-// logged and ignored rather than defaulting to "now", because a cutoff that
-// silently becomes the current time would re-open every verdict in the
-// artifact at once — the opposite of the narrow, deliberate correction this
-// setting exists for.
-// reviewPerspectiveSet resolves the hive's configured review perspectives: the
-// set linked from review.perspectives_source when one has resolved, otherwise
-// the inline review.perspectives (ReviewConfig.EffectivePerspectives).
-//
-// A bad configuration falls back to the built-in set and says so, rather than
-// disabling review. Silently reviewing nothing would look identical to a healthy
-// hive with an empty queue; reviewing with the defaults while logging the error
-// keeps coverage up and makes the mistake findable.
-func reviewPerspectiveSet(cfg *config.Config, logger *slog.Logger) review.PerspectiveSet {
-	if cfg == nil {
-		return review.PerspectiveSet{}
-	}
-	set, err := review.NewPerspectiveSet(cfg.Review.EffectivePerspectives())
-	if err != nil {
-		if logger != nil {
-			logger.Warn("review.perspectives is invalid; reviewing with the built-in set until it is fixed",
-				"error", err)
-		}
-		set = review.PerspectiveSet{}
-	}
-	// plan_match (#8317) is a separate switch from the selection so turning
-	// it on never requires spelling out the whole set. Applied on the
-	// fallback path too: a typo elsewhere in the selection must not silently
-	// turn plan matching off.
-	if cfg.Review.PlanMatch.Enabled {
-		set = set.WithPlanMatch()
-	}
-	// final_review (#21582) is applied last, on the fallback path too: it is
-	// a merge gate, and a typo elsewhere must not quietly lift it.
-	if cfg.Review.FinalReview.Enabled {
-		set = set.WithFinalReview()
-	}
-	return set
-}
-
-// reviewPerspectiveSetForRepo resolves the review perspectives for each
-// repository from its bound workflow (#28661). Repositories on hive-default,
-// unbound repositories, and workflows with an empty perspective list use the
-// hive's own review.perspectives setting.
-func reviewPerspectiveSetForRepo(cfg *config.Config, logger *slog.Logger) func(repo string) review.PerspectiveSet {
-	base := reviewPerspectiveSet(cfg, logger)
-	if cfg == nil || !cfg.Workflow.Enabled {
-		return func(string) review.PerspectiveSet { return base }
-	}
-	st := wfstore.Open(wfstore.Root(cfg.Data.WorkflowsDir))
-	var warned sync.Map
-	return func(repo string) review.PerspectiveSet {
-		full := fullRepoName(repo, cfg.Project.Org)
-		b, ok := cfg.WorkflowBindingFor(full)
-		if !ok || wfstore.IsBuiltin(b.Name) {
-			return base
-		}
-		p, err := st.Profile(b.Name, b.Version)
-		if err != nil {
-			return base
-		}
-		return reviewPerspectiveSetForProfile(p, base, cfg, logger, &warned, full)
-	}
-}
-
-func reviewPerspectiveSetForProfile(p *workflowmodel.Profile, base review.PerspectiveSet, cfg *config.Config, logger *slog.Logger, warned *sync.Map, repo string) review.PerspectiveSet {
-	if p == nil || p.Name == hivedefault.Name {
-		return base
-	}
-	names, focus, ok := p.ReviewPerspectives()
-	if !ok {
-		return base
-	}
-	set, err := review.NewPerspectiveSet(names, focus)
-	if err != nil {
-		if warned != nil {
-			if _, dup := warned.LoadOrStore(p.Name+"@"+p.Version+"|"+repo, true); !dup && logger != nil {
-				logger.Warn("workflow review.perspectives is invalid; falling back to hive setting",
-					"repo", repo, "workflow", p.Name+"@"+p.Version, "error", err)
-			}
-		}
-		return base
-	}
-	if cfg != nil && cfg.Review.PlanMatch.Enabled {
-		set = set.WithPlanMatch()
-	}
-	if cfg != nil && cfg.Review.FinalReview.Enabled {
-		set = set.WithFinalReview()
-	}
-	return set
-}
-
 // planWaveFor renders the approved plan a PR's run trailers name, for the
 // plan_match perspective (#8317). The Hive-Plan ref is tried first, then the
 // Hive-Run key, since either may carry the epic ID or the source issue ref.
@@ -3245,6 +3151,11 @@ func planWaveFor(cfg *config.Config, stores map[string]*beads.Store, planRef, ru
 	return ""
 }
 
+// parseReviseCutoff reads Review.ReviseVerdictsBefore. A malformed value is
+// logged and ignored rather than defaulting to "now", because a cutoff that
+// silently becomes the current time would re-open every verdict in the
+// artifact at once — the opposite of the narrow, deliberate correction this
+// setting exists for.
 func parseReviseCutoff(raw string, logger *slog.Logger) time.Time {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {

@@ -18,39 +18,14 @@ import (
 
 	"github.com/hivecommons/hive/pkg/escalation"
 	"github.com/hivecommons/hive/pkg/outputschema"
+	"github.com/hivecommons/hive/pkg/perspectives"
 	"github.com/hivecommons/hive/pkg/review/reviewtext"
 	"github.com/hivecommons/hive/pkg/sentinel"
 )
 
-const (
-	PerspectiveCorrectness     Perspective = "correctness"
-	PerspectiveSecurity        Perspective = "security"
-	PerspectiveIntentAlignment Perspective = "intent-alignment"
-	PerspectiveStyle           Perspective = "style"
-	PerspectiveDocsCurrency    Perspective = "docs-currency"
-	// PerspectivePlanMatch scores a PR against the approved plan wave it
-	// claims to implement (hivecommons/hive#8317). Built in but NOT in
-	// DefaultPerspectives: it runs only when review.plan_match.enabled is set,
-	// because it needs the run trailers (#8310) and a plan to compare against,
-	// and a hive without either would pay a perspective for nothing.
-	PerspectivePlanMatch Perspective = "plan_match"
-	// PerspectiveFinalReview is the opt-in last pass before merge
-	// (review.final_review, hivecommons/hive#21582). Built in but NOT in
-	// DefaultPerspectives. The swarm holds it back until every other
-	// perspective has approved the head (holdFinalReview), and an aggregate
-	// is approve only once it has approved too (finalReviewSatisfied).
-	PerspectiveFinalReview Perspective = "final_review"
-)
-
-var DefaultPerspectives = []Perspective{
-	PerspectiveCorrectness,
-	PerspectiveSecurity,
-	PerspectiveIntentAlignment,
-	PerspectiveStyle,
-	PerspectiveDocsCurrency,
-}
-
-type Perspective string
+// The perspective vocabulary (Perspective, PerspectiveSet and their constants)
+// is aliased in perspective_set.go from pkg/perspectives, the leaf package the
+// workflow compiler also validates against (#28661).
 
 type Verdict string
 
@@ -667,13 +642,6 @@ func ValidateReportFor(raw []byte, set PerspectiveSet) (*PerspectiveReport, erro
 	}
 	normalizeReportedConfidence(&report)
 	return &report, nil
-}
-
-func (o AggregateOptions) perspectivesForRepo(repo string) PerspectiveSet {
-	if o.PerspectivesFor != nil {
-		return o.PerspectivesFor(repo)
-	}
-	return o.Perspectives
 }
 
 func AggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggregate {
@@ -1827,22 +1795,7 @@ func collectForPRs(dir string, opts AggregateOptions, prs []PullRequest) (Artifa
 		// recorded on this head, not the selected set alone: a perspective
 		// toggled off or changed after its report landed must not make the
 		// whole collect fail on a file the hive itself wrote.
-		reportSet := opts.Perspectives
-		var extraPersp []Perspective
-		var peek struct {
-			Repo    string `json:"repo"`
-			Number  int    `json:"number"`
-			HeadSHA string `json:"head_sha"`
-		}
-		if json.Unmarshal(raw, &peek) == nil && strings.TrimSpace(peek.Repo) != "" {
-			reportSet = opts.perspectivesForRepo(peek.Repo)
-			for _, a := range opts.Asked {
-				if sameAskedHead(a.Repo, a.Number, a.HeadSHA, peek.Repo, peek.Number, peek.HeadSHA) {
-					extraPersp = append(extraPersp, a.Perspective)
-				}
-			}
-		}
-		report, err := ValidateReportFor(raw, reportSet.acceptingExtra(extraPersp...))
+		report, err := ValidateReportFor(raw, reportSetFor(raw, opts))
 		if err != nil {
 			return Artifact{}, fmt.Errorf("%s: %w", name, err)
 		}
@@ -1977,18 +1930,6 @@ const VerdictRetention = 30 * 24 * time.Hour
 // non-approve decision that a partial re-review must not displace.
 func retainsOverIncomplete(v Verdict) bool {
 	return v == VerdictRequiresHuman || v == VerdictChangesRequested || v == VerdictReject
-}
-
-func recordedApproveCovered(prev Aggregate) bool {
-	if prev.Verdict != VerdictApprove || len(prev.Perspectives) == 0 || len(prev.Owed) == 0 {
-		return false
-	}
-	for _, p := range prev.Owed {
-		if prev.Perspectives[p] != VerdictApprove {
-			return false
-		}
-	}
-	return true
 }
 
 // CollectAndMerge refreshes the durable verdict artifact without losing
@@ -2527,12 +2468,10 @@ func finalReviewSatisfied(got map[Perspective]Verdict, set PerspectiveSet) bool 
 	return got[PerspectiveFinalReview] == VerdictApprove
 }
 
+// joinPerspectives renders a perspective list; the implementation lives in
+// pkg/perspectives (JoinPerspectives) beside the vocabulary it formats.
 func joinPerspectives(ps []Perspective) string {
-	parts := make([]string, 0, len(ps))
-	for _, p := range ps {
-		parts = append(parts, string(p))
-	}
-	return strings.Join(parts, ", ")
+	return perspectives.JoinPerspectives(ps)
 }
 
 func sortReasons(reasons []string) {

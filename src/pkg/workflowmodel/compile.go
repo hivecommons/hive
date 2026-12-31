@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/perspectives"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -271,7 +271,11 @@ func (c *compiler) review() {
 		}
 		out = append(out, ReviewPerspective{Name: name, Focus: rp.Focus})
 	}
-	if _, err := review.NewPerspectiveSet(names, focus); err != nil {
+	// The perspective rules live in pkg/perspectives (a leaf package) rather
+	// than pkg/review: review imports pkg/config, config imports
+	// pkg/stageengine and stageengine imports this package, so importing
+	// review from here would close an import cycle.
+	if _, err := perspectives.NewPerspectiveSet(names, focus); err != nil {
 		c.errorf(CodeBadReviewPerspective, "", "spec.review.perspectives: %v", err)
 		return
 	}

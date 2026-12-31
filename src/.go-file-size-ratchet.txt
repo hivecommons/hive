@@ -20,7 +20,7 @@
 8993 cmd/hive/main.go
 2162 cmd/hive/main_eval_cycle.go
 863 cmd/hive/main_helpers.go
-4591 cmd/hive/main_sweeps.go
+4559 cmd/hive/main_sweeps.go
 878 cmd/hive/meetingswire.go
 2381 cmd/hive/merge_eligibility.go
 949 cmd/hive/review_feedback_wire.go
@@ -165,7 +165,7 @@
 824 pkg/github/automerge/automerge_sweep_queued.go
 1519 pkg/github/automerge/automerge_sweep_trusted.go
 1681 pkg/github/automerge/automerge_train_pull_request.go
-7550 pkg/github/client.go
+7536 pkg/github/client.go
 1271 pkg/github/close_on_merge.go
 1729 pkg/github/commit_ci.go
 1336 pkg/github/dependency_bot_red_issues.go
@@ -261,8 +261,8 @@
 959 pkg/prnotice/store.go
 1117 pkg/retro/retro.go
 1135 pkg/review/delta.go
-3467 pkg/review/dispatch.go
-2559 pkg/review/review.go
+3389 pkg/review/dispatch.go
+2542 pkg/review/review.go
 834 pkg/reviewfeedback/reviewfeedback.go
 965 pkg/reviewrules/store.go
 2782 pkg/rotation/rotation.go
