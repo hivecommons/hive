@@ -22,9 +22,9 @@ name: Crux Drift Report
 # (coverage-hourly.yml):
 #
 #   report        checks out v6, runs src/scripts/check-crux-drift.sh
-#                 (which shallow-clones hivecommons/crux), inverts the
-#                 module-path rewrite src/scripts/crux-publish.sh defines,
-#                 and writes counts plus file lists as the job summary.
+#                 (which shallow-clones hivecommons/crux), applies the
+#                 module-path rewrite src/scripts/crux-publish.sh defines
+#                 forward to the v6 side, and writes counts plus file lists as the job summary.
 #                 ALWAYS SUCCEEDS on drift: it is ADVISORY ON PURPOSE,
 #                 respecting the ruling recorded in
 #                 crux-port-reminder.yml — the port lands in a different
@@ -77,8 +77,10 @@ jobs:
     # buzzsaw-pin-check.yml: a bash test suite, one checkout and one
     # shallow clone plus a diff — no Go build, browser, container or
     # pool-image tool — so it finishes well under the two minutes that
-    # make a job light and must not queue behind the heavy pool
-    # (test_runner_labels_portable.sh, #6083).
+    # make a job light and must not queue behind the heavy pool. The
+    # variable is documented in src/docs/ci-runner-labels.md ("Light jobs
+    # do not wait behind heavy ones"), and test_runner_labels_portable.sh
+    # fails if this job reads the heavy pool's HIVE_RUNNER_LABELS instead.
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',crux-drift-report,') || contains(format(',{0},', vars.HIVE_HOSTED_TO_POOL), ',all,')) && fromJSON(vars.HIVE_LIGHT_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     outputs:
