@@ -90,6 +90,9 @@ func TestFlowStagesFollowTheCard(t *testing.T) {
 			t.Errorf("%q: %+v, want %d in CI and when usual is known", query, got.Stages, ci)
 		}
 	}
+	if _, got := ask(http.MethodGet, "", "rita", ""); got.Usual.At.IsZero() || got.Usual.Open.Value != nil || got.Usual.Merged.Value != nil {
+		t.Errorf("usual without a history: %+v, want not known", got.Usual)
+	}
 	s.buzzsaw.mu.Lock()
 	s.buzzsaw.panel = json.RawMessage(`{"repo":"Acme/Console","since":"2026-12-24T00:00:00Z","until":"2026-12-31T00:00:00Z","change_ci":{"wall_minutes_p50":34,"n":212}}`)
 	s.buzzsaw.mu.Unlock()

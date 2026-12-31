@@ -117,9 +117,13 @@ type gtRepo struct {
 	HTMLURL       string `json:"html_url"`
 	DefaultBranch string `json:"default_branch"`
 	Description   string `json:"description"`
+	Archived      bool   `json:"archived"`
 	Owner         struct {
 		Login string `json:"login"`
 	} `json:"owner"`
+	Parent *struct {
+		FullName string `json:"full_name"`
+	} `json:"parent"`
 }
 
 // gtUser is the author shape returned inline on issues and pull requests.
@@ -210,6 +214,10 @@ func (f *giteaForge) GetRepo(ctx context.Context, repo string) (*Repo, error) {
 	if outName == "" {
 		outName = name
 	}
+	parent := ""
+	if r.Parent != nil {
+		parent = r.Parent.FullName
+	}
 	return &Repo{
 		FullName:      full,
 		Owner:         outOwner,
@@ -217,6 +225,8 @@ func (f *giteaForge) GetRepo(ctx context.Context, repo string) (*Repo, error) {
 		URL:           r.HTMLURL,
 		DefaultBranch: r.DefaultBranch,
 		Description:   r.Description,
+		Archived:      r.Archived,
+		Parent:        parent,
 	}, nil
 }
 

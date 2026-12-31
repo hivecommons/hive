@@ -624,16 +624,29 @@ func (h *ContributeWSHub) holdContributorForQuota(c *ContributorConnection, task
 }
 
 // contributorHoldReason names the hold that keeps c from being handed work in
-// repo at now: the quota hold (all repositories), or the push hold for that
-// repository. It is empty when neither stands. selectTask reports each hold
-// in its own way; this is for the paths that only need a yes or no, such as
-// standby dispatch.
+// repo at now: the quota hold (all repositories), the push hold for that
+// repository, or the archived-fork skip for it (cache only, like the selection
+// scan). It is empty when none stands. selectTask reports each hold in its own
+// way; this is for the paths that only need a yes or no, such as standby
+// dispatch.
 func (h *ContributeWSHub) contributorHoldReason(c *ContributorConnection, repo string, now time.Time) string {
 	if _, held := h.contributorQuotaHoldActive(identityOf(c), now); held {
 		return contributorQuotaHoldReason
 	}
 	if _, held := h.contributorRepoPushHoldActive(contributorFlapIdentity(c), repo, now); held {
 		return contributorRepoPushHoldReason
+	}
+	// hivecommons/hive#28935: a relay whose fork of this repository is
+	// archived would only be refused after the lease is recorded and the
+	// token minted, and that refusal aborts the whole standby dispatch
+	// instead of trying the next candidate. The cache-only read (a cold
+	// cache keeps the fork workflow, like the selection scan) skips the
+	// relay before any of that, so the dispatch falls through to the next
+	// one; the read at dispatch time stays as the fresh answer's safety net.
+	if c.profile != nil && c.profile.GitHubUsername != "" {
+		if _, skip := h.forkArchivedSkip(repo, c.profile.GitHubUsername, now); skip {
+			return notOfferedForkArchived
+		}
 	}
 	return ""
 }

@@ -366,7 +366,7 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 	if !c.prRetries.allows(path, nowFn()) {
 		return
 	}
-	data, _, err := readUntrustedFile(path, requestMaxBytes)
+	data, fi, err := readUntrustedFile(path, requestMaxBytes)
 	if err != nil {
 		if errors.Is(err, errDropBoxFileRejected) {
 			// A FIFO, symlink, or oversize drop can never become a valid
@@ -397,9 +397,10 @@ func (c *Client) handleOnePRRequest(ctx context.Context, path string, nowFn func
 	// AUTHORIZE before opening — the watcher must enforce the SAME policy as the
 	// direct `gh pr create` path: the request's agent must own the file (an agent
 	// can only speak for itself) AND be push-capable at the hive's ACMM level.
-	// The owning UID comes from the file's stat, which the requester cannot forge
-	// without actually running as that UID. A nil authorizer fails closed.
-	fileUID := statUID(data, path)
+	// The owning UID comes from the inode the bytes were read from (fi above),
+	// which the requester cannot forge without actually running as that UID. A
+	// nil authorizer fails closed.
+	fileUID := fileOwnerUID(fi)
 	if c.prAuthz == nil {
 		c.denyPRRequest(path, req, "no authorizer configured (fail closed)", nowFn)
 		return
@@ -1057,7 +1058,12 @@ func (c *Client) denyPRRequest(path string, req PRRequest, reason string, nowFn 
 // statUID returns the UID that owns the request file. On the (Linux) container
 // this is a real UID that a forging process cannot fake without running as it.
 // data is unused but kept in the signature so a future non-stat proof (e.g. an
-// embedded signed token) can slot in without touching call sites.
+// embedded signed token) can slot in without touching call sites. The in-repo
+// watchers do not use it: they take the owner from the FileInfo
+// readUntrustedFile returns, so a path swapped for a symlink after the read
+// cannot change whose request it is; this path stat remains for the exported
+// forge-relay helper (RequestFileOwnerUID), whose callers read through their
+// own sanctioned helpers.
 func statUID(_ []byte, path string) int {
 	fi, err := os.Stat(path)
 	if err != nil {

@@ -274,18 +274,6 @@ func (c *Engine) mergeTrainDuplicateSkip(plan *mergeTrainPlan, number int) strin
 	return reason
 }
 
-// mergeTrainDuplicateOf reads a recorded lane reason back: the winning PR
-// number when reason is the one-PR-per-issue hold, 0 otherwise. The 07x
-// label pass uses it to leave a held duplicate alone — no nudge, no
-// adoption (hivecommons/hive#15469).
-func mergeTrainDuplicateOf(reason string) int {
-	train, ok := prstage.ParseMergeTrain(reason)
-	if !ok || train.State != prstage.MergeTrainStateDuplicateOf {
-		return 0
-	}
-	return train.Front
-}
-
 // mergeTrainClaimConflict is a lane candidate held because another open PR
 // of the repository — one this lane does not evaluate, so the one-PR-per-
 // issue winner above could not see it — claims the same issue and nobody
