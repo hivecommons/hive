@@ -2487,6 +2487,18 @@ func isPrivateURL(ctx context.Context, rawURL string) bool {
 // (knowledge base, contributor roster, activity feed) is hive-private, so a
 // merely-authenticated GitHub user must not be able to read it. /api/v1/me is
 // exempt because it only ever returns the caller's own profile.
+//
+// Each case below spells the full route path so the dispatch registers the
+// route where it is handled (src/docs/api-reference.md cites this file for
+// every /api/v1 row; src/scripts/check-api-reference-citations.sh greps for
+// the path in a case, HandleFunc argument or assignment).
+//
+// apiV1QueueAutomergePath is the documented shape of the queue-automerge
+// endpoint: a live request carries concrete owner, repo and number segments
+// in place of the braces, matched by the prefix and suffix checks in the
+// default arm.
+const apiV1QueueAutomergePath = "/api/v1/prs/{owner}/{repo}/{number}/queue-automerge"
+
 func (s *Server) handleAPIv1(w http.ResponseWriter, r *http.Request) {
 	// Defense in depth: strip any client-supplied identity headers up front so no
 	// downstream handler can ever observe a client-forged identity on this route.
@@ -2529,21 +2541,20 @@ func (s *Server) handleAPIv1(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	subpath := strings.TrimPrefix(r.URL.Path, "/api/v1")
-	switch subpath {
-	case "/queue":
+	switch r.URL.Path {
+	case "/api/v1/queue":
 		// Paginated ready-work listing: supports ?limit=<int>&offset=<int>
 		// Authentication and allowlist already enforced by handleAPIv1.
 		s.handleAPIv1Queue(w, r)
-	case "/status":
+	case "/api/v1/status":
 		s.handleContributeStatus(w, r)
-	case "/activity":
+	case "/api/v1/activity":
 		s.handleContributeActivity(w, r)
-	case "/contributors":
+	case "/api/v1/contributors":
 		s.handleContributorsList(w, r)
-	case "/knowledge":
+	case "/api/v1/knowledge":
 		s.handleKnowledgeExport(w, r)
-	case "/me":
+	case "/api/v1/me":
 		profiles := listContributorProfiles()
 		for _, p := range profiles {
 			if strings.EqualFold(p.GitHubUsername, username) {
@@ -2567,13 +2578,13 @@ func (s *Server) handleAPIv1(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"error":"Not registered as a contributor. Run: just contribute-setup"}`))
 	default:
-		if !strings.HasPrefix(subpath, "/prs/") || !strings.HasSuffix(subpath, "/queue-automerge") {
+		if !strings.HasPrefix(r.URL.Path, "/api/v1/prs/") || !strings.HasSuffix(r.URL.Path, "/queue-automerge") {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"error":"Unknown endpoint","available":["/api/v1/status","/api/v1/queue","/api/v1/activity","/api/v1/contributors","/api/v1/knowledge","/api/v1/me","/api/v1/prs/{owner}/{repo}/{number}/queue-automerge"]}`))
+			_, _ = fmt.Fprintf(w, `{"error":"Unknown endpoint","available":["/api/v1/status","/api/v1/queue","/api/v1/activity","/api/v1/contributors","/api/v1/knowledge","/api/v1/me","%s"]}`, apiV1QueueAutomergePath)
 			return
 		}
-		parts := strings.Split(strings.TrimPrefix(subpath, "/prs/"), "/")
+		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/prs/"), "/")
 		if len(parts) != 4 || parts[3] != "queue-automerge" {
 			jsonError(w, "Unknown endpoint", http.StatusNotFound)
 			return
