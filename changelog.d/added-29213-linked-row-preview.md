@@ -1,1 +1,0 @@
-- Activity monitor: hovering a linked issue or pull request number in a row's waiting-for text shows that item's own row (title, stage, who is on it, age) in a small card, so you can see how far it is without leaving the row you are on. Keyboard focus and a tap open it too ([#29213](https://github.com/hivecommons/hive/issues/29213)).

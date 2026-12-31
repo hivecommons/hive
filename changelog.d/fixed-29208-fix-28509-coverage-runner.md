@@ -1,1 +1,0 @@
-- Run the coverage job on a runner with enough memory (#29208)

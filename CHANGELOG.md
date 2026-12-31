@@ -11,6 +11,25 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.516.0)
+
+### Added
+
+- Activity monitor: hovering a linked issue or pull request number in a row's waiting-for text shows that item's own row (title, stage, who is on it, age) in a small card, so you can see how far it is without leaving the row you are on. Keyboard focus and a tap open it too ([#29213](https://github.com/hivecommons/hive/issues/29213)).
+
+### Changed
+
+- Run the workflow scenarios at every ACMM level and for restricted agents (#29196)
+
+### Fixed
+
+- A contributor's older pull request that only mentions the dispatched issue in passing — a bare `#N` in a sentence about work that remains — is no longer credited as that issue's fix: it earns no `Fixes #N` edit, no sidebar link, no covering claim and no shipped verdict, so merging it leaves the issue open. An older pull request that says it is for the issue (a closing keyword, `Refs`/`Part of`, a title mention, an issue URL or the branch number) still counts, and a pull request opened during the task is unchanged ([#29204](https://github.com/hivecommons/hive/issues/29204)).
+- Run the coverage job on a runner with enough memory (#29208)
+
+### Security
+
+- The egress proxy's in-pod push sign-off check now bounds the zlib inflation of every object in a pushed pack, not only commits and deltas: an object whose stream inflates past its declared size, any object over 256 MiB, and a pack whose objects inflate past 2 GiB in total are refused with reason `push_signoff` (fail closed, like the 64 MiB body cap). Real pushes stay far under the budget; this stops a lane from turning one 64 MiB push body into minutes of hashing and discard work on the shared proxy (#29220).
+
 ## 2026-12-31 (v6.515.0)
 
 ### Added
