@@ -54,6 +54,20 @@ const (
 	// scan walks runs, jobs and logs per watched repo.
 	perRepoCoverageRefreshEnv     = "HIVE_PER_REPO_COVERAGE_REFRESH"
 	perRepoCoverageRefreshDefault = 6 * time.Hour
+	// perRepoCoverageScanBudgetEnv overrides perRepoCoverageScanBudgetDefault
+	// (Go duration): the overall deadline one scan carries. The scan runs
+	// inline on the collector's five-minute collect goroutine, and only
+	// per-request timeouts bound it otherwise — a worst-case repo (two
+	// workflows, two green runs each, twelve job-log fetches per run, every
+	// fetch a redirect plus a 30s capped download) could hold every other
+	// metric hostage for hours. When the budget ends, the walk stops where
+	// it is: in-flight requests fail soft and the repos past the break keep
+	// their last-good entries until the next scan, exactly as a walk cut
+	// short by shutdown does. A hive whose watched repos cannot all be
+	// walked inside the budget serves last-good figures for the tail; raise
+	// the budget (or lower the refresh cadence) to cover them.
+	perRepoCoverageScanBudgetEnv     = "HIVE_PER_REPO_COVERAGE_SCAN_BUDGET"
+	perRepoCoverageScanBudgetDefault = 10 * time.Minute
 	// perRepoCoverageStaleWindow is how old a measurement may be before the
 	// entry is marked "stale" — slow repos can go a week between green runs.
 	perRepoCoverageStaleWindow = 14 * 24 * time.Hour
@@ -109,6 +123,12 @@ func perRepoCoverageTarget() int {
 // perRepoCoverageRefreshInterval is how long one scan serves.
 func perRepoCoverageRefreshInterval() time.Duration {
 	return durationFromEnv(perRepoCoverageRefreshEnv, perRepoCoverageRefreshDefault)
+}
+
+// perRepoCoverageScanBudget is the overall deadline one scan carries, so the
+// inline walk can never stall the collect loop that hosts it.
+func perRepoCoverageScanBudget() time.Duration {
+	return durationFromEnv(perRepoCoverageScanBudgetEnv, perRepoCoverageScanBudgetDefault)
 }
 
 // watchedRepos returns the hive's watched repo names — project.repos plus the
@@ -172,6 +192,14 @@ func (mc *MetricsCollector) collectPerRepoCoverage(ctx context.Context, coverage
 		return out
 	}
 
+	// The scan runs inline on the Start ticker's collect goroutine, so it
+	// carries its own deadline: per-request timeouts alone bound the walk,
+	// and one slow repo could otherwise hold every other metric hostage for
+	// hours. A walk the budget cuts short leaves the repos past the break
+	// their last-good entries (perRepoMergeUnscanned below), like any
+	// interrupted walk.
+	scanCtx, cancel := context.WithTimeout(ctx, perRepoCoverageScanBudget())
+	defer cancel()
 	scan := make(map[string]any, len(watched))
 	for _, repo := range watched {
 		if repo == primaryName {
@@ -181,7 +209,7 @@ func (mc *MetricsCollector) collectPerRepoCoverage(ctx context.Context, coverage
 			scan[repo] = perRepoUnknownEntry("repo is not on GitHub")
 			continue
 		}
-		entry, ok := mc.measureRepoCoverage(ctx, repo)
+		entry, ok := mc.measureRepoCoverage(scanCtx, repo)
 		if !ok {
 			// An unreadable repo keeps its last-good figure; the
 			// lastMeasured date keeps the honesty about its age.
@@ -191,7 +219,7 @@ func (mc *MetricsCollector) collectPerRepoCoverage(ctx context.Context, coverage
 			}
 		}
 		scan[repo] = entry
-		if !mc.pauseBetweenRepos(ctx) {
+		if !mc.pauseBetweenRepos(scanCtx) {
 			break
 		}
 	}

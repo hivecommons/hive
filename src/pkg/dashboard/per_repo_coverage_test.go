@@ -441,6 +441,63 @@ func TestCollectPerRepoCoverageKeepsUnscannedReposOnInterruptedWalk(t *testing.T
 	}
 }
 
+// TestCollectPerRepoCoverageStopsAtScanBudget: the scan runs inline on the
+// collect goroutine, so it carries an overall deadline — a repo whose probes
+// never answer must not hold the walk (and the five-minute collect) hostage.
+// The walk stops when the budget ends: the repo mid-probe reports unknown,
+// and the repos after it keep their last-good entries without being probed.
+func TestCollectPerRepoCoverageStopsAtScanBudget(t *testing.T) {
+	t.Setenv(perRepoCoverageScanBudgetEnv, "500ms")
+	codecov := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/hivecommons/repos/forager":
+			_, _ = w.Write([]byte(`{"totals": {"coverage": 91.54}, "updatestamp": "2026-12-29T22:53:42Z"}`))
+		case "/hivecommons/repos/quorum":
+			// Hold the probe open until the scan budget ends it mid-request;
+			// the failed read is the fail-soft path, not an error.
+			<-r.Context().Done()
+			w.WriteHeader(http.StatusNotFound)
+		case "/hivecommons/repos/buzzsaw":
+			t.Error("buzzsaw was probed: the walk must stop at the spent budget before it")
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer codecov.Close()
+
+	mc := &MetricsCollector{
+		codecovBaseURL: codecov.URL,
+		metrics:        make(map[string]any),
+		logger:         covBLogger(),
+	}
+	mc.scopeMu.Lock()
+	mc.org = "hivecommons"
+	mc.repo = "hive"
+	mc.repos = []string{"forager", "quorum", "buzzsaw"}
+	mc.scopeMu.Unlock()
+	mc.perRepoCovMu.Lock()
+	mc.perRepoCov = map[string]any{
+		"buzzsaw": map[string]any{"coverage": 81.3, "status": "ok", "source": "https://ci/buzzsaw"},
+	}
+	mc.perRepoCovAt = time.Now().Add(-2 * perRepoCoverageRefreshInterval())
+	mc.perRepoCovMu.Unlock()
+
+	got := mc.collectPerRepoCoverage(context.Background(), 0, false)
+	forager, _ := got["forager"].(map[string]any)
+	if forager == nil || forager["coverage"] != 91.54 {
+		t.Fatalf("forager row = %v, want the codecov figure read before the budget ends", got["forager"])
+	}
+	quorum, _ := got["quorum"].(map[string]any)
+	if quorum == nil || quorum["status"] != "unknown" {
+		t.Fatalf("quorum row = %v, want the fail-soft unknown for the probe the budget cut short", got["quorum"])
+	}
+	buzzsaw, _ := got["buzzsaw"].(map[string]any)
+	if buzzsaw == nil || buzzsaw["coverage"] != 81.3 {
+		t.Fatalf("buzzsaw row = %v, want the last-good cached figure kept for the repo past the budget", got["buzzsaw"])
+	}
+}
+
 // TestCollectPerRepoCoverageKeepsLastGoodAcrossFailedRescan: a repo whose
 // re-scan cannot read anything (codecov 404, no GitHub client for CI logs)
 // keeps its last-good figure — the fail-soft promise the section's honesty
