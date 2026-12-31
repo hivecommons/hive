@@ -2929,7 +2929,17 @@ only where another merger acts on labels.
 with the train and changes no build, dependency or workflow file. The merge
 lanes and the merge relay apply the same rule; any other pull request waits
 until the train has landed or closed, and a relayed request keeps its place
-([#28780](https://github.com/hivecommons/hive/issues/28780)). The rule is
+([#28780](https://github.com/hivecommons/hive/issues/28780)). A lane asks the
+question of a pull request wherever it sits in its lane, not only of a front
+that reached the merge point: on a served base the ready members form one
+group whatever they touch and the open train's own members ride it, so the
+front is often one the train holds, and a ready pull request behind it that
+shared nothing with the train used to wait for the whole train for nothing
+([#28944](https://github.com/hivecommons/hive/issues/28944)). Two waits are
+by design and not faults: a head that skipped its refresh for a train pull
+request was not tested on this base and waits for the train to land or close,
+and a lane pass that meets the merge guard busy evaluates nothing on the pull
+request and asks again on its next pass. The rule is
 the hive's own and works on any forge. A merger outside the hive cannot be asked
 to wait: where Prow Tide merges on labels, its query must list
 `lands-with-merge-train` under `missingLabels`, or it merges members alone and

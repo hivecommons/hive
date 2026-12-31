@@ -28,22 +28,47 @@
         if (type === 'governor' && overrideTab === 'Access') overrideTab = 'Security';
         const rememberedTab = type === 'governor' && savedTab === 'Access' ? 'Security' : savedTab;
         const initialTab = (overrideTab && tabs.includes(overrideTab)) ? overrideTab : (rememberedTab && tabs.includes(rememberedTab) ? rememberedTab : tabs[0]);
-        document.getElementById('config-body').innerHTML = '<div style="text-align:center;padding:40px;color:var(--muted)">Loading…</div>';
+        // The settings from the last open are drawn at once, locked, while the
+        // hive is asked again (config-reads.js). A chat proposal edits the form
+        // before the first tab is drawn, so it waits for the real answer.
+        const known = window._chatConfigProposal ? null : configKnownGet(configDataURL(type, agentName));
+        const nameTitle = () => {
+          const dn = (_configState.data.general || {}).displayName;
+          if (dn && type !== 'governor') document.querySelector('.config-title').textContent = `${dn} Configuration`;
+        };
+        if (known) {
+          _configState.data = JSON.parse(known);
+          _configState.known = known;
+          _configState.checking = true;
+          if (typeof settingsNoteLoaded === 'function') settingsNoteLoaded(type, _configState.data);
+          nameTitle();
+          switchConfigTab(initialTab);
+        } else {
+          document.getElementById('config-body').innerHTML = '<div style="text-align:center;padding:40px;color:var(--muted)">Loading…</div>';
+          if (type === 'governor') configWarmTab(initialTab);
+        }
         loadConfigData(type, agentName).then((current) => {
           // A superseded or cancelled load must not paint this dialog.
           if (!_configModalOpen || !current) return;
+          _configState.checking = false;
+          configMarkChecking(document.getElementById('config-body'));
           // Nothing loaded: say so, and never render a tab from the empty
           // placeholder (#7405).
           if (_configState.loadError) { renderConfigLoadError(); return; }
-          const dn = (_configState.data.general || {}).displayName;
-          if (dn && type !== 'governor') {
-            document.querySelector('.config-title').textContent = `${dn} Configuration`;
-          }
+          nameTitle();
           try {
             // A chat config proposal (#19978) fills its value in before the
             // first tab renders, so the form shows it.
             if (type === 'agent' && typeof applyChatConfigProposal === 'function') applyChatConfigProposal();
-            switchConfigTab(initialTab);
+            if (!known) switchConfigTab(initialTab);
+            else if (!_configState.unchanged) {
+              // Something else changed the settings meanwhile: draw the tab
+              // being read again, at the same place.
+              const body = document.getElementById('config-body');
+              const top = body.scrollTop;
+              renderConfigTab(_configState.tab);
+              body.scrollTop = top;
+            }
             if (type === 'governor' && _configState.initialSetting) {
               if (!settingsSearchOpenKey(_configState.initialSetting)) settingsSearchPrefill(_configState.initialSetting);
             } else if (type === 'governor' && _configState.initialSearch) settingsSearchPrefill(_configState.initialSearch);
@@ -65,6 +90,7 @@
       _configLoadSeq++;
       if (_configLoadAbort) { _configLoadAbort.abort(); _configLoadAbort = null; }
       _configState = { type: null, agent: null, tab: null, data: {}, dirty: {}, promptTemplateDirty: false, promptTemplateValue: '' };
+      configMarkChecking(null);
       const chatProposalBanner = document.getElementById('config-chat-proposal-banner');
       if (chatProposalBanner) chatProposalBanner.remove();
       setupSettingsSearchControls(null);
@@ -237,6 +263,7 @@
       }
 
       if (!_acmmPacks) {
+        document.getElementById('acmm-packs-list').innerHTML = '<div class="text-muted">Loading levels…</div>';
         try {
           const res = await fetch('/api/packs');
           _acmmPacks = await res.json();
@@ -694,12 +721,19 @@
       let timedOut = false;
       const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, CONFIG_LOAD_TIMEOUT_MS);
       try {
-        const url = type === 'governor' ? '/api/config/governor' : `/api/config/agent/${agentName}`;
-        const res = await fetch(url, { signal: ctl.signal });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
+        const url = configDataURL(type, agentName);
+        // The read the pointer started (config-reads.js) is this open's read.
+        let data = await configWarmAnswer(url, ctl.signal);
+        if (!data) {
+          const res = await fetch(url, { signal: ctl.signal });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          data = await res.json();
+        }
         if (seq !== _configLoadSeq) return false;
-        _configState.data = data;
+        // Same settings as the ones already drawn: leave them alone.
+        _configState.unchanged = !!_configState.known && _configState.known === JSON.stringify(data);
+        if (!_configState.unchanged) _configState.data = data;
+        configKnownKeep(url, data);
         // What the server holds, kept to compare a save against, and whether
         // the hive can store a change right now (hivecommons/hive#27678).
         if (typeof settingsNoteLoaded === 'function') settingsNoteLoaded(type, data);
