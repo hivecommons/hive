@@ -11,6 +11,16 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.517.0)
+
+### Added
+
+- The Flow panel's advice can be applied with one click on the button beside the sentence, every applied change is recorded in Details with who asked, what moved, from, to and why, and each entry can be undone unless somebody changed a value since (hivecommons/hive#28692).
+
+### Fixed
+
+- A pull request in "PR in progress" no longer offers "Approve and merge" or "Let hive decide", on its own row or its issue's, and shows no "Why you" or adjudicator note there. Any reviewer's change request on the current commit goes first, also one with only low findings, or beside a question marked high risk or escalated (`self_authored_decision_policy: escalate`). Red CI goes first too: where the base branch requires no check by name, every red check counts, so a workflow-file question no longer parks such a pull request. It goes to its fixing stage, where the takeover runs by itself, also over a security notice that does not block the merge. The question comes back once a new commit has passed review, and the merge stays held until then. An issue whose only park is a worker's "could not finish" note reads "stuck" instead of asking (#29211).
+
 ## 2026-12-31 (v6.516.1)
 
 ### Changed
