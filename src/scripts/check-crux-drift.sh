@@ -322,7 +322,18 @@ list_section() {
       echo "… and $(( total - cap )) more (full list in this run's log)"
       break
     fi
-    printf '%s\n' "$entry"
+    # Entries are file names from the cloned crux tree — untrusted
+    # content, the same trust boundary the module-path charset guard
+    # holds. A bare name could abuse two downstream parsers: one starting
+    # with '::' is a workflow command when this output reaches a run log
+    # (crux-drift-report.yml echoes stdout back, so '::error::' or
+    # '::stop-commands::' would be honoured by the runner), and a name
+    # that is itself a run of backticks closes the ``` fence around the
+    # list in the job summary and the tracking-issue comment, letting the
+    # remaining lines render as Markdown. The '- ' bullet defeats both:
+    # the line starts with '-', so it is neither a workflow command nor a
+    # closing fence, and the name stays readable and greppable.
+    printf '%s\n' "- $entry"
   done
   echo '```'
 }

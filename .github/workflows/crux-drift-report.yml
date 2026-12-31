@@ -32,12 +32,12 @@ name: Crux Drift Report
 #                 satisfy a block, and a red check would just sit on every
 #                 crux PR until a human dismissed it. Only the hermetic
 #                 test suite for the checker itself can fail a PR.
-#   file-report   the scheduled lane only: posts the bounded report as a
-#                 comment on ONE standing tracking issue (stable title and
-#                 label below), so the first run doubles as the record of
-#                 which diverged files are deliberate and which are missed
-#                 ports, and later runs prompt the port instead of
-#                 remembering it.
+#   file-report   the scheduled and dispatch lanes only: posts the bounded
+#                 report as a comment on ONE standing tracking issue
+#                 (stable title and label below), so the first run doubles
+#                 as the record of which diverged files are deliberate and
+#                 which are missed ports, and later runs prompt the port
+#                 instead of remembering it.
 #
 # No repository secrets: only the workflow's own GITHUB_TOKEN, and only the
 # file-report job holds issues: write. The pull_request lane is read-only.
@@ -111,6 +111,11 @@ jobs:
           set -euo pipefail
           report_file="$RUNNER_TEMP/crux-drift.md"
           output="$(bash src/scripts/check-crux-drift.sh --report-file "$report_file")"
+          # Safe to echo raw: every file name the report lists comes from
+          # the cloned crux tree (untrusted), and the checker bullet-
+          # prefixes each one, so no listed line can start with '::' and
+          # be honoured as a workflow command (see list_section in
+          # check-crux-drift.sh).
           printf '%s\n' "$output"
           line="$(grep '^drift-total: ' <<< "$output" || true)"
           total="${line#drift-total: }"

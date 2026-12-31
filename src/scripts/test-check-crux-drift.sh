@@ -11,7 +11,9 @@
 #            scaffolding exclusions are all invisible to the count.
 #   drift    a crux-side behaviour refinement in a shared file, a shared
 #            test file edit, crux-only files (the reverse direction) and a
-#            v6-only file are each counted and named, never fatal (exit 0).
+#            v6-only file are each counted and named, never fatal (exit 0);
+#            hostile file names (a '::'-prefixed workflow-command shape and
+#            a bare-backtick fence closer) are listed inertly, bulleted.
 #   bound    --max-list caps the report file's lists while stdout keeps
 #            every entry.
 #   broken   operational failures fail loudly — a hive tree without
@@ -171,6 +173,14 @@ func ReapScan() {}
 EOF
 mkdir -p "${CRUX_DRIFTED}/notes"
 echo "design note" > "${CRUX_DRIFTED}/notes/design.md"
+# Hostile file names: the report lists crux-side names, and a name can try
+# two forgeries downstream — a workflow command ('::error::' /
+# '::stop-commands::', honoured by the runner when crux-drift-report.yml
+# echoes the report back into the run log) and a code-fence closer (a bare
+# run of backticks ends the list's ``` fence in the job summary and the
+# tracking-issue comment). Both must come out bulleted and inert.
+echo "command forgery" > "${CRUX_DRIFTED}/::error::forged"
+echo "fence breaker" > "${CRUX_DRIFTED}/"'```'
 # Drop the v6-only file from the crux side (it was ported above; removing it
 # again leaves it v6-only).
 rm "${CRUX_DRIFTED}/agent/antigravity_perm_guard_test.go"
@@ -182,9 +192,9 @@ output="$(bash "${CHECKER}" --hive "${HIVE}" --crux "${CRUX_DRIFTED}" \
   --report-file "${report_file}" --max-list 1)"
 # Exit 0 with drift present: the report is advisory on purpose.
 grep -qF "diverged beyond the rewrite: 2 (1 non-test Go, 1 test Go, 0 other)" <<< "${output}"
-grep -qF "only in hivecommons/crux (v6 \`src/crux\` lacks them): 3 (2 Go, 1 non-Go)" <<< "${output}"
+grep -qF "only in hivecommons/crux (v6 \`src/crux\` lacks them): 5 (2 Go, 3 non-Go)" <<< "${output}"
 grep -qF "only in v6 \`src/crux\` (hivecommons/crux lacks them): 1" <<< "${output}"
-grep -qF "drift-total: 6 " <<< "${output}"
+grep -qF "drift-total: 8 " <<< "${output}"
 # Every drifted file is named on stdout (the run log's record).
 grep -qF "agent/agent2.go" <<< "${output}"
 grep -qF "runtime_test.go" <<< "${output}"
@@ -192,10 +202,18 @@ grep -qF "agent/loop_heartbeats.go" <<< "${output}"
 grep -qF "agent/reap_scan.go" <<< "${output}"
 grep -qF "notes/design.md" <<< "${output}"
 grep -qF "agent/antigravity_perm_guard_test.go" <<< "${output}"
-# The scaffolding never appears.
-if grep -qE '^(README\.md|runbooks/ops\.md|\.github/|\.goreleaser\.yaml|\.hive-sync)$' <<< "${output}"; then
+# The hostile names are listed inertly: bulleted, never bare.
+grep -qF -- '- ::error::forged' <<< "${output}"
+grep -qF -- '- ```' <<< "${output}"
+if grep -qE '^::' <<< "${output}"; then
+  echo "a crux file name reached the log as a bare workflow command:" >&2
+  grep -nE '^::' <<< "${output}" >&2
+  exit 1
+fi
+# The scaffolding never appears (entries are bulleted, so match the bullet).
+if grep -qE '^- (README\.md|runbooks/|\.github/|\.goreleaser\.yaml|\.hive-sync)' <<< "${output}"; then
   echo "KEEP scaffolding counted as drift unexpectedly:" >&2
-  grep -nE '^(README\.md|runbooks/ops\.md|\.github/|\.goreleaser\.yaml|\.hive-sync)$' <<< "${output}" >&2
+  grep -nE '^- (README\.md|runbooks/|\.github/|\.goreleaser\.yaml|\.hive-sync)' <<< "${output}" >&2
   exit 1
 fi
 # The bounded report file caps its lists and says so.
