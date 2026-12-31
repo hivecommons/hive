@@ -95,7 +95,7 @@ func (c *Client) tryUnparkPullRequest(ctx context.Context, displayRepo, owner, r
 	// the newest command is, and before the merger-trust gate below — a
 	// person with write access is the same bar the dashboard's hold toggle
 	// sets.
-	if acted, err := c.answerPendingHold(ctx, displayRepo, owner, repo, issue, comments, answered, cutoff, false, result); acted || err != nil {
+	if acted, err := c.answerPendingHold(ctx, displayRepo, owner, repo, issue, comments, answered, cutoff, false, false, result); acted || err != nil {
 		return acted, err
 	}
 	candidate, command, err := c.eligibleUnparkCommand(ctx, owner, repo, comments, answered, cutoff, false, nil, false)
