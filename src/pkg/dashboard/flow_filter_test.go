@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -121,6 +122,36 @@ func TestFlowWorkflowColumns(t *testing.T) {
 	}
 }
 
+// Callers asking for the same choice while its slow reading runs share that
+// one reading instead of queueing behind it.
+func TestFlowUsualReadingIsShared(t *testing.T) {
+	var c flowUsualCache
+	started, release := make(chan struct{}), make(chan struct{})
+	var reads atomic.Int32
+	shared := flowUsualTimes{from: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
+	go c.get("a", time.Now(), func() flowUsualTimes {
+		reads.Add(1)
+		close(started)
+		<-release
+		return shared
+	})
+	<-started
+	results := make(chan flowUsualTimes, 1)
+	go func() {
+		results <- c.get("a", time.Now(), func() flowUsualTimes {
+			reads.Add(1)
+			return flowUsualTimes{}
+		})
+	}()
+	close(release)
+	if got := <-results; !got.from.Equal(shared.from) {
+		t.Errorf("the second caller got %+v, want the reading both share", got)
+	}
+	if n := reads.Load(); n != 1 {
+		t.Errorf("%d readings, want the one shared by both callers", n)
+	}
+}
+
 // Reading 30 days is slow, so one reading stands for an hour.
 func TestFlowUsualIsReadOnceAnHour(t *testing.T) {
 	var c flowUsualCache
@@ -142,6 +173,31 @@ func TestFlowUsualIsReadOnceAnHour(t *testing.T) {
 	}
 	if len(c.times) > flowUsualKept {
 		t.Errorf("%d kept", len(c.times))
+	}
+}
+
+// The columns a choice opens do not depend on the order the repositories are
+// walked in: the one the choice names comes first, the rest follow name order.
+func TestFlowStopsFromIsSettled(t *testing.T) {
+	design := StageTrackerWorkflow{Name: "x", Version: "1", Hash: "design", Columns: []StageTrackerWorkflowColumn{{Label: "Design", Numbers: []int{1}}}}
+	draft := StageTrackerWorkflow{Name: "x", Version: "1", Hash: "draft", Columns: []StageTrackerWorkflowColumn{{Label: "Draft", Numbers: []int{2}}}}
+	flows := &StageTrackerWorkflows{Default: StageTrackerWorkflow{Hash: "default"}, Repos: map[string]StageTrackerWorkflow{
+		"acme/docs": design, "acme/console": draft, "acme/tools": {Hash: "default", Columns: design.Columns},
+	}}
+	for _, tc := range []struct {
+		name          string
+		f             autobalance.FlowFilter
+		label, column string
+	}{
+		{"the repository the choice names wins", autobalance.FlowFilter{Repo: "ACME/Docs"}, "Design", "Design"},
+		{"without a repository, name order decides", autobalance.FlowFilter{Workflow: "x@1"}, "Draft", "Draft"},
+		{"a repository on the default workflow", autobalance.FlowFilter{Repo: "acme/tools"}, "Ready for a worker", ""},
+		{"nothing chosen", autobalance.FlowFilter{}, "Ready for a worker", ""},
+	} {
+		stops := flowStopsFrom(flows, tc.f)
+		if len(stops) == 0 || stops[0].Label != tc.label || stops[0].Column != tc.column {
+			t.Errorf("%s: %+v, want %q/%q first", tc.name, stops, tc.label, tc.column)
+		}
 	}
 }
 

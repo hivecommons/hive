@@ -306,10 +306,13 @@ const (
 	flowUsualKept = 64
 )
 
-// flowUsualCache is the usual times of the choices asked for lately.
+// flowUsualCache is the usual times of the choices asked for lately. The slow
+// read runs outside the lock, and callers asking for the same choice while it
+// runs share that one reading, as the evidence bundles do.
 type flowUsualCache struct {
-	mu    sync.Mutex
-	times map[string]flowUsualTimes
+	mu       sync.Mutex
+	times    map[string]flowUsualTimes
+	inflight map[string]*flowUsualCall
 }
 
 type flowUsualTimes struct {
@@ -317,18 +320,42 @@ type flowUsualTimes struct {
 	usual    []*autobalance.FlowTime
 }
 
+// flowUsualCall is one reading in flight; done is closed once t stands.
+type flowUsualCall struct {
+	done chan struct{}
+	t    flowUsualTimes
+}
+
 func (c *flowUsualCache) get(key string, now time.Time, read func() flowUsualTimes) flowUsualTimes {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if t, ok := c.times[key]; ok && now.Sub(t.at) < flowUsualEvery {
+		c.mu.Unlock()
 		return t
 	}
+	if call, ok := c.inflight[key]; ok {
+		c.mu.Unlock()
+		<-call.done
+		return call.t
+	}
+	if c.inflight == nil {
+		c.inflight = map[string]*flowUsualCall{}
+	}
+	call := &flowUsualCall{done: make(chan struct{})}
+	c.inflight[key] = call
 	if c.times == nil || len(c.times) >= flowUsualKept {
 		c.times = map[string]flowUsualTimes{}
 	}
+	c.mu.Unlock()
+
 	t := read()
 	t.at = now
+
+	c.mu.Lock()
 	c.times[key] = t
+	delete(c.inflight, key)
+	c.mu.Unlock()
+	call.t = t
+	close(call.done)
 	return t
 }
 
@@ -339,11 +366,34 @@ func flowStopsFor(s *Server, f autobalance.FlowFilter) []autobalance.FlowStop {
 	if flows == nil {
 		return flowMonitorStops
 	}
-	for repo, w := range flows.Repos {
-		if w.Error != "" || w.Hash == flows.Default.Hash || !(strings.EqualFold(repo, f.Repo) || f.Workflow != "" && f.Workflow == w.Name+"@"+w.Version) {
+	return flowStopsFrom(flows, f)
+}
+
+// flowStopsFrom picks the columns a choice opens. The repository the choice
+// names comes first, then the rest that carry the chosen workflow in name
+// order, so the same choice always opens the same columns however the
+// repositories happen to be walked.
+func flowStopsFrom(flows *StageTrackerWorkflows, f autobalance.FlowFilter) []autobalance.FlowStop {
+	repos := make([]string, 0, len(flows.Repos))
+	for repo := range flows.Repos {
+		repos = append(repos, repo)
+	}
+	slices.Sort(repos)
+	var named, shared []string
+	for _, repo := range repos {
+		w := flows.Repos[repo]
+		if w.Error != "" || w.Hash == flows.Default.Hash {
 			continue
 		}
-		if stops := flowWorkflowStops(w); len(stops) > 0 {
+		switch {
+		case strings.EqualFold(repo, f.Repo):
+			named = append(named, repo)
+		case f.Workflow != "" && f.Workflow == w.Name+"@"+w.Version:
+			shared = append(shared, repo)
+		}
+	}
+	for _, repo := range append(named, shared...) {
+		if stops := flowWorkflowStops(flows.Repos[repo]); len(stops) > 0 {
 			return stops
 		}
 	}
