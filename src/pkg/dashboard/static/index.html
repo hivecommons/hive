@@ -36253,10 +36253,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return true;
     }
 
-    // Pure: the lowercase labels on any of a row's members.
+    // Pure: the lowercase labels on any of a row's members. The first member
+    // is the row's own item. "blocked" is the word the row shows, not the raw
+    // label: an issue can keep the label for the rest of its work while its
+    // row reads "CI" or "Claimed".
     function stageTrackerLabelsOn(members) {
       const have = new Set();
       members.forEach(m => (Array.isArray(m.labels) ? m.labels : []).forEach(l => have.add(String(l).toLowerCase())));
+      const state = members[0] && members[0].simple;
+      if (state) {
+        if (state.marker !== 'hold' && (state.marker === 'blocked' || state.blocked)) have.add('blocked');
+        else have.delete('blocked');
+      }
       return have;
     }
 
