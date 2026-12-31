@@ -219,7 +219,9 @@ silently couples to it, on purpose — the operator explicitly asked for these
 to stay decoupled.
 
 Hub-managed hives on the `candidate` channel follow their stored auto-upgrade
-cadence (`auto_upgrade_mode`: `daily` by default, `weekly`, or `instant`) just
+cadence (`auto_upgrade_mode`: `daily` by default, `weekly`, `instant`, or
+`interval` — at most one upgrade per minimum number of hours, whatever the
+clock says, #28744) just
 like stable hives (#11816). A daily candidate hive therefore picks up the newest
 published candidate image once a day, in the first poll at or after 1pm ET; the
 hub reports the hold as `upgradeWhyNotNow: "before the daily window"` and the
@@ -544,6 +546,46 @@ manifest `docker.yml` published. If a future change moves SBOM generation
 back into `docker.yml`'s `build-push-action` steps (e.g. by flipping
 `sbom: true`), it reopens #3760 — that is exactly what the guard workflow
 exists to catch.
+
+## Image CVE scanning
+
+The SBOM records what an image contains; it says nothing about whether what
+it contains has a fixable CVE. That gap is closed by
+`.github/workflows/image-cve-scan.yml`
+([#28731](https://github.com/hivecommons/hive/issues/28731)): a weekly Trivy
+scan, also dispatchable on demand, of the images this repository publishes,
+pulled from the moving `<branch>-latest` tag that `publish-image-tags.sh`
+refreshes on every push — so a newly published advisory against an unchanged
+image is caught without rebuilding anything. Scanning the published image
+rather than the source tree carries the same reasoning as the SBOM above:
+the shipped filesystem is the truth, not what `go.mod`/`package.json` ask
+for.
+
+The scan fails on any fixed HIGH/CRITICAL finding not allow-listed in
+`.github/trivy-ignore.yaml`. That file holds only expiring entries for a
+prebuilt upstream binary with no fixed release to move to whose vulnerable
+code this repository does not reach — the rule established for the kubectl
+release binary in
+[hivecommons/vexa#135](https://github.com/hivecommons/vexa/pull/135).
+Anything else is fixed by moving the package (a base-image digest re-pin, an
+`apk upgrade`, a dependency bump), never by adding an entry; on an entry's
+expiry date its finding fails the scan again and is re-read. A pull request
+that touches the workflow, the allow list or a scanned image's Dockerfile
+runs the same scan report-only, because a PR publishes no images and must
+not fail for debt it did not introduce.
+
+Coverage today is `hive-hub` (that finding's subject), `hive-mx` and
+`hive-relays`; the other published images still carry fixable findings and
+join the scan as each scans clean. One finding on that path is not clearable
+by this repository alone: every Node-based image ships npm's bundled
+node-tar 7.5.22, whose HIGH CVEs are fixed only in tar 8.x — a major version
+no npm release ships (npm 12.2.3, the newest, still pins `^7.5.22`) and that
+`npm install` itself reaches when it extracts a third-party tarball, so it
+takes neither an ignore entry (reachable code, unlike the kubectl rule
+above) nor a package move. `hive`, `hive-contributor` and `hive-fakehub`
+join the scan only after npm moves and their remaining fixable debt (the
+`ws` pin, npm-bundled dependencies, `setuptools`, the yq/spektacular/gosec
+and litellm pins, apt/apk upgrades) is cleared by their own PRs.
 
 ## Third-party notices (NOTICE)
 

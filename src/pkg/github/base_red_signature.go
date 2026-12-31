@@ -43,6 +43,12 @@ func (c *Client) enrichSignatureBaseRed(ctx context.Context, prs []PullRequest, 
 			if j >= len(pr.FailingCheckRunIDs) || pr.FailingCheckRunIDs[j] <= 0 {
 				continue
 			}
+			// A check only a rewrite of the commit messages clears is the
+			// PR's own verdict: the base never ran it, so no count of PRs
+			// shows it red there (hivecommons/hive#29016).
+			if IsMessageRewriteCheck(check) {
+				continue
+			}
 			if red[check] || states[check] == baseCheckGreen {
 				continue // the tip has a settled answer
 			}

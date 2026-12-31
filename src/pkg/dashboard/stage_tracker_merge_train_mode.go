@@ -40,6 +40,10 @@ type StageTrackerMergeTrainMode struct {
 	// Text is the header's words for the mode, resolved here so every
 	// surface prints the same ones.
 	Text string `json:"text"`
+	// Choice is the engine's sentence on why the base merges in trains or one
+	// at a time now, with where its number comes from; absent with merge
+	// trains off (hivecommons/hive#28920).
+	Choice string `json:"choice,omitempty"`
 	// TrainPR is the open train pull request and Members what it carries;
 	// URL is where its combined CI run reports.
 	TrainPR   int    `json:"train_pr,omitempty"`
@@ -62,7 +66,7 @@ type StageTrackerMergeTrainMode struct {
 
 // mergeTrainModeOf turns the engine's report for one base into the mode.
 func mergeTrainModeOf(live github.TrainLive) StageTrackerMergeTrainMode {
-	m := StageTrackerMergeTrainMode{Repo: live.Repo, BaseRef: live.Base, Mode: mergeTrainModeOneAtATime, Text: mergeTrainTextOneAtATime}
+	m := StageTrackerMergeTrainMode{Repo: live.Repo, BaseRef: live.Base, Mode: mergeTrainModeOneAtATime, Text: mergeTrainTextOneAtATime, Choice: live.Choice}
 	switch {
 	case live.Train > 0:
 		m.Mode, m.TrainPR, m.Members, m.BatchSize = mergeTrainModeBatch, live.Train, live.Members, len(live.Members)

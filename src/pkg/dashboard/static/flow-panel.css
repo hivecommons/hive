@@ -69,12 +69,31 @@
 }
 /* Room for the longest sentence, so a new one does not move the page. */
 .flow-panel p.flow-say { min-height: 3em; margin: var(--sp-0); font-size: var(--fs-md); }
+/* The one button, under the sentence it belongs to (issue 28744; the number
+   is bare: the panel's theme-variable test reads any hex-looking # as a color). */
+.flow-panel .flow-upgrade { margin-top: var(--sp-3); }
 .flow-details summary { cursor: pointer; color: var(--text-muted); }
 .flow-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-6); margin-top: var(--sp-4); }
 .flow-form input[type="number"] { width: 6em; padding: var(--sp-2) var(--sp-3); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-0); color: var(--text); font: inherit; }
 .flow-panel p.flow-note { min-height: 1.5em; color: var(--text-muted); }
 /* The "Not moving" line: each number opens the activity monitor on its rows. */
 .flow-notmoving-part { padding: var(--sp-0); border: none; background: none; color: var(--status-info); font: inherit; font-variant-numeric: tabular-nums; text-decoration: underline; cursor: pointer; }
+/* The list Producing opens: read-only, closed until the figure is clicked,
+   and a refresh only changes its texts. */
+.flow-panel .flow-openable { cursor: pointer; }
+.flow-openable .flow-name { text-decoration: underline; }
+.flow-openable .flow-name::after { content: '\25B8'; }
+.flow-openable[aria-expanded="true"] .flow-name::after { content: '\25BE'; }
+.flow-repos-head { font-weight: var(--fw-semibold); }
+.flow-panel [data-flow-open]:focus-visible { outline: var(--line-width) solid var(--line-strong); }
+.flow-repos ol { margin: var(--sp-2) var(--sp-0); padding-left: 1.4em; }
+.flow-repos li { margin: var(--sp-2) var(--sp-0) var(--sp-0); }
+.flow-repos li > p { margin: var(--sp-0); }
+.flow-repo-source { color: var(--text-muted); }
+.flow-repo-source p { margin: var(--sp-0); }
+.flow-repo-source summary { cursor: pointer; }
+/* A button that can do nothing now does not look like one that can. */
+.flow-panel .hv-btn:disabled { background: transparent; border-color: var(--line-subtle); color: var(--text-muted); cursor: not-allowed; }
 /* The adjudicator's half of Details (issue 28825): the track record in two small
    tables. Tokens only, like the rest of the panel. */
 .flow-adj { margin-top: var(--sp-5); }
@@ -93,3 +112,15 @@
 .flow-turn-link { color: var(--text); font-weight: var(--fw-semibold); }
 .flow-turn-about { color: var(--text-muted); }
 .flow-turn-flags { color: var(--status-attention); font-weight: var(--fw-semibold); }
+/* The track under the four figures: fixed height, so a refresh moves
+   nothing. Dots stand still; nothing here animates, so reduced motion needs no case. */
+.flow-track { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-5); height: 12px; margin: var(--sp-0) var(--sp-0) var(--sp-3); }
+.flow-step { position: relative; display: flex; justify-content: space-evenly; align-items: center; border-bottom: var(--line-width) solid var(--line-strong); }
+.flow-step i { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); }
+@media (forced-colors: active) { .flow-step i { background: CanvasText; forced-color-adjust: none; } .flow-step { border-bottom-color: CanvasText; } }
+@media (max-width: 640px) { .flow-track { display: none; } }
+.flow-stages summary { cursor: pointer; color: var(--text-muted); }
+.flow-stops { margin: var(--sp-2) var(--sp-0); padding-left: var(--sp-5); }
+/* The slow stage is ringed and marked with a symbol, never by colour alone. */
+.flow-stop.is-slow { font-weight: var(--fw-semibold); outline: var(--line-width) solid var(--line-strong); outline-offset: 2px; }
+.flow-panel p.flow-slow { min-height: 1.5em; }

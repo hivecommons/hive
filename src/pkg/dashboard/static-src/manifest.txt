@@ -68,6 +68,7 @@ js/reader.js
 js/boot.js
 js/dashboard-prefs.js
 js/experience-boot.js
+js/nav-menu-boot.js
 js/one-section-boot.js
 js/section-boot.js
 js/form-factors.js
@@ -95,6 +96,7 @@ html/customers.html
 html/debug-logs.html
 html/agents.html
 html/tracker.html
+html/hive-news.html
 html/faq.html
 html/skin-coach.html
 glue/main-script-open.html
@@ -193,6 +195,8 @@ js/throughput.js
 js/buzzsaw.js
 js/evidence.js
 js/approvals.js
+js/hive-news.js
+js/hive-news-feed.js
 js/nous.js
 js/knowledge.js
 js/email-in.js
@@ -221,6 +225,7 @@ js/review-queue.js
 js/contributors.js
 js/refresh.js
 js/experience.js
+js/nav-menu.js
 js/onboarding-gate.js
 js/skin-coach.js
 js/tracker-view-pin.js

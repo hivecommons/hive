@@ -1141,6 +1141,10 @@ dashboard:
     merged_hold_s: 8               # ceiling on the "Merging · merge landed" bridge; celebration fires on the merged fact (min 3)
     flow_window_m: 60              # minutes the title bar's Produced and Merged gauges count back (max 1440)
     flow_sustained_h: 3            # hours in a row issues opened must outrun merges before Produced is marked (max 24)
+  news:                            # the Hive News section and its daily edition (#28901)
+    enabled: true                  # false hides the section and makes no new editions; the stored ones are kept
+    publish_at: "06:00"            # time of day an edition is made, HH:MM in the hive's time zone (the TZ variable, or the host's local zone when TZ is unset)
+    window_h: 24                   # hours an edition looks back (1 to 168)
   work_flow:
     windows_h: [24, 168, 720]      # windows Throughput's "Where the work went" chart offers, in hours (1 to 4320, at most 6); it opens on the first
     cache_ttl_s: 300               # how long a computed chart is served before it is computed again
