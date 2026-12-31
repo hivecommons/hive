@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"testing"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/config"
 	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -100,4 +101,47 @@ func TestSendKickWithContextParentsSpanToCaller(t *testing.T) {
 		return
 	}
 	t.Fatal("no agent.send_kick span recorded")
+}
+
+// TestSendKickSpanStampsKickIDAndSource pins the join key (#28931): the
+// id the dispatcher put on the context lands on the delivery span, a
+// caller without one still gets a minted id, and the trigger names the
+// kick's source so concurrent sources are distinguishable in a backend.
+func TestSendKickSpanStampsKickIDAndSource(t *testing.T) {
+	rec := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
+	m := NewManager(map[string]config.AgentConfig{
+		"known": {Backend: "claude"},
+	}, slog.Default(), ProjectContext{})
+	m.SetSpanStarter(func(ctx context.Context, name string, attrs ...attribute.KeyValue) (context.Context, trace.Span) {
+		return tp.Tracer("test").Start(ctx, name, trace.WithAttributes(attrs...))
+	})
+
+	_ = m.SendKickWithContext(crux.WithKickID(context.Background(), "kick-42"), "known", "hello", "governor-eval")
+	_ = m.SendKick("known", "hello")
+
+	spans := rec.Ended()
+	if len(spans) != 2 {
+		t.Fatalf("ended spans = %d, want 2", len(spans))
+	}
+	attr := func(i int, key string) string {
+		for _, kv := range spans[i].Attributes() {
+			if string(kv.Key) == key {
+				return kv.Value.AsString()
+			}
+		}
+		return ""
+	}
+	if got := attr(0, "kick.id"); got != "kick-42" {
+		t.Fatalf("dispatch-stamped kick.id = %q, want kick-42", got)
+	}
+	if got := attr(0, "kick.source"); got != "governor-eval" {
+		t.Fatalf("kick.source = %q, want governor-eval", got)
+	}
+	if got := attr(1, "kick.id"); got == "" {
+		t.Fatal("a caller without a kick id must still get a minted one on the span")
+	}
+	if got := attr(1, "kick.source"); got != "send-kick" {
+		t.Fatalf("default kick.source = %q, want send-kick", got)
+	}
 }

@@ -327,3 +327,22 @@ func TestRecorderState(t *testing.T) {
 		t.Fatal("Last missing")
 	}
 }
+
+// TestRecorderSendKickWithContextRecordsKickID pins that the context-aware
+// kick path records the kick id the dispatcher put on the context (#28931),
+// so a test can assert the id crossed the runtime seam.
+func TestRecorderSendKickWithContextRecordsKickID(t *testing.T) {
+	r := NewRecorder()
+	ctx := crux.WithKickID(context.Background(), "kick-7")
+	if err := r.SendKickWithContext(ctx, "alpha", "go", "governor-eval"); err != nil {
+		t.Fatal(err)
+	}
+	c, ok := r.Last("SendKickWithContext")
+	if !ok {
+		t.Fatalf("SendKickWithContext not recorded: %v", r.Methods())
+	}
+	// Args are name, message, source, kick id.
+	if len(c.Args) != 4 || c.Args[3] != "kick-7" {
+		t.Fatalf("recorded args = %v, want the kick id last", c.Args)
+	}
+}

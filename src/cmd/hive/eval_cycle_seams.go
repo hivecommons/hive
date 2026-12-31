@@ -497,14 +497,19 @@ type kickDispatchDeps struct {
 	// backoffRemaining reports a per-agent provider-error backoff.
 	backoffRemaining func(agent string) (time.Duration, string, string, bool)
 	// sendKick delivers the kick. A non-nil error means nothing was sent.
-	sendKick func(agent, message string) error
+	// kickID is the id dispatchAgentKicks minted for this kick and put in
+	// the "audit: governor kicking agent" log line; the sender stamps it on
+	// the delivery span so both legs of one kick join (#28931).
+	sendKick func(agent, message, kickID string) error
 	// startStoppedAgent starts an agent that is stopped but selected for a
 	// governor kick. A non-nil error means the kick cannot be delivered.
 	startStoppedAgent func(agent string) error
 	// startKickSpan opens the agent.kick tracing span and returns its closer;
 	// the closer takes the SendKick error (nil on success) so a failed kick is
-	// recorded on the span before it ends.
-	startKickSpan func(agent string) func(err error)
+	// recorded on the span before it ends. kickID is this kick's id, stamped
+	// as an attribute so the span joins the audit log line and the
+	// manager's agent.send_kick span (#28931).
+	startKickSpan func(agent, kickID string) func(err error)
 	// onReviewDelivered records a delivered review kick and persists the
 	// dispatch state. Split from onDelivered because the original code runs it
 	// BEFORE the span closes and before the probe stamp, and this extraction
@@ -519,7 +524,8 @@ type kickDispatchDeps struct {
 	// an earlier agent's lane waits out a prompt timeout. The governor needs
 	// the real delivery time to tell whether the kicked turn has already
 	// ended (hivecommons/hive continuous re-kick lost after a slow lane).
-	onDelivered func(msg scheduler.KickMessage, deliveredAt time.Time)
+	// kickID is this kick's id, for the dashboard audit record (#28931).
+	onDelivered func(msg scheduler.KickMessage, kickID string, deliveredAt time.Time)
 	// onFailed runs when a kick was selected but could not be delivered. The
 	// continuous-mode scheduler uses this to exponential-backoff instead of
 	// returning the same due agent on every eval while the CLI is stalled.
@@ -592,6 +598,10 @@ func dispatchAgentKicks(msgs []scheduler.KickMessage, releaseProbe bool, deps ki
 	// withheld agent never has a lane and the audit log reads in plan order.
 	attempted := make([]bool, len(msgs))
 	endSpans := make([]func(error), len(msgs))
+	// kickIDs[i] is message i's kick id, minted here in plan order so the
+	// audit log line, both spans and the dashboard audit record of one kick
+	// all carry the same join key (#28931).
+	kickIDs := make([]string, len(msgs))
 	for i, msg := range msgs {
 		if remaining, class, line, ok := deps.backoffRemaining(msg.Agent); ok {
 			logger.Warn("provider inference error: withholding agent kick during backoff",
@@ -602,8 +612,9 @@ func dispatchAgentKicks(msgs []scheduler.KickMessage, releaseProbe bool, deps ki
 			continue
 		}
 		attempted[i] = true
-		endSpans[i] = deps.startKickSpan(msg.Agent)
-		logger.Info("audit: governor kicking agent", "agent", msg.Agent, "trigger", "governor-eval")
+		kickIDs[i] = crux.NewKickID()
+		endSpans[i] = deps.startKickSpan(msg.Agent, kickIDs[i])
+		logger.Info("audit: governor kicking agent", "agent", msg.Agent, "trigger", "governor-eval", "kick_id", kickIDs[i])
 	}
 
 	// One lane per agent, each delivering that agent's messages in order and
@@ -632,7 +643,7 @@ func dispatchAgentKicks(msgs []scheduler.KickMessage, releaseProbe bool, deps ki
 					continue
 				}
 				if out.startErr = deps.startStoppedAgent(msg.Agent); out.startErr == nil {
-					if out.sendErr = deps.sendKick(msg.Agent, msg.Message); out.sendErr == nil {
+					if out.sendErr = deps.sendKick(msg.Agent, msg.Message, kickIDs[i]); out.sendErr == nil {
 						out.deliveredAt = now()
 					}
 				}
@@ -653,7 +664,7 @@ func dispatchAgentKicks(msgs []scheduler.KickMessage, releaseProbe bool, deps ki
 		endSpan := endSpans[i]
 		if out.deferred || errors.Is(out.sendErr, crux.ErrAgentBusy) {
 			endSpan(nil)
-			logger.Info("agent busy: deferring kick", "agent", msg.Agent)
+			logger.Info("agent busy: deferring kick", "agent", msg.Agent, "kick_id", kickIDs[i])
 			if deps.onDeferred != nil {
 				deps.onDeferred(msg)
 			}
@@ -667,7 +678,7 @@ func dispatchAgentKicks(msgs []scheduler.KickMessage, releaseProbe bool, deps ki
 		}
 		if out.startErr != nil {
 			endSpan(out.startErr)
-			logger.Warn("failed to start stopped agent before kick", "agent", msg.Agent, "error", out.startErr)
+			logger.Warn("failed to start stopped agent before kick", "agent", msg.Agent, "kick_id", kickIDs[i], "error", out.startErr)
 			if deps.onFailed != nil {
 				deps.onFailed(msg, out.startErr)
 			}
@@ -682,7 +693,7 @@ func dispatchAgentKicks(msgs []scheduler.KickMessage, releaseProbe bool, deps ki
 			if isSharedPoolBusyErr(out.sendErr) {
 				level = slog.LevelInfo
 			}
-			logger.Log(context.Background(), level, "failed to send kick", "agent", msg.Agent, "error", out.sendErr)
+			logger.Log(context.Background(), level, "failed to send kick", "agent", msg.Agent, "kick_id", kickIDs[i], "error", out.sendErr)
 			if deps.onFailed != nil {
 				deps.onFailed(msg, out.sendErr)
 			}
@@ -694,7 +705,7 @@ func dispatchAgentKicks(msgs []scheduler.KickMessage, releaseProbe bool, deps ki
 			deps.markProbeReleased(deps.now())
 			releaseProbe = false
 		}
-		deps.onDelivered(msg, out.deliveredAt)
+		deps.onDelivered(msg, kickIDs[i], out.deliveredAt)
 		delivered = append(delivered, msg.Agent)
 	}
 	return delivered

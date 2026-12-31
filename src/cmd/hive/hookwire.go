@@ -582,10 +582,19 @@ func (a *pauserAdapter) PauseAgent(ctx context.Context, agentName, reason string
 type kickerAdapter struct{ mgr crux.Runtime }
 
 func (a *kickerAdapter) Kick(agentName, reason string) error {
+	return a.KickWithContext(context.Background(), agentName, reason)
+}
+
+// KickWithContext is the context-aware half of the hooks engine's optional
+// kick path (#28931): when the engine dispatches with a context, the kick's
+// delivery span parents to that context's trace instead of rooting at
+// Background. Kick stays for engines and tests that call the plain
+// interface.
+func (a *kickerAdapter) KickWithContext(ctx context.Context, agentName, reason string) error {
 	if a == nil || a.mgr == nil {
 		return errNoAgentManager
 	}
-	return a.mgr.SendKick(agentName, reason)
+	return crux.SendKickWithContext(ctx, a.mgr, agentName, reason, "")
 }
 
 // hookPauseActor is the PausedBy identity recorded for a hook-driven pause.

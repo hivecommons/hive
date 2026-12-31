@@ -404,6 +404,18 @@ func (r *Recorder) SendKickWithSource(name string, message string, source string
 	return r.errFor(name)
 }
 
+// SendKickWithContext records the context-aware kick path (#28931). The
+// context itself is omitted like every other call's; the kick id it may
+// carry is recorded as a fourth arg so a test can assert the dispatcher's
+// id reached the runtime.
+func (r *Recorder) SendKickWithContext(ctx context.Context, name string, message string, source string) error {
+	r.record("SendKickWithContext", name, message, source, crux.KickIDFromContext(ctx))
+	if r.KickErr != nil {
+		return r.KickErr
+	}
+	return r.errFor(name)
+}
+
 func (r *Recorder) SendKickAsync(name string, message string) (bool, error) {
 	r.record("SendKickAsync", name, message)
 	if r.KickErr != nil {

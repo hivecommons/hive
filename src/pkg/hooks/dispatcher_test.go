@@ -144,6 +144,51 @@ func (f *fakeKicker) all() []kickCall {
 	return append([]kickCall(nil), f.calls...)
 }
 
+// ctxKicker records whether the dispatcher offered its context (#28931).
+type ctxKicker struct {
+	fakeKicker
+	mu     sync.Mutex
+	gotCtx context.Context
+}
+
+func (f *ctxKicker) KickWithContext(ctx context.Context, agent, reason string) error {
+	f.mu.Lock()
+	f.gotCtx = ctx
+	f.mu.Unlock()
+	return f.Kick(agent, reason)
+}
+
+// TestDispatcherKickActionPrefersContextAwareKicker pins that a kicker
+// implementing the optional context path gets the dispatch context, so the
+// kick's delivery span can parent to the caller's trace (#28931).
+func TestDispatcherKickActionPrefersContextAwareKicker(t *testing.T) {
+	reg, err := Compile([]Hook{{
+		Name:   "next-stage",
+		On:     TransitionStageCompleted,
+		Action: ActionKick,
+		Params: map[string]string{"agent": "architect"},
+	}})
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	kicker := &ctxKicker{}
+	d := NewDispatcher(reg, quietLogger(), WithKicker(kicker))
+	fireCtx, cancel := context.WithCancel(context.Background())
+	d.Fire(fireCtx, Payload{Transition: TransitionStageCompleted})
+	d.Wait()
+	cancel()
+
+	kicker.mu.Lock()
+	gotCtx := kicker.gotCtx
+	kicker.mu.Unlock()
+	if gotCtx == nil {
+		t.Fatal("kick went out through the context-less path")
+	}
+	if len(kicker.all()) != 1 {
+		t.Fatalf("kick calls = %d, want 1", len(kicker.all()))
+	}
+}
+
 func TestDispatcherKickActionUsesKicker(t *testing.T) {
 	reg, err := Compile([]Hook{{
 		Name:   "next-stage",

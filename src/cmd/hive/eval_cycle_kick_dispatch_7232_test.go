@@ -32,10 +32,16 @@ type kickDispatchRecorder struct {
 	probeStamp []time.Time
 	// deliveredAt is what onDelivered received per delivered message.
 	deliveredAt []time.Time
-	sendErr     map[string]error
-	startErr    map[string]error
-	started     []string
-	backoff     map[string]bool
+	// sendIDs, spanIDs and deliveredIDs are the kick ids dispatch handed
+	// each effect, in call order (#28931): the same id must reach the span,
+	// the send and the delivered effect for one message.
+	sendIDs      []string
+	spanIDs      []string
+	deliveredIDs []string
+	sendErr      map[string]error
+	startErr     map[string]error
+	started      []string
+	backoff      map[string]bool
 }
 
 func newKickDispatchRecorder() *kickDispatchRecorder {
@@ -55,10 +61,11 @@ func (r *kickDispatchRecorder) deps() kickDispatchDeps {
 			r.calls = append(r.calls, "backoff-miss:"+agent)
 			return 0, "", "", false
 		},
-		sendKick: func(agent, message string) error {
+		sendKick: func(agent, message, kickID string) error {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			r.calls = append(r.calls, "send:"+agent)
+			r.sendIDs = append(r.sendIDs, kickID)
 			if err := r.sendErr[agent]; err != nil {
 				return err
 			}
@@ -75,10 +82,11 @@ func (r *kickDispatchRecorder) deps() kickDispatchDeps {
 			r.started = append(r.started, agent)
 			return nil
 		},
-		startKickSpan: func(agent string) func(error) {
+		startKickSpan: func(agent, kickID string) func(error) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			r.calls = append(r.calls, "span-start:"+agent)
+			r.spanIDs = append(r.spanIDs, kickID)
 			return func(err error) {
 				r.mu.Lock()
 				defer r.mu.Unlock()
@@ -92,10 +100,11 @@ func (r *kickDispatchRecorder) deps() kickDispatchDeps {
 			defer r.mu.Unlock()
 			r.calls = append(r.calls, "review:"+msg.Agent)
 		},
-		onDelivered: func(msg scheduler.KickMessage, deliveredAt time.Time) {
+		onDelivered: func(msg scheduler.KickMessage, kickID string, deliveredAt time.Time) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			r.calls = append(r.calls, "delivered:"+msg.Agent)
+			r.deliveredIDs = append(r.deliveredIDs, kickID)
 			r.deliveredAt = append(r.deliveredAt, deliveredAt)
 		},
 		markProbeReleased: func(at time.Time) {
@@ -128,6 +137,50 @@ func TestDispatchAgentKicks_BackoffWithholdsWithoutAttempting(t *testing.T) {
 	for _, c := range r.calls {
 		if c == "span-start:beta" || c == "send:beta" {
 			t.Fatalf("a backed-off agent must not be attempted, but calls were %v", r.calls)
+		}
+	}
+}
+
+// TestDispatchAgentKicks_OneKickOneID pins the kick id contract (#28931):
+// the id minted at dispatch reaches the span, the send and the delivered
+// effect of the SAME message, and is distinct per message, so the audit log
+// line, the agent.kick span, the agent.send_kick span and the dashboard
+// audit record of one kick all join on one key.
+func TestDispatchAgentKicks_OneKickOneID(t *testing.T) {
+	r := newKickDispatchRecorder()
+	deps := r.deps()
+	var mu sync.Mutex
+	sentIDs := map[string]string{}
+	deps.sendKick = func(agent, message, kickID string) error {
+		mu.Lock()
+		sentIDs[agent] = kickID
+		mu.Unlock()
+		return nil
+	}
+	msgs := kickMsgs("alpha", "beta", "gamma")
+	delivered := dispatchAgentKicks(msgs, false, deps, discardLogger())
+	if want := []string{"alpha", "beta", "gamma"}; !equalStrings(delivered, want) {
+		t.Fatalf("delivered = %v, want %v", delivered, want)
+	}
+	if len(r.spanIDs) != len(msgs) {
+		t.Fatalf("span ids = %v, want one per message", r.spanIDs)
+	}
+	seen := map[string]bool{}
+	for _, id := range r.spanIDs {
+		if id == "" || seen[id] {
+			t.Fatalf("kick ids must be non-empty and distinct, got %v", r.spanIDs)
+		}
+		seen[id] = true
+	}
+	// The delivered effect runs in message order, so its ids are the span
+	// ids in the same order.
+	if !equalStrings(r.deliveredIDs, r.spanIDs) {
+		t.Fatalf("delivered ids %v, want the span ids %v", r.deliveredIDs, r.spanIDs)
+	}
+	// Each agent's send carried its own message's id.
+	for i, msg := range msgs {
+		if sentIDs[msg.Agent] != r.spanIDs[i] {
+			t.Fatalf("send id for %s = %q, want the span id %q", msg.Agent, sentIDs[msg.Agent], r.spanIDs[i])
 		}
 	}
 }
@@ -349,7 +402,7 @@ func TestDispatchAgentKicks_AgentsDeliverConcurrently(t *testing.T) {
 	arrived.Add(agents)
 	r := newKickDispatchRecorder()
 	deps := r.deps()
-	deps.sendKick = func(agent, message string) error {
+	deps.sendKick = func(agent, message, kickID string) error {
 		arrived.Done()
 		arrived.Wait()
 		r.mu.Lock()
@@ -375,7 +428,7 @@ func TestDispatchAgentKicks_SameAgentDefersAfterDelivery(t *testing.T) {
 	r := newKickDispatchRecorder()
 	var msgsSeen []string
 	deps := r.deps()
-	deps.sendKick = func(agent, message string) error {
+	deps.sendKick = func(agent, message, kickID string) error {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		msgsSeen = append(msgsSeen, message)
@@ -402,7 +455,7 @@ func TestDispatchAgentKicks_EffectsStayInMessageOrderAcrossAgents(t *testing.T) 
 	r := newKickDispatchRecorder()
 	alphaMayFinish := make(chan struct{})
 	deps := r.deps()
-	deps.sendKick = func(agent, message string) error {
+	deps.sendKick = func(agent, message, kickID string) error {
 		if agent == "alpha" {
 			<-alphaMayFinish
 		}

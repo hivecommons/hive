@@ -42,6 +42,9 @@ import (
 	"github.com/hivecommons/hive/crux/lanes"
 	"github.com/hivecommons/hive/crux/runs"
 	"github.com/hivecommons/hive/crux/signals"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -534,12 +537,17 @@ func (s *Server) handleKick(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusAccepted, resp)
 		return
 	}
-	var err error
-	if req.Source != "" {
-		err = s.Runtime.SendKickWithSource(name, req.Message, req.Source)
-	} else {
-		err = s.Runtime.SendKick(name, req.Message)
-	}
+	// Extract the caller's W3C trace context (hivecommons/hive#28931), so
+	// the runtime's agent.send_kick span joins the caller's trace instead
+	// of rooting at Background. The span context is detached onto a fresh
+	// Background: the delivery keeps typing after this request is answered,
+	// so it must not be cancelled with the request. A request without a
+	// traceparent extracts no span context and behaves exactly as before.
+	kickCtx := trace.ContextWithSpanContext(context.Background(),
+		trace.SpanContextFromContext(otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))))
+	// SendKickWithContext keeps the empty-source call on the runtime's own
+	// SendKick when the runtime has no context-aware variant.
+	err := crux.SendKickWithContext(kickCtx, s.Runtime, name, req.Message, req.Source)
 	if err != nil {
 		s.writeRuntimeError(w, name, "kick", err)
 		return

@@ -63,7 +63,10 @@ type ActionRunVerifier interface {
 	GetActionRun(ctx context.Context, repo, runID string) (ActionRun, error)
 }
 
-type KickFunc func(agent, message, source string) error
+// KickFunc delivers a mention's kick. ctx is the handler's context: it
+// carries trace identity to the runtime's delivery span (#28931) and, like
+// every kick context, never cancels the delivery.
+type KickFunc func(ctx context.Context, agent, message, source string) error
 type AuditFunc func(action, detail, agent string)
 type RoleFunc func(login string) (role string, ok bool)
 
@@ -217,7 +220,7 @@ func (h *Handler) Handle(ctx context.Context, ev Event) error {
 			return h.deliveryFailed(ev, "kick-failed", err)
 		}
 	}
-	if err := h.opts.Kick(agent, buildKickMessage(ev, text), source); err != nil {
+	if err := h.opts.Kick(ctx, agent, buildKickMessage(ev, text), source); err != nil {
 		if h.opts.Store != nil {
 			_ = h.opts.Store.ClearPending(agent, source)
 		}

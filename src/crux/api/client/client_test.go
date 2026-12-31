@@ -22,14 +22,23 @@ import (
 	"github.com/hivecommons/hive/crux/serve"
 	"github.com/hivecommons/hive/crux/trajectory"
 	"github.com/hivecommons/hive/crux/watchdog"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
 
 const testToken = "client-token"
 
 // servedBy names the runtime method the server calls for a client method
 // whose route is shared: IsPaused reads the agent view the GET agent route
-// builds from GetStatus.
-var servedBy = map[string]string{"IsPaused": "GetStatus"}
+// builds from GetStatus, and both kick verbs ride the context-aware kick
+// path (#28931) — the server extracts the caller's W3C trace context and
+// hands a context-aware runtime one SendKickWithContext call.
+var servedBy = map[string]string{
+	"IsPaused":           "GetStatus",
+	"SendKick":           "SendKickWithContext",
+	"SendKickWithSource": "SendKickWithContext",
+}
 
 // localOnly is the set of crux.Runtime methods that never cross the wire:
 // the Background loops run in the serving process, and SetKickObserver
@@ -273,6 +282,7 @@ func TestEveryMethodReachesTheRuntime(t *testing.T) {
 	// Kicker
 	must("SendKick", rt.SendKick("alpha", "go"))
 	must("SendKickWithSource", rt.SendKickWithSource("alpha", "go", "governor-cadence"))
+	must("SendKickWithContext", rt.SendKickWithContext(ctx, "alpha", "go", "governor-cadence"))
 	started, err := rt.SendKickAsync("alpha", "go")
 	must("SendKickAsync", err)
 	check("SendKickAsync", started, true)
@@ -777,5 +787,63 @@ func TestSnapshotDecodeError(t *testing.T) {
 	}
 	if got := rt.AllStatuses(); len(got) != 0 {
 		t.Errorf("bad snapshots must be skipped, got %d", len(got))
+	}
+}
+
+// TestSendKickWithContextCarriesTraceparent pins the remote half of
+// hivecommons/hive#28931: a kick sent with a traced context carries the W3C
+// traceparent header (so the serving runtime's delivery span joins the
+// caller's trace), a context without a span sends no header, and a cancelled
+// caller context does not cut the delivery short — the trace context is
+// detached onto a fresh delivery timeout.
+func TestSendKickWithContextCarriesTraceparent(t *testing.T) {
+	prev := otel.GetTextMapPropagator()
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	t.Cleanup(func() { otel.SetTextMapPropagator(prev) })
+
+	var mu sync.Mutex
+	var headers []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		headers = append(headers, r.Header.Get("Traceparent"))
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"agent":"alpha"}`))
+	}))
+	t.Cleanup(ts.Close)
+	rt, err := New(ts.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tp := sdktrace.NewTracerProvider()
+	ctx, span := tp.Tracer("test").Start(context.Background(), "governor.kick")
+	if err := rt.SendKickWithContext(ctx, "alpha", "hello", "governor-eval"); err != nil {
+		t.Fatal(err)
+	}
+	span.End()
+
+	// A cancelled caller must not cancel the delivery: the POST below is
+	// issued after cancel and must still arrive (and carry no traceparent,
+	// since a bare context holds no span).
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := rt.SendKickWithContext(cancelled, "alpha", "late", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(headers) != 2 {
+		t.Fatalf("kick posts = %d, want 2", len(headers))
+	}
+	if headers[0] == "" {
+		t.Fatal("traced kick posted without a traceparent header")
+	}
+	if !strings.Contains(headers[0], span.SpanContext().TraceID().String()) {
+		t.Fatalf("traceparent %q does not carry the caller's trace id %s", headers[0], span.SpanContext().TraceID())
+	}
+	if headers[1] != "" {
+		t.Fatalf("context without a span sent traceparent %q", headers[1])
 	}
 }

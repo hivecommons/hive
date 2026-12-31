@@ -118,7 +118,7 @@ func TestV6ConformanceMention_RoleFloorGatesMentionSummons(t *testing.T) {
 				},
 				GitHub: &fakeGH{app: "hive[bot]"},
 				Store:  store,
-				Kick: func(agent, msg, source string) error {
+				Kick: func(ctx context.Context, agent, msg, source string) error {
 					kick = append(kick, agent+":"+source+":"+msg)
 					return nil
 				},
@@ -167,7 +167,7 @@ func TestV6ConformanceMention_AgentCapabilityLadderRequiredBeforeKick(t *testing
 				Agents: func() []AgentInfo { return []AgentInfo{tc.agent} },
 				GitHub: &fakeGH{app: "hive[bot]"},
 				Store:  store,
-				Kick: func(agent, msg, source string) error {
+				Kick: func(ctx context.Context, agent, msg, source string) error {
 					kick = append(kick, agent+":"+source+":"+msg)
 					return nil
 				},

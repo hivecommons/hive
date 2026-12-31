@@ -449,7 +449,9 @@ func (m *Manager) RestartThenSendKick(ctx context.Context, name, message string)
 	}
 
 	// Step 3: Send the message via SendKick — waits for prompt, chunks reliably.
-	return m.SendKick(name, message)
+	// The caller's ctx is kept so the agent.send_kick span lands on the
+	// caller's trace instead of rooting at Background (#28931).
+	return m.SendKickWithContext(ctx, name, message, "")
 }
 
 // cliProcessMarkers are substrings that identify a CLI process in its

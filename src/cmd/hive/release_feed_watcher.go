@@ -181,7 +181,14 @@ func (b *boot) newReleaseFeedKicker() *releaseFeedKicker {
 				_, err := q.EnqueueKick(agent, "", message)
 				return err
 			}
-			return b.agentMgr.SendKick(agent, message)
+			// b.ctx carries trace identity to the delivery span (#28931);
+			// a context-aware runtime detaches it, so shutdown cancelling
+			// b.ctx cannot cut a delivery short. Nil (a bare boot in
+			// tests) degrades to the context-less call.
+			if b.ctx == nil {
+				return b.agentMgr.SendKick(agent, message)
+			}
+			return crux.SendKickWithContext(b.ctx, b.agentMgr, agent, message, "")
 		},
 	}
 }

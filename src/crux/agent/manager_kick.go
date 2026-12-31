@@ -141,6 +141,15 @@ func (m *Manager) SendKickWithContext(ctx context.Context, name string, message 
 	_, span := m.startSpan(ctx, "agent.send_kick")
 	defer span.End()
 
+	// One kick, one id (#28931): the governor stamps the id it logged and
+	// put on its agent.kick span via WithKickID; every other caller gets a
+	// minted one, so the delivery leg is identifiable even as a root span.
+	kickID := crux.KickIDFromContext(ctx)
+	if kickID == "" {
+		kickID = crux.NewKickID()
+	}
+	span.SetAttributes(attribute.String(crux.KickIDAttrKey, kickID))
+
 	// Kick duration/outcome metrics; role stays kickRoleUnknown until the
 	// name resolves to a configured agent (kick_metrics.go).
 	start, role := time.Now(), kickRoleUnknown
@@ -168,6 +177,11 @@ func (m *Manager) SendKickWithContext(ctx context.Context, name string, message 
 	if strings.TrimSpace(source) != "" {
 		trigger = strings.TrimSpace(source)
 	}
+	// The trigger is what makes kicks from concurrent sources (governor
+	// cadence, mention webhook, hooks, CI failure) distinguishable in a
+	// span backend, where the delivery span carries nothing else about the
+	// kick's origin (#28931).
+	span.SetAttributes(attribute.String(crux.KickSourceAttrKey, trigger))
 
 	if m.agentSandboxEnabledLocked(agent) {
 		err := m.startSandboxKickLocked(agent, message, trigger)

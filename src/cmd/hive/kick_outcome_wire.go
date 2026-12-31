@@ -111,15 +111,16 @@ var kickOutcomeWriteKinds = map[string]string{
 // kickOutcomeSender wraps the governor's kick delivery: it says the kick is
 // the governor's (or a workflow hand-off's, when workflowKick says so) and
 // files a refusal the hive's delivery checks raise. A busy bounce is a
-// deferral, not a refusal, and is left to the next pass.
-func kickOutcomeSender(s *kickoutcome.Store, send func(agent, message string) error, workflowKick func(agent, message string) bool) func(agent, message string) error {
-	return func(agent, message string) error {
+// deferral, not a refusal, and is left to the next pass. kickID is the
+// kick's dispatch id, passed through to the delivery (#28931).
+func kickOutcomeSender(s *kickoutcome.Store, send func(agent, message, kickID string) error, workflowKick func(agent, message string) bool) func(agent, message, kickID string) error {
+	return func(agent, message, kickID string) error {
 		kind := kickoutcome.TriggerGovernor
 		if workflowKick != nil && workflowKick(agent, message) {
 			kind = kickoutcome.TriggerWorkflowDispatch
 		}
 		s.Intend(agent, kickoutcome.Trigger{Kind: kind, Actor: "governor"})
-		err := send(agent, message)
+		err := send(agent, message, kickID)
 		if err != nil && !isKickBusy(err) {
 			if code := dashboard.ClassifyKickRefusal(err.Error()); code != "" {
 				s.Refused(agent, kickoutcome.Trigger{Kind: kind, Actor: "governor"}, code, err.Error(), time.Now())

@@ -146,6 +146,15 @@ type Kicker interface {
 	Kick(agent, reason string) error
 }
 
+// contextKicker is Kicker's optional context-aware half (#28931): an
+// implementation that can carry the dispatch context through to the runtime
+// keeps the kick's delivery span on the caller's trace. The dispatcher uses
+// it when the Kicker provides it and falls back to Kick otherwise, so
+// existing implementations (and test fakes) are unchanged.
+type contextKicker interface {
+	KickWithContext(ctx context.Context, agent, reason string) error
+}
+
 // NotifyRouteOperators is the notify action's params.route value that hands a
 // PR transition to the operator-notice engine (hivecommons/hive#25215)
 // instead of the fan-out notifier. Without the parameter the notify action
@@ -297,6 +306,9 @@ func (d *Dispatcher) execute(ctx context.Context, h Hook, p Payload) error {
 		}
 		reason := firstNonEmpty(h.Params["reason"],
 			fmt.Sprintf("hook %q on %s", h.Name, p.Transition))
+		if ck, ok := d.kicker.(contextKicker); ok {
+			return ck.KickWithContext(ctx, agent, reason)
+		}
 		return d.kicker.Kick(agent, reason)
 	}
 

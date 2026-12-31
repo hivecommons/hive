@@ -65,12 +65,13 @@ type reserveFixFunc func(repo string, number int, head, agent string) (done func
 // fixKickReservingSender wraps send so a fix kick goes out only while the
 // hive's fixer holds its PR (hivecommons/hive#26253). The hold is taken here,
 // at the send, because the plan's own look at who holds the PR is minutes old
-// by now. Every other message passes straight through.
-func fixKickReservingSender(kicks map[string]review.DispatchKick, reserve reserveFixFunc, send func(agent, message string) error, logger *slog.Logger) func(agent, message string) error {
-	return func(agent, message string) error {
+// by now. Every other message passes straight through. kickID is the kick's
+// dispatch id, passed through to the delivery (#28931).
+func fixKickReservingSender(kicks map[string]review.DispatchKick, reserve reserveFixFunc, send func(agent, message, kickID string) error, logger *slog.Logger) func(agent, message, kickID string) error {
+	return func(agent, message, kickID string) error {
 		k, ok := kicks[reviewKickKey(scheduler.KickMessage{Agent: agent, Message: message})]
 		if !ok || k.Kind != "fix" || reserve == nil {
-			return send(agent, message)
+			return send(agent, message, kickID)
 		}
 		done, holder, ok := reserve(k.Repo, k.Number, k.HeadSHA, agent)
 		if !ok {
@@ -80,7 +81,7 @@ func fixKickReservingSender(kicks map[string]review.DispatchKick, reserve reserv
 		}
 		sent := false
 		defer func() { done(sent) }()
-		err := send(agent, message)
+		err := send(agent, message, kickID)
 		sent = err == nil
 		return err
 	}

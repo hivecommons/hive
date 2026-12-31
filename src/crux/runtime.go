@@ -123,7 +123,10 @@ type Kicker interface {
 	// api_agent_control.go.
 	SendKickAsync(name string, message string) (started bool, err error)
 	// SendKickWithSource is SendKick with the kick's origin recorded on its
-	// kick record. Dashboard: actions_oidc.go.
+	// kick record. Dashboard: actions_oidc.go. Runtimes that can parent the
+	// delivery span to the caller's trace also implement ContextKicker
+	// (kick_id.go) and are routed through SendKickWithContext by callers
+	// that hold a context (#28931).
 	SendKickWithSource(name string, message string, source string) error
 	// ValidateKick reports why a kick to name would be refused without
 	// sending one. Dashboard: api_agent_control.go.

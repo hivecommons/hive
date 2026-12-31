@@ -21,6 +21,10 @@ import (
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/api"
 	"github.com/hivecommons/hive/crux/config"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // fakeRuntime answers the Runtime methods the server uses from canned state
@@ -37,6 +41,7 @@ type fakeRuntime struct {
 	fullLog   map[string]string
 	header    map[string]string
 	kicks     []string
+	kickCtx   context.Context
 	startErr  error
 	outputErr error
 	observer  func(string, string, string)
@@ -207,6 +212,16 @@ func (f *fakeRuntime) SendKick(name, message string) error {
 	}
 	f.kicks = append(f.kicks, message)
 	return nil
+}
+
+// SendKickWithContext is the context-aware kick path the server routes to
+// (#28931); it records the context so a test can assert the caller's trace
+// context was extracted off the request.
+func (f *fakeRuntime) SendKickWithContext(ctx context.Context, name, message, source string) error {
+	f.mu.Lock()
+	f.kickCtx = ctx
+	f.mu.Unlock()
+	return f.SendKick(name, message)
 }
 
 func (f *fakeRuntime) SetKickObserver(fn func(agentName, event, detail string)) {
@@ -1238,5 +1253,75 @@ func TestIsTrue(t *testing.T) {
 		if isTrue(v) {
 			t.Errorf("%q should be false", v)
 		}
+	}
+}
+
+// TestKickJoinsCallerTrace pins the server half of hivecommons/hive#28931: a
+// kick POST carrying a W3C traceparent delivers with the caller's trace
+// context, so the runtime's agent.send_kick span parents to the caller's
+// span instead of rooting at Background. A POST without traceparent
+// delivers exactly as before.
+func TestKickJoinsCallerTrace(t *testing.T) {
+	prev := otel.GetTextMapPropagator()
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	t.Cleanup(func() { otel.SetTextMapPropagator(prev) })
+
+	s := startServer(t, "", false)
+	s.rt.add("fixer", "f1", crux.StateRunning)
+
+	tp := sdktrace.NewTracerProvider()
+	ctx, span := tp.Tracer("test").Start(context.Background(), "governor.kick")
+	postKick := func() {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, "http://crux"+api.KickPath("fixer"), strings.NewReader(`{"message":"look at main"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
+		resp, err := s.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("kick status %d", resp.StatusCode)
+		}
+	}
+	postKick()
+	span.End()
+
+	s.rt.mu.Lock()
+	kickCtx := s.rt.kickCtx
+	s.rt.mu.Unlock()
+	sc := trace.SpanContextFromContext(kickCtx)
+	if !sc.IsValid() {
+		t.Fatal("kick delivered without the request's trace context")
+	}
+	if sc.TraceID() != span.SpanContext().TraceID() {
+		t.Fatalf("kick trace %s, want the caller's %s", sc.TraceID(), span.SpanContext().TraceID())
+	}
+
+	// No traceparent on the request: the delivery still works, and the
+	// runtime's context carries no span.
+	req, err := http.NewRequest(http.MethodPost, "http://crux"+api.KickPath("fixer"), strings.NewReader(`{"message":"again"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("plain kick status %d", resp.StatusCode)
+	}
+	s.rt.mu.Lock()
+	kickCtx = s.rt.kickCtx
+	s.rt.mu.Unlock()
+	if trace.SpanContextFromContext(kickCtx).IsValid() {
+		t.Fatal("a request without traceparent must not inject a span context")
+	}
+	if got := s.rt.Kicks(); len(got) != 2 {
+		t.Fatalf("kicks = %v, want both delivered", got)
 	}
 }

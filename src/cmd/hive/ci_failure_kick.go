@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/github"
@@ -68,11 +69,14 @@ func (b *boot) newCIFailureKicker() *ciFailureKicker {
 		return b.sched.CIFailureKickMessage(agent, sig)
 	}
 	k.isPaused = func(agent string) bool { return b.agentMgr != nil && b.agentMgr.IsPaused(agent) }
-	k.send = func(_ context.Context, agent, message string) error {
+	k.send = func(ctx context.Context, agent, message string) error {
 		if b.agentMgr == nil {
 			return errNoAgentRuntime
 		}
-		return b.agentMgr.SendKick(agent, message)
+		// ctx carries trace identity only (#28931): the delivery timeout
+		// bound at the call site never cancels a context-aware runtime's
+		// kick, which detaches the trace context before sending.
+		return crux.SendKickWithContext(ctx, b.agentMgr, agent, message, "")
 	}
 	return k
 }

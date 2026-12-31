@@ -55,8 +55,8 @@ func (b *boot) syncMentionRuntime() {
 		Agents:     b.mentionAgents,
 		GitHubFunc: func() mention.GitHub { return b.ghClient },
 		Store:      store,
-		Kick: func(agentName, message, source string) error {
-			return b.agentMgr.SendKickWithSource(agentName, message, source)
+		Kick: func(ctx context.Context, agentName, message, source string) error {
+			return crux.SendKickWithContext(ctx, b.agentMgr, agentName, message, source)
 		},
 		Audit: func(action, detail, agentName string) {
 			b.dashSrv.AuditLog("system", action, detail, agentName)
