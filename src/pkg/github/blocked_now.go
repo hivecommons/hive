@@ -2,7 +2,6 @@ package github
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -63,8 +62,7 @@ func (c *Client) blockedNow(ctx context.Context, repo string, issue *gh.Issue, n
 	default:
 		owner, name := c.splitRepo(repo)
 		links, err := c.fetchBlockedBy(ctx, owner, name, number)
-		var refused *gh.ErrorResponse
-		if errors.As(err, &refused) && refused.Response != nil && refused.Response.StatusCode == http.StatusNotFound {
+		if nativeOpen < 0 && githubStatusError(err, http.StatusNotFound) {
 			return "" // a GitHub server without issue dependencies
 		}
 		if err != nil {

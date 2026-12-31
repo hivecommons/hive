@@ -48,6 +48,7 @@ func TestBlockedNow(t *testing.T) {
 		{name: "the label with nothing behind it is not a block"},
 		{name: "an open \"blocked by\" link is one", native: 1, answers: map[string]string{
 			issue + "/dependencies/blocked_by": `[{"number":5,"state":"open","repository_url":"https://api.github.com/repos/o/r"}]`, "/repos/o/r/issues/5": `{"number":5,"state":"open"}`}, want: "blocked on issue o/r#5"},
+		{name: "links GitHub counts but does not list still hold it", native: 1, want: "blocked"},
 		{name: "a date that has passed does not hold it", comment: BlockedOutsideEventMarker("a release", past)},
 		{name: "one that has not does", body: BlockedOutsideEventMarker("a release", future), want: blockedFilterReason(BlockedOutsideEventMarker("a release", future))},
 	} {
