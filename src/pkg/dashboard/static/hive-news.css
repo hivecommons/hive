@@ -109,6 +109,12 @@
 .hive-news-search { flex: 1 1 auto; min-width: 0; padding: var(--sp-3) var(--sp-5); background: var(--bg); border: 1px solid var(--border); border-radius: var(--r); color: var(--text); font-size: var(--fs-base); outline: none; }
 .hive-news-search:focus { border-color: var(--accent); }
 .hive-news-search-count { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
+.hive-news-narrow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin: 0 0 var(--sp-5); }
+/* `display: flex` above outranks the browser's own rule for `hidden`. */
+.hive-news-narrow[hidden] { display: none; }
+.hive-news-select { min-width: 0; padding: var(--sp-2) var(--sp-3); background: var(--bg); border: 1px solid var(--border); border-radius: var(--r); color: var(--text); font-size: var(--fs-sm); }
+.hive-news-clear { padding: var(--sp-2) var(--sp-3); background: none; border: 1px solid var(--border); border-radius: var(--r); color: var(--muted); font-size: var(--fs-sm); cursor: pointer; }
+.hive-news-clear:hover { color: var(--text); border-color: var(--accent); }
 .hive-news-results { margin: 0 0 var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-2); }
 .hive-news-result { display: flex; gap: var(--sp-4); align-items: flex-start; width: 100%; box-sizing: border-box; text-align: left; padding: var(--sp-4) var(--sp-5); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); color: var(--text); font: inherit; cursor: pointer; }
 .hive-news-result:hover { border-color: var(--accent); }
