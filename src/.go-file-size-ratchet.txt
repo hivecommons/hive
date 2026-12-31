@@ -124,7 +124,7 @@
 1647 pkg/dashboard/stage_leases.go
 1965 pkg/dashboard/stage_tracker.go
 1529 pkg/dashboard/stage_tracker_activity.go
-873 pkg/dashboard/stage_tracker_ask_policy.go
+812 pkg/dashboard/stage_tracker_ask_policy.go
 1696 pkg/dashboard/stage_tracker_build.go
 1298 pkg/dashboard/stage_tracker_caption.go
 1329 pkg/dashboard/stage_tracker_consistency.go
@@ -276,7 +276,7 @@
 1555 pkg/stageengine/derive_pr_classify.go
 1679 pkg/stagelabels/human.go
 1149 pkg/stagelabels/stagelabels.go
-4376 pkg/stagelabels/store.go
+4342 pkg/stagelabels/store.go
 845 pkg/startrec/startrec.go
 1308 pkg/taskworkflow/engine.go
 1102 pkg/taskworkflow/importer.go

@@ -35,9 +35,10 @@ lines. The gosec job now runs NOTHING from the pull request's head:
   * the gate's own self-test (test-gosec-high-gate.py), which must run the
     pull request's copies to validate the PR's changes to the gate, moved to
     its own gosec-gate-selftest job: as a step of this job it would be
-    PR-head code executing in the job that judges the PR, able to reach the
-    cached gosec binary under RUNNER_TEMP before the job's post-step saves
-    it into the actions cache;
+    PR-head code executing in the job that judges the PR — and until #29210
+    deleted the gosec binary's actions cache, even a step placed after the
+    verdict could reach the binary under RUNNER_TEMP and plant an impostor
+    for the pull request's next run;
   * the extraction and the judge read the immutable SHA with
     --no-replace-objects, so a `git replace` cannot stand an impostor in for
     the pinned commit;
@@ -93,6 +94,9 @@ GATE_ENV_GIT = "${{ steps.base_commit.outputs.git }}"
 TRUSTED_BASH_ENV = "${{ steps.base_commit.outputs.bash }}"
 TRUSTED_DIR = 'trusted="${RUNNER_TEMP}/gosec-high-gate"'
 JOB_SCRIPTS_DIR = '${RUNNER_TEMP}/gosec-job-scripts'
+GOSEC_INSTALL_STEP = "Install gosec"
+GOSEC_INSTALL_GOBIN = "${{ runner.temp }}/hive-ci-tools"
+GOSEC_INSTALL_RUN = "go install github.com/securego/gosec/v2/cmd/gosec@"
 EXTRACT_SCRIPT = '"${GATE_GIT}" --no-replace-objects show "${BASE_SHA}:.github/scripts/gosec-high-gate.py"'
 EXTRACT_BASELINE = '"${GATE_GIT}" --no-replace-objects show "${BASE_SHA}:.github/gosec-high-baseline.json"'
 TRUSTED_GATE = '"${GATE_PYTHON}" -I "${trusted}/.github/scripts/gosec-high-gate.py" --baseline "${trusted}/.github/gosec-high-baseline.json"'
@@ -267,6 +271,46 @@ class TrustedTreeWiring(unittest.TestCase):
         self.assertIsNotNone(download, "the gosec job has no module download step")
         self.assertIn("go mod download", run_commands(download), "the module download must be inlined, trusted wiring")
 
+    def test_the_gosec_binary_is_built_by_this_job_never_restored(self):
+        # #29210: the binary the verdict rests on must be one this job
+        # built itself. An actions/cache restore over the GOBIN path would
+        # make it a pull-request-writable input again: a same-repository
+        # pull request can save a cache entry from any push-event workflow
+        # its branch runs and have this job's next pull_request run on that
+        # branch restore it, so a planted impostor could write an empty
+        # report and pass the gate. Keying the cache on the base branch's
+        # go.mod does not close that (the pull request can compute the key
+        # too); the binary path must simply never be restored from a cache.
+        steps = job_steps()
+        for step in steps:
+            uses = str(step.get("uses", ""))
+            self.assertFalse(
+                uses.startswith("actions/cache"),
+                "a gosec job step must not use the actions cache: the runner pool "
+                "keeps a persistent GOCACHE/GOMODCACHE, and a cache entry is a "
+                f"pull-request-writable input to the judging job (#29210): {uses!r}",
+            )
+        install = next(
+            (s for s in steps if str(s.get("name", "")) == GOSEC_INSTALL_STEP),
+            None,
+        )
+        self.assertIsNotNone(install, f"the gosec job has no step named '{GOSEC_INSTALL_STEP}'")
+        # No `if:` on the install — a cache-hit guard is exactly how a
+        # restored binary would keep the install from overwriting it.
+        self.assertNotIn(
+            "if", install,
+            f"the '{GOSEC_INSTALL_STEP}' step must run every time; an 'if:' is how "
+            "a cache hit would skip the install and keep a restored impostor (#29210)",
+        )
+        self.assertEqual(
+            install.get("env", {}).get("GOBIN"), GOSEC_INSTALL_GOBIN,
+            f"the '{GOSEC_INSTALL_STEP}' step must install into the GOBIN path the scan steps execute",
+        )
+        self.assertIn(
+            GOSEC_INSTALL_RUN, run_commands(install),
+            f"the '{GOSEC_INSTALL_STEP}' step must be a version-pinned go install of gosec",
+        )
+
     def test_the_gate_runs_the_base_branchs_script_and_baseline(self):
         step = gate_step()
         run = step["run"]
@@ -320,8 +364,9 @@ class TrustedTreeWiring(unittest.TestCase):
         )
         # The self-test must NOT run in the gosec job: it executes the PR's
         # own test code, and the gosec job runs nothing from the PR head
-        # (#29013) — not even after the verdict, or it could reach the
-        # cached gosec binary before the job's post-step saves it.
+        # (#29013) — not even after the verdict. (#29210 has since deleted
+        # the gosec binary's actions cache, the one thing a post-verdict
+        # step could still have poisoned; the split now stands on its own.)
         for step in job_steps():
             self.assertNotIn(
                 UNIT_TEST,

@@ -1,0 +1,1 @@
+- Rewrote the Settings Dashboard tab's copy in plain, short sentences that explain the hub, the relay and issue bands at first use, and added help to the agent poll interval, display names and stale-days fields. A regression test now keeps every sentence on the tab at 20 words or fewer (Refs #28843).

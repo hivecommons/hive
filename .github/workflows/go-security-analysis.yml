@@ -356,11 +356,12 @@ jobs:
       # from the pull request's head, before or after the verdict: the
       # guards, the module download and the scope selection run the base
       # branch's copies extracted below, and the gate's self-test moved to
-      # its own gosec-gate-selftest job so even code that runs after the
-      # verdict cannot touch this job's RUNNER_TEMP before the post-job
-      # cache save of the gosec binary. The only things from the pull
-      # request this job executes against are the checkout itself and the
-      # tree the trusted tools scan — which is the subject being judged.
+      # its own gosec-gate-selftest job — until #29210 deleted the gosec
+      # binary's actions cache, a step placed after the verdict could still
+      # have replaced the cached binary under RUNNER_TEMP. The only things
+      # from the pull request this job executes against are the checkout
+      # itself and the tree the trusted tools scan — which is the subject
+      # being judged.
       - name: Pin the base branch commit the gosec HIGH gate judges by
         id: base_commit
         run: |
@@ -474,14 +475,18 @@ jobs:
       # v0.25.0, which does not COMPILE under Go 1.25 ("invalid array length").
       # The failure looks like a scan failure but is a build failure in the
       # tool itself — do not downgrade to "fix" a finding.
-      - name: Restore pinned gosec binary
-        id: gosec-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/hive-ci-tools/gosec
-          key: hive-gosec-${{ runner.os }}-${{ runner.arch }}-v2.29.0-${{ hashFiles('src/go.mod') }}
+      #
+      # #29210: no actions/cache here, and the install runs every time. The
+      # binary this job's verdict rests on must never be one a pull request
+      # could have supplied: an Actions cache entry keyed on anything in the
+      # merge ref (or on the base branch's go.mod, which the pull request
+      # can compute too) is saved by any push-event workflow the pull
+      # request's branch runs — a same-repository pull request can add one —
+      # and restored by this job's next pull_request run on that branch, so
+      # a planted impostor could write an empty report and pass the gate.
+      # The runner pool's persistent GOCACHE/GOMODCACHE already hold the
+      # gosec build, so installing every run costs seconds, not minutes.
       - name: Install gosec
-        if: steps.gosec-cache.outputs.cache-hit != 'true'
         env:
           GOBIN: ${{ runner.temp }}/hive-ci-tools
         run: go install github.com/securego/gosec/v2/cmd/gosec@v2.29.0
@@ -605,11 +610,11 @@ jobs:
   # exercises, and judge nothing — the verdict comes from the gosec job
   # above, whose steps never execute PR-head code. The split is the point:
   # as a step of the gosec job the self-test was PR-head code running in the
-  # job that judges the PR, and even placed after the verdict it could have
-  # replaced the cached gosec binary under RUNNER_TEMP before the job's
-  # post-step saves that directory into the actions cache, planting an
-  # impostor for the PR's next run. Here it shares nothing with the gosec
-  # job: no trusted tree, no reports, no binary, no cache entry.
+  # job that judges the PR — and until #29210 deleted the gosec binary's
+  # actions cache, even a step placed after the verdict could have replaced
+  # the cached binary and planted an impostor for the PR's next run. Here it
+  # shares nothing with the gosec job: no trusted tree, no reports, no
+  # binary.
   gosec-gate-selftest:
     needs: required-context-scope
     # Same gate as the gosec job: the self-test is only worth running when

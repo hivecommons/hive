@@ -865,11 +865,11 @@ type StageTrackerItem struct {
 	// ciChecking is a real check observed running on this snapshot's head
 	// with no failing checks, not a pending reviewer or meta check.
 	ciChecking bool
+	// ciJobSince is when the newest job still going on the head started.
+	ciJobSince *time.Time
 	// ciUnsettled is the listing's "CI has not settled" (pr.CIChecksRunning):
-	// at least one non-meta check on the head still runs, including when
-	// another already failed. Unexported: the adopt offering gate reads it,
-	// so a run that has not settled cannot be taken over mid-run
-	// (hivecommons/hive#24922).
+	// a non-meta check on the head still runs, also when another failed. The
+	// adopt gate reads it: no takeover mid-run (hivecommons/hive#24922).
 	ciUnsettled bool
 	// ciGreen is the listing's settled green on the current head: no check
 	// runs, none failed and the status is success. Unexported: the "nothing

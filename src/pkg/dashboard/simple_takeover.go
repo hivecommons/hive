@@ -121,10 +121,12 @@ func simpleTakeoverBarred(it StageTrackerItem) bool {
 }
 
 // simpleReviewAsksPerson reports that the review of the row's current head
-// hands it to a person. Not while it owes changes: those are the hive's to make
-// when their author does not (hivecommons/hive#28794).
+// hands it to a person. Not while it owes changes or its CI is red: those are
+// the hive's to clear when their author does not, and the question is asked
+// about the head that comes of it (hivecommons/hive#28794,
+// hivecommons/hive#29211).
 func simpleReviewAsksPerson(it StageTrackerItem) bool {
-	if stageTrackerFixOwed(it) {
+	if ci := it.CIActivity; stageTrackerFixOwed(it) || stageTrackerHumanGateOnHead(ci, it.Head) && stageTrackerActivityRed(*ci) {
 		return false
 	}
 	a := it.ReviewActivity
@@ -164,9 +166,14 @@ func (s *Server) simpleTakeoverComing(it StageTrackerItem, claims *clankerLaneCl
 	report, standing := s.standingNoWork(claims, repo, it.Number, it.Head)
 	how := s.simpleTakeoverFor(it, report, standing)
 	stuck := unwritableStuck(s, it, rec, report, standing, simpleLaneNow(claims))
-	if how == takeoverWorkers || stuck {
+	conflict := !unpushableConflictSince(s, it, rec).IsZero()
+	if how == takeoverWorkers || stuck || conflict {
 		if at, copies := unwritableCopyAt(s, it, rec, report, standing, stuck || used >= limit && !report.TakenOver); copies && simpleLaneNow(claims).Before(at) {
 			return takeoverAuthorFirst, at
+		} else if copies && conflict && stageTrackerAuthorOnline(it) {
+			// Its author is at the branch now: the hive waits for them, and
+			// looks again after hub.pr_wait_recheck.
+			return takeoverAuthorFirst, simpleLaneNow(claims).Add(s.simpleTakeoverWait())
 		} else if copies {
 			step, _ := unwritableStepFor(s, it, simpleLaneNow(claims))
 			switch {
@@ -393,7 +400,7 @@ func (s *Server) engineTakesOver(it StageTrackerItem, store *stagelabels.Store, 
 		return false
 	}
 	if stageTrackerForkRehomeRefused(it, rec) {
-		if !forkRehomeSupersedeInReach(it, false) {
+		if !forkTakeoverOpen(it, false) {
 			return false
 		}
 	} else if it.Adoption.BlockedBy != "" {
@@ -424,6 +431,13 @@ func (s *Server) engineTakesOver(it StageTrackerItem, store *stagelabels.Store, 
 //     engine tried and failed), a connected worker that can carries the change on
 //     under its own login: the same hand-out as for a fork (fork_carrier.go).
 //
+// A conflict with the base on a branch the hive did not write is the same case
+// without a report (hivecommons/hive#29180): no worker may push the merge, and a
+// worker that looks only leaves a note. Its clock counts from when the pull
+// request began to conflict, not from its head: a push that leaves the conflict,
+// or a conflict back within a day of its end, goes on from that time
+// (stagelabels.ConflictClock). While its author is online the hive waits.
+//
 // A branch another login may still push to is offered to the others first. When
 // nobody took it for hub.pr_stuck_after, or a head that needs its messages
 // rewritten sat that long without a report, the same step follows.
@@ -453,12 +467,13 @@ func unwritableCopyAt(s *Server, it StageTrackerItem, rec stagelabels.Record, re
 		return time.Time{}, false
 	}
 	wait, on := s.deps.Config.HubView().PRCopyAfterWait()
-	if !on || it.FromFork || it.AuthorKind == authorKindHuman || it.SentinelAlert || slices.Contains(it.Modifiers, modUnauthorized) ||
+	if !on || it.FromFork || it.AuthorKind == authorKindHuman || stageTrackerSentinelHeld(it) || slices.Contains(it.Modifiers, modUnauthorized) ||
 		!s.stageAdoptionEnabled() || s.stageTrackerMaintainerPolicy() != config.AdoptionMaintainerPolicyAdopt {
 		return time.Time{}, false
 	}
 	notWritable := standing && report.Outcome == clankerLaneOutcomeNotWritable
-	if !needsMessageRewrite(it) && !(notWritable && othersTried) {
+	conflictSince := unpushableConflictSince(s, it, rec)
+	if !needsMessageRewrite(it) && !(notWritable && othersTried) && conflictSince.IsZero() {
 		return time.Time{}, false
 	}
 	if !it.authorTrusted && !it.laneTakesAuthor && !s.authorOwnedReworkItem(it) && !s.hiveAuthoredReworkItem(it) {
@@ -471,7 +486,36 @@ func unwritableCopyAt(s *Server, it StageTrackerItem, rec stagelabels.Record, re
 	if standing {
 		since = report.At
 	}
+	if !conflictSince.IsZero() && (since.IsZero() || conflictSince.Before(since)) {
+		since = conflictSince
+	}
 	return since.Add(wait), true
+}
+
+// unpushableConflictSince is when the row's present conflict with its base
+// began, on a branch of the repository the hive did not write and so may not
+// push the merge to (policies/scanner.md: never push content to pull requests
+// this hive did not author). Zero for any other row, and for an owner's branch,
+// which the shared lane's workers do push to (authorOwnedReworkItem).
+func unpushableConflictSince(s *Server, it StageTrackerItem, rec stagelabels.Record) time.Time {
+	if it.Kind != "pr" || it.FromFork || it.Adopted || it.AuthorKind == authorKindHive || !stageTrackerBaseConflict(it) ||
+		s.authorOwnedReworkItem(it) {
+		return time.Time{}
+	}
+	return rec.ConflictingSince()
+}
+
+// noteConflicts keeps every pull request's conflict clock: when it began to
+// conflict with its base, whatever pushes came since (hivecommons/hive#29180).
+func noteConflicts(s *Server, items []StageTrackerItem, store *stagelabels.Store, now time.Time) {
+	if store == nil {
+		return
+	}
+	for _, it := range items {
+		if it.Kind == "pr" && it.Number > 0 {
+			store.NoteConflict(stagelabels.Key(s.canonicalLaneRepo(it.Repo), it.Number), stageTrackerBaseConflict(it), now)
+		}
+	}
 }
 
 // unwritableStuck reports a head that stayed on offer for hub.pr_stuck_after while
@@ -554,6 +598,9 @@ func unwritableStepFor(s *Server, it StageTrackerItem, now time.Time) (how simpl
 func unwritableFor(it StageTrackerItem) string {
 	if needsMessageRewrite(it) {
 		return nonEmpty(strings.TrimPrefix(strings.TrimSpace(it.Author), "@"), "its author") + " to rewrite the commit messages, which only the owner of a branch may do"
+	}
+	if stageTrackerBaseConflict(it) {
+		return nonEmpty(strings.TrimPrefix(strings.TrimSpace(it.Author), "@"), "its author") + " to merge its base in or rebase it: no worker may push to this branch"
 	}
 	return nonEmpty(strings.TrimPrefix(strings.TrimSpace(it.Author), "@"), "its author") + " to push: no worker may push to this branch"
 }
