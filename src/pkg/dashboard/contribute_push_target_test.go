@@ -275,9 +275,20 @@ func TestForkArchived_RefusalWireShape(t *testing.T) {
 	if !active || hold.Count != 1 {
 		t.Fatalf("want a first hold for the contributor, got active=%v %+v", active, hold)
 	}
-	// Released, not failed: the issue carries no failure record.
-	if s.contributeHub.isTaskInFailureCooldown("myorg/repo", 351) || s.contributeHub.recentFailureCount("myorg/repo", 351) != 0 {
-		t.Fatal("an archived-fork refusal must not book a failure on the issue")
+	// Released, not failed: the ten-minute release cooldown and nothing
+	// else. bookReleaseCooldownKey stamps the failure ledger's timestamp
+	// without a count, so isTaskInFailureCooldown is the release's own
+	// signal here (TestRepoPushHold_IdleCompletionReleasesTheIssue reads it
+	// the same way); what must stay empty is the completion cooldown and
+	// the consecutive-failure count.
+	if s.contributeHub.isTaskInCooldown("myorg/repo", 351) {
+		t.Fatal("an archived-fork refusal must not book the completion cooldown on the issue")
+	}
+	if !s.contributeHub.isTaskInFailureCooldown("myorg/repo", 351) {
+		t.Fatal("a released issue must get the ten-minute release cooldown")
+	}
+	if n := s.contributeHub.recentFailureCount("myorg/repo", 351); n != 0 {
+		t.Fatalf("an archived-fork refusal must not count toward the issue's quarantine, got %d", n)
 	}
 }
 
