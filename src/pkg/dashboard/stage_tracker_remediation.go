@@ -110,7 +110,7 @@ func stageTrackerRunHolderFor(status *StatusPayload, repo string, number int) *s
 	var first *stageTrackerRunHolder
 	for _, a := range status.ClankerAgents {
 		for _, it := range a.Items {
-			if it.Number != number || !strings.EqualFold(strings.TrimSpace(it.Repo), strings.TrimSpace(repo)) {
+			if it.Number != number || !strings.EqualFold(strings.TrimSpace(it.Repo), strings.TrimSpace(repo)) || onlyReads(it.Kind) {
 				continue
 			}
 			holder := &stageTrackerRunHolder{
