@@ -381,7 +381,7 @@ func fileHiveNewsRFC(ctx context.Context, s *Server, r *http.Request, repo strin
 func (s *Server) noteHiveNewsRFCReuse(ctx context.Context, f forge.Forge, repo string, number int, note string) {
 	ctx, cancel := context.WithTimeout(ctx, dashboardActorNoteTimeout)
 	defer cancel()
-	if err := f.CreateIssueComment(ctx, repo, number, note); err != nil && s.logger != nil {
+	if err := f.CreateIssueComment(ctx, repo, number, note); err != nil && s.logger != nil { // writeback:solicited the person pressed Publish on this RFC in the dashboard
 		s.logger.Warn("hive news: RFC note on a reused issue not posted; the audit log still names the user", "repo", repo, "number", number, "error", err)
 	}
 }
