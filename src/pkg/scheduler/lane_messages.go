@@ -713,17 +713,7 @@ func (s *Scheduler) buildCIFailingListForAgent(agent string, keep func(repo stri
 	// triage.
 	var external []ciFailingRow
 	kept := payload.Items[:0]
-	for _, pr := range payload.Items {
-		// A forward-merge sync branch (sync/v5-to-v6, a namespaced
-		// scanner/sync-v5-to-v6-9919, topup/v6-into-v7-…) is carried by
-		// its workflow and a maintainer, not the fix lane; an agent
-		// "repairing" it signed off other people's commits
-		// (hivecommons/hive#29094). The classifier is the canonical one
-		// (github.IsForwardMergeHead) so every lane gate agrees on what
-		// a forward-merge branch is.
-		if github.IsForwardMergeHead(pr.HeadRef) {
-			continue
-		}
+	for _, pr := range withoutForwardMergeRows(payload.Items, func(r ciFailingRow) string { return r.HeadRef }) {
 		if pr.Held {
 			held++
 			s.logHeldFixSkip("ci-repair", pr.Repo, pr.Number, pr.HeadSHA)

@@ -295,18 +295,10 @@ const redPRFixMergeAfterGreenDefault = "the sweep merges green PRs"
 // CIFailureKickMessage is the targeted kick a webhook CI-failure signal
 // sends to the owning agent: the same fix-before-new section a regular kick
 // would carry, under a one-line header naming the trigger. Empty when the
-// agent is not PR-capable, has no red PR to repair (e.g. every failing
-// check is red on the base branch too), or the signal's PR is a
-// forward-merge sync branch (hivecommons/hive#29094).
+// agent is not PR-capable, has no red PR to repair (e.g. every failing check
+// is red on the base branch too) or the PR is a forward-merge sync branch.
 func (s *Scheduler) CIFailureKickMessage(agentName string, sig github.CIFailureSignal) string {
-	if s == nil || !s.isPRCapableAgent(agentName) {
-		return ""
-	}
-	// A forward-merge sync branch is never a repair target, not even for
-	// the agent the PR is attributed to (hivecommons/hive#29094): the
-	// header must not name one, whatever else the agent's fix-before-new
-	// section lists.
-	if github.IsForwardMergeHead(sig.HeadRef) {
+	if s == nil || !s.isPRCapableAgent(agentName) || github.IsForwardMergeHead(sig.HeadRef) {
 		return ""
 	}
 	// The signal names one pull request, so the section's merge-after-green
@@ -354,17 +346,13 @@ func reroutedNoPushNote(owner string) string {
 
 // formatRedPRFixData renders the fix-before-new section for one agent from
 // raw ci-failing.json bytes. Empty result means the agent has no open,
-// non-escalated red or conflicted PRs it can repair. A forward-merge sync
-// branch (github.IsForwardMergeHead) is never listed: its workflow and a
-// maintainer carry it (hivecommons/hive#29094). A held red PR
-// (hivecommons/hive#7438) is listed like any other — with heldRedPRNote —
-// except for outreach's, and except a person-authored one (person_authored):
-// a person's held PR is never a repair target (hivecommons/hive#29094). A red PR already deferred to a still-open shared-CI
-// incident (deferred_incident, hivecommons/hive#10528), or triaged as failing
-// upstream at its current head (deferred_external, hivecommons/hive#11609),
-// has nothing to repair: it is named in one line without repair instructions,
-// and when every red PR the agent owns is deferred there is no section — and
-// no banner — at all.
+// non-escalated red or conflicted PRs it can repair; a forward-merge sync
+// branch never is one (withoutForwardMergeRows). A held red PR (#7438) is
+// listed with heldRedPRNote unless it is outreach's or a person's. A red PR
+// deferred to a still-open shared-CI incident (deferred_incident, #10528), or
+// triaged as failing upstream at its head (deferred_external, #11609), has
+// nothing to repair: it is named in one line without repair instructions; when
+// every red PR the agent owns is deferred there is no section (or banner).
 func formatRedPRFixData(data []byte, agent string) string {
 	return formatRedPRFixDataWithSignals(data, agent, nil)
 }
@@ -491,17 +479,7 @@ func formatRedPRFixDataWithTopics(data []byte, agent string, signals []github.CI
 	}
 	var busyRows, depBotRows []busyRow
 	forks := 0
-	for _, pr := range payload.Items {
-		// A forward-merge sync branch (sync/v5-to-v6, a namespaced
-		// scanner/sync-v5-to-v6-9919, topup/v6-into-v7-…) is carried by
-		// its workflow and a maintainer, not the fix lane: an agent
-		// "repairing" one signed off other people's commits
-		// (hivecommons/hive#29094). This is the queue that delivered
-		// that incident — a held, person-authored sync PR — so the skip
-		// runs before anything else about the row is considered.
-		if github.IsForwardMergeHead(pr.HeadRef) {
-			continue
-		}
+	for _, pr := range withoutForwardMergeRows(payload.Items, func(r ciFailingRow) string { return r.HeadRef }) {
 		if pr.Escalated {
 			continue // needs-human: hands off for agents
 		}
@@ -524,16 +502,8 @@ func formatRedPRFixDataWithTopics(data []byte, agent string, signals []github.CI
 		if owner != agent {
 			continue
 		}
-		if pr.Held && owner == heldRedPRExemptAgent {
+		if pr.Held && (owner == heldRedPRExemptAgent || pr.PersonAuthored) {
 			continue // a human may already be reading it; leave it alone
-		}
-		if pr.Held && pr.PersonAuthored {
-			// The #7438 exception routes the hive's own held PRs back for
-			// repair: the hold is the level gate's merge checkpoint. A
-			// held PR a person opened (and the hive has not adopted) is
-			// the person's: 'hold' keeps the fix lane off it
-			// (hivecommons/hive#29094).
-			continue
 		}
 		if pr.DeferredIncident > 0 {
 			deferred = append(deferred, pr)
