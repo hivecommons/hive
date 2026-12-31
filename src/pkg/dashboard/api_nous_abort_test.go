@@ -1,7 +1,10 @@
 package dashboard
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -108,6 +111,43 @@ func TestNousAbortAnswersPendingGate(t *testing.T) {
 	}
 	if rec := doGet(s, "/api/nous/gate-response"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"abort"`) {
 		t.Fatalf("gate-response after abort = %d %s, want the abort decision", rec.Code, rec.Body.String())
+	}
+}
+
+// TestNousAbortGateRecordFailureIsBestEffort: the gate answer is best
+// effort — a pending gate whose decision cannot be recorded is warned
+// about and reported as not answered, and the stop itself still succeeds
+// instead of failing with the gate store.
+func TestNousAbortGateRecordFailureIsBestEffort(t *testing.T) {
+	store := &fakeGateStore{writeErr: errors.New("gate store down")}
+	store.publish(designGate("g-abort-err"))
+	s, _, _ := gateTestServer(t, store)
+
+	var logs bytes.Buffer
+	s.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
+
+	rec := doPost(s, "/api/nous/abort", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("abort = %d: %s", rec.Code, rec.Body.String())
+	}
+	var body map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode abort response: %v", err)
+	}
+	if body["ok"] != true || body["status"] != "aborted" {
+		t.Fatalf("abort response = %v, want ok/aborted: a failed gate answer must not fail the stop", body)
+	}
+	if body["gateAborted"] != false {
+		t.Fatalf("gateAborted = %v, want false: the decision was not recorded", body["gateAborted"])
+	}
+	if body["paused"] != false {
+		t.Fatalf("paused = %v, want false: no campaign is active", body["paused"])
+	}
+	if !strings.Contains(logs.String(), "recording the abort gate decision failed") {
+		t.Fatalf("warn log = %q, want the gate-record failure warning", logs.String())
+	}
+	if e := lastAudit(t, s, "nous_abort"); !strings.Contains(e.Detail, "campaign=none-active") {
+		t.Fatalf("nous_abort audit detail = %q, want campaign=none-active", e.Detail)
 	}
 }
 
