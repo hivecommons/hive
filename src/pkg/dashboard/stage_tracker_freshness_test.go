@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 )
@@ -275,8 +276,10 @@ func TestHealthCountsCheckingRows(t *testing.T) {
 	if resp.Health == nil {
 		t.Fatal("no health summary")
 	}
-	if resp.Health.Checking != 1 || !strings.Contains(resp.Health.Line, "Checking 1") {
-		t.Fatalf("health = %+v (%s), want one row still checking", *resp.Health, resp.Health.Line)
+	stageTrackerAlignWaiting(resp)
+	stageTrackerCountHealth(resp, true)
+	if resp.Health.Checking != 1 || resp.Health.Moving != 1 || strings.Contains(resp.Health.Line, "Checking") || resp.Items[0].HealthGroup != askpolicy.GroupMoving {
+		t.Fatalf("health = %+v (%s), want the row being checked counted under Moving", *resp.Health, resp.Health.Line)
 	}
 	row := resp.Items[0].Simple
 	if !row.Checking || row.Outcome != nil || len(row.Surface.Buttons) != 0 || len(row.Surface.Menu) != 3 {

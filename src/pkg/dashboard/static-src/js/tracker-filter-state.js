@@ -297,10 +297,11 @@
         case 'needsHuman': f.needsHuman = value === 'toggle' ? !f.needsHuman : !!value; break;
         case 'stage': f.stages = f.stages.indexOf(value) >= 0 ? f.stages.filter(s => s !== value) : f.stages.concat(value); break;
         case 'starred': f.starred = value === 'toggle' ? !f.starred : !!value; break;
-        case 'waitingOnYou': f.waitingOnYou = value === 'toggle' ? !f.waitingOnYou : !!value; if (!f.waitingOnYou) f.yourTurnKind = 'all'; break;
-        // One of the four health counts (tracker-health.js); pressing the
-        // count that is on turns it off.
-        case 'health': f.health = f.health === String(value || '') ? '' : String(value || ''); break;
+        case 'waitingOnYou': f.waitingOnYou = value === 'toggle' ? !f.waitingOnYou : !!value; if (f.waitingOnYou) f.health = ''; else f.yourTurnKind = 'all'; break;
+        // One of the health counts (tracker-health.js); pressing the count
+        // that is on turns it off. A row is in one count only, so choosing one
+        // lets go of Your turn, and the other way round.
+        case 'health': f.health = f.health === String(value || '') ? '' : String(value || ''); if (f.health) { f.waitingOnYou = false; f.yourTurnKind = 'all'; } break;
         // The dialog's Clear button counts the Your turn and stage chips
         // in what it clears (stageTrackerLabelDialogData selected), so the
         // reset covers both, not just the labels.
@@ -322,6 +323,7 @@
     function hamYourTurnFilter(which) {
       const valid = typeof STAGE_TRACKER_YOUR_TURN_FILTERS !== 'undefined' && STAGE_TRACKER_YOUR_TURN_FILTERS.some(f => f.id === which);
       _stageTrackerFilter.waitingOnYou = true;
+      _stageTrackerFilter.health = '';
       _stageTrackerFilter.yourTurn = true;
       _stageTrackerFilter.yourTurnKind = valid ? which : 'all';
       _stageTrackerFilter.page = 1;
