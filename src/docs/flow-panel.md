@@ -216,4 +216,4 @@ The track is hidden on a phone and reads in forced colours.
 **Stages of Working** in *Details* lists how many items stand at each stage.
 Of the stages holding at least 3 items, the one holding the most is ringed and marked with a symbol, and named: "Review is the slow step: 21 items sit there."
 Until stage times are read back, "slow" means "holds the most", and the line gives no time.
-Stage medians, the usual over 30 days and the filters in [#28911](https://github.com/hivecommons/hive/issues/28911) are not built yet; the record they will be read from is written already ([The record behind the filters](#the-record-behind-the-filters)).
+Stage medians, the usual over 30 days and the filters in [#28911](https://github.com/hivecommons/hive/issues/28911) are not built yet; the record they will be read from is written already ([The record behind it](#the-record-behind-it)).
