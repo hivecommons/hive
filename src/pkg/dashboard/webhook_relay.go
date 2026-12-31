@@ -3,7 +3,6 @@ package dashboard
 import (
 	"net/http"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/github"
@@ -55,40 +54,17 @@ func verifyWebhookRelaySignature(body []byte, timestamp, delivery, event, signat
 	return github.VerifyWebhookRelaySignatureCrossing(body, timestamp, delivery, event, signature, key)
 }
 
-// webhookRelayReplayCache remembers recently accepted relay delivery IDs.
-// The zero value is ready to use.
+// webhookRelayReplayCache remembers recently accepted relay delivery IDs
+// through the shared github.DeliveryReplayCache (hivecommons/hive#29272), with
+// the spoke's own TTL and bound. The zero value is ready to use.
 type webhookRelayReplayCache struct {
-	mu   sync.Mutex
-	seen map[string]time.Time
+	seen github.DeliveryReplayCache
 }
 
 // firstSeen records id at now and reports whether it was new. Expired
 // entries are pruned on the way in.
 func (c *webhookRelayReplayCache) firstSeen(id string, now time.Time) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.seen == nil {
-		c.seen = make(map[string]time.Time)
-	}
-	if at, ok := c.seen[id]; ok && now.Sub(at) < webhookRelayReplayTTL {
-		return false
-	}
-	for k, at := range c.seen {
-		if now.Sub(at) >= webhookRelayReplayTTL {
-			delete(c.seen, k)
-		}
-	}
-	if len(c.seen) >= webhookRelayReplayMax {
-		oldestID, oldestAt := "", now
-		for k, at := range c.seen {
-			if oldestID == "" || at.Before(oldestAt) {
-				oldestID, oldestAt = k, at
-			}
-		}
-		delete(c.seen, oldestID)
-	}
-	c.seen[id] = now
-	return true
+	return c.seen.FirstSeen(id, now, webhookRelayReplayTTL, webhookRelayReplayMax)
 }
 
 // verifyWebhookRelay checks a hub-relayed delivery and returns "" when it is

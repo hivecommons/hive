@@ -12,6 +12,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	ghauth "github.com/hivecommons/hive/pkg/github"
 )
 
 const (
@@ -20,6 +22,64 @@ const (
 	webhookMaxBodyBytes = 256 * 1024
 	webhookPushRetries  = 3
 )
+
+// Hub-side replay memory for GitHub deliveries (hivecommons/hive#29272).
+//
+// The hub mints a fresh relay signature (and so a fresh relay timestamp) on
+// every relay, so the spoke's skew window and replay memory cannot bound a
+// GitHub delivery replayed to the hub: once the spoke forgets the delivery
+// ID, the next replay arrives freshly signed and is accepted again. The hub
+// therefore remembers each delivery it has dispatched and drops a second
+// arrival of it.
+//
+// The key is the SHA-256 of the raw body, not X-GitHub-Delivery: GitHub's
+// X-Hub-Signature-256 covers only the body, so a replay with a rewritten
+// delivery ID (or event name, or a re-cased signature hex) still verifies,
+// and keying on any header would let that replay through. Distinct GitHub
+// deliveries carry distinct bodies (each names its own object state), so two
+// deliveries with different IDs still both process; a missing delivery
+// header changes nothing.
+//
+// Trade-off with GitHub's redeliver flow and hub restarts: the memory is
+// in-memory only and records a delivery only once its signature verifies and
+// the hub dispatches it. A redelivery of something the hub never accepted
+// (hub down, 5xx, signature secret mid-rotation) always processes, and a hub
+// restart clears the memory, so recovery after an outage is unaffected. A
+// redelivery of a delivery the hub DID accept is dropped for
+// hubWebhookReplayTTL — one hour, long enough to turn an unbounded replay into
+// at most one re-dispatch per captured delivery per hour, short enough that
+// an operator re-sending a delivery a spoke missed only waits out the hour
+// (the drop is logged with its delivery ID). When a burst exceeds
+// hubWebhookReplayMax the oldest entry is evicted, which can only let a
+// replay through, never reject a fresh delivery.
+const (
+	hubWebhookReplayTTL = time.Hour
+	hubWebhookReplayMax = 16384
+)
+
+// hubWebhookReplayCache is the hub's GitHub-delivery memory, the shared
+// ghauth.DeliveryReplayCache the spoke also uses. The zero value is ready.
+type hubWebhookReplayCache struct {
+	seen ghauth.DeliveryReplayCache
+}
+
+// firstDispatch records body as dispatched at now and reports whether it was
+// new.
+func (c *hubWebhookReplayCache) firstDispatch(body []byte, now time.Time) bool {
+	sum := sha256.Sum256(body)
+	return c.seen.FirstSeen(hex.EncodeToString(sum[:]), now, hubWebhookReplayTTL, hubWebhookReplayMax)
+}
+
+// hubDispatchedWebhookEvent reports whether handleGitHubWebhook acts on event,
+// so only deliveries with an effect take a slot in the replay memory.
+func hubDispatchedWebhookEvent(event string) bool {
+	switch event {
+	case "installation", "installation_repositories",
+		"pull_request", "pull_request_review", "pull_request_review_comment", "check_suite", "check_run", "workflow_run", "workflow_job", "status", "issue_comment", "issues", "push":
+		return true
+	}
+	return false
+}
 
 // webhookRetryDelay is the backoff between spoke config-push retries, and
 // webhookPushTimeout bounds each push attempt. Both are vars (not consts) so
@@ -92,6 +152,15 @@ func (s *HubServer) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) 
 	if !verifyWebhookSignature(body, sig, secret) {
 		s.logger.Warn("webhook signature verification failed")
 		http.Error(w, `{"error":"invalid signature"}`, http.StatusUnauthorized)
+		return
+	}
+
+	// Recorded only after the signature verifies, so unsigned traffic cannot
+	// fill or evict the memory (#29272).
+	if hubDispatchedWebhookEvent(event) && !s.webhookDeliveriesSeen.firstDispatch(body, time.Now()) {
+		s.logger.Info("dropping replayed webhook delivery", "event", event, "delivery", r.Header.Get("X-GitHub-Delivery"))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"duplicate"}`))
 		return
 	}
 

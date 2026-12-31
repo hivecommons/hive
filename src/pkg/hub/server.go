@@ -1136,6 +1136,10 @@ type HubServer struct {
 	// handler test reaches the network.
 	openGateProbe func(ctx context.Context, base string) int
 
+	// webhookDeliveriesSeen remembers GitHub deliveries already dispatched so
+	// a replayed one is not re-relayed or re-recorded (#29272).
+	webhookDeliveriesSeen hubWebhookReplayCache
+
 	// webhookNoSecretOnce limits the missing-webhook-secret warning to once per process (#13666).
 	webhookNoSecretOnce sync.Once
 	selfExperimentFlags sync.Map // hive ID -> nous.SelfFlagAssignment; restart fails closed
