@@ -25,6 +25,14 @@
 .flow-panel p.flow-note { min-height: 1.5em; color: var(--text-muted); }
 /* The "Not moving" line: each number opens the activity monitor on its rows. */
 .flow-notmoving-part { padding: var(--sp-0); border: none; background: none; color: var(--status-info); font: inherit; font-variant-numeric: tabular-nums; text-decoration: underline; cursor: pointer; }
+/* The list Producing opens: read-only, closed until the figure is clicked,
+   and a refresh only changes its texts. */
+.flow-panel .flow-openable { cursor: pointer; }
+.flow-panel [data-flow-open]:focus-visible { outline: var(--line-width) solid var(--line-strong); }
+.flow-repos ol { margin: var(--sp-2) var(--sp-0); padding-left: 1.4em; }
+.flow-repos li { margin: var(--sp-2) var(--sp-0) var(--sp-0); }
+.flow-repos li > p { margin: var(--sp-0); }
+.flow-repo-source { color: var(--text-muted); }
 /* Its height is set once by flow-panel.js, and the rows scroll inside. */
 .flow-turn { margin: var(--sp-4) var(--sp-0); }
 .flow-turn-list { margin: var(--sp-2) var(--sp-0) var(--sp-0); padding: var(--sp-0); overflow-y: auto; list-style: none; overflow-anchor: none; }
