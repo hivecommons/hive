@@ -3435,9 +3435,9 @@ A PR is labelled only when all of these hold:
 - it is older than the soak, and its current head is too, so a new push
   re-arms the pass only after another soak;
 - no [train pull request](#the-train-pull-request-one-pull-request-lands-a-train)
-  is open on its base, and it is not in line for one (it does not wear
-  `lands-with-merge-train` on a base the hive lands with trains): a merge by
-  Tide would void the train
+  is open on its base unless it may merge beside it, and it is not in line for
+  one (it does not wear `lands-with-merge-train` on a base the hive lands with
+  trains): a merge by Tide would void the train
   ([#27654](https://github.com/hivecommons/hive/issues/27654),
   [#27720](https://github.com/hivecommons/hive/issues/27720));
 - its head edits no fenced file — a CI workflow or action file, the workflow
