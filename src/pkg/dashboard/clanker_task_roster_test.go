@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/internal/testutil"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
 )
 
@@ -267,16 +268,14 @@ func TestClankerRosterFeedsTheScaleHistory(t *testing.T) {
 	// file in the background (Observe → go Save). Wait for the write to land
 	// before the test returns: one that arrives while t.TempDir's RemoveAll
 	// cleanup is walking the directory leaves it not empty and fails the
-	// test (shuffle CI, #28917).
-	for deadline := time.Now().Add(10 * time.Second); ; {
-		if _, err := os.Stat(scalePath); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the scale history was not saved to %s", scalePath)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	// test (shuffle CI, #28917). Eventually rather than a hand-rolled poll
+	// loop with a fixed sleep: every sleep call in a *_test.go counts
+	// against the sleep ratchet (#5603), and waiting for a file to appear is
+	// exactly what Eventually is for.
+	testutil.Eventually(t, 10*time.Second, func() bool {
+		_, err := os.Stat(scalePath)
+		return err == nil
+	}, "the scale history was not saved to %s", scalePath)
 
 	_, pattern := s.mux.Handler(httptest.NewRequest(http.MethodGet, "/api/clankers/scale-history", nil))
 	if pattern != "GET /api/clankers/scale-history" {
