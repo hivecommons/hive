@@ -649,7 +649,7 @@ var claimRefPattern = regexp.MustCompile(
 // supplies the repository for bare `#N` references. Results are de-duplicated
 // and returned in first-seen order. A nil/empty text yields no claims.
 func ParseClaimedIssues(text, defaultRepo string) []ClaimedRef {
-	return parseRefs(claimRefPattern, stripClosingFalsePositiveText(text), defaultRepo)
+	return parseRefs(claimRefPattern, stripConditionalClose(stripClosingFalsePositiveText(text)), defaultRepo)
 }
 
 // FindClosingKeywordReference reports the first explicit closing keyword
@@ -659,7 +659,7 @@ func FindClosingKeywordReference(text, defaultRepo, issueRepo string, issue int)
 	if text == "" || issue <= 0 {
 		return "", false
 	}
-	text = stripClosingFalsePositiveText(text)
+	text = stripConditionalClose(stripClosingFalsePositiveText(text))
 	for _, m := range claimRefPattern.FindAllString(text, -1) {
 		for _, r := range issueRefPattern.FindAllStringSubmatch(m, -1) {
 			num, err := strconv.Atoi(r[2])

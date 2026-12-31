@@ -278,6 +278,12 @@ type hiveNewsSearchResponse struct {
 	// Results are the matching stories, newest edition first; each carries
 	// its edition date and story id so it opens the story in its edition.
 	Results []hivenews.SearchResult `json:"results"`
+	// Project and Theme echo the narrowing that was asked for (#28978).
+	Project string `json:"project,omitempty"`
+	Theme   string `json:"theme,omitempty"`
+	// Choices are the projects and themes that occur in the archived
+	// editions: the only values the reader is offered to narrow by.
+	Choices hivenews.SearchChoices `json:"choices"`
 }
 
 func hiveNewsSettings(s *Server) hivenews.Settings {
@@ -350,7 +356,11 @@ func registerHiveNewsRoutes(s *Server) {
 			return
 		}
 		query := strings.TrimSpace(r.URL.Query().Get("q"))
-		results := hivenews.SearchStore(store, query)
+		filter := hivenews.SearchFilter{
+			Project: strings.TrimSpace(r.URL.Query().Get("project")),
+			Theme:   strings.TrimSpace(r.URL.Query().Get("theme")),
+		}
+		results := hivenews.SearchStore(store, query, filter)
 		if results == nil {
 			results = []hivenews.SearchResult{}
 		}
@@ -358,7 +368,7 @@ func registerHiveNewsRoutes(s *Server) {
 			results = results[:hiveNewsSearchLimit]
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		jsonResponse(w, hiveNewsSearchResponse{Query: query, Results: results})
+		jsonResponse(w, hiveNewsSearchResponse{Query: query, Results: results, Project: filter.Project, Theme: filter.Theme, Choices: hivenews.StoreChoices(store)})
 	})
 	s.mux.HandleFunc("GET /api/news/feed", func(w http.ResponseWriter, r *http.Request) {
 		set := hiveNewsSettings(s)

@@ -148,7 +148,7 @@ func TestIssueHolds_RefusedAtCommitRecordsPersonsClaim(t *testing.T) {
 	if !found || item.Reason != withheldReasonHumanClaim || !strings.Contains(item.Detail, "clubanderson") {
 		t.Fatalf("withheld row for #1 = %+v (found %v), want human_claim naming clubanderson", item, found)
 	}
-	if _, held := hub.issueHolds("c-other", nil, time.Now())["myorg/repo1#1"]; !held {
+	if _, held := hub.issueHolds(nil, time.Now())["myorg/repo1#1"]; !held {
 		t.Fatal("assigner would still offer #1 to another contributor")
 	}
 }
@@ -240,5 +240,52 @@ func TestContributorIssueActive(t *testing.T) {
 		if got := hub.ContributorIssueActive(repo, issue, now); got != want {
 			t.Errorf("issue #%d active = %v, want %v", issue, got, want)
 		}
+	}
+}
+
+// One issue, one worker (hivecommons/hive#29114): a contributor identity's
+// own live claim holds its issue against that identity's next ask as it does
+// against everyone else's. One identity runs several relay connections
+// (#24315), and its claim says nothing about which of them is working the
+// issue, so a second connection asking is handed other work, never the same
+// issue a second time. No lease names the issue here: the claim alone holds.
+func TestIssueHolds_OwnClaimHoldsAgainstTheHoldersNextAsk(t *testing.T) {
+	hub, s, l := claimsHub(t)
+	first := heldTestConn(hub)
+	identity := identityOf(first)
+	if _, err := l.Claim(claims.Request{Repo: "myorg/repo1", Issue: 1, Holder: "worker", HolderID: identity, Kind: claims.KindContributor}); err != nil {
+		t.Fatal(err)
+	}
+	setStatusIssues(s,
+		intgIssue(1, "the identity already claims this", "someone", nil),
+		intgIssue(2, "free", "someone", nil),
+	)
+	if keys := hub.leasedIssueKeys(time.Now()); keys["myorg/repo1#1"] {
+		t.Fatalf("test setup: a lease names #1 (%v); the claim must be the only hold", keys)
+	}
+	if hold, held := hub.issueHolds(nil, time.Now())["myorg/repo1#1"]; !held || hold != "contributor claim by worker" {
+		t.Fatalf("hold on #1 = %q (held %v), want the identity's own claim", hold, held)
+	}
+
+	// A second connection of the same identity asks.
+	second := &ContributorConnection{profile: first.profile, lastPong: time.Now()}
+	hub.mu.Lock()
+	hub.connections["conn-worker-2"] = second
+	hub.mu.Unlock()
+	if identityOf(second) != identity {
+		t.Fatalf("test setup: second connection identity %q, want %q", identityOf(second), identity)
+	}
+	msg := hub.selectTask(second)
+	if msg == nil || msg.Type != "task_assign" || msg.Number != 2 {
+		t.Fatalf("second connection of the holder was handed %+v, want #2 (not its own claimed #1)", msg)
+	}
+
+	// With #2 taken, nothing is left: the claimed #1 is not handed out again.
+	third := &ContributorConnection{profile: first.profile, lastPong: time.Now()}
+	hub.mu.Lock()
+	hub.connections["conn-worker-3"] = third
+	hub.mu.Unlock()
+	if msg := hub.selectTask(third); msg != nil && msg.Type == "task_assign" {
+		t.Fatalf("holder's identity was handed #%d a second time: %+v", msg.Number, msg)
 	}
 }

@@ -516,6 +516,8 @@ The same story always gets the same picture, editions published earlier get pict
 
 **Search.** One box above the Newspaper and the Feed reaches every stored edition, not just the day on the page. A story matches when every word of your query appears somewhere in it: the headline, the summary, the why-it-matters line, an item's title, its project or its number (`42` and `#42` both find item 42). Results are listed newest edition first, and each one opens the story inside its edition, in the Newspaper view. Work that is on the Feed but not yet in an edition is found once the next edition is out. An edition whose file cannot be read is skipped, not searched, so one damaged file cannot blank the memory.
 
+**Narrow the results.** After a search, two lists let you keep only the stories of one **Project**, of one **Theme** (the kind of work, such as problems fixed), or both. They offer only projects and themes that occur in the stored editions, so a choice can still find nothing for the words you typed. **Clear project** and **Clear theme** each undo one choice and leave the other. The results change in place, and the edition or Feed below them is not reloaded.
+
 **What it is good for.** Read it in the morning to see what changed while you were away, go back to a day to see when something was finished, or search the whole archive to find the day a change landed.
 
 **When it appears.** From ACMM level 2, on the v6 line. Anyone who can open the dashboard can read it. Editions need the hive's data volume, because they are kept there under `/data/hive-news/`, one file per day. The hive does not remove old editions, so the folder grows by one file a day; delete the files of days you no longer need.
