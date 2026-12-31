@@ -255,17 +255,18 @@ func (s *Server) simpleTakeOver(ctx context.Context, it StageTrackerItem, rec cl
 				store.NoteAdoptDiffFence(key, prstage.ContributorLaneReasonWorkflowPath)
 			}
 		}
-		to := ""
+		var to string
+		var step simpleTakeover
 		if it.FromFork {
-			how, to = s.forkStepFor(it, now)
+			step, to = s.forkStepFor(it, now)
 		} else {
-			how, to = unwritableStepFor(s, it, now)
+			step, to = unwritableStepFor(s, it, now)
 		}
-		if how == takeoverNone {
+		if step == takeoverNone {
 			return false
 		}
 		var err error
-		switch how {
+		switch step {
 		case takeoverCopy:
 			what = "open its own pull request on the author's commits, because no worker may push the fix to this branch"
 			err = s.requestForkTakeover(ctx, repo, it, stagelabels.AdoptForcedByUnwritable, store, now)
