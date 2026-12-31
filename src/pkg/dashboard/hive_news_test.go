@@ -228,9 +228,11 @@ const nav = { hidden: false };
 // News is switched off.
 global.window = { _hiveRole: 'read' };
 // hiveNewsStyle adds /hive-news.css through createElement/head; the stub
-// records the ask so the test can pin that the sheet is requested once.
+// records the ask so the test can pin that the sheet is requested once. The
+// picture copy registers a capturing error listener on document at load, so a
+// broken photo is removed and the drawn picture under it shows.
 const made = [];
-global.document = { getElementById: id => els[id] || null, querySelector: () => nav, querySelectorAll: () => [], createElement: () => ({ set rel(v) { this._r = v; }, set href(v) { this._h = v; } }), head: { appendChild: n => made.push(n) } };
+global.document = { getElementById: id => els[id] || null, querySelector: () => nav, querySelectorAll: () => [], createElement: () => ({ set rel(v) { this._r = v; }, set href(v) { this._h = v; } }), head: { appendChild: n => made.push(n) }, addEventListener() {} };
 global.formatDashboardDateTime = v => String(v);
 global.refreshSectionCardShell = () => {}; global.showToast = m => { throw new Error(m); };
 const summaries = {}; global.setSectionSummary = (id, t) => { summaries[id] = t; };
