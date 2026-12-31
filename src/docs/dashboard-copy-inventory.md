@@ -1318,9 +1318,10 @@ nothing.
 ### `stageTrackerSimpleWhyHtml` (`STAGE_TRACKER_SIMPLE_WHY_LINE_MAX`)
 
 - **Reaches** — the one line under the title: *Why you: …* on a row that asks you, the server's `why` without its lead-in, clipped at 160 characters, the full text in its tooltip; the Open-wait line of the row below, drawn whole, on an Open row that asks nobody; and, on any row whose review checked a maintainer's requested changes, a line with the count
-  (*2 of 2 requested changes done*), each point and its evidence on hover
-- **Words** — ≤ 160 characters
-- **Held by** — `TestStageTrackerSimpleRowSaysWhatItWants`
+  (*2 of 2 requested changes done*), each point and its evidence on hover; and, on a row that asks you and has a record from the adjudicator, that record as one plain line with nothing to press
+  (*The adjudicator has looked at this. Only a person can do the next step: …*), which the preview shows too
+- **Words** — ≤ 160 characters; the adjudicator's line is as long as its record
+- **Held by** — `TestStageTrackerSimpleRowSaysWhatItWants`; `TestAdjudicatorSaysOneLineOrNothing`
 
 ### `stageTrackerSimpleWords` + `STAGE_TRACKER_SIMPLE_COLUMNS` / `STAGE_TRACKER_SIMPLE_WORDS` (`tracker-row-simple.js`)
 
@@ -1457,6 +1458,45 @@ New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28745](https:
 - **Words** — 2 sentences; notes and refusals ≤ 12
 - **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`
 
+### `static/flow-panel.js` (`drawFilters`, `filterWords`, `filtered`) and `SayFlowView` (Go, `pkg/autobalance`), the card narrowed
+
+The four choices are Repo, Workflow, For and Author, each with a value for all of it:
+
+- *All repos*
+- *All workflows*
+- *Everyone*
+- *End users*
+- *Internal*
+- *Hive*
+- *Contributors*
+
+What is shown, beside the button that goes back:
+
+- *Showing: buzzsaw, end users*
+- *Not here any more: crux*
+- *Not kept: the hive answered 403*
+- *Show all*
+
+The sentence, and what stands in for it:
+
+- *CI holds the most: 22 of 31 items in work.*
+- *Nothing is in work here now.*
+- *Reading the numbers for buzzsaw…*
+- *The numbers for buzzsaw could not be read. The next refresh tries again.*
+
+Where the past is not known:
+
+- *Not enough history yet* (in place of a line)
+- *Not enough history yet for end users. The record that tells these apart began Dec 31, 03:00.*
+- *2 more opened or merged in the last hour cannot be told apart, so they are in none of these numbers.*
+
+The title of the list that no choice narrows:
+
+- *Your turn (3), all repos*
+
+- **Words** — 1 sentence; choices ≤ 2
+- **Held by** — `flow_panel.test.js`, `flow_filter_test.go`, `pkg/autobalance/flow_filter_test.go`
+
 ### `static/flow-panel.js` (`adjView`, `adjHtml`, `adjRefresh`)
 
 The adjudicator half of the Flow card's Details, titled *The adjudicator*
@@ -1532,6 +1572,7 @@ A verdict on an escalated pull request, or nothing yet:
 
 - *Adjudicator: needs the owner. It recommends closing this. Its comment says why.*
 - *Adjudicator: needs the owner. Only a person can do the next step. Its comment names it.*
+- *Adjudicator: needs the owner. Only a person can do the next step: …* (a hand-off whose record names the step, hivecommons/hive#28783)
 - *Waiting for the adjudicator.*
 
 The buttons:

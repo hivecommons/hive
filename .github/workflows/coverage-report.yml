@@ -1,0 +1,136 @@
+name: Coverage report (hive-coverage contract)
+
+# Reusable workflow (#28675). A managed repo adopts it with one job:
+#
+#   jobs:
+#     coverage:
+#       uses: hivecommons/hive/.github/workflows/coverage-report.yml@v6
+#       with:
+#         ecosystem: go
+#
+# It runs the ecosystem's native coverage tool, converts the result to the
+# hive-coverage.json contract (src/docs/coverage-contract.md) and uploads it as
+# the `hive-coverage` artifact. With `publish-branch` set it also force-pushes
+# the file to that branch, a stable path the quality-report collector can read.
+
+on:
+  workflow_call:
+    inputs:
+      ecosystem:
+        description: 'go, js, python, rust, java, or custom (bring your own report via report-path and report-format)'
+        type: string
+        required: true
+      working-directory:
+        type: string
+        default: '.'
+      report-path:
+        description: 'custom only: coverage report produced by an earlier step or command'
+        type: string
+        default: ''
+      report-format:
+        description: 'custom only: go, lcov, cobertura or jacoco'
+        type: string
+        default: ''
+      command:
+        description: 'Override the default coverage command; it must write the ecosystem report path'
+        type: string
+        default: ''
+      publish-branch:
+        description: 'If set, also publish hive-coverage.json to this branch (the publish job needs contents: write; it refuses the default branch and release lines)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The hive scripts live in the hive repo, not the caller's checkout. Use
+      # this workflow's own commit so a caller pinned by SHA gets pinned scripts.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive-contract
+          sparse-checkout: .github/scripts/hive-coverage.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Measure coverage
+        id: measure
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          ECOSYSTEM: ${{ inputs.ecosystem }}
+          COMMAND: ${{ inputs.command }}
+          CUSTOM_PATH: ${{ inputs.report-path }}
+          CUSTOM_FORMAT: ${{ inputs.report-format }}
+        run: |
+          set -euo pipefail
+          case "$ECOSYSTEM" in
+            go)     cmd=${COMMAND:-'go test -coverprofile=hive-cov.out ./...'}; fmt=go; tool='go test -cover'; rpt=hive-cov.out ;;
+            js)     cmd=${COMMAND:-'npx --yes vitest run --coverage --coverage.reporter=lcovonly --coverage.reportsDirectory=hive-cov'}; fmt=lcov; tool=vitest; rpt=hive-cov/lcov.info ;;
+            python) cmd=${COMMAND:-'python -m pip install pytest pytest-cov && python -m pytest --cov --cov-report=xml:hive-cov.xml'}; fmt=cobertura; tool=pytest-cov; rpt=hive-cov.xml ;;
+            rust)   cmd=${COMMAND:-'cargo install cargo-llvm-cov --locked && cargo llvm-cov --lcov --output-path hive-cov.info'}; fmt=lcov; tool=cargo-llvm-cov; rpt=hive-cov.info ;;
+            java)   cmd=${COMMAND:-'mvn -B verify jacoco:report'}; fmt=jacoco; tool=JaCoCo; rpt=target/site/jacoco/jacoco.xml ;;
+            custom) cmd=${COMMAND:-true}; fmt=$CUSTOM_FORMAT; tool=custom; rpt=$CUSTOM_PATH ;;
+            *) echo "unknown ecosystem: $ECOSYSTEM" >&2; exit 2 ;;
+          esac
+          bash -c "$cmd"
+          python3 "$GITHUB_WORKSPACE/.hive-contract/.github/scripts/hive-coverage.py" build \
+            --format "$fmt" --input "$rpt" --tool "$tool" --out "$GITHUB_WORKSPACE/hive-coverage.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hive-coverage
+          path: hive-coverage.json
+
+  publish:
+    # Separate job: contents: write never reaches the caller's command above.
+    if: inputs.publish-branch != ''
+    needs: coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .hive-contract
+          sparse-checkout: .github/scripts/hive-coverage.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hive-coverage
+          path: ${{ runner.temp }}/hive-coverage
+      - name: Publish to branch
+        env:
+          BRANCH: ${{ inputs.publish-branch }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          default=$(gh api "repos/$REPO" --jq .default_branch)
+          python3 .hive-contract/.github/scripts/hive-coverage.py check-branch --branch "$BRANCH" --default "$default"
+          python3 .hive-contract/.github/scripts/hive-coverage.py validate "$RUNNER_TEMP/hive-coverage/hive-coverage.json"
+          install -m 644 "$RUNNER_TEMP/hive-coverage/hive-coverage.json" "$RUNNER_TEMP/hive-coverage.json"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan hive-coverage-publish
+          git rm -rf --quiet --cached .
+          git clean -fdxq -e .hive-contract
+          cp "$RUNNER_TEMP/hive-coverage.json" .
+          git add hive-coverage.json
+          git commit -s --quiet -m "hive-coverage $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          git push --force origin "HEAD:refs/heads/${BRANCH}"

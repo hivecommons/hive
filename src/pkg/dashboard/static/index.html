@@ -34460,7 +34460,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       const other = stageTrackerSimpleWaitsFor(state);
       if (other) return `<p class="ham-simple-why" title="${esc(state.why_full || state.why)}">${esc(stageTrackerSimpleWaitsWhy(other))} ${stageTrackerSimpleRefsHtml(state.why, subject)}</p>`;
       return `<p class="ham-simple-why" title="${esc(state.why_full || state.why)}">Why you: ${stageTrackerSimpleRefsHtml(state.why, subject)}</p>`
-        + (state.facts ? `<p class="ham-simple-why">${esc(state.facts)}</p>` : '');
+        + (state.facts ? `<p class="ham-simple-why">${esc(state.facts)}</p>` : '')
+        // Information only: nothing to press, and no choice changes with it.
+        + (subject.adjudicator_says ? `<p class="ham-simple-why">${esc(subject.adjudicator_says)}</p>` : '');
     }
     function stageTrackerSimpleStripHtml(state, words, key, open, work) {
       const lit = STAGE_TRACKER_SIMPLE_COLUMNS.findIndex(c => c.name === state.stage);
@@ -42590,6 +42592,11 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         + '</ul></div>';
     }
 
+    // Pure: the plan with the row's line from the adjudicator beside it. The
+    // page adds it: the server's plan never reads the adjudicator.
+    function stageTrackerPlanWithAdjudicator(plan, item) {
+      return plan && item && item.adjudicator_says ? Object.assign({}, plan, { adjudicator_says: item.adjudicator_says }) : plan;
+    }
     function stageTrackerDelegatePlanView(plans, sentinel, copy) {
       plans = plans || [];
       copy = copy || {};
@@ -42609,6 +42616,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         cannot: !!pl.cannot,
         sentence: stageTrackerPlanSentence(pl),
         why: pl.why ? String(pl.why).trim() : '',
+        adjudicator: pl.adjudicator_says ? String(pl.adjudicator_says).trim() : '',
         question: pl.question ? String(pl.question).trim() : '',
         choices: (pl.choices || []).filter(c => c && c.text).map(c => ({ text: String(c.text), recommended: !!c.recommended, evidence: c.recommended && c.evidence ? String(c.evidence) : '' })),
         unchecked: pl.unchecked ? String(pl.unchecked).trim() : '',
@@ -42682,6 +42690,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           + '<div class="ham-plan-eyebrow">' + esc(d.cannot ? STAGE_TRACKER_PLAN_EYEBROW_CANNOT : STAGE_TRACKER_PLAN_EYEBROW) + '</div>'
           + '<p class="ham-plan-sentence">' + esc(d.sentence) + '</p>'
           + (d.why ? '<p class="ham-plan-why"><span class="ham-plan-label">Why</span> ' + esc(d.why) + '</p>' : '')
+          + (d.adjudicator ? '<p class="ham-plan-why">' + esc(d.adjudicator) + '</p>' : '')
           + ((d.choices || []).length ? stageTrackerPlanChoicesHtml(d, esc) : '')
           + (d.unchecked ? '<p class="ham-plan-why ham-plan-unchecked">' + esc(d.unchecked) + '</p>' : '')
           + (d.next.length ? '<div class="ham-plan-label">Then</div><ol class="ham-plan-next">' + d.next.map(n => '<li>' + esc(n) + '</li>').join('') + '</ol>' : '')
@@ -43108,7 +43117,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         // merge.
         const nudge = items.length > 0 && typeof stageTrackerCINudgeOffered === 'function' && items.every(stageTrackerCINudgeOffered);
         const nudgeLabel = nudge ? ((typeof stageTrackerCIVerbLabel === 'function' ? stageTrackerCIVerbLabel('decide:delegate', items[0]) : '')) : '';
-        picked = await stageTrackerDelegatePlanDialog(() => Promise.all(items.map(stageTrackerFetchDelegatePlan)), stageTrackerSentinelPreface(items), { subject: stageTrackerDelegatePlanSubject(items), caption, copy: nudge ? { nudge: true, title: nudgeLabel, primary: nudgeLabel } : null, onSettled: () => stageTrackerClearPending(pend) });
+        picked = await stageTrackerDelegatePlanDialog(() => Promise.all(items.map(it => stageTrackerFetchDelegatePlan(it).then(pl => stageTrackerPlanWithAdjudicator(pl, it)))), stageTrackerSentinelPreface(items), { subject: stageTrackerDelegatePlanSubject(items), caption, copy: nudge ? { nudge: true, title: nudgeLabel, primary: nudgeLabel } : null, onSettled: () => stageTrackerClearPending(pend) });
       } finally {
         stageTrackerClearPending(pend);
         keys.forEach(k => _stageTrackerDelegatePreviewing.delete(k));
@@ -64732,7 +64741,7 @@ function burnAreaChart() {
     const FLOW_PANEL_STYLE = '/flow-panel.css';
     // The card's height from the first paint, so nothing below it moves when it
     // fills.
-    const FLOW_PANEL_HEIGHT = '20rem', FLOW_PANEL_PHONE_HEIGHT = '27rem';
+    const FLOW_PANEL_HEIGHT = '23rem', FLOW_PANEL_PHONE_HEIGHT = '32rem';
     let _flowPanelLast = null, _flowPanelAsked = false;
     function flowPanelCard() {
       const card = document.getElementById('flow-panel');
@@ -64750,7 +64759,11 @@ function burnAreaChart() {
       if (d && d.flow) _flowPanelLast = d;
       const card = flowPanelCard();
       if (!card) return;
-      if (window.HiveFlowPanel) { window.HiveFlowPanel.update(card, _flowPanelLast); return; }
+      if (window.HiveFlowPanel) {
+        const repos = [...new Set(((window._lastStatus || {}).repos || []).map(r => r.full || r.name).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+        window.HiveFlowPanel.update(card, _flowPanelLast, { repo: prtRepo, repos, pick: setPRThroughputRepo });
+        return;
+      }
       if (_flowPanelAsked) return;
       _flowPanelAsked = true;
       const load = () => {

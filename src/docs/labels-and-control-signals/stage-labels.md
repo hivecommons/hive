@@ -2389,8 +2389,9 @@ are both reserved (no hive agent may be named either —
 drops one a hand-edited config still carries, so the agent is not silently
 anonymous), and a `kind=agent` holder whose sanitized name collides with
 either, whatever spelling it arrived in (`@human`, `hu man`, any case), maps
-onto the `hive/claimed-by-agent` fallback: no machine claim can wear the
-generic human label or hide in the fallback
+onto the `hive/claimed-by-agent` fallback, so no machine claim can wear the
+generic human label; a name that collides with the fallback is refused by
+`config.ValidateAgentName` rather than minted as an ordinary label
 ([#29008](https://github.com/hivecommons/hive/issues/29008)). The guard
 lives in `claims.ReservedClaimSuffix`, the one collision rule both the label
 derivation and the name validation ask, so it binds every hive running this

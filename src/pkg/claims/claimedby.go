@@ -114,10 +114,13 @@ func ReservedClaimSuffix(name string) string {
 // and backend hints are deliberately not inputs: the suffix identifies the
 // accountable party, nothing else. A backend name is treated as no holder:
 // KindAgent falls back to ClaimedByFallback, every other kind yields ""
-// (no label). An agent name that would collide with ClaimedByHuman or
-// ClaimedByFallback is treated the same way (hivecommons/hive#29008): no
-// machine claim may wear the generic human label or hide in the fallback,
-// whatever the operator named the agent.
+// (no label). A KindAgent holder whose sanitized name IS the generic human
+// or fallback suffix (an agent named "human" or "agent", any case) is also
+// treated as no holder, so no machine claim can wear
+// `hive/claimed-by-human` or pose as the anonymous fallback
+// (hivecommons/hive#29008); the guard mirrors LegacyClaimedByLabel's and
+// lives in ReservedClaimSuffix, the one collision rule the name validation
+// asks as well.
 func ClaimedBySuffix(holder string, kind Kind) string {
 	s := sanitizeClaimedBy(holder)
 	if s == "" || IsBackendName(s) {
