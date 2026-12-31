@@ -281,7 +281,7 @@ How many pull requests were opened, merged and closed over a chosen time window,
 - The default window is 24 hours. You can choose from 1 hour up to all time, and filter by repository.
 - **Measured: overlapping and solo pull requests** compares the pull requests merged in the last 14 days that changed the same code as another open one with the rest: pushed commits (heads) per pull request, sibling rebases (new heads after one changing the same lines merged), and minutes from the first head to the merge. It follows the repository filter, not the window.
 
-**Flow.** The first card shows what the hive produces, works on and merges, against targets you can set, and says when the producers should run more or less often. Its **Your turn** list says what waits for you and what the adjudicator recommends. See [The Flow panel](../flow-panel.md).
+**Flow.** The first card shows what the hive produces, works on and merges, against targets you can set, and says when the producers should run more or less often. It also says how far the running build is behind its target and, when merged fixes are not deployed, offers the one **Request upgrade** button. Its **Your turn** list says what waits for you and what the adjudicator recommends. See [The Flow panel](../flow-panel.md).
 
 **Where the work went.** The next card follows the issues opened in a chosen time to where each stands now. On the left is who opened them: each agent role, Hive's own self-reports, maintainers, outside contributors. On the right is what became of them: merged, still in flight, held in review, stuck on red CI, in need of a person, or closed without a merge and why. Every issue is counted once, so both sides add up to the same total.
 
@@ -482,6 +482,14 @@ A daily newspaper about your projects: what was finished, what is being worked o
 
 Each story has a headline, a short summary, a line that says what this kind of work is for, and a list of the issues and pull requests behind it. A pull request is one proposed change to a project; it is *finished* when it is merged, which means it became part of the project.
 
+**Two ways to read.** The switch at the top changes the view, and this browser remembers which one you picked.
+
+- **Newspaper** is the front page described above, one day at a time.
+- **Feed** is one long list of cards, newest first, across all days. Older cards load as you scroll, down to the oldest edition, where the list says it has ended. A story is one card. An item that is not part of a named story is a card of its own. What was finished or reported after the newest edition is already here, on top.
+
+Going to another section and back, or a reload of the page, returns to the card you were at.
+The Feed does not move by itself. New cards wait behind a bar that says, for example, **3 new**, until you click it. An item is not shown again as its own card right after a story told it. On a keyboard, Page Down and Page Up go from card to card, and Control+End leaves the list.
+
 **How the numbers are worked out.**
 
 - An edition covers 24 hours and comes out once a day, at 06:00 in the hive's time zone unless you change it. A few minutes pass first, so the last merges are counted. On the day the clocks change it covers 23 or 25 hours, so nothing is missed or told twice.
@@ -501,6 +509,6 @@ The same story always gets the same picture, editions published earlier get pict
 
 **What it is good for.** Read it in the morning to see what changed while you were away, or go back to a day to see when something was finished.
 
-**When it appears.** From ACMM level 2, on the v6 line. Anyone who can open the dashboard can read it. It needs the hive's data volume, because editions are kept there under `/data/hive-news/`, one file per day. The hive does not remove old editions, so the folder grows by one file a day; delete the files of days you no longer need.
+**When it appears.** From ACMM level 2, on the v6 line. Anyone who can open the dashboard can read it. Editions need the hive's data volume, because they are kept there under `/data/hive-news/`, one file per day. The hive does not remove old editions, so the folder grows by one file a day; delete the files of days you no longer need.
 
 **Settings that change it.** `dashboard.news.enabled`, `dashboard.news.publish_at` and `dashboard.news.window_h`. See [`dashboard`](../operator-reference/runtime-and-quota.md) in the operator reference.

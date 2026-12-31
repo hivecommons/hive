@@ -221,6 +221,10 @@ type FlowReadings struct {
 	NotMoving     FlowNotMoving
 	LastChange    time.Time // the last cadence change by anyone
 	Cadences      []FlowCadence
+	// Upgrading is true while an upgrade of the hive itself is being applied.
+	// The restart it causes is about to invalidate every reading, so the
+	// sentence names it and the advice holds (hivecommons/hive#28744).
+	Upgrading bool
 	// NoSingleMode is true when the governor resolves its mode per repository,
 	// or the mode in force is not one hive.yaml names: there is then no one
 	// mode to move, and Cadences is empty for that reason, not because every
@@ -273,7 +277,7 @@ type FlowAdvice struct {
 
 // AdviseFlow is the whole rule table, in the order it is read:
 //
-//	restart, stale readings, Drain mode,
+//	restart, stale readings, an upgrade of the hive itself, Drain mode,
 //	base branch red, forge request budget used up,
 //	no count of the work in progress (the one rule is off),
 //	change inside the cool-down                -> hold
@@ -338,6 +342,8 @@ func flowHeld(r FlowReadings) (FlowAdvice, bool) {
 		return hold("The hive restarted a short while ago, so the numbers are not settled yet.", restartOver)
 	case r.Restoring || r.Stale:
 		return hold("The hive has not finished reading the repositories, so the numbers may be out of date.", time.Time{})
+	case r.Upgrading:
+		return hold("An upgrade of the hive is being applied, so the numbers are about to change.", time.Time{})
 	case r.Drain:
 		return hold("Drain mode is on, so the producers are paused.", time.Time{})
 	case r.BaseRed:

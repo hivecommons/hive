@@ -1,9 +1,11 @@
 // The Throughput section's Flow panel (hivecommons/hive#28692):
 // static/flow-panel.js words what `flow` of /api/stage-tracker counted.
+// The upgrade card and its one button are hivecommons/hive#28744.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const panel = require('./static/flow-panel.js');
 
 const read = f => fs.readFileSync(path.join(__dirname, f), 'utf8');
@@ -38,7 +40,8 @@ test('the top level is four numbers, one sentence and one switch, with no target
   // "Beside the sentence" starts at the sentence: the filters' Show all is
   // above it and not an action on the sentence.
   const beside = (state.split('data-flow="say"')[1] || '');
-  assert.ok((beside.match(/<button/g) || []).length <= 1, 'at most one action beside the sentence');
+  assert.ok((state.match(/<button/g) || []).length <= 3, 'the card itself: Show all, Start a fix and Request upgrade, each hidden until it applies');
+  assert.ok((beside.match(/<button/g) || []).length <= 2, 'beside the sentence: Start a fix and Request upgrade, each hidden until it applies');
   assert.equal((turn.match(/<button/g) || []).length, 2, 'Your turn: select all, approve');
   assert.deepEqual([...top.matchAll(/<select data-flow-filter="([^"]*)"/g)].map(m => m[1]), ['repo', 'workflow', 'for', 'author'], 'the four choices of what to show');
   assert.equal(count(/<select/g), 4, 'and no other');
@@ -118,6 +121,103 @@ test('targets: empty is the default, and a wrong number is refused with a plain 
     { merges_per_hour_min: 20, merges_per_hour_max: 30, in_work_max: 0, waiting_for_person_max: 0 });
   for (const bad of ['-1', '2.5', 'x', '10001']) assert.match(panel.targetsOf({ in_work_max: bad }).error, /whole numbers/);
   assert.match(panel.targetsOf({ merges_per_hour_min: '30', merges_per_hour_max: '20' }).error, /below the lower/);
+});
+
+test('Details says how far the running build is behind, and unknown as unknown', () => {
+  const at = '2026-12-30T14:00:00Z';
+  const line = u => panel.view(Object.assign({ generated_at: at }, answer({ upgrade: u }))).details.pop();
+  assert.equal(line({ state: 'behind', commits_behind: 14, fixes_behind: 3, last_upgrade_at: '2026-12-30T09:00:00Z' }),
+    'Running build is 14 commits behind, 3 of them fixes. Last upgrade 5 h ago.');
+  assert.equal(line({ state: 'behind', commits_behind: 14 }),
+    'Running build is 14 commits behind. Last upgrade is not known.');
+  assert.equal(line({ state: 'up_to_date', commits_behind: 0 }), 'Running build is up to date. Last upgrade is not known.');
+  assert.equal(line({ state: 'unknown' }), 'How far the running build is behind is not known. Last upgrade is not known.');
+  assert.equal(line({ state: 'paused' }), 'Upgrades are paused by the hub. Last upgrade is not known.');
+  assert.equal(line({ state: 'upgrading' }), 'An upgrade of the hive is being applied.');
+  assert.doesNotMatch(panel.view(answer()).details.join('\n'), /Running build|Last upgrade/,
+    'no upgrade card leaves no line about the running build');
+  for (const d of [null, {}]) assert.equal(panel.view(d).requestUpgrade, false);
+});
+
+// The panel is loaded a second time inside a context with a window, a document
+// and a fetch, so the button's wiring (not just its texts) is testable. The
+// document carries what update touches beyond the card: the Details rendering
+// makes its <p> elements with createElement/createTextNode, and the ownership
+// gate asks each input and button whether it is a "Not moving" number.
+const fakeNode = () => ({
+  textContent: '', innerHTML: '', title: '', value: '', placeholder: '', checked: false,
+  disabled: false, hidden: false, open: false, style: {}, attrs: {},
+  classList: { toggle() {}, add() {}, remove() {} },
+  listeners: {},
+  addEventListener(type, fn) { this.listeners[type] = fn; },
+  contains: () => false,
+  querySelector() { return fakeNode(); },
+  appendChild() {},
+  setAttribute(k, v) { this.attrs[k] = v; },
+  hasAttribute(k) { return k in this.attrs; },
+});
+
+function loadPanel(handler) {
+  const window = { addEventListener() {} };
+  const posts = [];
+  const fetch = (url, opts) => {
+    posts.push([url, opts]);
+    return Promise.resolve(handler(url, opts));
+  };
+  const document = { activeElement: null, createElement: fakeNode, createTextNode: t => ({ text: t }) };
+  window.fetch = fetch;
+  const ctx = vm.createContext({ window, document, fetch, console });
+  vm.runInContext(read('static/flow-panel.js'), ctx);
+  return { panel: window.HiveFlowPanel, window, posts };
+}
+
+function fakeCard() {
+  const bySel = new Map();
+  const mk = fakeNode;
+  const card = {
+    innerHTML: '',
+    querySelector: sel => { if (!bySel.has(sel)) bySel.set(sel, mk()); return bySel.get(sel); },
+    querySelectorAll: sel => {
+      if (sel === 'input, button') return ['[data-flow-upgrade]', '[data-flow-since]'].map(s => card.querySelector(s));
+      if (sel === '[name="flow-mode"]') return ['mode-off', 'mode-advise'].map(s => card.querySelector(s));
+      return [];
+    },
+  };
+  const form = card.querySelector('form');
+  form.elements = {};
+  for (const n of ['merges_per_hour_min', 'merges_per_hour_max', 'in_work_max', 'waiting_for_person_max']) form.elements[n] = mk();
+  return card;
+}
+
+const okJson = body => ({ ok: true, status: 200, json: () => Promise.resolve(body) });
+
+test('the Request upgrade button shows when the hive offers it, asks the hive once, and only the owner can press it', async () => {
+  const { panel: p, window, posts } = loadPanel(() => okJson({ status: 'accepted' }));
+  const card = fakeCard();
+  window._hiveRole = 'owner';
+  p.update(card, answer({ upgrade: { state: 'behind', request: true } }));
+  const btn = card.querySelector('[data-flow-upgrade]');
+  assert.equal(btn.hidden, false, 'the button shows when the hive says it may');
+  assert.equal(btn.disabled, false, 'the owner may press it');
+
+  btn.listeners.click();
+  await new Promise(setImmediate);
+  assert.deepEqual(posts.filter(x => x[0] === '/api/self-upgrade').map(x => [x[0], x[1].method]), [['/api/self-upgrade', 'POST']], 'it calls the existing upgrade endpoint');
+  assert.match(card.querySelector('[data-flow-note]').textContent, /Requested\./);
+  p.update(card, answer({ upgrade: { state: 'behind', request: true } }));
+  assert.equal(btn.hidden, true, 'a request already made keeps the button away');
+
+  // Not the owner: the button stays disabled even when the hive offers it.
+  const other = fakeCard();
+  window._hiveRole = 'viewer';
+  p.update(other, answer({ upgrade: { state: 'behind', request: true } }));
+  assert.equal(other.querySelector('[data-flow-upgrade]').hidden, false);
+  assert.equal(other.querySelector('[data-flow-upgrade]').disabled, true, 'only the owner can press it');
+
+  // Nothing to request: the button stays away.
+  const quiet = fakeCard();
+  p.update(quiet, answer({ upgrade: { state: 'up_to_date' } }));
+  assert.equal(quiet.querySelector('[data-flow-upgrade]').hidden, true);
 });
 
 test('the page carries the loader only, and the panel uses theme variables', () => {

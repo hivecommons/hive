@@ -57,7 +57,11 @@ func (s *Server) handleFlowBaseRedStartFix(w http.ResponseWriter, r *http.Reques
 		if i >= ghpkg.DefaultSharedCIIssueMaxWrites {
 			break
 		}
-		cl := ghpkg.SharedCICluster{Repo: board.detail.Repo, Check: check, BaseRed: true, PRs: board.clusters[check]}
+		// BaseRedRunRead carries what the board read: a tracker may say the
+		// base branch is red only for a check a run on the base was read red
+		// for (hivecommons/hive#29016), so an inferred one keeps the weaker
+		// body the sweep's own trackers use.
+		cl := ghpkg.SharedCICluster{Repo: board.detail.Repo, Check: check, BaseRed: true, BaseRedRunRead: board.runRead[check], PRs: board.clusters[check]}
 		res, err := s.deps.GHClient.EnsureSharedCIIssue(r.Context(), cl)
 		if err != nil {
 			failed++

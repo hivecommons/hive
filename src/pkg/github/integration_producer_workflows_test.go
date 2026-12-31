@@ -155,7 +155,13 @@ func TestIntegrationProducerWorkflowIsolationAndLegacySeams(t *testing.T) {
 				}
 				for _, step := range job.Steps {
 					if strings.HasPrefix(step.Uses, "actions/checkout@") {
-						if step.With["persist-credentials"] != "${{ !inputs.integration_candidate }}" {
+						// The expression keeps credentials for trusted
+						// (non-candidate) runs; a literal false never
+						// persists them at all, which jobs that run
+						// pull-request code on every event (gosec-gate-
+						// selftest, #29013) must use. Either spelling
+						// keeps credentials away from candidate code.
+						if persist := step.With["persist-credentials"]; persist != "${{ !inputs.integration_candidate }}" && persist != "false" {
 							t.Errorf("job %s leaves checkout credentials in candidate code", name)
 						}
 						if step.With["ref"] != "" {

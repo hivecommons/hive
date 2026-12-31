@@ -434,6 +434,10 @@ type StageTrackerFlowControl struct {
 
 	Advice *autobalance.FlowAdvice `json:"advice,omitempty"`
 
+	// Upgrade is the running build against its target, and whether the panel's
+	// one Request upgrade button may show (hivecommons/hive#28744).
+	Upgrade *StageTrackerFlowUpgrade `json:"upgrade,omitempty"`
+
 	// YourTurn are the rows that ask a person, longest waiting first.
 	YourTurn []autobalance.TurnRow `json:"your_turn"`
 }
@@ -464,6 +468,7 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 	out.MergedAverage = math.Round(float64(merged(since))/math.Max(now.Sub(since).Hours(), 1)*10) / 10
 	out.ByProducers, out.ByPeople, out.ByUnknown = s.flowHistory().OpenedBy(now.Add(-time.Hour), now)
 	cadences, singleMode := flowCadences(cfg, status.Governor.Mode, now)
+	upgrade := s.flowUpgradeSnapshot(now)
 	out.Budget = flowForgeBudget(s.deps)
 	baseRed := readFlowBaseRedBoard(s.deps, cfg, status, now)
 	if baseRed != nil {
@@ -477,6 +482,7 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 		NoHealth:       resp.Health == nil,
 		MergedLastHour: out.MergedHour, InWork: out.InWork, ByProducers: out.ByProducers, ByPeople: out.ByPeople,
 		Stages: out.Stages, NotMoving: out.NotMoving, LastChange: s.flowLastCadenceChange(now), Cadences: cadences, NoSingleMode: !singleMode,
+		Upgrading: upgrade != nil && upgrade.State == flowUpgradeStateUpgrading,
 	}
 	for i, sample := range samples {
 		if sample.Open != nil {
@@ -495,6 +501,18 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 	if out.Enabled {
 		advice := autobalance.AdviseFlow(r, want)
 		out.Advice = &advice
+	}
+	if upgrade != nil {
+		// The button is the panel's one suggestion, so it waits for a sentence
+		// that names no other problem. flowUpgradeSnapshot hands every board
+		// build of one minute the same card, and the review autodecide and the
+		// stall fallback build boards beside the request handlers, so the
+		// verdict is written to a copy: two builds may classify the same
+		// snapshot at once (the -race dashboard shards failed on the shared
+		// write).
+		card := *upgrade
+		card.Request = card.requestUpgrade(out.Say.About, now)
+		out.Upgrade = &card
 	}
 	return out
 }

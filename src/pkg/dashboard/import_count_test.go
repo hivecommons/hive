@@ -199,7 +199,10 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// the Flow panel's base-red fallback matches board pull requests by
 	// instead of a private copy of the fixes-main string, so renaming the
 	// label cannot leave the panel matching what the sweep stopped writing
-	// (hivecommons/hive#28743).
+	// (hivecommons/hive#28743). The workflow lineage warnings
+	// (hivecommons/hive#28760) share the same pkg/forge import, consulting
+	// the adapters' fact table (forge.ReportsFact) so a model's assumptions
+	// are judged by the adapter that owns them.
 	const maxDashboardInternalImports = 114
 
 	entries, err := os.ReadDir(".")

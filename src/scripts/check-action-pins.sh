@@ -37,12 +37,20 @@ done < <(grep -rHnE '^\s*(-\s*)?uses:\s*[a-zA-Z0-9._-]+/' "$DIR" 2>/dev/null | g
 
 # resolve_pin OWNER/REPO SHA — 0 the commit exists, 1 the API says it does not
 # (422 "No commit found for SHA" or 404 for the repository itself), 2 the API
-# gave no verdict. Only a definite 404/422 may be reported as MISSING-SHA:
-# a rate limit, a 5xx or a dropped connection says nothing about the pin, and
-# calling it "does not exist" sent crux main red on a README-only commit whose
-# setup-go pin was tagged v7.0.0 upstream all along. Transient errors are
-# retried briefly, then reported as UNRESOLVED so a re-run — not a pin bump —
-# is the visible next step.
+# gave no verdict, 3 the API refused for a reason no re-run can change: the
+# pin's repository sits in an organization whose IP allow list blocks this
+# runner fleet's egress IP. Only a definite 404/422 may be reported as
+# MISSING-SHA: a rate limit, a 5xx or a dropped connection says nothing about
+# the pin, and calling it "does not exist" sent crux main red on a README-only
+# commit whose setup-go pin was tagged v7.0.0 upstream all along. Transient
+# errors are retried briefly, then reported as UNRESOLVED so a re-run — not a
+# pin bump — is the visible next step. The IP-allow-list refusal is reported
+# as UNVERIFIED and does NOT fail the check: it is deterministic for this
+# fleet, so failing closed would ban every action published under such an
+# org (aquasecurity, the trivy-action home, is the first this repository
+# pins, #28837) while catching nothing — the pin's existence is still proven
+# the first time a workflow actually runs the action, which is the #4908
+# failure mode this gate front-runs.
 resolve_pin() {
   local repo="$1" sha="$2" err attempt
   for attempt in 1 2 3; do
@@ -51,6 +59,9 @@ resolve_pin() {
     fi
     case "$err" in
       *"(HTTP 404)"*|*"(HTTP 422)"*) return 1 ;;
+      *"IP allow list"*|*"IP address is not permitted"*)
+        RESOLVE_ERR="$(printf '%s' "$err" | head -1)"
+        return 3 ;;
     esac
     [ "$attempt" -lt 3 ] && sleep "$attempt"
   done
@@ -84,6 +95,9 @@ if command -v gh >/dev/null 2>&1; then
       2)
         echo "UNRESOLVED $repo@$sha: the GitHub API gave no verdict after 3 attempts ($RESOLVE_ERR); re-run, this is not a missing pin"
         fail=1
+        ;;
+      3)
+        echo "UNVERIFIED $repo@$sha: the pin's organization has an IP allow list that blocks this runner fleet's IP, so the API can say nothing about the pin ($RESOLVE_ERR). Not a missing pin and not re-runnable away; the shape check above still applies, and the first workflow run that uses the action proves it fetches."
         ;;
     esac
   done <<<"$pins"

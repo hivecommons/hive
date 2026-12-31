@@ -72,6 +72,9 @@
 /* The Start a fix button beside it, and its answer line. */
 .flow-panel [data-flow-start-fix] { margin-top: var(--sp-2); }
 .flow-fix-note { margin-left: var(--sp-3); color: var(--text-muted); }
+/* The upgrade button, under the sentence it belongs to (issue 28744; the number
+   is bare: the panel's theme-variable test reads any hex-looking # as a color). */
+.flow-panel .flow-upgrade { margin-top: var(--sp-3); }
 .flow-details summary { cursor: pointer; color: var(--text-muted); }
 .flow-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-6); margin-top: var(--sp-4); }
 .flow-form input[type="number"] { width: 6em; padding: var(--sp-2) var(--sp-3); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-0); color: var(--text); font: inherit; }

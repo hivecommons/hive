@@ -30,6 +30,11 @@ type flowBaseRedBoard struct {
 	// it, ascending — the cluster the Start a fix button files or reuses a
 	// tracker for.
 	clusters map[string][]int
+	// runRead names the base-red checks a run on the base branch was read
+	// red for (PullRequest.BaseRedChecksRunRead), so the tracker the button
+	// files may say the base branch is red for them and only them
+	// (hivecommons/hive#29016).
+	runRead map[string]bool
 }
 
 // readFlowBaseRedBoard reads the current payload. The primary repository rule
@@ -49,12 +54,16 @@ func readFlowBaseRedBoard(deps *Dependencies, cfg *config.Config, status *Status
 		}
 		full := overviewRepoName(repo)
 		baseRed := map[string]bool{}
+		runRead := map[string]bool{}
 		for _, fp := range frontendRepoPRs(repo, false) {
 			if !fp.pr.AllFailuresBaseRed() {
 				continue
 			}
 			for _, check := range fp.pr.BaseRedChecks {
 				baseRed[check] = true
+			}
+			for _, check := range fp.pr.BaseRedChecksRunRead {
+				runRead[check] = true
 			}
 		}
 		if len(baseRed) == 0 {
@@ -77,7 +86,7 @@ func readFlowBaseRedBoard(deps *Dependencies, cfg *config.Config, status *Status
 		}
 		detail := &autobalance.FlowBaseRed{Repo: full, Checks: slices.Sorted(maps.Keys(baseRed))}
 		flowBaseRedFillFix(deps, detail, full, detail.Checks, status, now)
-		board = &flowBaseRedBoard{detail: detail, clusters: clusters}
+		board = &flowBaseRedBoard{detail: detail, clusters: clusters, runRead: runRead}
 		break
 	}
 	return board
