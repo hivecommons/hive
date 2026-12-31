@@ -1589,6 +1589,10 @@ The *Start a fix* button beside the sentence, while the base branch fails its ch
 - *Tracking issue already open: #77. …* (the opening when the tracker was reused or brought up to date, also on a second click)
 - *No tracking issue filed. …* (the opening when a gate refused every check)
 - *filing [shared-ci] tracking issues is switched off (shared_ci_issues.enabled: false)* (the endpoint's refusal while the switch is off, shown beside the button)
+- *the base branch is not failing its checks* (its refusal when the board it reads no longer names a red base, as when a refresh raced the click)
+- *the forge is not connected* (its refusal when the forge cannot be asked)
+- *the hive's configuration is unavailable* (its refusal when the hive cannot decide)
+- *the tracking issue could not be filed; the hive's log says why* (its refusal when every check's lookup failed, so nothing could be filed)
 - *the kick is queued until the hive has read the repositories once* (an ending in place of the agent kicked, with its siblings: no agent of the lane configured, the runtime or scheduler unavailable, or the kick not delivered and the hive's log saying why)
 
 Details also has *Hour by hour, newest first:* and one entry per hour from `SummarizeFlowHour`.
