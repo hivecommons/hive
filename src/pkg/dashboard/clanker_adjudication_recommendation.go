@@ -478,7 +478,8 @@ func (s *Server) handleAdjudicationRecommendation(w http.ResponseWriter, r *http
 }
 
 // stageTrackerApplyRecommendations sets `recommendation` on every row that
-// asks a person and has a standing record. A record on another revision, or on
+// asks a person and has a standing record, and `adjudicator_says`, the same or
+// the lane's verdict as one line. A record on another revision, or on
 // a row that no longer asks, is void and left off. An approval is checked
 // again against what the row says now. Rows are those of one settled build;
 // nothing here calls the forge.
@@ -493,17 +494,30 @@ func (s *Server) stageTrackerApplyRecommendations(items []StageTrackerItem) {
 		if it.Simple == nil || !it.Simple.NeedsDecision {
 			continue
 		}
-		repo := s.canonicalLaneRepo(it.Repo)
-		rec, ok := claims.recommendationFor(repo, strconv.Itoa(it.Number))
-		if !ok || !rec.Stands(recommendationType(it.Kind), recommendationRevision(*it)) {
-			continue
+		rec, ok := claims.recommendationFor(s.canonicalLaneRepo(it.Repo), strconv.Itoa(it.Number))
+		if ok && rec.Stands(recommendationType(it.Kind), recommendationRevision(*it)) {
+			if rec.Recommendation == adjudication.Approve {
+				rec.Refuse(adjudication.Check(rec.Revision, s.recommendationRowFacts(rec, *it)))
+			}
+			shown := rec.Show(shadow)
+			it.Recommendation = &shown
 		}
-		if rec.Recommendation == adjudication.Approve {
-			rec.Refuse(adjudication.Check(rec.Revision, s.recommendationRowFacts(rec, *it)))
-		}
-		shown := rec.Show(shadow)
-		it.Recommendation = &shown
+		it.AdjudicatorSays = adjudicatorSays(flowRecommendation(claims, *it))
 	}
+}
+
+// adjudicatorSays is a recommendation as one line of text, "" when there is
+// none. A label with no record behind it names no version of the item, so it
+// says nothing here.
+func adjudicatorSays(rec *autobalance.Recommendation) string {
+	if rec == nil || rec.Revision == "" {
+		return ""
+	}
+	says := rec.Says
+	if says == "" {
+		says = "The adjudicator has looked at this."
+	}
+	return strings.Join(strings.Fields(says+" "+rec.Reason), " ")
 }
 
 // recommendationRevision is what a recommendation on the row is tied to: a
@@ -673,7 +687,11 @@ func flowRecommendation(claims *clankerLaneClaimStore, it StageTrackerItem) *aut
 		if !judged.Stands(adjudication.TypeChange, it.Head) {
 			return nil
 		}
-		return &autobalance.Recommendation{Recommendation: adjudication.NeedsOwner, Reason: said[r.Outcome], Revision: r.HeadSHA, By: r.Holder, At: r.At}
+		reason := said[r.Outcome]
+		if r.Outcome == adjudicationOutcomeHandOff && r.NextStep != "" {
+			reason = "Only a person can do the next step: " + r.NextStep
+		}
+		return &autobalance.Recommendation{Recommendation: adjudication.NeedsOwner, Reason: reason, Revision: r.HeadSHA, By: r.Holder, At: r.At}
 	}
 	// The adjudicator inside the hive leaves its label and no record.
 	outcome := ""

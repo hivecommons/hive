@@ -3,7 +3,7 @@
 100755 dbd89850a9f09a7b090497c57b3057d9420e1410 src/scripts/check-api-reference-citations.sh
 100755 0b39959b7bf221334175e665318585a47a4363bf src/scripts/check-branch-protection.sh
 100644 4b52dcdcca132cfb89074ca77b1e294e957d51d7 src/scripts/check-buzzsaw-pin.sh
-100755 3cec335bd745b23f27f87fec4889ebdea6aadf72 src/scripts/check-changelog-fragment.sh
+100755 3a1f3086e23cdc7f958860895895ac310986dc4b src/scripts/check-changelog-fragment.sh
 100755 65391cddef3ede22fcb3580d85fb3668027643a6 src/scripts/check-cli-model-lists.sh
 100755 f9b7d52378c730b7b21a822e6491cbe23c5ef49b src/scripts/check-dco-trailers.sh
 100755 ef8d45f42172e27f84ab7d7d63cb6f67be15aa01 src/scripts/check-docs-citations.py

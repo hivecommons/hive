@@ -29,6 +29,14 @@ on:
       - '.github/scripts/workflow-boundary.py'
       - '.github/scripts/test-workflow-boundary.py'
       - '.github/scripts/test-workflow-boundary-trusted-tree.py'
+      # The gosec HIGH gate's rules and their tests (#28988).
+      - '.github/gosec-high-baseline.json'
+      - '.github/scripts/gosec-high-gate.py'
+      - '.github/scripts/test-gosec-high-gate.py'
+      - '.github/scripts/test-gosec-high-gate-trusted-tree.py'
+      # The changelog guard's own script, judged from the base branch (#28988).
+      - 'src/scripts/check-changelog-fragment.sh'
+      - '.github/scripts/test-changelog-guard-trusted-script.py'
       - '.github/workflows/*.yml'
   push:
     branches: [v5, v6, v7]
@@ -59,6 +67,14 @@ on:
       - '.github/scripts/workflow-boundary.py'
       - '.github/scripts/test-workflow-boundary.py'
       - '.github/scripts/test-workflow-boundary-trusted-tree.py'
+      # The gosec HIGH gate's rules and their tests (#28988).
+      - '.github/gosec-high-baseline.json'
+      - '.github/scripts/gosec-high-gate.py'
+      - '.github/scripts/test-gosec-high-gate.py'
+      - '.github/scripts/test-gosec-high-gate-trusted-tree.py'
+      # The changelog guard's own script, judged from the base branch (#28988).
+      - 'src/scripts/check-changelog-fragment.sh'
+      - '.github/scripts/test-changelog-guard-trusted-script.py'
       - '.github/workflows/*.yml'
 
 concurrency:
@@ -97,3 +113,7 @@ jobs:
         run: python3 .github/scripts/test-changelog-guard-autofix-head.py
       - name: The workflow boundary guard judges a PR with the base branch's rules (#28724)
         run: python3 .github/scripts/test-workflow-boundary-trusted-tree.py
+      - name: The gosec HIGH gate judges a PR with the base branch's rules (#28988)
+        run: python3 .github/scripts/test-gosec-high-gate-trusted-tree.py
+      - name: The changelog guard runs the base branch's script (#28988)
+        run: python3 .github/scripts/test-changelog-guard-trusted-script.py
