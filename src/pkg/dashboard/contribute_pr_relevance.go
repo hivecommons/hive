@@ -2,7 +2,6 @@ package dashboard
 
 import (
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +17,7 @@ const reportedPRAssignmentSkew = 2 * time.Minute
 
 // reportedPRUnrelatedReason is the PRVerification.Reason a completion's PR
 // carries after unrelatedReportedPR downgraded it.
-const reportedPRUnrelatedReason = "PR predates the assignment and does not reference the dispatched issue"
+const reportedPRUnrelatedReason = "PR predates the assignment and does not claim the dispatched issue"
 
 // unrelatedReportedPR reports whether a verified completion PR is not the work
 // of the dispatched issue task (hivecommons/hive#19985).
@@ -33,12 +32,24 @@ const reportedPRUnrelatedReason = "PR predates the assignment and does not refer
 // (the tracker's `regressed`), with no `blocked` label.
 //
 // A PR is treated as unrelated only when both hold: GitHub created it before
-// the task was assigned (minus reportedPRAssignmentSkew), and it does not say
-// it is work on the issue (prTextReferencesIssue). A PR opened during the task, or
-// an older PR that already says it is for this issue (a re-dispatch that
-// pushes to the contributor's existing PR), keeps its verification. With no
-// assignment time (an adopted task) or no creation time there is nothing to
-// compare, so the PR is left alone.
+// the task was assigned (minus reportedPRAssignmentSkew), and its text does
+// not claim the issue as its work (prTextClaimsIssueForTask). A PR opened
+// during the task, or an older PR that already says it is for this issue (a
+// re-dispatch that pushes to the contributor's existing PR), keeps its
+// verification. With no assignment time (an adopted task) or no creation time
+// there is nothing to compare, so the PR is left alone.
+//
+// Claiming, not merely naming, is the bar for an older PR
+// (hivecommons/hive#29204): a contributor's PR for issue A mentioned issue B
+// in passing, as work that remains ("which needs the workflow wiring (#1760)
+// or a manual run"), the relay scraped its URL into the completion for B, and
+// because a bare `#N` counted as a reference the hub appended `Fixes #B` to
+// it, recorded it as B's covering PR and shipped a verdict. When it merged,
+// GitHub closed B with its work not done and a person had to reopen it. A PR
+// that predates the task must say it is for the issue — a closing keyword, a
+// reference idiom, a title mention, an issue URL or the branch number —
+// before the hub credits it; a PR opened during the task still counts with
+// any mention, or none at all (hivecommons/hive#14763).
 func unrelatedReportedPR(pr ghpkg.PRVerification, task *WSTaskAssign, assignedAt time.Time) bool {
 	if !pr.Verified || task == nil || task.Kind != "issue" || task.Number <= 0 {
 		return false
@@ -52,7 +63,7 @@ func unrelatedReportedPR(pr ghpkg.PRVerification, task *WSTaskAssign, assignedAt
 	if !pr.CreatedAt.Before(assignedAt.Add(-reportedPRAssignmentSkew)) {
 		return false
 	}
-	return !prTextReferencesIssue(pr, task.Repo, task.Number)
+	return !prTextClaimsIssueForTask(pr, task.Repo, task.Number)
 }
 
 // reportedPRBlockedReason is the PRVerification.Reason a completion's PR
@@ -81,49 +92,104 @@ func blockedBesideDraft(task *WSTaskAssign, pr ghpkg.PRVerification, reported st
 	return reported == completionVerdictBlocked && pr.Verified && pr.NeverMerges && !pr.Merged && task != nil && task.Kind == "issue"
 }
 
-// prIssueRefRE matches a `#N` or `owner/repo#N` reference anywhere in a text.
-var prIssueRefRE = regexp.MustCompile(`(?:^|[^\w./-])((?:[\w.-]+/[\w.-]+)?#[0-9]+)`)
+// prIssueRefRE matches `#N`, `owner/repo#N` and `.../owner/repo/issues/N`
+// references, capturing the optional owner/repo and the number.
+var prIssueRefRE = regexp.MustCompile(`(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#|(?:^|[^A-Za-z0-9_./-])#|([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/)([0-9]+)`)
 
 // prBranchNumberRE matches whole numbers in a head branch name.
 var prBranchNumberRE = regexp.MustCompile(`[0-9]+`)
 
-// prIssueURLRE is an issue address, read as `owner/repo#N`.
-var prIssueURLRE = regexp.MustCompile(`https?://[^\s/]+/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/([0-9]+)[^\s)\]]*`)
-
-// prStandsAloneRE is a description line that is only an issue reference, with at
-// most a word such as "See" or "Issue:" in front of it.
-var prStandsAloneRE = regexp.MustCompile(`(?im)^[\s>*+(\[#-]*?(?:(?:see|for|issues?|task|ticket)\s*:?\s+)?((?:[\w.-]+/[\w.-]+)?#[0-9]+)[\s)\].,;:!]*$`)
-
-// prImplementsRE is "implements #N", which the claim parser does not read.
-var prImplementsRE = regexp.MustCompile(`(?i)\b(?:implement(?:s|ed|ing)?|work(?:s|ing)? on)\b[^.\n#]{0,40}?((?:[\w.-]+/[\w.-]+)?#[0-9]+)`)
-
-// prTextReferencesIssue reports whether the PR says it is work on issue n of
-// repo: its title names the issue, its head branch carries n as a whole number
-// (`scanner/fix-19985`), or its description closes the issue, refers to it the
-// way a PR does (`Refs #n`, `Part of #n`, "implements #n"), or gives it a line
-// of its own. A number inside a sentence about something else is not that:
-// projectbluefin/testsuite#1783 said its remaining work "needs the workflow
-// wiring (#1760)", was taken for #1760's fix, and closed it on merge
-// (hivecommons/hive#29204). A reference that names another repository does not
-// count.
+// prTextReferencesIssue reports whether the PR's title or body names issue n
+// of repo as `#n`, `repo#n` or a `repo/issues/n` URL, or its head branch
+// carries n as a whole number (`scanner/fix-19985`). A reference that names
+// another repository does not count.
 func prTextReferencesIssue(pr ghpkg.PRVerification, repo string, n int) bool {
 	num := strconv.Itoa(n)
-	names := func(re *regexp.Regexp, text string) bool {
-		return slices.ContainsFunc(re.FindAllStringSubmatch(text, -1), func(m []string) bool {
-			named, number, _ := strings.Cut(m[1], "#")
-			return number == num && (named == "" || repo == "" || strings.EqualFold(named, repo))
-		})
+	for _, text := range []string{pr.Title, pr.Body} {
+		for _, m := range prIssueRefRE.FindAllStringSubmatch(text, -1) {
+			if m[3] != num {
+				continue
+			}
+			named := m[1]
+			if named == "" {
+				named = m[2]
+			}
+			if named == "" || repo == "" || strings.EqualFold(named, repo) {
+				return true
+			}
+		}
 	}
-	if names(prIssueRefRE, prIssueURLRE.ReplaceAllString(pr.Title, "$1#$2")) || slices.Contains(prBranchNumberRE.FindAllString(pr.HeadRef, -1), num) {
+	for _, m := range prBranchNumberRE.FindAllString(pr.HeadRef, -1) {
+		if m == num {
+			return true
+		}
+	}
+	return false
+}
+
+// prTextClaimsIssueForTask reports whether the PR's text says the issue is its
+// work rather than mentioning it in passing (hivecommons/hive#29204). It does
+// when the title or body carries a closing keyword for the issue
+// (`Fixes #N`, also the bounded prose form), one of the reference idioms
+// (`Refs #N`, `Part of #N`, …), a title mention of any form, an
+// `owner/repo/issues/n` URL in the body, or the issue's number as a whole
+// number in the head branch. A bare `#N` tucked into a body sentence about
+// other work — "which needs the workflow wiring (#1760) or a manual run" —
+// names the issue as work that remains, not as this PR's work, and does not
+// count.
+func prTextClaimsIssueForTask(pr ghpkg.PRVerification, repo string, n int) bool {
+	if n <= 0 {
+		return false
+	}
+	// URLs are stripped before the keyword parsers run, so a body whose only
+	// link to the issue is its URL is checked separately below.
+	text := pr.Title + "\n\n" + pr.Body
+	if _, ok := ghpkg.FindClosingKeywordReference(text, repo, repo, n); ok {
 		return true
 	}
-	body := prIssueURLRE.ReplaceAllString(pr.Body, "$1#$2")
-	if _, closes := ghpkg.FindClosingKeywordReference(body, repo, repo, n); closes {
+	for _, ref := range ghpkg.ParseReferencedIssues(text, repo) {
+		if ref.Issue == n && strings.EqualFold(ref.Repo, repo) {
+			return true
+		}
+	}
+	// A title is short and written deliberately: any form of reference in it
+	// counts, a bare `(#N)` included. In the body only a fully qualified
+	// `owner/repo#N` or an issue URL does; a bare `#N` there is prose.
+	if prTextMentionNamesIssue(pr.Title, repo, n, true) || prTextMentionNamesIssue(pr.Body, repo, n, false) {
 		return true
 	}
-	return slices.ContainsFunc(ghpkg.ParseReferencedIssues(body, repo), func(ref ghpkg.ClaimedRef) bool {
-		return ref.Issue == n && strings.EqualFold(ref.Repo, repo)
-	}) || names(prImplementsRE, body) || names(prStandsAloneRE, body)
+	num := strconv.Itoa(n)
+	for _, m := range prBranchNumberRE.FindAllString(pr.HeadRef, -1) {
+		if m == num {
+			return true
+		}
+	}
+	return false
+}
+
+// prTextMentionNamesIssue reports whether text references issue n of repo in
+// the forms prIssueRefRE knows. anyForm also counts a bare `#N`; otherwise
+// only a reference that names the repository (`owner/repo#N` or an
+// `owner/repo/issues/n` URL) does, so a bare number inside body prose is left
+// to the keyword checks of prTextClaimsIssueForTask.
+func prTextMentionNamesIssue(text, repo string, n int, anyForm bool) bool {
+	num := strconv.Itoa(n)
+	for _, m := range prIssueRefRE.FindAllStringSubmatch(text, -1) {
+		if m[3] != num {
+			continue
+		}
+		named := m[1]
+		if named == "" {
+			named = m[2]
+		}
+		if named == "" && !anyForm {
+			continue
+		}
+		if named == "" || repo == "" || strings.EqualFold(named, repo) {
+			return true
+		}
+	}
+	return false
 }
 
 // dropUnrelatedReportedPR downgrades a verified completion PR that
@@ -142,7 +208,7 @@ func (h *ContributeWSHub) dropUnrelatedReportedPR(task *WSTaskAssign, pr ghpkg.P
 		// on the task-run log, timeline and completion summary. At Warn, five
 		// such completions in 10m tripped slogfeed's unclassified_error_repeated
 		// self-report.
-		h.logger.Info("[contribute-ws] reported PR NOT counted for the task: it predates the assignment and does not reference the issue",
+		h.logger.Info("[contribute-ws] reported PR NOT counted for the task: it predates the assignment and does not claim the issue",
 			"repo", task.Repo, "issue", task.Number, "pr_url", prURL, "username", username,
 			"pr_created_at", pr.CreatedAt, "assigned_at", assignedAt)
 	}

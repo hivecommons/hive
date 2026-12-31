@@ -407,10 +407,12 @@
       return `<div class="ham-cols" aria-hidden="true"><div class="ham-strip-row"><ol class="ham-strip">${cols}<li class="ham-seg cap"></li></ol><span class="ham-simple-age">age</span></div></div>`;
     }
     // Pure: a sentence with its #N and owner/repo#N as links beside the item's.
+    // Hovering one shows that item's row (data-ham-peek, tracker-row-peek.js); its
+    // empty title keeps the sentence's own hover text from showing over the card.
     function stageTrackerSimpleRefsHtml(text, item) {
       const base = /^(https?:\/\/[^/]+)\//.exec(String(item.url || ''));
       return esc(text).replace(/(^|[\s(])((?:[\w.-]+\/[\w.-]+)?)#(\d+)\b/g, (all, lead, repo, number) => (base
-        ? `${lead}<a class="ham-ref" href="${esc(base[1] + '/' + (repo || item.repo) + '/issues/' + number)}" target="_blank" rel="noopener">${repo}#${number}</a>` : all));
+        ? `${lead}<a class="ham-ref" href="${esc(base[1] + '/' + (repo || item.repo) + '/issues/' + number)}" target="_blank" rel="noopener" data-ham-peek="${esc((repo || item.repo) + '#' + number)}" title="">${repo}#${number}</a>` : all));
     }
     // Whose answer the row waits for when it is not the reader's, else ''. A
     // reader the page cannot name on GitHub is asked: hiding the question from
@@ -624,7 +626,7 @@
       const subject = stageTrackerSimpleSubject(item, ctx.items);
       const state = stageTrackerSimpleState(item);
       const key = stageTrackerItemKey(item);
-      const open = _stageTrackerSimpleExpanded.has(key);
+      const open = !ctx.peek && _stageTrackerSimpleExpanded.has(key);
       const notes = stageTrackerNotesButtonHtml(item, hamNotesCtx(item));
       const prKeys = stageTrackerRowPRKeys(item);
       return `<div class="ham-row ham-simple${ctx.simpleTrain || ''}" tabindex="0" data-ham-kind="${esc(item.kind)}" data-ham-repo="${esc(item.repo || '')}" data-ham-stage="${Number(item.stage) || 0}"${prKeys ? ` data-ham-prs="${esc(prKeys)}"` : ''}>
