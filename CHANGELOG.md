@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.501.0)
+
+### Added
+
+- A workflow model can now carry a `metadata.lineage` block saying which forge and repository it came from, the commit and files it was read at, what tool made it, what it was copied from and which forge facts it assumes; the ingest writes it, duplicating a workflow records its source and saves the copy at version 1 when that slot is free and the next free version otherwise — never overwriting a workflow that already exists — editing sets `editedSince`, and binding or importing a workflow whose assumption the repository's forge does not report warns (`assumption-not-available`) instead of failing silently. `hivectl workflow copy` posts to the duplicate endpoint so a copy from the terminal records its source too, and the shipped `bluefin-default` example carries the block saying it was forked from `hive-default` (hivecommons/hive#28760).
+
+### Changed
+
+- The Settings → Features tab now explains itself in short plain sentences: every setting tooltip the tab's own settings file (config-features.js) defines was rewritten where it ran over 20 words, and product terms (sweep, lane, soak, kick, bead, relay, Sentinel, governor, cadence) are explained at first use, so somebody who has never used Hive can read the tab. Setting names and YAML keys are unchanged (#28843).
+- Closing the contribute hub no longer leaves a window where a late activity-feed entry spawns a save nobody waits for: a row appended after Close has already waited the detached saves out (a relay's "left" row, written while the websocket read loops unwind) is now saved on the caller's own goroutine, so a caller removing the contributors directory right after Close cannot race the save's directory recreation and rename — the residual window the earlier wait ([#28096](https://github.com/hivecommons/hive/issues/28096)) left open.
+- Flow panel: the list under *Producing* follows the Repo choice of the card, folds the sources under *How we know*, and says "under 1%" for a repository that is held back instead of "0%". *Producing* has an arrow, so it shows that it opens. The weights are read once a minute at most ([#28989](https://github.com/hivecommons/hive/issues/28989)).
+
+### Fixed
+
+- The hub now logs a warning and counts `hub.webhook.pending.dropped` (`reason` `expired` or `no_hive`) when it discards a GitHub App installation webhook it had parked for heartbeat matching, so a lost installation is no longer silent ([#29018](https://github.com/hivecommons/hive/issues/29018)).
+
 ## 2026-12-31 (v6.500.0)
 
 ### Added

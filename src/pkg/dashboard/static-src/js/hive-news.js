@@ -9,6 +9,7 @@
     const HIVE_NEWS_THEME_STORIES = 6;
     const HIVE_NEWS_WINDOWS = Object.freeze([[6, 'Last 6 hours'], [24, 'Last 24 hours'], [168, 'Last 7 days']]);
     const HIVE_NEWS_STATES = Object.freeze({ merged: 'finished', open: 'being worked on', reported: 'reported' });
+    const HIVE_NEWS_PRIVATE = '<span class="news-private" title="This story uses text from a private project. Do not share it outside your team.">🔒 private</span>';
     // shown is the date on the page; follow is true while it is the newest.
     // edition and record are what is on the page; follow is false while the
     // reader is on a past day or a window of their own.
@@ -59,7 +60,7 @@
     function hiveNewsStoryHTML(story, titles, place) {
       const repos = story.repos || [];
       const where = repos.length > 1 ? repos.length + ' projects' : hiveNewsShortRepo(repos[0]);
-      const lock = story.private ? '<span class="news-private" title="This story uses text from a private project. Do not share it outside your team.">🔒 private</span>' : '';
+      const lock = story.private ? HIVE_NEWS_PRIVATE : '';
       const source = hiveNewsArt('sources', story.id);
       return '<article class="news-story' + (place ? ' news-' + place : '') + '" id="' + hiveNewsStoryDomId(story.id) + '" tabindex="-1">'
         + hiveNewsArt('pictures', story.id)
@@ -296,6 +297,7 @@
         const e = await hiveNewsFetch('/api/news/' + date.replace(/-/g, '/'));
         if (seq !== _hiveNews.seq) return;
         _hiveNews.follow = !_hiveNews.archive.length || _hiveNews.archive[0].date === date;
+        hiveNewsView('paper', false);
         hiveNewsPressed(_hiveNews.follow ? '' : null);
         hiveNewsStatus('');
         hiveNewsShow(e);
