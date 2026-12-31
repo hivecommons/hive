@@ -776,7 +776,7 @@ attacker holding master N retains, for **every hive in the fleet**:
   `cookieMaxAgeDays` = 7 days, which is exactly why `defaultVerifyWindow` is 7
   days (`src/pkg/hub/hub_generations.go:109-118`).
 - **Fleet-wide SSO minting.** The sharpest one.
-  `SSOSigningSeedFromMaster` (`src/pkg/hub/hub_keys.go:629`) yields the
+  `SSOSigningSeedFromMaster` (`src/pkg/hub/hub_keys.go:606`) yields the
   Ed25519 **private** seed; its own doc comment at `:589-594` states "This is
   PRIVATE-key material: it can mint SSO tokens".
 

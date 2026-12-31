@@ -215,7 +215,7 @@
 980 pkg/hub/evidence.go
 907 pkg/hub/forge.go
 811 pkg/hub/github_activity.go
-878 pkg/hub/hub_keys.go
+855 pkg/hub/hub_keys.go
 1761 pkg/hub/oauth.go
 995 pkg/hub/perhive_env_reconcile.go
 1043 pkg/hub/saas_access.go
