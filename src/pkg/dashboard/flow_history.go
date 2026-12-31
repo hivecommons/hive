@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -132,6 +133,9 @@ type flowHistoryFile struct {
 	Queue   *flowOpenSet       `json:"queue,omitempty"`
 	// Hours are the hourly summaries, oldest first (hivecommons/hive#28750).
 	Hours []autobalance.FlowHour `json:"hours,omitempty"`
+	// Changes are the cadence and flow-target changes, oldest first
+	// (hivecommons/hive#28750).
+	Changes []autobalance.FlowChange `json:"changes,omitempty"`
 }
 
 // flowHourSeen is what the builds inside one hour saw that its entry names
@@ -149,12 +153,13 @@ type flowHistory struct {
 	path   string
 	issues []flowOpenedIssue // oldest first
 	// opened is told every issue once, for the long record.
-	opened func(flowOpenedIssue)
-	seen   map[string]bool
-	moving []flowMovingSample     // oldest first
-	queue  *flowOpenSet           // nil until a complete board was read
-	hours  []autobalance.FlowHour // oldest first, one per hour
-	seenIn flowHourSeen
+	opened  func(flowOpenedIssue)
+	seen    map[string]bool
+	moving  []flowMovingSample       // oldest first
+	queue   *flowOpenSet             // nil until a complete board was read
+	hours   []autobalance.FlowHour   // oldest first, one per hour
+	changes []autobalance.FlowChange // oldest first
+	seenIn  flowHourSeen
 }
 
 // newFlowHistory loads the history at path ("" keeps it in memory only).
@@ -179,7 +184,7 @@ func newFlowHistory(path string) *flowHistory {
 		h.addLocked(e)
 	}
 	h.moving, h.queue = f.Moving, f.Queue
-	h.hours = f.Hours
+	h.hours, h.changes = f.Hours, f.Changes
 	h.sortLocked()
 	return h
 }
@@ -198,6 +203,7 @@ func (h *flowHistory) sortLocked() {
 	sort.SliceStable(h.issues, func(i, j int) bool { return h.issues[i].OpenedAt.Before(h.issues[j].OpenedAt) })
 	sort.SliceStable(h.moving, func(i, j int) bool { return h.moving[i].At.Before(h.moving[j].At) })
 	sort.SliceStable(h.hours, func(i, j int) bool { return h.hours[i].Start.Before(h.hours[j].Start) })
+	sort.SliceStable(h.changes, func(i, j int) bool { return h.changes[i].At.Before(h.changes[j].At) })
 }
 
 // RecordOpened adds the issues not yet known that were opened within the
@@ -330,10 +336,15 @@ func (h *flowHistory) settleLocked(now time.Time) {
 		drop++
 	}
 	h.hours = append([]autobalance.FlowHour(nil), h.hours[drop:]...)
+	drop = 0
+	for drop < len(h.changes) && h.changes[drop].At.Before(cutoff) {
+		drop++
+	}
+	h.changes = append([]autobalance.FlowChange(nil), h.changes[drop:]...)
 	if h.path == "" {
 		return
 	}
-	data, err := json.Marshal(flowHistoryFile{Version: flowHistoryVersion, Issues: h.issues, Moving: h.moving, Queue: h.queue, Hours: h.hours})
+	data, err := json.Marshal(flowHistoryFile{Version: flowHistoryVersion, Issues: h.issues, Moving: h.moving, Queue: h.queue, Hours: h.hours, Changes: h.changes})
 	if err == nil {
 		err = writeFileAtomicUnique(h.path, data)
 	}
@@ -422,6 +433,47 @@ func (h *flowHistory) Hours(now time.Time) []autobalance.FlowHour {
 	return out
 }
 
+// NoteChange records one change to a producer's cadence or to a flow target
+// (hivecommons/hive#28750), written where the setting is saved: a change by a
+// person, by the hive and by drain mode all reach it. The changes are kept for
+// as long as the rest of the history and in the same file.
+func (h *flowHistory) NoteChange(c autobalance.FlowChange, now time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c.At = now.UTC()
+	if c.Line == "" {
+		c.Line = autobalance.SummarizeFlowChange(c)
+	}
+	h.changes = append(h.changes, c)
+	h.settleLocked(now)
+}
+
+// NoteCadenceChanges records what one cadence save really moved, one change
+// per cadence the write moved, by the owner who saved it
+// (hivecommons/hive#28750). It runs where the setting is saved, after the
+// save succeeded.
+func (h *flowHistory) NoteCadenceChanges(name string, prevModes map[string]config.ModeConfig, cadences map[string]config.Cadence) {
+	now := time.Now().UTC()
+	for _, mode := range slices.Sorted(maps.Keys(cadences)) {
+		if from, to := string(prevModes[mode].Cadences[name]), string(cadences[mode]); from != to {
+			h.NoteChange(autobalance.FlowChange{What: name, From: from, To: to, By: autobalance.FlowChangeByOwner}, now)
+		}
+	}
+}
+
+// ChangesBetween lists the changes saved inside [from, to), oldest first: what
+// an hour's entry says.
+func (h *flowHistory) ChangesBetween(from, to time.Time) []autobalance.FlowChange {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	i := sort.Search(len(h.changes), func(i int) bool { return !h.changes[i].At.Before(from) })
+	var out []autobalance.FlowChange
+	for ; i < len(h.changes) && h.changes[i].At.Before(to); i++ {
+		out = append(out, h.changes[i])
+	}
+	return out
+}
+
 // flowHistoryOnce is the server's sampled history and the guard that loads the
 // flow history once.
 type flowHistoryOnce struct {
@@ -430,6 +482,9 @@ type flowHistoryOnce struct {
 	// record is the long record the Flow card is narrowed with
 	// (hivecommons/hive#28911).
 	record *autobalance.FlowRecorder
+	// changes is the Flow panel's change log: what its Apply moved, who
+	// asked and why, kept for undo (hivecommons/hive#28692, plan step 2).
+	changes *autobalance.FlowChangeLog
 	// filters is what each account narrowed the Flow card to (flow_filter.go).
 	filters flowFilterStore
 	usual   flowUsualCache
@@ -464,6 +519,14 @@ func (s *Server) flowHistory() *flowHistory {
 			dir = filepath.Join(filepath.Dir(path), flowRecordDir)
 		}
 		s.flow.record = autobalance.OpenFlowRecorder(dir)
+		// The change log sits beside the history file, not in the record's own
+		// directory: it is the panel's undo memory, not a series the card is
+		// narrowed with.
+		changeDir := ""
+		if path != "" {
+			changeDir = filepath.Dir(path)
+		}
+		s.flow.changes = autobalance.OpenFlowChangeLog(changeDir)
 		record := s.flow.record
 		s.flow.history.opened = func(e flowOpenedIssue) {
 			record.NoteOpened(autobalance.FlowEvent{Key: flowRecordKey("issue", e.Repo, e.Number), Repo: e.Repo, At: e.OpenedAt}, time.Now())

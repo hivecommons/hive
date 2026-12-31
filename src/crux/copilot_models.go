@@ -23,7 +23,9 @@ import (
 // accepted id instead of being dropped entirely. Keep in sync with
 // copilotPinnedCLIModels in pkg/dashboard/cli_models.go (the dashboard
 // canonicalizes through crux.CanonicalizeCopilotModel, so this list lives in
-// the module root rather than crux/agent).
+// the module root rather than crux/agent). That sync is machine-checked by
+// TestCopilotPinnedCLIModelsMatchCrux in pkg/dashboard, which parses this
+// declaration directly instead of exporting the list.
 var copilotCLIAcceptedModels = []string{
 	// Anthropic — bare generation numbers are separator-free.
 	"claude-opus-5",

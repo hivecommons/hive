@@ -54,7 +54,7 @@
 1095 pkg/dashboard/agent_canvas.go
 1892 pkg/dashboard/api.go
 1271 pkg/dashboard/api_acmm_eval.go
-2492 pkg/dashboard/api_agent_config.go
+2483 pkg/dashboard/api_agent_config.go
 1011 pkg/dashboard/api_agent_control.go
 830 pkg/dashboard/api_agents.go
 1269 pkg/dashboard/api_ci_cost.go
@@ -85,7 +85,7 @@
 1182 pkg/dashboard/api_version.go
 1159 pkg/dashboard/api_widget_panels.go
 994 pkg/dashboard/audit.go
-898 pkg/dashboard/bands.go
+865 pkg/dashboard/bands.go
 973 pkg/dashboard/claims_api.go
 949 pkg/dashboard/clanker_resolution.go
 2784 pkg/dashboard/cli_models.go
@@ -124,7 +124,7 @@
 1647 pkg/dashboard/stage_leases.go
 1965 pkg/dashboard/stage_tracker.go
 1529 pkg/dashboard/stage_tracker_activity.go
-873 pkg/dashboard/stage_tracker_ask_policy.go
+812 pkg/dashboard/stage_tracker_ask_policy.go
 1696 pkg/dashboard/stage_tracker_build.go
 1298 pkg/dashboard/stage_tracker_caption.go
 1329 pkg/dashboard/stage_tracker_consistency.go
@@ -276,7 +276,7 @@
 1555 pkg/stageengine/derive_pr_classify.go
 1679 pkg/stagelabels/human.go
 1149 pkg/stagelabels/stagelabels.go
-4376 pkg/stagelabels/store.go
+4342 pkg/stagelabels/store.go
 845 pkg/startrec/startrec.go
 1308 pkg/taskworkflow/engine.go
 1102 pkg/taskworkflow/importer.go
@@ -288,5 +288,5 @@
 1131 pkg/tui/panes/hives.go
 856 pkg/tui/panes/hives_tree.go
 841 pkg/worksource/jira.go
-1040 pkg/worksource/linear.go
+1037 pkg/worksource/linear.go
 939 pkg/writeback/gate.go

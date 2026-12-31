@@ -19,6 +19,22 @@ package escalation
 // the markers go stale by themselves: a head that is red again afterwards is
 // back in the ordinary fix loop, with its usual budget and escalation.
 
+// noteOptionalTransientLocked records the triaged head of a PR whose only red
+// checks are ones the base does not require. Such a PR is Pending, not Red: it
+// starts no staleness clock, spends no budget and is never escalated, but its
+// triaged head still owes the one re-run (hivecommons/hive#29147). s.mu is held.
+func (s *Store) noteOptionalTransientLocked(key string, o Observation) {
+	if !o.Pending || !o.TransientTriaged || o.HeadSHA == "" {
+		return
+	}
+	e := s.entries[key]
+	if e == nil {
+		e = &Entry{Machinery: MachineryVersion, AwaitingDecision: o.AwaitingDecision}
+		s.entries[key] = e
+	}
+	e.TransientTriagedSHA, e.UpdatedAt = o.HeadSHA, s.now()
+}
+
 // TransientRerunOwed reports that the PR's red head is transient-triaged and
 // the hive has not yet re-run its failed jobs. headSHA "" means the head the
 // ledger last saw red (the merge watcher's hook knows only the PR number).

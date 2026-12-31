@@ -39,7 +39,7 @@ func (s *Server) forkStepFor(it StageTrackerItem, now time.Time) (how simpleTake
 	rec, ok := s.stageStoreOrShared().Get(stagelabels.Key(repo, it.Number))
 	workflow := it.WorkflowPath || stageTrackerWorkflowPathHeld(it.Reason, rec, ok)
 	// The engine re-reads its own guards, the author's standing included.
-	copies := !workflow && forkRehomeSupersedeInReach(it, false) && s.adoptWriteAllowed(repo, it)
+	copies := !workflow && forkTakeoverOpen(it, false) && s.adoptWriteAllowed(repo, it)
 	if copies && !rec.ForkRehomeRefused(it.Head) && rec.WorkerTakeovers(it.Head, s.personDecidedAt(repo, it.Number)) == 0 {
 		return takeoverFork, ""
 	}

@@ -38,6 +38,10 @@ func TestStallFallbackStillEscalatesARowNobodyIsAsked(t *testing.T) {
 		{"returned to its contributor", StageTrackerItem{Kind: "pr", Repo: "o/r", Number: 6, WaitingOnYou: true, WaitKind: waitKindReturned}},
 		{"returned to an offline contributor", StageTrackerItem{Kind: "pr", Repo: "o/r", Number: 7, WaitingOnYou: true, WaitKind: waitKindReturnedOffline}},
 	}
+	cases = append(cases, struct {
+		name string
+		it   StageTrackerItem
+	}{"read since the restart, nobody asked", StageTrackerItem{Kind: "pr", Repo: "o/r", Number: 8, Simple: &StageTrackerSimple{Stage: simpleStagePR}}})
 	for _, c := range cases {
 		if stallFallbackAlreadyAsksPerson(c.it) {
 			t.Errorf("%s: stallFallbackAlreadyAsksPerson = true, want false (the fallback must still escalate)", c.name)
@@ -93,5 +97,39 @@ func TestStallFallbackDoesNotWaitWithoutActiveCurrentHeadCI(t *testing.T) {
 		if stallFallbackWaitsOnActiveCI(it, c.reason, now) {
 			t.Errorf("%s: stallFallbackWaitsOnActiveCI = true, want false (the fallback must still escalate)", c.name)
 		}
+	}
+}
+
+// hivecommons/hive#29192: projectbluefin/common#1982 waited at 085 for a second
+// approval. Within 30 seconds of a restart the fallback labelled it
+// needs-human, because the board had withdrawn every row's question until the
+// row was read again.
+func TestStallFallbackWaitsForARowNotReadSinceTheRestart(t *testing.T) {
+	now := time.Date(2026, 12, 30, 19, 0, 23, 0, time.UTC)
+	build := func(restoredAt time.Time) StageTrackerItem {
+		row := freshnessRow(trackerNumberNeedsDecision, StageTrackerSimple{Stage: simpleStageMerge, NeedsDecision: true}, func(it *StageTrackerItem) {
+			it.Number, it.WaitingOnYou, it.WaitKind = 1982, true, waitKindApproveNeeded
+		})
+		f := freshnessAt(now, now.Add(-time.Minute))
+		f.restoredAt = restoredAt
+		resp := &StageTrackerResponse{Items: []StageTrackerItem{row}, freshness: f}
+		stageTrackerApplyFreshness(resp)
+		stageTrackerAlignWaiting(resp)
+		stageTrackerSayRestart(resp)
+		return resp.Items[0]
+	}
+	unread := build(now.Add(-20 * time.Second))
+	if unread.WaitingOnYou || !unread.Simple.Unread {
+		t.Fatalf("test premise: an unread row keeps no question: %+v", *unread.Simple)
+	}
+	if !stallFallbackAlreadyAsksPerson(unread) {
+		t.Error("a row not read since the restart must not get needs-human")
+	}
+	if !stallFallbackAlreadyAsksPerson(build(time.Time{})) {
+		t.Error("the same row, once read, still asks a person")
+	}
+	saved := StageTrackerItem{Kind: "pr", Repo: "o/r", Number: 9, fromSavedBoard: true}
+	if !stallFallbackAlreadyAsksPerson(saved) {
+		t.Error("a row shown from the saved board has not been read yet")
 	}
 }

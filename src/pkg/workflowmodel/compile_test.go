@@ -219,12 +219,34 @@ func TestCompileGateNotEnforcedWarning(t *testing.T) {
 	}
 	n := 0
 	for _, d := range diags {
-		if d.Code == CodeGateNotEnforced && d.Severity == DiagWarning && d.Subject == m.Spec.Gates[0].ID {
+		if d.Code == CodeGateNotEnforced && d.Severity == DiagWarning {
 			n++
+			if d.Subject != m.Spec.Gates[0].ID {
+				t.Fatalf("gate-not-enforced warning on unexpected gate %q", d.Subject)
+			}
 		}
 	}
 	if n != 1 {
 		t.Fatalf("gate-not-enforced warnings %d: %+v", n, diags)
+	}
+}
+
+// Zero and one approval are today's behaviour — one release suffices — so
+// they compile silently; only a count above one is unenforced (#28660).
+func TestCompileGateNotEnforcedSilentBelowTwo(t *testing.T) {
+	for _, n := range []int{0, 1} {
+		m := techdocs(t)
+		m.Spec.Gates[0].MinApprovals = n
+		m.Spec.Gates[1].MinApprovals = n
+		_, diags, err := Compile(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range diags {
+			if d.Code == CodeGateNotEnforced {
+				t.Fatalf("minApprovals=%d: unexpected gate-not-enforced diagnostic: %+v", n, d)
+			}
+		}
 	}
 }
 

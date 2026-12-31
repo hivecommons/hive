@@ -158,6 +158,29 @@
     return !(f.issue || f.pr);
   }
 
+  // Pure: the panel's one button beside the sentence, when the advice says to
+  // move the producers and the hive gave the plan an id (plan step 2). The
+  // words say what one click does; the sentence names the problem and the
+  // button carries the suggestion.
+  function applyView(advice) {
+    if (!advice || !advice.id || !(advice.changes || []).length) return null;
+    return { id: advice.id, words: advice.state === 'faster' ? 'Run producers more often' : 'Run producers less often' };
+  }
+
+  // Pure: one entry of the change log, in the panel's words: who asked for
+  // it, what moved, from, to, when, and whether it was undone. The why the
+  // hive recorded rides along whole.
+  function changeView(e) {
+    e = e || {};
+    var what = (e.changes || []).map(function (x) { return x.agent + ' in ' + x.mode + ' from ' + x.from + ' to ' + x.to; }).join(', ');
+    return {
+      id: e.id || '',
+      words: (e.who || 'someone') + ' changed ' + (what || 'nothing') + (e.at ? ', ' + when(e.at) : '') + '.',
+      why: e.why || '',
+      undone: !!e.undone, undoneBy: e.undone_by || '',
+    };
+  }
+
   // Pure: the Details lines about a red base branch (#28743): which checks
   // fail on it, since when, the likely cause and the fix under way. Each
   // part is left out when the hive does not know it, and with no base_red
@@ -436,6 +459,9 @@
       // sentence, and what Details says about it.
       startFix: has && startFixShows(c),
       baseRed: has ? c.base_red || null : null,
+      // The advice's one button (plan step 2) and the change log it feeds.
+      apply: has ? applyView(advice) : null,
+      changes: has ? (c.changes || []).map(changeView) : [],
       details: !has ? [] : [
         (c.say || {}).source ? 'How we know: ' + sourceOf(c.say.source, d.generated_at) : '',
       ].filter(Boolean).concat(baseRedDetails(has ? c.base_red : null)).concat([
@@ -588,8 +614,17 @@
         from.push('Oldest since opening: ' + st.age.item + ', open ' + sinceWords(st.age.opened, at) + '.');
         from.push(ageComparison('Median age since opening', st.age.half_opened, st.age.count, st.age.usual, at, workedOut));
       }
-      var wait = st.runner_wait;
-      if (wait) from.push('A job in ' + wait.repo + ' waits ' + took(wait.minutes) + ' for a runner, the median of ' + wait.jobs + (wait.jobs === 1 ? ' job' : ' jobs') + spanSource(wait.window_hours) + ', from ' + wait.record + '.');
+      // The split of a change's time in checks, where the measured repository
+      // reports it, takes the per-job wait's place. The two parts need not sum
+      // to the whole, so the source says so.
+      var split = st.ci_split;
+      if (split) {
+        says.push(took(split.waiting_minutes) + ' waiting for a runner, ' + took(split.running_minutes) + ' running');
+        from.push('In ' + split.repo + ' a change spends ' + took(split.wall_minutes) + ' in checks: ' + took(split.waiting_minutes) + ' waiting for a runner and ' + took(split.running_minutes) + ' running, the medians of ' + split.changes + (split.changes === 1 ? ' change' : ' changes') + spanSource(split.window_hours) + ', from ' + split.record + '. The two need not sum to the whole.');
+      } else {
+        var wait = st.runner_wait;
+        if (wait) from.push('A job in ' + wait.repo + ' waits ' + took(wait.minutes) + ' for a runner, the median of ' + wait.jobs + (wait.jobs === 1 ? ' job' : ' jobs') + spanSource(wait.window_hours) + ', from ' + wait.record + '.');
+      }
       if (st.count && !st.time) says.push('time not known yet');
       return { label: st.label, count: st.count, words: says.join(' \u00b7 '), mark: [st.slow ? '\u25CE slowest' : '', !st.old ? '' : st.old_items > 1 ? '\u25A0 ' + st.old_items + ' are old' : '\u25A0 one is old'].filter(Boolean).join(' \u00b7 '), slow: !!st.slow, old: !!st.old, source: sourceOf(from.join(' '), at) };
     });
@@ -629,9 +664,11 @@
     v.source = a ? sourceOf(a.say.source, at) : '';
     v.notMoving = [];
     // A narrowed card says its own sentence about a stage, so the base-red
-    // sentence and its button are the whole card's (#28743).
+    // sentence and its button are the whole card's (#28743), and so is the
+    // advice's button: the plan it would apply is the whole hive's.
     v.startFix = false;
     v.baseRed = null;
+    v.apply = null;
     v.details = !a ? [] : [
       'How we know: ' + v.source,
       known(a.produced) ? 'Opened in the last hour: ' + a.produced + '.' : '',
@@ -866,6 +903,10 @@
       // The lists Working (#28911) and Producing (#28989) open: closed until
       // the figure is clicked, and one at a time.
       + '<div class="flow-repos" data-flow-stages hidden></div><div class="flow-repos" data-flow-repos hidden></div><p class="flow-say" role="status" data-flow="say"></p>'
+      // The advice's one button (plan step 2): applies what the advice says
+      // with one click, by the id the hive gave the plan. It shows only while
+      // the advice moves producers, and only the owner's click is accepted.
+      + '<button type="button" class="hv-btn btn-primary btn-sm" data-flow-apply title="Changes how often the producers run, one step, as the advice says. It is recorded and can be undone" hidden></button>'
       // An action beside the sentence (#28743), beside the upgrade button:
       // starts the fix for a red base branch while no fix is under way. It
       // never reverts or merges anything, and only the owner's click is
@@ -890,6 +931,10 @@
       + '<button type="submit" class="hv-btn btn-primary btn-sm">Save targets</button>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-flow-since title="Count the average merge rate from this moment on">Start the average now</button>'
       + '</form><p class="flow-note" role="status" data-flow-note></p>'
+      // The change log (plan step 2): what the panel's Apply moved, who asked
+      // and why, newest first, each entry undone in one click unless somebody
+      // changed a value since. Hidden while nothing was applied.
+      + '<div class="flow-changes" data-flow-changes-box hidden><div class="flow-adj-title">Changes</div><ul class="flow-change-list" data-flow-changes></ul></div>'
       // The adjudicator's track record (#28825): read-only, no control in it.
       + '<div class="flow-adj"><div class="flow-adj-title">The adjudicator</div><div data-flow-adj-body></div></div></details>';
   }
@@ -1073,6 +1118,68 @@
       st.fixing = false;
       btn.disabled = false;
     });
+  }
+
+  // The advice's one button (plan step 2): one click applies the plan the
+  // hive stands behind, by its id. A stale id is refused — the advice changed
+  // since the answer was read — and the next refresh shows the new one. The
+  // change is recorded in Details and can be undone there; the cool-down then
+  // holds the advice for an hour, as it does a change made by hand.
+  function applyAdvice(card) {
+    var st = card._flow, btn = card.querySelector('[data-flow-apply]'), out = card.querySelector('[data-flow-fix]');
+    if (st.applying || !st.owner || !st.apply) return;
+    st.applying = true;
+    btn.disabled = true;
+    setText(out, 'Changing how often producers run…');
+    root.fetch('/api/flow-balance/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: st.apply.id }) }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (answer) {
+        if (!r.ok) throw new Error(answer.error || 'the hive answered ' + r.status);
+        setText(out, 'Changed how often ' + (answer.applied || 0) + (answer.applied === 1 ? ' producer runs' : ' producers run') + '. Details says what, and it can be undone.');
+      });
+    }).catch(function (err) {
+      setText(out, err.message);
+    }).then(function () {
+      st.applying = false;
+      btn.disabled = false;
+    });
+  }
+
+  // Puts one change of the log back. The hive refuses when somebody changed a
+  // value since, and the reason it gives stays in the note until the next
+  // refresh brings the log as it stands.
+  function undoChange(card, id) {
+    var st = card._flow;
+    if (!st.owner || st.undoing) return;
+    st.undoing = id;
+    say(card, 'Putting back what ran before…');
+    root.fetch('/api/flow-balance/undo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: id }) }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (answer) {
+        if (!r.ok) throw new Error(answer.error || 'the hive answered ' + r.status);
+        say(card, 'Undone. The numbers follow with the next refresh.');
+      });
+    }).catch(function (err) {
+      say(card, 'Not undone: ' + err.message);
+    }).then(function () { st.undoing = ''; });
+  }
+
+  // Draws the change log in Details. Only when the answer changed, so a
+  // refresh cannot move the page, and an Undo button keeps its place while
+  // the click is on its way.
+  function drawChanges(card) {
+    var st = card._flow, box = card.querySelector('[data-flow-changes-box]'), el = card.querySelector('[data-flow-changes]');
+    if (!box || !el) return;
+    var rows = st.changeList || [];
+    box.hidden = !rows.length;
+    var html = rows.map(function (v) {
+      return '<li class="flow-change"><span class="flow-change-text">' + esc(v.words) + (v.why ? ' ' + esc(v.why) : '')
+        + (v.undone ? ' Undone' + (v.undoneBy ? ' by ' + esc(v.undoneBy) : '') + '.' : '')
+        + '</span>'
+        + (v.undone ? '' : ' <button type="button" class="hv-btn btn-secondary btn-sm" data-flow-undo="' + esc(v.id) + '" title="Puts back what ran before. The hive refuses if somebody changed a value since"' + (st.owner && st.undoing !== v.id ? '' : ' disabled') + '>Undo</button>')
+        + '</li>';
+    }).join('');
+    if (st.changesHtml === html) return;
+    st.changesHtml = html;
+    el.innerHTML = html;
   }
 
   // Each number of the "Not moving" line opens the activity monitor on the
@@ -1327,7 +1434,7 @@
 
   function build(card) {
     card.innerHTML = markup();
-    card._flow = { section: { repo: '', repos: [] }, filter: {}, drawn: {}, asks: 0, askedAt: 0, turn: [], lines: {}, dirty: false, busy: false, fixing: false, said: '', owner: false, saved: null, weights: undefined, weightsBusy: false, weightsAt: 0, reposSource: {}, producingOpen: false, stagesOpen: false, reposMore: false, requested: false, reposKey: '' };
+    card._flow = { section: { repo: '', repos: [] }, filter: {}, drawn: {}, asks: 0, askedAt: 0, turn: [], lines: {}, dirty: false, busy: false, fixing: false, said: '', owner: false, saved: null, weights: undefined, weightsBusy: false, weightsAt: 0, reposSource: {}, producingOpen: false, stagesOpen: false, reposMore: false, requested: false, reposKey: '', apply: null, applying: false, undoing: '', changeList: [], changesHtml: '' };
     card.querySelector('[data-flow-details]').addEventListener('click', function (e) {
       var b = e.target.closest ? e.target.closest('[data-flow-notmoving]') : null;
       if (b) showInMonitor(card, b.getAttribute('data-flow-notmoving'));
@@ -1384,6 +1491,11 @@
       send(card, { average_since: new Date(Date.now() - 60000).toISOString().replace(/\.\d+Z$/, 'Z') }, function () {});
     });
     card.querySelector('[data-flow-start-fix]').addEventListener('click', function () { startFix(card); });
+    card.querySelector('[data-flow-apply]').addEventListener('click', function () { applyAdvice(card); });
+    card.querySelector('[data-flow-changes]').addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-flow-undo]') : null;
+      if (b) undoChange(card, b.getAttribute('data-flow-undo'));
+    });
     card.querySelector('[data-flow-upgrade]').addEventListener('click', function () {
       requestUpgrade(card);
     });
@@ -1594,6 +1706,17 @@
     var fixBtn = card.querySelector('[data-flow-start-fix]');
     fixBtn.hidden = !v.startFix || !st.owner;
     fixBtn.disabled = !!st.fixing;
+    // The advice's button (plan step 2) shows while the advice moves
+    // producers. It never shows beside Start a fix: that sentence is about
+    // the base branch, and this one about the work in progress.
+    st.apply = v.apply;
+    var applyBtn = card.querySelector('[data-flow-apply]');
+    applyBtn.hidden = !v.apply || !st.owner;
+    applyBtn.disabled = !!st.applying;
+    if (v.apply) setText(applyBtn, v.apply.words);
+    // The change log follows the same answer, newest first.
+    st.changeList = v.changes;
+    drawChanges(card);
     if (v.baseRed && v.baseRed.fix) setText(card.querySelector('[data-flow-fix]'), '');
     // Who may approve is the decision endpoint's to say, not only the owner.
     card.querySelectorAll('.flow-switch input, .flow-form input, .flow-form button').forEach(function (el) { el.disabled = !st.owner; });
@@ -1629,7 +1752,7 @@
     note(card);
   }
 
-  var api = { filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, trackSteps: trackSteps, dotSeconds: dotSeconds, usualWords: usualWords, usualLines: usualLines, usualLine: usualLine, ageWords: ageWords, stagesView: stagesView, dotsFor: dotsFor, notMoving: notMoving, startFixShows: startFixShows, baseRedDetails: baseRedDetails, targetsOf: targetsOf, reposView: reposView, figureWords: figureWords, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw };
+  var api = { filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, trackSteps: trackSteps, dotSeconds: dotSeconds, usualWords: usualWords, usualLines: usualLines, usualLine: usualLine, ageWords: ageWords, stagesView: stagesView, dotsFor: dotsFor, notMoving: notMoving, startFixShows: startFixShows, baseRedDetails: baseRedDetails, applyView: applyView, changeView: changeView, targetsOf: targetsOf, reposView: reposView, figureWords: figureWords, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.HiveFlowPanel = api;
 })(typeof window !== 'undefined' ? window : this);

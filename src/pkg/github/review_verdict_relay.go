@@ -103,10 +103,7 @@ func (c *Client) recordReviewVerdict(ctx context.Context, req ReviewRequest, dir
 	wake := false
 	for _, report := range reports {
 		if decisionRequested {
-			report.DecisionRequested = true
-			report.DecisionQuestion = decisionQuestion
-			report.DecisionRiskHigh = decisionRiskHigh
-			report.Verdict = review.VerdictRequiresHuman
+			report.AskPerson(decisionQuestion, decisionRiskHigh)
 		}
 		if redundantOf > 0 {
 			report.RedundantOf = redundantOf
@@ -220,10 +217,7 @@ func (c *Client) unreadableReviewRequest(req ReviewRequest, now time.Time) ([]st
 	reasons := make([]string, 0, len(reports))
 	for _, report := range reports {
 		if decisionRequested {
-			report.DecisionRequested = true
-			report.DecisionQuestion = decisionQuestion
-			report.DecisionRiskHigh = decisionRiskHigh
-			report.Verdict = review.VerdictRequiresHuman
+			report.AskPerson(decisionQuestion, decisionRiskHigh)
 		}
 		if redundantOf > 0 {
 			report.RedundantOf = redundantOf
@@ -273,9 +267,7 @@ func (c *Client) sameHeadStricterVerdicts(ctx context.Context, req ReviewRequest
 	var kept []sameHeadStanding
 	for _, report := range reports {
 		if decisionRequested {
-			report.DecisionRequested = true
-			report.DecisionQuestion = decisionQuestion
-			report.Verdict = review.VerdictRequiresHuman
+			report.AskPerson(decisionQuestion, report.DecisionRiskHigh)
 		}
 		if !stored[report.Perspective] {
 			continue

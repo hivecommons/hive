@@ -16,3 +16,14 @@ func EmptyChangeRequest(r PerspectiveReport) bool {
 	return r.Verdict == VerdictChangesRequested && len(r.Findings) == 0 &&
 		!r.DecisionRequested && r.RedundantOf == 0
 }
+
+// AskPerson records on r that its review put question to a person. The report
+// becomes requires_human, except one that names changes of its own: that
+// perspective's change request stays on record, so changesFirst can put it
+// ahead of the question.
+func (r *PerspectiveReport) AskPerson(question string, riskHigh bool) {
+	if r.Verdict != VerdictChangesRequested || len(r.Findings) == 0 {
+		r.Verdict = VerdictRequiresHuman
+	}
+	r.DecisionRequested, r.DecisionQuestion, r.DecisionRiskHigh = true, question, riskHigh
+}
