@@ -82,7 +82,7 @@ The authoritative list is the comment block at the top of `pkg/dashboard/metrics
 
 ### Request rate, errors and latency
 
-The request series ([#28204](https://github.com/hivecommons/hive/issues/28204)) are the OpenTelemetry instruments `dashboard.requests`, `dashboard.request.duration`, `hub.requests` and `hub.request.duration`; the hub's `/metrics` also serves its `hub.tunnel.failures` and `hub.connections` counters ([#28530](https://github.com/hivecommons/hive/issues/28530)). They need no OTLP collector; with one configured they go to both places. Counters restart at zero with the process. The monitoring component ships no alert on them, because a useful threshold depends on the deployment. Starting points:
+The request series ([#28204](https://github.com/hivecommons/hive/issues/28204)) are the OpenTelemetry instruments `dashboard.requests`, `dashboard.request.duration`, `hub.requests` and `hub.request.duration`; the hub's `/metrics` also serves its `hub.tunnel.failures`, `hub.connections` and `hub.webhook.pending.dropped` counters ([#28530](https://github.com/hivecommons/hive/issues/28530)). They need no OTLP collector; with one configured they go to both places. Counters restart at zero with the process. The monitoring component ships no alert on them, because a useful threshold depends on the deployment. Starting points:
 
 ```promql
 # share of dashboard requests answered 5xx
