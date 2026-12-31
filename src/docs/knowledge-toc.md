@@ -125,11 +125,11 @@ where *it* applies, with a `scope:` block in its frontmatter
 
 ```yaml
 ---
-title: Editing src/scripts/ requires re-pinning TRUSTED_SCRIPTS_TREE
+title: Editing src/scripts/ requires re-pinning trusted-scripts.pin
 type: gotcha
 layer: project
 scope:
-  paths: [src/scripts/**, .github/scripts/integration-governance.cjs]
+  paths: [src/scripts/**, .github/scripts/integration-governance.cjs, .github/scripts/trusted-scripts.pin]
   labels: [area/ci]
   lanes: []
 ---
