@@ -115,6 +115,37 @@
     };
   }
 
+
+  // Pure: how many dots ride a step. One for each 5 items an hour, from 1 to
+  // 8, none at 0 or when the rate is not known. A drawing size only.
+  function dotsFor(rate) { return known(rate) && rate > 0 ? Math.min(8, Math.max(1, Math.ceil(rate / 5))) : 0; }
+
+  // Pure: the track under the four figures. The three steps run Producing to
+  // Open, Open to Working, Working to Merging. The hive measures the items an
+  // hour only where it records them (opened and merged); a step without a
+  // measured rate has no dots. No stage time is known yet, so the dots stand
+  // still and evenly spaced (#28911).
+  function trackView(d) {
+    var c = d && d.flow && d.flow.control;
+    if (!c) return [0, 0, 0];
+    return [dotsFor(c.by_producers + c.by_people + c.by_unknown), 0, dotsFor(c.merged_hour)];
+  }
+
+  // Pure: the stops Working opens into, in the order work goes through them.
+  // Counts are the rows the hive can move at each stage now.
+  var STOPS = [['ready', 'Ready for a worker'], ['working', 'Being worked on'], ['ci', 'CI'], ['review', 'Review'], ['merging', 'Merging']];
+  var SLOW_MIN = 3; // a stage must hold at least this many items to be the slow one
+  function stagesView(d) {
+    var s = d && d.flow && d.flow.control && d.flow.control.stages;
+    if (!s) return { stops: [], slow: '', line: '' };
+    var stops = STOPS.map(function (x) { return { key: x[0], label: x[1], count: Number(s[x[0]]) || 0, slow: false }; });
+    // No stage times are measured yet, so the slow stage is the one holding the most (first on a tie).
+    var slow = null;
+    stops.forEach(function (st) { if (st.count >= SLOW_MIN && (!slow || st.count > slow.count)) slow = st; });
+    if (slow) slow.slow = true;
+    return { stops: stops, slow: slow ? slow.key : '', line: slow ? slow.label + ' is the slow step: ' + slow.count + ' items sit there.' : '' };
+  }
+
   // Pure: the form's texts as targets, or what is wrong with them.
   function targetsOf(values) {
     var out = {};
@@ -183,12 +214,15 @@
       + number('Open', 'open', 'Every open issue and change, also those on hold, blocked or waiting for a person')
       + number('Working', 'working', 'What the hive can move now: ready for a worker, claimed, in progress, in checks, in review or about to merge. The Throughput menu shows the same number')
       + number('Merging', 'merged', 'Changes merged in the last hour')
-      + '</div><p class="flow-say" role="status" data-flow="say"></p>'
+      + '</div><div class="flow-track" data-flow-track aria-hidden="true">' + [0, 1, 2].map(function (i) { return '<span class="flow-step" data-flow-step="' + i + '"></span>'; }).join('') + '</div>'
+      + '<p class="flow-say" role="status" data-flow="say"></p>'
       + '<section class="flow-turn" aria-label="Your turn"><div class="flow-head"><h4 class="flow-title" data-turn-title>Your turn</h4><span>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-turn-all title="Ticks what the adjudicator recommends and nothing flags" disabled>Select all recommended</button> '
       + '<button type="button" class="hv-btn btn-primary btn-sm" data-turn-approve disabled>Approve</button></span></div>'
       + '<ul class="flow-turn-list" data-turn-list tabindex="0"></ul></section>'
-      + '<details class="flow-details"><summary>Details</summary><div data-flow-details></div><form class="flow-form" novalidate>'
+      + '<details class="flow-details"><summary>Details</summary>'
+      + '<details class="flow-stages"><summary>Stages of Working</summary><ol class="flow-stops" data-flow-stops></ol><p class="flow-slow" data-flow-slow></p></details>'
+      + '<div data-flow-details></div><form class="flow-form" novalidate>'
       + field('merges_per_hour_min', 'Merges per hour, from') + field('merges_per_hour_max', 'to')
       + field('in_work_max', 'In work, at most') + field('waiting_for_person_max', 'Waiting for a person, at most')
       + '<button type="submit" class="hv-btn btn-primary btn-sm">Save targets</button>'
@@ -398,6 +432,25 @@
       card.querySelector('[data-flow-line="' + n + '"]').innerHTML = series.length > 1 && root.renderSparkline
         ? root.renderSparkline(null, series, { width: LINE_W, height: LINE_H, min: 0, color: 'var(--text-muted)', dot: false, id: 'flow-panel:' + n, label: n + ', last 24 hours' }) : '';
     });
+    var dots = trackView(d);
+    dots.forEach(function (n, i) {
+      var step = card.querySelector('[data-flow-step="' + i + '"]');
+      if (step.getAttribute('data-dots') === String(n)) return;
+      step.setAttribute('data-dots', String(n));
+      step.innerHTML = new Array(n + 1).join('<i></i>');
+    });
+    var sv = stagesView(d), stops = card.querySelector('[data-flow-stops]'), key = JSON.stringify(sv.stops);
+    if (st.stops !== key) {
+      st.stops = key;
+      stops.textContent = '';
+      sv.stops.forEach(function (stop) {
+        var li = document.createElement('li');
+        li.className = stop.slow ? 'flow-stop is-slow' : 'flow-stop';
+        li.textContent = (stop.slow ? '\u25CE ' : '') + stop.label + ': ' + stop.count;
+        stops.appendChild(li);
+      });
+    }
+    setText(card.querySelector('[data-flow-slow]'), sv.line);
     var details = card.querySelector('[data-flow-details]'), text = v.details.join('\n');
     if (st.details !== text) {
       st.details = text;
@@ -451,7 +504,7 @@
     note(card);
   }
 
-  var api = { turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, notMoving: notMoving, targetsOf: targetsOf, update: update, markup: markup };
+  var api = { turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, trackView: trackView, stagesView: stagesView, dotsFor: dotsFor, notMoving: notMoving, targetsOf: targetsOf, update: update, markup: markup };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.HiveFlowPanel = api;
 })(typeof window !== 'undefined' ? window : this);

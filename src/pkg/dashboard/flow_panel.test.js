@@ -223,3 +223,24 @@ test('no comparative word on the card without a source', () => {
   const top = panel.markup().split('<details')[0];
   assert.doesNotMatch(top, /faster|slower|above|below|usual|normal|too (much|little)|slow step|backing up/i);
 });
+
+test('the track has dots by the measured rate and none where none is measured (#28911)', () => {
+  assert.deepEqual([0, 1, 5, 6, 40, 41, 400].map(panel.dotsFor), [0, 1, 1, 2, 8, 8, 8]);
+  assert.equal(panel.dotsFor(null), 0);
+  assert.deepEqual(panel.trackView(answer()), [3, 0, 5]);
+  assert.deepEqual(panel.trackView(null), [0, 0, 0]);
+  assert.match(panel.markup(), /data-flow-track aria-hidden="true"/);
+});
+
+test('Working opens into its stages and rings the one holding the most (#28911)', () => {
+  const v = panel.stagesView(answer());
+  assert.deepEqual(v.stops.map(s => s.key + ':' + s.count), ['ready:3', 'working:9', 'ci:12', 'review:21', 'merging:4']);
+  assert.equal(v.slow, 'review');
+  assert.equal(v.line, 'Review is the slow step: 21 items sit there.');
+  assert.deepEqual(v.stops.filter(s => s.slow).map(s => s.key), ['review']);
+  const few = panel.stagesView(answer({ stages: { ready: 2, working: 1, ci: 2, review: 0, merging: 1 } }));
+  assert.equal(few.slow, '', 'fewer than 3 items anywhere: nothing is ringed');
+  assert.equal(few.line, '');
+  assert.deepEqual(panel.stagesView(null), { stops: [], slow: '', line: '' });
+  assert.match(panel.markup(), /<details class="flow-stages">/);
+});
