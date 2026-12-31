@@ -587,13 +587,7 @@ func evaluatePR(bundle *workflowmodel.Profile, f EvalFacts, cap Cap) Verdict {
 	}
 
 	// Cap: opener hold (L3-L5 agent PR, redteam, cross-repo outreach) when not yet human-approved.
-	if ShouldHoldOpener(cap) && !pr.HumanApproved {
-		why := askpolicy.ReasonPersonMerges
-		if cap.Opener.AlwaysHold || strings.EqualFold(cap.Opener.Role, "redteam") || strings.EqualFold(cap.Opener.Agent, "redteam") {
-			why = "held for review: red-team pull request"
-		} else if strings.EqualFold(cap.Opener.Agent, "outreach") && !cap.Opener.OwnsRepo {
-			why = "held for review: cross-repository outreach pull request"
-		}
+	if why := openerHoldWhy(cap); why != "" && !pr.HumanApproved {
 		ask := &EvalAsk{
 			Kind:      askpolicy.AskPRHiveMayNotMerge,
 			Who:       "maintainer",

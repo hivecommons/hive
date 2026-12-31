@@ -92,22 +92,35 @@ func CapForRepo(hiveLevel int, repoOverride *int, opener Opener) Cap {
 	}
 }
 
+// openerHoldWhy classifies the opener cap's hold of a hive-opened pull
+// request and returns the wording of that hold: "" when the cap holds
+// nothing. One function answers both the hold and its reason, so the two
+// cannot drift apart (a whitespace-padded " redteam " role was held but
+// worded as the generic level gate before this; config's own decider
+// trims, and so does this).
+func openerHoldWhy(cap Cap) string {
+	if cap.Opener.Class != OpenerHive {
+		return ""
+	}
+	role := strings.TrimSpace(cap.Opener.Role)
+	agent := strings.TrimSpace(cap.Opener.Agent)
+	if cap.Opener.AlwaysHold || strings.EqualFold(role, "redteam") || strings.EqualFold(agent, "redteam") {
+		return "held for review: red-team pull request"
+	}
+	if strings.EqualFold(agent, "outreach") && !cap.Opener.OwnsRepo {
+		return "held for review: cross-repository outreach pull request"
+	}
+	lvl := clampACMMLevel(cap.Level)
+	if lvl >= 3 && lvl <= 5 {
+		return askpolicy.ReasonPersonMerges
+	}
+	return ""
+}
+
 // ShouldHoldOpener reports whether the opener cap requires holding a
 // hive-opened pull request for review (L3-L5, red-team at every level,
 // or cross-repo outreach at every level).
-func ShouldHoldOpener(cap Cap) bool {
-	if cap.Opener.Class != OpenerHive {
-		return false
-	}
-	if cap.Opener.AlwaysHold || strings.EqualFold(strings.TrimSpace(cap.Opener.Role), "redteam") || strings.EqualFold(strings.TrimSpace(cap.Opener.Agent), "redteam") {
-		return true
-	}
-	if strings.EqualFold(strings.TrimSpace(cap.Opener.Agent), "outreach") && !cap.Opener.OwnsRepo {
-		return true
-	}
-	lvl := clampACMMLevel(cap.Level)
-	return lvl >= 3 && lvl <= 5
-}
+func ShouldHoldOpener(cap Cap) bool { return openerHoldWhy(cap) != "" }
 
 // EvalFacts holds the forge-neutral facts for one issue or change request.
 // No pkg/github type, check-run name, app login, or merge-bot label is read.

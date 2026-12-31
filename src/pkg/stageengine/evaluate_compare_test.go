@@ -18,6 +18,109 @@ import (
 
 const evaluateDiffReportPath = "testdata/evaluate_differences.txt"
 
+// askFactsFromEval states the evaluator's own forge-neutral facts to the
+// ask rule: the same EvalFacts Evaluate read, so the rule's ask and the
+// verdict's ask are two answers to one input, not two readings of the
+// item. A field the facts do not carry stays zero ("not so"), which is
+// also what Evaluate read: the comparison measures the two rules on the
+// facts both of them read. The fields only askpolicy has (per-point
+// change-request evidence, sign-off state, review-owner questions,
+// shared-CI names, an issue's own open PR) and the cap's level gate
+// (compared apart in the level rows) have no forge-neutral fact yet, so
+// asks that turn on them are compared only where a scripted scenario
+// states them by hand.
+func askFactsFromEval(f EvalFacts, cap Cap) askpolicy.Facts {
+	af := askpolicy.Facts{
+		Finished: !f.Open || f.Merged,
+		Held:     f.HeldByPerson,
+		Draft:    f.Draft,
+	}
+	if f.Kind == stagelabels.PRItem && f.PR != nil {
+		af.Kind = askpolicy.KindPR
+		switch {
+		case cap.Opener.Class == OpenerHive:
+			af.Author = askpolicy.TrustHive
+		case cap.Opener.Trusted:
+			af.Author = askpolicy.TrustTrusted
+		default:
+			af.Author = askpolicy.TrustUntrusted
+		}
+		pr := f.PR
+		switch pr.Checks {
+		case ChecksPassed:
+			af.CI = askpolicy.CIGreen
+		case ChecksFailed:
+			af.CI = askpolicy.CIRed
+		case ChecksCancelled:
+			af.CI = askpolicy.CICancelled
+		case ChecksPending:
+			af.CI = askpolicy.CIPending
+		}
+		af.Conflicting = pr.Conflicting == TriYes
+		af.BehindBase = pr.BehindBase == TriYes
+		af.ReviewFinished = pr.Approved != TriUnknown || pr.ChangesRequested || pr.HumanChangesRequested
+		af.ChangesRequested = pr.ChangesRequested
+		af.PersonChangeRequest = pr.HumanChangesRequested
+		af.PushedSinceChangeRequest = pr.PushedSinceChangeRequest
+		af.SentinelFlag = f.SentinelFlag
+		af.SecurityReviewRequiresPerson = f.SecurityReviewRequiresPerson
+		af.SecurityUnknown = f.SecurityUnknown
+		af.Unreadable = f.Unreadable
+		af.WorkflowRunNeedsApproval = pr.WorkflowRunNeedsApproval
+		af.WorkflowRunIsPersons = pr.WorkflowRunIsPersons
+		af.MergeKind = pr.MergeKind
+		af.OwnerApproved = pr.HumanApproved
+		af.Superseded = pr.Superseded
+		af.BaseRed = pr.BaseBranchRed
+		return af
+	}
+	if f.Kind == stagelabels.IssueItem && f.Issue != nil {
+		af.Kind = askpolicy.KindIssue
+		af.TriagePending = f.Issue.TriagePending
+		af.ChoiceOwed = f.DecisionRequested
+		af.Options = f.OptionsCount
+		af.Recommendation = f.HasRecommendation
+	}
+	return af
+}
+
+// askHalf renders the rule's ask for a report row: whether one is made,
+// its kind and its sentence. evalAskHalf renders the verdict's the same
+// way.
+func askHalf(a *askpolicy.Ask) string {
+	if a == nil {
+		return "none"
+	}
+	return string(a.Kind) + " (" + a.Reason + ")"
+}
+
+func evalAskHalf(a *EvalAsk) string {
+	if a == nil {
+		return "none"
+	}
+	return string(a.Kind) + " (" + a.Question + ")"
+}
+
+// abstainMark renders one side's abstention for a report row: "" when it
+// has an opinion, " (abstains)" when it does not.
+func abstainMark(abstain bool) string {
+	if abstain {
+		return " (abstains)"
+	}
+	return ""
+}
+
+// asksDiverge reports whether the rule's ask and the verdict's ask
+// disagree on the same facts: one made and the other not, or a different
+// kind, or the same kind worded differently (the sentences are the shared
+// askpolicy ones, so a wording drift is a real divergence).
+func asksDiverge(today *askpolicy.Ask, got *EvalAsk) bool {
+	if today == nil || got == nil {
+		return today != nil || got != nil
+	}
+	return today.Kind != got.Kind || today.Reason != got.Question
+}
+
 // scriptedPRFacts builds the engine Facts of a green, reviewed, open pull
 // request from the hive's own account, with mut applying the scenario's own
 // facts: the shape the known live disagreements of #28656 are stated in, so
@@ -67,9 +170,11 @@ func loadStageGoldens(t *testing.T) []stageGoldenCase {
 }
 
 // TestEvaluateCompareWithToday runs Evaluate over the engine's PR fact corpus
-// (testdata/stage_goldens/*.json), the issue fact corpus, scripted scenarios,
-// and the known live disagreements from #28656, compares its answers against
-// today's functions, and records every difference in
+// (testdata/stage_goldens/*.json), the issue fact corpus (named cases plus a
+// precedence matrix), scripted scenarios, and the known live disagreements
+// from #28656, compares its answers against today's functions — the stage and
+// the deriver's abstention against the deriver, the ask against pkg/askpolicy
+// on the same facts — and records every difference in
 // testdata/evaluate_differences.txt (with level-only differences listed apart).
 func TestEvaluateCompareWithToday(t *testing.T) {
 	b := evalTestBundle(t)
@@ -97,11 +202,42 @@ func TestEvaluateCompareWithToday(t *testing.T) {
 			disagreements = append(disagreements, fmt.Sprintf("[stage_golden:%s] stage: today=%s (%s) vs evaluate=%s (%s)",
 				fx.Name, todayStage, todayDec.Reason, evalStage, ev.Row.Why))
 		}
+		if todayDec.Abstain != ev.Stage.Abstain {
+			disagreements = append(disagreements, fmt.Sprintf("[stage_golden:%s] abstain: today=%s%s (%s) vs evaluate=%s%s (%s)",
+				fx.Name, todayDec.Stage, abstainMark(todayDec.Abstain), todayDec.Reason,
+				ev.Stage.Stage, abstainMark(ev.Stage.Abstain), ev.Stage.AbstainReason))
+		}
+		if askToday := askpolicy.Decide(askFactsFromEval(ef, cap6)); asksDiverge(askToday, ev.Ask) {
+			disagreements = append(disagreements, fmt.Sprintf("[stage_golden:%s] ask: today=%s vs evaluate=%s",
+				fx.Name, askHalf(askToday), evalAskHalf(ev.Ask)))
+		}
 	}
 
-	// 2. Issue fact corpus.
+	// 2. Issue fact corpus. The named cases below pin the bucket → stage
+	// mapping; the matrix after them crosses the facts the two issue
+	// ladders settle in different orders (deriveIssue decides likely-done
+	// and remainder-covered ahead of holds, blocks, parks and claims,
+	// evaluateIssue decides holds, blocks and parks first, and the two
+	// read a standing direction differently: directionMakesWork against
+	// the bucket, versus the flag alone), so every interaction of those
+	// facts that disagrees gets a row instead of only the seven the
+	// corpus carried before the #28656 review asked for them.
 	issueEngine := DeriveFromModel(b, stagelabels.IssueItem)
 	pr99 := &Ref{Owner: "acme", Repo: "widgets", Number: 99, Kind: stagelabels.PRItem}
+	compareIssueFacts := func(name string, f Facts) {
+		todayDec := issueEngine.Derive(f)
+		ef, cap6 := EvalFactsFromEngine(f, 6, nil)
+		ev := Evaluate(b, ef, cap6)
+		if todayDec.Stage != ev.Stage.Stage || todayDec.Abstain != ev.Stage.Abstain {
+			disagreements = append(disagreements, fmt.Sprintf("[issue:%s] stage: today=%s%s (%s) vs evaluate=%s%s (%s)",
+				name, todayDec.Stage, abstainMark(todayDec.Abstain), todayDec.Reason,
+				ev.Stage.Stage, abstainMark(ev.Stage.Abstain), ev.Row.Why))
+		}
+		if askToday := askpolicy.Decide(askFactsFromEval(ef, cap6)); asksDiverge(askToday, ev.Ask) {
+			disagreements = append(disagreements, fmt.Sprintf("[issue:%s] ask: today=%s vs evaluate=%s",
+				name, askHalf(askToday), evalAskHalf(ev.Ask)))
+		}
+	}
 	issueCases := []struct {
 		name string
 		f    Facts
@@ -133,11 +269,70 @@ func TestEvaluateCompareWithToday(t *testing.T) {
 		})},
 	}
 	for _, ic := range issueCases {
-		todayDec := issueEngine.Derive(ic.f)
-		ef, cap6 := EvalFactsFromEngine(ic.f, 6, nil)
-		ev := Evaluate(b, ef, cap6)
-		if todayDec.Stage != ev.Stage.Stage {
-			disagreements = append(disagreements, fmt.Sprintf("[issue:%s] stage: today=%s vs evaluate=%s", ic.name, todayDec.Stage, ev.Stage.Stage))
+		compareIssueFacts(ic.name, ic.f)
+	}
+	// The precedence matrix: every combination of the interacting facts
+	// (each toggle on or off) against two buckets, so {likely-done,
+	// hold}, {likely-done, needs-human}, {likely-done, claim} and their
+	// kin are all measured, not only the ones somebody thought of.
+	issueToggles := []struct {
+		name  string
+		apply func(f *Facts)
+	}{
+		{"likely-done", func(f *Facts) { f.Issue.LikelyDone = true }},
+		{"remainder-covered", func(f *Facts) { f.Issue.RemainderCovered = true }},
+		{"hold", func(f *Facts) { f.Issue.HoldLabel = "hold" }},
+		{"blocked", func(f *Facts) { f.Issue.BlockedReason = "blocked: waiting on #12" }},
+		{"needs-human", func(f *Facts) { f.Park.NeedsHuman = true }},
+		{"standing-direction", func(f *Facts) { f.Issue.StandingDirection = true }},
+		{"decision-requested", func(f *Facts) { f.Park.DecisionLabel = "stage/045-needs-decision" }},
+		{"claimed", func(f *Facts) {
+			f.Issue.Bucket = BucketClaimed
+			f.Issue.Claim = &ClaimFact{Holder: "worker", Kind: claims.KindAgent}
+		}},
+	}
+	issueBuckets := []struct {
+		name   string
+		bucket IssueBucket
+		apply  func(f *Facts)
+	}{
+		{"actionable", BucketActionable, nil},
+		{"covered-by-pr", BucketCoveredByPR, func(f *Facts) {
+			f.Issue.CoveringPR = pr99
+			f.Issue.CoveringPRStage = stagelabels.MergeQueue
+		}},
+	}
+	for mask := 0; mask < 1<<len(issueToggles); mask++ {
+		parts := []string{}
+		for i, tg := range issueToggles {
+			if mask&(1<<i) != 0 {
+				parts = append(parts, tg.name)
+			}
+		}
+		if len(parts) == 0 {
+			continue // the plain buckets are the named cases above
+		}
+		for _, bk := range issueBuckets {
+			claimed := mask&(1<<(len(issueToggles)-1)) != 0
+			if claimed && bk.bucket != BucketActionable {
+				continue // the claim toggle carries its own bucket
+			}
+			bucketName := bk.name
+			if claimed {
+				bucketName = "claimed" // the toggle overrode the bucket
+			}
+			name := strings.Join(parts, "+") + "@" + bucketName
+			compareIssueFacts(name, derivedIssueFacts(func(f *Facts) {
+				f.Issue.Bucket = bk.bucket
+				if bk.apply != nil {
+					bk.apply(f)
+				}
+				for i, tg := range issueToggles {
+					if mask&(1<<i) != 0 {
+						tg.apply(f)
+					}
+				}
+			}))
 		}
 	}
 
@@ -319,6 +514,36 @@ func TestEvaluateCompareWithToday(t *testing.T) {
 		}
 	}
 
+	// 3h. A person's change request answered by a push: askpolicy asks the
+	// reviewer to look again (the request stands until its every point is
+	// checked on the new head), while Evaluate hands the head onward with
+	// no ask of a person. No corpus row carried this before the #28656
+	// review named it: the engine facts do not state a push-since, so it
+	// is scripted here with the facts both rules read.
+	{
+		ask := askpolicy.Decide(askpolicy.Facts{
+			Kind: askpolicy.KindPR, Author: askpolicy.TrustHive, CI: askpolicy.CIGreen,
+			ReviewFinished: true, PersonChangeRequest: true, PushedSinceChangeRequest: true,
+		})
+		ef := EvalFacts{
+			Kind: stagelabels.PRItem,
+			Open: true,
+			PR: &EvalPRFacts{
+				Checks:                   ChecksPassed,
+				Approved:                 TriYes,
+				Conflicting:              TriNo,
+				Mergeable:                TriYes,
+				HumanChangesRequested:    true,
+				PushedSinceChangeRequest: true,
+			},
+		}
+		ev := Evaluate(b, ef, Cap{Level: 6, Opener: Opener{Class: OpenerHive, Trusted: true}})
+		if ask != nil && ev.Ask == nil {
+			disagreements = append(disagreements, fmt.Sprintf("[known:fix-pushed-look-again] today: ask=%s (%s) vs evaluate.Next=%s (%s), no ask",
+				ask.Kind, ask.Reason, ev.Next.Kind, ev.Row.Why))
+		}
+	}
+
 	// 4. Level-only differences (listed apart from the others per #28656).
 	for lvl := 1; lvl <= 5; lvl++ {
 		ef := EvalFacts{
@@ -353,10 +578,27 @@ func TestEvaluateCompareWithToday(t *testing.T) {
 	buf.WriteString("cycle, and cmd/hive's forgePRStage lives in package main — as read in\n")
 	buf.WriteString("the cited code; the runnable half is still executed, and the row names\n")
 	buf.WriteString("the test that pins the legacy half where one can run it.\n\n")
+	buf.WriteString("What each row compares: the stage and the deriver's abstention\n")
+	buf.WriteString("against the stage engine's own deriver, and the ask — whether one is\n")
+	buf.WriteString("made, its kind, its sentence — against pkg/askpolicy. The ask rule is\n")
+	buf.WriteString("fed the same EvalFacts Evaluate read (askFactsFromEval in\n")
+	buf.WriteString("evaluate_compare_test.go); a field the facts do not carry reads as\n")
+	buf.WriteString("\"not so\" on both sides, so asks that turn on per-point change-request\n")
+	buf.WriteString("evidence, sign-off state, review-owner questions, shared-CI names or\n")
+	buf.WriteString("an issue's own open PR are compared only where a scripted scenario\n")
+	buf.WriteString("states them by hand, and the cap's level gate is compared apart in\n")
+	buf.WriteString("the level rows. The verdict's hold, next action and ready flag have\n")
+	buf.WriteString("no single today-side answer — the deriver has no next step, and\n")
+	buf.WriteString("askpolicy's nineteen bounded steps are not the verdict's eight\n")
+	buf.WriteString("actions — so they are measured only where a scripted scenario runs\n")
+	buf.WriteString("both halves; the stage rows carry the hold-level disagreements (a\n")
+	buf.WriteString("park in today's stage against the verdict's hold).\n\n")
 	buf.WriteString("Row classes: [stage_golden:...] the engine's PR fact corpus\n")
-	buf.WriteString("(testdata/stage_goldens/*.json); [issue:...] the issue fact corpus;\n")
-	buf.WriteString("[known:...] scripted scenarios for the disagreements #28656 names;\n")
-	buf.WriteString("[level:...] level-only differences, listed apart below.\n\n")
+	buf.WriteString("(testdata/stage_goldens/*.json); [issue:...] the issue fact corpus —\n")
+	buf.WriteString("named cases plus a matrix crossing the facts the two issue ladders\n")
+	buf.WriteString("settle in different orders; [known:...] scripted scenarios for the\n")
+	buf.WriteString("disagreements #28656 names; [level:...] level-only differences,\n")
+	buf.WriteString("listed apart below.\n\n")
 	buf.WriteString("Regenerate with HIVE_UPDATE_GOLDEN=1 go test ./pkg/stageengine -run\n")
 	buf.WriteString("TestEvaluateCompareWithToday from src/, and review the diff: this file\n")
 	buf.WriteString("is the deliverable, not noise.\n\n")

@@ -10,10 +10,13 @@ The rule is one package, `pkg/askpolicy`. Nothing else in the hive may conclude
 that a person is asked. One exception is on the way and not in service yet:
 the forge-neutral verdict evaluator `stageengine.Evaluate`
 ([hivecommons/hive#28656](https://github.com/hivecommons/hive/issues/28656))
-also concludes asks, and while nothing reads it, every place it disagrees with
-this rule is listed for the owner in
-`src/pkg/stageengine/testdata/evaluate_differences.txt`; the step that wires
-it in settles each one against this page.
+also concludes asks, and while nothing reads it, its disagreements with this
+rule are listed for the owner in
+`src/pkg/stageengine/testdata/evaluate_differences.txt` — the ask halves
+compared over the PR golden corpus, an issue precedence matrix and scripted
+scenarios, each on the same facts Evaluate read; the report's header names
+what each row compares and which facts only a scripted scenario states. The
+step that wires it in settles each one against this page.
 
 ## The five decisions
 

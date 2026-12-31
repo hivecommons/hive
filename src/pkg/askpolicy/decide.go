@@ -10,7 +10,8 @@ import (
 // word an ask with too (stageengine's Evaluate builds its asks from them), so
 // a reword reaches every surface at once. Where a surface still words an ask
 // its own way, the differences report of hivecommons/hive#28656 carries the
-// divergence for the owner to settle before anything reads the evaluator.
+// divergence for the owner to settle before anything reads the evaluator;
+// its header states exactly which halves it compares and on what facts.
 const (
 	// ReasonSentinel is the ask of a pull request a security flag stands on
 	// after the review found nothing to change.
