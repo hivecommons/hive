@@ -666,7 +666,7 @@ const frame = async () => { frames.splice(0).forEach(fn => fn()); await settle()
   assert.deepEqual(drawn(), ['k9', 'k8', 'k7']);
   assert.ok(!list.innerHTML.includes('<b>') && !list.innerHTML.includes('javascript:'), 'text is escaped and only web links are links');
   assert.equal(list.innerHTML.split('🔒 private').length - 1, 1);
-  assert.equal(list.innerHTML.split('written by an AI model').length - 1, 1, 'a model-written story is marked in the Feed too');
+  assert.equal(list.innerHTML.split('>written by an AI model<').length - 1, 1, 'a model-written story is marked in the Feed too');
   assert.ok(list.innerHTML.includes('Read the 2 items behind this story') && list.innerHTML.includes('Open #9 in r'));
   assert.equal(list.attrs['aria-busy'], 'false');
 
