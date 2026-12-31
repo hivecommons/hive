@@ -58,9 +58,10 @@ permissions:
   # same-repo PR branches; pull-requests: write posts the sticky guidance
   # comment. Both are read-only on fork PRs and those steps are skipped there.
   # PR-tree code does run in this workflow: the guard steps below execute
-  # shell, python3 and node scripts from the PR's own tree (the changelog
-  # and api-reference shell checks, #28638's workflow-boundary unit test,
-  # the comments .cjs) with this job's token. The boundary judge runs
+  # shell, python3 and node scripts from the PR's own tree (the api-reference
+  # shell check, #28638's workflow-boundary unit test, the comments .cjs)
+  # with this job's token; the changelog check itself runs the base branch's
+  # copy of its script (#28988). The boundary judge runs
   # first — before any of that PR-tree code — on the base branch's
   # manifest and script, extracted at the commit the pin step captures
   # immediately after checkout (#28724), so a PR can neither change the
@@ -149,8 +150,10 @@ jobs:
       # #28724: the boundary step below judges this pull request with the
       # base branch's rules, but origin/<base> is a plain local ref in this
       # clone — and steps below run scripts from the PR's own tree (the
-      # changelog and api-reference checks), which a pull request can edit,
-      # so a script could repoint the ref with `git update-ref`. Pin the
+      # api-reference check; the changelog check ran the PR's own script
+      # before #28988 pinned it to the base branch too), which a pull
+      # request can edit, so a script could repoint the ref with
+      # `git update-ref`. Pin the
       # exact commit the ref names here, immediately after checkout and
       # before any PR-tree code runs: a SHA is content-addressed and cannot
       # be repointed later in the job, and the extraction and the judge
@@ -176,7 +179,7 @@ jobs:
       # The guard judges the pull request it runs on, so its rules cannot
       # come from that pull request's head (#28724). The step sits directly
       # after the pin step and ahead of every step that runs PR-head code —
-      # the changelog and api-reference checks below run the PR's own
+      # the api-reference check below runs the PR's own
       # scripts, and a script that ran first could repoint the local
       # origin/<base> ref or poison the environment this step executes in
       # (a PATH or PYTHONPATH appended to $GITHUB_ENV reaches every later
@@ -219,6 +222,11 @@ jobs:
         if: ${{ steps.sync_branch.outputs.skip != 'true' }}
         env:
           BASE_REF: ${{ github.base_ref }}
+          # The base commit the pin step captured before any PR-head code ran:
+          # the guard script is extracted from it (#28988), and the diff it
+          # computes reads it through BASE_SHA, never the local
+          # origin/<base> ref a PR-head step could repoint.
+          BASE_SHA: ${{ steps.base_commit.outputs.sha }}
           # Read from the event payload, not the API: needs no token scope and
           # therefore behaves identically on fork PRs (#4440's lesson).
           HAS_NO_CHANGELOG_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'no-changelog') }}
@@ -234,7 +242,21 @@ jobs:
           SUGGESTED_OUT: ${{ runner.temp }}/changelog-suggested.txt
         run: |
           set -euo pipefail
-          src/scripts/check-changelog-fragment.sh "$BASE_REF"
+          # #28988: this step judges the pull request, so its script cannot
+          # come from the pull request's own head — a PR that weakened it
+          # would exempt itself from the required changelog-fragment context.
+          # Run the base branch's copy, extracted from the pinned commit into
+          # a trusted tree under RUNNER_TEMP; --no-replace-objects because
+          # PR-head scripts (the boundary unit test above) have already run
+          # in this job and a git replace could otherwise stand an impostor
+          # in for the pinned commit. An edit to the script lands through
+          # review and judges pull requests only from the next push to the
+          # base branch.
+          trusted="${RUNNER_TEMP}/changelog-fragment-guard"
+          rm -rf "${trusted}"
+          mkdir -p "${trusted}/src/scripts"
+          git --no-replace-objects show "${BASE_SHA}:src/scripts/check-changelog-fragment.sh" > "${trusted}/src/scripts/check-changelog-fragment.sh"
+          bash "${trusted}/src/scripts/check-changelog-fragment.sh" "$BASE_REF"
 
 
       # api-reference.md and api-reference/*.md `pkg/<file>:<line>` citations go stale when a PR edits

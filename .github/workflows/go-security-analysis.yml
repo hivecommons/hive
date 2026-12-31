@@ -328,6 +328,39 @@ jobs:
           # package selection below.
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
+      # #28988: the HIGH gate at the end of this job judges this pull request,
+      # so the script and the baseline it reads cannot come from the pull
+      # request's own tree. Pin the base branch's exact commit here,
+      # immediately after checkout and before any PR-head code runs anywhere
+      # in this job — the toolchain guards, the module download action, the
+      # scope selection and the gate's own self-test below all run code from
+      # the pull request's tree, which could otherwise repoint local refs or
+      # poison the environment later steps execute in. A SHA is
+      # content-addressed and cannot be repointed later in the job; the gate
+      # step extracts both rule files from it
+      # (test-gosec-high-gate-trusted-tree.py pins the wiring). On the merge
+      # ref of a pull_request event HEAD^1 is the base branch tip — the same
+      # base the scope selection below diffs against — and on every other
+      # event (push, schedule, merge_group, workflow_call) the tree under
+      # scan is itself the trusted source: a maintainer's push, merge-train
+      # heads whose pull-request runs were each already judged by the base
+      # branch's rules, or an integration subject that reached this job
+      # through the candidate governance path rather than a head a pull
+      # request controls.
+      - name: Pin the base branch commit the gosec HIGH gate judges by
+        id: base_commit
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = pull_request ]; then
+            echo "sha=$(git rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
+          else
+            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+          # The interpreter the judge runs on, resolved before any PR-head
+          # code could prepend a directory to PATH: a PATH appended to
+          # GITHUB_ENV reaches every later step.
+          echo "python=$(command -v python3)" >> "$GITHUB_OUTPUT"
+
       # cache: false — the hive runners mount a persistent GOCACHE/GOMODCACHE;
       # setup-go's post-step would otherwise tar that multi-GB shared cache
       # into the Actions cache on every run (#8762).
@@ -365,6 +398,11 @@ jobs:
           GOBIN: ${{ runner.temp }}/hive-ci-tools
         run: go install github.com/securego/gosec/v2/cmd/gosec@v2.29.0
 
+      # The gate's own regression tests run the pull request's copies and
+      # judge nothing (#28988): the verdict at the end of this job comes from
+      # the base branch's script and baseline, extracted from the commit the
+      # pin step captured before any PR-head code ran. They validate the
+      # pull request's changes to the gate itself.
       - name: Gosec HIGH gate self-test
         run: python3 .github/scripts/test-gosec-high-gate.py
 
@@ -434,8 +472,38 @@ jobs:
             "${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-crux.json" -stdout -verbose text $CRUX_ARGS
           fi
 
+      # The gate judges this pull request, so its script and its baseline
+      # cannot come from the pull request's own tree (#28988): a pull request
+      # that edits either could exempt itself from this security gate. Both
+      # are extracted from the base commit the pin step captured — before any
+      # PR-head code ran in this job — into a trusted tree under RUNNER_TEMP,
+      # with their relative layout so the script's own default finds the
+      # baseline next to itself. A pull request that weakens the gate or
+      # grows the baseline is still judged by the base branch's rules, and an
+      # edit to either file takes effect only from the next push to the base
+      # branch, through review.
+      #
+      # --no-replace-objects: PR-head scripts ran earlier in this job, and a
+      # `git replace` could otherwise stand an impostor in for the pinned
+      # commit. -I and GATE_PYTHON: an earlier PR-head step could have
+      # appended a PYTHONPATH or a PATH to GITHUB_ENV, and the judge must not
+      # honour either (the gate imports stdlib only; the interpreter was
+      # resolved by the pin step, before any PR-head code could touch PATH).
+      # A missing or unreadable extraction fails closed, exactly like a
+      # missing report or baseline.
       - name: Fail on HIGH-severity findings
-        run: python3 .github/scripts/gosec-high-gate.py "${{ runner.temp }}/gosec-src.json" "${{ runner.temp }}/gosec-crux.json"
+        env:
+          # The base commit pinned above, before any PR-head code ran (#28988).
+          BASE_SHA: ${{ steps.base_commit.outputs.sha }}
+          GATE_PYTHON: ${{ steps.base_commit.outputs.python }}
+        run: |
+          set -euo pipefail
+          trusted="${RUNNER_TEMP}/gosec-high-gate"
+          rm -rf "${trusted}"
+          mkdir -p "${trusted}/.github/scripts"
+          git --no-replace-objects show "${BASE_SHA}:.github/scripts/gosec-high-gate.py" > "${trusted}/.github/scripts/gosec-high-gate.py"
+          git --no-replace-objects show "${BASE_SHA}:.github/gosec-high-baseline.json" > "${trusted}/.github/gosec-high-baseline.json"
+          "${GATE_PYTHON}" -I "${trusted}/.github/scripts/gosec-high-gate.py" --baseline "${trusted}/.github/gosec-high-baseline.json" "${RUNNER_TEMP}/gosec-src.json" "${RUNNER_TEMP}/gosec-crux.json"
 
   golangci-lint:
     needs: required-context-scope

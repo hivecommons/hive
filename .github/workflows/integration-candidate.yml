@@ -2521,6 +2521,19 @@ jobs:
       with:
         persist-credentials: false
         fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+    - name: Pin the base branch commit the gosec HIGH gate judges by
+      id: base_commit
+      run: |
+        set -euo pipefail
+        if [ "${GITHUB_EVENT_NAME}" = pull_request ]; then
+          echo "sha=$(git rev-parse HEAD^1)" >> "$GITHUB_OUTPUT"
+        else
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        fi
+        # The interpreter the judge runs on, resolved before any PR-head
+        # code could prepend a directory to PATH: a PATH appended to
+        # GITHUB_ENV reaches every later step.
+        echo "python=$(command -v python3)" >> "$GITHUB_OUTPUT"
     - name: Warm shared Go tool cache (serialize the cold-cache population)
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -2570,7 +2583,17 @@ jobs:
           "${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-crux.json" -stdout -verbose text $CRUX_ARGS
         fi
     - name: Fail on HIGH-severity findings
-      run: python3 .github/scripts/gosec-high-gate.py "${{ runner.temp }}/gosec-src.json" "${{ runner.temp }}/gosec-crux.json"
+      env:
+        BASE_SHA: ${{ steps.base_commit.outputs.sha }}
+        GATE_PYTHON: ${{ steps.base_commit.outputs.python }}
+      run: |
+        set -euo pipefail
+        trusted="${RUNNER_TEMP}/gosec-high-gate"
+        rm -rf "${trusted}"
+        mkdir -p "${trusted}/.github/scripts"
+        git --no-replace-objects show "${BASE_SHA}:.github/scripts/gosec-high-gate.py" > "${trusted}/.github/scripts/gosec-high-gate.py"
+        git --no-replace-objects show "${BASE_SHA}:.github/gosec-high-baseline.json" > "${trusted}/.github/gosec-high-baseline.json"
+        "${GATE_PYTHON}" -I "${trusted}/.github/scripts/gosec-high-gate.py" --baseline "${trusted}/.github/gosec-high-baseline.json" "${RUNNER_TEMP}/gosec-src.json" "${RUNNER_TEMP}/gosec-crux.json"
     env:
       GO_CACHE_GUARD_BUILD_CACHE: ${{ 'job' || 'job' }}
   security-golangci-lint:
