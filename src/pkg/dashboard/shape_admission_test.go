@@ -50,10 +50,27 @@ import (
 // request budget this stack adds is free functions and payload fields, no
 // Server methods, so the count does not move.
 //
-// baselineServerMethods was bumped 3,255 → 3,256 for handleFeedbackPrepare
-// (#28867): the store-nothing half of the feedback report reuses the form's
+// baselineServerMethods was bumped 3,255 → 3,263 and baselineRootGoFiles
+// 1,038 → 1,039 for clanker_adjudication_recommendation.go (#28737): the
+// adjudicator recommendation route and its helpers read Server state (lane
+// config, claim ledger, stage tracker, forge) like the neighbouring
+// clanker_adjudication_*.go handlers, following that pattern rather than a
+// subpackage move. The method count is measured on the tree after merging v6
+// (which carried #28692's Flow panel bump) into this branch: both bumps land
+// together here.
+//
+// baselineServerMethods was bumped again 3,263 → 3,264 when merging v6
+// (which carried #28867's handleFeedbackPrepare bump, 3,255 → 3,256 on the
+// base): the store-nothing half of the feedback report reuses the form's
 // builders and the diagnostics collector in feedback.go, so it follows that
-// file's Server-method pattern rather than a subpackage move.
+// file's Server-method pattern rather than a subpackage move. Both bumps land
+// together in this merge.
+//
+// baselineServerMethods was bumped 3,264 → 3,281 and baselineRootGoFiles
+// 1,039 → 1,040 for your_turn_lane.go (#28793): the adjudicator's lane over
+// the board's own asking rows sits on the role-work claim store and the board
+// build. What needs neither, the record, the check and the track record, is in
+// pkg/adjudication.
 //
 // Then the Flow worker health line (#28746) bumped baselineServerMethods
 // 3,256 → 3,258 and baselineRootGoFiles 1,038 → 1,039: the two route handlers
@@ -75,13 +92,19 @@ import (
 // baselineRootGoFiles was bumped 1,040 → 1,041 for hive_news.go (#28901):
 // Hive News lives in pkg/hivenews; this one file of plain functions reads the
 // merged ledger, the tracker and publicRepos, which only the root can, and
-// adds no Server field or method, so baselineServerMethods keeps the 3,258
-// v6 already counts (the Flow worker health handlers, #28746) and only the
-// root-file count moves.
+// adds no Server field or method, so only the root-file count moves.
+//
+// Merging that v6 into this branch stacks its Flow worker health line
+// (#28746) on top of the your-turn lane's counts above (conn_timing.go is
+// already on both sides): 3,281 + the two route handlers in
+// flow_worker_health.go = 3,283 methods, and 1,041 + flow_worker_health.go
+// = 1,042 root files. baselineServerFields does not move. hive_news.go then
+// stacks on top of that v6: 1,042 + hive_news.go = 1,043 root files, and the
+// methods stay 3,283 because the news file adds none.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3258
-	baselineRootGoFiles   = 1041
+	baselineServerMethods = 3283
+	baselineRootGoFiles   = 1043
 )
 
 // packageShape is what the walker measures for one package directory.

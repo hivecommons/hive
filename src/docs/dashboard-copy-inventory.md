@@ -272,7 +272,7 @@ nothing.
 
 | Builder | Reaches | Words | Held by |
 |---|---|---:|---|
-| Go `stageTrackerResolveRow` → `StageTrackerSimple` (`stage_tracker_consistency.go`; the `simple` payload per row) | every Simple-row word below, via the chevron word, fact, marker and `why` | column name (≤ 3) + at most one fact: *conflicts*, *red*, *waits for merge train slot* (at *Merge queue*), *passed* (followed by a security icon, `simple.security`, when a security sign-off is what the row waits for; the icon also follows a review's count while the review has not passed), *changes requested*, *fix pushed*, *stuck: needs you* (at *PR in progress*: the one state outside a finished review that asks), *re-running a check*, *12/14* (1); the Simple chevron shows the fact only where `stageTrackerSimpleLabel` keeps it | `TestStageTrackerResolveRow`, `TestStageTrackerResolveRowCoversEveryState`, `TestStageTrackerChevronSaysWhoIsNext` |
+| Go `stageTrackerResolveRow` → `StageTrackerSimple` (`stage_tracker_consistency.go`; the `simple` payload per row) | every Simple-row word below, via the chevron word, fact, marker and `why` | column name (≤ 3) + at most one fact: *conflicts*, *red*, *waits for merge train slot* (at *Merge queue*), *passed* (followed by a security icon, `simple.security`, when a security sign-off is what the row waits for; the icon also follows a review's count while the review has not passed), *changes requested*, *fix owed* (the review or a maintainer asked for changes on this head, [#28794](https://github.com/hivecommons/hive/issues/28794)), *fix pushed*, *stuck: needs you* (at *PR in progress*: the one state outside a finished review that asks), *re-running a check*, *12/14* (1); the Simple chevron shows the fact only where `stageTrackerSimpleLabel` keeps it | `TestStageTrackerResolveRow`, `TestStageTrackerResolveRowCoversEveryState`, `TestStageTrackerChevronSaysWhoIsNext` |
 | Go `simpleSignOffQuestion` / `simpleOfflineQuestion` (same file) | the `why` behind a needs-decision row whose verdict recorded no question of its own | 7 / 10 | — (the resolver's paths run under `TestStageTrackerResolveRowCoversEveryState`; no test asserts the words) |
 | Go `unparkedIssueApproval` (`stage_tracker_consistency.go`) | the reply and row result when Approve lands on an issue that needs a person but wears no parking label | *go with the recommendation* (4) | rides `handleUnparkedIssueDirection`, covered by `TestRepoItemDecisionDirectionOnUnparkedIssueIsRecorded` for a typed direction and by `TestApproveOnUnparkedIssueThatNeedsDecisionRecordsDirection` for the Approve fallback |
 | Go `stageTrackerDecisionFact` (`stage_tracker_recorded_decision.go`) | the Simple row's one fact on an issue a person just acted on: what came of the newest decision, and the longer reason when the row still waits | *released to agents* (3), *decided, still held: <short>* (3 + the withheld short), *hive is deciding* (3), *decision not applied* (3), *owner must decide* (3), *owner must choose an option* (5) | `TestDecidedRowReadsDifferently` |
@@ -357,7 +357,7 @@ The stage and at most one qualifier:
 - a security icon after any of them, also a bare *Review* while nothing is counted yet, *Security sign-off needed*, when a security sign-off is what the row waits for
 - *Review · changes requested*
 - *Review · fix pushed*
-- *PR in progress · changes requested*
+- *PR in progress · fix owed*
 - *PR in progress · stuck: needs you*
 - *Review · filed for help*
 - *Review · blocked*
