@@ -618,7 +618,7 @@
     // what the merge engine does right now, printed beside the toggle so a
     // saved "on" the engine has not picked up does not read as on.
     function trainPullRequestSettingsHtml(saved, staged, live) {
-      const v = Object.assign({ enabled: false, repos: [], bases: [], batch_size: 5, max_builds: 8, proof_ttl: '1h30m0s', check_every: '3m0s', member_wait: '10m0s' }, saved || {}, staged || {});
+      const v = Object.assign({ enabled: false, repos: [], bases: [], batch_size: 5, max_builds: 8, proof_ttl: '1h30m0s', check_every: '3m0s', member_wait: '10m0s', partner_wait: '10m0s', only_when_faster: true, single_merge_time: '1m0s', min_saving: '2m0s' }, saved || {}, staged || {});
       const list = items => esc((Array.isArray(items) ? items : []).join(', '));
       const help = (label, tip) => settingHelpMark('hive-merge', 'the-train-pull-request-one-pull-request-lands-a-train', label, tip);
       return `
@@ -630,6 +630,7 @@
             </div>
             <p class="am-trusted-authors-note" id="am-train-pr-live" data-live-state="${esc(String((live && live.state) || ''))}">The next ready pull requests are merged onto the base on a temporary branch, tested once together, and landed exactly as tested.${live && live.text ? ` <strong>Now: ${esc(String(live.text))}.</strong>` : ''}</p>
             <p class="am-trusted-authors-note">While a train pull request is open, every other PR on that base waits behind the train. Consider that before you turn this on. If anything else merges into the base meanwhile, the train pull request is thrown away. A merge bot that acts on labels is one example. The train is then built and tested again.</p>
+            <p class="am-trusted-authors-note">A train is faster only when the ready pull requests come often enough. Rule of thumb: pull requests per train x 60 / minutes of CI must beat what you merge per hour now. That many must also be ready most of the time. With Prow Tide, a bot that merges about one a minute, trains of 8 need CI under 8 minutes. Otherwise a train makes merging slower.</p>
           </div>
           <div class="config-field">
             <label for="am-train-pr-repos">Train pull request repositories ${yamlHint('auto_merge.train_pull_request.repos[]')} ${help('Train pull request repositories', `Comma-separated owner/repo names from project.repos. Empty means every watched repository.`)}</label>
@@ -666,6 +667,25 @@
               <label for="am-train-pr-member-wait">Wait for a member's own checks ${yamlHint('auto_merge.train_pull_request.member_wait')} ${help('Wait for a member&apos;s own checks', `How long an open train pull request waits when the checks of one of its pull requests are running again. Past it that pull request leaves and the train is built again without it. Keep it short: while a train is open, every other merge on the base waits.`)}</label>
               <input data-ux-tier="advanced" id="am-train-pr-member-wait" type="text" value="${esc(String(v.member_wait))}" placeholder="10m" data-change-action="markDirtyTrainPullRequest" data-arg0="member_wait" data-arg-types="s,w">
               <p class="config-help">Go duration, for example 10m; empty uses the default (10m).</p>
+            </div>
+            <div class="config-field">
+              <label for="am-train-pr-partner-wait">Wait for a second pull request ${yamlHint('auto_merge.train_pull_request.partner_wait')} ${help('Wait for a second pull request', `How long a ready pull request waits in line for a second one to share a train with. Past it, it merges alone. The wait counts from green checks and stands still while a train is open.`)}</label>
+              <input data-ux-tier="advanced" id="am-train-pr-partner-wait" type="text" value="${esc(String(v.partner_wait))}" placeholder="10m" data-change-action="markDirtyTrainPullRequest" data-arg0="partner_wait" data-arg-types="s,w">
+              <p class="config-help">Go duration, for example 10m; empty uses the default (10m).</p>
+            </div>
+            <div class="config-toggle">
+              <div data-ux-tier="advanced" class="config-toggle-switch ${v.only_when_faster ? 'on' : ''}" data-action="toggleConfigSwitch" data-keydown-action="toggleConfigSwitch" data-keys="Enter, " data-arg-types="t,s,s" data-arg1="train-pull-request" data-arg2="only_when_faster" data-prevent="1" data-section="train-pull-request" data-key="only_when_faster" role="switch" tabindex="0" aria-label="Open a train only when it is faster" aria-checked="${v.only_when_faster ? 'true' : 'false'}"></div>
+              <span class="config-toggle-label">Open a train only when it is faster (default ON) ${yamlHint('auto_merge.train_pull_request.only_when_faster')} ${help('Open a train only when it is faster', `The hive compares a train with merging the ready pull requests one at a time. It uses how long checks took lately, how many pull requests are ready and how many share files. While a train would be slower, pull requests merge one at a time, as with trains off. The merge queue header says which it chose and why.`)}</span>
+            </div>
+            <div class="config-field">
+              <label for="am-train-pr-single">Time for one merge ${yamlHint('auto_merge.train_pull_request.single_merge_time')} ${help('Time for one merge', `How long one merge takes when nothing has to be tested again. A merge bot such as Prow Tide lands about one a minute.`)}</label>
+              <input data-ux-tier="advanced" id="am-train-pr-single" type="text" value="${esc(String(v.single_merge_time))}" placeholder="1m" data-change-action="markDirtyTrainPullRequest" data-arg0="single_merge_time" data-arg-types="s,w">
+              <p class="config-help">Go duration, for example 1m; empty uses the default (1m).</p>
+            </div>
+            <div class="config-field">
+              <label for="am-train-pr-saving">Time a train must save ${yamlHint('auto_merge.train_pull_request.min_saving')} ${help('Time a train must save', `How much sooner a train must land the ready pull requests before the hive opens one.`)}</label>
+              <input data-ux-tier="advanced" id="am-train-pr-saving" type="text" value="${esc(String(v.min_saving))}" placeholder="2m" data-change-action="markDirtyTrainPullRequest" data-arg0="min_saving" data-arg-types="s,w">
+              <p class="config-help">Go duration, for example 2m; empty uses the default (2m).</p>
             </div>
           </details>`;
     }
