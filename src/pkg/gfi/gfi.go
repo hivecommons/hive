@@ -27,6 +27,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 const (
@@ -106,7 +108,7 @@ const (
 // is fine — it is the maintainer's go-ahead — but next to `needs-human` the
 // go-ahead is for people, and `needs-human` still wins.
 var AlwaysExcludeLabels = []string{
-	"needs-human", "stage/045-needs-decision", "stage/085-needs-decision", "needs-decision", "needs-direction", "needs-spec",
+	"needs-human", stagelabels.IssueNeedsDecision.Label(), stagelabels.NeedsDecision.Label(), "needs-decision", "needs-direction", "needs-spec",
 }
 
 // ClaimedByPrefix is the hive's issue-claim label namespace; any label under
@@ -120,8 +122,8 @@ var DefaultExcludeLabels = []string{
 	"blocked", "hold", "do-not-merge", "wontfix", "duplicate", "invalid",
 	// Claimed / in-progress / PR-covered issues, under the stage labels
 	// (hivecommons/hive#12436) and the retired spellings they replaced.
-	"stage/020-claimed", "stage/030-pr-in-progress", "stage/040-covered-by-pr",
-	"hive/in-progress", "hive/already-done", "hive/covered-by-pr", "🐝 covered by pr",
+	stagelabels.Claimed.Label(), stagelabels.PRInProgress.Label(), stagelabels.CoveredByPR.Label(),
+	stagelabels.LegacyInProgress, "hive/already-done", stagelabels.LegacyCoveredByPRASCII, stagelabels.LegacyCoveredByPR,
 	// The hive's own reports to itself are never a newcomer's first issue.
 	"hive/advisory", "hive/selfreport", "hive/sentinel", "hive/fleet", "fleet",
 }

@@ -362,10 +362,19 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		swarm.selfLogins, _ = reviewDeciderLoginsFor(s.deps.Config)
 	}
 	ruleOn, ruleSettings := s.oneRuleMode() != config.OneRuleModeOff, s.oneRuleSettings()
+	// With merge trains switched off (auto_merge.merge_train.enabled: false)
+	// no row says it waits for a merge train slot: nothing runs the trains
+	// that wait names (hivecommons/hive#28600). An absent configuration keeps
+	// the setting's default: trains on.
+	trainsDisabled := false
+	if s != nil && s.deps != nil && s.deps.Config != nil {
+		trainsDisabled = !s.deps.Config.AutoMerge.MergeTrain.IsEnabled()
+	}
 	conflicts, held := make([][]string, len(resp.Items)), make([]bool, len(resp.Items))
 	for i := range resp.Items {
 		it := &resp.Items[i]
 		it.hiveID = hiveID
+		it.trainsDisabled = trainsDisabled
 		stageTrackerSetNextStep(it, now, claimStall)
 		simple, rules := stageTrackerResolveRow(*it)
 		stageTrackerApplyNoProgress(it, &simple)
@@ -488,6 +497,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 		}
 	}
 	stageTrackerAlignWaiting(resp)
+	stageTrackerCountHealth(resp, resp.freshness.restoredAt.IsZero())
 	stageTrackerCountBeyondDecisions(resp)
 	stageTrackerSayRestart(resp)
 	if s != nil && s.deps != nil && s.deps.Logger != nil {
@@ -708,13 +718,14 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	red := stageTrackerActivityRed(ci)
 	// Workers are offered the head's mechanical job while the decision waits:
 	// the row is theirs until the head is green and up to date.
-	deferred := pr && it.ParkedFix != "" && (conflict || red)
+	// Changes asked for on this head come before any question about it: the row
+	// asks nothing and waits for the push, under the usual takeover clock
+	// (hivecommons/hive#28794, hivecommons/hive#27321 item 6).
+	changesOwed := stageTrackerFixOwed(it)
+	deferred := pr && !changesOwed && it.ParkedFix != "" && (conflict || red)
 	question := stageTrackerRowQuestion(it, review, conflict || red || worked)
-	// A maintainer asked for changes on this head: that is the decision, so
-	// the row asks nothing and waits for the author's push, under the usual
-	// takeover clock (hivecommons/hive#27321 item 6, hivecommons/hive#27631).
-	sentBack := pr && !it.reasonOnOtherHead && strings.TrimSpace(it.Reason) == stagelabels.LaneReasonHumanChangesRequested
-	if sentBack {
+	sentBack := pr && stageTrackerSentBack(it)
+	if sentBack || changesOwed {
 		question = ""
 	}
 	fixStage := slices.Contains([]int{trackerNumberFixing, trackerNumberNeedsAuthor, trackerNumberReturned, trackerNumberAdopted}, stage)
@@ -727,7 +738,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	// Nor is one whose park was about a commit that is gone: the new head is
 	// fixed, checked and reviewed first (hivecommons/hive#28265).
 	oldPark := it.guardParkOfOldHead()
-	parked := pr && !worked && !deferred && !oldPark && stage == trackerNumberNeedsDecision && ci.State != "running" && ci.State != "queued" && stageTrackerOffersDecision(it.DecisionNeeded) &&
+	parked := pr && !worked && !deferred && !changesOwed && !oldPark && stage == trackerNumberNeedsDecision && ci.State != "running" && ci.State != "queued" && stageTrackerOffersDecision(it.DecisionNeeded) &&
 		(it.Decided == nil || (it.Decided.Effect != decidedEffectPending && it.Decided.Effect != decidedEffectDeferred))
 	// A parked pull request's conflict does not move it out of its decision.
 	laneConflict := conflict && !parked
@@ -740,7 +751,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	// as a pushed head does (hivecommons/hive#27329).
 	noChangeGreen := pr && it.noChangeWait == noChangeWaitReview
 	pushed = pushed || noChangeGreen
-	fixOwed := pr && question == "" && !stranded && (worked || review.State == reviewStateChangesRequested || (fixStage && !pushed) || stageTrackerBaseMergeOwed(it))
+	fixOwed := pr && question == "" && !stranded && (worked || changesOwed || sentBack || review.State == reviewStateChangesRequested || (fixStage && !pushed) || stageTrackerBaseMergeOwed(it))
 
 	// The hive re-runs the head's failed checks: nobody owes a push while they
 	// run, even while the last reading of them is still red.
@@ -785,8 +796,6 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	case deferred:
 		// Stranded for another reason; the offer still makes it a worker's.
 		out.Stage, out.Fact = simpleStagePR, simpleFactRed
-	case sentBack && !stranded:
-		out.Stage, out.Fact = simpleStagePR, simpleFactChangesRequested
 	case fixOwed:
 		out.Stage, out.Fact = simpleStagePR, simpleFactFixOwed
 	case pr && slices.Contains(it.Modifiers, modDraft):
@@ -864,6 +873,9 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	// merge: a row on hold or blocked goes back to Review, and one waiting for
 	// a merge train slot stays here, with the fact saying what it waits for.
 	// Read before the stage moves below: the rule counts what was contradicted.
+	// With trains disabled no row waits for a slot: the fact is never
+	// produced, so the row says what it actually waits for instead
+	// (hivecommons/hive#28600).
 	queuedButBlocked := !terminal && ready && blocked != "" && (review.State == reviewStateApproved || out.Stage == simpleStageMerge)
 	if out.Stage == simpleStageMerge && !terminal {
 		switch {
@@ -873,7 +885,7 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 			// Its turn has come: the train pull request carries it through
 			// the combined CI run, so it waits for no slot.
 			out.Fact = simpleFactTestingInBatch
-		case stageTrackerWaitsForTrainSlot(it), stageTrackerHoldsRefreshSlot(it):
+		case !it.trainsDisabled && (stageTrackerWaitsForTrainSlot(it) || stageTrackerHoldsRefreshSlot(it)):
 			out.Fact = simpleFactTrainSlot
 		}
 	}

@@ -53,7 +53,8 @@ const (
 	// reason is the question.
 	AskIssueChoice AskKind = "issue-choice"
 	// AskPRHiveMayNotMerge: the pull request is ready and is of a kind the
-	// hive may not merge by itself (MergeKind).
+	// hive may not merge by itself (MergeKind), or stands on a repository
+	// the hive may not merge on (PersonMerges).
 	AskPRHiveMayNotMerge AskKind = "pr-hive-may-not-merge"
 )
 
@@ -214,7 +215,9 @@ type Facts struct {
 	SignOffMissing  bool
 	// ReviewFinished: the hive's review reached a verdict on this head.
 	ReviewFinished bool
-	// ChangesRequested: the hive's review asked for changes on this head.
+	// ChangesRequested: the hive's review asked for changes on this head, and
+	// that is its verdict (review.Aggregate): not notes beside a question for
+	// a person, and not a request the hive has no fix round left for.
 	ChangesRequested bool
 	// PersonChangeRequest: a maintainer's change request stands.
 	PersonChangeRequest bool
@@ -224,8 +227,11 @@ type Facts struct {
 	RequestedChangesChecked bool
 	// SentinelFlag: the security check's flag, or the sensitive-path decision
 	// gate, stands on the pull request. It asks for the owner's security
-	// sign-off as soon as it stands, whatever else the head still needs.
+	// sign-off once the review has passed on this head.
 	SentinelFlag bool
+	// NoReviewComing: no reviewer will read this head (the hive has none). A
+	// security flag then asks without waiting for a review.
+	NoReviewComing bool
 	// AuthorHold: a trust hold stands on the person behind the work (the
 	// reporter-trust hold, a self-authorization hold). It is the
 	// outside-contributor ask, and it asks as soon as it stands: nothing is
@@ -265,6 +271,13 @@ type Facts struct {
 	// MergeKind is set when the pull request is of a kind the hive may not
 	// merge by itself.
 	MergeKind MergeKind
+	// PersonMerges: the hive may not merge on the pull request's repository —
+	// the level in force there is below the one where the hive merges, or the
+	// repository's auto-merge switch is off — so a person merges it. No lane
+	// says this one: below that level no merge lane runs to give a reason, so
+	// the caller states it from the repository's own level and switch. Zero
+	// means the hive may merge here.
+	PersonMerges bool
 	// OwnerApproved: a person already approved this head, so neither the
 	// author nor the kind of merge is asked about again.
 	OwnerApproved bool
@@ -342,6 +355,18 @@ func (f Facts) Untrusted() bool { return f.Author != TrustHive && f.Author != Tr
 // hive's own, or a person's.
 func (f Facts) StandingChangeRequest() bool {
 	return f.ChangesRequested || f.PersonChangeRequest || (f.ReviewRequiresPerson && strings.TrimSpace(f.ReviewOwnerQuestion) == "")
+}
+
+// FixOwed reports a pull request whose current head has to change before
+// anybody can decide about it: the hive's review, or a person who may, asked
+// for changes and nobody has pushed since. It asks nobody, whatever else
+// stands on it; the author or the hive's fixer owes the next commit, and a
+// question that was open is asked again once the new head has passed review
+// (hivecommons/hive#28794). The board row, its buttons, the "Your turn" count
+// and the decision endpoint all read this one answer.
+func (f Facts) FixOwed() bool {
+	return f.Kind == KindPR && !f.Finished && !f.Superseded &&
+		(f.ChangesRequested || f.PersonChangeRequest && !f.PushedSinceChangeRequest)
 }
 
 // Ready reports a pull request with nothing mechanical left: not a draft, its

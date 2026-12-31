@@ -18,8 +18,15 @@
 # src/Dockerfile.
 ARG BASE_REGISTRY=mirror.gcr.io/library
 # Same digest-pinned Alpine as src/Dockerfile.hub (an OCI index, so the
-# amd64 and arm64 builds both resolve).
-FROM ${BASE_REGISTRY}/alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
+# amd64 and arm64 builds both resolve). Digest refreshed 2026-12-30 for the
+# OpenSSL/BusyBox/musl/zlib CVE respins (#28733).
+FROM ${BASE_REGISTRY}/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+# CVE respins reach the v3.24 package repos before (and between) Alpine
+# re-pushing the 3.24 tag, so the digest alone still ships stale
+# OpenSSL/BusyBox/musl/zlib (#28733). Upgrade every installed package to the
+# repo's current build; --no-cache leaves no index behind. Runs before the
+# COPYs so script edits do not invalidate this layer's cache.
+RUN apk upgrade --no-cache
 COPY --chmod=0755 bin/hive-review.sh /usr/local/bin/hive-review
 COPY --chmod=0755 bin/hive-open-issue.sh /usr/local/bin/hive-open-issue
 COPY --chmod=0755 bin/hive-topic.sh /usr/local/bin/hive-topic

@@ -54,7 +54,7 @@ beforeEach(() => {
   rework = cardButtons('rework');
   els = { 'work-count': { textContent: '' }, 'work-list': { innerHTML: '', querySelectorAll: () => [] } };
   ctx = {
-    currentFilter: 'all', currentScope: 'all', ccMeUsername: 'alice', lastWork: [],
+    currentFilter: 'all', currentScope: 'all', workSearch: '', ccMeUsername: 'alice', lastWork: [],
     ccActivity: [], ccActivitySeen: {}, ccActivityCap: 200, ccLogLines: [], ccSSEDelivered: true,
     OPS_CACHE_WORK_KEY: 'work', ccOpsCacheWrite() {}, ccPersonName: (u) => u, rel: () => '5m ago',
     ccSignInCTA: () => '', ccIssueLinkHTML: (w, label) => label,
@@ -72,7 +72,7 @@ beforeEach(() => {
   };
   const esc = source.slice(source.indexOf('function esc(s)'), source.indexOf('function socialShareAbsolute('));
   vm.runInNewContext(esc + [
-    'workMatchesFilter', 'workInFilter', 'workIsRework', 'workIsNew', 'workMatchesScope', 'workInScope',
+    'workMatchesFilter', 'workInFilter', 'workIsRework', 'workIsNew', 'workMatchesScope', 'workInScope', 'workMatchesSearch',
     'statusPill', 'workHiveRowHTML', 'workRepairLabel', 'clankerWorkRef', 'renderWorkCounts', 'renderWorkActivity', 'renderWork',
     'ccActivityKey', 'ccIngestActivity', 'ccCompletedWorkItems', 'ccOnActivity', 'ccPollActivity', 'ccHydrate',
   ].map(extractFn).join('\n'), ctx);

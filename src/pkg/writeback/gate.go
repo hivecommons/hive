@@ -375,6 +375,9 @@ func (g *Gate) load() {
 	}
 	data, err := os.ReadFile(g.path)
 	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			g.deps.Logger.Error("writeback: gate state unreadable; starting empty, backfill cut-off resets to now", "path", g.path, "err", err)
+		}
 		return
 	}
 	// Current shape: {"repos": {...}, "dedupe": {...}}. The pre-dedupe
@@ -391,6 +394,7 @@ func (g *Gate) load() {
 	}
 	var repos map[string]*repoRecord
 	if err := json.Unmarshal(data, &repos); err != nil || repos == nil {
+		g.deps.Logger.Error("writeback: gate state corrupt; starting empty, backfill cut-off resets to now", "path", g.path, "err", err)
 		return
 	}
 	g.repos = repos
@@ -412,14 +416,21 @@ func (g *Gate) saveLocked() {
 	}
 	data, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
+		g.deps.Logger.Warn("writeback: gate state not saved (marshal)", "path", g.path, "err", err)
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(g.path), 0o755)
+	if err := os.MkdirAll(filepath.Dir(g.path), 0o755); err != nil {
+		g.deps.Logger.Warn("writeback: gate state not saved (mkdir)", "path", g.path, "err", err)
+		return
+	}
 	tmp := g.path + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		g.deps.Logger.Warn("writeback: gate state not saved (write)", "path", g.path, "err", err)
 		return
 	}
-	_ = os.Rename(tmp, g.path)
+	if err := os.Rename(tmp, g.path); err != nil {
+		g.deps.Logger.Warn("writeback: gate state not saved (rename)", "path", g.path, "err", err)
+	}
 }
 
 // recordLocked returns (creating if needed) the record for repo, stamping

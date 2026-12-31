@@ -38,9 +38,20 @@ func NormalizeReply(verb string) string {
 	return strings.Join(f, "-")
 }
 
-// RepliesForNumber returns the verbs the state carrying stage number n
-// offers, in declaration order; nil when no state carries n or it offers
-// none.
+// hiveActionPrefix and hiveActions are the replies of Hive's own lifecycle:
+// ids of actions the dashboard offers, never verbs somebody comments.
+const hiveActionPrefix = "decide:"
+
+var hiveActions = map[string]bool{"accept-triage": true, "hold": true}
+
+// IsHiveAction reports whether reply is an action id of Hive's own lifecycle.
+func IsHiveAction(reply string) bool {
+	return hiveActions[reply] || strings.HasPrefix(reply, hiveActionPrefix)
+}
+
+// RepliesForNumber returns the comment verbs the state carrying stage number
+// n offers, in declaration order; nil when no state carries n or it offers
+// none. Hive's own lifecycle, and a copy of it, keeps its action ids out.
 func (p *Profile) RepliesForNumber(n int) []string {
 	if p == nil {
 		return nil
@@ -49,7 +60,13 @@ func (p *Profile) RepliesForNumber(n int) []string {
 	if !ok {
 		return nil
 	}
-	return append([]string(nil), p.Replies[sid]...)
+	var out []string
+	for _, v := range p.Replies[sid] {
+		if !p.HiveLifecycle || !IsHiveAction(v) {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // Reply resolves verb for an item in state (by id) to its effect; ok is

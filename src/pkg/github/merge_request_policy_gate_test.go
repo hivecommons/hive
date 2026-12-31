@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -189,5 +190,29 @@ func TestMergeRequestUpdateBranchSkippedOnQueueGatedBase(t *testing.T) {
 				t.Fatalf("update-branch calls = %d, want %d", updates, tc.wantUpdates)
 			}
 		})
+	}
+}
+
+// A merge that would void the open train waits: the request stays queued, is
+// not refused or merged, and spends no attempt (hivecommons/hive#28780).
+func TestMergeRequestPolicyGateTrainHoldKeepsTheRequestQueued(t *testing.T) {
+	merges := 0
+	c, reqPath, audits := runGatedMergeRequest(t, func(context.Context, string, int, string) (string, error) {
+		return "", fmt.Errorf("lane gate: %w", &TrainHoldError{Train: 90, Number: 42, Outside: true})
+	}, &merges)
+	if merges != 0 {
+		t.Fatalf("merges = %d, want 0 while the train is open", merges)
+	}
+	if _, err := os.Stat(reqPath); err != nil {
+		t.Fatalf("the request should stay queued: %v", err)
+	}
+	for _, rec := range audits {
+		if rec.Action == AuditActionMergeRequestRefused {
+			t.Fatalf("audit = %+v, want a wait, not a refusal", rec)
+		}
+	}
+	st, ok := c.mergeRequestState("o/r", 42, "abc")
+	if !ok || st.Attempts != 0 || st.Exhausted || !strings.Contains(st.Reason, "train-pr:open#90") {
+		t.Fatalf("state = %+v ok = %v, want no attempt spent and the train named", st, ok)
 	}
 }

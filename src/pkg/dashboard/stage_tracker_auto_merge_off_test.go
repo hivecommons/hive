@@ -35,7 +35,7 @@ func autoMergeOffTrackerFixture(t *testing.T, now time.Time, level int, autoMerg
 		// Mergeable on GitHub; only the repo switch holds it (the merge
 		// verdict #16815 writes for an auto-merge-off repo).
 		FrontendPR{PullRequest: github.PullRequest{Number: 626, Title: "fix: stop false build safety failures", Author: "karibhou", HeadSHA: "eaf066b", BaseRef: "main", CreatedAt: opened, UpdatedAt: opened},
-			MergeVerdict: &github.MergeVerdict{State: github.MergeVerdictOutstanding, HandMerge: true, Reason: "auto-merge is off for this repo (its auto-merge setting, or the hive is below ACMM L6) — a person merges it"}},
+			MergeVerdict: &github.MergeVerdict{State: github.MergeVerdictOutstanding, HandMerge: true, Reason: "auto-merge is off for this repo (its auto-merge setting, or the repo's level in force is below ACMM L6) — a person merges it"}},
 		// Red CI: GitHub refuses the merge; the author has work to do first.
 		FrontendPR{PullRequest: github.PullRequest{Number: 645, Title: "fix: list both pcre2 copies", Author: "kylerankin", HeadSHA: "c0ffee1", BaseRef: "main", CreatedAt: opened, UpdatedAt: opened},
 			MergeVerdict: &github.MergeVerdict{State: github.MergeVerdictBlocked, Reason: "blocked — CI failing: zizmor"}},

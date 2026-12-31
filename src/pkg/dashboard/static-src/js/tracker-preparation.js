@@ -9,8 +9,17 @@
     // temporary branch. Every merge train header prints it, always.
     var _stageTrackerMergeTrainModes = [];
     const STAGE_TRACKER_TRAIN_ONE_AT_A_TIME = 'one at a time';
+    const STAGE_TRACKER_TRAIN_MODE_ONE = 'one-at-a-time';
     const STAGE_TRACKER_TRAIN_MODE_BATCH = 'batch';
     const STAGE_TRACKER_TRAIN_BATCH_LINK = 'combined CI run';
+    // Pure: the lead word of a merge train header — "Merge queue" when the
+    // base merges one at a time, so with trains off no word points at a
+    // combined branch that is not there (hivecommons/hive#28786). A base the
+    // payload does not name merges one at a time, like
+    // stageTrackerMergeTrainMode's fallback.
+    function stageTrackerMergeTrainLead(m) {
+      return !m || m.mode === STAGE_TRACKER_TRAIN_MODE_ONE ? 'Merge queue' : 'Merge train';
+    }
     // Pure: the mode entry of repo's base; a base the payload does not name
     // merges one at a time.
     function stageTrackerMergeTrainMode(repo, base) {
@@ -82,13 +91,18 @@
       return w && Array.isArray(w.trains) ? w : null;
     }
     // Pure: "7 PRs waiting to merge · 3 of 6 refreshing · 2 trains (2, 2)".
-    // A train is a group that shares files; the others are in none.
-    function stageTrackerMergeWaitingWords(w) {
+    // A train is a group that shares files; the others are in none. With
+    // trains off (one at a time) the groups are called what they are —
+    // "2 groups share files (2, 2)" — so no reader looks for a combined
+    // branch that is not there (hivecommons/hive#28786).
+    function stageTrackerMergeWaitingWords(w, m) {
       const on = (Array.isArray(w.refreshing) ? w.refreshing : []).length, slots = Number(w.slots) || 0;
       const sizes = w.trains.map(t => (Array.isArray(t.prs) ? t.prs : []).length);
       const known = (Array.isArray(w.unread) ? w.unread : []).length ? ' known' : '';
+      const one = stageTrackerMergeTrainLead(m) === 'Merge queue';
       return Number(w.prs) + ' PRs waiting to merge · ' + on + (slots ? ' of ' + Math.max(slots, on) : '') + ' refreshing · '
-        + (sizes.length ? sizes.length + (sizes.length === 1 ? ' train' : ' trains') + known + ' (' + sizes.join(', ') + ')' : 'no trains' + known);
+        + (sizes.length ? sizes.length + (one ? (sizes.length === 1 ? ' group shares files' : ' groups share files') : sizes.length === 1 ? ' train' : ' trains') + known + ' (' + sizes.join(', ') + ')'
+          : (one ? 'no groups share files' : 'no trains') + known);
     }
     function stageTrackerTrainPopFilesHtml(files) {
       return `<ul class="ham-train-pop-files">${files.map(f => `<li><code class="ham-train-pop-path">${esc(f.path)}</code><span class="ham-train-pop-prs">${esc(stageTrackerPRRefs(f.prs))}</span></li>`).join('')}</ul>`;
@@ -97,19 +111,22 @@
       return (Array.isArray(prs) ? prs : []).map(n => '#' + Number(n)).join(' ');
     }
     // Pure: the hover's body for the base's line: one block a train with the
-    // files it shares, then the pull requests that are in none.
+    // files it shares, then the pull requests that are in none. With trains
+    // off the blocks say "group", never "train"
+    // (hivecommons/hive#28786).
     function stageTrackerMergeWaitingHtml(m, w) {
       const line = text => `<div class="ham-train-pop-more">${esc(text)}</div>`;
       const title = text => `<div class="ham-train-pop-head">${esc(text)}</div>`;
       const refs = stageTrackerPRRefs, on = refs(w.refreshing), alone = Array.isArray(w.alone) ? w.alone : [];
+      const one = stageTrackerMergeTrainLead(m) === 'Merge queue', noun = one ? 'group' : 'train';
       return (m.mode === STAGE_TRACKER_TRAIN_MODE_BATCH ? line('Tested together now: ' + refs(m.members)) : '')
         + (on ? line('Refreshing on the new base now: ' + on) : '')
         + w.trains.map(t => {
           const files = (Array.isArray(t.files) ? t.files : []).filter(f => f && f.path), total = Math.max(Number(t.total) || 0, files.length);
-          return title('Train of ' + (Array.isArray(t.prs) ? t.prs : []).length + ': ' + refs(t.prs) + ' · ' + total + (total === 1 ? ' shared file' : ' shared files'))
+          return title((one ? 'Group' : 'Train') + ' of ' + (Array.isArray(t.prs) ? t.prs : []).length + ': ' + refs(t.prs) + ' · ' + total + (total === 1 ? ' shared file' : ' shared files'))
             + stageTrackerTrainPopFilesHtml(files) + (total > files.length ? line('and ' + (total - files.length) + ' more') : '');
         }).join('')
-        + (alone.length ? title('In no train, no shared files (' + alone.length + ')') + line(refs(alone)) : '')
+        + (alone.length ? title('In no ' + noun + ', no shared files (' + alone.length + ')') + line(refs(alone)) : '')
         + (Array.isArray(w.unread) ? w.unread : []).filter(u => u && u.pr).map(u => line('Files of #' + Number(u.pr) + ' not known: ' + (u.why || 'no reason given') + '.')).join('');
     }
     // Pure: what a screen reader hears for the pill: the mode, the size of
@@ -117,21 +134,24 @@
     // summary.
     function stageTrackerMergeTrainLabel(m, text, train) {
       if (stageTrackerMergeWaiting(m, train)) return [String(text).replace(/ · /g, ', '), m.history && m.history.alt].filter(Boolean).join(', ');
-      const o = stageTrackerMergeTrainOverlap(m, train);
-      const parts = o ? ['Merge train', String(m.text || ''), Number(o.members) + ' pull requests', Number(o.total) + ' files changed by more than one pull request'] : [String(text || 'Merge train').replace(/ · /g, ', ')];
+      const o = stageTrackerMergeTrainOverlap(m, train), lead = stageTrackerMergeTrainLead(m);
+      const parts = o ? [lead, String(m.text || ''), Number(o.members) + ' pull requests', Number(o.total) + ' files changed by more than one pull request'] : [String(text || lead).replace(/ · /g, ', ')];
       if (m && m.history && m.history.alt) parts.push(String(m.history.alt));
       return parts.filter(Boolean).join(', ');
     }
     // Pure: the popover's content for a mode entry, or for one train on it.
+    // With trains off the words say "group", never "train"
+    // (hivecommons/hive#28786).
     function stageTrackerMergeTrainPopHtml(m, train) {
       const h = m && m.history, o = stageTrackerMergeTrainOverlap(m, train);
+      const one = stageTrackerMergeTrainLead(m) === 'Merge queue', noun = one ? 'group' : 'train';
       const top = h && (h.title || h.alt) ? `<div class="ham-train-pop-length">${esc(h.title || h.alt)}</div>` : '';
       let body;
       const waiting = stageTrackerMergeWaiting(m, train);
       if (waiting) {
         body = stageTrackerMergeWaitingHtml(m, waiting);
       } else if (!o) {
-        body = '<div class="ham-train-pop-none">This train changed since the page loaded; its files come with the next refresh.</div>';
+        body = `<div class="ham-train-pop-none">This ${noun} changed since the page loaded; its files come with the next refresh.</div>`;
       } else {
         const files = (Array.isArray(o.files) ? o.files : []).filter(f => f && f.path).slice(0, STAGE_TRACKER_TRAIN_POP_FILES);
         const total = Math.max(Number(o.total) || 0, files.length);
@@ -140,17 +160,31 @@
         const unread = (Array.isArray(o.unread) ? o.unread : []).filter(u => u && u.pr);
         const read = Number(o.members) - unread.length;
         const none = !unread.length ? STAGE_TRACKER_TRAIN_POP_NONE : read >= 2 ? 'The other ' + read + ' pull requests share no files.' : '';
-        body = `<div class="ham-train-pop-head">Files changed by more than one PR in this train (${total}${unread.length ? ' known' : ''})</div>`
+        body = `<div class="ham-train-pop-head">Files changed by more than one PR in this ${noun} (${total}${unread.length ? ' known' : ''})</div>`
           + (total ? stageTrackerTrainPopFilesHtml(files) + (total > files.length ? `<div class="ham-train-pop-more">and ${total - files.length} more</div>` : '')
             : none ? `<div class="ham-train-pop-none">${esc(none)}</div>` : '')
           + unread.map(u => `<div class="ham-train-pop-more">Files of #${Number(u.pr)} not known: ${esc(u.why || 'no reason given')}.</div>`).join('');
       }
-      return `<div class="ham-train-pop" role="dialog" aria-label="Merge train: length and shared files" tabindex="-1">${top}${body}</div>`;
+      return `<div class="ham-train-pop" role="dialog" aria-label="${esc(stageTrackerMergeTrainLead(m))}: length and shared files" tabindex="-1">${top}${body}</div>`;
     }
     // Pure: the pill as a button that owns the popover, then the batch link
     // (a link cannot sit inside a button). icon is the train icon's html.
     function stageTrackerMergeTrainPillHtml(head, icon) {
       return `<button type="button" class="ham-train-chip ham-train-pop-trigger" data-ham-train-pop="${esc(head.key)}" data-stop="1" aria-haspopup="dialog" aria-expanded="false" aria-label="${esc(head.label)}">${icon} ${esc(head.text)}${head.spark}</button>${head.link}`;
+    }
+    // Pure: the combined change request as its own row
+    // (hivecommons/hive#28786): with trains on and a batch under test, the
+    // train pull request that carries the batch is a change request in its
+    // own right, so the board draws it under the header — linked, with the
+    // members it is testing — and a reader finds it without knowing the
+    // header's "combined CI run" link is it. '' with trains off, no batch
+    // open, or no https link to it.
+    function stageTrackerCombinedRowHtml(m) {
+      const n = Number(m && m.train_pr) || 0;
+      if (!n || m.mode !== STAGE_TRACKER_TRAIN_MODE_BATCH || !/^https:\/\//.test(String(m.url || ''))) return '';
+      const members = (Array.isArray(m.members) ? m.members : []).map(x => '#' + Number(x)).join(' + ');
+      const icon = typeof stageTrackerTrainIconHtml === 'function' ? stageTrackerTrainIconHtml('ham-train-icon', 'Merge queue') : '';
+      return `<div class="ham-train-head ham-train-combined" role="row">${icon}<a class="ham-train-link" href="${esc(m.url)}" target="_blank" rel="noopener" data-stop="1">Combined change request #${n}${members ? ' · testing ' + esc(members) : ''}</a></div>`;
     }
     // Pure: a merge train header's words, for a batch under test the link to
     // the train pull request where its combined CI run reports, and the
@@ -165,9 +199,9 @@
       const elsewhere = !!(own && Array.isArray(own.prs) && Array.isArray(m.members)) && !own.prs.some(n => m.members.includes(n));
       const batch = m.mode === STAGE_TRACKER_TRAIN_MODE_BATCH && !elsewhere;
       const waiting = stageTrackerMergeWaiting(m, train);
-      const words = waiting ? stageTrackerMergeWaitingWords(waiting) : batch ? '' : rest;
-      const text = waiting && m.mode === 'one-at-a-time' ? 'Merge queue · ' + words
-        : 'Merge train · ' + (elsewhere ? STAGE_TRACKER_TRAIN_ONE_AT_A_TIME : m.text) + (words ? ' · ' + words : '');
+      const words = waiting ? stageTrackerMergeWaitingWords(waiting, m) : batch ? '' : rest;
+      const text = waiting && m.mode === STAGE_TRACKER_TRAIN_MODE_ONE ? 'Merge queue · ' + words
+        : stageTrackerMergeTrainLead(m) + ' · ' + (elsewhere ? STAGE_TRACKER_TRAIN_ONE_AT_A_TIME : m.text) + (words ? ' · ' + words : '');
       return { text, key: stageTrackerMergeTrainKey({ repo, base_ref: base }, train), label: stageTrackerMergeTrainLabel(m, text, train),
         spark: stageTrackerMergeTrainSparkHtml(m),
         link: batch && /^https:\/\//.test(String(m.url || ''))
@@ -422,11 +456,15 @@
         ? ' · ' + (group.owner ? 'front: #' : 'recorded front: #') + q.owner.number
         : current.length && current[0].place === 1 ? ' · front: #' + current[0].ticket.number : '';
       const recheck = group.owner && group.owner.ticket.refreshing ? stageTrackerTrainFrontWords(current, '') : '';
-      const head = q.state !== 'observed' ? { text: 'Merge train · unavailable', link: '', spark: stageTrackerMergeTrainSparkHtml(null), key: '', label: 'Merge train, unavailable' }
+      const lead = stageTrackerMergeTrainLead(stageTrackerMergeTrainMode(q.repo, q.base_ref));
+      const head = q.state !== 'observed' ? { text: lead + ' · unavailable', link: '', spark: stageTrackerMergeTrainSparkHtml(null), key: '', label: lead + ', unavailable' }
         : stageTrackerMergeTrainHead(q.repo, q.base_ref, count + (recheck || front));
       head.text += continuation ? ' · continuation' : '';
       const id = 'ham-prep-head-' + encodeURIComponent((q.repo || '') + '|' + (q.base_ref || '') + '|' + suffix);
-      return `<div class="ham-train-head${stageTrackerTrainAccentClass(STAGE_TRACKER_PREPARATION_ACCENT)} ham-preparation-head">${stageTrackerMergeTrainPillHtml(head, stageTrackerTrainIconHtml('ham-train-icon', 'Merge train'))}${stageTrackerPreparationTooltip(id, stageTrackerPreparationHelp(group), 'ham-preparation-help')}</div>`;
+      // The combined change request is a row of its own under the header,
+      // once: a continuation repeats the header, never the row.
+      const combined = continuation ? '' : stageTrackerCombinedRowHtml(stageTrackerMergeTrainMode(q.repo, q.base_ref));
+      return `<div class="ham-train-head${stageTrackerTrainAccentClass(STAGE_TRACKER_PREPARATION_ACCENT)} ham-preparation-head">${stageTrackerMergeTrainPillHtml(head, stageTrackerTrainIconHtml('ham-train-icon', lead))}${stageTrackerPreparationTooltip(id, stageTrackerPreparationHelp(group), 'ham-preparation-help')}</div>${combined}`;
     }
     // A lone ticket is the base-refresh lock holder, not a train: its row
     // comment already says owner/waiting and verified/unverified. The header

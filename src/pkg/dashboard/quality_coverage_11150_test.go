@@ -16,7 +16,7 @@ import (
 // metrics carry the measured coverage percentage, and omit it (rendering "—")
 // when no badge reading is available rather than reporting a fabricated 0%.
 func TestQualityCoverageMetrics_KnownAndUnknown(t *testing.T) {
-	known := qualityCoverageMetrics(87, true, coverageTarget)
+	known := qualityCoverageMetrics(87, true, "", coverageTarget)
 	if known["coverage"] != 87 {
 		t.Errorf("coverage = %v, want 87", known["coverage"])
 	}
@@ -27,7 +27,7 @@ func TestQualityCoverageMetrics_KnownAndUnknown(t *testing.T) {
 		t.Errorf("coverageSource = %v, want %q", known["coverageSource"], qualityCoverageSource)
 	}
 
-	unknown := qualityCoverageMetrics(0, false, coverageTarget)
+	unknown := qualityCoverageMetrics(0, false, "", coverageTarget)
 	if _, present := unknown["coverage"]; present {
 		t.Errorf("unknown coverage must be omitted, got %v", unknown["coverage"])
 	}
@@ -95,16 +95,16 @@ func TestBuildOverviewCoverageReusesQualityMetrics(t *testing.T) {
 }
 
 func TestMeasureCoverage(t *testing.T) {
-	if _, ok := (&MetricsCollector{}).measureCoverage(context.Background()); ok {
-		t.Error("measureCoverage with no badge URL reported ok")
+	if _, ok, status := (&MetricsCollector{}).measureCoverage(context.Background()); ok || status != "" {
+		t.Errorf("measureCoverage with no badge URL = %v,%q, want not ok with no status", ok, status)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("not a badge"))
 	}))
 	defer srv.Close()
 	mc := &MetricsCollector{badgeURL: srv.URL, metrics: make(map[string]any), logger: covBLogger()}
-	if _, ok := mc.measureCoverage(context.Background()); ok {
-		t.Error("measureCoverage with a malformed badge reported ok")
+	if _, ok, status := mc.measureCoverage(context.Background()); ok || status != coverageStatusUnreadable {
+		t.Errorf("measureCoverage with a malformed badge = %v,%q, want not ok with %q", ok, status, coverageStatusUnreadable)
 	}
 }
 

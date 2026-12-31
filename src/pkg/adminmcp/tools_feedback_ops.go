@@ -10,7 +10,14 @@ import (
 const (
 	WriteOpFeedbackReport = "feedback.report"
 
+	// ToolFeedbackReportPrepare is the read half: it returns the report and
+	// the diagnostics values for the person to see, and stores nothing.
+	ToolFeedbackReportPrepare = "feedback_report_prepare"
+
 	feedbackReportPath = "/api/feedback/report"
+	// FeedbackPreparePath is the store-nothing endpoint both transports post
+	// ToolFeedbackReportPrepare to.
+	FeedbackPreparePath = "/api/feedback/prepare"
 
 	// feedbackReportMaxTitleRunes and feedbackReportMaxDescriptionRunes mirror
 	// the limits the dashboard form's endpoint enforces (validateFeedbackRequest
@@ -26,11 +33,15 @@ const (
 	feedbackReportTargetDocs = "docs"
 )
 
-// feedbackReportDiagnosticsDisclosure lists the hive-side diagnostic fields
-// the hive collects itself when the report asks for diagnostics, with the
-// same why the dashboard form's disclosure table shows. Browser-only fields
-// (user agent, platform, language, screen and window size, page) are not
-// listed because the hive does not invent them.
+// feedbackReportDiagnosticsKeys are the hive-side fields of the diagnostics
+// object ToolFeedbackReportPrepare returns. Browser-only fields (user agent,
+// platform, language, screen and window size, page) are refused: a caller over
+// the admin MCP has none to report.
+var feedbackReportDiagnosticsKeys = []string{"version", "commit", "channel", "acmm_level", "hive_id", "hosted", "hub_linked", "agent_count", "agents", "include_project_repos"}
+
+// feedbackReportDiagnosticsDisclosure lists the hive-side diagnostic fields a
+// report can carry, with the same why the dashboard form's disclosure table
+// shows.
 func feedbackReportDiagnosticsDisclosure(includeProjectRepos bool) []map[string]string {
 	rows := []map[string]string{
 		{"field": "Version", "why": "so maintainers can reproduce on the same dashboard release build"},
@@ -59,113 +70,197 @@ func feedbackReportTargetRepo(target string) string {
 	return "hivecommons/hive"
 }
 
+// feedbackReportText is what feedback.report and ToolFeedbackReportPrepare
+// both take: the form's title, description, type and target.
+type feedbackReportText struct {
+	title, description, requestType, target string
+}
+
+func parseFeedbackReportText(args map[string]any) (feedbackReportText, error) {
+	var out feedbackReportText
+	var err error
+	if out.title, err = requiredString(args, "title"); err != nil {
+		return out, err
+	}
+	if utf8.RuneCountInString(out.title) > feedbackReportMaxTitleRunes {
+		return out, fmt.Errorf("title must be %d characters or fewer", feedbackReportMaxTitleRunes)
+	}
+	if out.description, err = requiredString(args, "description"); err != nil {
+		return out, err
+	}
+	if utf8.RuneCountInString(out.description) > feedbackReportMaxDescriptionRunes {
+		return out, fmt.Errorf("description must be %d characters or fewer", feedbackReportMaxDescriptionRunes)
+	}
+	out.requestType = stringArg(args, "type")
+	if out.requestType != feedbackReportTypeBug && out.requestType != feedbackReportTypeFeature {
+		return out, fmt.Errorf("type must be %s or %s", feedbackReportTypeBug, feedbackReportTypeFeature)
+	}
+	out.target = stringArg(args, "target")
+	if out.target == "" {
+		out.target = feedbackReportTargetHive
+	}
+	if out.target != feedbackReportTargetHive && out.target != feedbackReportTargetDocs {
+		return out, fmt.Errorf("target must be %s or %s", feedbackReportTargetHive, feedbackReportTargetDocs)
+	}
+	return out, nil
+}
+
+// optionalFeedbackBool reads one optional flag. A value that is not a boolean
+// is refused, not defaulted: these flags decide what a public report carries.
+func optionalFeedbackBool(args map[string]any, key string, fallback bool) (bool, error) {
+	if _, present := args[key]; !present {
+		return fallback, nil
+	}
+	v, ok := boolArg(args, key)
+	if !ok {
+		return false, fmt.Errorf("%s must be true or false", key)
+	}
+	return v, nil
+}
+
+func (t feedbackReportText) body(includeDiagnostics bool) map[string]any {
+	return map[string]any{
+		"title":               t.title,
+		"description":         t.description,
+		"request_type":        t.requestType,
+		"target_repo":         t.target,
+		"include_diagnostics": includeDiagnostics,
+	}
+}
+
+func feedbackReportTextProperties() map[string]any {
+	return map[string]any{
+		"title":       map[string]any{"type": "string", "minLength": 1, "maxLength": feedbackReportMaxTitleRunes, "description": "The report title, as the form's Title field."},
+		"description": map[string]any{"type": "string", "minLength": 1, "maxLength": feedbackReportMaxDescriptionRunes, "description": "The report body, as the form's Description field."},
+		"type":        map[string]any{"type": "string", "enum": []string{feedbackReportTypeBug, feedbackReportTypeFeature}, "description": "bug or feature, as the form's feedback type."},
+		"target":      map[string]any{"type": "string", "enum": []string{feedbackReportTargetHive, feedbackReportTargetDocs}, "description": "hive (hivecommons/hive, the default) or docs (hivecommons/docs), as the form's target."},
+	}
+}
+
+func feedbackPrepareProperties() map[string]any {
+	props := feedbackReportTextProperties()
+	props["include_diagnostics"] = map[string]any{"type": "boolean", "description": "Include the hive-side diagnostics in the prepared report (default true)."}
+	props["include_project_repos"] = map[string]any{"type": "boolean", "description": "Also include each agent's project org/repos in the diagnostics (default false), as the form's optional project context."}
+	return props
+}
+
+// FeedbackPrepareBody validates ToolFeedbackReportPrepare's arguments and
+// returns the body both transports post to FeedbackPreparePath.
+func FeedbackPrepareBody(args map[string]any) (map[string]any, error) {
+	if err := rejectUnknownKeys(args, ToolFeedbackReportPrepare, "title", "description", "type", "target", "include_diagnostics", "include_project_repos"); err != nil {
+		return nil, err
+	}
+	text, err := parseFeedbackReportText(args)
+	if err != nil {
+		return nil, err
+	}
+	includeDiagnostics, err := optionalFeedbackBool(args, "include_diagnostics", true)
+	if err != nil {
+		return nil, err
+	}
+	includeProjectRepos, err := optionalFeedbackBool(args, "include_project_repos", false)
+	if err != nil {
+		return nil, err
+	}
+	body := text.body(includeDiagnostics)
+	body["include_project_repos"] = includeProjectRepos
+	return body, nil
+}
+
+// shownFeedbackDiagnostics returns the diagnostics object feedback.report will
+// send, or nil when the report carries none. The object is the values
+// ToolFeedbackReportPrepare returned and the person was shown; asking for
+// diagnostics without it is refused, because the hive adds no value itself.
+func shownFeedbackDiagnostics(args map[string]any) (map[string]any, error) {
+	raw, present := args["diagnostics"]
+	diagnostics, isObject := raw.(map[string]any)
+	if present && !isObject {
+		return nil, fmt.Errorf("diagnostics must be the object %s returned", ToolFeedbackReportPrepare)
+	}
+	if err := rejectUnknownKeys(diagnostics, "diagnostics", feedbackReportDiagnosticsKeys...); err != nil {
+		return nil, err
+	}
+	hasValues := false
+	for key := range diagnostics {
+		hasValues = hasValues || key != "include_project_repos"
+	}
+	include, err := optionalFeedbackBool(args, "include_diagnostics", present)
+	if err != nil {
+		return nil, err
+	}
+	if !include {
+		return nil, nil
+	}
+	if !hasValues {
+		return nil, fmt.Errorf("diagnostics are included only when you send the values the person was shown: call %s, show them the diagnostics it returns, then pass that object as diagnostics; or leave include_diagnostics out to send the title and description only", ToolFeedbackReportPrepare)
+	}
+	return diagnostics, nil
+}
+
 type feedbackReportOp struct{}
 
 func (feedbackReportOp) Name() string { return WriteOpFeedbackReport }
 
 func (feedbackReportOp) Description() string {
-	return "Prepare a bug report or feature request like the dashboard's Report an Issue form, through POST " + feedbackReportPath + ". The hive stores the diagnostic bundle on the public hive-feedback branch with its GitHub App installation token and returns the prefilled GitHub issues/new link, which you open and submit as yourself; the hive never creates the issue. The hive-side diagnostics (version, commit, release channel, ACMM level, hive ID, hosted and hub-linked flags, agents with backend, model and state) are collected by the hive; browser-only fields are left out. Nothing is stored until you confirm."
+	return "Store a bug report or feature request like the dashboard's Report an Issue form, through POST " + feedbackReportPath + ". The hive stores the diagnostic bundle on the public hive-feedback branch with its GitHub App installation token and returns the prefilled GitHub issues/new link, which you open and submit as yourself; the hive never creates the issue. The bundle carries only the diagnostics you pass: call " + ToolFeedbackReportPrepare + " first, show the person its diagnostics object, and pass that object as diagnostics. Without it the report has no diagnostics. Nothing is stored until you confirm."
 }
 
 func (feedbackReportOp) InputSchema() map[string]any {
+	props := feedbackReportTextProperties()
+	props["diagnostics"] = map[string]any{"type": "object", "description": "The diagnostics object " + ToolFeedbackReportPrepare + " returned, after the person saw it and agreed to share it publicly. Leave it out to send no diagnostics."}
+	props["include_diagnostics"] = map[string]any{"type": "boolean", "description": "Defaults to true when diagnostics is given and false when it is not. true without diagnostics is refused."}
 	return map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"title":       map[string]any{"type": "string", "minLength": 1, "maxLength": feedbackReportMaxTitleRunes, "description": "The report title, as the form's Title field."},
-			"description": map[string]any{"type": "string", "minLength": 1, "maxLength": feedbackReportMaxDescriptionRunes, "description": "The report body, as the form's Description field."},
-			"type":        map[string]any{"type": "string", "enum": []string{feedbackReportTypeBug, feedbackReportTypeFeature}, "description": "bug or feature, as the form's feedback type."},
-			"target":      map[string]any{"type": "string", "enum": []string{feedbackReportTargetHive, feedbackReportTargetDocs}, "description": "hive (hivecommons/hive, the default) or docs (hivecommons/docs), as the form's target."},
-			"include_diagnostics": map[string]any{
-				"type":        "boolean",
-				"description": "Include the hive-side diagnostics in the report (default true). Leave them out to send the title and description only.",
-			},
-			"include_project_repos": map[string]any{
-				"type":        "boolean",
-				"description": "Also include each agent's project org/repos in the diagnostics (default false), as the form's optional project context.",
-			},
-		},
+		"type":                 "object",
+		"properties":           props,
 		"required":             []string{"title", "description", "type"},
 		"additionalProperties": false,
 	}
 }
 
 func (op feedbackReportOp) Preview(_ context.Context, args map[string]any) (WritePreview, error) {
-	if err := rejectUnknownKeys(args, op.Name(), "title", "description", "type", "target", "include_diagnostics", "include_project_repos"); err != nil {
+	if err := rejectUnknownKeys(args, op.Name(), "title", "description", "type", "target", "diagnostics", "include_diagnostics"); err != nil {
 		return WritePreview{}, err
 	}
-	title := stringArg(args, "title")
-	if title == "" {
-		return WritePreview{}, fmt.Errorf("title is required")
+	text, err := parseFeedbackReportText(args)
+	if err != nil {
+		return WritePreview{}, err
 	}
-	if utf8.RuneCountInString(title) > feedbackReportMaxTitleRunes {
-		return WritePreview{}, fmt.Errorf("title must be %d characters or fewer", feedbackReportMaxTitleRunes)
-	}
-	description := stringArg(args, "description")
-	if description == "" {
-		return WritePreview{}, fmt.Errorf("description is required")
-	}
-	if utf8.RuneCountInString(description) > feedbackReportMaxDescriptionRunes {
-		return WritePreview{}, fmt.Errorf("description must be %d characters or fewer", feedbackReportMaxDescriptionRunes)
-	}
-	requestType := stringArg(args, "type")
-	if requestType != feedbackReportTypeBug && requestType != feedbackReportTypeFeature {
-		return WritePreview{}, fmt.Errorf("type must be %s or %s", feedbackReportTypeBug, feedbackReportTypeFeature)
-	}
-	target := stringArg(args, "target")
-	if target == "" {
-		target = feedbackReportTargetHive
-	}
-	if target != feedbackReportTargetHive && target != feedbackReportTargetDocs {
-		return WritePreview{}, fmt.Errorf("target must be %s or %s", feedbackReportTargetHive, feedbackReportTargetDocs)
-	}
-	includeDiagnostics := true
-	if v, ok := boolArg(args, "include_diagnostics"); ok {
-		includeDiagnostics = v
-	}
-	includeProjectRepos := false
-	if v, ok := boolArg(args, "include_project_repos"); ok {
-		includeProjectRepos = v
+	diagnostics, err := shownFeedbackDiagnostics(args)
+	if err != nil {
+		return WritePreview{}, err
 	}
 
-	targetRepo := feedbackReportTargetRepo(target)
-	body := map[string]any{
-		"title":               title,
-		"description":         description,
-		"request_type":        requestType,
-		"target_repo":         target,
-		"include_diagnostics": includeDiagnostics,
-		"collect_diagnostics": true,
-	}
+	targetRepo := feedbackReportTargetRepo(text.target)
+	body := text.body(diagnostics != nil)
 	details := map[string]any{
-		"title":               title,
-		"description":         description,
-		"request_type":        requestType,
+		"title":               text.title,
+		"description":         text.description,
+		"request_type":        text.requestType,
 		"target_repo":         targetRepo,
-		"include_diagnostics": includeDiagnostics,
+		"include_diagnostics": diagnostics != nil,
 	}
 	effects := []string{
-		"The hive stores the report as a diagnostic bundle on the public hive-feedback branch of " + targetRepo + " with its GitHub App installation token (a hub-linked hive relays it to the hub), exactly like the dashboard's Report an Issue form. When no bundle can be stored, the write returns the redacted diagnostics as bundle_markdown to paste into the issue instead.",
+		"The hive stores the report as a diagnostic bundle on the public hive-feedback branch of " + targetRepo + " with its GitHub App installation token (a hub-linked hive relays it to the hub), exactly like the dashboard's Report an Issue form. When no bundle can be stored, the write returns the redacted report as bundle_markdown to paste into the issue instead.",
 		"The write returns the prefilled " + targetRepo + "/issues/new link carrying the title, description, type and labels. You open it and submit the issue on GitHub as yourself; the hive never creates the issue, with any credential.",
+		"As in the dashboard form, the report's attribution line names you, this hive's ID and its hub.",
 	}
-	if includeDiagnostics {
-		body["diagnostics"] = map[string]any{"include_project_repos": includeProjectRepos}
+	if diagnostics != nil {
+		body["diagnostics"] = diagnostics
+		includeProjectRepos, _ := boolArg(diagnostics, "include_project_repos")
+		details["diagnostics"] = diagnostics
 		details["diagnostics_fields"] = feedbackReportDiagnosticsDisclosure(includeProjectRepos)
-		projects := ""
-		if includeProjectRepos {
-			projects = ", plus each agent's project org/repos"
-		}
-		effects = append(effects, "The hive adds the hive-side diagnostics itself, without you typing them: version, commit, release channel, ACMM level, hive ID, hosted and hub-linked flags, agent count, and agents with backend, model and state"+projects+". Browser-only fields (user agent, platform, language, screen and window size, page) are left out, not invented.")
+		effects = append(effects, "The report carries exactly the diagnostics values shown in details.diagnostics, after redaction and size limits. The hive adds no others.")
 	} else {
 		effects = append(effects, "No diagnostics are included: the report carries the title and description only.")
 	}
 	return WritePreview{
 		Operation:           op.Name(),
-		Summary:             fmt.Sprintf("Prepare a %s report for %s", requestType, targetRepo),
+		Summary:             fmt.Sprintf("Prepare a %s report for %s", text.requestType, targetRepo),
 		Target:              targetRepo,
 		Request:             WriteRequest{Method: http.MethodPost, Path: feedbackReportPath, Body: body},
 		Effects:             effects,
 		WideningDisclosure:  "No widening: this changes no repository content, setting or agent. The report text and diagnostics are stored publicly in the hive-feedback branch of " + targetRepo + ", redacted and size-limited by the same rules as the dashboard form, and the write attributes you the same way the form does (a verified login wins; an unverified one is never @-mentioned).",
-		ConfirmationMessage: fmt.Sprintf("Confirm preparing the %s report %q for %s. Nothing is stored until you confirm, and you still submit the issue on GitHub as yourself.", requestType, title, targetRepo),
+		ConfirmationMessage: fmt.Sprintf("Confirm preparing the %s report %q for %s. Nothing is stored until you confirm, and you still submit the issue on GitHub as yourself.", text.requestType, text.title, targetRepo),
 		Details:             details,
 	}, nil
 }

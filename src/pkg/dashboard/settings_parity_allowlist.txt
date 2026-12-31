@@ -373,6 +373,8 @@ good_first_issue.repos[] # advanced scorer tuning; yaml-only (#12185)
 governor.first_timer_welcome.enabled # first-time contributor welcome; yaml-only
 governor.first_timer_welcome.template_path # first-time contributor welcome; yaml-only
 governor.max_open_hive_prs # open-PR backpressure limit; yaml-only
+governor.producer_max_issues # TODO #28748 (the producer issue cap; edited in hive.yaml, published by /api/status as producerMaxIssues and read per turn via GET /api/contribute/producer-allowed, Settings control pending)
+governor.producer_max_issues_by_role.<key> # TODO #28748 (per-role override of governor.producer_max_issues, the producer issue cap; edited in hive.yaml, published by /api/status as producerMaxIssuesByRole and read per role via GET /api/contribute/producer-allowed, Settings control pending)
 governor.ci.rerun_queue_limit # CI re-run back-off (#22615); yaml-only
 governor.stacked_prs.body_convention # stacked PRs (#22615); yaml-only
 governor.stacked_prs.enabled # stacked PRs (#22615); yaml-only
@@ -1148,8 +1150,7 @@ intake.discord.store_file # TODO #25186 (inbound issue intake; edited in hive.ya
 intake.discord.title_prefix # TODO #25186 (inbound issue intake; edited in hive.yaml, Settings control pending)
 governor.drain_exempt_roles[] # TODO #26131 (roles Drain mode never holds, brainstorm by default; edited in hive.yaml and shown by GET /api/producers/hold as exempt, Settings control pending)
 governor.clanker_cadence_classes[] # TODO #26195 (queue-effect classes whose Clanker-run roles follow the governor cadence, produces by default; edited in hive.yaml and reported per role as cadence.enforced by GET /api/contribute/producer-allowed, Settings control pending)
-governor.flow_balance.enabled # TODO #22459 (deterministic auto-balancer; the suggestion and Apply live in the alert banner and Drain mode in the sidebar, so the yaml-only on/off switch has no Settings control yet)
-governor.flow_balance.interval_s # see governor.flow_balance.enabled
+governor.flow_balance.interval_s # TODO #22459 (spacing of the auto-balancer's alert; edited in hive.yaml. The other flow_balance keys are set on the Flow panel in Throughput, #28692)
 hub.owner_actions[] # opt-in owner-action allowlist for self-service hives; yaml-only on the spoke hub config, no Settings control yet (#24408 follow-up)
 hub.owner_action_public_key # owner approval key enrolled locally in the spoke's YAML, not managed by the hub
 hub.tunnel # outbound spoke tunnel opt-in; yaml-only, see register-self-hosted-hive.md (#24407)
@@ -1164,3 +1165,4 @@ meetings.quorum.pod.tolerations[].effect # see meetings.quorum.pod.node_selector
 meetings.quorum.pod.tolerations[].key # see meetings.quorum.pod.node_selector.<key>
 meetings.quorum.pod.tolerations[].operator # see meetings.quorum.pod.node_selector.<key>
 meetings.quorum.pod.tolerations[].value # see meetings.quorum.pod.node_selector.<key>
+hub.adjudicator_shadow_mode # the adjudicator only recommends while this is on (default); leaving it is a deliberate owner edit in hive.yaml (#28793)

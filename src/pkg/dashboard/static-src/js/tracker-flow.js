@@ -95,6 +95,7 @@
     // Hidden until the first payload, as the menu's other x/y badges are.
     // Also called while the monitor is away (js/one-section.js).
     function stageTrackerRenderFlowBadge(d) {
+      if (typeof flowPanelSync === 'function') flowPanelSync(d);
       const el = document.getElementById('throughput-sidebar-badge');
       const badge = stageTrackerFlowBadge(d);
       if (!el || !badge) return;

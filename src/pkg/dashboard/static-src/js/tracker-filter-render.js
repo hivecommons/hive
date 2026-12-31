@@ -253,6 +253,16 @@
     }
 
     function renderStageTracker(data, countRefresh = false) {
+      if (typeof hamUpdateWaits === 'function') {
+        const readers = _stageTrackerViewSig !== stageTrackerViewSignature(stageTrackerNormalizeFilter(_stageTrackerFilter), _stageTrackerGroup);
+        if (hamUpdateWaits(data, countRefresh, readers)) return;
+        data = hamUpdateTake(data, readers);
+      }
+      const updateMark = typeof hamUpdateBegin === 'function' ? hamUpdateBegin() : null;
+      // The 095 caption ships without its countdown so the payload (and its
+      // ETag) stays byte-stable while a soak runs (#28840); the page adds
+      // the words back here, before anything reads the captions.
+      if (data && typeof data === 'object' && typeof stageTrackerSoakCaptionsLive === 'function') stageTrackerSoakCaptionsLive(data);
       if (data && typeof data === 'object') { _stageTracker = data; stageTrackerReconcileMerges(data); stageTrackerNoteOpened(data); stageTrackerNoteMoves(data); }
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
       // Row-action feedback rides the payload: a result toast leaves and a
@@ -361,6 +371,8 @@
       // like the repo grouping, one header per person.
       const byPerson = _stageTrackerGroup === 'contributor' && typeof stageTrackerPersonGroups === 'function';
       const grouping = (_stageTrackerGroup === 'repo' || byPerson) && !tv;
+      const holding = !tv && typeof hamPageBegin === 'function', pageList = holding ? stageTrackerPageList(f) : '';
+      if (holding) hamPageBegin(pageList, f.page);
       const page = tv
         ? stageTrackerDisplayCapPage(ordered, stageTrackerDisplayTvCap(), weightOf)
         : grouping
@@ -370,6 +382,7 @@
       if (typeof stageTrackerPageKeep === 'function') stageTrackerPageKeep(clamped ? f : null, nowMs);
       if (clamped) f.page = page.page;
       const pagedByData = f.page !== pageWas;
+      if (holding) hamPageDrawn(pageList, page.page, page.page === page.pages, page.rows.map(e => grouping ? e.item : e).filter(Boolean).map(stageTrackerItemKey));
       // Rows bound to a workflow model wear its columns (tracker-workflows.js),
       // so the header over them must be that model's too (hivecommons/hive#18002:
       // hive-default names over cncf-techdocs chevrons). Ungrouped, the
@@ -488,6 +501,7 @@
       const headHtml = simple ? stageTrackerSimpleHeaderHtml() : typeof stageTrackerColumnsHeaderHtml === 'function' ? stageTrackerColumnsHeaderHtml(ctx.leadWorkflow, stages) : stageTrackerHeaderHtml(stages);
       const rows = stageTrackerPinnedRows(el, [{ key: STAGE_TRACKER_HEADER_KEY, html: headHtml }].concat(runRows), nowMs, it => drawRow(it, stages, ctx));
       const rec = stageTrackerReconcile(el, rows, rowOpts);
+      if (updateMark) hamUpdateEnd(updateMark);
       if (rec.deferred) stageTrackerScheduleSettle();
       // Selection is keyed on the row, never baked into its HTML, so a kept
       // node stays selected across the refresh and a departed row leaves it.

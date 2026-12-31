@@ -231,9 +231,11 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 
 - [Agent configuration](agent-configuration.md) — agent fields, methods, models, pins, cadences, caveman mode, ACMM packs, and live-linked `definition_source` (with its seed-only trust model).
 - [Formal verification](formal-verification.md) — the optional L5/L6 `quality.formal` capability for agent-authored Spin/Promela models, reporting-only CI, and deduplicated counterexample issues.
+- [Adjudicator recommendations](adjudicator-recommendations.md) — what the adjudicator records on an item that asks a person, and every fact that makes the hive refuse an approval.
 - [Advisory digest](advisory.md) — what the digest shows (`max_findings`, `show_all`), how stale findings are marked unverified, and which positive signals retire findings.
 - [Advisory digest staleness](advisory-staleness.md) — when the hub raises the stale-advisory pill and alert, the gates that deliberately suppress it (undelivered App, App cannot write, all agents quiet), and the admin diagnostics that measure hidden staleness.
 - [Guide flow-health diagnosis](guide-flow-health.md) — the `HIVE_FLOW:` kick signal and its field contract (`surge`, `mttm_sample`, `oldest_actionable`, …), the surge-coach lens that prioritizes a documentation finding under sustained congestion, and the bucketed finding/follow-up policy, without a new agent, timer, or permission grant.
+- [The Flow panel](flow-panel.md) — whether work is flowing, the one thing that matters now, and the targets behind it.
 - [Governor mode thresholds](governor-thresholds.md) — how idle/quiet/busy/surge thresholds scale with repo count, the `threshold_scaling` curves, and when explicit thresholds win.
 - [Large-spoke scale envelope](scale-envelope.md) — understand tested backlog scale, prompt limits, caching, and configurable versus fixed caps.
 - [Supervisor agent](supervisor.md) — supervisor policy modes, bead roles, and when to enable the orchestration lane.
