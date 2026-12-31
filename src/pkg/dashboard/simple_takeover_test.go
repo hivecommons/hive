@@ -229,6 +229,56 @@ func TestFixAttemptsSettleFromTheBoard(t *testing.T) {
 	}
 }
 
+// A worker's late report lands on the turn the board already ended as a push
+// when the head moved, so the same turn is not kept twice
+// (hivecommons/hive#28361).
+func TestALateReportEndsTheTurnTheBoardSettledAsPushed(t *testing.T) {
+	r := newRetryRounds(t)
+	handed := r.it.Head
+	r.s.openFixAttempt(r.it.Repo, r.it.Number, handed, "ada", "", r.at)
+	r.at = r.at.Add(5 * time.Minute)
+	r.it.Head = "def456" // somebody pushed; CI has not judged the new head yet
+	r.s.settleFixAttempts([]StageTrackerItem{r.it}, r.s.stageStore, r.at)
+	rec, _ := r.s.stageStore.Get(r.key)
+	if len(rec.FixAttempts) != 1 || rec.FixAttempts[0].Outcome != stagelabels.FixAttemptPushed || rec.FixAttempts[0].Pushed != "def456" {
+		t.Fatalf("attempts = %+v, want the open turn settled as a push", rec.FixAttempts)
+	}
+	r.s.closeFixAttempt(r.it.Repo, r.it.Number, handed, "ada", clankerLaneOutcomeBlocked, "waits on myorg/other#2", r.at)
+	rec, _ = r.s.stageStore.Get(r.key)
+	if len(rec.FixAttempts) != 1 || rec.FixAttempts[0].Outcome != clankerLaneOutcomeBlocked || rec.FixAttempts[0].Note == "" {
+		t.Fatalf("attempts = %+v, want the one turn carrying the late report", rec.FixAttempts)
+	}
+	if said := fixAttemptWords(rec.FixAttempts[0]); !strings.Contains(said, "waits on myorg/other#2") {
+		t.Fatalf("the turn reads %q, want the report's note", said)
+	}
+}
+
+// Red pushes cut from the list before a person's decision no longer lengthen
+// the pauses after it (hivecommons/hive#28361).
+func TestDroppedRedPushesBeforeADecisionDoNotLengthenThePauses(t *testing.T) {
+	r := newRetryRounds(t)
+	handed := r.it.Head
+	base := r.at.Add(-time.Hour)
+	// Five red pushes, then a person's decision, then twenty more: the first
+	// five fall off the capped list, with the decision between them and the
+	// twenty the list keeps.
+	r.s.stageStore.EditFixAttempts(r.key, func([]stagelabels.FixAttempt) []stagelabels.FixAttempt {
+		var l []stagelabels.FixAttempt
+		for i := range stagelabels.FixAttemptsMax + 5 {
+			at := base.Add(time.Duration(i) * time.Minute)
+			l = append(l, stagelabels.FixAttempt{At: at, EndedAt: at, By: "sam", Head: handed, Outcome: stagelabels.FixAttemptRed})
+		}
+		return l
+	})
+	_ = repoItemDecisionChangeRequests().Record(review.HumanChangeRequest{Repo: r.it.Repo, Number: r.it.Number, HeadSHA: handed,
+		Source: review.HumanChangeRequestSourceDecision, SourceID: 1, Actor: "maintainer", Body: "looked at it", RecordedAt: base.Add(4*time.Minute + 30*time.Second)})
+	at := r.s.redPushRetryAt(r.it)
+	newest := base.Add(time.Duration(stagelabels.FixAttemptsMax+4) * time.Minute)
+	if !at.Equal(newest.Add(4 * time.Hour)) {
+		t.Fatalf("offered again at %s, want four hours after the newest red: the five before the decision are left out", at)
+	}
+}
+
 // Which reports another worker may answer, and which stay a person's.
 func TestTakeoverStopsWhereAPersonHasToAct(t *testing.T) {
 	report := func(outcome string) func(*Server, *StageTrackerItem) {

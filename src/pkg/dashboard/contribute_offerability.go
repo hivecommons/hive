@@ -49,7 +49,7 @@ type admissionLadder struct {
 // the status payload's repository set (the same slice every surface reads),
 // used for the live issue-hold scan.
 func (h *ContributeWSHub) newAdmissionLadder(now time.Time, repos []FrontendRepo) *admissionLadder {
-	lc := &admissionLadder{hub: h, now: now, active: h.issueHolds("", repos, now)}
+	lc := &admissionLadder{hub: h, now: now, active: h.issueHolds(repos, now)}
 	if h != nil && h.server != nil && h.server.deps != nil {
 		lc.cfg = h.server.deps.Config
 		if lc.cfg != nil {

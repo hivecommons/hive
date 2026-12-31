@@ -1,0 +1,8 @@
+root-files +1
+contribute_repo_push_hold_report.go holds the report half of the contributor
+push hold (repoPushHoldReport, recordRepoPushHoldReport, announceRepoPushHold,
+pushHoldLetGo), moved verbatim out of contribute_repo_push_hold.go so that file
+stays under its go-file-size-ratchet entry (hivecommons/hive#29121, refs #28935):
+it reads and writes the ContributeWSHub push-hold ledger its parent owns and is
+called from contribute_ws.go's terminal-report paths, so it follows the same
+contribute-hub-in-the-root pattern as contribute_push_target.go.

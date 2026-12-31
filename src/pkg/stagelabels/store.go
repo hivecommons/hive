@@ -502,9 +502,11 @@ type Record struct {
 	// rewrites the comment and clears it.
 	DecisionCommentRetired bool `json:"decision_comment_retired,omitempty"`
 	// AdoptForcedBy / AdoptForcedAt record an operator's "Adopt now": the
-	// login that forced adoption and when. The next sweep adopts by
-	// supersession at once, regardless of the author's presence and of
-	// maintainer_policy; the attempt clears it (MarkAdopted).
+	// login that forced adoption and when, or one of the hive's own markers
+	// (AdoptForcedByPersonTimer, AdoptForcedByAbandoned,
+	// AdoptForcedByGraceElapsed) when the hive recorded the mark itself. The
+	// next sweep adopts by supersession at once, regardless of the author's
+	// presence and of maintainer_policy; the attempt clears it (MarkAdopted).
 	AdoptForcedBy string    `json:"adopt_forced_by,omitempty"`
 	AdoptForcedAt time.Time `json:"adopt_forced_at,omitempty"`
 	// AdoptForcedNote is the operator's Adopt now comment, recorded on the
@@ -778,8 +780,11 @@ type Record struct {
 	FixAttempts []FixAttempt `json:"fix_attempts,omitempty"`
 	// RedDropped counts the red pushes cut from FixAttempts by FixAttemptsMax
 	// since the last fixed one, so the run of red commits is not capped with
-	// the list (hivecommons/hive#28269).
-	RedDropped int `json:"red_dropped,omitempty"`
+	// the list (hivecommons/hive#28269). RedDroppedAt is when the newest of
+	// them ended, so a person's later decision can leave them out
+	// (RedDroppedSince).
+	RedDropped   int       `json:"red_dropped,omitempty"`
+	RedDroppedAt time.Time `json:"red_dropped_at,omitzero"`
 	// AuthorDirection is the hub's budget for handing a recorded author
 	// direction to the author's relay while the PR is parked at
 	// 085-needs-decision (SetAuthorDirection, hivecommons/hive#24343). It is
@@ -4208,93 +4213,6 @@ func (s *Store) NoteHold(key string, hold *HoldProvenance) {
 
 // ClearHold drops the hold provenance from an existing record.
 func (s *Store) ClearHold(key string) { s.NoteHold(key, nil) }
-
-// NoteDCO caches the commit check for head on an existing record:
-// unsignedHive is the hive's share of the unsigned commits (App bot or a
-// hive identity), the rest is recorded as other. hiveIdentity says the split
-// was computed with a hive identity configured; an App-only split leaves the
-// marker unset so configuring one later triggers the one-time re-read.
-func (s *Store) NoteDCO(key, head string, total, unsigned, unsignedHive, squashUnsafeHive int, hiveIdentity bool) {
-	if head == "" {
-		return
-	}
-	unsignedHive = max(0, min(unsignedHive, unsigned))
-	squashUnsafeHive = max(0, squashUnsafeHive)
-	other := unsigned - unsignedHive
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r, ok := s.items[key]
-	if !ok || (r.DCOHead == head && r.DCOTotal == total && r.DCOUnsigned == unsigned && r.DCOUnsignedHive == unsignedHive && r.DCOUnsignedOther == other && r.DCOSquashUnsafeHive == squashUnsafeHive && r.DCOSquashUnsafeKnown && (r.DCOSplitHiveIdentity || !hiveIdentity)) {
-		return
-	}
-	headChanged := r.DCOHead != head
-	r.DCOHead, r.DCOTotal, r.DCOUnsigned, r.DCOUnsignedHive, r.DCOUnsignedOther, r.DCOSquashUnsafeHive = head, total, unsigned, unsignedHive, other, squashUnsafeHive
-	r.DCOSquashUnsafeKnown = true
-	if headChanged || hiveIdentity {
-		r.DCOSplitHiveIdentity = hiveIdentity
-	}
-	s.items[key] = r
-	s.dirty = true
-}
-
-// NoteDCOSignoff caches the sign-off attribution split for head on an
-// existing record (see Record.DCOSignoffHead): squashUnsafeOther commits
-// self-signed by an author other than the PR author, mismatched commits
-// signed by neither the PR author nor their own author. Written beside
-// NoteDCO in the same pass; the head marker keeps a record cached before
-// the split existed unknown rather than wrong.
-func (s *Store) NoteDCOSignoff(key, head string, squashUnsafeOther, mismatched int) {
-	if head == "" {
-		return
-	}
-	squashUnsafeOther, mismatched = max(0, squashUnsafeOther), max(0, mismatched)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r, ok := s.items[key]
-	if !ok || (r.DCOSignoffHead == head && r.DCOSquashUnsafeOther == squashUnsafeOther && r.DCOMismatchedSignoff == mismatched) {
-		return
-	}
-	r.DCOSignoffHead, r.DCOSquashUnsafeOther, r.DCOMismatchedSignoff = head, squashUnsafeOther, mismatched
-	s.items[key] = r
-	s.dirty = true
-}
-
-// NoteDCOHiveCommits caches the hive-signed commits of head on an existing
-// record (see Record.DCOHiveCommitsFor); a head with none clears them.
-func (s *Store) NoteDCOHiveCommits(key, head string, commits []string, first bool) {
-	if head == "" {
-		return
-	}
-	if len(commits) == 0 {
-		head, commits, first = "", nil, false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r, ok := s.items[key]
-	if !ok || (r.DCOHiveCommitsHead == head && r.DCOHiveCommitsFirst == first && slices.Equal(r.DCOHiveCommits, commits)) {
-		return
-	}
-	r.DCOHiveCommitsHead, r.DCOHiveCommits, r.DCOHiveCommitsFirst = head, slices.Clone(commits), first
-	s.items[key] = r
-	s.dirty = true
-}
-
-// NoteFirstCommit caches when the PR's earliest commit was authored on an
-// existing record; a zero time (nothing was read this pass) changes nothing.
-func (s *Store) NoteFirstCommit(key string, at time.Time) {
-	if at.IsZero() {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r, ok := s.items[key]
-	if !ok || r.FirstCommitAt.Equal(at) {
-		return
-	}
-	r.FirstCommitAt = at
-	s.items[key] = r
-	s.dirty = true
-}
 
 // AuthorItem is one stored record with its key, as ByAuthor returns it.
 type AuthorItem struct {

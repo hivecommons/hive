@@ -11,6 +11,70 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.509.0)
+
+### Added
+
+- The dashboard's repo cards now show role coverage per repository: which of the hive's running agent roles cover each managed repository (the per-repo transpose of the `GET /api/contribute/role-repos` answer the workers act on), a `🛡 n/m` pill on the card when a role does not cover it, and the restricting setting named in the tooltip — a pause holds the repository back entirely while `open_prs:off`/`workflow_only` and `auto_merge:off` keep it covered with its writes held, so "not covered" is distinguishable from "covered but held" and the two-repositories-no-producer-visited incident of [#28769](https://github.com/hivecommons/hive/issues/28769) is visible on the Projects page instead of reported by no one.
+
+### Fixed
+
+- A closing keyword in conditional prose ("to choose option A … close #N", "if …, this would close #N") is no longer read as a claim, and hive now refuses to merge such a PR, because GitHub would close the issue anyway ([#29126](https://github.com/hivecommons/hive/issues/29126)).
+
+## 2026-12-31 (v6.508.0)
+
+### Added
+
+- Hive News search results can now be narrowed to one project and one theme, each cleared on its own; the choices offered are only those in the archived editions, and `project` and `theme` go to `/api/news/search` as parameters (hivecommons/hive#28978). The controls above the paper (the view switch, the search box, the narrowing lists) are drawn by the page's script instead of being served in the initial HTML, keeping the initial page inside the 1 MiB budget its shell is capped at.
+
+### Changed
+
+- The Settings → Repos tab's tooltips, help text, per-repo row titles and the parent auto-close option notes are rewritten in short plain sentences, with each product term it uses (kick, sweep, lane, ClankeR relay, hub, forge, advisory issue) explained in a few words the first time the tab uses it, so a reader who has never used Hive can follow what each setting does (#28843).
+
+### Fixed
+
+- A worker whose finished fix was refused because its fork of the repository is archived no longer costs the issue a failed attempt or the next worker the same wall: the refusal's report books the contributor's repository push hold at once (it names what broke, so it is not a strike), the issue is released with the ten-minute release cooldown instead of a failure or completion cooldown, the archived answer is cached so the repository is withheld from that account under `fork_archived`, the relay's notice names the archived fork and how to unarchive it rather than the workflow-scope repair, and one comment naming the cause and the one-step fix is posted on the issue so the lost work is visible where a person reads ([#28935](https://github.com/hivecommons/hive/issues/28935)).
+- One issue, one worker, now for claims as well as leases: a contributor identity's own live claim in the claims ledger holds its issue against that identity's next ask, so a second relay connection of the same identity is handed other work instead of the issue the first already claims. Rework of the identity's own pull request and contributor continuity still hand work back through the fix queue and lane rework, which this hold does not touch ([#29114](https://github.com/hivecommons/hive/issues/29114)).
+
+## 2026-12-31 (v6.507.0)
+
+### Added
+
+- The dashboard's Overview now reports quality coverage per watched repository, not just the primary repository's badge figure: one tile per repo in `project.repos` (the primary repo reusing the coverage badge figure so the two can never disagree), the others measured from the repo's own reporting — codecov where it uploads there, otherwise the coverage statement its latest green CI run prints in its job logs — judged against a configurable quality floor (85% by default, `HIVE_PER_REPO_COVERAGE_TARGET`) with green/amber/red state and its last-measured date, and an explicit "no coverage reporting" for repos nothing could read, so the badge-pipeline staleness behind [#28644](https://github.com/hivecommons/hive/issues/28644) surfaces per repo instead of blanking the whole card. One scan carries an overall deadline (10 minutes by default, `HIVE_PER_REPO_COVERAGE_SCAN_BUDGET`) so a slow or stuck CI walk cannot hold the five-minute metrics collect hostage; repos the budget cut short keep their last-good figures until the next scan. Every hive deployment reports its own watched projects, not a hardcoded org list.
+- The Flow panel now writes a plain summary of every hour under Details (merges against the target, the average, open work and the limiting stage, plus any restart, red base branch or used-up forge request budget), and `notifications.flow_summary` in Settings → Notifications can send it every hour or only for an hour under the target; it is off by default and each hour is sent once, also across a restart ([#28750](https://github.com/hivecommons/hive/issues/28750)).
+
+## 2026-12-31 (v6.506.4)
+
+### Changed
+
+- The agent settings General tab's tooltips and help text are rewritten in short plain sentences, with each product term it uses (bead, lane, kick, governor, ACMM level, cadence, relay) explained in a few words the first time the tab uses it, so a reader who has never used Hive can follow what each setting does (#28843).
+
+### Fixed
+
+- fix: correct stale Go file-size ratchet entries and run the check on v6 pushes (#29134)
+
+## 2026-12-31 (v6.506.3)
+
+### Fixed
+
+- The retries of a pull request workers cannot move keep their books straight (hivecommons/hive#28361): an adopt-now the hive takes by itself once the adoption grace has elapsed is marked as that and no longer as a fork takeover no worker may push to, so the row, the supersede note and the close note name the elapsed grace on any branch; a worker's late report lands on the turn the board already ended as a push when the head moved, instead of adding the same turn to the history twice; and red pushes cut from the capped list before a person's last decision no longer lengthen the pauses after it. The docs now say the row's history shows the newest 10 of the 20 attempts kept, and that the health line's failing count is not a filter.
+
+## 2026-12-31 (v6.506.2)
+
+### Changed
+
+- The Go file-size ratchet is now enforced: a pull request that grows an oversized non-test Go file past its baseline entry in `src/.go-file-size-ratchet.txt`, or adds a new non-test Go file over 800 lines, fails CI instead of merging with a warning annotation. The baseline was reset once at the current v6 line counts (284 entries), so the shrink-only rule applies from today's state ([#29106](https://github.com/hivecommons/hive/issues/29106)).
+
+### Fixed
+
+- One issue, one worker, whichever of a fleet's connections asks: a live task lease now holds its issue against a new hand-out even when the asking relay connection runs under the same contributor identity as the lease. Until now the asker's own lease was skipped ("asking for work says you are not holding a task"), a rule written for one relay with one connection; a fleet that runs several connections under one identity could be handed the same issue twice within a minute, ending in two pull requests minutes apart. Resuming a dropped task is unaffected — it goes through the task lease, not selection — and completing, failing or abandoning a task still releases the issue at once ([#29086](https://github.com/hivecommons/hive/issues/29086)).
+- Hive News: picking a time window while reading the Feed now switches to the newspaper page where it is drawn, a failed second pick no longer leaves automatic refresh off, the `config_news` audit entry records the three `show_*` settings, and settings are read and written under a lock (#29100).
+- A Forgejo server error (5xx, 429, timeout or network failure) while the forgejo close-on-merge and queue sweeps read the hive's own user now logs at INFO and retries on the next sweep, instead of a WARN per repo that self-reported as `unclassified_error_repeated` with a misleading `forgejo.login` hint ([#29101](https://github.com/hivecommons/hive/issues/29101)).
+
+### Security
+
+- The hub's webhook relay signature now binds `X-GitHub-Event`, so a captured relayed delivery can no longer be re-dispatched under another event name on a hosted spoke; the hub signs the bound shape only for spokes whose heartbeat reports `webhook_relay_event_bound`, and spokes still accept the unbound shape older hubs and hive-mx mail relays send ([#29067](https://github.com/hivecommons/hive/issues/29067)).
+
 ## 2026-12-31 (v6.506.1)
 
 ### Changed

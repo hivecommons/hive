@@ -169,3 +169,64 @@ func TestSearchTerms(t *testing.T) {
 		}
 	}
 }
+
+func narrowEditions() []Edition {
+	es := searchEditions()
+	es[0].Stories[0].Theme, es[0].Stories[0].Repos = ThemeFeature, []string{"org/hive"}
+	es[0].Stories[1].Theme, es[0].Stories[1].Repos = ThemeFix, []string{"org/hive"}
+	es[1].Stories[0].Theme, es[1].Stories[0].Repos = ThemeSecurity, []string{"org/other"}
+	return es
+}
+
+func TestSearchNarrowedByProjectAndTheme(t *testing.T) {
+	es := narrowEditions()
+	count := func(query string, f SearchFilter) int { return len(Search(es, query, f)) }
+
+	if got := count("docker", SearchFilter{}); got != 1 {
+		t.Fatalf("unfiltered docker = %d", got)
+	}
+	if got := count("proxy", SearchFilter{Project: "org/hive"}); got != 0 {
+		t.Errorf("proxy in org/hive = %d, want 0", got)
+	}
+	if got := count("proxy", SearchFilter{Project: "org/other"}); got != 1 {
+		t.Errorf("proxy in org/other = %d, want 1", got)
+	}
+	if got := count("edition", SearchFilter{Theme: ThemeFeature}); got != 1 {
+		t.Errorf("edition by theme feature = %d, want 1", got)
+	}
+	if got := count("docker", SearchFilter{Theme: ThemeFeature}); got != 0 {
+		t.Errorf("docker by theme feature = %d, want 0", got)
+	}
+	if got := count("docker", SearchFilter{Project: "org/hive", Theme: ThemeFix}); got != 1 {
+		t.Errorf("docker by both = %d, want 1", got)
+	}
+	if got := count("docker", SearchFilter{Project: "org/other", Theme: ThemeFix}); got != 0 {
+		t.Errorf("docker, wrong project and right theme = %d, want 0", got)
+	}
+	if got := count("docker", SearchFilter{Project: "nobody/nothing"}); got != 0 {
+		t.Errorf("unknown project = %d, want 0", got)
+	}
+}
+
+func TestChoicesOfOffersOnlyWhatExists(t *testing.T) {
+	c := ChoicesOf(narrowEditions())
+	var projects, themes []string
+	for _, p := range c.Projects {
+		projects = append(projects, p.Value)
+	}
+	for _, th := range c.Themes {
+		themes = append(themes, th.Value+"="+th.Title)
+	}
+	if !reflect.DeepEqual(projects, []string{"org/hive", "org/other"}) {
+		t.Errorf("projects = %v", projects)
+	}
+	if len(themes) != 3 || themes[0] != ThemeSecurity+"="+themeOf(ThemeSecurity).title {
+		t.Errorf("themes = %v", themes)
+	}
+	if e := ChoicesOf(nil); e.Projects == nil || e.Themes == nil || len(e.Projects)+len(e.Themes) != 0 {
+		t.Errorf("empty choices = %+v", e)
+	}
+	if e := StoreChoices(nil); len(e.Projects) != 0 {
+		t.Errorf("nil store = %+v", e)
+	}
+}

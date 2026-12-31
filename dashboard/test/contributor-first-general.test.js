@@ -79,7 +79,7 @@ test('toggle on for a delegatable role, with help marks on both controls', () =>
   assert.match(t, /data-key="contributorFirst"/);
   assert.equal(helpMarks(html, 'Contributor-first').length, 1, 'toggle help mark');
   assert.equal(helpMarks(html, 'Contributor-first grace').length, 1, 'grace help mark');
-  for (const phrase of ["primary worker and the resident agent's kicks are withheld", 'Kicks resume on the normal cadence', 'Budget pause and standby are unaffected', 'a manual Kick still works']) {
+  for (const phrase of ["becomes the lane's main worker", "The resident agent's kicks are withheld while a relay covers the role", 'Kicks resume on the normal cadence', 'Budget pause and standby are unaffected', 'a manual Kick still works']) {
     assert.ok(html.includes(phrase), `toggle help says: ${phrase}`);
   }
   assert.match(html, /id="cfg-contributor-first-grace" value="15m" placeholder="10m" data-change-action="contributorFirstGraceChanged"/);
