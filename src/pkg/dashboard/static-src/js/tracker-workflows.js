@@ -23,6 +23,28 @@
       return wf;
     }
 
+    // Pure: the stopped-workflow block for repo, or null — the binding
+    // names a model the server could not resolve or compile, and the
+    // payload carries why (`workflows.repos[repo].error`,
+    // hivecommons/hive#28667). The rows still fall back to hive-default's
+    // strip (what the engine does too), but the row group says the
+    // workflow is stopped instead of drawing hive-default silently.
+    function stageTrackerWorkflowStoppedOf(ctx, repo) {
+      const w = ctx && ctx.workflows;
+      if (!w || !w.repos) return null;
+      const wf = w.repos[String(repo || '')];
+      return wf && wf.error ? wf : null;
+    }
+
+    // Pure: the stopped notice a bound repository's row group wears — the
+    // workflow's key inline, the server's reason on hover, and what the
+    // rows do meanwhile. '' for a repository whose workflow resolves.
+    function stageTrackerWorkflowStoppedHtml(w) {
+      if (!w) return '';
+      const key = `${w.name}@${w.version}`;
+      return `<span class="ham-wf-badge ham-wf-stopped" title="${esc('The ' + key + ' workflow this repository is bound to is stopped: ' + w.error + '. Its rows follow hive-default until the model is saved again or the binding is changed.')}">workflow stopped: ${esc(key)}</span>`;
+    }
+
     // Index of the column holding stage number `stage`; 0 for an unstaged
     // item (the first column is the model's entry), the terminal column for
     // a terminal stage, -1 when no column anchors the number (the model
@@ -41,10 +63,12 @@
     // Pure: the reply verbs the bound model declares for the item's
     // current state (RFC phase 4, `workflows.repos[repo].replies` keyed by
     // stage number), in the model's order; [] for an unbound repository, a
-    // PR row (the dashboard records model replies on issues only), or a
-    // state without replies.
+    // state without replies, or an issue drawn through its covering PR
+    // (whose gate settles on the row that leads it). Pull-request rows are
+    // offered the verbs too (hivecommons/hive#28667): the model's state is
+    // wherever the item sits, a PR at review included.
     function stageTrackerWorkflowReplies(item, workflows) {
-      if (!item || item.kind === 'pr' || item.via_pr) return [];
+      if (!item || item.via_pr) return [];
       const wf = stageTrackerWorkflowOf({ workflows }, item.repo);
       if (!wf || !wf.replies) return [];
       const list = wf.replies[String(Number(item.stage) || 0)];
@@ -136,7 +160,10 @@
     // Pure: an ungrouped page's rows partitioned, stably and in first-seen
     // order, by the model each row's repository follows: [{ wf, key, rows }].
     // One run when every row follows the same model (or none does), so a
-    // hive-default page is left exactly as sorted.
+    // hive-default page is left exactly as sorted. A repository whose
+    // workflow is stopped gets its own run (key 'stopped:<name>@<version>',
+    // stopped = the error block) so its rows are not drawn under
+    // hive-default's header in silence (hivecommons/hive#28667).
     // Starred rows (lead, a Set) are partitioned by themselves, ahead of the
     // rest, so a model's section never puts an unstarred row above one.
     function stageTrackerWorkflowRuns(rows, ctx, lead) {
@@ -151,8 +178,9 @@
       const by = {};
       for (const it of rows || []) {
         const wf = stageTrackerWorkflowOf(ctx, it.repo);
-        const key = stageTrackerWorkflowKey(wf);
-        if (!by[key]) { by[key] = { wf, key, rows: [] }; runs.push(by[key]); }
+        const stopped = !wf && typeof stageTrackerWorkflowStoppedOf === 'function' ? stageTrackerWorkflowStoppedOf(ctx, it.repo) : null;
+        const key = stopped ? 'stopped:' + stageTrackerWorkflowKey(stopped) : stageTrackerWorkflowKey(wf);
+        if (!by[key]) { by[key] = { wf, key, rows: [], stopped: stopped || undefined }; runs.push(by[key]); }
         by[key].rows.push(it);
       }
       return runs;
@@ -164,19 +192,24 @@
 
     // Pure: the page's keyed rows with a column header spliced in before
     // each run after the first (the first run sits under the sticky
-    // header). A run whose lead row the train/preparation wrappers did not
+    // header). A stopped run's header leads with the stopped notice, then
+    // hive-default's column names — the strips its rows wear — and the
+    // first run gets one too when it is stopped, so a stopped workflow is
+    // never silent just because it sorted first (hivecommons/hive#28667).
+    // A run whose lead row the train/preparation wrappers did not
     // keep by key gets no header rather than a misplaced one.
     function stageTrackerWorkflowRunHeaderRows(rows, runs, stages) {
       const out = (rows || []).slice();
       const headed = new Set();
-      (runs || []).slice(1).forEach(run => {
+      (runs || []).forEach((run, i) => {
+        if (i === 0 && !run.stopped) return;
         const lead = run.rows[0] ? stageTrackerItemKey(run.rows[0]) : null;
         const at = out.findIndex(r => r.key === lead);
         // A model with starred and other rows can head two runs.
         let key = STAGE_TRACKER_WORKFLOW_HEADER_KEY_PREFIX + (run.key || 'hive-default');
         if (headed.has(key)) key += ':rest';
         headed.add(key);
-        if (at >= 0) out.splice(at, 0, { key, html: stageTrackerColumnsHeaderHtml(run.wf, stages) });
+        if (at >= 0) out.splice(at, 0, { key, html: (run.stopped && typeof stageTrackerWorkflowStoppedHtml === 'function' ? stageTrackerWorkflowStoppedHtml(run.stopped) : '') + stageTrackerColumnsHeaderHtml(run.wf, stages) });
       });
       return out;
     }

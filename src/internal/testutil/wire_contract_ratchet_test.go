@@ -18,7 +18,8 @@ import (
 // The wire-contract ratchet (hivecommons/hive#28450).
 //
 // A wire contract is a literal two packages must agree on — an X-Hive-* HTTP
-// header name or a /data/... file path — where one side writes it and the
+// header name, a /data/... file path, or a runtime path under /tmp/.hive-*
+// or /var/run/hive* (hivecommons/hive#28606) — where one side writes it and the
 // other reads it back. When each side re-declares the literal privately,
 // every test on each side exercises only its own copy, so a rename on one
 // side is CI-green and the miss surfaces at runtime as silent data loss or a
@@ -27,7 +28,7 @@ import (
 // boundary ratchets govern Go imports, not literals; this test governs the
 // literals.
 //
-// The rule: the same X-Hive-* or /data/... string literal may not appear in
+// The rule: the same wire-contract string literal may not appear in
 // non-test Go sources in more than one package, unless either
 //
 //   - every occurrence carries a "mirrors <pkg>" comment convention (the
@@ -42,7 +43,11 @@ import (
 // hand-copied contract fails here and must be shared, mirrored, or justified
 // in review by adding it to the list. Stale entries — a literal that is no
 // longer multi-package — fail too, so the baseline cannot outlive the
-// hand-copies it names.
+// hand-copies it names. The one exception is the v7 line, which has no
+// src/crux: Crux is the external github.com/hivecommons/crux module there, so
+// an entry whose other copy is in Crux looks stale. The list is maintained on
+// v6, which has both sides, and v7 takes it unchanged through the forward
+// merge, so v7 only logs those entries.
 //
 // Test files are out of scope: they pin behaviour, not package coupling,
 // and several suites deliberately fake the far side. The scan covers both
@@ -63,7 +68,25 @@ var (
 	// persistent /data volume, including extension-less files (hive-id,
 	// copilot-user-token) and dot-directories (.hive).
 	wireContractPathRE = regexp.MustCompile(`^/data(/[A-Za-z0-9._-]+)+$`)
+	// wireContractTmpRE matches the per-agent enforcement files and globs
+	// under /tmp/.hive-* (the mode/caps files crux/agent writes and
+	// crux/proxy reads, hivecommons/hive#28606), including bare prefixes
+	// such as "/tmp/.hive-mode-" and globs such as "/tmp/.hive-caps-*".
+	wireContractTmpRE = regexp.MustCompile(`^/tmp/\.hive-[A-Za-z0-9._*-]*(/[A-Za-z0-9._*-]+)*$`)
+	// wireContractRunRE matches the container's runtime volumes:
+	// /var/run/hive (uid map, ttyd socket) and /var/run/hive-<name>
+	// (hive-metrics request spools, token caches, work files; hive-quorum).
+	wireContractRunRE = regexp.MustCompile(`^/var/run/hive(-[A-Za-z0-9._-]+)?(/[A-Za-z0-9._-]+)*$`)
 )
+
+// wireContractLiteral reports whether value is in one of the literal
+// classes the ratchet governs.
+func wireContractLiteral(value string) bool {
+	return wireContractHeaderRE.MatchString(value) ||
+		wireContractPathRE.MatchString(value) ||
+		wireContractTmpRE.MatchString(value) ||
+		wireContractRunRE.MatchString(value)
+}
 
 // wireContractOccurrence is one string-literal appearance of a contract.
 type wireContractOccurrence struct {
@@ -126,7 +149,7 @@ func scanWireContracts(t *testing.T, root string, allowlist map[string]bool) wir
 			if err != nil {
 				return true
 			}
-			if !wireContractHeaderRE.MatchString(value) && !wireContractPathRE.MatchString(value) {
+			if !wireContractLiteral(value) {
 				return true
 			}
 			line := fset.Position(lit.Pos()).Line
@@ -217,8 +240,8 @@ func readWireContractAllowlist(t *testing.T, path string) map[string]bool {
 		if line == "" {
 			continue
 		}
-		if !wireContractHeaderRE.MatchString(line) && !wireContractPathRE.MatchString(line) {
-			t.Fatalf("%s:%d: allowlist entry %q must be an X-Hive-* header or a /data/... path literal", path, i+1, line)
+		if !wireContractLiteral(line) {
+			t.Fatalf("%s:%d: allowlist entry %q must be an X-Hive-* header or a /data/..., /tmp/.hive-* or /var/run/hive* path literal", path, i+1, line)
 		}
 		if allowlist[line] {
 			t.Fatalf("%s:%d: duplicate allowlist entry %q", path, i+1, line)
@@ -247,7 +270,9 @@ func TestWireContractRatchet(t *testing.T) {
 			"  \"mirrors <pkg>\" comment on every occurrence, or justify the hand-copy in\n" +
 			"  internal/testutil/wire_contract_allowlist.txt.\n")
 	}
-	if len(scan.staleAllowlist) > 0 {
+	if _, err := os.Stat(filepath.Join(wireContractRoot, "crux")); os.IsNotExist(err) {
+		t.Logf("no src/crux on this line; allowlist entries not checked for staleness: %v", scan.staleAllowlist)
+	} else if len(scan.staleAllowlist) > 0 {
 		fmt.Fprintf(&b, "internal/testutil/wire_contract_allowlist.txt contains entries that are no longer\n"+
 			"multi-package; remove them so the ratchet tightens:\n")
 		for _, literal := range scan.staleAllowlist {
@@ -313,6 +338,39 @@ func TestWireContractScanDetectsHandCopiedPath(t *testing.T) {
 	scan := scanWireContracts(t, root, map[string]bool{})
 	if _, ok := scan.violations["/data/test-contract.json"]; !ok {
 		t.Fatal("hand-copied /data/test-contract.json must be a violation")
+	}
+}
+
+// TestWireContractScanDetectsHandCopiedRuntimePaths: /tmp/.hive-* and
+// /var/run/hive* literals are scanned with the same rule
+// (hivecommons/hive#28606) — the mode-file prefix crux/proxy once
+// hand-copied from crux/agent is the case this class exists for.
+func TestWireContractScanDetectsHandCopiedRuntimePaths(t *testing.T) {
+	for _, literal := range []string{
+		"/tmp/.hive-mode-",
+		"/tmp/.hive-caps-*",
+		"/var/run/hive/uid-map.json",
+		"/var/run/hive-metrics",
+		"/var/run/hive-metrics/agent-tokens",
+	} {
+		t.Run(literal, func(t *testing.T) {
+			root := t.TempDir()
+			writeWireContractFixture(t, root, literal, false, false)
+			scan := scanWireContracts(t, root, map[string]bool{})
+			if _, ok := scan.violations[literal]; !ok {
+				t.Fatalf("hand-copied %s must be a violation", literal)
+			}
+		})
+	}
+}
+
+// TestWireContractLiteralClasses: the runtime path classes do not swallow
+// neighbouring paths that are no hive contract.
+func TestWireContractLiteralClasses(t *testing.T) {
+	for _, value := range []string{"/tmp", "/tmp/hive-mode-x", "/tmp/.hivemind", "/var/run", "/var/run/hivemind", "/var/run/docker.sock", "/var/run/hive-"} {
+		if wireContractLiteral(value) {
+			t.Errorf("wireContractLiteral(%q) = true, want false", value)
+		}
 	}
 }
 

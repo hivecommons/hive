@@ -134,6 +134,10 @@ A subscriber to the contribute live-activity stream (`/api/contribute/events`) f
 
 Contribute live-activity streams are ending on write errors (`hive_sse_streams_ended_total{reason="write_error"}` is increasing): the connection broke mid-stream. The browser's EventSource reconnects on its own, so isolated errors are routine; a hive whose streams keep failing never shows current data for long. See the component README's `HiveSSEStreamWriteErrors` section for the full runbook.
 
+#### HiveNotificationDeliveryFailures
+
+Chat or notification messages were dropped for a reason other than an auth rejection (`hive_notification_delivery_total{outcome=~"dropped|queue_full"}` is increasing — `HiveNotificationAuthRejected` covers auth): a message exhausted its send retries or was refused by the transport (`dropped`), or the send queue was full at enqueue (`queue_full`), so chat users and operators are not receiving messages. Check the hive logs and the `notification_delivery` check on `/api/health/deep`, which names the failing backend (see [notifications.md](notifications.md#delivery-health)). See the component README's `HiveNotificationDeliveryFailures` section for the full runbook.
+
 #### HiveBackupJobFailed
 
 A `hive-hub-backup` Job (the disaster-recovery backup CronJob in `hive-hub`) exited non-zero within the last hour — the backup binary fails the Job on purpose so this alert can fire. Check the Job's pod logs (image pull, spoke exec and OCI upload are the usual causes) and confirm the next scheduled run succeeds. Read from kube-state-metrics, not Hive's own `/metrics`.

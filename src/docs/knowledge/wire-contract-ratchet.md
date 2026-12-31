@@ -1,18 +1,20 @@
 ---
-title: X-Hive-* and /data/... literals are pinned by a wire-contract ratchet — share a constant or carry a mirrors comment
+title: X-Hive-*, /data/..., /tmp/.hive-* and /var/run/hive* literals are pinned by a wire-contract ratchet — share a constant or carry a mirrors comment
 type: gotcha
 layer: project
 state: approved
 tags: [repo:hivecommons/hive, ci, testing, architecture]
-source: hivecommons/hive#28450 (architect finding, pinned by hivecommons/hive#28474)
+source: hivecommons/hive#28450 (architect finding, pinned by hivecommons/hive#28474; runtime path classes added by hivecommons/hive#28606)
 scope:
   paths: [src/**/*.go]
   labels: []
   lanes: []
 ---
 
-Before declaring a string literal that is an `X-Hive-*` HTTP header name or a
-`/data/...` file path in a non-test Go file, know that the wire-contract
+Before declaring a string literal that is an `X-Hive-*` HTTP header name, a
+`/data/...` file path, or a runtime path under `/tmp/.hive-*` (the per-agent
+mode/caps enforcement files) or `/var/run/hive*` (the uid map, request
+spools, token caches and work files) in a non-test Go file, know that the wire-contract
 ratchet in `src/internal/testutil` (`wire_contract_ratchet_test.go`) fails CI
 when the same literal appears in more than one package without either a
 shared constant or a "mirrors" comment. Two packages agreeing on a
@@ -37,3 +39,8 @@ to a shared constant removes it from the list in the same PR, and a stale
 entry — a literal that is no longer multi-package — fails the gate too.
 Adding a new entry to land a fresh hand-copy must be justified in review;
 never extend the baseline just to make the gate pass.
+
+Shell scripts are outside the Go scan, but the same convention applies to
+them: `bin/gh-wrapper.sh` and `bin/git-credential-hive.sh` hardcode
+`/tmp/.hive-mode-<agent>` and carry a "mirrors crux/agent ModeFilePath"
+comment beside it, so a rename of `agent.ModeFilePath` must change them too.

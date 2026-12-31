@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -113,10 +114,10 @@ type AgentCapability struct {
 	// (hivecommons/hive#14685): it finishes what it has but is handed no
 	// new review, exactly as if it were paused.
 	Draining bool
-	// Adjudicates marks an agent that works the adjudication lane
-	// (config.AgentAdjudicates). With no review.reviewer_agents list it is
-	// not a reviewer even though its role is reviewer: the packs give it that
-	// role only to route its kick to reviewer-lane.md (hivecommons/hive#28781).
+	// Adjudicates marks the adjudicator (config.AgentAdjudicates). It
+	// carries the reviewer role to reach its own lane, so without a
+	// review.reviewer_agents list that role does not make it a reviewer
+	// (hivecommons/hive#28781).
 	Adjudicates bool
 }
 
@@ -2612,6 +2613,15 @@ func (p *DispatchPlan) addHuman(pr PullRequest, reason string, now time.Time) {
 // PlacedByVerdict reports whether h is the hold the dispatcher parks for agg's
 // own reject or requires_human verdict, as opposed to a fix-cap or no-fixer hold.
 func (h HumanReviewHold) PlacedByVerdict(agg Aggregate) bool {
+	if h.Reason == humanReason(agg) {
+		return true
+	}
+	if !agg.PersonQuestionWaits {
+		return false
+	}
+	// The hold was placed when the verdict still read requires_human.
+	agg.Reasons = slices.DeleteFunc(slices.Clone(agg.Reasons), func(r string) bool { return r == ChangesFirstReason })
+	agg.Verdict = VerdictRequiresHuman
 	return h.Reason == humanReason(agg)
 }
 
@@ -3037,8 +3047,7 @@ func reviewCapableAgents(opts DispatchOptions) []AgentCapability {
 // ReviewCapable reports whether one agent is a reviewer under the same rule
 // the dispatcher uses to hand out review kicks: when review.reviewer_agents
 // names lanes, membership in that set decides; otherwise the agent's role is
-// reviewer, or (legacy) its name, aliases or keywords carry the review token,
-// and it does not work the adjudication lane (config.AgentAdjudicates).
+// reviewer, or (legacy) its name, aliases or keywords carry the review token.
 // The relay uses it to
 // decide whose dispatch-less verdicts may be recorded. A replica is review-
 // capable when its base agent is a listed reviewer.
@@ -3049,7 +3058,15 @@ func ReviewCapable(a AgentCapability, reviewerAgents map[string]bool) bool {
 		return reviewerAgents[a.Name] || reviewerAgents[baseOf(a)] ||
 			(a.ReviewHeadOf != "" && reviewerAgents[a.ReviewHeadOf])
 	}
-	return hasReviewCapability(a)
+	return !a.Adjudicates && hasReviewCapability(a)
+}
+
+// ReviewsOrAdjudicates is ReviewCapable with the adjudicator counted in: the
+// agents whose review comment the relay takes as a reviewer's, and which open
+// pull requests never hold back. The adjudicator posts its verdict that way.
+func ReviewsOrAdjudicates(a AgentCapability, reviewerAgents map[string]bool) bool {
+	a.Adjudicates = false
+	return ReviewCapable(a, reviewerAgents)
 }
 
 // ReviewerAgentSet builds the membership set ReviewCapable consults from the
@@ -3065,13 +3082,6 @@ func ReviewerAgentSet(names []string) map[string]bool {
 }
 
 func hasReviewCapability(a AgentCapability) bool {
-	// An adjudicator carries the reviewer role only so its kick routes to the
-	// reviewer lane; review swarm kicks would take the turns it needs for
-	// adjudication (hivecommons/hive#28781). review.reviewer_agents naming it
-	// still makes it a reviewer (ReviewCapable checks the list first).
-	if a.Adjudicates {
-		return false
-	}
 	// The role is decisive. A configured role that is not the agent's own
 	// name is the only thing consulted: a review role is a reviewer, any
 	// other role is not, and a name, alias or keyword cannot change that.

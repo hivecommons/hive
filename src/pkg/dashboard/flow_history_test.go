@@ -45,7 +45,7 @@ func TestFlowHistoryProducedSurvivesRestart(t *testing.T) {
 	if n := h.RecordOpened(issues, now); n != 0 {
 		t.Fatalf("the same issues counted again: %d", n)
 	}
-	if !h.SampleMoving(7, now) || h.SampleMoving(9, now.Add(flowMovingSampleInterval-time.Second)) {
+	if !h.Sample(flowMovingSample{Moving: 7}, now) || h.Sample(flowMovingSample{Moving: 9}, now.Add(flowMovingSampleInterval-time.Second)) {
 		t.Fatal("Moving must be sampled once per interval")
 	}
 	count, series := newFlowHistory(path).Produced(now, time.Hour)
@@ -128,7 +128,7 @@ func TestStageTrackerFlowAttention(t *testing.T) {
 			s.merged.Record(mergedEntry("acme/console", i+1, now.Add(-time.Minute)), now)
 		}
 		for i, n := range moving {
-			s.flowHistory().SampleMoving(n, now.Add(-time.Duration(len(moving)-i)*flowMovingSampleInterval))
+			s.flowHistory().Sample(flowMovingSample{Moving: n}, now.Add(-time.Duration(len(moving)-i)*flowMovingSampleInterval))
 		}
 		resp := &StageTrackerResponse{Health: &askpolicy.Health{Moving: health}, Merged: StageTrackerMergedSummary{VelocitySeries: merged}}
 		return s.stageTrackerFlow(resp, minimalPayload(), now).Attention

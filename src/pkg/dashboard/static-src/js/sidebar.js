@@ -585,7 +585,7 @@
     }
 
     async function ocAddSidebarGroup() {
-      const name = await hivePrompt({title: 'Group name', label: 'Group name:'});
+      const name = await hivePrompt({title: 'New group', label: 'Name for the group in the left menu', confirmLabel: 'Add group'});
       if (!name || !name.trim()) return;
       const groups = _sidebarReadLayout() || [];
       groups.push({ name: name.trim(), agents: [] });
@@ -606,7 +606,7 @@
     }
 
     async function ocRenameSidebarGroup(oldName) {
-      const newName = await hivePrompt({title: 'Rename group', label: 'Rename group:', defaultValue: oldName});
+      const newName = await hivePrompt({title: 'Rename group', label: 'New name', defaultValue: oldName, confirmLabel: 'Rename'});
       if (!newName || !newName.trim() || newName.trim() === oldName) return;
       const groups = _sidebarReadLayout() || [];
       const group = groups.find(g => g.name === oldName);
@@ -1923,7 +1923,9 @@
               ' title="' + esc(tip) + '">' +
               '<span class="oc-clanker-arrow" aria-hidden="true">▼</span>' +
               face +
+              '<span class="oc-nav-headline">' +
               '<span class="oc-nav-text">' + esc(role) + ' <span class="oc-clanker-owner">@' + esc(login) + '</span></span>' +
+              (typeof agentScaleHostHTML === 'function' ? agentScaleHostHTML(first) : '') + '</span>' +
               (n > 1 ? '<span class="oc-clanker-count">×' + esc(String(n)) + '</span>' : '') +
               (isTask ? '' : _clankerGroupStateHTML(group, clankerRosterNowMs(_clankerRoster, Date.now()))) +
               drainPauseMarkerHTML(drainHeld) +
@@ -2006,6 +2008,7 @@
         nodes.push(agentTreeSectionNode(section, body, agentTreeSectionTip(section, pool), false));
       });
       const applied = agentTreeApply(tree, nodes);
+      if (typeof agentScaleRender === 'function') agentScaleRender(tree, clankerAgents.concat(taskAgents));
       // Queue-effect chips (Producers / Drainers / Checkers / Paused) filter
       // the rows in place; hidden rows keep their DOM for drag ordering.
       agentQueueEffectRenderChips(agents, clankerAgents);

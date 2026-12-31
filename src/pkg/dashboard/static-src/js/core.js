@@ -53,10 +53,11 @@
           // Self-hosted hive with a token configured but none stored locally:
           // ask the operator to paste it once. It persists in localStorage.
           const prompt = hivePrompt({
-            title: 'Dashboard token required',
+            title: 'Enter the dashboard token',
+            confirmLabel: 'Continue',
             label: _authRejected
-              ? 'The stored dashboard token was rejected — it is probably stale (rotated since this browser saved it). Paste the current HIVE_DASHBOARD_TOKEN:'
-              : 'This hive requires its dashboard token to make changes. Paste HIVE_DASHBOARD_TOKEN:'
+              ? 'The token saved in this browser no longer works. Somebody has probably changed it. Paste the current one (HIVE_DASHBOARD_TOKEN):'
+              : 'You need this hive\'s token (a kind of password) to make changes. The person who installed it has it. Paste it here (HIVE_DASHBOARD_TOKEN):'
           });
           _setAuthPromptOpen(true);
           const entered = await prompt.finally(() => _setAuthPromptOpen(false));

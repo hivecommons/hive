@@ -277,7 +277,7 @@ review:
   require_approval: true
   fan_out: true
   max_parallel_reviews: 5
-  reviewer_agents: [reviewer-a, reviewer-b] # optional; otherwise agents with review role/keywords are selected
+  reviewer_agents: [reviewer-a, reviewer-b] # optional; otherwise agents with review role/keywords are selected, never the adjudicator
   # perspectives_source: {owner: my-org, repo: my-repo, path: .hive/review-perspectives.yaml}  # optional; live-link the perspective set, see "Live-linked perspectives"
   fixer_agent: scanner                      # optional; defaults to the PR lane, then scanner
   fixer_fallback_agents: []                  # opt-in ordered fallback lanes, e.g. [fixer, scanner-2]
@@ -516,14 +516,22 @@ tests-removed lane rule and a reporter-trust hold are the lane-side
 equivalents and park the PR the same way. The finding is recorded as
 `decision_finding` and the 085 comment and tracker popover print it as
 `the review found: …` next to the reviewer's question, so the operator is
-told WHAT was found. Another perspective's `changes_requested` on the same
-head does not fold that exit into the fix cycle: the aggregate stays
-`requires_human` with the finding, and the change requests wait in the
-review for the person who decides
-([projectbluefin/utah-packages#890](https://github.com/projectbluefin/utah-packages/pull/890)
-went to its author at `stage/072-returned-to-contributor` for a PR-body
-edit while the security review's App-credential question waited on a
-maintainer).
+told WHAT was found.
+
+**Requested changes come first.** When another perspective asked for changes on
+the same head, whoever wrote the PR, the aggregate is `changes_requested`: the
+head goes to its author or the hive's fixer and nobody is asked to decide about
+a commit that is about to be replaced
+([#28794](https://github.com/hivecommons/hive/issues/28794)). The question is
+not lost. The finding stays recorded, `person_question_waits` keeps the
+self-merge hold the question placed until a later review approves, and the new
+head is reviewed by the perspective that asked, so it asks again if the
+question still stands. Four cases keep `requires_human` or `reject`: a head
+whose fix cycle is spent (the hive has no fix left to ask for), a head a
+perspective rejected, a question the operator escalated
+(`SelfAuthoredDecisionPolicy=escalate`), and a question the reviewer marked
+high risk. The last two are a person's by an explicit ruling, ahead of any
+change a sibling perspective wants.
 
 The rule makes a question advisory, not another perspective's `reject`. A
 contributor PR where one perspective rejects and another asks a
@@ -602,14 +610,9 @@ An agent is considered review-capable if it is enabled, not paused, and not on-d
    never needs each replica spelled out). When this list is non-empty, only agents on it
    and their replicas qualify; the keyword scan below is skipped entirely.
 2. **Keyword scan** — the string `review` (case-insensitive) appears in any of:
-   the agent's name, `role`, `aliases`, `lane_keywords`, or `detect_keywords`.
-   An agent that works the adjudication lane never qualifies by scan: the shipped
-   `adjudicator`, or any agent whose `role` is `reviewer` and whose queue effect is
-   `resolves`, is an adjudicator, not a reviewer — its reviewer role only routes its
-   kick to the adjudication lane, so counting it as a reviewer would let review swarm
-   kicks crowd out the turns it needs for adjudication
-   ([#28781](https://github.com/hivecommons/hive/issues/28781)). Naming it in
-   `review.reviewer_agents` still makes it a reviewer.
+   the agent's name, `role`, `aliases`, `lane_keywords`, or `detect_keywords`. The
+   adjudicator is left out: it carries `role: reviewer` only to reach its own lane
+   ([#28781](https://github.com/hivecommons/hive/issues/28781)). List it to make it review too.
 
 The dashboard security section (the `security` block of `GET /api/config/governor`) exposes a `reviewCapableAgents`
 count, and `GET /api/config/review` carries a `reviewer_candidates` list (name, backend,
@@ -628,14 +631,6 @@ agents:
     role: reviewer        # contains "review" → qualifies automatically
 ```
 
-A `role: reviewer` agent stays a reviewer only while its queue effect is not
-`resolves`: the `reviewer` role's default queue effect is `gates` (the review
-swarm), and a `resolves` queue effect — set explicitly, or inherited from a
-drain-lane name such as `ci-maintainer` — makes it the adjudicator instead,
-excluded from the scan above
-([#28781](https://github.com/hivecommons/hive/issues/28781)). Such an agent
-reviews only when named in `review.reviewer_agents`.
-
 Or use the explicit list to name any agent regardless of its keywords:
 
 ```yaml
@@ -647,8 +642,7 @@ review:
 
 Source: `ReviewCapable` in `src/pkg/review/dispatch.go`, which the dashboard
 (`dashboardAgentReviewCapable` in `src/pkg/dashboard/status_builder.go`), the relay and
-the merge-eligibility gate all call; the adjudication-lane exclusion is
-`AgentAdjudicates` in `src/pkg/config/adjudicator_lane.go`.
+the merge-eligibility gate all call.
 
 ## Review heads: several models per perspective
 
@@ -668,7 +662,7 @@ review:
   reviewer_agents: [code-reviewer]   # naming the base admits its heads
 ```
 
-With split perspectives, every perspective is dispatched once per head, to a replica of that head with no review kick in flight (see *One kick in flight per agent* below); the base and its plain `replicas` are not dispatched (they are reserved for the decision step). Because head dispatch asks every perspective of every head, a reviewer lane *without* `review_heads` alongside one with them would have nothing left to review, so config load rejects that mix under `combined_perspectives: false` (under `combined_perspectives: true` it still loads, and the hive logs a `review heads config` warning at boot that the plain lanes receive no combined perspectives while the heads cover them): every admitted reviewer (the `reviewer_agents` list, or every agent the role-and-token rule admits when the list is empty — the adjudication lane is not admitted, [#28781](https://github.com/hivecommons/hive/issues/28781)) must declare `review_heads`, or be left out. Only heads of admitted bases are expected by the aggregate. Each kick costs one `max_parallel_reviews` slot, and `max_perspectives_per_pr` still bounds how many perspectives a PR head receives. A head reviews **blind** (it is told not to read other reviews of this head) and **records only**: it delivers its verdict with `hive-review --record-verdict` and posts nothing on the PR. The relay stamps each verdict with the head from the dispatch record it bound to (an advisory verdict with no dispatch row carries none) and keeps one report per perspective per head; `review_model` is stamped per head, so each head's report names the model that head ran.
+With split perspectives, every perspective is dispatched once per head, to a replica of that head with no review kick in flight (see *One kick in flight per agent* below); the base and its plain `replicas` are not dispatched (they are reserved for the decision step). Because head dispatch asks every perspective of every head, a reviewer lane *without* `review_heads` alongside one with them would have nothing left to review, so config load rejects that mix under `combined_perspectives: false` (under `combined_perspectives: true` it still loads, and the hive logs a `review heads config` warning at boot that the plain lanes receive no combined perspectives while the heads cover them): every admitted reviewer (the `reviewer_agents` list, or every agent carrying the `review` token when the list is empty) must declare `review_heads`, or be left out. Only heads of admitted bases are expected by the aggregate. Each kick costs one `max_parallel_reviews` slot, and `max_perspectives_per_pr` still bounds how many perspectives a PR head receives. A head reviews **blind** (it is told not to read other reviews of this head) and **records only**: it delivers its verdict with `hive-review --record-verdict` and posts nothing on the PR. The relay stamps each verdict with the head from the dispatch record it bound to (an advisory verdict with no dispatch row carries none) and keeps one report per perspective per head; `review_model` is stamped per head, so each head's report names the model that head ran.
 
 Heads have no `review_models` pool of their own (the head is the model).
 
@@ -743,7 +737,7 @@ review:
       mem_per_reviewer_mb: 2048
 ```
 
-**Which agent scales.** The backlog the lane is sized against is the review swarm's, so the lane must be an agent the swarm dispatches reviews to: a declared base agent that is enabled, kick-driven, not on-demand, and admitted by [`review.reviewer_agents`](#reviewer-selection) (or, when that list is empty, by the `review` keyword scan). A replica of any other agent could not take one of the waiting PRs. The role alone does not decide it: the L5/L6 packs ship two agents with `role: reviewer`, the swarm's `reviewer` and the escalated-PR `adjudicator`, and with `reviewer_agents: [reviewer]` only the first receives reviews. With `agent` unset the hive picks, in order:
+**Which agent scales.** The backlog the lane is sized against is the review swarm's, so the lane must be an agent the swarm dispatches reviews to: a declared base agent that is enabled, kick-driven, not on-demand, and admitted by [`review.reviewer_agents`](#reviewer-selection) (or, when that list is empty, by the `review` keyword scan). A replica of any other agent could not take one of the waiting PRs. The role alone does not decide it: the L5/L6 packs ship two agents with `role: reviewer`, the swarm's `reviewer` and the escalated-PR `adjudicator`, and the adjudicator receives reviews only when `reviewer_agents` names it. With `agent` unset the hive picks, in order:
 
 1. the first entry of `review.reviewer_agents` that qualifies;
 2. with no reviewer list, the first agent in name order that the keyword scan admits.

@@ -14,11 +14,10 @@ import (
 // only grows. When governor.max_open_hive_prs is set and the number of open
 // hive-authored PRs has reached it, the cadence (governor) kicks of the
 // filing agents are withheld, so targets converge on the review lane's merge
-// rate. Reviewer-lane and adjudication-lane agents are exempt because they
-// drain the queue (an adjudication ruling unparks the PRs holding the count
-// up), and review-swarm, fix and workflow hand-off kicks are never gated:
-// they are planned from existing PRs and are not new filing. Withheld kicks
-// stay due and go out once merges bring the count back under the limit.
+// rate. Reviewer-lane agents are exempt because they drain the queue, and
+// review-swarm, fix and workflow hand-off kicks are never gated: they are
+// planned from existing PRs and are not new filing. Withheld kicks stay due
+// and go out once merges bring the count back under the limit.
 
 // countOpenHivePRs counts the open, non-draft PRs hive agents authored,
 // whether under the App's login or a person's credentials (attribution
@@ -53,24 +52,18 @@ func gateKickMessagesForOpenPRBackpressure(messages []scheduler.KickMessage, ope
 	return kept, withheld
 }
 
-// openPRBackpressureExempt reports the reviewer-lane and adjudication-lane
-// agents under cfg. The adjudication lane is exempt beside the reviewers
-// because it drains the queue too: its rulings unpark the PRs that hold the
-// open count at the limit, so withholding its kicks would starve exactly the
-// queue the gate protects (hivecommons/hive#28781).
+// openPRBackpressureExempt reports the reviewer-lane agents under cfg.
 func openPRBackpressureExempt(cfg *config.Config) func(agent string) bool {
 	set := review.ReviewerAgentSet(cfg.Review.ReviewerAgents)
 	return func(agent string) bool {
-		capability := reviewAgentCapability(cfg, agent)
-		return review.ReviewCapable(capability, set) || capability.Adjudicates
+		return review.ReviewsOrAdjudicates(reviewAgentCapability(cfg, agent), set)
 	}
 }
 
 // gateKickMessagesForCIPressure withholds new-PR kicks for repos whose CI is
 // saturated in enforce mode (hivecommons/hive#22651): each kick for such a
 // repo goes through gateKickMessagesForOpenPRBackpressure as if the open-PR
-// limit were reached, so the same reviewer- and adjudication-lane exemption
-// applies. A kick
+// limit were reached, so the same reviewer-lane exemption applies. A kick
 // with no repo is gated while any enforced repo is saturated. Withheld kicks
 // stay due and go out once the level drops.
 func gateKickMessagesForCIPressure(messages []scheduler.KickMessage, saturated func(repo string) bool, exempt func(agent string) bool) (kept []scheduler.KickMessage, withheld []string) {

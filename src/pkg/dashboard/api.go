@@ -835,7 +835,19 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Token-metering source settings, tokens.source (api_config_tokens_source.go).
 	s.registerTokensSourceRoutes()
 	s.mux.HandleFunc("GET /api/repos/{owner}/{repo}/items/{number}/provenance", s.handleRepoItemProvenance)
+	// Prepares a feedback report and stores nothing. Kept at the end so the
+	// api.go line numbers cited in src/docs/api-reference do not shift.
+	s.mux.HandleFunc("POST /api/feedback/prepare", s.handleFeedbackPrepare)
 	s.registerWorkFlowRoutes()
+	// Flow worker health (hivecommons/hive#28746): one line for the Flow
+	// panel's Details — live workers by role from the roster, the CI queue
+	// from governor.ci_pressure, and the worker autoscaler's
+	// wanted/ready/eviction report. The GET is display-only; the POST under
+	// /api/contribute is the autoscaler's report, authenticated and gated
+	// per role like a worker presence heartbeat, plus the hive owner.
+	// Registered last so the api-reference citations stay put.
+	s.mux.HandleFunc("GET /api/flow-worker-health", s.handleFlowWorkerHealth)
+	s.mux.HandleFunc("POST /api/contribute/worker-fleet-report", s.workerRoute(s.handleWorkerFleetReport))
 }
 
 var (
@@ -1604,7 +1616,9 @@ const (
 // 0600: the agents whose gh calls it records cannot append to, truncate, or
 // read it (#6287). The wrappers drop per-call events into a spool the hive
 // ingests, attributing each to the uid that owns the event file.
-var tokenAccessLogPath = "/var/run/hive-metrics/token-access.jsonl"
+// A var (not const) so tests can stage a log; production is pkg/github's
+// constant, so the writer and this reader share one path (#28606).
+var tokenAccessLogPath = github.TokenAccessLogPath
 
 func (s *Server) handleTokenAccess(w http.ResponseWriter, r *http.Request) {
 	// SECURITY (#3936, CWE-284): the token-access log records every gh CLI

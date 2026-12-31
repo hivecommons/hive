@@ -176,9 +176,10 @@ Per-repo opt-in `auto_merge.queue_on_approve_and_unhold` (off by default) lets a
 
 **Permission boundary:** autonomous delivery lanes can open issues/PRs and
 eligible PRs can merge on green CI. Auto-merge is off below L6. Switching to
-L6 enables it for every active repository; owners can then toggle repositories
-individually. L6 does not remove other merge gates or grant every role merge
-authority.
+L6 enables it for every active repository except one held below L6 with
+`project.repo_policies[].acmm_level` (#28676); owners can then toggle
+repositories individually. L6 does not remove other merge gates or grant
+every role merge authority.
 
 #### Destination and author exceptions
 
@@ -273,7 +274,7 @@ gated. Defaults (override under `writeback.kinds.<kind>`):
 | `stage_label`, `needs_decision_comment` on foreign PRs | internal tracking | internal tracking | opt-in label | opt-in label |
 | `supersession_notice`, `person_takeover_notice`, `duplicate_fix_notice`, `reporter_trust_hold`, `human_merge_path_release`, `covered_by_pr_label`, `issue_close`, `parent_issue_edit`, `gate_comment` | — | — | opt-in label | opt-in label |
 | `supersession_close`, `contributor_adopt`, `ci_rerun`, `base_refresh`, `bot_rebase_request` | — | — | — | opt-in label |
-| `self_satisfy_approval` (`lgtm` + `approved` on a green, clean hive/trusted PR; on Forgejo, `dco` + the automerge label on a change request whose recorded verdict approves its head) | — | — | — | yes |
+| `self_satisfy_approval` (`lgtm` + `approved` on a green, clean PR by the hive, a trusted author or an author a merge lane has admitted for that head; on Forgejo, `dco` + the automerge label on a change request whose recorded verdict approves its head) | — | — | — | yes |
 | `verdict_label` | L3: opt-in label | opt-in label | opt-in label | opt-in label |
 | `claim_comment` | — | opt-in label | opt-in label | opt-in label |
 | `welcome_comment` | — | — | opt-in label | all items |
@@ -559,9 +560,15 @@ seam and teaches the live proxy to apply the repo override on matching
 repository requests so enforcement observes the decision without a restart.
 
 For the narrow L6-except-one-repo case, `project.repo_policies[].auto_merge:
-false` disables only auto-merge on that repository. Below L6, auto-merge is
-effectively off for every repo regardless of stored values. The hive-wide ACMM
-level still determines issue/PR creation authority, but merge authority is removed at
+false` disables only auto-merge on that repository. A repository held below
+the hive's level with `project.repo_policies[].acmm_level` (#28676) is the
+same decision stated as a level: every merge and hold gate — the
+`hive-merge` relay, the App self-authored sweep, the governor's merge lanes
+and the review hold — reads the level in force for the repository, so it
+does not merge by itself and its agent pull requests get the review hold,
+while issue/PR creation authority still follows the hive-wide level. Below
+the L6 level in force, auto-merge is effectively off for every repo
+regardless of stored values, and merge authority is removed at
 the `hive-merge` relay, App self-authored sweep, and proxy direct-merge seam.
 The dashboard toggle (`POST /api/repos/auto-merge`) is gated asymmetrically:
 switching auto-merge *off* needs the same tier as pausing the repo (verified

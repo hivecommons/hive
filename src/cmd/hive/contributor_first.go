@@ -3,8 +3,10 @@ package main
 import (
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/governor"
+	"github.com/hivecommons/hive/pkg/scheduler"
 )
 
 // contributorRoleCoverage is the eval cycle's feed for contributor-first lanes
@@ -29,4 +31,23 @@ func paceOffloadRoster(dashSrv *dashboard.Server, now time.Time) []governor.Pace
 		return nil
 	}
 	return dashSrv.PaceOffloadRoster(now)
+}
+
+// adjudicatorLaneWaiting is the eval cycle's feed for the in-pod
+// adjudicator's self-tuning cadence (#28822): how many rows await each
+// enabled agent that works the adjudication lane, read the same way a kick's
+// work list is built. Agents whose kick does not route to the lane (nil from
+// ReviewerLaneQueuedWork) and agents with nothing waiting are left out, so
+// an empty map means "nothing waits" and the cadence runs as configured.
+func adjudicatorLaneWaiting(cfg *config.Config, sched *scheduler.Scheduler) map[string]int {
+	if cfg == nil || sched == nil {
+		return nil
+	}
+	waiting := make(map[string]int)
+	for name := range cfg.EnabledAgents() {
+		if n := sched.ReviewerLaneQueuedWork(name); n != nil && *n > 0 {
+			waiting[name] = *n
+		}
+	}
+	return waiting
 }

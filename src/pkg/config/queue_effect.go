@@ -95,6 +95,41 @@ func (c *Config) AgentQueueEffect(name string) string {
 	return DefaultQueueEffect(ac.Role)
 }
 
+// adjudicatorAgent is the name the packs ship the adjudicator under, and
+// reviewerRole the role that routes an agent to its lane.
+const (
+	adjudicatorAgent = "adjudicator"
+	reviewerRole     = "reviewer"
+)
+
+// AgentAdjudicates reports whether the agent works the adjudication lane: the
+// shipped adjudicator or a replica of it, or an agent whose role is reviewer
+// and whose queue effect is `resolves`. The role is `reviewer` only because
+// that routes it to its contract; it is no reviewer of the review swarm
+// (hivecommons/hive#28781).
+//
+// It mirrors the dashboard's agentAdjudicates
+// (src/pkg/dashboard/clanker_adjudication_lane.go), which admits the same
+// agents to the Clanker adjudication lane (hivecommons/hive#26216); keep the
+// two in step.
+func AgentAdjudicates(name string, a AgentConfig) bool {
+	base := name
+	if a.ReplicaOf != "" {
+		base = a.ReplicaOf
+	}
+	if NormalizeRole(base) == adjudicatorAgent {
+		return true
+	}
+	if NormalizeRole(a.Role) != reviewerRole {
+		return false
+	}
+	effect := NormalizeQueueEffect(a.QueueEffect)
+	if effect == "" {
+		effect = DefaultQueueEffect(base)
+	}
+	return effect == QueueEffectResolves
+}
+
 // ModePolicyKeep is the mode-policy value that leaves a category's cadences
 // exactly as configured.
 const ModePolicyKeep = "keep"

@@ -35,7 +35,7 @@ func TestDecidePRCard090BlockedCIPendingAutoMergeOff22582(t *testing.T) {
 	pr := cardTest22582ServerPR()
 	verdict := cardTest22582PendingVerdict()
 	verdict.HandMerge = true
-	verdict.Reason = github.MergeReasonBlockedCIPending + "; auto-merge is off for this repo (its auto-merge setting, or the hive is below ACMM L6) — a person merges it"
+	verdict.Reason = github.MergeReasonBlockedCIPending + "; auto-merge is off for this repo (its auto-merge setting, or the repo's level in force is below ACMM L6) — a person merges it"
 
 	o, got := cardTest22405Card(t, pr, verdict)
 	if !o.YourTurn || o.ReasonCode != OwnershipReasonHandMerge {

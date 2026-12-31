@@ -69,18 +69,18 @@ const (
 )
 
 // A ready preflight, or one that fails to load, keeps the existing confirm
-// text unchanged and applies on OK.
+// text and applies when it is confirmed.
 func TestACMMApplyConfirmUnchangedWithoutUnmet(t *testing.T) {
 	for _, name := range []string{"ready", "preflightFails"} {
 		t.Run(name, func(t *testing.T) {
 			got := acmmPreflightScenario(t, name)
-			if got.Title != "Apply ACMM Level 5 (Semi-Autonomous)?" {
+			if got.Title != "Switch to level 5 (Semi-Autonomous)?" {
 				t.Errorf("title = %q", got.Title)
 			}
-			if !strings.HasPrefix(got.Body, "This will:\n• Create 4 agent(s)") {
+			if !strings.HasPrefix(got.Body, "What happens next:\n• Hive adds the 4 agents this level uses.") {
 				t.Errorf("body = %q, want the existing confirm text", got.Body)
 			}
-			if len(got.Items) != 0 || strings.Contains(got.Body, "Apply anyway") {
+			if len(got.Items) != 0 || strings.Contains(got.Body, "Switch anyway") {
 				t.Errorf("confirm must not carry preflight choices: %+v", got)
 			}
 			if want := []string{acmmPreflightGET, acmmApplyPOST}; !slices.Equal(got.methods(), want) {
@@ -97,7 +97,7 @@ func TestACMMApplyPreflightShowsTierNotes(t *testing.T) {
 			if !strings.Contains(got.Body, "scanner tier lacks workflows") {
 				t.Fatalf("missing tier note: %q", got.Body)
 			}
-			if scenario == "readyWithNotes" && strings.Contains(got.Body, "needs settings") {
+			if scenario == "readyWithNotes" && strings.Contains(got.Body, "needs some settings") {
 				t.Fatalf("informational note presented as unmet: %q", got.Body)
 			}
 			if want := []string{acmmPreflightGET, acmmApplyPOST}; !slices.Equal(got.methods(), want) {
@@ -123,10 +123,10 @@ func TestACMMApplyPreflightListsUnmetAndChoices(t *testing.T) {
 	if want := []string{"#settings/ioscan.classifier.backend", "#settings/governor.trajectory.endpoint"}; !slices.Equal(got.SetNow, want) {
 		t.Errorf("Set it now anchors = %v, want %v", got.SetNow, want)
 	}
-	if want := []string{"Cancel", "Apply with classifier fail-open", "Apply anyway"}; !slices.Equal(got.Buttons, want) {
+	if want := []string{"Cancel", "Switch and let text through", "Switch anyway"}; !slices.Equal(got.Buttons, want) {
 		t.Errorf("buttons = %v, want %v", got.Buttons, want)
 	}
-	for _, s := range []string{"Set it now", "kicks that carry untrusted text are withheld", "rule-cleaned", "Trajectory Review lane into a running lane", "governor.trajectory.on_divergence", "pause"} {
+	for _, s := range []string{"Set it now", "kicks that carry untrusted text are withheld", "Simple rules still clean that text first", "a second model starts checking that agents stay on task", "governor.trajectory.on_divergence", "pauses an agent"} {
 		if !strings.Contains(got.Body, s) {
 			t.Errorf("body missing %q: %q", s, got.Body)
 		}
@@ -144,7 +144,7 @@ func TestACMMApplyPreflightListsUnmetAndChoices(t *testing.T) {
 // unattended-merge warning that the plain confirm shows.
 func TestACMMApplyPreflightKeepsSummaryAndL6Warning(t *testing.T) {
 	got := acmmPreflightScenario(t, "level6Unmet")
-	for _, s := range []string{"This will:\n• Create 5 agent(s)", "Pause agents not in this level's pack", "Resume agents that are in this level's pack", "Level 6 merges unattended", "https://docs.hivecommons.dev/docs/hive/running-at-level-6"} {
+	for _, s := range []string{"What happens next:\n• Hive adds the 5 agents this level uses.", "Agents this level does not use are paused.", "Paused agents this level uses start again.", "Level 6 merges unattended", "https://docs.hivecommons.dev/docs/hive/running-at-level-6"} {
 		if !strings.Contains(got.Body, s) {
 			t.Errorf("body missing %q: %q", s, got.Body)
 		}
@@ -153,7 +153,7 @@ func TestACMMApplyPreflightKeepsSummaryAndL6Warning(t *testing.T) {
 		t.Errorf("calls = %v, want %v", got.methods(), want)
 	}
 	l5 := acmmPreflightScenario(t, "unmetApplyAnyway")
-	if !strings.Contains(l5.Body, "This will:\n• Create 4 agent(s)") || strings.Contains(l5.Body, "Level 6 merges unattended") {
+	if !strings.Contains(l5.Body, "What happens next:\n• Hive adds the 4 agents this level uses.") || strings.Contains(l5.Body, "Level 6 merges unattended") {
 		t.Errorf("L5 preflight body = %q, want the summary without the L6 warning", l5.Body)
 	}
 }
@@ -187,7 +187,7 @@ func TestACMMApplyPreflightCancel(t *testing.T) {
 // The fail-open choice is only offered when the classifier is unmet.
 func TestACMMApplyPreflightFailOpenOnlyForClassifier(t *testing.T) {
 	got := acmmPreflightScenario(t, "reviewerOnly")
-	if want := []string{"Cancel", "Apply anyway"}; !slices.Equal(got.Buttons, want) {
+	if want := []string{"Cancel", "Switch anyway"}; !slices.Equal(got.Buttons, want) {
 		t.Errorf("buttons = %v, want %v", got.Buttons, want)
 	}
 	if strings.Contains(got.Body, "fail-open") {

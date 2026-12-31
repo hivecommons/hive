@@ -1,1 +1,0 @@
-- The contributor page's Fleet work card has a search box that filters the rows by repo, number, title or who works on them, together with every filter button and with matching counts, and the AI tool tiles now show the tools' real logos from Lobe Icons (MIT, inlined) where one exists, readable on light and dark skins ([#28672](https://github.com/hivecommons/hive/issues/28672)).
