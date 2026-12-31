@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.520.0)
+
+### Added
+
+- Workflow models can declare `spec.engine: "1"` to name their engine contract. Omitted contracts follow the current engine, and unsupported contracts produce a warning during the transition release ([#28664](https://github.com/hivecommons/hive/issues/28664)).
+
 ## 2026-12-31 (v6.519.0)
 
 ### Added
