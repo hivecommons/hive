@@ -356,11 +356,12 @@ jobs:
       # from the pull request's head, before or after the verdict: the
       # guards, the module download and the scope selection run the base
       # branch's copies extracted below, and the gate's self-test moved to
-      # its own gosec-gate-selftest job so even code that runs after the
-      # verdict cannot touch this job's RUNNER_TEMP before the post-job
-      # cache save of the gosec binary. The only things from the pull
-      # request this job executes against are the checkout itself and the
-      # tree the trusted tools scan — which is the subject being judged.
+      # its own gosec-gate-selftest job — until #29210 deleted the gosec
+      # binary's actions cache, a step placed after the verdict could still
+      # have replaced the cached binary under RUNNER_TEMP. The only things
+      # from the pull request this job executes against are the checkout
+      # itself and the tree the trusted tools scan — which is the subject
+      # being judged.
       - name: Pin the base branch commit the gosec HIGH gate judges by
         id: base_commit
         run: |
@@ -609,11 +610,11 @@ jobs:
   # exercises, and judge nothing — the verdict comes from the gosec job
   # above, whose steps never execute PR-head code. The split is the point:
   # as a step of the gosec job the self-test was PR-head code running in the
-  # job that judges the PR, and even placed after the verdict it could have
-  # replaced the cached gosec binary under RUNNER_TEMP before the job's
-  # post-step saves that directory into the actions cache, planting an
-  # impostor for the PR's next run. Here it shares nothing with the gosec
-  # job: no trusted tree, no reports, no binary, no cache entry.
+  # job that judges the PR — and until #29210 deleted the gosec binary's
+  # actions cache, even a step placed after the verdict could have replaced
+  # the cached binary and planted an impostor for the PR's next run. Here it
+  # shares nothing with the gosec job: no trusted tree, no reports, no
+  # binary.
   gosec-gate-selftest:
     needs: required-context-scope
     # Same gate as the gosec job: the self-test is only worth running when
