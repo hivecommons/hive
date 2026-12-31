@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.521.5)
+
+### Fixed
+
+- Contributor workers strip AI credit even when a commit skips verification, and the hub tells outdated relays to upgrade before handing them contributor work ([#28951](https://github.com/hivecommons/hive/issues/28951)).
+
 ## 2026-12-31 (v6.521.4)
 
 ### Security
