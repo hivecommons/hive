@@ -150,6 +150,7 @@ const fakeNode = () => ({
   querySelector() { return fakeNode(); },
   appendChild() {},
   setAttribute(k, v) { this.attrs[k] = v; },
+  getAttribute(k) { return this.attrs[k]; },
   hasAttribute(k) { return k in this.attrs; },
 });
 
@@ -214,6 +215,10 @@ test('the Request upgrade button shows when the hive offers it, asks the hive on
   const quiet = fakeCard();
   p.update(quiet, answer({ upgrade: { state: 'up_to_date' } }));
   assert.equal(quiet.querySelector('[data-flow-upgrade]').hidden, true);
+});
+
+test('a hidden button of the panel is not shown', () => {
+  assert.match(read('static/flow-panel.css'), /\.flow-panel \.hv-btn\[hidden\] \{ display: none; \}/);
 });
 
 test('the page carries the loader only, and the panel uses theme variables', () => {
@@ -391,6 +396,47 @@ test('no comparative word on the card without a source', () => {
   assert.doesNotMatch(top, /faster|slower|above|below|usual|normal|too (much|little)|slow step|backing up/i);
 });
 
+test('the track has dots by the measured rate and none where none is measured (#28911)', () => {
+  assert.deepEqual([0, 1, 5, 6, 40, 41, 400].map(panel.dotsFor), [0, 1, 1, 2, 8, 8, 8]);
+  assert.equal(panel.dotsFor(null), 0);
+  assert.deepEqual(panel.trackView(answer()), [3, 0, 5]);
+  assert.deepEqual(panel.trackView(null), [0, 0, 0]);
+  assert.match(panel.markup(), /data-flow-track aria-hidden="true"/);
+});
+
+const stagesAnswer = over => ({ generated_at: '2026-12-31T15:20:00Z', stages: Object.assign({
+  line: 'CI takes the longest: about 40 minutes each, 32 items there now, usual is 19 minutes.', source: '40 minutes in CI, median of 36 stays in the last 24 hours, from the hive\'s flow record.',
+  stages: [
+    { label: 'Ready for a worker', count: 2 },
+    { label: 'CI', count: 32, slow: true, time: { minutes: 40, samples: 36, window_hours: 24, record: 'the hive\'s flow record' }, usual: { minutes: 19, samples: 900, window_hours: 720, record: 'the hive\'s flow record' },
+      oldest: { item: 'change 12 of acme/console', since: '2026-12-31T13:20:00Z', opened: '2026-12-29T13:20:00Z' }, half_since: '2026-12-31T14:50:00Z' },
+    { label: 'Review', count: 1, old: true, time: { minutes: 0.4, samples: 1, record: 'Buzzsaw' }, usual: { minutes: 15, samples: 9, window_hours: 720, record: 'the hive\'s flow record' },
+      oldest: { item: 'change 3 of acme/docs', since: '2026-12-31T12:20:00Z', at_least: true }, half_since: '2026-12-31T12:20:00Z' },
+  ] }, over) });
+
+test('Working opens into the hive\u2019s stages: count, time, usual and oldest (#28911)', () => {
+  const v = panel.stagesView(stagesAnswer());
+  assert.equal(v.lead, 'CI takes the longest: about 40 minutes each, 32 items there now, usual is 19 minutes.');
+  assert.deepEqual(v.lines.map(l => [l.label, l.count, l.words, l.mark]), [
+    ['Ready for a worker', 2, 'time not known yet', ''],
+    ['CI', 32, 'about 40 minutes each \u00b7 usual is 19 minutes \u00b7 oldest 2 hours', '\u25CE slowest'],
+    ['Review', 1, 'under 1 minute each \u00b7 usual is 15 minutes \u00b7 oldest at least 3 hours', '\u25A0 one is old'],
+  ]);
+  assert.match(v.lines[1].source, /Now: 32.*activity monitor\. Time there: 40 minutes, the median of 36 stays in the last 24 hours, from the hive's flow record\. Usual: 19 minutes, the median of 900 stays over 30 days, from .*Oldest there: change 12 of acme\/console, opened 2 days ago\. Half of them have stood there 30 minutes or longer\./);
+  assert.match(v.lines[2].source, /the median of 1 stay, from Buzzsaw\./);
+  assert.match(v.source, /flow record\. Time on hold, blocked or waiting for a person does not count\. Read /);
+});
+
+test('the stages say what is missing, and every comparison has its source (#28911)', () => {
+  assert.match(panel.stagesView(undefined).lead, /^Reading/);
+  assert.match(panel.stagesView(null).lead, /could not be read/);
+  const early = panel.stagesView(stagesAnswer({ line: '', source: '', usual_from: '2027-01-07T00:00:00Z' }));
+  assert.equal(early.lead, 'No stage holds enough items to be called slow.');
+  assert.match(early.source, /What is usual is known from /);
+  for (const l of panel.stagesView(stagesAnswer()).lines) if (/usual|oldest|slow|old/.test(l.words + l.mark)) assert.match(l.source, /from /i);
+  assert.match(panel.markup(), /data-flow-stages hidden><\/div>/);
+});
+
 // The list Producing opens (#28989): where producers work now, per
 // repository, from GET /api/producers/repo-weights (#28991's contract). The
 // panel shows what the endpoint says and works out no share, reason or rank
@@ -416,9 +462,9 @@ const weightsAnswer = (repos, over) => Object.assign({
   ],
 }, over);
 
-test('only Producing opens, into a list that is closed until then', () => {
+test('Producing and Working open, each into a list that is closed until then', () => {
   const whole = panel.markup();
-  assert.deepEqual([...whole.matchAll(/data-flow-open="([^"]+)"/g)].map(m => m[1]), ['producing']);
+  assert.deepEqual([...whole.matchAll(/data-flow-open="([^"]+)"/g)].map(m => m[1]), ['producing', 'working']);
   assert.match(whole, /<div title="[^"]*" data-flow-open="producing" role="button" tabindex="0" aria-expanded="false">/);
   // Read-only, and empty until it is opened: no switch, box or button in it.
   const list = whole.slice(whole.indexOf('data-flow-repos'), whole.indexOf('<p class="flow-say"'));
@@ -509,6 +555,11 @@ test('a line with a reason never lacks source text', () => {
   assert.equal(panel.reposView(weightsAnswer()).lines[1].source, 'source not given');
 });
 
+test('the aim and what was opened are not told apart when they read the same', () => {
+  const [line] = panel.reposView(weightsAnswer([{ repo: 'a', share: 0.003, issues_opened_share: 0.006, inputs: [] }, { repo: 'b', share: 0.997, inputs: [] }])).lines;
+  assert.equal(line.share, 'under 1%');
+});
+
 test('when what was really opened differs from the aim, the line says both', () => {
   const v = panel.reposView(weightsAnswer([
     { repo: 'hivecommons/docs', share: 0.45, reason: 'Has room: 3 items in flight.', issues_opened_share: 0.45, inputs: [] },
@@ -559,6 +610,13 @@ test('what is not known for a filter is said, and never filled with the whole hi
     assert.deepEqual([none.produced, none.open, none.working, none.merged, none.queue, none.details], ['\u2013 per hour', '\u2013 items', '\u2013 in work', '\u2013 per hour', null, []]);
     assert.match(none.say, say);
   }
+});
+
+test('a narrowed card\u2019s track follows its filter (#28911)', () => {
+  assert.deepEqual(panel.trackDots(answer(), null), [3, 0, 5], 'no filter: the hive\u2019s rates');
+  assert.deepEqual(panel.trackDots(answer(), narrowed().view), [1, 0, 0], 'a filter: its own rates, never the hive\u2019s');
+  assert.deepEqual(panel.trackDots(answer(), narrowed({ produced: null, merged: null }).view), [0, 0, 0], 'not known for the filter: no dots');
+  assert.deepEqual(panel.trackDots(answer(), {}), [0, 0, 0], 'still being read: no dots either');
 });
 
 // The adjudicator's half of Details (hivecommons/hive#28825): the track

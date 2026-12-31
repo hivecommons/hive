@@ -1,8 +1,11 @@
 package github
 
 import (
+	"context"
 	"regexp"
 	"strings"
+
+	"github.com/hivecommons/hive/pkg/prosefilter"
 )
 
 // The repair of commits that credit an AI tool (hivecommons/hive#28004).
@@ -61,6 +64,60 @@ func MessageRewriteCheck(checks []string) string {
 		}
 	}
 	return ""
+}
+
+// FailsOnAICreditLine reports whether check is one of p's AICreditLineChecks:
+// a failing check a commit of p's own branch credits an AI tool for. Such a
+// red is p's own commit messages — no change to the base branch, a workflow
+// or the runner can clear it — so it is never evidence of a failure shared
+// with other pull requests or with the base (hivecommons/hive#29016).
+func (p PullRequest) FailsOnAICreditLine(check string) bool {
+	for _, name := range p.AICreditLineChecks {
+		if strings.EqualFold(strings.TrimSpace(name), strings.TrimSpace(check)) {
+			return true
+		}
+	}
+	return false
+}
+
+// aiCreditLineChecks returns the failing checks of failing that a commit of
+// pr's own branch credits an AI tool for, to be stamped as
+// PullRequest.AICreditLineChecks. The AI credit check fails only for that;
+// for the squash sign-off check, which fails for other reasons too, the
+// branch's commit messages are read and a commit carrying an AI attribution
+// line settles it. nil when no message-rewrite check fails, when the branch
+// carries no such line, or when the commits could not be read — the red then
+// keeps its ordinary handling.
+func (c *Client) aiCreditLineChecks(ctx context.Context, pr *PullRequest, failing []string) []string {
+	var out []string
+	for _, name := range failing {
+		if IsAICreditCheck(name) {
+			out = append(out, name)
+			continue
+		}
+		if IsSquashSignoffCheck(name) && c.branchCommitsCreditAnAITool(ctx, pr) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// branchCommitsCreditAnAITool reports whether a commit on pr's branch
+// carries an AI tool attribution line — what the squash sign-off check reads
+// the same commits for. A failed read is false: the check's red then keeps
+// its ordinary handling instead of being called the PR's own on no evidence.
+func (c *Client) branchCommitsCreditAnAITool(ctx context.Context, pr *PullRequest) bool {
+	commits, err := c.ListPRCommits(WithRESTCaller(ctx, "hive:ai_credit_lines"), pr.Repo, pr.Number)
+	if err != nil {
+		c.logger.Debug("AI credit line lookup failed; the failing check keeps its ordinary handling", "repo", pr.Repo, "pr", pr.Number, "error", err)
+		return false
+	}
+	for _, commit := range commits {
+		if len(prosefilter.AIAttributionLines(commit.Message)) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // AICreditFailure opens the sentence that says when check, a name

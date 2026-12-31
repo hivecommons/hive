@@ -80,6 +80,10 @@
 #   HIVE_CLANKER_WORKER_SCHEDULE producer CronJob schedule (default every 10
 #                                minutes: a polling tick, the governor's
 #                                cadence decides how often a turn really runs)
+#   HIVE_CLANKER_WORKER_DISK_REQUEST, HIVE_CLANKER_WORKER_DISK_LIMIT
+#                                node disk one pod asks for and may use, in
+#                                whole Gi (default 8Gi and 15Gi; a producer
+#                                2Gi and 8Gi). A pod over its limit is evicted
 #   HIVE_CLANKER_WORKER_IMAGE    worker image (default the contributor image
 #                                v6 channel: it ships reviewer-farm.sh,
 #                                scanner-worker.sh, producer-entrypoint.sh,
@@ -87,9 +91,14 @@
 #   HIVE_CLANKER_WORKER_SECRET   lane Secret name (default clanker-secrets)
 #   HIVE_CLANKER_PRODUCER_SECRET producer Secret name (default
 #                                clanker-producer-secrets)
-#   HIVE_CLANKER_PRODUCER_REPOS  producer only, required: comma-separated
-#                                owner/name repositories, one the focus of
-#                                each run
+#   HIVE_CLANKER_PRODUCER_REPOS  producer only, optional: the comma-separated
+#                                owner/name repositories of the FALLBACK list
+#                                for a hive that cannot be reached. The list
+#                                a run rotates across comes from the hive
+#                                itself (GET /api/contribute/role-repos,
+#                                hivecommons/hive#28769); nothing needs to be
+#                                set for a producer to cover every managed
+#                                repository.
 #
 # Every value above (and the namespace argument) is checked against the
 # narrow shape it must have before it lands in the YAML, the rule
@@ -136,6 +145,13 @@ readonly WORKER_CPU_REQUEST="500m"
 readonly WORKER_CPU_LIMIT="2"
 readonly WORKER_MEM_REQUEST="1Gi"
 readonly WORKER_MEM_LIMIT="4Gi"
+# Node disk: clones, build caches and the emptyDir. Without a request the
+# scheduler packs pods onto a node until it evicts them. A producer turn reads
+# a few shallow clones and then its pod is gone.
+readonly DEFAULT_DISK_REQUEST="8Gi"
+readonly DEFAULT_DISK_LIMIT="15Gi"
+readonly DEFAULT_PRODUCER_DISK_REQUEST="2Gi"
+readonly DEFAULT_PRODUCER_DISK_LIMIT="8Gi"
 # Long enough for a worker to abort its turn, release its claim and sign off
 # its presence row (the farm's own stop bound is 13s; the headroom covers a
 # turn's agent child that must be killed first).
@@ -169,6 +185,12 @@ IMAGE="${HIVE_CLANKER_WORKER_IMAGE:-$DEFAULT_IMAGE}"
 SECRET="${HIVE_CLANKER_WORKER_SECRET:-$DEFAULT_SECRET}"
 PRODUCER_SECRET="${HIVE_CLANKER_PRODUCER_SECRET:-$DEFAULT_PRODUCER_SECRET}"
 PRODUCER_REPOS="${HIVE_CLANKER_PRODUCER_REPOS:-}"
+DISK_REQUEST="$DEFAULT_DISK_REQUEST" DISK_LIMIT="$DEFAULT_DISK_LIMIT"
+if [[ "$KIND" == "producer" ]]; then
+  DISK_REQUEST="$DEFAULT_PRODUCER_DISK_REQUEST" DISK_LIMIT="$DEFAULT_PRODUCER_DISK_LIMIT"
+fi
+DISK_REQUEST="${HIVE_CLANKER_WORKER_DISK_REQUEST:-$DISK_REQUEST}"
+DISK_LIMIT="${HIVE_CLANKER_WORKER_DISK_LIMIT:-$DISK_LIMIT}"
 HIVE_BASE="${HIVE_URL:-}"
 HIVE_BASE="${HIVE_BASE%/}"
 
@@ -188,6 +210,11 @@ esac
 # YAML 1.1 parser would silently turn a quoted-back 010 into 8, not 10.
 [[ "$REPLICAS" =~ ^(0|[1-9][0-9]*)$ ]] || die "HIVE_CLANKER_WORKER_REPLICAS must be a number, not $REPLICAS"
 (( REPLICAS <= MAX_REPLICAS )) || die "HIVE_CLANKER_WORKER_REPLICAS is capped at $MAX_REPLICAS"
+# Whole Gi only, so the two can be compared here: Kubernetes refuses a request
+# above its limit, and it does so for the pod and not for this script.
+[[ "$DISK_REQUEST" =~ ^[1-9][0-9]{0,3}Gi$ ]] || die "HIVE_CLANKER_WORKER_DISK_REQUEST must be whole gibibytes such as 8Gi, not '$DISK_REQUEST'"
+[[ "$DISK_LIMIT" =~ ^[1-9][0-9]{0,3}Gi$ ]] || die "HIVE_CLANKER_WORKER_DISK_LIMIT must be whole gibibytes such as 15Gi, not '$DISK_LIMIT'"
+(( ${DISK_REQUEST%Gi} <= ${DISK_LIMIT%Gi} )) || die "the disk request $DISK_REQUEST is above the disk limit $DISK_LIMIT"
 k8s_iso_valid_name "$NS" || die "namespace '$NS' is not a valid name"
 [[ "$IMAGE" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]] ||
   die "HIVE_CLANKER_WORKER_IMAGE is not an image reference"
@@ -200,10 +227,12 @@ k8s_iso_valid_name "$PRODUCER_SECRET" ||
 # quoted YAML scalar, so the fields cannot carry anything else.
 [[ "$SCHEDULE" =~ ^[0-9A-Za-z*,/?-]+( [0-9A-Za-z*,/?-]+){4}$ ]] ||
   die "HIVE_CLANKER_WORKER_SCHEDULE must be a five-field cron schedule, not '$SCHEDULE'"
-if [[ "$KIND" == "producer" ]]; then
-  if [[ -z "$PRODUCER_REPOS" ]]; then
-    die "HIVE_CLANKER_PRODUCER_REPOS is required for a producer (comma-separated owner/name)"
-  fi
+if [[ "$KIND" == "producer" && -n "$PRODUCER_REPOS" ]]; then
+  # Optional since hivecommons/hive#28769: the producer entry point takes its
+  # repository list from the hive (GET /api/contribute/role-repos), and this
+  # value is only the fallback for a hive that cannot be reached. Still
+  # shape-checked when set, so a value that could inject a key into the
+  # manifest is refused, not emitted.
   [[ "$PRODUCER_REPOS" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)*$ ]] ||
     die "HIVE_CLANKER_PRODUCER_REPOS must be comma-separated owner/name repositories, not '$PRODUCER_REPOS'"
 fi
@@ -404,9 +433,11 @@ YAML
             requests:
               memory: "${WORKER_MEM_REQUEST}"
               cpu: "${WORKER_CPU_REQUEST}"
+              ephemeral-storage: "${DISK_REQUEST}"
             limits:
               memory: "${WORKER_MEM_LIMIT}"
               cpu: "${WORKER_CPU_LIMIT}"
+              ephemeral-storage: "${DISK_LIMIT}"
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -423,6 +454,14 @@ YAML
 # ── Producer turns ───────────────────────────────────────────────────────────
 
 emit_producer_configmap() {
+  # The worker-side repository list is the FALLBACK only
+  # (hivecommons/hive#28769): the entry point takes its repositories from the
+  # hive, so the line is emitted only when an operator set one, and an unset
+  # value does not become a configured empty list.
+  local repos_line=""
+  if [[ -n "$PRODUCER_REPOS" ]]; then
+    repos_line="  HIVE_PRODUCER_REPOS: \"${PRODUCER_REPOS}\""
+  fi
   cat <<YAML
 ---
 # Producer configuration. No credential is in here: the gate token and the
@@ -438,7 +477,7 @@ $(labels "    ")
 data:
   HIVE_URL: "${HIVE_BASE}"
   HIVE_PRODUCER_ROLE: "${ROLE}"
-  HIVE_PRODUCER_REPOS: "${PRODUCER_REPOS}"
+${repos_line}
   # The most issues one turn files. How OFTEN a turn runs is the governor's
   # cadence, not this and not the schedule.
   HIVE_PRODUCER_MAX_ISSUES: "2"
@@ -553,9 +592,11 @@ $(k8s_iso_pod_security "          ")
                 requests:
                   memory: "${WORKER_MEM_REQUEST}"
                   cpu: "${WORKER_CPU_REQUEST}"
+                  ephemeral-storage: "${DISK_REQUEST}"
                 limits:
                   memory: "${WORKER_MEM_LIMIT}"
                   cpu: "${WORKER_CPU_LIMIT}"
+                  ephemeral-storage: "${DISK_LIMIT}"
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities:

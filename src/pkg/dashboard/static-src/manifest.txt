@@ -37,7 +37,6 @@ css/nous.css
 css/knowledge.css
 css/inbox.css
 css/inbox-access.css
-css/meetings.css
 css/meeting-drafts.css
 css/calendar.css
 css/meeting-attendee.css
@@ -68,6 +67,7 @@ js/reader.js
 js/boot.js
 js/dashboard-prefs.js
 js/experience-boot.js
+js/nav-menu-boot.js
 js/one-section-boot.js
 js/section-boot.js
 js/form-factors.js
@@ -224,6 +224,7 @@ js/review-queue.js
 js/contributors.js
 js/refresh.js
 js/experience.js
+js/nav-menu.js
 js/onboarding-gate.js
 js/skin-coach.js
 js/tracker-view-pin.js

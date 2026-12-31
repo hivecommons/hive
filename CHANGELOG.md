@@ -11,6 +11,62 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.504.1)
+
+### Fixed
+
+- A hold can say when it ends, and the hive ends it: `/hive hold until #N` (or `waits for #N and owner/repo#M to merge`) puts the item on hold and lifts it by itself once every named item is merged or closed. Until now a hold whose note said "comes off when that merges" stayed until a person removed the label. A blocker closed with "Replaced by #N" or "Closing in favour of #N" is now followed to that one, as "Superseded by #N" already was. A plain `/hive hold` is unchanged and stays until a person lifts it ([#29024](https://github.com/hivecommons/hive/issues/29024)).
+- The dashboard's first page load fits its 1 MiB budget again: the Meetings section's stylesheet is now its own served file (`/meetings.css`), added the first time a meeting list, the meeting attendee settings or an Inbox meeting transcript is drawn, instead of being inlined into every page load. This frees about 7.7 KB of the initial HTML and fixes the failing shell-budget test on v6 ([#29078](https://github.com/hivecommons/hive/issues/29078)).
+
+## 2026-12-31 (v6.504.0)
+
+### Added
+
+- Hive News gains a search box over every stored edition: one query reaches the whole archive, a story matches when every word appears somewhere in it (headline, summary, why-it-matters, item title, project or number; `42` and `#42` both find item 42), results are newest edition first and each opens the story inside its edition; an edition whose file cannot be read is skipped, not searched ([#28899](https://github.com/hivecommons/hive/issues/28899)). The box is above both the Newspaper and the Feed.
+- The Flow panel has a thin track of dots under its four figures and, in Details, a Stages of Working list that rings the stage holding the most items. The dots stand still until stage times are measured, and a card narrowed to one part draws its dots from that part's own rates and shows no stages list ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+
+### Changed
+
+- The Settings → Labels tab's tooltips and help text are rewritten in short plain sentences, with each product term (governor, kick, bead, relay, clanker, sweep, lane, soak, dwell, hub) explained in a few words the first time the tab uses it, so a reader who has never used Hive can follow what each setting does (#28843). The offline-adoption help line now states the real 15m defaults for both adoption waits, correcting the stale 30m/2h figures it carried before.
+
+### Fixed
+
+- A producer worker's repository list now comes from the hive itself (`GET /api/contribute/role-repos` serves every managed repository of the role, minus those a pause holds back entirely, with each restricted repository named alongside its setting — a pull-request or auto-merge restriction keeps the repository covered, since `open_prs: off` still allows the analyse-comment-file-issues work a producer turn is for) instead of a hand-kept worker-side `HIVE_PRODUCER_REPOS`, which is now only the fallback for an unreachable hive and is reported in the turn's log when used; a turn with no list from either side is released as a named failure rather than running across none — so a managed repository can no longer silently miss every producer pass ([#28769](https://github.com/hivecommons/hive/issues/28769)).
+- The left menu shows the same entries in every browser you sign in with. The view level (Beginner, Intermediate, Advanced) is now kept with your account on the hive instead of only in the browser, and a choice you already made in a browser is taken over. The first line of the menu names the view and says how many sections it hides, with a "Show all" button, and Settings, Appearance has the same choice as "Menu view". Entries keep one left edge with or without an arrow. When a request the menu needs fails, entries no longer go away until a reload: the menu says that a part could not be loaded and tries again ([#28959](https://github.com/hivecommons/hive/issues/28959)).
+
+### Security
+
+- The weekly image CVE scan now also gates the published `hive-mx` and `hive-relays` images (both verified clean with trivy 0.77.0 against their `v6-latest` tags), extending the `hive-hub` coverage; the Node-based images (`hive`, `hive-contributor`, `hive-fakehub`) stay out until npm ships a tar-8 dependency tree and their remaining fixable debt is cleared (#28731).
+
+## 2026-12-31 (v6.503.0)
+
+### Added
+
+- **Hive News has a second view, the Feed.** A switch at the top of the section changes between the newspaper and one long list of cards, newest first, across all days, that loads more as you scroll and already shows what was finished or reported since the last edition. New cards wait behind an "N new" bar until you click it, so the list never jumps ([#28914](https://github.com/hivecommons/hive/issues/28914)).
+
+### Fixed
+
+- A failing AI credit check — or a squash sign-off check failing on a credit line in the pull request's own commits — is no longer taken for a shared CI failure or marked red on the base branch, so the pull request stays with whoever may rewrite its commits, its kick row names that person, and a `[shared-ci]` issue calls the base branch red only when a run there was read ([#29016](https://github.com/hivecommons/hive/issues/29016)).
+
+### Security
+
+- The gosec HIGH gate now judges every pull request with scan inputs produced by trusted code only: the gosec job runs the base branch's copies of the toolchain guards and the gosec scope selection, extracted from the commit pinned right after checkout, and an inline copy of the module download step in the workflow file, instead of the pull request's own scripts and composite action, and the gate's self-test moved to its own job that merge admission requires, so a pull request can no longer narrow its own scan or poison the environment the gosec binary is installed and run in; the trusted changelog-fragment guard likewise runs with a PATH collected before any pull-request code executed, so its internal git, grep and sed can no longer be impostors ([#29013](https://github.com/hivecommons/hive/issues/29013)).
+
+## 2026-12-31 (v6.502.0)
+
+### Added
+
+- The Flow panel's Details now say how far the running build is behind, how many of the missing changes are fixes, and when the last upgrade landed — unknown is said as unknown, never as up to date, and a changelog gap too large to read whole is unknown rather than an undercount — and offer one Request upgrade button when no other suggestion shows, merged fixes are not deployed and the last upgrade is longer ago than six hours; while an upgrade runs the panel's sentence says so. The hub also gains an `interval` auto-upgrade mode (at most one upgrade per minimum number of hours, default 12, `HIVE_UPGRADE_INTERVAL_HOURS`), beside instant, daily and weekly, and relays that minimum to the spoke on the heartbeat policy's cooldown fields. (#28744)
+- When no worker may push the fix a pull request needs, for example because its commit messages must be rewritten, the hive no longer offers the branch to one worker after another. Its author gets 30 minutes (`hub.pr_copy_after`). Then the hive opens its own pull request on the same commits, or hands them to a worker that can push. An offer nobody who can push takes ends after an hour (`hub.pr_stuck_after`). The original stays open until the copy merges, and nobody's branch is rewritten ([#28951](https://github.com/hivecommons/hive/issues/28951)). Every copy the hive makes of a contributor's pull request, in any workflow mode, now leaves out commit message lines that credit an AI tool, because the copy would fail the same check.
+
+### Fixed
+
+- The `action pins resolve` CI gate no longer fails when a pinned action's repository sits in an organization whose IP allow list blocks the self-hosted runner fleet (first hit: `aquasecurity/trivy-action`, #28837). The refusal is deterministic, so the old "re-run" advice could never clear it; the gate now reports the pin as `UNVERIFIED` and leaves it to the workflow's own run to prove the pin fetches, while a definite 404/422 still fails as `MISSING-SHA`.
+
+### Security
+
+- Add a weekly Trivy HIGH/CRITICAL scan of the published hub image (new `image-cve-scan.yml` workflow) with an expiring reviewed-exceptions allow list for the kubectl 1.36.8 release binary's residual CVEs. The hub's Alpine findings are already cleared at build time by the `apk upgrade --no-cache` that #28765 landed for #28733 (it is in this branch's base), so the image scans clean apart from the reviewed kubectl exceptions (#28731).
+
 ## 2026-12-31 (v6.501.0)
 
 ### Added
