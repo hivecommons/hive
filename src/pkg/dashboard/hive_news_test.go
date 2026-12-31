@@ -106,6 +106,16 @@ func TestHiveNewsPublishesFromTheHivesRecords(t *testing.T) {
 	if code := getNews(t, s, "/api/news/"+strings.ReplaceAll(e.Date, "-", "/"), &day); code != http.StatusOK || day.Headline != e.Headline {
 		t.Fatalf("day route: %d %q", code, day.Headline)
 	}
+	// Both routes draw every story's picture; the stored edition keeps none
+	// (hivecommons/hive#28912).
+	for name, served := range map[string]*hivenews.Edition{"newest": e, "day": &day} {
+		if served.Art == nil || len(served.Art.Pictures) != len(served.Stories) || len(served.Art.Signs) != len(served.Themes) {
+			t.Fatalf("%s route pictures = %+v", name, served.Art)
+		}
+	}
+	if stored, err := hivenews.NewStore(hiveNewsDir).Get(e.Date); err != nil || stored.Art != nil {
+		t.Fatalf("stored edition: %v, pictures %+v", err, stored.Art)
+	}
 }
 
 func TestHiveNewsRoutesRefuse(t *testing.T) {
@@ -177,7 +187,8 @@ global.refreshSectionCardShell = () => {}; global.showToast = m => { throw new E
 const summaries = {}; global.setSectionSummary = (id, t) => { summaries[id] = t; };
 global.dashboardScheduleWork = () => Promise.resolve(); global.dashboardSetInterval = () => {};
 const story = (id, over) => Object.assign({ id, theme: 'fix', headline: id + ' <b>', summary: 'S', why: 'W', repos: ['o/r'], counts: {}, items: [{ repo: 'o/r', number: 1, title: 'T', url: 'https://forge.test/1', state: 'merged' }] }, over);
-const edition = date => ({ date, start: 'a', end: 'b', generated_at: 'c', generated_from: 9, headline: 'Head ' + date, overview: 'O', counts: {},
+const art = { pictures: { s0: '<svg id="p0"></svg>' }, signs: { fix: '<svg id="sign-fix"></svg>' }, sources: { s0: 'Measured <i>' } };
+const edition = date => ({ date, art, start: 'a', end: 'b', generated_at: 'c', generated_from: 9, headline: 'Head ' + date, overview: 'O', counts: {},
   lead: 's0', highlights: ['s1'], themes: [{ theme: 'fix', title: 'Problems and fixes', stories: ['s0', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9'] }],
   repos: [{ repo: 'o/r', counts: { merged: 1 }, stories: ['s0', 's9'] }, { repo: 'o/quiet', counts: {}, stories: [] }],
   stories: [story('s0', { private: true, items: [{ repo: 'o/r', number: 2, title: 'bad', url: 'javascript:alert(1)', state: 'open' }] })].concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => story('s' + n))) });
@@ -195,6 +206,9 @@ global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { e
   assert.ok(!out.includes('javascript:') && out.includes('href="https://forge.test/1"'), 'only web links are links');
   assert.equal(out.split('🔒 private').length - 1, 1);
   for (let i = 0; i < 10; i++) assert.equal(out.split('id="news-story-s' + i + '"').length - 1, 1, 'story s' + i + ' is told once');
+  assert.equal(out.split('<svg id="p0"></svg>').length - 1, 1, 'the story carries its picture');
+  assert.ok(out.includes('<svg id="sign-fix"></svg>Problems and fixes'), 'the section heading carries its sign');
+  assert.ok(out.includes('How we know</strong> Measured &lt;i&gt;'), 'a comparison shows its source, escaped');
   assert.ok(out.includes('Show 2 more stories'));
   assert.ok(out.includes('No news from: quiet.'));
   // The archive's folds are pinned by their data-keep keys, not their labels:
