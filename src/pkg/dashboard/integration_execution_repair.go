@@ -54,7 +54,7 @@ func (s *Server) executionFailureOwner(repo string, failure *github.WebhookCIFai
 		for _, m := range subject.Members {
 			evidence.Members = append(evidence.Members, fmt.Sprintf("%d:%s", m.PR, m.Head))
 		}
-		ref := &github.CIFailurePR{Number: member.PR, Author: pr.GetUser().GetLogin(), Title: pr.GetTitle(), URL: pr.GetHTMLURL(), BaseRef: subject.Base,
+		ref := &github.CIFailurePR{Number: member.PR, Author: pr.GetUser().GetLogin(), Title: pr.GetTitle(), URL: pr.GetHTMLURL(), BaseRef: subject.Base, HeadRef: pr.GetHead().GetRef(),
 			HiveAuthored: s.deps.GHClient.IsHiveAuthorLogin(pr.GetUser().GetLogin())}
 		return ref, evidence, member.Head
 	}

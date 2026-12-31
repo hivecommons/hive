@@ -103,6 +103,15 @@ func (k *ciFailureKicker) React(sig github.CIFailureSignal) dashboard.CIFailureK
 		agent = ciFailureKickDefaultAgent
 	}
 	out := dashboard.CIFailureKickOutcome{Agent: agent}
+	// A forward-merge sync branch (sync/v5-to-v6, a namespaced variant,
+	// topup/…) is carried by its workflow and a maintainer, not the fix
+	// lane: an agent "repairing" one signed off other people's commits
+	// (hivecommons/hive#29094). No gate below can make one a repair
+	// target, so refuse before attributing or rendering.
+	if github.IsForwardMergeHead(sig.HeadRef) {
+		out.Reason = "forward-merge sync branch"
+		return out
+	}
 	if reason := k.gate(sig, agent); reason != "" {
 		out.Reason = reason
 		return out

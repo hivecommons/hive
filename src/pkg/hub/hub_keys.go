@@ -461,29 +461,6 @@ func ssoPublicKeyFromSeed(seedHex string) string {
 	return keyderive.Ed25519PublicKeyFromSeed(seedHex)
 }
 
-// Dedicated spoke-side env vars. A hub-hosted spoke is provisioned with ONLY the
-// derived sub-keys it needs (heartbeat + session + sso); it never receives the
-// master HIVE_HUB_SECRET. Impersonation is a hub-only capability, so no spoke key
-// exists for it — a spoke simply cannot mint or verify an impersonation grant.
-const (
-	EnvHeartbeatKey = "HIVE_HEARTBEAT_KEY"
-	EnvSessionKey   = "HIVE_SESSION_KEY"
-	// EnvSSOPublicKey carries the Ed25519 PUBLIC key a spoke verifies SSO handoff
-	// tokens with (C2 follow-up). It replaces the old symmetric HIVE_SSO_KEY: a
-	// spoke holding only the public key can verify hub-minted tokens but CANNOT mint
-	// any. EnvSSOKeyLegacy is still read for one release so spokes rolling on an old
-	// Deployment (symmetric HIVE_SSO_KEY, pre-cutover hub) keep working until the hub
-	// re-provisions them with the public key.
-	EnvSSOPublicKey = "HIVE_SSO_PUBLIC_KEY"
-	EnvSSOKeyLegacy = "HIVE_SSO_KEY"
-	// EnvInviteKey carries the per-hive contributor-invite signing key. The spoke
-	// both mints and verifies invite tokens with it, so it is symmetric; it exists
-	// so inviteSigningSecret() no longer has to read the raw master.
-	EnvInviteKey = "HIVE_INVITE_KEY"
-	// EnvCustomerMatchKey carries the per-hive customers hub import match key.
-	EnvCustomerMatchKey = "HIVE_CUSTOMER_MATCH_KEY"
-)
-
 // spokeDomainKey resolves a domain sub-key for spoke-side code. It prefers the
 // dedicated per-domain env var (the modern, least-privilege provisioning path).
 // If that is empty it falls back to deriving the sub-key from HIVE_HUB_SECRET —
