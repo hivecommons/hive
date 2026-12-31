@@ -11,6 +11,17 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.496.0)
+
+### Added
+
+- The Flow panel shows whether the queue grows or shrinks: how many more or fewer items are open than an hour ago, what came in against what left per hour, and, under Details, how many rows stood at each stage over the last 24 hours. The card reserves a little more room for the chart (20rem on desktop, 27rem on a phone), and the hive records this from the upgrade on, so the lines fill in over the first day ([#28887](https://github.com/hivecommons/hive/issues/28887)).
+
+### Fixed
+
+- `src/scripts/check-docs-citations.py --fix` now re-places a bare-name citation whose symbol the cited Go file only calls: the unique call site, or when several lines call it, the only one within ten lines of the cited range. Call-site citations no longer stay permanently red on the v7 forward-merge when the pinned external Crux drifts from v6's in-tree copy by the port lag, because the sync build's re-anchor step can now place them on every rebuild (#28430).
+- What #28828's release of the adjudicator's exit from the review swarm left behind: the enforcing review gate no longer counts the adjudicator as a configured reviewer when `review.reviewer_agents` is unset, so it no longer turns the review swarm on with no reviewer to dispatch, and the relay keeps the reviewer adjudication marker unquoted in the adjudicator's own review bodies, so the stall fallback's needs-human lift still fires on a pull request it repaired ([#28781](https://github.com/hivecommons/hive/issues/28781)).
+
 ## 2026-12-31 (v6.495.0)
 
 ### Added

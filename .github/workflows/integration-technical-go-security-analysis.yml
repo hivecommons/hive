@@ -92,6 +92,27 @@ jobs:
       with:
         persist-credentials: false
         fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+    - name: Pin the base branch commit the gosec HIGH gate judges by
+      id: base_commit
+      run: |
+        set -euo pipefail
+        # Assign before the echo: set -e does not abort on a command
+        # substitution that is only echo's argument, and an empty
+        # BASE_SHA would turn `git show "${BASE_SHA}:path"` into
+        # `git show ":path"` (stage 0, this pull request's own index),
+        # silently reverting the extraction below to untrusted copies.
+        if [ "${GITHUB_EVENT_NAME}" = pull_request ]; then
+          sha="$(git rev-parse HEAD^1)"
+        else
+          sha="$(git rev-parse HEAD)"
+        fi
+        echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+        # The interpreter and the extractor the judge invokes, resolved
+        # before any PR-head code could prepend a directory to PATH: a
+        # PATH appended to GITHUB_ENV reaches every later step, and the
+        # gate step must not honour it for git any more than for python3.
+        echo "python=$(command -v python3)" >> "$GITHUB_OUTPUT"
+        echo "git=$(command -v git)" >> "$GITHUB_OUTPUT"
     - name: Warm shared Go tool cache (serialize the cold-cache population)
       run: bash "$GITHUB_WORKSPACE/.github/scripts/go-toolcache-guard.sh"
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
@@ -141,7 +162,18 @@ jobs:
           "${{ runner.temp }}/hive-ci-tools/gosec" -concurrency 4 -exclude-generated -no-fail -fmt json -out "${{ runner.temp }}/gosec-crux.json" -stdout -verbose text $CRUX_ARGS
         fi
     - name: Fail on HIGH-severity findings
-      run: python3 .github/scripts/gosec-high-gate.py "${{ runner.temp }}/gosec-src.json" "${{ runner.temp }}/gosec-crux.json"
+      env:
+        BASE_SHA: ${{ steps.base_commit.outputs.sha }}
+        GATE_PYTHON: ${{ steps.base_commit.outputs.python }}
+        GATE_GIT: ${{ steps.base_commit.outputs.git }}
+      run: |
+        set -euo pipefail
+        trusted="${RUNNER_TEMP}/gosec-high-gate"
+        rm -rf "${trusted}"
+        mkdir -p "${trusted}/.github/scripts"
+        "${GATE_GIT}" --no-replace-objects show "${BASE_SHA}:.github/scripts/gosec-high-gate.py" > "${trusted}/.github/scripts/gosec-high-gate.py"
+        "${GATE_GIT}" --no-replace-objects show "${BASE_SHA}:.github/gosec-high-baseline.json" > "${trusted}/.github/gosec-high-baseline.json"
+        "${GATE_PYTHON}" -I "${trusted}/.github/scripts/gosec-high-gate.py" --baseline "${trusted}/.github/gosec-high-baseline.json" "${RUNNER_TEMP}/gosec-src.json" "${RUNNER_TEMP}/gosec-crux.json"
   golangci-lint:
     needs: required-context-scope
     if: ${{ always() && (needs.required-context-scope.result != 'success' || needs.required-context-scope.outputs.run-go-security == 'true') && needs.required-context-scope.outputs.non-code-diff != 'true' && needs.required-context-scope.outputs.scope-golangci-lint != 'skip' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-gate/')) }}

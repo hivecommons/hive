@@ -754,6 +754,7 @@ without a class. Review submissions and review requests are always counted as
 | `main.unparkEscalatedPR` | `status` |  |
 | `mention.(*StageCommenter).Post` | `status` | deduplicated stage transition note |
 | `mergelane.(*RESTGitHub).CreateIssueComment` | `status` | passthrough wrapper; attributed to its caller |
+| `dashboard.(*ContributeWSHub).deliverFixRepoWithheldNotes` | `attention` | says an issue's fix-repository declaration cannot be honoured (unmanaged repository, malformed slug, a forge it cannot start a session for or one different from the issue's, or a target inside its mint-failure cooldown), why, and what makes the issue offerable again (#28829) |
 | `dashboard.(*ContributeWSHub).parkWrongBase` | `attention` |  |
 | `automerge.(*Engine).trainPRSendBack` | `attention` | tells a pull request it left the merge train because a check failed on the combined tree, with the check and the train named ([hive-merge.md](hive-merge.md)) |
 | `dashboard.(*ContributeWSHub).noteAlreadyDoneUnverified` | `attention` | asks a maintainer to verify an unsupported already-done claim |
