@@ -310,8 +310,14 @@ async function runOne(bundle) {
   log(`task ${taskId} claimed (${bundle.repo || 'no repo'}#${bundle.number || '-'}); preparing`);
   const checkout = validBundle(bundle) && bundle.repo ? ensureCheckout(bundle.repo) : '';
   // Claimed before anything yields (see runCheckoutDir): a sweep still
-  // running from the previous task must spare this run's checkout.
-  runCheckoutDir = checkout;
+  // running from the previous task must spare this run's checkout. That is
+  // repoCheckoutDir(bundle.repo), NOT ensureCheckout's return: a clone that
+  // failed leaves this runner with no checkout, but the task prompt's own
+  // fallback clone then builds the SAME directory while the run is live, and
+  // the sweep must spare that too (#29118 review). Over-keeping a directory
+  // that exists on no disk is harmless: the sweep enumerates the workspace,
+  // not the keep set.
+  runCheckoutDir = repoCheckoutDir(bundle.repo);
   // A toolchain this pod cannot install (no route to a package index) is
   // lost, not hidden: the flag travels with the result and the relay logs it.
   let toolchainLost = false;
@@ -571,4 +577,10 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { boundedCapture, repoCheckoutDir, validBundle, runOne, request, installRepoToolchain, stashLeftovers, WORKER_ID };
+module.exports = {
+  boundedCapture, repoCheckoutDir, validBundle, runOne, request, installRepoToolchain, stashLeftovers, WORKER_ID,
+  // Test hook: the keep-set half of the retirement (what a sweep in flight
+  // must spare), pinned where the clone-failure path leaves it (#29118
+  // review). Not used by the runner itself.
+  getRunCheckoutDir: () => runCheckoutDir,
+};

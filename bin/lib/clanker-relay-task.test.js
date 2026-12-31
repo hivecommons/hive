@@ -612,6 +612,62 @@ test('a checkout whose commit no remote has is kept', { skip: !haveGit && 'needs
   }
 });
 
+test('a run whose own clone failed still claims its checkout against a sweep in flight', { skip: !haveGit && 'needs git' }, async () => {
+  // #29118 review: when ensureCheckout's clone fails (a broker fetch hiccup,
+  // CLONE_TIMEOUT_MS on a first-touch repo) the run proceeds on the task
+  // prompt's own clone fallback — the agent builds the SAME
+  // $HIVE_WORKSPACE_DIR/<owner>/<repo> directory itself — so a sweep still
+  // in flight from the previous task's exit must spare that directory for
+  // the whole run. The keep set is therefore claimed from the REPO, not from
+  // ensureCheckout's '' return. What this pins in-process is the keep-set
+  // source the sweep consults (getRunCheckoutDir), after proving the clone
+  // genuinely failed; the sweep's own sparing of the directory is the
+  // keep set's trivial consequence (checkout-retirement skips keep-set
+  // members before any git read).
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-claim-');
+  const ws = path.join(dir, 'workspace');
+  // A non-empty, non-repository directory at the run's checkout path: git
+  // clone refuses it at once ("destination path already exists and is not an
+  // empty directory"), offline, so ensureCheckout fails fast and the run
+  // takes the fallback path.
+  fs.mkdirSync(path.join(ws, 'org', 'repo'), { recursive: true });
+  fs.writeFileSync(path.join(ws, 'org', 'repo', 'placeholder'), 'not a checkout\n');
+  // The module reads its env at load, and an earlier test has already
+  // required it in-process with this suite's own env, so the cache entry is
+  // swapped for one loaded with the wiring under test — a task pod with the
+  // retirement opted in, exactly as the generated ConfigMap sets it — and
+  // put back afterwards (every later require sees the instance it always
+  // saw).
+  const runnerPath = require.resolve('../clanker-relay-task.js');
+  const priorEntry = require.cache[runnerPath];
+  const saved = { ...process.env };
+  const log = console.log;
+  const lines = [];
+  console.log = (line) => { lines.push(String(line)); };
+  try {
+    delete require.cache[runnerPath];
+    process.env.HIVE_CLANKER_BROKER_URL = broker.url;
+    process.env.HIVE_WORKSPACE_DIR = ws;
+    process.env.HIVE_HEADLESS_STATUS_FILE = path.join(dir, 'task-status.json');
+    process.env.HIVE_RELAY_RETIRE_CHECKOUTS = '1';
+    const runner = require(runnerPath);
+    await runner.runOne(mkBundle({ repo: 'org/repo' }));
+    assert.equal(broker.state.results[0].code, 0, 'the fallback-path task itself must complete');
+    assert.ok(lines.some((l) => l.includes('clone failed')),
+      'the run must genuinely take the clone-failure fallback path; got ' + JSON.stringify(lines));
+    assert.equal(runner.getRunCheckoutDir(), path.join(ws, 'org', 'repo'),
+      'a sweep in flight must spare the checkout the run\'s fallback clone builds, not only the one ensureCheckout cloned');
+  } finally {
+    console.log = log;
+    if (priorEntry) require.cache[runnerPath] = priorEntry; else delete require.cache[runnerPath];
+    for (const key of ['HIVE_CLANKER_BROKER_URL', 'HIVE_WORKSPACE_DIR', 'HIVE_HEADLESS_STATUS_FILE', 'HIVE_RELAY_RETIRE_CHECKOUTS']) {
+      if (key in saved) process.env[key] = saved[key]; else delete process.env[key];
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('installRepoToolchain reads the script\'s outcome lines, not its exit code', () => {
   const { installRepoToolchain } = require('../clanker-relay-task.js');
   const dir = tmpDir('clanker-toolchain-unit-');
