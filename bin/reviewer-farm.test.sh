@@ -781,6 +781,111 @@ HIVE_REVIEWER_FARM_REPOS="acme/*" \
   HIVE_REVIEWER_FARM_QUEUE_FILE="$queue_unreviewed" "$FARM" worker 11 --once >"$tmp/w11.log" 2>&1
 if [[ "$(wc -l <"$INVOCATIONS" | tr -d ' ')" == "1" ]]; then ok "a repo inside an owner wildcard is reviewed"; else bad "a repo inside an owner wildcard was not reviewed"; fi
 
+# ── 5b2. the farm's repository coverage comes from the hive ────────────────
+# hivecommons/hive#28769, the checker half of the merged producer change: the
+# farm's repository filter is resolved from GET /api/contribute/role-repos —
+# the same route bin/scanner-worker.sh reads — every cycle, so a repository
+# the hive manages is covered on the next poll with no worker-side change,
+# and one a pause holds back is skipped while the write-restricting settings
+# are only named. The worker-side HIVE_REVIEWER_FARM_REPOS may only NARROW
+# the hive's answer (a brokered farm's list is the read boundary the broker
+# enforces), and the narrowing is named in the log — reported, not silently
+# honoured. The seam file serves the route; with no file the hive is
+# unreachable (port 1), which is the fallback case.
+repos_agent="$tmp/repos-agent.sh"
+cat >"$repos_agent" <<'STUB'
+#!/bin/bash
+printf '%s' "$1" | grep -oE '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+' | head -1 >>"$INVOCATIONS"
+"$MARK_DELIVERED" "$1"
+STUB
+chmod +x "$repos_agent"
+repos_case() { # $1=queue json file, $2=worker id, $3=extra env assignments
+  : >"$INVOCATIONS"
+  rm -rf "$tmp/state/claims"; mkdir -p "$tmp/state/claims"
+  # shellcheck disable=SC2086
+  env $3 HIVE_REVIEWER_FARM_AGENT_CMD="$repos_agent" \
+    HIVE_REVIEWER_FARM_QUEUE_FILE="$1" "$FARM" worker "$2" --once >"$tmp/w$2.log" 2>&1
+}
+farm_repos_answer="$tmp/farm-role-repos.json"
+cat >"$farm_repos_answer" <<'JSON'
+{"role":"reviewer","repos":["acme/hive","acme/crux"],
+ "restricted":[{"repo":"acme/paused","setting":"paused"}]}
+JSON
+cat >"$tmp/queue-farm-repos.json" <<'JSON'
+{"items":[
+  {"position":1,"repo":"strangers/one","number":9,"head_sha":"h9","reviewed":false},
+  {"position":2,"repo":"acme/paused","number":10,"head_sha":"h10","reviewed":false},
+  {"position":3,"repo":"acme/hive","number":11,"head_sha":"h11","reviewed":false}
+]}
+JSON
+repos_case "$tmp/queue-farm-repos.json" 112 "HIVE_REVIEWER_FARM_ROLE_REPOS_FILE=$farm_repos_answer"
+if [[ "$(cat "$INVOCATIONS")" == "acme/hive#11" ]]; then
+  ok "the farm takes the hive's managed repositories and skips the paused one"
+else
+  bad "the farm's coverage did not follow the hive: took '$(cat "$INVOCATIONS")'"
+fi
+if grep -q 'lane repositories from the hive: acme/hive,acme/crux' "$tmp/w112.log" \
+   && grep -q 'acme/paused (paused)' "$tmp/w112.log"; then
+  ok "the farm's lane resolution logs the hive's list and the paused repository"
+else
+  bad "the farm's resolution log lines are missing: $(grep -iE 'repositor|restrict' "$tmp/w112.log" | head -3)"
+fi
+
+cat >"$tmp/queue-farm-narrow.json" <<'JSON'
+{"items":[
+  {"position":1,"repo":"acme/hive","number":12,"head_sha":"h12","reviewed":false},
+  {"position":2,"repo":"acme/crux","number":13,"head_sha":"h13","reviewed":false}
+]}
+JSON
+repos_case "$tmp/queue-farm-narrow.json" 113 "HIVE_REVIEWER_FARM_ROLE_REPOS_FILE=$farm_repos_answer HIVE_REVIEWER_FARM_REPOS=acme/crux"
+if [[ "$(cat "$INVOCATIONS")" == "acme/crux#13" ]]; then
+  ok "a worker-side list narrows the farm's hive coverage to the repositories it names"
+else
+  bad "the narrowed farm took '$(cat "$INVOCATIONS")', want acme/crux#13"
+fi
+if grep -q 'HIVE_REVIEWER_FARM_REPOS narrows' "$tmp/w113.log" \
+   && grep -q 'skipping managed repositories: acme/hive' "$tmp/w113.log"; then
+  ok "the farm's narrowing is reported, not silently honoured"
+else
+  bad "the farm's narrowing is not reported: $(grep -i 'narrows' "$tmp/w113.log" | head -2)"
+fi
+
+printf '{"role":"reviewer","repos":[]}\n' >"$farm_repos_answer"
+cat >"$tmp/queue-farm-empty.json" <<'JSON'
+{"items":[
+  {"position":1,"repo":"acme/hive","number":14,"head_sha":"h14","reviewed":false}
+]}
+JSON
+repos_case "$tmp/queue-farm-empty.json" 114 "HIVE_REVIEWER_FARM_ROLE_REPOS_FILE=$farm_repos_answer"
+if [[ ! -s "$INVOCATIONS" ]] && ! "$CLAIM" list | grep -q 'acme_hive_14'; then
+  ok "an authoritative empty hive list takes no farm item"
+else
+  bad "the empty hive list still took '$(cat "$INVOCATIONS")'"
+fi
+if grep -q 'the hive serves no repository for reviewer: no lane item is taken' "$tmp/w114.log"; then
+  ok "the farm's authoritative empty answer is logged"
+else
+  bad "the farm's empty answer is not reported: $(grep -i 'serves no repository' "$tmp/w114.log" | head -2)"
+fi
+
+cat >"$tmp/queue-farm-fallback.json" <<'JSON'
+{"items":[
+  {"position":1,"repo":"acme/hive","number":15,"head_sha":"h15","reviewed":false},
+  {"position":2,"repo":"strangers/two","number":16,"head_sha":"h16","reviewed":false}
+]}
+JSON
+repos_case "$tmp/queue-farm-fallback.json" 115 "HIVE_REVIEWER_FARM_REPOS=acme/hive"
+if [[ "$(cat "$INVOCATIONS")" == "acme/hive#15" ]]; then
+  ok "an unreachable hive falls back to the farm's worker-side list"
+else
+  bad "the farm's fallback did not use the worker-side list: took '$(cat "$INVOCATIONS")'"
+fi
+if grep -q 'lane repository list unavailable from the hive (http 000); keeping the worker-side list: acme/hive' "$tmp/w115.log"; then
+  ok "the farm's fallback says so in the log"
+else
+  bad "the farm's fallback is not reported: $(grep -i 'repositor' "$tmp/w115.log" | head -2)"
+fi
+
 # ── 5c. the lane source knobs: allowlist, denylist, preference ─────────────
 # The scanner lane lists issue work beside pull requests that need finishing.
 # The scanner cases run against a stub hive that grants every role-work claim,
@@ -4435,6 +4540,12 @@ class H(BaseHTTPRequestHandler):
             self._send({})
         elif path == "/api/contribute/pr-read":
             self._send({"title": "t"} if self._auth() else {"error": "bad token"}, 200 if self._auth() else 401)
+        elif path == "/api/contribute/role-repos":
+            # The farm resolves its lane's repositories from the hive every
+            # cycle (hivecommons/hive#28769): the catch-all {} below would
+            # read as the hive's authoritative "no repository is served",
+            # and no review turn would ever be taken.
+            self._send({"role": "reviewer", "repos": ["acme/widget"]})
         else:
             self._send({})
     def do_POST(self):
@@ -4567,6 +4678,12 @@ class H(BaseHTTPRequestHandler):
         elif path == "/api/contribute/role-work":
             self._send({"role": "reviewer", "lane": "review_queue", "total": 1,
                         "items": [{"repo": "acme/widget", "number": 7, "head_sha": "abc1234", "title": "t"}]})
+        elif path == "/api/contribute/role-repos":
+            # As the token stub above: the farm asks every cycle
+            # (hivecommons/hive#28769), and the catch-all {} would answer
+            # "no repository is served", so the replaced head's claim would
+            # never be taken.
+            self._send({"role": "reviewer", "repos": ["acme/widget"]})
         else:
             self._send({})
     def do_POST(self):
@@ -4925,6 +5042,82 @@ if [[ "$tl_rc" == 0 && "$tl_out" == "$(printf '%s\n' 'askpass=' \
   ok "an askpass program, cookie file or token in an insteadOf rule does not log a review turn in"
 else
   bad "git login survived the review turn: rc=$tl_rc $(tr '\n' ' ' <<<"$tl_out")"
+fi
+
+# -- A turn's clones go when the turn ends -------------------------------------
+# Reviewers cloned into /tmp and left every clone there: 26 pods held 182 GB
+# and the nodes evicted them. The agent stub makes clones where the prompt says
+# and, like some models do anyway, directly in the temporary directory.
+sc="$tmp/scratch"
+mkdir -p "$sc/home" "$sc/tmp"
+cat >"$sc/agent.sh" <<'STUB'
+#!/bin/bash
+printf 'tmpdir=%s\n' "${TMPDIR:-}" >"$ENV_OUT"
+[[ "$1" != *"$TMPDIR"* ]] || echo "told" >>"$ENV_OUT"
+[[ ! -e "$TMPDIR/from-last-turn" ]] || echo "saw_last_turn" >>"$ENV_OUT"
+touch "$TMPDIR/from-last-turn"
+mkdir -p "$TMPDIR/pr1/.git" "$TMPDIR/modcache/ro"
+: >"$TMPDIR/modcache/ro/f"
+chmod 500 "$TMPDIR/modcache/ro"
+mkdir -p "$SWEEP/rev1/.git" "$SWEEP/rev2/repo/.git" "$SWEEP/notes"
+[[ "${STUB_RC:-0}" == 0 ]] || exit "$STUB_RC"
+"$MARK_DELIVERED" "$1"
+STUB
+chmod +x "$sc/agent.sh"
+scratch_case() { # $1=case name, $2=HIVE_REVIEWER_FARM_SWEEP_DIR
+  env HOME="$sc/home" GIT_CONFIG_NOSYSTEM=1 HIVE_REVIEW_TURN_TOKEN_FILE="$ro/read-token" \
+    HIVE_REVIEWER_FARM_ROLE=reviewer HIVE_REVIEWER_FARM_STATE="$sc/state" \
+    HIVE_REVIEWER_FARM_QUEUE_FILE="$queue_unreviewed" HIVE_REVIEWER_FARM_GATE_FILE="$gate_allow" \
+    HIVE_URL="http://127.0.0.1:1" HIVE_REVIEWER_FARM_SWEEP_DIR="$2" SWEEP="$sc/tmp" \
+    HIVE_REVIEWER_FARM_AGENT_CMD="$sc/agent.sh" ENV_OUT="$sc/$1.env" \
+    "$FARM" worker sc --once >"$sc/$1.log" 2>&1 || true
+}
+sc_dir="$sc/state/review-turn/sc-scratch"
+scratch_case off ""
+if [[ "$(cat "$sc/off.env")" == "tmpdir=$sc_dir"$'\n'"told" && ! -e "$sc_dir" ]]; then
+  ok "scratch: the turn's temporary directory is its own, the prompt names it, and it goes with its clones"
+else
+  bad "scratch: $(tr '\n' ' ' <"$sc/off.env") left: $(ls -A "$sc_dir" 2>/dev/null | tr '\n' ' ') $(tail -3 "$sc/off.log" | tr '\n' ' ')"
+fi
+if [[ -d "$sc/tmp/rev1/.git" && -d "$sc/tmp/rev2/repo/.git" ]]; then
+  ok "scratch: without the sweep setting nothing else is touched"
+else
+  bad "scratch: checkouts outside the scratch directory went without the setting"
+fi
+# A worker killed mid-turn leaves its scratch directory behind; the next turn
+# must not start over the killed turn's files (the stub records that it saw
+# one as a third line, saw_last_turn).
+mkdir -p "$sc_dir"
+: >"$sc_dir/from-last-turn"
+scratch_case start ""
+if [[ "$(cat "$sc/start.env")" == "tmpdir=$sc_dir"$'\n'"told" ]]; then
+  ok "scratch: what a killed turn left is gone before the next turn starts"
+else
+  bad "scratch: the next turn ran over the last turn's files: $(tr '\n' ' ' <"$sc/start.env")"
+fi
+STUB_RC=1 scratch_case failed ""
+if [[ ! -e "$sc_dir" ]]; then ok "scratch: a review that failed leaves nothing either"; else bad "scratch: a failed review left $(ls -A "$sc_dir" | tr '\n' ' ')"; fi
+mkdir -p "$sc/tmp/keep/.git" "$sc/tmp/keep/inner" "$sc/tmp/.hid/repo/.git" "$sc/tmp/plain/.hid/.git"
+ln -s "$sc/tmp/keep" "$sc/tmp/link"
+HIVE_REVIEWER_FARM_WORKDIR="$sc/tmp/keep/inner" scratch_case sweep "$sc/tmp"
+if [[ ! -e "$sc/tmp/rev1" && ! -e "$sc/tmp/rev2" && ! -e "$sc/tmp/.hid" && ! -e "$sc/tmp/plain" &&
+  -d "$sc/tmp/notes" && -d "$sc/tmp/keep/.git" && -L "$sc/tmp/link" ]]; then
+  ok "sweep: leftover checkouts go, hidden ones too; other files, links and the checkout the worker runs from stay"
+else
+  bad "sweep: left $(ls -A "$sc/tmp" | tr '\n' ' ') $(tail -3 "$sc/sweep.log" | tr '\n' ' ')"
+fi
+sc_fn="$(sed -n '/^review_turn_dir()/p;/^turn_scratch_dir()/p;/^remove_tree()/,/^}/p;/^sweep_checkouts()/,/^}/p;/^end_turn_files()/,/^}/p' "$FARM")"
+sc_left() { # $1=role, $2=exit status: is the scratch directory still there?
+  mkdir -p "$sc/one/repo/.git"
+  # ROLE, SWEEP_DIR and STATE are read by the farm functions pulled in below.
+  # shellcheck disable=SC2034
+  ( log() { :; }; ROLE="$1" SWEEP_DIR="" STATE="$sc"; eval "$sc_fn"; end_turn_files "$sc/one" "$2" )
+  [[ -d "$sc/one" ]] && echo kept || echo gone
+}
+if [[ "$(sc_left scanner 1) $(sc_left scanner 0) $(sc_left reviewer 1)" == "kept gone gone" ]]; then
+  ok "scratch: a turn that pushes keeps its files when it failed, until the next one starts"
+else
+  bad "scratch: scanner failed/ok, reviewer failed = $(sc_left scanner 1) $(sc_left scanner 0) $(sc_left reviewer 1)"
 fi
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"

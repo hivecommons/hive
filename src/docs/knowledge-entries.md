@@ -19,14 +19,14 @@ and the bead-synth wiki, plus an additive `scope:` block:
 
 ```markdown
 ---
-title: Editing src/scripts/ requires re-pinning TRUSTED_SCRIPTS_TREE
+title: Editing src/scripts/ requires re-pinning trusted-scripts.pin
 type: gotcha
 layer: project
 state: approved
 tags: [repo:hivecommons/hive, ci, governance, scripts]
 source: AGENTS.md (moved 2026-11-07, hivecommons/hive#17047)
 scope:
-  paths: [src/scripts/**, .github/scripts/integration-governance.cjs]
+  paths: [src/scripts/**, .github/scripts/integration-governance.cjs, .github/scripts/trusted-scripts.pin]
   labels: []
   lanes: []
 ---
@@ -115,7 +115,7 @@ touch.
 | `agent-pane-test-suite-hazard.md` | tmux / `/proc` / SIGKILL rationale, #9416 | `src/crux/agent/`, `src/pkg/dashboard/` |
 | `changelog-fragment-exemptions.md` | the exact exemption set, `no-changelog`, `src/changelog.d/` trap | any `src/` or `changelog.d/` change |
 | `docs-citation-guard.md` | `check-docs-citations.py --fix` how-to and what triggers the guard | `src/docs/`, hub/dashboard `server.go` and `static/` |
-| `trusted-scripts-tree-repin.md` | `TRUSTED_SCRIPTS_TREE` re-pin | `src/scripts/`, `integration-governance.cjs` |
+| `trusted-scripts-tree-repin.md` | per-file `trusted-scripts.pin` re-pin | `src/scripts/`, `integration-governance.cjs`, `trusted-scripts.pin` |
 
 The rules themselves (do not run the suite locally, never run it in an agent
 pane, fragment required, `--fix` first) stay in `AGENTS.md`; only the facts and
