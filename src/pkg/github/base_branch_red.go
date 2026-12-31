@@ -228,6 +228,7 @@ func (c *Client) enrichBaseBranchRed(ctx context.Context, prs []PullRequest) {
 	for i := range prs {
 		pr := &prs[i]
 		pr.BaseRedChecks = nil
+		pr.BaseRedChecksRunRead = nil
 		if pr.CIStatus != "failure" || len(pr.FailingChecks) == 0 || pr.BaseRef == "" {
 			continue
 		}
@@ -256,6 +257,11 @@ func (c *Client) enrichBaseBranchRed(ctx context.Context, prs []PullRequest) {
 		}
 		pr.ChangedPaths = files
 		pr.BaseRedChecks = BaseRedChecksFor(pr.FailingChecks, red, files)
+		// Only the tip rule read the base: the signature and derived rules
+		// below mark a check base red without any run of it on the base, so
+		// only here may a shared-CI tracker say the base branch is red
+		// (hivecommons/hive#29016).
+		pr.BaseRedChecksRunRead = append([]string(nil), pr.BaseRedChecks...)
 	}
 	c.enrichSignatureBaseRed(ctx, prs, func(pr *PullRequest) (map[string]bool, map[string]baseCheckState) {
 		owner, repoName := c.splitRepo(pr.Repo)
