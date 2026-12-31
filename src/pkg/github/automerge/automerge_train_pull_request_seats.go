@@ -52,6 +52,7 @@ func (c *Engine) trainPRSeatMembers(lane, owner, repo string, members []mergeTra
 	if c == nil || !c.trainPRPolicy().repoAllowed(owner+"/"+repo) {
 		return
 	}
+	c.noteTrainReadyMembers(lane, owner, repo, members)
 	served := map[string]bool{}
 	landable := map[string][]int{}
 	for i := range members {
