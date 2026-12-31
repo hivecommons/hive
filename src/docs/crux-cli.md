@@ -158,7 +158,12 @@ records two kick instruments through the OTel API
 not a configured agent); `outcome` is `ok`, `cancelled` (the kick was
 abandoned because the agent restarted, or because an operator paused or
 stopped it, mid-kick) or `error`. No issue or PR numbers, run ids or free
-text are ever attributes.
+text are ever attributes. `agent.send_kick` spans carry two attributes of
+their own: `kick.id`, the per-kick join key the dispatch side also stamps on
+its `agent.kick` span and the audit log, and `kick.source`, the kick's
+source class (`governor-eval`, `mention`, `action`, `send-kick`) — the class
+before the trigger's first colon, never the node ids, run ids and repo names
+a full trigger carries.
 
 Export is off by default. Both `crux` builds install an OTLP/HTTP trace and
 metric pipeline at startup only when the standard OpenTelemetry environment

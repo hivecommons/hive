@@ -2,6 +2,7 @@ package crux
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -32,6 +33,37 @@ func TestKickIDRoundTripsThroughContext(t *testing.T) {
 	ctx := WithKickID(context.Background(), "kick-1")
 	if got := KickIDFromContext(ctx); got != "kick-1" {
 		t.Fatalf("id = %q, want kick-1", got)
+	}
+}
+
+// TestKickSourceClass pins the telemetry contract: the span attribute
+// carries a trigger's bounded class, never the node ids, run ids, repo
+// names or free text a full trigger holds (crux-cli.md, Telemetry).
+func TestKickSourceClass(t *testing.T) {
+	cases := []struct {
+		trigger, want string
+	}{
+		{"governor-eval", "governor-eval"},
+		{"send-kick", "send-kick"},
+		{"canary-refusal-retry", "canary-refusal-retry"},
+		{"startup", "startup"},
+		{"mention", "mention"},
+		// A mention's node id and an action's repo, run id and attempt are
+		// join keys for the audit log and dedupe store, not span values.
+		{"mention:IC_kwDOABC123", "mention"},
+		{"action:hivecommons/hive:28983:1", "action"},
+		// No known shape: still bounded, still valid UTF-8. The byte cap
+		// lands mid-rune for the second case and must back off to the
+		// character boundary ("ümlaut" is 7 bytes, so 17 y's fit).
+		{strings.Repeat("x", 100), strings.Repeat("x", kickSourceClassMax)},
+		{"ümlaut" + strings.Repeat("y", 40), "ümlaut" + strings.Repeat("y", kickSourceClassMax-7)},
+		{":leading-colon", ""},
+		{"", ""},
+	}
+	for _, c := range cases {
+		if got := KickSourceClass(c.trigger); got != c.want {
+			t.Fatalf("KickSourceClass(%q) = %q, want %q", c.trigger, got, c.want)
+		}
 	}
 }
 

@@ -107,6 +107,9 @@ func TestSendKickWithContextParentsSpanToCaller(t *testing.T) {
 // id the dispatcher put on the context lands on the delivery span, a
 // caller without one still gets a minted id, and the trigger names the
 // kick's source so concurrent sources are distinguishable in a backend.
+// The source attribute carries the trigger's class only: the node ids, run
+// ids and repo names inside a full mention or action trigger never become
+// span attributes (crux-cli.md, Telemetry).
 func TestSendKickSpanStampsKickIDAndSource(t *testing.T) {
 	rec := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
@@ -119,10 +122,14 @@ func TestSendKickSpanStampsKickIDAndSource(t *testing.T) {
 
 	_ = m.SendKickWithContext(crux.WithKickID(context.Background(), "kick-42"), "known", "hello", "governor-eval")
 	_ = m.SendKick("known", "hello")
+	// Real mention and action triggers (pkg/mention kickSource): the parts
+	// after the first colon are join keys, not span values.
+	_ = m.SendKickWithContext(context.Background(), "known", "hello", "mention:IC_kwDOABC123")
+	_ = m.SendKickWithContext(context.Background(), "known", "hello", "action:hivecommons/hive:28983:1")
 
 	spans := rec.Ended()
-	if len(spans) != 2 {
-		t.Fatalf("ended spans = %d, want 2", len(spans))
+	if len(spans) != 4 {
+		t.Fatalf("ended spans = %d, want 4", len(spans))
 	}
 	attr := func(i int, key string) string {
 		for _, kv := range spans[i].Attributes() {
@@ -143,5 +150,11 @@ func TestSendKickSpanStampsKickIDAndSource(t *testing.T) {
 	}
 	if got := attr(1, "kick.source"); got != "send-kick" {
 		t.Fatalf("default kick.source = %q, want send-kick", got)
+	}
+	if got := attr(2, "kick.source"); got != "mention" {
+		t.Fatalf("mention kick.source = %q, want the mention class without the node id", got)
+	}
+	if got := attr(3, "kick.source"); got != "action" {
+		t.Fatalf("action kick.source = %q, want the action class without repo, run id and attempt", got)
 	}
 }
