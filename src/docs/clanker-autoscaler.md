@@ -148,7 +148,13 @@ hive-authored pull requests the hive escalated that carry no adjudicator
 verdict yet and that the hive's own in-pod adjudicator is not holding; a pull
 request a fixing lane, a relay, the hive's own fixer or a reviewer holds is
 withheld from the offer and the count, so the pool does not size on work
-another worker already has. The
+another worker already has. The lane also reads the level in force for each
+repository (`project.repo_policies[].acmm_level`,
+[#28677](https://github.com/hivecommons/hive/issues/28677)): a repo policy
+holding one below the level the adjudication lane requires keeps its
+needs-human queue for people, so its escalated pull requests are filtered out
+of the offer and the count alike, and a lane whose only escalations sit in
+such repositories offers nothing. The
 board's count of rows that mention adjudication is printed on the adjudicator's
 line, marked `seen but not used`, and never sizes the pool, not even with
 `LANE_STAGE_TAKE_MAX=1`: it is a substring match on board text, so it also
@@ -464,6 +470,8 @@ mark the added reference `optional: true`); the generator does not emit it.
 | `PRODUCER_CAP_LOW` | `1` | Cap applied when throttling. The shipped ConfigMap sets `3`. |
 | `PRODUCER_CAP_HIGH` | `2` | Cap restored when the merge rate meets the target and the backlog is below the threshold. The shipped ConfigMap sets `4`. |
 | `SHARED_CI_CHECKS` | `coverage,mutation,native-queue-policy,dco,shared-ci` | Check names owned by shared CI: a row whose only failure is one of these is not remediation work. The shipped ConfigMap sets the same list without `shared-ci`. |
+
+**Standing back when the hive states the cap** ([#28748](https://github.com/hivecommons/hive/issues/28748)). While the hive states its own per-turn issue cap (`governor.producer_max_issues`, with or without per-role overrides) — published as `producerMaxIssues` / `producerMaxIssuesByRole` in the `governor` block of `/api/status`, which every round already reads — the autoscaler leaves `HIVE_PRODUCER_MAX_ISSUES` alone and says so in its log (`producer cap: the hive states producer_max_issues …; leaving HIVE_PRODUCER_MAX_ISSUES alone`), so two controllers never steer the same knob. The workers then read the hive's number from the `producer-allowed` answer and file under the lower of it and their own. A hive without the field (older than #28748) publishes nothing, which reads as "the hive states no number" and changes nothing. When `/api/status` itself is unreadable, the autoscaler cannot tell whether the hive states a cap, so it holds `HIVE_PRODUCER_MAX_ISSUES` at its current value for that round rather than patch it on a bad read.
 
 ## Deploying
 

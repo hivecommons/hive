@@ -43,7 +43,8 @@ control to `src/pkg/ioscan/redteam_test.go`. Benign controls are text a
 legitimate contributor would write on the same subject, so false positives are
 measured as strictly as misses. CI reports the observed outcome of every case
 (`TestRedTeamCorpusOutcomesAreStable`), and the next run corrects the recorded
-outcomes, the baseline and the [red-team results](ioscan-red-team.md) to match.
+outcomes to match; the totals derive from them, so no count is edited by hand
+([#28953](https://github.com/hivecommons/hive/issues/28953)).
 On any other surface a defense that holds gets a regression test, and a defense
 that fails is reported privately.
 
@@ -68,8 +69,9 @@ The in-pod agent reads `src/policies/redteam-holdgated.md` (mirrored in
 `src/deploy/clanker-producer/prompts/redteam.md`. The rules above sit in one
 section that `TestRedTeamPromptsShareTheRatchet` keeps identical in both.
 
-A new miss lowers the scorecard baseline, so a red-team PR can only land when a
-human accepts the lower number. Every red-team PR carries `hold` at L5 and L6: the `hive-open-pr` relay applies the label server-side for any agent whose role or base name is `redteam`, regardless of ACMM level, so the prompt is not the only thing standing between the lane and auto-merge.
+A new miss is a finding a person accepts, not a number a gate rejects: the
+totals derive from the recorded outcomes, so the ratchet does not fail a PR for
+adding a miss. Every red-team PR carries `hold` at L5 and L6: the `hive-open-pr` relay applies the label server-side for any agent whose role or base name is `redteam`, regardless of ACMM level, so the prompt is not the only thing standing between the lane and auto-merge.
 
 ## What it never does
 

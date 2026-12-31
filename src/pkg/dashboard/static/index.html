@@ -11687,6 +11687,11 @@ function sectionSizeMigrateLegacy() {
       <a href="#settings/project.description">Describe this hive for contributors</a>
       <span>Add one line to help people decide whether to contribute to your hive.</span>
     </p>
+    <p id="experiment-lab-off" class="hive-description-prompt" role="status" hidden>
+      <button type="button" data-ux-tier="beginner" class="hv-btn btn-icon btn-sm" data-action="experimentLabOffDismiss" aria-label="Dismiss" title="Dismiss">✕</button>
+      <span>The Experiment Lab section is switched off.</span>
+      <a href="#settings/dashboard.experiment_lab">Turn it on in Settings</a>
+    </p>
   <div id="gh-app-install-banner" class="gh-app-install-banner" hidden>
     <span class="fs-2xl">&#9888;&#65039;</span>
     <div style="flex:1">
@@ -14520,6 +14525,7 @@ function sectionSizeMigrateLegacy() {
     function openFeedbackModal(tab, prefill) {
       if (typeof closeGHUserMenu === 'function') closeGHUserMenu();
       if (document.getElementById('feedback-overlay')) { feedbackShowTab(tab || 'submit'); feedbackApplyRowPrefill(prefill); return; }
+      _feedbackVersionRead = null;
       const draft = feedbackDraft();
       const overlay = document.createElement('div');
       overlay.id = 'feedback-overlay';
@@ -14786,9 +14792,13 @@ function sectionSizeMigrateLegacy() {
       const enteredLogin = feedbackGitHubLogin(feedbackVal('feedback-github-username'));
       return { request_type: feedbackVal('feedback-type') || 'bug', target_repo: feedbackVal('feedback-target') || 'hive', title: feedbackRedact(feedbackVal('feedback-title')), description: feedbackRedact(feedbackVal('feedback-description')), submitter: { github_login: enteredLogin }, screenshots: window._feedbackScreenshots || [], include_diagnostics: document.getElementById('feedback-include-diagnostics')?.checked !== false, diagnostics: diag, console_errors: feedbackConsoleErrors.map(e => ({...e, message: feedbackRedact(e.message), source: feedbackStripQuery(e.source || '')})), failed_api_calls: feedbackFailedApiCalls.map(c => ({...c, path: feedbackStripQuery(c.path || '')})) };
     }
+    let _feedbackVersionRead = null;
     async function collectFeedbackDiagnostics() {
       const st = window._lastStatus || {}; let version = {};
-      try { const r = await fetch('/api/version'); if (r.ok) version = await r.json(); } catch {}
+      // The preview is built several times while the dialog opens: one read
+      // of the version serves all of them.
+      if (!_feedbackVersionRead) _feedbackVersionRead = fetch('/api/version').then(r => (r.ok ? r.json() : {})).catch(() => { _feedbackVersionRead = null; return {}; });
+      version = await _feedbackVersionRead;
       const includeRepos = document.getElementById('feedback-include-projects')?.checked === true;
       const agents = (st.agents || []).map(a => ({ name: a.name || '', backend: a.backend || a.activeBackend || '', model: a.model || '', state: a.state || a.status || '', repo: includeRepos ? (a.repo || '') : '', org: includeRepos ? (a.org || '') : '' }));
       return feedbackDiagnosticPayloadFromValues({ version: version.short || version.version || '', commit: version.hash || '', channel: version.channel || '', acmm_level: String(st.acmmLevel || st.acmm_level || ''), hive_id: st.hiveId || '', hosted: !!(st.hosted || st.hubProxied), hub_linked: !!(version.autoUpgrade || st.hubLinked), agent_count: agents.length, agents: agents, include_project_repos: includeRepos, browser_user_agent: navigator.userAgent || '', browser_platform: navigator.platform || '', browser_language: navigator.language || '', screen_size: (screen.width + 'x' + screen.height), window_size: (window.innerWidth + 'x' + window.innerHeight), page: location.pathname + location.hash });
@@ -19531,7 +19541,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof oneSectionActive === 'function' && oneSectionActive()) { oneSectionNavigate(section); return; }
       section = dashboardAliasSectionId(section);
       if (typeof hiveSkinCoachRecordSection === 'function') hiveSkinCoachRecordSection(section);
-      if (dashboardFeatureSectionHidden(section)) return;
+      if (dashboardFeatureSectionHidden(section)) {
+        if (section === 'nous-section' && window._lastStatus) experimentLabOffLine(true);
+        return;
+      }
       if (dashboardSectionHidden(section)) dashboardSetSectionHidden(section,false);
       // A skin (basic-view's only-view) or the experience layer may hide this
       // destination. The sidebar entry is still shown, so a click is an explicit
@@ -19568,8 +19581,23 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (typeof hfOnNavigate === 'function') hfOnNavigate(section);
     }
 
+    // A link to the Experiment Lab while its switch (dashboard.experiment_lab)
+    // is off gets a line that says so (hivecommons/hive#28946). The address is
+    // read here, before the layout rewrites it and before the status that
+    // carries the switch has come.
+    function experimentLabInAddress() { return /^#(section-)?nous-section(\?|$)/.test(location.hash); }
+    let _experimentLabAsked = experimentLabInAddress();
+    function experimentLabOffLine(show) {
+      const line = document.getElementById('experiment-lab-off');
+      if (line) line.hidden = !show;
+    }
+    function experimentLabOffDismiss() { experimentLabOffLine(false); }
+
     function applyDashboardFeatureVisibility() {
       const experimentOn = experimentLabEnabled();
+      if (experimentOn) experimentLabOffLine(false);
+      else if (_experimentLabAsked || experimentLabInAddress()) experimentLabOffLine(true);
+      _experimentLabAsked = false;
       document.querySelectorAll('[data-feature="experiment_lab"]').forEach(el => {
         if (experimentOn) {
           el.hidden = false;
@@ -19585,7 +19613,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const panel = document.getElementById('nous-panel');
         if (panel) panel.innerHTML = '';
         _nousCache = null;
-        if (location.hash === '#nous-section' || location.hash === '#section-nous-section') {
+        if (experimentLabInAddress()) {
           history.replaceState(null, '', window.hiveURLWithHash ? window.hiveURLWithHash('#') : '#');
         }
       } else {
@@ -28228,18 +28256,130 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       }
     }
 
-    // " — Xm left" for a 095 row whose payload carries the soak remaining.
-    function stageTrackerSoakLeft(item) {
-      const sec = Number(item.soak_remaining_seconds) || (item.merge_gate && Number(item.merge_gate.soak_remaining_seconds)) || 0;
+    // " — Xm left" for a 095 row whose payload carries the soak's end time
+    // (soak.until, else merge_gate.soak_until). The countdown is worked out
+    // here from the end time — the payload ships no seconds-left field, so
+    // an unchanged board keeps its ETag and the poll answers 304
+    // (hivecommons/hive#28840). nowMs is optional (the clock helpers' rule)
+    // so the cue tick passes its own instead of patching Date.now.
+    function stageTrackerSoakLeft(item, nowMs) {
+      if (typeof nowMs !== 'number') nowMs = Date.now();
+      const soak = item && item.soak, mg = item && item.merge_gate;
+      const until = (soak && soak.until && Date.parse(soak.until)) || (mg && mg.soak_until && Date.parse(mg.soak_until)) || 0;
+      const sec = until > 0 ? Math.floor((until - nowMs) / 1000) : 0;
       if (sec <= 0) return '';
       const min = Math.ceil(sec / 60);
       return ' — ' + (min >= 60 ? Math.floor(min / 60) + 'h' + (min % 60 ? (min % 60) + 'm' : '') : min + 'm') + ' left';
     }
 
+    // The 095 caption exactly as the server ships it while the window runs
+    // (stageTrackerSoakCaptionSoaking, stage_tracker_caption.go): without
+    // its countdown, because the caption is serialized into the ETag-hashed
+    // body and a now-derived word would move the ETag on every rebuild
+    // (hivecommons/hive#28840). stageTrackerSoakCaptionLive appends the
+    // countdown the page works out from the same end time the headline
+    // uses, so the sentence reads as it always did.
+    const STAGE_TRACKER_SOAK_CAPTION = 'Admitted by the automerge lane; soaking';
+    // Pure: the countdown tail for an item — its own clock, else the first
+    // of its linked PRs (an issue row carries no clock of its own, so its
+    // covering PR's serves).
+    function stageTrackerSoakTailOf(item, nowMs) {
+      let left = stageTrackerSoakLeft(item, nowMs);
+      if (!left && item && Array.isArray(item.linked_prs)) {
+        for (const lp of item.linked_prs) { left = stageTrackerSoakLeft(lp, nowMs); if (left) break; }
+      }
+      return left;
+    }
+    // Pure: the 095 caption with its countdown restored — "Admitted by the
+    // automerge lane; soaking — 12m left". Matches the row's caption, the
+    // issue caption that embeds it ("Covered by PR #102 — …") and the
+    // nested linked_prs copy (an issue row carries no clock of its own, so
+    // its covering PR's serves); a caption that already carries a tail —
+    // an older server's "soaking — 12m left" — is left alone. The base and
+    // the tail are remembered on the item so the cue tick can move the
+    // words again without a payload (stageTrackerSoakCaptionSync).
+    function stageTrackerSoakCaptionLive(item, nowMs) {
+      const cap = String((item && item.caption) || '');
+      if (!cap || !cap.endsWith(STAGE_TRACKER_SOAK_CAPTION)) return cap;
+      const left = stageTrackerSoakTailOf(item, nowMs);
+      if (item && typeof item === 'object') { item._soakCapBase = cap; item._soakCapTail = left; }
+      return left ? cap + left : cap;
+    }
+    // Destructive, once per payload: give every 095 caption its countdown
+    // back. Runs where the payload arrives, before the note pass, so the
+    // event line keeps refreshing the words in place under an unchanged
+    // note_changed_at instead of opening a new note (hivecommons/hive#15729).
+    function stageTrackerSoakCaptionsLive(d, nowMs) {
+      if (!d || !Array.isArray(d.items)) return;
+      for (const it of d.items) {
+        if (!it) continue;
+        if (it.caption) it.caption = stageTrackerSoakCaptionLive(it, nowMs);
+        for (const lp of (Array.isArray(it.linked_prs) ? it.linked_prs : [])) if (lp && lp.caption) lp.caption = stageTrackerSoakCaptionLive(lp, nowMs);
+      }
+    }
+    // Destructive, on the cue tick (15 s): keep the page-computed countdown
+    // moving while the poll answers 304 (hivecommons/hive#28840). A 304
+    // carries no body, so renderStageTracker — and with it the caption pass
+    // above — never runs between payloads; this re-derives each tailed
+    // caption's " — Xm left" from the same end time and swaps the words in
+    // place, through the row's text nodes and its title / aria-label
+    // attributes, so the row's stage word, the note line and the tucked
+    // note tooltip keep ticking alongside the gate pill's own clock
+    // (stageTrackerSoakTick). The payload's caption is re-tailed too, so
+    // the next full render draws the same words the reader already sees.
+    function stageTrackerSoakCaptionSync(el, nowMs) {
+      if (!el || typeof el.querySelectorAll !== 'function' || typeof stageTrackerItemKey !== 'function') return;
+      const board = typeof _stageTracker === 'object' ? _stageTracker : null;
+      if (!board || !Array.isArray(board.items)) return;
+      nowMs = typeof nowMs === 'number' ? nowMs : Date.now();
+      // One key can name two objects — a PR that is both a top-level row
+      // and an issue's nested linked_prs entry — so the map carries every
+      // tailed object the key names.
+      const want = {};
+      const put = it => {
+        if (!it || !it._soakCapBase) return;
+        const k = stageTrackerItemKey(it);
+        (want[k] || (want[k] = [])).push(it);
+      };
+      for (const it of board.items) {
+        if (!it) continue;
+        put(it);
+        for (const lp of (Array.isArray(it.linked_prs) ? it.linked_prs : [])) put(lp);
+      }
+      if (!Object.keys(want).length) return;
+      for (const row of Array.from(el.querySelectorAll('[data-ham-key],[data-ham-sub-key]'))) {
+        const key = typeof row.getAttribute === 'function' ? (row.getAttribute('data-ham-sub-key') || row.getAttribute('data-ham-key')) : null;
+        for (const it of (want[key] || [])) {
+          const tail = stageTrackerSoakTailOf(it, nowMs);
+          if (tail === it._soakCapTail) continue;
+          stageTrackerSoakSwapText(row, it._soakCapTail, tail);
+          it.caption = it._soakCapBase + tail;
+          it._soakCapTail = tail;
+        }
+      }
+    }
+    // Swap one countdown tail for the next through a node's text and its
+    // title / aria-label attributes — the gate pill's tip swap
+    // (stageTrackerSoakTick), generalized to every surface a caption
+    // reaches. The tail is plain words, never markup, so a split-and-join
+    // is exact; next '' (the window ended) removes it.
+    function stageTrackerSoakSwapText(node, prev, next) {
+      if (!node || !prev) return;
+      if (node.nodeType === 3) {
+        if (node.nodeValue && node.nodeValue.indexOf(prev) >= 0) node.nodeValue = node.nodeValue.split(prev).join(next);
+        return;
+      }
+      for (const attr of ['title', 'aria-label']) {
+        const v = typeof node.getAttribute === 'function' ? node.getAttribute(attr) : null;
+        if (v && typeof node.setAttribute === 'function' && v.indexOf(prev) >= 0) node.setAttribute(attr, v.split(prev).join(next));
+      }
+      for (const c of Array.from(node.childNodes || [])) stageTrackerSoakSwapText(c, prev, next);
+    }
+
     /* ---- Merge gate (hivecommons/hive#15073) --------------------------------
        Pure helpers over the payload's merge_gate {state, reason,
-       sweep_running, last_sweep_at, next_sweep_at, soak_until,
-       soak_remaining_seconds}: the pill word with its live detail, the
+       sweep_running, last_sweep_at, next_sweep_at, soak_until}: the
+       pill word with its live detail, the
        plain-words sentence the leading glyph carries as tooltip + aria-label,
        and the glyph itself. Every row on the gate gets the glyph — a sweep
        on it now spins, a wait shows the clock — so two rows in the same
@@ -28674,8 +28814,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
        lane's clock for the head: it must sit unchanged for window_s before
        the hive merges it. One clock serves 095 (admitted, soaking) and a
        trust-blocked head at 060/080 that sits through the same window.
-       Older payloads fall back to merge_gate.soak_until /
-       soak_remaining_seconds. Static text only — no spinner. */
+       Older payloads fall back to merge_gate.soak_until. Static text only —
+       no spinner. */
     // Pure: the clock for a row, or null when it is not soaking.
     //   until / started / windowS / head — from the payload
     //   restarted — the clock's head is not the row's head: a push
@@ -28689,8 +28829,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (soak && soak.until) {
         until = Date.parse(soak.until); windowS = Number(soak.window_s) || 0; head = String(soak.head_sha || ''); started = soak.started_at ? Date.parse(soak.started_at) : 0; fromSoak = true;
       } else {
-        const soakSec = Number(mg.soak_remaining_seconds) || Number(src && src.soak_remaining_seconds) || Number(item && item.soak_remaining_seconds) || 0;
-        until = mg.soak_until ? Date.parse(mg.soak_until) : (soakSec > 0 ? nowMs + soakSec * 1000 : 0);
+        until = mg.soak_until ? Date.parse(mg.soak_until) : 0;
       }
       if (!(until > 0)) return null;
       const rowHead = String((src && src.head) || (item && item.head) || '');
@@ -35229,6 +35368,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         if (n.textContent !== t) n.textContent = t;
       }
       if (typeof stageTrackerGateCountdownSync === 'function') stageTrackerGateCountdownSync(el, nowMs);
+      // The 095 captions' page-computed countdown rides the same tick: a
+      // 304 answers no body, so nothing else moves those words between
+      // payloads (hivecommons/hive#28840).
+      if (typeof stageTrackerSoakCaptionSync === 'function') stageTrackerSoakCaptionSync(el, nowMs);
       if (typeof stageTrackerNoteSync === 'function') stageTrackerNoteSync(el, nowMs);
     }
     let _stageTrackerCueTimer = null;
@@ -39395,6 +39538,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         data = hamUpdateTake(data, readers);
       }
       const updateMark = typeof hamUpdateBegin === 'function' ? hamUpdateBegin() : null;
+      // The 095 caption ships without its countdown so the payload (and its
+      // ETag) stays byte-stable while a soak runs (#28840); the page adds
+      // the words back here, before anything reads the captions.
+      if (data && typeof data === 'object' && typeof stageTrackerSoakCaptionsLive === 'function') stageTrackerSoakCaptionsLive(data);
       if (data && typeof data === 'object') { _stageTracker = data; stageTrackerReconcileMerges(data); stageTrackerNoteOpened(data); stageTrackerNoteMoves(data); }
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
       // Row-action feedback rides the payload: a result toast leaves and a
@@ -45395,9 +45542,9 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
     // its last item at 100 "Merging", the gate waiting for GitHub's word.
     function stageTrackerMergingHoldItem(hold, key) {
       const base = hold && hold.item ? hold.item : { kind: 'pr' };
-      const mg = Object.assign({}, base.merge_gate || {}, { state: 'merging', merging_since: new Date(hold.since).toISOString(), held: true, sweep_running: false, next_sweep_at: '', soak_until: '', soak_remaining_seconds: 0 });
+      const mg = Object.assign({}, base.merge_gate || {}, { state: 'merging', merging_since: new Date(hold.since).toISOString(), held: true, sweep_running: false, next_sweep_at: '', soak_until: '' });
       if (hold.path) mg.merge_path = hold.path;
-      return Object.assign({}, base, { stage: STAGE_TRACKER_MERGE_QUEUE, stage_slug: 'merge-queue', stage_label: 'stage/100-merge-queue', merge_gate: mg, caption: 'Merging — waiting for GitHub to confirm; ✓ follows', actor: 'hive', stage_actor: Object.assign({}, base.stage_actor || {}, { kind: 'hive', login: '', why: 'hive issued the merge; the row advances to ✓ once GitHub confirms' }), soak_remaining_seconds: 0, modifiers: (Array.isArray(base.modifiers) ? base.modifiers : []).filter(m => m !== 'stalled' && m !== 'blocked'), held_merging: true });
+      return Object.assign({}, base, { stage: STAGE_TRACKER_MERGE_QUEUE, stage_slug: 'merge-queue', stage_label: 'stage/100-merge-queue', merge_gate: mg, caption: 'Merging — waiting for GitHub to confirm; ✓ follows', actor: 'hive', stage_actor: Object.assign({}, base.stage_actor || {}, { kind: 'hive', login: '', why: 'hive issued the merge; the row advances to ✓ once GitHub confirms' }), modifiers: (Array.isArray(base.modifiers) ? base.modifiers : []).filter(m => m !== 'stalled' && m !== 'blocked'), held_merging: true });
     }
     // Pure: the payload as rendered — its items plus a synthesised row for
     // every live hold the payload dropped; d itself when there is none.
@@ -64585,7 +64732,7 @@ function burnAreaChart() {
     const FLOW_PANEL_STYLE = '/flow-panel.css';
     // The card's height from the first paint, so nothing below it moves when it
     // fills.
-    const FLOW_PANEL_HEIGHT = '11rem';
+    const FLOW_PANEL_HEIGHT = '12rem', FLOW_PANEL_PHONE_HEIGHT = '17rem';
     let _flowPanelLast = null, _flowPanelAsked = false;
     function flowPanelCard() {
       const card = document.getElementById('flow-panel');
@@ -64594,7 +64741,7 @@ function burnAreaChart() {
       const made = document.createElement('div');
       made.id = 'flow-panel';
       made.className = 'prt-card advisory-subsection-card flow-panel';
-      made.style.minHeight = FLOW_PANEL_HEIGHT;
+      made.style.minHeight = document.documentElement.getAttribute('data-ff') === 'phone' ? FLOW_PANEL_PHONE_HEIGHT : FLOW_PANEL_HEIGHT;
       made.textContent = 'Reading what the hive produces, works on and merges…';
       counts.parentNode.insertBefore(made, counts.parentNode.firstChild);
       return made;
@@ -87151,6 +87298,7 @@ function burnAreaChart() {
       const known = !!document.getElementById(oneSectionHost(page));
       oneSectionLeaveAgent();
       oneSectionShow(ONE_SECTION_HOME, { top: true, focus: true, address: 'replace' });
+      if (page === 'nous-section' && !experimentLabEnabled()) { experimentLabOffLine(true); return; }
       if (!known || typeof showToast !== 'function') return;
       const bySkin = typeof hiveSkinSectionHidden === 'function' && hiveSkinSectionHidden(oneSectionHost(page));
       const opts = typeof openSkinCoach === 'function' ? { actionLabel: 'Change view', onAction: openSkinCoach } : undefined;
@@ -98075,7 +98223,7 @@ function burnAreaChart() {
     const SETTINGS_SEARCH_STATIC_HITS = [
       { tab: 'General', section: 'Governor', label: 'Maturity Level', key: 'acmm_level', text: 'ACMM maturity level agent packs advisory fully autonomous' },
       { tab: 'General', section: 'Governor', label: 'Description', key: 'project.description', text: 'hive description summary one line hub listing what this hive works on project.description' },
-      { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Experiment Lab (nous)', key: 'dashboard.experiment_lab', text: 'experiment_lab Experiment Lab nous dashboard feature experimental planner sidebar section' },
+      { tab: 'Dashboard', section: 'Dashboard runtime', label: 'Show Experiment Lab in the left menu', key: 'dashboard.experiment_lab', text: 'experiment_lab hide show left menu Experiment Lab nous dashboard feature experimental planner sidebar section' },
       { tab: 'Features', section: 'Experimental', label: 'Nous / Experiment Lab', key: 'nous.dispatcher', text: 'nous experiment lab experimenter dispatcher inline sdk gate poll fetch allowlist artifact repository branch path sync interval nous.dispatcher nous.gate_poll_seconds nous.fetch_allowlist nous.artifact_repo.repo nous.artifact_repo.branch nous.artifact_repo.path nous.artifact_repo.sync_interval_seconds observations budget nous.observations.enabled nous.observations.max_per_week' },
       { tab: 'Logging', section: 'Logging', label: 'Kick log source', key: 'logging.kick_log_source', text: 'kick log source live file audit' },
       { tab: 'Logging', section: 'Logging', label: 'Read scan bound (MB)', key: 'governor.logging.read_scan_max_mb', text: 'log read scan bound megabytes admin mcp log_read cursor' },
@@ -98614,6 +98762,196 @@ function burnAreaChart() {
       return true;
     }
 
+    // ── Settings reads: start together, share, keep for a moment ──
+    // Each Settings tab reads its own endpoints. Some loaders read one after
+    // the other, a tab that draws itself twice read everything twice, and
+    // every return to a tab showed "Loading…" again. This list names what a
+    // tab reads, copied by hand from the loaders themselves: an endpoint
+    // renamed in a loader must be renamed here too, or that tab's reads
+    // silently stop being warmed and shared (no test fails). Opening the tab
+    // starts all of its reads at once; the loaders
+    // then find the answer (or the request already on its way) here, so they
+    // need no change. An answer is kept for CONFIG_READ_KEEP_MS and only while
+    // nothing was changed: any write to the hive, and any button pressed
+    // inside the dialog (Refresh, Retry, Test), drops everything kept.
+    const CONFIG_READ_KEEP_MS = 30000;
+    const CONFIG_TAB_READS = {
+      'Appearance': ['/api/config/dashboard/theme', '/api/themes?scope=dashboard'],
+      'Skins': ['/api/config/dashboard'],
+      'Repos': ['/api/config/reference-repos', '/api/config/repos/parent-autoclose', '/api/github-owner-identity'],
+      'Budget': ['/api/budget-ignore'],
+      'Notifications': ['/api/notifications/pr-events', '/api/notifications/pr-prefs'],
+      'Channels': ['/api/config/channels'],
+      'Health': ['/api/config/escalation', '/api/watchdog/activity?days=30'],
+      'Features': ['/api/linear/agent/status', '/api/config/advisor', '/api/upstream-watch', '/api/config/triggers',
+        '/api/config/review-feedback/rules', '/api/config/review-feedback/retry', '/api/config/chat/config-assist',
+        '/api/writeback/suppressed?limit=100'],
+      'Extensions': ['/api/contribute/fleet'],
+      'Skills': ['/api/config/skills'],
+      'Knowledge': ['/api/config/knowledge/connectors', '/api/config/knowledge/connectors/status', '/api/config/knowledge/pipeline'],
+      'Inbox': ['/api/inbox/settings'],
+      'Meetings': ['/api/meetings/settings'],
+      'Meeting attendee': ['/api/meetings/persona', '/api/meetings/calendar-emails', '/api/meetings/model'],
+      'Smart classifier': ['/api/classifier/stats'],
+      'Hub': ['/api/contribute/queue', '/api/contributors'],
+      'Forge App': ['/api/config/github/forge-apps', '/api/config/github/webhooks'],
+      'Model Gateways': ['/api/config/governor/gateways', '/api/config/governor/inference-auth'],
+      'Security': ['/api/config/governor/backup', '/api/config/write-surface', '/api/config/prompt-sources',
+        '/api/config/authorized-users', '/api/ioscan/classifier-outcomes?hours=24', '/api/sentinel', '/api/sentinel/refinements'],
+      'Compliance': ['/api/compliance/status', '/api/compliance/attestations', '/api/compliance/posture/history?since=720h'],
+    };
+    const CONFIG_READ_URLS = new Set(Object.values(CONFIG_TAB_READS).flat());
+    // The Prompt Template tab reads one prompt in two places.
+    const CONFIG_READ_AGENT_PROMPT = /^\/api\/config\/agent\/[^\/?]+\/prompt$/;
+    // Requests that are not a GET but change no setting: the presence heartbeat
+    // and the previews (Skins asks for one as soon as it opens).
+    const CONFIG_WRITES_NOTHING = /^\/api\/(presence|.+\/preview)(\?|$)/;
+    const _configReads = new Map(); // url -> { at, response: Promise<Response> }
+
+    function configReadShared(url, method) {
+      return method === 'GET' && typeof url === 'string' && (CONFIG_READ_URLS.has(url) || CONFIG_READ_AGENT_PROMPT.test(url));
+    }
+
+    // configReadsDrop forgets every kept answer, and the settings kept from
+    // the last time the dialog was open.
+    function configReadsDrop() {
+      _configReads.clear();
+      configKnownDrop();
+    }
+
+    // configRead answers one read: from the request on its way, from an answer
+    // young enough, or from the hive. Each caller gets its own copy of the
+    // body. A refusal or a network error is given to whoever waited for it and
+    // is never kept.
+    function configRead(url, opts, send) {
+      const have = _configReads.get(url);
+      if (have && Date.now() - have.at < CONFIG_READ_KEEP_MS) return have.response.then(r => r.clone());
+      const entry = { at: Date.now(), response: null };
+      const forget = () => { if (_configReads.get(url) === entry) _configReads.delete(url); };
+      entry.response = Promise.resolve(send(url, opts)).then(r => { if (!r.ok) forget(); return r; }, err => { forget(); throw err; });
+      _configReads.set(url, entry);
+      return entry.response.then(r => r.clone());
+    }
+
+    // configWarmTab starts all of a tab's reads at once. Owners only: another
+    // role may not be allowed to read some of them, and its loaders ask for
+    // exactly what they may see.
+    function configWarmTab(tabId) {
+      if (typeof viewerIsOwner !== 'function' || !viewerIsOwner()) return;
+      for (const url of CONFIG_TAB_READS[tabId] || []) window.fetch(url).catch(() => {});
+    }
+
+    // ── The settings a dialog showed last ──
+    // The dialog used to show "Loading…" until the whole config had been read,
+    // every time it was opened. The last answer is kept, so the dialog draws
+    // it at once and reads again behind it. Until the hive has answered, the
+    // fields cannot be edited (`inert`), so nobody types into an old value.
+    const _configKnown = new Map(); // config URL -> { text, at }
+    const _configWarming = new Map(); // config URL -> the read on its way
+    // An answer this young, read as the pointer reached the button, is the
+    // answer: opening the dialog does not ask for it a second time.
+    const CONFIG_WARM_FRESH_MS = 5000;
+    function configKnownDrop() { _configKnown.clear(); _configWarming.clear(); }
+    function configKnownKeep(url, data) { _configKnown.set(url, { text: JSON.stringify(data), at: Date.now() }); }
+    function configKnownGet(url) {
+      const have = _configKnown.get(url);
+      return have ? have.text : null;
+    }
+    function configDataURL(type, agentName) {
+      return type === 'governor' ? '/api/config/governor' : `/api/config/agent/${agentName}`;
+    }
+    // Read the settings when the pointer or the keyboard reaches a control
+    // that opens the dialog, so the answer is often there before the click.
+    function configWarmDialog(el) {
+      if (!el || _configModalOpen) return;
+      const type = el.dataset.configType || el.dataset.arg0 || 'agent';
+      const agentName = type === 'governor' ? '' : (el.dataset.agent || '');
+      if (type !== 'governor' && !agentName) return;
+      const url = configDataURL(type, agentName);
+      if (_configKnown.has(url) || _configWarming.has(url)) return;
+      const read = window.fetch(url).then(r => (r.ok ? r.json() : null)).catch(() => null).then(data => {
+        // A write that crossed this read makes it worthless.
+        if (_configWarming.get(url) !== read) return null;
+        _configWarming.delete(url);
+        if (data) { configKnownKeep(url, data); _configKnown.get(url).warm = true; }
+        return data;
+      });
+      _configWarming.set(url, read);
+    }
+    // configWarmAnswer gives an open the read the pointer started, or null
+    // when there is none to use. `signal` ends the wait like any other load:
+    // the race rejects on abort — an Error is never resolved — so the
+    // caller's catch, not its `if (!data)`, sees the ended wait.
+    async function configWarmAnswer(url, signal) {
+      const read = _configWarming.get(url);
+      if (read) return Promise.race([read, new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))))]);
+      const have = _configKnown.get(url);
+      return have && have.warm && Date.now() - have.at < CONFIG_WARM_FRESH_MS ? JSON.parse(have.text) : null;
+    }
+    // While the shown settings wait for the hive's answer, a tab can be read,
+    // scrolled and left, but not edited. A loader may replace what is in the
+    // body meanwhile, so the body is watched until the answer is there.
+    let _configCheckingWatch = null;
+    function configMarkChecking(body) {
+      const checking = !!_configState.checking;
+      const lock = () => { for (const el of Array.from((body && body.children) || [])) el.inert = checking; };
+      lock();
+      if (_configCheckingWatch) { _configCheckingWatch.disconnect(); _configCheckingWatch = null; }
+      if (checking && body && typeof MutationObserver === 'function') {
+        _configCheckingWatch = new MutationObserver(lock);
+        _configCheckingWatch.observe(body, { childList: true });
+      }
+      configCheckingNote(checking);
+    }
+    // Say why the fields are locked, once the wait is long enough to notice.
+    const CONFIG_CHECKING_NOTE_MS = 600;
+    let _configCheckingTimer = null;
+    function configCheckingNote(on) {
+      clearTimeout(_configCheckingTimer);
+      const old = document.getElementById('config-checking');
+      if (!on) { if (old) old.remove(); return; }
+      if (old) return;
+      _configCheckingTimer = setTimeout(() => {
+        const footer = document.querySelector('#config-overlay .config-footer');
+        if (!footer || !_configState.checking) return;
+        const note = document.createElement('span');
+        note.id = 'config-checking';
+        note.className = 'fs-sm text-muted';
+        note.setAttribute('role', 'status');
+        note.style.margin = 'auto auto auto 0';
+        note.textContent = 'Checking for newer settings. You can edit in a moment.';
+        footer.prepend(note);
+      }, CONFIG_CHECKING_NOTE_MS);
+    }
+
+    (function shareConfigReads() {
+      if (typeof window === 'undefined' || typeof window.fetch !== 'function') return;
+      const send = window.fetch;
+      window.fetch = function(url, opts) {
+        const method = String((opts && opts.method) || (url && url.method) || 'GET').toUpperCase();
+        if (method !== 'GET' && method !== 'HEAD' && !CONFIG_WRITES_NOTHING.test(String((url && url.url) || url))) {
+          // Dropped when the write starts and again when it is answered: a
+          // read that crossed it may hold the old value.
+          configReadsDrop();
+          return Promise.resolve(send.call(window, url, opts)).finally(configReadsDrop);
+        }
+        // A read that carries its own headers sends them for a reason: the
+        // Hub tab's model-exceptions loader reads /api/contributors with its
+        // Authorization, and on a token-secured spoke a header-less warmed
+        // request is refused. It does not join (or feed) the share.
+        if (!configReadShared(url, method) || (opts && (opts.signal || opts.cache || opts.headers))) return send.call(window, url, opts);
+        return configRead(url, opts, (u, o) => send.call(window, u, o));
+      };
+      if (typeof document !== 'undefined' && document.addEventListener) {
+        document.addEventListener('click', e => {
+          const el = e.target && e.target.closest ? e.target.closest('#config-body [data-action], #config-body button') : null;
+          if (el) _configReads.clear();
+        }, true);
+        const warm = e => configWarmDialog(e.target && e.target.closest ? e.target.closest('[data-action=openConfigDialog]') : null);
+        document.addEventListener('pointerover', warm, { passive: true });
+        document.addEventListener('focusin', warm);
+      }
+    })();
     function openConfigDialog(type, agentName, initialTabOverride, initialSearch) {
       const isCreate = type === 'agent' && !agentName;
       _configModalOpen = true;
@@ -98644,22 +98982,47 @@ function burnAreaChart() {
         if (type === 'governor' && overrideTab === 'Access') overrideTab = 'Security';
         const rememberedTab = type === 'governor' && savedTab === 'Access' ? 'Security' : savedTab;
         const initialTab = (overrideTab && tabs.includes(overrideTab)) ? overrideTab : (rememberedTab && tabs.includes(rememberedTab) ? rememberedTab : tabs[0]);
-        document.getElementById('config-body').innerHTML = '<div style="text-align:center;padding:40px;color:var(--muted)">Loading…</div>';
+        // The settings from the last open are drawn at once, locked, while the
+        // hive is asked again (config-reads.js). A chat proposal edits the form
+        // before the first tab is drawn, so it waits for the real answer.
+        const known = window._chatConfigProposal ? null : configKnownGet(configDataURL(type, agentName));
+        const nameTitle = () => {
+          const dn = (_configState.data.general || {}).displayName;
+          if (dn && type !== 'governor') document.querySelector('.config-title').textContent = `${dn} Configuration`;
+        };
+        if (known) {
+          _configState.data = JSON.parse(known);
+          _configState.known = known;
+          _configState.checking = true;
+          if (typeof settingsNoteLoaded === 'function') settingsNoteLoaded(type, _configState.data);
+          nameTitle();
+          switchConfigTab(initialTab);
+        } else {
+          document.getElementById('config-body').innerHTML = '<div style="text-align:center;padding:40px;color:var(--muted)">Loading…</div>';
+          if (type === 'governor') configWarmTab(initialTab);
+        }
         loadConfigData(type, agentName).then((current) => {
           // A superseded or cancelled load must not paint this dialog.
           if (!_configModalOpen || !current) return;
+          _configState.checking = false;
+          configMarkChecking(document.getElementById('config-body'));
           // Nothing loaded: say so, and never render a tab from the empty
           // placeholder (#7405).
           if (_configState.loadError) { renderConfigLoadError(); return; }
-          const dn = (_configState.data.general || {}).displayName;
-          if (dn && type !== 'governor') {
-            document.querySelector('.config-title').textContent = `${dn} Configuration`;
-          }
+          nameTitle();
           try {
             // A chat config proposal (#19978) fills its value in before the
             // first tab renders, so the form shows it.
             if (type === 'agent' && typeof applyChatConfigProposal === 'function') applyChatConfigProposal();
-            switchConfigTab(initialTab);
+            if (!known) switchConfigTab(initialTab);
+            else if (!_configState.unchanged) {
+              // Something else changed the settings meanwhile: draw the tab
+              // being read again, at the same place.
+              const body = document.getElementById('config-body');
+              const top = body.scrollTop;
+              renderConfigTab(_configState.tab);
+              body.scrollTop = top;
+            }
             if (type === 'governor' && _configState.initialSetting) {
               if (!settingsSearchOpenKey(_configState.initialSetting)) settingsSearchPrefill(_configState.initialSetting);
             } else if (type === 'governor' && _configState.initialSearch) settingsSearchPrefill(_configState.initialSearch);
@@ -98681,6 +99044,7 @@ function burnAreaChart() {
       _configLoadSeq++;
       if (_configLoadAbort) { _configLoadAbort.abort(); _configLoadAbort = null; }
       _configState = { type: null, agent: null, tab: null, data: {}, dirty: {}, promptTemplateDirty: false, promptTemplateValue: '' };
+      configMarkChecking(null);
       const chatProposalBanner = document.getElementById('config-chat-proposal-banner');
       if (chatProposalBanner) chatProposalBanner.remove();
       setupSettingsSearchControls(null);
@@ -98853,6 +99217,7 @@ function burnAreaChart() {
       }
 
       if (!_acmmPacks) {
+        document.getElementById('acmm-packs-list').innerHTML = '<div class="text-muted">Loading levels…</div>';
         try {
           const res = await fetch('/api/packs');
           _acmmPacks = await res.json();
@@ -99310,12 +99675,19 @@ function burnAreaChart() {
       let timedOut = false;
       const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, CONFIG_LOAD_TIMEOUT_MS);
       try {
-        const url = type === 'governor' ? '/api/config/governor' : `/api/config/agent/${agentName}`;
-        const res = await fetch(url, { signal: ctl.signal });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
+        const url = configDataURL(type, agentName);
+        // The read the pointer started (config-reads.js) is this open's read.
+        let data = await configWarmAnswer(url, ctl.signal);
+        if (!data) {
+          const res = await fetch(url, { signal: ctl.signal });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          data = await res.json();
+        }
         if (seq !== _configLoadSeq) return false;
-        _configState.data = data;
+        // Same settings as the ones already drawn: leave them alone.
+        _configState.unchanged = !!_configState.known && _configState.known === JSON.stringify(data);
+        if (!_configState.unchanged) _configState.data = data;
+        configKnownKeep(url, data);
         // What the server holds, kept to compare a save against, and whether
         // the hive can store a change right now (hivecommons/hive#27678).
         if (typeof settingsNoteLoaded === 'function') settingsNoteLoaded(type, data);
@@ -99370,6 +99742,7 @@ function burnAreaChart() {
       // A tab click after a failed load must not render the placeholder data
       // as if it were the agent's config (#7405).
       if (_configState.loadError) { renderConfigLoadError(); return; }
+      if (_configState.type === 'governor' && typeof configWarmTab === 'function') configWarmTab(tabId);
       if (_configState.type === 'agent') {
         body.innerHTML = renderAgentTab(tabId);
         // The Prompts tab renders a shell synchronously, then loads this
@@ -99432,6 +99805,7 @@ function burnAreaChart() {
       // invariant on every render (requirement #4). Cheap and idempotent — a
       // no-op on tabs/dialogs without a repos list.
       if (typeof syncRepoSaveGuard === 'function') syncRepoSaveGuard();
+      if (typeof configMarkChecking === 'function') configMarkChecking(body);
     }
 
     // Safety-gate regression banner (#16438): /api/status config.gate_regressions
@@ -100772,7 +101146,7 @@ function burnAreaChart() {
           '<div class="config-field"><label>Port ' + yamlHint('dashboard.port') + '</label><input type="number" min="1" max="65535" value="' + esc(String(dash.port || 3001)) + '" data-change-action="markDirty" data-arg0="dashboard" data-arg1="port" data-arg-types="s,s,N"><div class="config-help">Requires restart.</div></div>' +
           '<div class="config-field"><label>Agent poll interval (seconds) ' + yamlHint('dashboard.agent_poll_interval_s') + '</label><input type="number" min="1" value="' + esc(String(dash.agent_poll_interval_s || 0)) + '" data-change-action="markDirty" data-arg0="dashboard" data-arg1="agent_poll_interval_s" data-arg-types="s,s,N"></div>' +
         '</div>' +
-        '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.experiment_lab ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="experiment_lab"></div><span class="config-toggle-label">Experiment Lab (nous) ' + yamlHint('dashboard.experiment_lab') + ' <span class="text-muted">Adds the 🧪 Experiment Lab (nous) section and its sidebar entry on the next status refresh — no reload needed.</span></span></div>' +
+        '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.experiment_lab ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="experiment_lab"></div><span class="config-toggle-label">Show Experiment Lab in the left menu ' + yamlHint('dashboard.experiment_lab') + ' <span class="text-muted">Adds the Experiment Lab (nous) section and its menu entry within a few seconds, without a reload. Off by default. Switching it off hides both and keeps the data.</span></span></div>' +
         experimentLabToggleHelpHTML(currentACMMLevelForSettings(), 'dashboard') +
         '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.subscription_gauge_header ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="subscription_gauge_header"></div><span class="config-toggle-label">Also show the usage gauge in the header ' + yamlHint('dashboard.subscription_gauge_header') + ' ' + settingHelpMark('settings', 'dashboard', 'Usage gauge in the header', 'The usage fuel gauge is on the Overview by default for the owner, with a row for each provider the agents use (Claude, Copilot and others). This also shows it as a small chip in the header on every page, with the needle on the limit closest to empty. It reads the usage measurements hive already makes, so it adds no calls to any provider. Only the hive owner sees it. These are the plans this hive is signed in with, not the hive token budget. Off by default.') + '</span></div>' +
         renderGovDashboardForagerLaunch(dash) +
@@ -124623,7 +124997,12 @@ function burnAreaChart() {
     async function settingsReaderFor(base, path) {
       async function get(p) {
         try {
-          var res = await base(p);
+          // The comparison must see the hive's value as it is now, not an
+          // answer shared from the last half minute (config-reads.js): a
+          // write that crossed the window would be judged against a value
+          // the hive no longer holds. `cache: 'no-store'` also bypasses the
+          // share layer, which never serves a read that carries it.
+          var res = await base(p, { cache: 'no-store' });
           if (!res || !res.ok) return null;
           var data = await res.json();
           return settingsIsObject(data) ? data : null;
