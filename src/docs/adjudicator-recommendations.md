@@ -53,6 +53,7 @@ every fact that applies is named.
 | `revision_moved` | the item changed after the adjudicator read it |
 | `checks_unread`, `no_checks` | the checks could not be read, or none has reported |
 | `check_failed`, `check_cancelled`, `check_running` | a check on the commit failed, was cancelled, or is still running. Advisory checks count too |
+| `required_check_not_reported`, `required_checks_unread` | a check the target branch requires has not reported on the commit, or the branch's required list could not be read |
 | `review_unfinished` | the review of this commit has not finished |
 | `review_blocks` | a review perspective did not approve |
 | `review_defect` | a review perspective named a defect, also when it approved |
@@ -78,9 +79,11 @@ for it.
 
 The board checks a stored approval again each time it is built, with what it
 already knows: the review, a person's request for changes, red or re-running
-checks, an alert, the person-merge rule (a breaking-change title or merge label that
-arrived after the record was stored), and the level. A check that turns red
-later makes the row show `needs-owner` until it is green again.
+checks, an alert, the person-merge rule and the red-team mark (a breaking-change
+title, merge label or red-team label that arrived after the record was stored),
+the level, and whether merging by the hive is still switched on for the
+repository. A check that turns red later makes the row show `needs-owner` until
+it is green again.
 
 On a forge without a reader for these facts every approval is refused. Only
 GitHub has one today (`forge.ChangeFactsReader` in `src/pkg/forge`).

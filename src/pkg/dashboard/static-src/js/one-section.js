@@ -185,6 +185,7 @@
       const known = !!document.getElementById(oneSectionHost(page));
       oneSectionLeaveAgent();
       oneSectionShow(ONE_SECTION_HOME, { top: true, focus: true, address: 'replace' });
+      if (page === 'nous-section' && !experimentLabEnabled()) { experimentLabOffLine(true); return; }
       if (!known || typeof showToast !== 'function') return;
       if (typeof navMenuWaitsFor === 'function' && navMenuWaitsFor(page)) { showToast(oneSectionName(page) + ' is not loaded yet. Try again in a moment.', 'info'); return; }
       const bySkin = typeof hiveSkinSectionHidden === 'function' && hiveSkinSectionHidden(oneSectionHost(page));
