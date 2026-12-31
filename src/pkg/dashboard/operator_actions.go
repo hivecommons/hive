@@ -726,6 +726,7 @@ func (s *Server) recordOperatorAction(h http.HandlerFunc) http.HandlerFunc {
 		if err := s.operatorActions().Record(repoFull, number, a); err != nil && s.logger != nil {
 			s.logger.Warn("operator action ledger write failed", "path", operatorActionsPath, "error", err)
 		}
+		s.adjudicatorNoteDecision(repoFull, number, a)
 		s.invalidateStageTrackerCache()
 	}
 }
