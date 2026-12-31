@@ -179,9 +179,9 @@ func (m *Manager) SendKickWithContext(ctx context.Context, name string, message 
 	}
 	// The trigger is what makes kicks from concurrent sources (governor
 	// cadence, mention webhook, hooks, CI failure) distinguishable in a
-	// span backend, where the delivery span carries nothing else about the
-	// kick's origin (#28931).
-	span.SetAttributes(attribute.String(crux.KickSourceAttrKey, trigger))
+	// span backend (#28931). Only its bounded class becomes the attribute;
+	// the full trigger never does (crux.KickSourceClass).
+	span.SetAttributes(attribute.String(crux.KickSourceAttrKey, crux.KickSourceClass(trigger)))
 
 	if m.agentSandboxEnabledLocked(agent) {
 		err := m.startSandboxKickLocked(agent, message, trigger)

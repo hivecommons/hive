@@ -5,7 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"time"
+	"strings"
+	"unicode/utf8"
 )
 
 // One kick, one id (#28931). A kick crosses two borders — governor to
@@ -21,9 +22,10 @@ const (
 	// governor's agent.kick span and the manager's agent.send_kick span
 	// stamp it for the same kick.
 	KickIDAttrKey = "kick.id"
-	// KickSourceAttrKey is the span attribute carrying a kick's trigger
-	// ("governor-eval", a mention source, a hook name), so kicks from
-	// concurrent sources are distinguishable in the backend.
+	// KickSourceAttrKey is the span attribute carrying a kick's source
+	// class ("governor-eval", "mention", "action"), so kicks from
+	// concurrent sources are distinguishable in the backend. It carries
+	// KickSourceClass of the trigger, never the trigger itself.
 	KickSourceAttrKey = "kick.source"
 
 	// kickIDRandomBytes is the random tail of a minted kick id: enough that
@@ -62,6 +64,36 @@ func NewKickID() string {
 		panic(fmt.Sprintf("crux: crypto/rand: %v", err))
 	}
 	return fmt.Sprintf("kick-%x-%s", time.Now().UnixMilli(), hex.EncodeToString(b[:]))
+}
+
+// kickSourceClassMax bounds the value KickSourceClass returns. The known
+// classes ("canary-refusal-retry" is the longest) fit; anything longer is
+// not a class but a source string that followed no known shape, and an
+// attribute is not where it belongs.
+const kickSourceClassMax = 24
+
+// KickSourceClass reduces a kick trigger to the bounded value stamped as
+// KickSourceAttrKey: the class before the trigger's first colon. Full
+// triggers carry high-cardinality join parts after that colon —
+// "mention:<GitHub node id>", "action:<repo>:<run id>:<attempt>" — and node
+// ids, run ids, repo names and free text never become span attributes (see
+// crux-cli.md, Telemetry). The full trigger keeps flowing where it is the
+// join key: the audit log, prompt history and delivery bookkeeping. A
+// trigger without a colon ("governor-eval", "send-kick") is its own class;
+// the cap keeps a source that followed no known shape (`crux serve` accepts
+// any Source in its kick POST) from landing unbounded text on a span.
+func KickSourceClass(trigger string) string {
+	class, _, _ := strings.Cut(trigger, ":")
+	if len(class) > kickSourceClassMax {
+		class = class[:kickSourceClassMax]
+		// Back off to a rune boundary: a byte-count cut can split a
+		// multi-byte character, and an attribute must not hold invalid
+		// UTF-8.
+		for len(class) > 0 && !utf8.ValidString(class) {
+			class = class[:len(class)-1]
+		}
+	}
+	return class
 }
 
 // ContextKicker is implemented by runtimes that can parent the delivery
