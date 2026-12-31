@@ -294,9 +294,18 @@ type ClaimFact struct {
 
 // PRFacts is the pull-request-side evidence.
 type PRFacts struct {
-	HeadSHA           string
-	HeadFresh         bool // nothing has reported on the head yet
-	BaseRef           string
+	HeadSHA   string
+	HeadFresh bool // nothing has reported on the head yet
+	BaseRef   string
+	// BackportOf names the item this change request is a backport of
+	// ("owner/repo#number"), "" when it is none (#28729). A backport
+	// follows the stream of its base branch like any item and names the
+	// item it comes from, so a stream's gates can be read against the
+	// origin's evidence once the evaluator enforces merge rules from the
+	// bundle (#28660). The fact is pr.backport_of in the rules
+	// vocabulary; the simulate surface fills it by hand until the
+	// enumeration reads it from the item's text.
+	BackportOf        string
 	Conflicting       bool
 	ChangesRequested  bool
 	Checks            stagelabels.CheckSummary

@@ -23,7 +23,40 @@ const (
 	// (lgtm, approved) the forge itself does not interpret. The Gitea
 	// family's review gate works this way (gitea_review_gate.go).
 	FactApprovalsByLabel Fact = "approvals by label"
+	// FactMergeStrategyMerge, FactMergeStrategySquash and
+	// FactMergeStrategyRebase: the adapter's merge path accepts that
+	// forge-neutral strategy (MergeStrategyMerge & co). A workflow
+	// model's stream may declare one of them as its merge method
+	// (hivecommons/hive#28729); a strategy the target forge's adapter
+	// does not report is warned about at bind or import time and the
+	// merge is left to a person. The fact is per forge kind: whether one
+	// repository allows a method in its own settings is the
+	// repository's business, below this surface.
+	FactMergeStrategyMerge  Fact = "merge strategy merge"
+	FactMergeStrategySquash Fact = "merge strategy squash"
+	FactMergeStrategyRebase Fact = "merge strategy rebase"
 )
+
+// mergeStrategyFacts are the three merge-strategy facts every adapter
+// reports whose merge path accepts all three strategies. An adapter that
+// refuses one drops it here, and a workflow stream naming it gets the
+// warning.
+var mergeStrategyFacts = []Fact{FactMergeStrategyMerge, FactMergeStrategySquash, FactMergeStrategyRebase}
+
+// MergeStrategyFact returns the fact a stream's merge method reports
+// (workflowmodel's merge/squash/rebase spellings), or "" for a method
+// outside the neutral vocabulary.
+func MergeStrategyFact(method string) Fact {
+	switch method {
+	case string(MergeStrategyMerge):
+		return FactMergeStrategyMerge
+	case string(MergeStrategySquash):
+		return FactMergeStrategySquash
+	case string(MergeStrategyRebase):
+		return FactMergeStrategyRebase
+	}
+	return ""
+}
 
 // adapterFacts are the facts each adapter reports today. An adapter with no
 // entry reports nothing yet, which is an honest answer, not a refusal: a

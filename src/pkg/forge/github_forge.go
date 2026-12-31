@@ -161,8 +161,9 @@ func (f *gitHubForge) Kind() Kind { return KindGitHub }
 
 // githubFacts are the facts the GitHub adapter reports (facts.go): branch
 // protection can require approvals from the code owners of each path, so a
-// workflow may count approvals by role.
-var githubFacts = []Fact{FactApprovalsByRole}
+// workflow may count approvals by role, and its merge path accepts every
+// neutral merge strategy.
+var githubFacts = append([]Fact{FactApprovalsByRole}, mergeStrategyFacts...)
 
 func (f *gitHubForge) GetRepo(ctx context.Context, repo string) (*Repo, error) {
 	owner, name := splitRepo(repo, f.org)

@@ -117,6 +117,56 @@ the state is nonterminal; its model-state labels still apply. The stage store tr
 (preserving an unblock timestamp when present), rather than recording a regression. A later
 numbered state starts a new built-in stage record.
 
+## Branch and release streams (hivecommons/hive#28729)
+
+A workflow may declare **streams**: sets of base branches that belong to one release line, each
+with its own merge method and gates. Bluefin-shaped processes (`testing`, `next`, `lts`,
+`release/*`) get one document instead of several.
+
+```json
+"streams": [
+  {"id": "main",     "branches": ["main"],               "mergeMethod": "squash"},
+  {"id": "testing",  "branches": ["testing"],            "mergeMethod": "merge",  "gates": ["maintainer-approve"]},
+  {"id": "lts",      "branches": ["lts", "release/*"],   "mergeMethod": "rebase", "gates": ["maintainer-decision"]}
+]
+```
+
+- **Branches** are names or patterns (`release/*` matches any suffix, the same shape label
+  patterns use; names match exactly). A bare `*` is refused: a branch that matches no stream
+  follows the strictest rules in the workflow, and a catch-all would make that unreachable.
+- **Merge method** is the forge-neutral vocabulary of `pkg/forge`'s merge strategies — `merge`,
+  `squash`, `rebase`; empty leaves the merge to a person. A method the target forge's adapter does
+  not offer is warned about at bind or import time (`stream-merge-method-unavailable`, the #28760
+  warning) and leaves the merge to a person; it never refuses.
+- **Gates** select from the model's own `spec.gates`; the stream only names them.
+
+**An item follows the stream of its base branch** (`Profile.StreamFor`): exactly one match gives
+the item that stream's gates and merge method; **no match — or two** — gives it the strictest
+rules in the workflow, the union of every stream's gates with no merge method, and the reason says
+which case it is, so a row can show it. A pull request to a release branch can therefore never
+silently follow a looser main-branch stream. An issue has no base branch and follows no stream.
+
+**A backport names the item it comes from**: the `pr.backport_of` fact carries the origin item
+(`owner/repo#number`, empty when the item is no backport), so a stream's gates can be read against
+the origin's evidence once the evaluator enforces merge rules from the bundle (#28660). The
+simulate surface fills it by hand (`backportOf` on the PR facts) and returns the stream resolution
+of the item's base branch; reading it from the item's text in the enumeration is follow-up wiring.
+
+**The ACMM cap holds for the whole repository** (#28660's owner decision): a stream can be
+stricter than the level, never looser, and a stream cannot name or raise a level — the field does
+not exist and a strict reader refuses it.
+
+`Compile` refuses: `duplicate-stream`, `stream-no-branches`, `stream-bad-branch` (blank entry or
+catch-all), `stream-bad-merge-method`, `stream-unknown-gate`, `stream-branch-overlap` (the same
+branch or pattern spelled in two streams). Two patterns that can meet only show up at resolution,
+failing closed. A stream that declares a merge method or gates compiles with a `stream-not-enforced`
+warning in the `gate-not-enforced` style (#28682): the resolution is computed and reported, but
+merging still follows the hive-wide `auto_merge` and `review` settings until #28660's evaluator
+lands. A model that declares no streams — every model shipped today, hive-default included —
+grows no `streams` key, keeps its spec hash and behaves exactly as before; the conformance suite
+pins that (`TestShippedWorkflowsDeclareNoStreams`) and runs the stream scenarios for every shipped
+workflow that declares them.
+
 ## Known gaps (phase 1)
 
 - Prow (`kubernetes/*`) is a third syntax not read; those repos render the default columns.

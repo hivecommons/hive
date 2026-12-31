@@ -109,6 +109,12 @@ type Spec struct {
 	Derivation  Derivation   `json:"derivation,omitzero"`
 	Events      []Event      `json:"events,omitempty"`
 	Gates       []Gate       `json:"gates,omitempty"`
+	// Streams are the model's branch or release streams (#28729): which
+	// base branches belong to one, and its own merge method and gates. An
+	// item follows the stream of its base branch; a model that declares
+	// none — every model shipped today — behaves exactly as before, and
+	// the spec hash of such a model does not change.
+	Streams     []Stream     `json:"streams,omitempty"`
 	Roles       []RoleDef    `json:"roles,omitempty"`
 	Agents      []AgentGrant `json:"agents,omitempty"`
 	Checks      []Check      `json:"checks,omitempty"`

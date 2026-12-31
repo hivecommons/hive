@@ -195,6 +195,12 @@ var Facts = map[string]FactType{
 	"pr.dco":               FactScalar,
 	"pr.head_fresh":        FactBool,
 	"pr.base":              FactScalar,
+	// pr.backport_of names the item a backport comes from
+	// (owner/repo#number, #28729); empty when the item is no backport. A
+	// backport follows the stream of its base branch like any item and
+	// names its origin so gates can be read against it once the evaluator
+	// enforces merge rules from the bundle (#28660).
+	"pr.backport_of": FactScalar,
 	// pipeline.status is the latest post-merge run of the pipelines bound
 	// to the item's state: green | red | running | unknown. Post-merge run
 	// observers (githubactions.ObservePostMerge, #18645) resolve it under

@@ -107,8 +107,9 @@ func (f *giteaForge) Kind() Kind { return KindGitea }
 
 // giteaFacts are the facts the Gitea adapter reports (facts.go): approvals
 // are carried by the conventional lgtm/approved labels its review gate
-// reads (gitea_review_gate.go), not counted by a role.
-var giteaFacts = []Fact{FactApprovalsByLabel}
+// reads (gitea_review_gate.go), not counted by a role, and its merge path
+// accepts every neutral merge strategy.
+var giteaFacts = append([]Fact{FactApprovalsByLabel}, mergeStrategyFacts...)
 
 // gtRepo is the subset of a Gitea repository we map onto Repo.
 type gtRepo struct {
