@@ -79,7 +79,7 @@ terminal, sign in that agent's CLI (for example Copilot or Claude); see
 |---|---|---|---|---|
 | Dashboard | **Overview** | Overview | How many issues and pull requests Hive is tracking right now, and how many of them it can work on. | [Overview](dashboard-sections.md#overview) |
 | Dashboard | **Hive activity monitor** | Hive activity monitor | A progress strip per open issue and pull request showing which step of the pipeline it is on and who must act next. | [Hive activity monitor](dashboard-sections.md#hive-activity-monitor) |
-| Dashboard | **Hive News** | Hive News | A daily newspaper about your projects: what was finished, what is being worked on, why it matters, every past day to read again, and a search box over every edition. | [Hive News](dashboard-sections.md#hive-news) |
+| Dashboard | **Hive News** | Hive News | A daily newspaper about your projects: what was finished, what is being worked on, why it matters, and every past day to read again. | [Hive News](dashboard-sections.md#hive-news) |
 | Dashboard | **Governor** | Governor | How busy Hive thinks your projects are right now, and how often it wakes its workers as a result. | [Governor](dashboard-sections.md#governor) |
 | Dashboard | **Runs** | Runs | Longer pieces of work Hive is carrying out in stages, and which ones are waiting for you. | [Runs](dashboard-sections.md#runs) |
 | Dashboard | **Throughput** | Throughput | How many pull requests were opened, merged and closed over a chosen time window, and who did the work. | [Throughput](dashboard-sections.md#throughput) |
