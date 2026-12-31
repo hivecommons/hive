@@ -1,2 +1,0 @@
-- The hive re-runs an optional check once when its own agents found the failure was a network or runner problem, instead of holding the merge until a person re-runs it ([#29147](https://github.com/hivecommons/hive/issues/29147)).
-- The stall fallback no longer adds `needs-human` while the build jobs before a required check are still running ([#29146](https://github.com/hivecommons/hive/issues/29146)), or to a pull request the board has not read again since a restart ([#29192](https://github.com/hivecommons/hive/issues/29192)).
