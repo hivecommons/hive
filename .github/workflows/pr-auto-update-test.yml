@@ -29,9 +29,11 @@ on:
       - '.github/scripts/workflow-boundary.py'
       - '.github/scripts/test-workflow-boundary.py'
       - '.github/scripts/test-workflow-boundary-trusted-tree.py'
-      # The gosec HIGH gate's rules and their tests (#28988).
+      # The gosec HIGH gate's rules and their tests (#28988, #29013).
       - '.github/gosec-high-baseline.json'
       - '.github/scripts/gosec-high-gate.py'
+      - '.github/scripts/gosec-scope.sh'
+      - '.github/scripts/affected-go-packages.sh'
       - '.github/scripts/test-gosec-high-gate.py'
       - '.github/scripts/test-gosec-high-gate-trusted-tree.py'
       # The changelog guard's own script, judged from the base branch (#28988).
@@ -67,9 +69,11 @@ on:
       - '.github/scripts/workflow-boundary.py'
       - '.github/scripts/test-workflow-boundary.py'
       - '.github/scripts/test-workflow-boundary-trusted-tree.py'
-      # The gosec HIGH gate's rules and their tests (#28988).
+      # The gosec HIGH gate's rules and their tests (#28988, #29013).
       - '.github/gosec-high-baseline.json'
       - '.github/scripts/gosec-high-gate.py'
+      - '.github/scripts/gosec-scope.sh'
+      - '.github/scripts/affected-go-packages.sh'
       - '.github/scripts/test-gosec-high-gate.py'
       - '.github/scripts/test-gosec-high-gate-trusted-tree.py'
       # The changelog guard's own script, judged from the base branch (#28988).

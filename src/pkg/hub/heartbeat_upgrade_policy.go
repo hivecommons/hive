@@ -103,6 +103,17 @@ func (s *HubServer) heartbeatUpgradePolicy(payload *HeartbeatPayload, saasHive *
 			}
 		}
 	}
+	// Interval mode's minimum is its own gate, not the instant cooldown, but
+	// it travels on the same fields so the spoke can show when the hive is
+	// next eligible without a second wire format (#28744).
+	if hubManaged && schedule == AutoUpgradeModeInterval {
+		if minimum := autoUpgradeInterval(); minimum > 0 {
+			policy.CooldownSeconds = int(minimum / time.Second)
+			if autoUpgradeCooldownRemaining(saasHive.AutoUpgradeLastAt, minimum, time.Now()) > 0 {
+				policy.NextEligibleAt = saasHive.AutoUpgradeLastAt.Add(minimum).UTC().Format(time.RFC3339)
+			}
+		}
+	}
 	return policy
 }
 

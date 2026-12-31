@@ -17,6 +17,7 @@
   var TARGETS = ['merges_per_hour_min', 'merges_per_hour_max', 'in_work_max', 'waiting_for_person_max'];
   var TARGET_MAX = 10000; // config.FlowTargetMax
   var LINE_W = 240, LINE_H = 28;
+  var WEIGHTS_EVERY_MS = 60000; // the weights are learned over hours
   var REPOS_SHOWN = 5; // #28989: the first five, then "and N more"
   var UNKNOWN = '–';
   var TURN_HEIGHT = 384, TURN_MIN = 72; // px, the list scrolls inside
@@ -91,6 +92,40 @@
   function when(iso) {
     var at = new Date(iso);
     return isNaN(at) ? UNKNOWN : at.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+
+  // Pure: how long ago an ISO time was, in the panel's short words, measured
+  // from the answer's own generated_at so a test can pin it.
+  function ago(iso, now) {
+    var at = new Date(iso), from = new Date(now || Date.now());
+    if (isNaN(at.getTime()) || isNaN(from.getTime())) return UNKNOWN;
+    var mins = Math.round((from.getTime() - at.getTime()) / 60000);
+    if (mins < 0) return UNKNOWN;
+    if (mins < 60) return mins + ' min ago';
+    var hours = Math.round(mins / 60);
+    if (hours < 48) return hours + ' h ago';
+    return Math.round(hours / 24) + ' d ago';
+  }
+
+  // Pure: the Details line about the running build. Unknown is said as
+  // unknown, never as up to date (#28744).
+  function upgradeLine(u, now) {
+    if (!u) return '';
+    var line;
+    switch (u.state) {
+      case 'behind':
+        line = 'Running build is ' + num(u.commits_behind) + ' commits behind';
+        if (known(u.fixes_behind)) line += ', ' + u.fixes_behind + ' of them fixes';
+        line += '.';
+        break;
+      case 'up_to_date': line = 'Running build is up to date.'; break;
+      case 'paused': line = 'Upgrades are paused by the hub.'; break;
+      case 'upgrading': line = 'An upgrade of the hive is being applied.'; break;
+      case 'failed': line = 'The last upgrade failed, so the running build is still behind.'; break;
+      default: line = 'How far the running build is behind is not known.';
+    }
+    if (u.state === 'upgrading') return line;
+    return line + ' Last upgrade ' + (u.last_upgrade_at ? ago(u.last_upgrade_at, now) : 'is not known') + '.';
   }
 
   // Pure: the merge target in words, "" with none.
@@ -169,6 +204,10 @@
     return parts.length ? parts.join(' ') : 'source not given';
   }
 
+  // Pure: a share in words. A repository held back keeps a small one, and "0%"
+  // would read as paused.
+  function percent(share) { return share > 0 && share < 0.01 ? 'under 1%' : Math.round(share * 100) + '%'; }
+
   // Pure: one repository's line for the list Producing opens (#28989): its
   // name, its share in words, the endpoint's own reason, and the source
   // behind it. The share is a share of the whole hive; when what was really
@@ -177,10 +216,10 @@
   function repoLine(r, on) {
     var share = '';
     if (r && r.share != null) {
-      share = Math.round(r.share * 100) + '%';
+      share = percent(r.share);
       var opened = r.issues_opened_share;
       if (on && opened != null && Math.round(opened * 100) !== Math.round(r.share * 100))
-        share = 'aims for ' + share + ', ' + Math.round(opened * 100) + '% of the last hour\u2019s issues';
+        share = 'aims for ' + share + ', ' + percent(opened) + ' of the last hour\u2019s issues';
     }
     return { repo: (r && r.repo) || '', share: share, reason: (r && r.reason) || '', source: repoSource(r) };
   }
@@ -189,8 +228,9 @@
   // answer of GET /api/producers/repo-weights: undefined while it is being
   // read, null when the hive gave none, the answer itself otherwise. The
   // order is the endpoint's, a share of 0 is listed, and with one repository
-  // there is nothing to compare, so it does not open.
-  function reposView(a) {
+  // there is nothing to compare, so it does not open. `only` is the card's Repo
+  // choice (#28911): that line alone, its share still of the whole hive.
+  function reposView(a, only) {
     var none = a == null, repos = none ? [] : a.repos || [], on = !none && a.state === 'on';
     var lead;
     if (none) lead = a === undefined ? 'Reading where producers work\u2026' : 'The hive has not said where producers work yet.';
@@ -199,12 +239,15 @@
       if (a.state === 'off') lead += ' The shares are what the weights would do.';
       if (a.as_of) lead += ' Worked out at ' + when(a.as_of) + '.';
     }
+    var shown = !only ? repos : repos.filter(function (r) { return r && String(r.repo).toLowerCase() === only.toLowerCase(); });
+    if (only && !none && !shown.length) lead += ' There is no line for ' + only.split('/').pop() + '.';
+    else if (only && shown.some(function (r) { return r.share != null; })) lead += ' The share is of the whole hive.';
     return {
       canOpen: none || repos.length > 1,
       heading: 'Where producers work now',
       lead: lead,
-      lines: repos.map(function (r) { return repoLine(r, on); }),
-      more: Math.max(0, repos.length - REPOS_SHOWN),
+      lines: shown.map(function (r) { return repoLine(r, on); }),
+      more: Math.max(0, shown.length - REPOS_SHOWN),
     };
   }
 
@@ -331,6 +374,7 @@
   // without the numbers gives dashes, never zeros.
   function view(d) {
     var flow = (d && d.flow) || {}, c = flow.control || {}, s = c.stages || {}, advice = c.advice || null, has = !!flow.control, target = c.targets_in_force || {};
+    var upgrade = c.upgrade || null;
     var opened = has ? c.by_producers + c.by_people + c.by_unknown : null;
     var open = has && known(d.open_issues) && known(d.open_prs) ? d.open_issues + d.open_prs : null;
     var merged = has ? c.merged_hour : null;
@@ -365,7 +409,9 @@
         advice && advice.limit ? 'What limits the flow: ' + advice.limit.line : '',
         advice ? advice.line + (advice.until ? ' Until ' + when(advice.until) + '.' : '') : '',
         changes ? 'How often they would run: ' + changes + '.' : '',
+        upgradeLine(upgrade, d && d.generated_at),
       ].filter(Boolean),
+      requestUpgrade: !!(upgrade && upgrade.request),
       lines: { produced: list(flow.produced_series), working: list(flow.moving_series).concat(working == null ? [] : [working]), open: list(c.open_series).concat(open == null ? [] : [open]), merged: list(((d && d.merged) || {}).velocity_series) },
       turn: Array.isArray(c.your_turn) ? c.your_turn : null,
       targets: c.targets || {}, target: target, targetWords: range(target), enabled: has ? c.enabled !== false : true,
@@ -621,6 +667,7 @@
       + number('Merging', 'merged', 'Changes merged in the last hour')
       // The list Producing opens (#28989): closed until the figure is clicked.
       + '</div><div class="flow-repos" data-flow-repos hidden></div><p class="flow-say" role="status" data-flow="say"></p>'
+      + '<button type="button" class="hv-btn btn-primary btn-sm flow-upgrade" data-flow-upgrade hidden title="Ask for one upgrade of the hive itself. It restarts when the upgrade lands">Request upgrade</button>'
       + '<section class="flow-turn" aria-label="Your turn"><div class="flow-head"><h4 class="flow-title" data-turn-title>Your turn</h4><span>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-turn-all title="Ticks what the adjudicator recommends and nothing flags" disabled>Select all recommended</button> '
       + '<button type="button" class="hv-btn btn-primary btn-sm" data-turn-approve disabled>Approve</button></span></div>'
@@ -660,6 +707,25 @@
     }).then(function () { state.busy = false; });
   }
   function say(card, text) { card._flow.said = text; note(card); }
+
+  // The one button: asks the hive's existing upgrade endpoint for one upgrade
+  // of the hive itself. It shows only when the hive says it may (#28744).
+  function requestUpgrade(card) {
+    var state = card._flow;
+    if (state.busy) return;
+    state.busy = true;
+    say(card, 'Requesting the upgrade…');
+    fetch('/api/self-upgrade', { method: 'POST' }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (answer) {
+        if (!r.ok) throw new Error(answer.error || 'the hive answered ' + r.status);
+        say(card, 'Requested. The hive restarts when the upgrade lands, and the numbers settle within 20 minutes.');
+        state.requested = true;
+      });
+    }).catch(function (err) {
+      say(card, 'Not requested: ' + err.message);
+      card.querySelector('details').open = true;
+    }).then(function () { state.busy = false; });
+  }
   function note(card) {
     var st = card._flow;
     setText(card.querySelector('[data-flow-note]'), st.said || (st.owner ? 'An empty box uses the default it shows.' : 'Only the owner can change this.'));
@@ -793,7 +859,7 @@
   function renderRepos(card) {
     var st = card._flow, el = card.querySelector('[data-flow-repos]'), tile = card.querySelector('[data-flow-open]');
     if (!el || !tile) return;
-    var v = reposView(st.weights);
+    var v = reposView(st.weights, st.filter.repo);
     // One repository is nothing to compare: what is open closes, and the
     // figure does not open again.
     if (st.producingOpen && st.weights && (st.weights.repos || []).length < 2) st.producingOpen = false;
@@ -824,10 +890,19 @@
       li.title = line.source;
       var main = document.createElement('p');
       main.className = 'flow-repo-line';
-      main.textContent = [line.repo, line.share].filter(Boolean).join(' ') + (line.reason ? ' \u00b7 ' + line.reason : '');
-      var source = document.createElement('p');
+      var repo = document.createElement('strong');
+      repo.textContent = line.repo;
+      main.appendChild(repo);
+      main.appendChild(document.createTextNode((line.share ? ' ' + line.share : '') + (line.reason ? ' \u00b7 ' + line.reason : '')));
+      // Folded: four or five figures for each repository are hard to scan.
+      var source = document.createElement('details'), name = document.createElement('summary'), text = document.createElement('p');
       source.className = 'flow-repo-source';
-      source.textContent = line.source;
+      name.textContent = 'How we know';
+      text.textContent = line.source;
+      source.appendChild(name);
+      source.appendChild(text);
+      source.open = !!st.reposSource[line.repo];
+      source.addEventListener('toggle', function () { st.reposSource[line.repo] = source.open; });
       li.appendChild(main);
       li.appendChild(source);
       list.appendChild(li);
@@ -852,8 +927,9 @@
   // while the list is closed, so opening it again shows the last one at once.
   function fetchWeights(card) {
     var st = card._flow;
-    if (st.weightsBusy) return;
+    if (st.weightsBusy || Date.now() - st.weightsAt < WEIGHTS_EVERY_MS) return;
     st.weightsBusy = true;
+    st.weightsAt = Date.now();
     fetch(WEIGHTS_API).then(function (r) {
       if (!r.ok) throw new Error('the hive answered ' + r.status);
       return r.json();
@@ -972,7 +1048,7 @@
 
   function build(card) {
     card.innerHTML = markup();
-    card._flow = { section: { repo: '', repos: [] }, filter: {}, drawn: {}, asks: 0, askedAt: 0, turn: [], lines: {}, dirty: false, busy: false, said: '', owner: false, saved: null, weights: undefined, weightsBusy: false, producingOpen: false, reposMore: false, reposKey: '' };
+    card._flow = { section: { repo: '', repos: [] }, filter: {}, drawn: {}, asks: 0, askedAt: 0, turn: [], lines: {}, dirty: false, busy: false, said: '', owner: false, saved: null, weights: undefined, weightsBusy: false, weightsAt: 0, reposSource: {}, producingOpen: false, reposMore: false, requested: false, reposKey: '' };
     card.querySelector('[data-flow-details]').addEventListener('click', function (e) {
       var b = e.target.closest ? e.target.closest('[data-flow-notmoving]') : null;
       if (b) showInMonitor(card, b.getAttribute('data-flow-notmoving'));
@@ -1024,6 +1100,9 @@
     card.querySelector('[data-flow-since]').addEventListener('click', function () {
       // The hive refuses a start in its own future, and the clocks may differ.
       send(card, { average_since: new Date(Date.now() - 60000).toISOString().replace(/\.\d+Z$/, 'Z') }, function () {});
+    });
+    card.querySelector('[data-flow-upgrade]').addEventListener('click', function () {
+      requestUpgrade(card);
     });
   }
 
@@ -1190,11 +1269,15 @@
         details.appendChild(p);
       });
     }
+    var upgradeBtn = card.querySelector('[data-flow-upgrade]');
+    if (upgradeBtn) upgradeBtn.hidden = !v.requestUpgrade || !!st.requested;
     var nm = (d && d.flow && d.flow.control && d.flow.control.not_moving) || {};
     st.notMovingRefs = v.notMoving.length ? nm.refs || {} : {};
     st.owner = root._hiveRole === 'owner';
     // Who may approve is the decision endpoint's to say, not only the owner.
     card.querySelectorAll('.flow-switch input, .flow-form input, .flow-form button').forEach(function (el) { el.disabled = !st.owner; });
+    // The Request upgrade button is the panel's own ask: only the owner may press it.
+    if (upgradeBtn) upgradeBtn.disabled = !st.owner;
     if (v.turn) drawTurn(card, v.turn);
     // The boxes follow the hive until somebody types in them. An answer built
     // before a save still has the old targets, so the saved ones stand until

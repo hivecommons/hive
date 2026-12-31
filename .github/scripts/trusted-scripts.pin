@@ -1,5 +1,5 @@
 100755 c69613f1ac6f123aa53a0c0ffc80db1859241070 src/scripts/betty-latency-report.sh
-100755 a143d5f9e33dfc4fd736c4c1f00eea4a51d46ed7 src/scripts/check-action-pins.sh
+100755 6ccd6a372fbdf93b1706628b7a45cbdb9b2969ba src/scripts/check-action-pins.sh
 100755 dbd89850a9f09a7b090497c57b3057d9420e1410 src/scripts/check-api-reference-citations.sh
 100755 0b39959b7bf221334175e665318585a47a4363bf src/scripts/check-branch-protection.sh
 100644 4b52dcdcca132cfb89074ca77b1e294e957d51d7 src/scripts/check-buzzsaw-pin.sh
@@ -70,7 +70,7 @@
 100644 5c1286f943e8bd9cb328fe734a40b2f8d0eaf7c1 src/scripts/render-evidence-comment.test.mjs
 100755 d49cad667f7c7a70915936b5081de6518ad42ea5 src/scripts/resolve-gopkg-in-sources.sh
 100644 2c75338f6b347851e586dcde0f0c45d4ace6451a src/scripts/skin-preview-shots.mjs
-100755 0d70f4fcaa19c60c800705c0d14eceffb49d6b32 src/scripts/test-check-action-pins.sh
+100755 cec264e23c4b7b45ee0185cc44a3dc0d0cc7703c src/scripts/test-check-action-pins.sh
 100755 b2161789169574991d6d3c411093004fee300fb8 src/scripts/test-check-api-reference-citations.sh
 100755 9fc9e0afab997fbb5699bf09eb90b4b245ed2080 src/scripts/test-check-branch-protection.sh
 100644 49b0bec339254997794d4ebf80d208ef0fa1687d src/scripts/test-check-buzzsaw-pin.sh
