@@ -24,7 +24,8 @@ name: Crux Drift Report
 #   report        checks out v6, runs src/scripts/check-crux-drift.sh
 #                 (which shallow-clones hivecommons/crux), applies the
 #                 module-path rewrite src/scripts/crux-publish.sh defines
-#                 forward to the v6 side, and writes counts plus file lists as the job summary.
+#                 forward to the v6 side, and writes counts plus
+#                 file lists as the job summary.
 #                 ALWAYS SUCCEEDS on drift: it is ADVISORY ON PURPOSE,
 #                 respecting the ruling recorded in
 #                 crux-port-reminder.yml — the port lands in a different
