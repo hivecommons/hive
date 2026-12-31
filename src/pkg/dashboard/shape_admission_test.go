@@ -94,10 +94,18 @@ import (
 // already on both sides): 3,281 + the two route handlers in
 // flow_worker_health.go = 3,283 methods, and 1,041 + flow_worker_health.go
 // = 1,042 root files. baselineServerFields does not move.
+//
+// baselineRootGoFiles was bumped 1,042 → 1,043 for contribute_relay_version.go
+// (#28963, refs #28951): the relay write-hold floor and its gate/notice
+// helpers are three small ContributeWSHub methods shared by the fix queue,
+// task selection and standby dispatch, wired from the root contribute_*
+// files they gate, so they follow that root contribute_* pattern rather than
+// a subpackage move. baselineServerFields and baselineServerMethods do not
+// move (the methods hang off ContributeWSHub, not Server).
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3283
-	baselineRootGoFiles   = 1042
+	baselineRootGoFiles   = 1043
 )
 
 // packageShape is what the walker measures for one package directory.
