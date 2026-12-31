@@ -1500,7 +1500,7 @@ Working opens its stages (`stagesView`, with the sentence from Go `ViewFlowStage
 
 - *Ready for a worker 4 · time not known yet*
 - *CI 32 · about 40 minutes each · usual is 19 minutes · oldest 2 hours ◎ slowest*
-- *CI 32 · about 40 minutes each · 25 minutes waiting for a runner, 9 minutes running · usual is 19 minutes* (where Buzzsaw reports the split)
+- *CI 32 · about 40 minutes each · usual is 19 minutes · oldest 2 hours · 25 minutes waiting for a runner, 9 minutes running* (where Buzzsaw reports the split)
 - *Review 5 · about 12 minutes each · usual is 15 minutes · oldest at least 3 hours ■ one is old*
 
 One sentence stands above them:
