@@ -3,8 +3,12 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -240,8 +244,41 @@ func TestHiveNewsRFCOnDemandStory(t *testing.T) {
 	if i < 0 {
 		t.Fatal("no public story")
 	}
-	ref := e.Start.Format(time.RFC3339Nano) + "|" + e.End.Format(time.RFC3339Nano) + "|" + e.Stories[i].ID
+	ref := e.Start.Format(time.RFC3339Nano) + "|" + e.End.Format(time.RFC3339Nano) + "|" + e.GeneratedAt.Format(time.RFC3339Nano) + "|" + e.Stories[i].ID
 	if d := draftNewsRFC(t, s, "", ref); !strings.Contains(d.Body, "Edition made for ") || !strings.Contains(d.Body, "myorg/repo1#") {
+		t.Errorf("draft = %+v", d)
+	}
+}
+
+// An on-demand story is read again as the edition the reader saw, however
+// late the request comes: the ref carries the clock of the page it was ticked
+// on. Without it the live clock decides, and a window older than the
+// publisher's lateAfter counts as late, so its open work is left out and the
+// story is lost behind a gone-story answer.
+func TestHiveNewsRFCOnDemandStoryKeepsThePagesClock(t *testing.T) {
+	viewed := time.Now().Add(-13 * time.Hour)
+	s := hiveNewsFixture(t, viewed)
+	on := true
+	s.deps.Config.Dashboard.Sessions.Publish = &on
+	p := hiveNewsPublisher(s)
+	p.Collect = func(ctx context.Context, start, end time.Time, withOpen bool) (hivenews.Collected, bool) {
+		return collectHiveNews(ctx, s, start, end, withOpen, true, false)
+	}
+	p.Now = func() time.Time { return viewed }
+	e, ok := p.OnDemand(context.Background(), viewed.Add(-24*time.Hour), viewed)
+	if !ok {
+		t.Fatal("the page's edition was not made")
+	}
+	i := slices.IndexFunc(e.Stories, func(st hivenews.Story) bool { return !st.Private && st.Counts.Open > 0 && st.Counts.Merged == 0 })
+	if i < 0 {
+		t.Fatal("no story of open work only")
+	}
+	window := e.Start.Format(time.RFC3339Nano) + "|" + e.End.Format(time.RFC3339Nano)
+	if code, raw := callNewsRFC(t, s, http.MethodPost, hiveNewsRFCDraftPath, config.RoleReadWrite, "alice", hiveNewsRFCBody{Stories: []string{window + "|" + e.Stories[i].ID}}); code != http.StatusNotFound {
+		t.Errorf("a ref without the page's clock = %d: %s", code, raw)
+	}
+	withClock := window + "|" + e.GeneratedAt.Format(time.RFC3339Nano) + "|" + e.Stories[i].ID
+	if d := draftNewsRFC(t, s, "", withClock); !strings.Contains(d.Body, "Edition made for ") || !strings.Contains(d.Body, "myorg/repo1#") {
 		t.Errorf("draft = %+v", d)
 	}
 }
@@ -252,11 +289,23 @@ type fakeRFCForge struct {
 	labels            []string
 	err               error
 	visibility        string
+	open              []forge.Issue
+	listErr           error
+	listed            int
+	comments          []string
 }
 
 func (f *fakeRFCForge) Kind() forge.Kind { return forge.KindForgejo }
 func (f *fakeRFCForge) GetRepo(context.Context, string) (*forge.Repo, error) {
 	return &forge.Repo{Visibility: f.visibility}, nil
+}
+func (f *fakeRFCForge) ListOpenIssues(context.Context, string) ([]forge.Issue, error) {
+	f.listed++
+	return f.open, f.listErr
+}
+func (f *fakeRFCForge) CreateIssueComment(_ context.Context, repo string, number int, body string) error {
+	f.comments = append(f.comments, fmt.Sprintf("%s#%d: %s", repo, number, body))
+	return nil
 }
 func (f *fakeRFCForge) CreateIssue(_ context.Context, repo, title, body string, labels []string) (forge.IssueRef, error) {
 	f.repo, f.title, f.body, f.labels = repo, title, body, labels
@@ -278,6 +327,29 @@ func TestHiveNewsRFCOnAnotherForge(t *testing.T) {
 	if f.repo != publishTestRepo || f.title != "RFC: T" || !strings.HasPrefix(f.body, "Words\n") || strings.Contains(f.body, "\n/lgtm") || !slices.Contains(f.labels, hiveNewsRFCLabel) || len(gh.creates) != 0 {
 		t.Errorf("filed %+v, GitHub creates %d", f, len(gh.creates))
 	}
+
+	// An open issue with the same title is reused, as the GitHub seam does,
+	// so a repeat submit or a lost answer files nothing new.
+	f.open = []forge.Issue{{Repo: publishTestRepo, Number: 44, Title: "RFC: T", URL: "https://git.test/44"}}
+	f.repo, f.title = "", ""
+	code, raw = callNewsRFC(t, s, http.MethodPost, hiveNewsRFCPath, config.RoleReadWrite, "alice", body)
+	var reused hiveNewsRFCIssue
+	if err := json.Unmarshal(raw, &reused); code != http.StatusCreated || err != nil || !reused.Existed || reused.Number != 44 || reused.URL != "https://git.test/44" {
+		t.Fatalf("an open issue with the same title = %d %v: %s", code, err, raw)
+	}
+	if f.repo != "" || f.title != "" {
+		t.Errorf("filed %+v where an open issue was there already", f)
+	}
+	if len(f.comments) != 1 || !strings.Contains(f.comments[0], publishTestRepo+"#44") || !strings.Contains(f.comments[0], "RFC started in Hive News and filed") {
+		t.Errorf("notes on the reused issue = %v", f.comments)
+	}
+
+	// A list that cannot be read fails the filing rather than risk a twin.
+	f.listErr = errors.New("the host did not answer")
+	if code, _ := callNewsRFC(t, s, http.MethodPost, hiveNewsRFCPath, config.RoleReadWrite, "alice", body); code != http.StatusBadGateway {
+		t.Errorf("without the open issues = %d", code)
+	}
+
 	for visibility, want := range map[string]bool{forge.VisibilityPrivate: true, forge.VisibilityInternal: false, forge.VisibilityPublic: false, "": false} {
 		if f.visibility = visibility; askCodeHostIfPrivate(context.Background(), s, publishTestRepo) != want {
 			t.Errorf("visibility %q: private is not %v", visibility, want)
@@ -286,6 +358,24 @@ func TestHiveNewsRFCOnAnotherForge(t *testing.T) {
 	s.deps.ForgeForRepo = nil
 	if code, _ := callNewsRFC(t, s, http.MethodPost, hiveNewsRFCPath, config.RoleReadWrite, "alice", body); code != http.StatusBadGateway {
 		t.Errorf("without an adapter = %d", code)
+	}
+}
+
+// A stored edition that cannot be read is answered like a gone story, and
+// the cause is logged for the operator.
+func TestHiveNewsRFCUnreadableEdition(t *testing.T) {
+	s, _ := newsRFCServer(t)
+	var logs strings.Builder
+	s.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	if err := os.WriteFile(filepath.Join(hiveNewsDir, "2026", "12", "30.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body := hiveNewsRFCBody{Stories: []string{rfcPublicStory}, Repo: publishTestRepo, Title: "T", Body: "B"}
+	if code, _ := callNewsRFC(t, s, http.MethodPost, hiveNewsRFCDraftPath, config.RoleReadWrite, "alice", body); code != http.StatusNotFound {
+		t.Errorf("an unreadable edition = %d", code)
+	}
+	if !strings.Contains(logs.String(), "edition not read for an RFC") || !strings.Contains(logs.String(), "2026-12-30") {
+		t.Errorf("logs = %q", logs.String())
 	}
 }
 
@@ -327,6 +417,7 @@ global.hiveNewsFetch = async (path, options) => {
   assert.ok(out.includes('data-action="hiveNewsRFCStart"') && out.includes('type="checkbox"') && !out.includes('<b>'));
 
   assert.equal(hiveNewsStoryRef({ date: '2026-12-30' }, 'a'), '2026-12-30|a');
+  assert.equal(hiveNewsStoryRef({ date: 'x', on_demand: true, start: 's', end: 'e', generated_at: 'm' }, 'a'), 's|e|m|a');
   assert.equal(hiveNewsStoryRef({ date: 'x', on_demand: true, start: 's', end: 'e' }, 'a'), 's|e|a');
   assert.equal(hiveNewsCardRef('story:2026-12-30:a-b'), '2026-12-30|a-b');
   assert.equal(hiveNewsCardRef('pr:o/r#1:merged'), '', 'a card about one item is not a story');

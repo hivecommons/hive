@@ -41240,7 +41240,7 @@
                     "items": {
                       "type": "string"
                     },
-                    "description": "Each story as YYYY-MM-DD|id, or start|end|id for an on-demand edition."
+                    "description": "Each story as YYYY-MM-DD|id, or start|end|made|id for an on-demand edition (made is when the reader's edition was made, so a later request still reads the window as it was shown)."
                   },
                   "repo": {
                     "type": "string"
@@ -41326,7 +41326,7 @@
                     "items": {
                       "type": "string"
                     },
-                    "description": "Each story as YYYY-MM-DD|id, or start|end|id for an on-demand edition."
+                    "description": "Each story as YYYY-MM-DD|id, or start|end|made|id for an on-demand edition (made is when the reader's edition was made, so a later request still reads the window as it was shown)."
                   },
                   "repo": {
                     "type": "string"

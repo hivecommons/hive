@@ -15,7 +15,11 @@ func TestParseStoryRef(t *testing.T) {
 	if err != nil || !r.OnDemand() || r.ID != "app-fix-1" || r.End.Sub(r.Start) != 6*time.Hour-500*time.Millisecond {
 		t.Errorf("on demand = %+v %v", r, err)
 	}
-	for _, bad := range []string{"", "x", "2026-12-30|", "2026-12-30|../..", "2026-13-01|a", "../x|a", "2026-12-30T07:00:00Z|2026-12-30T07:00:00Z|a", "a|b|c", "a|b|c|d"} {
+	r, err = ParseStoryRef("2026-12-30T01:00:00Z|2026-12-30T07:00:00Z|2026-12-30T07:00:00.5Z|app-fix-1")
+	if err != nil || !r.OnDemand() || r.ID != "app-fix-1" || r.Made.Sub(r.End) != 500*time.Millisecond {
+		t.Errorf("on demand with its making = %+v %v", r, err)
+	}
+	for _, bad := range []string{"", "x", "2026-12-30|", "2026-12-30|../..", "2026-13-01|a", "../x|a", "2026-12-30T07:00:00Z|2026-12-30T07:00:00Z|a", "a|b|c", "a|b|c|d", "2026-12-30T01:00:00Z|2026-12-30T07:00:00Z|not-a-time|a"} {
 		if _, err := ParseStoryRef(bad); !errors.Is(err, ErrBadStoryRef) {
 			t.Errorf("%q = %v, want ErrBadStoryRef", bad, err)
 		}

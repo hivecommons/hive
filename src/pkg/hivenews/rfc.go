@@ -24,10 +24,13 @@ const (
 )
 
 // StoryRef names one story: the date of a stored edition, or the window of an
-// edition a reader picked, and the story's id in it.
+// edition a reader picked, and the story's id in it. Made is when that
+// edition was made: an on-demand edition is built again to be read, and Made
+// is the clock it was built with, so a later reading gets the same edition.
 type StoryRef struct {
 	Date       string
 	Start, End time.Time
+	Made       time.Time
 	ID         string
 }
 
@@ -35,7 +38,8 @@ type StoryRef struct {
 func (r StoryRef) OnDemand() bool { return r.Date == "" }
 
 // ParseStoryRef reads "2026-12-30|story-id", or "start|end|story-id" with
-// RFC 3339 times for an on-demand edition.
+// RFC 3339 times for an on-demand edition, optionally followed by a third
+// time: "start|end|made|story-id", the moment the reader's edition was made.
 func ParseStoryRef(s string) (StoryRef, error) {
 	part := strings.Split(s, storyRefSep)
 	id := part[len(part)-1]
@@ -55,6 +59,14 @@ func ParseStoryRef(s string) (StoryRef, error) {
 			return StoryRef{}, ErrBadStoryRef
 		}
 		return StoryRef{Start: start, End: end, ID: id}, nil
+	case 4:
+		start, errStart := time.Parse(time.RFC3339Nano, part[0])
+		end, errEnd := time.Parse(time.RFC3339Nano, part[1])
+		made, errMade := time.Parse(time.RFC3339Nano, part[2])
+		if errStart != nil || errEnd != nil || errMade != nil || !end.After(start) {
+			return StoryRef{}, ErrBadStoryRef
+		}
+		return StoryRef{Start: start, End: end, Made: made, ID: id}, nil
 	}
 	return StoryRef{}, ErrBadStoryRef
 }

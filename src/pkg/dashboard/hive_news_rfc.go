@@ -225,7 +225,7 @@ func readHiveNewsRFC(w http.ResponseWriter, r *http.Request, s *Server, store *h
 	stories, err := hiveNewsRFCStories(r.Context(), s, store, body.Stories)
 	switch {
 	case errors.Is(err, hivenews.ErrBadStoryRef):
-		jsonError(w, "write a story as YYYY-MM-DD|id, or start|end|id for an edition on demand", http.StatusBadRequest)
+		jsonError(w, "write a story as YYYY-MM-DD|id, or start|end|made|id for an edition on demand", http.StatusBadRequest)
 		return req, false
 	case err != nil:
 		jsonError(w, err.Error(), http.StatusNotFound)
@@ -239,7 +239,8 @@ func readHiveNewsRFC(w http.ResponseWriter, r *http.Request, s *Server, store *h
 // always come from the hive's own edition, never from the request.
 func hiveNewsRFCStories(ctx context.Context, s *Server, store *hivenews.Store, picked []string) ([]hivenews.RFCStory, error) {
 	var out []hivenews.RFCStory
-	made := map[[2]time.Time]hivenews.Edition{}
+	type built struct{ start, end, made time.Time }
+	editions := map[built]hivenews.Edition{}
 	seen := map[string]bool{}
 	for _, raw := range picked {
 		if seen[raw] {
@@ -252,20 +253,35 @@ func hiveNewsRFCStories(ctx context.Context, s *Server, store *hivenews.Store, p
 		}
 		var e hivenews.Edition
 		if ref.OnDemand() {
-			window := [2]time.Time{ref.Start.UTC(), ref.End.UTC()}
-			known, ok := made[window]
+			key := built{ref.Start.UTC(), ref.End.UTC(), ref.Made.UTC()}
+			known, ok := editions[key]
 			if !ok {
 				p := hiveNewsPublisher(s)
 				p.Collect = func(ctx context.Context, start, end time.Time, withOpen bool) (hivenews.Collected, bool) {
 					return collectHiveNews(ctx, s, start, end, withOpen, true, false)
 				}
+				if !ref.Made.IsZero() {
+					// The edition is made again as the reader saw it. Made is
+					// the clock their page was built with: without it the live
+					// clock decides, and a window more than lateAfter old
+					// counts as late, so its open work is left out and the
+					// story is lost behind a gone-story answer. What the hive
+					// reads now can still differ (a ticked pull request may
+					// have merged since); that is the gone-story answer.
+					p.Now = func() time.Time { return ref.Made }
+				}
 				if known, ok = p.OnDemand(ctx, ref.Start, ref.End); !ok {
 					return nil, errHiveNewsStoryGone
 				}
-				made[window] = known
+				editions[key] = known
 			}
 			e = known
 		} else if e, err = store.Get(ref.Date); err != nil {
+			// A day without an edition is the reader's answer; anything else
+			// (a file that cannot be read) is the operator's, and is logged.
+			if !errors.Is(err, hivenews.ErrNotFound) && s.logger != nil {
+				s.logger.Warn("hive news: edition not read for an RFC", "date", ref.Date, "error", err)
+			}
 			return nil, errHiveNewsStoryGone
 		}
 		story, ok := e.Find(ref.ID)
@@ -309,6 +325,7 @@ func fileHiveNewsRFC(ctx context.Context, s *Server, r *http.Request, repo strin
 		title = "RFC: " + title
 	}
 	entry := dashboardActorEntry("RFC started in Hive News and filed", s.dashboardActorFromRequest(r), "", time.Now())
+	note := renderDashboardActorNoteWithHeader(dashboardActorNoteMarker(dashboardActorKindPublish), dashboardActorPublishHeader, "", entry)
 	if s.deps.Config.RepoOnGitHub(repo) {
 		gh := s.sessionPublishClientOrNil()
 		if gh == nil {
@@ -318,7 +335,6 @@ func fileHiveNewsRFC(ctx context.Context, s *Server, r *http.Request, repo strin
 		if err != nil {
 			return out, fmt.Errorf("reading the labels of %s: %w", repo, err)
 		}
-		note := renderDashboardActorNoteWithHeader(dashboardActorNoteMarker(dashboardActorKindPublish), dashboardActorPublishHeader, "", entry)
 		filed, err := s.publishSessionIssue(ctx, gh, repo, title, rfc.Body+"\n\n---\n"+note, entry, labels)
 		out.Number, out.URL, out.Existed = filed.Number, filed.URL, filed.Existed
 		return out, err
@@ -330,16 +346,42 @@ func fileHiveNewsRFC(ctx context.Context, s *Server, r *http.Request, repo strin
 	if err != nil {
 		return out, err
 	}
+	title = prosefilter.SanitizeTitle(title)
+	// The GitHub create reuses an open issue with the same title, so a repeat
+	// submit, or a retry after an answer was lost on the way, files nothing
+	// new. The forge seam has no such guard of its own, so the open issues are
+	// read first; a list that cannot be read fails the filing rather than
+	// risk a second issue.
+	issues, err := f.ListOpenIssues(ctx, repo)
+	if err != nil {
+		return out, fmt.Errorf("reading the open issues of %s: %w", repo, err)
+	}
+	if i := slices.IndexFunc(issues, func(it forge.Issue) bool { return it.Title == title }); i >= 0 {
+		out.Number, out.URL, out.Existed = issues[i].Number, issues[i].URL, true
+		s.noteHiveNewsRFCReuse(ctx, f, repo, issues[i].Number, note)
+		return out, nil
+	}
 	creator, ok := f.(forge.IssueCreator)
 	if !ok {
 		return out, fmt.Errorf("the %s adapter cannot file issues", f.Kind())
 	}
 	body := prosefilter.NeutralizeSlashCommands(prosefilter.Sanitize(rfc.Body)) + "\n\n---\n" + entry
-	ref, err := creator.CreateIssue(ctx, repo, prosefilter.SanitizeTitle(title), body, []string{hiveNewsRFCLabel, config.OriginLabel(config.OriginSourceDashboard)}) // writeback:solicited the person pressed Publish on this RFC in the dashboard
+	ref, err := creator.CreateIssue(ctx, repo, title, body, []string{hiveNewsRFCLabel, config.OriginLabel(config.OriginSourceDashboard)}) // writeback:solicited the person pressed Publish on this RFC in the dashboard
 	if errors.Is(err, forge.ErrLabelsNotApplied) {
 		s.logger.Warn("hive news: RFC filed without its labels", "repo", repo, "number", ref.Number, "error", err)
 		err = nil
 	}
 	out.Number, out.URL = ref.Number, ref.URL
 	return out, err
+}
+
+// noteHiveNewsRFCReuse leaves the requested-by note on an issue the filing
+// reused, as the GitHub path does on its reused issues. A comment that cannot
+// be posted is logged, not failed: the audit log already names who asked.
+func (s *Server) noteHiveNewsRFCReuse(ctx context.Context, f forge.Forge, repo string, number int, note string) {
+	ctx, cancel := context.WithTimeout(ctx, dashboardActorNoteTimeout)
+	defer cancel()
+	if err := f.CreateIssueComment(ctx, repo, number, note); err != nil && s.logger != nil {
+		s.logger.Warn("hive news: RFC note on a reused issue not posted; the audit log still names the user", "repo", repo, "number", number, "error", err)
+	}
 }

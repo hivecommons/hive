@@ -20,9 +20,12 @@
     }
 
     // Pure: how the hive names a story (hivenews.ParseStoryRef). A card of the
-    // Feed carries the day and the id in its key.
+    // Feed carries the day and the id in its key. An edition on demand also
+    // carries when it was made, so the hive reads the window again as the
+    // reader saw it, however late the request comes.
     function hiveNewsStoryRef(edition, id) {
-      return (edition.on_demand ? edition.start + '|' + edition.end : edition.date) + '|' + id;
+      if (!edition.on_demand) return edition.date + '|' + id;
+      return edition.start + '|' + edition.end + (edition.generated_at ? '|' + edition.generated_at : '') + '|' + id;
     }
     function hiveNewsCardRef(key) {
       const m = /^story:(\d{4}-\d{2}-\d{2}):(.+)$/.exec(String(key || ''));
