@@ -185,6 +185,7 @@
       const known = !!document.getElementById(oneSectionHost(page));
       oneSectionLeaveAgent();
       oneSectionShow(ONE_SECTION_HOME, { top: true, focus: true, address: 'replace' });
+      if (page === 'nous-section' && !experimentLabEnabled()) { experimentLabOffLine(true); return; }
       if (!known || typeof showToast !== 'function') return;
       const bySkin = typeof hiveSkinSectionHidden === 'function' && hiveSkinSectionHidden(oneSectionHost(page));
       const opts = typeof openSkinCoach === 'function' ? { actionLabel: 'Change view', onAction: openSkinCoach } : undefined;

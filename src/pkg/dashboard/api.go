@@ -206,7 +206,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("GET /api/cost/agents", s.handleCostAgents)
 	// #4298: "for every recent reset, how much of the budget had been used".
 	s.mux.HandleFunc("GET /api/budget/history", s.handleBudgetHistory)
-	s.mux.HandleFunc("GET /api/trend/history", s.handleTrendHistory)
+	s.mux.HandleFunc("GET /api/trend/history", gzipJSON(s.handleTrendHistory))
 	s.mux.HandleFunc("GET /api/overview/history", s.handleOverviewHistory)
 	s.mux.HandleFunc("GET /api/timeseries", s.handleTimeSeries)
 	s.mux.HandleFunc("GET /api/model-advisor", s.handleModelAdvisor)
@@ -225,7 +225,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.registerClaudeAuthRoutes()
 	s.registerCopilotAuthRoutes()
 	s.mux.HandleFunc("GET /api/summaries", s.handleSummaries)
-	s.mux.HandleFunc("GET /api/stage-tracker", s.handleStageTracker)
+	s.mux.HandleFunc("GET /api/stage-tracker", gzipJSON(s.handleStageTracker))
 	s.mux.HandleFunc("GET /api/matrix/lines", s.handleMatrixLines)
 	s.mux.HandleFunc("POST /api/prs/{owner}/{repo}/{number}/queue-automerge", s.handleQueuePRAutoMerge)
 
@@ -247,7 +247,7 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	s.mux.HandleFunc("PUT /api/config/agent/{name}/connections", s.handleAgentConfigConnections)
 	s.mux.HandleFunc("GET /api/config/stat-sources", s.handleStatSources)
 	s.mux.HandleFunc("GET /api/config/dashboard/effective-models/preview", s.handleEffectiveModelsSettingsPreview)
-	s.mux.HandleFunc("GET /api/config/governor", s.handleGovernorConfigGet)
+	s.mux.HandleFunc("GET /api/config/governor", gzipJSON(s.handleGovernorConfigGet))
 	s.mux.HandleFunc("PATCH /api/config/governor", s.handleGovernorMergeTrainPatch)
 	s.mux.HandleFunc("GET /api/config/dashboard", s.handleDashboardSettingsGet)
 	s.mux.HandleFunc("PUT /api/config/dashboard", s.handleDashboardSettingsPut)
