@@ -27,6 +27,15 @@ const (
 	pushHoldReasonBehind = "agent reported complete without a pull request: environment push failure: push to fork user/repo rejected because OAuth token lacks workflow scope while fork is 281 commits behind upstream/main"
 )
 
+// The two hivecommons/hive#28935 incident reports, from
+// hivecommons/homebrew-hive#567 and #581: a worker finished the fix, pushed to
+// the fork its account already has, and that fork was archived — the forge
+// refuses every push to an archived repository with a 403.
+const (
+	forkArchivedReason567 = "agent reported complete without a pull request: fix committed locally but push failed (fork archived, 403); needs a writable fork to open the PR"
+	forkArchivedReason581 = "agent reported complete without a pull request: fix committed and tested locally, but pushing failed because the contributor's fork is archived (403), so no PR was opened"
+)
+
 func TestContributorForkPushFailure_Classifier(t *testing.T) {
 	const idle = "agent reported complete without a pull request: "
 	cases := []struct {
@@ -38,6 +47,12 @@ func TestContributorForkPushFailure_Classifier(t *testing.T) {
 		{"failed, environment", pushHoldReasonFailed, "myorg/repo", true},
 		{"idle, push failed", pushHoldReasonIdle, "myorg/repo", true},
 		{"idle, fork behind", pushHoldReasonBehind, "myorg/repo", true},
+		// hivecommons/hive#28935: the archived-fork incidents.
+		{"archived fork, homebrew-hive 567", forkArchivedReason567, "myorg/repo", true},
+		{"archived fork, homebrew-hive 581", forkArchivedReason581, "myorg/repo", true},
+		{"archived fork named", "could not push to fork user/repo: the fork is archived, so every push is refused", "myorg/repo", true},
+		{"archived repository, not the fork", "could not push: the upstream repository itself is archived and read-only", "myorg/repo", false},
+		{"archived forks discussed, no refusal", "documented the archived fork check in contributor-relay.md; no code change needed", "myorg/repo", false},
 		{"blocked verdict of hive 11776", toolingBlockedReason, "myorg/repo", true},
 		{"github refusal text", "git push rejected: refusing to allow an OAuth App to create or update workflow .github/workflows/ci.yml without workflow scope", "myorg/repo", true},
 		{"wrapped over lines", "push to fork user/repo\nrejected: token lacks\nworkflow scope", "myorg/repo", true},
@@ -96,8 +111,17 @@ func TestContributorForkPushFailure_Classifier(t *testing.T) {
 // TestContributorForkPushFailure_Evidence: a failed push with workflow-scope
 // evidence is the fault the hold exists for; a bare "could not push to my
 // fork" is not something text alone can tell from a contributor who simply
-// did not push, so it is the weaker kind.
+// did not push, so it is the weaker kind. A refusal whose stated cause is the
+// fork being archived is evidence of its own (#28935): it names what broke,
+// not merely that something did.
 func TestContributorForkPushFailure_Evidence(t *testing.T) {
+	for _, reason := range []string{forkArchivedReason567, forkArchivedReason581,
+		"could not push to fork user/repo: the fork is archived, so every push is refused",
+		"the push to my fork was rejected because the fork is archived"} {
+		if got := classifyContributorForkPushFailure(reason, "myorg/repo"); got != forkPushArchivedBacked {
+			t.Errorf("want archived-backed evidence, got %d for %q", got, reason)
+		}
+	}
 	for _, reason := range []string{pushHoldReasonFailed, pushHoldReasonIdle, pushHoldReasonBehind, toolingBlockedReason,
 		"git push rejected: refusing to allow an OAuth App to create or update workflow .github/workflows/ci.yml without workflow scope",
 		"git push failed: refusing to allow a Personal Access Token to create or update workflow `.github/workflows/build.yml` without `workflow` scope",

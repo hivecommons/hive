@@ -2021,11 +2021,10 @@ type ContributeWSHub struct {
 	fixPushFacts    map[string]fixPushFactsEntry
 	fixPushLevelsMu sync.Mutex
 	fixPushLevels   map[string]fixPushLevelEntry
-	// forkPushTargets caches whether a contributor's fork of a repository is
-	// archived, by repository and login, for forkPushTargetCacheTTL
+	// forkArchived is the archived-fork state — the fork push-target cache,
+	// the release-comment dedup set and its detached-post tracker
 	// (hivecommons/hive#28935, contribute_push_target.go).
-	forkPushTargetsMu sync.Mutex
-	forkPushTargets   map[string]forkPushTargetEntry
+	forkArchived forkArchivedState
 	// forkRepoReaderHook replaces the forge read of a contributor's fork; a
 	// test hook.
 	forkRepoReaderHook forge.RepoReader
@@ -7242,11 +7241,11 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				}
 				// A verified pull request proves this contributor can push
 				// to their fork of the repository: forget the repository-wide
-				// hold and its count. Per-PR rework holds stay until they lapse.
+				// hold and its count, booked on the push target (taskPushTargetRepo: the fix repository when the task carries one, else the issue's). Per-PR rework holds stay until they lapse.
 				// A no-PR idle announces what its reason did to the push hold above.
 				switch {
 				case verifiedPR != "":
-					h.clearContributorRepoPushHold(contributorFlapIdentity(s.contributor), completedTask.Repo)
+					h.clearContributorRepoPushHold(contributorFlapIdentity(s.contributor), taskPushTargetRepo(completedTask))
 					h.clearContributorCredentialProblem(contributorFlapIdentity(s.contributor))
 				case verdict == completionVerdictIdle:
 					h.announceRepoPushHold(s.contributor, completedTask, verdictReason, pushHold)
