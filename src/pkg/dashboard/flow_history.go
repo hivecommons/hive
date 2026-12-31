@@ -259,6 +259,19 @@ func (h *flowHistory) OpenedBy(since, now time.Time) (producers, people, unknown
 	return producers, people, unknown
 }
 
+// OpenedByRepo counts the issues opened since, per repository in lower case.
+func (h *flowHistory) OpenedByRepo(since, now time.Time) map[string]int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out, latest := map[string]int{}, now.Add(eventClockSkew)
+	for _, e := range h.issues {
+		if !e.OpenedAt.Before(since) && !e.OpenedAt.After(latest) {
+			out[strings.ToLower(e.Repo)]++
+		}
+	}
+	return out
+}
+
 // Sample keeps one reading of the board per flowMovingSampleInterval.
 func (h *flowHistory) Sample(sample flowMovingSample, now time.Time) bool {
 	h.mu.Lock()

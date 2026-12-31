@@ -95,6 +95,10 @@ type GovernorConfig struct {
 	// the global number; each entry must be at least 1. Read through
 	// GovernorConfig.ProducerMaxIssuesFor.
 	ProducerMaxIssuesByRole map[string]int `yaml:"producer_max_issues_by_role,omitempty" json:"producer_max_issues_by_role,omitempty"`
+	// ProducerRepoWeighting is governor.producer_repo_weighting
+	// (hivecommons/hive#28991): producers favour the repositories with room.
+	// Off by default. See producer_repo_weighting.go.
+	ProducerRepoWeighting ProducerRepoWeightingConfig `yaml:"producer_repo_weighting,omitempty" json:"producer_repo_weighting,omitzero"`
 	// ClankerCadenceClasses names the queue-effect classes whose Clanker-run
 	// roles follow the governor's cadence per mode (hivecommons/hive#26195).
 	// nil means DefaultClankerCadenceClasses (produces); a configured list
