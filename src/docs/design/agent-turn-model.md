@@ -136,7 +136,7 @@ Kick *timing* lives in `pkg/governor`; kick *text* is built in `pkg/scheduler`.
   `EvaluateWithRepoDepths` (`src/pkg/governor/governor.go:455`), which computes
   the due list via `agentsDueForKickReport` at `src/pkg/governor/governor.go:561-562` and returns it.
 - The driving loop is a single ticker in `main`:
-  `deps.newTicker(initialEvalInterval)` at `src/cmd/hive/main.go:7594`, loop at
+  `deps.newTicker(initialEvalInterval)` at `src/cmd/hive/main.go:7599`, loop at
   `src/cmd/hive/main.go:8005`, evaluation via `deps.runEval` at
   `src/cmd/hive/main.go:7831` (`runEvalCycle`, `src/cmd/hive/main_eval_cycle.go:530`),
   message assembly via `sched.BuildKickMessagesWithSkips` at `src/cmd/hive/main_eval_cycle.go:1365`
