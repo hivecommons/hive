@@ -24,7 +24,6 @@ css/governor-matrix.css
 css/cost.css
 css/alerts-toasts.css
 css/feedback-faq.css
-css/hive-news.css
 css/config-dialog.css
 css/tracker-label-dialog.css
 css/governor-bulk.css

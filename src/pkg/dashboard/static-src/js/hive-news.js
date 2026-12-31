@@ -7,6 +7,16 @@
     // (#28901 rule 8).
     const HIVE_NEWS_SEARCH_DEBOUNCE_MS = 300;
     const HIVE_NEWS_HIGHLIGHTS = 4;
+    // The section's stylesheet is an asset of its own, asked for here like the
+    // Flow panel's (#28692), so the initial HTML shell stays under its 1 MiB
+    // budget. Nothing of the section renders before this script runs, so the
+    // request is already in flight by the time the first edition is drawn.
+    (function () {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = '/hive-news.css';
+      document.head.appendChild(link);
+    })();
     let _hiveNewsData = null;   // {today, editions} from /api/hive-news/editions
     let _hiveNewsError = '';
     let _hiveNewsView = null;   // the edition on the page: today's, or an archived one
