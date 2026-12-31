@@ -208,8 +208,17 @@ func (m *Manager) SendKickWithContext(ctx context.Context, name string, message 
 		if errors.Is(err, errSandboxAtCapacity) {
 			// At the hive-wide workspace cap: queue rather than let /data
 			// accumulate another sandbox tree (#21499). The queue pump starts
-			// this kick when a slot frees.
-			_, qerr := m.enqueueKickLocked(agent.Name, "", message)
+			// this kick when a slot frees. The kick's id rides along when it
+			// is queue-legal so the queued record stays joinable to this
+			// kick's spans and audit records (#28931); an id that is not
+			// (only a foreign, malformed one can be) is dropped and the
+			// queue mints its own — a kick id is telemetry, never a
+			// delivery precondition.
+			qkickID := kickID
+			if !validKickID(qkickID) {
+				qkickID = ""
+			}
+			_, qerr := m.enqueueKickLocked(agent.Name, qkickID, message)
 			return qerr
 		}
 		return err

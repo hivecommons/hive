@@ -2,7 +2,9 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -804,9 +806,12 @@ func TestSendKickWithContextPropagatesTraceContext(t *testing.T) {
 	tp := sdktrace.NewTracerProvider()
 	var mu sync.Mutex
 	var header string
+	var body string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
 		mu.Lock()
 		header = r.Header.Get("traceparent")
+		body = string(b)
 		mu.Unlock()
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{}`))
@@ -818,6 +823,7 @@ func TestSendKickWithContextPropagatesTraceContext(t *testing.T) {
 	}
 
 	ctx, parent := tp.Tracer("test").Start(context.Background(), "governor.kick")
+	ctx = crux.ContextWithKickID(ctx, "k-wire-joinme")
 	if err := rt.SendKickWithContext(ctx, "alpha", "hello", "governor-eval"); err != nil {
 		t.Fatal(err)
 	}
@@ -828,10 +834,21 @@ func TestSendKickWithContextPropagatesTraceContext(t *testing.T) {
 	}
 	mu.Lock()
 	got := header
+	gotBody := body
 	mu.Unlock()
 	parts := strings.Split(got, "-")
 	if len(parts) != 4 || parts[1] != sc.TraceID().String() || parts[2] != sc.SpanID().String() {
 		t.Fatalf("traceparent = %q, want trace %s span %s from the caller's span", got, sc.TraceID(), sc.SpanID())
+	}
+	// The kick id crosses the wire in the body (#28931): a remote runtime
+	// stamps the same id on its agent.send_kick span as the caller's
+	// agent.kick span.
+	var sent api.KickRequest
+	if err := json.Unmarshal([]byte(gotBody), &sent); err != nil {
+		t.Fatalf("kick body %q: %v", gotBody, err)
+	}
+	if sent.KickID != "k-wire-joinme" || sent.Message != "hello" || sent.Source != "governor-eval" {
+		t.Fatalf("kick body = %+v; want the caller's kick id, message and source", sent)
 	}
 
 	for name, call := range map[string]func() error{

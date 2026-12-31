@@ -166,7 +166,9 @@ The `agent.send_kick` span carries two kick attributes of its own
 `hive.kick.id`, an opaque id minted per kick attempt (a caller such as
 Hive's governor dispatch may supply its own, so both halves of one kick —
 its `agent.kick` span and this runtime's `agent.send_kick` span — plus the
-audit line and the dashboard audit record can be joined), and
+audit line and the dashboard audit record can be joined; the kick POST
+carries it in its body, so a sidecar runtime stamps the caller's id rather
+than minting its own), and
 `hive.kick.source`, the delivery trigger's slug, the part before the first
 colon (`governor-eval`, `mention`, `action`, `send-kick`, …); the full
 trigger a mention or an action dispatch carries (a node id, a repo and CI

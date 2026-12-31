@@ -42,9 +42,11 @@ type fakeRuntime struct {
 	kicks   []string
 	// kickTraceID/kickSpanID are what the last context-aware kick's context
 	// carried (#28931), so a test can assert the server joined the request's
-	// traceparent to the runtime's delivery context.
+	// traceparent to the runtime's delivery context. kickID is the kick id
+	// the body's kick_id field carried into the same context.
 	kickTraceID string
 	kickSpanID  string
+	kickID      string
 	startErr    error
 	outputErr   error
 	observer    func(string, string, string)
@@ -223,6 +225,7 @@ func (f *fakeRuntime) SendKickWithContext(ctx context.Context, name string, mess
 	sc := trace.SpanFromContext(ctx).SpanContext()
 	f.mu.Lock()
 	f.kickTraceID, f.kickSpanID = sc.TraceID().String(), sc.SpanID().String()
+	f.kickID = crux.KickIDFromContext(ctx)
 	f.mu.Unlock()
 	return f.SendKick(name, message)
 }
@@ -1261,8 +1264,10 @@ func TestIsTrue(t *testing.T) {
 
 // TestKickJoinsCallerTrace pins the server half of hivecommons/hive#28931:
 // a kick POST carrying a W3C traceparent hands the runtime a context
-// parented to that trace, and a POST without one leaves the runtime the
-// plain request context (no span, as before).
+// parented to that trace — and its body's kick_id hands the runtime the
+// same id the caller stamped on its own half of the kick — and a POST
+// without either leaves the runtime the plain request context (no span, as
+// before) and no id.
 func TestKickJoinsCallerTrace(t *testing.T) {
 	// The server extracts through the process-global propagator, which the
 	// serving binary installs at boot (crux/telemetry) but a test binary
@@ -1278,17 +1283,21 @@ func TestKickJoinsCallerTrace(t *testing.T) {
 	var ar api.AgentResponse
 	s.expect(http.MethodPost, api.KickPath("fixer"), api.KickRequest{Message: "no trace"}, http.StatusOK, &ar)
 	s.rt.mu.Lock()
-	plainTrace, plainSpan := s.rt.kickTraceID, s.rt.kickSpanID
+	plainTrace, plainSpan, plainID := s.rt.kickTraceID, s.rt.kickSpanID, s.rt.kickID
 	s.rt.mu.Unlock()
 	// A span-less context renders the zero ids: 32 hex zeros for the trace
 	// id, 16 for the span id (they are 16- and 8-byte values).
 	if plainTrace != "00000000000000000000000000000000" || plainSpan != "0000000000000000" {
 		t.Fatalf("plain kick context carried trace %s span %s; want no span", plainTrace, plainSpan)
 	}
+	if plainID != "" {
+		t.Fatalf("plain kick context carried kick id %q; want none", plainID)
+	}
 
 	const wantTrace = "4bf92f3577b34da6a3ce929d0e0e4736"
 	const wantSpan = "00f067aa0ba902b7"
-	req, _ := http.NewRequest(http.MethodPost, "http://crux"+api.KickPath("fixer"), strings.NewReader(`{"message":"join me"}`))
+	const wantKickID = "k-wire-joinme"
+	req, _ := http.NewRequest(http.MethodPost, "http://crux"+api.KickPath("fixer"), strings.NewReader(`{"message":"join me","kick_id":"`+wantKickID+`"}`))
 	req.Header.Set("Content-Type", api.ContentTypeJSON)
 	req.Header.Set("traceparent", "00-"+wantTrace+"-"+wantSpan+"-01")
 	resp, err := s.client.Do(req)
@@ -1300,9 +1309,12 @@ func TestKickJoinsCallerTrace(t *testing.T) {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
 	s.rt.mu.Lock()
-	gotTrace, gotSpan := s.rt.kickTraceID, s.rt.kickSpanID
+	gotTrace, gotSpan, gotID := s.rt.kickTraceID, s.rt.kickSpanID, s.rt.kickID
 	s.rt.mu.Unlock()
 	if gotTrace != wantTrace || gotSpan != wantSpan {
 		t.Fatalf("kick context trace %s span %s; want the request's %s/%s", gotTrace, gotSpan, wantTrace, wantSpan)
+	}
+	if gotID != wantKickID {
+		t.Fatalf("kick context kick id %q; want the body's %q", gotID, wantKickID)
 	}
 }

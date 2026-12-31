@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"time"
 
@@ -23,18 +21,19 @@ func sendKickWithTraceContext(ctx context.Context, rt crux.Runtime, name, messag
 // newKickID mints the id that joins the two halves of one governor kick
 // (hivecommons/hive#28931): the agent.kick span, the runtime's
 // agent.send_kick span, the "audit: governor kicking agent" line and the
-// dashboard audit record. Same shape as the kick queue's generated ids
-// (crux/agent), "k-" plus 16 hex chars, so a backend treats ids from either
-// source identically.
+// dashboard audit record. It delegates to the one shared generator
+// (crux.NewKickID), the same one the kick queue's records use, so ids from
+// either source keep the same shape.
 func newKickID() string {
-	b := make([]byte, 8)
-	if _, err := rand.Read(b); err != nil {
-		// A kick id is telemetry, never a delivery precondition: an
-		// unavailable CSPRNG falls back to a time-derived id rather than
-		// blocking the kick.
-		return fmt.Sprintf("k-%x", time.Now().UnixNano())
+	if id, err := crux.NewKickID(); err == nil {
+		return id
 	}
-	return "k-" + hex.EncodeToString(b)
+	// A kick id is telemetry, never a delivery precondition: an
+	// unavailable CSPRNG falls back to a time-derived id rather than
+	// blocking the kick. Fixed width — "k-" plus 16 hex, the generated
+	// shape — so the fallback cannot be told apart by length and stays
+	// within the kick queue's id vocabulary.
+	return fmt.Sprintf("k-%016x", time.Now().UnixNano())
 }
 
 // kickTraceContext returns the boot context a kick's trace identity rides on
