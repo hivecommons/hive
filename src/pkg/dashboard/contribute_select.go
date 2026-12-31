@@ -3201,16 +3201,23 @@ func fixRepoNoteText(reason string) string {
 // fixRepoPromptNote is the sentence the assignment prompt carries when the
 // fix belongs in a different repository than the issue: it tells the worker
 // where the work happens and that the credential it holds is scoped to that
-// repository alone.
-func fixRepoPromptNote(issueRepo, fixRepo string) string {
+// repository alone. issueRef is the issue's own reference ("owner/repo#N");
+// the PR-body example must name it in full, because a bare repository slug
+// is not a reference any forge resolves, so it would link nothing (review
+// on #28886).
+func fixRepoPromptNote(issueRepo, fixRepo, issueRef string) string {
+	example := ""
+	if strings.Contains(issueRef, "#") {
+		example = fmt.Sprintf(" (for example 'Fixes %s')", issueRef)
+	}
 	return fmt.Sprintf(
 		" This issue is filed in %s, but its fix belongs in %s: do ALL work in %s — "+
 			"clone that repository (not the issue's), read ITS AGENTS.md and CONTRIBUTING, "+
 			"branch, implement, and open the pull request THERE. The task credential you "+
 			"receive is scoped to %s and cannot write to any other repository. "+
 			"A pull request in %s cannot close an issue in %s, so reference the issue "+
-			"from the PR body (for example 'Fixes %s') and leave closing it to the maintainers.",
-		issueRepo, fixRepo, fixRepo, fixRepo, fixRepo, issueRepo, issueRepo)
+			"from the PR body%s and leave closing it to the maintainers.",
+		issueRepo, fixRepo, fixRepo, fixRepo, fixRepo, issueRepo, example)
 }
 
 // fixRepoSkipChanged reports whether the one-shot note for this item should

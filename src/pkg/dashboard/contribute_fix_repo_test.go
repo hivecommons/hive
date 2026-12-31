@@ -21,6 +21,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/worksource"
 )
 
 // fixRepoTestConfig manages myorg/repo1 (the issue's repository) and
@@ -739,5 +740,62 @@ func TestFixRepoSkipChangedCapDoesNotReArmNotedItem(t *testing.T) {
 	hub.fixRepoNotedMu.Unlock()
 	if size != admissionSkipLogLimit {
 		t.Fatalf("expected the map to hold the cap, got %d", size)
+	}
+}
+
+// TestGitHubFixRepoPromptReferencesIssueForFixRepo is the GitHub half of the
+// fix-repo prompt contract (review on #28886): the note's PR-body example
+// must reference the issue in full — a bare repository slug is not a
+// reference GitHub resolves — and, because the pull request is opened in the
+// fix repository, the closing-keyword instruction must not ask for a
+// short-form "Closes #N", which would point at an issue in the FIX
+// repository instead of the issue's.
+func TestGitHubFixRepoPromptReferencesIssueForFixRepo(t *testing.T) {
+	ref := worksource.Ref{Repo: "myorg/repo1", Number: 101}
+	prompt := buildTaskPromptForContributorWithIssue(ref, "Fix widgets", "", "", nil, false, "",
+		taskPromptRepoHints{FixRepo: "myorg/vexa"})
+	for _, want := range []string{
+		"its fix belongs in myorg/vexa", // the note explains the two repositories
+		"'Fixes myorg/repo1#101'",       // the note's example names the issue in full
+		"gh repo fork myorg/vexa",       // the work instructions name the fix repository
+		"gh pr create --repo myorg/vexa",
+		"'Refs myorg/repo1#101'", // the closing instruction references, never closes
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("GitHub fix-repo prompt missing %q", want)
+		}
+	}
+	if strings.Contains(prompt, "'Closes #101'") || strings.Contains(prompt, "'Fixes #101'") {
+		t.Errorf("GitHub fix-repo prompt must not ask for a short-form closing keyword: %q", prompt)
+	}
+}
+
+// TestForgejoFixRepoPromptCarriesNoteAndReference is the Forgejo half of the
+// same contract (review on #28886: the note was dropped on that branch
+// entirely, and no test built a Forgejo fix-repo prompt). The explanatory
+// note must reach the Forgejo prompt — it names two different repositories,
+// so without it the agent reads them as a mistake to correct — the work
+// instructions name the fix repository while the issue read keeps naming the
+// issue's, and the closing instruction references the issue rather than
+// asking for a closing keyword a pull request in the fix repository cannot
+// fulfil.
+func TestForgejoFixRepoPromptCarriesNoteAndReference(t *testing.T) {
+	ref := worksource.Ref{Repo: "myorg/repo1", Number: 101}
+	prompt := buildTaskPromptForContributorWithIssue(ref, "Fix widgets", "", "", nil, false, "",
+		taskPromptRepoHints{Forge: config.ForgeForgejo, Host: "https://forge.example", FixRepo: "myorg/vexa"})
+	for _, want := range []string{
+		"its fix belongs in myorg/vexa",          // the note explains the two repositories
+		"'Fixes myorg/repo1#101'",                // the note's example names the issue in full
+		"Clone https://forge.example/myorg/vexa", // the clone names the fix repository
+		"/repos/myorg/vexa/pulls",                // the PR instruction names it too
+		"GET /repos/myorg/repo1/issues/101",      // the issue read keeps naming the issue's
+		"'Refs myorg/repo1#101'",                 // the closing instruction references, never closes
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("Forgejo fix-repo prompt missing %q", want)
+		}
+	}
+	if strings.Contains(prompt, "'Closes #101'") {
+		t.Errorf("Forgejo fix-repo prompt must not ask for a closing keyword: %q", prompt)
 	}
 }
