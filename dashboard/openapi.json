@@ -71519,6 +71519,10 @@
               "humanApprover": {
                 "type": "boolean"
               },
+              "backportOf": {
+                "type": "string",
+                "description": "the item this change request is a backport of (owner/repo#number), empty when it is none; fills the pr.backport_of fact"
+              },
               "lane": {
                 "type": "object",
                 "properties": {
@@ -71643,6 +71647,36 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "stream": {
+            "type": "object",
+            "description": "Present on a change request: the stream its base branch follows and the merge rules that gives it (#28729) — the matched stream, or the strictest rules in the workflow when no single stream matched — with the reason a row would show. A model without streams says so.",
+            "properties": {
+              "stream": {
+                "type": "object",
+                "additionalProperties": true,
+                "description": "the matched declared stream; absent when no single stream matched"
+              },
+              "gates": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "gate ids that release a merge for this branch"
+              },
+              "mergeMethod": {
+                "type": "string",
+                "description": "merge method for this branch; empty leaves the merge to a person"
+              },
+              "strictest": {
+                "type": "boolean",
+                "description": "no single stream matched, so the strictest rules in the workflow apply"
+              },
+              "reason": {
+                "type": "string",
+                "description": "which stream the branch follows, or why the strictest rules apply"
+              }
             }
           }
         }

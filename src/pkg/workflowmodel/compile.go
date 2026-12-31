@@ -3,6 +3,7 @@ package workflowmodel
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -52,6 +53,18 @@ const (
 	// does not enforce yet: merging follows the hive-wide auto_merge and
 	// review settings (#28660).
 	CodeGateNotEnforced = "gate-not-enforced"
+	// Stream codes (#28729): a stream with no branches, a blank or
+	// catch-all branch pattern, a merge method outside the neutral
+	// vocabulary, a gate the model does not declare, a duplicate stream
+	// id, or one branch claimed by two streams refuse the compile; the
+	// not-enforced warning says the evaluator does not read streams yet.
+	CodeStreamNoBranches    = "stream-no-branches"
+	CodeStreamBadBranch     = "stream-bad-branch"
+	CodeStreamBadMethod     = "stream-bad-merge-method"
+	CodeStreamUnknownGate   = "stream-unknown-gate"
+	CodeStreamDuplicate     = "duplicate-stream"
+	CodeStreamBranchOverlap = "stream-branch-overlap"
+	CodeStreamNotEnforced   = "stream-not-enforced"
 	// CodeDuplicateDispatch refuses two profiles dispatched in one state;
 	// CodeDispatchReply warns that a dispatch reply is not a state reply.
 	CodeDuplicateDispatch = "duplicate-dispatch"
@@ -125,6 +138,11 @@ type Profile struct {
 	Labels LabelSet `json:"labels,omitzero"`
 	// Agents are the model's agent grants, as declared.
 	Agents []AgentGrant `json:"agents,omitempty"`
+	// Streams are the model's branch or release streams, as declared
+	// (#28729); empty on every model that declares none, so the JSON of
+	// an existing profile does not change. StreamFor resolves an item's
+	// base branch against them.
+	Streams []Stream `json:"streams,omitempty"`
 	// Dispatch maps a state id to the profile the hive hands items in that
 	// state to (dispatch.go). Empty for hive-default and for a model with
 	// no agent grants.
@@ -256,6 +274,7 @@ func (c *compiler) run() {
 	c.review()
 	c.inferred()
 	c.gatesNotEnforced()
+	c.streams()
 }
 
 // ReviewPerspectives returns the workflow's declared perspective names and
@@ -661,6 +680,86 @@ func (c *compiler) gatesNotEnforced() {
 		if g.MinApprovals > 1 {
 			c.warnf(CodeGateNotEnforced, g.ID, "gate %q requires %d approvals, which the hive does not enforce yet; merging follows the hive-wide auto_merge and review settings", g.ID, g.MinApprovals)
 		}
+	}
+}
+
+// streams checks the declared branch streams (#28729) and compiles them
+// onto the profile: unique ids, at least one branch each, well-formed
+// patterns that are not a catch-all, a merge method from the neutral
+// vocabulary, gates the model declares, and no branch or pattern claimed
+// by two streams. A stream may not name or raise an ACMM level — the field
+// does not exist and a strict reader refuses it; a stream can only be
+// stricter than the level, never looser.
+func (c *compiler) streams() {
+	m := c.m
+	if len(m.Spec.Streams) == 0 {
+		return
+	}
+	gates := map[string]bool{}
+	for _, g := range m.Spec.Gates {
+		gates[g.ID] = true
+	}
+	ids := map[string]bool{}
+	// branchOwner maps every literal branch and every pattern to the
+	// stream that declared it, so an overlap two streams create is
+	// refused where it is visible: in the declaration.
+	branchOwner := map[string]string{}
+	for _, s := range m.Spec.Streams {
+		if s.ID == "" {
+			c.errorf(CodeStreamDuplicate, "", "a stream has an empty id")
+			continue
+		}
+		if ids[s.ID] {
+			c.errorf(CodeStreamDuplicate, s.ID, "duplicate stream id %q", s.ID)
+			continue
+		}
+		ids[s.ID] = true
+		if len(s.Branches) == 0 {
+			c.errorf(CodeStreamNoBranches, s.ID, "stream %q declares no branch", s.ID)
+		}
+		for _, b := range s.Branches {
+			subject := s.ID + " " + b
+			if strings.TrimSpace(b) == "" {
+				c.errorf(CodeStreamBadBranch, subject, "stream %q declares a blank branch", s.ID)
+				continue
+			}
+			if b == "*" {
+				c.errorf(CodeStreamBadBranch, subject, "stream %q declares the catch-all %q; a branch that matches no stream follows the strictest rules in the workflow", s.ID, b)
+				continue
+			}
+			if prev, dup := branchOwner[b]; dup {
+				c.errorf(CodeStreamBranchOverlap, subject, "branch %q belongs to streams %q and %q", b, prev, s.ID)
+				continue
+			}
+			branchOwner[b] = s.ID
+		}
+		if s.MergeMethod != "" && !slices.Contains(MergeMethods, s.MergeMethod) {
+			c.errorf(CodeStreamBadMethod, s.ID, "stream %q merge method %q is not one of %s", s.ID, s.MergeMethod, strings.Join(MergeMethods, ", "))
+		}
+		for _, g := range s.Gates {
+			if !gates[g] {
+				c.errorf(CodeStreamUnknownGate, s.ID, "stream %q needs unknown gate %q", s.ID, g)
+			}
+		}
+	}
+	// The declared order is kept and each stream's gates are deduplicated,
+	// so StreamFor's strictest union is stable for the same model. An error
+	// above refuses the compile, so the copy only runs on a valid model.
+	out := make([]Stream, 0, len(m.Spec.Streams))
+	for _, s := range m.Spec.Streams {
+		s.Gates = dedupStreamGates(s.Gates)
+		out = append(out, s)
+	}
+	c.p.Streams = out
+	// The honest warning, in the gate-not-enforced style (#28682): the
+	// resolution is computed and reported, but the evaluator does not
+	// read stream merge rules yet (#28660), so merging follows the
+	// hive-wide settings, which the ACMM level caps.
+	for _, s := range out {
+		if s.MergeMethod == "" && len(s.Gates) == 0 {
+			continue
+		}
+		c.warnf(CodeStreamNotEnforced, s.ID, "stream %q declares merge rules the hive does not enforce yet; the stream an item follows is resolved and reported, and merging follows the hive-wide auto_merge and review settings", s.ID)
 	}
 }
 

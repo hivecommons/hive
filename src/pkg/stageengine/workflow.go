@@ -403,6 +403,7 @@ func boolFact(f Facts, name string) (bool, bool) {
 // Scalar fact values. pr.checks: green | red | pending | missing | unknown.
 // pr.review: pending | approved | changes_requested | unavailable.
 // pr.dco: yes | no | unknown. author.kind: human | hive | clanker | unknown.
+// pr.backport_of: the origin item (owner/repo#number), "" when no backport.
 func scalarFact(f Facts, name string) (string, bool) {
 	switch name {
 	case "origin":
@@ -436,6 +437,11 @@ func scalarFact(f Facts, name string) (string, bool) {
 			return "", true
 		}
 		return f.PR.BaseRef, true
+	case "pr.backport_of":
+		if f.PR == nil {
+			return "", true
+		}
+		return f.PR.BackportOf, true
 	case "pipeline.status":
 		return pipelineStatus(f), true
 	}
@@ -621,6 +627,11 @@ func AuthorKindName(k authorkind.Kind) string      { return authorKindName(k) }
 func ChecksName(c stagelabels.CheckSummary) string { return checksName(c) }
 func ReviewName(s stagelabels.VerdictState) string { return reviewName(s) }
 func DCOName(d stagelabels.DCOState) string        { return dcoName(d) }
+
+// ScalarFact reads one scalar fact from f by its vocabulary name
+// (pr.backport_of, pr.base, …) for callers outside the package, such as the
+// conformance scenarios; ok is false for a fact outside the vocabulary.
+func ScalarFact(f Facts, name string) (string, bool) { return scalarFact(f, name) }
 
 // ParseAuthorKind inverts AuthorKindName; anything else is Unknown.
 func ParseAuthorKind(s string) authorkind.Kind {
