@@ -245,6 +245,19 @@ func TestFeedCardsCarryTheStoryPhoto(t *testing.T) {
 	}
 }
 
+func TestFeedCardCarriesTheModelMark(t *testing.T) {
+	e := Edition{Date: "2026-12-30", End: time.Date(2026, 12, 30, 6, 0, 0, 0, time.UTC), Stories: []Story{
+		{ID: "a", Theme: "feature", WrittenBy: WrittenByModel, Items: []Item{{Repo: "o/r", Number: 7, Title: "t", State: StateMerged}}},
+		{ID: "b", Theme: "feature", Items: []Item{{Repo: "o/r", Number: 8, Title: "t", State: StateMerged}}},
+	}}
+	if got := storyCard(e, e.Stories[0]).WrittenBy; got != WrittenByModel {
+		t.Fatalf("card written_by = %q, want %q", got, WrittenByModel)
+	}
+	if got := storyCard(e, e.Stories[1]).WrittenBy; got != "" {
+		t.Fatalf("a plain story's card written_by = %q", got)
+	}
+}
+
 func TestBorrowGivesOnDemandStoriesStoredCopies(t *testing.T) {
 	st := NewStore(t.TempDir())
 	file := strings.Repeat("b", 32) + ".png"

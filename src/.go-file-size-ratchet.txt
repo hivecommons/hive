@@ -93,7 +93,7 @@
 1329 pkg/dashboard/contribute_effective_models.go
 2861 pkg/dashboard/contribute_fixqueue.go
 917 pkg/dashboard/contribute_fleet.go
-10164 pkg/dashboard/contribute_landing.go
+10147 pkg/dashboard/contribute_landing.go
 1931 pkg/dashboard/contribute_leases.go
 1277 pkg/dashboard/contribute_ledgers.go
 1065 pkg/dashboard/contribute_profiles.go
@@ -104,7 +104,7 @@
 1136 pkg/dashboard/contribute_task_prompt.go
 826 pkg/dashboard/contribute_wall.go
 823 pkg/dashboard/contribute_withheld.go
-8745 pkg/dashboard/contribute_ws.go
+8674 pkg/dashboard/contribute_ws.go
 1096 pkg/dashboard/contributor_rotation.go
 985 pkg/dashboard/contributor_rotation_wire.go
 829 pkg/dashboard/cost.go
@@ -170,7 +170,7 @@
 1729 pkg/github/commit_ci.go
 1336 pkg/github/dependency_bot_red_issues.go
 1246 pkg/github/external_verdict.go
-2096 pkg/github/issue_blocked.go
+1992 pkg/github/issue_blocked.go
 828 pkg/github/issue_park_recheck.go
 3672 pkg/github/issue_request_watcher.go
 1503 pkg/github/issue_stage_labels.go
@@ -203,7 +203,7 @@
 1521 pkg/hivectl/commands/hives.go
 822 pkg/hivectl/commands/skins.go
 1212 pkg/hivectl/profiles.go
-2679 pkg/hivectl/relay_launch.go
+2675 pkg/hivectl/relay_launch.go
 865 pkg/holdguard/holdguard.go
 842 pkg/hub/affiliation_lfx_projects.go
 816 pkg/hub/agent_capability.go

@@ -1031,6 +1031,9 @@ nothing.
   *Clear project*,
   *Clear theme*,
   *No story matches in this project and theme.*).
+  A story written by the hive's model is marked
+  *written by an AI model*
+  (hivecommons/hive#28898).
   New (hivecommons/hive#28901, search hivecommons/hive#28899, narrowing hivecommons/hive#28978)
 - **Words** — one story ≤ 60 + the quoted titles
 - **Held by** — `TestHiveNewsPage`, `TestBuildGroupsByTopicAndAcrossProjects`
@@ -1046,6 +1049,9 @@ nothing.
   *Why it matters*,
   the bar
   (*3 new*),
+  the model-written mark
+  (*written by an AI model*,
+  hivecommons/hive#28898),
   and the end of the list
   (*That is all the news there is.*).
 - **Words** — one card ≤ 60 + the quoted titles

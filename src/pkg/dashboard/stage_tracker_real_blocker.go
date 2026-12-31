@@ -88,6 +88,11 @@ func (s *Server) stageTrackerApplyRealBlocker(it *StageTrackerItem, repo string)
 		if stage == stagelabels.ReviewPending && !it.ciRed {
 			return
 		}
+		if it.Reason == stagelabels.LaneReasonDCOMissing {
+			// Green checks and a worker's "nothing to change" do not sign a
+			// commit off: the caption keeps naming it (hivecommons/hive#29175).
+			return
+		}
 		rec, ok := s.standingNoWork(s.clankerLaneClaims(), repo, it.Number, it.Head)
 		if !ok || rec.Outcome != clankerLaneOutcomeNoWorkNeeded {
 			return
@@ -178,4 +183,24 @@ func stageTrackerHoldMergeGate(it *StageTrackerItem, reason string) {
 	case MergeGateStateReady, MergeGateStateSoaking, MergeGateStatePending:
 		it.MergeGate.State, it.MergeGate.Reason = MergeGateStatePending, reason
 	}
+}
+
+// stageTrackerSignoffClause names the commits whose sign-off holds a pull
+// request with its author, and what the author does about them; "" for any
+// other reason, or when the record does not name the unsigned commits.
+func stageTrackerSignoffClause(reason, who string, rec stagelabels.Record, head string) string {
+	switch strings.TrimSpace(reason) {
+	case stagelabels.LaneReasonDCOMissing:
+		if commits, _ := rec.DCOUnsignedCommitsFor(head); len(commits) > 0 {
+			return hiveSignedCommitsAre(commits) + " not signed off; " + who + " adds the Signed-off-by line and pushes the branch again"
+		}
+	case stagelabels.LaneReasonHiveSignoffAttribution:
+		commits, _, _ := rec.DCOHiveCommitsFor(head)
+		own := "it their own commit"
+		if len(commits) > 1 {
+			own = "them their own commits"
+		}
+		return hiveSignedCommitsAre(commits) + " signed by the hive's bot, not by " + who + "; make " + own + " and credit the bot as Co-authored-by"
+	}
+	return ""
 }

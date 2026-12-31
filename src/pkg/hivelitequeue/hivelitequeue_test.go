@@ -113,6 +113,11 @@ func TestParseContributorClaim(t *testing.T) {
 		"<!-- contributor-claim: han thor:2026-12-18T20:00:00Z -->",
 		"<!-- contributor-claim: hanthor/muse:yesterday -->",
 		"<!-- contributor-claim: hanthor/muse:2026-12-18T20:00:00Z",
+		// Identities the writer (contributorqueue) would never accept: the
+		// reader shares its parser, so it does not count them as live
+		// either (hivecommons/hive#29271).
+		"<!-- contributor-claim: hanthor:2026-12-18T20:00:00Z -->",
+		"<!-- contributor-claim: han/thor/muse:2026-12-18T20:00:00Z -->",
 	} {
 		if _, _, ok := ParseContributorClaim(bad); ok {
 			t.Errorf("%q parsed", bad)
