@@ -66,7 +66,13 @@ test('the rule refuses each way a checkout can hold unpushed work', async () => 
   // assume-unchanged tagged lowercase).
   const cases = [
     ['a dirty tree', { 'status --porcelain --untracked-files=all': ' M file.txt\n' }],
-    ['an ignored file', { 'status --porcelain --ignored': '!! build/\n' }],
+    // The ignored read must carry --untracked-files=all itself: without the
+    // flag, a `status.showUntrackedFiles=no` in the checkout's config (or the
+    // operator's ~/.gitconfig, which travels with HOME) silences the listing —
+    // the config-triggered fail-open of the #29118 review. The stub keys on
+    // the FULL argv, so a rule that drops the flag answers the default ('')
+    // and the checkout goes: this case pins the flag's presence.
+    ['an ignored file', { 'status --porcelain --ignored --untracked-files=all': '!! build/\n' }],
     ['a gitlink (an embedded repository)', { 'ls-files -s': '160000 4567890123456789012345678901234567890123 0\tvendored\n' }],
     ['a skip-worktree file', { 'ls-files -v': 'S tracked.txt\n' }],
     ['an assume-unchanged file', { 'ls-files -v': 'h tracked.txt\n' }],

@@ -37,10 +37,17 @@
 //     keeps the checkout, embedded repository or uninitialized submodule
 //     alike, because telling them apart needs the network;
 //   - a clean tree (`git status --porcelain --untracked-files=all` empty) and
-//     no ignored file (`git status --porcelain --ignored` empty) — an ignored
-//     file is invisible to the first read and is on no remote: build state or
-//     local config, the checkout that has any keeps it, or "byte-for-byte
-//     re-creatable from the remotes" below would not be true;
+//     no ignored file (`git status --porcelain --ignored
+//     --untracked-files=all` empty) — an ignored file is invisible to the
+//     first read and is on no remote: build state or local config, the
+//     checkout that has any keeps it, or "byte-for-byte re-creatable from the
+//     remotes" below would not be true. The ignored read forces
+//     `--untracked-files=all` on pain of a config-triggered fail-open
+//     (#29118 review): `git status` honors `status.showUntrackedFiles`, set
+//     in the checkout's own `.git/config` or inherited from the operator's
+//     `~/.gitconfig` through HOME, and `=no` makes the read print nothing
+//     while ignored files exist — the command line outranks both config
+//     files, so the flag restores their visibility;
 //   - no file the index itself hides from those reads (`git ls-files -v`): a
 //     tracked file marked skip-worktree or assume-unchanged and then edited
 //     is invisible to both status reads AND to the exit-time leftovers stash,
@@ -50,7 +57,11 @@
 //     stash is by definition work nobody pushed;
 //   - no commit on any local ref that no remote-tracking ref contains
 //     (`git rev-list --all --not --remotes` empty; a repository with no
-//     remotes at all therefore never qualifies — fail closed);
+//     remotes at all therefore never qualifies — fail closed). Ref-reachable
+//     work is the claim: a commit no ref reaches any more — orphaned by a
+//     `reset --hard` or an amend, held only by the reflog — is beneath this
+//     rule's notice, exactly as it is beneath git's own gc, which prunes it
+//     on the same terms (#29118 review);
 //   - no linked worktree (`git worktree list` shows only the main one): a
 //     worktree has its own tree, and its uncommitted files are invisible to
 //     the status check above;
@@ -110,7 +121,12 @@ async function checkoutHoldsNothingUnpushed(dir, runGit, error = console.error) 
   }
   try {
     if ((await runGit(dir, ['status', '--porcelain', '--untracked-files=all'])).trim() !== '') return false;
-    if ((await runGit(dir, ['status', '--porcelain', '--ignored'])).trim() !== '') return false;
+    // --untracked-files=all is forced here too, not just on the read above:
+    // `git status` honors `status.showUntrackedFiles` from the checkout's own
+    // .git/config or the operator's ~/.gitconfig (HOME travels with the
+    // agent's environment), and `=no` silences the ignored listing — the
+    // exact fail-open the forced flag closes (#29118 review).
+    if ((await runGit(dir, ['status', '--porcelain', '--ignored', '--untracked-files=all'])).trim() !== '') return false;
     // A gitlink is a repository pointer the two reads above and rev-list
     // below cannot see into: an embedded repository (its own <dir>/.git, no
     // .git/modules) and an uninitialized submodule look the same from the

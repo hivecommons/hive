@@ -679,6 +679,62 @@ test('a checkout whose hidden work the index or a gitlink conceals is kept', { s
   }
 });
 
+test('a checkout whose ignored file a suppressing config conceals is kept', { skip: !haveGit && 'needs git' }, async () => {
+  // #29118 review, reproduced on real git: `git status --porcelain
+  // --ignored` honors `status.showUntrackedFiles`, so a checkout whose own
+  // .git/config sets it to `no` (or an operator's ~/.gitconfig, which travels
+  // with the agent's HOME) lists nothing while holding an ignored file —
+  // local-only state no remote has, the exact class the rule says must keep
+  // the checkout. The ignored read forces `--untracked-files=all` on its own
+  // command line, which outranks both config files, so the file is seen and
+  // the checkout stays; the fully-pushed sentinel proves the sweep RAN and
+  // refused, not that it never started.
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-retire-config-');
+  const own = makeGitCheckout(dir, 'org/repo');
+  const suppressed = makeGitCheckout(dir, 'other/repo');
+  const sentinel = makeGitCheckout(dir, 'third/repo');
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.org',
+    GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.org',
+  };
+  const gitIn = (repo, args) => spawnSync('git', ['-C', path.join(dir, 'workspace', repo), ...args], { encoding: 'utf8', env: gitEnv });
+  try {
+    // An ignored, never-committed local file, with the .gitignore that ignores
+    // it committed and pushed, so every other check passes.
+    fs.writeFileSync(path.join(suppressed, '.gitignore'), 'local.env\n');
+    fs.writeFileSync(path.join(suppressed, 'local.env'), 'a secret no remote has\n');
+    assert.equal(gitIn('other/repo', ['add', '.gitignore']).status, 0, 'git add of the .gitignore failed');
+    assert.equal(gitIn('other/repo', ['commit', '-qm', 'ignore local.env']).status, 0, 'git commit of the .gitignore failed');
+    assert.equal(gitIn('other/repo', ['push', '-q', 'origin', 'HEAD']).status, 0, 'git push of the .gitignore failed');
+    assert.equal(gitIn('other/repo', ['config', 'status.showUntrackedFiles', 'no']).status, 0,
+      'git config status.showUntrackedFiles=no failed');
+    // The fail-open this test pins: without the forced flag the ignored read
+    // prints nothing, and with it the ignored file is listed.
+    assert.equal(gitIn('other/repo', ['status', '--porcelain', '--ignored']).stdout.trim(), '',
+      'precondition: the suppressing config must silence the plain ignored read');
+    assert.ok(gitIn('other/repo', ['status', '--porcelain', '--ignored', '--untracked-files=all']).stdout.includes('!! local.env'),
+      'precondition: the forced flag must restore the ignored file\'s visibility');
+    const runner = startRunner('node', [RUNNER], runnerEnv(broker.url, dir, { HIVE_RELAY_RETIRE_CHECKOUTS: '1' }));
+    try {
+      broker.state.bundle = mkBundle({ repo: 'org/repo' });
+      const result = await waitFor(() => broker.state.results[0], 'the result POST');
+      assert.equal(result.code, 0, 'the task itself must complete');
+      await waitFor(() => (fs.existsSync(sentinel) ? null : true), 'the sentinel checkout');
+      assert.ok(!fs.existsSync(sentinel), 'the fully-pushed sentinel must be retired, proving the sweep ran');
+      assert.ok(fs.existsSync(suppressed),
+        'the checkout whose ignored file a suppressing config conceals must stay: its local.env is on no remote');
+      assert.ok(fs.existsSync(own), 'the task\'s own checkout must stay');
+    } finally {
+      runner.child.kill('SIGTERM');
+      await runner.done;
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a run whose own clone failed still claims its checkout against a sweep in flight', { skip: !haveGit && 'needs git' }, async () => {
   // #29118 review: when ensureCheckout's clone fails (a broker fetch hiccup,
   // CLONE_TIMEOUT_MS on a first-touch repo) the run proceeds on the task
