@@ -11,14 +11,14 @@ import (
 
 // A required check GitHub still reports unfinished after its Actions job
 // finished (hivecommons/hive#15941) keeps the PR CI-pending: the stage, the
-// gates and the merge verdict all still wait on it, and nothing in the hive
-// re-runs the job. #15941 named the next step as an owner's (inspect the
-// exact attempt, then one affected-workflow rerun) but showed it only in the
+// gates and the merge verdict all still wait on it. On its own pull requests
+// the hive re-runs the job once (cmd/hive rerunStalledChecks,
+// hivecommons/hive#29015); a person is asked when that cannot be done or did
+// not help, and for everybody else's. #15941 showed the ask only in the
 // reason tooltip, so the PR sat under "Agents are working it" until a person
-// happened to open it. This rule puts that ask in the your-turn inbox, and
-// from there on the Overview card and in the Activity monitor's Waiting on
-// you list. It is display only: no stage, gate, verdict or agent pass reads
-// it, and it writes nothing.
+// happened to open it. This rule puts it in the your-turn inbox, and from
+// there on the Overview card and in the Activity monitor's Waiting on you
+// list. It is display only: it writes nothing.
 
 // OwnershipReasonCIReportingStalled: the PR's merge verdict carries a
 // confirmed CI reporting stall (MergeVerdict.CIReportingStall: past the
@@ -48,12 +48,14 @@ func prCIReportingStalledOwnership(pr github.PullRequest, verdict *github.MergeV
 	if verdict == nil || verdict.CIReportingStall == nil || pr.Draft || verdict.ReviewChangesRequested || verdict.HandMerge {
 		return Ownership{}, false
 	}
-	if verdict.State == github.MergeVerdictBlocked {
+	// "blocked" is branch protection waiting, on the stalled check among
+	// others; any other block (a conflict) is the author's.
+	if verdict.State == github.MergeVerdictBlocked && pr.MergeableState != "blocked" {
 		return Ownership{}, false
 	}
 	stall := *verdict.CIReportingStall
 	head := strings.TrimSpace(pr.HeadSHA)
-	if stall.State != "stalled" || stall.Recovery != "owner-action-required" || head == "" || !strings.EqualFold(strings.TrimSpace(stall.HeadSHA), head) ||
+	if stall.State != "stalled" || stall.Recovery != github.CIReportingRecoveryOwner || head == "" || !strings.EqualFold(strings.TrimSpace(stall.HeadSHA), head) ||
 		(stall.PRNumber > 0 && stall.PRNumber != pr.Number) || strings.TrimSpace(stall.Check) == "" || stall.RunID <= 0 || stall.Attempt <= 0 {
 		return Ownership{}, false
 	}

@@ -1,0 +1,2 @@
+root-files +1
+ci_reporting_recovery.go is the recovery half of the CI reporting stall ci_reporting.go already detects: RerunStalledCheck re-runs the one job GitHub left unfinished, remembers the attempt per head, and says when only a person can move it. That is Client CI-reporting logic over the same observations and the same writeback path, not a new GitHub-facing subsystem, so a subpackage would split one concern across two packages. No Client fields or Set* methods move: the recovery state is package state, and the count that grows is the file alone.
