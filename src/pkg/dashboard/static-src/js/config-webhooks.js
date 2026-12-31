@@ -13,8 +13,10 @@
       return `
         <div class="wh-section-title">GitHub webhooks</div>
         <div class="wh-intro">
-          Webhooks let GitHub tell this hive about pushes, PRs, reviews and checks as they
-          happen: faster kicks, fewer API calls, a slower safety-net cadence.
+          Webhooks let GitHub tell this hive about pushes, PRs, reviews and checks as they happen.
+          A kick is the prompt that starts an agent's work session. Webhooks make kicks arrive
+          sooner and cut API calls. The safety-net polling can run less often. Cadence is how
+          often the hive polls GitHub for changes.
           <a href="${webhookDocsHref()}" target="_blank" rel="noopener noreferrer">Owner guide ↗</a>
         </div>
         <div id="webhook-setup-host"><div class="wh-muted">Loading webhook status…</div></div>`;
@@ -94,17 +96,17 @@
         ${row('Deliveries (1h)', esc(String(h.events_1h || 0)) + ' <span class="wh-muted">· ' + esc(String(h.invalidations_1h || 0)) + ' cache patches · ' + esc(String(h.ci_events_1h || 0)) + ' CI events</span>')}
         ${row('Cadence', code(h.mode || 'polling') + (h.mode_reason ? ' <span class="' + (h.mode_reason_code === 'not_reachable' ? 'wh-muted' : 'wh-warn') + '">' + esc(h.mode_reason) + '</span>' : ''))}
         ${d.polling_only ? '<div class="wh-muted wh-note">This hive is set polling-only (<code>github.webhooks.polling_only</code>): it cannot receive webhooks, so polling is by design. The missing-webhook warnings stay silenced while that is set; unset it to be warned again.</div>' : ''}
-        ${h.mode_reason_code === 'not_reachable' ? '<div class="wh-muted wh-note">This hive has never received a delivery and GitHub cannot reach its payload URL, so polling is by design and no warning is raised. To receive webhooks, set <code>dashboard.public_url</code> to an address GitHub can reach.</div>' : ''}
-        ${(!h.last_event_at && d.verification !== 'none' && !d.polling_only && h.mode_reason_code !== 'not_reachable') ? '<div class="wh-warn wh-note">No events yet — on GitHub open the webhook (Settings → Webhooks → your hook → Recent deliveries) and check the response code: 401 means the secret differs, 404 means the path is wrong, 503 means this hive has no secret.</div>' : ''}
+        ${h.mode_reason_code === 'not_reachable' ? '<div class="wh-muted wh-note">This hive has never received a delivery. GitHub cannot reach its payload URL, so polling is by design and no warning is raised. To receive webhooks, set <code>dashboard.public_url</code> to an address GitHub can reach.</div>' : ''}
+        ${(!h.last_event_at && d.verification !== 'none' && !d.polling_only && h.mode_reason_code !== 'not_reachable') ? '<div class="wh-warn wh-note">No events yet — on GitHub open the webhook (Settings → Webhooks → your hook → Recent deliveries) and check the response code. Code 401 means the secret differs. Code 404 means the path is wrong. Code 503 means this hive has no secret.</div>' : ''}
       </div>`;
 
       html += `<div class="wh-card">
         <div class="wh-card-title wh-card-head">${relayHeld ? 'Direct webhook (optional)' : 'Set up a webhook on GitHub'}</div>
-        ${relayHeld ? '<div class="wh-muted wh-intro">This hive already receives deliveries the hub relays from the GitHub App installation. A direct webhook with your own secret is only needed for repositories the App is not installed on.</div>' : ''}
+        ${relayHeld ? '<div class="wh-muted wh-intro">This hive already receives deliveries the hub relays from the GitHub App installation. A hub is the shared service a hosted hive connects through. A direct webhook with your own secret is only needed for repositories the App is not installed on.</div>' : ''}
         <div class="wh-step">1. Secret</div>
         ${renderWebhookSecretBlock(d)}
         <div class="wh-step wh-step-gap">2. Add the webhook in GitHub</div>
-        <div class="wh-muted">Organization (one hook for every repo) → <b>Settings → Webhooks → Add webhook</b>, or per repository under the repo's Settings.</div>
+        <div class="wh-muted">Organization (one hook for every repo) → <b>Settings → Webhooks → Add webhook</b>. Or add one per repository under the repo's Settings.</div>
         ${row('Payload URL', d.payload_url ? code(d.payload_url) + webhookCopyBtn(d.payload_url) + ' <span class="wh-muted">(' + esc(d.payload_url_source) + ')</span>' : '<span class="wh-warn">unknown — set <code>dashboard.public_url</code> to this hive\u2019s public origin; the path is <code>' + esc(d.path) + '</code></span>')}
         ${row('Content type', code(d.content_type))}
         ${row('Secret', '<span class="wh-muted">the value from step 1</span>')}
@@ -131,7 +133,7 @@
         <div class="wh-card-title wh-card-head">App installation allowlist</div>
         ${a.enabled
           ? row('Allowed accounts', accounts)
-          : '<div class="wh-muted wh-intro">Off: any account that installs this hive\u2019s App is accepted. For a public App, list the accounts allowed to install it under <code>github.allowed_installation_accounts</code> in hive.yaml (numeric account IDs); every other installation is refused and its webhooks dropped. It is also uninstalled only if you opt in with <code>github.remove_off_list_installations: true</code>.</div>'}
+          : '<div class="wh-muted wh-intro">Off: any account that installs this hive\u2019s App is accepted. For a public App, list the accounts allowed to install it under <code>github.allowed_installation_accounts</code> in hive.yaml (numeric account IDs). Every other installation is refused, and its webhooks are dropped. An off-list installation is uninstalled only if you opt in with <code>github.remove_off_list_installations: true</code>.</div>'}
         ${a.enabled ? row('Off-list installs', a.remove_off_list
           ? 'uninstalled <span class="wh-muted">(<code>github.remove_off_list_installations</code> is on)</span>'
           : 'report-only <span class="wh-muted">(left installed; set <code>github.remove_off_list_installations: true</code> to uninstall)</span>') : ''}
@@ -173,7 +175,7 @@
         return `<div class="wh-muted wh-note">Could not read the App installation\u2019s permissions (${esc(d.app_probe_error)}); create the hook by hand as above.</div>`;
       }
       if (!d.app_org_hooks && !d.app_repo_hooks) {
-        return `<div class="wh-muted wh-note">To have the App create the hook for you, grant it <b>Organization → Webhooks</b> (<code>organization_hooks</code>) or <b>Repository → Webhooks</b> (<code>repository_hooks</code>) at <b>Read and write</b>, then reopen this tab.</div>`;
+        return `<div class="wh-muted wh-note">The App can create the hook for you. First grant it <b>Organization → Webhooks</b> (<code>organization_hooks</code>) or <b>Repository → Webhooks</b> (<code>repository_hooks</code>) at <b>Read and write</b>. Then reopen this tab.</div>`;
       }
       const scopes = [];
       if (d.app_org_hooks) scopes.push(`<option value="organization">organization ${esc(d.org)}</option>`);

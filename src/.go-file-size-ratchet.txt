@@ -6,6 +6,9 @@
 # One-time reset at enforcement (hivecommons/hive#29106): every entry below was
 # regenerated at the current v6 line counts so the gate blocks all growth from
 # that state; entries are not an endorsement of the size they record.
+# Follow-up correction (hivecommons/hive#29127): eleven entries were set to
+# the v6 counts left by PRs merged around that reset; the workflow now also
+# runs on pushes to v6 so such drift is visible on the default branch.
 926 cmd/hive-admin-mcp/main.go
 1254 cmd/hive/claimswire.go
 899 cmd/hive/dependency_bot_rebase_request.go
@@ -14,7 +17,7 @@
 1009 cmd/hive/forge_enumerate.go
 1028 cmd/hive/github_client_config.go
 1013 cmd/hive/knowledge_adviser_llm.go
-9066 cmd/hive/main.go
+8993 cmd/hive/main.go
 2162 cmd/hive/main_eval_cycle.go
 863 cmd/hive/main_helpers.go
 4670 cmd/hive/main_sweeps.go
@@ -30,7 +33,7 @@
 830 pkg/adminmcp/tools_review_settings_ops.go
 1929 pkg/advisory/advisory.go
 1270 pkg/beads/beads.go
-1771 pkg/claims/claims.go
+1641 pkg/claims/claims.go
 871 pkg/config/customers.go
 1055 pkg/config/dashboard_config.go
 1227 pkg/config/forge_config.go
@@ -71,7 +74,7 @@
 851 pkg/dashboard/api_meetings.go
 1575 pkg/dashboard/api_packs.go
 849 pkg/dashboard/api_repo_hold.go
-1815 pkg/dashboard/api_repo_item_decide_delegated.go
+1721 pkg/dashboard/api_repo_item_decide_delegated.go
 1013 pkg/dashboard/api_repo_item_decide_delegated_plan.go
 1561 pkg/dashboard/api_repo_item_decision.go
 1812 pkg/dashboard/api_runs.go
@@ -91,19 +94,19 @@
 2861 pkg/dashboard/contribute_fixqueue.go
 917 pkg/dashboard/contribute_fleet.go
 10164 pkg/dashboard/contribute_landing.go
-1973 pkg/dashboard/contribute_leases.go
+1931 pkg/dashboard/contribute_leases.go
 1277 pkg/dashboard/contribute_ledgers.go
 1065 pkg/dashboard/contribute_profiles.go
 980 pkg/dashboard/contribute_protocol.go
-894 pkg/dashboard/contribute_repo_push_hold.go
-3527 pkg/dashboard/contribute_select.go
+828 pkg/dashboard/contribute_repo_push_hold.go
+3390 pkg/dashboard/contribute_select.go
 913 pkg/dashboard/contribute_sse.go
 1136 pkg/dashboard/contribute_task_prompt.go
 826 pkg/dashboard/contribute_wall.go
 823 pkg/dashboard/contribute_withheld.go
-8746 pkg/dashboard/contribute_ws.go
+8745 pkg/dashboard/contribute_ws.go
 1096 pkg/dashboard/contributor_rotation.go
-1001 pkg/dashboard/contributor_rotation_wire.go
+985 pkg/dashboard/contributor_rotation_wire.go
 829 pkg/dashboard/cost.go
 986 pkg/dashboard/deps.go
 1318 pkg/dashboard/feedback.go
@@ -123,7 +126,6 @@
 1647 pkg/dashboard/stage_leases.go
 1965 pkg/dashboard/stage_tracker.go
 1529 pkg/dashboard/stage_tracker_activity.go
-820 pkg/dashboard/stage_tracker_adoption.go
 874 pkg/dashboard/stage_tracker_ask_policy.go
 1696 pkg/dashboard/stage_tracker_build.go
 1298 pkg/dashboard/stage_tracker_caption.go
@@ -150,7 +152,7 @@
 1171 pkg/github/attributed_pr_history.go
 1224 pkg/github/attribution.go
 1134 pkg/github/automerge/automerge_ci_awareness.go
-4061 pkg/github/automerge/automerge_contributor_adopt.go
+3948 pkg/github/automerge/automerge_contributor_adopt.go
 2191 pkg/github/automerge/automerge_contributor_lane.go
 1275 pkg/github/automerge/automerge_contributor_nudge.go
 841 pkg/github/automerge/automerge_held_runs.go
@@ -227,10 +229,10 @@
 1853 pkg/hub/saas_upgrade.go
 909 pkg/hub/saas_users_admin.go
 1128 pkg/hub/selfservice_api.go
-6291 pkg/hub/server.go
+6233 pkg/hub/server.go
 997 pkg/hub/skinmarket.go
 1243 pkg/hub/skinmarket_store.go
-3550 pkg/hub/spoke/heartbeat.go
+3474 pkg/hub/spoke/heartbeat.go
 903 pkg/hub/spoke/self_upgrade.go
 844 pkg/hub/top_repo.go
 810 pkg/hubbackup/backup.go
@@ -276,7 +278,7 @@
 1555 pkg/stageengine/derive_pr_classify.go
 1708 pkg/stagelabels/human.go
 1149 pkg/stagelabels/stagelabels.go
-4458 pkg/stagelabels/store.go
+4376 pkg/stagelabels/store.go
 845 pkg/startrec/startrec.go
 1308 pkg/taskworkflow/engine.go
 1102 pkg/taskworkflow/importer.go

@@ -414,7 +414,7 @@ func rewriteRefsIssueLinkToClosing(body, repo string, issue int) (string, bool) 
 	if body == "" || issue <= 0 || strings.Contains(body, issueLinkFixedMarker) || strings.Contains(body, prDecisionHeadMarker) || strings.Contains(body, closingKeywordWithheldNote) {
 		return "", false
 	}
-	if _, ok := FindClosingKeywordReference(body, repo, repo, issue); ok {
+	if _, ok := FindClosingKeywordReference(body, repo, repo, issue); ok || closesOnlyConditionally(body, repo, issue) {
 		return "", false
 	}
 	repoPrefix := `(?:` + regexp.QuoteMeta(repo) + `)?`
@@ -588,7 +588,7 @@ func bodySaysIssueStaysOpen(body, repo string, issue int) bool {
 			return true
 		}
 	}
-	return issueStaysOpenPhrase(stripClosingFalsePositiveText(body), issue)
+	return closesOnlyConditionally(body, repo, issue) || issueStaysOpenPhrase(stripClosingFalsePositiveText(body), issue)
 }
 
 // issueStaysOpenPhrase reports whether text (already stripped of code spans
@@ -645,7 +645,7 @@ var partialReferenceNotePattern = regexp.MustCompile(`(?i)\b(?:partial(?:ly)?|re
 
 // ClosingContradictions returns each repo issue that body both closes with a
 // GitHub closing keyword and says stays open or is only partly done
-// (hivecommons/hive#15025): GitHub closes the issue when the PR merges, which
+// (hivecommons/hive#15025, conditionally #29126): GitHub closes the issue when the PR merges, which
 // is exactly what the rest of the body says must not happen. "Stays open or
 // partial" is a phrase issueStaysOpenPhrase recognises, or a reference line
 // (`Refs`, `References`, `Part of`, …) naming the issue that also says
@@ -660,7 +660,7 @@ func ClosingContradictions(body, repo string) []int {
 	text := stripClosingFalsePositiveText(body)
 	var out []int
 	for _, n := range closed {
-		if issueStaysOpenPhrase(text, n) || referenceLineSaysPartial(text, repo, n) {
+		if issueStaysOpenPhrase(text, n) || referenceLineSaysPartial(text, repo, n) || closesOnlyConditionally(body, repo, n) {
 			out = append(out, n)
 		}
 	}

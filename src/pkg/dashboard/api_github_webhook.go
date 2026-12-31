@@ -352,3 +352,10 @@ func (s *Server) warnWebhookSignatureFailed(event string, now time.Time) {
 	}
 	s.webhookLogger().Debug("github webhook signature verification failed", "event", event)
 }
+
+// WebhookPatchOutcome is what a targeted webhook patch did, for the
+// delivery response and the log line.
+type WebhookPatchOutcome struct {
+	Applied bool   `json:"applied"`
+	Detail  string `json:"detail,omitempty"`
+}
