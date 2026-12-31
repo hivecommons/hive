@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -574,7 +575,8 @@ const window = { _lastStatus: { perRepoCoverage: {
   crux: { coverage: 78.1, target: 85, status: 'ok', source: 'ci' },
   colony: { status: 'unknown', reason: 'no coverage statement found', target: 85 },
   hive2: { coverage: 80.1, target: 85, status: 'stale', lastMeasured: '2026-11-01T00:00:00Z' },
-  pluk: { coverage: 70.2, target: 90, status: 'ok', source: 'ci' }
+  pluk: { coverage: 70.2, target: 90, status: 'ok', source: 'ci' },
+  forager: { coverage: 91.5, target: 85, status: 'ok', source: 'hive-coverage.json from the hive-coverage branch (go test -cover)', lastMeasured: '2026-12-30T12:00:00Z' }
 } } };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 `)
@@ -585,15 +587,16 @@ function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'
 	script.WriteString(`
 const rows = perRepoCoverageRows();
 const section = renderOverviewPerRepoCoverage();
-process.stdout.write(JSON.stringify({ rows: rows.map(r => ({repo: r.repo, state: perRepoCoverageState(r), value: perRepoCoverageValue(r), subline: perRepoCoverageSubline(r)})), section }));
+process.stdout.write(JSON.stringify({ rows: rows.map(r => ({repo: r.repo, state: perRepoCoverageState(r), value: perRepoCoverageValue(r), subline: perRepoCoverageSubline(r)})), section, foragerTitle: perRepoCoverageTitle(rows.find(r => r.repo === 'forager')) }));
 `)
 	out, err := exec.Command(node, "-e", script.String()).CombinedOutput()
 	if err != nil {
 		t.Fatalf("node render failed: %v\n%s", err, strings.TrimSpace(string(out)))
 	}
 	var got struct {
-		Rows    []struct{ Repo, State, Value, Subline string }
-		Section string
+		Rows         []struct{ Repo, State, Value, Subline string }
+		Section      string
+		ForagerTitle string
 	}
 	if err := json.Unmarshal(out, &got); err != nil {
 		t.Fatalf("decode render output: %v\n%s", err, out)
@@ -617,18 +620,26 @@ process.stdout.write(JSON.stringify({ rows: rows.map(r => ({repo: r.repo, state:
 	if s := byRepo["hive2"]; s.Subline != "measured 2026-11-01" {
 		t.Errorf("hive2 row subline = %q, want the last-measured date", s.Subline)
 	}
+	// A contract-sourced row surfaces the measuring tool through its source:
+	// the tooltip is where a reader sees what produced the figure.
+	if !strings.Contains(got.ForagerTitle, "source: hive-coverage.json from the hive-coverage branch (go test -cover)") {
+		t.Errorf("forager title = %q, want the contract source with its tool surfaced", got.ForagerTitle)
+	}
+	if s := byRepo["forager"]; s.State != "success" || s.Subline != "measured 2026-12-30" {
+		t.Errorf("forager row = %+v, want success with the contract's last-measured date", s)
+	}
 	// Weakest measured first, unmeasured last.
 	order := make([]string, 0, len(got.Rows))
 	for _, r := range got.Rows {
 		order = append(order, r.Repo)
 	}
-	want := "pluk,crux,hive2,buzzsaw,hive,colony" // 70.2 < 78.1 < 80.1 < 81.3 < 89.6, unmeasured last
+	want := "pluk,crux,hive2,buzzsaw,hive,forager,colony" // 70.2 < 78.1 < 80.1 < 81.3 < 89.6 < 91.5, unmeasured last
 	if strings.Join(order, ",") != want {
 		t.Errorf("row order = %v, want %v", order, want)
 	}
 	// The subtitle renders the rows' target, not a hardcoded 85: pluk leads
 	// the sorted rows carrying a 90 floor, so the header must say floor 90%.
-	for _, want := range []string{"Quality coverage by repo", "no coverage reporting", `data-coverage-state="danger"`, `data-coverage-state="success"`, "stale", "measured 2026-11-01", "5 of 6 measured", "floor 90%", "overview-kpi-coverage"} {
+	for _, want := range []string{"Quality coverage by repo", "no coverage reporting", `data-coverage-state="danger"`, `data-coverage-state="success"`, "stale", "measured 2026-11-01", "6 of 7 measured", "floor 90%", "overview-kpi-coverage"} {
 		if !strings.Contains(got.Section, want) {
 			t.Errorf("section render missing %q: %s", want, got.Section)
 		}
@@ -650,6 +661,11 @@ func TestCollectPerRepoCoverageMeasuresFromCIJobLogs(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		// The hive-coverage contract probe: neither repo publishes one to the
+		// conventional branch, so both fall through to the fallbacks.
+		case "/repos/hivecommons/buzzsaw/contents/hive-coverage.json",
+			"/repos/hivecommons/crux/contents/hive-coverage.json":
+			w.WriteHeader(http.StatusNotFound)
 		// codecov's public per-repo totals, stood in for by the same server:
 		// neither repo uploads there, so both fall through to the CI walk.
 		case "/hivecommons/repos/buzzsaw", "/hivecommons/repos/crux":
@@ -749,5 +765,131 @@ func TestCollectPerRepoCoverageMeasuresFromCIJobLogs(t *testing.T) {
 	}
 	if detail, _ := crux["detail"].(string); !strings.Contains(detail, "weakest of 3") {
 		t.Errorf("crux detail = %q, want the weakest-of-3-packages note", detail)
+	}
+}
+
+// TestPerRepoContractDocument pins the contract validation the collector
+// applies before trusting a published hive-coverage.json: every rule
+// read_contract() in .github/scripts/hive-coverage.py enforces has a Go-side
+// twin here, because a file that fails any of them is not a contract — it is
+// absent, and the repo falls through to the fallbacks. Unknown fields stay
+// tolerated so the contract can grow without breaking deployed collectors.
+func TestPerRepoContractDocument(t *testing.T) {
+	valid := `{"version":1,"percent":82.4,"basis":"statement","tool":"go test -cover","timestamp":"2026-12-30T12:00:00Z"}`
+	if doc, ok := perRepoContractDocument([]byte(valid)); !ok {
+		t.Fatalf("valid contract rejected: %s", valid)
+	} else if doc.Percent != 82.4 || doc.Tool != "go test -cover" || doc.Basis != "statement" {
+		t.Errorf("parsed contract = %+v", doc)
+	} else if doc.Measured.IsZero() || !doc.Measured.Equal(time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)) {
+		t.Errorf("contract timestamp = %v, want the parsed measurement time", doc.Measured)
+	}
+	// Unknown fields are forward-compatible additions, not refusals.
+	if _, ok := perRepoContractDocument([]byte(`{"version":1,"percent":1,"basis":"line","tool":"vitest","timestamp":"2026-12-30T12:00:00Z","future":"ignored"}`)); !ok {
+		t.Errorf("contract with an unknown field rejected; the collector must tolerate additions")
+	}
+	for name, raw := range map[string]string{
+		"not json":             `nope`,
+		"not an object":        `[1,2]`,
+		"version 2":            `{"version":2,"percent":1,"basis":"line","tool":"t","timestamp":"2026-12-30T12:00:00Z"}`,
+		"version missing":      `{"percent":1,"basis":"line","tool":"t","timestamp":"2026-12-30T12:00:00Z"}`,
+		"percent over 100":     `{"version":1,"percent":150,"basis":"line","tool":"t","timestamp":"2026-12-30T12:00:00Z"}`,
+		"percent negative":     `{"version":1,"percent":-1,"basis":"line","tool":"t","timestamp":"2026-12-30T12:00:00Z"}`,
+		"percent not a number": `{"version":1,"percent":true,"basis":"line","tool":"t","timestamp":"2026-12-30T12:00:00Z"}`,
+		"basis unknown":        `{"version":1,"percent":1,"basis":"mutant","tool":"t","timestamp":"2026-12-30T12:00:00Z"}`,
+		"basis missing":        `{"version":1,"percent":1,"tool":"t","timestamp":"2026-12-30T12:00:00Z"}`,
+		"tool empty":           `{"version":1,"percent":1,"basis":"line","tool":"  ","timestamp":"2026-12-30T12:00:00Z"}`,
+		"tool missing":         `{"version":1,"percent":1,"basis":"line","timestamp":"2026-12-30T12:00:00Z"}`,
+		"timestamp not 3339":   `{"version":1,"percent":1,"basis":"line","tool":"t","timestamp":"30/12/2026"}`,
+		"timestamp missing":    `{"version":1,"percent":1,"basis":"line","tool":"t"}`,
+	} {
+		if doc, ok := perRepoContractDocument([]byte(raw)); ok {
+			t.Errorf("%s: contract accepted (%+v), want treated as absent", name, doc)
+		}
+	}
+}
+
+// TestCollectPerRepoCoverageMeasuresFromContract: a repo that publishes the
+// hive-coverage contract to the conventional branch is measured from it —
+// ahead of codecov, which is never probed for that repo — with the source
+// naming the tool so the dashboard tooltip surfaces it; a repo whose
+// published contract fails validation is treated as absent and falls through
+// to the codecov fallback.
+func TestCollectPerRepoCoverageMeasuresFromContract(t *testing.T) {
+	measured := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+	contract := fmt.Sprintf(`{"version":1,"percent":82.4,"basis":"statement","tool":"go test -cover","timestamp":%q}`, measured)
+	codecovProbes := map[string]int{}
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		// buzzsaw's contract on the conventional branch. The read must name
+		// that ref; a file on any other ref is not the contract.
+		case "/repos/hivecommons/buzzsaw/contents/hive-coverage.json":
+			if r.URL.Query().Get("ref") != perRepoCoverageContractBranch {
+				t.Errorf("contract read with ref %q, want the conventional %q branch", r.URL.Query().Get("ref"), perRepoCoverageContractBranch)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"name":"hive-coverage.json","path":"hive-coverage.json","type":"file","encoding":"base64","content":%q}`,
+				base64.StdEncoding.EncodeToString([]byte(contract)))
+		// crux publishes an invalid contract (percent over 100): treated as
+		// absent, so crux is measured by the codecov fallback.
+		case "/repos/hivecommons/crux/contents/hive-coverage.json":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"name":"hive-coverage.json","path":"hive-coverage.json","type":"file","encoding":"base64","content":%q}`,
+				base64.StdEncoding.EncodeToString([]byte(`{"version":1,"percent":150,"basis":"line","tool":"t","timestamp":"2026-12-30T12:00:00Z"}`)))
+		case "/hivecommons/repos/buzzsaw":
+			codecovProbes["buzzsaw"]++
+			w.WriteHeader(http.StatusNotFound)
+		case "/hivecommons/repos/crux":
+			codecovProbes["crux"]++
+			_, _ = w.Write([]byte(`{"totals": {"coverage": 91.0}, "updatestamp": "2026-12-29T22:53:42Z"}`))
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	mc := &MetricsCollector{
+		ghClient:       ghpkg.NewClientForTest(srv.URL, "hivecommons", []string{"buzzsaw", "crux"}, covBLogger()),
+		codecovBaseURL: srv.URL,
+		metrics:        make(map[string]any),
+		logger:         covBLogger(),
+	}
+	mc.scopeMu.Lock()
+	mc.org = "hivecommons"
+	mc.repo = "hive"
+	mc.repos = []string{"buzzsaw", "crux"}
+	mc.scopeMu.Unlock()
+
+	got := mc.collectPerRepoCoverage(context.Background(), 0, false)
+	if codecovProbes["buzzsaw"] != 0 {
+		t.Errorf("codecov probed buzzsaw %d times; a published contract must be measured without the fallbacks", codecovProbes["buzzsaw"])
+	}
+	buzzsaw, ok := got["buzzsaw"].(map[string]any)
+	if !ok {
+		t.Fatalf("buzzsaw row missing: %v", got["buzzsaw"])
+	}
+	if buzzsaw["coverage"] != 82.4 || buzzsaw["status"] != "ok" {
+		t.Errorf("buzzsaw row = %v, want the contract's 82.4", buzzsaw)
+	}
+	source, _ := buzzsaw["source"].(string)
+	if !strings.Contains(source, perRepoCoverageContractPath) || !strings.Contains(source, "go test -cover") {
+		t.Errorf("buzzsaw source = %q, want the contract path and the tool it names", source)
+	}
+	if stamp, _ := buzzsaw["lastMeasured"].(string); stamp != measured {
+		t.Errorf("buzzsaw lastMeasured = %q, want the contract's timestamp %q", stamp, measured)
+	}
+	if detail, _ := buzzsaw["detail"].(string); !strings.Contains(detail, "statement basis") {
+		t.Errorf("buzzsaw detail = %q, want the contract's basis named", detail)
+	}
+	crux, ok := got["crux"].(map[string]any)
+	if !ok {
+		t.Fatalf("crux row missing: %v", got["crux"])
+	}
+	if crux["coverage"] != 91.0 || crux["source"] != "codecov.io" {
+		t.Errorf("crux row = %v, want the codecov fallback after the invalid contract", crux)
+	}
+	if codecovProbes["crux"] != 1 {
+		t.Errorf("codecov probes for crux = %d, want 1", codecovProbes["crux"])
 	}
 }
