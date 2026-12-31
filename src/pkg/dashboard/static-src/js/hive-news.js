@@ -98,11 +98,28 @@
     function hiveNewsPhoto(story) {
       const p = story.photo, day = (p && p.day) || _hiveNews.day;
       if (!p || !/^[0-9a-f]{32}\.(png|jpg|gif|webp)$/.test(p.file || '') || !/^\d{4}-\d{2}-\d{2}$/.test(day || '')) return '';
-      return '<img class="news-photo" src="/api/news/' + day.split('-').join('/') + '/image/' + p.file + '" alt="' + esc(p.alt) + '" loading="lazy" decoding="async">';
+      let alt = p.alt || '';
+      if (p.generated && !/machine/i.test(alt)) {
+        alt = 'Picture made by a machine' + (p.model ? ' (' + p.model + ')' : '') + (alt ? ': ' + alt : '');
+      }
+      return '<img class="news-photo" src="/api/news/' + day.split('-').join('/') + '/image/' + p.file + '" alt="' + esc(alt) + '" loading="lazy" decoding="async">';
+    }
+    function hiveNewsPhotoCredit(story) {
+      const p = story && story.photo;
+      if (!p || !p.generated) return '';
+      const by = p.model ? ' (' + esc(p.model) + ')' : '';
+      return '<p class="news-pic-credit">Picture made by a machine' + by + '</p>';
     }
     document.addEventListener('error', function(ev) {
       const t = ev.target;
-      if (t && t.classList && t.classList.contains('news-photo')) t.remove();
+      if (t && t.classList && t.classList.contains('news-photo')) {
+        const story = t.closest && t.closest('.news-story');
+        t.remove();
+        if (story) {
+          const credit = story.querySelector('.news-pic-credit');
+          if (credit) credit.remove();
+        }
+      }
     }, true);
 
     function hiveNewsStoryHTML(story, titles, place) {
@@ -112,6 +129,7 @@
       const source = hiveNewsArt('sources', story.id);
       return '<article class="news-story' + (place ? ' news-' + place : '') + '" id="' + hiveNewsStoryDomId(story.id) + '" tabindex="-1">'
         + '<div class="news-pic">' + hiveNewsArt('pictures', story.id) + hiveNewsPhoto(story) + '</div>'
+        + hiveNewsPhotoCredit(story)
         + '<p class="news-kicker"><span>' + esc(titles[story.theme] || 'News') + '</span><span>' + esc(where) + '</span>' + lock + '</p>'
         + '<h4 class="news-headline">' + esc(story.headline) + '</h4>'
         + '<p class="news-text">' + esc(story.summary) + '</p>'
@@ -420,6 +438,12 @@
         + check('news-set-highlights', 'Highlights (dashboard.news.show_highlights)')
         + check('news-set-themes', 'Themes (dashboard.news.show_themes)')
         + check('news-set-projects', 'Projects (dashboard.news.show_projects)')
+        + '</fieldset>'
+        + '<fieldset><legend>Pictures made by an image model</legend>'
+        + check('news-set-image-enabled', 'Make pictures with an image model (dashboard.news.image_model_enabled)')
+        + '<p id="news-set-image-disclosure" class="news-note news-image-disclosure"></p>'
+        + '<label>Image model (dashboard.news.image_model) <input type="text" data-ux-tier="beginner" id="news-set-image-model"></label>'
+        + '<label>Spending limit per edition in USD (dashboard.news.image_model_spend_limit_usd) <input type="number" data-ux-tier="beginner" id="news-set-image-limit" min="0.01" max="100" step="0.01" required></label>'
         + '</fieldset><p class="news-status" role="alert"></p>'
         + '<div class="hive-dialog-buttons"><button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>'
         + '<button type="button" data-ux-tier="beginner" class="hv-btn btn-primary hive-dialog-btn primary">Save</button></div></div>';
@@ -427,7 +451,11 @@
       return overlay;
     }
 
-    const HIVE_NEWS_CHECKS = Object.freeze({ 'news-set-enabled': 'enabled', 'news-set-highlights': 'showHighlights', 'news-set-themes': 'showThemes', 'news-set-projects': 'showProjects' });
+    const HIVE_NEWS_CHECKS = Object.freeze({
+      'news-set-enabled': 'enabled', 'news-set-highlights': 'showHighlights',
+      'news-set-themes': 'showThemes', 'news-set-projects': 'showProjects',
+      'news-set-image-enabled': 'imageModelEnabled',
+    });
 
     async function hiveNewsOpenSettings() {
       if (!hiveNewsIsOwner()) return;
@@ -442,8 +470,23 @@
       Object.keys(HIVE_NEWS_CHECKS).forEach(function(id) { document.getElementById(id).checked = !!cfg[HIVE_NEWS_CHECKS[id]]; });
       document.getElementById('news-set-publish').value = cfg.publishAt;
       document.getElementById('news-set-window').value = cfg.windowH;
+      document.getElementById('news-set-image-model').value = cfg.imageModel || 'gpt-image-1';
+      document.getElementById('news-set-image-limit').value = cfg.imageModelSpendLimitUsd != null ? cfg.imageModelSpendLimitUsd : 0.5;
+      const disc = document.getElementById('news-set-image-disclosure');
+      if (disc) {
+        const modelName = cfg.imageModel || 'gpt-image-1';
+        const via = cfg.imageModelGateway ? ' via gateway ' + cfg.imageModelGateway : '';
+        const costEach = typeof cfg.imageModelCostEach === 'number' ? cfg.imageModelCostEach.toFixed(2) : '0.04';
+        const limit = typeof cfg.imageModelSpendLimitUsd === 'number' ? cfg.imageModelSpendLimitUsd.toFixed(2) : '0.50';
+        disc.textContent = 'Sends only the headline and summary of public-repository stories without a real picture (never private repositories, customer records, or meetings) to ' + modelName + via + '. Estimated cost: ~$' + costEach + ' per picture, up to $' + limit + ' per edition.';
+      }
       hiveWireDialog(overlay, function() {}, null, '.primary', '.cancel', async function(close) {
-        const body = { publishAt: document.getElementById('news-set-publish').value, windowH: Number(document.getElementById('news-set-window').value) };
+        const body = {
+          publishAt: document.getElementById('news-set-publish').value,
+          windowH: Number(document.getElementById('news-set-window').value),
+          imageModel: document.getElementById('news-set-image-model').value,
+          imageModelSpendLimitUsd: Number(document.getElementById('news-set-image-limit').value),
+        };
         Object.keys(HIVE_NEWS_CHECKS).forEach(function(id) { body[HIVE_NEWS_CHECKS[id]] = document.getElementById(id).checked; });
         try {
           await hiveNewsFetch('/api/config/news', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

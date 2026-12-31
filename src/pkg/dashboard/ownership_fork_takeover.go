@@ -5,9 +5,67 @@ import (
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/github/automerge"
 	"github.com/hivecommons/hive/pkg/review/pipeline"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
+
+// forkTakeoverGuard is the guard the adoption engine refuses this fork's
+// takeover for (automerge.ForkTakeoverFacts, the engine's own rule), as far as
+// the row carries its facts; "" when none stands.
+func forkTakeoverGuard(it StageTrackerItem, held bool) automerge.ForkTakeoverGuard {
+	return automerge.ForkTakeoverFacts{
+		WorkflowFiles:     it.WorkflowPath,
+		Sentinel:          it.SentinelAlert,
+		Held:              held,
+		Unauthorized:      it.UnauthorizedStep != "" || stageTrackerHasLabel(it.Labels, stagelabels.UnauthorizedLabel),
+		NoMaintainerEdits: !it.MaintainerCanModify,
+	}.Refusal()
+}
+
+// forkTakeoverOpen reports a fork pull request the engine may take over. An
+// adopted row is not one: an adoption the hive already holds has its own
+// re-home path.
+func forkTakeoverOpen(it StageTrackerItem, held bool) bool {
+	return it.Kind == "pr" && !it.Adopted && it.FromFork && forkTakeoverGuard(it, held) == ""
+}
+
+// stageTrackerTakeoverRefused is the guard a row must name instead of
+// promising a takeover (hivecommons/hive#29176): the security flag on a fork
+// pull request that is back with its author or parked, or any guard on one the
+// engine already refused and parked at 085.
+func stageTrackerTakeoverRefused(it StageTrackerItem) automerge.ForkTakeoverGuard {
+	if it.Kind != "pr" || !it.FromFork || it.Adopted || it.AdoptionQueued || it.takeoverDue {
+		return ""
+	}
+	switch it.Stage {
+	case trackerNumberNeedsDecision, stagelabels.NeedsAuthor.Number(), stagelabels.ReturnedToContributor.Number():
+		if stageTrackerSentinelHeld(it) {
+			return automerge.ForkTakeoverSentinel
+		}
+	}
+	if stageTrackerForkRefusedPark(it) {
+		return forkTakeoverGuard(it, false)
+	}
+	return ""
+}
+
+// stageTrackerTakeoverStep is what a person does about the security flag that
+// keeps the hive off a fork pull request, for the one rule; "" on other rows.
+func stageTrackerTakeoverStep(it StageTrackerItem) string {
+	if stageTrackerTakeoverRefused(it) != automerge.ForkTakeoverSentinel {
+		return ""
+	}
+	return takeoverFlaggedStep
+}
+
+const takeoverFlaggedStep = "look at the security flag and remove its label if the change is safe: until then the hive neither updates this branch nor takes it over"
+
+// stageTrackerForkRefusedPark reports a fork pull request parked at 085
+// because the hive may not finish it on its author's branch.
+func stageTrackerForkRefusedPark(it StageTrackerItem) bool {
+	return it.Stage == trackerNumberNeedsDecision && strings.TrimSpace(it.Reason) == stagelabels.LaneReasonAdoptionStalledPrefix+stagelabels.AdoptBlockedForkRehomeRefused
+}
 
 // forkTakeoverInReachFor builds the ownership hook that tells a needs-human
 // labelled fork PR the hive can now supersede. org qualifies a bare
@@ -49,7 +107,7 @@ func forkTakeoverInReachFor(store *stagelabels.Store, org, sentinelLabel string,
 		// for a row that can never be in reach, and the second re-checks
 		// after that read, because a live sentinel alert it finds on the
 		// head flips the row out of reach.
-		if !forkRehomeSupersedeInReach(row, false) {
+		if !forkTakeoverOpen(row, false) {
 			return false
 		}
 		if server != nil {
@@ -61,7 +119,7 @@ func forkTakeoverInReachFor(store *stagelabels.Store, org, sentinelLabel string,
 				row.SentinelAlert, _, _, _ = server.stageTrackerSentinel(&verifier, repo, pr.Number, head, pr.Labels)
 			}
 		}
-		return forkRehomeSupersedeInReach(row, false)
+		return forkTakeoverOpen(row, false)
 	}
 }
 

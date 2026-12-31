@@ -52,7 +52,7 @@ func (r *unrelatedPRDropLevels) Enabled(context.Context, slog.Level) bool { retu
 func (r *unrelatedPRDropLevels) WithAttrs([]slog.Attr) slog.Handler       { return r }
 func (r *unrelatedPRDropLevels) WithGroup(string) slog.Handler            { return r }
 func (r *unrelatedPRDropLevels) Handle(_ context.Context, rec slog.Record) error {
-	if rec.Message == "[contribute-ws] reported PR NOT counted for the task: it predates the assignment and does not reference the issue" {
+	if rec.Message == "[contribute-ws] reported PR NOT counted for the task: it predates the assignment and does not claim the issue" {
 		r.mu.Lock()
 		r.levels = append(r.levels, rec.Level)
 		r.mu.Unlock()
@@ -116,6 +116,8 @@ func TestUnrelatedReportedPR_KeepsRelatedOrUnknown(t *testing.T) {
 			return p
 		}, task, assigned},
 		{"older PR whose body fixes the issue", func() ghpkg.PRVerification { p := base; p.Body = "Fixes #42"; return p }, task, assigned},
+		{"older PR whose body fixes the issue in prose", func() ghpkg.PRVerification { p := base; p.Body = "Fixes the wiring for #42"; return p }, task, assigned},
+		{"older PR whose body references the issue", func() ghpkg.PRVerification { p := base; p.Body = "Refs #42"; return p }, task, assigned},
 		{"older PR whose title names the issue", func() ghpkg.PRVerification { p := base; p.Title = "fix: thing (#42)"; return p }, task, assigned},
 		{"older PR linking the issue URL", func() ghpkg.PRVerification {
 			p := base
@@ -143,6 +145,76 @@ func TestUnrelatedReportedPR_KeepsRelatedOrUnknown(t *testing.T) {
 				t.Fatalf("PR changed: got %+v, want %+v", got, pr)
 			}
 		})
+	}
+}
+
+// The #29204 case: the contributor's PR for another issue, opened hours before
+// the task, mentioned the dispatched issue in passing as work that remains.
+// The hub credited it as the task's PR, appended `Fixes #N` to it, and the
+// merge closed the issue with its work not done. A passing mention must not
+// count; only a PR that says it is for the issue does.
+func TestUnrelatedReportedPR_OlderPRPassingMentionIsDropped(t *testing.T) {
+	assigned := time.Date(2026, 12, 30, 22, 25, 38, 0, time.UTC)
+	task := &WSTaskAssign{Kind: "issue", Repo: "projectbluefin/testsuite", Number: 1760}
+	pr := ghpkg.PRVerification{
+		Verified:  true,
+		Title:     "test: run both scripts on a real AppArmor guest (#1756)",
+		Body:      "Refs #1756 (partial): remains to run both scripts on a real AppArmor guest, which needs the workflow wiring (#1760) or a manual run.",
+		HeadRef:   "apparmor/run-both-scripts",
+		CreatedAt: assigned.Add(-4 * time.Hour),
+	}
+	if !unrelatedReportedPR(pr, task, assigned) {
+		t.Fatal("an older PR that only mentions the issue in passing must be unrelated")
+	}
+	hub := &ContributeWSHub{logger: covBLogger()}
+	got := hub.dropUnrelatedReportedPR(task, pr, "https://github.com/projectbluefin/testsuite/pull/1783", "hanthor", assigned)
+	if got.Verified {
+		t.Fatal("dropUnrelatedReportedPR must downgrade the PR to unverified: no shipped verdict, no claim, no Fixes edit, no sidebar link")
+	}
+	if got.Reason != reportedPRUnrelatedReason {
+		t.Fatalf("reason = %q, want %q", got.Reason, reportedPRUnrelatedReason)
+	}
+	// The same PR opened during the task still counts with the bare mention:
+	// the relevance guard is the only place a passing mention is refused, and
+	// only for work that predates the assignment (#14763).
+	during := pr
+	during.CreatedAt = assigned.Add(time.Minute)
+	if unrelatedReportedPR(during, task, assigned) {
+		t.Fatal("a PR opened during the task must keep its verification")
+	}
+}
+
+// The claim check behind the #29204 guard: what says "this PR is for the
+// issue" versus what only names the issue while talking about something else.
+func TestPRTextClaimsIssueForTask(t *testing.T) {
+	claims := []ghpkg.PRVerification{
+		{Body: "Fixes #42"},
+		{Body: "Closes o/r#42"},
+		{Body: "Fixes the wiring for #42"},
+		{Body: "Refs #42"},
+		{Body: "Part of #42 and #43"},
+		{Title: "fix: thing (#42)"},
+		{Body: "see https://github.com/o/r/issues/42"},
+		{Body: "see o/r#42 for the shape of the fix"},
+		{HeadRef: "scanner/fix-42"},
+	}
+	for _, pr := range claims {
+		if !prTextClaimsIssueForTask(pr, "o/r", 42) {
+			t.Errorf("%+v must claim o/r#42", pr)
+		}
+	}
+	passing := []ghpkg.PRVerification{
+		{Body: "Refs #41 (partial): remains to run both scripts, which needs the workflow wiring (#42) or a manual run."},
+		{Body: "see #42 for background"},
+		{Body: "unlike #42, this keeps the old path"},
+		{Body: "Fixes #420 and #4", HeadRef: "fix-420"},
+		{Body: "Refs other/repo#42"},
+		{Body: "Fixes other/repo#42"},
+	}
+	for _, pr := range passing {
+		if prTextClaimsIssueForTask(pr, "o/r", 42) {
+			t.Errorf("%+v must not claim o/r#42", pr)
+		}
 	}
 }
 

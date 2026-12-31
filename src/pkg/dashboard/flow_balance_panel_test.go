@@ -31,7 +31,10 @@ func flowPanelServer(t *testing.T) (*Server, *config.GovernorConfig, time.Time) 
 	s, g := drainTestServer(t)
 	now := mergedTestNow
 	s.startedAt = now.Add(-24 * time.Hour)
-	s.flow.once.Do(func() { s.flow.history = newFlowHistory("") })
+	s.flow.once.Do(func() {
+		s.flow.history = newFlowHistory("")
+		s.flow.changes = autobalance.OpenFlowChangeLog("")
+	})
 	s.mergedOnce.Do(func() { s.merged = newMergedLedger("") })
 	return s, g, now
 }
@@ -71,6 +74,11 @@ func TestFlowControlReadsTheBoard(t *testing.T) {
 	// 8 in work against 3, whatever is open: the one producer moves one step in the mode in force.
 	if a := got.Advice; a == nil || a.State != autobalance.FlowSlower || len(a.Changes) != 1 || a.Changes[0].Agent != "strategist" || a.Changes[0].Mode != "busy" || a.Changes[0].From != "1h" || a.Changes[0].To != "2h" {
 		t.Fatalf("advice = %+v", got.Advice)
+	}
+	// The plan carries an id for the panel's Apply button, the same one while
+	// the plan is the same (plan step 2).
+	if got.Advice.ID == "" || got.Advice.ID != s.flowControl(resp, status, nil, now).Advice.ID {
+		t.Errorf("advice id = %q: stamped, and stable across builds", got.Advice.ID)
 	}
 	if g.Modes["busy"].Cadences["strategist"] != "1h" {
 		t.Error("advice changed a cadence")

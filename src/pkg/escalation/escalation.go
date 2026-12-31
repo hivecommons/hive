@@ -359,11 +359,10 @@ type Observation struct {
 	// SharedCIIncident is the open [shared-ci] incident the PR is deferred
 	// to, 0 when none; named in the hold comment.
 	SharedCIIncident int
-	// TransientTriaged reports that every failing check run on this head
-	// carries an agent's `hive-ci-transient` marker for this head and run
-	// (github.PullRequest.TransientCITriaged): the failure was diagnosed as
-	// infrastructure, not this change. The fix loop re-runs the failed jobs
-	// once instead of kicking a fixer (transient_rerun.go).
+	// TransientTriaged reports that every failing check run on this head has
+	// an agent's `hive-ci-transient` marker (PullRequest.TransientCITriaged):
+	// infrastructure, not this change. The hive re-runs the failed jobs once
+	// instead of kicking a fixer (transient_rerun.go).
 	TransientTriaged bool
 	// RequiredGreen reports a settled head that is red only on checks
 	// outside the base branch's required set while every required check
@@ -1172,6 +1171,7 @@ func (s *Store) ObserveRed(obs []Observation) {
 			// PR's): neither red nor green, so the staleness clock keeps
 			// whatever it had. Clearing it here would let a single API error
 			// make a stuck PR look freshly red again on the next pass.
+			s.noteOptionalTransientLocked(key, o)
 			continue
 		}
 		if !o.Red {
