@@ -446,10 +446,22 @@ func flowStageView(s *Server, f autobalance.FlowFilter, items []autobalance.Flow
 			v.Stages[i].In, v.Stages[i].Out = nil, nil
 		}
 	}
+	if v.Age != nil {
+		age := long.figures.Age.Current(now)
+		v.Age.Usual = &age
+	}
 	for i := range v.Stages {
-		if u := long.figures.Stops[i].At(now); u.Value != nil {
-			u.Series = nil
-			v.Stages[i].UsualCount = &u
+		st := &v.Stages[i]
+		if u := long.figures.Stops[i].Current(now); u.Value != nil {
+			st.UsualCount = &u
+		}
+		if st.Age != nil {
+			age := long.figures.StopAges[i].Current(now)
+			st.Age.Usual = &age
+		}
+		if st.StandingCount > 0 {
+			standing := long.figures.Standing[i].Current(now)
+			st.UsualStanding = &standing
 		}
 	}
 	if w := flowRunnerWait(s, now); w != nil && (f.Repo == "" || strings.EqualFold(f.Repo, w.Repo)) {
