@@ -590,6 +590,29 @@ test('Cline routes both relay modes through the bounded canonical adapter withou
   } finally { teardown(relay); }
 });
 
+test('Claude-family headless launches disable native attribution by default', () => {
+  for (const [backend, stripCredit, wantSettings] of [
+    ['claude', '', true],
+    ['litellm', '', true],
+    ['claude', 'off', false],
+    ['litellm', 'false', false],
+    ['copilot', '', false],
+  ]) {
+    const relay = loadRelay({ backend, env: { HIVE_AGENT_STRIP_AI_COAUTHORS: stripCredit } });
+    try {
+      const { args } = relay.buildHeadlessArgv('fix the thing');
+      const settings = args.indexOf('--settings');
+      assert.strictEqual(settings >= 0, wantSettings, backend);
+      if (wantSettings) {
+        assert.deepStrictEqual(JSON.parse(args[settings + 1]), {
+          attribution: { commit: '', pr: '' },
+          includeCoAuthoredBy: false,
+        });
+      }
+    } finally { teardown(relay); }
+  }
+});
+
 test('opencode runs headless whatever CONTRIBUTOR_MODE says: the relay has no pane classifier for it', () => {
   // An opencode contributor in local mode sat at "CLI is not ready yet —
   // withholding ready" in front of an idle opencode prompt: the interactive

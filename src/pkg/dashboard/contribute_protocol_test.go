@@ -1030,6 +1030,7 @@ func TestWS_RelayVersionFloorWarning(t *testing.T) {
 		{Type: "ready"},
 		{Type: "ready", FixOnly: true},
 		{Type: "ready", RelayVersion: "unknown"},
+		{Type: "ready", RelayVersion: "v6.475.0"},
 	} {
 		if err := conn.WriteJSON(ready); err != nil {
 			t.Fatal(err)
@@ -1042,7 +1043,7 @@ func TestWS_RelayVersionFloorWarning(t *testing.T) {
 }
 
 // TestWS_RelayVersionBuiltInFloorWarning asserts that when no floor is configured,
-// the built-in repair floor warns on old relay versions.
+// the built-in repair floor warns and holds work for old relay versions.
 func TestWS_RelayVersionBuiltInFloorWarning(t *testing.T) {
 	s, ts := setupWSTest(t)
 	defer ts.Close()
@@ -1074,6 +1075,31 @@ func TestWS_RelayVersionBuiltInFloorWarning(t *testing.T) {
 	}
 	if !strings.Contains(authOK.RelayVersionFloorWarning, relayAICreditRepairFloor) {
 		t.Errorf("missing built-in floor in warning: %q", authOK.RelayVersionFloorWarning)
+	}
+	if err := conn.WriteJSON(WSMessage{Type: "ready"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readMsg(t, conn); got.Type != "task_unavailable" || got.Reason != "relay_update_required" {
+		t.Fatalf("default floor did not hold work: %+v", got)
+	}
+}
+
+// TestWS_RelayVersionNoFloorWarning covers a relay with no version to compare
+// under the default policy, and the explicit warn-only operator setting.
+func TestWS_RelayVersionNoFloorWarning(t *testing.T) {
+	s, ts := setupWSTest(t)
+	defer ts.Close()
+	s.deps = &Dependencies{Config: &config.Config{}}
+	if notice, hold := s.contributeHub.relayVersionPolicy(""); notice != "" || hold {
+		t.Fatalf("unversioned relay under default policy: notice=%q hold=%v", notice, hold)
+	}
+	s.deps.Config.Hub.ContributeMinRelayVersion = "warn-only"
+	conn := &ContributorConnection{capabilities: &ContributorCapabilities{RelayVersion: "v1.0.0"}}
+	if notice, _ := s.contributeHub.relayVersionPolicy("v1.0.0"); !strings.Contains(notice, relayAICreditRepairFloor) {
+		t.Fatalf("warn-only floor notice = %q", notice)
+	}
+	if got := s.contributeHub.relayWriteVersionGate(conn); got != nil {
+		t.Fatalf("warn-only floor held work: %+v", got)
 	}
 }
 

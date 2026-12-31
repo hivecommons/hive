@@ -309,8 +309,8 @@ func (h *ContributeWSHub) offerClankerReviewTaskInTurn(c *ContributorConnection,
 		return msg
 	}
 	// The connection-level gates of selectTask apply to reviews too.
-	if reason := repoScopeGateReason(c); reason != "" {
-		return h.taskUnavailable(reason)
+	if msg := h.selectionAdmissionGate(c); msg != nil {
+		return msg
 	}
 	if msg := h.modelPendingGate(c); msg != nil {
 		return msg

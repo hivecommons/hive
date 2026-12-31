@@ -519,7 +519,8 @@ type HubConfig struct {
 	ContributeMinReasoningEffort string `yaml:"contribute_min_reasoning_effort,omitempty"`
 	// ContributeMinRelayVersion raises the minimum release for contributor
 	// work that can write a pull request above the built-in repair floor.
-	// Setting it also requires a reported release version for that work.
+	// A release value also requires a reported release for that work.
+	// Set "warn-only" to warn at the built-in floor while admitting work.
 	// Relays below the floor can still connect and receive update guidance.
 	ContributeMinRelayVersion string `yaml:"contribute_min_relay_version,omitempty"`
 	// ContributeRejectUnknownEffort decides how a relay whose effort cannot be

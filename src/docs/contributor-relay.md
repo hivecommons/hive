@@ -2098,14 +2098,18 @@ hub:
 
 ### Relay version floor
 
-Relays report their release version in `auth_response` and `ready`. The hub shows it in the fleet view and contributor listing. A relay that reports a version older than v6.473.0 can connect and receives update guidance, while issue assignments, standby assignments, and PR fixes are held. After upgrading, restart the relay to take work and repair an affected PR it owns through the normal fix queue.
+The hub now holds issue, standby, Clanker review, and PR fix work by default when a relay reports a release older than v6.473.0.
+That release includes the commit hook from v6.470.0 and adds repair for affected PRs.
+The relay can still connect and gets an update message.
+Update your Hive checkout or pull a newer contributor image, then restart the relay using the same launch command.
+Once updated, the relay can repair an affected PR it owns through the normal fix queue.
 
-Set `hub.contribute_min_relay_version` to require a reported release and, if needed, raise the floor. Use a release number such as `v6.473.0` or `6.473.0`. Values with a prerelease suffix or a missing component are ignored, and the built-in floor applies. Set it to the release containing the worker-side fix to require that fix across your fleet. When the setting is empty, development checkouts without release tags can still take work.
-
-```yaml
-hub:
-  contribute_min_relay_version: v6.473.0
-```
+Set `hub.contribute_min_relay_version: warn-only` to keep the warning and allow work.
+A clean release value such as `v6.475.0` or `6.475.0` requires a reported release and raises the floor if it exceeds the built-in minimum.
+Malformed floor values leave the default in place.
+With the default, unversioned builds remain eligible.
+The hub uses the relay's self-reported version at authentication for work eligibility and displays later ready reports in the fleet view.
+The commit hooks and PR check still enforce the attribution rules.
 
 ### Trust tiers and individual controls
 

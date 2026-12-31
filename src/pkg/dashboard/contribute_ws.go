@@ -961,7 +961,7 @@ type WSMessage struct {
 	// records the last-seen time per relay instance for version tracking.
 	RelayVersion string `json:"relay_version,omitempty"`
 	// RelayVersionFloorWarning tells the relay owner how to update when the
-	// relay version holds PR work. The connection is still admitted.
+	// reported relay version falls below the floor. Authentication is unaffected.
 	RelayVersionFloorWarning string `json:"relay_version_floor_warning,omitempty"`
 	// Complexity carries the v5 task complexity tier used by contributor-local
 	// quota preflight. Additive: older relays ignore it, and unknown is the safe
@@ -4900,7 +4900,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 	announcement := (*config.ContributeAnnouncement)(nil)
 	needsDecisionLabel := (config.HubConfig{}).ContributeNeedsDecisionLabelOrDefault()
 	var managedRepos []string
-	relayVersionFloorWarning := h.relayWriteVersionNotice(declared.RelayVersion)
+	relayVersionFloorWarning, _ := h.relayVersionPolicy(declared.RelayVersion)
 	if h.server != nil {
 		announcement = h.server.activeContributeAnnouncement()
 		if h.server.deps != nil && h.server.deps.Config != nil {
@@ -5622,8 +5622,7 @@ func (s *wsSession) handleReady(msg WSMessage) (stop bool) {
 	// #12805: the scope version this ready was sent under; selection only
 	// proceeds when it matches the acknowledged scope (0 = not stated).
 	s.contributor.readyScopeVersion = msg.ScopeVersion
-	// Record the relay version and last-seen time from the ready message.
-	// This lets the hub track which release each relay instance is running.
+	// Record the ready version for fleet display. Admission uses the auth declaration.
 	if msg.RelayVersion != "" {
 		s.contributor.relayVersion = msg.RelayVersion
 		s.contributor.relayVersionLastSeen = time.Now()

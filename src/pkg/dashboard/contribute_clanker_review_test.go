@@ -198,6 +198,14 @@ func TestClankerReviewerGetsReviewQueueOffer(t *testing.T) {
 	hub, s := clankerReviewTestHub(t)
 	setClankerReviewQueue(hub, reviewEntry(clankerReviewTestRepo, 11, "aaa111"), reviewEntry(clankerReviewTestRepo, 12, "bbb222"))
 	conn := clankerReviewerConn(hub, "c1", "reviewer", true, capClankerReviewV1)
+	conn.capabilities.RelayVersion = "v6.469.0"
+	if got := hub.selectTaskOrEval(conn); got == nil || got.Reason != "relay_update_required" {
+		t.Fatalf("outdated relay received a review lane response without update guidance: %+v", got)
+	}
+	if claim, ok := s.clankerLaneClaims().liveClaim(clankerReviewRole, clankerReviewTestRepo, 11); ok {
+		t.Fatalf("outdated relay claimed review work: %+v", claim)
+	}
+	conn.capabilities.RelayVersion = relayAICreditRepairFloor
 	msg := hub.selectTaskOrEval(conn)
 	if msg == nil || msg.Type != clankerReviewAssignType {
 		t.Fatalf("want %s, got %+v", clankerReviewAssignType, msg)
