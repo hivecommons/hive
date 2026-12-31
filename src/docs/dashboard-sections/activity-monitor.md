@@ -2038,7 +2038,7 @@ A head that is still being checked says so on its **Needs human** pill instead, 
 
 **Priority item (the priority chip).**
 A row the hive hands out before others (its `priority_reasons` payload field is not empty, see `hub.priority_items`) wears a small **priority** badge (`.ham-badge-priority`) beside the other header chips, and on the phone card's state line.
-Its hover and accessible name list the reasons in plain words: *starred by a user whose stars count*, *filed by an end-user customer*, *carries a high-priority label*.
+Its hover and accessible name list the reasons in plain words: *starred by a user whose stars count*, *filed by an end-user customer*, *carries a high-priority label*, *a blocked item waits for it*.
 An end-user issue whose only reason is `end_user` keeps its **end user** badge and gets no second one.
 The badge describes the offer order only: a held or withheld row keeps its own chip and its hold.
 

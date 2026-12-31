@@ -193,6 +193,9 @@ func (s *Server) trackerPRLabels(items []StageTrackerItem) map[string][]string {
 // they find it. It is worked out again on every build from the issues' own
 // reasons (ownPriorityClassifier), never from the stored index, so a pull
 // request loses the mark when its issue does.
+//
+// An item a blocked row waits for is a priority item too, and so is the pull
+// request that closes it (stageTrackerWaitedFor).
 func (s *Server) stageTrackerApplyPriority(items []StageTrackerItem) {
 	classifier := s.ownPriorityClassifier()
 	if !classifier.Active() {
@@ -203,8 +206,14 @@ func (s *Server) stageTrackerApplyPriority(items []StageTrackerItem) {
 	}
 	issueReasons := map[string][]string{}
 	issueOpened := map[string]time.Time{}
+	inherited, opened := map[string][]string{}, map[string]time.Time{}
+	waitedFor := stageTrackerWaitedFor(items)
 	for i := range items {
 		items[i].PriorityReasons = classifier.Reasons(items[i].Number, items[i].Labels, items[i].EndUserIssue, items[i].Repo)
+		if key := ghpkg.PriorityItemKey(items[i].Repo, items[i].Number); waitedFor[key] {
+			inherited[key] = []string{ghpkg.PriorityReasonUnblocks}
+			items[i].PriorityReasons = ghpkg.MergePriorityReasons(items[i].PriorityReasons, inherited[key])
+		}
 		if items[i].Kind == "issue" && items[i].CreatedAt != nil && !items[i].CreatedAt.IsZero() {
 			issueOpened[ghpkg.PriorityItemKey(items[i].Repo, items[i].Number)] = *items[i].CreatedAt
 		}
@@ -212,7 +221,6 @@ func (s *Server) stageTrackerApplyPriority(items []StageTrackerItem) {
 			issueReasons[ghpkg.PriorityItemKey(items[i].Repo, items[i].Number)] = items[i].PriorityReasons
 		}
 	}
-	inherited, opened := map[string][]string{}, map[string]time.Time{}
 	for i := range items {
 		if items[i].Kind != "pr" {
 			continue
@@ -232,9 +240,28 @@ func (s *Server) stageTrackerApplyPriority(items []StageTrackerItem) {
 			continue
 		}
 		items[i].PriorityReasons = ghpkg.MergePriorityReasons(items[i].PriorityReasons, taken)
-		inherited[ghpkg.PriorityItemKey(items[i].Repo, items[i].Number)] = taken
+		key := ghpkg.PriorityItemKey(items[i].Repo, items[i].Number)
+		inherited[key] = ghpkg.MergePriorityReasons(inherited[key], taken)
 	}
 	s.stars().setInherited(inherited, opened)
+}
+
+// stageTrackerWaitedFor lists, by ghpkg.PriorityItemKey, every open item that a
+// blocked row waits for. A block used to be looked at only for whether its
+// blocker had closed, and nothing made the blocker move (hivecommons/hive#29179).
+// A chain needs no walk: a blocker that is blocked itself is a blocked row, and
+// marks its own blocker. A row on hold marks nothing: a person stopped it.
+func stageTrackerWaitedFor(items []StageTrackerItem) map[string]bool {
+	out := map[string]bool{}
+	for _, it := range items {
+		if it.OnHold || !stageTrackerIssueBlocked(it) {
+			continue
+		}
+		for _, ref := range stageTrackerBlockedRefs(it) {
+			out[ghpkg.PriorityItemKey(ref.In(it.Repo).Repo, ref.Number)] = true
+		}
+	}
+	return out
 }
 
 // starRoleMaxAge bounds how long a role noted from a request stands in for a

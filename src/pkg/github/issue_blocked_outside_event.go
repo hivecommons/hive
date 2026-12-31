@@ -18,13 +18,19 @@ package github
 // maintainer inbox too. The optional recheck date works like a
 // recheck-after deadline: the blocked sweep lifts `blocked` once it passes
 // so the next enumeration re-triages the issue (the event may have come to
-// pass by then); until then, and when no date is given, only a human lifts
-// the label.
+// pass by then); until then only a human lifts the label.
+//
+// Such a wait is looked at again at least every hub.blocked_recheck, whatever
+// date the marker gives, and also when it gives none: a wait with no date, or
+// one weeks away, was a block nobody worked on (hivecommons/hive#29179).
 
 import (
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
+
+	gh "github.com/google/go-github/v72/github"
 )
 
 // BlockedKindOutsideEvent is the kind of a blocked-on marker whose blocker
@@ -129,4 +135,56 @@ func blockedOutsideDated(reason string, recheck time.Time) string {
 		return reason
 	}
 	return reason + " (the hive checks again on " + recheck.UTC().Format(time.DateOnly) + ")"
+}
+
+// blockedRecheckAsk is what the note of a passed deadline asks of the next
+// worker, so that a recheck gathers evidence and does not only restart the wait.
+const blockedRecheckAsk = "Whoever takes this next: check now whether what it waited for has happened, or gather the evidence it asks for. Do every part that does not need it. Block it again only with what you checked and what is still missing."
+
+// blockedOutsideRecheckEvery is the longest an outside-event block marked in a
+// comment stands before a worker looks at it again; nil or 0 leaves the marker's
+// own date alone.
+var blockedOutsideRecheckEvery atomic.Pointer[func() time.Duration]
+
+// SetBlockedOutsideRecheck installs the live hub.blocked_recheck setting.
+func SetBlockedOutsideRecheck(every func() time.Duration) {
+	blockedOutsideRecheckEvery.Store(&every)
+}
+
+// blockedDeadlinePassedRE reads the deadline an earlier blockedDeadlineNote names.
+var blockedDeadlinePassedRE = regexp.MustCompile(`Unblocked: deadline (\S+) passed`)
+
+// outsideEventWait reads comments[i]'s outside-event marker, with the time the
+// sweep looks at the wait again as its recheck date.
+func (c *Client) outsideEventWait(comments []*gh.IssueComment, i int) (reason string, recheck time.Time, ok bool) {
+	reason, recheck, ok = ParseBlockedOutsideEventMarker(comments[i].GetBody())
+	every := blockedOutsideRecheckEvery.Load()
+	if !ok || every == nil || *every == nil {
+		return reason, recheck, ok
+	}
+	return reason, c.nextOutsideRecheck(comments, comments[i].GetCreatedAt().Time, recheck, (*every)()), true
+}
+
+// nextOutsideRecheck is asked, but at most every after the wait was reported or
+// last looked at. A recheck that already happened counts from then: a relay keeps
+// a marker that is there and writes no new one, so the same marker can hold the
+// next wait too.
+func (c *Client) nextOutsideRecheck(comments []*gh.IssueComment, reported, asked time.Time, every time.Duration) time.Time {
+	if every <= 0 || reported.IsZero() {
+		return asked
+	}
+	since, looked := reported, false
+	for _, cm := range comments {
+		for _, m := range blockedDeadlinePassedRE.FindAllStringSubmatch(cm.GetBody(), -1) {
+			at, err := time.Parse(time.RFC3339, m[1])
+			if err != nil || at.Before(since) || at.After(blockedSweepNow()) || !c.markerAuthorTrusted(cm.GetUser()) {
+				continue
+			}
+			since, looked = at, true
+		}
+	}
+	if limit := since.Add(every); looked || asked.IsZero() || asked.After(limit) {
+		return limit
+	}
+	return asked
 }

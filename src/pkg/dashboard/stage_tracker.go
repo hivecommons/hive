@@ -505,8 +505,8 @@ type StageTrackerItem struct {
 	// PriorityReasons says why the hive hands this item out before others
 	// (hub.priority_items, hivecommons/hive#26224): "starred" (a user whose
 	// role counts starred it - not necessarily the viewer), "end_user" (an
-	// end-user customer's issue) and/or "high_priority" (a label that counts
-	// as high priority). Absent on an ordinary item. It describes the offer
+	// end-user customer's issue) "high_priority" (a label that counts as
+	// high priority) and/or "unblocks" (a blocked item waits for it). Absent on an ordinary item. It describes the offer
 	// order only: a held, withheld or gated row keeps its hold.
 	PriorityReasons []string `json:"priority_reasons,omitempty"`
 	// FromFork / MaintainerCanModify are the PR's head facts: a fork head is

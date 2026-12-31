@@ -110,6 +110,19 @@ func (h HubConfig) EffectivePRWaitRecheck() time.Duration {
 	return parseDurationOr(h.PRWaitRecheck, DefaultPRWaitRecheck)
 }
 
+// DefaultBlockedRecheck is hub.blocked_recheck.
+const DefaultBlockedRecheck = 72 * time.Hour
+
+// EffectiveBlockedRecheck resolves hub.blocked_recheck: the longest an issue
+// that waits for an outside event stays blocked before a worker looks at it
+// again. 0 when it is "off": then only the marker's own date counts.
+func (h HubConfig) EffectiveBlockedRecheck() time.Duration {
+	if strings.EqualFold(strings.TrimSpace(h.BlockedRecheck), PRWaitOff) {
+		return 0
+	}
+	return parseDurationOr(h.BlockedRecheck, DefaultBlockedRecheck)
+}
+
 const (
 	// DefaultPRTakeoverLimit is hub.pr_takeover_limit.
 	DefaultPRTakeoverLimit = 1

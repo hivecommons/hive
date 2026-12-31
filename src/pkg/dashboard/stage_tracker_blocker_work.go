@@ -54,6 +54,9 @@ func stageTrackerSetBlockerWork(items []StageTrackerItem, now time.Time) {
 // stageTrackerBlockerWork says who works on the blocker, or since when nobody
 // has: "" when the board has no reading of it.
 func stageTrackerBlockerWork(ref string, blocker StageTrackerItem, now time.Time) string {
+	if blocker.OnHold {
+		return ref + " is on hold, and stays there until a person releases it."
+	}
 	w := blocker.Work
 	if w == nil {
 		return ""

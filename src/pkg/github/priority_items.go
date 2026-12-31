@@ -34,6 +34,9 @@ const (
 	// PriorityReasonHighPriority: the item carries a label that counts as high
 	// priority.
 	PriorityReasonHighPriority = "high_priority"
+	// PriorityReasonUnblocks: another open item is blocked and waits for this
+	// one, so working on it is what ends that block (hivecommons/hive#29179).
+	PriorityReasonUnblocks = "unblocks"
 	// PriorityReasonOfferPastLimit: the rework row has been on offer past its
 	// offer limit with no worker taking it, so the lane hands it out first —
 	// the next worker that frees up takes it (hivecommons/hive#27710).
@@ -64,8 +67,9 @@ type PriorityItemClassifier struct {
 	policy  PriorityItemPolicy
 	starred map[string]struct{}
 	labels  map[string]struct{}
-	// inherited holds, per pull request (PriorityItemKey), the reasons the
-	// pull request takes from the open issues it closes. Set by WithInherited.
+	// inherited holds, per item (PriorityItemKey), the reasons it takes from
+	// other items: a pull request from the open issues it closes, and any item
+	// from the blocked ones that wait for it. Set by WithInherited.
 	inherited map[string][]string
 	// opened holds, per pull request (PriorityItemKey), when the oldest open
 	// issue it closes was opened. Set by WithIssueOpened.
@@ -114,9 +118,10 @@ func (c *PriorityItemClassifier) OrdinaryAfter() int {
 	return c.policy.OrdinaryAfter
 }
 
-// WithInherited returns a copy of c that also gives a pull request the reasons
-// inherited lists for it, keyed by PriorityItemKey: the reasons of the open
-// issues the pull request closes (hivecommons/hive#26447). The caller
+// WithInherited returns a copy of c that also gives an item the reasons
+// inherited lists for it, keyed by PriorityItemKey: those of the open issues a
+// pull request closes (hivecommons/hive#26447), and PriorityReasonUnblocks for
+// an item a blocked one waits for. The caller
 // works the index out; this package makes no call to find it. A nil or
 // inactive classifier is returned as it is. The index is read, never changed.
 func (c *PriorityItemClassifier) WithInherited(inherited map[string][]string) *PriorityItemClassifier {
@@ -156,11 +161,11 @@ func (c *PriorityItemClassifier) IssueOpened(number int, repo ...string) time.Ti
 }
 
 // MergePriorityReasons returns every reason found in a or b, once each, in the
-// wire order (starred, end_user, high_priority). It returns nil when neither
-// holds a reason.
+// wire order (starred, end_user, high_priority, unblocks). It returns nil when
+// neither holds a reason.
 func MergePriorityReasons(a, b []string) []string {
 	var out []string
-	for _, reason := range []string{PriorityReasonStarred, PriorityReasonEndUser, PriorityReasonHighPriority} {
+	for _, reason := range []string{PriorityReasonStarred, PriorityReasonEndUser, PriorityReasonHighPriority, PriorityReasonUnblocks} {
 		if slices.Contains(a, reason) || slices.Contains(b, reason) {
 			out = append(out, reason)
 		}

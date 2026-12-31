@@ -927,6 +927,7 @@ the rest. The hive has one definition of such a **priority item**
 | `starred` | A dashboard user whose role counts starred the row in the Activity Monitor. Stars are kept per user, so by default only the stars of users holding the `owner` role on this hive count; a `merger`, `read-write` or `read` user's star stays a personal pin unless `star_roles` lists that role. The role is resolved the way the dashboard authorizes that user's own requests: the hive's access list (`dashboard.authorized_users`) when it names the user, read live, so a removed or demoted user's stars stop counting at once (a hub-hosted hive's list is the hub's own, owner first, delivered on every heartbeat); otherwise, on a hive whose access list is not the gate (hub-proxied or open), the role the request path last established for that user, which on a hub-hosted hive is the hub's verified role header, noted each time the user's board reads or sets stars and trusted for as long as a dashboard session lasts (30 days); on a standalone hive that enforces its access list, a user the list does not name counts for nothing. |
 | `end_user` | The issue was opened by a person the Customers store tags `end-user`. An issue carries it, and so does a pull request that closes such an issue (see the paragraph below the table). |
 | `high_priority` | The item carries a label that counts as high priority: `priority/high`, plus every label `governor.labels.priority` maps to `urgent` or `high` (`priority/critical-urgent` and `priority/important-soon` with the default mapping). |
+| `unblocks` | An open item is blocked and waits for this one ([#29179](https://github.com/hivecommons/hive/issues/29179)), whatever repository of the hive it is in. A blocked item that is on hold marks nothing. |
 
 A pull request also takes the reasons of the open issues it closes
 ([#26447](https://github.com/hivecommons/hive/issues/26447)). A
@@ -937,7 +938,7 @@ keeps its name, so a pull request that closes an end-user's issue carries
 `end_user`. The hive works this out on every stage-tracker build, so a mark an
 issue gains or loses reaches its pull request with the next build. There is no
 separate switch: it follows `hub.priority_items` and the switch of each
-signal.
+signal. `unblocks` has no switch of its own either.
 
 One more reason, `offer_past_limit` (`PriorityReasonOfferPastLimit` in the same
 file), is internal to the lanes and does not follow `hub.priority_items`: an
