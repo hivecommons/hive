@@ -94,20 +94,26 @@ test('the component labels are distinct from the reviewer split\'s, so a shared 
     'the reviewer split\'s bare component: task must not appear');
 });
 
-test('the relay ConfigMap retires the workspace checkouts once they hold nothing unpushed', { skip: !haveBash && 'needs bash' }, () => {
-  // The relay pod is long-lived and its workspace keeps one checkout per
-  // repository it ever worked, so without the setting the node's disk fills
-  // (hivecommons/hive#29083 step 3). The retirement itself is the relay's,
-  // off by default for a human's workspace; the generated manifest opts in.
+test('the task pod ConfigMap retires the workspace checkouts once they hold nothing unpushed', { skip: !haveBash && 'needs bash' }, () => {
+  // The task pods are a long-lived Deployment whose workspace keeps one
+  // checkout per repository it ever served, so without the setting the
+  // node's disk fills (hivecommons/hive#29083 step 3). In this deployment
+  // the task pods own EVERY checkout — the relay container runs
+  // remote-task mode, spawns no CLI and never clones — so the retirement
+  // runs in the task pods (bin/clanker-relay-task.js), and the setting
+  // belongs on their ConfigMap. It must not sit on the relay's: the relay
+  // container's sweep would be inert there, and the relay's own retirement
+  // stays opt-in for the deployments that run tasks locally.
   const res = generate();
   assert.strictEqual(res.status, 0, `the generator failed: ${res.stderr}`);
   const relayConfigAt = res.stdout.indexOf('name: clanker-relay-config');
   assert.ok(relayConfigAt >= 0, 'no relay ConfigMap in the generated manifests');
   const relayConfig = res.stdout.slice(relayConfigAt, res.stdout.indexOf('---', relayConfigAt));
-  assert.ok(/HIVE_RELAY_RETIRE_CHECKOUTS: "1"/.test(relayConfig),
-    'the relay ConfigMap must set HIVE_RELAY_RETIRE_CHECKOUTS=1');
+  assert.ok(!relayConfig.includes('HIVE_RELAY_RETIRE_CHECKOUTS'),
+    'the relay ConfigMap must not set HIVE_RELAY_RETIRE_CHECKOUTS: its container runs remote-task mode and holds no checkout');
   const taskConfigAt = res.stdout.indexOf('name: clanker-relay-task-config');
   assert.ok(taskConfigAt > relayConfigAt, 'no task ConfigMap after the relay ConfigMap');
-  assert.ok(!res.stdout.slice(taskConfigAt).includes('HIVE_RELAY_RETIRE_CHECKOUTS'),
-    'the task pod\'s workspace dies with the pod; it must not retire anything');
+  const taskConfig = res.stdout.slice(taskConfigAt, res.stdout.indexOf('---', taskConfigAt));
+  assert.ok(/HIVE_RELAY_RETIRE_CHECKOUTS: "1"/.test(taskConfig),
+    'the task pod ConfigMap must set HIVE_RELAY_RETIRE_CHECKOUTS=1');
 });
