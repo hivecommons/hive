@@ -262,9 +262,11 @@ func (h *ContributeWSHub) pickStandbyCandidate(cfg *config.Config, lane, repo st
 		if !ok {
 			continue
 		}
-		// A relay the hub is holding (provider quota exhausted, or its
-		// fork of this repository not pushable) would fail the item the
-		// same way ordinary work fails, so it is not a candidate either.
+		// A relay the hub is holding (provider quota exhausted, its
+		// fork of this repository not pushable, or that fork archived,
+		// #28935) would fail the item the same way ordinary work fails,
+		// so it is not a candidate either; the scan falls through to
+		// the next one.
 		if reason := h.contributorHoldReason(conn, repo, now); reason != "" {
 			h.logger.Info("[contribute-ws] standby candidate did not qualify", "lane", lane, "username", conn.profile.GitHubUsername, "reason", reason)
 			continue

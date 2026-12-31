@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/forge"
+	standbypkg "github.com/hivecommons/hive/pkg/standby"
 )
 
 // stubForkReader answers forge.RepoReader from a map of repo -> Repo; a repo
@@ -109,5 +110,43 @@ func TestContributorForkArchived_OnlyAffirmativeAnswerWithholds(t *testing.T) {
 	hub.contributorForkArchived(ctx, "myorg/repo", "nofork")
 	if got := reader.reads - before; got != 1 {
 		t.Errorf("a cached answer is reused and a failed read is not: want 1 new read, got %d", got)
+	}
+}
+
+// hivecommons/hive#28935, the standby half: pickStandbyCandidate's pre-filter
+// must skip a contributor whose fork of the repository is archived (the cache
+// the dispatch-time read fills) and fall through to the next candidate, the
+// way the selection scan rolls back and rescans. Before the skip, the
+// archived-fork relay was picked, leased and minted a token, and the refusal
+// aborted the whole dispatch — on a governor-paused lane with auto-dispatch
+// that lost the head item's dispatch every status tick.
+func TestForkArchived_StandbyFallsThroughToNextCandidate(t *testing.T) {
+	hub, _ := covK2Hub(t)
+	cfg := standbyTestConfig()
+	cfg.Hub.StandbyContributors = []string{"walled", "other"}
+	addStandbyConnection(hub, "walled", true)
+	addStandbyConnection(hub, "other", true)
+	// walled's fork of myorg/repo is archived; the read populates the cache
+	// the pre-filter consults.
+	hub.forkRepoReaderHook = &stubForkReader{repos: map[string]forge.Repo{
+		"walled/repo": {FullName: "walled/repo", Archived: true, Parent: "myorg/repo"},
+	}}
+	if _, archived := hub.contributorForkArchived(context.Background(), "myorg/repo", "walled"); !archived {
+		t.Fatal("the fixture must cache walled's fork as archived")
+	}
+
+	if reason := hub.contributorHoldReason(hub.connections["walled"], "myorg/repo", time.Now()); reason != notOfferedForkArchived {
+		t.Fatalf("hold reason for the archived-fork relay = %q, want %q", reason, notOfferedForkArchived)
+	}
+	if reason := hub.contributorHoldReason(hub.connections["other"], "myorg/repo", time.Now()); reason != "" {
+		t.Fatalf("hold reason for the writable relay = %q, want none", reason)
+	}
+
+	cand, err := hub.pickStandbyCandidate(cfg, "quality", "myorg/repo", standbypkg.ItemMatch{})
+	if err != nil {
+		t.Fatalf("pickStandbyCandidate: %v", err)
+	}
+	if got := cand.conn.profile.GitHubUsername; got != "other" {
+		t.Fatalf("standby candidate = %q, want other: the archived-fork relay must be skipped before the lease", got)
 	}
 }
