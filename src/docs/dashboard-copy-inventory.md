@@ -1464,7 +1464,8 @@ Details also has four target boxes, form notes and two validation messages.
 The one button beside the sentence, while the base branch fails its checks and no fix is under way (hivecommons/hive#28743):
 
 - *Start a fix* — files or reuses the shared tracking issue and kicks the agent it is routed to; the owner's click is the only one the endpoint accepts
-- *Starting a fix…* / *Tracking issue filed: #77. ci-maintainer was kicked.* (the endpoint's answer line beside the button)
+- *Starting a fix…*
+- *Tracking issue filed: #77. ci-maintainer was kicked.* (the endpoint's answer line beside the button)
 
 Loading and failure messages:
 
