@@ -231,7 +231,7 @@ func hiveNewsPickedWindow(q url.Values, now time.Time, loc *time.Location) (star
 
 // hiveNewsOnDemandHandler builds an edition for a window the reader picked.
 // Nothing is stored.
-func hiveNewsOnDemandHandler(s *Server) http.HandlerFunc {
+func hiveNewsOnDemandHandler(s *Server, store *hivenews.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		set := hiveNewsSettings(s)
 		if !set.Enabled {
@@ -260,6 +260,9 @@ func hiveNewsOnDemandHandler(s *Server) http.HandlerFunc {
 		}
 		// The reader picks a window, but the page is the same one, so the
 		// edition carries its pictures like a published one (#28912).
+		if store != nil {
+			store.Borrow(&e)
+		}
 		resp := hiveNewsOnDemandResponse{Edition: *e.Illustrated(), RecordShort: true}
 		// Since lists newest first, so the last entry is the oldest merge.
 		if record := s.mergedLedger().Since(time.Time{}, now); len(record) > 0 {
@@ -278,6 +281,12 @@ type hiveNewsSearchResponse struct {
 	// Results are the matching stories, newest edition first; each carries
 	// its edition date and story id so it opens the story in its edition.
 	Results []hivenews.SearchResult `json:"results"`
+	// Project and Theme echo the narrowing that was asked for (#28978).
+	Project string `json:"project,omitempty"`
+	Theme   string `json:"theme,omitempty"`
+	// Choices are the projects and themes that occur in the archived
+	// editions: the only values the reader is offered to narrow by.
+	Choices hivenews.SearchChoices `json:"choices"`
 }
 
 func hiveNewsSettings(s *Server) hivenews.Settings {
@@ -298,7 +307,7 @@ func registerHiveNewsRoutes(s *Server) {
 	settings := hiveNewsSettingsHandler(s)
 	s.mux.HandleFunc("GET "+hiveNewsConfigPath, settings)
 	s.mux.HandleFunc("PUT "+hiveNewsConfigPath, settings)
-	s.mux.HandleFunc("GET /api/news/on-demand", hiveNewsOnDemandHandler(s))
+	s.mux.HandleFunc("GET /api/news/on-demand", hiveNewsOnDemandHandler(s, store))
 	s.mux.HandleFunc("GET /api/news", func(w http.ResponseWriter, _ *http.Request) {
 		set := hiveNewsSettings(s)
 		var cfg *config.Config
@@ -350,7 +359,11 @@ func registerHiveNewsRoutes(s *Server) {
 			return
 		}
 		query := strings.TrimSpace(r.URL.Query().Get("q"))
-		results := hivenews.SearchStore(store, query)
+		filter := hivenews.SearchFilter{
+			Project: strings.TrimSpace(r.URL.Query().Get("project")),
+			Theme:   strings.TrimSpace(r.URL.Query().Get("theme")),
+		}
+		results := hivenews.SearchStore(store, query, filter)
 		if results == nil {
 			results = []hivenews.SearchResult{}
 		}
@@ -358,7 +371,7 @@ func registerHiveNewsRoutes(s *Server) {
 			results = results[:hiveNewsSearchLimit]
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		jsonResponse(w, hiveNewsSearchResponse{Query: query, Results: results})
+		jsonResponse(w, hiveNewsSearchResponse{Query: query, Results: results, Project: filter.Project, Theme: filter.Theme, Choices: hivenews.StoreChoices(store)})
 	})
 	s.mux.HandleFunc("GET /api/news/feed", func(w http.ResponseWriter, r *http.Request) {
 		set := hiveNewsSettings(s)
@@ -381,6 +394,32 @@ func registerHiveNewsRoutes(s *Server) {
 			w.Header().Set("Cache-Control", "no-store")
 			jsonResponse(w, page)
 		}
+	})
+	// A copy is served only for an edition that lists it, to the same readers
+	// as the edition. The original file is never linked.
+	s.mux.HandleFunc("GET /api/news/{year}/{month}/{day}/image/{file}", func(w http.ResponseWriter, r *http.Request) {
+		file := r.PathValue("file")
+		if !hiveNewsSettings(s).Enabled || !hivenews.ImageFileName.MatchString(file) {
+			jsonError(w, "there is no such picture", http.StatusNotFound)
+			return
+		}
+		date := r.PathValue("year") + "-" + r.PathValue("month") + "-" + r.PathValue("day")
+		e, err := store.Get(date)
+		if err != nil || !slices.ContainsFunc(e.Stories, func(st hivenews.Story) bool { return st.Photo != nil && st.Photo.File == file }) {
+			jsonError(w, "there is no such picture", http.StatusNotFound)
+			return
+		}
+		data, err := store.Image(date, file)
+		if err != nil {
+			jsonError(w, "there is no such picture", http.StatusNotFound)
+			return
+		}
+		h := w.Header()
+		h.Set("Content-Type", hivenews.MIME(file))
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+		h.Set("Cache-Control", "private, max-age=31536000, immutable")
+		_, _ = w.Write(data)
 	})
 }
 
@@ -442,6 +481,38 @@ func hiveNewsPublisher(s *Server) *hivenews.Publisher {
 		},
 		Now:    time.Now,
 		Logger: s.logger,
+		Images: hiveNewsImageSource(s),
+		Limits: func() hivenews.ImageLimits {
+			var cfg *config.Config
+			if s != nil && s.deps != nil {
+				cfg = s.deps.Config
+			}
+			hiveNewsSettingsMu.RLock()
+			defer hiveNewsSettingsMu.RUnlock()
+			per, one, total := cfg.NewsImageLimits()
+			return hivenews.ImageLimits{PerEdition: per, MaxBytes: one, TotalBytes: total}
+		},
+	}
+}
+
+// hiveNewsImageSource reads pictures through the forge layer and fetches only
+// from the hosts the forge serves attachments from. A hive whose forge has no
+// picture reader keeps the drawn pictures.
+func hiveNewsImageSource(s *Server) hivenews.ImageSource {
+	if s == nil || s.deps == nil || s.deps.GHClient == nil {
+		return hivenews.ImageSource{}
+	}
+	reader := forge.NewGitHubItemImageReader(s.deps.GHClient)
+	return hivenews.ImageSource{
+		List: func(ctx context.Context, repo string, number int) ([]hivenews.ImageRef, error) {
+			refs, err := reader.ItemImages(ctx, repo, number)
+			out := make([]hivenews.ImageRef, 0, len(refs))
+			for _, r := range refs {
+				out = append(out, hivenews.ImageRef{URL: r.URL, Alt: r.Alt})
+			}
+			return out, err
+		},
+		Get: hivenews.HTTPGet(forge.GitHubImageFetchHost),
 	}
 }
 

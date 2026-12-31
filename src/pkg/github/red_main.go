@@ -62,6 +62,13 @@ type redMainState struct {
 	// paths caches the annotated files of a failing run by run ID; a run's
 	// annotations never change once it has concluded.
 	paths map[int64][]string
+	// suspects caches the pull request that merged one commit to a branch,
+	// by "owner/repo@sha" — the likely cause of a red base branch
+	// (hivecommons/hive#28743). A merge never changes which pull request
+	// carried a commit, so the answer is final; a nil entry marks a commit
+	// with no merged pull request. A lookup that failed writes no entry, so
+	// the next sweep asks again until one succeeds.
+	suspects map[string]*redMainSuspect
 	// settled caches the settled check results of base commits whose runs
 	// have all completed, by "owner/repo@sha", for the base-red and red-main
 	// lookback (base_settled.go).
@@ -127,6 +134,25 @@ func (c *Client) RedMainFact(repo string, now time.Time) *redmain.Fact {
 	}
 	key := c.redMainRepoKey(repo)
 	fact := c.redMainTracker().Active(key, c.redMainThreshold(key), now)
+	if fact == nil {
+		return nil
+	}
+	c.redMainMu.Lock()
+	fact.FixPRs = append([]redmain.FixPR(nil), c.redMain.fixes[strings.ToLower(key)]...)
+	c.redMainMu.Unlock()
+	return fact
+}
+
+// RedMainCause returns repo's red-main fact as the last sweep observed it,
+// with no breaker threshold: the Flow panel names the likely cause of a base
+// that has just turned red, while the breaker that pauses pull requests
+// waits its own threshold (hivecommons/hive#28743).
+func (c *Client) RedMainCause(repo string) *redmain.Fact {
+	if c == nil {
+		return nil
+	}
+	key := c.redMainRepoKey(repo)
+	fact := c.redMainTracker().Current(key)
 	if fact == nil {
 		return nil
 	}
@@ -228,6 +254,9 @@ func (c *Client) SweepRedMain(ctx context.Context, now time.Time) (RedMainSweepR
 			if cr.CompletedAt != nil {
 				run.CompletedAt = cr.GetCompletedAt().Time
 			}
+			if s := c.baseRedSuspect(ctx, key, owner, name, run.SHA); s != nil {
+				run.Suspect, run.SuspectURL = s.number, s.url
+			}
 			red[check] = run
 		}
 		if len(red) > 0 {
@@ -318,6 +347,72 @@ func (c *Client) redMainAnnotatedPaths(ctx context.Context, owner, repo string, 
 	c.redMain.paths[runID] = paths
 	c.redMainMu.Unlock()
 	return paths
+}
+
+// redMainSuspect is the cached answer to which pull request merged a commit.
+type redMainSuspect struct {
+	number int
+	url    string
+}
+
+// baseRedSuspect names the pull request that merged sha to repo's base
+// branch — the likely cause of a check red there
+// (hivecommons/hive#28743) — from GitHub's record of the commit's associated
+// pull requests. A pull request whose merge commit is sha itself is the one
+// that merged it (a squash or a rebase merge); without an exact match — the
+// run settled at a commit a stack merged through — the newest merged pull
+// request that carries the commit is named. nil when sha is empty, no merged
+// pull request carried the commit, or the lookup failed: the cause is left
+// out rather than guessed. The answer is cached per repository and commit; a
+// lookup that failed is transient (a 5xx, a rate limit) and is retried by
+// the next sweep instead of being cached as no cause.
+func (c *Client) baseRedSuspect(ctx context.Context, repo, owner, name, sha string) *redMainSuspect {
+	sha = strings.TrimSpace(sha)
+	if sha == "" {
+		return nil
+	}
+	key := strings.ToLower(repo) + "@" + sha
+	c.redMainMu.Lock()
+	if c.redMain.suspects == nil {
+		c.redMain.suspects = map[string]*redMainSuspect{}
+	}
+	cached, ok := c.redMain.suspects[key]
+	c.redMainMu.Unlock()
+	if ok {
+		return cached
+	}
+	prs, _, err := c.client.PullRequests.ListPullRequestsWithCommit(ctx, owner, name, sha, nil)
+	if err != nil {
+		// Not cached, so the next sweep asks again and the cause is named
+		// as soon as it is read.
+		return nil
+	}
+	var suspect *redMainSuspect
+	exact, newest := -1, -1
+	for i, pr := range prs {
+		if pr == nil || pr.GetState() != "closed" || pr.GetMergedAt().IsZero() {
+			continue
+		}
+		if pr.GetMergeCommitSHA() == sha {
+			if exact < 0 || pr.GetNumber() < prs[exact].GetNumber() {
+				exact = i
+			}
+		} else if newest < 0 || pr.GetNumber() > prs[newest].GetNumber() {
+			newest = i
+		}
+	}
+	if exact >= 0 {
+		suspect = &redMainSuspect{number: prs[exact].GetNumber(), url: prs[exact].GetHTMLURL()}
+	} else if newest >= 0 {
+		suspect = &redMainSuspect{number: prs[newest].GetNumber(), url: prs[newest].GetHTMLURL()}
+	}
+	c.redMainMu.Lock()
+	if len(c.redMain.suspects) > 1000 {
+		c.redMain.suspects = map[string]*redMainSuspect{}
+	}
+	c.redMain.suspects[key] = suspect
+	c.redMainMu.Unlock()
+	return suspect
 }
 
 // openSharedCITrackingIssues maps a lower-cased check name to the open

@@ -68,10 +68,10 @@ func TestStageTrackerEndUserChip(t *testing.T) {
 	if !strings.Contains(phone, "stageTrackerEndUserChipHtml(item)") {
 		t.Fatalf("the phone card must render the end-user mark:\n%s", phone)
 	}
-	if !strings.Contains(html, `.ham-badge.ham-badge-customer {`) {
+	if !strings.Contains(html, `.ham-badge.ham-badge-customer, .ham-badge.ham-badge-priority {`) {
 		t.Fatal("the end-user chip has no style rule")
 	}
-	if !strings.Contains(html, `.ham-phone-state .ham-badge-customer {`) {
+	if !strings.Contains(html, `.ham-phone-state .ham-badge-customer, .ham-phone-state .ham-badge-priority {`) {
 		t.Fatal("the phone card's end-user chip has no phone-scale rule")
 	}
 

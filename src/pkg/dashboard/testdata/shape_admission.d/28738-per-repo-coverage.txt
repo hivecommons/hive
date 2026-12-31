@@ -1,0 +1,8 @@
+root-files +2
+per_repo_coverage.go and coverage_payload.go. The per-repo quality-coverage
+collector reads the MetricsCollector's scope, repos and GitHub client through
+unexported fields, so it follows metrics_collector.go's package-root
+precedent; coverage_payload.go holds the feature's payload types and builders
+beside it, moved out of server.go and status_builder.go, which sit over their
+go-file-size ratchet baselines (#29117) and may not grow. Neither file adds a
+Server field or method.

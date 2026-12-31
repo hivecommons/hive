@@ -170,6 +170,14 @@ type MetricsCollector struct {
 	// keyed by lower-cased owner/name; see repoMetadata.
 	repoMetaMu sync.Mutex
 	repoMeta   map[string]repoMetadataEntry
+	// perRepoCov caches the per-repo quality-coverage scan (per_repo_coverage.go)
+	// for perRepoCoverageRefreshInterval; the scan walks every watched repo's
+	// CI, far too dear to repeat on each five-minute collect.
+	perRepoCovMu sync.Mutex
+	perRepoCov   map[string]any
+	perRepoCovAt time.Time
+	// codecovBaseURL overrides the public codecov API base in tests.
+	codecovBaseURL string
 	// repoSpacing is the pause between per-repo GitHub calls in one collect.
 	repoSpacing time.Duration
 }
@@ -402,7 +410,13 @@ func (mc *MetricsCollector) collect(ctx context.Context) {
 	target := mc.effectiveCoverageTarget()
 	ciMaintainer := ciMaintainerCoverageMetrics(coveragePct, coverageOK, target)
 	metrics[metricscache.CIMaintainerKey] = ciMaintainer
-	metrics[qualityAgentName] = qualityCoverageMetrics(coveragePct, coverageOK, coverageStatus, target)
+	quality := qualityCoverageMetrics(coveragePct, coverageOK, coverageStatus, target)
+	// One row per watched repo (per_repo_coverage.go), beside the primary
+	// repo's own figure above: the dashboard's org-wide coverage section.
+	if perRepo := mc.collectPerRepoCoverage(ctx, coveragePct, coverageOK); len(perRepo) > 0 {
+		quality[perRepoCoverageKey] = perRepo
+	}
+	metrics[qualityAgentName] = quality
 
 	architect := mc.collectArchitect()
 	metrics["architect"] = architect
@@ -949,27 +963,6 @@ const (
 // status when the badge read no percentage. Mirrors the "status" field of the
 // overviewCoverage payload the dashboard JS reads in overview.js.
 const coverageStatusKey = "coverageStatus"
-
-// qualityCoverageMetrics is the quality agent's view of the same coverage
-// reading (#11150): the figure the ACMM Level 3 coverage loop drives toward
-// the target. Unlike the ci-maintainer map, an unknown reading omits
-// "coverage" entirely so the card renders "—" instead of a fabricated 0%.
-// A degraded reading keeps its status (#28644) so the Overview tile can show
-// the badge's "unknown"/"stale" message instead of quietly disappearing.
-func qualityCoverageMetrics(pct int, ok bool, status string, target int) map[string]any {
-	result := map[string]any{
-		metricscache.CoverageTargetKey: target,
-		"coverageSource":               qualityCoverageSource,
-	}
-	if ok {
-		result[metricscache.CoverageKey] = pct
-		return result
-	}
-	if status != "" {
-		result[coverageStatusKey] = status
-	}
-	return result
-}
 
 func (mc *MetricsCollector) collectArchitect() map[string]any {
 	return map[string]any{

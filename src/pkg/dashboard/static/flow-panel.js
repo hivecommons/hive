@@ -36,6 +36,10 @@
   // The card narrowed (hivecommons/hive#28911). Repo is the section's own
   // choice; the hive keeps all four for the account and does the counting.
   var FILTER_API = '/api/stage-tracker/flow', FILTER_EVERY_MS = 10000;
+  // The Start a fix button's endpoint (#28743): files or reuses the shared
+  // tracking issue for the checks failing on the base branch and kicks the
+  // agent it is routed to. The endpoint is the owner's.
+  var FIX_API = '/api/stage-tracker/flow/base-red/start-fix';
   var STAGES_EVERY_MS = 60000; // the whole hive's stages and what is usual
   var FILTERS = ['repo', 'workflow', 'for', 'author'];
   var FILTER_WORDS = { 'end-user': 'end users', internal: 'internal work', hive: 'written by the hive', contributor: 'written by contributors' };
@@ -143,6 +147,34 @@
     var left = 'Forge requests: ' + num(b.remaining) + ' of ' + num(b.limit) + ' left';
     var at = b.reset_at ? new Date(b.reset_at) : null;
     return at && !isNaN(at) ? left + '. They go on at ' + when(b.reset_at) + '.' : left + '.';
+  }
+
+  // Pure: whether the Start a fix button shows (#28743): the sentence is
+  // about the base branch and no fix is under way. A fix already filed or
+  // opened hides it, so nothing is started twice.
+  function startFixShows(c) {
+    if (!c || (c.say || {}).about !== 'base') return false;
+    var b = c.base_red || {}, f = b.fix || {};
+    return !(f.issue || f.pr);
+  }
+
+  // Pure: the Details lines about a red base branch (#28743): which checks
+  // fail on it, since when, the likely cause and the fix under way. Each
+  // part is left out when the hive does not know it, and with no base_red
+  // there is nothing to say.
+  function baseRedDetails(b) {
+    if (!b) return [];
+    var parts = [];
+    var checks = (b.checks || []).join(', ');
+    if (checks) parts.push('Failing on the base branch: ' + checks + '.');
+    if (b.since && !isNaN(new Date(b.since))) parts.push('Red since ' + when(b.since) + '.');
+    if (b.suspect) parts.push('Likely cause: ' + b.suspect + '.');
+    var f = b.fix || {};
+    var under = [];
+    if (f.issue) under.push('tracking issue #' + f.issue);
+    if (f.pr) under.push('change #' + f.pr);
+    if (under.length) parts.push('Fix under way: ' + under.join(' and ') + '.');
+    return parts;
   }
 
   // Pure: a duration the server sends as nanoseconds, in the panel's words:
@@ -400,8 +432,13 @@
       say: has ? (c.say || {}).line || '' : 'Reading the numbers…',
       source: has ? sourceOf((c.say || {}).source, d.generated_at) : '',
       notMoving: stuck,
+      // The base branch's own failure (#28743): the button beside the
+      // sentence, and what Details says about it.
+      startFix: has && startFixShows(c),
+      baseRed: has ? c.base_red || null : null,
       details: !has ? [] : [
         (c.say || {}).source ? 'How we know: ' + sourceOf(c.say.source, d.generated_at) : '',
+      ].filter(Boolean).concat(baseRedDetails(has ? c.base_red : null)).concat([
         open == null ? '' : netSource((c.queue || {}).change, open, d.generated_at),
         'Opened in the last hour: ' + c.by_producers + ' by producers, ' + c.by_people + ' by people' + (c.by_unknown ? ', ' + c.by_unknown + ' not known yet' : '') + '.',
         open == null ? '' : 'Open now: ' + d.open_issues + ' issues and ' + d.open_prs + ' changes, also those on hold or blocked. In work ' + num(working) + ': ready ' + num(s.ready) + ', being worked on ' + num(s.working) + ', in checks ' + num(s.ci) + ', in review ' + num(s.review) + ', merging ' + num(s.merging) + '. Not in work: waiting for a person ' + num(s.person) + ', stuck ' + num(s.stuck) + '.',
@@ -412,7 +449,8 @@
         advice ? advice.line + (advice.until ? ' Until ' + when(advice.until) + '.' : '') : '',
         changes ? 'How often they would run: ' + changes + '.' : '',
         upgradeLine(upgrade, d && d.generated_at),
-      ].filter(Boolean),
+        (c.hours || []).length ? 'Hour by hour, newest first:' : '',
+      ].concat((c.hours || []).map(function (h) { return h.line || ''; })).filter(Boolean)),
       requestUpgrade: !!(upgrade && upgrade.request),
       lines: { produced: list(flow.produced_series), working: list(flow.moving_series).concat(working == null ? [] : [working]), open: list(c.open_series).concat(open == null ? [] : [open]), merged: list(((d && d.merged) || {}).velocity_series) },
       turn: Array.isArray(c.your_turn) ? c.your_turn : null,
@@ -437,14 +475,14 @@
     var c = !narrowed && d && d.flow && d.flow.control, a = (narrowed && answer && answer.view) || {};
     var stops = (answer && answer.stages && answer.stages.stages) || [], first = stops[0], last = stops[stops.length - 1];
     var slow = stops.reduce(function (best, s) { return s.time && (!best || s.time.minutes > best.time.minutes) ? s : best; }, null);
-    var old = function (list) { return Math.min(3, list.reduce(function (n, s) { return n + (s.old_items || 0); }, 0)); };
+    var old = function (list) { return list.reduce(function (n, s) { return n + (s.old_items || 0); }, 0); };
     var step = function (rate, words, ahead, stopped) {
       var dots = dotsFor(rate), secs = dots && ahead && ahead.time ? dotSeconds(ahead.time.minutes) : 0;
       var bunch = !!(secs && ahead.in > ahead.out), says = !known(rate) ? words.replace('{n}', 'Not known how many') : words.replace('{n}', rate) + (dots ? ' One dot for each 5.' : '');
       if (secs) says += ' Slower dots, longer time: ' + ahead.label + ' takes ' + timeSource(ahead.time);
       if (bunch) says += ' They bunch because more came to ' + ahead.label + ' than left it in the last hour, ' + ahead.in + ' and ' + ahead.out + ', from the hive\u2019s flow record.';
-      if (stopped) says += ' A stopped square is an old item. Click Working to see where.';
-      return { dots: dots, seconds: secs, bunch: bunch, stopped: stopped, title: says };
+      if (stopped) says += (stopped === 1 ? ' The stopped square is an old item. Click Working to see where.' : ' Stopped squares are old items, ' + stopped + ' now. Click Working to see where.');
+      return { dots: dots, seconds: secs, bunch: bunch, stopped: Math.min(3, stopped), title: says };
     };
     return [
       step(c ? c.by_producers + c.by_people + c.by_unknown : a.produced, '{n} issues opened in the last hour.', first, 0),
@@ -496,12 +534,12 @@
     return !(m >= 1) ? 'under 1 minute' : m < 60 ? of(m, 'minute') : m < 2880 ? of(Math.round(m / 60), 'hour') : of(Math.round(m / 1440), 'day');
   }
   function sinceWords(iso, now) { return took((new Date(now) - new Date(iso)) / 60000); }
+  function spanSource(h) { return !h ? '' : h > 24 && h % 24 === 0 ? ' over ' + h / 24 + ' days' : ' in the last ' + h + ' hours'; }
   // Pure: a median time, and where it is from.
   function timeSource(t) {
     if (!t) return '';
-    var h = t.window_hours || 0;
     return took(t.minutes) + ', ' + (t.samples ? 'the median of ' + t.samples + (t.samples === 1 ? ' stay' : ' stays') : 'a median')
-      + (!h ? '' : h > 24 && h % 24 === 0 ? ' over ' + h / 24 + ' days' : ' in the last ' + h + ' hours') + ', from ' + t.record + '.';
+      + spanSource(t.window_hours) + ', from ' + t.record + '.';
   }
 
   // Pure: the stages Working opens into (#28911), as the hive's answer has
@@ -520,6 +558,8 @@
         says.push('oldest ' + (o.at_least ? 'at least ' : '') + sinceWords(o.since, at));
         from.push('Oldest there: ' + o.item + (o.opened ? ', opened ' + sinceWords(o.opened, at) + ' ago' : '') + '. Half of them have stood there ' + sinceWords(st.half_since, at) + ' or longer. From the hive\u2019s flow record.');
       }
+      var wait = st.runner_wait;
+      if (wait) from.push('A job in ' + wait.repo + ' waits ' + took(wait.minutes) + ' for a runner, the median of ' + wait.jobs + (wait.jobs === 1 ? ' job' : ' jobs') + spanSource(wait.window_hours) + ', from ' + wait.record + '.');
       if (st.count && !st.time) says.push('time not known yet');
       return { label: st.label, count: st.count, words: says.join(' \u00b7 '), mark: [st.slow ? '\u25CE slowest' : '', !st.old ? '' : st.old_items > 1 ? '\u25A0 ' + st.old_items + ' are old' : '\u25A0 one is old'].filter(Boolean).join(' \u00b7 '), slow: !!st.slow, old: !!st.old, source: from.join(' ') };
     });
@@ -558,6 +598,10 @@
     v.say = a ? a.say.line : failed ? 'The numbers for ' + words + ' could not be read. The next refresh tries again.' : 'Reading the numbers for ' + words + '…';
     v.source = a ? sourceOf(a.say.source, at) : '';
     v.notMoving = [];
+    // A narrowed card says its own sentence about a stage, so the base-red
+    // sentence and its button are the whole card's (#28743).
+    v.startFix = false;
+    v.baseRed = null;
     v.details = !a ? [] : [
       'How we know: ' + v.source,
       known(a.produced) ? 'Opened in the last hour: ' + a.produced + '.' : '',
@@ -792,6 +836,15 @@
       // The lists Working (#28911) and Producing (#28989) open: closed until
       // the figure is clicked, and one at a time.
       + '<div class="flow-repos" data-flow-stages hidden></div><div class="flow-repos" data-flow-repos hidden></div><p class="flow-say" role="status" data-flow="say"></p>'
+      // An action beside the sentence (#28743), beside the upgrade button:
+      // starts the fix for a red base branch while no fix is under way. It
+      // never reverts or merges anything, and only the owner's click is
+      // accepted.
+      + '<button type="button" class="hv-btn btn-primary btn-sm" data-flow-start-fix title="Files the shared tracking issue for the failing checks and kicks the agent that fixes CI" hidden>Start a fix</button>'
+      + '<span class="flow-fix-note" role="status" data-flow-fix></span>'
+      // The upgrade button shares the place under the sentence (issue 28744;
+      // the number is bare: the panel's theme-variable test reads any
+      // hex-looking # as a color).
       + '<button type="button" class="hv-btn btn-primary btn-sm flow-upgrade" data-flow-upgrade hidden title="Ask for one upgrade of the hive itself. It restarts when the upgrade lands">Request upgrade</button>'
       + '<section class="flow-turn" aria-label="Your turn"><div class="flow-head"><h4 class="flow-title" data-turn-title>Your turn</h4><span>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-turn-all title="Ticks what the adjudicator recommends and nothing flags" disabled>Select all recommended</button> '
@@ -963,6 +1016,32 @@
       st.approving = false;
       st.turn.forEach(function (t) { t.box.disabled = !t.view.selectable || !!t.done; });
       turnButtons(card);
+    });
+  }
+
+  // The Start a fix button (#28743): one click asks the hive to file or
+  // reuse the shared tracking issue for the checks failing on the base
+  // branch and kick the agent it is routed to. The answer's line stays
+  // beside the button until the next refresh shows the fix under way; the
+  // endpoint refuses a caller who is not the owner, and the button is
+  // hidden for one anyway.
+  function startFix(card) {
+    var st = card._flow, btn = card.querySelector('[data-flow-start-fix]'), out = card.querySelector('[data-flow-fix]');
+    if (st.fixing || !st.owner) return;
+    st.fixing = true;
+    btn.disabled = true;
+    setText(out, 'Starting a fix…');
+    root.fetch(FIX_API, { method: 'POST' }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (answer) {
+        if (!r.ok) throw new Error(answer.error || 'the hive answered ' + r.status);
+        setText(out, answer.line || 'Done.');
+        // The next refresh shows the fix under way and hides the button.
+      });
+    }).catch(function (err) {
+      setText(out, err.message);
+    }).then(function () {
+      st.fixing = false;
+      btn.disabled = false;
     });
   }
 
@@ -1218,7 +1297,7 @@
 
   function build(card) {
     card.innerHTML = markup();
-    card._flow = { section: { repo: '', repos: [] }, filter: {}, drawn: {}, asks: 0, askedAt: 0, turn: [], lines: {}, dirty: false, busy: false, said: '', owner: false, saved: null, weights: undefined, weightsBusy: false, weightsAt: 0, reposSource: {}, producingOpen: false, stagesOpen: false, reposMore: false, requested: false, reposKey: '' };
+    card._flow = { section: { repo: '', repos: [] }, filter: {}, drawn: {}, asks: 0, askedAt: 0, turn: [], lines: {}, dirty: false, busy: false, fixing: false, said: '', owner: false, saved: null, weights: undefined, weightsBusy: false, weightsAt: 0, reposSource: {}, producingOpen: false, stagesOpen: false, reposMore: false, requested: false, reposKey: '' };
     card.querySelector('[data-flow-details]').addEventListener('click', function (e) {
       var b = e.target.closest ? e.target.closest('[data-flow-notmoving]') : null;
       if (b) showInMonitor(card, b.getAttribute('data-flow-notmoving'));
@@ -1274,6 +1353,7 @@
       // The hive refuses a start in its own future, and the clocks may differ.
       send(card, { average_since: new Date(Date.now() - 60000).toISOString().replace(/\.\d+Z$/, 'Z') }, function () {});
     });
+    card.querySelector('[data-flow-start-fix]').addEventListener('click', function () { startFix(card); });
     card.querySelector('[data-flow-upgrade]').addEventListener('click', function () {
       requestUpgrade(card);
     });
@@ -1473,6 +1553,13 @@
     var nm = (d && d.flow && d.flow.control && d.flow.control.not_moving) || {};
     st.notMovingRefs = v.notMoving.length ? nm.refs || {} : {};
     st.owner = root._hiveRole === 'owner';
+    // The Start a fix button shows only while the sentence is about the base
+    // branch and no fix is under way (#28743), and only for the owner: the
+    // endpoint is the owner's, so nothing offers a click it would refuse.
+    var fixBtn = card.querySelector('[data-flow-start-fix]');
+    fixBtn.hidden = !v.startFix || !st.owner;
+    fixBtn.disabled = !!st.fixing;
+    if (v.baseRed && v.baseRed.fix) setText(card.querySelector('[data-flow-fix]'), '');
     // Who may approve is the decision endpoint's to say, not only the owner.
     card.querySelectorAll('.flow-switch input, .flow-form input, .flow-form button').forEach(function (el) { el.disabled = !st.owner; });
     // The Request upgrade button is the panel's own ask: only the owner may press it.
@@ -1507,7 +1594,7 @@
     note(card);
   }
 
-  var api = { filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, trackSteps: trackSteps, dotSeconds: dotSeconds, usualWords: usualWords, usualLines: usualLines, usualLine: usualLine, stagesView: stagesView, dotsFor: dotsFor, notMoving: notMoving, targetsOf: targetsOf, reposView: reposView, figureWords: figureWords, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw };
+  var api = { filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, trackSteps: trackSteps, dotSeconds: dotSeconds, usualWords: usualWords, usualLines: usualLines, usualLine: usualLine, stagesView: stagesView, dotsFor: dotsFor, notMoving: notMoving, startFixShows: startFixShows, baseRedDetails: baseRedDetails, targetsOf: targetsOf, reposView: reposView, figureWords: figureWords, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.HiveFlowPanel = api;
 })(typeof window !== 'undefined' ? window : this);

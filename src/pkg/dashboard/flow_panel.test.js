@@ -37,7 +37,11 @@ test('the top level is four numbers, one sentence and one switch, with no target
   assert.deepEqual([...top.matchAll(/class="flow-name">([^<]*)</g)].map(m => m[1]), ['Producing', 'Open', 'Working', 'Merging'], 'in the order work goes');
   assert.equal(count(/<fieldset/g), 1, 'one switch');
   const [state, turn] = top.split('<section');
-  assert.ok((state.match(/<button/g) || []).length <= 2, 'beside the sentence: Show all and Request upgrade, each hidden until it applies');
+  // "Beside the sentence" starts at the sentence: the filters' Show all is
+  // above it and not an action on the sentence.
+  const beside = (state.split('data-flow="say"')[1] || '');
+  assert.ok((state.match(/<button/g) || []).length <= 3, 'the card itself: Show all, Start a fix and Request upgrade, each hidden until it applies');
+  assert.ok((beside.match(/<button/g) || []).length <= 2, 'beside the sentence: Start a fix and Request upgrade, each hidden until it applies');
   assert.equal((turn.match(/<button/g) || []).length, 2, 'Your turn: select all, approve');
   assert.deepEqual([...top.matchAll(/<select data-flow-filter="([^"]*)"/g)].map(m => m[1]), ['repo', 'workflow', 'for', 'author'], 'the four choices of what to show');
   assert.equal(count(/<select/g), 4, 'and no other');
@@ -366,6 +370,19 @@ test('Your turn says nothing before the hive sent it, and an empty list is a lis
   assert.deepEqual(panel.view(answer({ your_turn: [] })).turn, []);
 });
 
+test('the hourly summaries are in Details, newest first, and the card has no control for sending them (#28750)', () => {
+  const hours = [
+    { start: '2026-12-30T15:00:00Z', line: '15:00 to 16:00 UTC: 14 merged, under the target of 20.' },
+    { start: '2026-12-30T14:00:00Z', line: '14:00 to 15:00 UTC: 22 merged, on target.' },
+  ];
+  const details = panel.view(answer({ hours })).details;
+  const at = details.indexOf('Hour by hour, newest first:');
+  assert.ok(at >= 0, 'a heading before the entries');
+  assert.deepEqual(details.slice(at + 1), hours.map(h => h.line));
+  assert.ok(!panel.view(answer()).details.includes('Hour by hour, newest first:'), 'no heading without entries');
+  assert.doesNotMatch(panel.markup(), /flow_summary|flowSummary|notif/i);
+});
+
 // The menu's Throughput chip and the card read one number (health.moving) and
 // one line, so they cannot disagree; what is open is another fact.
 test('Working is the Throughput chip\u2019s middle number, and never what is open', () => {
@@ -411,6 +428,8 @@ test('the track\u2019s dots follow what is measured (#28911)', () => {
   assert.deepEqual([a.dots, a.seconds, a.bunch, a.stopped], [3, 5, false, 0]);
   assert.deepEqual([b.dots, b.seconds, b.bunch, b.stopped], [3, 7, true, 3], 'the slowest stage of Working sets its speed, and three stopped dots are the most');
   assert.deepEqual([c.dots, c.seconds, c.bunch, c.stopped], [5, 0, false, 1], 'no time known: the dots stand still');
+  assert.match(b.title, /Stopped squares are old items, 5 now\./);
+  assert.match(c.title, /The stopped square is an old item\. Click/);
   assert.match(b.title, /11 items left Ready for a worker in the last hour, from .*CI takes 2 hours, the median of 36 stays in the last 24 hours, from .*more came to CI than left it in the last hour, 30 and 12, from /);
   for (const t of panel.trackSteps(answer(), undefined, false)) assert.equal(t.seconds, 0, 'before the stages are read nothing moves');
   assert.deepEqual(panel.trackSteps(null, null, false).map(t => t.dots), [0, 0, 0]);
@@ -468,6 +487,9 @@ test('Working opens into the hive\u2019s stages: count, time, usual and oldest (
   ]);
   assert.match(v.lines[1].source, /Now: 32.*activity monitor\. Time there: 40 minutes, the median of 36 stays in the last 24 hours, from the hive's flow record\. Usual: 19 minutes, the median of 900 stays over 30 days, from .*Oldest there: change 12 of acme\/console, opened 2 days ago\. Half of them have stood there 30 minutes or longer\./);
   assert.match(v.lines[2].source, /the median of 1 stay, from Buzzsaw\./);
+  const wait = stagesAnswer();
+  wait.stages.stages[1].runner_wait = { repo: 'acme/console', minutes: 12, jobs: 840, window_hours: 168, record: 'Buzzsaw' };
+  assert.match(panel.stagesView(wait).lines[1].source, /A job in acme\/console waits 12 minutes for a runner, the median of 840 jobs over 7 days, from Buzzsaw\./);
   assert.match(v.source, /flow record\. Time on hold, blocked or waiting for a person does not count\. Read /);
 });
 
@@ -825,4 +847,54 @@ test('the adjudicator half is asked for on its own, at most once a minute', asyn
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+// The base branch's own failure (#28743): the sentence names the likely
+// cause when the hive knows it, the button beside it starts a fix while
+// none is under way, and Details says which checks, since when and what is
+// being done about them.
+test('a red base branch: the sentence, the button and what Details says', () => {
+  // The sentence itself is the server's (SayFlow, tested in Go); the panel
+  // draws the line it is given.
+  const base = (extra, line) => answer({
+    say: { about: 'base', line: line || 'The base branch is failing its checks, so nothing can merge until that is fixed.', source: 'A change in the primary repository fails only checks that fail on its base branch too, from the check results the hive read last.' },
+    base_red: Object.assign({ repo: 'acme/console', checks: ['build', 'lint'] }, extra),
+  });
+  // Green base: no sentence about it, no button, nothing in Details.
+  assert.equal(panel.startFixShows((answer().flow || {}).control), false);
+  assert.ok(!panel.view(answer()).details.some(l => l.includes('base branch')));
+
+  // Red, nothing else known: the button shows, Details names the checks.
+  const plain = panel.view(base());
+  assert.equal(plain.startFix, true);
+  assert.equal(plain.say, 'The base branch is failing its checks, so nothing can merge until that is fixed.');
+  assert.match(plain.details.join('\n'), /Failing on the base branch: build, lint\./);
+
+  // Red with a likely cause: the sentence names it, Details says since when.
+  const caused = panel.view(base({ since: '2026-12-30T06:16:00Z', suspect: '#123', suspect_url: 'https://github.test/acme/console/pull/123' },
+    'The base branch is failing its checks, so nothing can merge until that is fixed. Probably #123.'));
+  assert.equal(caused.say, 'The base branch is failing its checks, so nothing can merge until that is fixed. Probably #123.');
+  assert.match(caused.details.join('\n'), /Red since /);
+  assert.match(caused.details.join('\n'), /Likely cause: #123\./);
+
+  // A fix already under way hides the button, whichever half is filed.
+  for (const fix of [{ issue: 77 }, { pr: 124 }, { issue: 77, pr: 124 }]) {
+    const v = panel.view(base({ fix }));
+    assert.equal(v.startFix, false, 'button hides for ' + JSON.stringify(fix));
+    assert.match(v.details.join('\n'), /Fix under way: /);
+  }
+  assert.match(panel.view(base({ fix: { issue: 77, pr: 124 } })).details.join('\n'), /Fix under way: tracking issue #77 and change #124\./);
+
+  // A narrowed card says its own sentence, so the button is the whole card's.
+  const narrowed = panel.filtered(answer(), { view: { series: {}, say: { line: 'Review is the limit.', source: 'x' } }, produced: 2, open: 9, working: 4, merged: 1, queue: { change: 0 } }, { repo: 'acme/console' });
+  assert.equal(narrowed.startFix, false);
+
+  // Two actions sit beside the sentence: this change's Start a fix and the
+  // Request upgrade button the upgrade half put there (#28888). Each is the
+  // owner's: the endpoints refuse anybody else.
+  const beside = panel.markup().split('data-flow="say"')[1] || '';
+  assert.match(beside, /data-flow-start-fix[^>]*>Start a fix</);
+  const actions = beside.split('<section')[0];
+  assert.match(actions, /data-flow-upgrade[^>]*>Request upgrade</);
+  assert.equal((actions.match(/<button/g) || []).length, 2, 'the fix and upgrade buttons beside the sentence, nothing else');
 });

@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/hivecommons/hive/pkg/config"
@@ -50,6 +51,14 @@ const (
 	// roleRepoRestrictionAutoMergeOff names repo_policies auto_merge: false
 	// switched off by the owner at L6 or above.
 	roleRepoRestrictionAutoMergeOff = "auto_merge:off"
+
+	// repoCoverageSettingScope names the dashboard-only reason a role does
+	// not cover a repository that no repository setting restricts: the role's
+	// own declared repo scope (#6204) excludes it. It is a hive-side scoping
+	// choice, not a repository restriction, which is why the role-repos
+	// answer does not name it — a caller asks for its own role — while the
+	// per-repo view must explain every role's row.
+	repoCoverageSettingScope = "scope"
 )
 
 // roleRepoRestriction is one managed repository a setting restricts, with the
@@ -170,4 +179,93 @@ func (s *Server) handleContributeRoleRepos(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	jsonResponse(w, resp)
+}
+
+// FrontendRepoRoleCoverage is one hive agent role's coverage of one managed
+// repository on the dashboard (#28769): the per-repo transpose of the
+// role-repos answer the workers act on, so the operator sees the same
+// coverage a worker's turn gets.
+type FrontendRepoRoleCoverage struct {
+	Role string `json:"role"`
+	// Covered is true when the hive hands the role work on the repository:
+	// the role's scope includes it and no pause holds the repository back.
+	Covered bool `json:"covered"`
+	// Setting names the restriction when Covered is false: "paused" — the
+	// one repository setting that holds back all agent work — or "scope" —
+	// the role's own declared repo scope excludes the repository. The
+	// operator's free-text pause reason is owner-only (#23234) and never
+	// reaches the payload.
+	Setting string `json:"setting,omitempty"`
+}
+
+// repoCoverageRoles lists the hive's running agent roles, sorted by name: the
+// roles whose coverage of a managed repository the dashboard reports. A role
+// the operator disabled or paused hive-side runs no turns anywhere, so it is
+// not a per-repository question (the Agents section carries its state), and a
+// role that cannot run must not be shown covering repositories it would never
+// visit — the dishonesty #28769 opened on, seen from the other side.
+func repoCoverageRoles(cfg *config.Config) []string {
+	if cfg == nil {
+		return nil
+	}
+	out := make([]string, 0, len(cfg.Agents))
+	for name, agent := range cfg.Agents {
+		if !agent.Enabled || agent.Paused {
+			continue
+		}
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// buildRepoRoleCoverage is the per-repository transpose of the role-repos
+// answer (#28769): for each running role, whether it covers repoName, and the
+// setting that restricts it when it does not. A repository is covered by a
+// role when the hive hands the role work on it — ReposForAgent, the same
+// scoping the in-pod kick and the role-repos answer read — and no pause holds
+// the repository back entirely. Only a pause removes coverage; the
+// write-restricting settings hold writes back and are named separately by
+// repoCoverageHeld, so "covered but held" stays distinguishable from "not
+// covered" on the dashboard exactly as it is in the worker's answer.
+func buildRepoRoleCoverage(cfg *config.Config, roles []string, repoName string) []FrontendRepoRoleCoverage {
+	if cfg == nil || len(roles) == 0 {
+		return nil
+	}
+	paused := cfg.IsRepoPaused(repoName)
+	rows := make([]FrontendRepoRoleCoverage, 0, len(roles))
+	for _, role := range roles {
+		row := FrontendRepoRoleCoverage{Role: role}
+		inScope := false
+		for _, r := range cfg.ReposForAgent(role) {
+			if r == repoName {
+				inScope = true
+				break
+			}
+		}
+		switch {
+		case paused:
+			row.Setting = roleRepoRestrictionPaused
+		case !inScope:
+			row.Setting = repoCoverageSettingScope
+		default:
+			row.Covered = true
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// repoCoverageHeld names the write-restricting settings in force on one
+// managed repository, in the role-repos vocabulary: the repository stays
+// covered by its roles while these hold its writes back, and the dashboard
+// names the setting rather than letting a held repository read as a gap.
+func repoCoverageHeld(cfg *config.Config, full string) []string {
+	var out []string
+	for _, setting := range repoRestrictionsFor(cfg, full) {
+		if setting != roleRepoRestrictionPaused {
+			out = append(out, setting)
+		}
+	}
+	return out
 }

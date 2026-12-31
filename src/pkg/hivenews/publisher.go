@@ -19,6 +19,8 @@ const (
 	// open "now" and mean its own day.
 	lateAfter = 12 * time.Hour
 	day       = 24 * time.Hour
+	// imageBudget bounds all picture downloads of one edition.
+	imageBudget = 2 * time.Minute
 )
 
 // Settings are the owner's choices, read before every edition.
@@ -48,6 +50,10 @@ type Publisher struct {
 	Collect func(ctx context.Context, start, end time.Time, withOpen bool) (c Collected, ok bool)
 	Now     func() time.Time
 	Logger  *slog.Logger
+	// Images and Limits, when set, give stories their real pictures before
+	// the edition is stored (hivecommons/hive#28915).
+	Images ImageSource
+	Limits func() ImageLimits
 }
 
 // Run publishes what is due until ctx ends.
@@ -157,6 +163,11 @@ func (p *Publisher) PublishDue(ctx context.Context) []string {
 			continue
 		}
 		e := Build(Input{Date: date, Start: start, End: end, Now: now, Repos: c.Repos, Items: c.Items, Late: late})
+		if p.Limits != nil {
+			attachCtx, cancel := context.WithTimeout(ctx, imageBudget)
+			Attach(attachCtx, &e, p.Images, p.Store, p.Limits(), c.Repos)
+			cancel()
+		}
 		switch err := p.Store.Publish(e); {
 		case errors.Is(err, ErrPublished):
 		case err != nil:

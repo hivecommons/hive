@@ -141,3 +141,44 @@ func TestNoteSoakKeepsRecordedClock(t *testing.T) {
 		t.Fatalf("tracker clock must replace the provisional one: %+v", rec)
 	}
 }
+
+// TestSoakLaneReasonKeepsClockAfterHumanApproval: a trusted human's GitHub
+// approval answered the review's requires_human question, so the 095 verdict
+// carries `reviewer-verdict:requires_human:human-approved@login` instead of
+// the lane's `contributor-lane:soaking`. The soak is still the lane's: the
+// pass must keep its clock, not clear it (hivecommons/hive#28611, seen on
+// projectbluefin/documentation#2070, which soaked with no time left shown).
+func TestSoakLaneReasonKeepsClockAfterHumanApproval(t *testing.T) {
+	const approved = "reviewer-verdict:requires_human:human-approved@Danathar"
+	for _, tc := range []struct {
+		name, stageReason, laneReason string
+		stage                         stagelabels.Stage
+		want                          string
+	}{
+		{"approval reason at 095 reads the lane's soak", approved, contributorLaneReasonSoaking, stagelabels.PreMergeSoak, contributorLaneReasonSoaking},
+		{"the lane's own soaking reason is kept", contributorLaneReasonSoaking, contributorLaneReasonSoaking, stagelabels.PreMergeSoak, contributorLaneReasonSoaking},
+		{"a lane that is not soaking stays the stage reason", approved, "contributor-lane:merged", stagelabels.PreMergeSoak, approved},
+		{"another stage keeps its reason", approved, contributorLaneReasonSoaking, stagelabels.MergeQueue, approved},
+	} {
+		if got := soakLaneReason(tc.stageReason, tc.laneReason, tc.stage); got != tc.want {
+			t.Errorf("%s: soakLaneReason = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+
+	now := time.Date(2026, 12, 30, 13, 38, 49, 0, time.UTC)
+	store := stagelabels.NewStore(filepath.Join(t.TempDir(), "stage.json"), func() time.Time { return now })
+	key := stagelabels.Key("projectbluefin/documentation", 2070)
+	firstGreen := now.Add(-2 * time.Minute)
+	store.Observe(key, stagelabels.PreMergeSoak, approved)
+	// Before the fix the pass handed noteSoak the stage reason, which
+	// reads as no soak and clears the clock.
+	noteSoak(store, key, approved, "f04c0c9b", nil, 30*time.Minute, firstGreen, now)
+	if rec, _ := store.Get(key); rec.SoakHead != "" {
+		t.Fatalf("the approval reason alone carries no soak: %+v", rec)
+	}
+	noteSoak(store, key, soakLaneReason(approved, contributorLaneReasonSoaking, stagelabels.PreMergeSoak), "f04c0c9b", nil, 30*time.Minute, firstGreen, now)
+	rec, _ := store.Get(key)
+	if head, at, win, ok := rec.Soak(); !ok || head != "f04c0c9b" || win != 30*time.Minute || !at.Equal(firstGreen) {
+		t.Fatalf("soak = %q %v %v ok=%v, want the lane's clock", head, at, win, ok)
+	}
+}

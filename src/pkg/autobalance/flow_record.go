@@ -54,6 +54,8 @@ const (
 	FlowLineIn   = "in"   // an item came onto the board
 	FlowLineOut  = "out"  // an item left it, merged or closed
 	FlowLineStay = "stay" // an item left a stage
+	// FlowLineGap ends a silence since Since, too long to date what moved in it.
+	FlowLineGap = "gap"
 	// FlowLineOpened is an issue opened at Since. It has the repository only.
 	FlowLineOpened = "opened"
 )
@@ -85,7 +87,9 @@ type FlowItem struct {
 	Column string
 	// Opened is when the item was opened, or the issue it belongs to.
 	Opened time.Time
-	Tags   FlowTags
+	// Reported is whether "Not moving" counts it, so it is no old item too.
+	Reported bool
+	Tags     FlowTags
 }
 
 // FlowLine is one line of the record.
@@ -173,6 +177,9 @@ func (f *FlowRecorder) observe(items []FlowItem, now time.Time) {
 	}
 	since := now.Sub(f.state.At)
 	seen := since <= flowRecordGapMax
+	if !seen && !f.state.At.IsZero() {
+		f.addLocked(FlowLine{At: now, Kind: FlowLineGap, Since: f.state.At})
+	}
 	next := make(map[string]flowStay, len(items))
 	for _, it := range items {
 		if it.Key == "" {
@@ -214,6 +221,16 @@ func (f *FlowRecorder) observe(items []FlowItem, now time.Time) {
 		f.state.ReadAt = now
 		f.readLocked(now)
 	}
+}
+
+// Silent reports whether the last look is too long ago to know what moved since.
+func (f *FlowRecorder) Silent(now time.Time) bool {
+	if f == nil {
+		return true
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return now.Sub(f.state.At) > flowRecordGapMax
 }
 
 func (f *FlowRecorder) addLocked(line FlowLine) {
