@@ -120,7 +120,19 @@ V7_KEEP=(
 # any later v7 edit to the file beyond the Crux import rewrite is refused by
 # the unknown-Go-edit guard again.
 # Remove an entry once the sync that replaces the stopgap has merged.
+#
+# v6's #29013 relaxation of the integration producer workflow test (accept a
+# literal persist-credentials: false next to the composed spelling), ported
+# to v7 by #29029 so the ported gosec-gate-selftest job passes v7's producer
+# test. The guard diffs v7 against the merge base, not against v6's tip, so
+# until a sync carries v6's own side the port is indistinguishable from an
+# unknown edit and the first regeneration after #29029 merges would refuse
+# and push nothing (reproduced: resolver exit 1 at 2a94c4d4 x v6 d096ff18).
+# This entry is v7-side only: the regeneration it lets through pins this
+# script back to v6's copy (dropping the entry) and carries v6's side of the
+# file, so later syncs never consult it.
 V7_SUPERSEDED=(
+  'src/pkg/github/integration_producer_workflows_test.go@03dea5936e0105b56725f3cdcc9bf292e3d1a445'
 )
 
 die() { echo "v7-sync-resolve: $*" >&2; exit 1; }
