@@ -1270,7 +1270,9 @@ func TestKickJoinsCallerTrace(t *testing.T) {
 	s.rt.mu.Lock()
 	plainTrace, plainSpan := s.rt.kickTraceID, s.rt.kickSpanID
 	s.rt.mu.Unlock()
-	if plainTrace != "00000000000000000000000000000000" || plainSpan != "00000000000000000000000000000000" {
+	// A span-less context renders the zero ids: 32 hex zeros for the trace
+	// id, 16 for the span id (they are 16- and 8-byte values).
+	if plainTrace != "00000000000000000000000000000000" || plainSpan != "0000000000000000" {
 		t.Fatalf("plain kick context carried trace %s span %s; want no span", plainTrace, plainSpan)
 	}
 
