@@ -56,7 +56,7 @@ func TestForkRehomeRefusedDecisionSaysHiveTakesItOver(t *testing.T) {
 	}{
 		{name: "editable fork, clean diff", hiveCan: true},
 		{name: "diff deletes tests (fence carried, merge stays manual)", fence: stageengineprstage.ContributorLaneReasonTestsRemoved, hiveCan: true},
-		{name: "workflow-path head", fence: stageengineprstage.ContributorLaneReasonWorkflowPath, hiveCan: false, keep: "edits .github/workflows/"},
+		{name: "workflow-path head", fence: stageengineprstage.ContributorLaneReasonWorkflowPath, hiveCan: false, keep: "never publishes upstream"},
 		{name: "fork without maintainer edits", hiveCan: false, keep: "does not allow maintainer edits", mutate: func(pr *github.PullRequest) { pr.MaintainerCanModify = false }},
 		{name: "live sentinel alert", hiveCan: false, mutate: func(pr *github.PullRequest) { pr.Labels = append(pr.Labels, "sentinel-alert") }},
 	} {

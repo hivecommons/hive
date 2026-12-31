@@ -38,6 +38,10 @@ import (
 // ErrPullRequestNotFound is returned when the pull request does not exist.
 var ErrPullRequestNotFound = errors.New("pull request not found")
 
+// ErrApprovalTargetChanged is returned when the pull request is no longer the
+// one the approval was given for (PullRequestApprovalOptions.Expected*).
+var ErrApprovalTargetChanged = errors.New("approval target changed since the decision; gather and validate again")
+
 // ErrPullRequestClosed is returned when a decision is pointed at a pull
 // request that is no longer open.
 var ErrPullRequestClosed = errors.New("pull request is closed")
@@ -599,7 +603,7 @@ func (c *Client) RecordOperatorPullRequestApprovalWith(ctx context.Context, repo
 	if opts.ExpectedHead != "" && head != opts.ExpectedHead ||
 		opts.ExpectedBodyDigest != "" && target.bodyDigest != opts.ExpectedBodyDigest ||
 		opts.ExpectedAuthor != "" && !strings.EqualFold(target.author, opts.ExpectedAuthor) {
-		return PullRequestApprovalEvent{}, errors.New("approval target changed since the decision; gather and validate again")
+		return PullRequestApprovalEvent{}, ErrApprovalTargetChanged
 	}
 	if opts.VerifyActorWrite {
 		if labelPresent(labels, LegacyHiveHoldLabel) || HasHiveGateLabel(labels) || opts.GuardSentinelLabel != "" && labelPresent(labels, opts.GuardSentinelLabel) {

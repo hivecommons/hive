@@ -5,14 +5,56 @@
 .flow-title { margin: var(--sp-0); font-size: var(--fs-md); }
 .flow-switch { display: inline-flex; gap: var(--sp-5); margin: var(--sp-0); padding: var(--sp-0); border: 0; }
 .flow-panel label { display: inline-flex; align-items: center; gap: var(--sp-2); }
-/* Three numbers in one row, on a phone too. */
-.flow-numbers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-5); margin: var(--sp-4) var(--sp-0); }
+/* Four numbers in one row, one under the other on a phone. */
+.flow-numbers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-5); margin: var(--sp-4) var(--sp-0); }
+@media (max-width: 640px) {
+  .flow-numbers { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
+  .flow-numbers > div { display: grid; grid-template-columns: 5.5em 8em minmax(0, 1fr); align-items: center; }
+  /* The queue's words wrap under the number and its line, and an empty one
+     takes no room: only the Open number has them. */
+  .flow-net { grid-column: 2 / -1; grid-row: 2; min-height: var(--sp-0); white-space: normal; }
+  .flow-net:empty { display: none; }
+  .flow-line { grid-column: 3; grid-row: 1; }
+}
 .flow-name { color: var(--text-muted); }
 .flow-big { font-size: var(--fs-lg); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
 .flow-big.is-outside { color: var(--status-attention); }
 .flow-line { height: 28px; overflow: hidden; }
 .flow-line svg { display: block; width: var(--full-size); }
 .flow-panel p { margin: var(--sp-2) var(--sp-0) var(--sp-0); }
+/* Kept empty beside the Open number's words, so the four lines stand level. */
+.flow-net { min-height: 1.5em; overflow: hidden; color: var(--text-muted); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.flow-line { color: var(--text-muted); }
+.flow-line svg.flow-gap { height: 28px; }
+.flow-gap-line { fill: none; stroke: var(--text-muted); stroke-width: var(--chart-stroke-w); vector-effect: non-scaling-stroke; }
+.flow-gap-line.is-leaving { stroke-dasharray: 3 2; }
+/* Fixed sizes: what is said changes under the pointer, the chart stays put. */
+.flow-panel p.flow-spot { height: 3em; margin-bottom: var(--sp-0); overflow: hidden; color: var(--text-muted); }
+.flow-bands-box { height: 200px; overflow: hidden; color: var(--text-muted); }
+.flow-bands { display: block; cursor: crosshair; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.flow-bands:focus-visible { outline: var(--focus-ring-width) solid var(--focus, var(--status-info)); outline-offset: -2px; }
+.flow-bands text { fill: var(--chart-axis); }
+/* Readable on every band in both modes: the card's own colour stands round it. */
+.flow-bands .flow-band-name { fill: var(--text); stroke: var(--surface-1); stroke-width: 3px; paint-order: stroke; pointer-events: none; }
+.flow-details .flow-title { margin-top: var(--sp-5); }
+.flow-grid { stroke: var(--chart-grid); }
+.flow-cursor { stroke: var(--text); }
+/* The gap between two bands is the card itself. */
+.flow-band { fill-opacity: 0.75; stroke: var(--surface-1); stroke-width: 1px; }
+.flow-band.is-on { fill-opacity: 1; stroke: var(--text); }
+.flow-legend { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-5); margin: var(--sp-2) var(--sp-0); padding: var(--sp-0); list-style: none; }
+.flow-data summary { cursor: pointer; color: var(--text-muted); }
+.flow-table { max-height: 200px; overflow: auto; }
+.flow-table table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.flow-table th, .flow-table td { padding: var(--sp-1) var(--sp-4); border-bottom: var(--line-width) solid var(--line-subtle); font-weight: inherit; text-align: right; }
+@media (forced-colors: active) {
+  .flow-gap-line, .flow-band { stroke: CanvasText; }
+  .flow-bands text { fill: CanvasText; }
+  .flow-bands .flow-band-name { stroke: Canvas; }
+  .flow-gap-up { fill: CanvasText; }
+  .flow-gap-down { fill: Canvas; }
+  .flow-band.is-on { stroke: Highlight; stroke-width: 3px; }
+}
 /* Room for the longest sentence, so a new one does not move the page. */
 .flow-panel p.flow-say { min-height: 3em; margin: var(--sp-0); font-size: var(--fs-md); }
 .flow-details summary { cursor: pointer; color: var(--text-muted); }
@@ -21,3 +63,11 @@
 .flow-panel p.flow-note { min-height: 1.5em; color: var(--text-muted); }
 /* The "Not moving" line: each number opens the activity monitor on its rows. */
 .flow-notmoving-part { padding: var(--sp-0); border: none; background: none; color: var(--status-info); font: inherit; font-variant-numeric: tabular-nums; text-decoration: underline; cursor: pointer; }
+/* Its height is set once by flow-panel.js, and the rows scroll inside. */
+.flow-turn { margin: var(--sp-4) var(--sp-0); }
+.flow-turn-list { margin: var(--sp-2) var(--sp-0) var(--sp-0); padding: var(--sp-0); overflow-y: auto; list-style: none; overflow-anchor: none; }
+.flow-turn-list li { display: flex; align-items: flex-start; gap: var(--sp-4); padding: var(--sp-3) var(--sp-0); border-top: var(--line-width) solid var(--line-subtle); }
+.flow-turn-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.flow-turn-link { color: var(--text); font-weight: var(--fw-semibold); }
+.flow-turn-about { color: var(--text-muted); }
+.flow-turn-flags { color: var(--status-attention); font-weight: var(--fw-semibold); }

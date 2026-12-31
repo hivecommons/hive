@@ -120,8 +120,8 @@ func TestReviewerLanePromptKeepsDoNotWaitForCI(t *testing.T) {
 		t.Fatal("fixture produced no work list")
 	}
 	for _, msg := range []string{
-		s.buildReviewerMessageHardcoded("adjudicator", reviewerCloseACMMLevel, workList),
-		s.renderReviewerLaneTemplate("adjudicator", &github.ActionableResult{}, reviewerCloseACMMLevel, workList),
+		s.buildReviewerMessageHardcoded("adjudicator", reviewerCloseACMMLevel, workList, false),
+		s.renderReviewerLaneTemplate("adjudicator", &github.ActionableResult{}, reviewerCloseACMMLevel, workList, false),
 	} {
 		for _, want := range []string{"Do Not Wait for CI", "Never watch, poll, or sleep on\nCI"} {
 			if !strings.Contains(msg, want) {

@@ -30,6 +30,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/blocker"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -343,11 +344,13 @@ type Input struct {
 	// adopt-supersede, Adopt now included, cannot take it over, so the
 	// ladder's adoption rung is skipped for it.
 	ForkRehomeRefused bool
-	// WorkflowPath: the PR edits `.github/workflows/*` (read from its file
-	// list or from an `adoption-stalled:…workflow-path` park reason). The
-	// hive's App has no `workflows` permission, so supersede-adoption is
-	// refused by the adoption fence: deciding to adopt cannot take effect
-	// (hivecommons/hive#15188).
+	// WorkflowPath: the PR edits a fenced file — a CI workflow / action
+	// definition, a workflow boundary guard rule file or a pinned workflow
+	// golden file (read from its file list or from an
+	// `adoption-stalled:…workflow-path` park reason). The adoption fence
+	// refuses to publish any of those from the hive, whatever the App's
+	// permissions, so supersede-adoption is refused: deciding to adopt
+	// cannot take effect (hivecommons/hive#15188, #28724).
 	WorkflowPath bool
 	// WorkflowsPushable: the hive checked that it can land a
 	// .github/workflows change in this repository. The App installation
@@ -394,7 +397,7 @@ type Input struct {
 	AdoptedByHive bool
 	// AdoptedPushRefused names why the hive cannot push the adopted PR's
 	// branch (fork-rehome-refused, a fork without maintainer edits or with
-	// a workflow-file diff, a recorded capability blocker); "" when it can.
+	// a fenced-file diff, a recorded capability blocker); "" when it can.
 	// The fixer cannot carry out a direction then (projectbluefin/utah#919,
 	// projectbluefin/testsuite#1037).
 	AdoptedPushRefused string
@@ -1211,13 +1214,14 @@ func decidePR(in Input) Decision {
 		}
 	}
 	if !in.HiveAuthored && !in.PersonAuthored() && !in.ContributorOnline && in.WorkflowPath && (in.AdoptionStalled || in.AdoptionGraceElapsed || in.Conflicting || in.CIRed() || in.DCOMissing) {
-		// The adoption engine refuses to publish a contributor's workflow
-		// edits from the App (contributor-lane:workflow-path), so an
-		// adopt-supersede here is decided and never executed
-		// (hivecommons/hive#15188). Same rule as the issue-side gap
-		// (#15127) so the tracker routes it to the capability blocker.
-		return recommendOnly(RuleCapabilityGap, "the PR edits .github/workflows and the hive's GitHub App lacks the `workflows` permission, so the adoption fence refuses to supersede it; deciding to adopt cannot take effect",
-			"grant the App the `workflows` permission and re-run the decision, or have a person rebase and merge "+ref+" on GitHub, or close it as superseded")
+		// The adoption engine refuses to publish a contributor's fenced-
+		// file edits from the App (contributor-lane:workflow-path,
+		// hivecommons/hive#28724), so an adopt-supersede here is decided
+		// and never executed (hivecommons/hive#15188). Same rule as the
+		// issue-side gap (#15127) so the tracker routes it to the
+		// capability blocker.
+		return recommendOnly(RuleCapabilityGap, "the PR edits "+prstage.FencedFileList+", and the hive never publishes those edits on a branch of this repository, so the adoption fence refuses to supersede it; deciding to adopt cannot take effect",
+			"a person pushes the fix to the PR's own branch and merges "+ref+" on GitHub, or cherry-picks it onto a maintainer-owned branch, or closes it as superseded")
 	}
 	if in.ReporterTrustHold && in.CIGreen && !in.Conflicting && !in.DCOMissing {
 		d := releasePR("reporter-trust", "approve "+ref+": the fixing PR is sound, so the reporter-trust hold is cleared", "a reporter-trust hold is cleared when the fixing PR is sound")

@@ -24,11 +24,14 @@ import (
 // v5→v6 union adds existing test sleeps from the merged trees (#10738).
 // +1 for the one-second fallback-hold wait in model_limit_headroom_test.go
 // (#26668), which has no signal to wait on.
+// +1 for the your-turn listing hold-open wait in your_turn_lane_test.go
+// (#28793): the ask has to land after the listing starts holding it open and
+// the handler exposes no hook for that, so there is no signal to wait on.
 // Lowered to the actual 203 count: the v6 tip this branch merged (94d9f007,
 // #26367 rework) already measures 203 — the count dropped upstream of this
 // branch while the constant still read 204 there — so the ratchet is
 // lowered here to keep biting.
-const sleepBaseline = 203
+const sleepBaseline = 204
 
 // sleepCall is the literal the ratchet counts. Kept as a constant so the
 // message and the count cannot drift apart.

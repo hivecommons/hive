@@ -6,10 +6,17 @@ It works with nothing set and changes nothing by itself ([#28692](https://github
 
 ## What you see
 
-- **Three numbers**, each with a line for the last 24 hours: **Producing** (issues opened in the last hour), **Working** (open issues and changes) and **Merging** (changes merged in the last hour). Merging is coloured only when it is outside the target.
+- **Four numbers** in the order work goes, each with a line for the last 24 hours: **Producing** (issues opened in the last hour), **Open** (every open issue and change), **Working** (what the hive can move now) and **Merging** (changes merged in the last hour). Merging is coloured only when it is outside the target.
+- Under **Open**, whether the queue grew: "▲ up 12 in the last hour". Its line has two sides: what came in (solid) and what left (dashed), per hour. The space between is orange while the queue grows and blue while it shrinks.
 - **One sentence** that says how things are, such as "On target. Nothing needs you." or "Review is the limit: 21 changes are in review."
-- **One switch**: **Off** says how things are and suggests nothing. **Advise** also suggests what to change.
+- **How we know**: point at the sentence, or open Details, for the numbers behind it, the time they cover, the record they are from and when they were read.
+- **One switch**: **Off** says how things are and suggests nothing. It also turns off the auto-balancer, which uses the same setting. **Advise** also suggests what to change.
+- **Your turn**: what waits for you, with what the adjudicator recommends.
 - **Details**, closed until you open it.
+
+**Working is not Open.** Working is the middle number of the Throughput menu entry and the activity monitor's *Moving*: rows that are ready for a worker, claimed, in progress, in checks, in review or about to merge.
+Open also has what is on hold, blocked, stuck or waiting for a person. It is the board pressure number, issues and changes together.
+Working is counted by [the one rule](one-decision-rule.md)'s summary of the board; with the rule off there is no count, the number shows a dash, and the sentence and the advice hold rather than read none.
 
 A "change" is a pull request or a merge request.
 The panel reads the hive's own board and history, so it says the same on every [forge](forge-app-setup.md) and shows what the hive knows there.
@@ -19,23 +26,59 @@ The panel reads the hive's own board and history, so it says the same on every [
 The sentence names one problem, the first in this list that holds.
 
 1. The base branch is failing its checks.
-2. The hive restarted less than 20 minutes ago, or is still reading the repositories.
-3. More items wait for you than the target allows.
-4. Merges are under the target, and merging, review or checks hold the most work. The largest of the three is named. When the largest is work the hive itself calls ready that is not merging, the sentence says so: "Merging is the limit: 14 changes are approved but not merging."
-5. There is too much open work.
-6. There is too little open work.
-7. Merges are under the target for another reason.
-8. Merges are over the target.
-9. On target. If a few items wait for you, it says how many.
+2. The hive has used up its requests to the forge. It goes on at 15:42Z.
+3. The hive restarted less than 20 minutes ago, or is still reading the repositories.
+4. The one rule is off, so what is in work is not counted.
+5. More items wait for you than the target allows.
+6. Merges are under the target, and merging, review or checks hold the most work. The largest of the three is named. When the largest is work the hive itself calls ready that is not merging, the sentence says so: "Merging is the limit: 14 changes are approved but not merging."
+7. There is too much in work.
+8. There is too little in work.
+9. Merges are under the target for another reason.
+10. Merges are over the target.
+11. On target. If a few items wait for you, it says how many.
 
 The base branch counts as failing when a change in the primary repository fails only on checks that fail on the base too.
 The hive does not know that on every forge. Where it does not, the sentence never shows.
 
+The forge request budget is what the forge allows the hive to ask in the current window; on GitHub it is the API rate limit ([#28747](https://github.com/hivecommons/hive/issues/28747)).
+The sentence shows only when the budget is critical or nothing is left, and the advice holds until the window starts over — with no known end when the forge does not say when that is — so no cadence change is suggested until then.
+A forge that reports no budget shows nothing about it.
+
 While changes are ready but not merging and that is the largest hold, the panel does not advise running the producers more often: more work behind a merge path that does not take its turn is not what the flow needs.
+
+## Your turn
+
+The list is the one behind the "Your turn" badge of the activity monitor, so both show the same number. Longest waiting comes first.
+Each says who opened it, why it asks, how long it has waited, and what the [adjudicator](clanker-hive-agent-roles.md) recommends for its current version.
+
+- A row the adjudicator recommends approving has a checkbox. **Select all recommended** ticks those that carry no flag. **Approve** approves what is ticked, one after another, and each row shows its own result.
+- A flag names something to look at first: a security finding, workflow files, protected files, `ADOPTERS`, a red-team change, or an author who is not trusted. You can tick such a row yourself. Nothing ticks it for you.
+- **Decide** goes to the row in the activity monitor, where every other choice is. Its buttons work as before.
+- An approval counts only for the version the adjudicator judged. After a new commit the tick goes and the hive refuses the approval. The tick also goes when a flag is added after you ticked.
+- The adjudicator only recommends. Nothing is approved without your click, and what an approval leads to is the same as in the activity monitor.
+
+A row carries the adjudicator's recorded recommendation for the version it judged when one stands, the same record the item's own row shows ([#28737](https://github.com/hivecommons/hive/issues/28737)); a record on another version is not shown.
+**In [shadow mode](adjudicator-recommendations.md#shadow-mode), the default, no row has a checkbox.** The row says "The adjudicator would recommend: approve" and why, and you decide as before.
+The hive's own adjudicator does not record recommendations yet: it rules only on the hive's own pull requests that got stuck, and where it recommends closing one, or hands it to a person, the row says "needs the owner".
+Other rows say "Waiting for the adjudicator".
+
+The hive checks every approval of several itself: the item must be recommended for that version, whatever the page sent.
+The facts that refuse an approval are the record's own, the same ones everywhere ([when the hive refuses an approval](adjudicator-recommendations.md#when-the-hive-refuses-an-approval)): a review that asks for changes, an unfinished review, checks that have not passed, an AI credit line in a commit, and the rest.
+They turn "approve" into "needs the owner".
+Each approval is in the audit log with who, the item, its head, the name of the press that covered it, and the adjudicator's reason.
 
 ## Details
 
-Details has what the numbers are made of, the stage that limits the flow, the full advice with how often each producer would run, and the targets.
+**Where the open work stands, by hour** stacks the activity monitor's rows by stage for the last 24 hours.
+A band that gets thicker is where work piles up.
+Point at it, or use the arrow keys, to read the stage and count. **Show as a table** has the same numbers.
+
+The hive reads the board every 15 minutes at most and keeps it for 48 hours, also across a restart (`flow-history.json`).
+An item came in when it was not on the board before, and left when it is gone, so the two sides add up to the change in the open count.
+An item that comes and goes between two readings is not counted.
+An hour nobody recorded stays empty, and until there are two hours in a row it says "Not enough history yet". Nothing is filled in afterwards.
+
+Details has what the numbers are made of, what is left of the forge's requests and when they go on again (when the forge says when), the stage that limits the flow, the full advice with how often each producer would run, and the targets.
 
 One line counts what is not moving, by reason, such as:
 
@@ -69,8 +112,13 @@ You do not have to set any. An empty box uses the default it shows. Only the own
 |---|---|
 | `merges_per_hour_min` | 20 |
 | `merges_per_hour_max` | 30 |
-| `open_items_max` | 110 |
+| `in_work_max` | 3 hours of merges at the top of the range: 90 |
 | `waiting_for_person_max` | 10 |
+
+`in_work_max` bounds what is in work, because that is what producing less brings down.
+An item on hold or blocked is open on purpose, so it does not count.
+The default follows the merge range: at that rate everything in work merges within three hours, and more only waits longer.
+The key `open_items_max` of the first version, which counted everything open, has no effect any more.
 
 The defaults fit a busy hive.
 On a small one, set a lower number of merges per hour, or the panel always says it is under target.
@@ -83,7 +131,7 @@ governor:
     targets:
       merges_per_hour_min: 2
       merges_per_hour_max: 5
-      open_items_max: 30
+      in_work_max: 15
     average_since: 2026-12-30T14:00:00Z
 ```
 
@@ -101,12 +149,14 @@ The rules are one function, `AdviseFlow` in `src/pkg/autobalance/flow.go`. The f
 | The hive started less than 20 minutes ago, or has not finished reading the repositories | Wait |
 | Drain mode is on | Wait |
 | Changes in the primary repository fail only on checks that are red on the base branch too | Wait, and fix the base branch first |
+| The hive has used up its requests to the forge | Wait until they reset |
+| The one rule is off, so the work in progress is not counted | Wait |
 | A cadence changed in the last hour, by anyone | Wait: the effect takes that long to show |
-| Over the open or waiting target, but lower than an hour ago | Nothing: it is coming down |
+| Over the in-work or waiting target, but lower than an hour ago | Nothing: it is coming down |
 | Over a target, and the producers opened nothing in the last hour | Nothing: slowing them would not help |
 | Over a target, and people opened more of the new issues than the producers did | Nothing: slowing the producers would not help much |
 | Over a target otherwise | Every producer one step less often |
-| Under 45% of the open target, not rising, at most 5 issues ready, checks, review and merge queue together holding no more than an hour of the merge target, the waiting target not reached, and merges below their target | Every producer one step more often — but not while changes are ready but not merging and that is the largest hold |
+| Under 45% of the in-work target, not rising, at most 5 issues ready, checks, review and merge queue together holding no more than an hour of the merge target, the waiting target not reached, and merges below their target | Every producer one step more often — but not while changes are ready but not merging and that is the largest hold |
 | Anything else | Nothing. If merges are under target, it says so |
 
 A step is one rung of 30m, 1h, 2h, 3h, 4h, 6h, 8h, in the governor mode in force.
@@ -118,5 +168,6 @@ To act on the advice, change the producers' cadences in **Settings → Governor*
 
 ## What it does not do
 
-It does not merge, approve, label, pause or change autonomy, and it does not decide how many workers run.
+The advice and the auto-balancer do not merge, approve, label, pause or change autonomy, and they do not decide how many workers run.
 The [worker autoscaler](clanker-autoscaler.md) does that, and has its own merge target for the per-turn issue limit.
+The [Your turn](#your-turn) list is the one exception: its **Approve** records the approvals you give it, and nothing is approved without your click.

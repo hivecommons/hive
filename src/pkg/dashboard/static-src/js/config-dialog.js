@@ -28,22 +28,47 @@
         if (type === 'governor' && overrideTab === 'Access') overrideTab = 'Security';
         const rememberedTab = type === 'governor' && savedTab === 'Access' ? 'Security' : savedTab;
         const initialTab = (overrideTab && tabs.includes(overrideTab)) ? overrideTab : (rememberedTab && tabs.includes(rememberedTab) ? rememberedTab : tabs[0]);
-        document.getElementById('config-body').innerHTML = '<div style="text-align:center;padding:40px;color:var(--muted)">Loading…</div>';
+        // The settings from the last open are drawn at once, locked, while the
+        // hive is asked again (config-reads.js). A chat proposal edits the form
+        // before the first tab is drawn, so it waits for the real answer.
+        const known = window._chatConfigProposal ? null : configKnownGet(configDataURL(type, agentName));
+        const nameTitle = () => {
+          const dn = (_configState.data.general || {}).displayName;
+          if (dn && type !== 'governor') document.querySelector('.config-title').textContent = `${dn} Configuration`;
+        };
+        if (known) {
+          _configState.data = JSON.parse(known);
+          _configState.known = known;
+          _configState.checking = true;
+          if (typeof settingsNoteLoaded === 'function') settingsNoteLoaded(type, _configState.data);
+          nameTitle();
+          switchConfigTab(initialTab);
+        } else {
+          document.getElementById('config-body').innerHTML = '<div style="text-align:center;padding:40px;color:var(--muted)">Loading…</div>';
+          if (type === 'governor') configWarmTab(initialTab);
+        }
         loadConfigData(type, agentName).then((current) => {
           // A superseded or cancelled load must not paint this dialog.
           if (!_configModalOpen || !current) return;
+          _configState.checking = false;
+          configMarkChecking(document.getElementById('config-body'));
           // Nothing loaded: say so, and never render a tab from the empty
           // placeholder (#7405).
           if (_configState.loadError) { renderConfigLoadError(); return; }
-          const dn = (_configState.data.general || {}).displayName;
-          if (dn && type !== 'governor') {
-            document.querySelector('.config-title').textContent = `${dn} Configuration`;
-          }
+          nameTitle();
           try {
             // A chat config proposal (#19978) fills its value in before the
             // first tab renders, so the form shows it.
             if (type === 'agent' && typeof applyChatConfigProposal === 'function') applyChatConfigProposal();
-            switchConfigTab(initialTab);
+            if (!known) switchConfigTab(initialTab);
+            else if (!_configState.unchanged) {
+              // Something else changed the settings meanwhile: draw the tab
+              // being read again, at the same place.
+              const body = document.getElementById('config-body');
+              const top = body.scrollTop;
+              renderConfigTab(_configState.tab);
+              body.scrollTop = top;
+            }
             if (type === 'governor' && _configState.initialSetting) {
               if (!settingsSearchOpenKey(_configState.initialSetting)) settingsSearchPrefill(_configState.initialSetting);
             } else if (type === 'governor' && _configState.initialSearch) settingsSearchPrefill(_configState.initialSearch);
@@ -65,6 +90,7 @@
       _configLoadSeq++;
       if (_configLoadAbort) { _configLoadAbort.abort(); _configLoadAbort = null; }
       _configState = { type: null, agent: null, tab: null, data: {}, dirty: {}, promptTemplateDirty: false, promptTemplateValue: '' };
+      configMarkChecking(null);
       const chatProposalBanner = document.getElementById('config-chat-proposal-banner');
       if (chatProposalBanner) chatProposalBanner.remove();
       setupSettingsSearchControls(null);
@@ -237,6 +263,7 @@
       }
 
       if (!_acmmPacks) {
+        document.getElementById('acmm-packs-list').innerHTML = '<div class="text-muted">Loading levels…</div>';
         try {
           const res = await fetch('/api/packs');
           _acmmPacks = await res.json();
@@ -329,13 +356,13 @@
         ).join('');
 
         const knowledgeNotes = (p.agents || []).filter(a => a.knowledgeUse).map(a =>
-          `<div style="font-size:0.7rem;color:var(--muted);padding:var(--sp-1) var(--sp-0)">
+          `<div class="muted-xs" style="padding:var(--sp-1) var(--sp-0)">
             <span style="font-weight:600">${esc(a.emoji || '')} ${esc(a.displayName || a.name)}</span>: ${esc(a.knowledgeUse || '').substring(0, 120)}${(a.knowledgeUse || '').length > 120 ? '…' : ''}
           </div>`
         ).join('');
 
         const interactionNotes = (p.agents || []).filter(a => a.interactions).map(a =>
-          `<div style="font-size:0.7rem;color:var(--muted);padding:var(--sp-1) var(--sp-0)">
+          `<div class="muted-xs" style="padding:var(--sp-1) var(--sp-0)">
             <span style="font-weight:600">${esc(a.emoji || '')} ${esc(a.displayName || a.name)}</span>: ${esc(a.interactions || '')}
           </div>`
         ).join('');
@@ -345,15 +372,15 @@
             <span style="font-size:var(--fs-2xl);font-weight:800;color:${color};min-width:32px">L${p.level}</span>
             <div style="flex:1">
               <div style="font-weight:700;font-size:0.9rem">${esc(p.name)} ${isCurrent ? '<span style="font-size:0.7rem;background:' + color + ';color:#fff;padding:var(--sp-1) var(--sp-4);border-radius:8px;margin-left:var(--sp-3)">CURRENT</span>' : ''}</div>
-              <div style="font-size:0.78rem;color:var(--muted);margin-top:var(--sp-1)">${esc(p.description || '')}</div>
+              <div class="muted-xs mt-1">${esc(p.description || '')}</div>
               ${p.level === guide.level ? '<div class="mt-2 fs-sm"><a class="text-accent" href="' + guide.url + '" target="_blank" rel="noopener">Read the Level 6 operating guide ↗</a> before switching: unattended merging needs real required checks and a tested merge stop.</div>' : ''}
             </div>
             <div style="text-align:right;min-width:80px">
-              <div style="font-size:0.7rem;color:var(--muted)">${p.agentCount} agent${p.agentCount !== 1 ? 's' : ''}</div>
+              <div class="muted-xs">${p.agentCount} agent${p.agentCount !== 1 ? 's' : ''}</div>
               ${!isCurrent && p.level > 0 ? '<button class="hv-btn btn-primary btn-sm" data-action="applyACMMPack" data-arg0="' + p.level + '" data-arg-types="j" style="margin-top:var(--sp-2);padding:6px 14px;background:' + color + ';color:#fff;border:none;border-radius:var(--r);font-size:var(--fs-sm);font-weight:600;cursor:pointer">Apply</button>' : ''}
             </div>
           </div>
-          ${p.governor ? '<div style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-3)"><span style="font-weight:600">Governor:</span> ' + esc(p.governor.modes || 'none') + ' · <span style="font-weight:600">Merge:</span> ' + esc(p.governor.mergePolicy || 'manual') + '</div>' : ''}
+          ${p.governor ? '<div class="muted-xs mb-3"><span style="font-weight:600">Governor:</span> ' + esc(p.governor.modes || 'none') + ' · <span style="font-weight:600">Merge:</span> ' + esc(p.governor.mergePolicy || 'manual') + '</div>' : ''}
           ${agentList ? '<details class="mt-3"><summary style="font-size:var(--fs-sm);font-weight:600;cursor:pointer;color:var(--fg)">Agents (' + p.agentCount + ')</summary><div style="margin-top:var(--sp-3);padding-left:var(--sp-2)">' + agentList + '</div></details>' : ''}
           ${interactionNotes ? '<details class="mt-2"><summary style="font-size:0.72rem;font-weight:600;cursor:pointer;color:var(--muted)">How the agents work together</summary><div style="margin-top:var(--sp-2);padding-left:var(--sp-2)">' + interactionNotes + '</div></details>' : ''}
           ${knowledgeNotes ? '<details class="mt-2"><summary style="font-size:0.72rem;font-weight:600;cursor:pointer;color:var(--muted)">What the agents look up in Knowledge</summary><div style="margin-top:var(--sp-2);padding-left:var(--sp-2)">' + knowledgeNotes + '</div></details>' : ''}
@@ -694,12 +721,19 @@
       let timedOut = false;
       const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, CONFIG_LOAD_TIMEOUT_MS);
       try {
-        const url = type === 'governor' ? '/api/config/governor' : `/api/config/agent/${agentName}`;
-        const res = await fetch(url, { signal: ctl.signal });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
+        const url = configDataURL(type, agentName);
+        // The read the pointer started (config-reads.js) is this open's read.
+        let data = await configWarmAnswer(url, ctl.signal);
+        if (!data) {
+          const res = await fetch(url, { signal: ctl.signal });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          data = await res.json();
+        }
         if (seq !== _configLoadSeq) return false;
-        _configState.data = data;
+        // Same settings as the ones already drawn: leave them alone.
+        _configState.unchanged = !!_configState.known && _configState.known === JSON.stringify(data);
+        if (!_configState.unchanged) _configState.data = data;
+        configKnownKeep(url, data);
         // What the server holds, kept to compare a save against, and whether
         // the hive can store a change right now (hivecommons/hive#27678).
         if (typeof settingsNoteLoaded === 'function') settingsNoteLoaded(type, data);

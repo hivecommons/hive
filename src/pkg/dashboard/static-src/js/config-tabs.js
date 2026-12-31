@@ -29,6 +29,7 @@
       // A tab click after a failed load must not render the placeholder data
       // as if it were the agent's config (#7405).
       if (_configState.loadError) { renderConfigLoadError(); return; }
+      if (_configState.type === 'governor' && typeof configWarmTab === 'function') configWarmTab(tabId);
       if (_configState.type === 'agent') {
         body.innerHTML = renderAgentTab(tabId);
         // The Prompts tab renders a shell synchronously, then loads this
@@ -91,6 +92,7 @@
       // invariant on every render (requirement #4). Cheap and idempotent — a
       // no-op on tabs/dialogs without a repos list.
       if (typeof syncRepoSaveGuard === 'function') syncRepoSaveGuard();
+      if (typeof configMarkChecking === 'function') configMarkChecking(body);
     }
 
     // Safety-gate regression banner (#16438): /api/status config.gate_regressions
@@ -1431,7 +1433,7 @@
           '<div class="config-field"><label>Port ' + yamlHint('dashboard.port') + '</label><input type="number" min="1" max="65535" value="' + esc(String(dash.port || 3001)) + '" data-change-action="markDirty" data-arg0="dashboard" data-arg1="port" data-arg-types="s,s,N"><div class="config-help">Requires restart.</div></div>' +
           '<div class="config-field"><label>Agent poll interval (seconds) ' + yamlHint('dashboard.agent_poll_interval_s') + '</label><input type="number" min="1" value="' + esc(String(dash.agent_poll_interval_s || 0)) + '" data-change-action="markDirty" data-arg0="dashboard" data-arg1="agent_poll_interval_s" data-arg-types="s,s,N"></div>' +
         '</div>' +
-        '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.experiment_lab ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="experiment_lab"></div><span class="config-toggle-label">Experiment Lab (nous) ' + yamlHint('dashboard.experiment_lab') + ' <span class="text-muted">Adds the 🧪 Experiment Lab (nous) section and its sidebar entry on the next status refresh — no reload needed.</span></span></div>' +
+        '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.experiment_lab ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="experiment_lab"></div><span class="config-toggle-label">Show Experiment Lab in the left menu ' + yamlHint('dashboard.experiment_lab') + ' <span class="text-muted">Adds the Experiment Lab (nous) section and its menu entry within a few seconds, without a reload. Off by default. Switching it off hides both and keeps the data.</span></span></div>' +
         experimentLabToggleHelpHTML(currentACMMLevelForSettings(), 'dashboard') +
         '<div class="config-toggle"><div class="config-toggle-switch ' + (dash.subscription_gauge_header ? 'on' : '') + '" data-action="toggleConfigSwitch" data-section="dashboard" data-key="subscription_gauge_header"></div><span class="config-toggle-label">Also show the usage gauge in the header ' + yamlHint('dashboard.subscription_gauge_header') + ' ' + settingHelpMark('settings', 'dashboard', 'Usage gauge in the header', 'The usage fuel gauge is on the Overview by default for the owner, with a row for each provider the agents use (Claude, Copilot and others). This also shows it as a small chip in the header on every page, with the needle on the limit closest to empty. It reads the usage measurements hive already makes, so it adds no calls to any provider. Only the hive owner sees it. These are the plans this hive is signed in with, not the hive token budget. Off by default.') + '</span></div>' +
         renderGovDashboardForagerLaunch(dash) +
@@ -2194,7 +2196,7 @@
             <input type="text" id="gov-bob-session-prefix" value="${esc(sessionPrefix || '')}" placeholder="e.g. hive-" data-change-action="markDirty" data-arg0="bob" data-arg1="sessionPrefix" data-arg-types="s,s,w">
             <div class="text-muted">Default off. When set, bob agents without their own label report as <code>${esc((sessionPrefix || 'hive-') + 'scanner')}</code> in Bobalytics; their Hive name, tmux session, HOME, workdir, beads, claims and token buckets do not change.</div>
           </div>
-          <div style="font-size:0.74rem;color:var(--muted);line-height:1.5">
+          <div class="muted-xs" style="line-height:1.5">
             bob cannot complete browser sign-in inside a pod (its callback resolves to
             the pod, not your machine) and offers no device-code flow, so an API key is
             its only headless credential. Saving a key takes effect immediately — no pod
@@ -2234,7 +2236,7 @@
           read-only.
         </div>
         <div id="access-hub-note" class="fs-sm mb-4" hidden></div>
-        <div id="access-users-status" style="font-size:0.72rem;color:var(--muted);margin-bottom:var(--sp-4)"></div>
+        <div class="muted-xs mb-4" id="access-users-status"></div>
         <div id="access-users-list" tabindex="-1"><div class="var-empty">Loading…</div></div>`;
     }
 
@@ -2316,7 +2318,7 @@
           <b>static</b> and <b>env</b> can be managed here; <b>script</b> and <b>http</b> (which run
           commands or fetch URLs) are seed-only — see <i>Advanced</i> below.
         </div>
-        <div id="variables-status" style="font-size:0.72rem;color:var(--muted);margin-bottom:var(--sp-4)"></div>
+        <div class="muted-xs mb-4" id="variables-status"></div>
         <div id="variables-list"><div class="var-empty">Loading variables…</div></div>
         <div class="var-section">
           <div class="var-heading">Add a variable</div>
@@ -2324,7 +2326,7 @@
         </div>
         <details class="var-section">
           <summary class="var-summary">Advanced — script &amp; http variables (seed config only)</summary>
-          <div style="font-size:0.78rem;color:var(--muted);line-height:1.55;margin-top:var(--sp-4)">
+          <div class="muted-xs mt-4" style="line-height:1.55">
             Two more variable types back a <code>\${NAME}</code> with a live value:
             <ul style="margin:6px 0 6px 18px;padding:var(--sp-0)">
               <li><b>script</b> — the trimmed stdout of a command (e.g. <code>git rev-parse</code>).</li>
@@ -2998,7 +3000,7 @@
           return `<div id="forge-app-actions" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--border);margin-top:10px;padding-top:10px">
               <a href="${esc(a.install_url)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:7px 16px;border:none;border-radius:var(--r);background:var(--cyan);color:var(--bg);font-weight:600;font-size:0.8rem;text-decoration:none">Install GitHub App on ${hostLabel}</a>
               ${recheckBtn}
-              <span style="font-size:0.74rem;color:var(--muted)">No installation is linked${a.installation_id ? '' : ' (Installation ID is 0)'} — install the App, then Re-check.</span>
+              <span class="muted-xs">No installation is linked${a.installation_id ? '' : ' (Installation ID is 0)'} — install the App, then Re-check.</span>
             </div>`;
         }
         return `<div id="forge-app-actions" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-top:1px solid var(--border);margin-top:10px;padding-top:10px">
@@ -3008,7 +3010,7 @@
       }
       if (a.install_url && a.installation_id) {
         return `<div id="forge-app-actions" style="border-top:1px solid var(--border);margin-top:10px;padding-top:10px">
-            <a href="${esc(a.install_url)}" target="_blank" rel="noopener noreferrer" style="font-size:0.76rem;color:var(--muted);text-decoration:underline">View App settings on ${hostLabel}</a>
+            <a href="${esc(a.install_url)}" target="_blank" rel="noopener noreferrer" class="muted-xs" style="text-decoration:underline">View App settings on ${hostLabel}</a>
           </div>`;
       }
       return '';
@@ -3030,11 +3032,11 @@
         <div style="border-top:1px solid var(--border);margin-top:10px;padding-top:10px">
           <div style="font-size:0.78rem;font-weight:600;margin-bottom:var(--sp-4)">Edit active config</div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-4);margin-bottom:var(--sp-4)">
-            <label style="font-size:0.72rem;color:var(--muted)">App ID<input id="forge-app-appid" type="number" value="${esc(String(a.app_id || ''))}" style="${inputStyle}"></label>
-            <label style="font-size:0.72rem;color:var(--muted)">Installation ID<input id="forge-app-instid" type="number" value="${esc(String(a.installation_id || ''))}" style="${inputStyle}"></label>
+            <label class="muted-xs">App ID<input id="forge-app-appid" type="number" value="${esc(String(a.app_id || ''))}" style="${inputStyle}"></label>
+            <label class="muted-xs">Installation ID<input id="forge-app-instid" type="number" value="${esc(String(a.installation_id || ''))}" style="${inputStyle}"></label>
           </div>
-          <label style="font-size:0.72rem;color:var(--muted)">Key file path ${yamlHint('github.key_file')}<input id="forge-app-keyfile" type="text" value="${esc(a.key_file || '')}" style="${inputStyle};margin-bottom:var(--sp-4)"></label>
-          <label style="font-size:0.72rem;color:var(--muted)">Private key (PEM — write-only, replaces the key file; never displayed back)<textarea id="forge-app-pem" rows="3" placeholder="-----BEGIN RSA PRIVATE KEY----- (leave empty to keep the current key)" style="${inputStyle};font-family:monospace;margin-bottom:var(--sp-4)"></textarea></label>
+          <label class="muted-xs">Key file path ${yamlHint('github.key_file')}<input id="forge-app-keyfile" type="text" value="${esc(a.key_file || '')}" style="${inputStyle};margin-bottom:var(--sp-4)"></label>
+          <label class="muted-xs">Private key (PEM — write-only, replaces the key file; never displayed back)<textarea id="forge-app-pem" rows="3" placeholder="-----BEGIN RSA PRIVATE KEY----- (leave empty to keep the current key)" style="${inputStyle};font-family:monospace;margin-bottom:var(--sp-4)"></textarea></label>
           <button class="hv-btn btn-primary" id="forge-app-save-btn" data-action="saveForgeApp">Save</button>
         </div>`;
     }
@@ -3390,7 +3392,7 @@
       return `
         <div style="border:1px solid var(--border);border-radius:8px;padding:12px 14px;margin-bottom:10px;background:var(--surface)">
           <div style="font-weight:600;font-size:0.9rem;margin-bottom:var(--sp-2)">${esc(label)} discovery auth</div>
-          <div style="font-size:0.74rem;color:var(--muted);margin-bottom:10px">
+          <div class="muted-xs mb-4">
             Optional auth for the ${esc(label)} backend's <code>/v1/models</code> discovery. Plain ${esc(label)}
             servers need no key, but the endpoint may be a key-gated gateway. References only — the key value is
             never stored in config.
@@ -3463,7 +3465,7 @@
       host.innerHTML = `
         <div style="border:1px solid var(--cyan);border-radius:8px;padding:14px;margin-bottom:var(--sp-5);background:var(--surface)">
           <div style="font-weight:600;font-size:0.9rem;margin-bottom:var(--sp-2)">⚡ Fund this hive with OpenRouter</div>
-          <div style="font-size:0.76rem;color:var(--muted);margin-bottom:10px">Scan the QR (or open the link) to authorize on OpenRouter. A scoped key funded from your OpenRouter credits is stored as the <code>openrouter</code> gateway — the key never leaves this hive.</div>
+          <div class="muted-xs mb-4">Scan the QR (or open the link) to authorize on OpenRouter. A scoped key funded from your OpenRouter credits is stored as the <code>openrouter</code> gateway — the key never leaves this hive.</div>
           <label for="or-model-input" class="d-block fs-sm text-muted mb-2">Default model for the new gateway</label>
           <div class="mb-4">${picker}</div>
           <div style="display:flex;gap:var(--sp-4);margin-top:var(--sp-2)">
@@ -3592,7 +3594,7 @@
             <button class="hv-btn btn-primary btn-sm" data-action="editGateway" data-arg0="${esc(gw.name)}">Edit</button>
             <button class="hv-btn btn-danger btn-sm" data-action="deleteGateway" data-arg0="${esc(gw.name)}">Delete</button>
           </div>
-          <div style="font-size:0.74rem;color:var(--muted);margin-top:var(--sp-4);word-break:break-all">
+          <div class="muted-xs mt-4" style="word-break:break-all">
             <div>Endpoint: ${esc(gw.endpoint || '—')}</div>
             <div>Default model: ${esc(gw.default_model || '—')} · ${keyLine}</div>
           </div>
@@ -4174,7 +4176,7 @@
         <div class="config-field">
           <label>Dashboard URL ${settingHelpMark('hub-deployment', 'registering-spokes-to-your-hub', 'Dashboard URL', `The public URL the hub serves this dashboard at. Owned by the hub: it is delivered on the heartbeat and any local edit is reverted by the next one. To serve the dashboard from a different host, set dashboard.public_url — it takes precedence for OAuth and is never overwritten.`)}</label>
           <input type="text" id="hub-dashboard-url" value="${esc(dashUrl)}" readonly disabled style="opacity:0.7">
-          <div style="font-size:0.72rem;color:var(--muted);margin-top:var(--sp-2)">Owned by the hub (heartbeat) — read-only here.${publicUrl ? ' Local override in effect for OAuth: dashboard.public_url = ' + esc(publicUrl) : ''}</div>
+          <div class="muted-xs mt-2">Owned by the hub (heartbeat) — read-only here.${publicUrl ? ' Local override in effect for OAuth: dashboard.public_url = ' + esc(publicUrl) : ''}</div>
         </div>`;
     }
 
