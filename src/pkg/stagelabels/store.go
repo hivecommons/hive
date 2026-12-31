@@ -775,6 +775,10 @@ type Record struct {
 	// CopyOutcome is why the engine opened no copy of a head no worker may push
 	// the fix to (hivecommons/hive#28951).
 	CopyOutcome CopyOutcome `json:"copy_outcome,omitzero"`
+	// Conflict is when the pull request began to conflict with its base, over
+	// every head it had since (NoteConflict, hivecommons/hive#29180). omitzero,
+	// as above.
+	Conflict ConflictClock `json:"conflict,omitzero"`
 	// FixAttempts are the workers' turns on this pull request, over every head
 	// it had, newest last (EditFixAttempts, hivecommons/hive#28269).
 	FixAttempts []FixAttempt `json:"fix_attempts,omitempty"`
