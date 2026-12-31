@@ -106,10 +106,6 @@ func (s *Server) handleFlowBalanceApply(w http.ResponseWriter, r *http.Request) 
 	gov := &s.deps.Config.Governor
 	prevCadences := deepCopyCadences(gov)
 	applied := []autobalance.Change{}
-	// from is the cadence each change replaced, for the hourly record of what
-	// changed (hivecommons/hive#28750): the plan is the hive's, whoever
-	// clicked Apply.
-	from := map[string]string{}
 	for _, c := range changes {
 		mode, ok := gov.Modes[c.Mode]
 		if !ok {
@@ -118,7 +114,10 @@ func (s *Server) handleFlowBalanceApply(w http.ResponseWriter, r *http.Request) 
 		if mode.Cadences == nil {
 			mode.Cadences = map[string]config.Cadence{}
 		}
-		from[c.Mode+"/"+c.Agent] = string(mode.Cadences[c.Agent])
+		// What the click replaced, stamped on the recorded change so undo puts
+		// it back (hivecommons/hive#28750): the plan's own From is what it saw
+		// when it was built, not what the apply moved.
+		c.From = string(mode.Cadences[c.Agent])
 		mode.Cadences[c.Agent] = config.Cadence(c.To)
 		gov.ClaimCadenceOwnership(c.Mode, c.Agent)
 		gov.Modes[c.Mode] = mode
@@ -136,8 +135,8 @@ func (s *Server) handleFlowBalanceApply(w http.ResponseWriter, r *http.Request) 
 	// The hourly record (hivecommons/hive#28750): the hive moved these, the
 	// owner applied its plan. A change that moved nothing records nothing.
 	for _, c := range applied {
-		if was := from[c.Mode+"/"+c.Agent]; was != c.To {
-			s.flowHistory().NoteChange(autobalance.FlowChange{What: c.Agent, From: was, To: c.To, By: autobalance.FlowChangeByHive}, now)
+		if c.From != c.To {
+			s.flowHistory().NoteChange(autobalance.FlowChange{What: c.Agent, From: c.From, To: c.To, By: autobalance.FlowChangeByHive}, now)
 		}
 	}
 	if cur != nil {
