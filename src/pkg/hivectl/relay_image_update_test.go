@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -119,7 +120,7 @@ func TestRelayImageUpdateOnceRequestsTheDrain(t *testing.T) {
 }
 
 // Once the relay honours the drain and holds no task, the watcher flags the
-// restart and stops the container. This pass goes through the ours() branch,
+// restart and stops the container. This pass goes through the ownRequest() branch,
 // so it pulls and re-checks the image before the stop — the
 // re-check-before-restart defence: the container-writable status and control
 // files alone never cause a restart.
@@ -452,11 +453,20 @@ func TestLaunchRelayContainerAutoUpdateRestartsOnNewImage(t *testing.T) {
 	if runs := countContainerRuns(h); runs != 2 {
 		t.Fatalf("the contributor container ran %d times, want 2 (once, once on the new image)", runs)
 	}
+	var restartHints []bool
+	for _, call := range h.fake.all() {
+		if len(call) > 2 && call[1] == "run" && call[2] == "-d" {
+			restartHints = append(restartHints, slices.Contains(call, "-e=HIVE_RELAY_IMAGE_UPDATE_RESTART=1"))
+		}
+	}
+	if !slices.Equal(restartHints, []bool{false, true}) {
+		t.Errorf("update hints for the two launches = %v, want only the restart marked", restartHints)
+	}
 	control, err := readRelayControl(filepath.Join(instance.dir, relayControlFileName))
 	if err != nil {
 		t.Fatalf("the watcher wrote no drain request: %v", err)
 	}
-	if control.Directive != relayDirectiveDrain || control.RequestedBy != relayImageUpdateRequestedBy || control.PID != 4242 {
+	if control.Directive != relayDirectiveDrain || control.RequestedBy != relayImageUpdateRequestedBy || control.PID != 4242 || !control.UpdateRestart {
 		t.Fatalf("drain request = %+v, want the watcher's own for run 4242", control)
 	}
 }
