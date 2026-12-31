@@ -1,11 +1,17 @@
 package github
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
+
+// The shared re-run memo outlives each fixture. Give each check a distinct
+// name so a recycled client address cannot match an earlier fixture's entry.
+var stalledRerunFixtureID atomic.Uint64
 
 // stalledRerunFixtureOpts overrides the fixture's default run and job. The
 // zero value serves the stalled job 33 of a finished, green pull_request run
@@ -63,7 +69,8 @@ func (o stalledRerunFixtureOpts) start(t *testing.T) (*Client, PullRequest, CIRe
 	stalledReruns = map[string]stalledRerun{}
 	stalledRerunMu.Unlock()
 	pr := PullRequest{Repo: "widget", Number: 7, HeadSHA: "cafe", AppAuthored: true}
-	stall := CIReportingObservation{State: "stalled", HeadSHA: "cafe", Check: "tools", CheckStatus: "in_progress",
+	check := fmt.Sprintf("tools-%d", stalledRerunFixtureID.Add(1))
+	stall := CIReportingObservation{State: "stalled", HeadSHA: "cafe", Check: check, CheckStatus: "in_progress",
 		JobConclusion: "success", RunID: 22, Attempt: 1, JobID: 33, Recovery: CIReportingRecoveryOwner}
 	return client, pr, stall, &reruns
 }

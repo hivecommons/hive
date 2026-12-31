@@ -32,9 +32,14 @@ func flowHourOpen(r autobalance.FlowReadings) *int {
 // notifications.flow_summary asks for that, notes what this build saw for the
 // hour now running, and lists the entries of the last day. The entry is
 // written from the same readings as the panel, at the first build after the
-// hour ends; merges are counted inside the hour itself.
+// hour ends; merges are counted inside the hour itself, and the hour's changes
+// are the change log's entries inside it.
 func flowRecordHour(h *flowHistory, deps *Dependencies, r autobalance.FlowReadings, want autobalance.FlowTargets,
 	c *StageTrackerFlowControl, budgetOut bool, merged func(from, to time.Time) int) []autobalance.FlowHour {
+	// The changes are read before CloseHour takes the history's lock, which
+	// the build callback runs under.
+	start := r.Now.UTC().Truncate(time.Hour).Add(-time.Hour)
+	changes := h.ChangesBetween(start, start.Add(time.Hour))
 	entry, added := h.CloseHour(r.Now, func(start time.Time) autobalance.FlowHour {
 		end := start.Add(time.Hour)
 		return autobalance.FlowHour{
@@ -42,7 +47,7 @@ func flowRecordHour(h *flowHistory, deps *Dependencies, r autobalance.FlowReadin
 			Open: flowHourOpen(r), OpenHourAgo: r.OpenHourAgo, Limit: autobalance.AdviseFlow(r, want).Limit,
 			// A process that started after the hour began did not see all of it.
 			Restarted: !r.StartedAt.IsZero() && r.StartedAt.After(start),
-			BaseRed:   r.BaseRed, BudgetOut: budgetOut,
+			BaseRed:   r.BaseRed, BudgetOut: budgetOut, Changes: changes,
 		}
 	})
 	if added {

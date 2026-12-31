@@ -218,3 +218,37 @@ func TestNewsImageModelEndpoint(t *testing.T) {
 		t.Fatalf("unresolved gateway endpoint = %q, %q, %q; want \"\", \"\", missing", endpoint, key, gateway)
 	}
 }
+
+func TestNewsModelSettings(t *testing.T) {
+	var nilCfg *Config
+	if got := nilCfg.NewsModelDailyTokens(); got != defaultNewsModelDailyTokens {
+		t.Errorf("nil config NewsModelDailyTokens() = %d, want %d", got, defaultNewsModelDailyTokens)
+	}
+	if nilCfg.NewsModelWritesPrivate() {
+		t.Error("nil config NewsModelWritesPrivate() = true, want false")
+	}
+
+	zero := &Config{}
+	if got := zero.NewsModelDailyTokens(); got != defaultNewsModelDailyTokens {
+		t.Errorf("zero NewsModelDailyTokens() = %d, want %d", got, defaultNewsModelDailyTokens)
+	}
+	if zero.NewsModelWritesPrivate() {
+		t.Error("default NewsModelWritesPrivate() = true, want false")
+	}
+
+	off := &Config{Dashboard: DashboardConfig{News: DashboardNewsConfig{ModelDailyTokens: -1}}}
+	if got := off.NewsModelDailyTokens(); got != 0 {
+		t.Errorf("negative NewsModelDailyTokens() = %d, want 0", got)
+	}
+
+	custom := &Config{Dashboard: DashboardConfig{News: DashboardNewsConfig{
+		ModelDailyTokens:   5000,
+		ModelWritesPrivate: true,
+	}}}
+	if got := custom.NewsModelDailyTokens(); got != 5000 {
+		t.Errorf("custom NewsModelDailyTokens() = %d, want 5000", got)
+	}
+	if !custom.NewsModelWritesPrivate() {
+		t.Error("custom NewsModelWritesPrivate() = false, want true")
+	}
+}

@@ -1108,6 +1108,9 @@ let autoUpdateLastAppliedSha = null;
 // a fresh relay starts knowing it was re-execed; the re-exec path also sets
 // this flag in-process while handing over.
 let autoUpdateReexecing = process.env.HIVE_RELAY_AUTO_UPDATE_REEXEC === '1';
+// Only the launcher's restart branch sets this, after committing to the
+// new image. An ordinary launch with auto-update enabled is just a join.
+const imageUpdateRestart = process.env.HIVE_RELAY_IMAGE_UPDATE_RESTART === '1';
 // The relay watch-log mirror (bin/lib/contributor-relay-log.js), kept so the
 // auto-update handoff can stop it: the re-execed build opens - and truncates -
 // the same file, and the forwarding parent must not keep writing into it.
@@ -3210,7 +3213,11 @@ function readRelayControlRequest() {
   if (!control || control.schema !== RELAY_CONTROL_SCHEMA) return null;
   if (control.pid !== process.pid || control.started_at !== relayStartedAt) return null;
   if (typeof control.directive !== 'string') return null;
-  return { directive: control.directive, requested_at: typeof control.requested_at === 'string' ? control.requested_at : '' };
+  return {
+    directive: control.directive,
+    requested_at: typeof control.requested_at === 'string' ? control.requested_at : '',
+    updateRestart: control.directive === 'drain' && control.requested_by === 'launcher-auto-update' && control.update_restart === true,
+  };
 }
 
 function readRelayControlDirective() {
@@ -5921,19 +5928,56 @@ function hubListFromEnv(env) {
   return hubList.map((url, i) => ({ share: shares[i], url, token: tokenList[i] || tokenList[0], disabled: disabled[i], contributorId: contributorIds[i] || '', repoScope: scopes[i], scopeVersion, auditLevel: auditLevels[i] }));
 }
 
-function stopHub(hub, reason) {
+const RELAY_UPDATE_CLOSE = 'relay restarting for update';
+// A single relay can serve several hives. Carry only its authenticated
+// sockets across an update, so a first connection to another hive cannot
+// look like a return. The successor claims the same pid record before
+// consuming this one-shot display hint. No token or task data travels.
+const updateReceipt = RELAY_PID_FILE + '.update';
+function updateHiveKey(hub) {
+  return createHash('sha256').update(hub.sourceURL).digest('hex');
+}
+
+function recordUpdateConnections() {
+  const connections = hubs.filter(h => h.authenticated && h.connectionId)
+    .map(h => [updateHiveKey(h), h.connectionId]);
+  if (!connections.length) return;
+  try {
+    fs.writeFileSync(updateReceipt, JSON.stringify(connections), { flag: 'wx', mode: 0o600 });
+  } catch (_) { /* display only */ }
+}
+
+function consumeUpdateConnections() {
+  try {
+    const stat = fs.lstatSync(updateReceipt);
+    if (!stat.isFile() || stat.size > 65536 || !(imageUpdateRestart || autoUpdateReexecing)) return;
+    const connections = new Map(JSON.parse(fs.readFileSync(updateReceipt, 'utf8')));
+    for (const hub of hubs) {
+      const previous = connections.get(updateHiveKey(hub));
+      if (typeof previous === 'string' && /^[a-f0-9]{16}$/.test(previous)) {
+        hub.reconnectReason = 'relay_update';
+        hub.previousConnectionId = previous;
+      }
+    }
+  } catch (_) { /* absent or unreadable receipt */ }
+  finally { try { fs.unlinkSync(updateReceipt); } catch (_) {} }
+}
+
+function stopHub(hub, reason, closeReason = 'profile switch') {
   if (!hub) return;
   console.log(`Disconnecting from ${hub.url}${reason ? ` (${reason})` : ''}`);
   if (hub.reconnectTimer) { clearTimeout(hub.reconnectTimer); hub.reconnectTimer = null; }
   if (hub.heartbeatInterval) { clearInterval(hub.heartbeatInterval); hub.heartbeatInterval = null; }
   invalidateReadyRetry(hub, reason || 'hub stopped');
   if (hub.ws) {
-    try { hub.ws.removeAllListeners(); hub.ws.close(1000, 'profile switch'); } catch (_) {
+    try { hub.ws.removeAllListeners(); hub.ws.close(1000, closeReason); } catch (_) {
       try { hub.ws.terminate(); } catch (_) {}
     }
     hub.ws = null;
   }
   hub.authenticated = false;
+  hub.reconnectReason = undefined;
+  hub.previousConnectionId = undefined;
   hub.standbyAcked = false;
   hub.readyOutstanding = false;
   hub.connectGeneration++;
@@ -14248,7 +14292,8 @@ function stopRelayForReexec() {
   // The new build opens (and truncates) the same watch log; stop writing it.
   if (relayLogMirror) { relayLogMirror.stop(); relayLogMirror = null; }
   // Drop the hub connections; the new build reconnects on its own.
-  hubs.forEach(hub => stopHub(hub, 'auto-update re-exec'));
+  recordUpdateConnections();
+  hubs.forEach(hub => stopHub(hub, 'auto-update re-exec', hub.authenticated ? RELAY_UPDATE_CLOSE : 'profile switch'));
   // Release everything the new build re-claims at startup - the instance pid
   // record above all, or its claim would refuse against this process.
   cleanup();
@@ -19507,6 +19552,9 @@ function sendAuthResponse(hub) {
   // currentTask/activeHubIndex — send() would route elsewhere.
   sendTo(hub, {
     type: 'auth_response',
+    // Display only. The hub accepts only the two known update causes.
+    reconnect_reason: hub.reconnectReason,
+    previous_connection_id: hub.previousConnectionId,
     seq: nextSeq(),
     registration_token: hub.regToken,
     cli_backend: BACKEND,
@@ -19621,6 +19669,8 @@ function handleMessage(data, hub) {
       printHelpLinksOnce(hub, msg.help_links);
       printOperatorMessageOnce(hub, msg.operator_message);
       hub.authenticated = true;
+      hub.reconnectReason = undefined;
+      hub.previousConnectionId = undefined;
       hub.authFailed = false;
       hub.refusedRetryMs = 0;
       hub.refusedReason = '';
@@ -20730,6 +20780,12 @@ function connectHub(hub) {
     }
     // #7732: a `ready` in flight on this socket died with it; the auth_ok of
     // the reconnect asks afresh.
+    // Scope the receipt to the hive that actually sent the upgrade close.
+    // Keep it across failed dials until this hive authenticates us again.
+    if (hub.authenticated && code === 1012 && String(reason) === 'hub restarting for upgrade') {
+      hub.reconnectReason = 'hive_upgrade';
+      hub.previousConnectionId = hub.connectionId || undefined;
+    }
     hub.readyOutstanding = false;
     hub.authenticated = false;
     hub.scopeAckVersion = null;
@@ -20837,6 +20893,17 @@ function handleShutdownSignal(signal) {
     return;
   }
   shuttingDown = true;
+  // SIGTERM alone, or even a pending drain, says nothing about an update.
+  // The launcher marks this run only after its final image check. Use a
+  // normal close frame so disconnect still owns all task accounting.
+  if (signal === 'SIGTERM' && relayDrained && !currentTask && !parallelFixes.size && !parkedTasks.size &&
+      readRelayControlRequest()?.updateRestart) {
+    recordUpdateConnections();
+    for (const hub of hubs) {
+      if (!hub.authenticated || hub.ws?.readyState !== WebSocket.OPEN) continue;
+      try { hub.ws.close(1000, RELAY_UPDATE_CLOSE); } catch (_) { /* best effort */ }
+    }
+  }
   if (unflushedHeldFrames.size === 0) {
     cleanup();
     exitAfterScopeClear();
@@ -21546,6 +21613,7 @@ if (CHECK_ADMISSION) {
     getCLIState,
     setWs: (w) => { hubs[0].ws = w; },
     handleShutdownSignal,
+    consumeUpdateConnections,
     isShuttingDown: () => shuttingDown,
     unflushedHeldFrameCount: () => unflushedHeldFrames.size,
     SHUTDOWN_FLUSH_DEADLINE_MS,
@@ -21835,6 +21903,7 @@ if (CHECK_ADMISSION) {
   // against our own predecessor.
   waitForReexecHandoff();
   if (!claimRelayPidRecord()) process.exit(1);
+  consumeUpdateConnections();
   sweepFixPushCredentials();
   writeRelayPidFile();
   writeRelayStatus();
