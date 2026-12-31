@@ -1901,6 +1901,16 @@
        security sign-off (hivecommons/hive#27631). */
     .ham-simple-security { flex: 0 0 auto; display: inline-flex; align-items: center; margin-left: var(--ham-chevron-mark-gap); }
     .ham-simple-why { position: relative; min-width: 0; margin: 0; font-size: var(--fs-xs); line-height: 1.3; color: var(--text); overflow-wrap: anywhere; }
+    /* The "Why you" line of a row that asks is the warning yellow each skin
+       sets (hivecommons/hive#28611); its links take the same color and keep
+       an underline so they still read as links. The other lines that share
+       .ham-simple-why stay --text. The two declarations do not live here:
+       the served shell is capped at 1 MiB by
+       TestDashboardScriptRealIndexShellBudget (#23619) and had no bytes
+       left for them, so stageTrackerSimpleWhyStyles in
+       js/tracker-row-simple.js mounts them once from the externalized main
+       script, the way skins.js mounts its style element. This comment is
+       authoring only: the generator strips it from the shell. */
     .ham-pr-group-issue > .ham-simple-why { order: 2; flex: 1 1 100%; }
     .ham-simple-detail { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: var(--line-width) solid var(--line-subtle); }
     .ham-simple-facts { margin: 0 0 var(--sp-2); font-size: var(--fs-xs); color: var(--muted); }

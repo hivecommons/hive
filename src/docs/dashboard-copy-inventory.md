@@ -1385,7 +1385,8 @@ nothing.
 
 ### `stageTrackerSimpleWhyHtml` (`STAGE_TRACKER_SIMPLE_WHY_LINE_MAX`)
 
-- **Reaches** — the one line under the title: *Why you: …* on a row that asks you, the server's `why` without its lead-in, clipped at 160 characters, the full text in its tooltip;
+- **Reaches** — the one line under the title: *Why you: …* on a row that asks you, the server's `why` without its lead-in, clipped at 160 characters, the full text in its tooltip, the whole line in the skin's warning yellow (`--status-warn`, class `ham-simple-why-you`) with its links the same colour and underlined ([#28611](https://github.com/hivecommons/hive/issues/28611));
+  the other lines below keep the plain text colour;
   the Open-wait line of the row below, drawn whole, on an Open row that asks nobody;
   and, on any row whose review checked a maintainer's requested changes, a line with the count
   (*2 of 2 requested changes done*), each point and its evidence on hover; and, on a row that asks you and has a record from the adjudicator, that record as one plain line with nothing to press
@@ -1399,6 +1400,7 @@ nothing.
   *· 2/5* qualifiers and every hover sentence (a dropped fact, a re-running train member's place) are the `stageTrackerSimpleLabel` row's — the column or the merge-queue word that says more, plus at most one short fact
   (*Merge queue · 2nd*,
   *Soaking · 4m left*,
+  a bare *Soaking* when the soak's time left is unknown and the soak is not over,
   *Merging*,
   *Merged*)
 - **Words** — ≤ 3

@@ -75,6 +75,21 @@ func soakWindowFor(reason, head string, route *stagelabels.Evidence, window time
 	return time.Time{}, 0, false
 }
 
+// soakLaneReason is the reason noteSoak reads the soak from. At 095 the stage
+// reason is the lane's `contributor-lane:soaking`, unless a trusted human's
+// approval answered the review's requires_human question on the head: the
+// verdict then carries `reviewer-verdict:requires_human:human-approved@login`
+// (stageengine.StageHumanApprovalReason) in its place, soakWindowFor saw no
+// soak in it, and the pass cleared the clock, so the Activity Monitor had no
+// time left to show (hivecommons/hive#28611). The soak is still the lane's,
+// so at 095 its own reason is read.
+func soakLaneReason(stageReason, laneReason string, stage stagelabels.Stage) string {
+	if stage == stagelabels.PreMergeSoak && !strings.HasPrefix(stageReason, contributorLaneReasonSoaking) && strings.HasPrefix(laneReason, contributorLaneReasonSoaking) {
+		return laneReason
+	}
+	return stageReason
+}
+
 // routeHeadGreen mirrors the lane's green test in routeHuman: every gating
 // check on the head known, reported and passing.
 func routeHeadGreen(route *stagelabels.Evidence) bool {
