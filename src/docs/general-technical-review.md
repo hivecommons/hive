@@ -78,7 +78,7 @@ Intended adopter organization types: **software manufacturers**; **platform engi
 
 #### Please describe any completed end user research and link to any reports.
 
-No formal study or structured survey/interview program has been conducted. Real, informal adopter feedback exists in the form of issues filed by adopters running their own hives, and it is the closest thing the project has to end-user research today: [#4918](https://github.com/hivecommons/hive/issues/4918) is a contributor's incident report, with journal evidence, of the default unconfined agent-launch path reaching their host's bootloader; [#4928](https://github.com/hivecommons/hive/issues/4928) and [#4929](https://github.com/hivecommons/hive/issues/4929) were filed by `ahmedadan` from operating `projectbluefin/dakota`; and [#4971](https://github.com/hivecommons/hive/issues/4971) and [#4973](https://github.com/hivecommons/hive/issues/4973) were filed by `Danathar` from running a hive. The CNCF adopter interviews conducted as part of the Incubation application will be the first structured end-user research the project has done.
+No formal study or structured survey/interview program has been conducted. Real, informal adopter feedback exists in the form of issues filed by adopters running their own hives, and it is the closest thing the project has to end-user research today: [#4918](https://github.com/hivecommons/hive/issues/4918) is a contributor's incident report, with journal evidence, of the default unconfined agent-launch path reaching their host's bootloader; [#4928](https://github.com/hivecommons/hive/issues/4928) and [#4929](https://github.com/hivecommons/hive/issues/4929) were filed by `ahmedadan` from operating `projectbluefin/dakota`; and [#4971](https://github.com/hivecommons/hive/issues/4971) and [#4973](https://github.com/hivecommons/hive/issues/4973) were filed by `Danathar` from running a hive. Should the project apply for CNCF Incubation — a question recorded as undecided, with the required 5–7 adopter interviews an unscheduled gap, in the [CNCF maturity section of ROADMAP.md](../../ROADMAP.md#cncf-maturity) — those interviews will be the first structured end-user research the project has done.
 
 ### Usability
 
@@ -198,7 +198,7 @@ Health endpoints back every deployment path: `/api/health` (basic probe), `/api/
 
 #### Please provide a link to the project's cloud native security self assessment.
 
-[`src/docs/security-self-assessment.md`](security-self-assessment.md) — a complete CNCF TAG-Security-format self-assessment submitted as part of Hive's CNCF Incubation application, covering metadata, actors/actions/goals, critical security components with file/line citations, project compliance, secure development practices, vulnerability response process, and the three most significant known weaknesses stated plainly (see excerpts throughout this Security section).
+[`src/docs/security-self-assessment.md`](security-self-assessment.md) — a complete CNCF TAG-Security-format self-assessment prepared for a possible CNCF Incubation application (whether to apply is recorded as undecided in the [CNCF maturity section of ROADMAP.md](../../ROADMAP.md#cncf-maturity)), covering metadata, actors/actions/goals, critical security components with file/line citations, project compliance, secure development practices, vulnerability response process, and the three most significant known weaknesses stated plainly (see excerpts throughout this Security section).
 
 #### Please review the Cloud Native Security Tenets from TAG Security.
 

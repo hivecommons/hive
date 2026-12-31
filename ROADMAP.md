@@ -826,8 +826,9 @@ are adopter-side:
 - **Have, unassessed — documented integrations.** The template requires
   clearly documented integrations and/or compatibility with CNCF and
   non-CNCF projects; the [integrations
-  catalog](https://hivecommons.dev/integrations) is the raw material and
-  has not been measured against the template's expectations.
+  catalog](https://hivecommons.dev/integrations) (repo-local:
+  [src/docs/integrations.md](src/docs/integrations.md)) is the raw
+  material and has not been measured against the template's expectations.
 - **Gap — process reviews.** A governance review and a TAG Security
   joint assessment are template requirements; neither has been
   scheduled.
