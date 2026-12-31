@@ -39,6 +39,10 @@ func (s *Server) handleFlowBaseRedStartFix(w http.ResponseWriter, r *http.Reques
 		jsonError(w, "the hive's configuration is unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	if !s.deps.Config.SharedCIIssues.IsEnabled() {
+		jsonError(w, "filing [shared-ci] tracking issues is switched off (shared_ci_issues.enabled: false)", http.StatusConflict)
+		return
+	}
 	if s.deps.GHClient == nil {
 		jsonError(w, "the forge is not connected", http.StatusServiceUnavailable)
 		return

@@ -596,7 +596,7 @@ governor's own snapshot every ~15 minutes:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `shared_ci_issues.enabled` | `true` (unset) | Set `false` to stop filing `[shared-ci]` tracking issues. |
+| `shared_ci_issues.enabled` | `true` (unset) | Set `false` to stop filing `[shared-ci]` tracking issues, from the sweep and from the Flow panel's Start a fix button (`POST /api/stage-tracker/flow/base-red/start-fix` answers 409). |
 | `shared_ci_issues.min_prs` | `3` (unset) | Minimum open PRs in one repository failing the same check with the same error signature. Unread errors count with the check's largest group. The red-main breaker and a check red on the base branch bypass this threshold. The sweep treats `1` as `2`. |
 
 ## Stale-red base refresh (`stale_red_base_refresh`)

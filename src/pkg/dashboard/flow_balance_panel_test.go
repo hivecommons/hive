@@ -534,6 +534,14 @@ func TestFlowBaseRedStartFix(t *testing.T) {
 	}
 	s.UpdateStatus(&StatusPayload{Repos: []FrontendRepo{{Name: "console", Full: "acme/console", OpenPrs: []any{red}}}})
 
+	// shared_ci_issues.enabled: false: the button files nothing either.
+	off := false
+	deps.Config.SharedCIIssues.Enabled = &off
+	if rec := doPost(s, path, nil); rec.Code != http.StatusConflict || len(created) != 0 {
+		t.Fatalf("switched off: %d, creates = %d", rec.Code, len(created))
+	}
+	deps.Config.SharedCIIssues.Enabled = nil
+
 	// The click: one tracker filed, the ci-maintainer agent kicked.
 	rec = doPost(s, path, nil)
 	if rec.Code != http.StatusOK {
