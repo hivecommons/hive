@@ -10,14 +10,15 @@ import (
 	"github.com/hivecommons/hive/pkg/hub/spoke"
 )
 
-// The dedicated spoke-side env-var names declared in hub_keys.go are wire
-// contracts with the spoke: the hub provisions these names onto spoke
+// The dedicated spoke-side env-var names declared in hub_env_key_aliases.go are
+// wire contracts with the spoke: the hub provisions these names onto spoke
 // Deployments (perhive_env_reconcile.go) and the spoke reads them back, so a
 // divergent spelling compiles green on both sides and breaks key agreement
 // only at runtime, on live hives. #6719 caught exactly this for
 // EnvTerminalKey (self_upgrade.go now aliases it); #29169 extends the same
-// enforcement to the hub_keys.go set, which had been re-declared as
-// independent literals on both sides.
+// enforcement to the set that had been re-declared as independent literals on
+// both sides (the block lives in its own file so hub_keys.go stays under the
+// file-size ratchet).
 //
 // The spoke side also feeds the crux tmux credential strip list
 // (inheritedCredentialEnvVars in the nested crux module, which cannot import
@@ -54,9 +55,9 @@ func TestHubEnvConstantsAliasTheSpokeDefinitions(t *testing.T) {
 // state #6719 found. So assert the *link* rather than the value — these
 // constants must be declared by referring to the spoke package, never by a
 // literal (the TestTerminalConstantsAreDeclaredAsAliasesNotLiterals pattern
-// from terminal_key_alias_6719_test.go, applied to hub_keys.go).
+// from terminal_key_alias_6719_test.go, applied to the hub env keys).
 func TestHubEnvConstantsAreDeclaredAsAliasesNotLiterals(t *testing.T) {
-	const file = "hub_keys.go"
+	const file = "hub_env_key_aliases.go"
 
 	fset := token.NewFileSet()
 	parsed, err := parser.ParseFile(fset, file, nil, 0)

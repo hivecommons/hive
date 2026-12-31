@@ -6,7 +6,7 @@ state: approved
 tags: [repo:hivecommons/hive, ci, testing, architecture, security]
 source: hivecommons/hive#29169 (architect finding, pinned in the same issue)
 scope:
-  paths: [src/crux/agent/manager_tmux_env.go, src/pkg/hub/spoke/keys.go, src/pkg/hub/hub_keys.go, src/pkg/terminalassert/**, src/pkg/dashboard/terminal_session_gate.go, src/internal/testutil/secret_env_contract.txt]
+  paths: [src/crux/agent/manager_tmux_env.go, src/pkg/hub/spoke/keys.go, src/pkg/hub/hub_env_key_aliases.go, src/pkg/terminalassert/**, src/pkg/dashboard/terminal_session_gate.go, src/internal/testutil/secret_env_contract.txt]
   labels: []
   lanes: []
 ---
