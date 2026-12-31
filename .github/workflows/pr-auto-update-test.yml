@@ -23,9 +23,11 @@ on:
       # Any workflow edit can change a required check's concurrency (#18578).
       - '.github/scripts/test-required-check-concurrency.py'
       - '.github/scripts/test-changelog-guard-autofix-head.py'
-      # The gosec HIGH gate's rules and their tests (#28988).
+      # The gosec HIGH gate's rules and their tests (#28988, #29013).
       - '.github/gosec-high-baseline.json'
       - '.github/scripts/gosec-high-gate.py'
+      - '.github/scripts/gosec-scope.sh'
+      - '.github/scripts/affected-go-packages.sh'
       - '.github/scripts/test-gosec-high-gate.py'
       - '.github/scripts/test-gosec-high-gate-trusted-tree.py'
       - '.github/workflows/*.yml'
@@ -52,9 +54,11 @@ on:
       # Any workflow edit can change a required check's concurrency (#18578).
       - '.github/scripts/test-required-check-concurrency.py'
       - '.github/scripts/test-changelog-guard-autofix-head.py'
-      # The gosec HIGH gate's rules and their tests (#28988).
+      # The gosec HIGH gate's rules and their tests (#28988, #29013).
       - '.github/gosec-high-baseline.json'
       - '.github/scripts/gosec-high-gate.py'
+      - '.github/scripts/gosec-scope.sh'
+      - '.github/scripts/affected-go-packages.sh'
       - '.github/scripts/test-gosec-high-gate.py'
       - '.github/scripts/test-gosec-high-gate-trusted-tree.py'
       - '.github/workflows/*.yml'
