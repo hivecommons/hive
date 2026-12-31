@@ -588,8 +588,17 @@
         from.push('Oldest since opening: ' + st.age.item + ', open ' + sinceWords(st.age.opened, at) + '.');
         from.push(ageComparison('Median age since opening', st.age.half_opened, st.age.count, st.age.usual, at, workedOut));
       }
-      var wait = st.runner_wait;
-      if (wait) from.push('A job in ' + wait.repo + ' waits ' + took(wait.minutes) + ' for a runner, the median of ' + wait.jobs + (wait.jobs === 1 ? ' job' : ' jobs') + spanSource(wait.window_hours) + ', from ' + wait.record + '.');
+      // The split of a change's time in checks, where the measured repository
+      // reports it, takes the per-job wait's place. The two parts need not sum
+      // to the whole, so the source says so.
+      var split = st.ci_split;
+      if (split) {
+        says.push(took(split.waiting_minutes) + ' waiting for a runner, ' + took(split.running_minutes) + ' running');
+        from.push('In ' + split.repo + ' a change spends ' + took(split.wall_minutes) + ' in checks: ' + took(split.waiting_minutes) + ' waiting for a runner and ' + took(split.running_minutes) + ' running, the medians of ' + split.changes + (split.changes === 1 ? ' change' : ' changes') + spanSource(split.window_hours) + ', from ' + split.record + '. The two need not sum to the whole.');
+      } else {
+        var wait = st.runner_wait;
+        if (wait) from.push('A job in ' + wait.repo + ' waits ' + took(wait.minutes) + ' for a runner, the median of ' + wait.jobs + (wait.jobs === 1 ? ' job' : ' jobs') + spanSource(wait.window_hours) + ', from ' + wait.record + '.');
+      }
       if (st.count && !st.time) says.push('time not known yet');
       return { label: st.label, count: st.count, words: says.join(' \u00b7 '), mark: [st.slow ? '\u25CE slowest' : '', !st.old ? '' : st.old_items > 1 ? '\u25A0 ' + st.old_items + ' are old' : '\u25A0 one is old'].filter(Boolean).join(' \u00b7 '), slow: !!st.slow, old: !!st.old, source: sourceOf(from.join(' '), at) };
     });

@@ -486,6 +486,7 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 		Upgrading: upgrade != nil && upgrade.State == flowUpgradeStateUpgrading,
 	}
 	r.Times, r.RunnerWait = flowLimitTimes(s, resp, now)
+	r.CISplit = flowCISplit(s, now)
 	if open := flowBoardOpen(resp); open != nil {
 		r.Open = *open
 	}

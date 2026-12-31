@@ -100,8 +100,11 @@ type FlowStage struct {
 	// reports. oldestOld is the oldest of them, for the sentence.
 	OldItems  int `json:"old_items,omitempty"`
 	oldestOld *FlowOldest
-	// RunnerWait is how long a job waits for a runner, at CI.
-	RunnerWait *FlowWait `json:"runner_wait,omitempty"`
+	// RunnerWait is how long a job waits for a runner, at CI. CISplit is how a
+	// change's time in checks divides, where Buzzsaw reports that; it takes
+	// RunnerWait's place, which says a job's wait only.
+	RunnerWait *FlowWait    `json:"runner_wait,omitempty"`
+	CISplit    *FlowCISplit `json:"ci_split,omitempty"`
 	// In and Out are how many items came to the stage and left it in the last
 	// hour, null when the record does not cover it.
 	In  *int `json:"in"`
