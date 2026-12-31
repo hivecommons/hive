@@ -41,8 +41,8 @@ func TestSummarizeFlowHour(t *testing.T) {
 		"workers out of work": {func(h *FlowHour) { h.Limit = &FlowLimit{Stage: FlowLimitProduction} },
 			"15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: production, nothing ready. Nothing changed.", true},
 		"a restart, a red base and the budget used up": {func(h *FlowHour) { h.Restarted, h.BaseRed, h.BudgetOut = true, true, true },
-			"15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: review, 21 waiting. Nothing changed." +
-				" The hive restarted. The base branch was failing its checks. The forge request budget was used up.", true},
+			"15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: review, 21 waiting." +
+				" The hive restarted. The base branch was failing its checks. The forge request budget was used up. Nothing changed.", true},
 		"the last hour of the day": {func(h *FlowHour) { h.Start = start.Add(8 * time.Hour); h.Merged = 20 },
 			"23:00 to 00:00 UTC: 20 merged, on target. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: review, 21 waiting. Nothing changed.", false},
 	} {
