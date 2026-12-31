@@ -7,6 +7,7 @@ import (
 
 	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/repoweight"
 )
 
 // Drain mode for Clanker producers (hivecommons/hive#26131).
@@ -87,6 +88,11 @@ type producerAllowedResponse struct {
 	// older than the field answers, so an old worker and an old hive each
 	// keep behaving as before.
 	ProducerMaxIssues int `json:"producer_max_issues,omitempty"`
+	// RepoWeighting says where this turn works, drawn from the repositories
+	// the worker named in `repos` (hivecommons/hive#28991). Present only on an
+	// allowed turn of a producing role while the weights apply; absent, the
+	// worker rotates over its own list.
+	RepoWeighting *repoweight.Turn `json:"repo_weighting,omitempty"`
 	// Drain is present whenever Drain mode is engaged, allowed or not.
 	Drain *producerDrainInfo `json:"drain,omitempty"`
 	// Mode is the governor mode the answer was decided in
@@ -389,6 +395,11 @@ func (s *Server) handleContributeProducerAllowed(w http.ResponseWriter, r *http.
 		return
 	}
 	resp.Allowed = true
+	if cfg != nil && cfg.Governor.ProducerRepoWeighting.Enabled && resp.QueueEffect == string(autobalance.Produces) {
+		resp.RepoWeighting = s.producerRepoWeights(now).TurnFor(
+			producerTurnRepos(r.URL.Query().Get("repos")), role+"|"+now.Format(time.RFC3339Nano), producerTurnPasses,
+			cfg.Governor.ProducerRepoWeighting.FullListRole(role))
+	}
 	// An allowed answer IS the start of the turn: the role's cadence clock
 	// restarts here, as the governor's does when it kicks an agent. That is
 	// what paces an entry point that never reports its turns, and what stops

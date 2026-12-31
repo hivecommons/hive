@@ -442,7 +442,7 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 		Enabled: gov.FlowBalanceEnabled(), Targets: gov.FlowBalance.Targets, InForce: targets,
 		Stages:       flowStages(resp),
 		NotMoving:    flowNotMoving(resp, now),
-		Queue:        flowQueue(samples, resp.OpenIssues+resp.OpenPRs, now),
+		Queue:        flowQueue(samples, flowBoardOpen(resp), now),
 		YourTurn:     flowYourTurn(cfg, s.clankerLaneClaims(), resp),
 		MergedRecent: merged(now.Add(-flowRecentWindow)), RecentMinutes: int(flowRecentWindow / time.Minute), MergedHour: merged(now.Add(-time.Hour)),
 	}
