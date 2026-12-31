@@ -185,6 +185,7 @@
       const known = !!document.getElementById(oneSectionHost(page));
       oneSectionLeaveAgent();
       oneSectionShow(ONE_SECTION_HOME, { top: true, focus: true, address: 'replace' });
+      if (page === 'nous-section' && !experimentLabEnabled()) { experimentLabOffLine(true); return; }
       if (!known || typeof showToast !== 'function') return;
       const bySkin = typeof hiveSkinSectionHidden === 'function' && hiveSkinSectionHidden(oneSectionHost(page));
       const opts = typeof openSkinCoach === 'function' ? { actionLabel: 'Change view', onAction: openSkinCoach } : undefined;
@@ -625,12 +626,13 @@
       return hit && /^https?:\/\//.test(String(hit.url || '')) ? hit.url : '';
     }
     // Pure: the health line's four counts, each opening its rows.
-    function oneSectionHealthHtml(h) {
+    function oneSectionHealthHtml(h, yourTurn) {
       if (!h) return '';
       const part = (filter, word, n, warn) => '<button type="button" class="one-health-part' + (warn && n ? ' one-health-part--attention' : '') + '" data-ux-tier="beginner" data-action="oneSectionHealth" data-arg0="' + filter + '"><b>' + (Number(n) || 0) + '</b> ' + word + '</button>';
-      return part('moving', 'moving', h.moving) + part('waiting-for-you', 'waiting for you', h.waiting_for_you) + part('waiting-outside', 'waiting on something else', h.waiting_outside) + part('stuck', 'stuck', h.stuck, true);
+      return part('moving', 'moving', h.moving) + part('your-turn', 'your turn', yourTurn) + part('waiting-outside', 'waiting on something else', h.waiting_outside) + part('stuck', 'stuck', h.stuck, true);
     }
     function oneSectionHealth(filter) {
+      if (filter === 'your-turn') { showYourTurn('all'); return; }
       ocNavigate(ONE_SECTION_MONITOR);
       if (_onePage === ONE_SECTION_MONITOR && String(_stageTrackerFilter.health || '') !== filter) hamFilter('health', filter);
     }
@@ -643,7 +645,7 @@
       box.hidden = false;
       const d = typeof _stageTracker !== 'undefined' ? _stageTracker : null;
       const health = document.getElementById('one-overview-health');
-      setIfChanged(health, oneSectionHealthHtml(d && d.health) || '<span class="one-wait-none">The health line is still loading.</span>');
+      setIfChanged(health, oneSectionHealthHtml(d && d.health, d ? stageTrackerYourTurn(d).count : null) || '<span class="one-wait-none">The health line is still loading.</span>');
       setIfChanged(document.getElementById('one-overview-waiting'), oneSectionWaitingHtml(d ? stageTrackerYourTurn(d) : null, oneSectionItemUrl, stageTrackerWaitKindWords));
     }
 

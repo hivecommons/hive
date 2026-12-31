@@ -105,6 +105,91 @@ func (s *Scheduler) kickWriteMode(agentName string) crux.AgentMode {
 	return crux.DefaultAgentMode(agentName, s.cfg.ACMMLevelOrZero())
 }
 
+// kickWriteModeFor is kickWriteMode for a kick whose target repository is
+// known (a repo-scoped kick's cadence target; "" otherwise). A repository a
+// repo policy holds below the hive's ACMM level is written at its own level:
+// the PR and issue relays cap the agent at the repository's level default
+// (Config.PRRepoPolicyRefusal / IssueRepoPolicyRefusal,
+// hivecommons/hive#28677), so the seam wording follows the lower of the
+// agent's own mode and that cap — whatever the rest of the kick says, that is
+// what the relays enforce there. A repository without a lower override, and a
+// fleet-wide kick, keep the hive-level answer.
+func (s *Scheduler) kickWriteModeFor(agentName, repo string) crux.AgentMode {
+	mode := s.kickWriteMode(agentName)
+	if s.cfg == nil || strings.TrimSpace(repo) == "" {
+		return mode
+	}
+	hive := s.cfg.ACMMLevelOrZero()
+	if hive <= 0 {
+		return mode
+	}
+	level := s.cfg.EffectiveACMMLevelForRepo(repo)
+	if level <= 0 || level >= hive {
+		return mode
+	}
+	if capped := crux.DefaultAgentMode(agentName, level); capped < mode {
+		return capped
+	}
+	return mode
+}
+
+// heldReposBelowHiveSection renders the kick's carve-out for repositories a
+// repo policy holds below the hive's ACMM level (hivecommons/hive#28677): the
+// per-agent seams above describe the hive's level, and without this block an
+// agent that may open pull requests at the hive's level is told it may open
+// them everywhere — then the relays refuse in every held repository and the
+// agent burns turns on refused calls. One line per held repository the agent
+// serves, saying what the agent's mode at THAT level may do there. Semi-static
+// like AUTHORIZED REPOS: it changes when the operator changes a repo policy,
+// not per kick, so it keeps the kick's cacheable prefix cacheable.
+func (s *Scheduler) heldReposBelowHiveSection(agentName string) string {
+	if s.cfg == nil {
+		return ""
+	}
+	hive := s.cfg.ACMMLevelOrZero()
+	if hive <= 0 {
+		return ""
+	}
+	active, _ := s.activeReposForAgent(agentName)
+	var lines []string
+	for _, repo := range active {
+		level := s.cfg.EffectiveACMMLevelForRepo(repo)
+		if level <= 0 || level >= hive {
+			continue
+		}
+		full := config.QualifyRepo(s.cfg.Project.Org, repo)
+		lines = append(lines, fmt.Sprintf("  %s (held at ACMM L%d): %s\n", full, level, s.heldRepoCapabilitySentence(agentName, repo, level)))
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("REPOS HELD BELOW THE HIVE'S LEVEL: this hive runs at ACMM L%d, but a repository policy holds the repositories below lower, and the write relays enforce the level in force THERE, not the hive's. Whatever the rest of this kick says you may do, these limits win:\n", hive))
+	for _, line := range lines {
+		b.WriteString(line)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// heldRepoCapabilitySentence is the one-line statement of what agentName may
+// do in a repository held at level, as the relays enforce it there. The mode
+// is the lower of the agent's own and the repository's level default
+// (kickWriteModeFor), so a configured mode cannot lift the repository's cap.
+func (s *Scheduler) heldRepoCapabilitySentence(agentName, repo string, level int) string {
+	mode := s.kickWriteModeFor(agentName, repo)
+	switch {
+	case mode.CanPush():
+		if level >= holdGatedACMMMinLevel && level <= holdGatedACMMMaxLevel {
+			return fmt.Sprintf("you may open pull requests there, and each one carries `%s`, so green CI does not merge it: it merges after a maintainer reviews it and removes that label.", github.ReadyForReviewLabelName())
+		}
+		return "you may open pull requests there as elsewhere."
+	case mode.CanCreateIssues():
+		return "your mode there is ISSUES_ONLY: you may file and comment on issues but not open pull requests or push; do not run `hive-open-pr`, `gh pr create` or `git push` there: the relays refuse."
+	default:
+		return "your mode there is ADVISORY: you cannot file issues, open pull requests or push; record findings in an advisory bead instead, and do not run `hive-open-issue`, `hive-open-pr`, `gh pr create` or `git push` there: the relays refuse."
+	}
+}
+
 // configuredAgentMode is the agent's `mode:` exactly as the agent manager
 // reads it (Manager.agentMode): the configured string, with no tools-derived
 // override, because the relays and the .hive-mode file ignore `tools:` too.
@@ -127,9 +212,13 @@ func (s *Scheduler) configuredAgentMode(agentName string) string {
 // it, so telling it how to open a PR only invites refused calls.
 const ghAuthNoPushNote = "- Your mode cannot push or open PRs: the push and PR relays refuse it. Do not run `hive-open-pr`, `gh pr create` or `git push`.\n"
 
-// ghAuthInstructionsFor is ghAuthInstructions for one agent's mode. A mode that
-// can push gets the full block; a lower mode gets it without the PR-opening,
-// PR-title and push bullets.
+// ghAuthInstructionsFor is ghAuthInstructions for one agent's mode at the
+// hive's level. A mode that can push gets the full block; a lower mode gets it
+// without the PR-opening, PR-title and push bullets. It stays at the hive's
+// level on purpose: it is a template variable rendered into the agent's
+// cacheable prefix, so it cannot follow one kick's target repository; the
+// held-repositories section (heldReposBelowHiveSection) carries the per-repo
+// carve-out instead (hivecommons/hive#28677).
 func (s *Scheduler) ghAuthInstructionsFor(agentName string) string {
 	block := s.ghAuthInstructions()
 	if s.kickWriteMode(agentName).CanPush() {
@@ -176,8 +265,12 @@ func (s *Scheduler) governorWorkSourceRuleFor(agentName string) string {
 }
 
 // inProgressClaimRuleFor returns the claim seam text for the agent's mode.
-func (s *Scheduler) inProgressClaimRuleFor(agentName string) string {
-	mode := s.kickWriteMode(agentName)
+// repo is the kick's target repository when the kick is repo-scoped (""
+// otherwise): a repository held below the hive's ACMM level is written at its
+// own level (hivecommons/hive#28677), so a repo-scoped kick follows the level
+// in force there.
+func (s *Scheduler) inProgressClaimRuleFor(agentName, repo string) string {
+	mode := s.kickWriteModeFor(agentName, repo)
 	switch {
 	case mode.CanPush():
 		return inProgressClaimRule
@@ -189,15 +282,15 @@ func (s *Scheduler) inProgressClaimRuleFor(agentName string) string {
 }
 
 // concreteKickClosingInstructionFor returns the closing seam text for the
-// agent's mode.
-func (s *Scheduler) concreteKickClosingInstructionFor(agentName string) string {
+// agent's mode. repo is as in inProgressClaimRuleFor.
+func (s *Scheduler) concreteKickClosingInstructionFor(agentName, repo string) string {
 	if s.isNoGitHubAgent(agentName) {
 		if s.hiveOnForgejoOnly() {
 			return concreteKickClosingInstructionNoForge
 		}
 		return concreteKickClosingInstructionNoGitHub
 	}
-	mode := s.kickWriteMode(agentName)
+	mode := s.kickWriteModeFor(agentName, repo)
 	switch {
 	case mode.CanPush():
 		return concreteKickClosingInstruction
@@ -214,6 +307,14 @@ func (s *Scheduler) concreteKickClosingInstructionFor(agentName string) string {
 // label blocks the merge like `hold` until a person removes it (#20044). The
 // red-team lane is held at every level.
 func (s *Scheduler) hiveHoldsAgentPRs(agentName string) bool {
+	return s.hiveHoldsAgentPRsAt(agentName, "")
+}
+
+// hiveHoldsAgentPRsAt is hiveHoldsAgentPRs for a kick whose target repository
+// is known: a repository held below the hive's level is written at its own
+// level (hivecommons/hive#28677), so the hold gate there follows the
+// repository's level, as cmd/hive's shouldHoldAgentPR labeling does.
+func (s *Scheduler) hiveHoldsAgentPRsAt(agentName, repo string) bool {
 	if s.cfg == nil {
 		return false
 	}
@@ -221,6 +322,11 @@ func (s *Scheduler) hiveHoldsAgentPRs(agentName string) bool {
 		return true
 	}
 	level := s.cfg.ACMMLevelOrZero()
+	if repo != "" {
+		if forRepo := s.cfg.EffectiveACMMLevelForRepo(repo); forRepo > 0 {
+			level = forRepo
+		}
+	}
 	return level >= holdGatedACMMMinLevel && level <= holdGatedACMMMaxLevel
 }
 
@@ -228,17 +334,30 @@ func (s *Scheduler) hiveHoldsAgentPRs(agentName string) bool {
 // pass. At hold-gated levels green CI does not merge it; elsewhere the sweep
 // does.
 func (s *Scheduler) mergeAfterGreenSentence(agentName string) string {
-	if s.hiveHoldsAgentPRs(agentName) {
+	return s.mergeAfterGreenSentenceFor(agentName, "")
+}
+
+// mergeAfterGreenSentenceFor is mergeAfterGreenSentence for a kick whose
+// target repository is known (hivecommons/hive#28677): the sentence follows
+// the level in force there.
+func (s *Scheduler) mergeAfterGreenSentenceFor(agentName, repo string) string {
+	if s.hiveHoldsAgentPRsAt(agentName, repo) {
 		return fmt.Sprintf("at this level the hive labels every agent PR `%s`, so green CI does not merge it: it merges after a maintainer reviews it and removes that label", github.ReadyForReviewLabelName())
 	}
 	return redPRFixMergeAfterGreenDefault
 }
 
 // reviewerLaneMergeAfterGreen is the reviewer lane's version of the same
-// clause, for a PR it repaired.
-func (s *Scheduler) reviewerLaneMergeAfterGreen(agentName string) string {
+// clause, for a PR it repaired. heldRepoRows is true when the lane's work
+// list carries a pull request in a repository this hive holds at a
+// hold-gated level below its own (hivecommons/hive#28677): such a PR carries
+// the ready-for-review label even when the hive's level would merge it.
+func (s *Scheduler) reviewerLaneMergeAfterGreen(agentName string, heldRepoRows bool) string {
 	if s.hiveHoldsAgentPRs(agentName) {
 		return fmt.Sprintf("at this level the PR carries `%s`, so green CI does not merge it: it merges after a maintainer reviews it and removes that label", github.ReadyForReviewLabelName())
+	}
+	if heldRepoRows {
+		return fmt.Sprintf("a PR you repaired in a repository this hive holds below its level carries `%s`, so green CI does not merge it: it merges after a maintainer reviews it and removes that label; the sweep merges every other green PR", github.ReadyForReviewLabelName())
 	}
 	return "the automerge sweep merges it the moment its checks are green"
 }

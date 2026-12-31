@@ -2,10 +2,17 @@ package dashboard
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/internal/testutil"
+	"github.com/hivecommons/hive/pkg/dashboard/collect"
 )
 
 // taskRelay registers a relay connection that declared no role, the way a
@@ -243,5 +250,52 @@ func TestClankerRosterBothReadsRoleAndTaskRowsInOnePass(t *testing.T) {
 	var none *Server
 	if a, tasks := none.clankerRosterBoth(now); a != nil || tasks != nil {
 		t.Fatalf("nil server = %+v / %+v, want nil lists", a, tasks)
+	}
+}
+
+// Reading the roster is what feeds the left menu's scaling history, role rows
+// and task rows alike, and a connecting or idle worker is not a busy one.
+func TestClankerRosterFeedsTheScaleHistory(t *testing.T) {
+	s := rosterTestServer(t)
+	scalePath := filepath.Join(t.TempDir(), "scale.json")
+	s.flow.agentScale.Path = scalePath
+	now := time.Now()
+	taskRelay(s, "conn-a", "alice", "c-alice", now, now)
+	rosterRelay(s, "conn-scanner", "scanner", now)
+	s.clankerRosterBoth(now.Add(-collect.AgentScaleWarmUp))
+	s.clankerRosterBoth(now)
+	// That last read handed the rows to the scale history, which writes its
+	// file in the background (Observe → go Save). Wait for the write to land
+	// before the test returns: one that arrives while t.TempDir's RemoveAll
+	// cleanup is walking the directory leaves it not empty and fails the
+	// test (shuffle CI, #28917). Eventually rather than a hand-rolled poll
+	// loop with a fixed sleep: every sleep call in a *_test.go counts
+	// against the sleep ratchet (#5603), and waiting for a file to appear is
+	// exactly what Eventually is for.
+	testutil.Eventually(t, 10*time.Second, func() bool {
+		_, err := os.Stat(scalePath)
+		return err == nil
+	}, "the scale history was not saved to %s", scalePath)
+
+	_, pattern := s.mux.Handler(httptest.NewRequest(http.MethodGet, "/api/clankers/scale-history", nil))
+	if pattern != "GET /api/clankers/scale-history" {
+		t.Fatalf("the scale history is routed to %q", pattern)
+	}
+	h := s.flow.agentScale.Snapshot(now)
+	if len(h.Agents) != 2 || h.Agents[0].Role != "" || h.Agents[1].Role != "scanner" {
+		t.Fatalf("recorded agents = %+v, want alice's task session and the scanner", h.Agents)
+	}
+	for _, a := range h.Agents {
+		if got := a.N[len(a.N)-1]; got != 1 {
+			t.Errorf("%q: %d workers recorded, want 1", a.Role, got)
+		}
+	}
+	rows := agentScaleRows([]FrontendClankerAgent{
+		{State: clankerStateIdle}, {State: clankerStateConnecting}, {}, {State: clankerStateReviewing}, {State: clankerStateProducing},
+	})
+	for i, want := range []bool{false, false, false, true, true} {
+		if rows[i].Busy != want {
+			t.Errorf("row %d busy = %v, want %v", i, rows[i].Busy, want)
+		}
 	}
 }

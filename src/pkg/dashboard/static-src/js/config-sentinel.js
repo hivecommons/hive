@@ -479,7 +479,7 @@
       }
       return `<div class="config-field mb-4">
         <label>${esc(name)} agent</label>
-        <div style="font-size:0.72rem;color:var(--muted)">${detail} &mdash; edit in <b>Agents &rarr; Cadences</b>.</div>
+        <div class="muted-xs">${detail} &mdash; edit in <b>Agents &rarr; Cadences</b>.</div>
       </div>`;
     }
 
@@ -516,12 +516,12 @@
       }).join('');
       return `
         <p style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:14px">Targets for the managed project's telemetry and operations agents. Hive's own OTLP export remains in <b>Features</b>.</p>
-        ${hasDetectedTargets ? '<div style="font-size:0.72rem;color:var(--muted);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:14px">Telemetry findings supplied detected platform suggestions. Review the selections below; Save explicitly confirms and persists them.</div>' : ''}
-        <div style="font-size:0.72rem;color:var(--muted);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:14px">Select which observability backends the telemetry and operations agents should target in managed repositories. Whether those agents run at all is not set here: enablement lives on the agent card and per-mode schedules live in Agents → Cadences. Their current state is shown below, read-only.</div>
+        ${hasDetectedTargets ? '<div class="config-callout config-callout-plain">Telemetry findings supplied detected platform suggestions. Review the selections below; Save explicitly confirms and persists them.</div>' : ''}
+        <div class="config-callout config-callout-plain">Select which observability backends the telemetry and operations agents should target in managed repositories. Whether those agents run at all is not set here: enablement lives on the agent card and per-mode schedules live in Agents → Cadences. Their current state is shown below, read-only.</div>
         ${operabilityAgentStatusRow('telemetry', p.telemetry_status)}
         ${operabilityAgentStatusRow('operations', p.operations_status)}
-        <div style="margin:18px 0;padding-top:14px;border-top:1px solid var(--border)"><div style="font-size:0.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:var(--sp-4)">Target platforms</div><div class="config-field-row">${family('open_source','Open source','governor.project_observability.open_source[]')}${family('kube_native','Kube-native','governor.project_observability.kube_native[]')}</div>${family('commercial','Commercial','governor.project_observability.commercial[]')}</div>
-        <div style="margin:18px 0;padding-top:14px;border-top:1px solid var(--border)"><div style="font-size:0.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:var(--sp-3)">Safe references</div><p style="font-size:0.72rem;color:var(--muted)">Names only. Literal URLs, tokens, and API keys are rejected server-side.</p>${refRows || '<p style="font-size:0.72rem;color:var(--muted)">Select a platform to configure its references.</p>'}</div>`;
+        <div style="margin:18px 0;padding-top:14px;border-top:1px solid var(--border)"><div class="eyebrow mb-4">Target platforms</div><div class="config-field-row">${family('open_source','Open source','governor.project_observability.open_source[]')}${family('kube_native','Kube-native','governor.project_observability.kube_native[]')}</div>${family('commercial','Commercial','governor.project_observability.commercial[]')}</div>
+        <div style="margin:18px 0;padding-top:14px;border-top:1px solid var(--border)"><div class="eyebrow mb-3">Safe references</div><p class="muted-xs">Names only. Literal URLs, tokens, and API keys are rejected server-side.</p>${refRows || '<p class="muted-xs">Select a platform to configure its references.</p>'}</div>`;
     }
 
 
@@ -552,7 +552,7 @@
         <p style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:14px">Controls the advisory digest posted to your repo: how much of it is shown, and when findings nobody re-reports are retired.</p>
 
         <div style="margin:18px 0">
-          <div style="font-size:0.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:var(--sp-3)">What is shown</div>
+          <div class="eyebrow mb-3">What is shown</div>
           <div class="config-field">
             <label>Max findings shown ${yamlHint('governor.advisory.max_findings')} ${settingHelpMark('advisory', '', 'Max findings shown', `The digest renders this many findings, ranked by severity then recency across all agents. The remainder is counted in a note, never dropped silently. To render every finding, turn on "Show all findings" below.`)}</label>
             <input type="number" min="1" step="1" value="${maxFindings}" data-change-action="gh59">
@@ -564,7 +564,7 @@
         </div>
 
         <div style="margin:18px 0;padding-top:14px;border-top:1px solid var(--border)">
-          <div style="font-size:0.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:var(--sp-3)">Where and when it posts</div>
+          <div class="eyebrow mb-3">Where and when it posts</div>
           <div class="config-field-row">
             <div class="config-field">
               <label>Digest target ${yamlHint('governor.advisory.target')} ${settingHelpMark('advisory', '', 'Digest target', `Choose where the advisory digest is rewritten each cycle. GitHub uses the pinned advisory issue on the primary repo; Linear posts to the issue named below.`)}</label>
@@ -594,7 +594,7 @@
         </div>
 
         <div style="margin:18px 0;padding-top:14px;border-top:1px solid var(--border)">
-          <div style="font-size:0.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:var(--sp-3)">Keeping findings current</div>
+          <div class="eyebrow mb-3">Keeping findings current</div>
           <div class="config-field-row">
             <div class="config-field">
               <label>Staleness window (days) ${yamlHint('governor.advisory.staleness_days')} ${settingHelpMark('advisory', '', 'Staleness window (days)', `Agents re-report a finding for as long as its condition holds. A finding no agent has re-reported within this many days is auto-closed and leaves the digest.`)}</label>
@@ -793,7 +793,7 @@
 
         ${type === 'github_projects' ? `
         <div style="border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:14px">
-          <div style="font-size:0.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px">GitHub Projects v2</div>
+          <div class="eyebrow mb-4">GitHub Projects v2</div>
           <div class="config-field">
             <label>Org</label>
             <input type="text" placeholder="my-org" value="${esc(ghp.org||'')}" data-change-action="markWorkSourceDirty" data-arg0="github_projects.org" data-arg-types="s,w">
@@ -872,7 +872,7 @@
 
         ${type === 'external' ? `
         <div style="border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:14px">
-          <div style="font-size:0.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px">External provider (HTTP)</div>
+          <div class="eyebrow mb-4">External provider (HTTP)</div>
           <p style="font-size:var(--fs-sm);color:var(--muted);margin:0 0 10px">
             A tracker connected via a small HTTPS shim speaking <code>hive.worksource/v1</code>. Hive stays the
             only authority over work identity, credentials, and admission — the provider only lists items.
@@ -917,7 +917,7 @@
 
         ${type === 'linear' ? `
         <div style="border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:14px">
-          <div style="font-size:0.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px">Linear</div>
+          <div class="eyebrow mb-4">Linear</div>
           <div class="config-field">
             <label>API key ${settingHelpMark('work-sources', '', 'API key', `Linear personal API key (Settings → API → Personal API keys). Stored as a secret reference; use \${ENV_VAR} syntax to avoid putting the raw key in config. The stored value is never shown — leave blank to keep it.`)}</label>
             <input type="text" placeholder="${lin.api_key_set ? '(set — leave blank to keep)' : '\${LINEAR_API_KEY}'}" value="" data-change-action="markWorkSourceDirty" data-arg0="linear.api_key" data-arg-types="s,w">
@@ -937,8 +937,8 @@
             <div class="config-toggle-switch ${lin.assigned_only ? 'on' : ''}" data-action="wsLinearToggleAssignedOnly" data-arg-types="t"></div>
             <span class="config-toggle-label">Assigned only <span style="color:var(--muted);font-weight:400">— enumerate only issues assigned or delegated to the Hive app (requires a connected Linear agent)</span></span>
           </div>
-          <div style="font-size:0.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:var(--sp-3) var(--sp-0) var(--sp-4)">Teams ${settingHelpMark('work-sources', '', 'Teams', `Each Linear team maps to the source repository (owner/name) agents clone for its issues. States narrows enumeration to those workflow states (e.g. "Todo, In Progress") — without it the whole backlog is counted and can push the governor into SURGE. Projects override the repo per Linear project.`)}</div>
-          ${linTeams.length === 0 ? `<p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-0) var(--sp-0) var(--sp-4)">No teams yet — add one so hive knows which source repository each team's issues belong to.</p>` : ''}
+          <div class="eyebrow mt-3 mb-4">Teams ${settingHelpMark('work-sources', '', 'Teams', `Each Linear team maps to the source repository (owner/name) agents clone for its issues. States narrows enumeration to those workflow states (e.g. "Todo, In Progress") — without it the whole backlog is counted and can push the governor into SURGE. Projects override the repo per Linear project.`)}</div>
+          ${linTeams.length === 0 ? `<p class="muted-xs m-0 mb-4">No teams yet — add one so hive knows which source repository each team's issues belong to.</p>` : ''}
           ${linTeams.map((t, i) => `
           <div style="border:1px solid var(--border);border-radius:var(--r);padding:10px;margin-bottom:var(--sp-4)">
             <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:var(--sp-4);align-items:end">
@@ -969,7 +969,7 @@
 
         ${type === 'jira' ? `
         <div style="border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:14px">
-          <div style="font-size:0.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px">Jira</div>
+          <div class="eyebrow mb-4">Jira</div>
           <div class="config-field">
             <label>Deployment</label>
             <select data-change-action="gh77">

@@ -87,6 +87,7 @@ function page(opts = {}) {
     function dashboardSectionHidden(id) { return viewerHid.has(id); }
     function dashboardSetSectionHidden(id, on) { if (on) viewerHid.add(id); else viewerHid.delete(id); const el = document.getElementById(id); if (el) el.classList.toggle('dashboard-section-hidden', on); }
     function dashboardFeatureSectionHidden(id) { return id === 'nous-section'; }
+    function experimentLabEnabled() { return false; } function experimentLabOffLine(show) { log.offLine = show; }
     function dashboardLayoutAnnounce(t) { log.said = t; }
     let _ocSelectedAgent = null;
     function ocStopPanePoll() {} function ocStartPanePoll() {} function ocUpdateFocusedState() {}
@@ -118,7 +119,7 @@ function page(opts = {}) {
     function setIfChanged(el, h) { if (el && el.innerHTML !== h) el.innerHTML = h; }
     function formatNumber(n) { return String(n); }
     let _stageTracker = null, _stageTrackerFilter = { health: '' }, _reviewQueueTotal = 0;
-    function stageTrackerYourTurn(d) { return d.your_turn; } function stageTrackerWaitKindWords(k) { return 'needs ' + k; }
+    function stageTrackerYourTurn(d) { return d.your_turn; } function showYourTurn(which) { log.ran.push('your-turn=' + which); } function stageTrackerWaitKindWords(k) { return 'needs ' + k; }
     function overviewSidebarBadgeSync() { log.ran.push('badge:overview'); } function governorSidebarBadgeSync() { log.ran.push('badge:governor'); } function runsSidebarBadgeSync() { log.ran.push('badge:runs'); }
     function dashboardRunsFromStatus() { return []; }
     function hamFilter(k, v) { log.ran.push('filter:' + k + '=' + v); _stageTrackerFilter[k] = v; }
@@ -174,6 +175,13 @@ test('no section in the address, an unknown one and a short name', async () => {
   assert.deepEqual((await open({ at: '#review-queue' })).shown(), ['review-queue-section']);
   assert.deepEqual((await open({ at: '#settings/project.description' })).shown(), ['overview-section'], 'an address that opens a dialog opens it over Overview');
   assert.deepEqual((await open({ at: '?filter=waiting-on-you' })).shown(), ['activity-monitor-section'], 'a notification link');
+});
+test('a link to the Experiment Lab while it is switched off says so (hivecommons/hive#28946)', async () => {
+  const p = await open();
+  p.navigate('nous-section');
+  assert.deepEqual(p.shown(), ['overview-section']);
+  assert.equal(p.log.offLine, true, 'the switched-off line is asked for');
+  assert.deepEqual(p.log.toasts, [], 'and nobody is told their view hides it');
 });
 test('the release channel bar is on Overview and on no other page (hivecommons/hive#28335)', async () => {
   // The rule as the generated page has it, asked of the real bar.
@@ -542,9 +550,9 @@ test('the section on screen does not wait behind two requests that hang', async 
 
 test('Overview: the health line and what waits, and no grid of sections', async () => {
   const p = await open();
-  p.tracker = { health: { moving: 4, waiting_for_you: 1, stuck: 2 }, your_turn: { count: 7, items: Array.from({ length: 7 }, (_, i) => ({ repo: 'o/hive', number: i + 1, kind: 'triage' })) }, items: [{ repo: 'o/hive', number: 1, url: 'https://github.com/o/hive/issues/1', simple: { stage: 'Review' } }, { repo: 'o/hive', number: 2, simple: { stage: 'CI' } }] };
+  p.tracker = { health: { moving: 4, your_turn: 7, stuck: 2 }, your_turn: { count: 7, items: Array.from({ length: 7 }, (_, i) => ({ repo: 'o/hive', number: i + 1, kind: 'triage' })) }, items: [{ repo: 'o/hive', number: 1, url: 'https://github.com/o/hive/issues/1', simple: { stage: 'Review' } }, { repo: 'o/hive', number: 2, simple: { stage: 'CI' } }] };
   p.overview();
-  assert.match(p.$('one-overview-health').textContent, /4 moving1 waiting for you0 waiting on something else2 stuck/);
+  assert.match(p.$('one-overview-health').textContent, /4 moving7 your turn0 waiting on something else2 stuck/);
   assert.equal(p.document.querySelectorAll('#one-overview-waiting li').length, 5, 'no long lists');
   assert.match(p.$('one-overview-waiting').textContent, /Show all 7/);
   assert.equal(p.document.querySelector('#one-overview-waiting a').getAttribute('href'), 'https://github.com/o/hive/issues/1');
@@ -554,6 +562,8 @@ test('Overview: the health line and what waits, and no grid of sections', async 
   p.health('stuck');
   assert.deepEqual(p.shown(), ['activity-monitor-section']);
   assert.deepEqual(p.log.ran.slice(-1), ['filter:health=stuck']);
+  p.health('your-turn');
+  assert.deepEqual(p.log.ran.slice(-1), ['your-turn=all'], 'the same list as every other Your turn');
 });
 
 // ---- the setting, and the long page ------------------------------------

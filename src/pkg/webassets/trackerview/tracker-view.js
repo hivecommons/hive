@@ -30,7 +30,11 @@
       f.needsHuman = !!f.needsHuman;
       f.starred = !!f.starred;
       f.waitingOnYou = !!f.waitingOnYou;
-      f.health = typeof f.health === 'string' ? f.health : '';
+      // A saved filter from before "Your turn" and "Moving" took these two over
+      // (hivecommons/hive#28903) becomes the count that replaced it.
+      if (f.health === 'waiting-for-you') f.waitingOnYou = true;
+      else if (f.health === 'checking') f.health = 'moving';
+      if (['moving', 'waiting-outside', 'stuck'].indexOf(f.health) < 0) f.health = '';
       // The 🙋 needs-human chip is retired (hivecommons/hive#24141 P0-3):
       // its filter folds into Your turn, so a stored filter or an old
       // am.needsHuman=1 link migrates here instead of surviving as an

@@ -65,14 +65,20 @@ func TestQuorumLostMeetingIsRejoined(t *testing.T) {
 		t.Fatalf("a resumed meeting is not failed: %+v", cur)
 	}
 	q.mu.Lock()
-	joins, posts := len(q.joins), append([]string(nil), q.posts...)
+	joins := len(q.joins)
 	q.mu.Unlock()
 	if joins != 2 {
 		t.Fatalf("joins = %d, want the original and the rejoin", joins)
 	}
-	if len(posts) == 0 || posts[len(posts)-1] != ResumedText {
-		t.Fatalf("the room is told hive is back: %q", posts)
-	}
+	// The record is written before the room is told: rejoin records the new
+	// native id first and posts the notice after, on the same goroutine, so
+	// the poll above can observe the resumed record while the post is still
+	// in flight. Poll for the line instead of reading the posts once.
+	eventually(t, "the room is told hive is back", func() bool {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		return len(q.posts) > 0 && q.posts[len(q.posts)-1] == ResumedText
+	})
 }
 
 // When the rejoin fails, the meeting is failed with the clear reason and

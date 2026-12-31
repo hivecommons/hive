@@ -95,6 +95,7 @@ html/customers.html
 html/debug-logs.html
 html/agents.html
 html/tracker.html
+html/hive-news.html
 html/faq.html
 html/skin-coach.html
 glue/main-script-open.html
@@ -112,6 +113,7 @@ js/skin-studio.js
 js/kick-outcomes.js
 js/agent-detail.js
 js/agent-queue-effect.js
+js/agent-scale.js
 js/sidebar.js
 js/nav-groups.js
 js/history-sparklines.js
@@ -192,6 +194,7 @@ js/throughput.js
 js/buzzsaw.js
 js/evidence.js
 js/approvals.js
+js/hive-news.js
 js/nous.js
 js/knowledge.js
 js/email-in.js
@@ -248,6 +251,7 @@ js/ask.js
 js/ask-needs-hub.js
 js/config-state.js
 js/settings-search.js
+js/config-reads.js
 js/config-dialog.js
 js/config-tabs.js
 js/config-webhooks.js

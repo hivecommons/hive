@@ -1537,21 +1537,25 @@ type ContributorLaneAutoMergeConfig struct {
 	// merger's explicit approval on the current head — a GitHub APPROVED
 	// review, or a dashboard / `/hive decision approve` — release the
 	// contributor lane's workflow-path fence, so the lane merges a PR that
-	// edits `.github/workflows/**` or `.github/actions/**` itself once the
-	// other gates are clear (hivecommons/hive#14664). Approval on an earlier
-	// head does not count. nil/unset means ON. Merging such a PR needs the
+	// edits a fenced file — `.github/workflows/**` or
+	// `.github/actions/**`, the workflow boundary guard's rule files, or
+	// the pinned workflow golden files — itself once the
+	// other gates are clear (hivecommons/hive#14664, #28724). Approval on
+	// an earlier head does not count. nil/unset means ON. Merging a PR
+	// whose diff includes workflow files needs the
 	// App's Workflows: Read and write permission; without it the lane marks
 	// the PR hive:unauthorized and parks it for a person's merge click.
 	// false keeps every workflow-path PR a person's merge.
 	OwnerApprovalReleasesWorkflowFence *bool `yaml:"owner_approval_releases_workflow_fence,omitempty" json:"owner_approval_releases_workflow_fence,omitempty"`
-	// WorkflowFenceScope picks which CI workflow / action edits trip the
-	// workflow-path fence. `all` (the default) fences every edit under
-	// `.github/workflows/**` or `.github/actions/**`. `human_merge_paths`
-	// fences only an edit to a file that also matches the repository's
-	// auto_merge.human_merge_paths, so routine workflow edits go through
-	// review, CI and soak like any other change; a repository with no
-	// human_merge_paths entry keeps the full fence. An unknown value is
-	// rejected by Validate and treated as `all`.
+	// WorkflowFenceScope picks which edits trip the workflow-path fence.
+	// `all` (the default) fences every edit under `.github/workflows/**`
+	// or `.github/actions/**` and, since #28724, the workflow boundary
+	// guard's rule files and the pinned workflow golden files.
+	// `human_merge_paths` fences only an edit to a file that also matches
+	// the repository's auto_merge.human_merge_paths, so routine workflow
+	// edits go through review, CI and soak like any other change; a
+	// repository with no human_merge_paths entry keeps the full fence. An
+	// unknown value is rejected by Validate and treated as `all`.
 	WorkflowFenceScope string `yaml:"workflow_fence_scope,omitempty" json:"workflow_fence_scope,omitempty"`
 }
 
@@ -2216,7 +2220,8 @@ func (c *Config) ImplyReviewDispatchForEnforcingGate() bool {
 
 // reviewerAgentConfigured reports whether any enabled, unpaused, non-on-demand
 // agent is review-capable under the dispatcher's rule: review.reviewer_agents
-// names it, or its name/role/keywords carry the review token. It mirrors
+// names it, or its name/role/keywords carry the review token, unless it works
+// the adjudication lane (AgentAdjudicates, hivecommons/hive#28781). It mirrors
 // review.ReviewCapable without importing the review package (which imports
 // config), so load can decide before the dispatcher is built.
 func (c *Config) reviewerAgentConfigured() bool {
@@ -2237,6 +2242,11 @@ func (c *Config) reviewerAgentConfigured() bool {
 			if allowed[name] || allowed[agent.ReplicaOf] {
 				return true
 			}
+			continue
+		}
+		// An adjudicator is not a reviewer by role alone
+		// (hivecommons/hive#28781).
+		if AgentAdjudicates(name, agent) {
 			continue
 		}
 		fields := append([]string{name, agent.Role}, agent.Aliases...)

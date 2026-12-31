@@ -30,7 +30,7 @@ It provides:
   `kube_cronjob_status_last_successful_time` and
   `kube_pod_container_status_restarts_total` series rather than Hive's own
   `/metrics`. Without kube-state-metrics those seven alerts simply never fire;
-  the six `hive` group alerts are unaffected.
+  the seven `hive` group alerts are unaffected.
   `HiveClankerAutoscalerRestarting` additionally needs the
   [clanker autoscaler](../../../../docs/clanker-autoscaler.md) running in
   `hive-clankers` on the same cluster as this Prometheus.
@@ -94,7 +94,7 @@ a token, Hive fails closed and returns HTTP 403 Forbidden to any scraper.
 
 ## Alerts
 
-The component ships a `PrometheusRule` (`prometheusrule.yaml`) with thirteen
+The component ships a `PrometheusRule` (`prometheusrule.yaml`) with fourteen
 alerts in three groups. The `hive` group uses only series Hive exports today;
 the `hive-unattended-jobs` group (#26069) uses standard kube-state-metrics
 series to turn the failed Jobs of the unattended CronJobs into alerts, and the
@@ -110,6 +110,7 @@ at the matching section below.
 | `HiveNotificationAuthRejected` | `hive_notification_auth_rejected == 1` for 5m | warning |
 | `HiveSSEEventsDropped` | `increase(hive_sse_events_dropped_total[30m]) > 0` | warning |
 | `HiveSSEStreamWriteErrors` | `increase(hive_sse_streams_ended_total{reason="write_error"}[30m]) > 0` | warning |
+| `HiveNotificationDeliveryFailures` | `increase(hive_notification_delivery_total{outcome=~"dropped\|queue_full"}[30m]) > 0` | warning |
 | `HiveBackupJobFailed` | a `hive-hub-backup-*` Job failed in the last hour | warning |
 | `HiveBackupStale` | `hive-hub-backup` last succeeded more than 26h ago | critical |
 | `HiveSurgeryWatchdogJobFailed` | a `hive-surgery-watchdog-*` Job failed in the last hour | critical |
@@ -203,6 +204,22 @@ pod (proxy timeouts, load balancer idle limits); long durations followed by a
 burst suggest clients suspending (laptops sleeping, tabs backgrounded). The
 counter is process-local and resets on restart; the alert reads `increase()`
 over 30 minutes, so a restart alone does not fire it.
+
+### HiveNotificationDeliveryFailures
+
+Chat or notification messages were dropped for a reason other than an auth
+rejection (`HiveNotificationAuthRejected` covers that). The `outcome` label is
+`dropped` (the message exhausted its send retries or the transport refused it)
+or `queue_full` (the send queue was full at enqueue). Check the hive logs for the
+send warnings and the `notification_delivery` check on `/api/health/deep`, which
+also names the failing backend (see
+[notifications.md](../../../../docs/notifications.md#delivery-health)). The
+counter is process-local and resets on restart; the alert reads `increase()` over
+30 minutes, so a restart alone does not fire it. Route it to a receiver that does
+not depend on the failing chat channel. `poll_failed` is not alerted: it is
+visible only through the deep-health streak warning. `rate_limited` is not
+alerted either: the channel's own cooldown holds the message back (neither
+delivered nor rejected), and it does not count into the send-failure streak.
 
 ### HiveBackupJobFailed
 
@@ -333,8 +350,10 @@ To see each alert fire on a kind cluster: scale the Deployment to 0 for
 trigger a rejected transition for `HiveStageTransitionAnomalies`, give the
 Discord bot a revoked token for `HiveNotificationAuthRejected`, suspend a
 `curl -N` subscriber of `/api/contribute/events` (SIGSTOP) and post
-contribute activity for `HiveSSEEventsDropped`, and kill a subscriber
-mid-stream for `HiveSSEStreamWriteErrors`. For the
+contribute activity for `HiveSSEEventsDropped`, kill a subscriber
+mid-stream for `HiveSSEStreamWriteErrors`, and point the ntfy notification
+channel's `server` at an unreachable URL so a send fails and lands as
+`outcome="dropped"` for `HiveNotificationDeliveryFailures`. For the
 `hive-unattended-jobs` alerts (which need kube-state-metrics on the cluster):
 break the backup command for `HiveBackupJobFailed`, suspend a CronJob past its
 freshness threshold for `HiveBackupStale` / `HiveSurgeryWatchdogStale` /

@@ -57,7 +57,7 @@ The operator sidebar keeps the existing destinations, IDs, `data-action` handler
 
 | Group | Items |
 | --- | --- |
-| Dashboard | Overview, Governor, Throughput |
+| Dashboard | Overview, Hive News, Governor, Throughput |
 | Collaborate | Inbox, Calendar, Meetings, Customers, Inception (spek) |
 | Agents | Control panel, Activity, then **All agents (n)**: the collapsible agent tree with `+ Add agent` and `+ Group`. Collapsing All agents keeps Control panel and Activity visible. |
 | Resources | Projects, Contributors |

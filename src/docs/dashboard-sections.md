@@ -49,7 +49,7 @@ The dashboard shows one section on screen at a time, the one you choose in the l
 With one section at a time:
 
 - **The left menu chooses the section.** A click opens the section at its top, every time. On a phone the bottom bar and its **More** menu do the same. There is one scroll, the section's own, and nothing to drag or fold.
-- **Overview is the first page.** It has the health line (moving, waiting for you, waiting on something else, stuck) and the first few items waiting for you, then the usage and the charts. The release channel bar (the channel this hive follows and the build it runs) is on this page only. The sections themselves are in the left menu, with their counts.
+- **Overview is the first page.** It has the health line (moving, your turn, waiting on something else, stuck) and the first few items that are your turn, then the usage and the charts. The release channel bar (the channel this hive follows and the build it runs) is on this page only. The sections themselves are in the left menu, with their counts.
 - **The address names the section.** A reload, a hive restart, the back and forward buttons and a link you share open the same section, and each section comes back to where you left it. A section that does not exist, or that your view level or skin hides, opens Overview instead.
 - **Only the section on screen loads and draws.** A section you open refreshes at once, and shows quiet bars while what it has is older than its normal refresh. A section whose data has not arrived says that it is loading, also when the hive is slow or an answer failed; it says that it has nothing to show only when it has loaded and there is nothing. The header, the messages and the counts in the left menu stay live whichever section is open.
 - **What you open over the page.** A menu, list or question that belongs to a row closes when you go to another section. Settings, the Getting started checklist, feedback, chat and messages stay.
@@ -292,6 +292,12 @@ First entry in the Agents group of the left menu (earlier versions called it Age
 The pause/resume control is owner-only but never absent: below the owner role, or while the role is still being checked, it renders disabled with the tooltip "Needs the owner role" or "Checking your access...". Cards and the detail panel repaint when the role settles. A paused sandboxed agent offers plain `resume` (no session to start). The cadence table shows a single `paused` chip (with its reason on hover) beside the agent name; the mode columns show plain `paused` text.
 
 Full entry: [Control panel](dashboard-sections/workflow-and-agents.md#agents).
+
+## Hive News
+
+A daily newspaper about your projects: what was finished, what is being worked on, why it matters, and every past day to read again.
+
+Full entry: [Hive News](dashboard-sections/overview-and-metrics.md#hive-news).
 
 ## Hive activity monitor
 

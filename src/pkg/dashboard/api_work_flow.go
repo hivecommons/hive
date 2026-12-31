@@ -59,6 +59,9 @@ func (s *Server) registerWorkFlowRoutes() {
 	s.mux.HandleFunc("GET /api/work-flow", s.handleWorkFlow)
 	s.mux.HandleFunc("GET /api/work-flow/items", s.handleWorkFlowItems)
 	s.mux.HandleFunc("GET /api/flow-charts", s.handleFlowCharts)
+	s.mux.HandleFunc("GET /api/clankers/scale-history", s.flow.agentScale.ServeHTTP)
+	s.mux.HandleFunc("GET /api/stage-tracker/flow", flowFilterHandler(s))
+	s.mux.HandleFunc("PUT /api/stage-tracker/flow", flowFilterHandler(s))
 	if s.deps == nil || s.deps.MetricsCollector == nil {
 		return
 	}

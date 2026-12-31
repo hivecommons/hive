@@ -130,7 +130,7 @@
     // the agent has been in it, and the two other condition axes.
     function watchdogLivenessTable(agents) {
       if (!Array.isArray(agents) || !agents.length) {
-        return `<div style="font-size:0.7rem;color:var(--muted)">No agent has been probed yet — liveness appears after the watchdog's first sweep.</div>`;
+        return `<div class="muted-xs">No agent has been probed yet — liveness appears after the watchdog's first sweep.</div>`;
       }
       const stateColor = s =>
         s === 'ready' ? 'var(--ok, var(--green))'
@@ -151,7 +151,7 @@
             <span>${axis('auth', ag.authenticated)}${axis('producing', ag.producing)}</span>
           </div>`;
       }).join('');
-      return `<div style="font-size:0.72rem;color:var(--muted);margin-bottom:var(--sp-1)">Per-agent liveness (current watchdog verdict)</div><div style="font-size:0.72rem">${rows}</div>`;
+      return `<div class="muted-xs mb-1">Per-agent liveness (current watchdog verdict)</div><div style="font-size:0.72rem">${rows}</div>`;
     }
 
     // watchdogPromotionHintHTML is the Observe → Heal verdict beside the mode
@@ -892,7 +892,7 @@
 
     function renderSecuritySection(title, html) {
       return '<section style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border)">' +
-        '<div style="font-size:0.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:var(--sp-4)">' + esc(title) + '</div>' +
+        '<div class="eyebrow mb-4">' + esc(title) + '</div>' +
         html + '</section>';
     }
 
@@ -950,7 +950,7 @@
             <div class="config-field" data-setting-key="ioscan.classifier.warn_threshold"><label>Warn threshold</label><input type="number" min="0" max="1" step="0.01" value="${(sec.ioscanClassifier || {}).warnThreshold ?? ''}" data-change-action="gh53"></div>
             <div class="config-field" data-setting-key="ioscan.classifier.block_threshold"><label>Block threshold</label><input type="number" min="0" max="1" step="0.01" value="${(sec.ioscanClassifier || {}).blockThreshold ?? ''}" data-change-action="gh54"></div>
           </div>`
-        : '<p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-4) var(--sp-0) var(--sp-0)">ioscan classifier fields are not present in this v4 backend yet; this disclosure will render them automatically when the API reports support.</p>';
+        : '<p class="muted-xs m-0 mt-4">ioscan classifier fields are not present in this v4 backend yet; this disclosure will render them automatically when the API reports support.</p>';
       // The classifier switch and its fail mode. Without them an L5-L6 hive
       // with no model endpoint withholds all untrusted text and the owner
       // has no dashboard way out. Empty follows the default, so each select
@@ -1064,7 +1064,7 @@
             <div class="config-field"><label>Fixer agent</label><input type="text" list="security-agent-options" value="${esc(sec.reviewFixerAgent || '')}" placeholder="scanner" data-change-action="markDirty" data-arg0="security" data-arg1="reviewFixerAgent" data-arg-types="s,s,w"></div>
           </div>
           <div class="config-field"><label>Reviewer agents <span style="font-weight:400;color:var(--muted)">(comma-separated allowlist)</span></label><input type="text" value="${esc((sec.reviewReviewerAgents || []).join(', '))}" placeholder="leave blank to auto-detect review-capable agents" data-change-action="gh56"></div>
-          <p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-3) var(--sp-0) var(--sp-0)">Review severity threshold is not present in this v4 backend config yet, so there is no safe field to persist.</p>
+          <p class="muted-xs m-0 mt-3">Review severity threshold is not present in this v4 backend config yet, so there is no safe field to persist.</p>
         </details>`;
 
       // #4918: this toggle writes ONLY the global gate. Sandboxing an agent
@@ -1082,7 +1082,7 @@
           <div class="config-toggle-switch ${sec.agentSandboxEnabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="security" data-key="agentSandboxEnabled"></div>
           <span class="config-toggle-label">Enable agent sandbox runner ${settingHelpMark('sandbox-isolation', '', 'Enable agent sandbox runner', `Global gate for per-agent sandbox opt-ins. Agents still opt in from their own General tab.`)}</span>
         </div>
-        <p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-3) var(--sp-0) var(--sp-0)">Per-agent opt-in lives on each agent's General tab. Current effective posture: ${Number(sec.sandboxedAgents || 0)}/${Number(sec.totalAgents || 0)} agents sandboxed.</p>
+        <p class="muted-xs m-0 mt-3">Per-agent opt-in lives on each agent's General tab. Current effective posture: ${Number(sec.sandboxedAgents || 0)}/${Number(sec.totalAgents || 0)} agents sandboxed.</p>
         ${isolationWarning}
         <details class="settings-subsection-details" id="gov-sandbox-defaults"${sec.agentSandboxEnabled && !sec.agentSandboxImage ? ' open' : ''}><summary class="settings-subsection-summary">Advanced sandbox: default image and Job settings</summary>
         <div class="config-field"><label>Sandbox image ${yamlHint('agent_sandbox.image')} ${settingHelpMark('settings', 'security-and-access', 'Sandbox image', `Default container image for sandboxed kicks. Agents can override it.`)}</label><input type="text" value="${esc(sec.agentSandboxImage || '')}" placeholder="container image" data-change-action="markDirty" data-arg0="security" data-arg1="agentSandboxImage" data-arg-types="s,s,v"></div>
@@ -1491,7 +1491,7 @@
             <button class="hv-btn btn-primary btn-sm" data-action="backupKeySet">${configured ? 'Replace key' : 'Set key'}</button>
           </div>
           <div style="font-size:0.78rem;margin-bottom:var(--sp-4)">${statusLine}</div>
-          <div style="font-size:0.74rem;color:var(--muted);line-height:1.5">
+          <div class="muted-xs" style="line-height:1.5">
             Sets the key that seals <b>Back up this hive</b> archives. Setting it here needs no
             deployment or cluster access, so hosted hive owners can turn on their own backups.
             The value is written to a 0600 file on this hive and never appears in hive.yaml,

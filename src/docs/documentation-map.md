@@ -47,6 +47,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 - [Digest-verifiable rollback](release-rollback.md) — **Operator:** pin the core images (and `hive-mx`) to prior builds, stop conflicting automation, and verify running digests.
 - [Outcome benchmarks](benchmarks/README.md) — compare change quality, review, timing, and cost from stored evidence; includes monthly reports and generated README cards.
 - [Quality report and README badges](quality-report.md) — how the generated report behind the README badges is built, where each badge value comes from, how often it refreshes, and when it reads `unknown` or `stale`.
+- [The hive-coverage contract](coverage-contract.md) — how a managed repository publishes `hive-coverage.json` (fields, basis, validation) and reuses the `coverage-report.yml` workflow, so the quality report can read coverage (collector wiring not yet shipped) without parsing each repository's CI logs.
 - [v5 GA readiness bar](v5-ga.md) — measurable release-train, migration, safety, and governance criteria that must be evidenced before v5 can be promoted beyond the active-development `edge` channel.
 - [v5 GA candidate week sequencing](v5-candidate-week.md) — dependency-ordered plan for the remaining human-gated GA-bar steps: candidate-SHA designation, candidate-pinned measurements, the two bound exercises, and the v4 freeze evaluation.
 - [v6 readiness bar](v6-readiness.md) - the `v6` line's readiness record: which live exercises passed with evidence, which the operator waived at the 2026-11-14 epic close, and the bar any new v6 surface must meet.
@@ -231,6 +232,7 @@ Documentation for the current Hive line (branch `v6`, the default branch and the
 
 - [Agent configuration](agent-configuration.md) — agent fields, methods, models, pins, cadences, caveman mode, ACMM packs, and live-linked `definition_source` (with its seed-only trust model).
 - [Formal verification](formal-verification.md) — the optional L5/L6 `quality.formal` capability for agent-authored Spin/Promela models, reporting-only CI, and deduplicated counterexample issues.
+- [Adjudicator recommendations](adjudicator-recommendations.md) — what the adjudicator records on an item that asks a person, and every fact that makes the hive refuse an approval.
 - [Advisory digest](advisory.md) — what the digest shows (`max_findings`, `show_all`), how stale findings are marked unverified, and which positive signals retire findings.
 - [Advisory digest staleness](advisory-staleness.md) — when the hub raises the stale-advisory pill and alert, the gates that deliberately suppress it (undelivered App, App cannot write, all agents quiet), and the admin diagnostics that measure hidden staleness.
 - [Guide flow-health diagnosis](guide-flow-health.md) — the `HIVE_FLOW:` kick signal and its field contract (`surge`, `mttm_sample`, `oldest_actionable`, …), the surge-coach lens that prioritizes a documentation finding under sustained congestion, and the bucketed finding/follow-up policy, without a new agent, timer, or permission grant.

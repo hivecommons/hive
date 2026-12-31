@@ -3,6 +3,7 @@ package dashboard
 import (
 	"encoding/json"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -63,6 +64,9 @@ const (
 	// window is published with the value (VelocityWindowMinutes) so every
 	// surface's tooltip names it rather than assuming.
 	mergedLedgerVelocityWindow = 60 * time.Minute
+	// mergedLedgerAverageHours is the window of the average shown beside the
+	// velocity (StageTrackerMergedSummary.AveragePerHour).
+	mergedLedgerAverageHours = 24
 	// mergedLedgerProjectionHoursPerWeek is the number of hours in a week
 	// used to project weekly merges from the hourly velocity.
 	mergedLedgerProjectionHoursPerWeek = 168
@@ -170,6 +174,13 @@ type StageTrackerMergedSummary struct {
 	// VelocityWindowMinutes is the width of that rolling window (60), so
 	// a reader's tooltip can say "trailing 60 min" without hard-coding it.
 	VelocityWindowMinutes int `json:"velocity_window_minutes,omitempty"`
+	// AveragePerHour is the average merges per hour over the trailing
+	// AverageHours, from the same entries as VelocityPerHour. Nil when no
+	// merge has ever been recorded, or on an older hive.
+	AveragePerHour *float64 `json:"average_per_hour,omitempty"`
+	// AverageHours is 24, or fewer while the ledger does not reach back that
+	// far: the whole hours it covers. Nothing is extrapolated.
+	AverageHours int `json:"average_hours,omitempty"`
 	// MergedPerWeek is the projected merges per week, derived from
 	// VelocityPerHour * 168. Nil when velocity is absent (older hive);
 	// 0.0 when velocity is a genuine zero. Omitted when nil.
@@ -187,6 +198,27 @@ type StageTrackerMergedSummary struct {
 	// TZ names the zone "today" is computed in; DayStart is that midnight.
 	TZ       string    `json:"tz"`
 	DayStart time.Time `json:"day_start"`
+}
+
+// mergedLedgerAverageWindow is how many hours the average covers: 24, or, when
+// the oldest listed merge is younger than that, the hours since it, rounded up
+// so the window always holds that merge. 0 when nothing was ever merged. A
+// ledger whose entries have all aged out is old, not new: it covers 24 hours.
+func mergedLedgerAverageWindow(entries []MergedLedgerEntry, allTime int, now time.Time) int {
+	if len(entries) == 0 {
+		if allTime > 0 {
+			return mergedLedgerAverageHours
+		}
+		return 0
+	}
+	oldest := entries[0].MergedAt
+	for i := range entries {
+		if entries[i].MergedAt.Before(oldest) {
+			oldest = entries[i].MergedAt
+		}
+	}
+	covered := int(math.Ceil(now.Sub(oldest).Hours()))
+	return min(max(covered, 1), mergedLedgerAverageHours)
 }
 
 // mergedLedgerVelocity is the single velocity definition every projection
@@ -499,6 +531,10 @@ func (l *MergedLedger) Summary(now time.Time, loc *time.Location) StageTrackerMe
 	out.AllTime = l.allTime
 	vel := mergedLedgerVelocity(l.entries, now, mergedLedgerVelocityWindow)
 	out.VelocityPerHour = &vel
+	if hours := mergedLedgerAverageWindow(l.entries, l.allTime, now); hours > 0 {
+		avg := mergedLedgerVelocity(l.entries, now, time.Duration(hours)*time.Hour)
+		out.AveragePerHour, out.AverageHours = &avg, hours
+	}
 	// Projections from the same velocity helper — nil when velocity is absent
 	// (but here velocity is always a float64, so we always have projections;
 	// the nil case is handled by the widget when the field is omitted).

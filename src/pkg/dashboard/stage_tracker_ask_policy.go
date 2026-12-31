@@ -118,8 +118,7 @@ func (s *Server) oneRuleSettings() askpolicy.Settings {
 }
 
 // stageTrackerApplyAskPolicy sets every row from the one rule's answer and
-// returns, per item index, the rules the row broke. It also publishes the
-// health summary. A row says what the rule says in report mode too: that mode
+// returns, per item index, the rules the row broke. A row says what the rule says in report mode too: that mode
 // leaves the labels on GitHub alone, and a row GitHub still parks keeps its ask
 // (hivecommons/hive#27810).
 func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int][]string {
@@ -137,6 +136,10 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 	prs := map[string]int{}
 	// ciOf is what is known of the checks on each pull request's head.
 	ciOf := map[int]askpolicy.CIState{}
+	// conflictOf is whether each pull request conflicts with its base: no
+	// check runs on such a head, so its unknown CI is not "checking"
+	// (hivecommons/hive#28997).
+	conflictOf := map[int]bool{}
 	// One check failing on several open pull requests at once is one problem,
 	// not one stuck row each: those rows wait for its fix.
 	shared := stageTrackerSharedCIFailures(resp.Items, settings.Limits.SharedCIFailureMinPRs)
@@ -154,7 +157,7 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			}
 		}
 		if it.Kind == "pr" {
-			ciOf[i] = facts.CI
+			ciOf[i], conflictOf[i] = facts.CI, facts.Conflicting
 		}
 		o := settings.Resolve(facts, stageTrackerAskTried(*it))
 		if w := it.PRWait; w != nil && w.State == prWaitStuck && (o.State == askpolicy.StateMoving || o.State == askpolicy.StateOutsideWait) {
@@ -220,9 +223,11 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		// the current head are green. The row follows the pull request it
 		// shows: its own, or the one an issue's row rides.
 		ci, isPR := ciOf[i]
+		conflicting := conflictOf[i]
 		if it.Kind == "issue" && it.Simple.PR != 0 && !it.Simple.Own {
 			if j, ok := prs[key(it.Repo, it.Simple.PR)]; ok {
 				ci, isPR = ciOf[j]
+				conflicting = conflictOf[j]
 			}
 		}
 		withheld := isPR && ci != askpolicy.CIGreen && stageTrackerClaimsPassed(*it.Simple)
@@ -241,7 +246,8 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		}
 		it.Simple.Outcome = stageTrackerOutcomeOf(o)
 		it.Simple.Outcome.Checking = isPR && ci == askpolicy.CIUnknown && !o.Asks() && o.State == askpolicy.StateMoving &&
-			it.Simple.Fact != simpleFactDraft // a draft waits for its author, whatever its checks say
+			it.Simple.Fact != simpleFactDraft && // a draft waits for its author, whatever its checks say
+			!conflicting // nothing checks a branch that cannot merge: the conflict is what it waits on
 		if withheld {
 			// Ahead of everything below, a parked row included: no approval
 			// of a review is offered on a head whose checks are not known to
@@ -253,11 +259,13 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 				// The row said a person was owed; say what the hive is doing.
 				it.Simple.Why, it.Simple.WhyFull = o.Line(), ""
 			}
-		} else if (o.State == askpolicy.StateMoving || o.State == askpolicy.StateOutsideWait || asked && o.State == askpolicy.StateHeld && !stageTrackerPersonHeld(*it)) && stageTrackerStillParked(*it) && !stageTrackerParkIsHandOff(*it) {
+		} else if (o.State == askpolicy.StateMoving || o.State == askpolicy.StateOutsideWait || asked && o.State == askpolicy.StateHeld && !stageTrackerPersonHeld(*it)) && stageTrackerStillParked(*it) && !stageTrackerParkIsHandOff(*it) && !stageTrackerAskNotOpen(stageTrackerShownPR(resp.Items, prs, key, *it)) {
 			// The rule says nobody is asked, and the item is still parked on
 			// GitHub: no lane touches it until a person lifts the park. The
 			// row may stop asking only when the park is lifted, so it keeps
 			// its ask and says why it is parked; the count above names it.
+			// Not a row whose question is not open yet: the next stage pass
+			// moves its label (hivecommons/hive#28794).
 			parked := askpolicy.Outcome{State: askpolicy.StateParked}
 			outcomes[i] = &parked
 			it.Simple.Outcome = &StageTrackerOutcome{State: string(askpolicy.StateParked), Line: stageTrackerParkedLine(*it, o)}
@@ -272,12 +280,7 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 			outcomes[i] = &unready
 			it.Simple.Outcome = &StageTrackerOutcome{State: string(unready.State), Line: unready.Line()}
 		}
-		shown := *it
-		if it.Kind == "issue" && it.Simple.PR != 0 && !it.Simple.Own {
-			if j, ok := prs[key(it.Repo, it.Simple.PR)]; ok {
-				shown = resp.Items[j]
-			}
-		}
+		shown := stageTrackerShownPR(resp.Items, prs, key, *it)
 		stageTrackerSayPermission(it.Simple, s.stageTrackerPermissionBlock(shown))
 		s.stageTrackerSayRerun(it.Simple, shown)
 		kind := askpolicy.KindIssue
@@ -293,26 +296,10 @@ func (s *Server) stageTrackerApplyAskPolicy(resp *StageTrackerResponse) map[int]
 		}
 		it.Simple.Surface = &surface
 	}
-	var rows []askpolicy.Outcome
-	checking := 0
-	for _, i := range stageTrackerRowIndices(resp.Items) {
-		if resp.Items[i].Simple != nil && resp.Items[i].Simple.Checking {
-			// Rows the hive is still checking are counted as such, not by
-			// the outcome their stale facts would give.
-			checking++
-			continue
-		}
-		if outcomes[i] != nil && outcomes[i].State != askpolicy.StateDone {
-			rows = append(rows, *outcomes[i])
-		}
-	}
-	health := askpolicy.Summarise(rows)
-	if resp.freshness.restoredAt.IsZero() {
-		// After a restart one notice says why (stageTrackerSayRestart).
-		health.NoteChecking(checking)
-	}
-	health.NoteFailing(s.countFailing(resp.Items, resp.GeneratedAt))
-	resp.Health = &health
+	// The rows are counted once the list of decisions is settled
+	// (stageTrackerCountHealth).
+	resp.Health = &askpolicy.Health{}
+	resp.Health.NoteFailing(s.countFailing(resp.Items, resp.GeneratedAt))
 	return broke
 }
 
@@ -507,6 +494,11 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 		f.CI = askpolicy.CIGreen
 	case stageTrackerCIGateState(ci) == gateCIRunning:
 		f.CI = askpolicy.CIPending
+	case stageTrackerListingRed(it):
+		// The listing's verdict on the current head: a failed status such as
+		// the sign-off check has no check run on the CI track, and the row is
+		// red, not "checking" (hivecommons/hive#28997).
+		f.CI = askpolicy.CIRed
 	case row == nil:
 		f.CI = askpolicy.CIUnknown
 	case row.Fact == simpleFactRed || row.stuckOn == simpleFactRed || strings.HasPrefix(row.Fact, simpleFactRed+","):
@@ -517,29 +509,17 @@ func stageTrackerAskFacts(it StageTrackerItem) askpolicy.Facts {
 		f.CI = askpolicy.CIUnknown
 	}
 	f.ReviewFinished = review.State == reviewStateApproved || review.State == reviewStateHumanDecision
-	f.ChangesRequested = reviewAskedForChanges(review)
 	f.RequestedChangesChecked = it.RequestedChanges.Settled()
-	if len(it.RequestedChanges) > 0 && !it.RequestedChanges.AllDone() {
-		f.ChangesRequested = true
-	}
-	personRequest := len(it.ChangesRequestedBy) > 0 || (!it.reasonOnOtherHead && strings.TrimSpace(it.Reason) == stagelabels.LaneReasonHumanChangesRequested)
-	if personRequest {
-		f.PersonChangeRequest = true
-		// The review must predate the push. An approval from the swarm
-		// alone says nothing about when a maintainer asked for changes.
-		f.PushedSinceChangeRequest = it.changesRequestedOnOlderCommit && !f.ChangesRequested
-	}
+	stageTrackerSetChangeRequests(it, review, &f)
+	f.NoReviewComing = it.reviewByPerson
 	// Only a finding that blocks the merge asks. An informational notice (a
 	// trusted author, no label) says itself that the merge is not blocked.
 	f.SentinelFlag = stageTrackerSentinelHeld(it)
 	if review.State == reviewStateHumanDecision && !it.reviewAnswered {
-		security := slices.ContainsFunc(review.Perspectives, func(p StageTrackerPerspective) bool {
-			return p.Verdict == reviewVerdictRequiresHuman && strings.EqualFold(strings.TrimSpace(p.Name), reviewPerspectiveSecurity)
-		})
 		// The review's own question, when it recorded one, is for the owner:
 		// the ask is that question, never a note to the author.
 		f.ReviewOwnerQuestion, f.ReviewRiskHigh = strings.TrimSpace(review.askedQuestion), review.askedRiskHigh
-		if security {
+		if stageTrackerSecurityAsks(review) {
 			f.SecurityReviewRequiresPerson = true
 		} else if f.ReviewOwnerQuestion != "" || !f.ChangesRequested {
 			f.ReviewRequiresPerson = true
@@ -770,6 +750,17 @@ func stageTrackerStillParked(it StageTrackerItem) bool {
 		return true
 	}
 	return slices.ContainsFunc(it.Labels, askpolicy.IsParkLabel)
+}
+
+// stageTrackerShownPR is the pull request a row speaks for: the row itself, or
+// the one an issue's row shows.
+func stageTrackerShownPR(items []StageTrackerItem, prs map[string]int, key func(string, int) string, it StageTrackerItem) StageTrackerItem {
+	if it.Kind == "issue" && it.Simple != nil && it.Simple.PR != 0 && !it.Simple.Own {
+		if j, ok := prs[key(it.Repo, it.Simple.PR)]; ok {
+			return items[j]
+		}
+	}
+	return it
 }
 
 // stageTrackerParkIsHandOff reports a park that is only the gate's hand-off to
