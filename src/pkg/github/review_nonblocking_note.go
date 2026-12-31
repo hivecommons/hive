@@ -15,7 +15,7 @@ import (
 // guess whether the ask blocks the merge (hivecommons/hive#29138 — a
 // maintainer who could not tell handed the hive the change as `/hive note`
 // work instead of approving).
-const nonBlockingChangeRequestNote = "\n\nHive note: every change requested above is rated low or info, which this hive records as a non-blocking note on a pull request it did not author — nothing requested here blocks the merge. Approving or merging as-is is fine; the notes still stand and can be handled in a follow-up."
+const nonBlockingChangeRequestNote = "\n\nHive note: every change requested above is rated low or info, which this hive records as a non-blocking note on a pull request it did not author: nothing requested here blocks the merge. Approving or merging as-is is fine; the notes still stand and can be handled in a follow-up."
 
 // nonBlockingChangeRequestNoteLead is the note's opening words, so a body
 // that already carries it (a refreshed decision review) is not given a
