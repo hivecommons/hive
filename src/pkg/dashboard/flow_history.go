@@ -433,6 +433,12 @@ type flowHistoryOnce struct {
 	// filters is what each account narrowed the Flow card to (flow_filter.go).
 	filters flowFilterStore
 	usual   flowUsualCache
+	// limits is what the card's sentence says about the stage it names.
+	limits struct {
+		mu    sync.Mutex
+		at    time.Time
+		times map[string]autobalance.FlowTime
+	}
 	// agentScale is the left menu's history of how many workers each agent
 	// had. It is a day of samples kept beside the merged ledger too.
 	agentScale collect.AgentScaleRecorder

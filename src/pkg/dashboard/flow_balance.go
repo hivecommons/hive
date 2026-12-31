@@ -5,7 +5,6 @@ import (
 	"math"
 	"net/http"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -13,7 +12,6 @@ import (
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/config"
-	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
 // The deterministic auto-balancer (hivecommons/hive#22459). The rules and the
@@ -476,6 +474,7 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 		Stages: out.Stages, NotMoving: out.NotMoving, LastChange: s.flowLastCadenceChange(now), Cadences: cadences, NoSingleMode: !singleMode,
 		Upgrading: upgrade != nil && upgrade.State == flowUpgradeStateUpgrading,
 	}
+	r.Times, r.RunnerWait = flowLimitTimes(s, resp, now)
 	if open := flowBoardOpen(resp); open != nil {
 		r.Open = *open
 	}
@@ -558,103 +557,6 @@ func flowStages(resp *StageTrackerResponse) autobalance.FlowStages {
 			out.Review++
 		case row.Stage == simpleStageMerge:
 			out.Merging++
-		}
-	}
-	return out
-}
-
-// flowNotMovingRefs caps the rows one reason names, so a payload stays small
-// and the activity monitor's search stays within what one line reads.
-const flowNotMovingRefs = 50
-
-// flowNotMoving counts, from the rows of the stage tracker's own answer, the
-// work that is finished or nearly finished and does not move, by reason
-// (hivecommons/hive#28745). No second rule: a row counts once, under the
-// first reason that fits, in the order of the issue's table, and the refs it
-// names are the rows the number is made of. Rows on hold are paused on
-// purpose and rows still being checked state nothing the panel may rely on,
-// so neither counts.
-func flowNotMoving(resp *StageTrackerResponse, now time.Time) autobalance.FlowNotMoving {
-	var out autobalance.FlowNotMoving
-	count := func(reason string, it StageTrackerItem) {
-		switch reason {
-		case autobalance.FlowNotMovingReadyNotMerging:
-			out.ReadyNotMerging++
-			if age := flowReadySince(it, now); age > out.OldestReady {
-				out.OldestReady = age
-			}
-		case autobalance.FlowNotMovingAICreditLine:
-			out.AICreditLine++
-		case autobalance.FlowNotMovingFailedChecks:
-			out.FailedChecks++
-		case autobalance.FlowNotMovingConflicts:
-			out.Conflicts++
-		case autobalance.FlowNotMovingDuplicates:
-			out.Duplicates++
-		case autobalance.FlowNotMovingDisconnected:
-			out.Disconnected++
-		default:
-			return
-		}
-		if out.Refs == nil {
-			out.Refs = map[string][]string{}
-		}
-		if len(out.Refs[reason]) < flowNotMovingRefs {
-			out.Refs[reason] = append(out.Refs[reason], it.Repo+"#"+strconv.Itoa(it.Number))
-		}
-	}
-	for _, i := range stageTrackerRowIndices(resp.Items) {
-		it, row := &resp.Items[i], resp.Items[i].Simple
-		if row == nil || row.Checking {
-			continue
-		}
-		state := askpolicy.StateMoving
-		if row.Outcome != nil {
-			state = askpolicy.State(row.Outcome.State)
-		}
-		if state == askpolicy.StateHeld || state == askpolicy.StateDone {
-			continue
-		}
-		// The hive's own verdict is ready: the one rule's next step is the
-		// merge itself, and the change has been open past the wait. Not read
-		// from labels: lgtm and approved are one setup's way to merge.
-		if row.Outcome != nil && row.Outcome.Step == string(askpolicy.StepMerge) && flowReadySince(*it, now) >= autobalance.FlowReadyWait {
-			count(autobalance.FlowNotMovingReadyNotMerging, *it)
-			continue
-		}
-		// A commit credits an AI tool: a check only a message rewrite clears
-		// fails (MessageRewriteCheck — the squash sign-off check, or the
-		// sibling repositories' shared check name), and the fix lane rewrites
-		// the messages.
-		if it.Kind == "pr" && it.CIActivity != nil && ghpkg.MessageRewriteCheck(it.CIActivity.ChecksFailing) != "" {
-			count(autobalance.FlowNotMovingAICreditLine, *it)
-			continue
-		}
-		// A check fails on the head: the hive re-runs a flaky one, up to its
-		// limit, and the fix lane takes the rest.
-		if it.Kind == "pr" && it.CIActivity != nil && len(it.CIActivity.ChecksFailing) > 0 {
-			count(autobalance.FlowNotMovingFailedChecks, *it)
-			continue
-		}
-		// The head conflicts with, or is behind, its base: the update path
-		// rebases it, up to its limit.
-		if it.ConflictsWithBase {
-			count(autobalance.FlowNotMovingConflicts, *it)
-			continue
-		}
-		// Two changes for one issue: the merge queue kept both, and a person
-		// closes one.
-		if it.MergeGate != nil && it.MergeGate.DuplicateOf > 0 {
-			count(autobalance.FlowNotMovingDuplicates, *it)
-			continue
-		}
-		// Parked after workers left it without a pull request: the loop guard
-		// spent the issue's turns and asked the owner (simpleKeepUnmoved). A
-		// disconnect must not count as a failed attempt
-		// (hivecommons/hive#28632), so a number here says that rule or the
-		// park beneath it needs a look.
-		if it.Kind == "issue" && it.workerUnmoved {
-			count(autobalance.FlowNotMovingDisconnected, *it)
 		}
 	}
 	return out
