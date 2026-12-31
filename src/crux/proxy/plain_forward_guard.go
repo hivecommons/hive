@@ -59,12 +59,16 @@ func plainForwardAllowPrivate() bool {
 // user-facing: they appear in the 403 body an agent's curl prints, so they name
 // what was refused rather than a policy code.
 const (
-	plainForwardReasonLoopback    = "loopback"
-	plainForwardReasonLinkLocal   = "link-local"
-	plainForwardReasonMulticast   = "multicast"
-	plainForwardReasonPrivate     = "private"
-	plainForwardReasonCGNAT       = "carrier-grade NAT"
-	plainForwardReasonUnspecified = "unspecified"
+	plainForwardReasonLoopback      = "loopback"
+	plainForwardReasonLinkLocal     = "link-local"
+	plainForwardReasonMulticast     = "multicast"
+	plainForwardReasonPrivate       = "private"
+	plainForwardReasonCGNAT         = "carrier-grade NAT"
+	plainForwardReasonUnspecified   = "unspecified"
+	plainForwardReasonBenchmark     = "benchmark"
+	plainForwardReasonBroadcast     = "broadcast"
+	plainForwardReasonReserved      = "reserved"
+	plainForwardReasonDocumentation = "documentation"
 )
 
 // cgnatPrefix is RFC 6598 100.64.0.0/10. It is neither RFC 1918 (so
@@ -72,6 +76,24 @@ const (
 // internet; several managed Kubernetes platforms number pod and service
 // networks out of it, which is exactly the estate this guard protects.
 var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+
+// Additional non-globally-routable prefixes that netip.Addr predicates do not
+// classify as private or unspecified: RFC 1122 "this network" (0.0.0.0/8),
+// RFC 2544 benchmark space (198.18.0.0/15), limited broadcast
+// (255.255.255.255/32), RFC 1112 reserved space (240.0.0.0/4), RFC 6890 IETF
+// protocol assignments (192.0.0.0/24), and the documentation ranges (RFC 5737
+// 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24; RFC 3849 2001:db8::/32).
+var (
+	thisNetworkPrefix        = netip.MustParsePrefix("0.0.0.0/8")
+	benchmarkPrefix          = netip.MustParsePrefix("198.18.0.0/15")
+	broadcastPrefix          = netip.MustParsePrefix("255.255.255.255/32")
+	reservedPrefix           = netip.MustParsePrefix("240.0.0.0/4")
+	protocolAssignmentPrefix = netip.MustParsePrefix("192.0.0.0/24")
+	docTestNet1Prefix        = netip.MustParsePrefix("192.0.2.0/24")
+	docTestNet2Prefix        = netip.MustParsePrefix("198.51.100.0/24")
+	docTestNet3Prefix        = netip.MustParsePrefix("203.0.113.0/24")
+	docV6Prefix              = netip.MustParsePrefix("2001:db8::/32")
+)
 
 // plainForwardDenied is the dial-time refusal, returned from the Control hook
 // so http.Transport aborts the dial. forwardPlainDirect recovers it with
@@ -93,7 +115,7 @@ func plainForwardDenyReasonAddr(addr netip.Addr) string {
 	// IPv4 form; unmap so one rule covers both spellings.
 	addr = addr.Unmap()
 	switch {
-	case !addr.IsValid(), addr.IsUnspecified():
+	case !addr.IsValid(), addr.IsUnspecified(), thisNetworkPrefix.Contains(addr):
 		return plainForwardReasonUnspecified
 	case addr.IsLoopback():
 		return plainForwardReasonLoopback
@@ -107,6 +129,15 @@ func plainForwardDenyReasonAddr(addr netip.Addr) string {
 		return plainForwardReasonPrivate
 	case cgnatPrefix.Contains(addr):
 		return plainForwardReasonCGNAT
+	case benchmarkPrefix.Contains(addr):
+		return plainForwardReasonBenchmark
+	case broadcastPrefix.Contains(addr):
+		// Check limited broadcast before reservedPrefix (240.0.0.0/4 covers it).
+		return plainForwardReasonBroadcast
+	case reservedPrefix.Contains(addr), protocolAssignmentPrefix.Contains(addr):
+		return plainForwardReasonReserved
+	case docTestNet1Prefix.Contains(addr), docTestNet2Prefix.Contains(addr), docTestNet3Prefix.Contains(addr), docV6Prefix.Contains(addr):
+		return plainForwardReasonDocumentation
 	}
 	return ""
 }

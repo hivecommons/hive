@@ -407,19 +407,27 @@ tunnelled without inspection. See
 [net-admin-requirement.md](net-admin-requirement.md).
 
 **Plain-HTTP forwards and uninspected tunnels.** The redirect covers port 443
-only, so plain HTTP reaches the proxy through its explicit proxy port. Those
-forwards are identified like any other request and dialled only when the
-resolved address is globally routable: loopback services beside the proxy, the
-link-local metadata endpoint, RFC 1918/CGNAT cluster addresses and multicast
-are refused with `403` and counted as violations (loopback excepted — agents
-are handed `NO_PROXY` for it, so it is logged as the client misconfiguration it
-is). The same policy applies to the tunnels the proxy does not inspect: a
-CONNECT to a host other than the inspected API and the transparent-TLS
-passthrough for such a host are dialled through the same guarded dialer, so
-`CONNECT 169.254.169.254:80` or an SNI naming a cluster address is refused on
-the same terms rather than tunnelled from the proxy's own uid. The check runs
-at dial time on the resolved address, so a hostname pointed inward is refused
-on the same evidence as a literal IP. Set
+only, so plain HTTP reaches the proxy through its explicit proxy port. The
+proxy identifies the agent and checks the resolved address at dial time for
+plain-HTTP forwards, uninspected CONNECT tunnels and transparent-TLS
+passthrough. The same rules apply to hostnames, literal IPs and IPv4-mapped
+IPv6 addresses. For example, the guard refuses `CONNECT 169.254.169.254:80`
+and an SNI hostname that resolves to a cluster address.
+
+By default, the guard refuses loopback, link-local (including cloud metadata),
+private (RFC 1918 and IPv6 unique local), carrier-grade NAT (`100.64.0.0/10`)
+and multicast addresses. The guard uses five more refusal classes for
+special-purpose addresses ([#29160](https://github.com/hivecommons/hive/issues/29160)).
+
+- `unspecified` covers `::` and the IPv4 “this network” range (`0.0.0.0/8`).
+- `benchmark` covers `198.18.0.0/15`.
+- `broadcast` covers the limited broadcast address `255.255.255.255`.
+- `reserved` covers `240.0.0.0/4` except limited broadcast, and the IETF protocol assignments in `192.0.0.0/24`.
+- `documentation` covers `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` and `2001:db8::/32`.
+
+Plain HTTP and CONNECT refusals return `403` with the class name. The proxy
+counts refusals as violations except for loopback, which it logs at debug
+level because agents already receive `NO_PROXY` entries for loopback. Set
 `HIVE_PROXY_ALLOW_PRIVATE_FORWARD=true` only where a private-network
 destination is intended; it lifts the guard for all three legs at once, and the
 proxy warns at boot when it is set.
