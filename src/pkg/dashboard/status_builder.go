@@ -2329,6 +2329,13 @@ func buildGovernorWithLaneDepths(state governor.State, cfg *config.Config, laneD
 		NextKickAt:       nextKickAt,
 		NextKickIn:       nextKickIn,
 		NextAgents:       append([]string(nil), state.PendingKicks...),
+		// hivecommons/hive#28748: the hive's producer issue cap, stated so
+		// the worker autoscaler can see it and stand back from
+		// HIVE_PRODUCER_MAX_ISSUES while the hive owns the knob. 0 / nil
+		// (the default) serialise away, which an older autoscaler reads as
+		// "the hive states no number".
+		ProducerMaxIssues:       cfg.Governor.ProducerMaxIssuesForGlobal(),
+		ProducerMaxIssuesByRole: cloneStatusIntMap(cfg.Governor.ProducerMaxIssuesByRole),
 	}
 }
 
