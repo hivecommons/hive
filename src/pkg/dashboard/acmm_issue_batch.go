@@ -163,6 +163,7 @@ func (s *Server) planACMMIssues(ctx context.Context, target acmmFilingTarget, cr
 	plan := adminmcp.ACMMIssueBatch{Repo: target.slug(), Tracker: target.tracker, Team: target.team,
 		Items: make([]adminmcp.ACMMIssueItem, 0, len(criteria))}
 	var approvals []acmmFilingApproval
+	workflowsWrite := appGrantsWorkflowsWrite(ctx, s.deps.GHAppAuth)
 	seen := make(map[string]bool, len(criteria))
 	for _, c := range criteria {
 		if !selection.AllRecommended && !slices.Contains(selection.CriterionIDs, c.ID) {
@@ -182,7 +183,7 @@ func (s *Server) planACMMIssues(ctx context.Context, target acmmFilingTarget, cr
 			}
 		default:
 			if criterion := acmmCriterion(c.ID); criterion != nil {
-				draft := s.draftACMMIssue(ctx, target, criterion)
+				draft := s.draftACMMIssue(ctx, target, criterion, workflowsWrite)
 				item.Title = draft.Title
 				issue, err := s.previewACMMFiling(ctx, target, draft)
 				if err != nil {

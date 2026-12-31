@@ -105,7 +105,7 @@ const acmmRefreshDebounce = time.Minute
 
 const acmmLevelThreshold = 0.70
 
-const acmmEvalTimeout = 30 * time.Second
+var acmmEvalTimeout = 30 * time.Second // a variable for tests only
 
 const acmmPerRepoTimeout = 20 * time.Second
 

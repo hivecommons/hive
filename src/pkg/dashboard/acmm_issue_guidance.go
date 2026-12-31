@@ -69,7 +69,7 @@ var acmmIssueRecommendations = map[string]acmmIssueRecommendation{
 			"Add no script, page or workflow."},
 	"acmm:auto-label": {".github/labeler.yml",
 		"Map paths to labels that already exist in the repository. The file takes effect only once a labeling " +
-			"workflow runs it; adding that workflow is a separate change for a person to make."},
+			"workflow runs it; adding that workflow is a separate change."},
 	"acmm:tier-classifier": {"docs/risk-tiers.md",
 		"Describe how the project classifies changes by risk and what each tier requires before merge."},
 	"acmm:security-ai-md": {"SECURITY-AI.md",
@@ -142,11 +142,13 @@ func acmmIssueHiveReadsNote(use ACMMHiveUse) string {
 		"do not invent commands, checks, labels or people."
 }
 
-// acmmWorkflowsDir is the directory an agent's token cannot push to.
+// acmmWorkflowsDir is the directory an agent can push to only when the hive's
+// App holds workflows: write.
 const acmmWorkflowsDir = ".github/workflows/"
 
 // acmmOnlyWorkflowPatterns reports whether every path the criterion accepts
-// is a GitHub Actions workflow, so an agent cannot add any of them.
+// is a GitHub Actions workflow, so an agent without that permission cannot add
+// any of them.
 func acmmOnlyWorkflowPatterns(criterion *ACMMCriterion) bool {
 	if len(criterion.Patterns) == 0 {
 		return false
