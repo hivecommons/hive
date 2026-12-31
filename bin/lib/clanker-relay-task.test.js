@@ -504,6 +504,350 @@ test('a checkout that is not a git repository neither breaks the run nor reports
   }
 });
 
+// makeGitCheckout puts a real git repository at <dir>/workspace/<repo>: a
+// clone of a local bare "remote" outside the workspace, one committed file,
+// pushed unless `push: false` asks otherwise. Pushed, it is exactly the
+// checkout the retirement's rule may remove (clean tree, no stash, every
+// commit on a remote-tracking ref); unpushed, it is the rule's plainest
+// refusal — a commit no remote has is somebody's work.
+function makeGitCheckout(dir, repo, { push = true } = {}) {
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.org',
+    GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.org',
+  };
+  const origin = path.join(dir, 'remotes', repo.replace('/', '__'));
+  fs.mkdirSync(origin, { recursive: true });
+  assert.equal(spawnSync('git', ['init', '-q', '--bare', origin], { encoding: 'utf8', env: gitEnv }).status, 0,
+    'git init --bare failed');
+  const checkout = path.join(dir, 'workspace', repo);
+  assert.equal(spawnSync('git', ['clone', '-q', origin, checkout], { encoding: 'utf8', env: gitEnv }).status, 0,
+    'git clone failed');
+  fs.writeFileSync(path.join(checkout, 'file.txt'), `${repo}\n`);
+  const git = (args) => spawnSync('git', ['-C', checkout, ...args], { encoding: 'utf8', env: gitEnv });
+  assert.equal(git(['add', '.']).status, 0, 'git add failed');
+  assert.equal(git(['commit', '-qm', 'initial']).status, 0, 'git commit failed');
+  if (push) assert.equal(git(['push', '-q', 'origin', 'HEAD']).status, 0, 'git push failed');
+  return checkout;
+}
+
+test('a task exit retires a fully-pushed checkout that is not the task\'s', { skip: !haveGit && 'needs git' }, async () => {
+  // The task pods are a long-lived Deployment that keeps one checkout per
+  // repository it ever served, and in this split they own EVERY checkout
+  // (the relay container never clones), so the #29083 retirement runs here:
+  // after a task's leftovers are stashed, a checkout that provably holds
+  // nothing unpushed goes, and the task's own stays — the next task on that
+  // repo is told to reuse it. Both checkouts are fully pushed, so the one
+  // that stays is pinned as the keep set's doing, not the rule's.
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-retire-');
+  const own = makeGitCheckout(dir, 'org/repo');
+  const other = makeGitCheckout(dir, 'other/repo');
+  const runner = startRunner('node', [RUNNER], runnerEnv(broker.url, dir, { HIVE_RELAY_RETIRE_CHECKOUTS: '1' }));
+  try {
+    broker.state.bundle = mkBundle({ repo: 'org/repo' });
+    const result = await waitFor(() => broker.state.results[0], 'the result POST');
+    assert.equal(result.code, 0, 'the task itself must complete');
+    // The retirement runs after the result POST is answered, so it is waited
+    // for, not assumed.
+    await waitFor(() => (fs.existsSync(other) ? null : true), 'the retired checkout');
+    assert.ok(!fs.existsSync(other), 'the fully-pushed checkout of another repo must be retired');
+    assert.ok(fs.existsSync(own), 'the task\'s own checkout must stay');
+    assert.ok(/Removed the other\/repo checkout/.test(runner.output()),
+      'the retirement must say what it removed');
+  } finally {
+    runner.child.kill('SIGTERM');
+    await runner.done;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('nothing is retired without HIVE_RELAY_RETIRE_CHECKOUTS', { skip: !haveGit && 'needs git' }, async () => {
+  // The setting is off by default — a workspace it did not opt in to keep
+  // every checkout, like the relay's own default.
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-retire-off-');
+  const own = makeGitCheckout(dir, 'org/repo');
+  const other = makeGitCheckout(dir, 'other/repo');
+  const runner = startRunner('node', [RUNNER], runnerEnv(broker.url, dir));
+  try {
+    broker.state.bundle = mkBundle({ repo: 'org/repo' });
+    const result = await waitFor(() => broker.state.results[0], 'the result POST');
+    assert.equal(result.code, 0, 'the task itself must complete');
+    // Give the exit path a moment past the report, then hold the line.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.ok(fs.existsSync(other), 'without the setting the checkout must stay');
+    assert.ok(fs.existsSync(own), 'the task\'s checkout must stay');
+    assert.ok(!/Removed the .* checkout/.test(runner.output()), 'no retirement may run without the setting');
+  } finally {
+    runner.child.kill('SIGTERM');
+    await runner.done;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a checkout whose commit no remote has is kept', { skip: !haveGit && 'needs git' }, async () => {
+  // The rule's plainest refusal, on real git rather than the relay suite's
+  // stubs: an unpushed commit is work somebody did, and the checkout holding
+  // it stays. The fully-pushed sentinel beside it proves the sweep RAN and
+  // refused — not that it never started.
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-retire-unpushed-');
+  const own = makeGitCheckout(dir, 'org/repo');
+  const unpushed = makeGitCheckout(dir, 'other/repo', { push: false });
+  const sentinel = makeGitCheckout(dir, 'third/repo');
+  const runner = startRunner('node', [RUNNER], runnerEnv(broker.url, dir, { HIVE_RELAY_RETIRE_CHECKOUTS: '1' }));
+  try {
+    broker.state.bundle = mkBundle({ repo: 'org/repo' });
+    const result = await waitFor(() => broker.state.results[0], 'the result POST');
+    assert.equal(result.code, 0, 'the task itself must complete');
+    await waitFor(() => (fs.existsSync(sentinel) ? null : true), 'the sentinel checkout');
+    assert.ok(!fs.existsSync(sentinel), 'the fully-pushed sentinel must be retired, proving the sweep ran');
+    assert.ok(fs.existsSync(unpushed), 'the checkout with an unpushed commit must stay');
+    assert.ok(fs.existsSync(own), 'the task\'s own checkout must stay');
+  } finally {
+    runner.child.kill('SIGTERM');
+    await runner.done;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a checkout whose hidden work the index or a gitlink conceals is kept', { skip: !haveGit && 'needs git' }, async () => {
+  // #29118 review: two refusals the plain reads cannot see, reproduced on
+  // real git rather than the relay suite's stubs. A tracked file marked
+  // skip-worktree (assume-unchanged is the same shape) and then edited is
+  // invisible to both status reads and to the leftovers stash; a nested
+  // repository added with a plain `git add` keeps its own <dir>/.git — no
+  // .git/modules, and rev-list does not recurse into gitlinks — so its
+  // unpushed commits ride along with a tree every other check calls clean.
+  // Both checkouts must stay; the fully-pushed sentinel proves the sweep
+  // RAN and refused both, not that it never started.
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-retire-hidden-');
+  const own = makeGitCheckout(dir, 'org/repo');
+  const skipped = makeGitCheckout(dir, 'other/repo');
+  const embedded = makeGitCheckout(dir, 'embedded/repo');
+  const sentinel = makeGitCheckout(dir, 'third/repo');
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.org',
+    GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.org',
+  };
+  const gitIn = (repo, args) => spawnSync('git', ['-C', path.join(dir, 'workspace', repo), ...args], { encoding: 'utf8', env: gitEnv });
+  try {
+    // The index-hidden edit: skip-worktree makes it invisible to the status
+    // reads and to `git stash`, so only the ls-files -v mark betrays it.
+    fs.writeFileSync(path.join(skipped, 'file.txt'), 'an edit no remote has\n');
+    assert.equal(gitIn('other/repo', ['update-index', '--skip-worktree', 'file.txt']).status, 0,
+      'git update-index --skip-worktree failed');
+    assert.equal(gitIn('other/repo', ['status', '--porcelain', '--untracked-files=all']).stdout.trim(), '',
+      'precondition: the skip-worktree edit must be invisible to the status read');
+    // The embedded repository: a nested clone git-added as a gitlink and
+    // pushed as part of the tree, its own commits on no remote anywhere.
+    const nested = path.join(embedded, 'vendored');
+    assert.equal(spawnSync('git', ['init', '-q', nested], { encoding: 'utf8', env: gitEnv }).status, 0,
+      'git init of the nested repository failed');
+    fs.writeFileSync(path.join(nested, 'inside.txt'), 'inner work no remote has\n');
+    assert.equal(spawnSync('git', ['-C', nested, 'add', '.'], { encoding: 'utf8', env: gitEnv }).status, 0,
+      'git add inside the nested repository failed');
+    assert.equal(spawnSync('git', ['-C', nested, 'commit', '-qm', 'inner'], { encoding: 'utf8', env: gitEnv }).status, 0,
+      'git commit inside the nested repository failed');
+    assert.equal(gitIn('embedded/repo', ['add', 'vendored']).status, 0,
+      'git add of the embedded repository failed');
+    assert.equal(gitIn('embedded/repo', ['commit', '-qm', 'vendored']).status, 0,
+      'git commit of the gitlink failed');
+    assert.equal(gitIn('embedded/repo', ['push', '-q', 'origin', 'HEAD']).status, 0,
+      'git push of the gitlink failed');
+    assert.ok(gitIn('embedded/repo', ['ls-files', '-s']).stdout.includes('160000 '),
+      'precondition: the nested repository must be a gitlink in the index');
+    const runner = startRunner('node', [RUNNER], runnerEnv(broker.url, dir, { HIVE_RELAY_RETIRE_CHECKOUTS: '1' }));
+    try {
+      broker.state.bundle = mkBundle({ repo: 'org/repo' });
+      const result = await waitFor(() => broker.state.results[0], 'the result POST');
+      assert.equal(result.code, 0, 'the task itself must complete');
+      await waitFor(() => (fs.existsSync(sentinel) ? null : true), 'the sentinel checkout');
+      assert.ok(!fs.existsSync(sentinel), 'the fully-pushed sentinel must be retired, proving the sweep ran');
+      assert.ok(fs.existsSync(skipped), 'the checkout with a skip-worktree edit must stay: the index hid unpushed work from every other check');
+      assert.ok(fs.existsSync(embedded), 'the checkout with an embedded repository must stay: the gitlink hid a repository of its own');
+      assert.ok(fs.existsSync(own), 'the task\'s own checkout must stay');
+    } finally {
+      runner.child.kill('SIGTERM');
+      await runner.done;
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a checkout whose ignored file a suppressing config conceals is kept', { skip: !haveGit && 'needs git' }, async () => {
+  // #29118 review, reproduced on real git: `git status --porcelain
+  // --ignored` honors `status.showUntrackedFiles`, so a checkout whose own
+  // .git/config sets it to `no` (or an operator's ~/.gitconfig, which travels
+  // with the agent's HOME) lists nothing while holding an ignored file —
+  // local-only state no remote has, the exact class the rule says must keep
+  // the checkout. The ignored read forces `--untracked-files=all` on its own
+  // command line, which outranks both config files, so the file is seen and
+  // the checkout stays; the fully-pushed sentinel proves the sweep RAN and
+  // refused, not that it never started.
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-retire-config-');
+  const own = makeGitCheckout(dir, 'org/repo');
+  const suppressed = makeGitCheckout(dir, 'other/repo');
+  const sentinel = makeGitCheckout(dir, 'third/repo');
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.org',
+    GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.org',
+  };
+  const gitIn = (repo, args) => spawnSync('git', ['-C', path.join(dir, 'workspace', repo), ...args], { encoding: 'utf8', env: gitEnv });
+  try {
+    // An ignored, never-committed local file, with the .gitignore that ignores
+    // it committed and pushed, so every other check passes.
+    fs.writeFileSync(path.join(suppressed, '.gitignore'), 'local.env\n');
+    fs.writeFileSync(path.join(suppressed, 'local.env'), 'a secret no remote has\n');
+    assert.equal(gitIn('other/repo', ['add', '.gitignore']).status, 0, 'git add of the .gitignore failed');
+    assert.equal(gitIn('other/repo', ['commit', '-qm', 'ignore local.env']).status, 0, 'git commit of the .gitignore failed');
+    assert.equal(gitIn('other/repo', ['push', '-q', 'origin', 'HEAD']).status, 0, 'git push of the .gitignore failed');
+    assert.equal(gitIn('other/repo', ['config', 'status.showUntrackedFiles', 'no']).status, 0,
+      'git config status.showUntrackedFiles=no failed');
+    // The fail-open this test pins: without the forced flag the ignored read
+    // prints nothing, and with it the ignored file is listed.
+    assert.equal(gitIn('other/repo', ['status', '--porcelain', '--ignored']).stdout.trim(), '',
+      'precondition: the suppressing config must silence the plain ignored read');
+    assert.ok(gitIn('other/repo', ['status', '--porcelain', '--ignored', '--untracked-files=all']).stdout.includes('!! local.env'),
+      'precondition: the forced flag must restore the ignored file\'s visibility');
+    const runner = startRunner('node', [RUNNER], runnerEnv(broker.url, dir, { HIVE_RELAY_RETIRE_CHECKOUTS: '1' }));
+    try {
+      broker.state.bundle = mkBundle({ repo: 'org/repo' });
+      const result = await waitFor(() => broker.state.results[0], 'the result POST');
+      assert.equal(result.code, 0, 'the task itself must complete');
+      await waitFor(() => (fs.existsSync(sentinel) ? null : true), 'the sentinel checkout');
+      assert.ok(!fs.existsSync(sentinel), 'the fully-pushed sentinel must be retired, proving the sweep ran');
+      assert.ok(fs.existsSync(suppressed),
+        'the checkout whose ignored file a suppressing config conceals must stay: its local.env is on no remote');
+      assert.ok(fs.existsSync(own), 'the task\'s own checkout must stay');
+    } finally {
+      runner.child.kill('SIGTERM');
+      await runner.done;
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a run whose own clone failed still claims its checkout against a sweep in flight', { skip: !haveGit && 'needs git' }, async () => {
+  // #29118 review: when ensureCheckout's clone fails (a broker fetch hiccup,
+  // CLONE_TIMEOUT_MS on a first-touch repo) the run proceeds on the task
+  // prompt's own clone fallback — the agent builds the SAME
+  // $HIVE_WORKSPACE_DIR/<owner>/<repo> directory itself — so a sweep still
+  // in flight from the previous task's exit must spare that directory for
+  // the whole run. The keep set is therefore claimed from the REPO, not from
+  // ensureCheckout's '' return. What this pins in-process is the keep-set
+  // source the sweep consults (getRunCheckoutDir), after proving the clone
+  // genuinely failed; the sweep's own sparing of the directory is the
+  // keep set's trivial consequence (checkout-retirement skips keep-set
+  // members before any git read).
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-claim-');
+  const ws = path.join(dir, 'workspace');
+  // A non-empty, non-repository directory at the run's checkout path: git
+  // clone refuses it at once ("destination path already exists and is not an
+  // empty directory"), offline, so ensureCheckout fails fast and the run
+  // takes the fallback path.
+  fs.mkdirSync(path.join(ws, 'org', 'repo'), { recursive: true });
+  fs.writeFileSync(path.join(ws, 'org', 'repo', 'placeholder'), 'not a checkout\n');
+  // The module reads its env at load, and an earlier test has already
+  // required it in-process with this suite's own env, so the cache entry is
+  // swapped for one loaded with the wiring under test — a task pod with the
+  // retirement opted in, exactly as the generated ConfigMap sets it — and
+  // put back afterwards (every later require sees the instance it always
+  // saw).
+  const runnerPath = require.resolve('../clanker-relay-task.js');
+  const priorEntry = require.cache[runnerPath];
+  const saved = { ...process.env };
+  const log = console.log;
+  const lines = [];
+  console.log = (line) => { lines.push(String(line)); };
+  try {
+    delete require.cache[runnerPath];
+    process.env.HIVE_CLANKER_BROKER_URL = broker.url;
+    process.env.HIVE_WORKSPACE_DIR = ws;
+    process.env.HIVE_HEADLESS_STATUS_FILE = path.join(dir, 'task-status.json');
+    process.env.HIVE_RELAY_RETIRE_CHECKOUTS = '1';
+    const runner = require(runnerPath);
+    await runner.runOne(mkBundle({ repo: 'org/repo' }));
+    assert.equal(broker.state.results[0].code, 0, 'the fallback-path task itself must complete');
+    assert.ok(lines.some((l) => l.includes('clone failed')),
+      'the run must genuinely take the clone-failure fallback path; got ' + JSON.stringify(lines));
+    assert.equal(runner.getRunCheckoutDir(), path.join(ws, 'org', 'repo'),
+      'a sweep in flight must spare the checkout the run\'s fallback clone builds, not only the one ensureCheckout cloned');
+  } finally {
+    console.log = log;
+    if (priorEntry) require.cache[runnerPath] = priorEntry; else delete require.cache[runnerPath];
+    for (const key of ['HIVE_CLANKER_BROKER_URL', 'HIVE_WORKSPACE_DIR', 'HIVE_HEADLESS_STATUS_FILE', 'HIVE_RELAY_RETIRE_CHECKOUTS']) {
+      if (key in saved) process.env[key] = saved[key]; else delete process.env[key];
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a fix-repo task\'s run and exit key the keep set on the FIX repository\'s checkout', { skip: !haveGit && 'needs git' }, async () => {
+  // #29118 review: a #28829 fix-repo task's prompt names the FIX repository
+  // for every work instruction, while the bundle's repo — the issue's — is
+  // what the hub's ledger keys on. The pod's keep set must therefore key on
+  // the work repository the bundle carries (work_repo): keyed on the issue's
+  // repository, no keep-set member names the live fix run's checkout, and a
+  // sweep still in flight from the previous task's exit — un-awaited, minutes
+  // long on the workspaces this feature targets — finds that checkout clean
+  // and fully pushed (right after the fix pushed its branch) and deletes it
+  // mid-run. Both checkouts here are fully pushed, so the one that stays is
+  // pinned as the keep set's doing, not the rule's, and the issue's unused
+  // checkout going is the sweep having run at all.
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-fixrepo-');
+  const ws = path.join(dir, 'workspace');
+  const fix = makeGitCheckout(dir, 'org/fix');
+  const issue = makeGitCheckout(dir, 'org/issue');
+  // The module reads its env at load, so the cache entry is swapped for one
+  // loaded with the wiring under test — a task pod with the retirement opted
+  // in, exactly as the generated ConfigMap sets it — and put back afterwards
+  // (every later require sees the instance it always saw).
+  const runnerPath = require.resolve('../clanker-relay-task.js');
+  const priorEntry = require.cache[runnerPath];
+  const saved = { ...process.env };
+  const log = console.log;
+  const lines = [];
+  console.log = (line) => { lines.push(String(line)); };
+  try {
+    delete require.cache[runnerPath];
+    process.env.HIVE_CLANKER_BROKER_URL = broker.url;
+    process.env.HIVE_WORKSPACE_DIR = ws;
+    process.env.HIVE_HEADLESS_STATUS_FILE = path.join(dir, 'task-status.json');
+    process.env.HIVE_RELAY_RETIRE_CHECKOUTS = '1';
+    const runner = require(runnerPath);
+    await runner.runOne(mkBundle({ repo: 'org/issue', work_repo: 'org/fix' }));
+    assert.equal(broker.state.results[0].code, 0, 'the fix-repo task itself must complete');
+    assert.equal(runner.getRunCheckoutDir(), path.join(ws, 'org', 'fix'),
+      'the synchronous claim must name the FIX repository\'s checkout — the one an in-flight sweep\'s keep-set rebuild consults, not the issue\'s');
+    // The retirement runs after the result POST is answered, un-awaited, so
+    // it is waited for, not assumed.
+    await waitFor(() => (fs.existsSync(issue) ? null : true), 'the issue repository\'s unused checkout');
+    assert.ok(!fs.existsSync(issue),
+      'the issue repository\'s unused, fully-pushed checkout must be retired — proof the sweep ran');
+    assert.ok(fs.existsSync(fix),
+      'the fix repository\'s fully-pushed checkout — the one the task worked — must stay: only the keep set spares it');
+    assert.ok(/Removed the org\/issue checkout/.test(lines.join('\n')),
+      'the retirement must say what it removed');
+  } finally {
+    console.log = log;
+    if (priorEntry) require.cache[runnerPath] = priorEntry; else delete require.cache[runnerPath];
+    for (const key of ['HIVE_CLANKER_BROKER_URL', 'HIVE_WORKSPACE_DIR', 'HIVE_HEADLESS_STATUS_FILE', 'HIVE_RELAY_RETIRE_CHECKOUTS']) {
+      if (key in saved) process.env[key] = saved[key]; else delete process.env[key];
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('installRepoToolchain reads the script\'s outcome lines, not its exit code', () => {
   const { installRepoToolchain } = require('../clanker-relay-task.js');
   const dir = tmpDir('clanker-toolchain-unit-');

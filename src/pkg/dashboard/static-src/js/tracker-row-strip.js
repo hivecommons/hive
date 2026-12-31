@@ -1243,7 +1243,7 @@
       const cls = 'ham-mod-' + mods[0] + (handled && mods[0] === 'regressed' ? ' ham-mod-handled' : '');
       const inner = `${esc(text)}${mods.length > 1 ? ' +' + (mods.length - 1) : ''}`;
       // The lead pill of a row blocked on a PR is the link to that PR.
-      if (blockedPR && blockedPR.url) return lead + `<a class="ham-badge ham-badge-mod ${esc(cls)}" href="${esc(blockedPR.url)}" target="_blank" rel="noopener"${tip ? ` title="${esc(tip)}"` : ''} aria-label="${esc(blockedPR.tip)}">${inner}</a>`;
+      if (blockedPR && blockedPR.url) return lead + `<a class="ham-badge ham-badge-mod ${esc(cls)}" href="${esc(blockedPR.url)}" target="_blank" rel="noopener"${tip ? ` title="${esc(tip)}"` : ''} aria-label="${esc(blockedPR.tip)}" data-ham-peek="${esc((blockedPR.ref.charAt(0) === '#' ? item.repo : '') + blockedPR.ref)}">${inner}</a>`;
       // A hive-set hold is a decision too (release or keep): its pill opens
       // the one decision popover every parked row shares
       // (hivecommons/hive#24141 P1-1).

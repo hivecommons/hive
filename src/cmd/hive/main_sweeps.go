@@ -156,7 +156,7 @@ func escalationObservation(cfg *config.Config, pr github.PullRequest, owners map
 		FailingChecks:      pr.FailingChecks,
 		Agent:              owners[escalation.Key(repo, pr.Number)],
 		IndependentControl: isIndependentCIControl(cfg, pr),
-		TransientTriaged:   red && pr.TransientCITriaged,
+		TransientTriaged:   pr.TransientCITriaged && !heldOnly && transientRedHoldsMerge(cfg, pr),
 		RequiredGreen:      !red && requiredChecksGreenOnly(pr),
 		AwaitingDecision:   needsDecisionParkLabel(pr.Labels) != "",
 	}

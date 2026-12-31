@@ -28,9 +28,6 @@ const (
 	FlowSayUnder     = "under"      // merges are under target for another reason
 	FlowSayOver      = "over"       // merges are over target
 	FlowSayOnTarget  = "on-target"
-
-	flowSuggestSlower = " Suggest running producers less often."
-	flowSuggestFaster = " Suggest running producers more often."
 )
 
 // FlowSentence is that sentence. About is one of the FlowSay constants.
@@ -168,8 +165,9 @@ func flowBaseRedLine(d *FlowBaseRed) string {
 	return line
 }
 
-// flowNext ends the sentence about the work in progress: the suggestion, or why there is
-// none right now.
+// flowNext ends the sentence about the work in progress: why nothing is
+// suggested right now. The suggestion itself is the panel's one button beside
+// the sentence (plan step 2), so the sentence stops at the problem.
 func flowNext(r FlowReadings, t FlowTargets, advise bool) string {
 	switch {
 	case r.Drain:
@@ -178,12 +176,6 @@ func flowNext(r FlowReadings, t FlowTargets, advise bool) string {
 		return ""
 	case !r.LastChange.IsZero() && r.Now.Before(r.LastChange.Add(FlowCooldown)):
 		return " How often producers run changed less than an hour ago, so wait for the effect."
-	}
-	switch AdviseFlow(r, t).State {
-	case FlowSlower:
-		return flowSuggestSlower
-	case FlowFaster:
-		return flowSuggestFaster
 	}
 	if r.InWork > t.InWorkMax && r.InWorkHourAgo != nil && r.InWork < *r.InWorkHourAgo {
 		return " It is coming down."

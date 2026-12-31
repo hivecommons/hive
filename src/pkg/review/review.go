@@ -415,12 +415,10 @@ type Aggregate struct {
 	CloseRecommended    bool   `json:"close_recommended"`
 	DecisionRequested   bool   `json:"decision_requested,omitempty"`
 	DecisionQuestion    string `json:"decision_question,omitempty"`
-	// DecisionEscalated: the aggregate was recorded under
-	// SelfAuthoredDecisionPolicy=escalate, the operator's standing rule that
-	// every decision question is a person's. A change request another
-	// perspective asked for on the same head does not go ahead of it
-	// (changesFirst).
-	DecisionEscalated bool `json:"decision_escalated,omitempty"`
+	// NotedChangeRequests are the perspectives whose change request reads as
+	// notes (NonBlockingChangeRequest). changesFirst puts them ahead of a
+	// question for a person.
+	NotedChangeRequests []Perspective `json:"noted_change_requests,omitempty"`
 	// DecisionFinding names what the review found that makes the decision
 	// question a person's to answer — a duplicate, a finding at or above
 	// the human threshold, a risk-class question (workflow, security, …)
@@ -692,6 +690,7 @@ func aggregatePlainReports(reports []PerspectiveReport, opts AggregateOptions) A
 		// read (review-verdicts.json, stage comments) so it is auditable.
 		agg.Reasons = append(agg.Reasons, PermissionsTighteningReason)
 	}
+	agg.NotedChangeRequests = notedChangeRequests(reports, opts.BlockAt)
 	return agg
 }
 
@@ -918,11 +917,6 @@ func aggregateReports(reports []PerspectiveReport, opts AggregateOptions) Aggreg
 		agg.RequiresHuman = true
 		agg.DecisionRequested = true
 		agg.DecisionQuestion = decisionQuestion
-		// The operator's escalate rule keeps the question a person's ahead
-		// of any change request a sibling perspective asked for, so the
-		// mark survives into the artifact and Normalize reads it too
-		// (changesFirst, hivecommons/hive#28794).
-		agg.DecisionEscalated = strings.EqualFold(strings.TrimSpace(opts.SelfAuthoredDecisionPolicy), "escalate")
 		return agg
 	}
 	if seenVerdicts[VerdictReject] {
