@@ -32,18 +32,33 @@ type kickDispatchRecorder struct {
 	probeStamp []time.Time
 	// deliveredAt is what onDelivered received per delivered message.
 	deliveredAt []time.Time
-	sendErr     map[string]error
-	startErr    map[string]error
-	started     []string
-	backoff     map[string]bool
+	// spanKickIDs and sendKickIDs capture the kick id each half of one kick
+	// received (#28931): the agent.kick span opener and the send.
+	spanKickIDs map[string]string
+	sendKickIDs map[string]string
+	// deliveredKickIDs is what onDelivered received per delivered message.
+	deliveredKickIDs []string
+	sendErr          map[string]error
+	startErr         map[string]error
+	started          []string
+	backoff          map[string]bool
 }
 
 func newKickDispatchRecorder() *kickDispatchRecorder {
-	return &kickDispatchRecorder{sendErr: map[string]error{}, startErr: map[string]error{}, backoff: map[string]bool{}}
+	return &kickDispatchRecorder{
+		sendErr:     map[string]error{},
+		startErr:    map[string]error{},
+		backoff:     map[string]bool{},
+		spanKickIDs: map[string]string{},
+		sendKickIDs: map[string]string{},
+	}
 }
 
 func (r *kickDispatchRecorder) deps() kickDispatchDeps {
 	fixedNow := time.Date(2026, 9, 17, 12, 0, 0, 0, time.UTC)
+	// kickSeq makes each minted id distinct; it is read only on the caller
+	// goroutine, which mints ids in message order before any lane starts.
+	kickSeq := 0
 	return kickDispatchDeps{
 		backoffRemaining: func(agent string) (time.Duration, string, string, bool) {
 			r.mu.Lock()
@@ -55,10 +70,12 @@ func (r *kickDispatchRecorder) deps() kickDispatchDeps {
 			r.calls = append(r.calls, "backoff-miss:"+agent)
 			return 0, "", "", false
 		},
-		sendKick: func(agent, message string) error {
+		kickID: func() string { kickSeq++; return fmt.Sprintf("k-test-%d", kickSeq) },
+		sendKick: func(agent, message, kickID string) error {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			r.calls = append(r.calls, "send:"+agent)
+			r.sendKickIDs[agent] = kickID
 			if err := r.sendErr[agent]; err != nil {
 				return err
 			}
@@ -75,10 +92,11 @@ func (r *kickDispatchRecorder) deps() kickDispatchDeps {
 			r.started = append(r.started, agent)
 			return nil
 		},
-		startKickSpan: func(agent string) func(error) {
+		startKickSpan: func(agent, kickID string) func(error) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			r.calls = append(r.calls, "span-start:"+agent)
+			r.spanKickIDs[agent] = kickID
 			return func(err error) {
 				r.mu.Lock()
 				defer r.mu.Unlock()
@@ -92,11 +110,12 @@ func (r *kickDispatchRecorder) deps() kickDispatchDeps {
 			defer r.mu.Unlock()
 			r.calls = append(r.calls, "review:"+msg.Agent)
 		},
-		onDelivered: func(msg scheduler.KickMessage, deliveredAt time.Time) {
+		onDelivered: func(msg scheduler.KickMessage, kickID string, deliveredAt time.Time) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			r.calls = append(r.calls, "delivered:"+msg.Agent)
 			r.deliveredAt = append(r.deliveredAt, deliveredAt)
+			r.deliveredKickIDs = append(r.deliveredKickIDs, kickID)
 		},
 		markProbeReleased: func(at time.Time) {
 			r.mu.Lock()
@@ -349,7 +368,7 @@ func TestDispatchAgentKicks_AgentsDeliverConcurrently(t *testing.T) {
 	arrived.Add(agents)
 	r := newKickDispatchRecorder()
 	deps := r.deps()
-	deps.sendKick = func(agent, message string) error {
+	deps.sendKick = func(agent, message, kickID string) error {
 		arrived.Done()
 		arrived.Wait()
 		r.mu.Lock()
@@ -375,7 +394,7 @@ func TestDispatchAgentKicks_SameAgentDefersAfterDelivery(t *testing.T) {
 	r := newKickDispatchRecorder()
 	var msgsSeen []string
 	deps := r.deps()
-	deps.sendKick = func(agent, message string) error {
+	deps.sendKick = func(agent, message, kickID string) error {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		msgsSeen = append(msgsSeen, message)
@@ -402,7 +421,7 @@ func TestDispatchAgentKicks_EffectsStayInMessageOrderAcrossAgents(t *testing.T) 
 	r := newKickDispatchRecorder()
 	alphaMayFinish := make(chan struct{})
 	deps := r.deps()
-	deps.sendKick = func(agent, message string) error {
+	deps.sendKick = func(agent, message, kickID string) error {
 		if agent == "alpha" {
 			<-alphaMayFinish
 		}
@@ -527,5 +546,49 @@ func TestDispatchAgentKicks_SharedPoolBusyLogsBelowWarn(t *testing.T) {
 				t.Fatalf("diagnostic missing: %s", buf.String())
 			}
 		})
+	}
+}
+
+// One kick gets one id on every half of it (#28931): the agent.kick span
+// opener, the send and the delivered effect all receive the same minted id,
+// a withheld kick mints none, and two kicks mint different ids. The id is a
+// join key for telemetry, so a nil kickID dep must also stay legal.
+func TestDispatchAgentKicks_OneKickIDJoinsEveryHalf(t *testing.T) {
+	r := newKickDispatchRecorder()
+	r.backoff["beta"] = true
+
+	delivered := dispatchAgentKicks(kickMsgs("alpha", "beta", "gamma"), false, r.deps(), discardLogger())
+	if want := []string{"alpha", "gamma"}; !equalStrings(delivered, want) {
+		t.Fatalf("delivered = %v, want %v", delivered, want)
+	}
+	for _, agent := range []string{"alpha", "gamma"} {
+		spanID, sendID := r.spanKickIDs[agent], r.sendKickIDs[agent]
+		if spanID == "" || sendID == "" {
+			t.Fatalf("%s: span id %q, send id %q; want both minted", agent, spanID, sendID)
+		}
+		if spanID != sendID {
+			t.Fatalf("%s: span id %q != send id %q; one kick must carry one id", agent, spanID, sendID)
+		}
+	}
+	if len(r.deliveredKickIDs) != 2 || r.deliveredKickIDs[0] != r.spanKickIDs["alpha"] || r.deliveredKickIDs[1] != r.spanKickIDs["gamma"] {
+		t.Fatalf("delivered ids = %v; want the span ids for alpha and gamma", r.deliveredKickIDs)
+	}
+	if r.spanKickIDs["alpha"] == r.spanKickIDs["gamma"] {
+		t.Fatalf("two kicks shared id %q", r.spanKickIDs["alpha"])
+	}
+	if _, withheld := r.spanKickIDs["beta"]; withheld {
+		t.Fatal("a withheld kick must not mint an id: it is not an attempted kick")
+	}
+
+	// A deps without kickID (tests asserting effects, not telemetry) must
+	// still dispatch with empty ids rather than panic.
+	bare := newKickDispatchRecorder()
+	deps := bare.deps()
+	deps.kickID = nil
+	if got := dispatchAgentKicks(kickMsgs("alpha"), false, deps, discardLogger()); !equalStrings(got, []string{"alpha"}) {
+		t.Fatalf("delivered = %v, want [alpha]", got)
+	}
+	if bare.spanKickIDs["alpha"] != "" || bare.sendKickIDs["alpha"] != "" || bare.deliveredKickIDs[0] != "" {
+		t.Fatalf("ids = %v/%v/%v; want empty when no minter is wired", bare.spanKickIDs["alpha"], bare.sendKickIDs["alpha"], bare.deliveredKickIDs[0])
 	}
 }

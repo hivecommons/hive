@@ -72,13 +72,15 @@
 /* The one button, under the sentence it belongs to (issue 28744; the number
    is bare: the panel's theme-variable test reads any hex-looking # as a color). */
 .flow-panel .flow-upgrade { margin-top: var(--sp-3); }
+/* A button's own display would show it while it is hidden. */
+.flow-panel .hv-btn[hidden] { display: none; }
 .flow-details summary { cursor: pointer; color: var(--text-muted); }
 .flow-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-6); margin-top: var(--sp-4); }
 .flow-form input[type="number"] { width: 6em; padding: var(--sp-2) var(--sp-3); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-0); color: var(--text); font: inherit; }
 .flow-panel p.flow-note { min-height: 1.5em; color: var(--text-muted); }
 /* The "Not moving" line: each number opens the activity monitor on its rows. */
 .flow-notmoving-part { padding: var(--sp-0); border: none; background: none; color: var(--status-info); font: inherit; font-variant-numeric: tabular-nums; text-decoration: underline; cursor: pointer; }
-/* The list Producing opens: read-only, closed until the figure is clicked,
+/* The lists Producing and Working open: read-only, closed until the figure is clicked,
    and a refresh only changes its texts. */
 .flow-panel .flow-openable { cursor: pointer; }
 .flow-openable .flow-name { text-decoration: underline; }
@@ -119,8 +121,6 @@
 .flow-step i { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); }
 @media (forced-colors: active) { .flow-step i { background: CanvasText; forced-color-adjust: none; } .flow-step { border-bottom-color: CanvasText; } }
 @media (max-width: 640px) { .flow-track { display: none; } }
-.flow-stages summary { cursor: pointer; color: var(--text-muted); }
-.flow-stops { margin: var(--sp-2) var(--sp-0); padding-left: var(--sp-5); }
 /* The slow stage is ringed and marked with a symbol, never by colour alone. */
-.flow-stop.is-slow { font-weight: var(--fw-semibold); outline: var(--line-width) solid var(--line-strong); outline-offset: 2px; }
-.flow-panel p.flow-slow { min-height: 1.5em; }
+.flow-stop.is-slow { outline: var(--line-width) solid var(--line-strong); outline-offset: 2px; }
+.flow-stop-mark { color: var(--text); font-weight: var(--fw-semibold); }

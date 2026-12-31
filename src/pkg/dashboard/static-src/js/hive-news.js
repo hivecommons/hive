@@ -37,7 +37,7 @@
     function hiveNewsControls() {
       hiveNewsStyle();
       const anchor = document.getElementById('hive-news-results');
-      if (!anchor || document.getElementById('hive-news-search')) return;
+      if (!anchor || typeof anchor.insertAdjacentHTML !== 'function' || document.getElementById('hive-news-search')) return;
       anchor.insertAdjacentHTML('beforebegin',
         '<div class="news-views" role="group" aria-label="How to read the news">'
         + '<button type="button" data-ux-tier="beginner" data-action="hiveNewsView" data-arg0="paper" aria-pressed="true">Newspaper</button>'
@@ -365,6 +365,7 @@
       setTimeout(function() { hiveNewsJump(storyId); }, 50);
     }
 
+    hiveNewsControls();
     dashboardScheduleWork('hive-news', hiveNewsLoad).catch(console.error);
     dashboardSetInterval('hive-news', hiveNewsLoad, HIVE_NEWS_POLL_MS);
     // ---- end Hive News --------------------------------------------------
