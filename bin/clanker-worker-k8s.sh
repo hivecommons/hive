@@ -80,6 +80,10 @@
 #   HIVE_CLANKER_WORKER_SCHEDULE producer CronJob schedule (default every 10
 #                                minutes: a polling tick, the governor's
 #                                cadence decides how often a turn really runs)
+#   HIVE_CLANKER_WORKER_DISK_REQUEST, HIVE_CLANKER_WORKER_DISK_LIMIT
+#                                node disk one pod asks for and may use, in
+#                                whole Gi (default 8Gi and 15Gi; a producer
+#                                2Gi and 8Gi). A pod over its limit is evicted
 #   HIVE_CLANKER_WORKER_IMAGE    worker image (default the contributor image
 #                                v6 channel: it ships reviewer-farm.sh,
 #                                scanner-worker.sh, producer-entrypoint.sh,
@@ -141,6 +145,13 @@ readonly WORKER_CPU_REQUEST="500m"
 readonly WORKER_CPU_LIMIT="2"
 readonly WORKER_MEM_REQUEST="1Gi"
 readonly WORKER_MEM_LIMIT="4Gi"
+# Node disk: clones, build caches and the emptyDir. Without a request the
+# scheduler packs pods onto a node until it evicts them. A producer turn reads
+# a few shallow clones and then its pod is gone.
+readonly DEFAULT_DISK_REQUEST="8Gi"
+readonly DEFAULT_DISK_LIMIT="15Gi"
+readonly DEFAULT_PRODUCER_DISK_REQUEST="2Gi"
+readonly DEFAULT_PRODUCER_DISK_LIMIT="8Gi"
 # Long enough for a worker to abort its turn, release its claim and sign off
 # its presence row (the farm's own stop bound is 13s; the headroom covers a
 # turn's agent child that must be killed first).
@@ -174,6 +185,12 @@ IMAGE="${HIVE_CLANKER_WORKER_IMAGE:-$DEFAULT_IMAGE}"
 SECRET="${HIVE_CLANKER_WORKER_SECRET:-$DEFAULT_SECRET}"
 PRODUCER_SECRET="${HIVE_CLANKER_PRODUCER_SECRET:-$DEFAULT_PRODUCER_SECRET}"
 PRODUCER_REPOS="${HIVE_CLANKER_PRODUCER_REPOS:-}"
+DISK_REQUEST="$DEFAULT_DISK_REQUEST" DISK_LIMIT="$DEFAULT_DISK_LIMIT"
+if [[ "$KIND" == "producer" ]]; then
+  DISK_REQUEST="$DEFAULT_PRODUCER_DISK_REQUEST" DISK_LIMIT="$DEFAULT_PRODUCER_DISK_LIMIT"
+fi
+DISK_REQUEST="${HIVE_CLANKER_WORKER_DISK_REQUEST:-$DISK_REQUEST}"
+DISK_LIMIT="${HIVE_CLANKER_WORKER_DISK_LIMIT:-$DISK_LIMIT}"
 HIVE_BASE="${HIVE_URL:-}"
 HIVE_BASE="${HIVE_BASE%/}"
 
@@ -193,6 +210,11 @@ esac
 # YAML 1.1 parser would silently turn a quoted-back 010 into 8, not 10.
 [[ "$REPLICAS" =~ ^(0|[1-9][0-9]*)$ ]] || die "HIVE_CLANKER_WORKER_REPLICAS must be a number, not $REPLICAS"
 (( REPLICAS <= MAX_REPLICAS )) || die "HIVE_CLANKER_WORKER_REPLICAS is capped at $MAX_REPLICAS"
+# Whole Gi only, so the two can be compared here: Kubernetes refuses a request
+# above its limit, and it does so for the pod and not for this script.
+[[ "$DISK_REQUEST" =~ ^[1-9][0-9]{0,3}Gi$ ]] || die "HIVE_CLANKER_WORKER_DISK_REQUEST must be whole gibibytes such as 8Gi, not '$DISK_REQUEST'"
+[[ "$DISK_LIMIT" =~ ^[1-9][0-9]{0,3}Gi$ ]] || die "HIVE_CLANKER_WORKER_DISK_LIMIT must be whole gibibytes such as 15Gi, not '$DISK_LIMIT'"
+(( ${DISK_REQUEST%Gi} <= ${DISK_LIMIT%Gi} )) || die "the disk request $DISK_REQUEST is above the disk limit $DISK_LIMIT"
 k8s_iso_valid_name "$NS" || die "namespace '$NS' is not a valid name"
 [[ "$IMAGE" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]*$ ]] ||
   die "HIVE_CLANKER_WORKER_IMAGE is not an image reference"
@@ -411,9 +433,11 @@ YAML
             requests:
               memory: "${WORKER_MEM_REQUEST}"
               cpu: "${WORKER_CPU_REQUEST}"
+              ephemeral-storage: "${DISK_REQUEST}"
             limits:
               memory: "${WORKER_MEM_LIMIT}"
               cpu: "${WORKER_CPU_LIMIT}"
+              ephemeral-storage: "${DISK_LIMIT}"
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -568,9 +592,11 @@ $(k8s_iso_pod_security "          ")
                 requests:
                   memory: "${WORKER_MEM_REQUEST}"
                   cpu: "${WORKER_CPU_REQUEST}"
+                  ephemeral-storage: "${DISK_REQUEST}"
                 limits:
                   memory: "${WORKER_MEM_LIMIT}"
                   cpu: "${WORKER_CPU_LIMIT}"
+                  ephemeral-storage: "${DISK_LIMIT}"
               securityContext:
                 allowPrivilegeEscalation: false
                 capabilities:

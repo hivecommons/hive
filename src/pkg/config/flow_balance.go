@@ -23,6 +23,47 @@ type FlowBalanceConfig struct {
 	// AverageSince is where the panel's average merge rate starts counting.
 	// nil means the last FlowAverageDefaultWindow.
 	AverageSince *time.Time `yaml:"average_since,omitempty" json:"average_since,omitempty"`
+	// Stages says when the panel calls a stage the slowest and an item old.
+	Stages FlowStagesConfig `yaml:"stages,omitempty" json:"stages,omitzero"`
+}
+
+// FlowStagesConfig is governor.flow_balance.stages (hivecommons/hive#28911).
+// Every key is optional; 0 means the default below.
+type FlowStagesConfig struct {
+	// SlowMinItems is how many items a stage must hold to be called the slowest.
+	SlowMinItems int `yaml:"slow_min_items,omitempty" json:"slow_min_items,omitempty"`
+	// OldTimesUsual and OldMinMinutes: an item is old when it has stood at a
+	// stage this many times the usual time there, and at least this long.
+	OldTimesUsual int `yaml:"old_times_usual,omitempty" json:"old_times_usual,omitempty"`
+	OldMinMinutes int `yaml:"old_min_minutes,omitempty" json:"old_min_minutes,omitempty"`
+	// UsualMinDays is how many days of record "usual" needs.
+	UsualMinDays int `yaml:"usual_min_days,omitempty" json:"usual_min_days,omitempty"`
+}
+
+// The defaults. The oldest of many is always somewhat older than the median, so
+// a small factor would call every busy stage old all the time. The hour keeps
+// quiet about a stage that takes two minutes.
+const (
+	DefaultFlowSlowMinItems  = 3
+	DefaultFlowOldTimesUsual = 6
+	DefaultFlowOldMinMinutes = 60
+	DefaultFlowUsualMinDays  = 7
+)
+
+// FlowStages are the settings in force. A value outside 1..FlowTargetMax reads
+// as not set.
+func (g GovernorConfig) FlowStages() FlowStagesConfig {
+	or := func(v, def int) int {
+		if v < 1 || v > FlowTargetMax {
+			return def
+		}
+		return v
+	}
+	c := g.FlowBalance.Stages
+	return FlowStagesConfig{
+		SlowMinItems: or(c.SlowMinItems, DefaultFlowSlowMinItems), OldTimesUsual: or(c.OldTimesUsual, DefaultFlowOldTimesUsual),
+		OldMinMinutes: or(c.OldMinMinutes, DefaultFlowOldMinMinutes), UsualMinDays: or(c.UsualMinDays, DefaultFlowUsualMinDays),
+	}
 }
 
 // FlowTargetsConfig is governor.flow_balance.targets. Every target is

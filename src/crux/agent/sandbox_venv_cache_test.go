@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/config"
 	"github.com/hivecommons/hive/crux/sandbox"
 )
@@ -274,7 +275,10 @@ func TestActivityRegistryContainment(t *testing.T) {
 }
 
 // TestSandboxKickOverCapacityQueues proves backpressure: with the workspace
-// cap reached, a new kick is queued rather than starting another tree.
+// cap reached, a new kick is queued rather than starting another tree. The
+// queued record keeps the kick's own id (#28931) — the one stamped on its
+// agent.send_kick span — so the record stays joinable to the kick's
+// telemetry.
 func TestSandboxKickOverCapacityQueues(t *testing.T) {
 	yes := true
 	cfg := map[string]config.AgentConfig{
@@ -293,11 +297,20 @@ func TestSandboxKickOverCapacityQueues(t *testing.T) {
 	m.sandboxActive = 1
 	m.mu.Unlock()
 
-	if err := m.SendKick("worker", "do work"); err != nil {
+	if err := m.SendKickWithContext(crux.ContextWithKickID(context.Background(), "k-gov-queued"), "worker", "do work", "governor-eval"); err != nil {
 		t.Fatalf("SendKick over the cap: %v", err)
 	}
 	if got := m.KickQueueDepth("worker"); got != 1 {
 		t.Fatalf("queue depth = %d, want the over-cap kick queued", got)
+	}
+	m.kickQueue.mu.Lock()
+	queuedID := ""
+	if pending := m.kickQueue.pending["worker"]; len(pending) == 1 {
+		queuedID = pending[0].id
+	}
+	m.kickQueue.mu.Unlock()
+	if queuedID != "k-gov-queued" {
+		t.Fatalf("queued kick id = %q; want the context's k-gov-queued so the queue record joins the kick's spans", queuedID)
 	}
 
 	// Stop the pump picking the kick up after the test.
