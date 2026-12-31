@@ -82,7 +82,7 @@
         ${namespaceRow}
         <div class="config-toggle">
           <div class="config-toggle-switch ${hub.enabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="hub" data-key="enabled"></div>
-          <span class="config-toggle-label">Hub Enabled ${settingHelpMark('hub-deployment', 'registering-spokes-to-your-hub', 'Hub Enabled', `The hub is the central service that lists hives and relays them shared settings. Register this hive with it at hive.hivecommons.dev so it appears in the public registry.`)}</span>
+          <span class="config-toggle-label">Hub Enabled ${settingHelpMark('hub-deployment', 'registering-spokes-to-your-hub', 'Hub Enabled', `The hub is the central service that lists hives and relays them shared settings. Register this hive with the central hub at hive.hivecommons.dev so it appears in the public registry.`)}</span>
         </div>
         <div class="config-field">
           <label>Hub URL ${settingHelpMark('hub-deployment', 'registering-spokes-to-your-hub', 'Hub URL', `Where this hive sends its heartbeats and task status. A heartbeat is the regular report a hive sends the hub.`)}</label>
