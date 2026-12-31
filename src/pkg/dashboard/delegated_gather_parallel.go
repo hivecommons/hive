@@ -370,14 +370,12 @@ func (s *Server) gatherDelegatedPRFacts(ctx context.Context, repoFull string, nu
 		if !delegatedLowRiskPath(f.GetFilename()) {
 			in.LowRiskPaths = false
 		}
-		if delegatedWorkflowPath(f.GetFilename()) {
-			in.WorkflowPath = true
-		}
 		questionFiles = append(questionFiles, review.DecisionQuestionFile{Path: f.GetFilename(), Patch: f.GetPatch()})
 		if prev := f.GetPreviousFilename(); prev != "" && prev != f.GetFilename() {
 			questionFiles = append(questionFiles, review.DecisionQuestionFile{Path: prev})
 		}
 	}
+	in.WorkflowPath = delegatedWorkflowPath(files)
 	class, _ := review.ClassifyDecisionQuestion(review.DecisionQuestionInput{
 		Question: in.Question, HiveAuthored: in.HiveAuthored || in.AdoptedByHive,
 		CIGreen: in.CIGreen, Files: questionFiles,

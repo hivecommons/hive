@@ -67,7 +67,9 @@ differently.
 ## What CI refuses
 
 `.github/workflow-boundary.json` lists the engine's files and each workflow's own. The required
-`changelog-fragment-guard` check compares a pull request with it and fails when the pull request:
+`changelog-fragment-guard` check compares a pull request with it — reading the manifest and the
+guard script from the base branch, so the pull request cannot change the rules that judge it — and
+fails when the pull request:
 
 - changes one workflow's files together with the engine's or another workflow's;
 - changes or removes a golden file, which is a workflow's pinned behaviour.
@@ -79,12 +81,35 @@ Workflow-Change: hive-default
 ```
 
 An engine change that moves no workflow needs no trailer. A new workflow needs an entry in the
-manifest. The trailer makes the change visible; it does not approve it. An engine change
-that leaves every golden file alone merges like any other. Code owners are asked to review a change
-to a golden file. To make a hive leave it for a person on every merge path, add the two golden
-folders, `src/pkg/workflowmodel/conformance/testdata/**` and
-`src/pkg/workflowmodel/hivedefault/testdata/**`, to the repository's list under
-[`auto_merge.human_merge_paths`](../operator-reference/README.md).
+manifest. The trailer makes the change visible; it does not approve it.
+
+## What waits for a person
+
+A pull request that changes the manifest, the guard script, either of its tests, or any pinned workflow file
+under `src/pkg/workflowmodel/conformance/testdata/` or `src/pkg/workflowmodel/hivedefault/testdata/`
+waits for a person on every merge path
+([#28724](https://github.com/hivecommons/hive/issues/28724)). It is held by the same
+workflow-file fence that holds a pull request editing CI workflow files
+([#28413](https://github.com/hivecommons/hive/pull/28413)), and an owner's approval of the exact
+head releases it. The fence is why the guard can be strict about these files: nobody's own pull
+request slips new rules or a moved pin past review.
+
+The guard also reads its manifest and its script from the base branch, not from the pull request's
+head, so a pull request cannot change the rules that judge it. The base branch's exact commit is
+pinned by a step immediately after checkout, before any of the pull request's own code runs
+anywhere in the job — the changelog and api-reference checks later in the same job run the
+pull request's own scripts, which could otherwise repoint the local `origin/<base>` ref — and the
+extraction, the judge and the diff it computes all read that immutable commit, never the ref.
+Inside the boundary step, the judge also runs before the pull request's own unit test: the test
+still runs the pull request's own copies, but only after the trusted judge has extracted and
+applied the base branch's rules. The unit test validates the pull request's changes to the guard
+and judges nothing.
+
+A hive that sets `auto_merge.contributor_lane.workflow_fence_scope` to `human_merge_paths` narrows
+this fence, like the workflow-file one, to the files the repository lists under
+[`auto_merge.human_merge_paths`](../operator-reference/README.md). To keep the pinned workflow files
+held under that scope, add the two golden folders, `src/pkg/workflowmodel/conformance/testdata/**`
+and `src/pkg/workflowmodel/hivedefault/testdata/**`, to that list.
 
 This protects what the golden files hold: stages, labels and hand-outs, at ACMM level 6. Merging,
 reviews and worker lanes are not covered until scenarios for them exist.

@@ -156,6 +156,14 @@ if cmp -s "$tmp/redteam.md" "$(dirname "$GENERATOR")/../src/deploy/clanker-produ
 else
   bad "the ConfigMap's red-team prompt differs from src/deploy/clanker-producer/prompts/redteam.md"
 fi
+sec="$(env HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_PRODUCER_REPOS=org/one "$GENERATOR" sec-check >"$tmp/sec-check.yaml" 2>/dev/null; printf '%s' "$tmp/sec-check.yaml")"
+hasnt "$sec" 'REPLACE THIS PLACEHOLDER' "the shipped sec-check prompt replaces the placeholder"
+sed -n '/^  sec-check\.md: |$/,/^---$/{/^  sec-check\.md: |$/d;/^---$/d;s/^    //;p;}' "$sec" >"$tmp/sec-check.md"
+if cmp -s "$tmp/sec-check.md" "$(dirname "$GENERATOR")/../src/deploy/clanker-producer/prompts/sec-check.md"; then
+  ok "the ConfigMap carries the shipped sec-check prompt unchanged"
+else
+  bad "the ConfigMap's sec-check prompt differs from src/deploy/clanker-producer/prompts/sec-check.md"
+fi
 
 # ── 6. the schedule is a parameter ──────────────────────────────────────────
 prod5="$(env HIVE_CLANKER_WORKER_KIND=producer HIVE_CLANKER_WORKER_SCHEDULE="*/5 * * * *" HIVE_CLANKER_PRODUCER_REPOS=org/one "$GENERATOR" telemetry >"$tmp/telemetry.yaml" 2>/dev/null; printf '%s' "$tmp/telemetry.yaml")"

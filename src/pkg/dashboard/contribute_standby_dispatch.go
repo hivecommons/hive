@@ -95,7 +95,7 @@ func (h *ContributeWSHub) DispatchStandby(lane, key string) (*WSMessage, error) 
 	if !h.standbyLaneCurrentlyPaused(lane) {
 		return nil, fmt.Errorf("%s: lane %q is not paused by the governor", taskUnavailableLanePaused, lane)
 	}
-	if reason := standbyModeCeilingReason(cfg, lane); reason != "" {
+	if reason := standbyModeCeilingReason(cfg, lane, item.Repo); reason != "" {
 		return nil, fmt.Errorf("%s: %s", taskUnavailableModeCeiling, reason)
 	}
 	if err := h.requireStandbyRepoVisibility(cfg, item.Repo); err != nil {
@@ -182,7 +182,14 @@ func (h *ContributeWSHub) AutoDispatchStandby(lanes []string) {
 	}
 }
 
-func standbyModeCeilingReason(cfg *config.Config, lane string) string {
+// standbyModeCeilingReason says why a standby hand-out to lane cannot work, or
+// "" when it can. The lane's agent must be able to open pull requests — in its
+// own mode, and in the repository the item lives in: a repository held below
+// the hive's ACMM level is written at its own level
+// (hivecommons/hive#28677), and handing a contributor an item whose fix the
+// relays would refuse there only buys a refused session. repo may be "" when
+// the item names none.
+func standbyModeCeilingReason(cfg *config.Config, lane, repo string) string {
 	if cfg == nil {
 		return "missing config"
 	}
@@ -194,6 +201,11 @@ func standbyModeCeilingReason(cfg *config.Config, lane string) string {
 	}
 	if !mode.CanCreatePRs() {
 		return "lane " + lane + " mode " + mode.String() + " cannot create PRs"
+	}
+	if repo != "" {
+		if level := cfg.EffectiveACMMLevelForRepo(repo); level > 0 && level < acmm && !crux.DefaultAgentMode(lane, level).CanCreatePRs() {
+			return fmt.Sprintf("repository %s is held at ACMM L%d, where %s cannot create PRs", repo, level, lane)
+		}
 	}
 	return ""
 }
