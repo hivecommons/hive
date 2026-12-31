@@ -9,8 +9,9 @@ It works with nothing set and changes nothing by itself ([#28692](https://github
 - **Four numbers** in the order work goes, each with a line for the last 24 hours: **Producing** (issues opened in the last hour), **Open** (every open issue and change), **Working** (what the hive can move now) and **Merging** (changes merged in the last hour). Merging is coloured only when it is outside the target.
 - **One sentence** that says how things are, such as "On target. Nothing needs you." or "Review is the limit: 21 changes are in review."
 - **How we know**: point at the sentence, or open Details, for the numbers behind it, the time they cover, the record they are from and when they were read.
-- **One switch**: **Off** says how things are and suggests nothing. **Advise** also suggests what to change.
+- **One switch**: **Off** says how things are and suggests nothing. It also turns off the auto-balancer, which uses the same setting. **Advise** also suggests what to change.
 - **One button**, **Request upgrade**, only when it is worth asking for one upgrade of the hive itself: the sentence names no other problem, merged fixes are not deployed, and the last upgrade is longer ago than the minimum interval. It asks the hive's own upgrade endpoint, and only the owner can press it.
+- **Your turn**: what waits for you, with what the adjudicator recommends.
 - **Details**, closed until you open it.
 
 **Working is not Open.** Working is the middle number of the Throughput menu entry and the activity monitor's *Moving*: rows that are ready for a worker, claimed, in progress, in checks, in review or about to merge.
@@ -46,6 +47,27 @@ The sentence shows only when the budget is critical or nothing is left, and the 
 A forge that reports no budget shows nothing about it.
 
 While changes are ready but not merging and that is the largest hold, the panel does not advise running the producers more often: more work behind a merge path that does not take its turn is not what the flow needs.
+
+## Your turn
+
+The list is the one behind the "Your turn" badge of the activity monitor, so both show the same number. Longest waiting comes first.
+Each says who opened it, why it asks, how long it has waited, and what the [adjudicator](clanker-hive-agent-roles.md) recommends for its current version.
+
+- A row the adjudicator recommends approving has a checkbox. **Select all recommended** ticks those that carry no flag. **Approve** approves what is ticked, one after another, and each row shows its own result.
+- A flag names something to look at first: a security finding, workflow files, protected files, `ADOPTERS`, a red-team change, or an author who is not trusted. You can tick such a row yourself. Nothing ticks it for you.
+- **Decide** goes to the row in the activity monitor, where every other choice is. Its buttons work as before.
+- An approval counts only for the version the adjudicator judged. After a new commit the tick goes and the hive refuses the approval. The tick also goes when a flag is added after you ticked.
+- The adjudicator only recommends. Nothing is approved without your click, and what an approval leads to is the same as in the activity monitor.
+
+A row carries the adjudicator's recorded recommendation for the version it judged when one stands, the same record the item's own row shows ([#28737](https://github.com/hivecommons/hive/issues/28737)); a record on another version is not shown.
+**In [shadow mode](adjudicator-recommendations.md#shadow-mode), the default, no row has a checkbox.** The row says "The adjudicator would recommend: approve" and why, and you decide as before.
+The hive's own adjudicator does not record recommendations yet: it rules only on the hive's own pull requests that got stuck, and where it recommends closing one, or hands it to a person, the row says "needs the owner".
+Other rows say "Waiting for the adjudicator".
+
+The hive checks every approval of several itself: the item must be recommended for that version, whatever the page sent.
+The facts that refuse an approval are the record's own, the same ones everywhere ([when the hive refuses an approval](adjudicator-recommendations.md#when-the-hive-refuses-an-approval)): a review that asks for changes, an unfinished review, checks that have not passed, an AI credit line in a commit, and the rest.
+They turn "approve" into "needs the owner".
+Each approval is in the audit log with who, the item, its head, the name of the press that covered it, and the adjudicator's reason.
 
 ## Details
 
@@ -149,5 +171,6 @@ To act on the advice, change the producers' cadences in **Settings → Governor*
 
 ## What it does not do
 
-It does not merge, approve, label, pause or change autonomy, and it does not decide how many workers run.
+The advice and the auto-balancer do not merge, approve, label, pause or change autonomy, and they do not decide how many workers run.
 The [worker autoscaler](clanker-autoscaler.md) does that, and has its own merge target for the per-turn issue limit.
+The [Your turn](#your-turn) list is the one exception: its **Approve** records the approvals you give it, and nothing is approved without your click.

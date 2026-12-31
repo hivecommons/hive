@@ -249,7 +249,7 @@ type Server struct {
 	adoptNowWait     time.Duration
 	rerouteAfterFunc func(time.Duration, func())
 	// adoptWorkflowFence remembers the PR heads whose files the decision
-	// endpoint found to edit workflow or action files, so the row stops
+	// endpoint found to edit fenced files, so the row stops
 	// offering Adopt now there (adopt_workflow_fence.go).
 	adoptWorkflowFence adoptWorkflowFenceCache
 	// rerouteCandidates overrides the contribute hub as the tracker's

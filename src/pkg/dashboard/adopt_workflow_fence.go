@@ -12,8 +12,8 @@ import (
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
-// Adopt and Adopt now on a PR whose diff edits GitHub workflow or action
-// files never take effect (hivecommons/hive#23330): the adoption engine
+// Adopt and Adopt now on a PR whose diff edits a file the workflow fence
+// holds never take effect (hivecommons/hive#23330): the adoption engine
 // refuses a forced or requested adoption of such a head, since superseding
 // it would publish the edits on a branch of the base repository
 // (automerge.AdoptionWorkflowRefusedComment), and parks the PR at 085 with
@@ -28,7 +28,7 @@ const adoptWorkflowRefusedReason = stagelabels.LaneReasonAdoptionStalledPrefix +
 // adoptWorkflowFenceWhy says why the hive cannot adopt such a PR, and
 // adoptWorkflowFenceNext what a person can do instead.
 const (
-	adoptWorkflowFenceWhy  = "the PR edits GitHub workflow or action files, and the hive will not publish those edits on a branch of this repository, so it cannot adopt the PR"
+	adoptWorkflowFenceWhy  = "the PR edits " + stageengineprstage.FencedFileList + ", and the hive will not publish those edits on a branch of this repository, so it cannot adopt the PR"
 	adoptWorkflowFenceNext = "A maintainer pushes the fix to the PR's own branch and merges it, or cherry-picks it onto a maintainer-owned branch, or closes it as superseded."
 )
 
@@ -42,7 +42,7 @@ const takeoverAdoptNowDisabledWorkflowPath = adoptWorkflowFenceWhy + ". " + adop
 const adoptWorkflowFenceCacheCap = 4096
 
 // adoptWorkflowFenceCache remembers, per PR, the head whose changed files
-// the decision endpoint found to edit workflow or action files. The row
+// the decision endpoint found to edit a fenced file. The row
 // has no file list of its own, so this is how a refused Adopt now stops
 // being offered for that head.
 type adoptWorkflowFenceCache struct {
@@ -77,7 +77,8 @@ func (c *adoptWorkflowFenceCache) fenced(key, head string) bool {
 }
 
 // repoItemAdoptWorkflowFenced reads the PR's head and complete changed-file
-// list and reports whether the diff edits workflow or action files, the
+// list and reports whether the diff edits a fenced file (CI workflow /
+// action, boundary-guard rule, pinned workflow golden), the
 // fence the adoption engine refuses a forced or requested adoption on. The
 // verdict is remembered for the row. An unreadable or incomplete file list
 // is an error: the endpoint cannot say the adoption would take effect.

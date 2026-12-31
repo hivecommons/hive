@@ -267,7 +267,7 @@ func TestPullRequestRowsUnderTheRule(t *testing.T) {
 		{"reporter-trust hold", parked("contributor-lane:reporter-trust-hold", hive), askpolicy.AskPRUntrustedAuthor},
 		{"self-authorization hold", parked("self-authorization-hold-released", hive), askpolicy.AskPRUntrustedAuthor},
 		// Case 5: a kind the hive may not merge.
-		{"workflow files", parked("workflow-files", hive), askpolicy.AskPRHiveMayNotMerge},
+		{"fenced files", parked("workflow-files", hive), askpolicy.AskPRHiveMayNotMerge},
 		{"branch protection wants a review", parked("merge-refused:review-required", hive), askpolicy.AskPRHiveMayNotMerge},
 		{"a repository the hive never merges in", parked("", func(it *StageTrackerItem) { it.hiveAuthored, it.ManualMerge = true, true }), askpolicy.AskPRHiveMayNotMerge},
 		// A review's question for the owner.
