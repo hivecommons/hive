@@ -21,7 +21,9 @@ review perspectives, worker lanes, cadences and role policies are still settings
 
 On Settings → Workflows → Library, **Duplicate** on hive-default saves a copy under your name. Bind
 a repository to it on Settings → Repos. `src/examples/workflows/bluefin-default/1.json` is such a
-copy, in the form `POST /api/workflows` takes.
+copy from before hive-default carried assumptions of its own
+([#28654](https://github.com/hivecommons/hive/issues/28654)), in the form `POST /api/workflows`
+takes; a duplicate made now inherits them.
 
 An unedited copy behaves as hive-default does: the hive's own agents keep working its issues, its
 replies stay dashboard actions, and the engine keeps its stage labels. A copy takes over what it

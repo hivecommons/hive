@@ -212,8 +212,8 @@ Settings → **Workflows** is the spoke's home for models (`static-src/js/config
 `css/workflows.css`). It has two sub-views and a detail page, all built from `GET /api/workflows`
 and `GET /api/workflows/{name}/{version}`:
 
-- **Library** — one row per `name@version`: provenance badge (`built-in` for the virtual
-  hive-default and any read-only entry, else `meta.provenance`), compile badge (`compiles`,
+- **Library** — one row per `name@version`: provenance badge (`built-in` for hive-default
+  and any read-only entry, else `meta.provenance`), compile badge (`compiles`,
   `compiles · N warnings`, `does not compile`, with the diagnostics as the tooltip), source,
   states / columns, and the repositories bound to it. Built-in rows sort first. Owners get
   Duplicate (saves a copy under a new name at version 1, or the next free version when
