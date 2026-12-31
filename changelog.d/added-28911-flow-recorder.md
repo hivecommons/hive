@@ -1,0 +1,1 @@
+- The hive now keeps a 35-day record of how work flows, split by repository, workflow, end user and author, so the Flow panel can be filtered by them later. Nothing on the screen changes yet, and earlier days cannot be filled in ([#28911](https://github.com/hivecommons/hive/issues/28911)).

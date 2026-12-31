@@ -102,6 +102,7 @@
       // The queue history is about what is open, so its words stand under the
       // Open number (#28908 made Working the in-work count).
       net: open == null ? '' : netWords((c.queue || {}).change),
+      netSource: open == null ? '' : netSource((c.queue || {}).change, open, d.generated_at),
       queue: c.queue || null,
       merged: num(merged) + ' per hour',
       mergedOutside: known(merged) && !!(target.merges_per_hour_min && merged < target.merges_per_hour_min || target.merges_per_hour_max && merged > target.merges_per_hour_max),
@@ -111,6 +112,7 @@
       notMoving: stuck,
       details: !has ? [] : [
         (c.say || {}).source ? 'How we know: ' + sourceOf(c.say.source, d.generated_at) : '',
+        open == null ? '' : netSource((c.queue || {}).change, open, d.generated_at),
         'Opened in the last hour: ' + c.by_producers + ' by producers, ' + c.by_people + ' by people' + (c.by_unknown ? ', ' + c.by_unknown + ' not known yet' : '') + '.',
         open == null ? '' : 'Open now: ' + d.open_issues + ' issues and ' + d.open_prs + ' changes, also those on hold or blocked. In work ' + num(working) + ': ready ' + num(s.ready) + ', being worked on ' + num(s.working) + ', in checks ' + num(s.ci) + ', in review ' + num(s.review) + ', merging ' + num(s.merging) + '. Not in work: waiting for a person ' + num(s.person) + ', stuck ' + num(s.stuck) + '.',
         stuck.length ? notMovingPrefix + stuck.map(function (p) { return p.words; }).join('. ') + '.' : '',
@@ -173,6 +175,9 @@
   function netWords(change) {
     if (!known(change)) return '';
     return change > 0 ? '\u25B2 up ' + change + ' in the last hour' : change < 0 ? '\u25BC down ' + -change + ' in the last hour' : '\u25AC the same as an hour ago';
+  }
+  function netSource(change, open, at) {
+    return known(change) ? sourceOf('Open items: ' + open + ' now, ' + (open - change) + ' an hour ago, from the hive\u2019s own readings of the board, one every 15 minutes.', at) : '';
   }
   function r1(v) { return Math.round(v * 10) / 10; }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (ch) { return '&#' + ch.charCodeAt(0) + ';'; }); }
@@ -621,10 +626,17 @@
     merged.classList.toggle('is-outside', v.mergedOutside);
     merged.title = v.mergedSource;
     card.querySelector('[data-flow="say"]').title = v.source;
+    card.querySelector('[data-flow="net"]').title = v.netSource;
+    var gap = gapSvg(v.queue, LINE_W, LINE_H);
     Object.keys(v.lines).forEach(function (n) {
-      // The queue chart takes the Open number's line, so it draws no sparkline.
-      if (n === 'open') return;
       var series = v.lines[n], key = series.join();
+      // The queue chart takes Open's line once two hours in a row are on
+      // record. Until then it is the open count.
+      if (n === 'open' && gap) {
+        if (st.lines[n] !== gap) card.querySelector('[data-flow-line="open"]').innerHTML = gap;
+        st.lines[n] = gap;
+        return;
+      }
       if (st.lines[n] === key) return;
       st.lines[n] = key;
       card.querySelector('[data-flow-line="' + n + '"]').innerHTML = series.length > 1 && root.renderSparkline
@@ -649,11 +661,6 @@
       });
     }
     setText(card.querySelector('[data-flow-slow]'), sv.line);
-    var gap = gapSvg(v.queue, LINE_W, LINE_H), line = card.querySelector('[data-flow-line="open"]');
-    if (d && st.gap !== gap) {
-      st.gap = gap;
-      if (gap) line.innerHTML = gap; else line.textContent = NO_HISTORY;
-    }
     if (v.queue) st.queue = v.queue;
     drawBands(card);
     var details = card.querySelector('[data-flow-details]'), text = v.details.join('\n');

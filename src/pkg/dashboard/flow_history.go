@@ -8,13 +8,17 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	"github.com/hivecommons/hive/pkg/github"
+	"github.com/hivecommons/hive/pkg/workflowmodel/hivedefault"
 )
 
 // The flow history is what the Activity monitor's title bar needs beside the
@@ -32,6 +36,9 @@ import (
 
 // flowHistoryPath is where the history persists; tests point it elsewhere.
 var flowHistoryPath = "/data/flow-history.json"
+
+// flowRecordDir is the long record's directory, beside the history.
+const flowRecordDir = "flow-record"
 
 const (
 	flowHistoryVersion = 1
@@ -252,6 +259,19 @@ func (h *flowHistory) OpenedBy(since, now time.Time) (producers, people, unknown
 	return producers, people, unknown
 }
 
+// OpenedByRepo counts the issues opened since, per repository in lower case.
+func (h *flowHistory) OpenedByRepo(since, now time.Time) map[string]int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out, latest := map[string]int{}, now.Add(eventClockSkew)
+	for _, e := range h.issues {
+		if !e.OpenedAt.Before(since) && !e.OpenedAt.After(latest) {
+			out[strings.ToLower(e.Repo)]++
+		}
+	}
+	return out
+}
+
 // Sample keeps one reading of the board per flowMovingSampleInterval.
 func (h *flowHistory) Sample(sample flowMovingSample, now time.Time) bool {
 	h.mu.Lock()
@@ -325,6 +345,9 @@ func (h *flowHistory) MovingSince(since time.Time) []flowMovingSample {
 type flowHistoryOnce struct {
 	once    sync.Once
 	history *flowHistory
+	// record is the long record the Flow card is narrowed with
+	// (hivecommons/hive#28911).
+	record *autobalance.FlowRecorder
 	// agentScale is the left menu's history of how many workers each agent
 	// had. It is a day of samples kept beside the merged ledger too.
 	agentScale collect.AgentScaleRecorder
@@ -345,6 +368,11 @@ func (s *Server) flowHistory() *flowHistory {
 			path = ""
 		}
 		s.flow.history = newFlowHistory(path)
+		dir := ""
+		if path != "" {
+			dir = filepath.Join(filepath.Dir(path), flowRecordDir)
+		}
+		s.flow.record = autobalance.OpenFlowRecorder(dir)
 	})
 	return s.flow.history
 }
@@ -411,13 +439,17 @@ func (s *Server) stageTrackerFlow(resp *StageTrackerResponse, status *StatusPayl
 	s.recordOpenedStatus(status, now)
 	h.NoteProducerTurns(s.roleTurns().list(), now)
 	if resp.Health != nil && resp.freshness.restoredAt.IsZero() {
-		open, person := resp.OpenIssues+resp.OpenPRs, stageTrackerYourTurnCount(resp)
-		sample := flowMovingSample{Moving: resp.Health.Moving, Open: &open, Person: &person}
-		if resp.OpenCountsStaleReason == "" {
+		person := stageTrackerYourTurnCount(resp)
+		sample := flowMovingSample{Moving: resp.Health.Moving, Open: flowBoardOpen(resp), Person: &person}
+		if sample.Open != nil {
 			h.NoteOpen(flowOpenKeys(resp.Items), now)
 			sample.Stages = flowStageCounts(resp.Items)
 		}
 		h.Sample(sample, now)
+	}
+	if resp.Health != nil && resp.freshness.restoredAt.IsZero() && resp.OpenCountsStaleReason == "" {
+		// A complete, current board only: an item missing from it has left.
+		s.flow.record.Observe(flowRecordItems(resp), now)
 	}
 	out := &StageTrackerFlow{WindowMinutes: int(window / time.Minute), SustainedHours: sustained,
 		Merged: len(s.mergedLedger().Since(now.Add(-window), now))}
@@ -495,4 +527,74 @@ func hourlyEventSeries(n int, at func(int) time.Time, now time.Time) (buckets []
 		}
 	}
 	return buckets, found
+}
+
+// flowDefaultWorkflow names the workflow of a repository bound to none.
+var flowDefaultWorkflow = sync.OnceValue(func() string {
+	p := hivedefault.Profile()
+	return p.Name + "@" + p.Version
+})
+
+// flowRecordItems are the board's open items as the long record keeps them: an
+// item drawn on another item's row has no stage of its own. A change that
+// closes an end user's issue is for that end user too.
+func flowRecordItems(resp *StageTrackerResponse) []autobalance.FlowItem {
+	workflow := func(repo string) string {
+		if resp.Workflows != nil {
+			if w, ok := resp.Workflows.Repos[repo]; ok && w.Error == "" {
+				return w.Name + "@" + w.Version
+			}
+		}
+		return flowDefaultWorkflow()
+	}
+	key := func(kind, repo string, number int) string {
+		return strings.ToLower(repo) + "/" + kind + "#" + strconv.Itoa(number)
+	}
+	endUser := map[string]bool{}
+	for _, it := range resp.Items {
+		if it.Kind == "issue" && it.EndUserIssue {
+			endUser[key("issue", it.Repo, it.Number)] = true
+		}
+	}
+	rows := map[int]bool{}
+	for _, i := range stageTrackerRowIndices(resp.Items) {
+		rows[i] = true
+	}
+	out := make([]autobalance.FlowItem, 0, len(resp.Items))
+	for i, it := range resp.Items {
+		item := autobalance.FlowItem{Key: key(it.Kind, it.Repo, it.Number), Tags: autobalance.FlowTags{Repo: it.Repo, Workflow: workflow(it.Repo), EndUser: endUser[key("issue", it.Repo, it.Number)] && it.Kind == "issue"}}
+		if it.Kind == "pr" {
+			item.Tags.EndUser = it.NestedUnder > 0 && endUser[key("issue", it.Repo, it.NestedUnder)]
+			for _, issue := range it.LinkedIssues {
+				item.Tags.EndUser = item.Tags.EndUser || endUser[key("issue", it.Repo, issue.Number)]
+			}
+		}
+		item.Tags.Author = flowRecordAuthor(it)
+		if rows[i] {
+			item.Working = it.HealthGroup == askpolicy.GroupMoving
+			if it.Simple != nil {
+				item.Stage = it.Simple.Stage
+			}
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// flowRecordAuthor tells the hive's own items from a contributor's. A producer
+// may open an issue under a person's account, so an issue goes by the origin
+// its labels name; one filed for a person through the dashboard or the intake
+// is that person's. An issue of a bot without an origin is not known to be the
+// hive's.
+func flowRecordAuthor(it StageTrackerItem) string {
+	bot := strings.HasSuffix(strings.ToLower(it.Author), botLoginSuffix)
+	switch {
+	case it.Kind == "issue" && (it.Origin == config.OriginSourceDashboard || it.Origin == config.OriginSourceIntake):
+		return autobalance.FlowAuthorContributor
+	case it.Kind == "issue" && it.Origin != "", it.Kind == "pr" && it.AuthorKind == authorKindHive:
+		return autobalance.FlowAuthorHive
+	case !bot && (it.AuthorKind == authorKindHuman || it.AuthorKind == authorKindClanker):
+		return autobalance.FlowAuthorContributor
+	}
+	return ""
 }

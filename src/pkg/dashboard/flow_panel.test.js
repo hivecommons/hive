@@ -158,6 +158,10 @@ test('Open says whether the queue grew, in words and with a mark', () => {
   assert.equal(panel.view(answer({ queue: { change: -8 } })).net, '\u25BC down 8 in the last hour');
   assert.equal(panel.view(answer({ queue: { change: 0 } })).net, '\u25AC the same as an hour ago');
   assert.equal(panel.view(answer()).net, '', 'nothing to compare with says nothing');
+  const v = panel.view(answer({ queue: { change: 12 } }));
+  assert.match(v.netSource, /^Open items: 84 now, 72 an hour ago, from the hive.s own readings of the board/);
+  assert.ok(v.details.includes(v.netSource), 'without a pointer too');
+  assert.equal(panel.view(answer()).netSource, '');
 });
 
 test('the gap line fills growing and shrinking apart, and splits where the lines cross', () => {
