@@ -626,7 +626,6 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// Portfolio search (#14637): the spoke-local search index; owner or
 	// maintainer only, 404 while the search index is disabled.
 	s.mux.HandleFunc("GET /api/search", s.handleSearch)
-	registerHiveNewsRoutes(s)
 	// Durable attempted-vs-blocked agent write counters (#12069); owner/merger only.
 	s.mux.HandleFunc("GET /api/evidence/write-counters", s.handleWriteCounters)
 	// Evidence summary (#12063): read-only aggregate over the bundles; never
@@ -854,6 +853,8 @@ func (s *Server) RegisterAPI(deps *Dependencies) {
 	// sends a POST, not a read. The GET route above stays registered for
 	// API clients. Registered last so the api-reference citations stay put.
 	s.mux.HandleFunc("POST /api/widget/export", s.handleWidgetExport)
+	// Hive News (#28901). Registered last so the api-reference citations stay put.
+	registerHiveNewsRoutes(s)
 }
 
 var (
