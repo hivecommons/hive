@@ -149,7 +149,7 @@ func TestHiveNewsSectionIsWired(t *testing.T) {
 		`data-section="hive-news-section" data-action="ocNavigate" data-arg0="hive-news-section"><span class="oc-nav-emoji">📰</span><span class="oc-nav-text">Hive News</span>`,
 		`id="hive-news-section" data-dashboard-section="hive-news-section"`,
 		`'activity-monitor-section','hive-news-section','knowledge-section'`,
-		`'hive-news-section': { title: '📰 Hive News', summary: 'daily summary' }`,
+		`'hive-news-section': { title: '📰 Hive News', summary: 'daily summary', settingsHtml: sectionSettingsGear('Hive News', 'hiveNewsOpenSettings', 'Hive News settings: on or off, publishing time, hours covered and sections', ' data-ux-tier="beginner" aria-haspopup="dialog"') }`,
 		`'hive-news-section': { heading: 'Hive News', help:`,
 	} {
 		if !strings.Contains(html, want) {
@@ -171,10 +171,15 @@ let draws = 0;
 const host = { _h: '', get innerHTML() { return this._h; }, set innerHTML(v) { this._h = v; draws++; } };
 els['hive-news'] = host; els['hive-news-section'] = { hidden: false };
 const nav = { hidden: false };
+// The block registers a role listener on window at load and the window picker
+// flips aria-pressed through querySelectorAll; the stubs stand in for both.
+// The reader is not the owner, so what is the owner's stays hidden when Hive
+// News is switched off.
+global.window = { _hiveRole: 'read' };
 // hiveNewsStyle adds /hive-news.css through createElement/head; the stub
 // records the ask so the test can pin that the sheet is requested once.
 const made = [];
-global.document = { getElementById: id => els[id] || null, querySelector: () => nav, createElement: () => ({ set rel(v) { this._r = v; }, set href(v) { this._h = v; } }), head: { appendChild: n => made.push(n) } };
+global.document = { getElementById: id => els[id] || null, querySelector: () => nav, querySelectorAll: () => [], createElement: () => ({ set rel(v) { this._r = v; }, set href(v) { this._h = v; } }), head: { appendChild: n => made.push(n) } };
 global.formatDashboardDateTime = v => String(v);
 global.refreshSectionCardShell = () => {}; global.showToast = m => { throw new Error(m); };
 const summaries = {}; global.setSectionSummary = (id, t) => { summaries[id] = t; };

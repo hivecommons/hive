@@ -331,16 +331,18 @@
     }
 
     // The settings (dashboard.news in hive.yaml), in a dialog so that opening
-    // them moves nothing. Owner only, like the route.
+    // them moves nothing. Owner only, like the route. The dialog is the shared
+    // overlay (.hive-dialog-overlay), not a native <dialog> element: the
+    // dashboard's modal machinery — Escape, focus restore, closing on
+    // navigation — only knows overlays.
     function hiveNewsSettingsDialog() {
-      let dialog = document.getElementById('news-settings');
-      if (dialog) return dialog;
       const check = function(id, label) { return '<label><input type="checkbox" data-ux-tier="beginner" id="' + id + '"> ' + label + '</label>'; };
-      dialog = document.createElement('dialog');
-      dialog.id = 'news-settings';
-      dialog.className = 'news-settings';
-      dialog.setAttribute('aria-labelledby', 'news-settings-title');
-      dialog.innerHTML = '<h3 id="news-settings-title">Hive News settings</h3>'
+      const overlay = document.createElement('div');
+      overlay.id = 'news-settings';
+      overlay.className = 'hive-dialog-overlay';
+      hiveRememberModalOpen(overlay);
+      overlay.innerHTML = '<div class="hive-dialog news-settings" role="dialog" aria-modal="true" aria-labelledby="news-settings-title">'
+        + '<h3 id="news-settings-title" class="hive-dialog-title">Hive News settings</h3>'
         + check('news-set-enabled', 'On (dashboard.news.enabled)')
         + '<label>Publishing time (dashboard.news.publish_at) <input type="time" data-ux-tier="beginner" id="news-set-publish" required></label>'
         + '<label>Hours an edition covers, 1 to 168 (dashboard.news.window_h) <input type="number" data-ux-tier="beginner" id="news-set-window" min="1" max="168" required></label>'
@@ -349,48 +351,40 @@
         + check('news-set-themes', 'Themes (dashboard.news.show_themes)')
         + check('news-set-projects', 'Projects (dashboard.news.show_projects)')
         + '</fieldset><p class="news-status" role="alert"></p>'
-        + '<div class="news-settings-actions"><button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary btn-sm" data-action="hiveNewsCloseSettings">Cancel</button>'
-        + '<button type="button" data-ux-tier="beginner" class="hv-btn btn btn-sm" data-action="hiveNewsSaveSettings">Save</button></div>';
-      document.body.appendChild(dialog);
-      return dialog;
+        + '<div class="hive-dialog-buttons"><button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>'
+        + '<button type="button" data-ux-tier="beginner" class="hv-btn btn-primary hive-dialog-btn primary">Save</button></div></div>';
+      document.body.appendChild(overlay);
+      return overlay;
     }
 
     const HIVE_NEWS_CHECKS = Object.freeze({ 'news-set-enabled': 'enabled', 'news-set-highlights': 'showHighlights', 'news-set-themes': 'showThemes', 'news-set-projects': 'showProjects' });
 
     async function hiveNewsOpenSettings() {
       if (!hiveNewsIsOwner()) return;
+      if (document.getElementById('news-settings')) return;
       hiveNewsStyle();
       let cfg;
       try { cfg = await hiveNewsFetch('/api/config/news'); } catch (err) {
         if (typeof showToast === 'function') showToast('Hive News settings could not be opened: ' + err.message, 'error');
         return;
       }
-      const dialog = hiveNewsSettingsDialog();
+      const overlay = hiveNewsSettingsDialog();
       Object.keys(HIVE_NEWS_CHECKS).forEach(function(id) { document.getElementById(id).checked = !!cfg[HIVE_NEWS_CHECKS[id]]; });
       document.getElementById('news-set-publish').value = cfg.publishAt;
       document.getElementById('news-set-window').value = cfg.windowH;
-      dialog.querySelector('.news-status').textContent = '';
-      if (!dialog.open) dialog.showModal();
-    }
-
-    function hiveNewsCloseSettings() {
-      const dialog = document.getElementById('news-settings');
-      if (dialog) dialog.close();
-    }
-
-    async function hiveNewsSaveSettings() {
-      const dialog = hiveNewsSettingsDialog();
-      const body = { publishAt: document.getElementById('news-set-publish').value, windowH: Number(document.getElementById('news-set-window').value) };
-      Object.keys(HIVE_NEWS_CHECKS).forEach(function(id) { body[HIVE_NEWS_CHECKS[id]] = document.getElementById(id).checked; });
-      try {
-        await hiveNewsFetch('/api/config/news', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      } catch (err) {
-        dialog.querySelector('.news-status').textContent = 'Not saved: ' + err.message;
-        return;
-      }
-      dialog.close();
-      if (typeof showToast === 'function') showToast('Hive News settings saved', 'success');
-      return hiveNewsLoad();
+      hiveWireDialog(overlay, function() {}, null, '.primary', '.cancel', async function(close) {
+        const body = { publishAt: document.getElementById('news-set-publish').value, windowH: Number(document.getElementById('news-set-window').value) };
+        Object.keys(HIVE_NEWS_CHECKS).forEach(function(id) { body[HIVE_NEWS_CHECKS[id]] = document.getElementById(id).checked; });
+        try {
+          await hiveNewsFetch('/api/config/news', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        } catch (err) {
+          overlay.querySelector('.news-status').textContent = 'Not saved: ' + err.message;
+          return;
+        }
+        close();
+        if (typeof showToast === 'function') showToast('Hive News settings saved', 'success');
+        return hiveNewsLoad();
+      }, false);
     }
 
     // The role arrives after the first load: show or hide what is the owner's.
