@@ -462,6 +462,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.FiledForHelp = ""
 		}
 		it.Credits = github.ParseCreditMarker(issue.Body)
+		it.bodyDigest = review.PullRequestBodyDigest(issue.Title, issue.Body)
 		it.Pipeline = s.stageTrackerPipelineIssue(issue.Repo, issue.Number, issue.Body)
 		stageTrackerBlockedBy(&it, issue.OpenBlockers())
 		unread := s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.BlockedReasonUnread(issue.Repo, issue.Number, now)
@@ -597,6 +598,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.ChangesRequestedBy = stageTrackerChangesRequestedBy(pr)
 		it.changesRequestedOnOlderCommit = prChangeRequestOnOlderCommit(pr)
 		if pr.Protection != nil && len(pr.Protection.HumanChangeRequestHeads) != 0 {
+			it.changeRequestCommitKnown = !slices.Contains(pr.Protection.HumanChangeRequestHeads, "")
 			// One current or unknown review still belongs to the author,
 			// even if a different reviewer asked for changes before the push.
 			it.changesRequestedOnOlderCommit = pr.HeadSHA != "" && !slices.ContainsFunc(pr.Protection.HumanChangeRequestHeads, func(head string) bool {
@@ -739,6 +741,10 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		if currentAggregate != nil && currentAggregate.HeadSHA == pr.HeadSHA && currentAggregate.BodyDigest == pr.BodyDigest {
 			it.RequestedChanges = currentAggregate.RequestedChanges
 		}
+		if currentAggregate != nil && review.SameHeadSHA(currentAggregate.HeadSHA, pr.HeadSHA) {
+			headReview := recommendationReviewFacts(*currentAggregate)
+			it.headReview = &headReview
+		}
 		it.ReviewActivity = stageTrackerReviewActivity(activityPR, bundle, currentAggregate, dispatchState, status, now)
 		stageTrackerCountPerspectives(it.ReviewActivity, activityPR, bundle, currentAggregate, dispatchState, stageTrackerRepoQualifier(status), expectedPerspectives)
 		stageTrackerReviewPresenceState(it.ReviewActivity, status, activityPR.Repo, pr.Number, now)
@@ -879,6 +885,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	s.stageTrackerApplyLiveHolderPresentation(resp.Items, status, now)
 	s.stageTrackerApplyWorkerFindings(resp.Items, now)
 	s.stageTrackerCoverAbandoned(resp.Items, store, now)
+	stageTrackerSettleFixOwed(resp.Items)
 	resp.NeedsHuman, resp.OnHold, resp.WaitingOnPR = stageTrackerHumanCounts(resp.Items)
 	resp.IntegrationQueues = s.stageTrackerNativeQueues(now)
 	resp.IntegrationExecution = s.stageTrackerIntegrationExecution()
@@ -936,6 +943,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerResolveMergeBlockers(resp.Items)
 	s.stageTrackerApplyWork(resp.Items, status, now)
 	s.stageTrackerApplyConsistency(&resp)
+	// After the one rule settled which rows ask: only those carry the
+	// adjudicator's recommendation (hivecommons/hive#28737).
+	s.stageTrackerApplyRecommendations(resp.Items)
 	// On the settled rows: who is drawn in a train follows what each row says.
 	stageTrackerTrainsWithoutAsks(resp.Items, mergeTrainQueueOptionsFrom(cfg, sweep, now), &s.mergeTrains)
 	stageTrackerSettleTrains(resp.MergeTrainModes, resp.BasePreparation, resp.Items, s.trainSharedFilesSource(), qualifyRepo)
@@ -951,6 +961,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	sort.SliceStable(resp.Items, stageTrackerLess(resp.Items))
 	resp.Rows = len(stageTrackerRowIndices(resp.Items))
 	resp.Flow = s.stageTrackerFlow(&resp, status, now)
+	// Last: the adjudicator's lane is the finished board's own list of what
+	// asks a person (your_turn_lane.go).
+	s.observeYourTurn(&resp, now)
 	return resp
 }
 

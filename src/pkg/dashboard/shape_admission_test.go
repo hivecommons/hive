@@ -50,10 +50,27 @@ import (
 // request budget this stack adds is free functions and payload fields, no
 // Server methods, so the count does not move.
 //
-// baselineServerMethods was bumped 3,255 → 3,256 for handleFeedbackPrepare
-// (#28867): the store-nothing half of the feedback report reuses the form's
+// baselineServerMethods was bumped 3,255 → 3,263 and baselineRootGoFiles
+// 1,038 → 1,039 for clanker_adjudication_recommendation.go (#28737): the
+// adjudicator recommendation route and its helpers read Server state (lane
+// config, claim ledger, stage tracker, forge) like the neighbouring
+// clanker_adjudication_*.go handlers, following that pattern rather than a
+// subpackage move. The method count is measured on the tree after merging v6
+// (which carried #28692's Flow panel bump) into this branch: both bumps land
+// together here.
+//
+// baselineServerMethods was bumped again 3,263 → 3,264 when merging v6
+// (which carried #28867's handleFeedbackPrepare bump, 3,255 → 3,256 on the
+// base): the store-nothing half of the feedback report reuses the form's
 // builders and the diagnostics collector in feedback.go, so it follows that
-// file's Server-method pattern rather than a subpackage move.
+// file's Server-method pattern rather than a subpackage move. Both bumps land
+// together in this merge.
+//
+// baselineServerMethods was bumped 3,264 → 3,281 and baselineRootGoFiles
+// 1,039 → 1,040 for your_turn_lane.go (#28793): the adjudicator's lane over
+// the board's own asking rows sits on the role-work claim store and the board
+// build. What needs neither, the record, the check and the track record, is in
+// pkg/adjudication.
 //
 // Then the Flow worker health line (#28746) bumped baselineServerMethods
 // 3,256 → 3,258 and baselineRootGoFiles 1,038 → 1,039: the two route handlers
@@ -88,17 +105,18 @@ import (
 // cache through Server state, following api_version.go's helper pattern
 // rather than a subpackage move.
 //
-// This merge of v6 brings the Flow worker health line (#28746) in beside
-// them: its two route handlers and its root file stack on the same 3,256 /
-// 1,039 the card bumped from, so the merged tree measures 3,256 + the card's
-// four methods + flow_worker_health.go's two = 3,262 methods and
-// 1,039 + flow_upgrade.go + flow_worker_health.go = 1,041 root files.
-// baselineServerFields stays 315: the worker health line's fleet-report
-// store is package state, not a Server field.
+// This merge of v6 (v6.491.0, which stacks #28908's Flow panel rework on
+// the your-turn lane, the adjudicator shadow offer, the feedback prepare
+// half and the Flow worker health line already named above) brings its own
+// 3,283 methods and 1,042 root files; beside this branch's card the merged
+// tree measures 3,283 + the card's four Server methods = 3,287 methods and
+// 1,042 + flow_upgrade.go = 1,043 root files (verified by running the
+// walker's own counts on the merged tree). baselineServerFields is 315:
+// v6's 314 plus the card's one flowUpgradeCache field.
 const (
 	baselineServerFields  = 315
-	baselineServerMethods = 3262
-	baselineRootGoFiles   = 1041
+	baselineServerMethods = 3287
+	baselineRootGoFiles   = 1043
 )
 
 // packageShape is what the walker measures for one package directory.

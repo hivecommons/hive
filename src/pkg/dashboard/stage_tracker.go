@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/actortrail"
+	"github.com/hivecommons/hive/pkg/adjudication"
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	forgequeue "github.com/hivecommons/hive/pkg/forgestate"
@@ -1005,6 +1006,10 @@ type StageTrackerItem struct {
 	// blocker it is (hivecommons/hive#26394). Unexported: the sentence, not
 	// the fact, is the payload.
 	changesRequestedOnOlderCommit bool
+	// changeRequestCommitKnown: the forge named the commit of every standing
+	// change request. Where it does not, the stage engine's re-review park is
+	// what says the author has pushed since (stageTrackerSetChangeRequests).
+	changeRequestCommitKnown bool
 	// mergePoolBlockedNote is the clause naming the labelled PRs in this
 	// repository's merge pool a standing change request blocks, for the
 	// rows queued behind them (stageTrackerResolveHumanGates fills it):
@@ -1297,6 +1302,18 @@ type StageTrackerItem struct {
 	// it as "New · waiting for …" (hivecommons/hive#15094).
 	New     *StageTrackerNew  `json:"new,omitempty"`
 	History []StageTrackerHop `json:"history"`
+	// Recommendation is the adjudicator's standing recommendation on a row
+	// that asks a person (pkg/adjudication, hivecommons/hive#28737): approve,
+	// send-back, hold, close or needs-owner, with its reason and the revision
+	// it read. A record on another revision, or on a row that no longer asks,
+	// is not shown.
+	Recommendation *adjudication.Record `json:"recommendation,omitempty"`
+	// bodyDigest is an issue's title-and-body digest, the issue's stand-in
+	// for a head when a recommendation is read.
+	bodyDigest string
+	// headReview is the hive's review of exactly Head, as the recommendation
+	// check reads it; nil when the head has none.
+	headReview *adjudication.Review
 }
 
 // StageTrackerLinkedIssue is one issue a PR closes, as its row's issue
