@@ -113,6 +113,18 @@ type Observer interface {
 	FullLogHeader(name string) string
 }
 
+// ContextKicker is the optional context-aware half of Kicker: runtimes that
+// can parent the delivery span to the caller's trace implement it
+// (hivecommons/hive#28931) — the in-process agent manager and the crux API
+// client, which propagates W3C trace context over the kick POST. Callers fall
+// back to SendKickWithSource on runtimes without it.
+type ContextKicker interface {
+	// SendKickWithContext is SendKickWithSource with the caller's context.
+	// The context carries trace identity and the kick id only; it does not
+	// cancel the delivery.
+	SendKickWithContext(ctx context.Context, name string, message string, source string) error
+}
+
 // Kicker delivers prompts to running agents and exposes kick records.
 type Kicker interface {
 	// SendKick types a message into the agent's pane synchronously.

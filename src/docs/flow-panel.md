@@ -64,8 +64,8 @@ Each says who opened it, why it asks, how long it has waited, and what the [adju
 
 A row carries the adjudicator's recorded recommendation for the version it judged when one stands, the same record the item's own row shows ([#28737](https://github.com/hivecommons/hive/issues/28737)); a record on another version is not shown.
 **In [shadow mode](adjudicator-recommendations.md#shadow-mode), the default, no row has a checkbox.** The row says "The adjudicator would recommend: approve" and why, and you decide as before.
-The hive's own adjudicator does not record recommendations yet: it rules only on the hive's own pull requests that got stuck, and where it recommends closing one, or hands it to a person, the row says "needs the owner".
-Other rows say "Waiting for the adjudicator".
+The hive's own adjudicator records recommendations on the items that ask a person too, through the review-request drop box, the same way it records a review; its record is the same one a worker's is ([which items it looks at](adjudicator-recommendations.md#which-items-it-looks-at)).
+Rows with no record yet say "Waiting for the adjudicator".
 
 The hive checks every approval of several itself: the item must be recommended for that version, whatever the page sent.
 The facts that refuse an approval are the record's own, the same ones everywhere ([when the hive refuses an approval](adjudicator-recommendations.md#when-the-hive-refuses-an-approval)): a review that asks for changes, an unfinished review, checks that have not passed, an AI credit line in a commit, and the rest.

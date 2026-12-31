@@ -393,7 +393,7 @@ test('the sentence and the coloured number say where they are from and when it w
 test('no comparative word on the card without a source', () => {
   // The sentences and their sources are Go's (TestSayFlowHasASource). Here:
   // nothing else at the top level compares.
-  const top = panel.markup().split('<details')[0];
+  const top = panel.markup().split('<details')[0].replace(/ (class|data-[a-z-]+)="[^"]*"/g, '');
   assert.doesNotMatch(top, /faster|slower|above|below|usual|normal|too (much|little)|slow step|backing up/i);
 });
 
@@ -432,6 +432,7 @@ test('a figure says how it stands against the usual, in words and with a mark (#
     [null, 50, ''], [5, null, ''],
   ]) assert.equal(panel.usualWords(now, often(usual)), words, now + ' against ' + usual);
   assert.equal(panel.usualWords(5, undefined), '');
+  for (const line of panel.usualLines({ open: 80 }, { at: '2026-12-31T15:00:00Z', open: often(20) }, '2026-12-31T15:20:00Z').filter(l => /above|below/.test(l))) assert.match(line, /days of data, from .+ Worked out /);
   const lines = panel.usualLines({ produced: 12, open: 80, working: 49, merged: 24 }, { at: '2026-12-31T15:00:00Z', produced: { value: null, from: '2027-01-07T10:00:00Z' }, open: often(80), working: often(70), merged: often(20, { record: 'the hive\'s record of merges' }) }, '2026-12-31T15:20:00Z');
   assert.equal(lines.length, 4);
   assert.match(lines[1], /^Working, 30% below usual\. Usual: 70, the average for .+ to .+ over the last 30 days, 28 days of data, from the hive's flow record\. Worked out .+\.$/);

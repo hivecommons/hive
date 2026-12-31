@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"log/slog"
+	"reflect"
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/review"
@@ -35,6 +36,8 @@ func TestDispatchAgentKicksYieldsFixTakenSincePlan(t *testing.T) {
 }
 
 // The hold's done call carries the send's result, and only a fix reserves.
+// The kick id passes through untouched on both the reserving and the
+// pass-through paths (#28931): the wrapper never mints or rewrites one.
 func TestFixKickReservingSenderReportsTheSend(t *testing.T) {
 	boom := errors.New("boom")
 	kicks := map[string]review.DispatchKick{
@@ -46,17 +49,24 @@ func TestFixKickReservingSenderReportsTheSend(t *testing.T) {
 		return func(sent bool) { results = append(results, sent) }, "", true
 	}
 	var sendErr error
-	send := fixKickReservingSender(kicks, reserve, func(string, string) error { return sendErr }, slog.Default())
-	if err := send("scanner", "fix"); err != nil {
+	var gotIDs []string
+	send := fixKickReservingSender(kicks, reserve, func(_, _, kickID string) error {
+		gotIDs = append(gotIDs, kickID)
+		return sendErr
+	}, slog.Default())
+	if err := send("scanner", "fix", "k-one"); err != nil {
 		t.Fatal(err)
 	}
 	sendErr = boom
-	if err := send("scanner", "fix"); !errors.Is(err, boom) {
+	if err := send("scanner", "fix", "k-two"); !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want the send's own", err)
 	}
-	_ = send("reviewer", "review")
-	_ = send("scanner", "routine")
+	_ = send("reviewer", "review", "k-three")
+	_ = send("scanner", "routine", "k-four")
 	if len(results) != 2 || !results[0] || results[1] {
 		t.Fatalf("done calls = %v, want [true false] and none for other messages", results)
+	}
+	if want := []string{"k-one", "k-two", "k-three", "k-four"}; !reflect.DeepEqual(gotIDs, want) {
+		t.Fatalf("kick ids = %v, want %v passed through every path", gotIDs, want)
 	}
 }

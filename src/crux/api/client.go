@@ -13,6 +13,9 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 )
 
 // Client drives a `crux serve` over the API. It is the Go form of the curl
@@ -341,6 +344,10 @@ func (c *Client) request(ctx context.Context, method, path string, body io.Reade
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
+	// Propagate W3C trace context when the caller's ctx carries a span, so a
+	// remote runtime's spans join the caller's trace (hivecommons/hive#28931).
+	// No span in ctx — or tracing disabled — injects nothing.
+	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
 	return req, nil
 }
 

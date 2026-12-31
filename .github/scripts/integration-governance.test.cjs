@@ -85,11 +85,11 @@ test('unsupported or untrusted helper scope refuses instead of returning green',
   await assert.rejects(policy.verify('contents', subject(), [member()]), /closure unavailable/);
 });
 
-test('src/scripts tree matches the pinned TRUSTED_SCRIPTS_TREE', () => {
-  const pinned = /const TRUSTED_SCRIPTS_TREE = '([a-f0-9]{40})'/.exec(
-    fs.readFileSync(path.join(__dirname, 'integration-governance.cjs'), 'utf8'))[1];
-  const actual = cp.execFileSync('git', ['rev-parse', 'HEAD:src/scripts'], {encoding: 'utf8'}).trim();
-  assert.equal(actual, pinned, `src/scripts tree ${actual} != pinned TRUSTED_SCRIPTS_TREE ${pinned}; re-pin the literal in .github/scripts/integration-governance.cjs to git rev-parse HEAD:src/scripts`);
+test('src/scripts files match trusted-scripts.pin, one line per file', () => {
+  const pin = fs.readFileSync(path.join(__dirname, 'trusted-scripts.pin'), 'utf8');
+  const actual = cp.execFileSync(path.join(__dirname, 'trusted-scripts-pin.sh'), {encoding: 'utf8'});
+  assert.equal(actual, pin, 'src/scripts differs from trusted-scripts.pin; re-pin: .github/scripts/trusted-scripts-pin.sh > .github/scripts/trusted-scripts.pin');
+  assert.ok(pin.split('\n').filter(Boolean).every(line => /^\d{6} [0-9a-f]{40} src\/scripts\/\S/.test(line)));
 });
 
 test('real pinned helpers enforce each original member and reject missing signoff or fragment', () => {
@@ -159,7 +159,13 @@ test('real pinned helpers enforce each original member and reject missing signof
     fs.appendFileSync(path.join(workspace, 'src/scripts/check-dco-trailers.sh'), '\n# different helper\n');
     git('add', '.'); git('commit', '-s', '-m', 'Different helper closure');
     // HEAD:src/scripts drifted from the pin: the refusal names both trees and the re-pin.
-    assert.throws(() => check('dco', bad, [pr]), /is not the pinned TRUSTED_SCRIPTS_TREE .*re-pin the literal/);
+    assert.throws(() => check('dco', bad, [pr]), /src\/scripts\/check-dco-trailers\.sh: changed .*re-pin: .*trusted-scripts-pin\.sh/s);
+    // An added or removed script is refused too, and the message names the file.
+    fs.writeFileSync(path.join(workspace, 'src/scripts/zz-new.sh'), '#!/bin/sh\n');
+    git('add', '.'); git('commit', '-s', '-m', 'Add unpinned script');
+    assert.throws(() => check('dco', bad, [pr]), /src\/scripts\/zz-new\.sh: added but not pinned/);
+    git('rm', '-q', 'src/scripts/check-dco-trailers.sh'); git('commit', '-s', '-m', 'Remove pinned script');
+    assert.throws(() => check('dco', bad, [pr]), /src\/scripts\/check-dco-trailers\.sh: removed but still pinned/);
     const forgedSource = structuredClone(bad);
     forgedSource.preparedBy.sourceSHA = git('rev-parse', 'HEAD');
     assert.throws(() => check('dco', forgedSource, [pr]), /closure unavailable/);

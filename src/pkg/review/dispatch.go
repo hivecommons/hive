@@ -962,6 +962,9 @@ const (
 	// supersession (PullRequest.SupersededByHive): its fixes go to the
 	// hive's copy, never to the original's branch.
 	FixDispatchExcludedSupersededByHive = "superseded-by-hive-copy"
+	// FixDispatchExcludedDuplicateHeld is a PR held as a duplicate of
+	// another (PullRequest.DuplicateHeldBy): no push lifts the hold.
+	FixDispatchExcludedDuplicateHeld = "held-as-duplicate"
 	// FixDispatchExcludedDecisionNoChange is a head a person's `/hive
 	// decision <text>` sent to fixing whose fix run was delivered and ended
 	// with no new head: the instruction needed no change (it meant "keep it
@@ -2230,7 +2233,7 @@ func hiveAuthored(pr PullRequest, opts DispatchOptions) bool {
 // next run, so a fix pushed there is lost and can leave the PR red until
 // then. The hive does not push to it; the finding belongs on the base branch.
 func fixPushAllowed(pr PullRequest, opts DispatchOptions) bool {
-	if pr.SupersededByHive {
+	if pr.SupersededByHive || pr.DuplicateHeldBy > 0 {
 		return false
 	}
 	if adoptedOwnsBranch(pr) {
@@ -2395,6 +2398,10 @@ func (p *DispatchPlan) withholdFix(pr PullRequest, agg Aggregate, opts DispatchO
 		}
 		reason = "PR was adopted by supersession: its commits went to " + copyRef + ", which takes the fixes, and this branch stays its author's; review published, fix not pushed"
 		excluded = FixDispatchExcludedSupersededByHive
+	}
+	if pr.DuplicateHeldBy > 0 {
+		reason = fmt.Sprintf("PR is held as a duplicate of #%d, which no push lifts; review published, fix not pushed", pr.DuplicateHeldBy)
+		excluded = FixDispatchExcludedDuplicateHeld
 	}
 	w := WithheldFix{
 		Repo:           pr.Repo,
