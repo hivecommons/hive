@@ -221,6 +221,11 @@ github.com/hivecommons/hive/pkg/promptsrc
 # sees (hivecommons/hive#28737).
 github.com/hivecommons/hive/pkg/prosefilter
 github.com/hivecommons/hive/pkg/rebasemerge
+# redmain: the Flow panel's base-red fallback matches board pull requests by
+# the red-main sweep's own FixesMainLabel instead of a private copy of the
+# fixes-main string, so renaming the label cannot leave the panel matching
+# what the sweep stopped writing (hivecommons/hive#28743).
+github.com/hivecommons/hive/pkg/redmain
 github.com/hivecommons/hive/pkg/releasenotes
 # repoagents: /api/agents/discovered* handlers list and approve the .hive/agents/ discoverer's entries; the discoverer itself routes through Dependencies.RepoAgents (hivecommons/hive#18491).
 github.com/hivecommons/hive/pkg/repoagents

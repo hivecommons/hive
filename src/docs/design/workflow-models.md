@@ -37,7 +37,7 @@ state it fills. One workflow serving several triggers binds to each role its tri
 | Package | Role |
 |---|---|
 | `pkg/workflowmodel` | types, `Validate`, `Hash`, `HiveDefault`, `Bind`, topological `Levels`, `Compile` → `Profile` |
-| `pkg/workflowmodel/hivedefault` | `Generate()` the `hive-default` model from `stagelabels.Table` + `stageengine.DiagramEdges()`; `Profile()` compiled |
+| `pkg/workflowmodel/hivedefault` | `Model()`: the `hive-default` model from its file, `hive-default/1.json`, built into the binary; `Profile()` compiled; `Generate()`: the same model from `stagelabels.Table` + `stageengine.DiagramEdges()`, which a test compares the file with |
 | `pkg/stageengine` (`workflow.go`) | `DeriveFromModel(profile, kind)`: builtin delegation or the rules evaluator; `Options.Workflow` |
 | `pkg/workflowmodel/githubactions` | `.github/workflows/*.y*ml` → pipelines |
 | `pkg/workflowmodel/tekton` | Pipeline / PipelineRun / Task (+ Pipelines-as-Code annotations) → pipelines |
@@ -69,8 +69,9 @@ outside the repository; the results are on #17620.
 ## Lifecycle half and the compiler (RFC phase 1)
 
 The RFC (#17620) asks for one engine that derives under any model. The decision that keeps v5/v6
-byte-identical is that **`hive-default` derivation stays in Go**: `hivedefault.Generate()` builds
-the model from the stage table, the engine's expected edges and the monitor's column anchors, and
+byte-identical is that **`hive-default` derivation stays in Go**: its file
+([#28654](https://github.com/hivecommons/hive/issues/28654)) is what `hivedefault.Generate()` builds
+from the stage table, the engine's expected edges and the monitor's column anchors, and
 declares `derivation: builtin`. `stageengine.DeriveFromModel` then delegates to `IssueDeriver` /
 `PRDeriver` and only checks coverage — a stage the model has no state for abstains with
 `workflow: not covered` instead of writing a label the model does not know. The parity test
@@ -90,7 +91,12 @@ Rules reach only the facts the engine already computes; no LLM is ever in the de
 transition gated by a role with `human: true`; closure edges — the item closed unmerged — are
 observations and exempt), `duplicate-event-fact`, `state-no-column` / `unknown-column`,
 `duplicate-stage-number`, `unknown-fact` / `bad-op`, `no-rules`, `no-version`. Elements marked
-`confidence: inferred` compile with an `inferred-element` warning the editor shows.
+`confidence: inferred` compile with an `inferred-element` warning the editor shows. A gate whose
+`minApprovals` is above one compiles with a `gate-not-enforced` warning, whatever the gate's id —
+the field is plain `minApprovals` on every gate, and `review` is only the id the GitHub
+branch-rules ingest gives the gate it generates: nothing evaluates the count yet, so merging
+follows the hive-wide `auto_merge` and `review` settings and the gate's own count is ignored
+(hivecommons/hive#28660).
 
 Stage numbers in a model are Hive's label numbers (`stagelabels.Table`), so a bound repo's
 labels, tracker anchors and replies keep working; a state whose number does not apply to the item
@@ -137,7 +143,8 @@ numbered state starts a new built-in stage record.
 
 - **Store** (`pkg/workflowmodel/store`): `<DataDir>/workflows/<name>/<version>.json` plus an
   `index.json` rebuilt on write; names/versions are regex-guarded, writes are atomic.
-  `hive-default` is virtual and read-only. Drafts (models that do not compile) save but
+  `hive-default` ships inside the binary as a file and is read-only; if that file cannot be used,
+  the hive logs it and runs the same model from the generator. Drafts (models that do not compile) save but
   `Profile()` returns `ErrNotCompiled`.
 - **Binding** (`pkg/config/workflow_binding.go`): `project.workflow_bindings: [{repo, name,
   version}]`, mirroring `repo_policies`. `WorkflowBindingFor` is keyed like repo pauses
@@ -169,7 +176,7 @@ numbered state starts a new built-in stage record.
 `ingest.Repository` (phase 0) is unchanged and still produces the process half. `ingest.Lifecycle`
 composes on top of it:
 
-1. Start from `hivedefault.Generate()` — the compiled hive-default lifecycle, `derivation: builtin`.
+1. Start from `hivedefault.Model()` — the compiled hive-default lifecycle, `derivation: builtin`.
 2. Copy the ingested pipelines, sources and coverage; `meta.source` is the system(s) read,
    `meta.provenance` is `ingested-unreviewed`, `meta.version` is `1` (the store assigns later
    versions).
@@ -197,7 +204,9 @@ result at the next integer version under `name` (default: the repository slug). 
 a `metadata.lineage` block naming the forge and repository read, the commit, every input file and
 the ingest tool ([#28760](https://github.com/hivecommons/hive/issues/28760)); a pasted-files
 ingest records no forge. Binding or importing such a model reports one warning per lineage
-assumption the forge's adapter does not report — warnings, never refusals.
+assumption the forge's adapter does not report — warnings, never refusals. hive-default carries a
+block too: made for GitHub, generated from the engine's tables, and what it assumes there
+([#28654](https://github.com/hivecommons/hive/issues/28654)).
 
 `cmd/workflow-survey` now compiles every corpus repository's lifecycle model (`lifecycle.json`
 alongside `model.json`) and reports pass/refusal counts by diagnostic code.
@@ -208,8 +217,8 @@ Settings → **Workflows** is the spoke's home for models (`static-src/js/config
 `css/workflows.css`). It has two sub-views and a detail page, all built from `GET /api/workflows`
 and `GET /api/workflows/{name}/{version}`:
 
-- **Library** — one row per `name@version`: provenance badge (`built-in` for the virtual
-  hive-default and any read-only entry, else `meta.provenance`), compile badge (`compiles`,
+- **Library** — one row per `name@version`: provenance badge (`built-in` for hive-default
+  and any read-only entry, else `meta.provenance`), compile badge (`compiles`,
   `compiles · N warnings`, `does not compile`, with the diagnostics as the tooltip), source,
   states / columns, and the repositories bound to it. Built-in rows sort first. Owners get
   Duplicate (saves a copy under a new name at version 1, or the next free version when

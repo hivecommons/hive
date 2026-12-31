@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hivecommons/hive/crux/sandbox"
 	"github.com/hivecommons/hive/pkg/atomicfile"
 	"github.com/hivecommons/hive/pkg/cistatus"
 	"github.com/hivecommons/hive/pkg/config"
@@ -587,42 +586,17 @@ var mergeEligiblePath = scheduler.MergeEligiblePath
 // "manual" (agents open no PRs) and L6 is "auto-merge on green CI, no hold
 // label", so both fall outside this range. Used by the F6 hold-label decider.
 const (
-	acmmHoldGatedMinLevel = 3
-	acmmHoldGatedMaxLevel = 5
+	acmmHoldGatedMinLevel = config.HoldGatedMinACMMLevel
+	acmmHoldGatedMaxLevel = config.HoldGatedMaxACMMLevel
 )
 
 // shouldHoldAgentPR decides whether a freshly opened agent PR must carry the
-// ready-for-review gate label. The general ACMM hold gate applies to every role at L3-L5.
-// Outreach adds one level-independent reason: a PR that targets a repository
-// OTHER than the ones the outreach agent is working on behalf of (ownsRepo
-// false) is public speech into somebody else's project and stays
-// human-reviewed even at L6. An outreach PR into the agent's own repo —
-// README, ADOPTERS.md, docs, keyword tweaks in a hive-managed repo — is an
-// ordinary hive PR and flows through normal review and auto-merge (operator
-// decision, 2026-10-16). A nil ownsRepo fails closed to "cross-repo", so a
-// wiring mistake can only hold too much, never too little.
-//
-// The red-team lane (hivecommons/hive#17420) adds a second level-independent
-// reason: its PRs change the ioscan red-team corpus and the published block
-// rate, and the lane's whole output is adversarial text. Its policy promises
-// "hold at every ACMM level, including L6"; alwaysHold is the server-side
-// enforcement of that promise, keyed on the authenticated agent's role/base
-// name from config, so a prompt that forgets the label cannot open an
-// auto-merge path. A nil alwaysHold simply adds no reason.
+// ready-for-review gate label. The decision and its level-independent reasons
+// (outreach into a repository the lane does not manage, the red-team lane's
+// hold at every level) live in config.ShouldHoldAgentPR, next to the
+// predicates they take; this wrapper keeps the call sites' shape.
 func shouldHoldAgentPR(agentName, repo string, level int, ownsRepo func(agent, repo string) bool, alwaysHold func(agent string) bool) bool {
-	if alwaysHold != nil && alwaysHold(agentName) {
-		return true
-	}
-	if isOutreachAgent(agentName) {
-		if ownsRepo == nil || !ownsRepo(agentName, repo) {
-			return true
-		}
-	}
-	return level >= acmmHoldGatedMinLevel && level <= acmmHoldGatedMaxLevel
-}
-
-func isOutreachAgent(agentName string) bool {
-	return strings.EqualFold(strings.TrimSpace(agentName), "outreach")
+	return config.ShouldHoldAgentPR(agentName, repo, level, ownsRepo, alwaysHold)
 }
 
 // mergeableJSONUnknown is the explicit wire value for "mergeability was never
@@ -863,45 +837,6 @@ func relayRefusalReason(refusal string) (string, bool) {
 // ciReportingStallFor reads the CI evaluation's recorded stall; a test
 // replaces it.
 var ciReportingStallFor = github.CIReportingStallFor
-
-// relayRefusalCIReportingStall is the structured stall behind a relay
-// refusal whose lane reason is the hive's own ci-reporting-stalled reason
-// (anchored at the start of the lane reason relayRefusalReason splits
-// off the refusal), read from the observation the CI evaluation recorded for this
-// PR's exact head (github.CIReportingStallFor). The reason text is only the
-// trigger, never the data: a lane reason such as "check-failing:<name>"
-// carries a contributor-chosen check name and is not the stall. Display only
-// (MergeVerdict.CIReportingStall).
-func relayRefusalCIReportingStall(refusal, fullRepo string, pr github.PullRequest) *github.CIReportingObservation {
-	if strings.TrimSpace(pr.HeadSHA) == "" {
-		return nil
-	}
-	reason, ok := relayRefusalReason(refusal)
-	if !ok || !strings.HasPrefix(reason, github.CIReportingStalledPrefix) {
-		return nil
-	}
-	observation, ok := ciReportingStallFor(fullRepo, pr.Number, pr.HeadSHA)
-	if !ok || observation.State != "stalled" || !strings.EqualFold(observation.HeadSHA, pr.HeadSHA) {
-		return nil
-	}
-	return &observation
-}
-
-// eligibleCIReportingStall is the recorded stall behind an eligible verdict
-// whose CI still reads pending: the hive's own PRs take at most a
-// current-base relay refusal, never a CI-reporting one, so
-// relayRefusalCIReportingStall never sees theirs, and the merge step waits on
-// the check all the same. Display only (MergeVerdict.CIReportingStall).
-func eligibleCIReportingStall(fullRepo string, pr github.PullRequest) *github.CIReportingObservation {
-	if pr.CIStatus != "pending" || strings.TrimSpace(pr.HeadSHA) == "" {
-		return nil
-	}
-	observation, ok := ciReportingStallFor(fullRepo, pr.Number, pr.HeadSHA)
-	if !ok || observation.State != "stalled" || !strings.EqualFold(observation.HeadSHA, pr.HeadSHA) {
-		return nil
-	}
-	return &observation
-}
 
 // relayRefusalNoLaneMerges reports a relay refusal no Hive lane will ever
 // clear on its own: one that needs a maintainer (relayRefusalNeedsMaintainer),
@@ -1699,261 +1634,6 @@ func canonicalAuthorLogin(login string) string {
 	return slug + "[bot]"
 }
 
-// rebaseAttempts is the conflict loop-guard ledger; tests swap it.
-var rebaseAttempts = rebasemerge.SharedAttempts
-
-// rebaseAttemptNow is the clock for the rebase episode; tests swap it.
-var rebaseAttemptNow = time.Now
-
-// rebaseAttemptTimeout is how long one fixer rebase attempt may wait for a
-// push before it counts as failed
-// (governor.labels.stage.adoption.rebase_attempt_timeout, default 15m).
-func rebaseAttemptTimeout(cfg *config.Config) time.Duration {
-	if cfg == nil {
-		return config.DefaultAdoptRebaseAttemptTimeout
-	}
-	return cfg.Governor.Labels.Stage.Adoption.EffectiveRebaseAttemptTimeout()
-}
-
-// mergeTrainRebaseRequester is the RequestedBy the merge train writes on a
-// rebase episode it opens for a member it could not update-branch
-// (hivecommons/hive#15117 → #15104).
-const mergeTrainRebaseRequester = "merge-train"
-
-// trustedAuthorRebasePR: a PR by a trusted author (auto_merge.trusted_authors
-// would merge it unattended) whose head the hive can push to. Its rebase is
-// the hive's: the trusted-author lane never rebases, and the author is a
-// person who opened it through the hive and expects the hive to carry it.
-// A dependency bot's branch never is: the bot resolves its own conflicts,
-// and a fixer push would stop it rebasing the branch for good
-// (github.DependencyBotBranch).
-func trustedAuthorRebasePR(cfg *config.Config, fullRepo string, pr github.PullRequest) bool {
-	if cfg == nil || github.ReachableAction(pr) != github.ReachableActionPush || github.DependencyBotBranch(pr.HeadRef, pr.Author) {
-		return false
-	}
-	policy := trustedAuthorPolicyFunc(cfg)()
-	if !policy.Enabled {
-		return false
-	}
-	if len(policy.Repos) > 0 && !policy.Repos[strings.ToLower(strings.TrimSpace(fullRepo))] {
-		return false
-	}
-	for _, l := range pr.Labels {
-		if policy.ExcludeLabels[strings.ToLower(strings.TrimSpace(l))] {
-			return false
-		}
-	}
-	return automerge.NewTrustedAuthorizer(cfg)(pr.Author, policy.RequireRole).Allowed
-}
-
-func conflictMergeState(pr github.PullRequest) bool {
-	if hasLabel(pr.Labels, "needs-rebase") {
-		return true
-	}
-	state := strings.ToLower(strings.TrimSpace(pr.MergeableState))
-	return state == "dirty" || state == "conflicting"
-}
-
-// mergeTrainHandoutPolicy is the live auto_merge.pr_overlap hand-out mode
-// (hivecommons/hive#26263): the same resolved policy the dashboard's lanes
-// and relay read (#26363). A nil config, like the dashboard's nil lane
-// config, keeps it off.
-func mergeTrainHandoutPolicy(cfg *config.Config) github.MergeTrainHandoutPolicy {
-	if cfg == nil {
-		return github.MergeTrainHandoutPolicy{}
-	}
-	p := cfg.AutoMerge.PROverlap
-	return github.MergeTrainHandoutPolicy{
-		Enabled:          p.OutsideTrainsFirstEnabled(),
-		OutsideThreshold: p.EffectiveOutsideTrainsThreshold(),
-		MaxWait:          p.EffectiveTrainMemberMaxWait(),
-	}
-}
-
-// waitingTrainMemberRebase reports whether repo#number is a merge-train
-// member whose rebase the hand-out rule withholds from the fixer
-// (hivecommons/hive#26263): seated behind a front (queued-behind, or
-// admitted to join at the back) and not the front itself. The rule is
-// github.DecideMergeTrainHandout (#26363), the one the lanes and the relay
-// follow, read here from the stage record's seat rather than the tracker's
-// facts: a waiting member's base rework is the train's, which rebases the
-// member when it reaches the front, so an independent dispatch would only
-// go stale on the next sibling merge. A seat that waited past
-// auto_merge.pr_overlap.train_member_max_wait_minutes is released, and a
-// pull request no train seats (an ejection, a dissolved train) is the
-// fixer's exactly as today.
-func waitingTrainMemberRebase(cfg *config.Config, store *stagelabels.Store, repo string, number int, now time.Time) bool {
-	if store == nil {
-		return false
-	}
-	rec, ok := store.Get(stagelabels.Key(repo, number))
-	if !ok {
-		return false
-	}
-	mt, seated := prstage.ParseMergeTrain(rec.Reason)
-	if !seated {
-		return false
-	}
-	switch mt.State {
-	case prstage.MergeTrainStateQueuedBehind, prstage.MergeTrainStateAdmitted:
-	default:
-		return false
-	}
-	// BaseOnly is true because this is the conflict bucket: a pull request
-	// with a failing check of its own classifies into the failing bucket
-	// before the conflict one (classifyMergeEligibility), so a member that
-	// reaches this gate has no failing check of its own.
-	d := github.DecideMergeTrainHandout(github.MergeTrainHandoutFacts{
-		InTrain:      true,
-		Front:        mt.Position == 1,
-		Position:     mt.Position,
-		Size:         mt.Size,
-		BaseOnly:     true,
-		WaitingSince: rec.EnteredAt,
-	}, mergeTrainHandoutPolicy(cfg), now)
-	return d.Withhold || d.NoRebase
-}
-
-func prFixAgent(pr github.PullRequest, audited string) string {
-	if agent := strings.TrimSpace(audited); agent != "" {
-		return agent
-	}
-	if agent := strings.TrimSpace(pr.HiveAgent); agent != "" {
-		return agent
-	}
-	for _, label := range pr.Labels {
-		if agent, ok := strings.CutPrefix(strings.TrimSpace(label), "agent/"); ok && agent != "" {
-			return agent
-		}
-	}
-	if head := strings.TrimSpace(pr.HeadRef); head != "" {
-		// A sandboxed kick's work branch is hive/<agent>/<stamp>: its
-		// first segment names no agent (hivecommons/hive#18575).
-		if agent, ok := sandbox.WorkBranchAgentSlug(head); ok {
-			return agent
-		}
-		if agent, _, ok := strings.Cut(head, "/"); ok && agent != "" {
-			return agent
-		}
-	}
-	return ""
-}
-
-func routeConflictFixAgent(agent string, cfg *config.Config) (string, string) {
-	routed, from := routeConflictFixAgentLane(agent, cfg)
-	return routePushCapableRepair(routed, from, cfg)
-}
-
-func routeConflictFixAgentLane(agent string, cfg *config.Config) (string, string) {
-	owner := strings.TrimSpace(agent)
-	if owner == "" {
-		return github.FallbackFixAgent, ""
-	}
-	if strings.EqualFold(owner, github.FallbackFixAgent) || cfg == nil {
-		return owner, ""
-	}
-	base := cfg.BaseAgentName(owner)
-	ac, ok := cfg.Agents[base]
-	if !ok || ac.Paused || !cfg.HasAnyCadence(base) || allConfiguredCadencesPaused(cfg, base) {
-		return github.FallbackFixAgent, owner
-	}
-	return owner, ""
-}
-
-// markAdoptedFixerQueued records that an adopted PR sits in the fixer queue
-// so the 074 dwell can wait for a fixer that has not reached it
-// (hivecommons/hive#15036). An unavailable fixer is not recorded: its rows
-// must still escalate at the dwell.
-func markAdoptedFixerQueued(repo string, number int, head, agent string, cfg *config.Config) {
-	if head == "" || !fixerAvailable(agent, cfg) {
-		return
-	}
-	stagelabels.Shared().MarkFixerQueued(stagelabels.Key(repo, number), head)
-}
-
-func fixerAvailable(agent string, cfg *config.Config) bool {
-	if cfg == nil {
-		return true
-	}
-	base := cfg.BaseAgentName(agent)
-	ac, ok := cfg.Agents[base]
-	return ok && !ac.Paused && cfg.HasAnyCadence(base) && !allConfiguredCadencesPaused(cfg, base)
-}
-
-// noPusherConflictLog dedupes the no-push-capable base-repair warning per PR
-// head, so a conflict that persists does not warn on every sweep.
-var noPusherConflictLog = &onceSet{seen: map[string]bool{}}
-
-// onceSet reports the first sighting of a key. It is bounded: past
-// onceSetMax keys it starts over, which at worst repeats a warning.
-type onceSet struct {
-	mu   sync.Mutex
-	seen map[string]bool
-}
-
-const onceSetMax = 4096
-
-func (o *onceSet) first(key string) bool {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.seen[key] {
-		return false
-	}
-	if len(o.seen) >= onceSetMax {
-		o.seen = map[string]bool{}
-	}
-	o.seen[key] = true
-	return true
-}
-
-// routePushCapableRepair moves a PR-branch repair (base repair or a red PR's
-// fix) off an agent whose mode cannot push to the branch, onto the first
-// push-capable fixer (hivecommons/hive#20677). from is the lane the row was
-// already rerouted from, if any. When nobody can push the repair it returns
-// "" and the lane it would have gone to: the caller leaves the row to a
-// person (the escalation sweep labels a red one) rather than listing it for
-// an agent whose push would be refused.
-func routePushCapableRepair(agent, from string, cfg *config.Config) (string, string) {
-	if cfg == nil || !cfg.AgentPushBlocked(agent) {
-		return agent, from
-	}
-	if from == "" {
-		from = agent
-	}
-	return resolvePushCapableRedPRFixer(cfg, agent), from
-}
-
-func allConfiguredCadencesPaused(cfg *config.Config, agent string) bool {
-	if cfg == nil {
-		return false
-	}
-	seen := false
-	base := cfg.BaseAgentName(agent)
-	for _, mode := range cfg.Governor.Modes {
-		cad, ok := mode.Cadences[agent]
-		if !ok && base != agent {
-			cad, ok = mode.Cadences[base]
-		}
-		if !ok {
-			continue
-		}
-		seen = true
-		if !cad.IsPaused() {
-			return false
-		}
-	}
-	return seen
-}
-
-func hasLabel(labels []string, want string) bool {
-	for _, label := range labels {
-		if strings.EqualFold(strings.TrimSpace(label), want) {
-			return true
-		}
-	}
-	return false
-}
-
 // writeMergeEligible classifies every open PR and rewrites merge-eligible.json
 // and ci-failing.json. When ctx is done before the pass finishes (SIGTERM
 // during a rolling upgrade), it stops evaluating PRs and writes neither file:
@@ -2194,6 +1874,11 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 		humanMergeRule:        humanMergeRuleFor(cfg),
 	}
 	seen := make(map[string]bool, len(candidates))
+	// One mechanical derived-conflict merge per pass
+	// (tryDerivedConflictMerge): the attempt can run git and the base
+	// branch's Go generator for minutes, so the pass must not stall behind a
+	// queue of them.
+	var mechanicalConflictBudget derivedConflictBudget
 	openPRs := make(map[string]bool, len(candidates))
 	for _, cand := range candidates {
 		if ctx.Err() != nil {
@@ -2262,7 +1947,12 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 				}
 			}
 		}
-		if verdict.State == github.MergeVerdictEligible {
+		// Not only an eligible verdict: any non-conflict verdict whose CI
+		// reads pending — including a CI-pending verdict with no required
+		// checks declared, or a relay refusal such as "behind" whose own
+		// reason is not ci-reporting-stalled — waits on the stalled check
+		// all the same (hivecommons/hive#29015).
+		if verdict.CIReportingStall == nil && bucket != mergeBucketConflict {
 			verdict.CIReportingStall = eligibleCIReportingStall(fullRepo, pr)
 		}
 		verdict = handMergeVerdict(verdict, prGates.repoAutoMergeOff)
@@ -2416,6 +2106,16 @@ func writeMergeEligible(ctx context.Context, actionable *github.ActionableResult
 					args = append(args, "waited_for", timedOut.Fixer, "waited", timedOut.Waiting(rebaseNow).Round(time.Second).String())
 				}
 				logger.Warn("rebase attempts exhausted; leaving the conflict to a person", args...)
+				continue
+			}
+			// Before handing the conflict out, try the mechanical merge
+			// (hivecommons/hive#28957): a conflict whose every conflicted
+			// file is a derived file with a deterministic resolution step
+			// is resolved and pushed here, with no agent turn, and the
+			// required checks run on the new head as for any push. A
+			// decline, an error or no resolver at all falls through to the
+			// fixer dispatch below, unchanged.
+			if tryDerivedConflictMerge(ctx, cfg, logger, pr, fullRepo, &mechanicalConflictBudget) {
 				continue
 			}
 			agent := prFixAgent(pr, prAgents[fmt.Sprintf("%s#%d", fullRepo, pr.Number)])

@@ -30,6 +30,12 @@
 .news-story > * + * { margin-top: var(--sp-3) !important; }
 /* The box's shape is fixed, by the SVG's own width and height and here. */
 .news-picture { display: block; width: 100%; max-width: 20rem; height: auto; aspect-ratio: 8 / 3; color: var(--news-accent); }
+.news-pic { position: relative; width: 100%; max-width: 20rem; aspect-ratio: 8 / 3; }
+.news-lead .news-pic { max-width: 30rem; }
+.news-pic .news-picture { max-width: none; }
+.news-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: Canvas; }
+.news-pic-credit { color: var(--muted); font-size: var(--fs-xs); }
+.news-image-disclosure { font-size: var(--fs-sm); margin-top: var(--sp-2); }
 .news-lead .news-picture { max-width: 30rem; }
 .news-sign { margin-right: var(--sp-3); vertical-align: text-bottom; color: var(--news-accent); }
 .news-source { max-width: 75ch; color: var(--muted); font-size: var(--fs-sm); }

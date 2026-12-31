@@ -865,11 +865,11 @@ type StageTrackerItem struct {
 	// ciChecking is a real check observed running on this snapshot's head
 	// with no failing checks, not a pending reviewer or meta check.
 	ciChecking bool
+	// ciJobSince is when the newest job still going on the head started.
+	ciJobSince *time.Time
 	// ciUnsettled is the listing's "CI has not settled" (pr.CIChecksRunning):
-	// at least one non-meta check on the head still runs, including when
-	// another already failed. Unexported: the adopt offering gate reads it,
-	// so a run that has not settled cannot be taken over mid-run
-	// (hivecommons/hive#24922).
+	// a non-meta check on the head still runs, also when another failed. The
+	// adopt gate reads it: no takeover mid-run (hivecommons/hive#24922).
 	ciUnsettled bool
 	// ciGreen is the listing's settled green on the current head: no check
 	// runs, none failed and the status is success. Unexported: the "nothing
@@ -935,10 +935,10 @@ type StageTrackerItem struct {
 	// as not planned, so the PR may be moot. Unexported: the adopt offering
 	// gate reads it and points at closing the PR instead.
 	linkedIssueNotPlanned bool
-	// reviewAnswered is true when a person's recorded decision stands on this
-	// head after the review verdict that asked it (the same ledger ownership
-	// reads). Unexported: stageTrackerReviewDecisionAnsweredHere reads it so
-	// an answered question is not asked again.
+	// reviewAnswered is true when a person's recorded decision, or the accepted
+	// approver's GitHub Approve (hivecommons/hive#28611), stands on this head
+	// after the review verdict that asked it. Unexported:
+	// stageTrackerReviewDecisionAnsweredHere reads it.
 	reviewAnswered bool
 	// ciReportingStalled is the your-turn decision's instruction for a PR
 	// whose required check GitHub still reports unfinished after its job

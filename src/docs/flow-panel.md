@@ -9,10 +9,11 @@ It works with nothing set and changes nothing by itself ([#28692](https://github
 - **Four numbers** in the order work goes, each with a line for the last 24 hours: **Producing** (issues opened in the last hour), **Open** (every open issue and change), **Working** (what the hive can move now) and **Merging** (changes merged in the last hour). Merging is coloured only when it is outside the target.
 - Under **Open**, whether the queue grew: "▲ up 12 in the last hour". Its line has two sides: what came in (solid) and what left (dashed), per hour. The space between is orange while the queue grows and blue while it shrinks.
 - **A track** under the four numbers, with dots on each step (see below).
-- **One sentence** that says how things are, such as "On target. Nothing needs you." or "Review is the limit: 21 changes are in review."
+- **One sentence** that says how things are, such as "On target. Nothing needs you." or "Review is the limit: 21 changes are in review, about 40 minutes each." When the limiting stage is measured, the sentence says how long a change usually takes there; when checks are the limit, it also says how long a job waits for a runner. When the base branch is red and the hive knows the likely cause, the sentence names it: "Probably #123."
+- Beside that sentence, and only for it, a button: **Start a fix**, shown while the base is red and no fix is under way ([#28743](https://github.com/hivecommons/hive/issues/28743)). It files or reuses the shared `[shared-ci]` tracking issue for the checks failing on the base, at most five checks a click, and kicks the agent that issue is routed to, the `ci-maintainer`. It never reverts or merges anything. It is the owner's: the endpoint refuses anybody else, and the button is hidden for one. A second click reuses the tracker the first filed; it files nothing twice. Which checks, since when and the fix under way are in Details.
 - **How we know**: point at the sentence, or open Details, for the numbers behind it, the time they cover, the record they are from and when they were read.
 - **One switch**: **Off** says how things are and suggests nothing. It also turns off the auto-balancer, which uses the same setting. **Advise** also suggests what to change.
-- **One button**, **Request upgrade**, only when it is worth asking for one upgrade of the hive itself: the sentence names no other problem, merged fixes are not deployed, and the last upgrade is longer ago than the minimum interval. It asks the hive's own upgrade endpoint, and only the owner can press it.
+- **Request upgrade**, a button under the sentence, only when it is worth asking for one upgrade of the hive itself: the sentence names no other problem, merged fixes are not deployed, and the last upgrade is longer ago than the minimum interval. It asks the hive's own upgrade endpoint, and only the owner can press it.
 - **Your turn**: what waits for you, with what the adjudicator recommends.
 - **Producing opens into a list** of where producers work now, per repository. Click it again to close it. It is read-only: no switch, box or button in it changes a weight.
 - **Details**, closed until you open it.
@@ -44,6 +45,10 @@ The sentence names one problem, the first in this list that holds.
 
 The base branch counts as failing when a change in the primary repository fails only on checks that fail on the base too.
 The hive does not know that on every forge. Where it does not, the sentence never shows.
+The likely cause is the change that merged the commit the failing run settled at, read from the forge's own record of the commit; where the forge reports nothing for a commit, or no merged change carried it, the cause is left out and the sentence stops at the problem ([#28743](https://github.com/hivecommons/hive/issues/28743)).
+The cause, the date and the fix are named as soon as the sweep has read them — the six hours the hive waits before it pauses new pull requests for a red main is a different clock, and it does not hold the sentence back.
+Which checks fail on the base, since when the hive has seen one red, the likely cause and the fix under way are in Details; each part is left out where the hive does not know it, and the **Start a fix** button hides while a fix is under way — an open `[shared-ci]` tracking issue, a change labelled `fixes-main`, or the red-main fact's fix change.
+While the sentence shows, Auto (step 3 of [#28692](https://github.com/hivecommons/hive/issues/28692)) holds its advice, as it does for every hold.
 
 The forge request budget is what the forge allows the hive to ask in the current window; on GitHub it is the API rate limit ([#28747](https://github.com/hivecommons/hive/issues/28747)).
 The sentence shows only when the budget is critical or nothing is left, and the advice holds until the window starts over — with no known end when the forge does not say when that is — so no cadence change is suggested until then.
@@ -123,17 +128,33 @@ Above usual is not bad by itself, so it has no colour.
 - It follows the card's choices, and is worked out once an hour.
 
 The dotted line in the small charts is the usual for each hour. Open has none, because its chart shows what came in and what left.
-How old the items in work are, the oldest and half of them, is in the hover of the Working number and in Details.
+The hovers of **Open** and **Working** and the card's Details show the oldest item in work and the median age since opening.
+Open counts every item, but both ages cover only the items in work.
+The hover says how many it leaves out, including items on hold, blocked, stuck or waiting for a person.
+A change linked to an issue counts from the issue's opening.
+
+Each stop's hover and **How we know** show two ages for the items there now.
+One counts from opening and the other from reaching the stop, leaving out time on hold.
+Only known dates count towards a median.
+An item already there when the hive first saw it can still be the oldest, with an “at least” time.
+
+For each age, the hive takes the median of the matching items at the first reading of each hour.
+It compares today's median with the average of those hourly medians at the same time of day, using the same 30-day window and minimum days as the figures.
+Empty hours, missing dates and older readings with counts alone give no age sample.
+The source gives the usual age in minutes, the hours and days that went into it, and when the hive worked it out.
+Until enough days have been recorded the card says “Not enough history yet”.
+
 Merging can be compared at once where the record of merges goes back far enough. The rest starts with the record below.
 
 ### The record behind it
 
 The hive writes one file per day in `flow-record/` in its data directory, and keeps it for 35 days.
 It says how many items stood at each stage each hour, when an item came and left, and how long it stood at a stage.
+The hourly readings include the ages in seconds of the items in work, grouped with their counts and without item identifiers.
 It also keeps when each issue was opened, which the 48 hours of `flow-history.json` forget.
 A line names the repository, its workflow, whether it is for an end user, and whether the hive or a contributor wrote it, when the hive can tell.
 It holds no names of people.
-What happened while the hive did not look is not in it.
+What happened while the hive did not look is not in it, and how long that was is noted.
 
 ## Details
 
@@ -150,6 +171,7 @@ While a scan of the repositories is not complete, no change is said, because ite
 Point at "up 12 in the last hour", or open Details, to see the two counts and where they are from.
 
 Details has what the numbers are made of, what is left of the forge's requests and when they go on again (when the forge says when), the stage that limits the flow, the full advice with how often each producer would run, the running build against its target, the targets, and *The adjudicator*: the adjudicator's track record ([#28825](https://github.com/hivecommons/hive/issues/28825)) — how often people accepted its recommendations, the shadow-mode line, what waits for a recommendation and how long, and tables by kind and by day. That half is read-only: the panel never turns shadow mode off and never selects items.
+While the base branch is red, Details also says which checks fail on it, since when the hive has seen one red, the likely cause and the fix under way ([#28743](https://github.com/hivecommons/hive/issues/28743)).
 
 One line counts what is not moving, by reason, such as:
 
@@ -279,7 +301,7 @@ The dots are a hint. The numbers and the sentences carry the facts, and pointing
 | How many dots | Items an hour through the step, in the last hour. One dot for each 5, from 1 to 8, none at 0: issues opened, items that left the first stage, changes merged |
 | How fast they go | The median time in the stage ahead: 3 seconds for a moment, 9 for a day. The first step goes by the first stage of Working, the middle one by its slowest, the last by its last |
 | Dots stand close at the end | More came to that stage than left it in the last hour |
-| A stopped square | An old item, at most three of them. Click Working to see where |
+| A stopped square | An old item, at most three of them. The hover has the number |
 | Dots stand still, evenly spaced | The time is not known, or your system asks for reduced motion |
 
 Nothing else on the card moves.
@@ -294,8 +316,9 @@ Each stage says how many items stand there now, how long an item usually stays, 
 - **Usual** is the median of the 30 days before the last 24 hours. It needs 7 days of record; until then the list says from when it is known.
 - **Time on hold, blocked or waiting for a person does not count**, and neither do the items that stand there for that.
 - **The slowest stage** is ringed and named above the list. It is the one with the longest median, among those holding at least 3 items, so a full stage that moves fast is not called slow. Without times yet, the line names the stage holding the most and says that how long they take is not known.
-- **An old item** is marked: it has stood more than 6 times the usual time there, and an hour or more. It is said beside a slow stage too, so it does not hide behind a busy one.
+- **An old item** is marked: it has stood more than 6 times the usual time there, and an hour or more. It is said beside a slow stage too, so it does not hide behind a busy one. What "Not moving" in Details counts already is not said again.
 - **CI and Review of the repository Buzzsaw measures** take Buzzsaw's times when only that repository is chosen, because it reads the runs themselves.
+- **The wait for a runner** is in the source of CI, for the repository Buzzsaw measures. A change has many jobs, some side by side, so the wait is never taken off the time in CI.
 - An item that stood there before the record began reads "oldest at least 3 hours".
 
 The list follows the card's choices.

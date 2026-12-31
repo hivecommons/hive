@@ -166,3 +166,58 @@ func (s *Store) Archive() ([]Summary, error) {
 	slices.SortFunc(out, func(a, b Summary) int { return strings.Compare(b.Date, a.Date) })
 	return out, nil
 }
+
+// imageDir is where an edition's pictures are copied: next to the editions,
+// outside the year folders the archive lists.
+func (s *Store) imageDir(date string) (string, error) {
+	t, err := time.Parse(DateLayout, date)
+	if err != nil {
+		return "", fmt.Errorf("%w: %q", ErrBadDate, date)
+	}
+	return filepath.Join(s.dir, "images", t.Format(DateLayout)), nil
+}
+
+// SaveImage keeps a copy. The same content under the same name is kept once.
+func (s *Store) SaveImage(date, file string, data []byte) error {
+	dir, err := s.imageDir(date)
+	if err != nil || !ImageFileName.MatchString(file) {
+		return fmt.Errorf("not a picture name: %q", file)
+	}
+	if err := os.MkdirAll(dir, storeDirMode); err != nil {
+		return err
+	}
+	return atomicfile.WriteFile(filepath.Join(dir, file), data, storeFileMode)
+}
+
+// Image reads a copy; ErrNotFound when there is none.
+func (s *Store) Image(date, file string) ([]byte, error) {
+	dir, err := s.imageDir(date)
+	if err != nil || !ImageFileName.MatchString(file) {
+		return nil, ErrNotFound
+	}
+	data, err := os.ReadFile(filepath.Join(dir, file))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, ErrNotFound
+	}
+	return data, err
+}
+
+// ImageBytes is the space every copy uses.
+func (s *Store) ImageBytes() (int64, error) {
+	var total int64
+	err := filepath.WalkDir(filepath.Join(s.dir, "images"), func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if d.Type().IsRegular() {
+			if info, err := d.Info(); err == nil {
+				total += info.Size()
+			}
+		}
+		return nil
+	})
+	return total, err
+}

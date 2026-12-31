@@ -263,9 +263,11 @@ const nav = { hidden: false };
 // News is switched off.
 global.window = { _hiveRole: 'read' };
 // hiveNewsStyle adds /hive-news.css through createElement/head; the stub
-// records the ask so the test can pin that the sheet is requested once.
+// records the ask so the test can pin that the sheet is requested once. The
+// picture copy registers a capturing error listener on document at load, so a
+// broken photo is removed and the drawn picture under it shows.
 const made = [];
-global.document = { getElementById: id => els[id] || null, querySelector: () => nav, querySelectorAll: () => [], createElement: () => ({ set rel(v) { this._r = v; }, set href(v) { this._h = v; } }), head: { appendChild: n => made.push(n) } };
+global.document = { getElementById: id => els[id] || null, querySelector: () => nav, querySelectorAll: () => [], createElement: () => ({ set rel(v) { this._r = v; }, set href(v) { this._h = v; } }), head: { appendChild: n => made.push(n) }, addEventListener() {} };
 global.formatDashboardDateTime = v => String(v);
 global.refreshSectionCardShell = () => {}; global.showToast = m => { throw new Error(m); };
 const summaries = {}; global.setSectionSummary = (id, t) => { summaries[id] = t; };
@@ -295,6 +297,12 @@ global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { e
   assert.ok(out.includes('How we know</strong> Measured &lt;i&gt;'), 'a comparison shows its source, escaped');
   assert.ok(out.includes('Show 2 more stories'));
   assert.ok(out.includes('No news from: quiet.'));
+  // A machine-made picture says so next to the picture and in its alt text.
+  const genOut = hiveNewsStoryHTML(story('sg', { photo: { file: 'a'.repeat(32) + '.png', alt: 'Sunset', generated: true, model: 'gpt-image-1' } }), { fix: 'Fixes' });
+  assert.ok(genOut.includes('Picture made by a machine (gpt-image-1)'), 'credit shown next to machine-made picture');
+  assert.ok(genOut.includes('alt="Picture made by a machine (gpt-image-1): Sunset"'), 'alt text notes machine and model');
+  const realOut = hiveNewsStoryHTML(story('sr', { photo: { file: 'b'.repeat(32) + '.png', alt: 'Real screenshot' } }), { fix: 'Fixes' });
+  assert.ok(!realOut.includes('Picture made by a machine'), 'real picture has no machine credit');
   // The archive's folds are pinned by their data-keep keys, not their labels:
   // hiveNewsDate renders the month name through formatDashboardDateTime, which
   // this test stubs as a pass-through (5ced1222), so the label text is not the
@@ -456,19 +464,19 @@ func TestHiveNewsSettingsRoute(t *testing.T) {
 			t.Errorf("%s without the owner role = %d, want 403", method, code)
 		}
 	}
-	for _, bad := range []string{`{`, `{"publishAt":"25:00"}`, `{"windowH":0}`, `{"windowH":169}`, `{"enabled":false,"windowH":500}`} {
+	for _, bad := range []string{`{`, `{"publishAt":"25:00"}`, `{"windowH":0}`, `{"windowH":169}`, `{"enabled":false,"windowH":500}`, `{"imageModelSpendLimitUsd":0}`, `{"imageModelSpendLimitUsd":-1}`} {
 		if code, _ := callNews(t, s, http.MethodPut, hiveNewsConfigPath, bad, true); code != http.StatusBadRequest {
 			t.Errorf("PUT %s = %d, want 400", bad, code)
 		}
 	}
-	if !s.deps.Config.NewsEnabled() {
-		t.Fatal("a rejected save changed the live config")
+	if !s.deps.Config.NewsEnabled() || s.deps.Config.NewsImageModelEnabled() {
+		t.Fatal("a rejected save changed the live config or image model was not off by default")
 	}
 
 	// A save is marked, so a reload parked behind a governor cycle keeps it.
 	seq := config.DashboardSaveSeq()
 	code, raw := callNews(t, s, http.MethodPut, hiveNewsConfigPath,
-		`{"enabled":false,"publishAt":"08:30","windowH":168,"showThemes":false}`, true)
+		`{"enabled":false,"publishAt":"08:30","windowH":168,"showThemes":false,"imageModelEnabled":true,"imageModel":"dall-e-3","imageModelSpendLimitUsd":0.25}`, true)
 	if code != http.StatusOK {
 		t.Fatalf("PUT = %d: %s", code, raw)
 	}
@@ -478,6 +486,9 @@ func TestHiveNewsSettingsRoute(t *testing.T) {
 	cfg := s.deps.Config
 	if set := hiveNewsSettings(s); set.Enabled || set.PublishAt != 8*time.Hour+30*time.Minute || set.Window != 7*24*time.Hour {
 		t.Errorf("settings after the save = %+v", set)
+	}
+	if !cfg.NewsImageModelEnabled() || cfg.NewsImageModel() != "dall-e-3" || cfg.NewsImageModelSpendLimitUSD() != 0.25 {
+		t.Errorf("image model settings = enabled:%v model:%q limit:%v", cfg.NewsImageModelEnabled(), cfg.NewsImageModel(), cfg.NewsImageModelSpendLimitUSD())
 	}
 	if got := cfg.NewsShownSections(); got != (config.NewsSections{Highlights: true, Projects: true}) {
 		t.Errorf("sections = %+v", got)
@@ -732,6 +743,40 @@ const frame = async () => { frames.splice(0).forEach(fn => fn()); await settle()
   fail = false; await hiveNewsFeedMore(); assert.equal(drawn().length, 6);
 })().catch(err => { console.error(err); process.exit(1); });
 `)
+}
+
+// A copy of a real picture is served only when the edition lists it, with
+// a type from its content, and nothing else under the folder is reachable.
+func TestHiveNewsServesOnlyListedPictures(t *testing.T) {
+	s := hiveNewsFixture(t, time.Now())
+	store := hivenews.NewStore(hiveNewsDir)
+	png := append([]byte("\x89PNG\r\n\x1a\n"), 1, 2, 3)
+	listed, unlisted := strings.Repeat("a", 32)+".png", strings.Repeat("b", 32)+".png"
+	for _, f := range []string{listed, unlisted} {
+		if err := store.SaveImage("2026-12-30", f, png); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := hivenews.Edition{Version: hivenews.SchemaVersion, Date: "2026-12-30", Stories: []hivenews.Story{{ID: "a", Photo: &hivenews.Photo{File: listed, Alt: "x"}}}}
+	if err := store.Publish(e); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	registerHiveNewsRoutes(&Server{mux: mux, deps: s.deps, logger: s.logger})
+	get := func(path string) *httptest.ResponseRecorder {
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil))
+		return rr
+	}
+	base := "/api/news/2026/12/30/image/"
+	if rr := get(base + listed); rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != "image/png" || rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("listed: %d %v", rr.Code, rr.Header())
+	}
+	for _, p := range []string{base + unlisted, base + "..%2f30.json", base + "x.png", "/api/news/2026/12/29/image/" + listed} {
+		if rr := get(p); rr.Code != http.StatusNotFound {
+			t.Errorf("%s answered %d", p, rr.Code)
+		}
+	}
 }
 
 // The narrowing lists stay out of sight until there is something to narrow:

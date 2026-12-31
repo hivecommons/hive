@@ -109,6 +109,9 @@ type Story struct {
 	Private bool     `json:"private,omitempty"`
 	Counts  Counts   `json:"counts"`
 	Items   []Item   `json:"items"`
+	// Photo is a real picture from the work, copied with the edition. When
+	// it is nil, or cannot be shown, the drawn picture stands.
+	Photo *Photo `json:"photo,omitempty"`
 	// Comparison is the measurement behind a story that says something got
 	// better or worse. The plain builder makes no comparison and leaves it nil.
 	Comparison *Comparison `json:"comparison,omitempty"`

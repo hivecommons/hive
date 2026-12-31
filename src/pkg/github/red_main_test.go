@@ -29,7 +29,7 @@ func redMainTestServer(t *testing.T, state *string) *httptest.Server {
 		_, _ = w.Write([]byte("[]"))
 	})
 	mux.HandleFunc("/repos/acme/widget/commits/main/check-runs", func(w http.ResponseWriter, r *http.Request) {
-		unitRun := map[string]any{"id": 11, "name": "unit", "status": "completed", "conclusion": "success", "html_url": "https://github.test/acme/widget/runs/11", "started_at": "2026-10-22T07:50:00Z", "completed_at": "2026-10-22T08:00:00Z"}
+		unitRun := map[string]any{"id": 11, "name": "unit", "status": "completed", "conclusion": "success", "html_url": "https://github.test/acme/widget/runs/11", "head_sha": "abc1234", "started_at": "2026-10-22T07:50:00Z", "completed_at": "2026-10-22T08:00:00Z"}
 		switch *state {
 		case "red":
 			unitRun["conclusion"] = "failure"
@@ -51,6 +51,11 @@ func redMainTestServer(t *testing.T, state *string) *httptest.Server {
 		_ = json.NewEncoder(w).Encode([]map[string]any{
 			{"path": "pkg/foo/foo_test.go", "annotation_level": "failure", "message": "TestFoo failed"},
 			{"path": ".github", "annotation_level": "failure", "message": "Process completed with exit code 1."},
+		})
+	})
+	mux.HandleFunc("/repos/acme/widget/commits/abc1234/pulls", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{"number": 123, "state": "closed", "merged_at": "2026-10-22T07:40:00Z", "merge_commit_sha": "abc1234", "html_url": "https://github.test/acme/widget/pull/123"},
 		})
 	})
 	mux.HandleFunc("/repos/acme/widget/issues", func(w http.ResponseWriter, r *http.Request) {
@@ -89,6 +94,12 @@ func TestSweepRedMainDetectsAndClears(t *testing.T) {
 	if f := c.RedMainFact("widget", completed.Add(6*time.Hour-time.Second)); f != nil {
 		t.Fatalf("tripped before the threshold: %+v", f)
 	}
+	// The Flow panel's reading has no threshold: the cause the first sweep
+	// resolved is named at once, not six hours later
+	// (hivecommons/hive#28743).
+	if cause := c.RedMainCause("widget"); cause == nil || cause.Check != "unit" || cause.Suspect != 123 || !cause.Since.Equal(completed) {
+		t.Fatalf("RedMainCause = %+v, want the fact the first sweep already resolved", cause)
+	}
 	f := c.RedMainFact("widget", completed.Add(6*time.Hour+time.Second))
 	if f == nil {
 		t.Fatal("not tripped after the threshold")
@@ -98,6 +109,11 @@ func TestSweepRedMainDetectsAndClears(t *testing.T) {
 	}
 	if len(f.Paths) != 1 || f.Paths[0] != "pkg/foo/foo_test.go" {
 		t.Fatalf("annotated paths = %v", f.Paths)
+	}
+	// The pull request that merged the commit the red settled at is the
+	// likely cause the Flow panel names (hivecommons/hive#28743).
+	if f.Suspect != 123 || f.SuspectURL != "https://github.test/acme/widget/pull/123" {
+		t.Fatalf("suspect = #%d %q, want #123 from the commit's own pull request", f.Suspect, f.SuspectURL)
 	}
 
 	// Per-repo threshold override.
@@ -113,6 +129,9 @@ func TestSweepRedMainDetectsAndClears(t *testing.T) {
 	}
 	if f := c.RedMainFact("widget", completed.Add(8*time.Hour)); f != nil {
 		t.Fatalf("green main still tripped: %+v", f)
+	}
+	if f := c.RedMainCause("widget"); f != nil {
+		t.Fatalf("green main still carries a cause: %+v", f)
 	}
 }
 
@@ -449,5 +468,125 @@ func TestReviewQueueFixesMainFirst(t *testing.T) {
 	a := &ActionableResult{PRs: PRResult{Items: prs}, RedMain: map[string]*redmain.Fact{"acme/widget": fact}}
 	if q := ReviewQueueFromActionable(a, ReviewQueueOptions{Org: "acme", Now: now}); q[0].Number != 11 {
 		t.Fatalf("snapshot queue = %+v, want #11 first", q)
+	}
+}
+
+// The likely cause of a red base branch is the pull request that merged the
+// commit the failing run settled at (hivecommons/hive#28743): an exact
+// merge-commit match wins, otherwise the newest merged pull request that
+// carries the commit; an open, unmerged or absent one is no cause, an empty
+// SHA is no question, and the answer is cached per repository and commit.
+func TestBaseRedSuspect(t *testing.T) {
+	var pulls []map[string]any
+	var asks int
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/acme/widget/commits/sha1/pulls", func(w http.ResponseWriter, r *http.Request) {
+		asks++
+		_ = json.NewEncoder(w).Encode(pulls)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected %s %s", r.Method, r.URL.String())
+		w.WriteHeader(http.StatusNotFound)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	ctx := context.Background()
+
+	if s := c.baseRedSuspect(ctx, "acme/widget", "acme", "widget", "  "); s != nil {
+		t.Fatal("an empty SHA has no suspect")
+	}
+	for name, c2 := range map[string]struct {
+		pulls []map[string]any
+		want  int
+	}{
+		"exact match wins": {[]map[string]any{
+			{"number": 130, "state": "closed", "merged_at": "2026-12-01T10:00:00Z", "merge_commit_sha": "other"},
+			{"number": 120, "state": "closed", "merged_at": "2026-12-01T09:00:00Z", "merge_commit_sha": "sha1"},
+		}, 120},
+		"newest merged otherwise": {[]map[string]any{
+			{"number": 118, "state": "closed", "merged_at": "2026-12-01T09:00:00Z", "merge_commit_sha": "m118"},
+			{"number": 131, "state": "closed", "merged_at": "2026-12-01T11:00:00Z", "merge_commit_sha": "m131"},
+		}, 131},
+		"open does not count": {[]map[string]any{
+			{"number": 140, "state": "open", "merge_commit_sha": "sha1"},
+		}, 0},
+		"closed unmerged does not count": {[]map[string]any{
+			{"number": 141, "state": "closed", "merge_commit_sha": "sha1"},
+		}, 0},
+	} {
+		pulls = c2.pulls
+		c.redMainMu.Lock()
+		c.redMain.suspects = nil
+		c.redMainMu.Unlock()
+		s := c.baseRedSuspect(ctx, "acme/widget", "acme", "widget", "sha1")
+		if c2.want == 0 {
+			if s != nil {
+				t.Errorf("%s: suspect = %+v, want none", name, s)
+			}
+			continue
+		}
+		if s == nil || s.number != c2.want {
+			t.Errorf("%s: suspect = %+v, want #%d", name, s, c2.want)
+		}
+	}
+	// The answer is cached: a second ask of the same commit costs no call,
+	// and a commit nothing merged stays no-suspect the same way.
+	pulls = []map[string]any{{"number": 150, "state": "closed", "merged_at": "2026-12-01T09:00:00Z", "merge_commit_sha": "sha1", "html_url": "https://github.test/acme/widget/pull/150"}}
+	c.redMainMu.Lock()
+	c.redMain.suspects = nil
+	c.redMainMu.Unlock()
+	before := asks
+	first := c.baseRedSuspect(ctx, "acme/widget", "acme", "widget", "sha1")
+	if first == nil || first.number != 150 || first.url != "https://github.test/acme/widget/pull/150" {
+		t.Fatalf("cached suspect = %+v, want #150 with its page", first)
+	}
+	if again := c.baseRedSuspect(ctx, "acme/widget", "acme", "widget", "sha1"); again != first || asks != before+1 {
+		t.Fatalf("second ask made a call (asks %d -> %d) or answered differently: %+v", before, asks, again)
+	}
+}
+
+// A failed suspect lookup is not cached (hivecommons/hive#28743): one
+// transient 5xx or rate limit answers no suspect for that sweep only, so
+// the next sweep asks again and the cause is named as soon as it is read.
+func TestBaseRedSuspectRetriesFailedLookup(t *testing.T) {
+	var asks int
+	failing := true
+	mux := http.NewServeMux()
+	mux.HandleFunc("/repos/acme/widget/commits/sha1/pulls", func(w http.ResponseWriter, r *http.Request) {
+		asks++
+		if failing {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{"number": 150, "state": "closed", "merged_at": "2026-12-01T09:00:00Z", "merge_commit_sha": "sha1", "html_url": "https://github.test/acme/widget/pull/150"},
+		})
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected %s %s", r.Method, r.URL.String())
+		w.WriteHeader(http.StatusNotFound)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	ctx := context.Background()
+
+	if s := c.baseRedSuspect(ctx, "acme/widget", "acme", "widget", "sha1"); s != nil {
+		t.Fatal("a failed lookup answers no suspect")
+	}
+	if asks != 1 {
+		t.Fatalf("asks = %d, want 1", asks)
+	}
+	failing = false
+	s := c.baseRedSuspect(ctx, "acme/widget", "acme", "widget", "sha1")
+	if s == nil || s.number != 150 || s.url != "https://github.test/acme/widget/pull/150" {
+		t.Fatalf("suspect = %+v, want #150 with its page once the lookup succeeds", s)
+	}
+	if asks != 2 {
+		t.Fatalf("asks = %d, want 2: a failed lookup must not be cached", asks)
+	}
+	if again := c.baseRedSuspect(ctx, "acme/widget", "acme", "widget", "sha1"); again != s || asks != 2 {
+		t.Fatalf("successful answer not cached (asks %d): %+v", asks, again)
 	}
 }

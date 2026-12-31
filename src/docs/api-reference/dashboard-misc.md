@@ -18,7 +18,12 @@ the merge-gate row reads Tide's description and names a missing `lgtm` /
 that have been queued or in progress longer than `HIVE_TRACKER_CHECK_STUCK_AFTER`
 (default `2h`) and `stuck_since?` is when the oldest of them started: such a
 check is not running in any useful sense, and when every pending check is stuck
-the caption reads `CI stuck · …` and `active` is false.
+the caption reads `CI stuck · …` and `active` is false. A check of a confirmed
+CI reporting stall (its Actions job finished while the check still reads
+unfinished) joins `checks_stuck` at once, with no duration and without setting
+`stuck_since` ([#29015](https://github.com/hivecommons/hive/issues/29015)): it is stuck however
+long it has read pending, and the detail names the check and says who re-runs
+its job.
 `checks_skipped?` names the counted checks that finished as `skipped` or
 `neutral` (a job left out by its own `if:` condition, such as a Pages deploy
 that runs only on push): the merge gate does not block on them, so they count in
@@ -139,7 +144,18 @@ review are settled.
 The response also carries `flow.control`, the Flow panel's block
 ([#28692](https://github.com/hivecommons/hive/issues/28692)): `enabled`
 (false when the owner switched the advice off; `advice` is then absent),
-`say` (the one sentence, with the record it is from), `targets` and
+`say` (the sentence, with the record it is from; about a red base it is
+two, naming the probable cause after the problem), `base_red` (what the
+panel knows about the primary repository's red base branch beyond the
+sentence, [#28743](https://github.com/hivecommons/hive/issues/28743):
+`repo`, `checks` (the checks failing on the base), `since` (RFC3339, when
+the oldest was first seen red), `suspect` and `suspect_url` (the likely
+cause, `#123`, named as soon as the sweep has read it and left out where
+the forge reports none), and `fix` (the fix under way: `issue` and
+`issue_url` for an open `[shared-ci]` tracker, `pr` and `pr_url` for the
+fix change; absent when none is, which is when the panel's **Start a fix**
+button may show); the whole field is absent when the base is green),
+`targets` and
 `targets_in_force` (the owner's `governor.flow_balance` targets as set, and
 with the defaults filled in), `by_producers`, `by_people` and `by_unknown`
 (issues opened in the last hour, by who opened them), `stages` (the counts
@@ -234,11 +250,13 @@ and the last upgrade is longer ago than the minimum interval). See
 | `GET` | `/api/news/search` | Dashboard auth/session | Search every stored Hive News edition. Query `q` is the words to find; optional `project` (a repository, `owner/name`) and `theme` (a theme key such as `fix`) narrow the results to stories of exactly that project and theme. Without a searchable word in `q` the results are empty, but `choices` is still filled: the projects and themes that occur in the stored editions, each as `value` (what to pass back) and `title`. Results are stories matching every query term across headline, summary, why-it-matters, item title, repository or number (`42` and `#42` both match item 42), newest edition first, at most 50 results; each result carries its edition date and story id so it opens the story in its edition. An edition that cannot be read is skipped, not searched. `404` while `dashboard.news.enabled` is off. | `pkg/dashboard/hive_news.go` |
 | `GET` | `/api/news/{year}/{month}/{day}` | Dashboard auth/session | One day's edition. A stored edition never changes. Write the month and day with two digits (`/api/news/2026/01/05`): `/api/news/2026/1/5` answers `400`, as does a date that does not exist. `404` for a day without an edition or while `dashboard.news.enabled` is off. | `pkg/dashboard/hive_news.go` |
 | `GET` | `/api/news/on-demand` | Dashboard auth/session | A Hive News edition for a window the reader picks: `hours=1..168`, or `from` and `to` as `YYYY-MM-DD` days in the hive's time zone. Marked `on_demand` and never stored. `record_short` is true when the window starts before the oldest merge on record (`record_since`). `404` while `dashboard.news.enabled` is off. | `pkg/dashboard/hive_news.go` |
+| `GET` | `/api/news/{year}/{month}/{day}/image/{file}` | Dashboard auth/session | The hive's own copy of a picture from the work behind a story (hivecommons/hive#28915) or of an illustration made by an image model for a public story (hivecommons/hive#28916), served only when that day's edition lists it, with a type taken from its content. `404` otherwise. | `pkg/dashboard/hive_news.go` |
 | `GET` | `/api/stage-tracker` | Dashboard auth/session | Stage Tracker See [details](#get-apistage-tracker). | `pkg/dashboard/api.go` |
 | `GET` | `/api/flow-worker-health` | Dashboard auth/session | One health line for workers and CI runners for the Flow panel's Details ([#28746](https://github.com/hivecommons/hive/issues/28746)): `line` ("Workers: 6 of 8 reviewers, 2 evicted for disk, 3 producers. CI queue: 12 waiting, oldest 14 min."), the `workers` roster counts, the `fleet_report` while a live autoscaler report covers the hive, the summed `ci_queue` from the published CI pressure signals (left out where the forge reports none), `waiting_without_workers`, and `limit` — the one sentence naming a stage whose work waits with no worker ("Review is the limit: 21 changes wait and no reviewer is running."), never a second one | `pkg/dashboard/api.go` |
 | `GET` | `/api/producers/repo-weights` | Dashboard auth/session | How producers are spread over the repositories ([#28991](https://github.com/hivecommons/hive/issues/28991)): `state` (`off`, `learning` or `on`), `message`, `as_of`, `opened_window_minutes`, `issues_opened`, `settings` in force, and `repos[]`, highest share first, each with `state` (`measured`, `not_measured`, `paused`), `weight`, `share`, `held_back`, a one-line `reason`, `issues_opened` and `issues_opened_share` (what was really opened), `open_issues`, `workable_issues` (the ones agents can work on), and `inputs[]` with the source of every figure. `weight` and `share` are left out while learning. Makes no forge call | `pkg/dashboard/api.go` |
-| `GET` | `/api/stage-tracker/flow` | Dashboard auth/session | The Flow card's numbers for `repo`, `workflow`, `for` (`end-user` or `internal`) and `author` (`hive` or `contributor`), each optional and combined ([#28911](https://github.com/hivecommons/hive/issues/28911)). Without a query it uses the caller's saved choice. `options` has the workflows in use and whether any open item is for an end user, `gone` a saved choice the hive has no longer, `view` the numbers, absent when nothing is chosen, and `stages` the stages of Working with or without a choice: the count, median time, usual time and oldest item of each, what came and left in the last hour, which is slowest, one sentence and its source. `usual` is the 30-day average of the four figures at this time of day, `value` null until it is known, with the last 24 hours of it in `series`. A `null` number is not known. 404 for a repository the hive does not watch, 400 for another unknown value | `pkg/dashboard/api_work_flow.go` |
+| `GET` | `/api/stage-tracker/flow` | Dashboard auth/session | The Flow card's numbers for `repo`, `workflow`, `for` (`end-user` or `internal`) and `author` (`hive` or `contributor`), each optional and combined ([#28911](https://github.com/hivecommons/hive/issues/28911)). See [details](#get-apistage-trackerflow). | `pkg/dashboard/api_work_flow.go` |
 | `PUT` | `/api/stage-tracker/flow` | Dashboard auth/session | Save the caller's own choice (`repo`, `workflow`, `for`, `author`; empty is all) and answer as the `GET` does. The account comes from the request, never the body | `pkg/dashboard/api_work_flow.go` |
+| `POST` | `/api/stage-tracker/flow/base-red/start-fix` | Owner only | The Flow card's **Start a fix** button for a red base branch ([#28743](https://github.com/hivecommons/hive/issues/28743)). See [details](#post-apistage-trackerflowbase-redstart-fix). | `pkg/dashboard/api_work_flow.go` |
 | `GET` | `/api/merged-prs` | Dashboard auth/session | The merged ledger over a window, filtered See [details](#get-apimerged-prs). | `pkg/dashboard/merged_prs_api.go` |
 | `GET` | `/api/matrix/lines` | Dashboard auth/session | Matrix Lines (deprecated name, see [Published-checkpoint regions](#published-checkpoint-regions)): serve bounded backlog of pushed lines behind dashboard.matrix with repo allowlist filtering. `max` counts only lines the repo allowlist admits, so a page is never emptied by filtered-out lines. A client paging with `max` should use the last returned line's `seq` as its next `since`, not the top-level `seq`, which is the source's latest sequence number and would skip lines still past the page. `more` is true only while another line the caller may see remains past the page; stop paging when it is false. | `pkg/dashboard/api.go` |
 | `POST` | `/api/prs/{owner}/{repo}/{number}/queue-automerge` | Merger/owner role | Queue PRAuto Merge | `pkg/dashboard/api.go` |
@@ -437,6 +455,23 @@ Both are absent when the comparison is off; a row has none until its head's file
 See [hive-merge.md](../hive-merge.md#merge-trains-seen-early-every-open-head-compared).
 A train member's `head_overlap` also carries `handout` ([#26263](https://github.com/hivecommons/hive/issues/26263)): `front`, `base_only`, `outside_waiting`, `waiting` (`merge_train_waits_for_front` or `merge_train_after_outside`; absent when the row is handed out as usual), `no_rebase`, `starved` and `note` ("merge train · worked after 3 pull requests outside trains").
 
+
+### GET /api/stage-tracker/flow
+
+Without a query it uses the caller's saved choice.
+`options` has the workflows in use and whether any open item is for an end user, `gone` a saved choice the hive has no longer, `view` the numbers, absent when nothing is chosen, and `stages` the stages of Working with or without a choice: the count, median time, usual time and oldest item of each, what came and left in the last hour (null when not recorded), the wait for a runner, which is slowest, one sentence and its source, and in `age` how old the items in work are.
+`excluded` counts open items outside Working.
+The list and each stop give the oldest and median opening times in `age`; the stop also gives `half_since` for the median start among `standing_count` known starts.
+Their `age.usual` and `usual_standing` give the average of hourly medians in minutes, with hours, days and source, or a null value until known.
+`usual` is the 30-day average of the four figures at this time of day, `value` null until it is known, with the last 24 hours of it in `series`.
+A `null` number is not known.
+404 for a repository the hive does not watch, 400 for another unknown value
+
+### POST /api/stage-tracker/flow/base-red/start-fix
+
+The Flow card's **Start a fix** button for a red base branch ([#28743](https://github.com/hivecommons/hive/issues/28743)): for each check the sentence names as failing on the primary repository's base, at most five checks a click, file or reuse the shared `[shared-ci]` tracking issue (no minimum of pull requests and no settling — the base's own red is the evidence; every gate the sweep keeps still holds, so an open tracker is reused, never duplicated, and a recently closed one is not re-filed), then kick the agent the issue is routed to (`ci-maintainer`; the message is built from the governor's own snapshot, never typed by the caller).
+Never reverts or merges anything.
+Answers `{ok, repo, issues: [{check, issue, issue_url, action (filed / updated / reused / not-filed), note}], agent, kicked, note, line}`; 403 for a caller who is not the owner, 409 when the base branch is not failing its checks or `shared_ci_issues.enabled` is `false`, 503 without a forge connection, 502 when no issue could be filed
 
 ### GET /api/merged-prs
 

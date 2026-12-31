@@ -1027,6 +1027,14 @@ authenticated status payload carries, one
 `/api/health/deep` serves only the aggregate count), and the lookback
 window is `HIVE_REQUIRED_CHECK_DRIFT_LOOKBACK`.
 
+The hive re-runs a head's failed jobs once when its agents triaged every
+failing check as infrastructure (`hive-ci-transient`). This also covers a head
+where only optional checks failed, as long as the merge gate holds on failed
+runs (`auto_merge.ci_awareness.block_on_failed_runs`, on by default). An
+optional failure without the marker is not re-run by this path and keeps holding
+the merge; it never sends a fixer
+([#29147](https://github.com/hivecommons/hive/issues/29147)).
+
 A trusted bot's PR that is red only because of an infrastructure problem gets
 the same one re-run a hive PR gets. When every failing check run on its head
 carries an agent's `hive-ci-transient` triage marker, the eval cycle re-runs
@@ -2156,28 +2164,47 @@ default to five minutes; verified check/workflow events request a refresh bounde
 to once per minute. Duplicate deliveries cannot shorten grace; cold restart
 requires fresh consistency observations again.
 
-**Automatic recovery is not implemented or enabled.** A confirmed stall exposes
-owner action: inspect the exact workflow's current attempt and logs before one
-affected-workflow rerun. When the contributor lane refuses the merge relay on
-a confirmed stall, the merge classifier attaches the stalled observation the CI
-evaluation recorded for that exact head to the verdict (`ci_reporting_stall`),
-and the dashboard puts the ask in the your-turn inbox (`ci_reporting_stalled`),
-on the Overview card's Other reason row and in the Activity monitor's Waiting
-on you list, naming the check, run and attempt and the `gh run rerun` command
-for the job. It reads only that observation, never reason text. A
-hive-authored, trusted-bot or trusted-author PR whose verdict is eligible
-gets the same ask while its CI reads pending. That is display only:
-the stage, the gates and the verdict's bucket, state and reason are unchanged,
-and the hive still re-runs nothing. Do not rerun all CI or rebase to hide reporting failure.
-The existing filesystem mutation ledger only serializes users sharing that
-filesystem; shared-CI post-effect comment markers are not atomic cross-hive
-claims. Future recovery must prove a pre-mutation episode claim and enforced
-designated executor (other hives observe only), with durable ambiguous intent
-blocking blind retries. Actions rerun RPCs accept no fencing/idempotency token:
-designated routing or a forge CAS alone is not failover fencing or exactly-once
-execution, and ambiguous intent must not be automatically stolen after a TTL.
-App permission changes, live configuration and experimental integration
-activation are not prerequisites for detection and are not made by this change.
+**The hive re-runs the stalled job once** on its own (App-authored) pull
+requests ([#29015](https://github.com/hivecommons/hive/issues/29015)). On a
+confirmed stall on the current head it asks GitHub to re-run that one job,
+under the `ci_rerun` write-back gate, holds, CI pressure and runner-queue
+limits, and only while the run has had at most `auto_merge.ci_rerun.max_per_head`
+attempts (default two). This is one of the `ci_rerun` re-runs:
+`auto_merge.ci_rerun.enabled: false` switches it off with the others, and the
+verdict keeps the ask a person recorded. The direct re-run is no looser than
+the workflow it falls back to: only a finished `pull_request` run that concluded
+`success` or `failure`, and only the job of that run and attempt GitHub still
+shows unfinished with a conclusion, is re-run, so a run a person cancelled and a
+push run are never re-run. Where GitHub
+refuses the App, the request goes to the repository's `ci-rerun-request.yml`
+with a `job_id`; an older copy of that workflow answers "nothing to do" for a
+green run, and a person is then asked. While the re-run is pending the row says
+which check is stuck and that the hive re-runs its job, and nobody is asked. The
+check is never counted as passed: it stays pending until the new attempt
+reports. The row never claims a re-run that was not asked for: while CI
+pressure parks the repo, while the runner queue is saturated, or when the run
+has moved under the recorded observation, the hive asks nothing that pass and
+the person's ask stands until a later pass.
+
+**A person is asked only when that fails**: the re-run is refused or cannot be
+made, the request is not answered within ten minutes, or the job stalls again.
+Other authors' pull requests are asked about as before. When the contributor
+lane refuses the merge relay on a confirmed stall, the merge classifier
+attaches the stalled observation the CI evaluation recorded for that exact head
+to the verdict (`ci_reporting_stall`); so does any pull request whose CI reads
+pending, unless it conflicts with its base. The dashboard puts the ask in the
+your-turn inbox (`ci_reporting_stalled`), on the Overview card's Other reason
+row and in the Activity monitor's Waiting on you list, naming the check, run and
+attempt and the `gh run rerun` command for the job. It reads only that
+observation, never reason text. Do not rerun all CI or rebase to hide reporting
+failure.
+
+The hive remembers its one re-run per head and check in memory. GitHub's rerun
+calls take no fencing or idempotency token, so this is not exactly-once across
+restarts or failover: the run's attempt count is the bound that survives them.
+Only the hive whose App opened the pull request asks. App permission changes are
+not prerequisites for detection.
+
 ### Merge train: ready PRs lead
 
 Every lane groups its candidates on one base whose changed files overlap
@@ -4332,6 +4359,12 @@ hive refuses the merge with `closing-contradiction-commit:#N` until the commit
 message is reworded or the body no longer says the issue stays open
 ([#26452](https://github.com/hivecommons/hive/issues/26452)).
 
+A PR body that names a close only conditionally ("to choose option A, close
+#N", "Option A: close #N", "if …, this would close #N") is refused the same way, with
+`closing-contradiction:#N`: GitHub closes on those words even though the PR
+does not mean to, and hive itself does not read them as a claim
+([#29126](https://github.com/hivecommons/hive/issues/29126)).
+
 ### Issues close only after the merge
 
 The hive never closes an issue for a pull request that has not merged. The
@@ -4357,6 +4390,19 @@ reference or wording such as "#N stays open". Such a PR labels the issue
 `hive/verified-open` or `hive/partially-addressed` is closed only by a PR
 whose own text closes it, never by a branch name, claim or comment link
 alone.
+
+An issue whose own body still has unticked task-list boxes is never closed on
+merge either (neither by close-on-merge nor by the issue-stage lane's
+merged-PR close), whatever the merged PR's text claimed: the boxes are the
+same work-remains signal the task-list sweep trusts, so the strong-claim
+close is withheld (verdict `unticked_task_boxes`) and the issue gets one
+`<!-- hive:close-on-merge-unticked -->` note naming the merged PR
+([#29126](https://github.com/hivecommons/hive/issues/29126)). The note asks
+the write-back gate first, with the close's own kind (`issue_close`): a
+repository whose policy refuses it gets neither the note nor the close
+(verdict `writeback_gated`, re-checked after the same window). The claim is
+re-checked after the recheck window, so ticking the last box lets a later
+sweep close the issue; a person can always close it by hand.
 
 A dependency bot's branch (a `renovate/` head ref, or a Renovate, Dependabot
 or mergeraptor author) is never a branch-name claim: its trailing number is

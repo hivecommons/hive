@@ -57,10 +57,6 @@ const (
 	// such an issue's body is ever edited.
 	SharedCIIssueMarker = "<!-- hive-shared-ci-tracker -->"
 
-	// sharedCIIssueLane is the lane the tracking issue is routed to: CI is
-	// the ci-maintainer's work.
-	sharedCIIssueLane = "ci-maintainer"
-
 	// DefaultSharedCIIssueMaxWrites caps the issue creates and body edits
 	// one pass makes.
 	DefaultSharedCIIssueMaxWrites = 5
@@ -89,9 +85,6 @@ const (
 	// 100 per page); the red-main sweep's tracking lookup shares it.
 	sharedCIIssueMaxIssuePages = 3
 )
-
-// sharedCIIssueLabels are applied to a new tracking issue.
-var sharedCIIssueLabels = []string{config.AgentLaneLabel(sharedCIIssueLane), "kind/bug"}
 
 // SharedCIIssueTitle is the incident title for check in fullRepo, the
 // form SharedCITrackingCheck parses.
@@ -612,7 +605,7 @@ func (c *Client) SweepSharedCIIssues(ctx context.Context, actionable *Actionable
 			continue
 		}
 		writes++
-		created, err := c.CreateIssue(ctx, CreateIssueRequest{Repo: owner + "/" + name, Title: title, Body: body, Labels: sharedCIIssueLabels, Origin: config.OriginSourceGovernor}) // writeback:gated — WritebackAllowed consulted above
+		created, err := c.CreateIssue(ctx, CreateIssueRequest{Repo: owner + "/" + name, Title: title, Body: body, Labels: sharedCIIssueLabels, Origin: config.OriginSourceGovernor}) // writeback:gated, WritebackAllowed consulted above
 		if err != nil {
 			c.logger.Warn("shared-ci issues: filing the tracking issue failed", "repo", cl.Repo, "check", cl.Check, "error", err)
 			res.Skipped++

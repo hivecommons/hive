@@ -3,8 +3,11 @@ package dashboard
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/github"
 )
 
 // A required check that has been queued or in progress far longer than a
@@ -72,6 +75,35 @@ func stageTrackerMarkStuckChecks(out *StageTrackerActivity, pendingSince map[str
 	}
 	// Every check the head waits on is stuck: no motion to show.
 	out.Caption = "CI stuck · " + strings.Join(names, ", ") + " in progress " + span
+	out.Active = false
+}
+
+// stageTrackerMarkStalledCheck names the check of a confirmed reporting stall
+// as stuck at once, without waiting for the stuck threshold, and says what
+// happens next (hivecommons/hive#29015). The check stays pending: it is never
+// counted as passed.
+func stageTrackerMarkStalledCheck(out *StageTrackerActivity, verdict *github.MergeVerdict) {
+	if out == nil || verdict == nil || verdict.CIReportingStall == nil {
+		return
+	}
+	stall := verdict.CIReportingStall
+	if stall.State != "stalled" || !strings.EqualFold(stall.HeadSHA, out.Head) || !slices.Contains(out.ChecksPending, stall.Check) {
+		return
+	}
+	next := "A person has to re-run that job."
+	if stall.Recovery == github.CIReportingRecoveryHiveRerun {
+		out.stallRerun = true
+		next = "The hive re-runs that job."
+	}
+	name := stageTrackerCheckName(stall.Check)
+	out.Detail = strings.TrimSpace(out.Detail + fmt.Sprintf(" Stuck: GitHub still shows %s unfinished though its job finished. %s", name, next))
+	if !slices.Contains(out.ChecksStuck, stall.Check) {
+		out.ChecksStuck = append(out.ChecksStuck, stall.Check)
+	}
+	if !stageTrackerAllChecksStuck(out) {
+		return
+	}
+	out.Caption = "CI stuck · " + name + " finished but still shows unfinished"
 	out.Active = false
 }
 

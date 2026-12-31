@@ -9,7 +9,7 @@ engine, and what stops a change to one from moving another.
 | | Where | Who it affects |
 |---|---|---|
 | A workflow | One model document: an example under `src/examples/workflows/`, a curated model under `src/pkg/hub/marketplace/curated/`, or a model saved on a hive | The repositories bound to it |
-| hive-default | `src/pkg/workflowmodel/hivedefault/`, generated from the engine's own stage table | Every repository with no binding |
+| hive-default | `src/pkg/workflowmodel/hivedefault/hive-default/1.json`, which a test keeps identical to the engine's own stage table | Every repository with no binding |
 | The engine | `src/pkg/stageengine`, `src/pkg/stagelabels`, the rest of `src/pkg/workflowmodel`, and the code that binds and dispatches | Every workflow |
 
 A workflow can change its columns, state names, derivation rules, stage label spellings, extra
@@ -21,7 +21,9 @@ review perspectives, worker lanes, cadences and role policies are still settings
 
 On Settings → Workflows → Library, **Duplicate** on hive-default saves a copy under your name. Bind
 a repository to it on Settings → Repos. `src/examples/workflows/bluefin-default/1.json` is such a
-copy, in the form `POST /api/workflows` takes.
+copy from before hive-default carried assumptions of its own
+([#28654](https://github.com/hivecommons/hive/issues/28654)), in the form `POST /api/workflows`
+takes; a duplicate made now inherits them.
 
 An unedited copy behaves as hive-default does: the hive's own agents keep working its issues, its
 replies stay dashboard actions, and the engine keeps its stage labels. A copy takes over what it
@@ -44,10 +46,20 @@ does. A model that changes either is a workflow of its own: its agent grants han
   issue to a merged pull request, and compares each with its own transcript. An engine change that
   moves a workflow fails the test that carries that workflow's name. Each transcript's header names
   the ACMM level its script ran under, L6 today: the scripts feed the engine a merge lane's reason,
-  and merge lanes stage pull requests only at L6. The level becomes a test input with the evaluator
-  ([#28656](https://github.com/hivecommons/hive/issues/28656)), which is what scenarios at the other
-  levels and for restricted openers
-  ([#28679](https://github.com/hivecommons/hive/issues/28679)) wait on.
+  and merge lanes stage pull requests only at L6. The engine takes no level yet; that input arrives
+  with the evaluator ([#28656](https://github.com/hivecommons/hive/issues/28656)).
+- `src/pkg/workflowmodel/conformance/scenarios_test.go` runs the scenario table of
+  [#28679](https://github.com/hivecommons/hive/issues/28679) — every ACMM level L1–L6 and the
+  restricted openers — next to the engine, so the level and the opener are test inputs without
+  waiting on the evaluator: each scenario carries its own level (the hive's and the repository's)
+  and the agent that opened the item, and its verdicts come from the functions that apply both
+  today — the pull-request relay's per-repository gate, the agent-PR review hold, the auto-merge
+  switch every merge lane reads, the write-back gate and the workflow hand-off qualification —
+  compared with a transcript of its own under
+  `src/pkg/workflowmodel/conformance/testdata/scenarios/`. The rows whose answer is the engine's
+  alone — a workflow that asks for no approvals and automatic merge at L5, and the
+  forge-neutrality openers (the hive as an app, a bot account, a token user) — still wait on the
+  evaluator ([#28656](https://github.com/hivecommons/hive/issues/28656)).
 - `src/cmd/hive/workflow_isolation_test.go` edits one workflow and checks that hive-default stays
   byte for byte the same, and the other way round. It also runs two repositories on two workflows
   through one engine, and a broken workflow next to hive-default.
@@ -60,6 +72,9 @@ The golden files change only when a workflow is meant to change:
 cd src
 HIVE_UPDATE_GOLDEN=1 go test ./pkg/workflowmodel/hivedefault/ ./pkg/workflowmodel/conformance/
 ```
+
+For hive-default this rewrites its file first. Run the command a second time, so that the golden
+files are made from the new file.
 
 Review the diff of every golden file: each one is a workflow whose repositories will behave
 differently.
@@ -111,5 +126,8 @@ this fence, like the workflow-file one, to the files the repository lists under
 held under that scope, add the two golden folders, `src/pkg/workflowmodel/conformance/testdata/**`
 and `src/pkg/workflowmodel/hivedefault/testdata/**`, to that list.
 
-This protects what the golden files hold: stages, labels and hand-outs, at ACMM level 6. Merging,
-reviews and worker lanes are not covered until scenarios for them exist.
+This protects what the golden files hold: stages, labels and hand-outs, at ACMM level 6, and — in
+the scenario transcripts — the merge, hold and hand-off verdicts at every level and for the
+restricted openers. Worker-lane behaviour below L6 through the engine itself is not covered until
+the level becomes an engine input
+([#28656](https://github.com/hivecommons/hive/issues/28656)).
