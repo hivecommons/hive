@@ -4,6 +4,8 @@
     // request the menu depends on fails, the same line says so and the request
     // is made again until it is answered (hivecommons/hive#28959).
     const NAV_MENU_RETRY_MS = [3000, 6000, 15000, 30000, 60000];
+    // The requests the menu waits for.
+    const NAV_MENU_SOURCES = ['view', 'layers', 'role', 'sessions', 'customers'];
     const _navMenuAnswered = new Set();
     // The requests that failed: source -> the function that asks again.
     const _navMenuFailed = new Map();

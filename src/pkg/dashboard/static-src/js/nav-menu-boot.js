@@ -1,15 +1,12 @@
 // ── The left menu before the first paint ────────────────────────────
-// Which menu entries this viewer has is only known once the hive answered
-// several requests. Until then the menu stands as it was at the end of the
-// last visit, so nothing moves or comes and goes when the answers arrive
-// (hivecommons/hive#28959). A browser without a last visit draws the menu once
-// those answers are in, or after NAV_MENU_WAIT_MS at the latest.
+// Until the hive answers the requests the menu waits for, the menu stands
+// as it ended at the last visit, so nothing moves when the answers arrive
+// (hivecommons/hive#28959); without a last visit it is drawn once they are
+// in, or after NAV_MENU_WAIT_MS.
 var NAV_MENU_LAST_KEY = 'hive.dashboard.menuLast';
 var NAV_MENU_LAST_VERSION = 1;
 var NAV_MENU_STYLE_ID = 'nav-menu-held';
 var NAV_MENU_WAIT_MS = 4000;
-// The requests the menu waits for, and the entries that hang on one of them.
-var NAV_MENU_SOURCES = ['view', 'layers', 'role', 'sessions', 'customers'];
 var NAV_MENU_OWN = { 'sessions-section': 'sessions', 'customers-section': 'customers' };
 var _navMenuLast = null;
 // True while a browser without a last visit waits to draw the menu.
@@ -21,8 +18,7 @@ function navMenuLastParse(raw) {
   var ids = function(list) { return (Array.isArray(list) ? list : []).filter(function(id) { return /^[a-z][a-z0-9-]*$/.test(id); }); };
   return ids(raw.on).length ? { on: ids(raw.on), off: ids(raw.off) } : null;
 }
-// Pure: the style that holds the menu as it was. settled(source) says that the
-// answer is in, and from then on the entry's own state counts.
+// Pure: the style that holds the menu as it was; settled(source) marks an answer in.
 function navMenuHeldCSS(last, settled) {
   if (!last) return '';
   var item = function(id) { return '#oc-sidebar .oc-nav-item[data-section="' + id + '"]'; };
