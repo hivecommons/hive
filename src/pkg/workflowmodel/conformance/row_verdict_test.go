@@ -18,9 +18,15 @@ func TestRowVerdictGolden(t *testing.T) {
 	// The scenarios/ and top-level golden slots are reserved for per-workflow
 	// transcripts (each file must be named after a shipped workflow); this
 	// golden spans every workflow, so it lives in its own rows/ slot.
-	want, err := os.ReadFile("testdata/rows/row-verdicts.golden")
-	if err != nil {
-		t.Fatal(err)
+	const path = "testdata/rows/row-verdicts.golden"
+	update := os.Getenv(updateGoldenEnv) != ""
+	var want string
+	if !update {
+		golden, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s (set %s=1 to write it): %v", path, updateGoldenEnv, err)
+		}
+		want = string(golden)
 	}
 
 	readyPR := stageengine.EvalPRFacts{
@@ -43,23 +49,23 @@ func TestRowVerdictGolden(t *testing.T) {
 		opener stageengine.Opener
 		facts  stageengine.EvalFacts
 	}{
-		{"triage", 6, contributor, stageengine.EvalFacts{
+		{name: "triage", level: 6, opener: contributor, facts: stageengine.EvalFacts{
 			Kind: stagelabels.IssueItem, Open: true, Issue: &stageengine.EvalIssueFacts{TriagePending: true},
 		}},
-		{"pick a direction", 6, person, stageengine.EvalFacts{
+		{name: "pick a direction", level: 6, opener: person, facts: stageengine.EvalFacts{
 			Kind: stagelabels.IssueItem, Open: true, Issue: &stageengine.EvalIssueFacts{},
 			DecisionRequested: true, DecisionQuestion: "Which direction should the hive take?",
 		}},
-		{"work in progress", 6, person, stageengine.EvalFacts{
+		{name: "work in progress", level: 6, opener: person, facts: stageengine.EvalFacts{
 			Kind: stagelabels.IssueItem, Open: true, Issue: &stageengine.EvalIssueFacts{Claimed: true, PRStarted: true},
 		}},
-		{"review pending", 6, contributor, stageengine.EvalFacts{
+		{name: "review pending", level: 6, opener: contributor, facts: stageengine.EvalFacts{
 			Kind: stagelabels.PRItem, Open: true, PR: &unreviewedPR,
 		}},
-		{"sentinel", 6, hive, sentinel},
-		{"untrusted opener", 6, contributor, ready},
-		{"repository cap", 5, hive, ready},
-		{"automatic merge", 6, hive, ready},
+		{name: "sentinel", level: 6, opener: hive, facts: sentinel},
+		{name: "untrusted opener", level: 6, opener: contributor, facts: ready},
+		{name: "repository cap", level: 5, opener: hive, facts: ready},
+		{name: "automatic merge", level: 6, opener: hive, facts: ready},
 	}
 
 	for name, model := range registered(t) {
@@ -89,9 +95,20 @@ func TestRowVerdictGolden(t *testing.T) {
 					scenario.name, scenario.level, opener, verdictLine(v), buttons)
 			}
 			assertNoGitHubOnlyTokens(t, "row verdicts", got.String())
-			if got.String() != string(want) {
-				t.Errorf("row verdicts differ from testdata/rows/row-verdicts.golden\ngot:\n%swant:\n%s", got.String(), want)
+			// In update mode, use the first workflow's rows as the candidate
+			// and require every remaining workflow to agree before writing.
+			if update && want == "" {
+				want = got.String()
+			}
+			if got.String() != want {
+				t.Errorf("row verdicts differ from expected rows for %s\ngot:\n%swant:\n%s", path, got.String(), want)
 			}
 		})
+	}
+
+	if update && !t.Failed() {
+		if err := os.WriteFile(path, []byte(want), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
