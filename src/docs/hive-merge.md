@@ -1027,6 +1027,14 @@ authenticated status payload carries, one
 `/api/health/deep` serves only the aggregate count), and the lookback
 window is `HIVE_REQUIRED_CHECK_DRIFT_LOOKBACK`.
 
+The hive re-runs a head's failed jobs once when its agents triaged every
+failing check as infrastructure (`hive-ci-transient`). This also covers a head
+where only optional checks failed, as long as the merge gate holds on failed
+runs (`auto_merge.ci_awareness.block_on_failed_runs`, on by default). An
+optional failure without the marker is not re-run by this path and keeps holding
+the merge; it never sends a fixer
+([#29147](https://github.com/hivecommons/hive/issues/29147)).
+
 A trusted bot's PR that is red only because of an infrastructure problem gets
 the same one re-run a hive PR gets. When every failing check run on its head
 carries an agent's `hive-ci-transient` triage marker, the eval cycle re-runs
