@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/autobalance"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	spoke "github.com/hivecommons/hive/pkg/hub/spoke"
@@ -282,11 +283,12 @@ func seedGhcrTag(t *testing.T, tag string, exists bool) {
 func TestFlowControlCarriesTheUpgradeCard(t *testing.T) {
 	s, now := flowUpgradeServer(t, nil, 7*time.Hour)
 	// Twenty merges in the last hour: the sentence is on target, so the
-	// upgrade card's button is the panel's one suggestion.
+	// upgrade card's button is the panel's one suggestion. The board carries
+	// a health line (the one rule on), so what is in work is counted.
 	for i := 0; i < 20; i++ {
 		s.merged.Record(mergedEntry("acme/console", 200+i, now.Add(-5*time.Minute)), now)
 	}
-	resp := &StageTrackerResponse{OpenIssues: 2, OpenPRs: 6}
+	resp := &StageTrackerResponse{OpenIssues: 2, OpenPRs: 6, Health: &askpolicy.Health{Moving: 8}}
 	status := minimalPayload()
 	status.Governor.Mode = "BUSY"
 	got := s.flowControl(resp, status, nil, now)

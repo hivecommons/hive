@@ -162,6 +162,8 @@ func flowSource(about string, r FlowReadings, t FlowTargets) string {
 			return "The last scan of the repositories is not complete, from the hive's own scan."
 		}
 		return "The hive's own start time, " + r.StartedAt.UTC().Format("15:04") + " UTC."
+	case FlowSayUpgrade:
+		return "An upgrade is under way, from the hive's own record of it: the marker the upgrade writes, the hub's report of the roll, or the panel's own request."
 	case FlowSayUncounted:
 		return "The count of what is in work is the health line, which the one rule's summary of the board makes; the rule is off (decisions.one_rule.mode), from the hive's configuration."
 	case FlowSayPerson:
