@@ -1,10 +1,10 @@
 ---
-title: X-Hive-*, /data/..., /tmp/.hive-* and /var/run/hive* literals are pinned by a wire-contract ratchet — share a constant or carry a mirrors comment
+title: X-Hive-*, /data/..., /tmp/.hive-*, /var/run/hive* and claim-marker comment literals are pinned by a wire-contract ratchet — share a constant or carry a mirrors comment
 type: gotcha
 layer: project
 state: approved
 tags: [repo:hivecommons/hive, ci, testing, architecture]
-source: hivecommons/hive#28450 (architect finding, pinned by hivecommons/hive#28474; runtime path classes added by hivecommons/hive#28606)
+source: hivecommons/hive#28450 (architect finding, pinned by hivecommons/hive#28474; runtime path classes added by hivecommons/hive#28606; claim-marker class added by hivecommons/hive#29271)
 scope:
   paths: [src/**/*.go]
   labels: []
@@ -14,7 +14,10 @@ scope:
 Before declaring a string literal that is an `X-Hive-*` HTTP header name, a
 `/data/...` file path, or a runtime path under `/tmp/.hive-*` (the per-agent
 mode/caps enforcement files) or `/var/run/hive*` (the uid map, request
-spools, token caches and work files) in a non-test Go file, know that the wire-contract
+spools, token caches and work files), or a claim-marker comment literal
+(an `<!-- <prefix>` opener whose name contains `claim`, such as
+`<!-- hive:claim`, the legacy `<!-- hive-claim:`, `<!-- contributor-claim:`
+or `<!-- hive:issue-claim-ledger -->`) in a non-test Go file, know that the wire-contract
 ratchet in `src/internal/testutil` (`wire_contract_ratchet_test.go`) fails CI
 when the same literal appears in more than one package without either a
 shared constant or a "mirrors" comment. Two packages agreeing on a
@@ -26,7 +29,9 @@ deliberately fake the far side of a contract.
 
 The fix is to import (or introduce) the constant in the package that owns
 the contract and delete the private copy — the existing patterns are
-`SkinSigHeader` and the skin-bundle headers in `pkg/spoke`, the relay
+`SkinSigHeader` and the skin-bundle headers in `pkg/spoke`, the claim
+markers and the contributor-claim parser in `pkg/issueclaim` (the stdlib-only
+leaf every claim reader can import), the relay
 signature scheme in `pkg/github`, and the shared constants in
 `internal/wirecontract` and `crux/metricscache`. When the two sides
 genuinely cannot share one declaration (a Go file mirroring a JS constant,

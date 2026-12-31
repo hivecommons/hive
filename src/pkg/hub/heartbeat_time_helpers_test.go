@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// ---- parseHeartbeatTime (server.go) ----
+// ---- parseHeartbeatTime (heartbeat.go) ----
 
 // A heartbeat timestamp must round-trip RFC3339 and collapse both "not
 // reported" (empty) and "unparseable" to the zero time, because every caller

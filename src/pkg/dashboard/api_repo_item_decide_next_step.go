@@ -306,7 +306,7 @@ func (s *Server) decideNextStepClaim(ctx context.Context, row StageTrackerItem, 
 func nextStepHolderSpoke(comments []*gh.IssueComment, holder string) time.Time {
 	var at time.Time
 	for _, c := range comments {
-		if strings.EqualFold(c.GetUser().GetLogin(), holder) && !strings.Contains(c.GetBody(), "<!-- hive:claim") &&
+		if strings.EqualFold(c.GetUser().GetLogin(), holder) && !strings.Contains(c.GetBody(), claims.MarkerPrefix) &&
 			!strings.Contains(c.GetBody(), claims.LedgerMarker) && c.GetCreatedAt().Time.After(at) {
 			at = c.GetCreatedAt().Time
 		}

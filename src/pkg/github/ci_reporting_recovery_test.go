@@ -60,6 +60,14 @@ func (o stalledRerunFixtureOpts) start(t *testing.T) (*Client, PullRequest, CIRe
 	}))
 	t.Cleanup(server.Close)
 	client := newTestClient(t, server, "acme", []string{"widget"})
+	// The recovery memo is package state keyed by the client's address, and
+	// every fixture test uses the same repo, pull request, head and check, so
+	// a client allocated where a finished test's client sat inherits that
+	// test's memo — a remembered "given" or "sent" re-run — and never asks
+	// for its own. Start every fixture test from an empty memo.
+	stalledRerunMu.Lock()
+	stalledReruns = map[string]stalledRerun{}
+	stalledRerunMu.Unlock()
 	pr := PullRequest{Repo: "widget", Number: 7, HeadSHA: "cafe", AppAuthored: true}
 	check := fmt.Sprintf("tools-%d", stalledRerunFixtureID.Add(1))
 	stall := CIReportingObservation{State: "stalled", HeadSHA: "cafe", Check: check, CheckStatus: "in_progress",
