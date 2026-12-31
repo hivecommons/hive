@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.505.1)
+
+### Changed
+
+- The Settings → Hub tab's tooltips and help text are rewritten in short plain sentences, with each product term it uses (hub, spoke, heartbeat, relay, ClankeR, lane, governor, cadence, adjudicator, kick) explained in a few words the first time the tab uses it, so a reader who has never used Hive can follow what each setting does (#28843).
+
+### Fixed
+
+- Drainer and checker workers now take their lane's repository coverage from the hive too (`bin/scanner-worker.sh` and `bin/reviewer-farm.sh` resolve `GET /api/contribute/role-repos` every cycle and filter their lanes by the answer: a repository the hive manages is covered on the next poll with no worker-side change, a paused repository's rows are skipped, and an authoritative empty answer takes no item) instead of a hand-kept `HIVE_SCANNER_REPOS`/`HIVE_REVIEWER_FARM_REPOS`, which may now only narrow the hive's answer — reported by name in the log, never silent, because a brokered worker's list is the read boundary the broker enforces — and is the whole filter only while the hive cannot be reached ([#28769](https://github.com/hivecommons/hive/issues/28769)).
+- A pull request held as a duplicate is no longer handed to workers for repair while the other one is open, and its row names the pull request it waits for. When the winner merges, a registered relay's held duplicate with nothing left in it is closed after the usual grace notice on repositories at ACMM L6 when the new `supersession_sweep.close_held_duplicate_prs` key is set, off by default ([#29023](https://github.com/hivecommons/hive/issues/29023)).
+- A turn of `bin/reviewer-farm.sh` keeps its clones and temporary files in a directory of its own, which goes when the turn ends. Review workers used to leave every clone in `/tmp` until the node ran out of disk and evicted them. In a container with one worker, `HIVE_REVIEWER_FARM_SWEEP_DIR=/tmp` also clears checkouts left there; generated reviewer manifests set it ([#29083](https://github.com/hivecommons/hive/issues/29083)).
+
+### Security
+
+- The hub image's kubectl moves from 1.36.8 to 1.37.4, the newest release inside the one-minor skew of the hosted 1.36/1.37 clusters: it clears one more of the residual govulncheck findings (GO-2026-5158, via its newer opentelemetry 1.44.0), leaving 7, all of which need a kubectl built with Go 1.26.12+/`x/net` 0.64.0 that no in-skew release ships yet; the reviewed trivy-ignore entries carry over unchanged because the toolchain pins (`stdlib@v1.26.11`, `x/net@v0.62.0`) are identical (#28731).
+
 ## 2026-12-31 (v6.505.0)
 
 ### Added

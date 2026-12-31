@@ -37,8 +37,8 @@ func TestReviewerLaneTemplate_ByteIdenticalToBuilder(t *testing.T) {
 			t.Fatalf("L%d: fixture produced no work list", level)
 		}
 
-		want := s.buildReviewerMessageHardcoded("adjudicator", level, workList, false)
-		got := s.renderReviewerLaneTemplate("adjudicator", &github.ActionableResult{}, level, workList, false)
+		want := s.buildReviewerMessageHardcoded("adjudicator", level, workList, false, nil)
+		got := s.renderReviewerLaneTemplate("adjudicator", &github.ActionableResult{}, level, workList, false, nil)
 		if got == "" {
 			t.Fatalf("L%d: the shipped template did not resolve — the lane would silently "+
 				"fall back to the compiled-in contract forever", level)
@@ -89,7 +89,7 @@ func TestReviewerLaneTemplate_IsWhatTheKickRenders(t *testing.T) {
 	s := reviewerTestScheduler(t, 5, reviewerFixture)
 	workList := s.buildReviewerWorkList()
 
-	rendered := s.renderReviewerLaneTemplate("adjudicator", &github.ActionableResult{}, 5, workList, false)
+	rendered := s.renderReviewerLaneTemplate("adjudicator", &github.ActionableResult{}, 5, workList, false, nil)
 	if rendered == "" {
 		t.Fatal("the shipped template did not resolve")
 	}
@@ -185,7 +185,7 @@ func TestReviewerLaneTemplate_FallsBackWhenUnresolvable(t *testing.T) {
 
 	msg := s.buildReviewerMessage("adjudicator", &github.ActionableResult{})
 	workList := s.buildReviewerWorkList()
-	if msg != s.buildReviewerMessageHardcoded("adjudicator", 5, workList, false) {
+	if msg != s.buildReviewerMessageHardcoded("adjudicator", 5, workList, false, nil) {
 		t.Errorf("an empty template must fall back to the compiled-in contract, got:\n%s", msg)
 	}
 }
