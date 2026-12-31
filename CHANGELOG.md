@@ -11,6 +11,46 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.505.1)
+
+### Changed
+
+- The Settings → Hub tab's tooltips and help text are rewritten in short plain sentences, with each product term it uses (hub, spoke, heartbeat, relay, ClankeR, lane, governor, cadence, adjudicator, kick) explained in a few words the first time the tab uses it, so a reader who has never used Hive can follow what each setting does (#28843).
+
+### Fixed
+
+- Drainer and checker workers now take their lane's repository coverage from the hive too (`bin/scanner-worker.sh` and `bin/reviewer-farm.sh` resolve `GET /api/contribute/role-repos` every cycle and filter their lanes by the answer: a repository the hive manages is covered on the next poll with no worker-side change, a paused repository's rows are skipped, and an authoritative empty answer takes no item) instead of a hand-kept `HIVE_SCANNER_REPOS`/`HIVE_REVIEWER_FARM_REPOS`, which may now only narrow the hive's answer — reported by name in the log, never silent, because a brokered worker's list is the read boundary the broker enforces — and is the whole filter only while the hive cannot be reached ([#28769](https://github.com/hivecommons/hive/issues/28769)).
+- A pull request held as a duplicate is no longer handed to workers for repair while the other one is open, and its row names the pull request it waits for. When the winner merges, a registered relay's held duplicate with nothing left in it is closed after the usual grace notice on repositories at ACMM L6 when the new `supersession_sweep.close_held_duplicate_prs` key is set, off by default ([#29023](https://github.com/hivecommons/hive/issues/29023)).
+- A turn of `bin/reviewer-farm.sh` keeps its clones and temporary files in a directory of its own, which goes when the turn ends. Review workers used to leave every clone in `/tmp` until the node ran out of disk and evicted them. In a container with one worker, `HIVE_REVIEWER_FARM_SWEEP_DIR=/tmp` also clears checkouts left there; generated reviewer manifests set it ([#29083](https://github.com/hivecommons/hive/issues/29083)).
+
+### Security
+
+- The hub image's kubectl moves from 1.36.8 to 1.37.4, the newest release inside the one-minor skew of the hosted 1.36/1.37 clusters: it clears one more of the residual govulncheck findings (GO-2026-5158, via its newer opentelemetry 1.44.0), leaving 7, all of which need a kubectl built with Go 1.26.12+/`x/net` 0.64.0 that no in-skew release ships yet; the reviewed trivy-ignore entries carry over unchanged because the toolchain pins (`stdlib@v1.26.11`, `x/net@v0.62.0`) are identical (#28731).
+
+## 2026-12-31 (v6.505.0)
+
+### Added
+
+- Hive News now groups work by stronger signals than title words: items linked to the same issue are one story, then shared labels, then the folders a merged pull request changed, then the titles. The merged ledger keeps each merge's labels, linked issues and top folders (read once through the forge layer, while an edition is collected in the background — a reader opening the page asks the code host for nothing); a code host that cannot list changed files falls back to labels and titles, and published editions are unchanged ([#28897](https://github.com/hivecommons/hive/issues/28897)).
+- Click Working on the Flow panel to see its stages: how many items stand at each, how long an item takes there, what is usual, and how long the oldest has stood. The slowest stage is ringed and an old item is marked, each with where the figure is from. The list follows the card's four choices and a workflow's own columns ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+- Finish the wire-mirror parity registry (relay-status, contribute-registration, crux/api, spoke protocol) (#29071)
+
+### Changed
+
+- Worker manifests from `bin/clanker-worker-k8s.sh` ask for node disk and limit it: 8 and 15 GiB for a worker, 2 and 8 GiB for a producer. The scheduler no longer packs them onto a node until it evicts pods. Change it with `HIVE_CLANKER_WORKER_DISK_REQUEST` and `HIVE_CLANKER_WORKER_DISK_LIMIT` ([#29083](https://github.com/hivecommons/hive/issues/29083)).
+
+### Fixed
+
+- The Flow panel shows **Request upgrade** only when the hive offers an upgrade. The button was visible all the time ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+- Every kick now carries one id and its trigger's slug on its `agent.send_kick` span, and a governor kick carries the same id on its `agent.kick` span, its audit log line and its dashboard audit record, so the whole leg of one kick is joinable during triage and concurrent kick sources are told apart (#28931). Only the slug before the first colon is stamped — the node id, repo and CI run id a mention or action dispatch carries stay in the audit trail — so span attributes still never hold issue or PR numbers, run ids or free text. The remote kick POST also propagates W3C `traceparent` and the kick id, so a sidecar runtime's delivery span (and its queued record, when the sandbox cap defers the kick) joins the hive's trace and carries the same id instead of rooting anonymously.
+
+## 2026-12-31 (v6.504.1)
+
+### Fixed
+
+- A hold can say when it ends, and the hive ends it: `/hive hold until #N` (or `waits for #N and owner/repo#M to merge`) puts the item on hold and lifts it by itself once every named item is merged or closed. Until now a hold whose note said "comes off when that merges" stayed until a person removed the label. A blocker closed with "Replaced by #N" or "Closing in favour of #N" is now followed to that one, as "Superseded by #N" already was. A plain `/hive hold` is unchanged and stays until a person lifts it ([#29024](https://github.com/hivecommons/hive/issues/29024)).
+- The dashboard's first page load fits its 1 MiB budget again: the Meetings section's stylesheet is now its own served file (`/meetings.css`), added the first time a meeting list, the meeting attendee settings or an Inbox meeting transcript is drawn, instead of being inlined into every page load. This frees about 7.7 KB of the initial HTML and fixes the failing shell-budget test on v6 ([#29078](https://github.com/hivecommons/hive/issues/29078)).
+
 ## 2026-12-31 (v6.504.0)
 
 ### Added

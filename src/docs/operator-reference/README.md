@@ -293,7 +293,7 @@ Spans:
 | `governor.eval_cycle` | One per governor eval cycle | `hive.id`, `hive.acmm_level` |
 | `governor.enumerate_actionable` | child of `eval_cycle` | items found |
 | `governor.stage_labels` | child of `eval_cycle` | `hive.stage_labels.items`, `hive.stage_labels.writes` |
-| `governor.kick` | child of `eval_cycle` | `hive.kicks.assembled`, `hive.kicks.review_delivered`; `agent.kick` children per dispatched agent |
+| `governor.kick` | child of `eval_cycle` | `hive.kicks.assembled`, `hive.kicks.review_delivered`; `agent.kick` children per dispatched agent, each stamped `hive.kick.id`, the join key with that kick's `agent.send_kick` delivery span (remote runtimes included — the kick POST carries the id), its `audit: governor kicking agent` log line and its dashboard audit record ([#28931](https://github.com/hivecommons/hive/issues/28931)) |
 | `governor.automerge` | Sibling of `eval_cycle` (the sweep runs on its own cadence) | `hive.automerge.seen`, `hive.automerge.merged`, `hive.automerge.skipped` |
 | `dashboard.request` | One server span per request the dashboard serves, whether or not the request log could be opened (`pkg/dashboard/request_log.go`) | `http.request.method`, `url.path` (query excluded), `http.route` (matched route pattern, or `unmatched`), `http.response.status_code`, `hive.component` (`dashboard`); error status on 5xx. Any span started while serving (GitHub REST calls, governor work) parents to it |
 

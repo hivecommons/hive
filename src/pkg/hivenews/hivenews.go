@@ -37,8 +37,14 @@ type Item struct {
 	URL    string    `json:"url,omitempty"`
 	State  string    `json:"state"`
 	At     time.Time `json:"at"`
-	// Labels help to tell the kind of work. They are not stored.
-	Labels []string `json:"-"`
+	// Labels help to tell the kind of work and group it. Issues are the
+	// issues in the item's repository it is linked to; a reported issue is
+	// also linked to itself. Folders are the top folders a pull request
+	// changed (TopFolders), empty when the forge could not list its files.
+	// None of them is stored, so an edition's shape does not change.
+	Labels  []string `json:"-"`
+	Issues  []int    `json:"-"`
+	Folders []string `json:"-"`
 }
 
 // Repo is one repository the hive manages.
@@ -64,6 +70,9 @@ type Input struct {
 	// was not running. What was open then was not recorded, so the page says
 	// it is missing instead of showing none.
 	Late bool
+	// OnDemand marks an edition made for a window a reader picked. It is
+	// shown to that reader and never stored.
+	OnDemand bool
 }
 
 // Counts are the figures an edition, a story or a repository states.
@@ -135,6 +144,7 @@ type Edition struct {
 	// GeneratedFrom is how many items the edition was made from.
 	GeneratedFrom int    `json:"generated_from"`
 	Late          bool   `json:"late,omitempty"`
+	OnDemand      bool   `json:"on_demand,omitempty"`
 	Headline      string `json:"headline"`
 	Overview      string `json:"overview"`
 	Counts        Counts `json:"counts"`

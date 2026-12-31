@@ -148,6 +148,7 @@ const fakeNode = () => ({
   addEventListener(type, fn) { this.listeners[type] = fn; },
   contains: () => false,
   querySelector() { return fakeNode(); },
+  querySelectorAll: () => [],
   appendChild() {},
   setAttribute(k, v) { this.attrs[k] = v; },
   getAttribute(k) { return this.attrs[k]; },
@@ -217,6 +218,10 @@ test('the Request upgrade button shows when the hive offers it, asks the hive on
   assert.equal(quiet.querySelector('[data-flow-upgrade]').hidden, true);
 });
 
+test('a hidden button of the panel is not shown', () => {
+  assert.match(read('static/flow-panel.css'), /\.flow-panel \.hv-btn\[hidden\] \{ display: none; \}/);
+});
+
 test('the page carries the loader only, and the panel uses theme variables', () => {
   const page = read('static/index.html');
   assert.ok(page.includes("const FLOW_PANEL_SCRIPT = '/flow-panel.js'"));
@@ -238,7 +243,7 @@ test('the card is made once, first in the section, and drawn from the last answe
   const window = {};
   const sync = new Function('document', 'window', 'IntersectionObserver', 'prtRepo', 'setPRThroughputRepo', code + '\nreturn flowPanelSync;')(document, window, IntersectionObserver, 'acme/console', () => {});
   sync(null); sync({ flow: { n: 1 } }); sync({ flow: { n: 2 } });
-  assert.equal(card.style.minHeight, '23rem');
+  assert.equal(card.style.minHeight, '24.5rem');
   assert.equal(added.length, 0, 'nothing is fetched while the section is folded or off screen');
   see([{ isIntersecting: true }]);
   assert.deepEqual(added.map(el => el.href || el.src), ['/flow-panel.css', '/flow-panel.js']);
@@ -388,29 +393,92 @@ test('the sentence and the coloured number say where they are from and when it w
 test('no comparative word on the card without a source', () => {
   // The sentences and their sources are Go's (TestSayFlowHasASource). Here:
   // nothing else at the top level compares.
-  const top = panel.markup().split('<details')[0];
+  const top = panel.markup().split('<details')[0].replace(/ (class|data-[a-z-]+)="[^"]*"/g, '');
   assert.doesNotMatch(top, /faster|slower|above|below|usual|normal|too (much|little)|slow step|backing up/i);
 });
 
-test('the track has dots by the measured rate and none where none is measured (#28911)', () => {
-  assert.deepEqual([0, 1, 5, 6, 40, 41, 400].map(panel.dotsFor), [0, 1, 1, 2, 8, 8, 8]);
-  assert.equal(panel.dotsFor(null), 0);
-  assert.deepEqual(panel.trackView(answer()), [3, 0, 5]);
-  assert.deepEqual(panel.trackView(null), [0, 0, 0]);
+// A step's rate, speed and what stands still, from the hive's own answer.
+const trackAnswer = (over, view) => ({ generated_at: '2026-12-31T15:20:00Z', view, stages: { stages: [
+  { label: 'Ready for a worker', count: 4, in: 9, out: 11, time: { minutes: 9, samples: 40, window_hours: 24, record: 'the hive\'s flow record' } },
+  Object.assign({ label: 'CI', count: 32, in: 30, out: 12, old_items: 5, time: { minutes: 99, samples: 36, window_hours: 24, record: 'the hive\'s flow record' } }, over),
+  { label: 'Merging', count: 3, in: 4, out: 4, old_items: 1 },
+] } });
+
+test('the track\u2019s dots follow what is measured (#28911)', () => {
+  assert.deepEqual([null, 0, 1, 5, 6, 40, 400].map(panel.dotsFor), [0, 0, 1, 1, 2, 8, 8]);
+  assert.deepEqual([undefined, 0, 9, 99, 1e6].map(panel.dotSeconds), [0, 3, 5, 7, 9], 'a longer time is a slower dot, 3 to 9 seconds');
+  const [a, b, c] = panel.trackSteps(answer(), trackAnswer(), false);
+  assert.deepEqual([a.dots, a.seconds, a.bunch, a.stopped], [3, 5, false, 0]);
+  assert.deepEqual([b.dots, b.seconds, b.bunch, b.stopped], [3, 7, true, 3], 'the slowest stage of Working sets its speed, and three stopped dots are the most');
+  assert.deepEqual([c.dots, c.seconds, c.bunch, c.stopped], [5, 0, false, 1], 'no time known: the dots stand still');
+  assert.match(b.title, /11 items left Ready for a worker in the last hour, from .*CI takes 2 hours, the median of 36 stays in the last 24 hours, from .*more came to CI than left it in the last hour, 30 and 12, from /);
+  for (const t of panel.trackSteps(answer(), undefined, false)) assert.equal(t.seconds, 0, 'before the stages are read nothing moves');
+  assert.deepEqual(panel.trackSteps(null, null, false).map(t => t.dots), [0, 0, 0]);
+  assert.equal(panel.trackSteps(answer(), trackAnswer({ in: null, out: null }), false)[1].bunch, false, 'not on record is not a jam');
+  const css = read('static/flow-panel.css');
+  assert.match(css, /prefers-reduced-motion: no-preference\) \{\s*\.flow-panel \.flow-step\.is-moving i/, 'it moves only where motion is wanted');
+  assert.equal(css.match(/animation: flow-go/g).length, 1);
+  assert.match(css, /\.flow-panel \.flow-step\.is-moving\.is-bunched i \{/, 'as specific as the rule it changes, or the dots never bunch');
   assert.match(panel.markup(), /data-flow-track aria-hidden="true"/);
 });
 
-test('Working opens into its stages and rings the one holding the most (#28911)', () => {
-  const v = panel.stagesView(answer());
-  assert.deepEqual(v.stops.map(s => s.key + ':' + s.count), ['ready:3', 'working:9', 'ci:12', 'review:21', 'merging:4']);
-  assert.equal(v.slow, 'review');
-  assert.equal(v.line, 'Review is the slow step: 21 items sit there.');
-  assert.deepEqual(v.stops.filter(s => s.slow).map(s => s.key), ['review']);
-  const few = panel.stagesView(answer({ stages: { ready: 2, working: 1, ci: 2, review: 0, merging: 1 } }));
-  assert.equal(few.slow, '', 'fewer than 3 items anywhere: nothing is ringed');
-  assert.equal(few.line, '');
-  assert.deepEqual(panel.stagesView(null), { stops: [], slow: '', line: '' });
-  assert.match(panel.markup(), /<details class="flow-stages">/);
+const often = (value, over) => Object.assign({ value, days: 28, record: 'the hive\'s flow record', series: Array(24).fill(value) }, over);
+
+test('a figure says how it stands against the usual, in words and with a mark (#28911)', () => {
+  for (const [now, usual, words] of [
+    [26, 22, '\u25B2 18% above usual'], [44, 50, '\u25BC 12% below usual'], [55, 50, '\u25AC about usual'], [45, 50, '\u25AC about usual'], [56, 50, '\u25B2 12% above usual'],
+    [6, 3, '\u25B2 3 more than usual'], [1, 3.2, '\u25BC 2 fewer than usual'], [3, 3.4, '\u25AC about usual'], [0, 0, '\u25AC about usual'],
+    [null, 50, ''], [5, null, ''],
+  ]) assert.equal(panel.usualWords(now, often(usual)), words, now + ' against ' + usual);
+  assert.equal(panel.usualWords(5, undefined), '');
+  for (const line of panel.usualLines({ open: 80 }, { at: '2026-12-31T15:00:00Z', open: often(20) }, '2026-12-31T15:20:00Z').filter(l => /above|below/.test(l))) assert.match(line, /days of data, from .+ Worked out /);
+  const lines = panel.usualLines({ produced: 12, open: 80, working: 49, merged: 24 }, { at: '2026-12-31T15:00:00Z', produced: { value: null, from: '2027-01-07T10:00:00Z' }, open: often(80), working: often(70), merged: often(20, { record: 'the hive\'s record of merges' }) }, '2026-12-31T15:20:00Z');
+  assert.equal(lines.length, 4);
+  assert.match(lines[1], /^Working, 30% below usual\. Usual: 70, the average for .+ to .+ over the last 30 days, 28 days of data, from the hive's flow record\. Worked out .+\.$/);
+  assert.match(lines[3], /^Not enough history yet to say what is usual for Producing\. It is known from /);
+  assert.deepEqual(panel.usualLines({}, undefined), []);
+});
+
+test('the faint line of the usual shares the hours and the scale of the figure\u2019s line', () => {
+  const day = Array(24).fill(10);
+  const line = panel.usualLine('merged', day, false, Array(24).fill(20));
+  assert.equal(line.max, 20);
+  assert.match(line.svg, /^<polyline class="flow-usual-line"/);
+  for (const [name, series, usual] of [['merged', [1, 2], day], ['working', day, day], ['merged', day, undefined], ['merged', day, day.map((v, i) => i ? v : null)]])
+    assert.equal(panel.usualLine(name, series, false, usual).svg, '', 'not over a line that covers other hours');
+});
+
+const stagesAnswer = over => ({ generated_at: '2026-12-31T15:20:00Z', stages: Object.assign({
+  line: 'CI takes the longest: about 40 minutes each, 32 items there now, usual is 19 minutes.', source: '40 minutes in CI, median of 36 stays in the last 24 hours, from the hive\'s flow record.',
+  stages: [
+    { label: 'Ready for a worker', count: 2 },
+    { label: 'CI', count: 32, slow: true, time: { minutes: 40, samples: 36, window_hours: 24, record: 'the hive\'s flow record' }, usual: { minutes: 19, samples: 900, window_hours: 720, record: 'the hive\'s flow record' },
+      oldest: { item: 'change 12 of acme/console', since: '2026-12-31T13:20:00Z', opened: '2026-12-29T13:20:00Z' }, half_since: '2026-12-31T14:50:00Z' },
+    { label: 'Review', count: 1, old: true, time: { minutes: 0.4, samples: 1, record: 'Buzzsaw' }, usual: { minutes: 15, samples: 9, window_hours: 720, record: 'the hive\'s flow record' },
+      oldest: { item: 'change 3 of acme/docs', since: '2026-12-31T12:20:00Z', at_least: true }, half_since: '2026-12-31T12:20:00Z' },
+  ] }, over) });
+
+test('Working opens into the hive\u2019s stages: count, time, usual and oldest (#28911)', () => {
+  const v = panel.stagesView(stagesAnswer());
+  assert.equal(v.lead, 'CI takes the longest: about 40 minutes each, 32 items there now, usual is 19 minutes.');
+  assert.deepEqual(v.lines.map(l => [l.label, l.count, l.words, l.mark]), [
+    ['Ready for a worker', 2, 'time not known yet', ''],
+    ['CI', 32, 'about 40 minutes each \u00b7 usual is 19 minutes \u00b7 oldest 2 hours', '\u25CE slowest'],
+    ['Review', 1, 'under 1 minute each \u00b7 usual is 15 minutes \u00b7 oldest at least 3 hours', '\u25A0 one is old'],
+  ]);
+  assert.match(v.lines[1].source, /Now: 32.*activity monitor\. Time there: 40 minutes, the median of 36 stays in the last 24 hours, from the hive's flow record\. Usual: 19 minutes, the median of 900 stays over 30 days, from .*Oldest there: change 12 of acme\/console, opened 2 days ago\. Half of them have stood there 30 minutes or longer\./);
+  assert.match(v.lines[2].source, /the median of 1 stay, from Buzzsaw\./);
+  assert.match(v.source, /flow record\. Time on hold, blocked or waiting for a person does not count\. Read /);
+});
+
+test('the stages say what is missing, and every comparison has its source (#28911)', () => {
+  assert.match(panel.stagesView(undefined).lead, /^Reading/);
+  assert.match(panel.stagesView(null).lead, /could not be read/);
+  const early = panel.stagesView(stagesAnswer({ line: '', source: '', usual_from: '2027-01-07T00:00:00Z' }));
+  assert.equal(early.lead, 'No stage holds enough items to be called slow.');
+  assert.match(early.source, /What is usual is known from /);
+  for (const l of panel.stagesView(stagesAnswer()).lines) if (/usual|oldest|slow|old/.test(l.words + l.mark)) assert.match(l.source, /from /i);
+  assert.match(panel.markup(), /data-flow-stages hidden><\/div>/);
 });
 
 // The list Producing opens (#28989): where producers work now, per
@@ -438,9 +506,9 @@ const weightsAnswer = (repos, over) => Object.assign({
   ],
 }, over);
 
-test('only Producing opens, into a list that is closed until then', () => {
+test('Producing and Working open, each into a list that is closed until then', () => {
   const whole = panel.markup();
-  assert.deepEqual([...whole.matchAll(/data-flow-open="([^"]+)"/g)].map(m => m[1]), ['producing']);
+  assert.deepEqual([...whole.matchAll(/data-flow-open="([^"]+)"/g)].map(m => m[1]), ['producing', 'working']);
   assert.match(whole, /<div title="[^"]*" data-flow-open="producing" role="button" tabindex="0" aria-expanded="false">/);
   // Read-only, and empty until it is opened: no switch, box or button in it.
   const list = whole.slice(whole.indexOf('data-flow-repos'), whole.indexOf('<p class="flow-say"'));
@@ -531,6 +599,11 @@ test('a line with a reason never lacks source text', () => {
   assert.equal(panel.reposView(weightsAnswer()).lines[1].source, 'source not given');
 });
 
+test('the aim and what was opened are not told apart when they read the same', () => {
+  const [line] = panel.reposView(weightsAnswer([{ repo: 'a', share: 0.003, issues_opened_share: 0.006, inputs: [] }, { repo: 'b', share: 0.997, inputs: [] }])).lines;
+  assert.equal(line.share, 'under 1%');
+});
+
 test('when what was really opened differs from the aim, the line says both', () => {
   const v = panel.reposView(weightsAnswer([
     { repo: 'hivecommons/docs', share: 0.45, reason: 'Has room: 3 items in flight.', issues_opened_share: 0.45, inputs: [] },
@@ -583,11 +656,11 @@ test('what is not known for a filter is said, and never filled with the whole hi
   }
 });
 
-test('a narrowed card\u2019s track follows its filter, and its stages are the whole hive\u2019s alone (#28911)', () => {
-  assert.deepEqual(panel.trackDots(answer(), null), [3, 0, 5], 'no filter: the hive\u2019s rates');
-  assert.deepEqual(panel.trackDots(answer(), narrowed().view), [1, 0, 0], 'a filter: its own rates, never the hive\u2019s');
-  assert.deepEqual(panel.trackDots(answer(), narrowed({ produced: null, merged: null }).view), [0, 0, 0], 'not known for the filter: no dots');
-  assert.deepEqual(panel.trackDots(answer(), {}), [0, 0, 0], 'still being read: no dots either');
+test('a narrowed card\u2019s track follows its filter (#28911)', () => {
+  const dots = view => panel.trackSteps(answer(), trackAnswer({}, view), true).map(t => t.dots);
+  assert.deepEqual(dots(narrowed().view), [1, 3, 0], 'its own rates, never the hive\u2019s');
+  assert.deepEqual(dots(narrowed({ produced: null, merged: null }).view), [0, 3, 0], 'not known for the filter: no dots');
+  assert.deepEqual(panel.trackSteps(answer(), null, true).map(t => t.dots), [0, 0, 0], 'still being read: no dots either');
 });
 
 // The adjudicator's half of Details (hivecommons/hive#28825): the track

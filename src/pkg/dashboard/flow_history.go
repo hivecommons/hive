@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -136,6 +137,8 @@ type flowHistory struct {
 	mu     sync.Mutex
 	path   string
 	issues []flowOpenedIssue // oldest first
+	// opened is told every issue once, for the long record.
+	opened func(flowOpenedIssue)
 	seen   map[string]bool
 	moving []flowMovingSample // oldest first
 	queue  *flowOpenSet       // nil until a complete board was read
@@ -196,6 +199,9 @@ func (h *flowHistory) RecordOpened(issues []flowOpenedIssue, now time.Time) int 
 		e.OpenedAt = e.OpenedAt.UTC()
 		if h.addLocked(e) {
 			added++
+			if h.opened != nil {
+				h.opened(e)
+			}
 		} else if e.By != "" {
 			learned = h.noteByLocked(mergedLedgerKey(e.Repo, e.Number), e.By) || learned
 		}
@@ -358,6 +364,7 @@ type flowHistoryOnce struct {
 	record *autobalance.FlowRecorder
 	// filters is what each account narrowed the Flow card to (flow_filter.go).
 	filters flowFilterStore
+	usual   flowUsualCache
 	// agentScale is the left menu's history of how many workers each agent
 	// had. It is a day of samples kept beside the merged ledger too.
 	agentScale collect.AgentScaleRecorder
@@ -383,6 +390,10 @@ func (s *Server) flowHistory() *flowHistory {
 			dir = filepath.Join(filepath.Dir(path), flowRecordDir)
 		}
 		s.flow.record = autobalance.OpenFlowRecorder(dir)
+		record := s.flow.record
+		s.flow.history.opened = func(e flowOpenedIssue) {
+			record.NoteOpened(autobalance.FlowEvent{Key: flowRecordKey("issue", e.Repo, e.Number), Repo: e.Repo, At: e.OpenedAt}, time.Now())
+		}
 		s.flow.filters.path = flowFilterPath(path)
 	})
 	return s.flow.history
@@ -546,6 +557,11 @@ var flowDefaultWorkflow = sync.OnceValue(func() string {
 	return p.Name + "@" + p.Version
 })
 
+// flowRecordKey names an item in the long record.
+func flowRecordKey(kind, repo string, number int) string {
+	return strings.ToLower(repo) + "/" + kind + "#" + strconv.Itoa(number)
+}
+
 // flowRecordItems are the board's open items as the long record keeps them: an
 // item drawn on another item's row has no stage of its own. A change that
 // closes an end user's issue is for that end user too.
@@ -558,8 +574,38 @@ func flowRecordItems(resp *StageTrackerResponse) []autobalance.FlowItem {
 		}
 		return flowDefaultWorkflow()
 	}
-	key := func(kind, repo string, number int) string {
-		return strings.ToLower(repo) + "/" + kind + "#" + strconv.Itoa(number)
+	key := flowRecordKey
+	// The column of a workflow of its own. The monitor's are in Simple.Stage.
+	column := func(it StageTrackerItem) string {
+		if resp.Workflows == nil {
+			return ""
+		}
+		w := resp.Workflows.Repos[it.Repo]
+		if w.Error != "" || w.Hash == resp.Workflows.Default.Hash {
+			return ""
+		}
+		for _, c := range w.Columns {
+			if slices.Contains(c.Numbers, it.Stage) {
+				return c.Label
+			}
+		}
+		return ""
+	}
+	created := map[string]time.Time{}
+	for _, it := range resp.Items {
+		if it.Kind == "issue" && it.CreatedAt != nil {
+			created[key("issue", it.Repo, it.Number)] = *it.CreatedAt
+		}
+	}
+	// A change counts from when the issue it belongs to was opened.
+	opened := func(it StageTrackerItem) time.Time {
+		if at, ok := created[key("issue", it.Repo, it.NestedUnder)]; ok && it.Kind == "pr" {
+			return at
+		}
+		if it.CreatedAt == nil {
+			return time.Time{}
+		}
+		return *it.CreatedAt
 	}
 	endUser := map[string]bool{}
 	for _, it := range resp.Items {
@@ -581,11 +627,13 @@ func flowRecordItems(resp *StageTrackerResponse) []autobalance.FlowItem {
 			}
 		}
 		item.Tags.Author = flowRecordAuthor(it)
+		item.Opened = opened(it)
 		if rows[i] {
 			item.Working = it.HealthGroup == askpolicy.GroupMoving
 			if it.Simple != nil {
 				item.Stage = it.Simple.Stage
 			}
+			item.Column = column(it)
 		}
 		out = append(out, item)
 	}

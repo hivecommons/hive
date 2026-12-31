@@ -166,7 +166,10 @@ type PullRequest struct {
 	// only an in-place adoption owns the PR's branch, so the fix gate never
 	// pushes here; the copy is where fixes go.
 	SupersededByHive bool
-	SupersedingPR    int
+	// DuplicateHeldBy is the PR this one is held as a duplicate of, 0 when
+	// it is not held (hivecommons/hive#29023). No fix is dispatched for it.
+	DuplicateHeldBy int
+	SupersedingPR   int
 	// AppAuthored is true when the hive's App login opened the PR
 	// (github.PullRequest.AppAuthored), the login test the stage engine's
 	// author kind makes. The verdict refresh reads it to leave the hive's

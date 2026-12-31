@@ -88,8 +88,18 @@ has "$lane" 'replicas: 1' "one worker per pod, one item at a time"
 has "$lane" 'HIVE_SCANNER_REST_SOURCES' "the scanner's REST sources are named"
 has "$lane" 'value: "\*"' "every lane source (no relay shares the lane)"
 has "$lane" 'emptyDir: \{\}' "worker state is pod-local"
+has "$lane" 'ephemeral-storage: "8Gi"' "a lane worker asks for node disk"
+has "$lane" 'ephemeral-storage: "15Gi"' "a lane worker's node disk is bounded"
+HIVE_CLANKER_WORKER_DISK_REQUEST=3Gi HIVE_CLANKER_WORKER_DISK_LIMIT=20Gi "$GENERATOR" guide >"$tmp/disk.yaml" 2>/dev/null || true
+has "$tmp/disk.yaml" 'ephemeral-storage: "3Gi"' "the disk request is a parameter"
+has "$tmp/disk.yaml" 'ephemeral-storage: "20Gi"' "the disk limit is a parameter"
 # No credential is generated and no second scaler ships.
 hasnt "$lane" 'kind: (Secret|HorizontalPodAutoscaler|ScaledObject)' "no Secret and no second scaler"
+
+rev_disk="$tmp/reviewer-disk.yaml"
+"$GENERATOR" reviewer >"$rev_disk" 2>/dev/null || true
+has "$rev_disk" 'HIVE_REVIEWER_FARM_SWEEP_DIR' "a reviewer pod clears leftover checkouts"
+hasnt "$lane" 'HIVE_REVIEWER_FARM_SWEEP_DIR' "the lane worker has no such setting"
 
 # ── 2. replicas and namespace are parameters, not edits ─────────────────────
 lane3="$(env HIVE_CLANKER_WORKER_REPLICAS=3 "$GENERATOR" architect fleet-ns >"$tmp/architect.yaml" 2>/dev/null; printf '%s' "$tmp/architect.yaml")"
@@ -132,6 +142,8 @@ has "$prod" 'HIVE_PRODUCER_ROLE' "the role reaches the entry point"
 has "$prod" 'HIVE_PRODUCER_REPOS' "the repositories are configured"
 has "$prod" 'org/one,org/two' "the repositories are the operator's list"
 has "$prod" 'concurrencyPolicy: Forbid' "one turn of a role at a time"
+has "$prod" 'ephemeral-storage: "2Gi"' "a producer asks for node disk"
+has "$prod" 'ephemeral-storage: "8Gi"' "a producer's node disk is bounded"
 has "$prod" 'schedule: "\*/10 \* \* \* \*"' "the schedule is a polling tick"
 has "$prod" 'restartPolicy: Never' "a CronJob pod never restarts a finished turn"
 has "$prod" 'fsGroup: 1000' "the producer pod's fsGroup can read the 0440 Secret files"
@@ -213,6 +225,12 @@ ARGS=(scanner)
 HIVE_CLANKER_WORKER_REPLICAS=010 refuses "a replica count with a leading zero (bash (( )) and YAML 1.1 would both read 010 as 8)"
 ARGS=(scanner)
 HIVE_CLANKER_WORKER_REPLICAS=09 refuses "a replica count of 09 (not a decimal number)"
+ARGS=(scanner)
+HIVE_CLANKER_WORKER_DISK_REQUEST=8 refuses "a disk request without its unit"
+ARGS=(scanner)
+HIVE_CLANKER_WORKER_DISK_LIMIT=$'15Gi"\n  injected: "x' refuses "a disk limit with a second line"
+ARGS=(scanner)
+HIVE_CLANKER_WORKER_DISK_REQUEST=16Gi refuses "a disk request above the limit"
 ARGS=(scanner "not a namespace")
 refuses "a namespace outside the object-name alphabet"
 ARGS=(scanner)

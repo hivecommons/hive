@@ -154,6 +154,10 @@ func (h *ContributeWSHub) reworkBlockerFor(c claims.Claim) (reworkBlocker, bool)
 	if !ok {
 		return reworkBlocker{}, false
 	}
+	if rec.DuplicateHold.Winner > 0 {
+		// No repair lifts a duplicate hold (hivecommons/hive#29023).
+		return reworkBlocker{}, false
+	}
 	// 072 hands a clanker's PR back to its author; 071 hands a person's or a
 	// trusted author's PR back. Both mean "work owed by the author", which is
 	// what the rework call is about; the hive's own fix lane (070/074) is

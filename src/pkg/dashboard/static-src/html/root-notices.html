@@ -28,10 +28,8 @@
       data-keydown-action="submitGitHubInstallationID" data-prevent="1" data-keys="Enter"
       title="After installing the app, paste the numeric installation_id from the install URL (github.com/settings/installations/&lt;ID&gt;)"
       style="width:120px;padding:var(--sp-3) var(--sp-4);margin-right:var(--sp-3);background:var(--panel);border:1px solid var(--line);border-radius:var(--r-sm);color:var(--text);font-size:0.8rem" />
-    <!-- Where-do-I-find-this hint. Content is injected by
-         renderGitHubAppInstallIdHint() because the GitHub host and org are only
-         known at runtime (a GHE hive must not be told to look at github.com).
-         The button is click/keyboard operable, not hover-only. -->
+    <!-- Where-do-I-find-this hint, injected by renderGitHubAppInstallIdHint():
+         the GitHub host and org are only known at runtime. -->
     <span class="gh-idhint" id="gh-app-install-id-hint">
       <button type="button" class="gh-idhint-btn" id="gh-app-install-id-hint-btn"
         aria-expanded="false" aria-controls="gh-app-install-id-hint-pop"

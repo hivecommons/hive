@@ -21,6 +21,7 @@ import (
 const (
 	notOfferedFailureStreak   = "failure_streak"
 	notOfferedRepoPushHold    = "repo_push_hold"
+	notOfferedForkArchived    = filterForkArchived
 	notOfferedReclaimCooldown = filterReclaimCooldown
 	notOfferedCoolOff         = "contributor_cool_off"
 	notOfferedYankExclusion   = "yank_self_exclusion"
@@ -55,6 +56,18 @@ func (h *ContributeWSHub) contributorOfferHoldFor(c *ContributorConnection, repo
 			detail: "your agent could not push its branch to your fork of this repository",
 			until:  hold.Until,
 		}, true
+	}
+	// hivecommons/hive#28935: the selection scan skips a repository whose fork
+	// of this account is archived (cache only, like the scan), so the row is
+	// marked the same way and the hold lapses with the cache entry.
+	if c.profile.GitHubUsername != "" {
+		if e, hit := h.cachedForkPushTarget(repoFull, c.profile.GitHubUsername, now); hit && e.archived {
+			return contributorOfferHold{
+				reason: notOfferedForkArchived,
+				detail: "your fork " + e.fork + " is archived, so every push to it is refused; " + forkArchivedFix(false),
+				until:  e.at.Add(forkPushTargetCacheTTL),
+			}, true
+		}
 	}
 	if until, held := h.reclaimCooldownUntil(identityOf(c), itemKey, now); held {
 		return contributorOfferHold{

@@ -404,6 +404,14 @@ func (r *Recorder) SendKickWithSource(name string, message string, source string
 	return r.errFor(name)
 }
 
+// SendKickWithContext records under the SendKickWithSource name: the context
+// only carries trace identity and the kick id
+// (hivecommons/hive#28931), so the effect under test is unchanged when a
+// caller routes through the context-aware path.
+func (r *Recorder) SendKickWithContext(ctx context.Context, name string, message string, source string) error {
+	return r.SendKickWithSource(name, message, source)
+}
+
 func (r *Recorder) SendKickAsync(name string, message string) (bool, error) {
 	r.record("SendKickAsync", name, message)
 	if r.KickErr != nil {

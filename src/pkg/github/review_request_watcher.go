@@ -86,6 +86,11 @@ type ReviewRequest struct {
 	// notification, one resolvable thread per comment. A comment the diff
 	// cannot anchor is folded into Body. See review_inline_comments.go.
 	Comments []ReviewInlineComment `json:"comments,omitempty"`
+	// Recommendation carries event "recommendation": the adjudicator's
+	// recommendation on the item that asks a person
+	// (review_request_recommendation.go). Who recommended is not in it; the
+	// file's owner is the identity.
+	Recommendation *RecommendationRequest `json:"recommendation,omitempty"`
 }
 
 // ReviewResponse is written next to a consumed request as <name>.result.json.
@@ -273,7 +278,7 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	if !c.reviewRetries.allows(path, nowFn()) {
 		return
 	}
-	data, _, err := readUntrustedFile(path, requestMaxBytes)
+	data, fi, err := readUntrustedFile(path, requestMaxBytes)
 	if err != nil {
 		if errors.Is(err, errDropBoxFileRejected) {
 			// A FIFO, symlink, or oversize drop can never become a valid
@@ -302,6 +307,15 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	// whatever the file says (hivecommons/hive#14986).
 	if src.agent != "" {
 		req.Agent = src.agent
+	}
+
+	// A recommendation is not a review: it writes nothing to the forge, so
+	// none of the review machinery below (events, label gates, verdict
+	// routing) applies. It shares only the drop box, the shape discipline
+	// and the file-owner identity (review_request_recommendation.go).
+	if isRecommendationEvent(req.Event) {
+		c.handleRecommendationRequest(ctx, path, req, src, fi, nowFn)
+		return
 	}
 
 	apiEvent, state, okEvent := reviewEventToAPI(req.Event)
@@ -386,8 +400,11 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	}
 
 	// Authorize: forge-resistance (file UID must be the claimed agent) + the same
-	// push-capability gate as opening a PR. A nil authorizer fails closed.
-	fileUID := statUID(data, path)
+	// push-capability gate as opening a PR. A nil authorizer fails closed. The
+	// UID is the owner of the inode the bytes were read from (fi above), not a
+	// re-stat of the path, so a path swapped for a symlink after the read
+	// cannot change whose request this is.
+	fileUID := fileOwnerUID(fi)
 	if src.agent != "" {
 		// A staged spool file is owned by hive, not the agent: its owning
 		// UID proves nothing. The proving was done at ingest instead: the

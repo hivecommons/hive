@@ -5969,6 +5969,24 @@
                           },
                           "approvals_known": {
                             "type": "boolean"
+                          },
+                          "labels": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "linked_issues": {
+                            "type": "array",
+                            "items": {
+                              "type": "integer"
+                            }
+                          },
+                          "folders": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
                           }
                         }
                       }
@@ -9245,6 +9263,33 @@
                       "type": "string",
                       "format": "date-time"
                     },
+                    "usual": {
+                      "type": "object",
+                      "description": "What is usual at this time of day for produced, open, working and merged: value is null until it is known, series the usual of the last 24 clock hours, and at when it was worked out"
+                    },
+                    "stages": {
+                      "type": "object",
+                      "description": "The stages Working opens into, with a choice or without: a sentence, its source, and for each stage the count, the median and usual time, the oldest item, and whether it is the slowest or holds an old item",
+                      "properties": {
+                        "line": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string"
+                        },
+                        "usual_from": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "When usual can be said, absent once it is"
+                        },
+                        "stages": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        }
+                      }
+                    },
                     "view": {
                       "type": "object",
                       "description": "Absent when nothing is chosen. A null number is not known, never 0",
@@ -9376,6 +9421,33 @@
                     "generated_at": {
                       "type": "string",
                       "format": "date-time"
+                    },
+                    "usual": {
+                      "type": "object",
+                      "description": "What is usual at this time of day for produced, open, working and merged: value is null until it is known, series the usual of the last 24 clock hours, and at when it was worked out"
+                    },
+                    "stages": {
+                      "type": "object",
+                      "description": "The stages Working opens into, with a choice or without: a sentence, its source, and for each stage the count, the median and usual time, the oldest item, and whether it is the slowest or holds an old item",
+                      "properties": {
+                        "line": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string"
+                        },
+                        "usual_from": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "When usual can be said, absent once it is"
+                        },
+                        "stages": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        }
+                      }
                     },
                     "view": {
                       "type": "object",
@@ -40079,6 +40151,178 @@
         }
       }
     },
+    "/api/news/on-demand": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "A Hive News edition for a window the reader picks",
+        "description": "Built for this request, marked on_demand and never stored. Give hours, or from and to (days in the hive's time zone, both included). record_short is true when the window starts before the oldest merge on record.",
+        "parameters": [
+          {
+            "name": "hours",
+            "in": "query",
+            "required": false,
+            "description": "1 to 168",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "YYYY-MM-DD",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "YYYY-MM-DD",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "edition": {
+                      "type": "object"
+                    },
+                    "record_short": {
+                      "type": "boolean"
+                    },
+                    "record_since": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/config/news": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Hive News settings",
+        "description": "Owner only. The effective dashboard.news settings.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "publishAt": {
+                      "type": "string"
+                    },
+                    "windowH": {
+                      "type": "integer"
+                    },
+                    "showHighlights": {
+                      "type": "boolean"
+                    },
+                    "showThemes": {
+                      "type": "boolean"
+                    },
+                    "showProjects": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Save Hive News settings",
+        "description": "Owner only. Changes only the fields sent, without a restart. An invalid value changes nothing.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "publishAt": {
+                    "type": "string"
+                  },
+                  "windowH": {
+                    "type": "integer"
+                  },
+                  "showHighlights": {
+                    "type": "boolean"
+                  },
+                  "showThemes": {
+                    "type": "boolean"
+                  },
+                  "showProjects": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "publishAt": {
+                      "type": "string"
+                    },
+                    "windowH": {
+                      "type": "integer"
+                    },
+                    "showHighlights": {
+                      "type": "boolean"
+                    },
+                    "showThemes": {
+                      "type": "boolean"
+                    },
+                    "showProjects": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/news": {
       "get": {
         "tags": [
@@ -40094,6 +40338,14 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "sections": {
+                      "type": "object",
+                      "properties": {
+                        "highlights": {"type": "boolean"},
+                        "themes": {"type": "boolean"},
+                        "projects": {"type": "boolean"}
+                      }
+                    },
                     "enabled": {
                       "type": "boolean"
                     },

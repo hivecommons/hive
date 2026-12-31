@@ -1455,19 +1455,50 @@ Working is the Throughput menu chip's middle number.
 - *Producing 12 per hour*
 - *Working 62 in work*
 
-Under the four numbers a thin track has three steps (`trackView`, `trackDots`, `dotsFor`); it carries dots and no words.
-A card narrowed by the choices draws its dots from the choice's own rates (`trackDots`), and shows no stages list.
-Details has a *Stages of Working* summary (`stagesView`) with five stops, for the whole hive only:
+Each number says how it stands against its usual (`usualWords`), or nothing while that is not known:
 
-- *Ready for a worker: 4*
-- *Being worked on: 9*
-- *CI: 2*
-- *Review: 21*
-- *Merging: 3*
+- *▲ 18% above usual*
+- *▼ 12% below usual*
+- *▬ about usual*
+- *▲ 3 more than usual* (where the usual is under 5)
+- *Usual: 22, the average for 20:00 to 23:00 over the last 30 days, 28 days of data, from the hive's record of merges.
+  Worked out Dec 30, 21:05.* (its hover, and a line in Details)
+- *Not enough history yet to say what is usual for Producing, Open. It is known from Jan 7, 10:00.* (Details)
+- *Of the 62 items in work the oldest, change 7 of acme/console, is open 6 days, and half of them 12 hours or longer.* (the hover of the Working number, and Details)
 
-The stop holding the most items (at least 3) is marked with ◎, and one sentence names it:
+Under the four numbers a thin track has three steps of dots (`trackSteps`, `dotsFor`, `dotSeconds`) and no words but its hovers:
 
-- *Review is the slow step: 21 items sit there.*
+- *12 issues opened in the last hour. One dot for each 5.*
+- *11 items left Ready for a worker in the last hour, from the hive's flow record.*
+- *24 changes merged in the last hour.*
+- *Not known how many changes merged in the last hour.*
+- *Slower dots, longer time: CI takes 40 minutes, the median of 36 stays in the last 24 hours, from the hive's flow record.*
+- *They bunch because more came to CI than left it in the last hour, 30 and 12, from the hive's flow record.*
+- *A stopped square is an old item. Click Working to see where.*
+
+A card narrowed by the choices draws its dots from the choice's own rates.
+Working opens its stages (`stagesView`, with the sentence from Go `ViewFlowStages`), five or the workflow's own columns.
+
+- *Ready for a worker 4 · time not known yet*
+- *CI 32 · about 40 minutes each · usual is 19 minutes · oldest 2 hours ◎ slowest*
+- *Review 5 · about 12 minutes each · usual is 15 minutes · oldest at least 3 hours ■ one is old*
+
+One sentence stands above them:
+
+- *CI takes the longest: about 40 minutes each, 32 items there now, usual is 19 minutes.*
+- *CI holds the most: 12 items. How long they take is not known yet.*
+- *One item in Review has waited 3 hours, usual is 15 minutes.* (after either)
+- *No stage holds enough items to be called slow.*
+- *Reading the stages…*
+- *The stages could not be read. The next refresh tries again.*
+
+Where the figures are from is in each hover and under *How we know*:
+
+- *Now: 32, the rows the hive can move, from the activity monitor.*
+- *Time there: 40 minutes, the median of 36 stays in the last 24 hours, from the hive's flow record.*
+- *Oldest there: change 12 of acme/console, opened 2 days ago. Half of them have stood there 30 minutes or longer.*
+- *Time on hold, blocked or waiting for a person does not count.*
+- *What is usual is known from Jan 7, 10:00.*
 
 The card shows the switch *Off / Advise*, one sentence and, when the hive offers it,
 the one button *Request upgrade* (its words in The Flow card's upgrade words below).
@@ -1535,7 +1566,7 @@ It says *change* for a pull request or a merge request, so it reads the same on 
 New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28744](https://github.com/hivecommons/hive/issues/28744), [#28745](https://github.com/hivecommons/hive/issues/28745), [#28747](https://github.com/hivecommons/hive/issues/28747), [#28887](https://github.com/hivecommons/hive/issues/28887)).
 
 - **Words** — 2 sentences; notes and refusals ≤ 12
-- **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`
+- **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_stages_test.go`, `flow_usual_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`
 
 ### The Flow card's upgrade words
 

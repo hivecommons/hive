@@ -36,6 +36,7 @@
   // The card narrowed (hivecommons/hive#28911). Repo is the section's own
   // choice; the hive keeps all four for the account and does the counting.
   var FILTER_API = '/api/stage-tracker/flow', FILTER_EVERY_MS = 10000;
+  var STAGES_EVERY_MS = 60000; // the whole hive's stages and what is usual
   var FILTERS = ['repo', 'workflow', 'for', 'author'];
   var FILTER_WORDS = { 'end-user': 'end users', internal: 'internal work', hive: 'written by the hive', contributor: 'written by contributors' };
   // The adjudicator's half of Details (#28825): the track record of
@@ -218,7 +219,7 @@
     if (r && r.share != null) {
       share = percent(r.share);
       var opened = r.issues_opened_share;
-      if (on && opened != null && Math.round(opened * 100) !== Math.round(r.share * 100))
+      if (on && opened != null && percent(opened) !== share)
         share = 'aims for ' + share + ', ' + percent(opened) + ' of the last hour\u2019s issues';
     }
     return { repo: (r && r.repo) || '', share: share, reason: (r && r.reason) || '', source: repoSource(r) };
@@ -384,6 +385,7 @@
     var changes = ((advice && advice.changes) || []).map(function (x) { return x.agent + ' from ' + x.from + ' to ' + x.to; }).join(', ');
     var stuck = notMoving(c.not_moving);
     return {
+      now: { produced: opened, open: open, working: working, merged: merged },
       produced: num(opened) + ' per hour',
       working: num(working) + ' in work',
       open: num(open) + ' items',
@@ -422,38 +424,109 @@
   // 8, none at 0 or when the rate is not known. A drawing size only.
   function dotsFor(rate) { return known(rate) && rate > 0 ? Math.min(8, Math.max(1, Math.ceil(rate / 5))) : 0; }
 
-  // Pure: the track under the four figures. The three steps run Producing to
-  // Open, Open to Working, Working to Merging. The hive measures the items an
-  // hour only where it records them (opened and merged); a step without a
-  // measured rate has no dots. No stage time is known yet, so the dots stand
-  // still and evenly spaced (#28911).
-  function trackView(d) {
-    var c = d && d.flow && d.flow.control;
-    if (!c) return [0, 0, 0];
-    return [dotsFor(c.by_producers + c.by_people + c.by_unknown), 0, dotsFor(c.merged_hour)];
+  // Pure: how long a dot takes for its way: 3 seconds for a stage of a moment,
+  // 9 for one of a day. 0 when the time is not known: it stands still.
+  function dotSeconds(minutes) { return known(minutes) ? Math.round(2 * Math.min(9, 3 + 2 * Math.log10(1 + minutes))) / 2 : 0; }
+
+  // Pure: the three steps of the track, Producing to Open, Open to Working and
+  // Working to Merging (#28911). `answer` is the hive's answer for the card's
+  // choice, `narrowed` whether one is made: the choice's own rates drive the
+  // steps then, never the whole hive's. What is not measured has no dots, or
+  // dots that stand still.
+  function trackSteps(d, answer, narrowed) {
+    var c = !narrowed && d && d.flow && d.flow.control, a = (narrowed && answer && answer.view) || {};
+    var stops = (answer && answer.stages && answer.stages.stages) || [], first = stops[0], last = stops[stops.length - 1];
+    var slow = stops.reduce(function (best, s) { return s.time && (!best || s.time.minutes > best.time.minutes) ? s : best; }, null);
+    var old = function (list) { return Math.min(3, list.reduce(function (n, s) { return n + (s.old_items || 0); }, 0)); };
+    var step = function (rate, words, ahead, stopped) {
+      var dots = dotsFor(rate), secs = dots && ahead && ahead.time ? dotSeconds(ahead.time.minutes) : 0;
+      var bunch = !!(secs && ahead.in > ahead.out), says = !known(rate) ? words.replace('{n}', 'Not known how many') : words.replace('{n}', rate) + (dots ? ' One dot for each 5.' : '');
+      if (secs) says += ' Slower dots, longer time: ' + ahead.label + ' takes ' + timeSource(ahead.time);
+      if (bunch) says += ' They bunch because more came to ' + ahead.label + ' than left it in the last hour, ' + ahead.in + ' and ' + ahead.out + ', from the hive\u2019s flow record.';
+      if (stopped) says += ' A stopped square is an old item. Click Working to see where.';
+      return { dots: dots, seconds: secs, bunch: bunch, stopped: stopped, title: says };
+    };
+    return [
+      step(c ? c.by_producers + c.by_people + c.by_unknown : a.produced, '{n} issues opened in the last hour.', first, 0),
+      step(first ? first.out : null, first ? '{n} items left ' + first.label + ' in the last hour, from the hive\u2019s flow record.' : '{n} items went on to work in the last hour.', slow, old(stops.slice(0, -1))),
+      step(c ? c.merged_hour : a.merged, '{n} changes merged in the last hour.', last, old(stops.slice(-1))),
+    ];
   }
 
-  // Pure: the dots a narrowed card shows. `answer` is the filtered view while
-  // a choice narrows the card ({} while its numbers are still being read) and
-  // null otherwise: the filter's rates drive the steps then, never the whole
-  // hive's, and a rate the record does not know leaves its step empty (#28911).
-  function trackDots(d, answer) {
-    return answer ? [dotsFor(answer.produced), 0, dotsFor(answer.merged)] : trackView(d);
+  // Pure: a figure against what is usual at this time of day. The mark and the
+  // words carry it, and it has no colour: above usual is not bad by itself.
+  // '' while either is not known.
+  function usualWords(now, u) {
+    var usual = u && u.value;
+    if (!known(now) || !known(usual)) return '';
+    var gap = now - usual, up = gap > 0, mark = up ? '\u25B2 ' : '\u25BC ';
+    if (usual < 5) {
+      var n = Math.round(Math.abs(gap));
+      return n ? mark + n + (up ? ' more' : ' fewer') + ' than usual' : '\u25AC about usual';
+    }
+    return Math.abs(gap) <= usual / 10 ? '\u25AC about usual' : mark + Math.round(Math.abs(gap) / usual * 100) + '% ' + (up ? 'above' : 'below') + ' usual';
+  }
+  function usualSource(u, now, at) {
+    if (!u || !known(u.value)) return '';
+    var hour = new Date(now);
+    hour.setMinutes(0, 0, 0);
+    return 'Usual: ' + r1(u.value) + ', the average for ' + clock(+hour - 36e5) + ' to ' + clock(+hour + 72e5) + ' over the last 30 days, ' + u.days + ' days of data, from ' + u.record + '. Worked out ' + when(at) + '.';
   }
 
-  // Pure: the stops Working opens into, in the order work goes through them.
-  // Counts are the rows the hive can move at each stage now.
-  var STOPS = [['ready', 'Ready for a worker'], ['working', 'Being worked on'], ['ci', 'CI'], ['review', 'Review'], ['merging', 'Merging']];
-  var SLOW_MIN = 3; // a stage must hold at least this many items to be the slow one
-  function stagesView(d) {
-    var s = d && d.flow && d.flow.control && d.flow.control.stages;
-    if (!s) return { stops: [], slow: '', line: '' };
-    var stops = STOPS.map(function (x) { return { key: x[0], label: x[1], count: Number(s[x[0]]) || 0, slow: false }; });
-    // No stage times are measured yet, so the slow stage is the one holding the most (first on a tie).
-    var slow = null;
-    stops.forEach(function (st) { if (st.count >= SLOW_MIN && (!slow || st.count > slow.count)) slow = st; });
-    if (slow) slow.slow = true;
-    return { stops: stops, slow: slow ? slow.key : '', line: slow ? slow.label + ' is the slow step: ' + slow.count + ' items sit there.' : '' };
+  // Pure: what Details says about usual, one line for each figure and one for
+  // those it is not known for.
+  function usualLines(figures, usual, at) {
+    if (!usual) return [];
+    var none = [], from = '', lines = [];
+    [['Producing', 'produced'], ['Open', 'open'], ['Working', 'working'], ['Merging', 'merged']].forEach(function (f) {
+      var u = usual[f[1]] || {}, words = usualWords(figures[f[1]], u);
+      if (words) lines.push(f[0] + ', ' + words.slice(2) + '. ' + usualSource(u, at, usual.at));
+      else if (!known(u.value)) { none.push(f[0]); if (u.from && u.from > from) from = u.from; }
+    });
+    if (none.length) lines.push('Not enough history yet to say what is usual for ' + none.join(', ') + '.' + (from ? ' It is known from ' + when(from) + '.' : ''));
+    return lines;
+  }
+  function ageWords(age, at) {
+    return !age ? '' : 'Of the ' + age.count + ' items in work the oldest, ' + age.item + ', is open ' + sinceWords(age.opened, at) + ', and half of them ' + sinceWords(age.half_opened, at) + ' or longer. Without what is on hold, blocked or waiting for a person. ' + sourceOf('From the activity monitor.', at);
+  }
+
+  // Pure: minutes in words, as the server words them in its sentence.
+  function took(minutes) {
+    var m = Math.round(minutes), of = function (n, unit) { return n + ' ' + unit + (n === 1 ? '' : 's'); };
+    return !(m >= 1) ? 'under 1 minute' : m < 60 ? of(m, 'minute') : m < 2880 ? of(Math.round(m / 60), 'hour') : of(Math.round(m / 1440), 'day');
+  }
+  function sinceWords(iso, now) { return took((new Date(now) - new Date(iso)) / 60000); }
+  // Pure: a median time, and where it is from.
+  function timeSource(t) {
+    if (!t) return '';
+    var h = t.window_hours || 0;
+    return took(t.minutes) + ', ' + (t.samples ? 'the median of ' + t.samples + (t.samples === 1 ? ' stay' : ' stays') : 'a median')
+      + (!h ? '' : h > 24 && h % 24 === 0 ? ' over ' + h / 24 + ' days' : ' in the last ' + h + ' hours') + ', from ' + t.record + '.';
+  }
+
+  // Pure: the stages Working opens into (#28911), as the hive's answer has
+  // them: which is slow, and what is old, are the server's to say. `a` is
+  // undefined while it is being read and null when it could not be.
+  function stagesView(a) {
+    var s = a && a.stages, at = a && a.generated_at;
+    if (!s) return { lead: a === null ? 'The stages could not be read. The next refresh tries again.' : 'Reading the stages\u2026', source: '', lines: [] };
+    var lines = (s.stages || []).map(function (st) {
+      var o = st.oldest, says = [], from = ['Now: ' + st.count + ', the rows the hive can move, from the activity monitor.'], many = usualWords(st.count, st.usual_count);
+      if (many) from.push('That is ' + many.slice(2) + '. ' + usualSource(st.usual_count, at, a.usual && a.usual.at));
+      if (known(st.in) && known(st.out)) from.push('In the last hour ' + st.in + ' came and ' + st.out + ' left.');
+      if (st.time) { says.push((st.time.minutes < 0.5 ? '' : 'about ') + took(st.time.minutes) + ' each'); from.push('Time there: ' + timeSource(st.time)); }
+      if (st.usual) { says.push('usual is ' + took(st.usual.minutes)); from.push('Usual: ' + timeSource(st.usual)); }
+      if (o) {
+        says.push('oldest ' + (o.at_least ? 'at least ' : '') + sinceWords(o.since, at));
+        from.push('Oldest there: ' + o.item + (o.opened ? ', opened ' + sinceWords(o.opened, at) + ' ago' : '') + '. Half of them have stood there ' + sinceWords(st.half_since, at) + ' or longer. From the hive\u2019s flow record.');
+      }
+      if (st.count && !st.time) says.push('time not known yet');
+      return { label: st.label, count: st.count, words: says.join(' \u00b7 '), mark: [st.slow ? '\u25CE slowest' : '', !st.old ? '' : st.old_items > 1 ? '\u25A0 ' + st.old_items + ' are old' : '\u25A0 one is old'].filter(Boolean).join(' \u00b7 '), slow: !!st.slow, old: !!st.old, source: from.join(' ') };
+    });
+    return {
+      lead: s.line || 'No stage holds enough items to be called slow.', lines: lines,
+      source: sourceOf((s.source ? s.source + ' ' : '') + 'Time on hold, blocked or waiting for a person does not count.' + (s.usual_from ? ' What is usual is known from ' + when(s.usual_from) + '.' : ''), at),
+    };
   }
 
   // Pure: what the card is narrowed to, in words; '' for all of it.
@@ -472,6 +545,7 @@
     var short = a && (a.produced == null || a.merged == null || (a.queue || {}).change == null);
     var history = !a ? '' : NO_HISTORY + ' for ' + words + '. ' + (a.began ? 'The record that tells these apart began ' + when(a.began) + '.' : 'The record that tells these apart has not begun.');
     var of = ' for ' + words + ', from the hive\u2019s record of ';
+    v.now = a ? { produced: a.produced, open: a.open, working: a.working, merged: a.merged } : {};
     v.produced = num(a && a.produced) + ' per hour';
     v.open = num(a && a.open) + ' items';
     v.working = num(a && a.working) + ' in work';
@@ -522,6 +596,17 @@
   // esc is the one shared helper near the top of this closure: it escapes
   // quotes too, so every text the panel draws — the bands and the adjudicator
   // half alike — goes out through the same named entities.
+
+  // Pure: the faint line of what is usual behind a figure's line. Only where
+  // that line covers the whole day, so both stand on the same hours.
+  function usualLine(name, series, narrowed, usual) {
+    var out = { svg: '', key: '', max: undefined }, day = narrowed || name === 'produced' || name === 'merged' ? 24 : 90;
+    if (!usual || usual.length < 2 || !usual.every(known) || series.length < day) return out;
+    out.max = Math.max.apply(null, series.concat(usual, 1));
+    out.svg = '<polyline class="flow-usual-line" fill="none" points="' + usual.map(function (v, i) { return r1(i * LINE_W / (usual.length - 1)) + ',' + r1(LINE_H - 1 - v / out.max * (LINE_H - 2)); }).join(' ') + '"/>';
+    out.key = '|' + usual.map(r1).join();
+    return out;
+  }
 
   // Pure: the stretches of hours with a number, as [first, last]. A line never
   // crosses an hour nobody recorded.
@@ -685,7 +770,7 @@
   function number(title, name, tip, open) {
     // The queue history's words stand under the Open number, whose count they
     // are about (#28908 made Working the in-work count).
-    return '<div title="' + tip + '"' + (open ? ' data-flow-open="' + open + '" role="button" tabindex="0" aria-expanded="false"' : '') + '><div class="flow-name">' + title + '</div><div class="flow-big" data-flow="' + name + '"></div><div class="flow-net"' + (name === 'open' ? ' data-flow="net"' : '') + '></div><div class="flow-line" data-flow-line="' + name + '"></div></div>';
+    return '<div title="' + tip + '"' + (open ? ' data-flow-open="' + open + '" role="button" tabindex="0" aria-expanded="false"' : '') + '><div class="flow-name">' + title + '</div><div class="flow-big" data-flow="' + name + '"></div><div class="flow-usual" data-flow-usual="' + name + '"></div><div class="flow-net"' + (name === 'open' ? ' data-flow="net"' : '') + '></div><div class="flow-line" data-flow-line="' + name + '"></div></div>';
   }
   function choice(value, label, tip) { return '<label title="' + tip + '"><input type="radio" name="flow-mode" value="' + value + '"> ' + label + '</label>'; }
   function field(name, label) { return '<label>' + label + ' <input type="number" min="0" max="' + TARGET_MAX + '" step="1" inputmode="numeric" name="' + name + '"></label>'; }
@@ -701,18 +786,18 @@
       + number('Producing', 'produced', 'Issues opened in the last hour. Opens where producers work now, per repository', 'producing')
       // In the order work goes through the hive.
       + number('Open', 'open', 'Every open issue and change, also those on hold, blocked or waiting for a person')
-      + number('Working', 'working', 'What the hive can move now: ready for a worker, claimed, in progress, in checks, in review or about to merge. The Throughput menu shows the same number')
+      + number('Working', 'working', 'What the hive can move now: ready for a worker, claimed, in progress, in checks, in review or about to merge. The Throughput menu shows the same number. Opens its stages', 'working')
       + number('Merging', 'merged', 'Changes merged in the last hour')
       + '</div><div class="flow-track" data-flow-track aria-hidden="true">' + [0, 1, 2].map(function (i) { return '<span class="flow-step" data-flow-step="' + i + '"></span>'; }).join('') + '</div>'
-      // The list Producing opens (#28989): closed until the figure is clicked.
-      + '<div class="flow-repos" data-flow-repos hidden></div><p class="flow-say" role="status" data-flow="say"></p>'
+      // The lists Working (#28911) and Producing (#28989) open: closed until
+      // the figure is clicked, and one at a time.
+      + '<div class="flow-repos" data-flow-stages hidden></div><div class="flow-repos" data-flow-repos hidden></div><p class="flow-say" role="status" data-flow="say"></p>'
       + '<button type="button" class="hv-btn btn-primary btn-sm flow-upgrade" data-flow-upgrade hidden title="Ask for one upgrade of the hive itself. It restarts when the upgrade lands">Request upgrade</button>'
       + '<section class="flow-turn" aria-label="Your turn"><div class="flow-head"><h4 class="flow-title" data-turn-title>Your turn</h4><span>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-turn-all title="Ticks what the adjudicator recommends and nothing flags" disabled>Select all recommended</button> '
       + '<button type="button" class="hv-btn btn-primary btn-sm" data-turn-approve disabled>Approve</button></span></div>'
       + '<ul class="flow-turn-list" data-turn-list tabindex="0"></ul></section>'
       + '<details class="flow-details"><summary>Details</summary>'
-      + '<details class="flow-stages"><summary>Stages of Working</summary><ol class="flow-stops" data-flow-stops></ol><p class="flow-slow" data-flow-slow></p></details>'
       + '<div data-flow-details></div>'
       + '<h4 class="flow-title">Where the open work stands, by hour</h4><p class="flow-spot" role="status" data-flow-spot></p><div class="flow-bands-box" data-flow-bands></div>'
       + '<ul class="flow-legend" data-flow-legend></ul><details class="flow-data"><summary>Show as a table</summary><div class="flow-table" tabindex="0" data-flow-table></div></details>'
@@ -898,7 +983,7 @@
   // riding the page's own refresh, and a refresh changes its texts only,
   // never whether it is open.
   function renderRepos(card) {
-    var st = card._flow, el = card.querySelector('[data-flow-repos]'), tile = card.querySelector('[data-flow-open]');
+    var st = card._flow, el = card.querySelector('[data-flow-repos]'), tile = card.querySelector('[data-flow-open="producing"]');
     if (!el || !tile) return;
     var v = reposView(st.weights, st.filter.repo);
     // One repository is nothing to compare: what is open closes, and the
@@ -975,9 +1060,11 @@
       if (!r.ok) throw new Error('the hive answered ' + r.status);
       return r.json();
     }).then(function (a) {
-      st.weights = a && Array.isArray(a.repos) ? a : null;
+      if (!a || !Array.isArray(a.repos)) throw new Error('no repositories');
+      st.weights = a;
     }).catch(function () {
-      st.weights = null;
+      // The last answer stands. It says when it was worked out.
+      st.weights = st.weights || null;
     }).then(function () {
       st.weightsBusy = false;
       renderRepos(card);
@@ -990,9 +1077,51 @@
     else {
       if (!reposView(st.weights).canOpen) return;
       st.producingOpen = true;
+      st.stagesOpen = false;
       fetchWeights(card);
     }
     renderRepos(card);
+    renderStages(card);
+  }
+
+  // The stages Working opens into. A refresh changes the texts only.
+  function toggleStages(card) {
+    var st = card._flow;
+    st.stagesOpen = !st.stagesOpen;
+    if (st.stagesOpen) {
+      st.producingOpen = false;
+      if (!st.asking && Date.now() - st.askedAt > FILTER_EVERY_MS) askFiltered(card, false);
+    }
+    renderRepos(card);
+    renderStages(card);
+  }
+  function renderStages(card) {
+    var st = card._flow, el = card.querySelector('[data-flow-stages]'), tile = card.querySelector('[data-flow-open="working"]');
+    el.hidden = !st.stagesOpen;
+    tile.setAttribute('aria-expanded', st.stagesOpen ? 'true' : 'false');
+    if (!st.stagesOpen) { st.stagesKey = ''; return; }
+    var v = stagesView(st.answer || (st.failed ? null : undefined)), key = JSON.stringify(v);
+    if (st.stagesKey === key) return;
+    st.stagesKey = key;
+    var add = function (to, tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; n.textContent = text; to.appendChild(n); return n; };
+    var had = el.querySelector('summary'), focused = had && document.activeElement === had;
+    el.textContent = '';
+    add(el, 'p', 'flow-repos-head', v.lead).title = v.source;
+    if (!v.lines.length) return;
+    var list = add(el, 'ol', '', '');
+    v.lines.forEach(function (line) {
+      var li = add(list, 'li', line.slow ? 'flow-stop is-slow' : 'flow-stop', ''), main = add(li, 'p', 'flow-repo-line', '');
+      li.title = line.source;
+      add(main, 'strong', '', line.label + ' ' + line.count);
+      if (line.words) main.appendChild(document.createTextNode(' \u00b7 ' + line.words));
+      if (line.mark) add(main, 'span', 'flow-stop-mark', ' ' + line.mark);
+    });
+    var source = add(el, 'details', 'flow-repo-source', ''), name = add(source, 'summary', '', 'How we know');
+    v.lines.forEach(function (line) { add(source, 'p', '', line.label + '. ' + line.source); });
+    add(source, 'p', '', v.source);
+    source.open = !!st.stagesSource;
+    source.addEventListener('toggle', function () { st.stagesSource = source.open; });
+    if (focused) name.focus({ preventScroll: true });
   }
 
   // The adjudicator's half is asked for on its own, at most once a minute
@@ -1089,18 +1218,21 @@
 
   function build(card) {
     card.innerHTML = markup();
-    card._flow = { section: { repo: '', repos: [] }, filter: {}, drawn: {}, asks: 0, askedAt: 0, turn: [], lines: {}, dirty: false, busy: false, said: '', owner: false, saved: null, weights: undefined, weightsBusy: false, weightsAt: 0, reposSource: {}, producingOpen: false, reposMore: false, requested: false, reposKey: '' };
+    card._flow = { section: { repo: '', repos: [] }, filter: {}, drawn: {}, asks: 0, askedAt: 0, turn: [], lines: {}, dirty: false, busy: false, said: '', owner: false, saved: null, weights: undefined, weightsBusy: false, weightsAt: 0, reposSource: {}, producingOpen: false, stagesOpen: false, reposMore: false, requested: false, reposKey: '' };
     card.querySelector('[data-flow-details]').addEventListener('click', function (e) {
       var b = e.target.closest ? e.target.closest('[data-flow-notmoving]') : null;
       if (b) showInMonitor(card, b.getAttribute('data-flow-notmoving'));
     });
-    var openTile = card.querySelector('[data-flow-open]');
-    openTile.addEventListener('click', function () { toggleProducing(card); });
-    openTile.addEventListener('keydown', function (e) {
-      if (e.key !== 'Enter' && e.key !== ' ') return;
-      e.preventDefault();
-      toggleProducing(card);
+    card.querySelectorAll('[data-flow-open]').forEach(function (tile) {
+      var toggle = tile.getAttribute('data-flow-open') === 'working' ? toggleStages : toggleProducing;
+      tile.addEventListener('click', function () { toggle(card); });
+      tile.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        toggle(card);
+      });
     });
+    card.querySelector('[data-flow-open="working"]').classList.add('flow-openable');
     listenBands(card);
     card.querySelectorAll('[data-flow-filter]').forEach(function (el) {
       el.addEventListener('change', function () {
@@ -1217,8 +1349,8 @@
       if (ask !== st.asks) return;
       st.asking = false;
       st.failed = true;
-      if (!isFiltered(st.filter)) return;
-      st.answer = null;
+      // Without a filter the last stages stand, with the time they were read.
+      if (isFiltered(st.filter)) st.answer = null;
       redraw(card);
     });
   }
@@ -1259,7 +1391,7 @@
       }
     }
     if (d && !st.started && !st.asking && Date.now() - st.askedAt > FILTER_EVERY_MS) askFiltered(card, false);
-    else if (refreshed && st.started && isFiltered(st.filter) && !st.asking && Date.now() - st.askedAt > FILTER_EVERY_MS) askFiltered(card, false);
+    else if (refreshed && st.started && !st.asking && Date.now() - st.askedAt > (isFiltered(st.filter) ? FILTER_EVERY_MS : STAGES_EVERY_MS)) askFiltered(card, false);
     drawFilters(card);
     var v = isFiltered(st.filter) ? filtered(d, st.answer, st.filter, st.failed) : view(d);
     ['produced', 'working', 'open', 'net', 'merged', 'say'].forEach(function (n) { setText(card.querySelector('[data-flow="' + n + '"]'), v[n]); });
@@ -1268,9 +1400,17 @@
     merged.title = v.mergedSource;
     card.querySelector('[data-flow="say"]').title = v.source;
     card.querySelector('[data-flow="net"]').title = v.netSource;
+    var usual = (st.answer && st.answer.usual) || {}, stages = (st.answer && st.answer.stages) || {}, at = st.answer && st.answer.generated_at;
+    ['produced', 'open', 'working', 'merged'].forEach(function (n) {
+      var el = card.querySelector('[data-flow-usual="' + n + '"]');
+      setText(el, usualWords(v.now[n], usual[n]));
+      el.title = el.textContent ? usualSource(usual[n], at, usual.at) : '';
+    });
+    card.querySelector('[data-flow="working"]').title = ageWords(stages.age, at);
+    v.details = v.details.concat(v.details.length && st.answer ? usualLines(v.now, st.answer.usual, at).concat(ageWords(stages.age, at) || []) : []);
     var gap = gapSvg(v.queue, LINE_W, LINE_H);
     Object.keys(v.lines).forEach(function (n) {
-      var series = v.lines[n], short = v.short && series.length < 2, key = short ? NO_HISTORY : series.join();
+      var series = v.lines[n], short = v.short && series.length < 2, often = usualLine(n, series, v.short, (usual[n] || {}).series), key = short ? NO_HISTORY : series.join() + often.key;
       // The queue chart takes Open's line once two hours in a row are on
       // record. Until then it is the open count.
       if (n === 'open' && gap) {
@@ -1281,31 +1421,26 @@
       if (st.lines[n] === key) return;
       st.lines[n] = key;
       card.querySelector('[data-flow-line="' + n + '"]').innerHTML = short ? NO_HISTORY : series.length > 1 && root.renderSparkline
-        ? root.renderSparkline(null, series, { width: LINE_W, height: LINE_H, min: 0, color: 'var(--text-muted)', dot: false, id: 'flow-panel:' + n, label: n + ', last 24 hours' }) : '';
+        ? root.renderSparkline(null, series, { width: LINE_W, height: LINE_H, min: 0, max: often.max, before: often.svg, color: 'var(--text-muted)', dot: false, id: 'flow-panel:' + n, label: n + ', last 24 hours' }) : '';
     });
-    // The track follows the card's choice: the filter's rates when one
-    // narrows it, the hive's otherwise (#28911).
-    var dots = trackDots(d, isFiltered(st.filter) ? (st.answer && st.answer.view) || {} : null);
-    dots.forEach(function (n, i) {
-      var step = card.querySelector('[data-flow-step="' + i + '"]');
-      if (step.getAttribute('data-dots') === String(n)) return;
-      step.setAttribute('data-dots', String(n));
-      step.innerHTML = new Array(n + 1).join('<i></i>');
-    });
-    // The stages are counted only for the whole hive; a narrowed card's own
-    // sentence names the stage that holds the most there.
-    var sv = isFiltered(st.filter) ? { stops: [], slow: '', line: '' } : stagesView(d), stops = card.querySelector('[data-flow-stops]'), key = JSON.stringify(sv.stops);
-    if (st.stops !== key) {
-      st.stops = key;
-      stops.textContent = '';
-      sv.stops.forEach(function (stop) {
-        var li = document.createElement('li');
-        li.className = stop.slow ? 'flow-stop is-slow' : 'flow-stop';
-        li.textContent = (stop.slow ? '\u25CE ' : '') + stop.label + ': ' + stop.count;
-        stops.appendChild(li);
+    trackSteps(d, st.answer, isFiltered(st.filter)).forEach(function (t, i) {
+      var step = card.querySelector('[data-flow-step="' + i + '"]'), drawn = t.dots + '+' + t.stopped;
+      step.title = t.title;
+      step.classList.toggle('is-moving', t.seconds > 0);
+      step.classList.toggle('is-bunched', t.bunch);
+      var fresh = step.getAttribute('data-dots') !== drawn;
+      if (fresh) {
+        step.setAttribute('data-dots', drawn);
+        step.innerHTML = new Array(t.dots + 1).join('<i></i>') + (t.stopped ? '<span class="flow-stopped">' + new Array(t.stopped + 1).join('<b></b>') + '</span>' : '');
+      }
+      // The same dots go on where they are.
+      if (!fresh && step.getAttribute('data-seconds') === String(t.seconds)) return;
+      step.setAttribute('data-seconds', String(t.seconds));
+      step.querySelectorAll('i').forEach(function (dot, k) {
+        dot.style.animationDuration = t.seconds + 's';
+        dot.style.animationDelay = -k * t.seconds / t.dots + 's';
       });
-    }
-    setText(card.querySelector('[data-flow-slow]'), sv.line);
+    });
     if (v.queue || isFiltered(st.filter)) st.queue = v.queue;
     drawBands(card);
     var details = card.querySelector('[data-flow-details]'), text = v.details.join('\n');
@@ -1366,12 +1501,13 @@
     // is read again; closed, nothing about it moves.
     if (st.producingOpen) fetchWeights(card);
     renderRepos(card);
+    renderStages(card);
     adjRefresh(card);
     adjDraw(card);
     note(card);
   }
 
-  var api = { filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, trackView: trackView, trackDots: trackDots, stagesView: stagesView, dotsFor: dotsFor, notMoving: notMoving, targetsOf: targetsOf, reposView: reposView, figureWords: figureWords, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw };
+  var api = { filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, trackSteps: trackSteps, dotSeconds: dotSeconds, usualWords: usualWords, usualLines: usualLines, usualLine: usualLine, stagesView: stagesView, dotsFor: dotsFor, notMoving: notMoving, targetsOf: targetsOf, reposView: reposView, figureWords: figureWords, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.HiveFlowPanel = api;
 })(typeof window !== 'undefined' ? window : this);
