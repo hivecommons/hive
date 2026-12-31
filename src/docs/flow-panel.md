@@ -111,10 +111,26 @@ Your choice is kept for your account, so it is there on another device too.
 
 The numbers and the [stages of Working](#the-track-and-the-stages-of-working) come from `GET /api/stage-tracker/flow`, which takes `repo`, `workflow`, `for` and `author`.
 
+## What is usual
+
+Each of the four figures says how it stands against its own last 30 days: "▲ 18% above usual", "▼ 12% below usual" or "▬ about usual".
+Above usual is not bad by itself, so it has no colour.
+
+- **Usual** is the average at the same time of day, the hour and the one on each side of it, without the last 24 hours. Against a plain average every night would read "below usual".
+- Within 10% it is "about usual". Where the usual is under 5, percent say little, and it reads "3 more than usual".
+- It needs 7 days of record (`usual_min_days`, [below](#the-track-and-the-stages-of-working)). Until then the place is empty, and Details says from when it is known.
+- An hour nobody recorded is left out, not counted as 0.
+- It follows the card's choices, and is worked out once an hour.
+
+The dotted line in the small charts is the usual for each hour. Open has none, because its chart shows what came in and what left.
+How old the items in work are, the oldest and half of them, is in the hover of the Working number and in Details.
+Merging can be compared at once where the record of merges goes back far enough. The rest starts with the record below.
+
 ### The record behind it
 
 The hive writes one file per day in `flow-record/` in its data directory, and keeps it for 35 days.
 It says how many items stood at each stage each hour, when an item came and left, and how long it stood at a stage.
+It also keeps when each issue was opened, which the 48 hours of `flow-history.json` forget.
 A line names the repository, its workflow, whether it is for an end user, and whether the hive or a contributor wrote it, when the hive can tell.
 It holds no names of people.
 What happened while the hive did not look is not in it.
@@ -240,9 +256,17 @@ The [Your turn](#your-turn) list and the [Request upgrade](#details) button are 
 ## The track and the stages of Working
 
 A thin track under the four figures has three steps: Producing to Open, Open to Working, Working to Merging.
-Dots sit on a step, one for each 5 items an hour through it, from 1 to 8, and none at 0.
-Only the opened and merged rates are recorded, so the middle step has no dots yet.
-The dots stand still and evenly spaced; nothing on the card moves.
+The dots are a hint. The numbers and the sentences carry the facts, and pointing at a step says what it shows and where that is from.
+
+| What you see | What it is |
+|---|---|
+| How many dots | Items an hour through the step, in the last hour. One dot for each 5, from 1 to 8, none at 0: issues opened, items that left the first stage, changes merged |
+| How fast they go | The median time in the stage ahead: 3 seconds for a moment, 9 for a day. The first step goes by the first stage of Working, the middle one by its slowest, the last by its last |
+| Dots stand close at the end | More came to that stage than left it in the last hour |
+| A stopped square | An old item, at most three of them. Click Working to see where |
+| Dots stand still, evenly spaced | The time is not known, or your system asks for reduced motion |
+
+Nothing else on the card moves.
 The track is hidden on a phone and reads in forced colours.
 
 Click **Working** and its stages open under the numbers; click it again and they close.

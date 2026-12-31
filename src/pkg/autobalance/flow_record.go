@@ -54,6 +54,8 @@ const (
 	FlowLineIn   = "in"   // an item came onto the board
 	FlowLineOut  = "out"  // an item left it, merged or closed
 	FlowLineStay = "stay" // an item left a stage
+	// FlowLineOpened is an issue opened at Since. It has the repository only.
+	FlowLineOpened = "opened"
 )
 
 // Who wrote an item, "" when the hive cannot tell or it is another bot.
