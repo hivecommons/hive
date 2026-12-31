@@ -567,6 +567,15 @@ func (s *Server) registerContributeRoutes() {
 	// A Clanker-run role reporting a turn's start and finish, the accounting
 	// the governor's cadence is decided from (hivecommons/hive#26195).
 	s.mux.HandleFunc("POST /api/contribute/role-turn", s.workerRoute(s.handleContributeRoleTurn))
+	// The managed repositories a worker role covers, minus those a pause
+	// holds back entirely, with each restricted repository named alongside
+	// its setting (hivecommons/hive#28769): the list the producer
+	// entry point and the lane worker's produce adapter substitute into the
+	// prompt template's repository placeholders, so a worker-side list kept
+	// by hand can no longer narrow a hive's coverage. Tail-registered for the
+	// same file:line reason as the routes above; same public prefix, same
+	// server-side identity and grant gate as producer-allowed.
+	s.mux.HandleFunc("GET /api/contribute/role-repos", s.handleContributeRoleRepos)
 }
 
 // handleAuthReturn bounces a freshly signed-in visitor back to the same-origin

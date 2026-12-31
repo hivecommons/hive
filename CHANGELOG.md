@@ -11,6 +11,20 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.503.0)
+
+### Added
+
+- **Hive News has a second view, the Feed.** A switch at the top of the section changes between the newspaper and one long list of cards, newest first, across all days, that loads more as you scroll and already shows what was finished or reported since the last edition. New cards wait behind an "N new" bar until you click it, so the list never jumps ([#28914](https://github.com/hivecommons/hive/issues/28914)).
+
+### Fixed
+
+- A failing AI credit check — or a squash sign-off check failing on a credit line in the pull request's own commits — is no longer taken for a shared CI failure or marked red on the base branch, so the pull request stays with whoever may rewrite its commits, its kick row names that person, and a `[shared-ci]` issue calls the base branch red only when a run there was read ([#29016](https://github.com/hivecommons/hive/issues/29016)).
+
+### Security
+
+- The gosec HIGH gate now judges every pull request with scan inputs produced by trusted code only: the gosec job runs the base branch's copies of the toolchain guards and the gosec scope selection, extracted from the commit pinned right after checkout, and an inline copy of the module download step in the workflow file, instead of the pull request's own scripts and composite action, and the gate's self-test moved to its own job that merge admission requires, so a pull request can no longer narrow its own scan or poison the environment the gosec binary is installed and run in; the trusted changelog-fragment guard likewise runs with a PATH collected before any pull-request code executed, so its internal git, grep and sed can no longer be impostors ([#29013](https://github.com/hivecommons/hive/issues/29013)).
+
 ## 2026-12-31 (v6.502.0)
 
 ### Added
