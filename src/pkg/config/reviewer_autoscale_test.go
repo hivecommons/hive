@@ -55,6 +55,41 @@ func TestReviewerAutoscaleMinAboveCapStaysAtCap(t *testing.T) {
 	}
 }
 
+// The reservation and backlog helpers the autoscaler bands and the dashboard
+// read, in both spellings: a set value wins, zero falls back to the default.
+func TestReviewerAutoscaleEffectiveReservations(t *testing.T) {
+	a := ReviewerAutoscaleConfig{
+		TargetBacklogPerReviewer: 7,
+		ScaleUpCycles:            4,
+		ScaleDownCycles:          6,
+		CPUPerReviewer:           1.5,
+		MemPerReviewerMB:         4096,
+	}
+	if a.EffectiveTargetBacklogPerReviewer() != 7 || a.EffectiveTargetBacklog() != 7 {
+		t.Fatalf("target backlog = %d / %d, want 7", a.EffectiveTargetBacklogPerReviewer(), a.EffectiveTargetBacklog())
+	}
+	if a.EffectiveScaleUpCycles() != 4 || a.EffectiveScaleDownCycles() != 6 {
+		t.Fatalf("cycles = %d / %d, want 4 / 6", a.EffectiveScaleUpCycles(), a.EffectiveScaleDownCycles())
+	}
+	if a.EffectiveCPUPerReviewer() != 1.5 || a.EffectiveCPUPerReplica() != 1.5 {
+		t.Fatalf("cpu = %v / %v, want 1.5", a.EffectiveCPUPerReviewer(), a.EffectiveCPUPerReplica())
+	}
+	if a.EffectiveMemPerReviewerMB() != 4096 || a.EffectiveMemPerReplicaMB() != 4096 {
+		t.Fatalf("memory = %d / %d, want 4096", a.EffectiveMemPerReviewerMB(), a.EffectiveMemPerReplicaMB())
+	}
+
+	var zero ReviewerAutoscaleConfig
+	if zero.EffectiveTargetBacklogPerReviewer() != DefaultReviewerAutoscaleTargetBacklog || zero.EffectiveTargetBacklog() != DefaultReviewerAutoscaleTargetBacklog {
+		t.Fatalf("default target backlog = %d / %d, want %d", zero.EffectiveTargetBacklogPerReviewer(), zero.EffectiveTargetBacklog(), DefaultReviewerAutoscaleTargetBacklog)
+	}
+	if zero.EffectiveCPUPerReviewer() != DefaultReviewerAutoscaleCPUPerReviewer || zero.EffectiveCPUPerReplica() != DefaultReviewerAutoscaleCPUPerReviewer {
+		t.Fatalf("default cpu = %v / %v, want %v", zero.EffectiveCPUPerReviewer(), zero.EffectiveCPUPerReplica(), DefaultReviewerAutoscaleCPUPerReviewer)
+	}
+	if zero.EffectiveMemPerReviewerMB() != DefaultReviewerAutoscaleMemPerReviewerMB || zero.EffectiveMemPerReplicaMB() != DefaultReviewerAutoscaleMemPerReviewerMB {
+		t.Fatalf("default memory = %d / %d, want %d", zero.EffectiveMemPerReviewerMB(), zero.EffectiveMemPerReplicaMB(), DefaultReviewerAutoscaleMemPerReviewerMB)
+	}
+}
+
 func TestReviewerAutoscaleValidate(t *testing.T) {
 	cases := []struct {
 		name string
