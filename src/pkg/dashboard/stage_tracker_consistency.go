@@ -637,7 +637,7 @@ func stageTrackerKeepOwnAsks(items []StageTrackerItem, own map[int]StageTrackerS
 // stageTrackerAlignWaiting makes waiting_on_you and the header's list of waits
 // follow the resolved rows. An issue riding its PR is added only for a question
 // of its own: the PR's own row carries the PR's wait. A question whose only row
-// reads "checking" is on neither list until that row is current.
+// reads "checking" is on neither list yet. The rule may list a row without one.
 func stageTrackerAlignWaiting(resp *StageTrackerResponse) {
 	waits := map[string]bool{}
 	id := func(kind, repo string, number int) string { return kind + "|" + repo + "#" + strconv.Itoa(number) }
@@ -654,7 +654,7 @@ func stageTrackerAlignWaiting(resp *StageTrackerResponse) {
 		}
 		own := id(it.Kind, it.Repo, it.Number)
 		switch {
-		case !it.Simple.NeedsDecision || underChecking[i]:
+		case !it.Simple.NeedsDecision && !(it.Simple.Outcome != nil && it.Simple.Outcome.Listed) || underChecking[i]:
 			it.WaitingOnYou, it.WaitKind = false, ""
 			drop[own] = true
 		case it.Simple.PR == 0 || it.Simple.Own:

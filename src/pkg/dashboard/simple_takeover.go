@@ -393,7 +393,7 @@ func (s *Server) engineTakesOver(it StageTrackerItem, store *stagelabels.Store, 
 		return false
 	}
 	if stageTrackerForkRehomeRefused(it, rec) {
-		if !forkRehomeSupersedeInReach(it, false) {
+		if !forkTakeoverOpen(it, false) {
 			return false
 		}
 	} else if it.Adoption.BlockedBy != "" {

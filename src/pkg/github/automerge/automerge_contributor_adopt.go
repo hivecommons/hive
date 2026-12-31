@@ -884,27 +884,12 @@ func (c *Engine) forkUpdateBlockFor(ctx context.Context, obs stageObservation) f
 	return block
 }
 
-// forkTakeoverGuardName names the first guard of forkRehomeSupersedeEligible
-// that holds the takeover of this fork head, for the maintainer note. It
-// reads the same predicates and returns "" when none of the named guards
-// holds (the fork's own limits are then the blocker).
+// forkTakeoverGuardName words the guard (ForkTakeoverFacts.Refusal) that holds
+// the takeover of this fork head, for the maintainer note; "" when none does
+// (the fork's own limits are then the blocker).
 func (c *Engine) forkTakeoverGuardName(ctx context.Context, obs stageObservation) string {
-	if fence, err := c.adoptionDiffRefusal(ctx, obs); err == nil && fence == contributorLaneReasonWorkflowPath {
-		return "this head's own diff changes " + contributorLaneFencedFileList + ", which the hive never publishes from a fork"
-	}
-	switch {
-	case c.isHeld(obs.Labels):
-		return "a hold or `hive-pause/<id>` pause is on this PR"
-	case adoptionBlocked(obs.Labels) != "":
-		return "a label on this PR blocks adoption"
-	case c.sentinelLabelPresent(obs.Labels) || obs.Detail.SentinelAlert:
-		return "a sentinel alert is open on this head"
-	case verdictNeedsHuman(obs.Detail):
-		return "a reviewer handed this head to a person"
-	case adoptionForkGuardOnly(obs):
-		return "checks that only the fork guard (or an optional check) holds red are failing"
-	}
-	return ""
+	fence, err := c.adoptionDiffRefusal(ctx, obs)
+	return c.forkTakeoverFacts(obs, err == nil && fence == contributorLaneReasonWorkflowPath).Refusal().Words()
 }
 
 // forkRehomeBlockerText is the maintainer ask for a fork PR the hive cannot
@@ -2703,19 +2688,11 @@ func (c *Engine) forkRehomeSupersedeEligible(ctx context.Context, obs stageObser
 	if err != nil || adoptionFenceDefers(fence) {
 		return "", false, false
 	}
-	if fence == contributorLaneReasonWorkflowPath {
-		return fence, true, false
+	facts := c.forkTakeoverFacts(obs, fence == contributorLaneReasonWorkflowPath)
+	if facts.Refusal() == "" {
+		facts.NoMaintainerEdits = !c.forkAllowsMaintainerEdits(ctx, obs)
 	}
-	if adoptionBlocked(obs.Labels) != "" || c.isHeld(obs.Labels) || c.sentinelLabelPresent(obs.Labels) || obs.Detail.SentinelAlert {
-		return fence, true, false
-	}
-	if verdictNeedsHuman(obs.Detail) || adoptionForkGuardOnly(obs) {
-		return fence, true, false
-	}
-	if !c.forkAllowsMaintainerEdits(ctx, obs) {
-		return fence, true, false
-	}
-	return fence, true, true
+	return fence, true, facts.Refusal() == ""
 }
 
 // forkSupersedeAllowed is the one gate supersedeAdoptedPR reads before it
