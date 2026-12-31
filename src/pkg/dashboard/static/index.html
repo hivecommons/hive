@@ -12824,12 +12824,7 @@ function sectionSizeMigrateLegacy() {
   <div id="hive-news-section" data-dashboard-section="hive-news-section">
     <h2 class="section-label section-header-toggle mb-4" data-ux-tier="beginner" data-action="toggleSection" data-arg0="hive-news-section"><button type="button" class="dashboard-grip" data-dashboard-grip data-stop="1" aria-label="Move Hive News section" aria-pressed="false">⠿</button><span class="section-chevron">▼</span> 📰 Hive News</h2>
     <div class="section-body">
-      <div class="news-views" role="group" aria-label="How to read the news"><button type="button" data-ux-tier="beginner" data-action="hiveNewsView" data-arg0="paper" aria-pressed="true">Newspaper</button><button type="button" data-ux-tier="beginner" data-action="hiveNewsView" data-arg0="feed" aria-pressed="false">Feed</button></div>
-      <div class="hive-news-search-row">
-        <label for="hive-news-search" class="hive-news-search-label">Search</label>
-        <input id="hive-news-search" class="hive-news-search" type="search" placeholder="Search every edition…" autocomplete="off" data-ux-tier="beginner" data-input-action="hiveNewsSearchInput" aria-controls="hive-news-results">
-        <span id="hive-news-search-count" class="hive-news-search-count" aria-live="polite"></span>
-      </div>
+      <!-- js/hive-news.js (hiveNewsControls) draws the view buttons and the search box in front of #hive-news-results: the served shell is capped at 1 MiB (#23619). -->
       <div id="hive-news-results" class="hive-news-results" hidden></div>
       <div id="hive-news" class="news">Opening…</div>
       <div id="hive-news-feed" class="news news-feed" hidden></div>
@@ -66923,6 +66918,26 @@ function burnAreaChart() {
       document.head.appendChild(link);
     }
 
+    // The view buttons and the search box are drawn here rather than served
+    // in the page: nothing can use them before this script runs (their
+    // actions are dispatched by it), and the served shell is capped at
+    // 1 MiB (#23619) — the same reason the stylesheet above is a file of
+    // its own. They are put in front of #hive-news-results, which stays in
+    // the page as the anchor. The node harnesses stub a document without
+    // insertAdjacentHTML; the guard leaves them their own element stubs.
+    var _hiveNewsControlsAsked = false;
+    function hiveNewsControls() {
+      if (_hiveNewsControlsAsked) return;
+      _hiveNewsControlsAsked = true;
+      const results = document.getElementById('hive-news-results');
+      if (!results || typeof results.insertAdjacentHTML !== 'function') return;
+      results.insertAdjacentHTML('beforebegin',
+        '<div class="news-views" role="group" aria-label="How to read the news"><button type="button" data-ux-tier="beginner" data-action="hiveNewsView" data-arg0="paper" aria-pressed="true">Newspaper</button><button type="button" data-ux-tier="beginner" data-action="hiveNewsView" data-arg0="feed" aria-pressed="false">Feed</button></div>' +
+        '<div class="hive-news-search-row"><label for="hive-news-search" class="hive-news-search-label">Search</label>' +
+        '<input id="hive-news-search" class="hive-news-search" type="search" placeholder="Search every edition…" autocomplete="off" data-ux-tier="beginner" data-input-action="hiveNewsSearchInput" aria-controls="hive-news-results">' +
+        '<span id="hive-news-search-count" class="hive-news-search-count" aria-live="polite"></span></div>');
+    }
+
     function hiveNewsPlural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
     // Noon, so that no time zone turns the edition's date into the day before.
     // Dates go through the shared dashboard timezone helper so an edition
@@ -67188,6 +67203,7 @@ function burnAreaChart() {
       setTimeout(function() { hiveNewsJump(storyId); }, 50);
     }
 
+    hiveNewsControls();
     dashboardScheduleWork('hive-news', hiveNewsLoad).catch(console.error);
     dashboardSetInterval('hive-news', hiveNewsLoad, HIVE_NEWS_POLL_MS);
     // ---- end Hive News --------------------------------------------------
