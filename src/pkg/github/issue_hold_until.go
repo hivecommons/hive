@@ -125,7 +125,7 @@ func (c *Client) holdIssueUntil(ctx context.Context, owner, repo string, issue *
 	// before this command may be theirs and stays.
 	kept := labelPresent(labels, label) && !strings.HasPrefix(label, HiveHoldLabelPrefix)
 	if !kept {
-		if err := c.RemoveLabelsFresh(ctx, full, number, label); err != nil {
+		if err := c.RemoveLabelsFresh(ctx, full, number, label); err != nil { // writeback:solicited follows a maintainer's `/hive hold until` command
 			return fmt.Errorf("replacing `%s` for /hive hold on %s#%d: %w", label, full, number, err)
 		}
 	}
