@@ -35,7 +35,8 @@ package github
 // `Issue.duplicateOf`, the one place GitHub exposes it (the REST issue and
 // REST timeline carry no canonical issue).
 //
-// A "Superseded by #N" number is in the closed item's own repository. A
+// "Superseded by #N" may also be written "Replaced by #N" or "Closing in favour
+// of #N" (replacedByRE). The number is in the closed item's own repository. A
 // chain (A replaced by B, B replaced by C) is followed for at most
 // blockedSuccessorMaxHops hops per lookup. Only a successor that is already
 // declared when the sweep sees the blocker closed is followed: a line
@@ -311,6 +312,12 @@ func (c *Client) blockedSuccessorTrustedComment(cm *gh.IssueComment, itemAuthor 
 	return trustedCommentAssociations[strings.ToUpper(strings.TrimSpace(cm.GetAuthorAssociation()))]
 }
 
+// replacedByRE matches the other ways people say a closed item lives on in
+// another one: "Replaced by #N", "Closing this in favour of #N". Only at the
+// start of a line, and only with the `#`, so a sentence about something else
+// ("the helper was replaced by 3 functions") names no successor.
+var replacedByRE = regexp.MustCompile(`(?im)^\W*(?:replaced by|clos(?:ed|ing)(?: (?:this|it))?(?: (?:pr|pull request|issue))? in favou?r of)\s+#([1-9][0-9]*)\b`)
+
 // blockedSuccessorStatement reads the successor a comment declares for the
 // item it sits on. A comment carrying one of the blocked sweeps' own markers
 // is bookkeeping about what that item waits on ("Re-targeted: blocker #A was
@@ -320,7 +327,14 @@ func blockedSuccessorStatement(text string) (int, bool) {
 		blockedOnIssueMarkerRE.MatchString(text) || blockedSuccessorMarkerRE.MatchString(text) {
 		return 0, false
 	}
-	return ParseSupersededBy(text)
+	if n, ok := ParseSupersededBy(text); ok {
+		return n, true
+	}
+	if m := replacedByRE.FindStringSubmatch(text); m != nil {
+		n, err := strconv.Atoi(m[1])
+		return n, err == nil && n > 0
+	}
+	return 0, false
 }
 
 // blockedSuccessorDeclared returns the number a trusted statement names as

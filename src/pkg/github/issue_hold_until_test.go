@@ -1,0 +1,196 @@
+package github
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/stagelabels"
+)
+
+func TestParseHoldUntil(t *testing.T) {
+	for note, want := range map[string]string{
+		"until #12":        "org/repo#12",
+		"until #12 merges": "org/repo#12",
+		"Waits for #12 to merge. Then rebase on it.":  "org/repo#12",
+		"waiting for PR #12 to be merged":             "org/repo#12",
+		"until #12 and other/lib#3 are merged":        "org/repo#12 other/lib#3",
+		"until #12, #13 and #14 have merged; no rush": "org/repo#12 org/repo#13 org/repo#14",
+		"until #12, then use its helper":              "org/repo#12",
+		"until #12 - it has the code this needs":      "org/repo#12",
+		// More than the hive can check, or no condition: a person's hold.
+		"":                                    "",
+		"until the audit is done":             "",
+		"until #12 merges and legal agrees":   "",
+		"until #12 is reviewed":               "",
+		"until #12 or #13 merges":             "",
+		"until #12 merges, unless #13 does":   "",
+		"Not before Friday; depends on #12.":  "",
+		"The hold comes off when #12 merges.": "",
+		"see #12":                             "",
+	} {
+		var got []string
+		for _, r := range parseHoldUntil("org/repo", note) {
+			got = append(got, r.String())
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("parseHoldUntil(%q) = %v, want %q", note, got, want)
+		}
+	}
+}
+
+// The whole life of such a hold on a parked issue: it replaces an older plain
+// hold and ends the question, waits while the pull request is open, and the
+// blocked sweep lifts it when that merges.
+func TestHoldUntilLiftsItselfWhenTheBlockerMerges(t *testing.T) {
+	t.Cleanup(func() { forgetBlockedOnSeen("org/repo", 480); forgetBlockedOnSeen("repo", 480) })
+	issue := parkedIssue(480, humanComment(60, "maintainer", "/hive hold until #481 merges. <!-- hive:blocked-on pr=org/repo#999 -->"))
+	issue.State = "open"
+	issue.Labels = []wireLabel{{Name: "needs-human"}, {Name: NeedsDecisionStageLabel}, {Name: "hive-pause/h1"}, {Name: "kind/bug"}}
+	blocker := unparkWireIssue{Number: 481, State: "open", PullRequest: &unparkWirePRLink{URL: "x"}}
+	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, map[string]string{"maintainer": "write"})
+	rec.postAuthor = "hive[bot]"
+	rec.register(blocker)
+	c := newTestClient(t, server, "org", []string{"repo"})
+	c.SetCanonicalHoldLabel("hive-pause/h1")
+
+	res, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{})
+	if err != nil || len(res.Held) != 1 {
+		t.Fatalf("sweep = %+v, %v; want one hold", res, err)
+	}
+	if !slices.Contains(rec.added[480], BlockedLabel) || slices.Contains(rec.added[480], HumanAckLabel) {
+		t.Fatalf("added = %v, want blocked and no direction recorded", rec.added[480])
+	}
+	for _, want := range []string{"needs-human", "hive-pause/h1"} {
+		if !strings.Contains(strings.Join(rec.removed[480], " "), want) {
+			t.Errorf("removed = %v, want %s off", rec.removed[480], want)
+		}
+	}
+	reply := rec.posted[480][len(rec.posted[480])-1]
+	if refs := parseBlockedOnRefs(reply); len(refs) != 1 || refs[0].ref() != "org/repo#481" || refs[0].issue {
+		t.Fatalf("reply names %v, want only the pull request the command names:\n%s", refs, reply)
+	}
+
+	target := blockedIssueTarget{repo: "org/repo", number: 480, labels: []string{BlockedLabel}, reason: blockedFilterReasonPrefix}
+	if r := c.reconcileBlockedTargets(context.Background(), []blockedIssueTarget{target}, nil); r.Unblocked != 0 || r.Errors != 0 {
+		t.Fatalf("blocker open: %+v, want the hold kept", r)
+	}
+	blocker.State, blocker.MergedAt = "closed", unparkNow()
+	rec.register(blocker)
+	if r := c.reconcileBlockedTargets(context.Background(), []blockedIssueTarget{target}, nil); r.Unblocked != 1 {
+		t.Fatalf("blocker merged: %+v, want the hold lifted", r)
+	}
+	if !slices.Contains(rec.removed[480], BlockedLabel) {
+		t.Fatalf("removed = %v, want blocked off", rec.removed[480])
+	}
+}
+
+// A condition the hive cannot follow leaves the person's hold as it was, and the
+// reply says why and how to write one it can.
+func TestHoldUntilUnreadableBlockerStaysAPersonsHold(t *testing.T) {
+	issue := parkedIssue(482, humanComment(61, "maintainer", "/hive hold until #404"))
+	issue.CommentCount = 1
+	issue.Labels = []wireLabel{{Name: stagelabels.Actionable.Label()}}
+	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, map[string]string{"maintainer": "write"})
+	c := newTestClient(t, server, "org", []string{"repo"})
+	if _, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(rec.added[482], ","); got != "hold" || len(rec.removed[482]) != 0 {
+		t.Fatalf("added %v removed %v, want the plain hold only", rec.added[482], rec.removed[482])
+	}
+	if reply := rec.posted[482][0]; !strings.Contains(reply, "Hive cannot read #404") || !strings.Contains(reply, "/hive hold until #N") {
+		t.Fatalf("reply does not explain itself:\n%s", reply)
+	}
+}
+
+// A held issue keeps the pull request that closes it from merging, so a hold
+// that waits for that pull request would never end (hivecommons/docs#1079).
+func TestHoldUntilItsOwnFixIsRefused(t *testing.T) {
+	issue := parkedIssue(483, humanComment(62, "maintainer", "/hive hold until #484 merges"))
+	issue.CommentCount = 1
+	issue.Labels = []wireLabel{{Name: stagelabels.Actionable.Label()}}
+	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, map[string]string{"maintainer": "write"})
+	rec.register(unparkWireIssue{Number: 484, State: "open", Body: "Fixes #483", PullRequest: &unparkWirePRLink{URL: "x"}})
+	c := newTestClient(t, server, "org", []string{"repo"})
+	if _, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(rec.added[483], BlockedLabel) {
+		t.Fatalf("added = %v, want no wait for the issue's own fix", rec.added[483])
+	}
+	if reply := strings.Join(rec.posted[483], "\n"); !strings.Contains(reply, "#484 closes this issue, and it cannot merge while the issue is on hold") {
+		t.Fatalf("reply does not say so:\n%s", reply)
+	}
+}
+
+// On a pull request the blocked sweep keeps the hold while its target is open,
+// although the description has no Depends-on line, and lifts it on merge.
+func TestHoldUntilOnPullRequest(t *testing.T) {
+	const held, target = "acme/widget#10", "acme/widget#11"
+	t.Cleanup(func() { forgetBlockedOnSeen("acme/widget", 10) })
+	f := newBPDFake()
+	pr := bpdOpenPR("No dependency line here.")
+	pr.labels = []string{BlockedLabel}
+	pr.comments = []string{renderHoldUntilReply("acme/widget", "maintainer", "until #11", "hive-pause/h1", false, []blockedOnRef{{repo: "acme/widget", number: 11}})}
+	f.put(held, pr)
+	f.event(held, "labeled", testHiveAppBotLogin)
+	f.put(target, bpdOpenPR("the prerequisite"))
+	c := f.client(t)
+
+	if res := sweepBPD(t, c); res.Unblocked != 0 || res.Errors != 0 || !issueHasLabel(f.item(held).labels, BlockedLabel) {
+		t.Fatalf("target open: %+v, want the hold kept", res)
+	}
+	it := f.item(target)
+	it.state, it.merged = "closed", true
+	if res := sweepBPD(t, c); res.Unblocked != 1 || issueHasLabel(f.item(held).labels, BlockedLabel) {
+		t.Fatalf("target merged: %+v, want the hold lifted", res)
+	}
+}
+
+// The hold's marker counts only in a comment the hive wrote: copied by anybody
+// else, it lists nothing.
+func TestHoldUntilMarkerFromAStrangerListsNothing(t *testing.T) {
+	const held = "acme/widget#10"
+	f := newBPDFake()
+	f.put(held, bpdOpenPR(""))
+	f.commentAs(held, holdUntilMarker+"\n"+BlockedOnMarker("acme/widget", 11), "stranger", "NONE")
+	c := f.client(t)
+	comments, err := c.listIssueComments(context.Background(), "acme", "widget", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.blockedPRHoldTargets(comments); len(got) != 0 {
+		t.Fatalf("targets = %v, want none", got)
+	}
+}
+
+func TestReplacementWordings(t *testing.T) {
+	for text, want := range map[string]int{
+		"Closing this in favour of #28907. Both have the same chart.": 28907,
+		"Closing in favor of #28950, which has merged.":               28950,
+		"Replaced by #28950. It has the same files.":                  28950,
+		"The helper was replaced by #12's version.":                   0,
+		"Replaced by 3 smaller functions.":                            0,
+		"Not closing this in favour of #7.":                           0,
+	} {
+		if got, _ := blockedSuccessorStatement(text); got != want {
+			t.Errorf("blockedSuccessorStatement(%q) = %d, want %d", text, got, want)
+		}
+	}
+	c := &Client{}
+	by := func(association string) bool {
+		_, ok := c.supersededByComment(unparkGHComment("Replaced by #5.", "someone", association), "author")
+		return ok
+	}
+	if by("NONE") || !by("MEMBER") {
+		t.Fatal("the new wordings count only from someone who may declare a successor")
+	}
+}
+
+func unparkGHComment(body, login, association string) *gh.IssueComment {
+	return &gh.IssueComment{Body: &body, User: &gh.User{Login: &login}, AuthorAssociation: &association}
+}

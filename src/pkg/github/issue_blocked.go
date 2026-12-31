@@ -1943,11 +1943,26 @@ func (c *Client) pullRequestSupersededBy(ctx context.Context, repo string, numbe
 		return 0, false
 	}
 	for i := len(comments) - 1; i >= 0; i-- {
-		if n, ok := ParseSupersededBy(comments[i].GetBody()); ok && n != number {
+		if n, ok := c.supersededByComment(comments[i], safeGetLogin(pr.GetUser())); ok && n != number {
 			return c.followSupersededChain(ctx, repo, n, 1)
 		}
 	}
 	return 0, false
+}
+
+// supersededByComment reads the pull request a comment names as the
+// replacement of the one it sits on, which author opened. "Superseded by #N"
+// counts from any commenter, as it always has; the other wordings people close
+// with (blockedSuccessorStatement) only from someone who may declare a
+// successor.
+func (c *Client) supersededByComment(cm *gh.IssueComment, author string) (int, bool) {
+	if n, ok := ParseSupersededBy(cm.GetBody()); ok {
+		return n, true
+	}
+	if !c.blockedSuccessorTrustedComment(cm, author) {
+		return 0, false
+	}
+	return blockedSuccessorStatement(cm.GetBody())
 }
 
 func (c *Client) followSupersededChain(ctx context.Context, repo string, number, depth int) (int, bool) {
@@ -1967,7 +1982,7 @@ func (c *Client) followSupersededChain(ctx context.Context, repo string, number,
 		return number, true
 	}
 	for i := len(comments) - 1; i >= 0; i-- {
-		if n, ok := ParseSupersededBy(comments[i].GetBody()); ok && n != number {
+		if n, ok := c.supersededByComment(comments[i], safeGetLogin(pr.GetUser())); ok && n != number {
 			return c.followSupersededChain(ctx, repo, n, depth+1)
 		}
 	}
