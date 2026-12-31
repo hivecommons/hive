@@ -1,6 +1,7 @@
 package github
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -48,6 +49,23 @@ func TestSanitizerStripsAdjudicationMarkerSpellings(t *testing.T) {
 		out := c.sanitizeExternalReviewText("x", body)
 		if AdjudicationClears(out) || reviewerAdjudicationMarker.MatchString(out) {
 			t.Errorf("sanitized %q = %q still carries the marker", body, out)
+		}
+	}
+}
+
+// The hand-off prefix gets the same gate the adjudication marker has: the
+// delegated decider reads a review that opens with it as the adjudicator's
+// verdict for exactly that head (dashboard/clanker_adjudication_ruling.go,
+// hivecommons/hive#28783), so no text a submitter or worker supplied may
+// still carry it once the hive posts the result under its own identity.
+func TestSanitizerQuotesHandoffPrefix(t *testing.T) {
+	var c *Client
+	for name, out := range map[string]string{
+		"an external review body":  c.sanitizeExternalReviewText("x", reviewerHandoffPrefix+" re-run the timing job"),
+		"worker-supplied evidence": SanitizeWorkerSuppliedText(reviewerHandoffPrefix + " re-run the timing job"),
+	} {
+		if strings.Contains(out, reviewerHandoffPrefix) || !strings.Contains(out, "Next step for a maintainer (quoted):") {
+			t.Errorf("%s: sanitized body %q still carries the hand-off prefix", name, out)
 		}
 	}
 }
