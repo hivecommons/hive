@@ -267,7 +267,11 @@ the blocked sweep, which already does this for blocks that workers report,
 lifts it once every item is merged or closed. An item closed in favour of
 another one ("Superseded by #N", "Replaced by #N", "Closing in favour of #N")
 is followed to that one. A newer `/hive hold until` replaces the older
-condition, and removing `blocked` by hand releases the item at once.
+condition, and removing `blocked` by hand releases the item at once. What the
+hold waits for is read from Hive's own reply and nothing else: a marker any
+other account writes cannot lift or re-target it. A hold label that was
+already on the item for another reason — one a person applied, not a write of
+Hive's own — stays beside `blocked`, and the reply says so.
 
 Hive keeps a plain hold, and its reply says why, when the condition names the
 held item itself, when it cannot read an item, when a pull request is told to

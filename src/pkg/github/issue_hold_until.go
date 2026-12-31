@@ -117,15 +117,33 @@ func (c *Client) holdIssueUntil(ctx context.Context, owner, repo string, issue *
 	if err := c.EnsureIssueLabel(ctx, full, BlockedLabel, BlockedLabelColor, BlockedLabelDescription); err != nil && c.logger != nil {
 		c.logger.Warn("unpark: could not ensure the blocked label before /hive hold until", "repo", full, "issue", number, "error", err)
 	}
-	// Fresh: a `blocked` this hive put on and took off before is written again.
-	if err := c.AddLabelsFresh(ctx, full, number, BlockedLabel); err != nil { // writeback:solicited follows a maintainer's `/hive hold until` command
+	// Fresh: a `blocked` this hive put on and took off before is written
+	// again. Not through the stage-label write-back gate, though: that gate
+	// governs writes the hive initiates itself, and its PR rules ask one
+	// level more than the verdict label that carried the command — on a
+	// repository at that level `blocked` would never land and the hold
+	// label never come off, under a reply that says the hive lifts it: the
+	// stale hold of #29024 again. The plain-hold add that opened this
+	// command (holdIssueByCommand) is ungated for the same reason.
+	if err := c.holdUntilAddLabel(ctx, full, number, BlockedLabel); err != nil { // writeback:solicited follows a maintainer's `/hive hold until` command
 		return fmt.Errorf("applying `%s` for /hive hold on %s#%d: %w", BlockedLabel, full, number, err)
 	}
 	// The plain `hold` label has other sources; one that was already there
-	// before this command may be theirs and stays.
+	// before this command may be theirs and stays. The hive's own write
+	// does not count as already there — it is what an earlier, half-failed
+	// attempt of this same command left behind — and with no hive id
+	// configured the label has no prefix to tell the two apart, so the
+	// item's label events are read back.
 	kept := labelPresent(labels, label) && !strings.HasPrefix(label, HiveHoldLabelPrefix)
+	if kept {
+		hiveApplied, err := c.holdLabelHiveApplied(ctx, owner, repo, number, label)
+		if err != nil {
+			return err
+		}
+		kept = !hiveApplied
+	}
 	if !kept {
-		if err := c.RemoveLabelsFresh(ctx, full, number, label); err != nil { // writeback:solicited follows a maintainer's `/hive hold until` command
+		if err := c.holdUntilRemoveLabel(ctx, full, number, label); err != nil { // writeback:solicited follows a maintainer's `/hive hold until` command
 			return fmt.Errorf("replacing `%s` for /hive hold on %s#%d: %w", label, full, number, err)
 		}
 	}
@@ -176,10 +194,98 @@ func holdUntilHint(note, why string) string {
 // pull request waits for: the blocked-on markers of the newest such reply the
 // hive wrote. A later hold's condition replaces an earlier one's.
 func (c *Client) blockedPRHoldTargets(comments []*gh.IssueComment) []blockedPRTarget {
-	for i := len(comments) - 1; i >= 0; i-- {
-		if strings.Contains(comments[i].GetBody(), holdUntilMarker) && c.isHiveAccount(comments[i].GetUser()) {
-			return blockedPRMarkedTargets(comments[i : i+1])
-		}
+	if i := c.holdUntilReply(comments); i >= 0 {
+		return blockedPRMarkedTargets(comments[i : i+1])
 	}
 	return nil
+}
+
+// holdUntilReply returns the index of the newest comment carrying
+// holdUntilMarker that the hive itself wrote, or -1 when there is none. Only
+// the hive's own reply counts: the marker pasted by any other account names
+// nothing (the issue-side sweep reads it the same way, blockedSweepComments).
+func (c *Client) holdUntilReply(comments []*gh.IssueComment) int {
+	for i := len(comments) - 1; i >= 0; i-- {
+		if strings.Contains(comments[i].GetBody(), holdUntilMarker) && c.isHiveAccount(comments[i].GetUser()) {
+			return i
+		}
+	}
+	return -1
+}
+
+// holdUntilAddLabel adds label to repo#number unless a fresh read already
+// carries it, and holdUntilRemoveLabel removes it unless the read already
+// lacks it. Both journal the write against that read, so a label this hive
+// put on and took off before is written again, and neither goes through the
+// stage-label write-back gate: they answer a maintainer's command, like the
+// plain-hold add in holdIssueByCommand (see holdIssueUntil).
+func (c *Client) holdUntilAddLabel(ctx context.Context, repo string, number int, label string) error {
+	fresh, observed, err := c.holdUntilLabelState(ctx, repo, number)
+	if err != nil {
+		return err
+	}
+	if issueHasLabel(fresh, label) {
+		return nil
+	}
+	return c.addLabelsObserved(ctx, repo, number, []string{label}, observed)
+}
+
+func (c *Client) holdUntilRemoveLabel(ctx context.Context, repo string, number int, label string) error {
+	fresh, observed, err := c.holdUntilLabelState(ctx, repo, number)
+	if err != nil {
+		return err
+	}
+	if !issueHasLabel(fresh, label) {
+		return nil
+	}
+	return c.removeLabelObserved(ctx, repo, number, label, observed)
+}
+
+// holdUntilLabelState re-reads one item's labels and the updated_at its
+// writes are journaled against (see addLabelsObserved).
+func (c *Client) holdUntilLabelState(ctx context.Context, repo string, number int) ([]string, string, error) {
+	if c == nil || c.client == nil {
+		return nil, "", ErrNoGitHubClient
+	}
+	owner, name := c.splitRepo(repo)
+	issue, _, err := c.client.Issues.Get(ctx, owner, name, number)
+	if err != nil {
+		return nil, "", err
+	}
+	return extractLabels(issue.Labels), observedState(issue.GetUpdatedAt().Time), nil
+}
+
+// holdLabelHiveApplied reports whether the newest labeled/unlabeled event of
+// label on repo#number is a labeled event by one of the hive's own accounts.
+// A plain `hold` the hive applied — answering this very command on an
+// earlier, half-failed pass — is not one that "was already there": left on,
+// it would keep the item held after the wait ends, and in the no-hive-id
+// configuration, where the hive's hold label is the plain `hold`, no prefix
+// tells the two apart. An unlabel, a person's or another bot's label, or no
+// event at all leaves the question open, and the caller keeps the label.
+func (c *Client) holdLabelHiveApplied(ctx context.Context, owner, repo string, number int, label string) (bool, error) {
+	opts := &gh.ListOptions{PerPage: 100}
+	var latest *gh.IssueEvent
+	for {
+		events, resp, err := c.client.Issues.ListIssueEvents(ctx, owner, repo, number, opts)
+		if err != nil {
+			return false, fmt.Errorf("listing issue events for %s/%s#%d: %w", owner, repo, number, err)
+		}
+		for _, ev := range events {
+			if ev == nil || (ev.GetEvent() != "labeled" && ev.GetEvent() != "unlabeled") {
+				continue
+			}
+			if !strings.EqualFold(strings.TrimSpace(ev.GetLabel().GetName()), label) {
+				continue
+			}
+			if latest == nil || ev.GetCreatedAt().After(latest.GetCreatedAt().Time) {
+				latest = ev
+			}
+		}
+		if resp == nil || resp.NextPage == 0 {
+			break
+		}
+		opts.Page = resp.NextPage
+	}
+	return latest != nil && latest.GetEvent() == "labeled" && c.IsOwnAccountLogin(safeGetLogin(latest.GetActor())), nil
 }

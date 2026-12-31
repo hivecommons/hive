@@ -5,10 +5,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	gh "github.com/google/go-github/v72/github"
 
 	"github.com/hivecommons/hive/pkg/stagelabels"
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 func TestParseHoldUntil(t *testing.T) {
@@ -56,6 +58,7 @@ func TestHoldUntilLiftsItselfWhenTheBlockerMerges(t *testing.T) {
 	rec.register(blocker)
 	c := newTestClient(t, server, "org", []string{"repo"})
 	c.SetCanonicalHoldLabel("hive-pause/h1")
+	c.SetAppBotLogin("hive[bot]")
 
 	res, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{})
 	if err != nil || len(res.Held) != 1 {
@@ -233,4 +236,110 @@ func TestHoldUntilOnAPullRequestRefusesAnIssue(t *testing.T) {
 
 func unparkGHComment(body, login, association string) *gh.IssueComment {
 	return &gh.IssueComment{Body: &body, User: &gh.User{Login: &login}, AuthorAssociation: &association}
+}
+
+// The label swap a `/hive hold until` performs is not held back by the
+// stage-label write-back gate. On a repository whose level admits the
+// command (an L4 repo with the review opt-in label, where the gate asks L5
+// for a stage label), `blocked` must still land and the hold label still
+// come off: the ungated reply promises the hive lifts the hold by itself,
+// and a gated no-op would leave exactly the stale hold of #29024, under a
+// reply that says otherwise.
+func TestHoldUntilOnPRWritesPastTheStageLabelGate(t *testing.T) {
+	pr := parkedPR(490, "contributor", []string{PRNeedsDecisionStageLabel, "hive-review"},
+		humanComment(64, "maintainer", "/hive hold until #491 merges"))
+	c, rec := newUnparkPRClient(t, []unparkWireIssue{pr}, map[string]string{"maintainer": "admin"})
+	c.SetWritebackGate(writeback.New(writeback.Config{}, writeback.Deps{
+		LevelFor: func(string) int { return 4 },
+	}, ""))
+	rec.register(unparkWireIssue{Number: 491, State: "open", PullRequest: &unparkWirePRLink{URL: "x"}})
+
+	result, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{})
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if len(result.Held) != 1 {
+		t.Fatalf("result = %+v, want one hold", result)
+	}
+	if !slices.Contains(rec.added[490], BlockedLabel) {
+		t.Fatalf("added = %v, want `blocked` on despite the gate", rec.added[490])
+	}
+	if !slices.Contains(rec.removed[490], "hold") {
+		t.Fatalf("removed = %v, want the hold label off", rec.removed[490])
+	}
+	if reply := rec.posted[490][0]; !strings.Contains(reply, "Hive lifts this hold by itself") {
+		t.Fatalf("reply does not promise the lift:\n%s", reply)
+	}
+}
+
+// A marker any other account writes cannot lift or re-target a
+// `/hive hold until` hold on an issue: only the hive's own reply names what
+// it waits for, as it already does on the pull-request side. The stranger's
+// marker names a closed item, which would release the hold at once.
+func TestHoldUntilOnAnIssueIgnoresAStrangersMarker(t *testing.T) {
+	t.Cleanup(func() { forgetBlockedOnSeen("org/repo", 492); forgetBlockedOnSeen("repo", 492) })
+	const held, blocker, closed = 492, 493, 494
+	reply := renderHoldUntilReply("org/repo", "maintainer", "until #493", "hold", false, []blockedOnRef{{repo: "org/repo", number: blocker}})
+	issue := unparkWireIssue{
+		Number: held, State: "open", User: wireUser{Login: "hive[bot]"},
+		Labels: []wireLabel{{Name: BlockedLabel}},
+		Comments: []unparkWireComment{
+			{ID: 70, Body: reply, User: wireUser{Login: "hive[bot]"}, CreatedAt: unparkOld(), UpdatedAt: unparkOld(), HTMLURL: "https://example.test/c/70"},
+			{ID: 71, Body: BlockedOnMarker("org/repo", closed), User: wireUser{Login: "stranger"}, CreatedAt: unparkNow(), UpdatedAt: unparkNow(), HTMLURL: "https://example.test/c/71"},
+		},
+	}
+	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, nil)
+	rec.register(unparkWireIssue{Number: blocker, State: "open", PullRequest: &unparkWirePRLink{URL: "x"}})
+	rec.register(unparkWireIssue{Number: closed, State: "closed"})
+	c := newTestClient(t, server, "org", []string{"repo"})
+	c.SetAppBotLogin("hive[bot]")
+
+	target := blockedIssueTarget{repo: "org/repo", number: held, labels: []string{BlockedLabel}, reason: blockedFilterReasonPrefix}
+	if r := c.reconcileBlockedTargets(context.Background(), []blockedIssueTarget{target}, nil); r.Unblocked != 0 || r.Errors != 0 {
+		t.Fatalf("stranger's marker named a closed item: %+v, want the hold kept on the hive's own reply", r)
+	}
+}
+
+// A plain `hold` the hive itself applied — what an earlier, half-failed
+// attempt of this same command left behind — comes off with the swap: with
+// no hive id configured the label has no prefix to tell it from a person's,
+// so the item's label events are read back. A hold a person applied stays,
+// and the reply says so.
+func TestHoldUntilPlainHoldTheHiveAppliedComesOff(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		actor string
+		stays bool
+	}{
+		{"the hive itself applied it", "hive[bot]", false},
+		{"a person applied it", "maintainer", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issue := parkedIssue(495, humanComment(72, "maintainer", "/hive hold until #496"))
+			issue.State = "open"
+			issue.CommentCount = 1
+			issue.Labels = []wireLabel{{Name: stagelabels.Actionable.Label()}, {Name: "hold"}}
+			server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, map[string]string{"maintainer": "write"})
+			rec.timelines = map[int][]unparkWireTimelineEvent{495: {
+				labeledAt(80, tc.actor, "hold", time.Now()),
+			}}
+			rec.register(unparkWireIssue{Number: 496, State: "open", PullRequest: &unparkWirePRLink{URL: "x"}})
+			c := newTestClient(t, server, "org", []string{"repo"})
+			c.SetAppBotLogin("hive[bot]")
+
+			if _, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Contains(rec.added[495], BlockedLabel) {
+				t.Fatalf("added = %v, want blocked", rec.added[495])
+			}
+			if slices.Contains(rec.removed[495], "hold") != !tc.stays {
+				t.Fatalf("removed = %v, want the plain hold %s", rec.removed[495], map[bool]string{true: "kept", false: "off"}[tc.stays])
+			}
+			reply := rec.posted[495][0]
+			if strings.Contains(reply, "was already here and stays") != tc.stays {
+				t.Fatalf("reply = %s, want the kept-hold note %v", reply, tc.stays)
+			}
+		})
+	}
 }

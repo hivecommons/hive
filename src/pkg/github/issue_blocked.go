@@ -1821,7 +1821,9 @@ type blockedSweepScan struct {
 // one), though a repeat of a worker's wait (relayRepeatsOutsideEvent)
 // does not count, nor does an outside-event marker of an untrusted author
 // (dropUntrustedOutsideEvents), and, when recheckAfter is set, whether the unblocked
-// note for that deadline or a soak-evidence comment is already there.
+// note for that deadline or a soak-evidence comment is already there. A
+// `/hive hold until` hold narrows the read to the hive's own reply
+// (holdUntilReply): no other account's marker moves it.
 func (c *Client) blockedSweepComments(ctx context.Context, repo string, number int, recheckAfter time.Time) (blockedSweepScan, error) {
 	var scan blockedSweepScan
 	owner, name := c.splitRepo(repo)
@@ -1831,6 +1833,15 @@ func (c *Client) blockedSweepComments(ctx context.Context, repo string, number i
 	}
 	comments = c.dropUntrustedOutsideEvents(repo, number, comments)
 	comments = c.dropUntrustedStepRequests(repo, number, comments)
+	// A `/hive hold until` hold is decided by the hive's own reply alone:
+	// a marker any other account writes — a stranger's naming a closed
+	// item, an artifact wait — can neither lift nor re-target the hold a
+	// maintainer asked for, on the issue side as on the pull-request side
+	// (blockedPRHoldTargets). The newest such reply wins, so a later
+	// hold's condition replaces an earlier one's.
+	if i := c.holdUntilReply(comments); i >= 0 {
+		comments = comments[i : i+1]
+	}
 	var passed string
 	if !recheckAfter.IsZero() {
 		passed = "deadline " + recheckAfter.UTC().Format(time.RFC3339) + " passed"
