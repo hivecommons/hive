@@ -75,8 +75,8 @@ func TestStageTrackerMergeGateAttemptOverlay(t *testing.T) {
 	}
 	live := github.MergeAttempt{Repo: "a/b", Number: 1, StartedAt: now, Path: github.PRAuditPathRelay}
 	soak := now.Add(time.Minute)
-	mg := stageTrackerMergeGateAttempt(&StageTrackerMergeGate{State: MergeGateStateSoaking, SoakUntil: &soak, SoakRemainingSeconds: 60, NextSweepAt: &soak}, live, true, "", stagelabels.PreMergeSoak, stagelabels.Record{}, false)
-	if mg.State != MergeGateStateMerging || mg.MergingSince == nil || mg.SoakUntil != nil || mg.SoakRemainingSeconds != 0 || mg.NextSweepAt != nil || mg.MergePath != github.PRAuditPathRelay {
+	mg := stageTrackerMergeGateAttempt(&StageTrackerMergeGate{State: MergeGateStateSoaking, SoakUntil: &soak, NextSweepAt: &soak}, live, true, "", stagelabels.PreMergeSoak, stagelabels.Record{}, false)
+	if mg.State != MergeGateStateMerging || mg.MergingSince == nil || mg.SoakUntil != nil || mg.NextSweepAt != nil || mg.MergePath != github.PRAuditPathRelay {
 		t.Errorf("live attempt over soaking: %+v", mg)
 	}
 	if st := stageTrackerMergeAttemptStage(stagelabels.ReadyForHumanMerge, live, true); st != stagelabels.MergeQueue {

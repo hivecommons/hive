@@ -730,15 +730,22 @@ func soakRemainingFromReason(reason string) (time.Duration, bool) {
 	return d, true
 }
 
+// stageTrackerSoakCaptionSoaking is the 095 sentence while the soak
+// window runs. It carries no countdown: the caption is serialized into
+// the ETag-hashed body, and a now-derived "— 12m left" would move the
+// ETag on every rebuild while the soak counts down (hivecommons/hive#28840).
+// The SPA appends the countdown in the page from the soak's end —
+// STAGE_TRACKER_SOAK_CAPTION / stageTrackerSoakCaptionLive in
+// static-src/js/tracker-words-stage.js mirrors this constant and its use.
+const stageTrackerSoakCaptionSoaking = "Admitted by the automerge lane; soaking"
+
 // stageTrackerSoakCaption is the 095 sentence for a record carrying the
-// lane's soak clock: "soaking — 12m left" while the window runs, computed
-// at request time from the record's deadline so a soak that has run out
-// never says "0s left"; past it, "soak complete — merges on the next
-// pass". "" when the record is not at 095 or carries no clock (the
-// generic caption stands). The words move each minute, but the note's
-// age (NoteChangedAt) does not: the SPA refreshes them in place.
+// lane's soak clock: "Admitted by the automerge lane; soaking" while the
+// window runs — the page appends " — Xm left" from the record's deadline,
+// so a soak that has run out never says "0s left"; past it, "soak
+// complete — merges on the next pass". "" when the record is not at 095
+// or carries no clock (the generic caption stands).
 func stageTrackerSoakCaption(rec stagelabels.Record, now time.Time) string {
-	const admitted = "Admitted by the automerge lane; "
 	if rec.Stage != stagelabels.PreMergeSoak {
 		return ""
 	}
@@ -746,10 +753,10 @@ func stageTrackerSoakCaption(rec stagelabels.Record, now time.Time) string {
 	if !ok {
 		return ""
 	}
-	if left := until.Sub(now); left > 0 {
-		return admitted + "soaking — " + mergeTrainShortDuration(left) + " left"
+	if until.After(now) {
+		return stageTrackerSoakCaptionSoaking
 	}
-	return admitted + "soak complete — merges on the next pass"
+	return "Admitted by the automerge lane; soak complete — merges on the next pass"
 }
 
 // stageTrackerSoakUntil is the soak deadline a 095 record carries: the
@@ -769,19 +776,6 @@ func stageTrackerSoakUntil(rec stagelabels.Record) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return rec.LastSeen.Add(left), true
-}
-
-// stageTrackerSoakRemaining is the soak time left now for a record at 095,
-// 0 once the deadline has passed or when the record carries no clock.
-func stageTrackerSoakRemaining(rec stagelabels.Record, now time.Time) time.Duration {
-	until, ok := stageTrackerSoakUntil(rec)
-	if !ok {
-		return 0
-	}
-	if left := until.Sub(now); left > 0 {
-		return left
-	}
-	return 0
 }
 
 // stageTrackerNoteChangedAt is when the row's hive note last changed

@@ -854,6 +854,7 @@ run_producer() {
     HIVE_PRODUCER_SECRETS_DIR="$psecrets" HIVE_PRODUCER_PROMPTS_DIR="$pprompts" \
     HIVE_PRODUCER_WORK_DIR="$pwork" HIVE_PRODUCER_REPOS="myorg/repo1" \
     HIVE_PRODUCER_TURN_TIMEOUT_S=30 HIVE_URL="http://127.0.0.1:$pport" \
+    HIVE_PRODUCER_MAX_ISSUES="${HIVE_PRODUCER_MAX_ISSUES:-}" \
     bash "$ENTRY" 2>&1)" || prc=$?
 }
 
@@ -906,6 +907,47 @@ if [[ "$prc" == "2" && ! -e "$tmp/producer-turn-ran" ]] && grep -q 'status=refus
 printf '404' >"$panswer.code"
 run_producer quality
 if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'has no producer-allowed check' <<<"$pout"; then ok "older hive: a 404 on the check runs the turn and says Drain mode cannot be honoured"; else bad "older hive: exit $prc: $pout"; fi
+rm -f "$panswer.code"
+
+# -- Hive issue cap (hivecommons/hive#28748) -----------------------------------
+# The producer-allowed answer carries the hive's producer_max_issues for the
+# role. The LOWER of it and the job's own HIVE_PRODUCER_MAX_ISSUES is the cap
+# (default 2), so whoever runs the machine keeps the final say. A hive that
+# states no number, or an older hive whose answer has no field, changes
+# nothing. The starting-turn log line names the cap that took effect.
+
+# No field on the answer: the job's own default (2) stays the cap.
+printf '{"role":"quality","allowed":true}\n' >"$panswer"
+run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'starting one quality turn (focus=myorg/repo1 cap=2 ' <<<"$pout"; then ok "issue cap: an answer with no number keeps the job's own cap of 2"; else bad "issue cap: no-field answer: exit $prc: $pout"; fi
+if grep -q 'hive producer_max_issues' <<<"$pout"; then bad "issue cap: a no-field answer must not log a hive number: $pout"; else ok "issue cap: a no-field answer logs no hive number"; fi
+
+# The hive's number is LOWER than the job's own: it caps the turn.
+printf '{"role":"quality","allowed":true,"producer_max_issues":1}\n' >"$panswer"
+run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'starting one quality turn (focus=myorg/repo1 cap=1 ' <<<"$pout"; then ok "issue cap: a lower hive number (1 below the job's 2) caps the turn"; else bad "issue cap: lower hive number: exit $prc: $pout"; fi
+if grep -q '^\[producer\] hive producer_max_issues=1 caps this turn below the job'"'"'s HIVE_PRODUCER_MAX_ISSUES=2$' <<<"$pout"; then ok "issue cap: the log says the hive's number capped the turn"; else bad "issue cap: no capped-below log line: $pout"; fi
+
+# The hive's number is HIGHER than the job's own: the job's stays (the lower wins).
+printf '{"role":"quality","allowed":true,"producer_max_issues":5}\n' >"$panswer"
+run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'starting one quality turn (focus=myorg/repo1 cap=2 ' <<<"$pout"; then ok "issue cap: a higher hive number (5 over the job's 2) leaves the job's cap in force"; else bad "issue cap: higher hive number: exit $prc: $pout"; fi
+if grep -q '^\[producer\] hive producer_max_issues=5; the job'"'"'s own cap 2 stays (the lower wins)$' <<<"$pout"; then ok "issue cap: the log says the job's own cap stays"; else bad "issue cap: no own-cap-stays log line: $pout"; fi
+
+# The job's own number is raised (3): a hive number below it caps, above it does not.
+printf '{"role":"quality","allowed":true,"producer_max_issues":2}\n' >"$panswer"
+HIVE_PRODUCER_MAX_ISSUES=3 run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'starting one quality turn (focus=myorg/repo1 cap=2 ' <<<"$pout"; then ok "issue cap: a hive 2 below the job's 3 caps the turn"; else bad "issue cap: hive 2 vs job 3: exit $prc: $pout"; fi
+printf '{"role":"quality","allowed":true,"producer_max_issues":5}\n' >"$panswer"
+HIVE_PRODUCER_MAX_ISSUES=3 run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'starting one quality turn (focus=myorg/repo1 cap=3 ' <<<"$pout"; then ok "issue cap: a hive 5 over the job's 3 leaves the job's cap in force"; else bad "issue cap: hive 5 vs job 3: exit $prc: $pout"; fi
+unset HIVE_PRODUCER_MAX_ISSUES
+
+# An older hive (404 on the check) keeps its own number: no field to read.
+printf '404' >"$panswer.code"
+HIVE_PRODUCER_MAX_ISSUES=3 run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'starting one quality turn (focus=myorg/repo1 cap=3 ' <<<"$pout"; then ok "issue cap: an older hive runs with the job's own cap untouched"; else bad "issue cap: older hive: exit $prc: $pout"; fi
+unset HIVE_PRODUCER_MAX_ISSUES
 rm -f "$panswer.code"
 
 # -- Governor cadence (hivecommons/hive#26195) ---------------------------------
