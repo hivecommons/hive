@@ -1,1 +1,0 @@
-- The Flow panel shows **Request upgrade** only when the hive offers an upgrade. The button was visible all the time ([#28911](https://github.com/hivecommons/hive/issues/28911)).
