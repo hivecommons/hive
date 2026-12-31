@@ -445,7 +445,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   A blocked row says why in one plain sentence, in the hover and beside its marker: *Waiting for #194 to be done.*, *Waiting for #335, then #336.*, *Waiting until 5 Feb 2027.*, *Waiting for you: create the self-signed certificate.*
   **Let hive decide** answers with the same sentence while the block stands.
   *Blocked, and nobody recorded why.*
-  means the issue names nothing;
+  means the issue names nothing, or a pass could not read what it waits for and no reason was recorded;
   `consistency.by_rule` counts it as `blocked-without-reason`.
   To give a reason, name the issue in a `hive:blocked-on` marker, or write what it waits for in the marker's `reason`.
   A row that is both reads *hold*.
