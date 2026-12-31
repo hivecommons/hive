@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"io"
 	"net/http"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/hivecommons/hive/crux"
@@ -413,8 +415,9 @@ func (p *GitHubProxy) inspectGitHubWriteEgress(agentName string, req *http.Reque
 	}
 	// Bodies hive relays are scrubbed with logscrub; bodies an agent writes
 	// through the proxy are not, so a real token pasted into a comment would be
-	// published (#19445). Deny on a secret shape, naming only the category.
-	if category, found := logscrub.FindSecret(text); found {
+	// published (#19445, #29244). Deny on any credential shape logscrub masks,
+	// naming only the category.
+	if category, found := findGitHubWriteCredentialShape(text, req.URL.Path); found {
 		p.logger.Warn("credential shape in GitHub write body - denying", "agent", agentName, "source", source, "category", category)
 		return "credential shape in write body: " + category, DenyReasonCredentialShape, true, true
 	}
@@ -495,6 +498,51 @@ func githubWriteBodyMayLeak(method, path string) bool {
 		strings.Contains(path, "/comments") ||
 		strings.Contains(path, "/reviews") ||
 		strings.Contains(path, "/git/")
+}
+
+func isGitObjectRESTPath(path string) bool {
+	return strings.HasPrefix(path, "/repos/") && strings.Contains(path, "/git/")
+}
+
+var (
+	namedAPIKeyFixturePattern = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9._-])sk-(?:test|fixture|example|placeholder|dummy|fake|sample|mock)(?:-[A-Za-z0-9._-]*)?`)
+	namedBearerFixturePattern = regexp.MustCompile(`(?i)\bBearer\s+(?:(?:fixture|test|example|placeholder|dummy|fake|sample|mock)[-_]?token[A-Za-z0-9._~+/=-]*|your[-_]?token[-_]?here)\b`)
+	namedBasicFixturePattern  = regexp.MustCompile(`(?i)\bauthorization["']?\s*[:=]\s*["']?basic\s+(?:dXNlcjpwYXNz|dXNlcjpwYXNzd29yZA==|dXNlcm5hbWU6cGFzc3dvcmQ=|Zm9vOmJhcg==)([^A-Za-z0-9+/_=-]|$)`)
+)
+
+func stripNamedCredentialFixtures(text string) string {
+	s := namedAPIKeyFixturePattern.ReplaceAllString(text, "${1}<fixture>")
+	s = namedBearerFixturePattern.ReplaceAllString(s, "Bearer <fixture>")
+	s = namedBasicFixturePattern.ReplaceAllString(s, "<fixture>${1}")
+	return s
+}
+
+// findGitHubWriteCredentialShape applies the two-tier credential-shape check
+// to an agent-written GitHub write body: exact shapes on every leak-capable
+// path, plus any heuristic shape logscrub masks on prose-bearing bodies
+// (issues, PRs, comments, reviews, GraphQL) after exempting named test
+// fixtures. logscrub.ScrubStringCounted already exempts bearerPlaceholderPattern.
+func findGitHubWriteCredentialShape(text, path string) (string, bool) {
+	if category, found := logscrub.FindSecret(text); found {
+		return category, true
+	}
+	if isGitObjectRESTPath(path) {
+		return "", false
+	}
+	scanText := stripNamedCredentialFixtures(text)
+	scrubbed, counts := logscrub.ScrubStringCounted(scanText, logscrub.WithMarkers())
+	if len(counts) == 0 {
+		if scrubbed != scanText {
+			return "credential", true
+		}
+		return "", false
+	}
+	cats := make([]string, 0, len(counts))
+	for cat := range counts {
+		cats = append(cats, cat)
+	}
+	slices.Sort(cats)
+	return cats[0], true
 }
 
 func isGitReceivePack(path string) bool {
