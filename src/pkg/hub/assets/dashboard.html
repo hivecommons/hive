@@ -11250,7 +11250,7 @@
           var autoUpgradeCheck = '';
           if (isHosted && h.role === 'owner') {
             var mode = h.autoUpgrade
-              ? ((h.autoUpgradeMode === AUTO_UPGRADE_DAILY || h.autoUpgradeMode === AUTO_UPGRADE_WEEKLY) ? h.autoUpgradeMode : AUTO_UPGRADE_INSTANT)
+              ? ((h.autoUpgradeMode === AUTO_UPGRADE_DAILY || h.autoUpgradeMode === AUTO_UPGRADE_WEEKLY || h.autoUpgradeMode === AUTO_UPGRADE_INTERVAL) ? h.autoUpgradeMode : AUTO_UPGRADE_INSTANT)
               : AUTO_UPGRADE_OFF;
             var scheduleBypass = h.autoUpgrade && h.autoUpgradeSchedule === 'candidate-bypass';
             var opts = '';
@@ -11774,16 +11774,17 @@
     }
 
     /* Auto-upgrade select values. AUTO_UPGRADE_OFF is a UI-only sentinel: on
-       the wire "off" is auto_upgrade:false, and the two real modes match the
-       server's allowlist ("instant" / "daily"). */
+       the wire "off" is auto_upgrade:false, and the real modes match the
+       server's allowlist ("instant" / "daily" / "weekly" / "interval"). */
     var _autoUpgradeSelectsBound = false;
     var AUTO_UPGRADE_OFF = 'off';
     var AUTO_UPGRADE_INSTANT = 'instant';
     var AUTO_UPGRADE_DAILY = 'daily';
     var AUTO_UPGRADE_WEEKLY = 'weekly';
+    var AUTO_UPGRADE_INTERVAL = 'interval';
     /* Copy is framed around DISRUPTION, not cron mechanics: the operator is
        choosing when it is acceptable to interrupt a hive that is working. */
-    var AUTO_UPGRADE_TITLE = 'When to apply new versions. Instant restarts the hive as soon as a new version lands; Daily restarts it at most once a day at 1pm ET; Weekly restarts it at most once a week, Tuesday at 1pm ET, so a stable hive is disturbed as rarely as possible.';
+    var AUTO_UPGRADE_TITLE = 'When to apply new versions. Instant restarts the hive as soon as a new version lands; Daily restarts it at most once a day at 1pm ET; Weekly restarts it at most once a week, Tuesday at 1pm ET; Interval restarts it at most once per interval, whatever the clock says — the hub\u2019s HIVE_UPGRADE_INTERVAL_HOURS sets the minimum, 12 hours by default.';
     /* Icon-only labels. The "Auto:" prefix repeated on every row was the widest
        single element in the Version column and said nothing a scanning operator
        did not already know from the column it sits in — so it is carried by the
@@ -11811,7 +11812,8 @@
       {value: AUTO_UPGRADE_OFF, label: '⦸ off', ariaLabel: 'Auto-upgrade: off'},
       {value: AUTO_UPGRADE_INSTANT, label: '⚡ instant', ariaLabel: 'Auto-upgrade: instantly when a new version lands'},
       {value: AUTO_UPGRADE_DAILY, label: '🕐 1p', ariaLabel: 'Auto-upgrade: daily at 1pm ET'},
-      {value: AUTO_UPGRADE_WEEKLY, label: '🗓 tue 1p', ariaLabel: 'Auto-upgrade: weekly on Tuesday at 1pm ET'}
+      {value: AUTO_UPGRADE_WEEKLY, label: '🗓 tue 1p', ariaLabel: 'Auto-upgrade: weekly on Tuesday at 1pm ET'},
+      {value: AUTO_UPGRADE_INTERVAL, label: '⏲ interval', ariaLabel: 'Auto-upgrade: at most once per interval, whatever the clock says (the hub\u2019s minimum, 12 hours by default)'}
     ];
     /* Accessible name for the select itself, resolved from the CURRENT mode so
        the control announces what it is set to rather than only what it does. */
@@ -11841,7 +11843,7 @@
        concrete preference rather than leaving a blank to be re-interpreted. */
     async function setAutoUpgradeMode(id, value) {
       var enabled = value !== AUTO_UPGRADE_OFF;
-      var mode = (value === AUTO_UPGRADE_DAILY || value === AUTO_UPGRADE_WEEKLY) ? value : AUTO_UPGRADE_INSTANT;
+      var mode = (value === AUTO_UPGRADE_DAILY || value === AUTO_UPGRADE_WEEKLY || value === AUTO_UPGRADE_INTERVAL) ? value : AUTO_UPGRADE_INSTANT;
       try {
         var resp = await fetch('/api/saas/hives/' + encodeURIComponent(id) + '/auto-upgrade', {
           method: 'PUT',
@@ -11851,7 +11853,8 @@
         if (!resp.ok) { hiveToast('Failed to update auto-upgrade', 'error'); loadHives(); return; }
         var label = !enabled ? 'off'
           : (mode === AUTO_UPGRADE_DAILY ? 'daily at 1pm ET'
-          : (mode === AUTO_UPGRADE_WEEKLY ? 'weekly on Tuesday at 1pm ET' : 'instant'));
+          : (mode === AUTO_UPGRADE_WEEKLY ? 'weekly on Tuesday at 1pm ET'
+          : (mode === AUTO_UPGRADE_INTERVAL ? 'at most once per interval' : 'instant')));
         hiveToast(id + ' auto-upgrade: ' + label, 'success');
         loadHives();
       } catch(e) {

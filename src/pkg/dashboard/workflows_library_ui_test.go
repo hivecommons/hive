@@ -23,6 +23,7 @@ func TestWorkflowsLibraryTabWiring(t *testing.T) {
 		`function renderWorkflowIngest(state, owner)`,
 		`function openWorkflowLibraryEntry(name, version)`,
 		`fetch('/api/workflows/ingest', {`,
+		`'/duplicate', { method: 'POST'`,
 		`data-action="openWorkflowLibraryEntry"`,
 		`.wf-diagram {`,
 	} {

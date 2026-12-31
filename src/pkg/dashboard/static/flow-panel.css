@@ -69,6 +69,9 @@
 }
 /* Room for the longest sentence, so a new one does not move the page. */
 .flow-panel p.flow-say { min-height: 3em; margin: var(--sp-0); font-size: var(--fs-md); }
+/* The one button, under the sentence it belongs to (issue 28744; the number
+   is bare: the panel's theme-variable test reads any hex-looking # as a color). */
+.flow-panel .flow-upgrade { margin-top: var(--sp-3); }
 .flow-details summary { cursor: pointer; color: var(--text-muted); }
 .flow-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-6); margin-top: var(--sp-4); }
 .flow-form input[type="number"] { width: 6em; padding: var(--sp-2) var(--sp-3); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface-0); color: var(--text); font: inherit; }

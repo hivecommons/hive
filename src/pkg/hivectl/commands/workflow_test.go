@@ -10,8 +10,8 @@ import (
 )
 
 // workflowTestServer serves the workflow-model API surface the commands
-// read: the catalogue, one model with its entry, the save that stores a
-// copy, and the delete.
+// read: the catalogue, one model with its entry, the duplicate that stores
+// a copy, and the delete.
 func workflowTestServer(t *testing.T, saved *map[string]any) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -41,7 +41,7 @@ func workflowTestServer(t *testing.T, saved *map[string]any) *httptest.Server {
 					},
 				},
 			})
-		case r.Method == http.MethodPost && r.URL.Path == "/api/workflows":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/workflows/hive-default/1/duplicate":
 			var body map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -50,10 +50,9 @@ func workflowTestServer(t *testing.T, saved *map[string]any) *httptest.Server {
 			if saved != nil {
 				*saved = body
 			}
-			meta, _ := body["spec"].(map[string]any)["meta"].(map[string]any)
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{"entry": map[string]any{
-				"name": body["metadata"].(map[string]any)["name"], "version": "2", "provenance": meta["provenance"], "compiled": true,
+				"name": body["name"], "version": "1", "provenance": "local", "compiled": true,
 			}})
 		case r.Method == http.MethodDelete && r.URL.Path == "/api/workflows/cncf-techdocs/1":
 			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
@@ -101,10 +100,11 @@ func TestWorkflowGet(t *testing.T) {
 	}
 }
 
-// A copy is the dashboard's Duplicate from the terminal (hivecommons/hive#28667):
-// a new name, provenance local, the next free version, the origin named in
-// the description — and meta.source kept exactly as the original's: it
-// records where the model came from, a value the model carries.
+// A copy is the dashboard's Duplicate from the terminal (#28667): the
+// same endpoint the button posts (#28760), so the model is built
+// server-side — the copy is version 1 with provenance local, its origin
+// named in the description and recorded in metadata.lineage — and the
+// client only names the target.
 func TestWorkflowCopy(t *testing.T) {
 	var saved map[string]any
 	server := workflowTestServer(t, &saved)
@@ -113,27 +113,17 @@ func TestWorkflowCopy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("workflow copy: %v", err)
 	}
-	if !strings.Contains(out, "Saved my-lifecycle@2") {
+	if !strings.Contains(out, "Saved my-lifecycle@1") {
 		t.Errorf("copy output = %q", out)
 	}
 	if saved == nil {
-		t.Fatal("no model was posted")
+		t.Fatal("no copy was requested")
 	}
-	if name := saved["metadata"].(map[string]any)["name"]; name != "my-lifecycle" {
-		t.Errorf("copy name = %v", name)
+	if saved["name"] != "my-lifecycle" {
+		t.Errorf("copy name = %v", saved["name"])
 	}
-	meta := saved["spec"].(map[string]any)["meta"].(map[string]any)
-	if meta["provenance"] != "local" {
-		t.Errorf("copy provenance = %v", meta["provenance"])
-	}
-	if meta["source"] != "built-in" {
-		t.Errorf("copy must keep the original source, got %v", meta["source"])
-	}
-	if v, _ := meta["version"].(string); v != "" {
-		t.Errorf("copy must post an empty version so the store assigns the next free one, got %q", v)
-	}
-	if d, _ := meta["description"].(string); !strings.Contains(d, "(copy of hive-default@1)") {
-		t.Errorf("copy description = %q", d)
+	if len(saved) != 1 {
+		t.Errorf("copy must post only the target name, got %v", saved)
 	}
 }
 
