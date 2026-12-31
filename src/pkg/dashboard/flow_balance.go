@@ -423,6 +423,13 @@ type StageTrackerFlowControl struct {
 	// shows (hivecommons/hive#28747).
 	Budget *autobalance.FlowBudget `json:"forge_budget,omitempty"`
 
+	// BaseRed is what the panel knows about the primary repository's red
+	// base branch beyond the sentence (hivecommons/hive#28743): which
+	// checks fail on it, since when, the likely cause and the fix under
+	// way. Absent when the base is green, and every part of it that the
+	// hive does not know is left out.
+	BaseRed *autobalance.FlowBaseRed `json:"base_red,omitempty"`
+
 	Advice *autobalance.FlowAdvice `json:"advice,omitempty"`
 	// Hours are the hourly summaries of the last day, newest first
 	// (hivecommons/hive#28750).
@@ -464,9 +471,13 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 	cadences, singleMode := flowCadences(cfg, status.Governor.Mode, now)
 	upgrade := s.flowUpgradeSnapshot(now)
 	out.Budget = flowForgeBudget(s.deps)
+	baseRed := readFlowBaseRedBoard(s.deps, cfg, status)
+	if baseRed != nil {
+		out.BaseRed = baseRed.detail
+	}
 	r := autobalance.FlowReadings{
 		Now: now, StartedAt: s.startedAt, Restoring: !resp.freshness.restoredAt.IsZero(), Stale: resp.OpenCountsStaleReason != "",
-		Drain: gov.ProducerDrainActive(now), BaseRed: flowBaseRed(cfg, status), Budget: out.Budget,
+		Drain: gov.ProducerDrainActive(now), BaseRed: baseRed != nil, BaseRedDetail: out.BaseRed, Budget: out.Budget,
 		// With the one rule off there is no health line, so InWork is not
 		// counted: the readings hold instead of reading 0 as a measurement.
 		NoHealth:       resp.Health == nil,
@@ -574,27 +585,6 @@ func flowReadySince(it StageTrackerItem, now time.Time) time.Duration {
 		return 0
 	}
 	return now.Sub(*at)
-}
-
-// flowBaseRed reports whether the primary repository's base branch is red: an
-// open pull request there fails only on checks the base fails too. Another
-// repository's red base stops its own merges, not the hive's flow. With no
-// primary repository named, only a hive that watches one has an answer.
-func flowBaseRed(cfg *config.Config, status *StatusPayload) bool {
-	if cfg.Project.PrimaryRepo == "" && len(status.Repos) != 1 {
-		return false
-	}
-	for _, repo := range status.Repos {
-		if cfg.Project.PrimaryRepo != "" && !sameRepoSpelling(overviewRepoName(repo), cfg.Project.PrimaryRepo) {
-			continue
-		}
-		for _, fp := range frontendRepoPRs(repo, false) {
-			if fp.pr.AllFailuresBaseRed() {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // flowCadenceActions are the audit actions that move a producer's cadence.

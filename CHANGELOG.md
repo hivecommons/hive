@@ -11,6 +11,23 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.511.0)
+
+### Added
+
+- The per-repo quality coverage scan now reads the `hive-coverage.json` contract first, ahead of its codecov and CI job-log fallbacks: a watched repo that publishes the contract to the conventional `hive-coverage` branch (the reusable coverage workflow's `publish: true`, [#28675](https://github.com/hivecommons/hive/issues/28675)) is measured from the figure the repo itself chose to publish, with the measuring tool surfaced in the row's source, so the report keeps working when a repo's CI output changes and any Hive deployment gets coverage reporting for the projects it manages with zero per-repo hive configuration. A file that fails the contract's validation is treated as absent, and the repo falls back to codecov or CI log parsing exactly as before; the primary repo keeps its badge measurement.
+- The fix lane now resolves a merge conflict whose every conflicted file is a derived file with a deterministic step — the generated dashboard index, number-only API reference citations, the line-break docs pages — without an agent turn: it runs the repository's own `derived-conflict-merge.sh` from the base branch in a step with no credential, commits the resolved merge as the App bot and pushes it, so the required checks run on the new head as for any push. Any other conflict is handed to a fixer exactly as before, an approving verdict is carried onto the merged head only when GitHub reports back exactly the merge the hive produced, and each head is attempted once, with one attempt per eligibility pass ([#28957](https://github.com/hivecommons/hive/issues/28957)).
+
+### Fixed
+
+- A pull request that waits for an owner's approval of a workflow change is no longer hidden behind a red optional check: it now reaches the owner's inbox and asks for the approval, with the red check named in the head digest, while a red required check still sends it back to the author ([#29149](https://github.com/hivecommons/hive/issues/29149)).
+
+## 2026-12-31 (v6.510.0)
+
+### Added
+
+- When review, checks or merging is the limit, the Flow panel's sentence says how long a change takes there, and beside the checks how long a job waits for a runner where Buzzsaw measures it. An item that "Not moving" already counts is not called old as well ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+
 ## 2026-12-31 (v6.509.1)
 
 ### Changed

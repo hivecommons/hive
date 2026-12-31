@@ -9,10 +9,11 @@ It works with nothing set and changes nothing by itself ([#28692](https://github
 - **Four numbers** in the order work goes, each with a line for the last 24 hours: **Producing** (issues opened in the last hour), **Open** (every open issue and change), **Working** (what the hive can move now) and **Merging** (changes merged in the last hour). Merging is coloured only when it is outside the target.
 - Under **Open**, whether the queue grew: "▲ up 12 in the last hour". Its line has two sides: what came in (solid) and what left (dashed), per hour. The space between is orange while the queue grows and blue while it shrinks.
 - **A track** under the four numbers, with dots on each step (see below).
-- **One sentence** that says how things are, such as "On target. Nothing needs you." or "Review is the limit: 21 changes are in review, about 40 minutes each." When the limiting stage is measured, the sentence says how long a change usually takes there; when checks are the limit, it also says how long a job waits for a runner.
+- **One sentence** that says how things are, such as "On target. Nothing needs you." or "Review is the limit: 21 changes are in review, about 40 minutes each." When the limiting stage is measured, the sentence says how long a change usually takes there; when checks are the limit, it also says how long a job waits for a runner. When the base branch is red and the hive knows the likely cause, the sentence names it: "Probably #123."
+- Beside that sentence, and only for it, a button: **Start a fix**, shown while the base is red and no fix is under way ([#28743](https://github.com/hivecommons/hive/issues/28743)). It files or reuses the shared `[shared-ci]` tracking issue for the checks failing on the base, at most five checks a click, and kicks the agent that issue is routed to, the `ci-maintainer`. It never reverts or merges anything. It is the owner's: the endpoint refuses anybody else, and the button is hidden for one. A second click reuses the tracker the first filed; it files nothing twice. Which checks, since when and the fix under way are in Details.
 - **How we know**: point at the sentence, or open Details, for the numbers behind it, the time they cover, the record they are from and when they were read.
 - **One switch**: **Off** says how things are and suggests nothing. It also turns off the auto-balancer, which uses the same setting. **Advise** also suggests what to change.
-- **One button**, **Request upgrade**, only when it is worth asking for one upgrade of the hive itself: the sentence names no other problem, merged fixes are not deployed, and the last upgrade is longer ago than the minimum interval. It asks the hive's own upgrade endpoint, and only the owner can press it.
+- **Request upgrade**, a button under the sentence, only when it is worth asking for one upgrade of the hive itself: the sentence names no other problem, merged fixes are not deployed, and the last upgrade is longer ago than the minimum interval. It asks the hive's own upgrade endpoint, and only the owner can press it.
 - **Your turn**: what waits for you, with what the adjudicator recommends.
 - **Producing opens into a list** of where producers work now, per repository. Click it again to close it. It is read-only: no switch, box or button in it changes a weight.
 - **Details**, closed until you open it.
@@ -44,6 +45,10 @@ The sentence names one problem, the first in this list that holds.
 
 The base branch counts as failing when a change in the primary repository fails only on checks that fail on the base too.
 The hive does not know that on every forge. Where it does not, the sentence never shows.
+The likely cause is the change that merged the commit the failing run settled at, read from the forge's own record of the commit; where the forge reports nothing for a commit, or no merged change carried it, the cause is left out and the sentence stops at the problem ([#28743](https://github.com/hivecommons/hive/issues/28743)).
+The cause, the date and the fix are named as soon as the sweep has read them — the six hours the hive waits before it pauses new pull requests for a red main is a different clock, and it does not hold the sentence back.
+Which checks fail on the base, since when the hive has seen one red, the likely cause and the fix under way are in Details; each part is left out where the hive does not know it, and the **Start a fix** button hides while a fix is under way — an open `[shared-ci]` tracking issue, a change labelled `fixes-main`, or the red-main fact's fix change.
+While the sentence shows, Auto (step 3 of [#28692](https://github.com/hivecommons/hive/issues/28692)) holds its advice, as it does for every hold.
 
 The forge request budget is what the forge allows the hive to ask in the current window; on GitHub it is the API rate limit ([#28747](https://github.com/hivecommons/hive/issues/28747)).
 The sentence shows only when the budget is critical or nothing is left, and the advice holds until the window starts over — with no known end when the forge does not say when that is — so no cadence change is suggested until then.
@@ -150,6 +155,7 @@ While a scan of the repositories is not complete, no change is said, because ite
 Point at "up 12 in the last hour", or open Details, to see the two counts and where they are from.
 
 Details has what the numbers are made of, what is left of the forge's requests and when they go on again (when the forge says when), the stage that limits the flow, the full advice with how often each producer would run, the running build against its target, the targets, and *The adjudicator*: the adjudicator's track record ([#28825](https://github.com/hivecommons/hive/issues/28825)) — how often people accepted its recommendations, the shadow-mode line, what waits for a recommendation and how long, and tables by kind and by day. That half is read-only: the panel never turns shadow mode off and never selects items.
+While the base branch is red, Details also says which checks fail on it, since when the hive has seen one red, the likely cause and the fix under way ([#28743](https://github.com/hivecommons/hive/issues/28743)).
 
 One line counts what is not moving, by reason, such as:
 

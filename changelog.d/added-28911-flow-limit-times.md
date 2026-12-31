@@ -1,1 +1,0 @@
-- When review, checks or merging is the limit, the Flow panel's sentence says how long a change takes there, and beside the checks how long a job waits for a runner where Buzzsaw measures it. An item that "Not moving" already counts is not called old as well ([#28911](https://github.com/hivecommons/hive/issues/28911)).

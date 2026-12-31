@@ -13,6 +13,11 @@ const (
 	defaultNewsWindowH = 24
 	// MaxNewsWindowH is the longest period one edition may cover: 7 days.
 	MaxNewsWindowH = 7 * hoursPerDay
+	// Defaults of the limits on real pictures.
+	defaultNewsImagesPerEdition = 5
+	defaultNewsImageMaxMB       = 2
+	defaultNewsImagesTotalMB    = 256
+	bytesPerMB                  = 1 << 20
 	// newsClockLayout is the form of dashboard.news.publish_at.
 	newsClockLayout = "15:04"
 )
@@ -29,6 +34,15 @@ type DashboardNewsConfig struct {
 	// WindowH is how many hours an edition looks back. 0 means the default
 	// (24); at most 168.
 	WindowH int `yaml:"window_h,omitempty" json:"window_h,omitempty"`
+	// ImagesPerEdition is how many real pictures from pull requests and
+	// issues one edition keeps. 0 means the default (5); negative turns real
+	// pictures off.
+	ImagesPerEdition int `yaml:"images_per_edition,omitempty" json:"images_per_edition,omitempty"`
+	// ImageMaxMB is the largest picture kept, in megabytes. 0 means 2.
+	ImageMaxMB int `yaml:"image_max_mb,omitempty" json:"image_max_mb,omitempty"`
+	// ImagesTotalMB is the space all kept pictures may use, in megabytes.
+	// 0 means 256.
+	ImagesTotalMB int `yaml:"images_total_mb,omitempty" json:"images_total_mb,omitempty"`
 	// ShowHighlights, ShowThemes and ShowProjects choose the parts of the
 	// page: the highlights, a section per kind of work and the list by
 	// project. Each defaults to true. They change what is shown, never what
@@ -86,4 +100,23 @@ func (c *Config) NewsWindow() time.Duration {
 		h = min(c.Dashboard.News.WindowH, MaxNewsWindowH)
 	}
 	return time.Duration(h) * time.Hour
+}
+
+// NewsImageLimits is the effective picture limits: per edition, bytes for
+// one picture and bytes for all pictures. A per-edition count of 0 means off.
+func (c *Config) NewsImageLimits() (perEdition int, maxBytes, totalBytes int64) {
+	perEdition, maxMB, totalMB := defaultNewsImagesPerEdition, defaultNewsImageMaxMB, defaultNewsImagesTotalMB
+	if c != nil {
+		n := c.Dashboard.News
+		if n.ImagesPerEdition != 0 {
+			perEdition = max(n.ImagesPerEdition, 0)
+		}
+		if n.ImageMaxMB > 0 {
+			maxMB = n.ImageMaxMB
+		}
+		if n.ImagesTotalMB > 0 {
+			totalMB = n.ImagesTotalMB
+		}
+	}
+	return perEdition, int64(maxMB) * bytesPerMB, int64(totalMB) * bytesPerMB
 }

@@ -1660,9 +1660,8 @@
     @container hive-section (max-width: 52rem) { .ham-flow__word { display: none; } }
     @container hive-section (max-width: 30rem) { #activity-monitor-section .dash-card-summary { display: none; } }
     .ham-your-turn-chip { color: var(--status-attention); border-color: var(--status-attention); font-weight: 600; }
-    .ham-your-turn-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
     .ham-yourturn-filters { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
-    .ham-yourturn-filters .ham-yourturn-filter[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
+    .ham-your-turn-chip[aria-pressed="true"], .ham-yourturn-filters .ham-yourturn-filter[aria-pressed="true"] { background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--text); border-color: var(--status-attention); }
     .ham-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-4); font-size: var(--fs-xs); color: var(--text-faint); margin-bottom: var(--sp-3); }
     .ham-meta-foot { margin: var(--sp-3) 0 0; }
     .ham-meta:empty { display: none; }
@@ -1891,8 +1890,7 @@
     .ham-badge-sha-hold { color: var(--status-warn); border-color: color-mix(in srgb, var(--status-warn) 55%, transparent); }
     .ham-badge.ham-watch-eye { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); }
     .ham-badge-sha-hold.ham-sha-waived { color: var(--text-muted); border-color: color-mix(in srgb, var(--text-muted) 45%, transparent); }
-    .ham-badge.ham-badge-customer { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); font-weight: var(--fw-medium); }
-    .ham-badge.ham-badge-priority { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); font-weight: var(--fw-medium); }
+    .ham-badge.ham-badge-customer, .ham-badge.ham-badge-priority { color: var(--status-info); border-color: color-mix(in srgb, var(--status-info) 55%, transparent); font-weight: var(--fw-medium); }
     .ham-badge-push { text-decoration: none; }
     .ham-badge-push:hover { color: var(--text-muted); }
     .ham-presence { display: inline-flex; align-items: center; gap: 2px; margin-right: var(--sp-1); vertical-align: middle; flex: none; }
@@ -1939,11 +1937,10 @@
     .ham-seg.ham-activity-track.pending { background: var(--panel-strong); color: var(--muted); box-shadow: none; opacity: 1; animation: none; }
     .ham-seg.active.ham-settled-current { background: var(--surface-3); color: var(--text); animation: none; }
     .ham-seg.active.ham-settled-current::before { display: none; }
-    .ham-seg.ham-activity-track.done.decided { background: var(--panel-strong); color: var(--muted); box-shadow: none; opacity: 1; animation: none; }
     .ham-seg.ham-activity-track.active.ham-stalled { animation: none; }
     .ham-seg.ham-activity-track.active.ham-stalled::before { display: none; }
     .ham-seg.ham-activity-track.ham-stalled .ham-actor-ico { margin-left: var(--sp-1); flex: 0 0 auto; }
-    .ham-seg.ham-activity-track.ham-track-queued { background: var(--panel-strong); color: var(--muted); box-shadow: none; opacity: 1; animation: none; }
+    .ham-seg.ham-activity-track.done.decided, .ham-seg.ham-activity-track.ham-track-queued { background: var(--panel-strong); color: var(--muted); box-shadow: none; opacity: 1; animation: none; }
     .ham-seg.ham-activity-track .ham-track-note { margin-left: var(--sp-1); font-size: var(--fs-2xs); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ham-ring { width: 14px; height: 14px; }
     .ham-ring .ham-ring-seg, .ham-ring .ham-ring-track { stroke: var(--line-strong); }
@@ -2244,9 +2241,8 @@
     .ham-tab-glyph::before { content: '\2605'; }
     .ham-tab.ham-tab-priority:not(.ham-tab-starred) .ham-tab-glyph::before { content: '!'; font-weight: var(--fw-bold); }
     .ham-row:focus-visible { outline: var(--focus-ring-width) solid var(--accent); outline-offset: calc(-1 * var(--focus-ring-width)); border-radius: var(--r-sm); }
-    .ham-row.ham-selected { background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset var(--sp-1) 0 0 var(--accent); border-radius: var(--r-sm); }
     .ham-row-tools { position: absolute; left: calc(-1 * var(--ham-gutter)); top: var(--sp-4); width: var(--ham-gutter); display: flex; flex-direction: column; align-items: center; gap: var(--sp-1); }
-    .ham-sub.ham-selected { background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset var(--sp-1) 0 0 var(--accent); border-radius: var(--r-sm); }
+    .ham-row.ham-selected, .ham-sub.ham-selected { background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset var(--sp-1) 0 0 var(--accent); border-radius: var(--r-sm); }
     .ham-sub > .ham-row-tools { top: 0; left: calc(-1 * var(--ham-gutter) - var(--ham-tab-w) - var(--sp-2)); }
     .ham-sub.ham-selected .ham-sel, .ham-sub.ham-selected .ham-kebab, .ham-sub:hover .ham-sel, .ham-sub:hover .ham-kebab, .ham-sub:focus-within .ham-sel, .ham-sub:focus-within .ham-kebab { opacity: 1; }
     .ham-sel, .ham-kebab { appearance: none; -webkit-appearance: none; margin: 0; padding: 0; width: var(--ham-tool-size); height: var(--ham-tool-size); border: var(--line-width) solid var(--line-strong); border-radius: var(--r-sm); background: var(--panel); color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 1; cursor: pointer; opacity: var(--ham-tool-rest-opacity); transition: opacity var(--ham-tool-fade-ms); }
@@ -2575,8 +2571,7 @@
       .ham-phone-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); min-width: 0; font-size: var(--ham-phone-chip-fs); }
       .ham-phone-person { display: inline-flex; align-items: center; justify-content: center; padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: var(--line-width) solid var(--ham-phone-soft-line); border-radius: var(--r-pill); background: var(--ham-phone-soft-bg); color: var(--ham-phone-soft-ink); }
       .ham-phone-person .ham-person-ico { width: var(--fs-base); height: var(--fs-base); }
-      .ham-phone-state .ham-badge-customer { flex: 0 0 auto; font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); }
-      .ham-phone-state .ham-badge-priority { flex: 0 0 auto; font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); }
+      .ham-phone-state .ham-badge-customer, .ham-phone-state .ham-badge-priority { flex: 0 0 auto; font-size: var(--ham-phone-chip-fs); line-height: var(--lh-control); }
       .ham-phone-strip { display: inline-flex; align-items: center; min-width: 0; }
       .ham-phone-strip > .ham-strip { display: none; }
       .ham-phone-state .ham-pill { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: var(--sp-2); max-width: 100%; min-height: var(--ham-phone-action-h); height: var(--ham-phone-action-h); padding: var(--ham-phone-chip-pad-y) var(--ham-phone-chip-pad-x); border: 0; border-radius: var(--r-pill); font: inherit; font-size: var(--ham-phone-chip-fs); font-weight: var(--fw-semibold); line-height: var(--lh-control); white-space: nowrap; }
@@ -11874,7 +11869,7 @@ function sectionSizeMigrateLegacy() {
     <div class="config-body welcome-body modal-scroll" id="welcome-body"></div>
     <div class="config-footer welcome-footer">
       <button class="hv-btn btn-secondary hive-dialog-btn" data-action="closeWelcomeDialog" title="Close for now — the checklist opens again on the next dashboard load">Remind me next time</button>
-      <button class="hv-btn btn-primary hive-dialog-btn primary" data-action="dismissWelcomeDialog" title="Stop opening this checklist on load — reopen it any time from Getting started in the sidebar Help group or the top bar ? Help menu">Don't show on load</button>
+      <button class="hv-btn btn-primary hive-dialog-btn primary" data-action="dismissWelcomeDialog" title="Stop opening this checklist on load. Reopen it from Getting started in the Help menu.">Don't show on load</button>
     </div>
   </div>
 </div>
@@ -34066,7 +34061,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (state.stage !== STAGE_TRACKER_SIMPLE_MERGE) return [state.stage, state.fact, place ? stageTrackerOrdinal(place) : ''].filter(Boolean).join(' · ');
       const left = stageTrackerSoakLeft(subject).replace(/^\W+/, '');
       // A soak that is over leaves the row its place, not a bare "Soaking".
-      const word = Number(subject.stage) === STAGE_TRACKER_SIMPLE_SOAK && !left ? '' : STAGE_TRACKER_SIMPLE_WORDS[Number(subject.stage) || 0];
+      // A soak whose time left the hive does not know is still a soak: the
+      // row says "Soaking" with no time (hivecommons/hive#28611).
+      const soakOver = !left && !!(subject.merge_gate && subject.merge_gate.soak_over);
+      const word = Number(subject.stage) === STAGE_TRACKER_SIMPLE_SOAK && soakOver ? '' : STAGE_TRACKER_SIMPLE_WORDS[Number(subject.stage) || 0];
       // A member of the batch a merge train pull request is testing says so,
       // until it is merging or merged (simple.fact, from items[].train_batch).
       if (state.fact === STAGE_TRACKER_SIMPLE_IN_BATCH && !STAGE_TRACKER_SIMPLE_BATCH_OVER.includes(word)) return state.stage + ' · ' + state.fact;
@@ -34374,11 +34372,32 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         !state.no_delegate && [STAGE_TRACKER_SIMPLE_DELEGATE, STAGE_TRACKER_SIMPLE_DELEGATE_LABEL, STAGE_TRACKER_SIMPLE_DELEGATE_TIP]].filter(Boolean);
       return `${pill}${offers.map(button).join('')}`;
     }
+    // The "Why you" line's warning yellow and its underlined links do not
+    // live in tracker.css: the served shell is capped at 1 MiB by
+    // TestDashboardScriptRealIndexShellBudget (#23619) and the base branch
+    // had left no bytes under it, so the two declarations ride the
+    // externalized main script and are mounted once here, the way skins.js
+    // mounts its style element (#28604 moved the usage gauges' markup for
+    // the same reason). The node harnesses run these renderers with no
+    // document or a stub without a head; the guard keeps them testable.
+    const STAGE_TRACKER_SIMPLE_WHY_STYLE_ID = 'ham-simple-why-style';
+    function stageTrackerSimpleWhyStyles() {
+      if (typeof document === 'undefined' || !document.head) return;
+      let el = document.getElementById(STAGE_TRACKER_SIMPLE_WHY_STYLE_ID);
+      if (!el) {
+        el = document.createElement('style');
+        el.id = STAGE_TRACKER_SIMPLE_WHY_STYLE_ID;
+        el.textContent = '.ham-simple-why-you { color: var(--status-warn); }'
+          + ' .ham-simple-why-you .ham-ref { color: inherit; text-decoration: underline; }';
+        document.head.appendChild(el);
+      }
+    }
     // The line under the title that says why the reader is asked: the server's
     // one short sentence (simple.why), drawn as it is; the whole reason
     // (simple.why_full) is its tooltip. None where the hive's answer already
     // stands beside the pill.
     function stageTrackerSimpleWhyHtml(subject, state) {
+      stageTrackerSimpleWhyStyles();
       const why = stageTrackerSimpleDecisionWhyHtml(subject, state);
       if (!state.requested_changes) return why;
       const evidence = (subject.requested_changes || []).map(p =>
@@ -34399,7 +34418,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // A row that names somebody else says why it does, then the reason.
       const other = stageTrackerSimpleWaitsFor(state);
       if (other) return `<p class="ham-simple-why" title="${esc(state.why_full || state.why)}">${esc(stageTrackerSimpleWaitsWhy(other))} ${stageTrackerSimpleRefsHtml(state.why, subject)}</p>`;
-      return `<p class="ham-simple-why" title="${esc(state.why_full || state.why)}">Why you: ${stageTrackerSimpleRefsHtml(state.why, subject)}</p>`
+      return `<p class="ham-simple-why ham-simple-why-you" title="${esc(state.why_full || state.why)}">Why you: ${stageTrackerSimpleRefsHtml(state.why, subject)}</p>`
         + (state.facts ? `<p class="ham-simple-why">${esc(state.facts)}</p>` : '')
         // Information only: nothing to press, and no choice changes with it.
         + (subject.adjudicator_says ? `<p class="ham-simple-why">${esc(subject.adjudicator_says)}</p>` : '');
@@ -67025,13 +67044,30 @@ function burnAreaChart() {
       return Object.prototype.hasOwnProperty.call(set, key) ? set[key] : '';
     }
 
+    // A real picture sits over the drawn one in the same box, so a copy that
+    // is missing or broken is removed and the drawn picture shows, with
+    // nothing moving (hivecommons/hive#28915). The page only ever asks the
+    // hive for its own copy.
+    // The file and day patterns mirror hivenews.ImageFileName
+    // (pkg/hivenews/images.go) and hivenews.DateLayout (pkg/hivenews/hivenews.go).
+    // A photo names its own day when it is shown outside its edition.
+    function hiveNewsPhoto(story) {
+      const p = story.photo, day = (p && p.day) || _hiveNews.day;
+      if (!p || !/^[0-9a-f]{32}\.(png|jpg|gif|webp)$/.test(p.file || '') || !/^\d{4}-\d{2}-\d{2}$/.test(day || '')) return '';
+      return '<img class="news-photo" src="/api/news/' + day.split('-').join('/') + '/image/' + p.file + '" alt="' + esc(p.alt) + '" loading="lazy" decoding="async">';
+    }
+    document.addEventListener('error', function(ev) {
+      const t = ev.target;
+      if (t && t.classList && t.classList.contains('news-photo')) t.remove();
+    }, true);
+
     function hiveNewsStoryHTML(story, titles, place) {
       const repos = story.repos || [];
       const where = repos.length > 1 ? repos.length + ' projects' : hiveNewsShortRepo(repos[0]);
       const lock = story.private ? HIVE_NEWS_PRIVATE : '';
       const source = hiveNewsArt('sources', story.id);
       return '<article class="news-story' + (place ? ' news-' + place : '') + '" id="' + hiveNewsStoryDomId(story.id) + '" tabindex="-1">'
-        + hiveNewsArt('pictures', story.id)
+        + '<div class="news-pic">' + hiveNewsArt('pictures', story.id) + hiveNewsPhoto(story) + '</div>'
         + '<p class="news-kicker"><span>' + esc(titles[story.theme] || 'News') + '</span><span>' + esc(where) + '</span>' + lock + '</p>'
         + '<h4 class="news-headline">' + esc(story.headline) + '</h4>'
         + '<p class="news-text">' + esc(story.summary) + '</p>'
@@ -67115,6 +67151,7 @@ function burnAreaChart() {
     function hiveNewsHTML(e, archive, sections, record) {
       const byId = {}, titles = {}, front = {};
       _hiveNews.art = e.art || {};
+      _hiveNews.day = e.date;
       (e.stories || []).forEach(function(s) { byId[s.id] = s; });
       (e.themes || []).forEach(function(t) { titles[t.theme] = t.title; });
       // Highlights that are not shown stay in their sections.
@@ -67541,7 +67578,7 @@ function burnAreaChart() {
       const link = one ? hiveNewsHref(items[0].url) : '';
       const name = one ? 'Open #' + items[0].number + ' in ' + hiveNewsShortRepo(items[0].repo) : '';
       return '<article class="news-story" tabindex="0" aria-posinset="' + place + '" aria-setsize="-1" aria-labelledby="' + id + '" data-news-card="' + esc(card.key) + '">'
-        + (card.picture || '')
+        + '<div class="news-pic">' + (card.picture || '') + hiveNewsPhoto({ photo: card.photo }) + '</div>'
         + '<p class="news-kicker"><span>' + esc(card.theme_title) + '</span><span>' + esc(repos.length > 1 ? repos.length + ' projects' : hiveNewsShortRepo(repos[0])) + '</span>'
         + (card.private ? HIVE_NEWS_PRIVATE : '')
         + (one ? '<span>' + esc(HIVE_NEWS_STATES[items[0].state] || items[0].state) + '</span>' : '')
@@ -130847,7 +130884,7 @@ function burnAreaChart() {
       if (!_welcomeConfiguredValue(model)) return false;
       return !isAutoModelSentinel(backend, model);
     }
-    const WELCOME_GITHUB_APP_STEP_TEXT = 'The <strong>Forge App</strong> is the app Hive installs on your forge (your source control system, e.g., GitHub, GitHub Enterprise, GitLab, or Gitea) — on GitHub.com and GitHub Enterprise it is a GitHub App. It unlocks issues, advisory reports, and PRs on your primary project; without it the hive can only observe. ⏰ <strong>Do this in your first session:</strong> hosted hives that never finish this step are reclaimed (reaped) on a timer — the hive disappears from the hub and its URL stops working. If that happens, request a new hive from the hub and complete this step right away. On GitHub Enterprise the install page lives on your enterprise host, not github.com. Full instructions: <a href="https://github.com/hivecommons/hive/blob/v5/src/docs/github-app-setup.md" target="_blank" rel="noopener noreferrer">Forge App (GitHub App) setup</a>.';
+    const WELCOME_GITHUB_APP_STEP_TEXT = 'The <strong>Forge App</strong> connects Hive to your forge (your source control system, such as GitHub, GitLab, or Gitea). On GitHub.com and GitHub Enterprise, it is a GitHub App. It unlocks issues, advisory reports, and PRs on your primary project. Without it, the hive can only observe. <strong>Do this in your first session.</strong> Hosted hives that skip this step are deleted on a timer. When that happens, the hive disappears from the hub and its URL stops working. Request a new hive from the hub and set it up right away. On GitHub Enterprise, the install page lives on your enterprise host, not github.com. Full instructions: <a href="https://github.com/hivecommons/hive/blob/v5/src/docs/github-app-setup.md" target="_blank" rel="noopener noreferrer">Forge App (GitHub App) setup</a>.';
     /** GitHub App step body with the CONCRETE install URL for this hive's
         forge host (github.com or the configured GitHub Enterprise base URL,
         via the server's githubAppInstallURL — never a github.com fallback on
@@ -130862,10 +130899,10 @@ function burnAreaChart() {
         line = 'Status: waiting on GitHub App credentials from the hub operator — installing the App again will not help. Your part (install + installation ID) is not at fault.';
       } else if (url) {
         line = 'Install URL for <strong>' + esc(host) + '</strong>: <a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer"><code>' + esc(url) + '</code></a>'
-          + ' — open it as an org owner, pick the org, grant the requested permissions (Issues &amp; Pull requests: read/write, Contents: read, Metadata: read), then paste the numeric installation ID from the resulting URL into the banner above or wait for the automatic re-check.'
+          + '. Open it as an org owner and pick the org. Grant the requested permissions (Issues &amp; Pull requests: read/write, Contents: read, Metadata: read). Then paste the numeric installation ID from the new URL into the banner above, or wait for the auto-check.'
           + (installed ? ' <span class="text-muted">(already detected as installed ✓)</span>' : '');
       } else if (host !== 'github.com') {
-        line = 'Install URL for <strong>' + esc(host) + '</strong>: not available — the GitHub App slug for this enterprise host is not configured, so a link cannot be built. Ask your hub operator to set <code>github_app_slug</code> (and <code>github.base_url</code>) for this cluster; the install page is <code>https://' + esc(host) + '/github-apps/&lt;slug&gt;/installations/new</code>.';
+        line = 'Install URL for <strong>' + esc(host) + '</strong>: not available. The GitHub App slug for this enterprise host is not set, so Hive cannot build a link. Ask your hub operator to set <code>github_app_slug</code> and <code>github.base_url</code>. The install page is <code>https://' + esc(host) + '/github-apps/&lt;slug&gt;/installations/new</code>.';
       } else {
         line = 'Install URL: not available yet — waiting for the next status refresh.';
       }
@@ -130877,7 +130914,7 @@ function burnAreaChart() {
         title: 'Welcome to your hive',
         // Reading this step is step one — opening the dialog completes it.
         auto: () => true,
-        body: 'Hive is a <strong>co-maintainer</strong> for your project that never sleeps. It watches the things that pile up — issues, pull requests, failing CI, security alerts — and sends <strong>agents</strong> (AI coding tools such as Claude, Copilot or Codex, each run for one task and then stopped) to deal with them: triage, fixes, reviews. You decide how much they are allowed to do; humans keep every decision that matters. The <strong>governor</strong> is the scheduler that paces the agents as the workload changes (idle → quiet → busy → surge). This checklist covers the one-time choices that make the hive productive, and it updates itself as you complete them.'
+        body: 'Hive is a <strong>co-maintainer</strong> for your project that never sleeps. It watches issues, pull requests, failing CI, and security alerts. It sends <strong>agents</strong> (AI coding tools such as Claude, Copilot, or Codex) to handle triage, fixes, and reviews. Each agent runs for one task and then stops. You decide what they may do, and humans keep every key decision. The <strong>governor</strong> is the policy engine that paces agents as workload changes (idle → quiet → busy → surge). This checklist covers the one-time setup choices. It updates itself as you finish each step.'
       },
       {
         id: 'github-app',
@@ -130906,7 +130943,7 @@ function burnAreaChart() {
           if (agents.length === 0) return false;
           return agents.every(a => _welcomeConfiguredValue(_welcomeAgentBackend(a)));
         },
-        body: 'Each agent card has a <strong>method dropdown</strong> — the method is the tool that actually runs the agent. <strong>claude / copilot / codex / goose / gemini / agy / omp / bob</strong> are command-line tools you log into (or give an API key), while <strong>vllm / llm-d / litellm / openrouter / watsonx</strong> talk to an inference endpoint — a server that answers model requests — set up under Settings → Model Gateways (endpoint + API key). Mix and match per agent.',
+        body: 'Each agent card has a <strong>method dropdown</strong>. The method is the tool that runs the agent. CLI tools (<strong>claude, copilot, codex, goose, gemini, agy, omp, bob</strong>) use a login or an API key. Gateway methods (<strong>vllm, llm-d, litellm, openrouter, watsonx</strong>) call a model server set up under Settings → Model Gateways. Mix and match per agent.',
         autoNote: 'Checks itself once every configured agent has a resolved method/backend.',
         actions: [{ label: 'Show me', action: 'welcomeShowAgentCard' }]
       },
@@ -130917,7 +130954,7 @@ function burnAreaChart() {
           if (!data || !Array.isArray(data.agents) || data.agents.length === 0) return null;
           return data.agents.every(a => !_welcomeAgentNeedsLogin(a));
         },
-        body: 'Credentials are shared <strong>per method, not per agent</strong> — one copilot device-code login covers every copilot agent, and claude uses a paste-the-code flow. Inference methods (vllm / llm-d / litellm / openrouter / watsonx) never log in; they use the endpoint + key from Settings → Model Gateways instead.',
+        body: 'Credentials are shared <strong>per method, not per agent</strong>. One copilot device-code login covers every copilot agent. Claude uses a paste-the-code flow. Gateway methods (vllm, llm-d, litellm, openrouter, watsonx) never log in. They use the endpoint and key from Settings → Model Gateways.',
         autoNote: 'Checks itself once every agent’s method is authenticated.',
         actions: [{ label: 'Show me', action: 'welcomeShowLogin' }]
       },
@@ -130925,7 +130962,7 @@ function burnAreaChart() {
         id: 'terminal',
         title: 'Watch an agent in its terminal',
         auto: null,
-        body: 'The cyan <strong>▶ terminal</strong> button on each agent card opens the agent’s live tmux session: watch it work in real time, scroll its history, or type <strong>/login</strong> in the CLI when a login needs interaction. Etiquette: it is the agent’s working session — observe, don’t drive, except for logins.',
+        body: 'The cyan <strong>▶ terminal</strong> button on each agent card opens its live tmux session. Watch it work in real time or scroll its history. Type <strong>/login</strong> in the CLI when a login needs interaction. Observe and do not drive the session, except for logins.',
         actions: [{ label: '▶ Open a terminal', action: 'welcomeOpenTerminal' }]
       },
       {
@@ -130936,7 +130973,7 @@ function burnAreaChart() {
           if (agents.length === 0) return false;
           return agents.every(_welcomeAgentHasConcreteModel);
         },
-        body: 'The <strong>model dropdown</strong> on each agent card lists models auto-discovered for its method. 📌 pinning a model stops the governor from auto-selecting a different one — it never blocks your own changes.',
+        body: 'The <strong>model dropdown</strong> on each agent card lists models found for its method. Pinning a model stops the governor from picking another one. It never blocks your own changes.',
         autoNote: 'Checks itself once every configured agent has a concrete non-default model, or uses a backend with no model choice.',
         actions: [{ label: 'Show me', action: 'welcomeShowAgentCard' }]
       },
@@ -130944,7 +130981,7 @@ function burnAreaChart() {
         id: 'repos',
         title: 'Add projects &amp; mark the primary',
         auto: () => window._primaryRepo ? true : false,
-        body: 'Settings → <strong>Projects</strong>: add every project the agents should watch, and set the <strong>primary</strong> project — it hosts the advisory issue and default markings.',
+        body: 'Open Settings → <strong>Projects</strong> to add every project the agents should watch. Set one as the <strong>primary</strong> project to host the advisory issue and default labels.',
         autoNote: 'Checks itself once a primary project is set.',
         actions: [{ label: 'Show me', action: 'welcomeShowConfigTab', actionArg: 'Repos' }]
       },
@@ -130952,21 +130989,21 @@ function burnAreaChart() {
         id: 'cadences',
         title: 'Tune cadences',
         auto: null,
-        body: 'Each agent’s ⚙️ config has a <strong>Cadences</strong> tab: per-mode kick intervals (idle / quiet / busy / surge), on-demand vs scheduled, and pausing. Set them per agent — the intensity bar on the Governor panel shows which mode is active right now.',
+        body: 'Each agent’s ⚙️ config has a <strong>Cadences</strong> tab. A <strong>cadence</strong> sets how often an agent runs for each mode (idle, quiet, busy, surge). A <strong>kick</strong> is one agent run. You can set kick intervals, on-demand runs, or pause an agent. The intensity bar on the Governor panel shows the active mode.',
         actions: [{ label: 'Show me', action: 'welcomeShowCadences' }]
       },
       {
         id: 'add-agent',
         title: 'Add a custom agent',
         auto: null,
-        body: 'The built-in agents are a starting point, not a limit. Use <strong>＋ Add agent</strong> in the Agents sidebar, the Agents section header, or this guide to open the create dialog. Start from the scanner / reviewer / quality / CI maintainer / guide templates, then pick the method, model, prompt template, and cadences — or <strong>Import</strong> one from the community registry.',
+        body: 'The built-in agents are a starting point, not a limit. Click <strong>＋ Add agent</strong> in the Agents sidebar, section header, or this guide. Start from a template such as scanner, reviewer, quality, CI maintainer, or guide. Pick its method, model, prompt template, and cadences. You can also <strong>Import</strong> one from the community registry.',
         actions: [{ label: '＋ Add an agent', action: 'welcomeAddAgent' }]
       },
       {
         id: 'acmm',
         title: 'Set your ACMM level',
         auto: (data) => !!(data && data.acmmLevelConfigured === true),
-        body: 'The amber badge in the sidebar opens the <strong>maturity-level dialog</strong>. ACMM (AI Codebase Maturity Model) is the dial for how much the agents may do on their own: L1 (advise only — agents report, never change anything) → L6 (autonomous — agents may merge on green CI), each level adding to the last. A default is preset — confirm it matches how much autonomy you want.',
+        body: 'The amber badge in the sidebar opens the <strong>maturity-level dialog</strong>. ACMM (AI Codebase Maturity Model) controls how much agents may do on their own. Levels run from L1 (advise only, no changes) to L6 (autonomous, may merge on green CI). Each level adds to the last. A default is preset, so confirm it matches the autonomy you want.',
         autoNote: 'Checks itself once an ACMM level is explicitly saved on the hive.',
         actions: [{ label: 'Show me', action: 'welcomeShowACMM' }]
       }
@@ -130993,8 +131030,8 @@ function burnAreaChart() {
       { id: 'contributors', label: 'Contributor agent (ClankeR)', desc: 'let outside contributors lend their own agents to your hive, with a leaderboard.', action: 'welcomeShowSection', actionArg: 'contributors-section' },
       { id: 'hub', label: 'Hub visibility', desc: 'make this hive public or private on the hub (Settings → Hub).', action: 'welcomeShowConfigTab', actionArg: 'Hub' },
       { id: 'backup', label: 'Backups', desc: 'set a backup encryption key, then download an encrypted archive of this hive from your account menu. No deployment or cluster access needed — the key is set right here (Settings → Security → Backup). Backups are refused while no key is set, so an archive is never written unencrypted.', action: 'welcomeShowConfigTab', actionArg: 'Security' },
-      { id: 'experiment-lab', label: 'Experiment Lab <span class="welcome-more-tag">experimental</span>', desc: 'ask a research question about your hive (for example “does a stricter review prompt cut PR churn?”), let the lab collect a baseline, then test hypotheses against it. Off by default — switch it on under Settings → Dashboard.', action: 'welcomeShowConfigTab', actionArg: 'Dashboard' },
-      { id: 'trajectory', label: 'Trajectory Review <span class="welcome-more-tag">advanced</span>', desc: 'an LLM reviewer periodically reads each running agent’s transcript and pauses or alerts you if the agent drifts from the task it was given. Needs one OpenAI-compatible reviewer endpoint (LiteLLM, vLLM, or llm-d) — without it the lane stays inert (Settings → Features).', action: 'welcomeShowConfigTab', actionArg: TRAJECTORY_CONFIG_TAB },
+      { id: 'experiment-lab', label: 'Experiment Lab <span class="welcome-more-tag">experimental</span>', desc: 'ask a research question about your hive, such as “does a stricter review prompt cut PR churn?”. Let the lab collect a baseline and test hypotheses. Off by default; enable it under Settings → Dashboard.', action: 'welcomeShowConfigTab', actionArg: 'Dashboard' },
+      { id: 'trajectory', label: 'Trajectory Review <span class="welcome-more-tag">advanced</span>', desc: 'an LLM reviewer checks each running agent’s transcript and pauses or alerts if it drifts. Needs one OpenAI-compatible reviewer endpoint (LiteLLM, vLLM, or llm-d). Without it, this lane (processing path) stays off (Settings → Features).', action: 'welcomeShowConfigTab', actionArg: TRAJECTORY_CONFIG_TAB },
       { id: 'theme', label: 'Light / Dark mode', desc: 'switch layouts any time from the toggle in the top bar.', action: 'toggleLayout' }
     ];
 
@@ -131017,7 +131054,7 @@ function burnAreaChart() {
         _welcomeOpenSteps.add(firstUndone ? firstUndone.id : WELCOME_STEPS[0].id);
       }
       let html = '';
-      html += '<div class="welcome-intro">New to Hive? Start here → <a href="https://docs.hivecommons.dev/docs/hive/getting-started" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-weight:600">Zero to Automation: Your Getting Started Guide</a> · <a class="text-accent fw-semibold" href="https://hivecommons.dev/discord" target="_blank" rel="noopener">Join our Discord</a> · <a class="text-accent fw-semibold" href="https://www.twitch.tv/hivecommons" target="_blank" rel="noopener">Watch the hive live on Twitch</a><br><span style="font-size:0.85em;color:var(--muted)">⏰ Heads up: hosted hives that stay unconfigured or inactive are reaped on a timer. Install the Forge App — the app for your source control system (e.g., GitHub, GitHub Enterprise, GitLab, or Gitea) — in your first session (step 2), and if your hive ever disappears or its URL times out, request a new one from the hub and set it up promptly.</span></div>';
+      html += '<div class="welcome-intro">New to Hive? Start here: <a href="https://docs.hivecommons.dev/docs/hive/getting-started" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-weight:600">Zero to Automation: Your Getting Started Guide</a>. <a class="text-accent fw-semibold" href="https://hivecommons.dev/discord" target="_blank" rel="noopener">Join our Discord</a> · <a class="text-accent fw-semibold" href="https://www.twitch.tv/hivecommons" target="_blank" rel="noopener">Watch the hive live on Twitch</a>.<br><span style="font-size:0.85em;color:var(--muted)">Heads up: hosted hives that stay unconfigured or inactive are deleted on a timer. Install the Forge App (your GitHub, GitLab, or Gitea app) in your first session (step 2). If your hive disappears, request a new one from the hub and set it up right away.</span></div>';
       let n = 0;
       for (const step of WELCOME_STEPS) {
         n++;

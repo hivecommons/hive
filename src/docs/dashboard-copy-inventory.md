@@ -1385,7 +1385,8 @@ nothing.
 
 ### `stageTrackerSimpleWhyHtml` (`STAGE_TRACKER_SIMPLE_WHY_LINE_MAX`)
 
-- **Reaches** — the one line under the title: *Why you: …* on a row that asks you, the server's `why` without its lead-in, clipped at 160 characters, the full text in its tooltip;
+- **Reaches** — the one line under the title: *Why you: …* on a row that asks you, the server's `why` without its lead-in, clipped at 160 characters, the full text in its tooltip, the whole line in the skin's warning yellow (`--status-warn`, class `ham-simple-why-you`) with its links the same colour and underlined ([#28611](https://github.com/hivecommons/hive/issues/28611));
+  the other lines below keep the plain text colour;
   the Open-wait line of the row below, drawn whole, on an Open row that asks nobody;
   and, on any row whose review checked a maintainer's requested changes, a line with the count
   (*2 of 2 requested changes done*), each point and its evidence on hover; and, on a row that asks you and has a record from the adjudicator, that record as one plain line with nothing to press
@@ -1399,6 +1400,7 @@ nothing.
   *· 2/5* qualifiers and every hover sentence (a dropped fact, a re-running train member's place) are the `stageTrackerSimpleLabel` row's — the column or the merge-queue word that says more, plus at most one short fact
   (*Merge queue · 2nd*,
   *Soaking · 4m left*,
+  a bare *Soaking* when the soak's time left is unknown and the soak is not over,
   *Merging*,
   *Merged*)
 - **Words** — ≤ 3
@@ -1456,7 +1458,7 @@ nothing.
 - **Words** — headline ≤ 16 + the caption
 - **Held by** — `flow_charts.test.js`, `TestBuildModelFlow`
 
-### `static/flow-panel.js` (`view`, `notMoving`, `markup`, `targetsOf`, `send`, `note`, `netWords`, `gapSvg`, `bandsSvg`, `bandWords`, `legendHtml`, `bandsTable`) and `SayFlow`, `AdviseFlow` (Go, `pkg/autobalance`)
+### `static/flow-panel.js` (`view`, `notMoving`, `markup`, `targetsOf`, `send`, `note`, `netWords`, `gapSvg`, `bandsSvg`, `bandWords`, `legendHtml`, `bandsTable`, `startFix`, `startFixShows`, `baseRedDetails`) and `SayFlow`, `AdviseFlow` (Go, `pkg/autobalance`)
 
 The Flow card in Throughput shows four numbers, each with a small line.
 Working is the Throughput menu chip's middle number.
@@ -1516,7 +1518,9 @@ Where the figures are from is in each hover and under *How we know*:
 - *What is usual is known from Jan 7, 10:00.*
 
 The card shows the switch *Off / Advise*, one sentence and, when the hive offers it,
-the one button *Request upgrade* (its words in The Flow card's upgrade words below).
+a button beside the sentence:
+*Start a fix* while the base branch is red (its words below) or
+*Request upgrade* (its words in The Flow card's upgrade words below).
 
 - *An upgrade of the hive is being applied. It restarts when it lands, and the numbers settle within 20 minutes.*
 - *Merging is the limit: 14 changes are approved but not merging.*
@@ -1524,6 +1528,7 @@ the one button *Request upgrade* (its words in The Flow card's upgrade words bel
 - *On target. Nothing needs you.*
 - *Review is the limit: 21 changes are in review, about 40 minutes each.* (without the time while it is not known)
 - *Checks are the limit: 32 changes wait for them, about 40 minutes each. A job in acme/console waits about 12 minutes for a runner.*
+- *The base branch is failing its checks, so nothing can merge until that is fixed. Probably #123.* (the likely cause is left out where the hive does not know it, hivecommons/hive#28743)
 - *The hive has used up its requests to the forge. It goes on at 15:42Z.*
 - *The one rule is off, so what is in work is not counted.*
 
@@ -1542,10 +1547,19 @@ Under *Open*, in place of its line, whether the queue grew, and the chart of wha
 The sentence's hover and the first line of Details say:
 
 - *How we know: 138 rows the hive can move now, from the activity monitor. The limit is 90. An hour ago it was 120. … Read Dec 30, 21:05.*
+- *How we know: A change in the primary repository fails only checks that fail on its base branch too, from the check results the hive read last.
+  The likely cause is the change that merged the commit the failing run settled at, from the forge's own record of the commit.
+  Read Dec 30, 21:05.*
+  (the base-branch sentence's, with a likely cause named;
+  the second sentence is left out where the hive does not know it, hivecommons/hive#28743)
 
 The rest of Details explains what the numbers are made of.
 
 - *Forge requests: 1320 of 5000 left. They go on at …*
+- *Failing on the base branch: build, lint.*
+- *Red since Dec 30, 06:16.*
+- *Likely cause: #123.*
+- *Fix under way: tracking issue #77 and change #124.* (each line is left out where the hive does not know it, hivecommons/hive#28743)
 - the running build against its target, its lines in The Flow card's upgrade words below
 - *How often they would run: quality from 3h to 4h.*
 - *Not moving: 9 ready but not merging, oldest 2 h. 4 conflicts. 2 failed checks. 1 AI credit line.* (each number opens the activity monitor on its rows)
@@ -1573,6 +1587,22 @@ Details also has four target boxes, form notes and two validation messages.
 - *The higher number of merges per hour is below the lower one.*
 - *Use whole numbers from 0 to 10000. Empty means the default.*
 
+The *Start a fix* button beside the sentence, while the base branch fails its checks and no fix is under way (hivecommons/hive#28743):
+
+- *Start a fix* — files or reuses the shared tracking issue and kicks the agent it is routed to; the owner's click is the only one the endpoint accepts
+- *Files the shared tracking issue for the failing checks and kicks the agent that fixes CI* (its hover)
+- *Starting a fix…*
+- *Tracking issue filed: #77. ci-maintainer was kicked.* (the endpoint's answer line beside the button)
+- *Tracking issue filed for each of the checks: #77. ci-maintainer was kicked.* (with more than one check; the answer names the first issue only, and says why the agent was not kicked when it was not)
+- *Tracking issue already open: #77. …* (the opening when the tracker was reused or brought up to date, also on a second click)
+- *No tracking issue filed. …* (the opening when a gate refused every check)
+- *filing [shared-ci] tracking issues is switched off (shared_ci_issues.enabled: false)* (the endpoint's refusal while the switch is off, shown beside the button)
+- *the base branch is not failing its checks* (its refusal when the board it reads no longer names a red base, as when a refresh raced the click)
+- *the forge is not connected* (its refusal when the forge cannot be asked)
+- *the hive's configuration is unavailable* (its refusal when the hive cannot decide)
+- *the tracking issue could not be filed; the hive's log says why* (its refusal when every check's lookup failed, so nothing could be filed)
+- *the kick is queued until the hive has read the repositories once* (an ending in place of the agent kicked, with its siblings: no agent of the lane configured, the runtime or scheduler unavailable, or the kick not delivered and the hive's log saying why)
+
 Details also has *Hour by hour, newest first:* and one entry per hour from `SummarizeFlowHour`.
 Each hour can also be sent as the notification *Hive: the last hour* ([#28750](https://github.com/hivecommons/hive/issues/28750)).
 Settings → Notifications → *Hourly flow summary* decides when it is sent:
@@ -1595,10 +1625,10 @@ Loading and failure messages:
 - *The Flow panel could not be loaded. Reload the page to try again.*
 
 It says *change* for a pull request or a merge request, so it reads the same on every forge.
-New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28744](https://github.com/hivecommons/hive/issues/28744), [#28745](https://github.com/hivecommons/hive/issues/28745), [#28747](https://github.com/hivecommons/hive/issues/28747), [#28887](https://github.com/hivecommons/hive/issues/28887)).
+New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28743](https://github.com/hivecommons/hive/issues/28743), [#28744](https://github.com/hivecommons/hive/issues/28744), [#28745](https://github.com/hivecommons/hive/issues/28745), [#28747](https://github.com/hivecommons/hive/issues/28747), [#28887](https://github.com/hivecommons/hive/issues/28887)).
 
 - **Words** — 2 sentences; notes and refusals ≤ 12
-- **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_stages_test.go`, `flow_usual_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`, `pkg/autobalance/flow_hour_test.go`, `pkg/dashboard/flow_hour_summary_test.go`
+- **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_stages_test.go`, `flow_usual_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`, `pkg/autobalance/flow_hour_test.go`, `pkg/dashboard/flow_hour_summary_test.go`, `flow_balance_panel_test.go` (`startFix`, the button and the endpoint)
 
 ### The Flow card's upgrade words
 
