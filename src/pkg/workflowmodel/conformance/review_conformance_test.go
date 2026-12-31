@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/outputschema"
 	reviewpkg "github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/workflowmodel"
 	"github.com/hivecommons/hive/pkg/workflowmodel/hivedefault"
@@ -73,12 +74,13 @@ func TestWorkflowReviewPerspectives(t *testing.T) {
 							MergeReady:  true,
 						}
 						dopts := reviewpkg.DispatchOptions{
-							RequireApproval: true,
-							FanOut:          true,
-							Perspectives:    set,
-							ReviewerAgents:  []string{"reviewer"},
-							FixerAgent:      "fixer",
-							FixerAvailable:  func(string) bool { return true },
+							RequireApproval:      true,
+							FanOut:               true,
+							CombinedPerspectives: true,
+							Perspectives:         set,
+							ReviewerAgents:       []string{"reviewer"},
+							FixerAgent:           "fixer",
+							FixerAvailable:       func(string) bool { return true },
 							Agents: []reviewpkg.AgentCapability{
 								{Name: "reviewer", Enabled: true, UsesKick: true, Role: "reviewer", Model: "m1"},
 								{Name: "fixer", Enabled: true, UsesKick: true, Role: "fixer", Model: "m1"},
@@ -89,7 +91,11 @@ func TestWorkflowReviewPerspectives(t *testing.T) {
 						plan := reviewpkg.PlanDispatch([]reviewpkg.PullRequest{pr}, reviewpkg.Artifact{}, reviewpkg.DispatchState{}, dopts)
 						var asked []reviewpkg.Perspective
 						for _, k := range plan.ReviewKicks {
-							asked = append(asked, k.Perspective)
+							if len(k.Perspectives) > 0 {
+								asked = append(asked, k.Perspectives...)
+							} else {
+								asked = append(asked, k.Perspective)
+							}
 						}
 						if !slices.Equal(asked, want) {
 							t.Fatalf("asked = %v, want %v (level=%s opener=%s)", asked, want, level, opener.authorKind)
@@ -180,13 +186,19 @@ func TestWorkflowReviewPerspectives(t *testing.T) {
 			var reps []reviewpkg.PerspectiveReport
 			for _, persp := range want {
 				r := reviewpkg.PerspectiveReport{
-					Kind:        "review",
+					AgentReport: outputschema.AgentReport{
+						Lane:       "review-swarm",
+						Kind:       outputschema.KindReview,
+						Findings:   []outputschema.Finding{},
+						PRsOpened:  []outputschema.PROpened{},
+						BeadsFiled: []outputschema.BeadFiled{},
+						Summary:    "ok",
+					},
 					Repo:        testOwner + "/" + testRepo,
 					Number:      prNo,
 					HeadSHA:     "deadbeef",
 					Perspective: persp,
 					Verdict:     reviewpkg.VerdictApprove,
-					Summary:     "ok",
 				}
 				reps = append(reps, r)
 				raw, _ := json.Marshal(r)
