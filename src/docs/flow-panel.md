@@ -80,8 +80,10 @@ It shows what `GET /api/producers/repo-weights` says ([#28991](https://github.co
 - It says when weighting is off — the shares are then what the weights would do — or not learned yet, in which case no share is shown. It never shows equal shares as if they had been worked out.
 - With one repository there is nothing to compare, so Producing does not open.
 - With no answer, the list says the hive has not said where producers work yet.
+- With a repository chosen on the card, the list has that line only. Its share is still of the whole hive.
+- A share between 0 and 1% reads "under 1%": the repository is held back, not paused.
 
-Every figure's source is in the line's hover and as text under it, so it is also there on a phone and with a keyboard: the measure, the time it covers, the sample size, the record it is from, and when it was worked out.
+Every figure's source is in the line's hover and under **How we know**, so it is also there on a phone and with a keyboard: the measure, the time it covers, the sample size, the record it is from, and when it was worked out.
 A figure the endpoint gives no source for says "source not given"; the panel does not make one up.
 
 ## Show only a part

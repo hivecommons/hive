@@ -17,6 +17,7 @@
   var TARGETS = ['merges_per_hour_min', 'merges_per_hour_max', 'in_work_max', 'waiting_for_person_max'];
   var TARGET_MAX = 10000; // config.FlowTargetMax
   var LINE_W = 240, LINE_H = 28;
+  var WEIGHTS_EVERY_MS = 60000; // the weights are learned over hours
   var REPOS_SHOWN = 5; // #28989: the first five, then "and N more"
   var UNKNOWN = '–';
   var TURN_HEIGHT = 384, TURN_MIN = 72; // px, the list scrolls inside
@@ -169,6 +170,10 @@
     return parts.length ? parts.join(' ') : 'source not given';
   }
 
+  // Pure: a share in words. A repository held back keeps a small one, and "0%"
+  // would read as paused.
+  function percent(share) { return share > 0 && share < 0.01 ? 'under 1%' : Math.round(share * 100) + '%'; }
+
   // Pure: one repository's line for the list Producing opens (#28989): its
   // name, its share in words, the endpoint's own reason, and the source
   // behind it. The share is a share of the whole hive; when what was really
@@ -177,10 +182,10 @@
   function repoLine(r, on) {
     var share = '';
     if (r && r.share != null) {
-      share = Math.round(r.share * 100) + '%';
+      share = percent(r.share);
       var opened = r.issues_opened_share;
       if (on && opened != null && Math.round(opened * 100) !== Math.round(r.share * 100))
-        share = 'aims for ' + share + ', ' + Math.round(opened * 100) + '% of the last hour\u2019s issues';
+        share = 'aims for ' + share + ', ' + percent(opened) + ' of the last hour\u2019s issues';
     }
     return { repo: (r && r.repo) || '', share: share, reason: (r && r.reason) || '', source: repoSource(r) };
   }
@@ -189,8 +194,9 @@
   // answer of GET /api/producers/repo-weights: undefined while it is being
   // read, null when the hive gave none, the answer itself otherwise. The
   // order is the endpoint's, a share of 0 is listed, and with one repository
-  // there is nothing to compare, so it does not open.
-  function reposView(a) {
+  // there is nothing to compare, so it does not open. `only` is the card's Repo
+  // choice (#28911): that line alone, its share still of the whole hive.
+  function reposView(a, only) {
     var none = a == null, repos = none ? [] : a.repos || [], on = !none && a.state === 'on';
     var lead;
     if (none) lead = a === undefined ? 'Reading where producers work\u2026' : 'The hive has not said where producers work yet.';
@@ -199,12 +205,15 @@
       if (a.state === 'off') lead += ' The shares are what the weights would do.';
       if (a.as_of) lead += ' Worked out at ' + when(a.as_of) + '.';
     }
+    var shown = !only ? repos : repos.filter(function (r) { return r && String(r.repo).toLowerCase() === only.toLowerCase(); });
+    if (only && !none && !shown.length) lead += ' There is no line for ' + only.split('/').pop() + '.';
+    else if (only && shown.some(function (r) { return r.share != null; })) lead += ' The share is of the whole hive.';
     return {
       canOpen: none || repos.length > 1,
       heading: 'Where producers work now',
       lead: lead,
-      lines: repos.map(function (r) { return repoLine(r, on); }),
-      more: Math.max(0, repos.length - REPOS_SHOWN),
+      lines: shown.map(function (r) { return repoLine(r, on); }),
+      more: Math.max(0, shown.length - REPOS_SHOWN),
     };
   }
 
@@ -793,7 +802,7 @@
   function renderRepos(card) {
     var st = card._flow, el = card.querySelector('[data-flow-repos]'), tile = card.querySelector('[data-flow-open]');
     if (!el || !tile) return;
-    var v = reposView(st.weights);
+    var v = reposView(st.weights, st.filter.repo);
     // One repository is nothing to compare: what is open closes, and the
     // figure does not open again.
     if (st.producingOpen && st.weights && (st.weights.repos || []).length < 2) st.producingOpen = false;
@@ -824,10 +833,19 @@
       li.title = line.source;
       var main = document.createElement('p');
       main.className = 'flow-repo-line';
-      main.textContent = [line.repo, line.share].filter(Boolean).join(' ') + (line.reason ? ' \u00b7 ' + line.reason : '');
-      var source = document.createElement('p');
+      var repo = document.createElement('strong');
+      repo.textContent = line.repo;
+      main.appendChild(repo);
+      main.appendChild(document.createTextNode((line.share ? ' ' + line.share : '') + (line.reason ? ' \u00b7 ' + line.reason : '')));
+      // Folded: four or five figures for each repository are hard to scan.
+      var source = document.createElement('details'), name = document.createElement('summary'), text = document.createElement('p');
       source.className = 'flow-repo-source';
-      source.textContent = line.source;
+      name.textContent = 'How we know';
+      text.textContent = line.source;
+      source.appendChild(name);
+      source.appendChild(text);
+      source.open = !!st.reposSource[line.repo];
+      source.addEventListener('toggle', function () { st.reposSource[line.repo] = source.open; });
       li.appendChild(main);
       li.appendChild(source);
       list.appendChild(li);
@@ -852,8 +870,9 @@
   // while the list is closed, so opening it again shows the last one at once.
   function fetchWeights(card) {
     var st = card._flow;
-    if (st.weightsBusy) return;
+    if (st.weightsBusy || Date.now() - st.weightsAt < WEIGHTS_EVERY_MS) return;
     st.weightsBusy = true;
+    st.weightsAt = Date.now();
     fetch(WEIGHTS_API).then(function (r) {
       if (!r.ok) throw new Error('the hive answered ' + r.status);
       return r.json();
@@ -972,7 +991,7 @@
 
   function build(card) {
     card.innerHTML = markup();
-    card._flow = { section: { repo: '', repos: [] }, filter: {}, drawn: {}, asks: 0, askedAt: 0, turn: [], lines: {}, dirty: false, busy: false, said: '', owner: false, saved: null, weights: undefined, weightsBusy: false, producingOpen: false, reposMore: false, reposKey: '' };
+    card._flow = { section: { repo: '', repos: [] }, filter: {}, drawn: {}, asks: 0, askedAt: 0, turn: [], lines: {}, dirty: false, busy: false, said: '', owner: false, saved: null, weights: undefined, weightsBusy: false, weightsAt: 0, reposSource: {}, producingOpen: false, reposMore: false, reposKey: '' };
     card.querySelector('[data-flow-details]').addEventListener('click', function (e) {
       var b = e.target.closest ? e.target.closest('[data-flow-notmoving]') : null;
       if (b) showInMonitor(card, b.getAttribute('data-flow-notmoving'));
