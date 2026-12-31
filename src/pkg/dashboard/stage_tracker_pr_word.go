@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/hivecommons/hive/pkg/github"
 )
 
 // "PR in progress" says why the pull request is there (hivecommons/hive#27807).
@@ -113,7 +115,7 @@ func stageTrackerPRWord(it StageTrackerItem) (word, owed string) {
 	if red {
 		redChecks := stageTrackerRedChecks(ci)
 		if len(redChecks) == 0 {
-			redChecks = stageTrackerRealRedChecks(it.failingChecks)
+			redChecks = stageTrackerListingRedChecks(it.failingChecks)
 		}
 		if names := stageTrackerRedChecksWord(redChecks); names != "" {
 			owes = append(owes, "Red: "+names+".")
@@ -162,10 +164,31 @@ func stageTrackerBaseConflict(it StageTrackerItem) bool {
 		it.HumanGate != nil && it.HumanGate.WaitingOn != nil && it.HumanGate.WaitingOn.Kind == gateWaitConflict
 }
 
+// stageTrackerListingRedChecks are the failing checks the listing saw on the
+// head that a push by somebody answers: the real CI checks plus the DCO
+// sign-off gate, whose failed status posts no run on the CI track
+// (hivecommons/hive#28997). A merge policy's verdict — Prow's tide and
+// enforce-guardrails, native-queue-policy — is red for a reason no push
+// answers, so alone it is not one (github.IsPolicyVerdictCheck).
+func stageTrackerListingRedChecks(failing []string) []string {
+	var out []string
+	for _, name := range failing {
+		n := strings.TrimSpace(name)
+		if n == "" || github.IsIgnorableCICheck(n) {
+			continue
+		}
+		if github.IsPolicyVerdictCheck(n) && !github.IsDCOContext(n) {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
 // stageTrackerListingRed reports a pull request the listing saw a real check
 // fail on, at its current head. A failed status such as the sign-off check
 // may have no run on the CI track; a merge policy's verdict alone is not red
 // (stageTrackerActivityRed, hivecommons/hive#28997).
 func stageTrackerListingRed(it StageTrackerItem) bool {
-	return it.Kind == "pr" && it.ciRed && len(stageTrackerRealRedChecks(it.failingChecks)) > 0
+	return it.Kind == "pr" && it.ciRed && len(stageTrackerListingRedChecks(it.failingChecks)) > 0
 }

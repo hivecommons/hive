@@ -721,7 +721,10 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	worked := it.LiveHolder != nil || slices.Contains(simpleCodeWorked, code.State)
 	// Without a known required set the row's CI state stays "unknown" beside a
 	// red check; a red one the merge policy counts is still a push somebody owes.
-	red := stageTrackerActivityRed(ci)
+	// The listing's own failing checks count too: a failed status such as the
+	// sign-off check posts no run on the CI track, and that head is as red as
+	// any other (hivecommons/hive#28997).
+	red := stageTrackerActivityRed(ci) || stageTrackerListingRed(it)
 	// Workers are offered the head's mechanical job while the decision waits:
 	// the row is theirs until the head is green and up to date.
 	// Changes asked for on this head come before any question about it: the row
