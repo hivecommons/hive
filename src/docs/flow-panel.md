@@ -191,8 +191,8 @@ The hive writes it from the numbers the panel shows, at the first reading after 
 
 > 15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: review, 21 waiting.
 
-- "Under the target" is said in those words when the hour merged less than `merges_per_hour_min`. An hour at or between the targets says "on target", and one with no merge target in force says neither.
-- The merges are those inside the hour. The average and the open work are as the panel showed them when the entry was written.
+- "Under the target" is said in those words when the hour merged less than `merges_per_hour_min`, and "over the target" when it merged more than `merges_per_hour_max`. An hour at or between the targets says "on target", and one with no merge target in force says neither.
+- The merges are those inside the hour. The average and the open work are as the panel showed them when the entry was written. An hour whose only reading came from a board still stale or restoring says nothing about open work: the count is held rather than written as 0, as the panel holds its numbers for the same states.
 - An hour in which the hive restarted says "The hive restarted." An hour in which the base branch failed its checks, or the forge request budget was used up (the API budget in critical mode), names that too, even if it cleared before the hour ended.
 - Each hour is written once. The entries are kept in `/data/flow-history.json` for as long as the rest of the flow history (48 hours), so a restart neither loses nor repeats one.
 - What changed in the hour, such as a cadence moved by the owner, is not in the entry yet.

@@ -526,6 +526,18 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 // flowHourTitle is the title of the hourly summary when it is sent.
 const flowHourTitle = "Hive: the last hour"
 
+// flowHourOpen is the open count the hour's entry records. The rest of the
+// flow holds its readings while the board is stale or still restoring what
+// it had before a restart (flowHeld, flowLimit), and flowBoardOpen answers
+// nil for the same states; the entry is written once, so an unread board
+// must not write a permanent 0 open into it.
+func flowHourOpen(r autobalance.FlowReadings) *int {
+	if r.Restoring || r.Stale {
+		return nil
+	}
+	return &r.Open
+}
+
 // flowRecordHour writes the entry of the hour that just ended, sends it when
 // notifications.flow_summary asks for that, notes what this build saw for the
 // hour now running, and lists the entries of the last day. The entry is
@@ -537,7 +549,7 @@ func flowRecordHour(h *flowHistory, deps *Dependencies, r autobalance.FlowReadin
 		end := start.Add(time.Hour)
 		return autobalance.FlowHour{
 			Merged: merged(start, end), TargetMin: want.MergesMin, TargetMax: want.MergesMax, Average: c.MergedAverage,
-			Open: r.Open, OpenHourAgo: r.OpenHourAgo, Limit: autobalance.AdviseFlow(r, want).Limit,
+			Open: flowHourOpen(r), OpenHourAgo: r.OpenHourAgo, Limit: autobalance.AdviseFlow(r, want).Limit,
 			// A process that started after the hour began did not see all of it.
 			Restarted: !r.StartedAt.IsZero() && r.StartedAt.After(start),
 			BaseRed:   r.BaseRed, BudgetOut: budgetOut,

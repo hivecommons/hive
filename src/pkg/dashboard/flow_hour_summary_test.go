@@ -182,6 +182,30 @@ func TestFlowHourOneMessagePerHourAcrossARestart(t *testing.T) {
 	}
 }
 
+// An hour whose only build read a stale or restoring board holds the open
+// count instead of writing a permanent 0 into the once-only entry: the rest
+// of the flow holds its readings for the same states.
+func TestFlowHourStaleBoardHoldsTheOpenCount(t *testing.T) {
+	f := newFlowHourFixture(t, "", config.FlowSummaryOff)
+	f.r.Stale = true
+	entry := f.build(false)[0]
+	if entry.Open != nil {
+		t.Fatalf("entry = %+v, want no open count recorded", entry)
+	}
+	if want := "15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour."; entry.Line != want {
+		t.Fatalf("line = %q, want %q", entry.Line, want)
+	}
+
+	// A board still restoring what it had before a restart reads the same:
+	// held, not zero.
+	f.r.Stale, f.r.Restoring = false, true
+	f.r.Now = flowHourNow.Add(time.Hour)
+	next := f.build(false)[0]
+	if next.Open != nil || strings.Contains(next.Line, " open") {
+		t.Fatalf("next entry = %+v, want the open count held too", next)
+	}
+}
+
 // The entries are kept for as long as the flow history.
 func TestFlowHourKeptForTheRetention(t *testing.T) {
 	f := newFlowHourFixture(t, "", config.FlowSummaryOff)

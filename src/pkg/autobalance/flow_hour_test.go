@@ -8,9 +8,9 @@ import (
 // The Flow panel's hourly summary (hivecommons/hive#28750).
 func TestSummarizeFlowHour(t *testing.T) {
 	start := time.Date(2026, 12, 30, 15, 0, 0, 0, time.UTC)
-	ninety := 90
+	ninety, eightyFour := 90, 84
 	base := func() FlowHour {
-		return FlowHour{Start: start, Merged: 14, TargetMin: 20, TargetMax: 30, Average: 18.2, Open: 84, OpenHourAgo: &ninety,
+		return FlowHour{Start: start, Merged: 14, TargetMin: 20, TargetMax: 30, Average: 18.2, Open: &eightyFour, OpenHourAgo: &ninety,
 			Limit: &FlowLimit{Stage: FlowLimitReview, Count: 21}}
 	}
 	for name, c := range map[string]struct {
@@ -28,12 +28,16 @@ func TestSummarizeFlowHour(t *testing.T) {
 			"15:00 to 16:00 UTC: 14 merged. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: review, 21 waiting.", false},
 		"only an upper target": {func(h *FlowHour) { h.TargetMin, h.TargetMax = 0, 10; h.Merged = 4 },
 			"15:00 to 16:00 UTC: 4 merged, on target. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: review, 21 waiting.", false},
-		"open rose, no limit": {func(h *FlowHour) { h.Open = 95; h.Limit = nil },
+		"open rose, no limit": {func(h *FlowHour) { ninetyFive := 95; h.Open = &ninetyFive; h.Limit = nil },
 			"15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 95 open, 5 more than an hour ago.", true},
-		"open the same, empty limit": {func(h *FlowHour) { h.Open = 90; h.Limit.Count = 0 },
+		"open the same, empty limit": {func(h *FlowHour) { h.Open = &ninety; h.Limit.Count = 0 },
 			"15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 90 open, the same as an hour ago.", true},
+		"nothing read at the end of the hour": {func(h *FlowHour) { h.Open = nil },
+			"15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. Limiting stage: review, 21 waiting.", true},
 		"nothing read an hour ago, production limits": {func(h *FlowHour) { h.OpenHourAgo = nil; h.Limit = &FlowLimit{Stage: FlowLimitProduction, Count: 2} },
 			"15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 84 open. Limiting stage: production, 2 ready.", true},
+		"ready-not-merging keeps the merge name": {func(h *FlowHour) { h.Limit = &FlowLimit{Stage: FlowLimitReadyNotMerging, Count: 5} },
+			"15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: merging, 5 waiting.", true},
 		"workers out of work": {func(h *FlowHour) { h.Limit = &FlowLimit{Stage: FlowLimitProduction} },
 			"15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: production, nothing ready.", true},
 		"a restart, a red base and the budget used up": {func(h *FlowHour) { h.Restarted, h.BaseRed, h.BudgetOut = true, true, true },
