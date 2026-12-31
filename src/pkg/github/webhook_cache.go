@@ -1044,12 +1044,12 @@ func (c *Client) webhookCIFailureResult(event string, p webhookEventPayload, ali
 			ref.Title = pr.GetTitle()
 			ref.URL = pr.GetHTMLURL()
 			ref.BaseRef = pr.GetBase().GetRef()
+			ref.HeadRef = pr.GetHead().GetRef()
 			ref.HiveAuthored = c.IsHiveAuthorLogin(ref.Author)
 			ref.Draft = pr.GetDraft()
-			// A train is recognised by its head branch in the repository
-			// itself, the same test IsTrainBranchPR makes: a fork that
-			// borrows the name is an ordinary pull request
-			// (hivecommons/hive#28351).
+			// A train is recognised by its head branch in the repository itself,
+			// the same test IsTrainBranchPR makes: a fork that borrows the name
+			// is an ordinary pull request (hivecommons/hive#28351).
 			ref.Train = ref.HiveAuthored && !pullRequestIsFromFork(pr) && IsTrainPRBranch(pr.GetHead().GetRef())
 			break
 		}

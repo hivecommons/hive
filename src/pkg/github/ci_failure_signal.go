@@ -19,6 +19,7 @@ type CIFailurePR struct {
 	Title        string `json:"title,omitempty"`
 	URL          string `json:"url,omitempty"`
 	BaseRef      string `json:"base_ref,omitempty"`
+	HeadRef      string `json:"head_ref,omitempty"`
 	HiveAuthored bool   `json:"hive_authored"`
 	Draft        bool   `json:"draft,omitempty"`
 	// Train marks a merge train's own pull request.
@@ -40,11 +41,14 @@ type WebhookCIFailure struct {
 
 // CIFailureSignal is one recorded "this check went red on this PR head"
 // observation. Agent is the hive agent the PR is attributed to (empty for a
-// contributor PR or an unattributed one).
+// contributor PR or an unattributed one). HeadRef carries the PR's head
+// branch when the delivery knew it, so gates can recognise a forward-merge
+// sync branch without a fresh API read (hivecommons/hive#29094).
 type CIFailureSignal struct {
 	Repo         string                     `json:"repo"`
 	Number       int                        `json:"number"`
 	HeadSHA      string                     `json:"head_sha"`
+	HeadRef      string                     `json:"head_ref,omitempty"`
 	Check        string                     `json:"check"`
 	Conclusion   string                     `json:"conclusion,omitempty"`
 	DetailsURL   string                     `json:"details_url,omitempty"`
@@ -164,6 +168,9 @@ func (s *CIFailureSignalStore) Record(sig CIFailureSignal) bool {
 		}
 		if sig.Title == "" {
 			sig.Title = prev.Title
+		}
+		if sig.HeadRef == "" {
+			sig.HeadRef = prev.HeadRef
 		}
 	}
 	s.signals[key] = sig

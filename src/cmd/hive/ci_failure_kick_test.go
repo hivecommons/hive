@@ -148,3 +148,26 @@ func TestCIFailureKicker_GatesAndKicks(t *testing.T) {
 		t.Fatalf("sent = %d, want 4", len(*sent))
 	}
 }
+
+// A forward-merge sync branch is never a webhook-kick repair target, whatever
+// agent the PR is attributed to: its workflow and a maintainer carry it
+// (hivecommons/hive#29094). The refusal is explicit and auditable, not the
+// generic "nothing to repair".
+func TestCIFailureKicker_SyncBranchRefused(t *testing.T) {
+	now := time.Date(2026, 12, 31, 8, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	t.Cleanup(github.ResetCIFailureSignalsForTest(clock))
+	k, sent := newCIFailureKickerForTest(t, ciKickTestConfig())
+	for _, headRef := range []string{"sync/v6-to-v7-2026-12-31c", "scanner/sync-v5-to-v6-9919", "topup/v6-into-v7-20261231"} {
+		sig := github.CIFailureSignal{Repo: "acme/widgets", Number: 91, HeadSHA: "abc", HeadRef: headRef, Check: "dco"}
+		out := k.React(sig)
+		if out.Kicked || out.Reason != "forward-merge sync branch" {
+			t.Fatalf("head %q: %+v", headRef, out)
+		}
+	}
+	// An ordinary head still kicks.
+	sig := github.CIFailureSignal{Repo: "acme/widgets", Number: 7, HeadSHA: "abc", HeadRef: "fix/dco", Check: "build"}
+	if out := k.React(sig); !out.Kicked || len(*sent) != 1 {
+		t.Fatalf("ordinary head: %+v, sent = %+v", out, *sent)
+	}
+}

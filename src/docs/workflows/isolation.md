@@ -9,7 +9,7 @@ engine, and what stops a change to one from moving another.
 | | Where | Who it affects |
 |---|---|---|
 | A workflow | One model document: an example under `src/examples/workflows/`, a curated model under `src/pkg/hub/marketplace/curated/`, or a model saved on a hive | The repositories bound to it |
-| hive-default | `src/pkg/workflowmodel/hivedefault/`, generated from the engine's own stage table | Every repository with no binding |
+| hive-default | `src/pkg/workflowmodel/hivedefault/hive-default/1.json`, which a test keeps identical to the engine's own stage table | Every repository with no binding |
 | The engine | `src/pkg/stageengine`, `src/pkg/stagelabels`, the rest of `src/pkg/workflowmodel`, and the code that binds and dispatches | Every workflow |
 
 A workflow can change its columns, state names, derivation rules, stage label spellings, extra
@@ -21,7 +21,9 @@ review perspectives, worker lanes, cadences and role policies are still settings
 
 On Settings → Workflows → Library, **Duplicate** on hive-default saves a copy under your name. Bind
 a repository to it on Settings → Repos. `src/examples/workflows/bluefin-default/1.json` is such a
-copy, in the form `POST /api/workflows` takes.
+copy from before hive-default carried assumptions of its own
+([#28654](https://github.com/hivecommons/hive/issues/28654)), in the form `POST /api/workflows`
+takes; a duplicate made now inherits them.
 
 An unedited copy behaves as hive-default does: the hive's own agents keep working its issues, its
 replies stay dashboard actions, and the engine keeps its stage labels. A copy takes over what it
@@ -70,6 +72,9 @@ The golden files change only when a workflow is meant to change:
 cd src
 HIVE_UPDATE_GOLDEN=1 go test ./pkg/workflowmodel/hivedefault/ ./pkg/workflowmodel/conformance/
 ```
+
+For hive-default this rewrites its file first. Run the command a second time, so that the golden
+files are made from the new file.
 
 Review the diff of every golden file: each one is a workflow whose repositories will behave
 differently.

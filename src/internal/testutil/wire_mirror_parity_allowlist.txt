@@ -51,3 +51,10 @@ relay-image-update-snapshot left-only subscriptions
 relay-image-update-snapshot left-only idle_reason
 relay-image-update-snapshot right-only drain
 relay-image-update-snapshot right-only tasks
+
+# terminal-assertion-claims: the terminal grant's claims are a deliberate
+# subset of the SSO handoff claims they were extracted from — the same
+# v/u/r/h/iat/exp core, without the SSO-only GitHub-link fields (#19992).
+# A field added to the terminal side must be mirrored here or re-justified.
+terminal-assertion-claims right-only g
+terminal-assertion-claims right-only ga
