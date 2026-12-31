@@ -11869,7 +11869,7 @@ function sectionSizeMigrateLegacy() {
     <div class="config-body welcome-body modal-scroll" id="welcome-body"></div>
     <div class="config-footer welcome-footer">
       <button class="hv-btn btn-secondary hive-dialog-btn" data-action="closeWelcomeDialog" title="Close for now — the checklist opens again on the next dashboard load">Remind me next time</button>
-      <button class="hv-btn btn-primary hive-dialog-btn primary" data-action="dismissWelcomeDialog" title="Stop opening this checklist on load — reopen it any time from Getting started in the sidebar Help group or the top bar ? Help menu">Don't show on load</button>
+      <button class="hv-btn btn-primary hive-dialog-btn primary" data-action="dismissWelcomeDialog" title="Stop opening this checklist on load. Reopen it from Getting started in the Help menu.">Don't show on load</button>
     </div>
   </div>
 </div>
@@ -130860,7 +130860,7 @@ function burnAreaChart() {
       if (!_welcomeConfiguredValue(model)) return false;
       return !isAutoModelSentinel(backend, model);
     }
-    const WELCOME_GITHUB_APP_STEP_TEXT = 'The <strong>Forge App</strong> is the app Hive installs on your forge (your source control system, e.g., GitHub, GitHub Enterprise, GitLab, or Gitea) — on GitHub.com and GitHub Enterprise it is a GitHub App. It unlocks issues, advisory reports, and PRs on your primary project; without it the hive can only observe. ⏰ <strong>Do this in your first session:</strong> hosted hives that never finish this step are reclaimed (reaped) on a timer — the hive disappears from the hub and its URL stops working. If that happens, request a new hive from the hub and complete this step right away. On GitHub Enterprise the install page lives on your enterprise host, not github.com. Full instructions: <a href="https://github.com/hivecommons/hive/blob/v5/src/docs/github-app-setup.md" target="_blank" rel="noopener noreferrer">Forge App (GitHub App) setup</a>.';
+    const WELCOME_GITHUB_APP_STEP_TEXT = 'The <strong>Forge App</strong> connects Hive to your forge (your source control system, such as GitHub, GitLab, or Gitea). On GitHub.com and GitHub Enterprise, it is a GitHub App. It unlocks issues, advisory reports, and PRs on your primary project. Without it, the hive can only observe. <strong>Do this in your first session.</strong> Hosted hives that skip this step are deleted on a timer. When that happens, the hive disappears from the hub and its URL stops working. Request a new hive from the hub and set it up right away. On GitHub Enterprise, the install page lives on your enterprise host, not github.com. Full instructions: <a href="https://github.com/hivecommons/hive/blob/v5/src/docs/github-app-setup.md" target="_blank" rel="noopener noreferrer">Forge App (GitHub App) setup</a>.';
     /** GitHub App step body with the CONCRETE install URL for this hive's
         forge host (github.com or the configured GitHub Enterprise base URL,
         via the server's githubAppInstallURL — never a github.com fallback on
@@ -130875,10 +130875,10 @@ function burnAreaChart() {
         line = 'Status: waiting on GitHub App credentials from the hub operator — installing the App again will not help. Your part (install + installation ID) is not at fault.';
       } else if (url) {
         line = 'Install URL for <strong>' + esc(host) + '</strong>: <a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer"><code>' + esc(url) + '</code></a>'
-          + ' — open it as an org owner, pick the org, grant the requested permissions (Issues &amp; Pull requests: read/write, Contents: read, Metadata: read), then paste the numeric installation ID from the resulting URL into the banner above or wait for the automatic re-check.'
+          + '. Open it as an org owner and pick the org. Grant the requested permissions (Issues &amp; Pull requests: read/write, Contents: read, Metadata: read). Then paste the numeric installation ID from the new URL into the banner above, or wait for the auto-check.'
           + (installed ? ' <span class="text-muted">(already detected as installed ✓)</span>' : '');
       } else if (host !== 'github.com') {
-        line = 'Install URL for <strong>' + esc(host) + '</strong>: not available — the GitHub App slug for this enterprise host is not configured, so a link cannot be built. Ask your hub operator to set <code>github_app_slug</code> (and <code>github.base_url</code>) for this cluster; the install page is <code>https://' + esc(host) + '/github-apps/&lt;slug&gt;/installations/new</code>.';
+        line = 'Install URL for <strong>' + esc(host) + '</strong>: not available. The GitHub App slug for this enterprise host is not set, so Hive cannot build a link. Ask your hub operator to set <code>github_app_slug</code> and <code>github.base_url</code>. The install page is <code>https://' + esc(host) + '/github-apps/&lt;slug&gt;/installations/new</code>.';
       } else {
         line = 'Install URL: not available yet — waiting for the next status refresh.';
       }
@@ -130890,7 +130890,7 @@ function burnAreaChart() {
         title: 'Welcome to your hive',
         // Reading this step is step one — opening the dialog completes it.
         auto: () => true,
-        body: 'Hive is a <strong>co-maintainer</strong> for your project that never sleeps. It watches the things that pile up — issues, pull requests, failing CI, security alerts — and sends <strong>agents</strong> (AI coding tools such as Claude, Copilot or Codex, each run for one task and then stopped) to deal with them: triage, fixes, reviews. You decide how much they are allowed to do; humans keep every decision that matters. The <strong>governor</strong> is the scheduler that paces the agents as the workload changes (idle → quiet → busy → surge). This checklist covers the one-time choices that make the hive productive, and it updates itself as you complete them.'
+        body: 'Hive is a <strong>co-maintainer</strong> for your project that never sleeps. It watches issues, pull requests, failing CI, and security alerts. It sends <strong>agents</strong> (AI coding tools such as Claude, Copilot, or Codex) to handle triage, fixes, and reviews. Each agent runs for one task and then stops. You decide what they may do, and humans keep every key decision. The <strong>governor</strong> is the policy engine that paces agents as workload changes (idle → quiet → busy → surge). This checklist covers the one-time setup choices. It updates itself as you finish each step.'
       },
       {
         id: 'github-app',
@@ -130919,7 +130919,7 @@ function burnAreaChart() {
           if (agents.length === 0) return false;
           return agents.every(a => _welcomeConfiguredValue(_welcomeAgentBackend(a)));
         },
-        body: 'Each agent card has a <strong>method dropdown</strong> — the method is the tool that actually runs the agent. <strong>claude / copilot / codex / goose / gemini / agy / omp / bob</strong> are command-line tools you log into (or give an API key), while <strong>vllm / llm-d / litellm / openrouter / watsonx</strong> talk to an inference endpoint — a server that answers model requests — set up under Settings → Model Gateways (endpoint + API key). Mix and match per agent.',
+        body: 'Each agent card has a <strong>method dropdown</strong>. The method is the tool that runs the agent. CLI tools (<strong>claude, copilot, codex, goose, gemini, agy, omp, bob</strong>) use a login or an API key. Gateway methods (<strong>vllm, llm-d, litellm, openrouter, watsonx</strong>) call a model server set up under Settings → Model Gateways. Mix and match per agent.',
         autoNote: 'Checks itself once every configured agent has a resolved method/backend.',
         actions: [{ label: 'Show me', action: 'welcomeShowAgentCard' }]
       },
@@ -130930,7 +130930,7 @@ function burnAreaChart() {
           if (!data || !Array.isArray(data.agents) || data.agents.length === 0) return null;
           return data.agents.every(a => !_welcomeAgentNeedsLogin(a));
         },
-        body: 'Credentials are shared <strong>per method, not per agent</strong> — one copilot device-code login covers every copilot agent, and claude uses a paste-the-code flow. Inference methods (vllm / llm-d / litellm / openrouter / watsonx) never log in; they use the endpoint + key from Settings → Model Gateways instead.',
+        body: 'Credentials are shared <strong>per method, not per agent</strong>. One copilot device-code login covers every copilot agent. Claude uses a paste-the-code flow. Gateway methods (vllm, llm-d, litellm, openrouter, watsonx) never log in. They use the endpoint and key from Settings → Model Gateways.',
         autoNote: 'Checks itself once every agent’s method is authenticated.',
         actions: [{ label: 'Show me', action: 'welcomeShowLogin' }]
       },
@@ -130938,7 +130938,7 @@ function burnAreaChart() {
         id: 'terminal',
         title: 'Watch an agent in its terminal',
         auto: null,
-        body: 'The cyan <strong>▶ terminal</strong> button on each agent card opens the agent’s live tmux session: watch it work in real time, scroll its history, or type <strong>/login</strong> in the CLI when a login needs interaction. Etiquette: it is the agent’s working session — observe, don’t drive, except for logins.',
+        body: 'The cyan <strong>▶ terminal</strong> button on each agent card opens its live tmux session. Watch it work in real time or scroll its history. Type <strong>/login</strong> in the CLI when a login needs interaction. Observe and do not drive the session, except for logins.',
         actions: [{ label: '▶ Open a terminal', action: 'welcomeOpenTerminal' }]
       },
       {
@@ -130949,7 +130949,7 @@ function burnAreaChart() {
           if (agents.length === 0) return false;
           return agents.every(_welcomeAgentHasConcreteModel);
         },
-        body: 'The <strong>model dropdown</strong> on each agent card lists models auto-discovered for its method. 📌 pinning a model stops the governor from auto-selecting a different one — it never blocks your own changes.',
+        body: 'The <strong>model dropdown</strong> on each agent card lists models found for its method. Pinning a model stops the governor from picking another one. It never blocks your own changes.',
         autoNote: 'Checks itself once every configured agent has a concrete non-default model, or uses a backend with no model choice.',
         actions: [{ label: 'Show me', action: 'welcomeShowAgentCard' }]
       },
@@ -130957,7 +130957,7 @@ function burnAreaChart() {
         id: 'repos',
         title: 'Add projects &amp; mark the primary',
         auto: () => window._primaryRepo ? true : false,
-        body: 'Settings → <strong>Projects</strong>: add every project the agents should watch, and set the <strong>primary</strong> project — it hosts the advisory issue and default markings.',
+        body: 'Open Settings → <strong>Projects</strong> to add every project the agents should watch. Set one as the <strong>primary</strong> project to host the advisory issue and default labels.',
         autoNote: 'Checks itself once a primary project is set.',
         actions: [{ label: 'Show me', action: 'welcomeShowConfigTab', actionArg: 'Repos' }]
       },
@@ -130965,21 +130965,21 @@ function burnAreaChart() {
         id: 'cadences',
         title: 'Tune cadences',
         auto: null,
-        body: 'Each agent’s ⚙️ config has a <strong>Cadences</strong> tab: per-mode kick intervals (idle / quiet / busy / surge), on-demand vs scheduled, and pausing. Set them per agent — the intensity bar on the Governor panel shows which mode is active right now.',
+        body: 'Each agent’s ⚙️ config has a <strong>Cadences</strong> tab. A <strong>cadence</strong> sets how often an agent runs for each mode (idle, quiet, busy, surge). A <strong>kick</strong> is one agent run. You can set kick intervals, on-demand runs, or pause an agent. The intensity bar on the Governor panel shows the active mode.',
         actions: [{ label: 'Show me', action: 'welcomeShowCadences' }]
       },
       {
         id: 'add-agent',
         title: 'Add a custom agent',
         auto: null,
-        body: 'The built-in agents are a starting point, not a limit. Use <strong>＋ Add agent</strong> in the Agents sidebar, the Agents section header, or this guide to open the create dialog. Start from the scanner / reviewer / quality / CI maintainer / guide templates, then pick the method, model, prompt template, and cadences — or <strong>Import</strong> one from the community registry.',
+        body: 'The built-in agents are a starting point, not a limit. Click <strong>＋ Add agent</strong> in the Agents sidebar, section header, or this guide. Start from a template such as scanner, reviewer, quality, CI maintainer, or guide. Pick its method, model, prompt template, and cadences. You can also <strong>Import</strong> one from the community registry.',
         actions: [{ label: '＋ Add an agent', action: 'welcomeAddAgent' }]
       },
       {
         id: 'acmm',
         title: 'Set your ACMM level',
         auto: (data) => !!(data && data.acmmLevelConfigured === true),
-        body: 'The amber badge in the sidebar opens the <strong>maturity-level dialog</strong>. ACMM (AI Codebase Maturity Model) is the dial for how much the agents may do on their own: L1 (advise only — agents report, never change anything) → L6 (autonomous — agents may merge on green CI), each level adding to the last. A default is preset — confirm it matches how much autonomy you want.',
+        body: 'The amber badge in the sidebar opens the <strong>maturity-level dialog</strong>. ACMM (AI Codebase Maturity Model) controls how much agents may do on their own. Levels run from L1 (advise only, no changes) to L6 (autonomous, may merge on green CI). Each level adds to the last. A default is preset, so confirm it matches the autonomy you want.',
         autoNote: 'Checks itself once an ACMM level is explicitly saved on the hive.',
         actions: [{ label: 'Show me', action: 'welcomeShowACMM' }]
       }
@@ -131006,8 +131006,8 @@ function burnAreaChart() {
       { id: 'contributors', label: 'Contributor agent (ClankeR)', desc: 'let outside contributors lend their own agents to your hive, with a leaderboard.', action: 'welcomeShowSection', actionArg: 'contributors-section' },
       { id: 'hub', label: 'Hub visibility', desc: 'make this hive public or private on the hub (Settings → Hub).', action: 'welcomeShowConfigTab', actionArg: 'Hub' },
       { id: 'backup', label: 'Backups', desc: 'set a backup encryption key, then download an encrypted archive of this hive from your account menu. No deployment or cluster access needed — the key is set right here (Settings → Security → Backup). Backups are refused while no key is set, so an archive is never written unencrypted.', action: 'welcomeShowConfigTab', actionArg: 'Security' },
-      { id: 'experiment-lab', label: 'Experiment Lab <span class="welcome-more-tag">experimental</span>', desc: 'ask a research question about your hive (for example “does a stricter review prompt cut PR churn?”), let the lab collect a baseline, then test hypotheses against it. Off by default — switch it on under Settings → Dashboard.', action: 'welcomeShowConfigTab', actionArg: 'Dashboard' },
-      { id: 'trajectory', label: 'Trajectory Review <span class="welcome-more-tag">advanced</span>', desc: 'an LLM reviewer periodically reads each running agent’s transcript and pauses or alerts you if the agent drifts from the task it was given. Needs one OpenAI-compatible reviewer endpoint (LiteLLM, vLLM, or llm-d) — without it the lane stays inert (Settings → Features).', action: 'welcomeShowConfigTab', actionArg: TRAJECTORY_CONFIG_TAB },
+      { id: 'experiment-lab', label: 'Experiment Lab <span class="welcome-more-tag">experimental</span>', desc: 'ask a research question about your hive, such as “does a stricter review prompt cut PR churn?”. Let the lab collect a baseline and test hypotheses. Off by default; enable it under Settings → Dashboard.', action: 'welcomeShowConfigTab', actionArg: 'Dashboard' },
+      { id: 'trajectory', label: 'Trajectory Review <span class="welcome-more-tag">advanced</span>', desc: 'an LLM reviewer checks each running agent’s transcript and pauses or alerts if it drifts. Needs one OpenAI-compatible reviewer endpoint (LiteLLM, vLLM, or llm-d). Without it, this lane (processing path) stays off (Settings → Features).', action: 'welcomeShowConfigTab', actionArg: TRAJECTORY_CONFIG_TAB },
       { id: 'theme', label: 'Light / Dark mode', desc: 'switch layouts any time from the toggle in the top bar.', action: 'toggleLayout' }
     ];
 
@@ -131030,7 +131030,7 @@ function burnAreaChart() {
         _welcomeOpenSteps.add(firstUndone ? firstUndone.id : WELCOME_STEPS[0].id);
       }
       let html = '';
-      html += '<div class="welcome-intro">New to Hive? Start here → <a href="https://docs.hivecommons.dev/docs/hive/getting-started" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-weight:600">Zero to Automation: Your Getting Started Guide</a> · <a class="text-accent fw-semibold" href="https://hivecommons.dev/discord" target="_blank" rel="noopener">Join our Discord</a> · <a class="text-accent fw-semibold" href="https://www.twitch.tv/hivecommons" target="_blank" rel="noopener">Watch the hive live on Twitch</a><br><span style="font-size:0.85em;color:var(--muted)">⏰ Heads up: hosted hives that stay unconfigured or inactive are reaped on a timer. Install the Forge App — the app for your source control system (e.g., GitHub, GitHub Enterprise, GitLab, or Gitea) — in your first session (step 2), and if your hive ever disappears or its URL times out, request a new one from the hub and set it up promptly.</span></div>';
+      html += '<div class="welcome-intro">New to Hive? Start here: <a href="https://docs.hivecommons.dev/docs/hive/getting-started" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-weight:600">Zero to Automation: Your Getting Started Guide</a>. <a class="text-accent fw-semibold" href="https://hivecommons.dev/discord" target="_blank" rel="noopener">Join our Discord</a> · <a class="text-accent fw-semibold" href="https://www.twitch.tv/hivecommons" target="_blank" rel="noopener">Watch the hive live on Twitch</a>.<br><span style="font-size:0.85em;color:var(--muted)">Heads up: hosted hives that stay unconfigured or inactive are deleted on a timer. Install the Forge App (your GitHub, GitLab, or Gitea app) in your first session (step 2). If your hive disappears, request a new one from the hub and set it up right away.</span></div>';
       let n = 0;
       for (const step of WELCOME_STEPS) {
         n++;
