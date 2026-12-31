@@ -328,6 +328,39 @@ func (t *Track) Decided(repo, id string, o Outcome) error {
 	if unlock := t.lockLocked(); unlock != nil {
 		defer unlock()
 	}
+	return t.decidedLocked(repo, id, o)
+}
+
+// DecidedKnown records a decision read from the forge, where whole
+// repositories merge and close every hour: it counts only on an item the
+// record knows — one that asks now, or one with a case held — and is
+// silently dropped on anything else, so the unanswered count stays about
+// items the adjudicator was offered and the file is not written for a
+// decision that changes nothing (hivecommons/hive#28820).
+func (t *Track) DecidedKnown(repo, id string, o Outcome) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if unlock := t.lockLocked(); unlock != nil {
+		defer unlock()
+	}
+	key := trackKey(repo, id)
+	if _, asks := t.state.Asking[key]; !asks {
+		known := false
+		for i := len(t.state.Cases) - 1; i >= 0; i-- {
+			if trackKey(t.state.Cases[i].Repo, t.state.Cases[i].ID) == key {
+				known = true
+				break
+			}
+		}
+		if !known {
+			return nil
+		}
+	}
+	return t.decidedLocked(repo, id, o)
+}
+
+// decidedLocked is Decided with the lock held.
+func (t *Track) decidedLocked(repo, id string, o Outcome) error {
 	o.Note = clip(o.Note, MaxTextRunes)
 	key := trackKey(repo, id)
 	for i := len(t.state.Cases) - 1; i >= 0; i-- {
@@ -357,6 +390,41 @@ func (t *Track) Decided(repo, id string, o Outcome) error {
 	return t.saveLocked()
 }
 
+// Reverted marks the item's newest case as taken back at at: a merged change
+// a later revert undid. A revert counts within reversalWindow of the
+// decision it took back, the same window a changed decision counts in, and
+// only once; an item the record holds no case for, or a revert outside the
+// window, changes nothing (hivecommons/hive#28820).
+func (t *Track) Reverted(repo, id string, at time.Time) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if unlock := t.lockLocked(); unlock != nil {
+		defer unlock()
+	}
+	if at.IsZero() {
+		return nil
+	}
+	key := trackKey(repo, id)
+	for i := len(t.state.Cases) - 1; i >= 0; i-- {
+		c := &t.state.Cases[i]
+		if trackKey(c.Repo, c.ID) != key {
+			continue
+		}
+		if c.ReversedAt.IsZero() {
+			from := c.At
+			if c.Outcome != nil && !c.Outcome.At.IsZero() {
+				from = c.Outcome.At
+			}
+			if at.After(from) && at.Sub(from) <= reversalWindow {
+				c.ReversedAt = at
+				return t.saveLocked()
+			}
+		}
+		return nil
+	}
+	return nil
+}
+
 // Tally counts what became of a set of recommendations.
 type Tally struct {
 	Made int `json:"made"`
@@ -371,7 +439,8 @@ type Tally struct {
 	// NoDecision: the item stopped asking with no decision that compares.
 	NoDecision int `json:"no_decision"`
 	Pending    int `json:"pending"`
-	// Reversed: a different decision followed within a week.
+	// Reversed: a different decision followed within a week, or the merged
+	// change was reverted within it.
 	Reversed int `json:"reversed"`
 	// Refused: approvals the fact check refused, with why, and how many of
 	// those a person approved all the same.

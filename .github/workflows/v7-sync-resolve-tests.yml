@@ -16,6 +16,8 @@ on:
       - '.github/scripts/test-v7-sync-resolve.sh'
       - '.github/scripts/v7-sync-gap-guard.sh'
       - '.github/scripts/test-v7-sync-gap-guard.sh'
+      - '.github/scripts/v7-sync-map-crux-lines.py'
+      - '.github/scripts/test-v7-sync-map-crux-lines.sh'
       - '.github/workflows/v7-sync.yml'
       - '.github/workflows/v7-sync-resolve-tests.yml'
   push:
@@ -27,6 +29,8 @@ on:
       - '.github/scripts/test-v7-sync-resolve.sh'
       - '.github/scripts/v7-sync-gap-guard.sh'
       - '.github/scripts/test-v7-sync-gap-guard.sh'
+      - '.github/scripts/v7-sync-map-crux-lines.py'
+      - '.github/scripts/test-v7-sync-map-crux-lines.sh'
       - '.github/workflows/v7-sync.yml'
       - '.github/workflows/v7-sync-resolve-tests.yml'
 
@@ -50,3 +54,5 @@ jobs:
         run: bash .github/scripts/test-v7-sync-resolve.sh
       - name: Test v7-sync-gap-guard.sh
         run: bash .github/scripts/test-v7-sync-gap-guard.sh
+      - name: Test v7-sync-map-crux-lines.py
+        run: bash .github/scripts/test-v7-sync-map-crux-lines.sh

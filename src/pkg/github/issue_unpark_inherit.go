@@ -149,7 +149,7 @@ func (c *Client) inheritDeferredDecisions(ctx context.Context, displayRepo, owne
 		} else if _, _, err := c.client.Issues.CreateComment(ctx, owner, repo, number, &gh.IssueComment{Body: gh.Ptr(note)}); err != nil && c.logger != nil { // writeback:gated
 			c.logger.Warn("unpark sweep: could not post the inherited-decision note", "repo", displayRepo, "issue", number, "error", err)
 		}
-		event := IssueUnparkEvent{Repo: displayRepo, Number: number, Actor: from.Actor, Decision: from.Decision, CommentURL: from.CommentURL}
+		event := IssueUnparkEvent{Repo: displayRepo, Number: number, Actor: from.Actor, Decision: from.Decision, CommentURL: from.CommentURL, Command: from.Command}
 		result.Unparked = append(result.Unparked, event)
 		if audit != nil {
 			audit(event)
