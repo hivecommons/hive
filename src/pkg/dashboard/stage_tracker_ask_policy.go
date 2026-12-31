@@ -852,27 +852,3 @@ func stageTrackerWithholdPassed(row *StageTrackerSimple, ci askpolicy.CIState, a
 		row.Fact = simpleFactChecking
 	}
 }
-
-// stageTrackerCIKnownGreen reports positive knowledge that the checks on the
-// current head passed: the required set is green, or, with no required set
-// known, every check that reported passed and none is red or pending.
-// A head no CI runs on, read and found so, has nothing left to pass. Missing,
-// stale or another head's checks are not knowledge.
-func stageTrackerCIKnownGreen(ci *StageTrackerActivity) bool {
-	if ci == nil {
-		return false
-	}
-	if ci.noCI || stageTrackerCIGateState(ci) == gateCIGreen {
-		return true
-	}
-	return ci.State == "unknown" && ci.ChecksTotal > 0 && ci.ChecksPassed >= ci.ChecksTotal && ci.ChecksFailed == 0 && len(ci.ChecksPending) == 0
-}
-
-// onePassedNeedsGreenCI is decisions.one_rule.passed_needs_green_ci for this
-// server.
-func (s *Server) onePassedNeedsGreenCI() bool {
-	if s == nil || s.deps == nil || s.deps.Config == nil {
-		return false
-	}
-	return s.deps.Config.Decisions.OneRulePassedNeedsGreenCI()
-}

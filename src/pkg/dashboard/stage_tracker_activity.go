@@ -1507,25 +1507,3 @@ func stageTrackerApplyStartupFailures(out *StageTrackerActivity, a *github.PRCIA
 	}
 	return a.WorkflowStartupFailures
 }
-
-// stageTrackerStartupFailureWords writes the caption and detail of a CI
-// track failing because a workflow on the head failed to start.
-func stageTrackerStartupFailureWords(out *StageTrackerActivity, failures []github.PRWorkflowStartupFailure) {
-	names := make([]string, 0, len(failures))
-	for _, f := range failures {
-		name := strings.TrimSpace(f.Name)
-		if name == "" {
-			name = strings.TrimSpace(f.Path)
-		}
-		if name == "" {
-			name = "(unnamed workflow)"
-		}
-		if f.Path != "" && f.Path != name {
-			name += " (" + f.Path + ")"
-		}
-		names = append(names, name)
-	}
-	out.Caption = "CI failing · " + plural(len(failures), "workflow") + " failed to start (invalid workflow file)"
-	out.Detail = fmt.Sprintf("GitHub refused to start %s on the PR's current commit (startup_failure: the workflow file, or a workflow it calls, is not valid), so no check runs were created and required %s %s will never report on this head. Fix the workflow file and push; the run's page on GitHub shows the error.",
-		strings.Join(names, ", "), pluralVerb(len(out.ChecksFailing), "check", "checks"), strings.Join(out.ChecksFailing, ", "))
-}
