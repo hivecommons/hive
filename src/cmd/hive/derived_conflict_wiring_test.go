@@ -40,10 +40,13 @@ func derivedConflictLogger() *slog.Logger {
 }
 
 // conflictedOwnPR is a same-repo, hive-authored PR in the conflict bucket's
-// population (the App's own PR, GitHub reports it dirty).
+// population (the App's own PR, GitHub reports it dirty). The base ref is
+// never empty on a real PR, and the mechanical merge refuses one without it
+// (the resolver reads the merge script at the base ref), so a fixture that
+// omits it never reaches the resolver at all.
 func conflictedOwnPR() github.PullRequest {
 	return github.PullRequest{Number: 29001, Repo: "hive", Author: "hivecommons-hive[bot]", AppAuthored: true,
-		HeadRef: "feat/x", HeadSHA: "cafe1234", HeadRepo: "hivecommons/hive",
+		HeadRef: "feat/x", HeadSHA: "cafe1234", HeadRepo: "hivecommons/hive", BaseRef: "v6",
 		Mergeable: github.MergeableNo, MergeableState: "dirty", CIStatus: "pending"}
 }
 
