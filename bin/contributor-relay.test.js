@@ -2321,6 +2321,145 @@ test('#7790 a git failure during the sweep is logged and the exit sequence conti
   } finally { console.log = log; console.error = err; teardown(relay); fs.rmSync(ws, { recursive: true, force: true }); }
 });
 
+// ---------------------------------------------------------------------------
+// #29083 step 3: retiring the checkouts a relay scanner no longer needs. The
+// workspace can hold work that is not pushed yet, so the rule for what is
+// safe to delete is the point of these tests: only a checkout that provably
+// holds nothing that is not on a remote already goes, and only when
+// HIVE_RELAY_RETIRE_CHECKOUTS=1 opted in. git is stubbed, so what is pinned
+// is WHICH directories are removed and WHICH git reads gate the removal.
+// ---------------------------------------------------------------------------
+
+// A second, unrelated checkout next to the task's own, plus whatever extra
+// entries a case wants under the workspace.
+function workspaceWithSecondCheckout({ extra = null } = {}) {
+  const { ws, checkout } = fakeWorkspaceWithCheckout('foo/bar');
+  const other = path.join(ws, 'other', 'repo');
+  fs.mkdirSync(path.join(other, '.git'), { recursive: true });
+  if (extra) extra(ws);
+  return { ws, checkout, other };
+}
+
+// FULLY_PUSHED_GIT answers the retirement's git reads for a checkout that
+// holds nothing unpushed. The stub sees the relay's full argv, so the
+// subcommand sits at args[2] behind `git -C <dir>`; every other read (status,
+// stash list) falls through to the default.
+const FULLY_PUSHED_GIT = (dir) => (args) => {
+  if (args.includes('rev-list')) return '0';
+  if (args[2] === 'worktree') return `worktree ${dir}\n`;
+  return null;
+};
+
+test('#29083 a task exit retires a fully-pushed checkout that is not the task\'s', () => {
+  const { ws, checkout, other } = workspaceWithSecondCheckout();
+  const relay = loadRelay({
+    backend: 'claude',
+    env: { HIVE_WORKSPACE_DIR: ws, HIVE_RELAY_RETIRE_CHECKOUTS: '1' },
+    gitReplies: FULLY_PUSHED_GIT(other),
+  });
+  const log = console.log; console.log = () => {};
+  try {
+    relay.setCurrentTask({ task_id: 't-29083', task_gen: 1, kind: 'issue', repo: 'foo/bar', number: 7, title: 'retire' });
+    relay.stopAgentForTaskExit({ reason: 'test task exit' });
+    assert.ok(!fs.existsSync(other), 'the fully-pushed checkout of another repo must be retired');
+    assert.ok(fs.existsSync(checkout), 'the exiting task\'s own checkout must stay: the next task on that repo is told to reuse it');
+    assert.ok(relay.__execFileSyncCalls.some(c => c.bin === 'git' && c.args[2] === 'rev-list'),
+      'the retirement must prove nothing is unpushed before removing anything');
+  } finally { console.log = log; teardown(relay); fs.rmSync(ws, { recursive: true, force: true }); }
+});
+
+test('#29083 nothing is retired without HIVE_RELAY_RETIRE_CHECKOUTS, or without HIVE_WORKSPACE_DIR', () => {
+  for (const tc of [
+    { name: 'setting off', env: ws => ({ HIVE_WORKSPACE_DIR: ws }) },
+    { name: 'no workspace dir (local mode)', env: () => ({ HIVE_WORKSPACE_DIR: '', HIVE_RELAY_RETIRE_CHECKOUTS: '1' }) },
+  ]) {
+    const { ws, checkout, other } = workspaceWithSecondCheckout();
+    const relay = loadRelay({ backend: 'claude', env: tc.env(ws), gitReplies: FULLY_PUSHED_GIT(other) });
+    const log = console.log; console.log = () => {};
+    try {
+      const before = relay.__commands.length;
+      relay.stopAgentForTaskExit({ reason: 'test task exit', task: { task_id: 't', repo: 'foo/bar', number: 1 } });
+      assert.ok(fs.existsSync(other), `[${tc.name}] the checkout must stay`);
+      assert.ok(fs.existsSync(checkout), `[${tc.name}] the task's checkout must stay`);
+      const after = relay.__commands.slice(before);
+      assert.ok(!after.some(c => c.startsWith(`git -C ${other}`)), `[${tc.name}] no git may run in the other checkout; got ${JSON.stringify(after)}`);
+    } finally { console.log = log; teardown(relay); fs.rmSync(ws, { recursive: true, force: true }); }
+  }
+});
+
+test('#29083 a checkout that may hold unpushed work is kept', () => {
+  // Every way the rule's checks can refuse, each of which must keep the
+  // checkout: a dirty tree, a stash (where preserveTaskLeftovers puts
+  // uncommitted work), a commit no remote has, a git that fails, a linked
+  // worktree (its tree is invisible to the status read), a `.git` FILE (the
+  // checkout IS a worktree of a repository elsewhere), and initialized
+  // submodules (repositories of their own).
+  const cases = [
+    { name: 'dirty tree', gitStatus: DIRTY_TREE },
+    { name: 'a stash', git: () => (args) => {
+        if (args[2] === 'stash' && args[3] === 'list') return 'stash@{0}: hive leftover t-1 (foo/bar#7, revoke)\n';
+        return FULLY_PUSHED_GIT(null)(args);
+      } },
+    { name: 'an unpushed commit', git: () => (args) => {
+        if (args.includes('rev-list')) return '2';
+        return FULLY_PUSHED_GIT(null)(args);
+      } },
+    { name: 'git fails', gitStatus: new Error('fatal: Unable to create index.lock: File exists') },
+    { name: 'a linked worktree', git: () => (args) => {
+        if (args[2] === 'worktree') return 'worktree /ws/other/repo\nworktree /ws/other/repo-wt\n';
+        return FULLY_PUSHED_GIT(null)(args);
+      } },
+    { name: '.git is a file (a worktree)', onDisk: other => fs.writeFileSync(path.join(other, '.git'), 'gitdir: ../elsewhere\n') },
+    { name: 'initialized submodules', onDisk: other => fs.mkdirSync(path.join(other, '.git', 'modules', 'sub')) },
+  ];
+  for (const tc of cases) {
+    const { ws, other } = workspaceWithSecondCheckout();
+    if (tc.onDisk) {
+      fs.rmSync(path.join(other, '.git'), { recursive: true, force: true });
+      tc.onDisk(other);
+    }
+    const relay = loadRelay({
+      backend: 'claude',
+      env: { HIVE_WORKSPACE_DIR: ws, HIVE_RELAY_RETIRE_CHECKOUTS: '1' },
+      gitStatus: tc.gitStatus || '',
+      gitReplies: tc.git ? tc.git() : FULLY_PUSHED_GIT(other),
+    });
+    const log = console.log; const err = console.error; console.log = () => {}; console.error = () => {};
+    try {
+      relay.stopAgentForTaskExit({ reason: 'test task exit', task: { task_id: 't', repo: 'foo/bar', number: 1 } });
+      assert.ok(fs.existsSync(other), `[${tc.name}] the checkout must stay`);
+    } finally {
+      console.log = log; console.error = err; teardown(relay); fs.rmSync(ws, { recursive: true, force: true });
+    }
+  }
+});
+
+test('#29083 hidden entries and non-repository directories under the workspace are not touched', () => {
+  // Parked-task slots and fix worktrees live in hidden top-level entries and
+  // hold work by definition; a directory that is not owner/repo shaped is not
+  // the relay's to judge.
+  const { ws, other } = workspaceWithSecondCheckout({
+    extra: w => {
+      fs.mkdirSync(path.join(w, '.hive-slot-1', 'x', 'y', '.git'), { recursive: true });
+      fs.mkdirSync(path.join(w, 'not-a-repo', 'just-files'), { recursive: true });
+      fs.writeFileSync(path.join(w, 'not-a-repo', 'just-files', 'keep.txt'), 'mine');
+    },
+  });
+  const relay = loadRelay({
+    backend: 'claude',
+    env: { HIVE_WORKSPACE_DIR: ws, HIVE_RELAY_RETIRE_CHECKOUTS: '1' },
+    gitReplies: FULLY_PUSHED_GIT(other),
+  });
+  const log = console.log; console.log = () => {};
+  try {
+    relay.retirePushedCheckouts({ task_id: 't', repo: 'foo/bar', number: 1 }, 'direct call');
+    assert.ok(fs.existsSync(path.join(ws, '.hive-slot-1', 'x', 'y', '.git')), 'a hidden entry must never be entered');
+    assert.strictEqual(fs.readFileSync(path.join(ws, 'not-a-repo', 'just-files', 'keep.txt'), 'utf8'), 'mine',
+      'a directory that is not a checkout must not be removed');
+    assert.ok(!fs.existsSync(other), 'the fully-pushed checkout is still retired');
+  } finally { console.log = log; teardown(relay); fs.rmSync(ws, { recursive: true, force: true }); }
+});
+
 test('a pane that reaches real IDLE_COMPLETE between stall ticks is reported as a normal completion, PR and all', () => {
   // The exact live scenario: paneText starts frozen (mid stall), then -- before
   // the SECOND confirmation tick -- the CLI's real completion appears, agy back

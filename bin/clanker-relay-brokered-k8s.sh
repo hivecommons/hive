@@ -18,6 +18,9 @@
 #                the hub websocket, the registration token, the personal
 #                GitHub token (fork sync) and every task token, and spawns no
 #                CLI: each task is handed to a task pod through the broker.
+#                Its ConfigMap also sets HIVE_RELAY_RETIRE_CHECKOUTS=1, so the
+#                workspace's checkouts are retired once they hold nothing
+#                that is not pushed (hivecommons/hive#29083).
 #                Two containers of ONE pod share a network namespace on
 #                purpose here: there is no boundary between the relay and the
 #                broker to draw — both are the trusted side. The boundary the
@@ -206,6 +209,11 @@ data:
   HIVE_CONTRIBUTOR_TASK_API_PORT: "${TASK_API_PORT}"
   HIVE_CLANKER_BROKER_LOCAL_URL: "http://127.0.0.1:${BROKER_PORT}"
   HIVE_HEADLESS_STATUS_FILE: "${HEADLESS_STATUS_FILE}"
+  # The relay's workspace keeps one checkout per repository it ever worked,
+  # and the pod is long-lived, so without this the node's disk fills
+  # (hivecommons/hive#29083). The retirement only removes a checkout that
+  # holds nothing that is not pushed.
+  HIVE_RELAY_RETIRE_CHECKOUTS: "1"
 YAML
 if [[ -n "$MODEL_NAME" ]]; then
   printf '  AGENT_MODEL: "%s"\n' "$MODEL_NAME"

@@ -93,3 +93,21 @@ test('the component labels are distinct from the reviewer split\'s, so a shared 
   assert.ok(!/app\.kubernetes\.io\/component: task\n/.test(res.stdout),
     'the reviewer split\'s bare component: task must not appear');
 });
+
+test('the relay ConfigMap retires the workspace checkouts once they hold nothing unpushed', { skip: !haveBash && 'needs bash' }, () => {
+  // The relay pod is long-lived and its workspace keeps one checkout per
+  // repository it ever worked, so without the setting the node's disk fills
+  // (hivecommons/hive#29083 step 3). The retirement itself is the relay's,
+  // off by default for a human's workspace; the generated manifest opts in.
+  const res = generate();
+  assert.strictEqual(res.status, 0, `the generator failed: ${res.stderr}`);
+  const relayConfigAt = res.stdout.indexOf('name: clanker-relay-config');
+  assert.ok(relayConfigAt >= 0, 'no relay ConfigMap in the generated manifests');
+  const relayConfig = res.stdout.slice(relayConfigAt, res.stdout.indexOf('---', relayConfigAt));
+  assert.ok(/HIVE_RELAY_RETIRE_CHECKOUTS: "1"/.test(relayConfig),
+    'the relay ConfigMap must set HIVE_RELAY_RETIRE_CHECKOUTS=1');
+  const taskConfigAt = res.stdout.indexOf('name: clanker-relay-task-config');
+  assert.ok(taskConfigAt > relayConfigAt, 'no task ConfigMap after the relay ConfigMap');
+  assert.ok(!res.stdout.slice(taskConfigAt).includes('HIVE_RELAY_RETIRE_CHECKOUTS'),
+    'the task pod\'s workspace dies with the pod; it must not retire anything');
+});
