@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -116,6 +115,17 @@ type flowFiltered struct {
 	View        *flowFilteredView `json:"view,omitempty"`
 	// Stages are the stages Working opens into, with a choice or without.
 	Stages autobalance.FlowStagesView `json:"stages"`
+	// Usual is what the four figures are compared with.
+	Usual flowUsualView `json:"usual"`
+}
+
+type flowUsualView struct {
+	Produced autobalance.FlowUsualNow `json:"produced"`
+	Open     autobalance.FlowUsualNow `json:"open"`
+	Working  autobalance.FlowUsualNow `json:"working"`
+	Merged   autobalance.FlowUsualNow `json:"merged"`
+	// At is when it was worked out, once an hour.
+	At time.Time `json:"at"`
 }
 
 type flowFilteredView struct {
@@ -188,7 +198,7 @@ func flowFilterHandler(s *Server) http.HandlerFunc {
 		if chosen != (autobalance.FlowFilter{}) {
 			out.View = flowFilterView(s, chosen, items, now)
 		}
-		out.Stages = flowStageView(s, chosen, items, now)
+		out.Stages, out.Usual = flowStageView(s, chosen, items, now)
 		jsonResponse(w, out)
 	}
 }
@@ -252,19 +262,22 @@ func flowFilterRepo(s *Server, name string) (string, bool) {
 	return "", false
 }
 
+func flowMergedEvents(s *Server, from, now time.Time) []autobalance.FlowEvent {
+	var out []autobalance.FlowEvent
+	for _, e := range s.mergedLedger().Since(from, now) {
+		out = append(out, autobalance.FlowEvent{Key: flowRecordKey("pr", e.Repo, e.Number), Repo: e.Repo, At: e.MergedAt})
+	}
+	return out
+}
+
 func flowFilterView(s *Server, f autobalance.FlowFilter, items []autobalance.FlowItem, now time.Time) *flowFilteredView {
 	h := s.flowHistory()
 	from := now.Add(-hourlySeriesBuckets * time.Hour)
-	key := func(kind, repo string, number int) string {
-		return strings.ToLower(repo) + "/" + kind + "#" + strconv.Itoa(number)
-	}
-	var opened, merged []autobalance.FlowEvent
+	var opened []autobalance.FlowEvent
 	for _, e := range h.OpenedSince(from) {
-		opened = append(opened, autobalance.FlowEvent{Key: key("issue", e.Repo, e.Number), Repo: e.Repo, At: e.OpenedAt})
+		opened = append(opened, autobalance.FlowEvent{Key: flowRecordKey("issue", e.Repo, e.Number), Repo: e.Repo, At: e.OpenedAt})
 	}
-	for _, e := range s.mergedLedger().Since(from, now) {
-		merged = append(merged, autobalance.FlowEvent{Key: key("pr", e.Repo, e.Number), Repo: e.Repo, At: e.MergedAt})
-	}
+	merged := flowMergedEvents(s, from, now)
 	v := autobalance.ViewFlow(f, items, s.flow.record.Lines(now.Add(-flowFilterSpan)), opened, merged, flowStageNames, now)
 	out := &flowFilteredView{
 		Say: autobalance.SayFlowView(v, flowStageNames), Open: v.Open, Working: v.Working, Produced: v.Produced, Merged: v.Merged, Untold: v.Untold, Began: v.Began,
@@ -318,6 +331,7 @@ type flowUsualCache struct {
 type flowUsualTimes struct {
 	at, from time.Time
 	usual    []*autobalance.FlowTime
+	figures  autobalance.FlowUsuals
 }
 
 // flowUsualCall is one reading in flight; done is closed once t stands.
@@ -412,18 +426,27 @@ func flowWorkflowStops(w StageTrackerWorkflow) []autobalance.FlowStop {
 	return out
 }
 
-func flowStageView(s *Server, f autobalance.FlowFilter, items []autobalance.FlowItem, now time.Time) autobalance.FlowStagesView {
+func flowStageView(s *Server, f autobalance.FlowFilter, items []autobalance.FlowItem, now time.Time) (autobalance.FlowStagesView, flowUsualView) {
 	s.flowHistory() // opens the record
 	stops, set := flowStopsFor(s, f), s.deps.Config.Governor.FlowStages()
 	rules := autobalance.FlowStageRules{SlowMinItems: set.SlowMinItems, OldTimes: set.OldTimesUsual, OldMin: time.Duration(set.OldMinMinutes) * time.Minute, UsualMinDays: set.UsualMinDays}
 	key := fmt.Sprintf("%+v %+v %d", f, stops, rules.UsualMinDays)
 	long := s.flow.usual.get(key, now, func() flowUsualTimes {
-		usual, from := autobalance.UsualFlowTimes(f, stops, s.flow.record.Lines(now.Add(-autobalance.FlowRecordRetention)), rules, now)
-		return flowUsualTimes{usual: usual, from: from}
+		since := now.Add(-autobalance.FlowRecordRetention)
+		lines := s.flow.record.Lines(since)
+		usual, from := autobalance.UsualFlowTimes(f, stops, lines, rules, now)
+		return flowUsualTimes{usual: usual, from: from, figures: autobalance.UsualFlow(f, stops, lines, flowMergedEvents(s, since, now), rules.UsualMinDays, now)}
 	})
 	v := autobalance.ViewFlowStages(f, stops, items, s.flow.record.Standing(), s.flow.record.Lines(now.Add(-flowStageSpan)), long.usual, flowGivenTimes(s, f), rules, now)
 	v.UsualFrom = long.from
-	return v
+	for i := range v.Stages {
+		if u := long.figures.Stops[i].At(now); u.Value != nil {
+			u.Series = nil
+			v.Stages[i].UsualCount = &u
+		}
+	}
+	u := long.figures
+	return v, flowUsualView{Produced: u.Produced.At(now), Open: u.Open.At(now), Working: u.Working.At(now), Merged: u.Merged.At(now), At: long.at}
 }
 
 // flowStageSpan is how much of the record the last day's times need: a stay may

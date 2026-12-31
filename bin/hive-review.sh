@@ -42,6 +42,17 @@
 # judgement reads downstream as "never reviewed", so the PR comes back forever:
 #   hive-review <number> --repo <owner/repo> --record-verdict --verdict-file <v>
 #
+# Recommendation (hivecommons/hive#28818) — the adjudicator's answer on an item
+# that asks a person. Writes nothing to the forge; the hive checks it against
+# the facts it reads itself and stores the record:
+#   hive-review <number> --repo <owner/repo> --recommendation-file <r.json>
+# <r.json> is one object:
+#   {"type":"change|issue","recommendation":"approve|send-back|hold|close|needs-owner",
+#    "reason":"one or two plain sentences","note":"send-back only: what to send the author",
+#    "checked":["what you looked at"],"revision":"the commit or issue-text digest you read"}
+# Who recommended is taken from the owner of the drop-box request file this
+# script writes, never from the JSON.
+#
 # Review-bot threads (hivecommons/hive#7360) — the thread ids come from
 # /var/run/hive-metrics/review-threads.json, which the kick lists for you:
 #   hive-review <number> --repo <owner/repo> --comment --thread <PRRT_id> --body "<one line>"
@@ -68,7 +79,7 @@ set -euo pipefail
 # {"request": "<request JSON>", "mac": "<hex HMAC-SHA256(key, request JSON)>"}.
 REQ_DIR="${HIVE_REVIEW_REQUEST_DIR:-/var/run/hive-metrics/review-requests}"
 
-REPO=""; NUMBER=""; EVENT=""; BODY=""; BODY_FILE=""; THREAD=""; VERDICT_FILE=""; VERDICT=""; REVISE=0
+REPO=""; NUMBER=""; EVENT=""; BODY=""; BODY_FILE=""; THREAD=""; VERDICT_FILE=""; VERDICT=""; RECOMMENDATION_FILE=""; RECOMMENDATION=""; REVISE=0
 COMMENTS_FILE=""; COMMENTS=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -80,6 +91,8 @@ while [ $# -gt 0 ]; do
     --body-file=*) BODY_FILE="${1#*=}"; shift;;
     --verdict-file) VERDICT_FILE="$2"; shift 2;;
     --verdict-file=*) VERDICT_FILE="${1#*=}"; shift;;
+    --recommendation-file) RECOMMENDATION_FILE="$2"; shift 2;;
+    --recommendation-file=*) RECOMMENDATION_FILE="${1#*=}"; shift;;
     --comments-file) COMMENTS_FILE="$2"; shift 2;;
     --comments-file=*) COMMENTS_FILE="${1#*=}"; shift;;
     --approve|-a) EVENT="approve"; shift;;
@@ -125,6 +138,20 @@ if [ -n "$VERDICT_FILE" ]; then
   fi
 fi
 
+if [ -n "$RECOMMENDATION_FILE" ]; then
+  if [ "$RECOMMENDATION_FILE" = "-" ]; then
+    RECOMMENDATION="$(cat)"
+  elif [ -f "$RECOMMENDATION_FILE" ]; then
+    RECOMMENDATION="$(cat "$RECOMMENDATION_FILE")"
+  else
+    echo "hive-review: recommendation file not found: $RECOMMENDATION_FILE" >&2
+    exit 2
+  fi
+  if [ -z "$EVENT" ]; then
+    EVENT="recommendation"
+  fi
+fi
+
 if [ -n "$COMMENTS_FILE" ]; then
   if [ -f "$COMMENTS_FILE" ]; then
     COMMENTS="$(cat "$COMMENTS_FILE")"
@@ -135,7 +162,19 @@ if [ -n "$COMMENTS_FILE" ]; then
 fi
 
 if [ -z "$REPO" ] || [ -z "$NUMBER" ] || [ -z "$EVENT" ]; then
-  echo "hive-review: --repo, a PR number (or URL), and one of --approve/--request-changes/--comment/--resolve-thread/--record-verdict are required" >&2
+  echo "hive-review: --repo, a PR number (or URL), and one of --approve/--request-changes/--comment/--resolve-thread/--record-verdict/--recommendation-file are required" >&2
+  exit 2
+fi
+if [ "$EVENT" = "recommendation" ] && [ -z "$RECOMMENDATION" ]; then
+  echo "hive-review: --recommendation-file requires a JSON object" >&2
+  exit 2
+fi
+if [ -n "$RECOMMENDATION" ] && { [ -n "$VERDICT" ] || [ -n "$BODY" ] || [ -n "$COMMENTS" ] || [ -n "$THREAD" ]; }; then
+  echo "hive-review: --recommendation-file carries the whole request; no --body, --verdict-file, --comments-file or --thread with it" >&2
+  exit 2
+fi
+if [ -n "$RECOMMENDATION" ] && [ "$EVENT" != "recommendation" ]; then
+  echo "hive-review: --recommendation-file carries the whole request; drop the --approve/--request-changes/--comment/--record-verdict/--resolve-thread flag, which would post a review and drop the recommendation" >&2
   exit 2
 fi
 if [ "$EVENT" = "record_verdict" ] && [ -z "$VERDICT" ]; then
@@ -150,11 +189,11 @@ if [ -n "$THREAD" ] && [ "$EVENT" != "comment" ] && [ "$EVENT" != "resolve_threa
   echo "hive-review: --thread only applies to --comment (in-thread reply) or --resolve-thread" >&2
   exit 2
 fi
-if [ -n "$COMMENTS" ] && { [ -n "$THREAD" ] || [ "$EVENT" = "resolve_thread" ] || [ "$EVENT" = "record_verdict" ]; }; then
+if [ -n "$COMMENTS" ] && { [ -n "$THREAD" ] || [ "$EVENT" = "resolve_thread" ] || [ "$EVENT" = "record_verdict" ] || [ "$EVENT" = "recommendation" ]; }; then
   echo "hive-review: --comments-file only applies to a PR-level review (--comment/--approve/--request-changes)" >&2
   exit 2
 fi
-if [ "$EVENT" != "approve" ] && [ "$EVENT" != "resolve_thread" ] && [ "$EVENT" != "record_verdict" ] && [ -z "$BODY" ]; then
+if [ "$EVENT" != "approve" ] && [ "$EVENT" != "resolve_thread" ] && [ "$EVENT" != "record_verdict" ] && [ "$EVENT" != "recommendation" ] && [ -z "$BODY" ]; then
   echo "hive-review: --request-changes and --comment require --body" >&2
   exit 2
 fi
@@ -195,9 +234,9 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
-python3 - "$TEMP_FILE" "$REQ_FILE" "$REPO" "$NUMBER" "$EVENT" "$BODY" "$AGENT" "$THREAD" "$VERDICT" "$REVISE" "$COMMENTS" <<'PY'
+python3 - "$TEMP_FILE" "$REQ_FILE" "$REPO" "$NUMBER" "$EVENT" "$BODY" "$AGENT" "$THREAD" "$VERDICT" "$REVISE" "$COMMENTS" "$RECOMMENDATION" <<'PY'
 import json, os, sys
-temporary, path, repo, number, event, body, agent, thread, verdict, revise, comments = sys.argv[1:12]
+temporary, path, repo, number, event, body, agent, thread, verdict, revise, comments, recommendation = sys.argv[1:13]
 req = {"repo": repo, "number": int(number), "event": event, "agent": agent}
 if revise == "1":
     req["revise"] = True
@@ -205,6 +244,38 @@ if body:
     req["body"] = body
 if thread:
     req["thread_id"] = thread
+if recommendation.strip():
+    # Fail here, in the agent's own shell, rather than letting the relay
+    # discard it: a recommendation silently dropped server-side is exactly the
+    # failure mode the early shape checks exist to end. Same keys the relay's
+    # validator requires; who recommended is never in the JSON — the request
+    # file's owner is the identity.
+    try:
+        parsed = json.loads(recommendation)
+    except ValueError as exc:
+        sys.stderr.write("hive-review: --recommendation-file is not valid JSON: %s\n" % exc)
+        raise SystemExit(2)
+    if not isinstance(parsed, dict):
+        sys.stderr.write("hive-review: --recommendation-file must hold one JSON object\n")
+        raise SystemExit(2)
+    known = ("approve", "send-back", "hold", "close", "needs-owner")
+    example = ('{"type":"change","recommendation":"approve",'
+               '"reason":"one or two plain sentences.","revision":"<the commit or digest you read>"}')
+    for key in ("type", "recommendation", "reason", "revision"):
+        if not str(parsed.get(key, "")).strip():
+            sys.stderr.write("hive-review: the recommendation is missing %r\n"
+                             "hive-review: it must look like %s\n" % (key, example))
+            raise SystemExit(2)
+    if parsed["recommendation"] not in known:
+        sys.stderr.write("hive-review: recommendation must be one of %s\n" % ", ".join(known))
+        raise SystemExit(2)
+    if parsed["type"] not in ("change", "issue"):
+        sys.stderr.write("hive-review: type must be change or issue\n")
+        raise SystemExit(2)
+    if parsed["recommendation"] == "send-back" and not str(parsed.get("note", "")).strip():
+        sys.stderr.write("hive-review: a send-back needs note: what to send the author\n")
+        raise SystemExit(2)
+    req["recommendation"] = parsed
 if verdict.strip():
     # Fail here, in the agent's own shell, rather than letting the relay discard
     # it: a verdict silently dropped server-side is exactly the failure mode
@@ -300,6 +371,8 @@ if [ "$EVENT" = "record_verdict" ]; then
   # The relay has not read the request yet and may still reject it, so this
   # line must not claim the verdict is recorded (hivecommons/hive#20290).
   echo "hive-review: queued verdict for $REPO#$NUMBER for the relay (not recorded until the result file says accepted; no comment posted)"
+elif [ "$EVENT" = "recommendation" ]; then
+  echo "hive-review: queued recommendation for $REPO#$NUMBER for the relay (not recorded until the result file says ok; nothing is posted to the forge)"
 elif [ -n "$THREAD" ]; then
   echo "hive-review: requested $EVENT on thread $THREAD of $REPO#$NUMBER as the App bot"
 elif [ "$REVISE" = "1" ]; then

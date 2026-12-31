@@ -23,7 +23,8 @@
   .flow-numbers > div { display: grid; grid-template-columns: 5.5em 8em minmax(0, 1fr); align-items: center; }
   /* The queue's words wrap under the number and its line, and an empty one
      takes no room: only the Open number has them. */
-  .flow-net { grid-column: 2 / -1; grid-row: 2; min-height: var(--sp-0); white-space: normal; }
+  .flow-usual { grid-column: 2 / -1; grid-row: 2; }
+  .flow-net { grid-column: 2 / -1; grid-row: 3; min-height: var(--sp-0); white-space: normal; }
   .flow-net:empty { display: none; }
   .flow-net[data-flow]:empty { display: block; min-height: 1.5em; }
   .flow-line { grid-column: 3; grid-row: 1; }
@@ -36,6 +37,9 @@
 .flow-panel p { margin: var(--sp-2) var(--sp-0) var(--sp-0); }
 /* Kept empty beside the Open number's words, so the four lines stand level. */
 .flow-net { min-height: 1.5em; overflow: hidden; color: var(--text-muted); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+/* Its room is there before what is usual is known. */
+.flow-usual { min-height: 1.5em; overflow: hidden; color: var(--text-muted); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+.flow-usual-line { stroke: var(--text-muted); stroke-opacity: 0.45; stroke-width: 1; stroke-dasharray: 1 3; }
 .flow-line { color: var(--text-muted); }
 .flow-line svg.flow-gap { height: 28px; }
 .flow-gap-line { fill: none; stroke: var(--text-muted); stroke-width: var(--chart-stroke-w); vector-effect: non-scaling-stroke; }
@@ -115,11 +119,23 @@
 .flow-turn-about { color: var(--text-muted); }
 .flow-turn-flags { color: var(--status-attention); font-weight: var(--fw-semibold); }
 /* The track under the four figures: fixed height, so a refresh moves
-   nothing. Dots stand still; nothing here animates, so reduced motion needs no case. */
+   nothing. A dot moves only where the time ahead is known, and never under
+   reduced motion. */
 .flow-track { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-5); height: 12px; margin: var(--sp-0) var(--sp-0) var(--sp-3); }
 .flow-step { position: relative; display: flex; justify-content: space-evenly; align-items: center; border-bottom: var(--line-width) solid var(--line-strong); }
 .flow-step i { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); }
-@media (forced-colors: active) { .flow-step i { background: CanvasText; forced-color-adjust: none; } .flow-step { border-bottom-color: CanvasText; } }
+/* A stopped square is an old item. */
+.flow-stopped { position: absolute; right: 0; bottom: 3px; display: flex; gap: 2px; }
+.flow-step b { width: 6px; height: 6px; background: var(--status-attention); }
+@media (prefers-reduced-motion: no-preference) {
+  .flow-panel .flow-step.is-moving i { position: absolute; left: 0; width: 100%; height: 6px; border-radius: 0; background: none; animation: flow-go 6s linear infinite; }
+  .flow-step.is-moving i::before { content: ''; display: block; width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); }
+  .flow-step.is-moving { overflow: hidden; }
+  /* Fast at first and slow at the end, so they stand close there. */
+  .flow-panel .flow-step.is-moving.is-bunched i { animation-timing-function: cubic-bezier(0.1, 0.7, 0.3, 1); }
+}
+@keyframes flow-go { from { transform: translateX(0); } to { transform: translateX(100%); } }
+@media (forced-colors: active) { .flow-step i, .flow-step b, .flow-step.is-moving i::before { background: CanvasText; forced-color-adjust: none; } .flow-step { border-bottom-color: CanvasText; } }
 @media (max-width: 640px) { .flow-track { display: none; } }
 /* The slow stage is ringed and marked with a symbol, never by colour alone. */
 .flow-stop.is-slow { outline: var(--line-width) solid var(--line-strong); outline-offset: 2px; }

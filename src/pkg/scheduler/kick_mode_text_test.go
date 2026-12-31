@@ -259,7 +259,7 @@ func TestMergeOnGreenTextFollowsHoldGate(t *testing.T) {
 			t.Fatalf("L%d: hiveHoldsAgentPRs = %v, want %v", level, got, tc.held)
 		}
 		fix := strings.Replace(formatRedPRFixData([]byte(redPRFixture), "scanner"), redPRFixMergeAfterGreenDefault, s.mergeAfterGreenSentence("scanner"), 1)
-		lane := s.buildReviewerMessageHardcoded("adjudicator", level, "(work list)", false)
+		lane := s.buildReviewerMessageHardcoded("adjudicator", level, "(work list)", false, nil)
 		for name, text := range map[string]string{"fix-before-new": fix, "reviewer lane": lane} {
 			promises := strings.Contains(text, redPRFixMergeAfterGreenDefault) || strings.Contains(text, "merges it the moment its checks are green")
 			if tc.held && (promises || !strings.Contains(text, label)) {

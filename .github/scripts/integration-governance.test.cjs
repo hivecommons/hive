@@ -103,12 +103,12 @@ test('real pinned helpers enforce each original member and reject missing signof
   const git = (...args) => cp.execFileSync('git',
     ['-c', 'core.hooksPath=/dev/null', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...args],
     {cwd: workspace, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
-  const check = (kind, manifest, members, knownAuthor = true) => cp.execFileSync(process.execPath, ['-e',
+  const check = (kind, manifest, members, knownAuthor = true, helperPath = helper) => cp.execFileSync(process.execPath, ['-e',
     `const subject = ${JSON.stringify(manifest)};
      const github = {graphql: async (_, variables) => ({repository: {nameWithOwner: subject.repo,
        ...Object.fromEntries(Object.entries(variables).filter(([key]) => key.startsWith('oid')).map(([key, oid]) =>
          [key.replace('oid', 'c'), {oid, author: {user: ${knownAuthor ? "{login:'fixture'}" : "null"}}}]))}})};
-     require(${JSON.stringify(helper)}).verify(${JSON.stringify(kind)}, subject, ${JSON.stringify(members)}, github).catch(error => {console.error(error); process.exitCode = 1;})`],
+     require(${JSON.stringify(helperPath)}).verify(${JSON.stringify(kind)}, subject, ${JSON.stringify(members)}, github).catch(error => {console.error(error); process.exitCode = 1;})`],
   {cwd: workspace, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']});
   assert.equal(fs.existsSync(workspace), false, 'fixture must not overwrite another workspace');
   fs.mkdirSync(workspace);
@@ -169,5 +169,20 @@ test('real pinned helpers enforce each original member and reject missing signof
     const forgedSource = structuredClone(bad);
     forgedSource.preparedBy.sourceSHA = git('rev-parse', 'HEAD');
     assert.throws(() => check('dco', forgedSource, [pr]), /closure unavailable/);
+    // A tree that removed every script and emptied the pin with it must still be
+    // refused: ls-tree exits 0 with no output for a path missing at the rev, so
+    // without the absent-path guard both drift checks pass and even 'contents'
+    // goes green (#29097). The local helper copy reads the fixture's emptied pin.
+    const localHelper = path.join(workspace, '.github/scripts/integration-governance.cjs');
+    fs.mkdirSync(path.dirname(localHelper), {recursive: true});
+    fs.copyFileSync(helper, localHelper);
+    fs.writeFileSync(path.join(path.dirname(localHelper), 'trusted-scripts.pin'), '');
+    git('add', '.'); git('commit', '-s', '-m', 'Empty the trusted-scripts pin');
+    git('rm', '-rq', 'src/scripts'); git('commit', '-s', '-m', 'Remove every src/scripts file');
+    const emptied = structuredClone(manifest);
+    emptied.preparedBy.sourceSHA = git('rev-parse', 'HEAD');
+    emptied.workflowTree = git('rev-parse', 'HEAD:.github');
+    assert.throws(() => check('contents', emptied, [{...pr, title: '✨ feature'}], true, localHelper),
+      /src\/scripts is absent/);
   } finally { fs.rmSync(workspace, {recursive: true, force: true, maxRetries: 10, retryDelay: 100}); }
 });

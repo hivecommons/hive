@@ -107,7 +107,7 @@ func ViewFlow(f FlowFilter, items []FlowItem, lines []FlowLine, opened, merged [
 	tags := map[string]FlowTags{}
 	in, out := flowMoves(lines)
 	for _, line := range lines {
-		if line.Key != "" {
+		if line.Key != "" && line.Kind != FlowLineOpened {
 			tags[line.Key] = line.FlowTags
 		}
 		// A reading makes its hour known, for every filter.
