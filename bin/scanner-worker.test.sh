@@ -2065,6 +2065,125 @@ else
   bad "the no-list release is not reported: $(grep -i 'repositor' "$tmp/case24h/out.log" | head -3)"
 fi
 
+# ── 24i. the lane's repository coverage comes from the hive ────────────────
+# hivecommons/hive#28769, the drainer half of the merged producer change: the
+# lane worker's repository filter is resolved from the same
+# GET /api/contribute/role-repos the produce adapter reads, every cycle, so a
+# repository the hive manages is covered on the next poll with no worker-side
+# change, and one a pause holds back is skipped while the write-restricting
+# settings are only named. The worker-side HIVE_SCANNER_REPOS may only NARROW
+# the hive's answer (a brokered worker's list is the read boundary the broker
+# enforces), and the narrowing is named in the log — reported, not silently
+# honoured.
+cat >"$repos_answer" <<'JSON'
+{"role":"scanner","repos":["acme/hive","acme/crux"],
+ "restricted":[{"repo":"acme/paused","setting":"paused"}]}
+JSON
+state="$(instance case24i)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":3,"offerable_total":3,"items":[
+  {"repo":"strangers/one","number":30,"claim_key":"k30","source":"fix_review","stage":"070-fixing"},
+  {"repo":"acme/paused","number":31,"claim_key":"k31","source":"fix_review","stage":"070-fixing"},
+  {"repo":"acme/hive","number":32,"claim_key":"k32","source":"fix_review","stage":"070-fixing"}
+]}
+JSON
+env -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case24i/ledger" \
+  "$WORKER" run --once >"$tmp/case24i/out.log" 2>&1 || true
+if [[ "$(cat "$INVOCATIONS")" == "acme/hive#32" ]] \
+   && [[ "$(count_requests POST 'strangers/one')" == "0" ]] \
+   && [[ "$(count_requests POST 'acme/paused')" == "0" ]]; then
+  ok "the lane filter takes the hive's managed repositories and skips the paused one"
+else
+  bad "the lane filter did not follow the hive: took '$(cat "$INVOCATIONS")'"
+fi
+if grep -q 'lane repositories from the hive: acme/hive,acme/crux' "$tmp/case24i/out.log" \
+   && grep -q 'acme/paused (paused)' "$tmp/case24i/out.log"; then
+  ok "the lane resolution logs the hive's list and the paused repository"
+else
+  bad "the lane resolution log lines are missing: $(grep -i 'repositor\|restrict' "$tmp/case24i/out.log" | head -3)"
+fi
+
+# A worker-side list may only narrow, and the narrowing is reported: the row
+# of the dropped repository is left alone and the log names it.
+state="$(instance case24ib)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":2,"offerable_total":2,"items":[
+  {"repo":"acme/hive","number":33,"claim_key":"k33","source":"fix_review","stage":"070-fixing"},
+  {"repo":"acme/crux","number":34,"claim_key":"k34","source":"fix_review","stage":"070-fixing"}
+]}
+JSON
+env -u HIVE_SCANNER_REST_SOURCES HIVE_SCANNER_REPOS="acme/crux" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case24ib/ledger" \
+  "$WORKER" run --once >"$tmp/case24ib/out.log" 2>&1 || true
+if [[ "$(cat "$INVOCATIONS")" == "acme/crux#34" ]] \
+   && [[ "$(count_requests POST 'acme/hive.*33')" == "0" ]]; then
+  ok "a worker-side list narrows the hive's coverage to the repositories it names"
+else
+  bad "the narrowed worker took '$(cat "$INVOCATIONS")', want acme/crux#34"
+fi
+if grep -q 'HIVE_SCANNER_REPOS narrows' "$tmp/case24ib/out.log" \
+   && grep -q 'skipping managed repositories: acme/hive' "$tmp/case24ib/out.log"; then
+  ok "the narrowing is reported, not silently honoured"
+else
+  bad "the narrowing is not reported: $(grep -i 'narrows' "$tmp/case24ib/out.log" | head -2)"
+fi
+
+# An authoritative empty answer takes no repository's row: the hive may have
+# paused everything, so the fallback must not override it.
+printf '{"role":"scanner","repos":[]}\n' >"$repos_answer"
+state="$(instance case24ic)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":1,"offerable_total":1,"items":[
+  {"repo":"acme/hive","number":35,"claim_key":"k35","source":"fix_review","stage":"070-fixing"}
+]}
+JSON
+env -u HIVE_SCANNER_REST_SOURCES \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case24ic/ledger" \
+  "$WORKER" run --once >"$tmp/case24ic/out.log" 2>&1 || true
+if [[ ! -s "$INVOCATIONS" ]] && [[ "$(count_requests POST 'role-work/claim')" == "0" ]]; then
+  ok "an authoritative empty hive list takes no lane item"
+else
+  bad "the empty hive list still took '$(cat "$INVOCATIONS")'"
+fi
+if grep -q 'the hive serves no repository for scanner: no lane item outside the cadence turn is taken' "$tmp/case24ic/out.log"; then
+  ok "the authoritative empty answer is logged"
+else
+  bad "the authoritative empty answer is not reported: $(grep -i 'serves no repository' "$tmp/case24ic/out.log" | head -2)"
+fi
+
+# Back to the older hive (no role-repos route): the worker-side list is the
+# fallback and filters as it always did, and the log says so.
+rm -f "$repos_answer"
+state="$(instance case24id)"
+: >"$INVOCATIONS"
+reset_requests
+lane <<'JSON'
+{"role":"scanner","lane":"issues","total":2,"offerable_total":2,"items":[
+  {"repo":"acme/hive","number":36,"claim_key":"k36","source":"fix_review","stage":"070-fixing"},
+  {"repo":"strangers/two","number":37,"claim_key":"k37","source":"fix_review","stage":"070-fixing"}
+]}
+JSON
+env -u HIVE_SCANNER_REST_SOURCES HIVE_SCANNER_REPOS="acme/hive" \
+  HIVE_SCANNER_WORKER_STATE="$state" HIVE_SCANNER_LEDGER="$tmp/case24id/ledger" \
+  "$WORKER" run --once >"$tmp/case24id/out.log" 2>&1 || true
+if [[ "$(cat "$INVOCATIONS")" == "acme/hive#36" ]]; then
+  ok "an unreachable hive falls back to the worker-side lane list"
+else
+  bad "the lane fallback did not use the worker-side list: took '$(cat "$INVOCATIONS")'"
+fi
+if grep -q 'lane repository list unavailable from the hive (http 404); keeping the worker-side list: acme/hive' "$tmp/case24id/out.log"; then
+  ok "the lane fallback says so in the log"
+else
+  bad "the lane fallback is not reported: $(grep -i 'repositor' "$tmp/case24id/out.log" | head -2)"
+fi
+
 # ── 25. a fix-queue row's prompt carries its own push path ─────────────────
 # hivecommons/hive#27099 review: a fix_ci/fix_review row is a pull request
 # the fix queue returned for repair, and the turn must work on that pull
@@ -2628,6 +2747,12 @@ class H(BaseHTTPRequestHandler):
             self._send({"role": "reviewer", "lane": "review_queue", "total": 1,
                         "items": [{"repo": "acme/widget", "number": 7, "source": "review_queue",
                                    "head_sha": "abc1234abc1234", "title": "t", "claim_key": "k7"}]})
+        elif path == "/api/contribute/role-repos":
+            # The lane worker resolves its lane's repositories from the hive
+            # every cycle (hivecommons/hive#28769): the catch-all {} below
+            # would read as the hive's authoritative "no repository is
+            # served", and the lent review turn would never be taken.
+            self._send({"role": "reviewer", "repos": ["acme/widget"]})
         else:
             self._send({})
     def do_POST(self):
