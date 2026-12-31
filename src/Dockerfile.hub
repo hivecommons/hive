@@ -58,14 +58,18 @@ RUN GIT_HASH=$(git -C /repo rev-parse HEAD 2>/dev/null || echo "unknown") && \
 # picks up the fixes the new digest does not yet carry.
 FROM ${BASE_REGISTRY}/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
 ARG TARGETARCH
-# kubectl stays on the 1.36 minor (#28731): kubectl supports API servers one
-# minor either side, and the hosted clusters run Kubernetes 1.36 and 1.37
-# (src/deploy/substrate.md), so 1.38 would be out of skew for the 1.36 ones.
-# 1.36.8 (Go 1.26.11, x/net 0.62.0) clears 32 of the 40 govulncheck findings
-# in 1.36.3. Move to 1.38+ once every managed cluster is on 1.37 or later.
-ARG KUBECTL_VERSION=v1.36.8
-ARG KUBECTL_SHA256_AMD64=ce77dd448bc306a1dee7b5913fa805b2dd1d6039340b8032b17be1b1c0c79f4d
-ARG KUBECTL_SHA256_ARM64=3ad73beb978d0457a1f5368c79dd8bbc0b2205bce24ed74c7a14c305bb7b7beb
+# kubectl 1.37.4 (#28731): kubectl supports API servers one minor either
+# side, and the hosted clusters run Kubernetes 1.36 and 1.37
+# (src/deploy/substrate.md), so 1.37 covers every cluster (servers 1.36-1.38)
+# while 1.38 would be out of skew for the 1.36 ones. 1.37.4 carries otel
+# 1.44.0, which clears GO-2026-5158 that 1.36.8's otel 1.41.0 still shipped;
+# its toolchain (Go 1.26.11, x/net 0.62.0) is the same as 1.36.8's, so the
+# five toolchain findings stay suppressed in .github/trivy-ignore.yaml until
+# an in-skew release is built with Go 1.26.12+/x/net 0.64.0. Move to 1.38+
+# once every managed cluster is on 1.37 or later.
+ARG KUBECTL_VERSION=v1.37.4
+ARG KUBECTL_SHA256_AMD64=dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
+ARG KUBECTL_SHA256_ARM64=266da77a984d697e61062c7e37ddfee81b95804913ea7e564a9188a04784d871
 # CVE respins reach the v3.24 package repos before (and between) Alpine
 # re-pushing the 3.24 tag, so a freshly resolved digest alone still ships
 # stale OpenSSL/BusyBox/musl/zlib (#28733). Upgrade every installed package

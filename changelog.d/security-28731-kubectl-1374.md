@@ -1,0 +1,1 @@
+- Bumped the hub image's kubectl from 1.36.8 to 1.37.4, still within the managed clusters' one-minor skew: its bundled otel 1.44.0 clears GO-2026-5158 (unbounded W3C baggage header parsing) that 1.36.8's otel 1.41.0 carried, and it keeps the five reviewed toolchain suppressions in `.github/trivy-ignore.yaml` valid (#28731).
