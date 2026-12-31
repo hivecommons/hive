@@ -240,6 +240,10 @@ pinned:
   # v6 only: that is the one line still developing src/crux in-tree — v7
   # deleted it for the external module, and v5 reaches v7 through v6.
   crux-port-reminder.yml: [-v5, -v7]
+  # Go file-size ratchet (#29106). Its push trigger exists so that baseline
+  # drift on v6 (#29127) shows as a red run there. The filter names v6 only,
+  # so v5 and v7 are written down as exclusions.
+  go-file-size-ratchet.yml: [-v5, -v7]
   # Lint + hermetic functional test for the root install.sh/uninstall.sh
   # (#26090). The workflow and its test were added on v6 and reach v7 through
   # v7-sync; v5 never carried them, hence the exclusion.
