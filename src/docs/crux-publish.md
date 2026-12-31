@@ -26,6 +26,7 @@ without a consumer pulling hive.
 | `src/crux` | hive | Stale in-tree copy. New Crux work goes to `hivecommons/crux`, and hive v7 pins `github.com/hivecommons/crux` at the tip of its `main`, by commit (bumped by the v7 sync). |
 | `ci`, `dco`, `mutation`, `nightly`, `release`, `ai-credit-check`, `ci-rerun-request` | hivecommons/crux | Live there. The `sync-guard` workflow no longer exists, so Go pull requests are accepted in crux. |
 | `v6-drift` | hivecommons/crux | Reports how far hive's `src/crux` has diverged from crux; its daily report is the place to see the gap. |
+| `crux-drift-report` | hive | Live. The hive-side mirror of crux's `v6-drift`: `src/scripts/check-crux-drift.sh` measures the same delta daily (advisory, never a gate) and comments the bounded report on one standing hive-side tracking issue. |
 
 ## How the mirror worked (historical)
 

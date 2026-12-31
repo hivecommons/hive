@@ -427,7 +427,7 @@ func TestAdjudicationOutcomeDelivery(t *testing.T) {
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			number := 20 + i
-			s, delivered := adjudicationTestServer(t, adjRow(number))
+			s, delivered := adjudicationTestServer(t, adjRowAt(number, "abc123"))
 			s.deps.Config.Hub.ClankerAdjudicatorLiftsNeedsHuman = tc.lifts
 			asked := adjSetApplier(t, tc.applier)
 			if rec := adjPost(t, s, "claim", "alice", number, nil); rec.Code != http.StatusOK {
@@ -478,6 +478,12 @@ func TestAdjudicationOutcomeDelivery(t *testing.T) {
 			}
 			if tc.wantKept != "" && (adj["awaiting"] != "maintainer_confirmation" || adj["setting"] != adjudicationConfirmSetting) {
 				t.Fatalf("a kept hold must say what it waits for and name the setting: %v", adj)
+			}
+			// The ledger keeps the hand-off's step as the comment has it.
+			if step := got.verdict.NextStep; (step != "") != (tc.body["outcome"] == adjudicationOutcomeHandOff) || !strings.Contains(got.verdict.Comment, step) {
+				t.Fatalf("next step %q for outcome %v", step, tc.body["outcome"])
+			} else if stored, _ := s.clankerLaneClaims().ruling(s.canonicalLaneRepo(adjTestRepo), number); stored.NextStep != step {
+				t.Fatalf("stored next step %q, want %q", stored.NextStep, step)
 			}
 			if _, live := s.clankerLaneClaims().liveClaim("adjudicator", adjTestRepo, number); live {
 				t.Fatal("the claim was not freed after the verdict was delivered")
