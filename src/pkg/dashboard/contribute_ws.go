@@ -2288,7 +2288,16 @@ type ContributeWSHub struct {
 	// cleanup, hivecommons/hive#28096) would otherwise race the save's rename
 	// and fail its own cleanup.
 	activitySaves sync.WaitGroup
-	completedMu   sync.Mutex
+	// activitySaveSpawnMu + activitySavesDrained close the window #28096's
+	// Wait could not: a feed entry appended while the read loops unwind AFTER
+	// Close already returned (a relay's "left" row, written by the disconnect
+	// release) used to Add(1) and spawn a save nobody waits for, which raced
+	// the same teardown the Wait exists to protect. Under the spawn mutex an
+	// Add either happens before Close's Wait (so the Wait covers it) or is
+	// refused, and the late entry saves on its caller's goroutine instead.
+	activitySaveSpawnMu  sync.Mutex
+	activitySavesDrained bool
+	completedMu          sync.Mutex
 	// standbyReconcileMu serializes reconcileOpenStandbyOutcomes (#9184): two
 	// reconciles that both snapshot a still-open PR before either appends would
 	// each record its closure, and one closed PR would count twice toward the
@@ -2599,6 +2608,25 @@ var activityPersistenceEnabled = true
 
 var taskLedgerPersistenceEnabled = true
 
+// claimActivitySaveSlot registers one detached activity save with
+// activitySaves and reports whether the caller should run it on a new
+// goroutine. Once Close has drained the saves it reports false, so a feed
+// entry appended after that point (the disconnect release writes a relay's
+// "left" row while the read loops unwind, which can be after Close already
+// waited) saves on the caller's goroutine instead of spawning a save nobody
+// waits for. The mutex makes the Add and the drain flag mutually ordered:
+// every Add either precedes Close's Wait (which then covers it) or is
+// refused. Called with no hub locks held, so it stays a leaf lock.
+func (h *ContributeWSHub) claimActivitySaveSlot() bool {
+	h.activitySaveSpawnMu.Lock()
+	defer h.activitySaveSpawnMu.Unlock()
+	if h.activitySavesDrained {
+		return false
+	}
+	h.activitySaves.Add(1)
+	return true
+}
+
 func (h *ContributeWSHub) loadActivity() {
 	if h != nil && !h.persistActivity {
 		return
@@ -2818,11 +2846,10 @@ func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict, f
 		h.activity = h.activity[len(h.activity)-maxActivityEntries:]
 	}
 	h.activityMu.Unlock()
-	if h.asyncActivitySave {
+	if h.asyncActivitySave && h.claimActivitySaveSlot() {
 		// Tracked (activitySaves) so Close can wait the save out before the
 		// hub's data directory goes away; the synchronous leg below needs no
 		// tracking.
-		h.activitySaves.Add(1)
 		go func() {
 			defer h.activitySaves.Done()
 			h.saveActivity()
@@ -8199,7 +8226,13 @@ func (h *ContributeWSHub) Close() {
 	h.fixPushChecks.Wait()
 	// Same for a detached activity-feed save: it recreates the contributors
 	// directory on its way to the rename, so a caller removing that directory
-	// right after Close must not race it (hivecommons/hive#28096).
+	// right after Close must not race it (hivecommons/hive#28096). The drain
+	// flag is set BEFORE the Wait so a feed entry appended after it cannot
+	// spawn a further unwaited save: the late entry saves on its caller's
+	// goroutine instead (see claimActivitySaveSlot).
+	h.activitySaveSpawnMu.Lock()
+	h.activitySavesDrained = true
+	h.activitySaveSpawnMu.Unlock()
 	h.activitySaves.Wait()
 	h.flushRelayRejected()
 	if h.server != nil {
