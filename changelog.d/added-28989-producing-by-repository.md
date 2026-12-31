@@ -1,0 +1,1 @@
+- Flow panel: press *Producing* to see where producers work now, one line per repository with its share, the reason, and where each figure is from. It shows the repository weights and changes nothing ([#28989](https://github.com/hivecommons/hive/issues/28989)).

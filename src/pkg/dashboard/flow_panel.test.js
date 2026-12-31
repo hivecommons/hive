@@ -32,10 +32,11 @@ test('the top level is four numbers, one sentence and one switch, with no target
   assert.equal(count(/data-flow="say"/g), 1, 'one sentence');
   assert.equal(count(/<p[ >]/g), 1, 'and no other text line');
   assert.equal(count(/class="flow-big"/g), 4, 'four numbers');
-  assert.deepEqual([...top.matchAll(/class="flow-name">([^<]*)</g)].map(m => m[1]), ['Producing', 'Open', 'Working', 'Merging'], 'in the order work goes');
+  assert.deepEqual([...top.matchAll(/class="flow-name">(?:<button[^>]*>)?([^<]*)</g)].map(m => m[1]), ['Producing', 'Open', 'Working', 'Merging'], 'in the order work goes');
   assert.equal(count(/<fieldset/g), 1, 'one switch');
   const [state, turn] = top.split('<section');
-  assert.ok((state.match(/<button/g) || []).length <= 1, 'at most one action beside the sentence');
+  assert.equal((state.match(/<button/g) || []).length, 2, 'beside the sentence: Show all, and Producing opens its list');
+  assert.match(state, /data-flow-producing hidden>/, 'which is closed');
   assert.equal((turn.match(/<button/g) || []).length, 2, 'Your turn: select all, approve');
   assert.deepEqual([...top.matchAll(/<select data-flow-filter="([^"]*)"/g)].map(m => m[1]), ['repo', 'workflow', 'for', 'author'], 'the four choices of what to show');
   assert.equal(count(/<select/g), 4, 'and no other');
@@ -321,4 +322,37 @@ test('what is not known for a filter is said, and never filled with the whole hi
     assert.deepEqual([none.produced, none.open, none.working, none.merged, none.queue, none.details], ['\u2013 per hour', '\u2013 items', '\u2013 in work', '\u2013 per hour', null, []]);
     assert.match(none.say, say);
   }
+});
+
+// Where producers work now (hivecommons/hive#28989).
+const weights = over => Object.assign({ state: 'on', message: 'Producers favour the repositories with room.', opened_window_minutes: 60, issues_opened: 20, repos: [
+  { repo: 'acme/docs', share: 0.45, reason: 'Has room: 3 items in flight.', issues_opened_share: 0.1, inputs: [{ value: 3, unit: 'items', measure: 'open issues and changes the hive may work on', record: 'the hive\u2019s board', as_of: '2026-12-30T21:05:00Z' }] },
+  { repo: 'acme/console', share: 0.003, held_back: true, reason: 'Held back: 170 items in flight.', issues_opened_share: 0.05, inputs: [{ value: 34, unit: 'minutes', measure: 'median time a merged change spent in checks', window_minutes: 1440, samples: 57, record: 'Buzzsaw' }] },
+  ...['a', 'b', 'c', 'd'].map(n => ({ repo: 'acme/' + n, share: 0, reason: 'Paused in its own settings.', inputs: [] })) ] }, over);
+
+test('the list under Producing says the hive\u2019s order, share, reason and source', () => {
+  const v = panel.producing(weights(), '', false);
+  assert.deepEqual(v.rows.map(r => [r.repo, r.share]), [['acme/docs', '45%'], ['acme/console', 'under 1%'], ['acme/a', '0%'], ['acme/b', '0%'], ['acme/c', '0%']]);
+  assert.equal(v.more, 1);
+  assert.equal(panel.producing(weights(), '', true).rows.length, 6);
+  assert.equal(v.rows[0].reason, 'Has room: 3 items in flight. In the last hour, 10% of new issues were here.');
+  assert.equal(v.rows[1].reason, 'Held back: 170 items in flight.', 'a small difference is not said');
+  assert.match(v.rows[1].source, /34 minutes: median time a merged change spent in checks in the last 24 hours, 57 samples, from Buzzsaw\./);
+  for (const r of v.rows) assert.match(r.source, /^How we know: ./, 'no reason without a source text');
+  assert.match(v.rows[2].source, /source not given/, 'and none is made up');
+});
+
+test('one repository keeps its share of the whole hive', () => {
+  const v = panel.producing(weights(), 'ACME/docs', false);
+  assert.deepEqual([v.rows.length, v.rows[0].share, v.more], [1, '45%', 0]);
+  assert.match(v.note, /share is of the whole hive/);
+  assert.match(panel.producing(weights(), 'acme/gone', false).note, /no share for gone/);
+});
+
+test('without weights there is no list that looks worked out', () => {
+  for (const state of ['off', 'learning']) {
+    const v = panel.producing(weights({ state, message: 'Producers visit every repository in turn.' }), '', false);
+    assert.deepEqual([v.rows, v.note], [[], 'Producers visit every repository in turn.']);
+  }
+  assert.match(panel.producing(null).note, /^Reading/);
 });

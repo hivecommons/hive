@@ -34,6 +34,16 @@
 .flow-line { height: 28px; overflow: hidden; }
 .flow-line svg { display: block; width: var(--full-size); }
 .flow-panel p { margin: var(--sp-2) var(--sp-0) var(--sp-0); }
+/* Producing opens the list of repositories. */
+.flow-opens { padding: var(--sp-0); border: none; background: none; color: inherit; font: inherit; text-align: left; text-decoration: underline; white-space: nowrap; cursor: pointer; }
+.flow-opens::after { content: '\25B8'; }
+.flow-opens[aria-expanded="true"]::after { content: '\25BE'; }
+.flow-opens:disabled { text-decoration: none; cursor: default; }
+.flow-opens:disabled::after { content: none; }
+.flow-producing { margin: var(--sp-4) var(--sp-0); }
+.flow-producing-list { margin: var(--sp-2) var(--sp-0); padding-left: var(--sp-6); }
+.flow-producing-list li { padding: var(--sp-2) var(--sp-0); overflow-wrap: anywhere; }
+.flow-producing-list summary, .flow-producing-source, .flow-producing-note { color: var(--text-muted); }
 /* Kept empty beside the Open number's words, so the four lines stand level. */
 .flow-net { min-height: 1.5em; overflow: hidden; color: var(--text-muted); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .flow-line { color: var(--text-muted); }

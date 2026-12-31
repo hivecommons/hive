@@ -1457,6 +1457,22 @@ New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28745](https:
 - **Words** — 2 sentences; notes and refusals ≤ 12
 - **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`
 
+### `static/flow-panel.js` (`producing`, `figureWords`, `drawProducing`), the list under *Producing*
+
+- *Where producers work now*
+- *hivecommons/docs 41% · Has room: 3 items in flight. In the last hour, 10% of new issues were here.* (the reason is the endpoint's)
+- *How we know*
+- *12 per hour: changes merged in the last 24 hours, 288 samples, from the hive's merge record, read Dec 30, 21:05.*
+- *source not given.*
+- *and 4 more*
+- *The share is of the whole hive.* (with one repository chosen)
+- *The hive has no share for docs.*
+- *Reading where producers work…*
+- *Where producers work could not be read. The next refresh tries again.*
+
+- **Words** — the reason and 1 sentence
+- **Held by** — `flow_panel.test.js`
+
 ### `static/flow-panel.js` (`drawFilters`, `filterWords`, `filtered`) and `SayFlowView` (Go, `pkg/autobalance`), the card narrowed
 
 The four choices are Repo, Workflow, For and Author, each with a value for all of it:

@@ -67,6 +67,21 @@ The facts that refuse an approval are the record's own, the same ones everywhere
 They turn "approve" into "needs the owner".
 Each approval is in the audit log with who, the item, its head, the name of the press that covered it, and the adjudicator's reason.
 
+## Where producers work now
+
+Press **Producing** to open the list, and again to close it.
+It has one line for each repository, the highest share first, and shows the first five until you ask for the rest:
+
+> **hivecommons/docs 41%** · Has room: 3 items in flight.
+
+The share is how often the hive sends its producers there. A repository that is full gets less, until it catches up.
+When the new issues of the last hour went elsewhere by 10 points or more, the line says so.
+**How we know** has the figures behind the reason: what each measures, over which time, from how many samples and which record.
+
+The list only shows what the [repository weights](https://github.com/hivecommons/hive/issues/28991) say. It has no control of its own.
+While the weights are off or not learned yet, it says that and shows no shares.
+With one repository chosen, its share is still its share of the whole hive.
+
 ## Show only a part
 
 One row of choices narrows the whole card: the four numbers, their lines, the sentence, and the chart in Details.

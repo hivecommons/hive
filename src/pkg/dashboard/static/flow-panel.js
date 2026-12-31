@@ -34,6 +34,11 @@
   var FILTERS = ['repo', 'workflow', 'for', 'author'];
   var FILTER_WORDS = { 'end-user': 'end users', internal: 'internal work', hive: 'written by the hive', contributor: 'written by contributors' };
 
+  // Where producers work now (hivecommons/hive#28989). pkg/repoweight owns the
+  // shares, the order and the reasons; the list only says them.
+  var WEIGHTS_API = '/api/producers/repo-weights', WEIGHTS_EVERY_MS = 60000, WEIGHTS_FIRST = 5;
+  var WEIGHTS_DIFFER = 0.1; // a share this far from what was opened is said
+
   function known(v) { return typeof v === 'number' && isFinite(v); }
   function num(v) { return known(v) ? String(v) : UNKNOWN; }
   // An hour that is not known has no point in a line, and is not 0.
@@ -174,6 +179,39 @@
     v.short = !!a;
     v.lines = { produced: list(s.produced), working: list(s.working), open: list(s.open), merged: list(s.merged) };
     return v;
+  }
+
+  function percent(share) { return share > 0 && share < 0.01 ? 'under 1%' : Math.round(share * 100) + '%'; }
+  function windowWords(minutes) {
+    return minutes % 1440 === 0 && minutes > 1440 ? minutes / 1440 + ' days' : minutes % 60 === 0 ? (minutes === 60 ? 'hour' : minutes / 60 + ' hours') : minutes + ' minutes';
+  }
+
+  // Pure: one figure behind a reason: what it measures, over which time, from
+  // how many samples and which record.
+  function figureWords(f) {
+    var value = known(f.value) ? r1(f.value) + (f.unit ? ' ' + f.unit : '') : f.at ? when(f.at) : UNKNOWN;
+    return value + ': ' + f.measure + (f.window_minutes ? ' in the last ' + windowWords(f.window_minutes) : '') + (known(f.samples) ? ', ' + f.samples + ' samples' : '')
+      + (f.record ? ', from ' + f.record : ', source not given') + (f.as_of ? ', read ' + when(f.as_of) : '') + '.';
+  }
+
+  // Pure: the opened list for one answer. `repo` is the card's Repo choice.
+  function producing(answer, repo, all) {
+    if (!answer) return { note: 'Reading where producers work…', rows: [], more: 0 };
+    if (answer.state !== 'on') return { note: answer.message || 'Producers visit every repository in turn.', rows: [], more: 0 };
+    var hour = windowWords(answer.opened_window_minutes || 60), rows = (answer.repos || []).filter(function (r) { return !repo || r.repo.toLowerCase() === repo.toLowerCase(); });
+    var shown = all ? rows : rows.slice(0, WEIGHTS_FIRST);
+    return {
+      note: rows.length ? answer.message + (repo ? ' The share is of the whole hive.' : '') : 'The hive has no share for ' + repo.split('/').pop() + '.',
+      more: rows.length - shown.length,
+      rows: shown.map(function (r) {
+        var aims = known(r.share), opened = known(r.issues_opened_share), inputs = (r.inputs || []).map(figureWords);
+        return {
+          repo: r.repo, share: aims ? percent(r.share) : UNKNOWN,
+          reason: (r.reason || '') + (aims && opened && Math.abs(r.share - r.issues_opened_share) >= WEIGHTS_DIFFER ? ' In the last ' + hour + ', ' + percent(r.issues_opened_share) + ' of new issues were here.' : ''),
+          source: 'How we know: ' + (inputs.length ? inputs.join(' ') : 'source not given.'),
+        };
+      }),
+    };
   }
 
   // Pure: the form's texts as targets, or what is wrong with them.
@@ -376,12 +414,12 @@
       + filterBox('for', 'For', 'End users: opened by a person Customers tags end-user, or a change that closes such an issue') + filterBox('author', 'Author', 'Hive: opened by the hive\u2019s own agents, also under a person\u2019s account')
       + '<div class="flow-shown"><span role="status" data-flow-showing></span> <button type="button" class="hv-btn btn-secondary btn-sm" data-flow-all hidden>Show all</button></div>'
       + '</div><div class="flow-numbers">'
-      + number('Producing', 'produced', 'Issues opened in the last hour')
+      + number('<button type="button" class="flow-opens" aria-expanded="false" aria-controls="flow-producing" data-flow-opens>Producing</button>', 'produced', 'Issues opened in the last hour')
       // In the order work goes through the hive.
       + number('Open', 'open', 'Every open issue and change, also those on hold, blocked or waiting for a person')
       + number('Working', 'working', 'What the hive can move now: ready for a worker, claimed, in progress, in checks, in review or about to merge. The Throughput menu shows the same number')
       + number('Merging', 'merged', 'Changes merged in the last hour')
-      + '</div><p class="flow-say" role="status" data-flow="say"></p>'
+      + '</div><div class="flow-producing" id="flow-producing" role="region" aria-label="Where producers work now" data-flow-producing hidden></div><p class="flow-say" role="status" data-flow="say"></p>'
       + '<section class="flow-turn" aria-label="Your turn"><div class="flow-head"><h4 class="flow-title" data-turn-title>Your turn</h4><span>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-turn-all title="Ticks what the adjudicator recommends and nothing flags" disabled>Select all recommended</button> '
       + '<button type="button" class="hv-btn btn-primary btn-sm" data-turn-approve disabled>Approve</button></span></div>'
@@ -619,6 +657,10 @@
         choose(card, next);
       });
     });
+    card.querySelector('[data-flow-opens]').addEventListener('click', function () {
+      card._flow.producing = !card._flow.producing;
+      drawProducing(card);
+    });
     card.querySelector('[data-flow-all]').addEventListener('click', function () {
       choose(card, {});
       card.querySelector('[data-flow-filter="repo"]').focus({ preventScroll: true });
@@ -730,6 +772,55 @@
     });
   }
 
+  function drawProducing(card) {
+    var st = card._flow, box = card.querySelector('[data-flow-producing]'), can = st.section.repos.length > 1, opens = card.querySelector('[data-flow-opens]');
+    opens.disabled = !can;
+    opens.title = can ? 'Show where producers work now, and why' : '';
+    opens.setAttribute('aria-expanded', String(!!st.producing && can));
+    box.hidden = !st.producing || !can;
+    if (box.hidden) return;
+    if (!st.weighing && Date.now() - (st.weighedAt || 0) > WEIGHTS_EVERY_MS) askWeights(card);
+    var v = st.weightsFailed && !st.weights ? { note: 'Where producers work could not be read. The next refresh tries again.', rows: [], more: 0 } : producing(st.weights, st.filter.repo, st.producingAll), key = JSON.stringify(v);
+    if (st.producingKey === key) return;
+    st.producingKey = key;
+    var refocus = box.contains(document.activeElement);
+    box.textContent = '';
+    var add = function (tag, cls, text, to) { var el = document.createElement(tag); el.className = cls; el.textContent = text; to.appendChild(el); return el; };
+    add('h4', 'flow-title', 'Where producers work now', box);
+    add('p', 'flow-producing-note', v.note, box);
+    var list = add('ol', 'flow-producing-list', '', box);
+    v.rows.forEach(function (r) {
+      var li = add('li', '', '', list), line = add('div', '', '', li);
+      li.title = r.source;
+      add('strong', '', r.repo + ' ' + r.share, line);
+      line.appendChild(document.createTextNode(' \u00B7 ' + r.reason));
+      var why = add('details', '', '', li);
+      add('summary', '', 'How we know', why);
+      add('div', 'flow-producing-source', r.source.replace('How we know: ', ''), why);
+      why.open = !!(st.whyOpen || {})[r.repo];
+      why.addEventListener('toggle', function () { (st.whyOpen = st.whyOpen || {})[r.repo] = why.open; });
+    });
+    if (v.more) {
+      var more = add('button', 'hv-btn btn-secondary btn-sm', 'and ' + v.more + ' more', box);
+      more.type = 'button';
+      more.addEventListener('click', function () { st.producingAll = true; drawProducing(card); });
+    }
+    if (refocus) opens.focus({ preventScroll: true });
+  }
+
+  function askWeights(card) {
+    var st = card._flow;
+    st.weighing = true;
+    st.weighedAt = Date.now();
+    root.fetch(WEIGHTS_API, { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('' + r.status);
+      return r.json();
+    }).then(function (answer) { st.weights = answer; st.weightsFailed = false; }).catch(function () { st.weights = null; st.weightsFailed = true; }).then(function () {
+      st.weighing = false;
+      drawProducing(card);
+    });
+  }
+
   // The section's Repo choice and the card's are one.
   function pickRepo(card) {
     var st = card._flow, repo = st.filter.repo || '';
@@ -768,6 +859,7 @@
     if (d && !st.started && !st.asking && Date.now() - st.askedAt > FILTER_EVERY_MS) askFiltered(card, false);
     else if (refreshed && st.started && isFiltered(st.filter) && !st.asking && Date.now() - st.askedAt > FILTER_EVERY_MS) askFiltered(card, false);
     drawFilters(card);
+    drawProducing(card);
     var v = isFiltered(st.filter) ? filtered(d, st.answer, st.filter, st.failed) : view(d);
     ['produced', 'working', 'open', 'net', 'merged', 'say'].forEach(function (n) { setText(card.querySelector('[data-flow="' + n + '"]'), v[n]); });
     var merged = card.querySelector('[data-flow="merged"]');
@@ -845,7 +937,7 @@
     note(card);
   }
 
-  var api = { filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, notMoving: notMoving, targetsOf: targetsOf, update: update, markup: markup };
+  var api = { producing: producing, figureWords: figureWords, filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, notMoving: notMoving, targetsOf: targetsOf, update: update, markup: markup };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.HiveFlowPanel = api;
 })(typeof window !== 'undefined' ? window : this);
