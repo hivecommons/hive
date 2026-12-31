@@ -18,7 +18,9 @@ func TestConditionalClosingProseIsNotAClaim(t *testing.T) {
 		"Option A: close #28125",
 		"- **Option A:** close #28125 as not planned.",
 		"Recording it only would close #28125.",
-		"That could also resolve hivecommons/hive#28125.",
+		"Dropping the guard instead could also resolve hivecommons/hive#28125.",
+		"If we only record it, this would close #28125.",
+		"That would close #28125 if we took the other route.",
 	} {
 		for _, ref := range ParseClaimedIssues(body, repo) {
 			if ref.Issue == 28125 {
@@ -49,6 +51,9 @@ func TestUnconditionalClosingProseStaysAClaim(t *testing.T) {
 	for _, body := range []string{
 		"Closes #12",
 		"This should fix #12",
+		"Merging this would close #12.",
+		"This could fix #12",
+		"If the cache is cold the request fails. This might resolve #12",
 		"Implements option B: fixes #12",
 		"Users can now choose option A in the menu. Fixes #12",
 		"Adds a dropdown to select a model and fix #12",

@@ -4333,7 +4333,7 @@ message is reworded or the body no longer says the issue stays open
 ([#26452](https://github.com/hivecommons/hive/issues/26452)).
 
 A PR body that names a close only conditionally ("to choose option A, close
-#N", "Option A: close #N", "would close #N") is refused the same way, with
+#N", "Option A: close #N", "if …, this would close #N") is refused the same way, with
 `closing-contradiction:#N`: GitHub closes on those words even though the PR
 does not mean to, and hive itself does not read them as a claim
 ([#29126](https://github.com/hivecommons/hive/issues/29126)).

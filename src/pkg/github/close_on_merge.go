@@ -677,8 +677,7 @@ func prLeavesIssueOpen(text, prRepo, issueRepo string, issue int) bool {
 			return true
 		}
 	}
-	return strings.EqualFold(prRepo, issueRepo) &&
-		(closesOnlyConditionally(text, issueRepo, issue) || issueStaysOpenPhrase(stripClosingFalsePositiveText(text), issue))
+	return strings.EqualFold(prRepo, issueRepo) && (closesOnlyConditionally(text, issueRepo, issue) || issueStaysOpenPhrase(stripClosingFalsePositiveText(text), issue))
 }
 
 // closeOnMergeIssueMarkedOpen reports whether the issue carries a label that
