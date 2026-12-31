@@ -1,1 +1,0 @@
-- The Flow panel says when the hive has used up its requests to the forge ("The hive has used up its requests to the forge. It goes on at 15:42Z.") and holds its advice until they reset, suggesting no cadence change until then; Details shows what is left, and when they go on again when the forge says. On a forge that reports no budget, nothing shows (#28747).

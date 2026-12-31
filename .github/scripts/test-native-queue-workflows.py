@@ -414,7 +414,7 @@ class NativeQueueWorkflows(unittest.TestCase):
                 steps = job.get("steps") or []
                 if not any("python3 -m pip install" in (step.get("run") or "") for step in steps):
                     continue
-                self_hosted = "HIVE_RUNNER_LABELS" in str(job.get("runs-on", ""))
+                self_hosted = bool(re.search(r"HIVE_(LIGHT_)?RUNNER_LABELS", str(job.get("runs-on", ""))))
                 python_ready = False
                 for step in steps:
                     uses = step.get("uses") or ""
