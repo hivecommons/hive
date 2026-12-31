@@ -1,5 +1,5 @@
 // The Throughput section's Flow panel (hivecommons/hive#28692). The top level
-// is three numbers, one sentence and one switch, and works with nothing set.
+// is four numbers, one sentence and one switch, and works with nothing set.
 // Everything else is in "Details", closed until somebody opens it.
 //
 // Served on its own and loaded by static-src/js/throughput.js when the section
@@ -11,7 +11,7 @@
   'use strict';
 
   var API = '/api/config/governor/flow-balance';
-  var TARGETS = ['merges_per_hour_min', 'merges_per_hour_max', 'open_items_max', 'waiting_for_person_max'];
+  var TARGETS = ['merges_per_hour_min', 'merges_per_hour_max', 'in_work_max', 'waiting_for_person_max'];
   var TARGET_MAX = 10000; // config.FlowTargetMax
   var LINE_W = 240, LINE_H = 28;
   var UNKNOWN = '–';
@@ -76,6 +76,10 @@
     return parts;
   }
 
+  // Pure: where a statement is from, and when it was read. Whatever says
+  // too much, under, over or the limit goes through here.
+  function sourceOf(source, at) { return source ? source + (at ? ' Read ' + when(at) + '.' : '') : ''; }
+
   // Pure: every text of the panel for one stage-tracker answer. An answer
   // without the numbers gives dashes, never zeros.
   function view(d) {
@@ -83,20 +87,29 @@
     var opened = has ? c.by_producers + c.by_people + c.by_unknown : null;
     var open = has && known(d.open_issues) && known(d.open_prs) ? d.open_issues + d.open_prs : null;
     var merged = has ? c.merged_hour : null;
+    // The Throughput chip's own middle number and line (tracker-flow.js), so the
+    // two cannot disagree.
+    var working = d && d.health && known(d.health.moving) ? d.health.moving : null;
     var changes = ((advice && advice.changes) || []).map(function (x) { return x.agent + ' from ' + x.from + ' to ' + x.to; }).join(', ');
     var stuck = notMoving(c.not_moving);
     return {
       produced: num(opened) + ' per hour',
-      working: num(open) + ' open',
+      working: num(working) + ' in work',
+      open: num(open) + ' items',
+      // The queue history is about what is open, so its words stand under the
+      // Open number (#28908 made Working the in-work count).
       net: open == null ? '' : netWords((c.queue || {}).change),
       queue: c.queue || null,
       merged: num(merged) + ' per hour',
       mergedOutside: known(merged) && !!(target.merges_per_hour_min && merged < target.merges_per_hour_min || target.merges_per_hour_max && merged > target.merges_per_hour_max),
+      mergedSource: has ? sourceOf(num(merged) + ' merged in the last hour, from the hive\u2019s record of merges.' + (range(target) ? ' The target is ' + range(target) + '.' : ''), d.generated_at) : '',
       say: has ? (c.say || {}).line || '' : 'Reading the numbers…',
+      source: has ? sourceOf((c.say || {}).source, d.generated_at) : '',
       notMoving: stuck,
       details: !has ? [] : [
+        (c.say || {}).source ? 'How we know: ' + sourceOf(c.say.source, d.generated_at) : '',
         'Opened in the last hour: ' + c.by_producers + ' by producers, ' + c.by_people + ' by people' + (c.by_unknown ? ', ' + c.by_unknown + ' not known yet' : '') + '.',
-        open == null ? '' : 'Open now: ' + d.open_issues + ' issues and ' + d.open_prs + ' changes. Ready ' + num(s.ready) + ', being worked on ' + num(s.working) + ', in checks ' + num(s.ci) + ', in review ' + num(s.review) + ', merging ' + num(s.merging) + ', waiting for a person ' + num(s.person) + ', stuck ' + num(s.stuck) + '.',
+        open == null ? '' : 'Open now: ' + d.open_issues + ' issues and ' + d.open_prs + ' changes, also those on hold or blocked. In work ' + num(working) + ': ready ' + num(s.ready) + ', being worked on ' + num(s.working) + ', in checks ' + num(s.ci) + ', in review ' + num(s.review) + ', merging ' + num(s.merging) + '. Not in work: waiting for a person ' + num(s.person) + ', stuck ' + num(s.stuck) + '.',
         stuck.length ? notMovingPrefix + stuck.map(function (p) { return p.words; }).join('. ') + '.' : '',
         'Merged: ' + c.merged_recent + ' in the last ' + c.recent_minutes + ' minutes. ' + c.merged_average + ' per hour on average ' + (c.average_since ? 'since ' + when(c.average_since) : 'over 24 hours') + '.',
         budgetLine(c.forge_budget),
@@ -104,7 +117,7 @@
         advice ? advice.line + (advice.until ? ' Until ' + when(advice.until) + '.' : '') : '',
         changes ? 'How often they would run: ' + changes + '.' : '',
       ].filter(Boolean),
-      lines: { produced: list(flow.produced_series), working: list(c.open_series), merged: list(((d && d.merged) || {}).velocity_series) },
+      lines: { produced: list(flow.produced_series), working: list(flow.moving_series).concat(working == null ? [] : [working]), open: list(c.open_series).concat(open == null ? [] : [open]), merged: list(((d && d.merged) || {}).velocity_series) },
       targets: c.targets || {}, target: target, targetWords: range(target), enabled: has ? c.enabled !== false : true,
     };
   }
@@ -248,8 +261,10 @@
       }).join('') + '</tbody></table>';
   }
 
-  function number(title, name) {
-    return '<div><div class="flow-name">' + title + '</div><div class="flow-big" data-flow="' + name + '"></div><div class="flow-net"' + (name === 'working' ? ' data-flow="net"' : '') + '></div><div class="flow-line" data-flow-line="' + name + '"></div></div>';
+  function number(title, name, tip) {
+    // The queue history's words stand under the Open number, whose count they
+    // are about (#28908 made Working the in-work count).
+    return '<div title="' + tip + '"><div class="flow-name">' + title + '</div><div class="flow-big" data-flow="' + name + '"></div><div class="flow-net"' + (name === 'open' ? ' data-flow="net"' : '') + '></div><div class="flow-line" data-flow-line="' + name + '"></div></div>';
   }
   function choice(value, label, tip) { return '<label title="' + tip + '"><input type="radio" name="flow-mode" value="' + value + '"> ' + label + '</label>'; }
   function field(name, label) { return '<label>' + label + ' <input type="number" min="0" max="' + TARGET_MAX + '" step="1" inputmode="numeric" name="' + name + '"></label>'; }
@@ -257,14 +272,18 @@
     return '<div class="flow-head"><h3 class="flow-title">Flow</h3><fieldset class="flow-switch" aria-label="What the panel does">'
       + choice('off', 'Off', 'Show how things are and suggest nothing') + choice('advise', 'Advise', 'Suggest what to change. Nothing changes by itself')
       + '</fieldset></div><div class="flow-numbers">'
-      + number('Producing', 'produced') + number('Working', 'working') + number('Merging', 'merged')
+      + number('Producing', 'produced', 'Issues opened in the last hour')
+      // In the order work goes through the hive.
+      + number('Open', 'open', 'Every open issue and change, also those on hold, blocked or waiting for a person')
+      + number('Working', 'working', 'What the hive can move now: ready for a worker, claimed, in progress, in checks, in review or about to merge. The Throughput menu shows the same number')
+      + number('Merging', 'merged', 'Changes merged in the last hour')
       + '</div><p class="flow-say" role="status" data-flow="say"></p>'
       + '<details class="flow-details"><summary>Details</summary><div data-flow-details></div>'
       + '<h4 class="flow-title">Where the open work stands, by hour</h4><p class="flow-spot" role="status" data-flow-spot></p><div class="flow-bands-box" data-flow-bands></div>'
       + '<ul class="flow-legend" data-flow-legend></ul><details class="flow-data"><summary>Show as a table</summary><div class="flow-table" tabindex="0" data-flow-table></div></details>'
       + '<form class="flow-form" novalidate>'
       + field('merges_per_hour_min', 'Merges per hour, from') + field('merges_per_hour_max', 'to')
-      + field('open_items_max', 'Open items, at most') + field('waiting_for_person_max', 'Waiting for a person, at most')
+      + field('in_work_max', 'In work, at most') + field('waiting_for_person_max', 'Waiting for a person, at most')
       + '<button type="submit" class="hv-btn btn-primary btn-sm">Save targets</button>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-flow-since title="Count the average merge rate from this moment on">Start the average now</button>'
       + '</form><p class="flow-note" role="status" data-flow-note></p></details>';
@@ -396,19 +415,21 @@
   function update(card, d) {
     if (!card._flow) build(card);
     var v = view(d), st = card._flow, form = card.querySelector('form');
-    ['produced', 'working', 'net', 'merged', 'say'].forEach(function (n) { setText(card.querySelector('[data-flow="' + n + '"]'), v[n]); });
+    ['produced', 'working', 'open', 'net', 'merged', 'say'].forEach(function (n) { setText(card.querySelector('[data-flow="' + n + '"]'), v[n]); });
     var merged = card.querySelector('[data-flow="merged"]');
     merged.classList.toggle('is-outside', v.mergedOutside);
-    merged.title = v.targetWords ? 'Target: ' + v.targetWords + ' per hour' : '';
+    merged.title = v.mergedSource;
+    card.querySelector('[data-flow="say"]').title = v.source;
     Object.keys(v.lines).forEach(function (n) {
-      if (n === 'working') return;
+      // The queue chart takes the Open number's line, so it draws no sparkline.
+      if (n === 'open') return;
       var series = v.lines[n], key = series.join();
       if (st.lines[n] === key) return;
       st.lines[n] = key;
       card.querySelector('[data-flow-line="' + n + '"]').innerHTML = series.length > 1 && root.renderSparkline
         ? root.renderSparkline(null, series, { width: LINE_W, height: LINE_H, min: 0, color: 'var(--text-muted)', dot: false, id: 'flow-panel:' + n, label: n + ', last 24 hours' }) : '';
     });
-    var gap = gapSvg(v.queue, LINE_W, LINE_H), line = card.querySelector('[data-flow-line="working"]');
+    var gap = gapSvg(v.queue, LINE_W, LINE_H), line = card.querySelector('[data-flow-line="open"]');
     if (d && st.gap !== gap) {
       st.gap = gap;
       if (gap) line.innerHTML = gap; else line.textContent = NO_HISTORY;

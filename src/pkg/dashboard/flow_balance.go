@@ -399,7 +399,13 @@ type StageTrackerFlowControl struct {
 	// move, by reason, counted from the same rows as Stages
 	// (hivecommons/hive#28745). A reason with 0 is not shown.
 	NotMoving autobalance.FlowNotMoving `json:"not_moving"`
+	// InWork is the Working number: the health line's Moving count, which the
+	// Throughput chip shows too. Its line is flow.moving_series. With no
+	// health line (the one rule off) it is 0 as a placeholder, the card shows
+	// no number, and the sentence and advice hold rather than read it.
+	InWork int `json:"in_work"`
 	// OpenSeries is the open items sampled over the last day, oldest first.
+	// What is open is another fact: it holds what is on hold or blocked too.
 	OpenSeries []float64 `json:"open_series,omitempty"`
 	// Queue is whether the open work grows or shrinks (flow_queue.go).
 	Queue FlowQueue `json:"queue"`
@@ -436,6 +442,9 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 		Queue:        flowQueue(samples, resp.OpenIssues+resp.OpenPRs, now),
 		MergedRecent: merged(now.Add(-flowRecentWindow)), RecentMinutes: int(flowRecentWindow / time.Minute), MergedHour: merged(now.Add(-time.Hour)),
 	}
+	if resp.Health != nil {
+		out.InWork = resp.Health.Moving
+	}
 	if at := gov.FlowBalance.AverageSince; at != nil && since.Equal(*at) {
 		out.AverageSince = &since
 	}
@@ -448,22 +457,24 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 	r := autobalance.FlowReadings{
 		Now: now, StartedAt: s.startedAt, Restoring: !resp.freshness.restoredAt.IsZero(), Stale: resp.OpenCountsStaleReason != "",
 		Drain: gov.ProducerDrainActive(now), BaseRed: flowBaseRed(cfg, status), Budget: out.Budget,
-		MergedLastHour: out.MergedHour, Open: resp.OpenIssues + resp.OpenPRs, ByProducers: out.ByProducers, ByPeople: out.ByPeople,
+		// With the one rule off there is no health line, so InWork is not
+		// counted: the readings hold instead of reading 0 as a measurement.
+		NoHealth:       resp.Health == nil,
+		MergedLastHour: out.MergedHour, InWork: out.InWork, ByProducers: out.ByProducers, ByPeople: out.ByPeople,
 		Stages: out.Stages, NotMoving: out.NotMoving, LastChange: s.flowLastCadenceChange(now), Cadences: cadences, NoSingleMode: !singleMode,
 	}
-	for _, sample := range samples {
-		if sample.Open == nil {
-			continue
+	for i, sample := range samples {
+		if sample.Open != nil {
+			out.OpenSeries = append(out.OpenSeries, float64(*sample.Open))
 		}
-		out.OpenSeries = append(out.OpenSeries, float64(*sample.Open))
 		// The newest sample at least an hour old is the one to compare with.
 		if !sample.At.After(now.Add(-time.Hour)) {
-			r.OpenHourAgo, r.PersonHourAgo = sample.Open, sample.Person
+			r.InWorkHourAgo, r.PersonHourAgo = &samples[i].Moving, sample.Person
 		}
 	}
 	want := autobalance.FlowTargets{
 		MergesMin: targets.MergesPerHourMin, MergesMax: targets.MergesPerHourMax,
-		OpenMax: targets.OpenItemsMax, PersonMax: targets.WaitingForPersonMax,
+		InWorkMax: targets.InWorkMax, PersonMax: targets.WaitingForPersonMax,
 	}
 	out.Say = autobalance.SayFlow(r, want, out.Enabled)
 	if out.Enabled {
@@ -748,7 +759,7 @@ func flowCadences(cfg *config.Config, mode string, now time.Time) ([]autobalance
 // governor.flow_balance.enabled, governor.flow_balance.average_since and
 // governor.flow_balance.targets.merges_per_hour_min,
 // governor.flow_balance.targets.merges_per_hour_max,
-// governor.flow_balance.targets.open_items_max and
+// governor.flow_balance.targets.in_work_max and
 // governor.flow_balance.targets.waiting_for_person_max. A key that is absent
 // is left alone; targets are replaced as a block; an empty average_since goes
 // back to the default window.
@@ -813,5 +824,5 @@ func (s *Server) handleFlowBalanceSettingsPut(w http.ResponseWriter, r *http.Req
 
 // flowTargetsText is the targets in one audit value, 0 for one not set.
 func flowTargetsText(t config.FlowTargetsConfig) string {
-	return fmt.Sprintf("merges %d to %d per hour; open %d; waiting for a person %d", t.MergesPerHourMin, t.MergesPerHourMax, t.OpenItemsMax, t.WaitingForPersonMax)
+	return fmt.Sprintf("merges %d to %d per hour; in work %d; waiting for a person %d", t.MergesPerHourMin, t.MergesPerHourMax, t.InWorkMax, t.WaitingForPersonMax)
 }

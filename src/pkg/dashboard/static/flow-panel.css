@@ -5,15 +5,24 @@
 .flow-title { margin: var(--sp-0); font-size: var(--fs-md); }
 .flow-switch { display: inline-flex; gap: var(--sp-5); margin: var(--sp-0); padding: var(--sp-0); border: 0; }
 .flow-panel label { display: inline-flex; align-items: center; gap: var(--sp-2); }
-/* Three numbers in one row, on a phone too. */
-.flow-numbers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-5); margin: var(--sp-4) var(--sp-0); }
+/* Four numbers in one row, one under the other on a phone. */
+.flow-numbers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-5); margin: var(--sp-4) var(--sp-0); }
+@media (max-width: 640px) {
+  .flow-numbers { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
+  .flow-numbers > div { display: grid; grid-template-columns: 5.5em 8em minmax(0, 1fr); align-items: center; }
+  /* The queue's words wrap under the number and its line, and an empty one
+     takes no room: only the Open number has them. */
+  .flow-net { grid-column: 2 / -1; grid-row: 2; min-height: var(--sp-0); white-space: normal; }
+  .flow-net:empty { display: none; }
+  .flow-line { grid-column: 3; grid-row: 1; }
+}
 .flow-name { color: var(--text-muted); }
 .flow-big { font-size: var(--fs-lg); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
 .flow-big.is-outside { color: var(--status-attention); }
 .flow-line { height: 28px; overflow: hidden; }
 .flow-line svg { display: block; width: var(--full-size); }
 .flow-panel p { margin: var(--sp-2) var(--sp-0) var(--sp-0); }
-/* Kept empty beside Working's words, so the three lines stand level. */
+/* Kept empty beside the Open number's words, so the four lines stand level. */
 .flow-net { min-height: 1.5em; overflow: hidden; color: var(--text-muted); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .flow-line { color: var(--text-muted); }
 .flow-line svg.flow-gap { height: 28px; }
@@ -54,5 +63,3 @@
 .flow-panel p.flow-note { min-height: 1.5em; color: var(--text-muted); }
 /* The "Not moving" line: each number opens the activity monitor on its rows. */
 .flow-notmoving-part { padding: var(--sp-0); border: none; background: none; color: var(--status-info); font: inherit; font-variant-numeric: tabular-nums; text-decoration: underline; cursor: pointer; }
-/* Three columns leave no room for the words in one line on a phone. */
-@media (max-width: 640px) { .flow-net { min-height: 3em; white-space: normal; } }
