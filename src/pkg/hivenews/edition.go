@@ -73,8 +73,10 @@ type Story struct {
 	Headline string `json:"headline"`
 	// Summary is two or three plain sentences naming the items and counts.
 	Summary string `json:"summary"`
-	// WhyItMatters says how the projects got better; the plain builder
-	// leaves it empty for the model-written slice (#28898).
+	// WhyItMatters says what the kind of work is for. The plain builder
+	// writes one fixed line per kind and claims nothing about results
+	// (#28901: it works out no comparisons, so it makes none); the
+	// model-written slice (#28898) may write a richer one.
 	WhyItMatters string `json:"why_it_matters,omitempty"`
 	// Items are the pull requests (and issues) the story covers, sorted by
 	// repo then number.

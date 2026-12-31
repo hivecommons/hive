@@ -9,12 +9,13 @@ Hive News sums up the work that landed across the projects the hive looks after.
 - **Today's front page** is built when you open it, from today's merged work so far. It is marked **On demand** and is not added to the archive, because the day is still going.
 - **The lead story** is the story that covers the most work that day. **Highlights** name the next few.
 - Every story has a headline, a plain summary that names every pull request it covers, and a link to each of them. A link is shown only when the hive's own records carried the item's address; Hive News never guesses one.
+- Under the summary, one line says what that kind of work is for (**Why it matters**). It names only the kind of work — new, fixed, safer, docs or upkeep — never a result, because the plain builder counts nothing it did not measure.
 - **Sections** group the day's stories by the kind of work (new things you can do, problems fixed, safer, guides and docs, upkeep) and by project. Every project the hive manages is named, also the ones where nothing happened that day.
 - Each page says what it is made from: **Generated from N items at \<time\>**.
 
 ## Search
 
-One search box reaches every edition in the archive, not just today's page. A story matches when every word of your query appears in it: the headline, the summary, a pull request's title, its project, its author or its number (`42` and `#42` both find pull request 42). Results are listed newest edition first, and each one opens the story inside its edition. Today's page is not searched, because it is still changing and the same search must always give the same results.
+One search box reaches every edition in the archive, not just today's page. A story matches when every word of your query appears somewhere in it: the headline, the summary, the why-it-matters line, a pull request's title, its project, its author or its number (`42` and `#42` both find pull request 42). Results are listed newest edition first, and each one opens the story inside its edition. Today's page is not searched, because it is still changing and the same search must always give the same results.
 
 ## The archive
 

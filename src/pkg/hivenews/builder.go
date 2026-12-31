@@ -37,20 +37,24 @@ type BuildOptions struct {
 // theme is one theme section: the classification of a story by the kind of
 // work its items' titles name. The repo's own PR title conventions carry
 // the kind (✨ feature, 🐛 fix, 🔒 security, 📖 docs, everything else is
-// upkeep), so no model call and no new forge fact is needed.
+// upkeep), so no model call and no new forge fact is needed. why is the
+// plain builder's "Why it matters" line: what that kind of work is for
+// (#28901). It states the kind of work only — no number, no item, no
+// result — because nothing else counts as a fact.
 type theme struct {
 	id    string
 	title string
+	why   string
 	match func(title string) bool
 }
 
 // themes is the fixed order the page shows theme sections in.
 var themes = []theme{
-	{"theme-new", "New things you can do", func(t string) bool { return strings.HasPrefix(t, "✨") }},
-	{"theme-fixed", "Problems fixed", func(t string) bool { return strings.HasPrefix(t, "🐛") }},
-	{"theme-safer", "Safer", func(t string) bool { return strings.HasPrefix(t, "🔒") }},
-	{"theme-docs", "Guides and docs", func(t string) bool { return strings.HasPrefix(t, "📖") }},
-	{"theme-upkeep", "Upkeep", func(t string) bool { return true }},
+	{"theme-new", "New things you can do", "Work like this gives people something new they can do.", func(t string) bool { return strings.HasPrefix(t, "✨") }},
+	{"theme-fixed", "Problems fixed", "Work like this makes things behave the way they should again.", func(t string) bool { return strings.HasPrefix(t, "🐛") }},
+	{"theme-safer", "Safer", "Work like this keeps people's work safe from mistakes and attacks.", func(t string) bool { return strings.HasPrefix(t, "🔒") }},
+	{"theme-docs", "Guides and docs", "Work like this helps people understand and use the project.", func(t string) bool { return strings.HasPrefix(t, "📖") }},
+	{"theme-upkeep", "Upkeep", "Work like this keeps the project easy to change as it grows.", func(t string) bool { return true }},
 }
 
 // storyStopwords are title words too common to group on: pronouns, hive
@@ -193,11 +197,14 @@ func Build(opts BuildOptions) (*Edition, error) {
 	// Theme sections in fixed order, then one section per repository.
 	// Each story lands in the first theme its first item's title matches,
 	// so upkeep (the catch-all) carries only what no earlier theme caught.
+	// The same match gives the story its "Why it matters" line, so the line
+	// always names the section the story sits in.
 	themeStoryIDs := make([][]string, len(themes))
 	for i := range e.Stories {
 		for ti := range themes {
 			if themes[ti].match(e.Stories[i].Items[0].Title) {
 				themeStoryIDs[ti] = append(themeStoryIDs[ti], e.Stories[i].ID)
+				e.Stories[i].WhyItMatters = themes[ti].why
 				break
 			}
 		}

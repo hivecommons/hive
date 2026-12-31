@@ -97,16 +97,17 @@ func searchStory(st *Story, terms []string) (SearchResult, bool) {
 		return true
 	}
 
-	// The story matches when its own text carries every term, or when the
-	// terms are spread across it and its items.
-	if !allTerms(strings.Join([]string{st.Headline, st.Summary, st.WhyItMatters}, "\n")) {
-		itemTexts := make([]string, 0, len(st.Items))
-		for _, it := range st.Items {
-			itemTexts = append(itemTexts, itemSearchText(it))
-		}
-		if !allTerms(strings.Join(itemTexts, "\n")) {
-			return SearchResult{}, false
-		}
+	// The story matches when every term appears somewhere in it: its own
+	// text (headline, summary, why-it-matters) or any item's. The pools are
+	// joined before the check, so one term may sit in the summary and
+	// another in an item's title.
+	texts := make([]string, 0, len(st.Items)+3)
+	texts = append(texts, st.Headline, st.Summary, st.WhyItMatters)
+	for _, it := range st.Items {
+		texts = append(texts, itemSearchText(it))
+	}
+	if !allTerms(strings.Join(texts, "\n")) {
+		return SearchResult{}, false
 	}
 
 	for _, it := range st.Items {

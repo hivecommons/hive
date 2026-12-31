@@ -69,6 +69,27 @@ func TestSearchMatchesEachField(t *testing.T) {
 	}
 }
 
+func TestSearchTermsMaySpanStoryAndItemText(t *testing.T) {
+	// #28899: every term must appear somewhere in the story. One term can
+	// sit in the summary and another in an item's title; requiring all
+	// terms in one pool or the other would miss the story.
+	editions := []*Edition{{
+		Version: SchemaVersion, Date: "2026-12-30",
+		Stories: []Story{{
+			ID: "story-1", Headline: "🐛 Weekend roundup",
+			Summary: "1 pull request merged: org/hive#9",
+			Items: []Item{{Repo: "org/hive", Number: 9, Kind: KindMerged,
+				Title: "Fix the docker build", Author: "worker"}},
+		}},
+	}}
+	if got := Search(editions, "merged docker"); len(got) != 1 || got[0].StoryID != "story-1" {
+		t.Fatalf("Search(%q) = %+v, want story-1", "merged docker", got)
+	}
+	if got := Search(editions, "merged kubernetes"); got != nil {
+		t.Fatalf("Search(%q) = %+v, want no results", "merged kubernetes", got)
+	}
+}
+
 func TestSearchDeterministicOrder(t *testing.T) {
 	a := Search(searchEditions(), "merged")
 	b := Search(searchEditions(), "merged")

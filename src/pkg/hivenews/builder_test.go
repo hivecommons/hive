@@ -3,6 +3,7 @@ package hivenews
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -120,6 +121,27 @@ func TestBuildThemeAndRepoSections(t *testing.T) {
 	for _, sec := range e.Sections {
 		if sec.Kind == SectionRepository && sec.Title == "org/quiet" && len(sec.StoryIDs) != 0 {
 			t.Fatalf("quiet repo section carries stories: %v", sec.StoryIDs)
+		}
+	}
+}
+
+func TestBuildWhyItMattersPerKind(t *testing.T) {
+	// #28901 slice 1: "Why it matters" says what the kind of work is for.
+	// One fixed line per theme, naming no item and no result.
+	e, err := Build(BuildOptions{Date: "2026-12-30", GeneratedAt: time.Now(), Items: items1()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// story-1's first item is the 🐛 fix, story-2's the 📖 docs entry.
+	if got := e.Stories[0].WhyItMatters; got != "Work like this makes things behave the way they should again." {
+		t.Fatalf("story-1 why = %q", got)
+	}
+	if got := e.Stories[1].WhyItMatters; got != "Work like this helps people understand and use the project." {
+		t.Fatalf("story-2 why = %q", got)
+	}
+	for _, st := range e.Stories {
+		if strings.Contains(st.WhyItMatters, "#") {
+			t.Fatalf("why line cites an item: %q", st.WhyItMatters)
 		}
 	}
 }
