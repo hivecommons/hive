@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -200,8 +201,19 @@ func TestAllSettledWithAParentRecordsThePartNotItsClose(t *testing.T) {
 		t.Fatalf("lifted = %d, result = %+v; want 1 lifted and no errors", f.lifted, res)
 	}
 	wantNote := blockedUnblockedMarker + "\nUnblocked: a part of o/parent#1 has merged and o/parent#2 is no longer open. This issue is actionable again."
-	if len(f.comments) != 1 || f.comments[0] != wantNote {
-		t.Errorf("comments = %q, want exactly %q", f.comments, wantNote)
+	if len(f.comments) != 1 {
+		t.Fatalf("comments = %q, want exactly one", f.comments)
+	}
+	// The forge records the raw POST body, so the note is wrapped in its
+	// JSON envelope; compare the decoded body, not the wire bytes.
+	var posted struct {
+		Body string `json:"body"`
+	}
+	if err := json.Unmarshal([]byte(f.comments[0]), &posted); err != nil {
+		t.Fatalf("posted comment %q is not a JSON body: %v", f.comments[0], err)
+	}
+	if posted.Body != wantNote {
+		t.Errorf("comment body = %q, want exactly %q", posted.Body, wantNote)
 	}
 	mergedAt, err := time.Parse(time.RFC3339, after)
 	if err != nil {
