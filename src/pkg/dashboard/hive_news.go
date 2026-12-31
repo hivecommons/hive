@@ -512,6 +512,7 @@ func hiveNewsPublisher(s *Server) *hivenews.Publisher {
 		Collect: func(ctx context.Context, start, end time.Time, withOpen bool) (hivenews.Collected, bool) {
 			return collectHiveNews(ctx, s, start, end, withOpen, false, true)
 		},
+		Writer: hiveNewsWriter(s),
 		Now:    time.Now,
 		Logger: s.logger,
 		Images: hiveNewsImageSource(s),
@@ -577,6 +578,61 @@ func hiveNewsImageSource(s *Server) hivenews.ImageSource {
 			return out, err
 		},
 		Get: hivenews.HTTPGet(forge.GitHubImageFetchHost),
+	}
+}
+
+// HiveNewsModel resolves, for one edition, the model that words the
+// stories; nil means there is none and the plain stories stand. cmd/hive
+// supplies it from the hive's meetings model (meetings.llm), so this
+// package never makes the model call itself.
+type HiveNewsModel func(cfg *config.Config) hivenews.Completer
+
+// SetHiveNewsModel installs the model resolver Hive News words its stories
+// with (nil removes it). It may be called after the publisher has started:
+// the resolver is read at each edition.
+func (s *Server) SetHiveNewsModel(fn HiveNewsModel) {
+	if fn == nil {
+		s.hiveNewsModel.Store(nil)
+		return
+	}
+	s.hiveNewsModel.Store(&fn)
+}
+
+// hiveNewsWriter words the stories with the model SetHiveNewsModel
+// installed, charged to a daily budget of its own
+// (dashboard.news.model_daily_tokens). The model is resolved at each
+// edition; with none the writer has no model and the plain stories stand.
+// Stories of private repositories also keep their plain words unless the
+// owner turned dashboard.news.model_writes_private on.
+func hiveNewsWriter(s *Server) func() *hivenews.Writer {
+	budget := &hivenews.Budget{}
+	return func() *hivenews.Writer {
+		if s == nil || s.deps == nil || s.deps.Config == nil {
+			return nil
+		}
+		cfg := s.deps.Config
+		// The settings save replaces cfg.Dashboard.News under
+		// hiveNewsSettingsMu; read the pair under the same lock so an
+		// edition never sees a torn budget and private opt-in.
+		hiveNewsSettingsMu.RLock()
+		daily, writesPrivate := cfg.NewsModelDailyTokens(), cfg.NewsModelWritesPrivate()
+		hiveNewsSettingsMu.RUnlock()
+		if daily <= 0 {
+			return nil
+		}
+		// The allowance is set under the Budget's own lock, like every
+		// other write to it, so the type keeps its promise of being safe
+		// for concurrent use.
+		budget.SetDaily(daily)
+		resolve := s.hiveNewsModel.Load()
+		if resolve == nil || *resolve == nil {
+			return nil
+		}
+		model := (*resolve)(cfg)
+		if model == nil {
+			return nil
+		}
+		return &hivenews.Writer{Model: model, Budget: budget, WritesPrivate: writesPrivate}
 	}
 }
 

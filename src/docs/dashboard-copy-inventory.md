@@ -1031,6 +1031,9 @@ nothing.
   *Clear project*,
   *Clear theme*,
   *No story matches in this project and theme.*).
+  A story written by the hive's model is marked
+  *written by an AI model*
+  (hivecommons/hive#28898).
   New (hivecommons/hive#28901, search hivecommons/hive#28899, narrowing hivecommons/hive#28978)
 - **Words** — one story ≤ 60 + the quoted titles
 - **Held by** — `TestHiveNewsPage`, `TestBuildGroupsByTopicAndAcrossProjects`
@@ -1046,6 +1049,9 @@ nothing.
   *Why it matters*,
   the bar
   (*3 new*),
+  the model-written mark
+  (*written by an AI model*,
+  hivecommons/hive#28898),
   and the end of the list
   (*That is all the news there is.*).
 - **Words** — one card ≤ 60 + the quoted titles
@@ -1680,6 +1686,11 @@ Settings → Notifications → *Hourly flow summary* decides when it is sent:
 - *The base branch was failing its checks.* (added to an hour's entry when it applies)
 - *The forge request budget was used up.* (same)
 - *The hive restarted.* (same)
+- *Changed: quality from 3h to 4h, by the owner.* (the end of every hour's entry; several changes are separated by semicolons)
+- *Changed: scanner from 15m to 1h, by the hive; scanner from 1h to pause, by drain mode.* (an ending with several changes: a plan the owner applied says by the hive, an undo says by the owner, and drain mode pausing or restoring a producer says by drain mode)
+- *Changed: minimum merges per hour from none to 20, by the owner.* (a flow target)
+  (*none* for a value not set)
+- *Nothing changed.* (the end of an hour's entry without a change)
 
 Loading and failure messages:
 

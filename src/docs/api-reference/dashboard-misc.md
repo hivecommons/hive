@@ -174,8 +174,10 @@ hive no longer stands behind is refused as stale), `changes` (the change
 log, newest first: each applied plan with `who` asked, the `changes` as
 made, `why`, and `undone` with `undone_by` once it was put back), `hours`
 (the hourly summaries of the
-last day, newest first, each entry with its `line` as written and the
-numbers it came from,
+last day, newest first, each entry with its `line` as written, the numbers
+it came from and its `changes` — the cadence and flow-target changes saved
+inside that hour, oldest first, each with its `line`, written where the
+setting is saved,
 [#28750](https://github.com/hivecommons/hive/issues/28750)), `your_turn`
 (the rows that ask a person, longest waiting first) and `upgrade` — the
 running build against
@@ -291,7 +293,7 @@ and the last upgrade is longer ago than the minimum interval). See
 | `POST` | `/api/hives/{id}/heartbeat` | Dashboard auth/session | Hives Heartbeat | `pkg/dashboard/api_contribute.go:509` |
 | `DELETE` | `/api/hives/{id}` | Owner only | Hives Delete | `pkg/dashboard/api_contribute.go:510` |
 | `POST` | `/api/hives/onboard` | Dashboard auth/session | Hives Onboard | `pkg/dashboard/api_contribute.go:511` |
-| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2536` |
+| `GET` | `/sso` | Public | SSO | `pkg/dashboard/server.go:2534` |
 
 ### Activity observation provenance
 
