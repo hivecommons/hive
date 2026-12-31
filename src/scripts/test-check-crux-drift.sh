@@ -6,9 +6,15 @@
 # git repository, so every verdict of the report is exercised hermetically.
 #
 #   report   a faithful port of every file yields drift-total: 0 — the
-#            module-path rewrite, the README.md -> docs/MODULE.md mapping
-#            (sync header, ../docs/ link re-anchoring) and the KEEP
-#            scaffolding exclusions are all invisible to the count.
+#            module-path rewrite (applied FORWARD to the v6 side, so a v6
+#            file already carrying the public path in a quoted string —
+#            what the publish's grep-gated sed leaves unchanged — compares
+#            identical instead of being inverted into false divergence),
+#            the README.md -> docs/MODULE.md mapping (sync header,
+#            ../docs/ link re-anchoring), the KEEP scaffolding exclusions
+#            and the un-portable nested README.md (the publish's rsync
+#            excludes the basename at any depth) are all invisible to the
+#            count.
 #   drift    a crux-side behaviour refinement in a shared file, a shared
 #            test file edit, crux-only files (the reverse direction) and a
 #            v6-only file are each counted and named, never fatal (exit 0);
@@ -43,7 +49,7 @@ fixture_repo() {
 # fixture carries a minimal stand-in with the same KEEP=(...) line shape.
 HIVE="${TMP}/hive"
 fixture_repo "${HIVE}"
-mkdir -p "${HIVE}/src/scripts" "${HIVE}/src/crux/agent"
+mkdir -p "${HIVE}/src/scripts" "${HIVE}/src/crux/agent" "${HIVE}/src/crux/sandbox" "${HIVE}/src/crux/conformance"
 cat > "${HIVE}/src/scripts/crux-publish.sh" <<'EOF'
 #!/usr/bin/env bash
 # fixture stand-in: only the KEEP list is read by the checker.
@@ -86,6 +92,26 @@ package agent
 
 func TestAntigravityPermGuard(t *testing.T) {}
 EOF
+# A v6 file that already carries the PUBLIC module path in a quoted string
+# alongside an old-path import — the real shape of
+# src/crux/sandbox/substratebroker/metrics.go: the publish's grep-gated sed
+# rewrites the import but leaves the instrumentation name alone, so the
+# crux copy keeps the public path verbatim.
+cat > "${HIVE}/src/crux/sandbox/metrics.go" <<EOF
+package sandbox
+
+import "${OLD_MODULE}/agent"
+
+const instrumentationName = "${NEW_MODULE}/sandbox"
+EOF
+# A nested README.md: the publish's rsync --exclude 'README.md' matches the
+# basename at ANY depth, so no port can ever carry it to crux.
+cat > "${HIVE}/src/crux/conformance/README.md" <<'EOF'
+# Conformance suite
+
+Un-portable by construction: crux-publish.sh's rsync excludes README.md at
+any depth, so this file can only live in v6.
+EOF
 git -C "${HIVE}" add -A
 git -C "${HIVE}" commit --quiet -m "fixture hive tree"
 
@@ -94,11 +120,14 @@ git -C "${HIVE}" commit --quiet -m "fixture hive tree"
 # the path mapping (README.md -> docs/MODULE.md behind a sync header, with
 # ../docs/ links re-anchored to a sha-pinned hive URL), the go.mod module
 # line, the quote-anchored *.go imports, and the full-path rewrite for
-# Makefile and docs/MODULE.md.
+# Makefile and docs/MODULE.md. The nested conformance/README.md is NOT
+# ported (rsync excludes the basename at any depth), and the sed on
+# sandbox/metrics.go leaves its public-path string alone — the grep gate
+# means only old-path occurrences are rewritten.
 publish_fixture() {
   local dest="$1"
   fixture_repo "${dest}"
-  mkdir -p "${dest}/docs" "${dest}/agent"
+  mkdir -p "${dest}/docs" "${dest}/agent" "${dest}/sandbox"
   sed -e "s#^module ${OLD_MODULE}\$#module ${NEW_MODULE}#" \
     "${HIVE}/src/crux/go.mod" > "${dest}/go.mod"
   sed -e "s#\"${OLD_MODULE}/#\"${NEW_MODULE}/#g" -e "s#\"${OLD_MODULE}\"#\"${NEW_MODULE}\"#g" \
@@ -109,6 +138,8 @@ publish_fixture() {
     "${HIVE}/src/crux/agent/agent2.go" > "${dest}/agent/agent2.go"
   sed -e "s#\"${OLD_MODULE}/#\"${NEW_MODULE}/#g" -e "s#\"${OLD_MODULE}\"#\"${NEW_MODULE}\"#g" \
     "${HIVE}/src/crux/agent/antigravity_perm_guard_test.go" > "${dest}/agent/antigravity_perm_guard_test.go"
+  sed -e "s#\"${OLD_MODULE}/#\"${NEW_MODULE}/#g" -e "s#\"${OLD_MODULE}\"#\"${NEW_MODULE}\"#g" \
+    "${HIVE}/src/crux/sandbox/metrics.go" > "${dest}/sandbox/metrics.go"
   sed -e "s#${OLD_MODULE}#${NEW_MODULE}#g" "${HIVE}/src/crux/Makefile" > "${dest}/Makefile"
   {
     echo "<!-- Synced from hivecommons/hive src/crux/README.md at 0000000000000000000000000000000000000000; edit it there. -->"
@@ -135,12 +166,21 @@ git -C "${CRUX_FAITHFUL}" add -A
 git -C "${CRUX_FAITHFUL}" commit --quiet -m "faithful port"
 
 output="$(bash "${CHECKER}" --hive "${HIVE}" --crux "${CRUX_FAITHFUL}")"
-grep -qF "identical after the rewrite: 7" <<< "${output}"
+grep -qF "identical after the rewrite: 8" <<< "${output}"
 grep -qF "drift-total: 0 " <<< "${output}"
 # Counts only: with zero drift no list section is printed at all.
 if grep -qF "### Only in" <<< "${output}"; then
   echo "a faithful port still produced list sections:" >&2
   grep -nF "### Only in" <<< "${output}" >&2
+  exit 1
+fi
+# The public-path file compares identical (forward normalization, never an
+# inversion that would rewrite its crux-side twin back into divergence),
+# and the un-portable nested README.md is not listed as a missed port:
+# with zero drift neither name may appear in the report at all.
+if grep -qE 'sandbox/metrics\.go|conformance/README\.md' <<< "${output}"; then
+  echo "a faithful port still named the public-path file or the un-portable nested README:" >&2
+  grep -nE 'sandbox/metrics\.go|conformance/README\.md' <<< "${output}" >&2
   exit 1
 fi
 

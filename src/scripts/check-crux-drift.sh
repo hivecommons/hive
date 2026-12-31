@@ -17,10 +17,14 @@
 # standing hive-side tracking issue that records which diverged files are
 # deliberate and which are missed ports.
 #
-# It checks out both trees, normalizes the one mechanical rewrite a
-# faithful port applies — the module-path rewrite src/scripts/crux-publish.sh
-# defines — by INVERTING it on the crux side, and reports every file that
-# still differs, in both directions, as counts plus file lists.
+# It checks out both trees, normalizes the mechanical rewrites a faithful
+# port applies, and reports every file that still differs, in both
+# directions, as counts plus file lists. The module-path rewrite
+# src/scripts/crux-publish.sh defines is applied FORWARD on the v6 side
+# (exactly what a publish run does on the way out); only the parts of a
+# publish no v6 tree can carry — the docs/MODULE.md sync header and its
+# sha-pinned hive URLs, which name the sync's commit — are inverted on the
+# crux side.
 #
 # It is ADVISORY ON PURPOSE, mirroring the ruling recorded in
 # .github/workflows/crux-port-reminder.yml: the port lands in a different
@@ -34,13 +38,14 @@
 # hive-side record of which diverged files are deliberate and which are
 # missed ports.
 #
-# The rules it inverts: the KEEP list of crux-side hand-maintained
+# The rules it mirrors: the KEEP list of crux-side hand-maintained
 # scaffolding is parsed out of src/scripts/crux-publish.sh, and both module
 # paths are read from the two go.mod files, so those follow the sources
 # instead of being duplicated here. The README.md -> docs/MODULE.md mapping
-# (the path move, the sync header, the ../docs/ link re-anchoring) is the
-# exception: it mirrors crux-publish.sh steps 3-4 by hand, and a publish
-# rewrite that changed it would have to change this script with it.
+# (the path move, the sync header, the ../docs/ link re-anchoring) and the
+# rsync basename excludes (a nested README.md is un-portable) are the
+# exception: they mirror crux-publish.sh steps 3-4 by hand, and a publish
+# rewrite that changed them would have to change this script with it.
 #
 # Usage:
 #   src/scripts/check-crux-drift.sh [--hive <path>] [--crux <path>]
@@ -167,9 +172,9 @@ git -C "$CRUX_REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 || {
 # ── The module-path rewrite, derived not hardcoded ─────────────────────────
 # crux-publish.sh step 4 rewrites OLD_MODULE (v6's nested module) to
 # NEW_MODULE (the public module) on the way OUT; a faithful port applies the
-# same rewrite, so the comparison inverts it on the crux side. Deriving both
-# from the go.mod files means a module rename on either side fails loudly
-# instead of silently passing every file.
+# same rewrite, so the comparison applies it forward to the v6 side.
+# Deriving both from the go.mod files means a module rename on either side
+# fails loudly instead of silently passing every file.
 OLD_MODULE="$(awk '/^module / && !seen { print $2; seen = 1 }' "$SRC/go.mod")"
 NEW_MODULE="$(awk '/^module / && !seen { print $2; seen = 1 }' "$CRUX_REPO/go.mod")"
 if [ -z "$OLD_MODULE" ] || [ -z "$NEW_MODULE" ] || [ "$OLD_MODULE" = "$NEW_MODULE" ]; then
@@ -201,12 +206,26 @@ done
 hive_sha="$(git -C "$HIVE" rev-parse HEAD 2>/dev/null || echo unknown)"
 crux_sha="$(git -C "$CRUX_REPO" rev-parse HEAD 2>/dev/null || echo unknown)"
 
-# ── Path and content mapping (the inverse of crux-publish.sh) ──────────────
+# ── Path and content mapping (mirroring crux-publish.sh) ───────────────────
 # Step 3 of the publish copies src/crux/<path> to <path> at the crux root,
 # except src/crux/README.md which lands as docs/MODULE.md behind a sync
-# header. map_path inverts that; normalize_crux_file inverts step 4 (and the
-# MODULE.md header/link rewrites) on the content, turning a crux file into
-# the hive shape so the comparison sees only substantive differences.
+# header. map_path inverts that. On the content, each side is normalized
+# the way that is exact for it:
+#
+# - the v6 side FORWARD, applying exactly the rewrites crux-publish.sh
+#   step 4 applies on the way out. Forward is the only exact direction
+#   for the module path: the publish rewrites only the OLD path (its sed
+#   is grep-gated on files that contain it), so a v6 file that already
+#   carries the public path in a quoted string — an instrumentation name
+#   like "github.com/hivecommons/crux/sandbox/substratebroker" — is
+#   copied to crux UNCHANGED. Inverting on the crux side instead would
+#   rewrite those occurrences back to the hive path and report the
+#   byte-identical port as diverged forever; forward normalization makes
+#   both compare equal.
+# - the crux side only where a publish writes something no v6 tree can
+#   carry: the docs/MODULE.md sync header and the sha-pinned hive URLs
+#   its ../docs/ links are re-anchored to (the sha moves with every
+#   sync). Those are inverted on the crux side.
 map_path() {
   case "$1" in
     docs/MODULE.md) echo "src/crux/README.md" ;;
@@ -214,30 +233,45 @@ map_path() {
   esac
 }
 
-normalize_crux_file() {
+normalize_hive_file() {
   local p="$1" f="$2"
   case "$p" in
     go.mod)
-      sed -e "s#^module ${NEW_MODULE}\$#module ${OLD_MODULE}#" "$f"
+      sed -e "s#^module ${OLD_MODULE}\$#module ${NEW_MODULE}#" "$f"
       ;;
     *.go)
-      # Quote-anchored, exactly the inverse of the publish rewrite: a
-      # hypothetical "...cruxfoo" import must not be mangled either way.
-      sed -e "s#\"${NEW_MODULE}/#\"${OLD_MODULE}/#g" -e "s#\"${NEW_MODULE}\"#\"${OLD_MODULE}\"#g" "$f"
+      # Quote-anchored, exactly the publish rewrite: a hypothetical
+      # "...cruxfoo" import must not be mangled either way.
+      sed -e "s#\"${OLD_MODULE}/#\"${NEW_MODULE}/#g" -e "s#\"${OLD_MODULE}\"#\"${NEW_MODULE}\"#g" "$f"
       ;;
     Makefile)
-      sed -e "s#${NEW_MODULE}#${OLD_MODULE}#g" "$f"
+      sed -e "s#${OLD_MODULE}#${NEW_MODULE}#g" "$f"
       ;;
     docs/MODULE.md)
-      # Invert the three MODULE.md rewrites: the module path, the
-      # ../docs/ links re-anchored to a sha-pinned hive URL (any sha — the
-      # pin moves with each sync), and the two-line sync header the publish
-      # prepends (header plus a blank line). GNU sed's `.` crosses the
-      # newline N joins, so `s/^.*\n//` strips exactly the header line; the
-      # `d` branch drops header AND blank line together, which is what a
+      # The content half of the README.md -> docs/MODULE.md mapping: the
+      # publish rewrites the module path in the moved file. The sync
+      # header and the ../docs/ link re-anchoring stay crux-side (below):
+      # both name the sync's hive sha, which no v6 tree can predict.
+      sed -e "s#${OLD_MODULE}#${NEW_MODULE}#g" "$f"
+      ;;
+    *)
+      cat "$f"
+      ;;
+  esac
+}
+
+normalize_crux_file() {
+  local p="$1" f="$2"
+  case "$p" in
+    docs/MODULE.md)
+      # Invert only what no v6 tree can carry: the ../docs/ links
+      # re-anchored to a sha-pinned hive URL (any sha — the pin moves
+      # with each sync) and the two-line sync header the publish prepends
+      # (header plus a blank line). GNU sed's `.` crosses the newline N
+      # joins, so `s/^.*\n//` strips exactly the header line; the `d`
+      # branch drops header AND blank line together, which is what a
       # faithful publish always wrote.
-      sed -e "s#${NEW_MODULE}#${OLD_MODULE}#g" \
-          -e "s#](https://github.com/hivecommons/hive/blob/[0-9a-f]\{40\}/src/docs/#](../docs/#g" "$f" \
+      sed -e "s#](https://github.com/hivecommons/hive/blob/[0-9a-f]\{40\}/src/docs/#](../docs/#g" "$f" \
         | sed -e '1{ /^<!-- Synced from /{ N; /\n$/{ d; }; s/^.*\n//; } }'
       ;;
     *)
@@ -268,7 +302,7 @@ while IFS= read -r f; do
     esac
     continue
   fi
-  if cmp -s <(normalize_crux_file "$f" "$CRUX_REPO/$f") "$HIVE/$hive_path"; then
+  if cmp -s <(normalize_crux_file "$f" "$CRUX_REPO/$f") <(normalize_hive_file "$f" "$HIVE/$hive_path"); then
     ident=$((ident + 1))
   else
     case "$f" in
@@ -290,6 +324,17 @@ while IFS= read -r f; do
 done < <(git -C "$CRUX_REPO" ls-files)
 while IFS= read -r f; do
   [ -n "$f" ] || continue
+  # crux-publish.sh step 3's rsync --exclude 'README.md' matches the
+  # basename at ANY depth, so no nested README.md can ever be ported: the
+  # root one is moved to docs/MODULE.md, and any deeper one is silently
+  # dropped by every publish run. Listing a nested one as v6-only would
+  # point a reader of the tracking issue at a port the publish
+  # mechanically discards, so it is un-portable by construction — the
+  # root README stays in the comparison via the docs/MODULE.md mapping.
+  case "$f" in
+    src/crux/README.md) ;;
+    */README.md)        continue ;;
+  esac
   [ -n "${covered[$f]:-}" ] || v6_only+=("${f#src/crux/}")
 done < <(git -C "$HIVE" ls-files -- src/crux | LC_ALL=C sort)
 
@@ -343,7 +388,7 @@ emit_report() {
   {
     echo "## Crux drift report: v6 \`src/crux\` vs hivecommons/crux"
     echo
-    echo "Compared v6 \`src/crux\` at \`${hive_sha}\` with hivecommons/crux at \`${crux_sha}\`, after inverting the module-path rewrite \`src/scripts/crux-publish.sh\` applies (\`${NEW_MODULE}\` → \`${OLD_MODULE}\`) and excluding crux's hand-maintained scaffolding (the KEEP list in \`crux-publish.sh\`)."
+    echo "Compared v6 \`src/crux\` at \`${hive_sha}\` with hivecommons/crux at \`${crux_sha}\`, after applying the module-path rewrite \`src/scripts/crux-publish.sh\` applies to the v6 side (\`${OLD_MODULE}\` → \`${NEW_MODULE}\`) and excluding crux's hand-maintained scaffolding (the KEEP list in \`crux-publish.sh\`) and the files its rsync excludes can never port (nested \`README.md\`)."
     echo
     echo "- identical after the rewrite: ${ident}"
     echo "- diverged beyond the rewrite: ${div_total} (${#div_non_test_go[@]} non-test Go, ${#div_test_go[@]} test Go, ${#div_other[@]} other)"

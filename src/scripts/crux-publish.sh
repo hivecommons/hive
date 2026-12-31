@@ -68,12 +68,18 @@ shopt -u dotglob nullglob
 #
 # KEEP IN SYNC with src/scripts/check-crux-drift.sh: steps 3-4 below (the
 # README.md -> docs/MODULE.md move behind the sync header, the ../docs/
-# link re-anchoring, the module-path rewrite in go.mod, *.go and Makefile)
-# are inverted by hand in that script so it can compare the trees. It
-# parses the KEEP list and both module paths out of the sources, but the
-# path mapping is duplicated there: change any of those rewrites here and
-# its normalize_crux_file/map_path must change with it, or the drift
-# report starts counting mechanical rewrites as drift.
+# link re-anchoring, the module-path rewrite in go.mod, *.go and Makefile,
+# and this rsync's basename excludes — a nested README.md is un-portable)
+# are mirrored by hand in that script so it can compare the trees: the
+# module-path rewrite is applied FORWARD to the v6 side there (the exact
+# direction of step 4 — only the OLD path is rewritten, so v6 files
+# already carrying the public path must compare equal, not be inverted),
+# and only the sync header and sha-pinned links are inverted on the crux
+# side. It parses the KEEP list and both module paths out of the sources,
+# but the path mapping is duplicated there: change any of those rewrites
+# here and its normalize_hive_file/normalize_crux_file/map_path must
+# change with it, or the drift report starts counting mechanical rewrites
+# as drift.
 rsync -a --exclude '.git' --exclude 'README.md' "$SRC/" "$DEST/"
 if [ -f "$SRC/README.md" ]; then
   mkdir -p "$DEST/docs"
