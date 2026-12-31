@@ -487,6 +487,8 @@ func hiveNewsPublisher(s *Server) *hivenews.Publisher {
 			if s != nil && s.deps != nil {
 				cfg = s.deps.Config
 			}
+			hiveNewsSettingsMu.RLock()
+			defer hiveNewsSettingsMu.RUnlock()
 			per, one, total := cfg.NewsImageLimits()
 			return hivenews.ImageLimits{PerEdition: per, MaxBytes: one, TotalBytes: total}
 		},
