@@ -156,13 +156,13 @@ func TestReconcileBlockedIssuesOutsideEventSurvivesMarkerlessLift(t *testing.T) 
 	if !strings.Contains(joined, "DELETE /repos/o/r/issues/90/labels/help wanted") {
 		t.Errorf("help wanted not stripped on the outside-event block:\n%s", joined)
 	}
-	// The next enumeration reads the reason from the sweep's memory.
+	// The next enumeration reads the reason itself.
 	want := "blocked outside-event: the first outside usage report"
-	if got := c.blockedReasonFor("o/r", 90, ""); got != want {
+	if got := blockedReasonRead(c, "o/r", 90, ""); got != want {
 		t.Fatalf("enumeration reason = %q, want %q", got, want)
 	}
-	// The body's marker needs no memory.
-	if got := c.blockedReasonFor("o/r", 91, BlockedOutsideEventMarker("an upstream CLI release", time.Time{})); got != "blocked outside-event: an upstream CLI release" {
+	// The body's marker is read too.
+	if got := blockedReasonRead(c, "o/r", 91, BlockedOutsideEventMarker("an upstream CLI release", time.Time{})); got != "blocked outside-event: an upstream CLI release" {
 		t.Fatalf("body reason = %q", got)
 	}
 }
@@ -241,18 +241,14 @@ func TestReconcileBlockedIssuesOutsideEventRecheckAfter(t *testing.T) {
 		t.Errorf("issue 92 note = %q", note)
 	}
 	// The not-yet-due wait keeps its reason for the next enumeration.
-	if got := c.blockedReasonFor("o/r", 93, ""); got != "blocked outside-event: 3 of 12 upstream issues closing (the hive checks again on "+future.UTC().Format(time.DateOnly)+")" {
+	if got := blockedReasonRead(c, "o/r", 93, ""); got != "blocked outside-event: 3 of 12 upstream issues closing (the hive checks again on "+future.UTC().Format(time.DateOnly)+")" {
 		t.Fatalf("enumeration reason = %q", got)
 	}
 }
 
-// An issue whose newest marker changes kind keeps only the newest kind's
-// remembered reason: blockedReasonFor reads the owner-action memory first, so
-// a stale owner reason left behind would hide the outside event the issue now
-// waits on (the migration path of hivecommons/hive#26504), and an artifact
-// marker clears both. A blocker remembered from an older blocked-on marker is
-// dropped too: it outranks both reasons, so the row would keep naming it, and
-// the block would lift once it closed (hivecommons/hive#26816).
+// An issue whose newest marker changes kind waits for the newest kind only. A
+// blocker an older blocked-on marker named is dropped too: the block would
+// otherwise lift once it closed (hivecommons/hive#26816).
 func TestReconcileBlockedIssuesMarkerKindTransitionForgetsOtherKind(t *testing.T) {
 	comments := map[string][]string{
 		// Owner-action first, outside-event newest.
@@ -295,20 +291,13 @@ func TestReconcileBlockedIssuesMarkerKindTransitionForgetsOtherKind(t *testing.T
 	}))
 	defer srv.Close()
 	c := testClient(t, srv.URL)
-	// What earlier sweeps remembered, before each newest marker was posted.
-	c.rememberBlockedOwner("o/r", 94, "a maintainer to decide the release cadence")
-	c.rememberBlockedOutside("o/r", 95, "an upstream CLI release")
-	c.rememberBlockedOutside("o/r", 96, "an upstream CLI release")
 	for _, n := range []int{94, 95, 96} {
 		noteBlockedOnSeen("o/r", n, "other/actions", 697)
 		t.Cleanup(func() { forgetBlockedOnSeen("o/r", n) })
 	}
-	// The enumeration built the rows' reason from that remembered blocker,
-	// which has merged since.
-	staleReason := c.blockedReasonFor("o/r", 95, "")
-	if staleReason != "blocked on other/actions#697" {
-		t.Fatalf("row reason before the sweep = %q", staleReason)
-	}
+	// The rows were listed while an older marker's blocker, merged since, was
+	// still the newest.
+	const staleReason = "blocked on other/actions#697"
 	result := &ActionableResult{WorkDetailsByRepo: map[string]RepoWorkDetails{
 		"o/r": {Issues: []RepoWorkIssue{
 			{Repo: "o/r", Number: 94, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: staleReason},
@@ -320,22 +309,13 @@ func TestReconcileBlockedIssuesMarkerKindTransitionForgetsOtherKind(t *testing.T
 		t.Errorf("result = %+v, want nothing lifted: no newest marker names the merged blocker", res)
 	}
 
-	if got, want := c.blockedReasonFor("o/r", 94, ""), "blocked outside-event: the first outside usage report"; got != want {
+	if got, want := blockedReasonRead(c, "o/r", 94, ""), "blocked outside-event: the first outside usage report"; got != want {
 		t.Errorf("owner→outside reason = %q, want %q", got, want)
 	}
-	if _, ok := c.blockedOwnerReasons.Load(blockedOwnerKey("o/r", 94)); ok {
-		t.Errorf("owner→outside kept the stale owner-action reason")
-	}
-	if got, want := c.blockedReasonFor("o/r", 95, ""), blockedOwnerFilterReason("the owner to rotate the token"); got != want {
+	if got, want := blockedReasonRead(c, "o/r", 95, ""), blockedOwnerFilterReason("the owner to rotate the token"); got != want {
 		t.Errorf("outside→owner reason = %q, want %q", got, want)
 	}
-	if _, ok := c.blockedOutsideReasons.Load(blockedOwnerKey("o/r", 95)); ok {
-		t.Errorf("outside→owner kept the stale outside-event reason")
-	}
-	if _, ok := c.blockedOutsideReasons.Load(blockedOwnerKey("o/r", 96)); ok {
-		t.Errorf("outside→artifact kept the stale outside-event reason")
-	}
-	if got := c.blockedReasonFor("o/r", 96, ""); got != "blocked" {
-		t.Errorf("outside→artifact reason = %q, want the bare label", got)
+	if got, want := blockedReasonRead(c, "o/r", 96, ""), blockedArtifactReasonPrefix+"release-notes"; got != want {
+		t.Errorf("outside→artifact reason = %q, want %q", got, want)
 	}
 }

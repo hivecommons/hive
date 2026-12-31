@@ -9,26 +9,21 @@ import (
 	gh "github.com/google/go-github/v72/github"
 )
 
-// Hive parks some of its own work on hard-suppress labels: the SHA-hold sweep
-// applies `hold`, and a contributor relay applies `blocked` on a blocked
-// verdict. Both drop the issue out of every lane, and before
-// hivecommons/hive#12002 nothing in hive ever lifted them once the reason
-// lapsed — #11732 kept the SHA `hold` after its fix PR merged, #11854 kept a
-// demoted tooling-failure `blocked` through five merged PRs.
+// The SHA-hold sweep parks issues with `hold`, which drops them out of every
+// lane, and before hivecommons/hive#12002 nothing in hive lifted it once the
+// reason lapsed: #11732 kept its SHA `hold` after its fix PR merged.
+// (`blocked` is not lifted here: blockedNow and the blocked sweep answer it.)
 //
-// ReconcileHiveHardSuppress is the reconcile: for each open issue carrying one
-// of those labels it lifts the label only when BOTH
+// ReconcileHiveHardSuppress is the reconcile: for each open issue carrying the
+// label it lifts it only when BOTH
 //
 //   - hive provably applied it: the newest labeled/unlabeled event for the
-//     label is a `labeled` by the App bot, and for `hold` an App-authored
-//     SHA-hold notice (<!-- hive:sha-hold -->) was posted with it — so a hold
-//     another subsystem applied through the same App on an operator's behalf
-//     is not mistaken for the SHA sweep's; and
-//   - the reason lapsed: for `blocked` with named PR or issue blockers, every
-//     named blocker has settled. Otherwise, a SHA hold or a markerless block
-//     needs a cross-referencing hive-authored PR in a configured repo to have
-//     merged after the label was applied. A markerless block can also lift
-//     when every native GitHub "blocked by" dependency is closed (#12522).
+//     label is a `labeled` by the App bot, and an App-authored SHA-hold notice
+//     (<!-- hive:sha-hold -->) was posted with it, so a hold another subsystem
+//     applied through the same App on an operator's behalf is not mistaken for
+//     the SHA sweep's; and
+//   - the reason lapsed: a cross-referencing hive-authored PR in a configured
+//     repo merged after the label was applied.
 //
 // A label a human applied (or re-applied) is never touched. A merged PR by
 // anyone else never counts on a cross-reference alone: a person's PR that
@@ -38,7 +33,7 @@ import (
 
 // DefaultHardSuppressReconcileLabels are the hard-suppress labels the
 // reconcile considers.
-var DefaultHardSuppressReconcileLabels = []string{"hold", "blocked"}
+var DefaultHardSuppressReconcileLabels = []string{"hold"}
 
 // hardSuppressLiftedMarker tags the one-line note the reconcile leaves.
 const hardSuppressLiftedMarker = "<!-- hive:hard-suppress-lifted -->"
@@ -178,16 +173,17 @@ func (c *Client) reconcileHardSuppressIssue(ctx context.Context, owner, repo str
 			return
 		}
 	}
-	reason, err := c.hardSuppressLiftReason(ctx, owner, repo, issue, label, labeledAt.Time, scope)
+	mergedPR, err := c.prMergedSinceForIssue(ctx, owner, repo, number, labeledAt.Time, scope)
 	if err != nil {
 		c.logger.Warn("hard-suppress reconcile: could not verify lift reason", "repo", repo, "issue", number, "label", label, "error", err)
 		result.Skipped++
 		return
 	}
-	if reason == "" {
+	if mergedPR == "" {
 		result.Skipped++
 		return
 	}
+	reason := mergedPR + " merged since"
 	if _, err := c.client.Issues.RemoveLabelForIssue(ctx, owner, repo, number, label); err != nil {
 		c.logger.Warn("hard-suppress reconcile: could not remove label", "repo", repo, "issue", number, "label", label, "error", err)
 		result.Skipped++
@@ -200,53 +196,6 @@ func (c *Client) reconcileHardSuppressIssue(ctx context.Context, owner, repo str
 	result.Lifted++
 	result.Items = append(result.Items, fmt.Sprintf("%s/%s#%d:%s", owner, repo, number, label))
 	c.logger.Info("HARD-SUPPRESS-LIFT", "repo", repo, "issue", number, "label", label, "reason", reason)
-}
-
-// blockedLabel is the hard-suppress label a contributor relay applies on a
-// blocked verdict; it is the only one a "blocked by" dependency can explain.
-const blockedLabel = "blocked"
-
-func (c *Client) hardSuppressLiftReason(ctx context.Context, owner, repo string, issue *gh.Issue, label string, since time.Time, scope hardSuppressPRScope) (string, error) {
-	number := issue.GetNumber()
-	blocked := strings.EqualFold(label, blockedLabel)
-	if blocked {
-		t := blockedIssueTarget{repo: owner + "/" + repo, number: number}
-		scan, err := c.blockedSweepComments(ctx, t.repo, number, time.Time{})
-		if err != nil {
-			return "", err
-		}
-		refs, marked := scan.namedBlockers(issue.GetBody())
-		if marked {
-			if len(refs) == 0 { // Owner-action and artifact waits belong to the blocked sweep.
-				return "", nil
-			}
-			for _, ref := range refs {
-				_, holds, _, err := c.blockedOnRefState(ctx, t, ref)
-				if err != nil || holds {
-					return "", err
-				}
-			}
-			c.noteBlockersClosed(ctx, t.repo, number, refs...)
-			return "the wait on " + blockedOnRefList(refs) + " has ended", nil
-		}
-	}
-	mergedPR, err := c.prMergedSinceForIssue(ctx, owner, repo, number, since, scope)
-	if err != nil {
-		return "", err
-	}
-	if mergedPR != "" {
-		return mergedPR + " merged since", nil
-	}
-	if blocked {
-		closed, err := c.blockersAllClosed(ctx, owner, repo, number)
-		if err != nil {
-			return "", err
-		}
-		if len(closed) > 0 {
-			return "its \"blocked by\" dependencies (" + strings.Join(closed, ", ") + ") have all closed", nil
-		}
-	}
-	return "", nil
 }
 
 // namedBlockers returns the newest marker-bearing comment's blockers, or
@@ -263,36 +212,6 @@ func (scan blockedSweepScan) namedBlockers(body string) ([]blockedOnRef, bool) {
 	}
 	refs := parseBlockedOnRefs(body)
 	return refs, len(refs) > 0 || blockedOwnerMarkerRE.MatchString(body) || blockedArtifactMarkerRE.MatchString(body) || blockedOutsideMarkerRE.MatchString(body)
-}
-
-// blockersAllClosed returns the "owner/repo#N" refs of the issue's native
-// GitHub "blocked by" dependencies when there is at least one and none is
-// still open, or nil when the issue has no blockers or any remains open.
-// Same-repo blockers are rendered as a bare #N. When all are closed it also
-// records when they closed (noteBlockerClosedAt).
-func (c *Client) blockersAllClosed(ctx context.Context, owner, repo string, number int) ([]string, error) {
-	blockers, err := c.fetchBlockedBy(ctx, owner, repo, number)
-	if err != nil {
-		return nil, err
-	}
-	if len(blockers) == 0 {
-		return nil, nil
-	}
-	refs := make([]string, 0, len(blockers))
-	for _, b := range blockers {
-		if b.State != "closed" {
-			return nil, nil
-		}
-		ref := fmt.Sprintf("#%d", b.Number)
-		if !strings.EqualFold(b.Owner, owner) || !strings.EqualFold(b.Repo, repo) {
-			ref = b.Owner + "/" + b.Repo + ref
-		}
-		refs = append(refs, ref)
-	}
-	for _, b := range blockers {
-		c.noteBlockerClosedAt(owner+"/"+repo, number, b.ClosedAt)
-	}
-	return refs, nil
 }
 
 // prMergedSinceForIssue returns the first pull request cross-referencing the
@@ -334,7 +253,7 @@ func (c *Client) prMergedSinceForIssue(ctx context.Context, owner, repo string, 
 }
 
 // hardSuppressLiftedNote renders the one-line note; reason is a clause such
-// as "#12 merged since" or "its \"blocked by\" dependencies (#3) have all closed".
+// as "#12 merged since".
 func hardSuppressLiftedNote(label string, labeledAt time.Time, reason string) string {
 	return fmt.Sprintf("%s\nHive lifted the `%s` label it applied on %s: %s, so the reason for the park no longer holds and the issue is back in the normal flow. Labels applied by a human are never lifted by this sweep (hivecommons/hive#12002).",
 		hardSuppressLiftedMarker, label, labeledAt.UTC().Format(time.RFC3339), reason)

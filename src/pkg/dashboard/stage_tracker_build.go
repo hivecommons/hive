@@ -469,8 +469,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.bodyDigest = review.PullRequestBodyDigest(issue.Title, issue.Body)
 		it.Pipeline = s.stageTrackerPipelineIssue(issue.Repo, issue.Number, issue.Body)
 		stageTrackerBlockedBy(&it, issue.OpenBlockers())
-		unread := s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.BlockedReasonUnread(issue.Repo, issue.Number, now)
-		stageTrackerApplyBlockedReason(&it, qualifyRepo(issue.Repo), issue.Body, bucketReason, unread, status.GitHubBaseURL, prState)
+		stageTrackerApplyBlockedReason(&it, qualifyRepo(issue.Repo), issue.Body, bucketReason, status.GitHubBaseURL, prState)
 		stageTrackerSinceUnblock(&it, rec, ok)
 		advisory := stageTrackerAdvisoryFor(issue.Labels, issue.Body, advisoryHint)
 		if advisory == nil {

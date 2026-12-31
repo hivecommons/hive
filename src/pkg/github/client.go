@@ -53,16 +53,6 @@ type Client struct {
 	// reviewedPRReader reads the reviewed PR for the verdict writer. Nil
 	// reads it through client (SetReviewedPRReader, hivecommons/hive#20289).
 	reviewedPRReader ReviewedPRReader
-	// blockedOwnerReasons maps repo#N to the owner-action reason the blocked
-	// sweep read from a comment marker (blockedReasonFor). Zero value ready.
-	blockedOwnerReasons sync.Map
-	// blockedOutsideReasons maps repo#N to the outside-event reason the
-	// blocked sweep read from a comment marker (blockedReasonFor,
-	// hivecommons/hive#26504). Zero value ready.
-	blockedOutsideReasons sync.Map
-	// blockedScans records which blocked issues the sweep has read the
-	// comments of since the process started (issue_blocked_unread.go).
-	blockedScans blockedScanMemory
 	// foldedTrackers records issues that finding folds landed on (#11587).
 	foldedTrackers foldedTrackerSet
 	// sharedCITrackers remembers the open [shared-ci] tracking issues the
@@ -2986,18 +2976,19 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 			details = append(details, c.workIssue(repo, issue, labels, "filtered", trackingFilterReason))
 			continue
 		}
-		// Blocked on an unmerged PR (hivecommons/hive#13093): out of the
-		// actionable set until ReconcileBlockedIssues lifts the label. The
-		// reason names the PR when the body carries the blocked-on marker,
-		// else the recheck-after deadline when it carries one
-		// (hivecommons/hive#13310).
+		// Blocked on an item that is still open: out of the actionable set
+		// while it is. A label nothing backs any more counts as gone, for
+		// this pass and for everything that reads its rows.
 		if hasBlockedLabel(labels) {
-			breakdown.Filtered++
-			breakdown.Blocked++
-			row := c.workIssue(repo, issue, labels, "filtered", c.blockedReasonFor(repo, issue.GetNumber(), issue.GetBody()))
-			setBlockedRowFacts(&row, issue.GetBody(), blockedCounts[issue.GetNumber()])
-			details = append(details, row)
-			continue
+			if reason := c.blockedNow(ctx, repo, issue, blockedCounts[issue.GetNumber()]); reason != "" {
+				breakdown.Filtered++
+				breakdown.Blocked++
+				row := c.workIssue(repo, issue, labels, "filtered", reason)
+				setBlockedRowFacts(&row, issue.GetBody(), blockedCounts[issue.GetNumber()])
+				details = append(details, row)
+				continue
+			}
+			labels = withoutLabels(labels, []string{BlockedLabel})
 		}
 		if labelPresent(labels, issueNeedsReporterConfirmationLabel) {
 			breakdown.Filtered++

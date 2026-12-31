@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"sort"
 	"strings"
 	"time"
@@ -51,7 +52,7 @@ type WebhookItemPatch struct {
 // minus the list-wide passes. blockedBy is the payload's open "blocked by"
 // count (getIssueWithBlockedCount). Side effects (reporter-trust label
 // writes) are deliberately not performed here.
-func (c *Client) classifyWebhookIssue(repo string, issue *gh.Issue, blockedBy int, labels []string, now time.Time) WebhookItemPatch {
+func (c *Client) classifyWebhookIssue(ctx context.Context, repo string, issue *gh.Issue, blockedBy int, labels []string, now time.Time) WebhookItemPatch {
 	issueFilter := c.getIssueFilter()
 	author := safeGetLogin(issue.GetUser())
 	sidelined := func(bucket, reason string) WebhookItemPatch {
@@ -90,9 +91,12 @@ func (c *Client) classifyWebhookIssue(repo string, issue *gh.Issue, blockedBy in
 		return sidelined("filtered", trackingFilterReason)
 	}
 	if hasBlockedLabel(labels) {
-		row := c.workIssue(repo, issue, labels, "filtered", c.blockedReasonFor(repo, issue.GetNumber(), issue.GetBody()))
-		setBlockedRowFacts(&row, issue.GetBody(), blockedBy)
-		return WebhookItemPatch{Bucket: WebhookBucketSidelined, WorkIssue: &row}
+		if reason := c.blockedNow(ctx, repo, issue, blockedBy); reason != "" {
+			row := c.workIssue(repo, issue, labels, "filtered", reason)
+			setBlockedRowFacts(&row, issue.GetBody(), blockedBy)
+			return WebhookItemPatch{Bucket: WebhookBucketSidelined, WorkIssue: &row}
+		}
+		labels = withoutLabels(labels, []string{BlockedLabel})
 	}
 	if labelPresent(labels, issueNeedsReporterConfirmationLabel) {
 		return sidelined("filtered", issueNeedsReporterConfirmationLabel)

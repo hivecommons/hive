@@ -834,19 +834,6 @@ func TestEnumerateActionableRecordsBlockedRecheckAfter(t *testing.T) {
 	if r := rows[3]; r.Bucket != workBucketFiltered || r.Reason != "blocked" || !r.ReviewBacklog || r.OpenBlockedBy != 2 {
 		t.Fatalf("backlog row = %+v", r)
 	}
-	// A blocked-on marker the sweep read from #2's comments names the
-	// row's blocker on the next enumeration (projectbluefin/finpilot#624).
-	noteBlockedOnSeen(repo, 2, "other/actions", 697)
-	t.Cleanup(func() { forgetBlockedOnSeen(repo, 2) })
-	result, err = c.EnumerateActionable(context.Background())
-	if err != nil {
-		t.Fatalf("EnumerateActionable: %v", err)
-	}
-	for _, row := range result.WorkDetailsByRepo[repo].Issues {
-		if row.Number == 2 && row.Reason != "blocked on other/actions#697" {
-			t.Fatalf("row reason after a comment marker = %q", row.Reason)
-		}
-	}
 }
 
 // The sweep lifts `blocked` from a row whose recheck-after deadline has
@@ -1410,11 +1397,11 @@ func TestSweepBlockedIssuesAsksHumanOnRelayMarkerlessBlock(t *testing.T) {
 			t.Errorf("unexpected call %q in:\n%s", never, joined)
 		}
 	}
-	if got := blockedFilterReasonFor("o/r", 95, "Needs the shared workflow fix."); got != "blocked on other/actions#697" {
+	if got := BlockedOnSeenReason("o/r", 95); got != "blocked on other/actions#697" {
 		t.Errorf("row reason for a comment marker = %q, want blocked on other/actions#697", got)
 	}
-	if got := blockedFilterReasonFor("o/r", 85, "Waiting on the vendor."); got != "blocked" {
-		t.Errorf("row reason with no marker = %q, want the bare label", got)
+	if got := BlockedOnSeenReason("o/r", 85); got != "" {
+		t.Errorf("row reason with no marker = %q, want none", got)
 	}
 }
 
@@ -1436,14 +1423,14 @@ func TestUnblockForgetsCommentMarker(t *testing.T) {
 	defer srv.Close()
 	c := testClient(t, srv.URL)
 	noteBlockedOnSeen("o/r", 7, "o/r", 3)
-	if got := blockedFilterReasonFor("O/R", 7, ""); got != "blocked on o/r#3" {
+	if got := BlockedOnSeenReason("O/R", 7); got != "blocked on o/r#3" {
 		t.Fatalf("reason = %q", got)
 	}
 	if err := c.unblockIssue(context.Background(), "o/r", 7); err != nil {
 		t.Fatal(err)
 	}
-	if got := blockedFilterReasonFor("o/r", 7, ""); got != "blocked" {
-		t.Fatalf("reason after unblock = %q, want the bare label", got)
+	if got := BlockedOnSeenReason("o/r", 7); got != "" {
+		t.Fatalf("reason after unblock = %q, want none", got)
 	}
 }
 
@@ -2113,7 +2100,7 @@ func TestBlockedOnSeenKeepsIssueForm(t *testing.T) {
 	if res := ReconcileBlockedIssues(context.Background(), c, result, nil); res.Errors != 0 {
 		t.Fatalf("result = %+v", res)
 	}
-	reason := blockedFilterReasonFor("o/r", 40, "")
+	reason := BlockedOnSeenReason("o/r", 40)
 	if reason != "blocked on issue o/r#100" {
 		t.Fatalf("remembered reason = %q, want the issue form", reason)
 	}
@@ -2134,7 +2121,7 @@ func TestBlockedOnSeenKeepsIssueForm(t *testing.T) {
 	// The PR form is unchanged.
 	noteBlockedOnSeenRef("o/r", 41, blockedOnRef{repo: "o/r", number: 3})
 	t.Cleanup(func() { forgetBlockedOnSeen("o/r", 41) })
-	if got := blockedFilterReasonFor("o/r", 41, ""); got != "blocked on o/r#3" {
+	if got := BlockedOnSeenReason("o/r", 41); got != "blocked on o/r#3" {
 		t.Fatalf("PR-form reason = %q", got)
 	}
 }
@@ -2296,12 +2283,9 @@ func TestReconcileBlockedIssuesOwnerActionSurvivesMarkerlessLift(t *testing.T) {
 	if !strings.Contains(joined, "DELETE /repos/o/r/issues/80/labels/help wanted") {
 		t.Errorf("help wanted not stripped on the owner-action block:\n%s", joined)
 	}
-	// The next enumeration reads the reason from the sweep's memory.
+	// The next enumeration reads the reason itself.
 	want := "blocked owner-action: grant the hub app contents:write on o/other"
-	if got := c.blockedReasonFor("o/r", 80, ""); got != want {
+	if got := blockedReasonRead(c, "o/r", 80, ""); got != want {
 		t.Fatalf("enumeration reason = %q, want %q", got, want)
-	}
-	if got := c.blockedReasonFor("o/r", 83, ""); got != blockedFilterReasonPrefix {
-		t.Fatalf("unknown issue reason = %q, want bare blocked", got)
 	}
 }

@@ -873,7 +873,6 @@ func SyncIssueStageLabelsWith(ctx context.Context, client *Client, result *Actio
 			// A parent held for its open sub-issues leaves its merged PR's
 			// stage because the PR merged, not because work was lost: the
 			// fall is progress, so no regression is booked or narrated.
-			reason = client.keepRecordedBlockedReason(store, key, owner+"/"+name, in.Number, reason)
 			tr = store.ObserveProgress(key, stage, reason, d.Progress || mergedPRHeldParentFallIsProgress(in, stage))
 			noteIssueCoveringPR(client, store, key, in, stage)
 			rec, _ := store.Get(key)

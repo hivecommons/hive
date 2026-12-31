@@ -84,7 +84,7 @@ func TestOutsideEventMarkerCountsOnlyFromTrustedAuthors(t *testing.T) {
 				t.Errorf("BlockerClosedAt = %v, want %v", got, want)
 			}
 			if tc.reason != "" {
-				if got := c.blockedReasonFor("o/r", tc.number, ""); got != tc.reason {
+				if got := blockedReasonRead(c, "o/r", tc.number, ""); got != tc.reason {
 					t.Errorf("reason = %q, want %q", got, tc.reason)
 				}
 			}

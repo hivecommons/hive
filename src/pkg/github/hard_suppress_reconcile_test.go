@@ -158,107 +158,12 @@ func TestReconcileHiveHardSuppress(t *testing.T) {
 			wantLifted:  1,
 		},
 		{
-			name:   "app-applied blocked lifted after PRs merged since (#11854)",
+			name:   "human-applied hold is never lifted",
 			appBot: testHiveAppBotLogin,
 			fx: hardSuppressFixture{
-				number: 11854, label: "blocked",
-				events:   []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "blocked")},
-				timeline: []map[string]any{crossRefMergedPR(11990, "2026-10-15T01:00:00Z")},
-			},
-			wantRemoved: []string{"blocked"},
-			wantLifted:  1,
-		},
-		{
-			name:   "merged referencing PR cannot lift an open named blocker",
-			appBot: testHiveAppBotLogin,
-			fx: hardSuppressFixture{
-				number: 1, label: "blocked",
-				events:    []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "blocked")},
-				comments:  []wireComment{{Body: "<!-- hive:blocked-on pr=o/r#2 -->"}},
-				targets:   map[string]string{"/repos/o/r/pulls/2": `{"number":2,"state":"open"}`},
-				timeline:  []map[string]any{crossRefMergedPR(3, "2026-10-15T01:00:00Z")},
-				blockedBy: []map[string]any{blocker(4, "closed")},
-			},
-		},
-		{
-			name:   "newest marker's merged PR lifts without a cross-reference",
-			appBot: testHiveAppBotLogin,
-			fx: hardSuppressFixture{
-				number: 1, label: "blocked", body: "<!-- hive:blocked-on issue=o/r#5 -->",
-				events: []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "blocked")},
-				comments: []wireComment{
-					{Body: "<!-- hive:blocked-on issue=o/r#4 -->"},
-					{Body: "<!-- hive:blocked-on pr=o/r#2 -->"},
-					{Body: "Any news?"},
-				},
-				targets: map[string]string{"/repos/o/r/pulls/2": `{"number":2,"state":"closed","merged":true}`},
-			},
-			wantRemoved: []string{"blocked"},
-			wantLifted:  1,
-		},
-		{
-			name:   "all body markers settled including a closed unmerged PR",
-			appBot: testHiveAppBotLogin,
-			fx: hardSuppressFixture{
-				number: 1, label: "blocked",
-				body:   "<!-- hive:blocked-on pr=o/r#2 -->\n<!-- hive:blocked-on issue=o/r#4 -->",
-				events: []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "blocked")},
-				targets: map[string]string{
-					"/repos/o/r/pulls/2":           `{"number":2,"state":"closed","merged":false}`,
-					"/repos/o/r/issues/2/comments": `[]`,
-					"/repos/o/r/issues/4":          `{"number":4,"state":"closed","closed_at":"2026-10-15T01:00:00Z"}`,
-					"/repos/o/r/issues/4/comments": `[]`,
-				},
-			},
-			wantRemoved: []string{"blocked"},
-			wantLifted:  1,
-		},
-		{
-			name:   "open issue marker still holds when another named blocker merged",
-			appBot: testHiveAppBotLogin,
-			fx: hardSuppressFixture{
-				number: 1, label: "blocked",
-				events:   []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "blocked")},
-				comments: []wireComment{{Body: "<!-- hive:blocked-on pr=o/r#2 -->\n<!-- hive:blocked-on issue=o/r#4 -->"}},
-				timeline: []map[string]any{crossRefMergedPR(3, "2026-10-15T01:00:00Z")},
-				targets: map[string]string{
-					"/repos/o/r/pulls/2":  `{"number":2,"state":"closed","merged":true}`,
-					"/repos/o/r/issues/4": `{"number":4,"state":"open"}`,
-				},
-			},
-		},
-		{
-			name:   "new artifact wait supersedes settled PR markers",
-			appBot: testHiveAppBotLogin,
-			fx: hardSuppressFixture{
-				number: 1, label: "blocked",
-				events: []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "blocked")},
-				comments: []wireComment{
-					{Body: "<!-- hive:blocked-on pr=o/r#2 -->\n<!-- hive:blocked-on pr=o/r#4 -->"},
-					{Body: "<!-- hive:blocked-on artifact=report.json -->"},
-				},
-				timeline: []map[string]any{crossRefMergedPR(3, "2026-10-15T01:00:00Z")},
-				targets: map[string]string{
-					"/repos/o/r/pulls/2": `{"number":2,"state":"closed","merged":true}`,
-					"/repos/o/r/pulls/4": `{"number":4,"state":"closed","merged":true}`,
-				},
-			},
-		},
-		{
-			name:   "unreadable named PR is not evidence the block has ended",
-			appBot: testHiveAppBotLogin,
-			fx: hardSuppressFixture{
-				number: 1, label: "blocked", body: "<!-- hive:blocked-on pr=o/r#2 -->",
-				events:   []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "blocked")},
-				timeline: []map[string]any{crossRefMergedPR(3, "2026-10-15T01:00:00Z")},
-			},
-		},
-		{
-			name:   "human-applied blocked is never lifted",
-			appBot: testHiveAppBotLogin,
-			fx: hardSuppressFixture{
-				number: 1, label: "blocked",
-				events:   []map[string]any{labelEvent("labeled", "alice", "2026-10-14T18:12:08Z", "blocked")},
+				number: 1, label: "hold",
+				events:   []map[string]any{labelEvent("labeled", "alice", "2026-10-14T18:12:08Z", "hold")},
+				comments: []wireComment{shaNotice},
 				timeline: []map[string]any{crossRefMergedPR(2, "2026-10-15T01:00:00Z")},
 			},
 		},
@@ -266,12 +171,13 @@ func TestReconcileHiveHardSuppress(t *testing.T) {
 			name:   "human re-applied after hive is never lifted",
 			appBot: testHiveAppBotLogin,
 			fx: hardSuppressFixture{
-				number: 1, label: "blocked",
+				number: 1, label: "hold",
 				events: []map[string]any{
-					labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:00:00Z", "blocked"),
-					labelEvent("unlabeled", "alice", "2026-10-14T18:30:00Z", "blocked"),
-					labelEvent("labeled", "alice", "2026-10-14T19:00:00Z", "blocked"),
+					labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:00:00Z", "hold"),
+					labelEvent("unlabeled", "alice", "2026-10-14T18:30:00Z", "hold"),
+					labelEvent("labeled", "alice", "2026-10-14T19:00:00Z", "hold"),
 				},
+				comments: []wireComment{shaNotice},
 				timeline: []map[string]any{crossRefMergedPR(2, "2026-10-15T01:00:00Z")},
 			},
 		},
@@ -288,8 +194,9 @@ func TestReconcileHiveHardSuppress(t *testing.T) {
 			name:   "PR merged before the park does not lift",
 			appBot: testHiveAppBotLogin,
 			fx: hardSuppressFixture{
-				number: 1, label: "blocked",
-				events:   []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "blocked")},
+				number: 1, label: "hold",
+				events:   []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "hold")},
+				comments: []wireComment{shaNotice},
 				timeline: []map[string]any{crossRefMergedPR(2, "2026-10-14T10:00:00Z")},
 			},
 		},
@@ -297,46 +204,10 @@ func TestReconcileHiveHardSuppress(t *testing.T) {
 			name:   "open referencing PR does not lift",
 			appBot: testHiveAppBotLogin,
 			fx: hardSuppressFixture{
-				number: 1, label: "blocked",
-				events:   []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "blocked")},
+				number: 1, label: "hold",
+				events:   []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "hold")},
+				comments: []wireComment{shaNotice},
 				timeline: []map[string]any{crossRefMergedPR(2, "")},
-			},
-		},
-		{
-			name:   "app-applied blocked lifted once every native blocker closed (#12522)",
-			appBot: testHiveAppBotLogin,
-			fx: hardSuppressFixture{
-				number: 12450, label: "blocked",
-				events:    []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-16T16:07:35Z", "blocked")},
-				blockedBy: []map[string]any{blocker(12447, "closed")},
-			},
-			wantRemoved: []string{"blocked"},
-			wantLifted:  1,
-		},
-		{
-			name:   "blocked stays while any native blocker is open",
-			appBot: testHiveAppBotLogin,
-			fx: hardSuppressFixture{
-				number: 12451, label: "blocked",
-				events:    []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-16T16:14:20Z", "blocked")},
-				blockedBy: []map[string]any{blocker(12447, "closed"), blocker(12448, "open")},
-			},
-		},
-		{
-			name:   "blocked without native blockers or a merged PR stays",
-			appBot: testHiveAppBotLogin,
-			fx: hardSuppressFixture{
-				number: 1, label: "blocked",
-				events: []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "blocked")},
-			},
-		},
-		{
-			name:   "human-applied blocked is not lifted by closed blockers",
-			appBot: testHiveAppBotLogin,
-			fx: hardSuppressFixture{
-				number: 1, label: "blocked",
-				events:    []map[string]any{labelEvent("labeled", "alice", "2026-10-14T18:12:08Z", "blocked")},
-				blockedBy: []map[string]any{blocker(2, "closed")},
 			},
 		},
 		{
@@ -356,8 +227,9 @@ func TestReconcileHiveHardSuppress(t *testing.T) {
 			name:   "merged PR by a person that only mentions the issue does not lift",
 			appBot: testHiveAppBotLogin,
 			fx: hardSuppressFixture{
-				number: 1120, label: "blocked",
-				events:   []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-09-23T17:19:17Z", "blocked")},
+				number: 1120, label: "hold",
+				events:   []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-09-23T17:19:17Z", "hold")},
+				comments: []wireComment{shaNotice},
 				timeline: []map[string]any{crossRefMergedPRBy(1367, "2026-10-03T16:15:03Z", "castrojo", "testorg/console")},
 			},
 		},
@@ -365,12 +237,13 @@ func TestReconcileHiveHardSuppress(t *testing.T) {
 			name:   "merged PR by the configured AI author lifts",
 			appBot: testHiveAppBotLogin,
 			fx: hardSuppressFixture{
-				number: 1, label: "blocked",
-				events:   []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "blocked")},
+				number: 1, label: "hold",
+				events:   []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "hold")},
+				comments: []wireComment{shaNotice},
 				timeline: []map[string]any{crossRefMergedPRBy(2, "2026-10-15T01:00:00Z", "hive-agent", "testorg/console")},
 				aiAuthor: "hive-agent",
 			},
-			wantRemoved: []string{"blocked"},
+			wantRemoved: []string{"hold"},
 			wantLifted:  1,
 		},
 		{
@@ -387,8 +260,9 @@ func TestReconcileHiveHardSuppress(t *testing.T) {
 			name:   "cross-reference with no author or repo fails closed",
 			appBot: testHiveAppBotLogin,
 			fx: hardSuppressFixture{
-				number: 1, label: "blocked",
-				events:   []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "blocked")},
+				number: 1, label: "hold",
+				events:   []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "hold")},
+				comments: []wireComment{shaNotice},
 				timeline: []map[string]any{crossRefMergedPRBy(2, "2026-10-15T01:00:00Z", "", "")},
 			},
 		},
@@ -396,8 +270,9 @@ func TestReconcileHiveHardSuppress(t *testing.T) {
 			name:   "no app bot login fails closed",
 			appBot: "",
 			fx: hardSuppressFixture{
-				number: 1, label: "blocked",
-				events:   []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "blocked")},
+				number: 1, label: "hold",
+				events:   []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "hold")},
+				comments: []wireComment{shaNotice},
 				timeline: []map[string]any{crossRefMergedPR(2, "2026-10-15T01:00:00Z")},
 			},
 		},
@@ -428,26 +303,5 @@ func TestHardSuppressLiftedNoteCarriesMarker(t *testing.T) {
 		if !strings.Contains(note, want) {
 			t.Errorf("note missing %q: %s", want, note)
 		}
-	}
-}
-
-func TestBlockersAllClosedRefs(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/repos/testorg/console/issues/5/dependencies/blocked_by", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Write(mustMarshal(t, []map[string]any{
-			blocker(3, "closed"),
-			{"number": 9, "state": "closed", "html_url": "https://github.com/other/repo/issues/9", "repository_url": "https://api.github.com/repos/other/repo"},
-		}))
-	})
-	server := httptest.NewServer(mux)
-	defer server.Close()
-	c := newTestClient(t, server, "testorg", []string{"console"})
-	refs, err := c.blockersAllClosed(context.Background(), "testorg", "console", 5)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := fmt.Sprint(refs); got != "[#3 other/repo#9]" {
-		t.Errorf("refs = %s, want [#3 other/repo#9]", got)
 	}
 }

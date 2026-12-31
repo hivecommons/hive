@@ -32,7 +32,7 @@ func TestAnOpenRowSaysWhatItWaitsFor(t *testing.T) {
 	}
 	outside := func(reason string) func(*StageTrackerItem) {
 		return func(it *StageTrackerItem) {
-			stageTrackerApplyBlockedReason(it, it.Repo, "", "blocked outside-event: "+reason, false, "", nil)
+			stageTrackerApplyBlockedReason(it, it.Repo, "", "blocked outside-event: "+reason, "", nil)
 		}
 	}
 	for name, tc := range map[string]struct {
