@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
+	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
 // The per-repo quality-coverage section (per_repo_coverage.go): one row per
@@ -573,5 +575,122 @@ process.stdout.write(JSON.stringify({ rows: rows.map(r => ({repo: r.repo, state:
 		if !strings.Contains(got.Section, want) {
 			t.Errorf("section render missing %q: %s", want, got.Section)
 		}
+	}
+}
+
+// TestCollectPerRepoCoverageMeasuresFromCIJobLogs drives the CI-log walk —
+// the measurement path for repos that do not upload to codecov — through a
+// GitHub API stood in for by a local server (NewClientForTest): the repo's
+// default branch, the configured workflows tried in order (ci.yml answers
+// 404 for buzzsaw, so vitest.yml measures), pull_request-event and failed
+// runs skipped, the failed job skipped, the log read through the redirect
+// link GitHub's logs endpoint hands out, and a repo whose CI prints only
+// per-package figures reporting its weakest package. The codecov probe is
+// tried first and falls through on 404, never reaching the network.
+func TestCollectPerRepoCoverageMeasuresFromCIJobLogs(t *testing.T) {
+	measured := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
+	codecovProbes := 0
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		// codecov's public per-repo totals, stood in for by the same server:
+		// neither repo uploads there, so both fall through to the CI walk.
+		case "/hivecommons/repos/buzzsaw", "/hivecommons/repos/crux":
+			codecovProbes++
+			w.WriteHeader(http.StatusNotFound)
+		case "/repos/hivecommons/buzzsaw", "/repos/hivecommons/crux":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"default_branch": "main"}`))
+		// buzzsaw has no ci.yml workflow: the ordered walk falls through to
+		// vitest.yml.
+		case "/repos/hivecommons/buzzsaw/actions/workflows/ci.yml/runs":
+			http.NotFound(w, r)
+		case "/repos/hivecommons/buzzsaw/actions/workflows/vitest.yml/runs":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"total_count": 3, "workflow_runs": [
+				{"id": 100, "event": "pull_request", "conclusion": "success", "html_url": "https://github.com/hivecommons/buzzsaw/actions/runs/100", "updated_at": %q},
+				{"id": 101, "event": "push", "conclusion": "failure", "html_url": "https://github.com/hivecommons/buzzsaw/actions/runs/101", "updated_at": %q},
+				{"id": 102, "event": "push", "conclusion": "success", "html_url": "https://github.com/hivecommons/buzzsaw/actions/runs/102", "updated_at": %q}
+			]}`, measured, measured, measured)
+		case "/repos/hivecommons/buzzsaw/actions/runs/102/jobs":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"total_count": 2, "jobs": [
+				{"id": 201, "conclusion": "failure"},
+				{"id": 202, "conclusion": "success"}
+			]}`))
+		case "/repos/hivecommons/buzzsaw/actions/jobs/202/logs":
+			// GitHub's logs endpoint answers a short-lived redirect link.
+			w.Header().Set("Location", srv.URL+"/download/buzzsaw")
+			w.WriteHeader(http.StatusFound)
+		case "/download/buzzsaw":
+			_, _ = w.Write([]byte("2026-12-30T14:36:40.4561907Z \x1b[36;1mtotal coverage: 81.3%\x1b[0m\n"))
+		// crux measures from the first configured workflow.
+		case "/repos/hivecommons/crux/actions/workflows/ci.yml/runs":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"total_count": 1, "workflow_runs": [
+				{"id": 300, "event": "push", "conclusion": "success", "html_url": "https://github.com/hivecommons/crux/actions/runs/300", "updated_at": %q}
+			]}`, measured)
+		case "/repos/hivecommons/crux/actions/runs/300/jobs":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"total_count": 1, "jobs": [{"id": 301, "conclusion": "success"}]}`))
+		case "/repos/hivecommons/crux/actions/jobs/301/logs":
+			w.Header().Set("Location", srv.URL+"/download/crux")
+			w.WriteHeader(http.StatusFound)
+		case "/download/crux":
+			// Per-package figures only: the row reports the weakest package.
+			_, _ = w.Write([]byte(
+				"2026-12-30T14:42:34.7312804Z ok  \tgithub.com/hivecommons/crux\t3.319s\tcoverage: 97.2% of statements\n" +
+					"2026-12-30T14:41:23.0198890Z ok  \tgithub.com/hivecommons/crux/agent/sessionbackend\t27.35s\tcoverage: 78.1% of statements\n" +
+					"2026-12-30T14:43:38.3936995Z ok  \tgithub.com/hivecommons/crux/agent\t161.401s\tcoverage: 89.7% of statements\n"))
+		default:
+			// A pull_request run must never be walked: its jobs stay unread.
+			if r.URL.Path == "/repos/hivecommons/buzzsaw/actions/runs/100/jobs" {
+				t.Errorf("the pull_request run's jobs were read: %s", r.URL.Path)
+			} else {
+				t.Errorf("unexpected request %s", r.URL.Path)
+			}
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	mc := &MetricsCollector{
+		ghClient:       ghpkg.NewClientForTest(srv.URL, "hivecommons", []string{"buzzsaw", "crux"}, covBLogger()),
+		codecovBaseURL: srv.URL,
+		metrics:        make(map[string]any),
+		logger:         covBLogger(),
+	}
+	mc.scopeMu.Lock()
+	mc.org = "hivecommons"
+	mc.repo = "hive"
+	mc.repos = []string{"buzzsaw", "crux"}
+	mc.scopeMu.Unlock()
+
+	got := mc.collectPerRepoCoverage(context.Background(), 0, false)
+	if codecovProbes != 2 {
+		t.Errorf("codecov probes = %d, want one per watched repo before the CI walk", codecovProbes)
+	}
+	buzzsaw, ok := got["buzzsaw"].(map[string]any)
+	if !ok {
+		t.Fatalf("buzzsaw row missing: %v", got["buzzsaw"])
+	}
+	if buzzsaw["coverage"] != 81.3 || buzzsaw["status"] != "ok" {
+		t.Errorf("buzzsaw row = %v, want 81.3 measured from the job log", buzzsaw)
+	}
+	if buzzsaw["source"] != "https://github.com/hivecommons/buzzsaw/actions/runs/102" {
+		t.Errorf("buzzsaw source = %v, want the green push run's URL", buzzsaw["source"])
+	}
+	if stamp, _ := buzzsaw["lastMeasured"].(string); stamp == "" {
+		t.Errorf("buzzsaw row carries no lastMeasured: %v", buzzsaw)
+	}
+	crux, ok := got["crux"].(map[string]any)
+	if !ok {
+		t.Fatalf("crux row missing: %v", got["crux"])
+	}
+	if crux["coverage"] != 78.1 || crux["status"] != "ok" {
+		t.Errorf("crux row = %v, want the weakest per-package figure 78.1", crux)
+	}
+	if detail, _ := crux["detail"].(string); !strings.Contains(detail, "weakest of 3") {
+		t.Errorf("crux detail = %q, want the weakest-of-3-packages note", detail)
 	}
 }
