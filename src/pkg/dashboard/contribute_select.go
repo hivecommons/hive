@@ -1075,13 +1075,13 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 
 	// activeIssues is every issue held against this contributor, named by its
 	// hold, through the one definition the Ready-work queue reads too
-	// (issueHolds, #23609): live relay tasks so we do not double-assign, other
-	// identities' unexpired leases (#7773), other holders' ledger claims
-	// (#8380), a person's claim the issue wears (hive/claimed-by-human) and
-	// the bundle holds of held roots (#22416). An issue whose claim was
+	// (issueHolds, #23609): live relay tasks so we do not double-assign,
+	// unexpired leases (#7773, #29086), ledger claims, this contributor's own
+	// included (#8380, #29114), a person's claim the issue wears
+	// (hive/claimed-by-human) and the bundle holds of held roots (#22416). An issue whose claim was
 	// refused at commit on an earlier pass of this ready is held too, so the
 	// rescan offers the next candidate instead.
-	activeIssues := h.issueHolds(identityOf(c), status.Repos, time.Now())
+	activeIssues := h.issueHolds(status.Repos, time.Now())
 	// An issue a lane worker holds through the role-work claim endpoint is
 	// held too, whatever login the worker runs under (#26157).
 	h.addLaneIssueHolds(activeIssues, status.Repos)
