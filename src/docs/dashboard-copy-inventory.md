@@ -1512,9 +1512,12 @@ The heading is *Where producers work now*, with one line under it, from `GET /ap
 One line per repository — the name, its share, the endpoint's own reason — with each figure's source under it:
 
 - *hivecommons/docs 45% · Has room: 3 items in flight.*
-- *hivecommons/hive 0% · Held back: 170 items in flight, about 14 hours of work at 12 merged an hour; checks take 34 minutes.*
+- *hivecommons/hive under 1% · Held back: 170 items in flight, about 14 hours of work at 12 merged an hour; checks take 34 minutes.*
 - *hivecommons/hive aims for 45%, 30% of the last hour's issues · …* (when what was really opened differs from the aim)
 - *median time a merged change spent in checks: 34 minutes over the last 24 hours, 57 samples. From Buzzsaw, worked out at …* (the source rule: measure, time covered, sample size, record, when)
+- *How we know* (opens the sources)
+- *The share is of the whole hive.* (with a repository chosen)
+- *There is no line for docs.*
 - *source not given* (a figure the endpoint gives no source for)
 
 The rest:

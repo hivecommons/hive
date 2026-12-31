@@ -43,7 +43,7 @@ func (c *Config) validateSaveGuard() error {
 	// The loader drops an agent with a reserved name, so persisting one would
 	// silently lose it at the next boot.
 	for name := range c.Agents {
-		if err := ValidateAgentNameNotReserved(name); err != nil {
+		if err := ValidateAgentName(name); err != nil {
 			slog.Default().Warn(fmt.Sprintf("WARNING: config.Save() blocked — %v", err))
 			return err
 		}
