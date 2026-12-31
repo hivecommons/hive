@@ -37,6 +37,17 @@ func abstainVerdict(reason string) Verdict {
 	}
 }
 
+// umbrellaVerdict is the verdict of an umbrella issue: excluded from the
+// pipeline, its children carry the work.
+func umbrellaVerdict(label string) Verdict {
+	why := "umbrella issue: " + label
+	return Verdict{
+		Stage: StageInfo{Stage: stagelabels.Excluded},
+		Next:  EvalAction{Kind: ActionNone, Reason: why},
+		Row:   RowText{Stage: stagelabels.Excluded.String(), Fact: "umbrella", Why: why},
+	}
+}
+
 func resolveBundleStage(bundle *workflowmodel.Profile, stage stagelabels.Stage, terminal bool) StageInfo {
 	info := StageInfo{Stage: stage, Terminal: terminal}
 	if terminal || stage == stagelabels.None || stage == stagelabels.Excluded {
@@ -141,7 +152,7 @@ func evaluateIssue(bundle *workflowmodel.Profile, f EvalFacts, cap Cap) Verdict 
 		if f.OptionsCount > 0 || f.HasRecommendation || f.DecisionRequested {
 			q := strings.TrimSpace(f.DecisionQuestion)
 			if q == "" {
-				q = "The hive proposed a way forward and needs your choice."
+				q = askpolicy.ReasonChoice
 			}
 			ask = &EvalAsk{
 				Kind:     askpolicy.AskIssueChoice,
@@ -186,12 +197,7 @@ func evaluateIssue(bundle *workflowmodel.Profile, f EvalFacts, cap Cap) Verdict 
 	// Live claim: 030 (PR in progress) or 020 (claimed). Nothing asks a person in 030.
 	if iss.Claimed || iss.Bucket == BucketClaimed || iss.Bucket == BucketInProgress {
 		if iss.UmbrellaLabel != "" {
-			why := "umbrella issue: " + iss.UmbrellaLabel
-			return Verdict{
-				Stage: StageInfo{Stage: stagelabels.Excluded},
-				Next:  EvalAction{Kind: ActionNone, Reason: why},
-				Row:   RowText{Stage: stagelabels.Excluded.String(), Fact: "umbrella", Why: why},
-			}
+			return umbrellaVerdict(iss.UmbrellaLabel)
 		}
 		if iss.PRStarted {
 			why := "live claim with a PR under way"
@@ -232,7 +238,7 @@ func evaluateIssue(bundle *workflowmodel.Profile, f EvalFacts, cap Cap) Verdict 
 		ask := &EvalAsk{
 			Kind:     askpolicy.AskIssueTriage,
 			Who:      "maintainer",
-			Question: "This issue waits for triage to be accepted before any work starts.",
+			Question: askpolicy.ReasonTriage,
 			Buttons:  []string{"Accept triage", "Close"},
 		}
 		return Verdict{
@@ -269,12 +275,7 @@ func evaluateIssue(bundle *workflowmodel.Profile, f EvalFacts, cap Cap) Verdict 
 	}
 
 	if iss.UmbrellaLabel != "" {
-		why := "umbrella issue: " + iss.UmbrellaLabel
-		return Verdict{
-			Stage: StageInfo{Stage: stagelabels.Excluded},
-			Next:  EvalAction{Kind: ActionNone, Reason: why},
-			Row:   RowText{Stage: stagelabels.Excluded.String(), Fact: "umbrella", Why: why},
-		}
+		return umbrellaVerdict(iss.UmbrellaLabel)
 	}
 
 	// Actionable (010). Check cap level for whether agents can pick it up.
@@ -377,7 +378,7 @@ func evaluatePR(bundle *workflowmodel.Profile, f EvalFacts, cap Cap) Verdict {
 	// Explicit security / unreadable failure.
 	security := f.SentinelFlag || f.SecurityReviewRequiresPerson
 	if what := strings.TrimSpace(f.Unreadable); what != "" && (security || f.SecurityUnknown) {
-		q := "The hive could not read " + what + "; a person must look."
+		q := askpolicy.ReasonUnreadableLead + what + askpolicy.ReasonUnreadableTail
 		ask := &EvalAsk{Kind: askpolicy.AskPRSecurity, Who: "maintainer", Question: q, Buttons: []string{"Approve", "Hold"}}
 		return Verdict{
 			Stage: resolveBundleStage(bundle, stagelabels.NeedsDecision, false),
@@ -514,7 +515,7 @@ func evaluatePR(bundle *workflowmodel.Profile, f EvalFacts, cap Cap) Verdict {
 			}
 		}
 		if f.SecurityReviewRequiresPerson {
-			q := "The hive's security review wants a person to look before this merges."
+			q := askpolicy.ReasonSecurityReview
 			ask := &EvalAsk{Kind: askpolicy.AskPRSecurity, Who: "maintainer", Question: q, Buttons: []string{"Approve", "Request changes"}}
 			return Verdict{
 				Stage: resolveBundleStage(bundle, stagelabels.NeedsDecision, false),
@@ -570,9 +571,9 @@ func evaluatePR(bundle *workflowmodel.Profile, f EvalFacts, cap Cap) Verdict {
 	// Every technical gate is green and reviewed: Ready is true.
 	// Now apply security, trust, human-only, and Cap gates.
 	if security && !pr.HumanApproved {
-		q := "A security flag stands on this pull request and the review found nothing to change."
+		q := askpolicy.ReasonSentinel
 		if f.SecurityReviewRequiresPerson {
-			q = "The hive's security review wants a person to look before this merges."
+			q = askpolicy.ReasonSecurityReview
 		}
 		ask := &EvalAsk{Kind: askpolicy.AskPRSecurity, Who: "maintainer", Question: q, Buttons: []string{"Approve", "Hold"}}
 		return Verdict{
@@ -612,7 +613,7 @@ func evaluatePR(bundle *workflowmodel.Profile, f EvalFacts, cap Cap) Verdict {
 
 	// Untrusted opener (outside contributor or unknown) when not yet human-approved.
 	if !pr.HumanApproved && cap.Opener.Class != OpenerHive && !cap.Opener.Trusted {
-		q := "An outside contributor wrote this; it passed review and CI and is ready to merge."
+		q := askpolicy.ReasonUntrusted
 		ask := &EvalAsk{
 			Kind:     askpolicy.AskPRUntrustedAuthor,
 			Who:      "maintainer",
@@ -630,7 +631,7 @@ func evaluatePR(bundle *workflowmodel.Profile, f EvalFacts, cap Cap) Verdict {
 
 	// Human-only merge kind (workflow files, tests removed, human-merge-path, etc.).
 	if pr.MergeKind != "" && !pr.HumanApproved {
-		q := fmt.Sprintf("Ready: the hive may not merge this kind (%s).", pr.MergeKind)
+		q := askpolicy.ReasonMayNotMergeLead + string(pr.MergeKind) + askpolicy.ReasonMayNotMergeTail
 		ask := &EvalAsk{
 			Kind:      askpolicy.AskPRHiveMayNotMerge,
 			Who:       "maintainer",

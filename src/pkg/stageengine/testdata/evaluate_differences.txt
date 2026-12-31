@@ -5463,7 +5463,6 @@
 - [stage_golden:workflow-approval-required=ci.yml/route=unknown/verdict=approve/kind=human] stage: today=085-needs-decision (workflow-approval-required:ci.yml) vs evaluate=050-review-pending (checks unknown)
 - [stage_golden:workflow-approval-required=ci.yml/route=unknown/verdict=none/kind=human] stage: today=085-needs-decision (workflow-approval-required:ci.yml) vs evaluate=050-review-pending (checks unknown)
 - [stage_golden:workflow-approval-required=ci.yml/route=unknown/verdict=requires_human/kind=human] stage: today=085-needs-decision (workflow-approval-required:ci.yml) vs evaluate=050-review-pending (checks unknown)
-- [known:ready-vs-writer-refuses] askpolicy.NextStep=merge vs evaluate.Next=ask (Ready: the hive may not merge this kind (human-merge-path).)
-- [known:merge-train-with-trains-off] legacy row says 'Waits for merge train slot' vs evaluate=050-review-pending (base-refresh:queued)
-- [known:approval-recorded-stale-park] legacy row keeps asking on stale park label vs evaluate clears ask and proceeds to merge
-- [known:two-gates-one-pr] legacy splits verdict gate and sentinel gate vs evaluate produces one unified verdict (The hive's security review wants a person to look before this merges.)
+- [known:ready-vs-writer-refuses] today: next-step=merge, ask=pr-hive-may-not-merge (Ready: the hive may not merge this kind (human-merge-path).) vs evaluate.Next=ask (Ready: the hive may not merge this kind (human-merge-path).)
+- [known:approval-recorded-stale-park] stage: today=085-needs-decision (parked on a person: needs-human) vs evaluate=080-awaiting-merge-admission (ready to merge)
+- [known:two-gates-one-pr] today: stage=085-needs-decision (sentinel-decision) + ask=pr-security (A security flag stands on this pull request and the review found nothing to change.) vs evaluate: one verdict stage=085-needs-decision ask=pr-security hold=sentinel

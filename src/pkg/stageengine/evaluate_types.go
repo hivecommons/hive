@@ -111,15 +111,12 @@ func ShouldHoldOpener(cap Cap) bool {
 
 // EvalFacts holds the forge-neutral facts for one issue or change request.
 // No pkg/github type, check-run name, app login, or merge-bot label is read.
+// Every field is one Evaluate reads: a fact nothing reads is not carried.
 type EvalFacts struct {
-	Kind         stagelabels.Item
-	Open         bool
-	Merged       bool
-	Draft        bool
-	TargetBranch string
-	HeadCommit   string
-	Labels       []string
-	PathsChanged []string
+	Kind   stagelabels.Item
+	Open   bool
+	Merged bool
+	Draft  bool
 
 	HeldByPerson     bool
 	HoldReason       string
@@ -131,8 +128,6 @@ type EvalFacts struct {
 
 	DecisionRequested  bool
 	DecisionQuestion   string
-	DecisionAnswered   bool
-	DecisionDirective  string
 	DecisionSuperseded bool
 	OptionsCount       int
 	HasRecommendation  bool
@@ -153,7 +148,6 @@ type EvalIssueFacts struct {
 	TriagePending         bool
 	TriageReason          string
 	Claimed               bool
-	ClaimHolder           string
 	ClaimKind             claims.Kind
 	PRStarted             bool
 	CoveredByPR           bool
@@ -169,7 +163,6 @@ type EvalIssueFacts struct {
 	UmbrellaLabel         string
 	OperationalAlert      bool
 	PossiblyExists        bool
-	Stalled               bool
 	ApprovedDirection     bool
 	Blocker               string
 	BlockerShort          string
@@ -179,13 +172,10 @@ type EvalIssueFacts struct {
 type EvalPRFacts struct {
 	Checks                   ChecksState
 	Approved                 TriState
-	ApprovalsByRole          map[string]int
 	ChangesRequested         bool
 	HumanChangesRequested    bool
 	PushedSinceChangeRequest bool
-	RequestedChangesChecked  bool
 	HumanApproved            bool
-	HumanApprover            string
 	Conflicting              TriState
 	BehindBase               TriState
 	Mergeable                TriState
@@ -193,25 +183,20 @@ type EvalPRFacts struct {
 	WorkflowRunIsPersons     bool
 	AuthorUpdateLapsed       bool
 	AdoptionLive             bool
-	AuthorsTurn              bool
 	DraftTakeover            bool
 	FixingWorker             string // from #28120: who is fixing this PR, "" if none
 	FixExhausted             bool
 	MergeKind                askpolicy.MergeKind
 	SoakRemaining            bool
 	MergeQueued              bool
-	MergeTrainsEnabled       bool
 	BaseBranchRed            bool
 	SharedCIIncident         bool
 	ForkGuard                bool
 	Superseded               bool
 	SupersededBy             int
-	HumanOnlyReason          string
 	BaseRefresh              bool
 	BaseRefreshReason        string
 	FiledForHelpReason       string
-	EscalationReason         string
-	ForkEscalationReason     string
 	AuthorRepliedReason      string
 }
 

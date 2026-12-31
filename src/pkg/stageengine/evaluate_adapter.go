@@ -20,7 +20,6 @@ func EvalFactsFromEngine(f Facts, hiveLevel int, repoOverride *int) (EvalFacts, 
 		Open:               f.Open,
 		Merged:             f.Merged,
 		Draft:              f.Draft,
-		Labels:             append([]string(nil), f.Labels...),
 		HeldByPerson:       len(f.Park.Holds) > 0,
 		NeedsHuman:         f.Park.NeedsHuman || f.Park.DecisionLabel != "",
 		DecisionRequested:  f.Park.DecisionLabel != "",
@@ -56,10 +55,6 @@ func EvalFactsFromEngine(f Facts, hiveLevel int, repoOverride *int) (EvalFacts, 
 		partial := iss.Claim != nil && iss.Claim.Partial
 		claimed := iss.Claim != nil || iss.Bucket == BucketClaimed || iss.Bucket == BucketInProgress
 		prStarted := iss.Claim != nil && iss.Claim.PRStarted
-		var claimHolder string
-		if iss.Claim != nil {
-			claimHolder = iss.Claim.Holder
-		}
 		if ef.Issue == nil {
 			ef.Issue = &EvalIssueFacts{}
 		}
@@ -68,7 +63,6 @@ func EvalFactsFromEngine(f Facts, hiveLevel int, repoOverride *int) (EvalFacts, 
 		ef.Issue.TriagePending = iss.TriageAwaiting != "" || iss.Bucket == BucketReporterTriage
 		ef.Issue.TriageReason = iss.TriageAwaiting
 		ef.Issue.Claimed = claimed
-		ef.Issue.ClaimHolder = claimHolder
 		if iss.Claim != nil {
 			ef.Issue.ClaimKind = iss.Claim.Kind
 		}
@@ -86,7 +80,6 @@ func EvalFactsFromEngine(f Facts, hiveLevel int, repoOverride *int) (EvalFacts, 
 		ef.Issue.UmbrellaLabel = iss.UmbrellaLabel
 		ef.Issue.OperationalAlert = iss.OperationalAlert
 		ef.Issue.PossiblyExists = f.Park.PossiblyExists
-		ef.Issue.Stalled = iss.Stalled
 		ef.Issue.ApprovedDirection = iss.ApprovedDirectionLabel != "" || f.Park.ApprovedDirection
 		ef.Issue.Blocker = iss.Blocker
 		ef.Issue.BlockerShort = iss.BlockerShort
@@ -99,7 +92,6 @@ func EvalFactsFromEngine(f Facts, hiveLevel int, repoOverride *int) (EvalFacts, 
 			Approved:                 reviewFromEngine(pr.Review.State),
 			ChangesRequested:         pr.ChangesRequested || pr.Review.State == stagelabels.VerdictChangesRequested,
 			HumanApproved:            pr.Review.HumanApprover != "",
-			HumanApprover:            pr.Review.HumanApprover,
 			HumanChangesRequested:    pr.Review.HumanChangeRequester != "",
 			Conflicting:              boolToTri(pr.Conflicting),
 			BehindBase:               TriUnknown,
@@ -108,7 +100,6 @@ func EvalFactsFromEngine(f Facts, hiveLevel int, repoOverride *int) (EvalFacts, 
 			SharedCIIncident:         pr.SharedCIIncident > 0,
 			ForkGuard:                len(pr.ForkGuardChecks) > 0,
 			WorkflowRunNeedsApproval: len(pr.HeldWorkflowRuns) > 0,
-			HumanOnlyReason:          f.Park.HumanOnlyReason,
 		}
 		if pr.Conflicting {
 			ep.Conflicting = TriYes
@@ -203,10 +194,7 @@ func EvalFactsFromEngine(f Facts, hiveLevel int, repoOverride *int) (EvalFacts, 
 			}
 			ep.AuthorUpdateLapsed = pr.Pass.AuthorUpdateLapsed
 			ep.AdoptionLive = pr.Pass.AdoptionLive
-			ep.AuthorsTurn = pr.Pass.AuthorsTurn
 			ep.DraftTakeover = pr.Pass.DraftTakeover
-			ep.EscalationReason = pr.Pass.EscalationReason
-			ep.ForkEscalationReason = pr.Pass.ForkEscalationReason
 			ep.AuthorRepliedReason = pr.Pass.AuthorRepliedReason
 			if pr.Pass.SentinelAlert {
 				ef.SentinelFlag = true
@@ -281,8 +269,6 @@ type NonGitHubForgeInput struct {
 	Open             bool
 	Merged           bool
 	Draft            bool
-	TargetBranch     string
-	HeadCommit       string
 	CommitStatuses   []string // "success", "pending", "failure", "error", or empty
 	Approved         TriState
 	ChangesRequested bool
@@ -325,12 +311,10 @@ func EvalFactsFromNonGitHubAdapter(in NonGitHubForgeInput) (EvalFacts, Cap) {
 	}
 
 	return EvalFacts{
-		Kind:         stagelabels.PRItem,
-		Open:         in.Open,
-		Merged:       in.Merged,
-		Draft:        in.Draft,
-		TargetBranch: in.TargetBranch,
-		HeadCommit:   in.HeadCommit,
+		Kind:   stagelabels.PRItem,
+		Open:   in.Open,
+		Merged: in.Merged,
+		Draft:  in.Draft,
 		PR: &EvalPRFacts{
 			Checks:           checks,
 			Approved:         in.Approved,

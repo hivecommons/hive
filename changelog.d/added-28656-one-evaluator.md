@@ -1,1 +1,0 @@
-- Add the forge-neutral `Evaluate(bundle, facts, cap) Verdict` item evaluator and comparison suite (nothing reads it yet; #28656).

@@ -10,11 +10,34 @@ import (
 	"testing"
 
 	"github.com/hivecommons/hive/pkg/askpolicy"
+	"github.com/hivecommons/hive/pkg/authorkind"
 	"github.com/hivecommons/hive/pkg/claims"
+	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 const evaluateDiffReportPath = "testdata/evaluate_differences.txt"
+
+// scriptedPRFacts builds the engine Facts of a green, reviewed, open pull
+// request from the hive's own account, with mut applying the scenario's own
+// facts: the shape the known live disagreements of #28656 are stated in, so
+// today's deriver and Evaluate both answer for the same facts.
+func scriptedPRFacts(mut func(f *Facts)) Facts {
+	f := Facts{
+		Ref:    Ref{Owner: "acme", Repo: "widgets", Number: 42, Kind: stagelabels.PRItem},
+		Open:   true,
+		Author: AuthorFacts{Login: "hive-app[bot]", Kind: authorkind.Hive, SelfAuthored: true},
+		PR: &PRFacts{
+			HeadSHA: "abc1234def",
+			Checks:  stagelabels.CheckSummary{Known: true, Total: 1, Green: 1},
+			Review:  ReviewFacts{VerdictKnown: true, Verdict: "approve", State: stagelabels.VerdictApproved},
+		},
+	}
+	if mut != nil {
+		mut(&f)
+	}
+	return f
+}
 
 // loadStageGoldens reads every stage-golden fixture file into one case list
 // (the same corpus TestStageGoldens replays), for Evaluate to be compared
@@ -118,9 +141,24 @@ func TestEvaluateCompareWithToday(t *testing.T) {
 		}
 	}
 
-	// 3. Known live disagreements from #28656 / #28638.
-	// 3a. "It is ready" while the label writer / repo policy refuses (e.g. soak or human-merge-path).
+	// 3. Known live disagreements from #28656 / #28638. Every line reports
+	// what today's code answers for the scenario's facts and what Evaluate
+	// answers, and is recorded only when the two disagree: the report never
+	// asserts a side it did not run. Where a disagreement's legacy half is
+	// the row's words (pkg/dashboard), the scenario states the facts in
+	// engine terms and compares against the engine's own deriver, the part
+	// of today's answer this package can run.
+	// 3a. "It is ready" while the label writer refuses: today's next step
+	// merges it and today's ask (the writer's own refusal, a human-merge-path
+	// kind) asks a person; Evaluate sides with the writer.
 	{
+		ns := askpolicy.NextStep(askpolicy.Facts{
+			Kind: askpolicy.KindPR, Author: askpolicy.TrustHive, CI: askpolicy.CIGreen, ReviewFinished: true,
+		}, nil)
+		writer := askpolicy.Decide(askpolicy.Facts{
+			Kind: askpolicy.KindPR, Author: askpolicy.TrustHive, CI: askpolicy.CIGreen, ReviewFinished: true,
+			MergeKind: askpolicy.MergeKindHumanMergePath,
+		})
 		ef := EvalFacts{
 			Kind: stagelabels.PRItem,
 			Open: true,
@@ -133,81 +171,69 @@ func TestEvaluateCompareWithToday(t *testing.T) {
 			},
 		}
 		ev := Evaluate(b, ef, Cap{Level: 6, Opener: Opener{Class: OpenerHive, Trusted: true}})
-		// askpolicy.NextStep without MergeKind says StepMerge / ready.
-		ns := askpolicy.NextStep(askpolicy.Facts{
-			Kind: askpolicy.KindPR, Author: askpolicy.TrustHive, CI: askpolicy.CIGreen, ReviewFinished: true,
-		}, nil)
-		if ns.Kind == askpolicy.StepMerge && ev.Next.Kind != ActionMerge {
-			disagreements = append(disagreements, fmt.Sprintf("[known:ready-vs-writer-refuses] askpolicy.NextStep=%s vs evaluate.Next=%s (%s)",
-				ns.Kind, ev.Next.Kind, ev.Row.Why))
+		if ns.Kind == askpolicy.StepMerge && writer != nil && ev.Next.Kind != ActionMerge {
+			disagreements = append(disagreements, fmt.Sprintf("[known:ready-vs-writer-refuses] today: next-step=%s, ask=%s (%s) vs evaluate.Next=%s (%s)",
+				ns.Kind, writer.Kind, writer.Reason, ev.Next.Kind, ev.Row.Why))
 		}
 	}
 
-	// 3b. "Merge train slot" with trains off: base-refresh without trains enabled.
+	// 3b. "Merge train slot" with trains off: the row's half of this
+	// disagreement is pkg/dashboard's (stageTrackerWaitsForTrainSlot,
+	// #28600) and cannot run from this package; the engine's own deriver on
+	// the same base-refresh facts can, and is what Evaluate is compared
+	// against here.
 	{
-		ef := EvalFacts{
-			Kind: stagelabels.PRItem,
-			Open: true,
-			PR: &EvalPRFacts{
-				Checks:             ChecksPassed,
-				Approved:           TriYes,
-				Conflicting:        TriNo,
-				BehindBase:         TriYes,
-				Mergeable:          TriYes,
-				BaseRefresh:        true,
-				BaseRefreshReason:  "base-refresh:queued",
-				MergeTrainsEnabled: false,
-			},
-		}
-		ev := Evaluate(b, ef, Cap{Level: 6, Opener: Opener{Class: OpenerHive, Trusted: true}})
-		if !strings.Contains(ev.Row.Why, "merge train") {
-			disagreements = append(disagreements, fmt.Sprintf("[known:merge-train-with-trains-off] legacy row says 'Waits for merge train slot' vs evaluate=%s (%s)",
-				ev.Stage.Stage, ev.Row.Why))
-		}
-	}
-
-	// 3c. Approval recorded while row keeps asking (stale park label).
-	{
-		ef := EvalFacts{
-			Kind:   stagelabels.PRItem,
-			Open:   true,
-			Labels: []string{"needs-human"}, // stale label on row
-			PR: &EvalPRFacts{
-				Checks:        ChecksPassed,
-				Approved:      TriYes,
-				HumanApproved: true,
-				HumanApprover: "maintainer",
-				Conflicting:   TriNo,
-				Mergeable:     TriYes,
-			},
-		}
-		ev := Evaluate(b, ef, Cap{Level: 6, Opener: Opener{Class: OpenerPerson, Trusted: true}})
-		askHeld := askpolicy.Decide(askpolicy.Facts{
-			Kind: askpolicy.KindPR, Held: true, Author: askpolicy.TrustTrusted, CI: askpolicy.CIGreen, ReviewFinished: true, OwnerApproved: true,
+		f := scriptedPRFacts(func(f *Facts) {
+			f.PR.Lanes = []LaneFact{{Lane: "trusted-author", Reason: "base-refresh:queued"}}
 		})
-		if askHeld == nil && ev.Ask == nil && ev.Next.Kind == ActionMerge {
-			disagreements = append(disagreements, "[known:approval-recorded-stale-park] legacy row keeps asking on stale park label vs evaluate clears ask and proceeds to merge")
+		today := prEngine.Derive(f)
+		ef, cap6 := EvalFactsFromEngine(f, 6, nil)
+		ev := Evaluate(b, ef, cap6)
+		if today.Stage != ev.Stage.Stage || today.Reason != ev.Row.Why {
+			disagreements = append(disagreements, fmt.Sprintf("[known:merge-train-with-trains-off] stage: today=%s (%s) vs evaluate=%s (%s)",
+				today.Stage, today.Reason, ev.Stage.Stage, ev.Row.Why))
 		}
 	}
 
-	// 3d. Two gates parking one PR (sentinel + review verdict).
+	// 3c. An approval that is recorded while the row keeps asking: the head
+	// is human-approved, but the stale needs-human park keeps today's
+	// deriver at 085 asking a person; Evaluate clears the ask and proceeds.
 	{
-		ef := EvalFacts{
-			Kind:                         stagelabels.PRItem,
-			Open:                         true,
-			SentinelFlag:                 true,
-			SecurityReviewRequiresPerson: true,
-			PR: &EvalPRFacts{
-				Checks:      ChecksPassed,
-				Approved:    TriYes,
-				Conflicting: TriNo,
-				Mergeable:   TriYes,
-			},
+		f := scriptedPRFacts(func(f *Facts) {
+			f.Author = AuthorFacts{Login: "alice", Kind: authorkind.Human, Role: stagelabels.RoleTrusted}
+			f.PR.Review.HumanApprover = "maintainer"
+			f.Park.NeedsHuman = true
+		})
+		today := prEngine.Derive(f)
+		ef, cap6 := EvalFactsFromEngine(f, 6, nil)
+		ev := Evaluate(b, ef, cap6)
+		if today.Stage != ev.Stage.Stage {
+			disagreements = append(disagreements, fmt.Sprintf("[known:approval-recorded-stale-park] stage: today=%s (%s) vs evaluate=%s (%s)",
+				today.Stage, today.Reason, ev.Stage.Stage, ev.Row.Why))
 		}
-		ev := Evaluate(b, ef, Cap{Level: 6, Opener: Opener{Class: OpenerHive, Trusted: true}})
-		if ev.Hold != nil && ev.Ask != nil {
-			disagreements = append(disagreements, fmt.Sprintf("[known:two-gates-one-pr] legacy splits verdict gate and sentinel gate vs evaluate produces one unified verdict (%s)",
-				ev.Ask.Question))
+	}
+
+	// 3d. Two gates parking one pull request: today's deriver parks the head
+	// at 085 for the review's verdict while today's ask policy asks for the
+	// sentinel sign-off, two answers from two systems; Evaluate returns one
+	// verdict carrying both.
+	{
+		f := scriptedPRFacts(func(f *Facts) {
+			f.PR.Lanes = []LaneFact{{Lane: "trusted-author", Reason: prstage.AutoMergeReasonSentinelDecision}}
+			f.PR.Review.Verdict = "requires_human"
+			f.PR.Review.State = stagelabels.VerdictRequiresHuman
+			f.Park.Sentinel = true
+		})
+		today := prEngine.Derive(f)
+		gate := askpolicy.Decide(askpolicy.Facts{
+			Kind: askpolicy.KindPR, Author: askpolicy.TrustHive, CI: askpolicy.CIGreen, ReviewFinished: true,
+			SentinelFlag: true, SecurityReviewRequiresPerson: true,
+		})
+		ef, cap6 := EvalFactsFromEngine(f, 6, nil)
+		ev := Evaluate(b, ef, cap6)
+		if today.Stage == stagelabels.NeedsDecision && gate != nil && ev.Ask != nil && ev.Hold != nil {
+			disagreements = append(disagreements, fmt.Sprintf("[known:two-gates-one-pr] today: stage=%s (%s) + ask=%s (%s) vs evaluate: one verdict stage=%s ask=%s hold=%s",
+				today.Stage, today.Reason, gate.Kind, gate.Reason, ev.Stage.Stage, ev.Ask.Kind, ev.Hold.By))
 		}
 	}
 
