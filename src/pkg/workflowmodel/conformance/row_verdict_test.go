@@ -15,7 +15,10 @@ import (
 // existing stage and workflow transcripts. Every shipped workflow runs the
 // same scenarios so it cannot silently drop a human ask or reorder its buttons.
 func TestRowVerdictGolden(t *testing.T) {
-	want, err := os.ReadFile("testdata/scenarios/row-verdicts.golden")
+	// The scenarios/ and top-level golden slots are reserved for per-workflow
+	// transcripts (each file must be named after a shipped workflow); this
+	// golden spans every workflow, so it lives in its own rows/ slot.
+	want, err := os.ReadFile("testdata/rows/row-verdicts.golden")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +90,7 @@ func TestRowVerdictGolden(t *testing.T) {
 			}
 			assertNoGitHubOnlyTokens(t, "row verdicts", got.String())
 			if got.String() != string(want) {
-				t.Errorf("row verdicts differ from testdata/scenarios/row-verdicts.golden\ngot:\n%swant:\n%s", got.String(), want)
+				t.Errorf("row verdicts differ from testdata/rows/row-verdicts.golden\ngot:\n%swant:\n%s", got.String(), want)
 			}
 		})
 	}
