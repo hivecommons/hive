@@ -1,1 +1,0 @@
-- The Settings → Forge App tab's tooltips, help lines and webhook setup notes are rewritten in short plain sentences, with each product term (forge, App, governor, kick, cadence, hub) explained in a few words the first time the tab uses it, so a reader who has never used Hive can follow what each setting does (#28843).
