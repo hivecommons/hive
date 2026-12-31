@@ -7,11 +7,40 @@ const path = require('node:path');
 const MAX_MEMBERS = 8;
 const MAX_COMMITS = 1000;
 const MAX_AUTHOR_BATCH = 50;
-// This literal is inside the enrolled .github closure. A caller-supplied
-// preparedBy.sourceSHA must never choose a new executable verifier tree.
-const TRUSTED_SCRIPTS_TREE = '2e3beb3fd2015f8441e21e985bdff9ff2120e583';
+// trusted-scripts.pin is inside the enrolled .github closure. A caller-supplied
+// preparedBy.sourceSHA must never choose a new executable verifier tree. It
+// lists one "<mode> <blob> <path>" line per file under src/scripts, so two PRs
+// editing different scripts touch different lines.
+const TRUSTED_SCRIPTS_PIN = path.join(__dirname, 'trusted-scripts.pin');
+const REPIN = 'run .github/scripts/trusted-scripts-pin.sh > .github/scripts/trusted-scripts.pin';
 const SOURCE = 'https://github.com/kubernetes-sigs/kubebuilder-release-tools/tree/012269a88fa4c034a0acf1ba84c26b195c0dbab4';
 const sha = value => crypto.createHash('sha256').update(value).digest('hex');
+const byPath = (a, b) => Buffer.compare(Buffer.from(a[2]), Buffer.from(b[2]));
+// The files under src/scripts at rev as [mode, blob, path] triples, sorted by path.
+function scriptFiles(rev, cwd = process.cwd()) {
+  const out = cp.execFileSync('git', ['-c', 'core.hooksPath=/dev/null', 'ls-tree', '-r', '-z', rev, '--', 'src/scripts'],
+    {cwd, encoding: 'utf8'});
+  return out.split('\0').filter(Boolean).map(entry => {
+    const [meta, file] = [entry.slice(0, entry.indexOf('\t')), entry.slice(entry.indexOf('\t') + 1)];
+    const [mode, , blob] = meta.split(' ');
+    return [mode, blob, file];
+  }).sort(byPath);
+}
+const pinnedScripts = () => fs.readFileSync(TRUSTED_SCRIPTS_PIN, 'utf8').split('\n').filter(Boolean)
+  .map(line => { const [mode, blob, ...file] = line.split(' '); return [mode, blob, file.join(' ')]; });
+// Empty when the files under src/scripts at rev are exactly the pinned ones; else
+// one message per changed, added or removed file, each naming it.
+function scriptsDrift(rev) {
+  const actual = new Map(scriptFiles(rev).map(([mode, blob, file]) => [file, `${mode} ${blob}`]));
+  const pinned = new Map(pinnedScripts().map(([mode, blob, file]) => [file, `${mode} ${blob}`]));
+  const drift = [];
+  for (const [file, value] of actual) {
+    if (!pinned.has(file)) drift.push(`${file}: added but not pinned`);
+    else if (pinned.get(file) !== value) drift.push(`${file}: changed (${value}) but pinned as ${pinned.get(file)}`);
+  }
+  for (const file of pinned.keys()) if (!actual.has(file)) drift.push(`${file}: removed but still pinned`);
+  return drift;
+}
 const git = (args, cwd = process.cwd()) =>
   cp.execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], {cwd, encoding: 'utf8'}).trim();
 
@@ -171,12 +200,12 @@ async function verify(kind, subject, members, github) {
   const root = process.cwd(), source = subject.preparedBy?.sourceSHA;
   if (!/^[a-f0-9]{40}$/.test(source || '') ||
       git(['rev-parse', `${source}:.github`]) !== subject.workflowTree ||
-      git(['rev-parse', `${source}:src/scripts`]) !== TRUSTED_SCRIPTS_TREE) {
+      scriptsDrift(source).length) {
     throw new Error('Trusted control/helper closure unavailable; no candidate script execution');
   }
-  const scriptsTree = git(['rev-parse', 'HEAD:src/scripts']);
-  if (scriptsTree !== TRUSTED_SCRIPTS_TREE) {
-    throw new Error(`src/scripts tree ${scriptsTree} is not the pinned TRUSTED_SCRIPTS_TREE ${TRUSTED_SCRIPTS_TREE}; a PR that edits src/scripts must re-pin the literal in .github/scripts/integration-governance.cjs to git rev-parse HEAD:src/scripts`);
+  const drift = scriptsDrift('HEAD');
+  if (drift.length) {
+    throw new Error(`src/scripts does not match the pinned trusted-scripts.pin:\n${drift.join('\n')}\na PR that edits src/scripts must re-pin: ${REPIN}`);
   }
   if (kind === 'contents') {
     for (const pr of members) verifyContents(pr.title);
