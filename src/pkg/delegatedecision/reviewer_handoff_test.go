@@ -110,6 +110,7 @@ func TestDecideReviewerHandoffCarriesTheConfirmationOut(t *testing.T) {
 		"conflicting":     func(in *Input) { in.Conflicting = true },
 		"sign-off owed":   func(in *Input) { in.DCOMissing = true },
 		"changes owed":    func(in *Input) { in.ChangesRequestedBy = []string{"carol"} },
+		"sentinel alert":  func(in *Input) { in.SentinelAlert = true },
 		"not confirmable": func(in *Input) { in.ReviewerHandoffConfirm = false },
 	} {
 		in := base
