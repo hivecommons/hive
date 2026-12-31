@@ -25,9 +25,9 @@ func TestRepoItemDecisionRefusesUnknownFields27304(t *testing.T) {
 
 	// Every field a shipped client sends is still read: the dashboard's
 	// preview button (chosen), the override pair, the head, the reroute
-	// target, the Flow panel's bulk press. The unknown verb is what this
-	// request is refused for.
-	known := `{"decision":"merge","comment":"c","type":"pr","superseded_by":"#9","force":true,"to":"any","reply":"go","issue":3,"override_reason":"r","override_review_ids":[1],"head":"abc","bulk":"flow-1","chosen":"Let hive do that"}`
+	// target. The unknown verb is what this request is refused for. (bulk is
+	// refused on its own, so TestDecodeRepoItemDecision27304 reads it.)
+	known := `{"decision":"merge","comment":"c","type":"pr","superseded_by":"#9","force":true,"to":"any","reply":"go","issue":3,"override_reason":"r","override_review_ids":[1],"head":"abc","chosen":"Let hive do that"}`
 	w = postRepoItemDecision(t, srv, 7, "writer", known)
 	if w.Code != http.StatusBadRequest || strings.Contains(w.Body.String(), "unknown field") || !strings.Contains(w.Body.String(), "unknown decision") {
 		t.Fatalf("known fields: code=%d body=%s, want the unknown-decision 400", w.Code, w.Body.String())
@@ -38,6 +38,9 @@ func TestDecodeRepoItemDecision27304(t *testing.T) {
 	var body repoItemDecisionRequest
 	if msg, ok := decodeRepoItemDecision(strings.NewReader(`{"decision":"approve","chosen":"x"}`), &body); !ok || body.Decision != "approve" {
 		t.Fatalf("a known body was refused: %q", msg)
+	}
+	if msg, ok := decodeRepoItemDecision(strings.NewReader(`{"decision":"approve","head":"abc","bulk":"flow-1"}`), &body); !ok || body.Bulk != "flow-1" || body.Head != "abc" {
+		t.Fatalf("the Flow panel's bulk press was refused: %q %+v", msg, body)
 	}
 	msg, ok := decodeRepoItemDecision(strings.NewReader(`{"decision":"approve","dryRun":true}`), &body)
 	if ok || !strings.HasPrefix(msg, `unknown field "dryRun"`) {

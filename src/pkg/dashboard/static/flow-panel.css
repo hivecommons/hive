@@ -5,8 +5,12 @@
 .flow-title { margin: var(--sp-0); font-size: var(--fs-md); }
 .flow-switch { display: inline-flex; gap: var(--sp-5); margin: var(--sp-0); padding: var(--sp-0); border: 0; }
 .flow-panel label { display: inline-flex; align-items: center; gap: var(--sp-2); }
-/* Three numbers in one row, on a phone too. */
-.flow-numbers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-5); margin: var(--sp-4) var(--sp-0); }
+/* Four numbers in one row, one under the other on a phone. */
+.flow-numbers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-5); margin: var(--sp-4) var(--sp-0); }
+@media (max-width: 640px) {
+  .flow-numbers { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
+  .flow-numbers > div { display: grid; grid-template-columns: 5.5em 8em minmax(0, 1fr); align-items: center; }
+}
 .flow-name { color: var(--text-muted); }
 .flow-big { font-size: var(--fs-lg); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
 .flow-big.is-outside { color: var(--status-attention); }

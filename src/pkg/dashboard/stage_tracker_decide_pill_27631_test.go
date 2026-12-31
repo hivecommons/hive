@@ -181,8 +181,8 @@ func TestStageTrackerDrawNestedAsksLeavesDrawnRowsAlone(t *testing.T) {
 }
 
 // A maintainer's change request on the current head is the decision: the row
-// asks nothing and reads "PR in progress · changes requested" while it waits
-// for the author. A recorded request for an older head says nothing about this
+// asks nothing and reads "PR in progress · fix owed" while it waits for the
+// author, the same words as a request of the hive's review (hivecommons/hive#28794). A recorded request for an older head says nothing about this
 // one (hivecommons/hive#27321 item 6).
 func TestStageTrackerMaintainerChangeRequestIsTheDecision(t *testing.T) {
 	sentBack := func() StageTrackerItem {
@@ -194,12 +194,12 @@ func TestStageTrackerMaintainerChangeRequestIsTheDecision(t *testing.T) {
 		return it
 	}
 	s := consistencyApply(sentBack()).Items[0].Simple
-	if s.NeedsDecision || s.Stage != simpleStagePR || s.Fact != simpleFactChangesRequested || s.Security {
-		t.Fatalf("sent back by a maintainer = %+v, want PR in progress · changes requested and no ask", *s)
+	if s.NeedsDecision || s.Stage != simpleStagePR || s.Fact != simpleFactFixOwed || s.Security {
+		t.Fatalf("sent back by a maintainer = %+v, want PR in progress · fix owed and no ask", *s)
 	}
 	older := sentBack()
 	older.reasonOnOtherHead = true
-	if s := consistencyApply(older).Items[0].Simple; s.Stage == simpleStagePR && s.Fact == simpleFactChangesRequested {
+	if s := consistencyApply(older).Items[0].Simple; s.Stage == simpleStagePR && s.Fact == simpleFactFixOwed {
 		t.Fatalf("a request recorded for an older head = %+v, want this head's own state", *s)
 	}
 }

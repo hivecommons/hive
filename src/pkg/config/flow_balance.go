@@ -33,9 +33,12 @@ type FlowTargetsConfig struct {
 	// MergesPerHourMin and MergesPerHourMax are the merge rate to aim for.
 	MergesPerHourMin int `yaml:"merges_per_hour_min,omitempty" json:"merges_per_hour_min,omitempty"`
 	MergesPerHourMax int `yaml:"merges_per_hour_max,omitempty" json:"merges_per_hour_max,omitempty"`
-	// OpenItemsMax is how many issues and pull requests may be open before
-	// producers should run less often.
-	OpenItemsMax int `yaml:"open_items_max,omitempty" json:"open_items_max,omitempty"`
+	// InWorkMax is how many items may be in work, the activity monitor's
+	// Moving count, before producers should run less often. Unset it follows
+	// the merge target (FlowInWorkHours). It is not a limit on what is open:
+	// items on hold or blocked are open on purpose, and slowing the producers
+	// does nothing about them (hivecommons/hive#28906).
+	InWorkMax int `yaml:"in_work_max,omitempty" json:"in_work_max,omitempty"`
 	// WaitingForPersonMax is how many rows may wait for a person.
 	WaitingForPersonMax int `yaml:"waiting_for_person_max,omitempty" json:"waiting_for_person_max,omitempty"`
 }
@@ -45,9 +48,14 @@ type FlowTargetsConfig struct {
 const (
 	DefaultFlowMergesPerHourMin    = 20
 	DefaultFlowMergesPerHourMax    = 30
-	DefaultFlowOpenItemsMax        = 110
 	DefaultFlowWaitingForPersonMax = 10
 )
+
+// FlowInWorkHours is the default in-work limit in hours of merges at the top of
+// the merge target. An item in work at that rate merges within this many hours,
+// so more than that in work only waits longer. At 20 to 30 merges an hour it is
+// 90 items.
+const FlowInWorkHours = 3
 
 const (
 	// FlowTargetMax bounds every flow target, so a slip of the keyboard is
@@ -70,7 +78,7 @@ func (t FlowTargetsConfig) Validate() error {
 		v    int
 	}{
 		{"merges_per_hour_min", t.MergesPerHourMin}, {"merges_per_hour_max", t.MergesPerHourMax},
-		{"open_items_max", t.OpenItemsMax}, {"waiting_for_person_max", t.WaitingForPersonMax},
+		{"in_work_max", t.InWorkMax}, {"waiting_for_person_max", t.WaitingForPersonMax},
 	} {
 		if f.v < 0 || f.v > FlowTargetMax {
 			return fmt.Errorf("%s must be between 0 (the default) and %d", f.name, FlowTargetMax)
@@ -92,7 +100,7 @@ func (t FlowTargetsConfig) sanitised() FlowTargetsConfig {
 		return v
 	}
 	t = FlowTargetsConfig{MergesPerHourMin: ok(t.MergesPerHourMin), MergesPerHourMax: ok(t.MergesPerHourMax),
-		OpenItemsMax: ok(t.OpenItemsMax), WaitingForPersonMax: ok(t.WaitingForPersonMax)}
+		InWorkMax: ok(t.InWorkMax), WaitingForPersonMax: ok(t.WaitingForPersonMax)}
 	if t.MergesPerHourMax < t.MergesPerHourMin {
 		t.MergesPerHourMax = 0
 	}
@@ -111,8 +119,8 @@ func (g GovernorConfig) FlowTargets() FlowTargetsConfig {
 	if !highSet && (!lowSet || t.MergesPerHourMin <= DefaultFlowMergesPerHourMax) {
 		t.MergesPerHourMax = DefaultFlowMergesPerHourMax
 	}
-	if t.OpenItemsMax == 0 {
-		t.OpenItemsMax = DefaultFlowOpenItemsMax
+	if t.InWorkMax == 0 {
+		t.InWorkMax = min(FlowInWorkHours*max(t.MergesPerHourMin, t.MergesPerHourMax), FlowTargetMax)
 	}
 	if t.WaitingForPersonMax == 0 {
 		t.WaitingForPersonMax = DefaultFlowWaitingForPersonMax

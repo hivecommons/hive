@@ -8,10 +8,10 @@ const panel = require('./static/flow-panel.js');
 
 const read = f => fs.readFileSync(path.join(__dirname, f), 'utf8');
 const answer = control => ({
-  open_issues: 31, open_prs: 53, merged: { velocity_series: [20, 22, 24] },
-  flow: { produced_series: [9, 12], control: Object.assign({
-    enabled: true, targets: {}, targets_in_force: { merges_per_hour_min: 20, merges_per_hour_max: 30, open_items_max: 110, waiting_for_person_max: 10 },
-    say: { about: 'too-much', line: 'Too much open work: 138 items against a limit of 110. Suggest running producers less often.' },
+  open_issues: 31, open_prs: 53, health: { moving: 49 }, merged: { velocity_series: [20, 22, 24] },
+  flow: { produced_series: [9, 12], moving_series: [44, 47], control: Object.assign({
+    enabled: true, targets: {}, targets_in_force: { merges_per_hour_min: 20, merges_per_hour_max: 30, in_work_max: 90, waiting_for_person_max: 10 },
+    say: { about: 'too-much', line: 'Too much in work: 138 items against a limit of 90. Suggest running producers less often.', source: '138 rows the hive can move now, from the activity monitor. The limit is 90.' },
     by_producers: 8, by_people: 4, by_unknown: 0,
     stages: { ready: 3, working: 9, ci: 12, review: 21, merging: 4, person: 6, stuck: 2 }, open_series: [80, 84],
     merged_recent: 9, recent_minutes: 20, merged_hour: 24, merged_average: 21.5,
@@ -20,18 +20,19 @@ const answer = control => ({
   }, control) },
 });
 
-test('the top level is three numbers, one sentence and one switch, with no target set', () => {
+test('the top level is four numbers, one sentence and one switch, with no target set', () => {
   const v = panel.view(answer());
-  assert.deepEqual([v.produced, v.working, v.merged], ['12 per hour', '84 open', '24 per hour']);
+  assert.deepEqual([v.produced, v.working, v.open, v.merged], ['12 per hour', '49 in work', '84 items', '24 per hour']);
   assert.equal(v.mergedOutside, false);
-  assert.equal(v.say, 'Too much open work: 138 items against a limit of 110. Suggest running producers less often.');
-  assert.deepEqual(v.lines, { produced: [9, 12], working: [80, 84], merged: [20, 22, 24] });
+  assert.equal(v.say, 'Too much in work: 138 items against a limit of 90. Suggest running producers less often.');
+  assert.deepEqual(v.lines, { produced: [9, 12], working: [44, 47, 49], open: [80, 84, 84], merged: [20, 22, 24] });
 
   const top = panel.markup().split('<details')[0];
   const count = re => (top.match(re) || []).length;
   assert.equal(count(/data-flow="say"/g), 1, 'one sentence');
   assert.equal(count(/<p[ >]/g), 1, 'and no other text line');
-  assert.equal(count(/class="flow-big"/g), 3, 'three numbers');
+  assert.equal(count(/class="flow-big"/g), 4, 'four numbers');
+  assert.deepEqual([...top.matchAll(/class="flow-name">([^<]*)</g)].map(m => m[1]), ['Producing', 'Open', 'Working', 'Merging'], 'in the order work goes');
   assert.equal(count(/<fieldset/g), 1, 'one switch');
   const [state, turn] = top.split('<section');
   assert.ok((state.match(/<button/g) || []).length <= 1, 'at most one action beside the sentence');
@@ -52,12 +53,12 @@ test('the merge number is marked only outside the target', () => {
 test('Details has the rest', () => {
   const text = panel.view(answer()).details.join('\n');
   assert.match(text, /8 by producers, 4 by people\./);
-  assert.match(text, /31 issues and 53 changes\. Ready 3, being worked on 9, in checks 12, in review 21, merging 4, waiting for a person 6, stuck 2\./);
+  assert.match(text, /31 issues and 53 changes, also those on hold or blocked\. In work 49: ready 3, being worked on 9, in checks 12, in review 21, merging 4\. Not in work: waiting for a person 6, stuck 2\./);
   assert.match(text, /9 in the last 20 minutes\. 21\.5 per hour on average over 24 hours\./);
   assert.match(panel.view(answer({ average_since: '2026-12-30T14:00:00Z' })).details.join(), /on average since /);
   assert.match(text, /What limits the flow: Review: 21/);
   assert.match(text, /How often they would run: quality from 3h to 4h\./);
-  assert.match(panel.view(answer({ by_unknown: 1 })).details[0], /1 not known yet\.$/);
+  assert.match(panel.view(answer({ by_unknown: 1 })).details[1], /1 not known yet\.$/);
 });
 
 test('the forge request budget in Details: what is left, when it resets, nothing when the forge reports none', () => {
@@ -99,7 +100,7 @@ test('Not moving counts what does not move, by reason', () => {
 test('no numbers yet is a dash, never 0, and off still says how things are', () => {
   for (const d of [null, {}, { flow: {} }]) {
     const v = panel.view(d);
-    assert.deepEqual([v.produced, v.working, v.merged, v.say], ['– per hour', '– open', '– per hour', 'Reading the numbers…']);
+    assert.deepEqual([v.produced, v.working, v.open, v.merged, v.say], ['– per hour', '– in work', '– items', '– per hour', 'Reading the numbers…']);
     assert.deepEqual([v.details, v.mergedOutside], [[], false]);
   }
   const off = panel.view(answer({ enabled: false, advice: undefined, say: { line: 'On target. Nothing needs you.' } }));
@@ -108,9 +109,9 @@ test('no numbers yet is a dash, never 0, and off still says how things are', () 
 });
 
 test('targets: empty is the default, and a wrong number is refused with a plain sentence', () => {
-  assert.deepEqual(panel.targetsOf({ merges_per_hour_min: '20', merges_per_hour_max: ' 30 ', open_items_max: '', waiting_for_person_max: '0' }).targets,
-    { merges_per_hour_min: 20, merges_per_hour_max: 30, open_items_max: 0, waiting_for_person_max: 0 });
-  for (const bad of ['-1', '2.5', 'x', '10001']) assert.match(panel.targetsOf({ open_items_max: bad }).error, /whole numbers/);
+  assert.deepEqual(panel.targetsOf({ merges_per_hour_min: '20', merges_per_hour_max: ' 30 ', in_work_max: '', waiting_for_person_max: '0' }).targets,
+    { merges_per_hour_min: 20, merges_per_hour_max: 30, in_work_max: 0, waiting_for_person_max: 0 });
+  for (const bad of ['-1', '2.5', 'x', '10001']) assert.match(panel.targetsOf({ in_work_max: bad }).error, /whole numbers/);
   assert.match(panel.targetsOf({ merges_per_hour_min: '30', merges_per_hour_max: '20' }).error, /below the lower/);
 });
 
@@ -181,4 +182,35 @@ test('Select all recommended ticks what the adjudicator recommends and nothing f
 test('Your turn says nothing before the hive sent it, and an empty list is a list', () => {
   assert.equal(panel.view(answer()).turn, null);
   assert.deepEqual(panel.view(answer({ your_turn: [] })).turn, []);
+});
+
+// The menu's Throughput chip and the card read one number (health.moving) and
+// one line, so they cannot disagree; what is open is another fact.
+test('Working is the Throughput chip\u2019s middle number, and never what is open', () => {
+  const src = read('static-src/js/tracker-flow.js');
+  const badge = new Function('renderSparkline', 'esc', src + '\nreturn { badge: stageTrackerFlowBadge, gauges: stageTrackerFlowGauges };')(() => '', String);
+  for (const [moving, issues, prs] of [[62, 142, 59], [0, 5, 0], [7, 4, 3]]) {
+    const d = Object.assign(answer(), { open_issues: issues, open_prs: prs, health: { moving } });
+    d.flow.produced = 19; d.flow.merged = 26;
+    const v = panel.view(d);
+    assert.equal(v.working, badge.badge(d).text.split('/')[1] + ' in work');
+    assert.deepEqual(v.lines.working, badge.gauges(d)[1].series);
+    assert.equal(v.open, issues + prs + ' items');
+  }
+  const none = answer(); delete none.health;
+  assert.equal(panel.view(none).working, '– in work', 'never the open count instead');
+});
+
+test('the sentence and the coloured number say where they are from and when it was read', () => {
+  const d = Object.assign(answer(), { generated_at: '2026-12-30T21:05:00Z' }), v = panel.view(d);
+  assert.match(v.source, /^138 rows the hive can move now, from the activity monitor\. The limit is 90\. Read .+\.$/);
+  assert.equal(v.details[0], 'How we know: ' + v.source, 'without a pointer too');
+  assert.match(v.mergedSource, /^24 merged in the last hour, from the hive.s record of merges\. The target is 20 to 30\. Read /);
+});
+
+test('no comparative word on the card without a source', () => {
+  // The sentences and their sources are Go's (TestSayFlowHasASource). Here:
+  // nothing else at the top level compares.
+  const top = panel.markup().split('<details')[0];
+  assert.doesNotMatch(top, /faster|slower|above|below|usual|normal|too (much|little)|slow step|backing up/i);
 });
