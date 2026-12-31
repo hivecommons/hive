@@ -12,18 +12,17 @@ import (
 
 // Every worker's turn on a pull request that needed a push is kept on its stage
 // record (hivecommons/hive#28269): who took it, when, and how it ended. The row
-// lists them in its history and "Who has been on this", the next worker is told
-// what the last ones reported, and a pull request that keeps failing is counted
-// in the health line. Nobody is asked about it.
+// lists them in its history, and the item's provenance card lists them under
+// their own "Attempts to fix it" heading, in the same card as "Who has been on
+// this"; the next worker is told what the last ones reported, and a pull
+// request that keeps failing is counted in the health line. Nobody is asked
+// about it.
 
 const (
 	// fixAttemptAction is what a history line calls such a turn.
 	fixAttemptAction = "Worked on a fix"
 	// fixAttemptNotesMax is how many earlier reports the next worker is given.
 	fixAttemptNotesMax = 3
-	// fixAttemptNotTaken ends the turn of a worker that was handed a fork and
-	// did not pick it up.
-	fixAttemptNotTaken = "not_taken"
 	// fixAttemptSettle is how long an ended claim may still be followed by its
 	// report before the turn counts as one that left nothing.
 	fixAttemptSettle = 2 * time.Minute
@@ -43,13 +42,15 @@ func (s *Server) openFixAttempt(repo string, number int, head, login, model stri
 	})
 }
 
-// closeFixAttempt records what login reported on head: on the turn it opened,
-// or as a turn of its own when the hive did not see it start.
+// closeFixAttempt records what login reported on head: on the turn it opened —
+// including one the board already settled as pushed when the head moved, so a
+// late report replaces that verdict instead of adding the same turn twice — or
+// as a turn of its own when the hive did not see it start.
 func (s *Server) closeFixAttempt(repo string, number int, head, login, outcome, note string, now time.Time) {
 	note = workerFindingText(note)
 	s.stageStoreOrShared().EditFixAttempts(stagelabels.Key(s.canonicalLaneRepo(repo), number), func(l []stagelabels.FixAttempt) []stagelabels.FixAttempt {
 		for i := len(l) - 1; i >= 0; i-- {
-			if l[i].Outcome == "" && l[i].Head == head && l[i].SameWorker(login) {
+			if l[i].Open() && l[i].Head == head && l[i].SameWorker(login) {
 				l[i].EndedAt, l[i].Outcome, l[i].Note = now, outcome, note
 				return l
 			}
@@ -125,7 +126,7 @@ func fixAttemptWords(a stagelabels.FixAttempt) string {
 		return "pushed, still red"
 	case stagelabels.FixAttemptFixed:
 		return "pushed, and its checks passed"
-	case fixAttemptNotTaken:
+	case stagelabels.FixAttemptNotTaken:
 		return "was handed it and did not pick it up"
 	case clankerLaneOutcomeNoWorkNeeded:
 		return with("nothing to change")
@@ -302,10 +303,12 @@ func (s *Server) redPushRetryAt(it StageTrackerItem) time.Time {
 	rec, _ := s.stageStoreOrShared().Get(stagelabels.Key(repo, it.Number))
 	red, last := 0, time.Time{}
 	// The list keeps only the newest stagelabels.FixAttemptsMax turns; the red
-	// pushes cut from it still count while the run reaches back to its start.
-	if len(rec.FixAttempts) > 0 && !rec.FixAttempts[0].At.Before(s.personDecidedAt(repo, it.Number)) &&
+	// pushes cut from it still count while the run reaches back to its start
+	// and none of them ran before the person's last decision.
+	decided := s.personDecidedAt(repo, it.Number)
+	if len(rec.FixAttempts) > 0 && !rec.FixAttempts[0].At.Before(decided) &&
 		!slices.ContainsFunc(rec.FixAttempts, func(a stagelabels.FixAttempt) bool { return a.Outcome == stagelabels.FixAttemptFixed }) {
-		red = rec.RedDropped
+		red = rec.RedDroppedSince(decided)
 	}
 	for _, a := range s.failingAttempts(it.Repo, it.Number) {
 		if a.Outcome == stagelabels.FixAttemptRed {

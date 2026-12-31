@@ -67133,18 +67133,24 @@ function burnAreaChart() {
     // new one is here.
     async function hiveNewsOnDemand(query, pressed) {
       const seq = ++_hiveNews.seq;
-      const follow = _hiveNews.follow;
+      // A picked window is drawn into the newspaper page; the Feed hides it.
+      hiveNewsView('paper', false);
+      // Keep what follow was before the first pick, so a second pick that
+      // fails does not leave automatic refresh off.
+      if (_hiveNews.resumeFollow === undefined) _hiveNews.resumeFollow = _hiveNews.follow;
       _hiveNews.follow = false;
       hiveNewsStatus('Loading…');
       try {
         const body = await hiveNewsFetch('/api/news/on-demand?' + query);
         if (seq !== _hiveNews.seq) return;
+        _hiveNews.resumeFollow = undefined;
         hiveNewsPressed(pressed);
         hiveNewsStatus('');
         hiveNewsShow(body.edition, body);
       } catch (err) {
         if (seq !== _hiveNews.seq) return;
-        _hiveNews.follow = follow;
+        _hiveNews.follow = _hiveNews.resumeFollow;
+        _hiveNews.resumeFollow = undefined;
         hiveNewsStatus('That time could not be shown: ' + err.message);
       }
     }
@@ -67157,6 +67163,8 @@ function burnAreaChart() {
 
     function hiveNewsLatest() {
       _hiveNews.seq++;
+      _hiveNews.resumeFollow = undefined;
+      hiveNewsView('paper', false);
       _hiveNews.follow = true;
       _hiveNews.shown = '';
       hiveNewsPressed('');
@@ -117753,7 +117761,7 @@ function burnAreaChart() {
       const text = capabilityGapsText(caps);
       if (!text) return '<p class="config-help">No reported token permission blockers.</p>';
       const link = appSettingsUrl ? ' <a href="' + esc(appSettingsUrl) + '" target="_blank" rel="noopener">Check App settings ↗</a>' : '';
-      return '<p class="config-help ham-capability-gap" role="status">' + esc(text) + '. Check the App grant and reporting agent’s token tier; the trusted tier carries `workflows: write` when the App grants it.' + link + ' Re-check permissions on a row probes the installation.</p>';
+      return '<p class="config-help ham-capability-gap" role="status">' + esc(text) + '. Check the App grant and the reporting agent’s token tier. The trusted tier carries `workflows: write` when the App grants it.' + link + ' Re-check permissions on a row probes the installation.</p>';
     }
 
     function securityModelDatalistHtml() {
@@ -117802,7 +117810,7 @@ function burnAreaChart() {
 
     const SUBSTRATE_SANDBOX_FIELDS = [
       { key: 'endpoint', label: 'Endpoint', kind: 'text', global: 'agent_sandbox.substrate.endpoint', agent: 'agents.<key>.sandbox.substrate.endpoint', help: `Substrate Control API address (host:port or an http(s):// URL). Empty uses api.ate-system.svc:443.` },
-      { key: 'atespace', label: 'Atespace', kind: 'text', global: 'agent_sandbox.substrate.atespace', agent: 'agents.<key>.sandbox.substrate.atespace', help: `Substrate atespace (its tenant namespace, not a Kubernetes namespace) actors are created in. Empty uses hive.` },
+      { key: 'atespace', label: 'Atespace', kind: 'text', global: 'agent_sandbox.substrate.atespace', agent: 'agents.<key>.sandbox.substrate.atespace', help: `An actor is one sandbox instance an agent's kick runs in. Substrate atespace (its tenant namespace, not a Kubernetes namespace) actors are created in. Empty uses hive.` },
       { key: 'token_env', label: 'Token env', kind: 'text', global: 'agent_sandbox.substrate.token_env', agent: 'agents.<key>.sandbox.substrate.token_env', help: `Environment variable holding a Control API bearer token. Empty reads the token file instead.` },
       { key: 'token_file', label: 'Token file', kind: 'text', global: 'agent_sandbox.substrate.token_file', agent: 'agents.<key>.sandbox.substrate.token_file', help: `Projected ServiceAccount token file hive authenticates with. Empty uses /var/run/secrets/ate/token.` },
       { key: 'ca_file', label: 'CA file', kind: 'text', global: 'agent_sandbox.substrate.ca_file', agent: 'agents.<key>.sandbox.substrate.ca_file', help: `PEM bundle the Control API serving certificate chains to. Empty uses the projected CA when present, else the system roots.` },
@@ -117817,7 +117825,7 @@ function burnAreaChart() {
       { key: 'cpu_millicores', label: 'CPU (millicores)', kind: 'int', global: 'agent_sandbox.substrate.cpu_millicores', agent: 'agents.<key>.sandbox.substrate.cpu_millicores', help: `ActorTemplate CPU limit. 0 uses 2000.` },
       { key: 'memory_bytes', label: 'Memory (bytes)', kind: 'int', global: 'agent_sandbox.substrate.memory_bytes', agent: 'agents.<key>.sandbox.substrate.memory_bytes', help: `ActorTemplate memory limit. 0 uses 4 GiB.` },
       { key: 'worker_selector', label: 'Worker selector', kind: 'map', global: 'agent_sandbox.substrate.worker_selector.<key>', agent: 'agents.<key>.sandbox.substrate.worker_selector.<key>', help: `Pins actors to WorkerPools carrying these labels, one key=value per line. Empty means any pool.` },
-      { key: 'snapshot_on_idle', label: 'Snapshot on idle', kind: 'bool', global: 'agent_sandbox.substrate.snapshot_on_idle', agent: 'agents.<key>.sandbox.substrate.snapshot_on_idle', help: `Suspend the actor with a snapshot after the kick instead of deleting it. Only the latest snapshot per agent is kept while hive runs (the previous one is deleted on the next suspend); each costs object storage.` },
+      { key: 'snapshot_on_idle', label: 'Snapshot on idle', kind: 'bool', global: 'agent_sandbox.substrate.snapshot_on_idle', agent: 'agents.<key>.sandbox.substrate.snapshot_on_idle', help: `Suspend the actor with a snapshot after the kick instead of deleting it. Only the latest snapshot per agent is kept while hive runs; the previous one is deleted on the next suspend. Each snapshot costs object storage.` },
       { key: 'allow_hosts', label: 'Allow hosts', kind: 'lines', global: 'agent_sandbox.substrate.allow_hosts[]', agent: 'agents.<key>.sandbox.substrate.allow_hosts[]', help: `Additional egress hosts (host or host:port, leading *. wildcard allowed), one per line, on top of the GitHub hosts.` },
       { key: 'policy_profile', label: 'Policy profile', kind: 'text', global: 'agent_sandbox.substrate.policy_profile', agent: 'agents.<key>.sandbox.substrate.policy_profile', help: `Operator-side policy profile recorded on the template.` },
     ];
@@ -118204,7 +118212,7 @@ function burnAreaChart() {
             <div class="config-field" data-setting-key="ioscan.classifier.warn_threshold"><label>Warn threshold</label><input type="number" min="0" max="1" step="0.01" value="${(sec.ioscanClassifier || {}).warnThreshold ?? ''}" data-change-action="gh53"></div>
             <div class="config-field" data-setting-key="ioscan.classifier.block_threshold"><label>Block threshold</label><input type="number" min="0" max="1" step="0.01" value="${(sec.ioscanClassifier || {}).blockThreshold ?? ''}" data-change-action="gh54"></div>
           </div>`
-        : '<p class="muted-xs m-0 mt-4">ioscan classifier fields are not present in this v4 backend yet; this disclosure will render them automatically when the API reports support.</p>';
+        : '<p class="muted-xs m-0 mt-4">ioscan classifier fields are not present in this v4 backend yet. This disclosure will render them automatically when the API reports support.</p>';
       // The classifier switch and its fail mode. Without them an L5-L6 hive
       // with no model endpoint withholds all untrusted text and the owner
       // has no dashboard way out. Empty follows the default, so each select
@@ -118216,7 +118224,7 @@ function burnAreaChart() {
       const classifierReasoningEffortOptions = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
       const classifierControls = Object.prototype.hasOwnProperty.call(sec, 'ioscanClassifierSetting')
         ? `<div class="config-field" data-setting-key="ioscan.classifier.enabled">
-          <label>Semantic classifier ${settingHelpMark('ioscan', '', 'Semantic classifier', `A model scores the untrusted text the rules let through. The default is on at ACMM L4–L6 and off below. It needs a model gateway or the claude CLI backend. Switching it off takes effect on the next pass; switching it on takes effect after a restart.`)}</label>
+          <label>Semantic classifier ${settingHelpMark('ioscan', '', 'Semantic classifier', `A model scores the untrusted text the rules let through. The ACMM level (the autonomy level) says how much the hive may do on its own. The default is on at ACMM L4–L6 and off below. It needs a model gateway or the claude CLI backend. Switching it off takes effect on the next pass; switching it on takes effect after a restart.`)}</label>
           <select data-change-action="markDirty" data-arg0="security" data-arg1="ioscanClassifierSetting" data-arg-types="s,s,v">
             <option value="" ${classifierSetting === '' ? 'selected' : ''}>level default (now ${sec.ioscanClassifierEnabled ? 'on' : 'off'})</option>
             <option value="on" ${classifierSetting === 'on' ? 'selected' : ''}>on</option>
@@ -118224,7 +118232,7 @@ function burnAreaChart() {
           </select>
         </div>
         <div class="config-field" data-setting-key="ioscan.classifier.fail_mode">
-          <label>Classifier fail mode ${settingHelpMark('ioscan', '', 'Classifier fail mode', `What happens when the classifier cannot answer (no model endpoint, timeout, unreadable reply): open passes the rule-cleaned text on; closed withholds it. The default follows ioscan fail mode.`)}</label>
+          <label>Classifier fail mode ${settingHelpMark('ioscan', '', 'Classifier fail mode', `What happens when the classifier cannot answer. No model endpoint, a timeout or an unreadable reply all count. Open passes the rule-cleaned text on; closed withholds it. The default follows ioscan fail mode.`)}</label>
           <select data-change-action="markDirty" data-arg0="security" data-arg1="ioscanClassifierFailMode" data-arg-types="s,s,v">
             <option value="" ${classifierFailSetting === '' ? 'selected' : ''}>follow ioscan fail mode (now ${esc(sec.ioscanClassifierFailMode || 'open')})</option>
             <option value="open" ${classifierFailSetting === 'open' ? 'selected' : ''}>open — pass rule-cleaned text on</option>
@@ -118232,7 +118240,7 @@ function burnAreaChart() {
           </select>
         </div>
         <div class="config-field" data-setting-key="ioscan.classifier.backend">
-          <label>Classifier backend ${settingHelpMark('ioscan', '', 'Classifier backend', `Model endpoint uses the governor's OpenAI-compatible gateway. claude, copilot and omp run the classifier through that CLI with every tool disabled, no MCP servers, no GitHub token and an empty working directory. When this is empty and no model endpoint is configured, boot uses the tool-less CLI the hive's agents run on. codex and gemini cannot run without tools and are refused. Saving here applies immediately; a model endpoint or hive.yaml change takes effect after a restart.`)}</label>
+          <label>Classifier backend ${settingHelpMark('ioscan', '', 'Classifier backend', `Model endpoint uses the governor's OpenAI-compatible gateway. The governor is the policy engine that decides what work the hive does. The claude, copilot and omp backends run the classifier through that CLI. Every tool is disabled there: no MCP servers, no GitHub token, an empty working directory. When this is empty and no model endpoint is configured, boot uses the tool-less CLI the hive's agents run on. The codex and gemini backends cannot run without tools and are refused. Saving here applies immediately. A model endpoint or hive.yaml change takes effect after a restart.`)}</label>
           <select data-change-action="markDirty" data-arg0="security" data-arg1="ioscanClassifierBackend" data-arg-types="s,s,v">
             <option value="" ${classifierBackend === '' ? 'selected' : ''}>model endpoint (HTTP)</option>
             <option value="claude" ${classifierBackend === 'claude' ? 'selected' : ''}>claude — tool-less CLI</option>
@@ -118242,7 +118250,7 @@ function burnAreaChart() {
           </select>
         </div>
         <div class="config-field" data-setting-key="ioscan.classifier.model">
-          <label>Classifier model ${settingHelpMark('ioscan', '', 'Classifier model', `The model the classifier asks for, on the model endpoint or the CLI backend. Empty uses the default model of the model endpoint (governor.trajectory, governor.litellm or the model gateway); for a CLI backend, the CLI default or the model the hive's agents on it run. A small, fast model that is not a reasoning model fits best: the verdict has a 180-token cap, and a reasoning model can spend it thinking and return no JSON. Saving here applies immediately.`)}</label>
+          <label>Classifier model ${settingHelpMark('ioscan', '', 'Classifier model', `The model the classifier asks for, on the model endpoint or the CLI backend. Empty uses the model endpoint's default model: governor.trajectory, governor.litellm or the model gateway. On a CLI backend, empty uses the CLI default, or the model the hive's agents on it run. A small, fast model that is not a reasoning model fits best. The verdict has a 180-token cap. A reasoning model can spend it thinking and return no JSON. Saving here applies immediately.`)}</label>
           ${securityModelInput('ioscanClassifierModel', sec.ioscanClassifierModel || '', 'endpoint default model')}
         </div>
         <div class="config-field" data-setting-key="ioscan.classifier.reasoning_effort">
@@ -118254,10 +118262,10 @@ function burnAreaChart() {
           </select>
         </div>
         <div class="config-field-row">
-          <div class="config-field" data-setting-key="ioscan.classifier.endpoint_calls_per_eval"><label>Endpoint calls per pass ${settingHelpMark('ioscan', '', 'Endpoint calls per pass', `Model endpoint only (no CLI backend). Classifier calls per scheduler pass; text beyond it is skipped (budget_exhausted): withheld when the classifier fails closed, passed on unclassified when it fails open. This counts calls, not money. 0 uses the default, 256. At most 4096.`)}</label><input type="number" min="0" max="4096" value="${Number(sec.ioscanClassifierEndpointCallsPerEval || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierEndpointCallsPerEval" data-arg-types="s,v"></div>
-          <div class="config-field" data-setting-key="ioscan.classifier.timeout_s"><label>Endpoint timeout (seconds) ${settingHelpMark('ioscan', '', 'Endpoint timeout (seconds)', `Model endpoint only (no CLI backend). How long one classifier request may take before it fails as a timeout; with the classifier failing closed that text is withheld. Raise it for a slow or busy local model. 0 uses the default, 20. 1 to 300.`)}</label><input type="number" min="0" max="300" value="${Number(sec.ioscanClassifierTimeoutS || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierTimeoutS" data-arg-types="s,v"></div>
-          <div class="config-field" data-setting-key="ioscan.classifier.cli_budget_per_eval"><label>CLI calls per pass ${settingHelpMark('ioscan', '', 'CLI calls per pass', `CLI backend only. Classifier calls per scheduler pass; text beyond it is withheld when the classifier fails closed, passed on unclassified when it fails open. 0 uses the default, 8. At most 64.`)}</label><input type="number" min="0" max="64" value="${Number(sec.ioscanClassifierCliBudgetPerEval || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierCliBudgetPerEval" data-arg-types="s,v"></div>
-          <div class="config-field" data-setting-key="ioscan.classifier.cli_daily_quota"><label>CLI calls per day ${settingHelpMark('ioscan', '', 'CLI calls per day', `CLI backend only. Classifier calls per UTC day; once reached, until the next UTC day text is withheld when the classifier fails closed, passed on unclassified when it fails open. 0 uses the default, 500.`)}</label><input type="number" min="0" value="${Number(sec.ioscanClassifierCliDailyQuota || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierCliDailyQuota" data-arg-types="s,v"></div>
+          <div class="config-field" data-setting-key="ioscan.classifier.endpoint_calls_per_eval"><label>Endpoint calls per pass ${settingHelpMark('ioscan', '', 'Endpoint calls per pass', `Model endpoint only (no CLI backend). Classifier calls per scheduler pass. Text beyond it is skipped (budget_exhausted). Failing closed holds the text back; failing open passes it on unscored. This counts calls, not money. 0 uses the default, 256. At most 4096.`)}</label><input type="number" min="0" max="4096" value="${Number(sec.ioscanClassifierEndpointCallsPerEval || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierEndpointCallsPerEval" data-arg-types="s,v"></div>
+          <div class="config-field" data-setting-key="ioscan.classifier.timeout_s"><label>Endpoint timeout (seconds) ${settingHelpMark('ioscan', '', 'Endpoint timeout (seconds)', `Model endpoint only (no CLI backend). How long one classifier request may take before it fails as a timeout. With the classifier failing closed, that text is withheld. Raise it for a slow or busy local model. 0 uses the default, 20. 1 to 300.`)}</label><input type="number" min="0" max="300" value="${Number(sec.ioscanClassifierTimeoutS || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierTimeoutS" data-arg-types="s,v"></div>
+          <div class="config-field" data-setting-key="ioscan.classifier.cli_budget_per_eval"><label>CLI calls per pass ${settingHelpMark('ioscan', '', 'CLI calls per pass', `CLI backend only. Classifier calls per scheduler pass. Text beyond it is withheld when the classifier fails closed. Failing open passes it on unscored. 0 uses the default, 8. At most 64.`)}</label><input type="number" min="0" max="64" value="${Number(sec.ioscanClassifierCliBudgetPerEval || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierCliBudgetPerEval" data-arg-types="s,v"></div>
+          <div class="config-field" data-setting-key="ioscan.classifier.cli_daily_quota"><label>CLI calls per day ${settingHelpMark('ioscan', '', 'CLI calls per day', `CLI backend only. Classifier calls per UTC day. Once the quota is reached, text is withheld until the next UTC day when the classifier fails closed. Failing open passes it on unscored. 0 uses the default, 500.`)}</label><input type="number" min="0" value="${Number(sec.ioscanClassifierCliDailyQuota || 0)}" data-change-action="markSecurityNumber" data-arg0="ioscanClassifierCliDailyQuota" data-arg-types="s,v"></div>
         </div>`
         : '';
 
@@ -118265,7 +118273,7 @@ function burnAreaChart() {
         <p class="config-help">YAML keys: <code>ioscan.enabled</code>, <code>ioscan.fail_mode</code>, <code>ioscan.canaries</code>, <code>ioscan.classifier.enabled</code>, <code>ioscan.classifier.fail_mode</code>, <code>ioscan.classifier.model</code>, <code>ioscan.classifier.backend</code>, <code>ioscan.classifier.reasoning_effort</code>, <code>ioscan.classifier.cli_budget_per_eval</code>, <code>ioscan.classifier.cli_daily_quota</code>, <code>ioscan.classifier.endpoint_calls_per_eval</code>, <code>ioscan.classifier.timeout_s</code>, <code>ioscan.classifier.warn_threshold</code>, <code>ioscan.classifier.block_threshold</code>.</p>
         <div class="config-toggle" data-setting-key="ioscan.enabled">
           <div class="config-toggle-switch ${sec.ioscanEnabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="security" data-key="ioscanEnabled"></div>
-          <span class="config-toggle-label">Input/Output scanning (ioscan) ${settingHelpMark('ioscan', '', 'Input/Output scanning (ioscan)', `Scan untrusted issue/PR text for prompt-injection and dangerous directives before agent kicks.`)}</span>
+          <span class="config-toggle-label">Input/Output scanning (ioscan) ${settingHelpMark('ioscan', '', 'Input/Output scanning (ioscan)', `Scan untrusted issue/PR text for prompt-injection and dangerous directives before agent kicks. A kick is one work turn handed to an agent.`)}</span>
         </div>
         <div class="config-field">
           <label>ioscan fail mode ${settingHelpMark('ioscan', '', 'ioscan fail mode', `open redacts and continues; closed blocks kicks with critical injection findings.`)}</label>
@@ -118280,7 +118288,7 @@ function burnAreaChart() {
         </div>
         ${classifierControls}
         <div class="qa-schedule" id="ioscan-classifier-outcomes">
-          <div class="qa-schedule-label">Classifier outcomes, last 24 hours ${settingHelpMark('ioscan', '', 'Classifier outcomes', `Counted from the ioscan_classifier audit entries. Scored text got a classifier verdict. Skipped text went unscored because the per-pass call limit (budget_exhausted) or the CLI daily quota was used up; with the classifier failing closed it was withheld, failing open it was passed on. Failed calls are split by cause; with the classifier failing closed their text was withheld.`)}</div>
+          <div class="qa-schedule-label">Classifier outcomes, last 24 hours ${settingHelpMark('ioscan', '', 'Classifier outcomes', `Counted from the ioscan_classifier audit entries. Scored text got a classifier verdict. Skipped text went unscored because the per-pass call limit (budget_exhausted) or the CLI daily quota was used up. Failing closed withheld it; failing open passed it on. Failed calls are split by cause. With the classifier failing closed, their text was withheld.`)}</div>
           <div class="qa-note">Endpoint request timeout: ${esc(String(Number(sec.ioscanClassifierEffectiveTimeoutS || sec.ioscanClassifierTimeoutS || 20)))}s per call (timeouts are counted under Failed as timeout).</div>
           <div id="ioscan-classifier-outcomes-host"><div class="qa-note">Loading…</div></div>
         </div>
@@ -118290,18 +118298,18 @@ function burnAreaChart() {
       const mergeGates = `
         <div class="config-toggle">
           <div class="config-toggle-switch ${sec.intentEnforce ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="security" data-key="intentEnforce"></div>
-          <span class="config-toggle-label">Enforce intent authorization on merges ${yamlHint('intent.enforce')} ${settingHelpMark('settings', 'security-and-access', 'Enforce intent authorization', `Off (report-only) by default. When on, a PR whose intent verdict or alignment check denies it is held from merging instead of only being logged.`)}</span>
+          <span class="config-toggle-label">Enforce intent authorization on merges ${yamlHint('intent.enforce')} ${settingHelpMark('settings', 'security-and-access', 'Enforce intent authorization', `Off (report-only) by default. When on, a PR whose intent verdict or alignment check denies it is held from merging, not only logged.`)}</span>
         </div>
         <div class="config-toggle">
           <div class="config-toggle-switch ${sec.intentShadow ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="security" data-key="intentShadow"></div>
-          <span class="config-toggle-label">Shadow-evaluate intent authorization (record only) ${yamlHint('intent.shadow')} ${settingHelpMark('settings', 'security-and-access', 'Shadow-evaluate intent authorization', `Off by default. While enforcement is off, evaluates every merge as if it were on and records whether intent verification would have blocked it on the PR&apos;s evidence bundle and in the log. Never blocks a merge; ignored when enforcement is on.`)}</span>
+          <span class="config-toggle-label">Shadow-evaluate intent authorization (record only) ${yamlHint('intent.shadow')} ${settingHelpMark('settings', 'security-and-access', 'Shadow-evaluate intent authorization', `Off by default. While enforcement is off, this evaluates every merge as if it were on. It records whether intent verification would have blocked the merge, on the PR&apos;s evidence bundle and in the log. Never blocks a merge. Ignored when enforcement is on.`)}</span>
         </div>
         <details style="margin:10px 0 18px"><summary style="cursor:pointer;color:var(--muted);font-size:0.78rem;font-weight:600">Advanced intent</summary>
-          <div class="config-field"><label>Alignment model ${yamlHint('intent.alignment_model')} ${settingHelpMark('settings', 'security-and-access', 'Intent alignment model', `Model that checks whether a PR&apos;s change matches the intent of the issue it fixes, using the configured reviewer endpoint. Empty leaves the alignment check off.`)}</label>${securityModelInput('intentAlignmentModel', sec.intentAlignmentModel || '', 'leave empty for default')}</div>
+          <div class="config-field"><label>Alignment model ${yamlHint('intent.alignment_model')} ${settingHelpMark('settings', 'security-and-access', 'Intent alignment model', `Model that checks whether a PR&apos;s change matches the intent of the issue it fixes. It uses the configured reviewer endpoint. Empty leaves the alignment check off.`)}</label>${securityModelInput('intentAlignmentModel', sec.intentAlignmentModel || '', 'leave empty for default')}</div>
           ${intentListField('Test path patterns', 'intent.test_path_patterns[]', 'intentTestPathPatterns', 'testPathPatterns', 'Globs that mark a changed file as a test. A PR that deletes or weakens matching files needs stronger authorization.')}
           ${intentListField('Docs path patterns', 'intent.docs_path_patterns[]', 'intentDocsPathPatterns', 'docsPathPatterns', 'Globs that mark a changed file as documentation. Docs-only and test-only changes skip the alignment check.')}
           ${intentListField('Guardrail path patterns', 'intent.guardrail_path_patterns[]', 'intentGuardrailPathPatterns', 'guardrailPathPatterns', 'Globs for policy, workflow and ownership files. Any PR touching one is classified in the highest intent tier.')}
-          ${intentListField('Feature signals', 'intent.feature_signals[]', 'intentFeatureSignals', 'featureSignals', 'Words in a PR title or label that mark it as a new feature, which needs an approved plan or human approval.')}
+          ${intentListField('Feature signals', 'intent.feature_signals[]', 'intentFeatureSignals', 'featureSignals', 'Words in a PR title or label that mark it as a new feature. A new feature needs an approved plan or human approval.')}
         </details>
 
         <div class="config-toggle">
@@ -118409,11 +118417,11 @@ function burnAreaChart() {
       const suspicious = `
         <div class="config-toggle">
           <div class="config-toggle-switch ${sn.enabled ? 'on' : ''}" data-action="toggleSentinelEnabled"></div>
-          <span class="config-toggle-label">Suspicious-activity alerts ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Suspicious-activity alerts', `Every sweep (~15 min) inspects open PRs from any author. A PR matching a behavior below gets one explanatory comment per push; untrusted authors also get the blocking alert label, while trusted Hive authors default to informational notices that do not block merge.`)}</span>
+          <span class="config-toggle-label">Suspicious-activity alerts ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Suspicious-activity alerts', `The sentinel is the suspicious-activity check. Every sweep (about 15 minutes) inspects open PRs from any author. The sweep is the hive's regular pass over open work. A PR matching a behavior below gets one explanatory comment per push. Untrusted authors also get the blocking alert label. Trusted Hive authors default to informational notices that do not block merge.`)}</span>
         </div>
         <div class="config-toggle">
           <div class="config-toggle-switch ${sn.trustedAuthorsBlock ? 'on' : ''} ${sn.enabled ? '' : 'disabled'}" data-action="toggleSentinelTrustedAuthorsBlock"></div>
-          <span class="config-toggle-label">Block trusted authors ${yamlHint('sentinel.trusted_authors_block')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Block trusted authors', `Default off: Hive App PRs, owner-authored PRs and allow-listed bot PRs still get a Sentinel notice and audit record, but Hive does not add the alert label or block merge. Turn on to add the label for trusted authors too.`)}</span>
+          <span class="config-toggle-label">Block trusted authors ${yamlHint('sentinel.trusted_authors_block')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Block trusted authors', `Default off. Hive App PRs, owner-authored PRs and allow-listed bot PRs still get a Sentinel notice and audit record. But Hive does not add the alert label or block merge. Turn on to add the label for trusted authors too.`)}</span>
         </div>
         <div class="config-field-row">
           <div class="config-field"><label>Alert label</label><input type="text" value="${esc(sn.label || 'sentinel-alert')}" placeholder="sentinel-alert" data-change-action="gh81" ${sn.enabled ? '' : 'disabled'}></div>
@@ -118425,7 +118433,7 @@ function burnAreaChart() {
           <p class="muted-xs">Per-repository lists (YAML <code>project.repo_policies[].sentinel_sensitive_paths[]</code>, set below): ${snRepoPathsText}. A listed repository uses its own list instead of this one.</p>
         </div>
         <div class="config-field" id="sn-repo-sensitive-paths">
-          <label>Sensitive files per repository ${yamlHint('project.repo_policies[].sentinel_sensitive_paths[]')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Sensitive files per repository', `Gives one repository its own sensitive-file list, so you can stop flagging files such as lockfiles only where that repository's maintainer agrees. hive-wide list (the default) uses Sensitive files above; own list replaces it for that repository alone, one glob per line, and a later change to the hive-wide list does not reach it; flag no paths stops the sensitive_path rule there (other rules still run). Choose hive-wide list again to clear the override. Saving changes only the repositories you changed here, and it is recorded in the audit log.`)}</label>
+          <label>Sensitive files per repository ${yamlHint('project.repo_policies[].sentinel_sensitive_paths[]')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Sensitive files per repository', `Gives one repository its own sensitive-file list. For example, stop flagging lockfiles only where that repository's maintainer agrees. With hive-wide list (the default), the repository uses the Sensitive files list above. With own list, the repository gets its own globs, one per line. A later change to the hive-wide list does not reach it. With flag no paths, the sensitive_path rule stops there; other rules still run. Choose hive-wide list again to clear the override. Saving changes only the repositories you changed here, and it is recorded in the audit log.`)}</label>
           ${snWatchedRepos.length ? `<table class="sn-repo-paths-table"><thead><tr><th>Repository</th><th>Uses</th><th>Globs</th></tr></thead><tbody>${snRepoRows}</tbody></table>` : '<p class="muted-xs">No repositories in project.repos yet.</p>'}
         </div>
         <div class="config-field">
@@ -118438,7 +118446,7 @@ function burnAreaChart() {
         </div>
         <div class="config-toggle">
           <div class="config-toggle-switch ${sn.autoRefineEnabled ? 'on' : ''} ${sn.enabled ? '' : 'disabled'}" data-action="toggleSentinelAutoRefine"></div>
-          <span class="config-toggle-label">Auto-refine after consistent releases ${yamlHint('sentinel.auto_refine.enabled')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Auto-refine after consistent releases', `Default off. When on, a (path, shape) pair that maintainers released as reviewed-benign at the configured number of distinct heads is refined automatically, without a per-pair confirmation. Behavior-class detections are never eligible, every automatic refinement is journaled with its supporting releases under Rule refinements below, and Revert there restores the alert.`)}</span>
+          <span class="config-toggle-label">Auto-refine after consistent releases ${yamlHint('sentinel.auto_refine.enabled')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Auto-refine after consistent releases', `Default off. When on, a (path, shape) pair released as reviewed-benign at the configured number of distinct heads is refined automatically. No per-pair confirmation is asked. Behavior-class detections are never eligible. Every automatic refinement is journaled with its supporting releases under Rule refinements below. Revert there restores the alert.`)}</span>
         </div>
         <div class="config-field-row">
           <div class="config-field"><label>Releases at distinct heads (N) ${yamlHint('sentinel.auto_refine.min_releases')} ${settingHelpMark('operator-reference/sweeps-and-operations', 'suspicious-activity-alerts-sentinel', 'Releases at distinct heads', `How many maintainer releases of the same (path, shape), each at a different head SHA, auto-refinement needs. Re-releasing one head counts once. Default 3, at least 2.`)}</label><input type="number" min="2" max="100" value="${Number(sn.autoRefineMinReleases) || 3}" data-change-action="markSentinelDirty" data-arg0="autoRefineMinReleases" data-arg-types="s,N" ${sn.enabled && sn.autoRefineEnabled ? '' : 'disabled'}></div>
@@ -118447,7 +118455,7 @@ function burnAreaChart() {
       setTimeout(loadSentinelFindings, 0);
       const suspiciousFindings = `
         <div class="qa-schedule" id="sentinel-findings">
-          <div class="qa-schedule-label">Sentinel findings ${settingHelpMark('settings', 'features', 'Write-back containment', `Every PR the sentinel flagged this process lifetime, including findings the write-back containment gate kept off GitHub (ACMM level below the sentinel floor, no opt-in label, or a PR that predates hive's write access). Suppressed findings exist only here and in /api/sentinel.`)}</div>
+          <div class="qa-schedule-label">Sentinel findings ${settingHelpMark('settings', 'features', 'Write-back containment', `Every PR the sentinel flagged this process lifetime. It includes findings the write-back containment gate kept off GitHub. Reasons: ACMM level below the sentinel floor, no opt-in label, or a PR that predates hive's write access. Suppressed findings exist only here and in /api/sentinel.`)}</div>
           <div id="sentinel-findings-host"><div class="qa-note">Loading…</div></div>
         </div>`;
 
@@ -118460,7 +118468,7 @@ function burnAreaChart() {
       setTimeout(loadSentinelRefinements, 0);
       const releaseFeedback = `
         <div class="qa-schedule" id="sentinel-refinements">
-          <div class="qa-schedule-label">Rule refinements from released holds ${settingHelpMark('settings', 'features', 'Rule refinements from released holds', `When a maintainer releases a sentinel hold as reviewed-benign, Hive records the flagged path and the shape of its change. Pairs with at least one supporting release are proposed here; Confirm writes the refinement to <code>sentinel.refinements</code> so sensitive_path stops alerting on that exact path and shape (behavior rules are never refined), Revert removes the refinement (the hunk-aware rule still applies on its own), and Dismiss remembers the decision for those releases. Nothing is refined without a confirmation unless <code>sentinel.auto_refine</code> is on: then a pair released at N distinct heads is refined automatically (up to the cap), listed here with its supporting releases, and Revert restores the alert.`)}</div>
+          <div class="qa-schedule-label">Rule refinements from released holds ${settingHelpMark('settings', 'features', 'Rule refinements from released holds', `When a maintainer releases a sentinel hold as reviewed-benign, Hive records the flagged path and the shape of its change. Pairs with at least one supporting release are proposed here. Confirm writes the refinement to <code>sentinel.refinements</code>, so sensitive_path stops alerting on that exact path and shape. Behavior rules are never refined. Revert removes the refinement; the hunk-aware rule still applies on its own. Dismiss remembers the decision for those releases. Nothing is refined without a confirmation unless <code>sentinel.auto_refine</code> is on. Then a pair released at N distinct heads is refined automatically, up to the cap. It is listed here with its supporting releases. Revert restores the alert.`)}</div>
           <div id="sentinel-refinements-host"><div class="qa-note">Loading…</div></div>
         </div>`;
 
@@ -118549,9 +118557,9 @@ function burnAreaChart() {
       const card = writeSurfaceNode('div', 'border:1px solid var(--border);border-radius:8px;padding:14px;background:var(--surface);max-width:640px');
       card.appendChild(writeSurfaceNode('div', 'font-weight:600;font-size:0.9rem;margin-bottom:var(--sp-4)', 'Lane write allowlist'));
       card.appendChild(writeSurfaceNode('div', 'font-size:0.74rem;color:var(--muted);line-height:1.5;margin-bottom:var(--sp-4)',
-        'Limits which GitHub writes each agent lane may ask the hive to perform (open a PR, comment, merge and so on). ' +
-        'A lane that is not listed is unrestricted, so an empty allowlist changes nothing. Listing a lane narrows it to the ' +
-        'listed operations; "lane:" with nothing after it allows nothing, and "*" allows everything. ' +
+        'Limits the GitHub writes each agent lane may ask for: open a PR, comment, merge and so on. ' +
+        'A lane is a named path work moves along. A lane that is not listed is unrestricted, so an empty allowlist changes nothing. ' +
+        'Listing a lane narrows it to the listed operations. "lane:" with nothing after it allows nothing, and "*" allows everything. ' +
         'One lane per line, for example "scanner: create_issue, comment, claim".'));
       card.appendChild(writeSurfaceNode('div', 'font-size:0.72rem;color:var(--muted);margin-bottom:var(--sp-3)',
         'Operations: ' + (d.ops || []).join(', ')));
@@ -118663,7 +118671,7 @@ function burnAreaChart() {
       const card = writeSurfaceNode('div', 'border:1px solid var(--border);border-radius:8px;padding:14px;background:var(--surface);max-width:640px');
       card.appendChild(writeSurfaceNode('div', 'font-weight:600;font-size:0.9rem;margin-bottom:var(--sp-4)', 'Repo-sourced prompts and definitions'));
       card.appendChild(writeSurfaceNode('div', 'font-size:0.74rem;color:var(--muted);line-height:1.5;margin-bottom:var(--sp-4)',
-        'An agent can load its kick prompt from a GitHub repo with prompt_source, or its whole definition with definition_source. ' +
+        'An agent can load its kick prompt from a GitHub repo with prompt_source. It can load its whole definition with definition_source. ' +
         (d.trust_notice || '') + ' ' + (d.seed_only_note || '')));
       const repos = d.repos || [];
       if (!repos.length) {
@@ -118748,8 +118756,8 @@ function burnAreaChart() {
           <div class="muted-xs" style="line-height:1.5">
             Sets the key that seals <b>Back up this hive</b> archives. Setting it here needs no
             deployment or cluster access, so hosted hive owners can turn on their own backups.
-            The value is written to a 0600 file on this hive and never appears in hive.yaml,
-            logs, or any API response — and it is <b>not inside the archive</b>, so escrow it
+            The value is written to a 0600 file on this hive. It never appears in hive.yaml,
+            logs, or any API response. It is <b>not inside the archive</b>, so escrow it
             somewhere safe: without it a backup cannot be restored. Clearing it disables
             backups again rather than producing an unencrypted one.
           </div>
@@ -118776,7 +118784,7 @@ function burnAreaChart() {
         '<h3 class="hive-dialog-title">' + (configured ? 'Replace' : 'Set') + ' backup encryption key</h3>' +
         '<p style="color:var(--muted);font-size:0.8rem;line-height:1.5;margin:var(--sp-0) var(--sp-0) var(--sp-4)">' +
         'Generate one with <code>openssl rand -hex 32</code> and store it outside this hive. ' +
-        'Backups are encrypted with it and the key is not included in the archive, so a lost key means an unrestorable backup.' +
+        'Backups are encrypted with it, and the key is not included in the archive. A lost key means an unrestorable backup.' +
         (configured ? ' Replacing the key does not re-encrypt existing archives — keep the old key to restore them.' : '') +
         '</p>' +
         '<label for="backup-key-name-input" style="display:block;font-size:0.78rem;color:var(--muted);margin:var(--sp-4) var(--sp-0) var(--sp-2)">Key label (optional, e.g. "escrowed in 1Password")</label>' +
@@ -118838,7 +118846,7 @@ function burnAreaChart() {
     /* clearBackupKey removes the stored key. Fail-closed: after this, backups
        are refused again (unless the deployment still supplies HIVE_BACKUP_KEY). */
     async function clearBackupKey() {
-      if (!await hiveConfirm({title: 'Clear backup encryption key?', message: 'Backups will be refused until a new key is set, and archives sealed with the old key still need that old key to restore.', confirmLabel: 'Clear key', danger: true})) return;
+      if (!await hiveConfirm({title: 'Clear backup encryption key?', message: 'Backups will be refused until a new key is set. Archives sealed with the old key still need that old key to restore.', confirmLabel: 'Clear key', danger: true})) return;
       const statusEl = document.getElementById('backup-key-inline-status');
       const setStatus = (msg, color) => {
         if (statusEl) { statusEl.textContent = msg; statusEl.style.color = color || 'var(--muted)'; }

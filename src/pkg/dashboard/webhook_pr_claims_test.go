@@ -73,6 +73,14 @@ func webhookClaimFixture(t *testing.T) (*ContributeWSHub, *Server, *ghpkg.ClaimL
 	// selectTask call the webhook receiver never makes; answer "no fork
 	// yet" through the seam so the assertion above stays strict.
 	hub.forkRepoReaderHook = &stubForkReader{}
+	// The lease releases the test performs to model fresh asks (#29086) are
+	// the same release path task_complete/task_failed take, and with the
+	// worker-claim ledger off in this fixture a release has nowhere in memory
+	// to land: removeLegacyClaimLabelForLease falls back to a live issue read
+	// through the GitHub client. That read is the release path's, not the
+	// webhook receiver's, so the recorder seam absorbs it the same way the
+	// assign gate above absorbs selectTask's pre-assignment read.
+	hub.claimCommenter = &claimRecorder{}
 	return hub, s, ledger
 }
 
@@ -92,10 +100,17 @@ func postSignedWebhook(t *testing.T, s *Server, event string, body []byte) map[s
 func TestWebhookPRClaimStopsSelectTaskOffering(t *testing.T) {
 	hub, s, ledger := webhookClaimFixture(t)
 
-	// Baseline: nothing claimed, the first issue is offered.
-	if msg := hub.selectTask(claimedIssueConn()); msg == nil || msg.Type != "task_assign" || msg.Number != 353 {
-		t.Fatalf("baseline offer = %+v, want #353", msg)
+	// Baseline: nothing claimed, the first issue is offered. Each offer below
+	// models a fresh ask with nothing in flight, so its lease is released right
+	// away (#29086: a live lease now holds its item against the asker's own
+	// next ask too, and an issue held that way never reaches the claim checks
+	// these passes exist to exercise).
+	baseConn := claimedIssueConn()
+	baseMsg := hub.selectTask(baseConn)
+	if baseMsg == nil || baseMsg.Type != "task_assign" || baseMsg.Number != 353 {
+		t.Fatalf("baseline offer = %+v, want #353", baseMsg)
 	}
+	hub.revokeLease(identityOf(baseConn), baseMsg.TaskID)
 
 	// An owner PR opens with `Fixes #353`. The claim must land before any
 	// reconcile pass.
@@ -111,7 +126,8 @@ func TestWebhookPRClaimStopsSelectTaskOffering(t *testing.T) {
 
 	// Fresh contributor connection (the baseline one holds nothing: the
 	// offer above is not an assignment until accepted) — #353 is withheld.
-	msg := hub.selectTask(claimedIssueConn())
+	claimedConn := claimedIssueConn()
+	msg := hub.selectTask(claimedConn)
 	if msg == nil || msg.Type != "task_assign" {
 		t.Fatalf("expected task_assign, got %+v", msg)
 	}
@@ -121,6 +137,7 @@ func TestWebhookPRClaimStopsSelectTaskOffering(t *testing.T) {
 	if msg.Number == 353 {
 		t.Fatal("#353 offered after the webhook recorded an open PR claiming it")
 	}
+	hub.revokeLease(identityOf(claimedConn), msg.TaskID)
 
 	// The PR closes without merging: the claim is released and #353 is
 	// offerable again.

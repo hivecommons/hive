@@ -19,7 +19,7 @@ func TestLeaseIssuedByTheOldPodAfterTheNewOneBootedIsResumable(t *testing.T) {
 	if err := newPod.recordLease("c-other", "ct-other", "myorg/repo1", 32, "contributor", 5, now); err != nil {
 		t.Fatalf("setup: %v", err)
 	}
-	if !newPod.leasedIssueKeys("c-someone-else", now)["myorg/repo1#31"] {
+	if !newPod.leasedIssueKeys(now)["myorg/repo1#31"] {
 		t.Fatal("the new hub offers #31 to others while the old hub's worker is on it")
 	}
 	if newPod.lookupLease("c-late", "ct-late", "myorg/repo1", 31, 7, now) == nil {

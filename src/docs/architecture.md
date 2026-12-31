@@ -330,6 +330,15 @@ directly in the package root — so growth must either land in a
 per pull request under `pkg/dashboard/testdata/shape_admission.d/`, added to the
 baselines by the test, so two growing pull requests never edit the same lines.
 Extraction and shrinking only tighten the counts.
+`pkg/github/shape_admission_test.go` ratchets the github package root's shape
+the same way, on the counts its god-package history makes the risky ones:
+fields on the `Client` struct, `Set*` methods with a `Client` receiver (the
+configuration seam wired from `cmd/hive`), and non-test `.go` files directly
+in the package root — so a new GitHub-facing subsystem must land in a
+`pkg/github/` subpackage (the `automerge/` and `requestwatch/` pattern) or
+arrive as a visible entry in review: one file per pull request under
+`pkg/github/testdata/shape_admission.d/`, added to the baselines by the test,
+so two growing pull requests never edit the same lines.
 
 ---
 
