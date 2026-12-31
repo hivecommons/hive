@@ -16,8 +16,8 @@ import (
 )
 
 // The scenario table of hivecommons/hive#28679: run the workflow scenarios
-// at every ACMM level and for the restricted openers. The engine takes no
-// level yet (that input arrives with the evaluator, #28656), so a scenario
+// at every ACMM level and for the restricted openers. The transition engine
+// takes no level (the evaluator, #28656, takes it as its cap), so a scenario
 // names the level it runs under — the hive's and the repository's — and the
 // agent that opened the item, and its verdicts come from the functions that
 // apply both today, called next to the engine:
@@ -30,10 +30,11 @@ import (
 //   - the workflow hand-off qualification (Config.WorkflowDispatchAgentQualifies),
 //     the one restriction that reads the workflow's own profile.
 //
-// Rows whose answer is the engine's alone — a workflow that asks for no
-// approvals and automatic merge at L5, and the forge-neutrality openers (the
-// hive as an app, a bot account and a token user) — have no function to call
-// today and are left for the evaluator.
+// Rows whose answer is not one of these functions' are pinned elsewhere in
+// this package: the forge-neutrality openers (the hive as an app, a bot
+// account and a token user) in forge_neutrality_test.go, and a workflow that
+// asks for no approvals and automatic merge at L5 and one scenario off GitHub
+// in evaluator_scenarios_test.go, through the evaluator (stageengine.Evaluate).
 
 // scenarioOpeners are the agents the table names: the lanes it holds at
 // every level (red-team, outreach) and the ones it expects to differ by
