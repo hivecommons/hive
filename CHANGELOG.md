@@ -11,6 +11,37 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.493.0)
+
+### Added
+
+- The hive can now set how many issues a producer turn files: `governor.producer_max_issues`, with an optional per-role override `governor.producer_max_issues_by_role` ([#28748](https://github.com/hivecommons/hive/issues/28748)). The number travels on the `producer-allowed` answer every scheduled producer turn already asks, and the worker files under the lower of it and its own `HIVE_PRODUCER_MAX_ISSUES`, so whoever runs the machine keeps the final say; the hive's own producer agents get the same number in their kick, and the worker autoscaler leaves `HIVE_PRODUCER_MAX_ISSUES` alone (saying so in its log) while the hive states a number, so two controllers never steer the same knob — it holds the knob likewise on a round where `/api/status` is unreadable, rather than patch it on a bad read. Unset means today's behaviour — the worker's own number stays the only cap, which is also what an older hive or an older worker keeps doing — and an explicit `0` is refused at load.
+
+### Changed
+
+- `GET /api/stage-tracker` no longer ships `soak_remaining_seconds` (on the row, in `merge_gate` or on a nested `linked_prs` entry), and the 095 caption no longer embeds a now-derived countdown: the board works both countdowns out in the page from the soak's end time (`soak.until` / `merge_gate.soak_until`) and keeps them ticking on its 15 s cue tick, so the words keep moving even while the poll answers 304. A soaking row was recomputing its seconds-left on every rebuild, so the payload's ETag moved every two seconds and the board's poll pulled the whole 1.3 MB list instead of a 304; a row counting down its soak window — and, with the merge-train estimate (`eta_s`, `eta_at`, `eta_basis`, `stalled_s`, the head reason's countdown words) now zeroed in the ETag hash the same way `generated_at` is, a row riding a merge train — no longer moves the board's ETag ([#28840](https://github.com/hivecommons/hive/issues/28840)).
+
+### Fixed
+
+- The kick log for an IBM Bob agent now uses Bob's own record of the conversation on hives that give each agent its own user. Bob keeps that record inside the agent's private home directory, which the hive process cannot read, so the log silently fell back to the terminal scrollback even with the transcript source selected in settings and the environment ([#28773](https://github.com/hivecommons/hive/issues/28773)).
+- The adjudicator's fact check now refuses an approval when a check the target branch requires has not reported on the commit (a check that never started leaves no trace among the checks that did), naming the missing check, and refuses when the branch's required-check list cannot be read (#28819).
+- Setting `dashboard.skins.report_usage: false` now opts a hive out of skin usage reporting on every path, not just the heartbeat: the direct best-effort install reports the spoke posts to the hub after an owner install or an auto-applied skin update are suppressed too, so an opted-out hive no longer has per-install skin ids and versions recorded in the hub's marketplace counters while installs and auto-updates keep working ([#28847](https://github.com/hivecommons/hive/issues/28847)).
+- The governor's `agent.send_kick` delivery span is now a child of its `governor.kick` span instead of an anonymous root, so a kick's dispatch and delivery share one trace (#28931).
+- A hive whose GitHub App installation is suspended no longer files the open-PR guard's fail-open warning as a `github_fetch_transient` fleet report. The guard's listing fails under its own message, which kept the feed's suspended-installation check from claiming it, so an owner-only credential problem surfaced as transient-fetch noise; it now lands under the local-only `github_credentials_rejected` condition like every other call site, telling the operator to unsuspend the installation ([#28949](https://github.com/hivecommons/hive/issues/28949)).
+
+## 2026-12-31 (v6.492.0)
+
+### Added
+
+- The adjudicator can record a recommendation (approve, send back, hold, close or needs the owner) on any item that asks a person, and the stage tracker shows it until the item changes. The hive reads the checks, review, commits, changed files, author and autonomy level itself, and stores an approval they do not support as "needs the owner" with every reason named ([#28737](https://github.com/hivecommons/hive/issues/28737), [#28793](https://github.com/hivecommons/hive/issues/28793)).
+- An adjudicator on an external worker is now offered every item the board says asks a person, issues included, and records what it would recommend. In shadow mode (`hub.adjudicator_shadow_mode`, on by default) nothing acts on it, and `GET /api/adjudicator/track-record` shows per day how often people decided the same ([#28793](https://github.com/hivecommons/hive/issues/28793)).
+
+### Fixed
+
+- A pull request whose review asked for changes no longer shows decision buttons: it moves to "PR in progress", says who owes the fix and leaves "Your turn". An open security or trust question is asked again once a new commit has passed review, and a Sentinel or protected-path flag now asks for its sign-off once the review has passed — on a hive with no reviewer, once nothing else is owed — instead of as soon as it stands ([#28794](https://github.com/hivecommons/hive/issues/28794)).
+- A hubtunnel spoke's heartbeat no longer reports the tunnel as down while it is up. `Connected()` answered from one process-global bool, so a previous spoke in the same process finishing its teardown could clear it after a newer spoke had already set it, leaving the heartbeat saying disconnected for a tunnel that was live (and flaking the spoke audit test). It now counts live tunnels, so a stale spoke's exit cannot mask one that is already connected (hivecommons/hive#28860).
+- Flow panel: Working now shows what is in work, the same number as the Throughput menu entry, and Open is a number of its own. The limit behind "too much" counts what is in work, not issues on hold or blocked, and is set with `in_work_max`; `open_items_max` has no effect any more. With the one rule off the count is not made, so the panel says so and holds its advice instead of reading the missing number as none ([#28906](https://github.com/hivecommons/hive/issues/28906)).
+
 ## 2026-12-31 (v6.491.0)
 
 ### Added

@@ -87,6 +87,7 @@ function page(opts = {}) {
     function dashboardSectionHidden(id) { return viewerHid.has(id); }
     function dashboardSetSectionHidden(id, on) { if (on) viewerHid.add(id); else viewerHid.delete(id); const el = document.getElementById(id); if (el) el.classList.toggle('dashboard-section-hidden', on); }
     function dashboardFeatureSectionHidden(id) { return id === 'nous-section'; }
+    function experimentLabEnabled() { return false; } function experimentLabOffLine(show) { log.offLine = show; }
     function dashboardLayoutAnnounce(t) { log.said = t; }
     let _ocSelectedAgent = null;
     function ocStopPanePoll() {} function ocStartPanePoll() {} function ocUpdateFocusedState() {}
@@ -174,6 +175,13 @@ test('no section in the address, an unknown one and a short name', async () => {
   assert.deepEqual((await open({ at: '#review-queue' })).shown(), ['review-queue-section']);
   assert.deepEqual((await open({ at: '#settings/project.description' })).shown(), ['overview-section'], 'an address that opens a dialog opens it over Overview');
   assert.deepEqual((await open({ at: '?filter=waiting-on-you' })).shown(), ['activity-monitor-section'], 'a notification link');
+});
+test('a link to the Experiment Lab while it is switched off says so (hivecommons/hive#28946)', async () => {
+  const p = await open();
+  p.navigate('nous-section');
+  assert.deepEqual(p.shown(), ['overview-section']);
+  assert.equal(p.log.offLine, true, 'the switched-off line is asked for');
+  assert.deepEqual(p.log.toasts, [], 'and nobody is told their view hides it');
 });
 test('the release channel bar is on Overview and on no other page (hivecommons/hive#28335)', async () => {
   // The rule as the generated page has it, asked of the real bar.
