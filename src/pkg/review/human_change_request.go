@@ -163,6 +163,23 @@ type HumanChangeRequests struct {
 	mu     sync.Mutex
 	loaded bool
 	items  []HumanChangeRequest
+	// observer, when set, is notified (without the lock) after a record is
+	// stored, so a listener can count the maintainer's answer as it lands
+	// (the adjudicator's track record, hivecommons/hive#28820). Never
+	// persisted, and never set on a store a test built directly.
+	observer func(HumanChangeRequest)
+}
+
+// SetObserver installs (or, with nil, removes) the listener notified after
+// every stored record. It must be called before the store is shared; the
+// default store is process-wide, so a boot wires it once.
+func (s *HumanChangeRequests) SetObserver(fn func(HumanChangeRequest)) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.observer = fn
+	s.mu.Unlock()
 }
 
 // NewHumanChangeRequests returns a store persisted at path ("" for memory
@@ -256,7 +273,6 @@ func (s *HumanChangeRequests) Record(req HumanChangeRequest) error {
 		req.RecordedAt = time.Now().UTC()
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.load()
 	prior := s.items
 	kept := make([]HumanChangeRequest, 0, len(s.items)+1)
@@ -269,11 +285,18 @@ func (s *HumanChangeRequests) Record(req HumanChangeRequest) error {
 		kept = append(kept, item)
 	}
 	s.items = append(kept, req)
-	if err := s.persist(); err != nil {
+	var observer func(HumanChangeRequest)
+	err := s.persist()
+	if err != nil {
 		s.items = prior
-		return err
+	} else {
+		observer = s.observer
 	}
-	return nil
+	s.mu.Unlock()
+	if observer != nil {
+		observer(req)
+	}
+	return err
 }
 
 // For implements HumanChangeRequestStore.

@@ -1385,7 +1385,7 @@ nothing.
 - **Words** — headline ≤ 16 + the caption
 - **Held by** — `flow_charts.test.js`, `TestBuildModelFlow`
 
-### `static/flow-panel.js` (`view`, `notMoving`, `markup`, `targetsOf`, `send`, `note`) and `SayFlow`, `AdviseFlow` (Go, `pkg/autobalance`)
+### `static/flow-panel.js` (`view`, `notMoving`, `markup`, `targetsOf`, `send`, `note`, `netWords`, `gapSvg`, `bandsSvg`, `bandWords`, `legendHtml`, `bandsTable`) and `SayFlow`, `AdviseFlow` (Go, `pkg/autobalance`)
 
 The Flow card in Throughput shows four numbers, each with a small line.
 Working is the Throughput menu chip's middle number.
@@ -1405,6 +1405,15 @@ the one button *Request upgrade* (its words in The Flow card's upgrade words bel
 - *The hive has used up its requests to the forge. It goes on at 15:42Z.*
 - *The one rule is off, so what is in work is not counted.*
 
+Under *Open*, in place of its line, whether the queue grew, and the chart of what came in against what left:
+
+- *▲ up 12 in the last hour*
+- *▼ down 8 in the last hour*
+- *▬ the same as an hour ago*
+- *Not enough history yet*
+- *Coming in and leaving per hour, last 24 hours. Latest recorded hour: 26 came in, 19 left.* (the chart's accessible name)
+- *Solid line: came in. Dashed line: left. Filled between them: growing or shrinking.* (the chart's hover)
+
 The sentence's hover and the first line of Details say:
 
 - *How we know: 138 rows the hive can move now, from the activity monitor. The limit is 90. An hour ago it was 120. … Read Dec 30, 21:05.*
@@ -1416,6 +1425,18 @@ The rest of Details explains what the numbers are made of.
 - *How often they would run: quality from 3h to 4h.*
 - *Not moving: 9 ready but not merging, oldest 2 h. 4 conflicts. 2 failed checks. 1 AI credit line.* (each number opens the activity monitor on its rows)
 - *What limits the flow: …*
+
+Details also has *Where the open work stands, by hour*.
+The bands stack the activity monitor's rows by stage, with the stage labels written inside them, the colour-chip legend under them, the spot box and *Show as a table*.
+
+- *Open rows at each stage, by hour. Arrow keys: left and right change the hour, up and down the stage.* (the bands' accessible name)
+- *Point at a band to see its stage and count. A band that gets thicker is where work piles up.* (the spot box's default sentence)
+- *CI 49* (a stage's name and count written inside its band, when the band is tall enough)
+- *19:30: CI 49, of 144 rows.*
+- *19:30: not recorded.*
+- *Not enough history yet. The hive records it from now on, every 15 minutes.* (while there is nothing to draw)
+- *Hour* (the table's header)
+- *not recorded* (the table's cell)
 
 Details also has four target boxes, form notes and two validation messages.
 
@@ -1434,10 +1455,10 @@ Loading and failure messages:
 - *The Flow panel could not be loaded. Reload the page to try again.*
 
 It says *change* for a pull request or a merge request, so it reads the same on every forge.
-New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28744](https://github.com/hivecommons/hive/issues/28744), [#28745](https://github.com/hivecommons/hive/issues/28745), [#28747](https://github.com/hivecommons/hive/issues/28747)).
+New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28744](https://github.com/hivecommons/hive/issues/28744), [#28745](https://github.com/hivecommons/hive/issues/28745), [#28747](https://github.com/hivecommons/hive/issues/28747), [#28887](https://github.com/hivecommons/hive/issues/28887)).
 
-- **Words** — 1 sentence; notes and refusals ≤ 12
-- **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_not_moving_test.go`
+- **Words** — 2 sentences; notes and refusals ≤ 12
+- **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`
 
 ### The Flow card's upgrade words
 

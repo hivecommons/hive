@@ -547,7 +547,11 @@ The Experiment Lab card surfaces per-experiment progress from
    dashboard, backed by `POST /api/nous/approve` and `POST /api/nous/abort`.
    Approve only records the decision (audited `nous_approve`); it never opens
    an issue or admits a run. A running experiment can be stopped early with
-   the same Abort action, which withdraws the proposed repo change.
+   the same Abort action: it pauses the active campaign (the lab stops
+   observing it, its scope is released, its baseline count stops until it is
+   resumed) and answers a pending gate with `abort`, which is the decision
+   the experiment agent reads. Nothing in the hive can withdraw a repo
+   change the agent already opened (#28844).
 6. **Verdict and Promote** — when the campaign has written its final
    recommendation, the panel shows a verdict card. Acting on it is a separate,
    manual, owner-only step: see
