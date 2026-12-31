@@ -19,6 +19,21 @@ package dashboard
 // a contributor who can push to the repository itself never reaches the read:
 // they push a branch there instead.
 //
+// The mid-run half (noteForkArchivedRefusal): a worker that was already handed
+// the issue, finished the fix, and had its push refused because the fork is
+// archived — the shape the two homebrew-hive incidents actually took — is heard
+// on its terminal report. The refusal books the push hold at once
+// (contribute_repo_push_hold.go, forkPushArchivedBacked), so the issue is
+// released with the ten-minute release cooldown and nothing is booked against
+// it or the contributor; the archived answer is written into the cache below,
+// so the scan and the dispatch check withhold the repository from that account
+// and name the fork and the fix; and ONE comment is posted on the issue, in
+// plain words, naming the cause and the one step that fixes it, so the lost
+// work is visible where a person reads and the issue is not silently handed
+// on. The finished commit itself stays in the worker's checkout — the hub
+// cannot deliver a push the forge refused — so the comment and the notice ask
+// for the one repair that makes the account deliverable again.
+//
 // Deliberate boundaries:
 //   - Only an affirmative "archived" withholds. A fork that does not exist yet
 //     (gh creates one), a fork of something else, or a read that failed keeps
@@ -38,8 +53,10 @@ package dashboard
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/forge"
@@ -64,6 +81,21 @@ type forkPushTargetEntry struct {
 	fork     string
 	archived bool
 	at       time.Time
+}
+
+// forkArchivedState is the hub's archived-fork state, one field on
+// ContributeWSHub so the god file stops growing with it: the fork push-target
+// cache (whether a contributor's fork of a repository is archived, by
+// repository and login, for forkPushTargetCacheTTL), the set of issues that
+// already carry the one release comment (so a refusal posts it once, advanced
+// only by a successful post), and the WaitGroup tracking the detached comment
+// posts so tests can wait for them.
+type forkArchivedState struct {
+	targetsMu sync.Mutex
+	targets   map[string]forkPushTargetEntry
+	notedMu   sync.Mutex
+	noted     map[string]struct{}
+	posts     sync.WaitGroup
 }
 
 // forkPushTargetKey keys the cache on the repository and the account.
@@ -134,12 +166,12 @@ func (h *ContributeWSHub) contributorForkArchived(ctx context.Context, repoFull,
 		entry.fork = repo.FullName
 	}
 	entry.archived = repo.Archived && strings.EqualFold(strings.TrimSpace(repo.Parent), strings.TrimSpace(repoFull))
-	h.forkPushTargetsMu.Lock()
-	if h.forkPushTargets == nil {
-		h.forkPushTargets = map[string]forkPushTargetEntry{}
+	h.forkArchived.targetsMu.Lock()
+	if h.forkArchived.targets == nil {
+		h.forkArchived.targets = map[string]forkPushTargetEntry{}
 	}
-	h.forkPushTargets[forkPushTargetKey(repoFull, login)] = entry
-	h.forkPushTargetsMu.Unlock()
+	h.forkArchived.targets[forkPushTargetKey(repoFull, login)] = entry
+	h.forkArchived.targetsMu.Unlock()
 	return entry.fork, entry.archived
 }
 
@@ -149,15 +181,15 @@ func (h *ContributeWSHub) cachedForkPushTarget(repoFull, login string, now time.
 	if h == nil {
 		return forkPushTargetEntry{}, false
 	}
-	h.forkPushTargetsMu.Lock()
-	defer h.forkPushTargetsMu.Unlock()
+	h.forkArchived.targetsMu.Lock()
+	defer h.forkArchived.targetsMu.Unlock()
 	key := forkPushTargetKey(repoFull, login)
-	e, hit := h.forkPushTargets[key]
+	e, hit := h.forkArchived.targets[key]
 	if !hit {
 		return forkPushTargetEntry{}, false
 	}
 	if now.Sub(e.at) >= forkPushTargetCacheTTL {
-		delete(h.forkPushTargets, key)
+		delete(h.forkArchived.targets, key)
 		return forkPushTargetEntry{}, false
 	}
 	return e, true
@@ -208,4 +240,169 @@ func forkArchivedIdleMessage(forks map[string]string) string {
 	return "Tasks from these repositories are not offered to you because your " + noun +
 		" archived, so every push to " + them + " is refused and no pull request can be opened from " + them + ": " +
 		strings.Join(parts, ", ") + ". To fix " + them + ", " + forkArchivedFix(len(parts) > 1) + "."
+}
+
+// The mid-run half of #28935: what a terminal report whose stated cause is the
+// fork being archived does beyond the push hold (see the file comment above).
+
+const (
+	// forkArchivedRefusalTimeout bounds the one comment post on the issue.
+	forkArchivedRefusalTimeout = 30 * time.Second
+	// forkArchivedRefusalMarker tags the one comment the hub leaves on an
+	// issue whose worker's finished fix was lost to an archived fork, so a
+	// later reader (human or hive) can find it.
+	forkArchivedRefusalMarker = "<!-- hive:fork-archived-release -->"
+)
+
+// taskPushTargetRepo is the repository the task's push target lives in: the
+// fix repository when the task carries one (the credential is scoped to it,
+// hivecommons/hive#28829), else the issue's own repository. It is the
+// repository the dispatch check reads, the selection scan skips and the push
+// hold withholds, so every one of them lands on the same place — the same
+// repository recordRepoPushHoldReport books the hold on and
+// noteForkArchivedRefusal caches the archived answer under.
+func taskPushTargetRepo(task *WSTaskAssign) string {
+	if task == nil {
+		return ""
+	}
+	if fix := strings.TrimSpace(task.FixRepo); fix != "" {
+		return fix
+	}
+	return strings.TrimSpace(task.Repo)
+}
+
+// noteContributorForkArchived remembers login's fork of repoFull as archived
+// in the push-target cache, as a live forge read would: the selection scan and
+// the dispatch check then withhold the repository from that account for
+// forkPushTargetCacheTTL, and the idle message names the fork and the fix. The
+// push hold booked by the same report keeps the account off the repository
+// past the cache's expiry.
+func (h *ContributeWSHub) noteContributorForkArchived(repoFull, login, fork string, now time.Time) {
+	owner, name, ok := strings.Cut(strings.TrimSpace(repoFull), "/")
+	login = strings.TrimSpace(login)
+	if h == nil || !ok || owner == "" || name == "" || login == "" || strings.EqualFold(owner, login) {
+		return
+	}
+	if fork == "" {
+		fork = login + "/" + name
+	}
+	h.forkArchived.targetsMu.Lock()
+	if h.forkArchived.targets == nil {
+		h.forkArchived.targets = map[string]forkPushTargetEntry{}
+	}
+	h.forkArchived.targets[forkPushTargetKey(repoFull, login)] = forkPushTargetEntry{fork: fork, archived: true, at: now}
+	h.forkArchived.targetsMu.Unlock()
+}
+
+// forkArchivedNoteDue reports whether the one release comment for this item
+// should be posted: true the first time an item loses a worker to an archived
+// fork, never again for the same item. The dedupe is keyed on the ITEM alone
+// and is only advanced by a successful post, exactly as fixRepoSkipChanged is
+// for the fix-repository note: a failed post is retried on the next refusal.
+func (h *ContributeWSHub) forkArchivedNoteDue(itemKey string) bool {
+	h.forkArchived.notedMu.Lock()
+	defer h.forkArchived.notedMu.Unlock()
+	if h.forkArchived.noted == nil {
+		h.forkArchived.noted = make(map[string]struct{})
+	}
+	if _, noted := h.forkArchived.noted[itemKey]; noted {
+		return false
+	}
+	if len(h.forkArchived.noted) >= admissionSkipLogLimit {
+		for key := range h.forkArchived.noted {
+			delete(h.forkArchived.noted, key)
+			break
+		}
+	}
+	h.forkArchived.noted[itemKey] = struct{}{}
+	return true
+}
+
+// forkArchivedRefusalComment is the one comment the hub leaves on an issue
+// whose worker finished a fix it could not deliver because its fork of the
+// repository is archived. It names the cause and the one step that fixes it
+// (#28935's acceptance: "the parked message names the cause ('the fork is
+// archived') and the one step that fixes it") and says the issue stays open,
+// because the wall is that account's, not the issue's.
+func forkArchivedRefusalComment(fork, repo string) string {
+	return fmt.Sprintf("%s\nhive: a worker finished a fix for this issue but could not deliver it: the fork it pushes to, %s (a fork of %s), is archived, so every push to it is refused and no pull request can be opened from it. The issue stays open for a contributor who can push. To fix the fork, %s.",
+		forkArchivedRefusalMarker, fork, repo, forkArchivedFix(false))
+}
+
+// contributorForkArchivedHoldNotice is the push-hold notice for a hold an
+// archived fork booked: the same words as the idle message and the issue
+// comment name the cause and the fix, where the workflow-scope notice would
+// send the contributor repairing a scope their token already has.
+func contributorForkArchivedHoldNotice(hold contributorRepoPushHold) string {
+	return "Tasks from " + hold.Repo + " are paused for you until " + hold.Until.UTC().Format(time.RFC3339) +
+		": your fork of that repository is archived, so every push to it is refused and no pull request can be opened from it." +
+		" To fix it, " + forkArchivedFix(false) + "." +
+		" Tasks from other repositories keep arriving. This hive offers you " + hold.Repo +
+		" again when the pause ends; a pull request from you there ends the pauses, another failed push starts a longer one."
+}
+
+// noteForkArchivedRefusal is what a terminal report whose stated cause is the
+// fork being archived does beyond the push hold (#28935, called detached from
+// announceRepoPushHold): it remembers the fork as archived in the push-target
+// cache — so the selection scan and the dispatch check withhold the repository
+// from this account and the idle message names the fork and the fix — and
+// posts the ONE comment on the issue, in plain words, so the lost work is
+// visible where a person reads. A missing forge seam or a failed post is
+// logged and retried on the next refusal; the dedupe is only advanced by a
+// successful post.
+func (h *ContributeWSHub) noteForkArchivedRefusal(c *ContributorConnection, task *WSTaskAssign, reason string) {
+	if h == nil || c == nil || c.profile == nil || task == nil {
+		return
+	}
+	login := strings.TrimSpace(c.profile.GitHubUsername)
+	// The push target is the repository the credential was scoped to — the
+	// fix repository when the task carries one, else the issue's (#28829) —
+	// the same repository the dispatch check reads and the selection scan
+	// skips, so the cache entry lands where they look.
+	repo := taskPushTargetRepo(task)
+	if login == "" || repo == "" {
+		return
+	}
+	fork := ""
+	if forks := namedForkRepos(reason); len(forks) > 0 {
+		fork = forks[0]
+	}
+	h.noteContributorForkArchived(repo, login, fork, time.Now())
+	// The comment goes on the ISSUE the task was for; a fix-pr task's item is
+	// a pull request, whose rework lane already tells its own story. The
+	// refusal's decision record is announceRepoPushHold's (the booked hold);
+	// this note's own surfaces are the log line and the comment below.
+	if task.Kind != "issue" || task.ExternalID != "" || task.Number <= 0 {
+		return
+	}
+	commenter := h.claimCommenterFor()
+	if commenter == nil {
+		h.logger.Debug("[contribute-ws] archived-fork refusal: no issue note without a forge client",
+			"repo", task.Repo, "number", task.Number, "username", login)
+		return
+	}
+	key := task.identityKey()
+	if !h.forkArchivedNoteDue(key) {
+		return
+	}
+	if fork == "" {
+		if _, name, ok := strings.Cut(repo, "/"); ok {
+			fork = login + "/" + name
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), forkArchivedRefusalTimeout)
+	err := commenter.CreateIssueComment(ctx, task.Repo, task.Number, forkArchivedRefusalComment(fork, repo)) // writeback:solicited the worker's own terminal report asked for this delivery
+	cancel()
+	if err != nil {
+		// Roll the dedupe back so the next refusal retries the note: the
+		// issue must not sit silent because one post failed.
+		h.forkArchived.notedMu.Lock()
+		delete(h.forkArchived.noted, key)
+		h.forkArchived.notedMu.Unlock()
+		h.logger.Warn("[contribute-ws] archived-fork refusal note could not be posted; will retry on the next refusal",
+			"repo", task.Repo, "number", task.Number, "username", login, "fork", fork, "error", err)
+		return
+	}
+	h.logger.Info("[contribute-ws] archived-fork refusal: repository withheld from this contributor and the issue noted",
+		"repo", task.Repo, "number", task.Number, "username", login, "fork", fork, "push_target", repo)
 }

@@ -1075,13 +1075,13 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 
 	// activeIssues is every issue held against this contributor, named by its
 	// hold, through the one definition the Ready-work queue reads too
-	// (issueHolds, #23609): live relay tasks so we do not double-assign, other
-	// identities' unexpired leases (#7773), other holders' ledger claims
-	// (#8380), a person's claim the issue wears (hive/claimed-by-human) and
-	// the bundle holds of held roots (#22416). An issue whose claim was
-	// refused at commit on an earlier pass of this ready is held too, so the
-	// rescan offers the next candidate instead.
-	activeIssues := h.issueHolds(identityOf(c), status.Repos, time.Now())
+	// (issueHolds, #23609): live relay tasks so we do not double-assign,
+	// unexpired leases (#7773, #29086), ledger claims, this contributor's own
+	// included (#8380, #29114), a person's claim the issue wears
+	// (hive/claimed-by-human) and the bundle holds of held roots (#22416). An
+	// issue whose claim was refused at commit on an earlier pass of this
+	// ready is held too, so the rescan offers the next candidate instead.
+	activeIssues := h.issueHolds(status.Repos, time.Now())
 	// An issue a lane worker holds through the role-work claim endpoint is
 	// held too, whatever login the worker runs under (#26157).
 	h.addLaneIssueHolds(activeIssues, status.Repos)
@@ -2295,9 +2295,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		// turn is left for that contributor, before any forge read.
 		// An issue this contributor already holds is its work in progress,
 		// not new work: it is not rotated. The hold filter has already
-		// withheld every lease and live task, this contributor's own
-		// included (#29086), so a candidate that passed it can only be
-		// held by the contributor's own ledger claim.
+		// withheld every lease, live task and ledger claim, this
+		// contributor's own included (#29086, #29114), so a hold reaches
+		// this question only when one was recorded in between.
 		if !h.issueHeldByAnyone(cand.ref.Key(), time.Now()) {
 			if turn := h.rotationIssueVerdictFor(c, cand.repoFull, cand.ref, cand.issue,
 				h.server.rotationPriorityItem(turnPriority, cand.repoFull, cand.number, cand.labels, cand.issueRank.EndUser), time.Now()); turn.Withheld {

@@ -572,11 +572,11 @@ func (h *ContributeWSHub) rotationRelaySettle(c *ContributorConnection, pass *re
 
 // issueHeldByAnyone reports whether an unexpired lease or a live ledger claim
 // names the issue, whoever holds it. Selection asks it about a candidate that
-// already passed the asking contributor's own hold filter, which withholds
-// every lease and live task — the contributor's own included (#29086) — so
-// the one hold that can still reach here is that contributor's own ledger
-// claim: work it started, which the round-robin does not deal to somebody
-// else and does not charge a turn for.
+// already passed the hold filter, which withholds every lease, live task and
+// ledger claim, the contributor's own included (#29086, #29114), so a hold
+// reaches here only when one was recorded between that filter and this
+// question. Such work is already started: the round-robin does not deal it to
+// somebody else and does not charge a turn for it.
 func (h *ContributeWSHub) issueHeldByAnyone(key string, now time.Time) bool {
 	if h == nil || key == "" {
 		return false

@@ -1,0 +1,1 @@
+- The Settings → Repos tab's tooltips, help text, per-repo row titles and the parent auto-close option notes are rewritten in short plain sentences, with each product term it uses (kick, sweep, lane, ClankeR relay, hub, forge, advisory issue) explained in a few words the first time the tab uses it, so a reader who has never used Hive can follow what each setting does (#28843).

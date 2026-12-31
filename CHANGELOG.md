@@ -11,6 +11,13 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.507.0)
+
+### Added
+
+- The dashboard's Overview now reports quality coverage per watched repository, not just the primary repository's badge figure: one tile per repo in `project.repos` (the primary repo reusing the coverage badge figure so the two can never disagree), the others measured from the repo's own reporting — codecov where it uploads there, otherwise the coverage statement its latest green CI run prints in its job logs — judged against a configurable quality floor (85% by default, `HIVE_PER_REPO_COVERAGE_TARGET`) with green/amber/red state and its last-measured date, and an explicit "no coverage reporting" for repos nothing could read, so the badge-pipeline staleness behind [#28644](https://github.com/hivecommons/hive/issues/28644) surfaces per repo instead of blanking the whole card. One scan carries an overall deadline (10 minutes by default, `HIVE_PER_REPO_COVERAGE_SCAN_BUDGET`) so a slow or stuck CI walk cannot hold the five-minute metrics collect hostage; repos the budget cut short keep their last-good figures until the next scan. Every hive deployment reports its own watched projects, not a hardcoded org list.
+- The Flow panel now writes a plain summary of every hour under Details (merges against the target, the average, open work and the limiting stage, plus any restart, red base branch or used-up forge request budget), and `notifications.flow_summary` in Settings → Notifications can send it every hour or only for an hour under the target; it is off by default and each hour is sent once, also across a restart ([#28750](https://github.com/hivecommons/hive/issues/28750)).
+
 ## 2026-12-31 (v6.506.4)
 
 ### Changed
