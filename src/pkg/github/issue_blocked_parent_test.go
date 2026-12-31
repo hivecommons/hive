@@ -22,7 +22,7 @@ func TestReconcileBlockedIssuesLiftsBlockOnOwnParent(t *testing.T) {
 		if mergedAt != "" {
 			pr += mergedAt
 		}
-		return `{"event":"cross-referenced","source":{"issue":` + pr + `}}}`
+		return `{"event":"cross-referenced","source":{"issue":` + pr + `}}}}`
 	}
 	labelEvent := `[{"event":"labeled","created_at":"2026-12-30T00:00:00Z","label":{"name":"blocked"},"actor":{"login":"` + testBot + `"}}]`
 

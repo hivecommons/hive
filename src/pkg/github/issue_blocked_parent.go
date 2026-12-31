@@ -152,7 +152,7 @@ func blockedParentSettledNote(parent string, merged []parkChange, admission stri
 	}
 	lead := blockedUnblockedMarker + "\nUnblocked: " + parent + " is still open, but " + strings.Join(prs, ", ") + ", which belongs to it, merged after this block began; re-triaging."
 	if admission != "" {
-		return lead + " Unblocked — waiting for a maintainer to admit it: " + admission
+		return lead + " Unblocked (waiting for a maintainer to admit it): " + admission
 	}
 	return lead
 }
