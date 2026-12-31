@@ -1093,7 +1093,11 @@ func decidePROwnership(pr github.PullRequest, held bool, env ownershipEnv) Owner
 			return yourTurn(OwnershipReasonAbandonedRecommendedClose, text)
 		}
 	}
-	adjudicated := env.hiveLevel >= ownershipAdjudicatorMinLevel
+	// The adjudicator lane reads the repository's own level, not the hive's
+	// (hivecommons/hive#28677): a repository held below the lane's minimum
+	// keeps its needs-human queue for people, exactly as it would if the
+	// whole hive ran at that level.
+	adjudicated := env.levelFor(pr.Repo) >= ownershipAdjudicatorMinLevel
 	if hive && adjudicated && labels[ownershipLabelReviewerRecommendClose] {
 		return yourTurn(OwnershipReasonAdjudicatorRecommendedClose, "The adjudicator recommended closing this pull request")
 	}
@@ -1637,8 +1641,17 @@ func saveOwnershipState(path string, state ownershipState) error {
 // recordEscalationFirstSeen updates the local record of when each hive
 // needs-human PR was first seen, and returns the escalation time lookup: the
 // ledger's label-applied time when it has one, else the first-seen time. It
-// runs only in the status refresh, never in a request handler.
-func recordEscalationFirstSeen(repos []FrontendRepo, now time.Time) func(repo string, number int) time.Time {
+// runs only in the status refresh, never in a request handler. levelFor, when
+// not nil, names the ACMM level in force for a repository: a PR in a
+// repository held below the adjudicator's minimum level is not recorded
+// (hivecommons/hive#28677) — the adjudicator wait never runs for it, so its
+// first-seen time is a clock nobody reads, and recording it would only pin a
+// stale timestamp if the repository is later raised.
+func recordEscalationFirstSeen(repos []FrontendRepo, now time.Time, levelFor ...func(repo string) int) func(repo string, number int) time.Time {
+	var level func(repo string) int
+	if len(levelFor) > 0 {
+		level = levelFor[0]
+	}
 	ownershipStateMu.Lock()
 	defer ownershipStateMu.Unlock()
 	state := loadOwnershipState(ownershipStatePath)
@@ -1650,6 +1663,12 @@ func recordEscalationFirstSeen(repos []FrontendRepo, now time.Time) func(repo st
 		if ownershipRowsComplete(repo) {
 			complete[repo.Full] = true
 			complete[repo.Name] = true
+		}
+		if level != nil && level(nonEmpty(repo.Full, repoName)) < ownershipAdjudicatorMinLevel {
+			// No PR of this repository is recorded, but `complete` still
+			// marks it, so a stale first-seen entry from before the repository
+			// was lowered is pruned below.
+			continue
 		}
 		for _, raw := range repo.OpenPrs {
 			entry, ok := frontendPullRequest(raw)
@@ -1715,7 +1734,9 @@ func applyOwnershipDecisions(cfg *config.Config, repos []FrontendRepo, agentStat
 	env.routeLane = classify.KeywordLane
 	env.loadReviewSwarm()
 	if env.hiveLevel >= ownershipAdjudicatorMinLevel {
-		env.escalatedAt = recordEscalationFirstSeen(repos, now)
+		// The record itself skips repositories held below the adjudicator's
+		// minimum level (hivecommons/hive#28677): their PRs are a person's.
+		env.escalatedAt = recordEscalationFirstSeen(repos, now, env.levelFor)
 	}
 	bandsCfg := config.DashboardIssueBandsConfig{}
 	if cfg != nil {

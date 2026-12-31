@@ -1,1 +1,0 @@
-- The governor's `agent.send_kick` delivery span is now a child of its `governor.kick` span instead of an anonymous root, so a kick's dispatch and delivery share one trace (#28931).
