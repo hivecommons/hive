@@ -8986,6 +8986,168 @@
         }
       }
     },
+    "/api/producers/repo-weights": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "How producers are spread over the repositories",
+        "description": "The weight of every managed repository, the inputs behind it with their sources, and a one-line reason (hivecommons/hive#28991). Read by the producers' answer, the worker autoscaler and the Flow panel. Works from what the hive holds and never calls a forge. state off: the setting is off, and weights and shares are only what it would do. state learning: nothing to weigh by yet, and they are left out.",
+        "responses": {
+          "200": {
+            "description": "The weights",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "state",
+                    "message",
+                    "opened_window_minutes",
+                    "issues_opened",
+                    "repos"
+                  ],
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "learning",
+                        "on"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "as_of": {
+                      "type": "string",
+                      "description": "When the board was read.",
+                      "format": "date-time"
+                    },
+                    "opened_window_minutes": {
+                      "type": "integer",
+                      "description": "The time issues_opened covers."
+                    },
+                    "issues_opened": {
+                      "type": "integer",
+                      "description": "Issues opened in every repository."
+                    },
+                    "repos": {
+                      "type": "array",
+                      "description": "Highest share first.",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "repo",
+                          "state",
+                          "held_back",
+                          "reason",
+                          "issues_opened",
+                          "open_issues",
+                          "inputs"
+                        ],
+                        "properties": {
+                          "repo": {
+                            "type": "string",
+                            "description": "owner/name."
+                          },
+                          "state": {
+                            "type": "string",
+                            "description": "not_measured gets an equal part; paused gets none.",
+                            "enum": [
+                              "measured",
+                              "not_measured",
+                              "paused"
+                            ]
+                          },
+                          "weight": {
+                            "type": "number",
+                            "description": "0 to 1. Absent while learning."
+                          },
+                          "share": {
+                            "type": "number",
+                            "description": "The part of producer turns to aim for, 0 to 1. Absent while learning."
+                          },
+                          "held_back": {
+                            "type": "boolean"
+                          },
+                          "reason": {
+                            "type": "string",
+                            "description": "One sentence in plain words."
+                          },
+                          "issues_opened": {
+                            "type": "integer",
+                            "description": "Issues really opened in opened_window_minutes, by anybody."
+                          },
+                          "issues_opened_share": {
+                            "type": "number",
+                            "description": "Their part of all issues opened. Absent when none were."
+                          },
+                          "open_issues": {
+                            "type": "integer",
+                            "description": "Every open issue."
+                          },
+                          "inputs": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "key",
+                                "measure",
+                                "record"
+                              ],
+                              "properties": {
+                                "key": {
+                                  "type": "string",
+                                  "description": "in_flight, merges_per_hour, checks_minutes, review_minutes or changes_opened_at. An input that is not known is left out."
+                                },
+                                "value": {
+                                  "type": "number",
+                                  "description": "Absent for a moment, which has at instead."
+                                },
+                                "at": {
+                                  "type": "string",
+                                  "description": "The moment, for changes_opened_at.",
+                                  "format": "date-time"
+                                },
+                                "unit": {
+                                  "type": "string"
+                                },
+                                "measure": {
+                                  "type": "string",
+                                  "description": "What was measured."
+                                },
+                                "window_minutes": {
+                                  "type": "integer",
+                                  "description": "The time covered."
+                                },
+                                "samples": {
+                                  "type": "integer",
+                                  "description": "The number of items behind the figure."
+                                },
+                                "record": {
+                                  "type": "string",
+                                  "description": "The record it is from."
+                                },
+                                "as_of": {
+                                  "type": "string",
+                                  "description": "When it was read or worked out.",
+                                  "format": "date-time"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/governor/pr-models": {
       "get": {
         "tags": [
@@ -27173,6 +27335,15 @@
             "description": "Hive agent role the turn runs as, for example quality or sec-check."
           },
           {
+            "name": "repos",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated owner/name repositories the worker may work on. Needed for repo_weighting."
+          },
+          {
             "name": "peek",
             "in": "query",
             "required": false,
@@ -27359,6 +27530,26 @@
                           "type": "string",
                           "format": "date-time",
                           "description": "When the role last asked whether it may run."
+                        }
+                      }
+                    },
+                    "repo_weighting": {
+                      "type": "object",
+                      "description": "Where this turn works, drawn by how much room each repository has (governor.producer_repo_weighting). Present only on an allowed turn of a producing role, when repos was sent and the weights apply. Absent: the worker rotates over its own list.",
+                      "properties": {
+                        "focus_order": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "One repository per pass of the turn. The same one may come up twice."
+                        },
+                        "repos": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The repositories the prompt names."
                         }
                       }
                     },
