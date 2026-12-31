@@ -524,12 +524,29 @@ func (m *Manager) CompanionReplies(ctx context.Context, id, user string, asOwner
 // CompanionTurn checks the companion's additive smart-turn hint
 // (hivecommons/hive#22308) against companion meeting id. The hint is
 // advisory: it is not stored and never ends a turn or changes the meeting.
+// The first hint of a meeting is logged at Info — the hive's default log
+// level, which drops the per-hint Debug record the route keeps — so a
+// default hive still records that hints arrive and what the first carried
+// (#29257). Nothing else is kept, in memory or in the store.
 func (m *Manager) CompanionTurn(id, user string, asOwner bool, channel string, seq int, probability float64) error {
 	if !IsCompanionChannel(channel) || seq < 0 || !(probability >= 0 && probability <= 1) {
 		return fmt.Errorf("%w: channel must be call or mic, seq non-negative and probability from 0 to 1", ErrInvalidRequest)
 	}
-	_, err := m.companionMeeting(id, user, asOwner)
-	return err
+	if _, err := m.companionMeeting(id, user, asOwner); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	if m.turnHinted == nil {
+		m.turnHinted = map[string]bool{}
+	}
+	first := !m.turnHinted[id]
+	m.turnHinted[id] = true
+	m.mu.Unlock()
+	if first {
+		m.log.Info("[meetings] companion turn hint",
+			"meeting", id, "channel", channel, "seq", seq, "probability", probability)
+	}
+	return nil
 }
 
 // EndCompanion ends a companion meeting (the person stopped capturing).

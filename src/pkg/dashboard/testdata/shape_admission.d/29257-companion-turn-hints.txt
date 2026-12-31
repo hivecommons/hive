@@ -1,0 +1,6 @@
+root-files +1
+metrics_meetings_companion.go (#29257): the companion smart-turn hint
+counters and their /metrics writer follow the root's metrics_*.go pattern
+(metrics_admin_mcp.go, metrics_stage_engine.go) rather than a subpackage
+move; the counters are package state recorded by the existing
+handleCompanionTurn route, so no Server field or method moves.
