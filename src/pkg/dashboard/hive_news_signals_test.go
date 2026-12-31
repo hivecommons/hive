@@ -36,7 +36,7 @@ func withHiveNewsPaths(t *testing.T, r forge.ChangedPathsReader) {
 
 func collectedMerged(t *testing.T, s *Server, end time.Time) map[int]hivenews.Item {
 	t.Helper()
-	c, ok := collectHiveNews(context.Background(), s, end.Add(-24*time.Hour), end, false, true)
+	c, ok := collectHiveNews(context.Background(), s, end.Add(-24*time.Hour), end, false, false, true)
 	if !ok {
 		t.Fatal("collect refused")
 	}

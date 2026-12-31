@@ -232,8 +232,8 @@ func TestQuotaHoldDispatch_ProbeRecordedOnDeliveryNotOnSendError(t *testing.T) {
 			r.sendErr["held"] = tc.sendErr
 			deps := r.deps()
 			inner := deps.onDelivered
-			deps.onDelivered = func(msg scheduler.KickMessage, deliveredAt time.Time) {
-				inner(msg, deliveredAt)
+			deps.onDelivered = func(msg scheduler.KickMessage, kickID string, deliveredAt time.Time) {
+				inner(msg, kickID, deliveredAt)
 				if exhausted[msg.Agent] {
 					s.MarkProbeDelivered(msg.Agent, deliveredAt)
 				}

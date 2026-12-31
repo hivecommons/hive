@@ -34,9 +34,10 @@ jobs:
     uses: hivecommons/hive/.github/workflows/coverage-report.yml@v6
     with:
       ecosystem: go   # go, js, python, rust, java, or custom
+      publish: true   # publish hive-coverage.json to the conventional hive-coverage branch
 ```
 
-The workflow runs the ecosystem's native tool, converts the result with [`hive-coverage.py`](../../.github/scripts/hive-coverage.py) and uploads the `hive-coverage` artifact. Set `publish-branch` to also publish the file to a branch at a stable path. Publishing runs in a separate `publish` job that alone holds `contents: write` (the caller must grant it), so the command that measures coverage runs with read access only. The publish step force-pushes a single-file orphan commit, replacing that branch wholesale, so use a dedicated branch: it refuses the repository's default branch, release-style names such as `main`, `v6`, `1.2` or `release/*` (in any case), a branch that has protection rules, and the head branch of an open change request. The scripts come from the same commit as the workflow, so a caller that pins the workflow by SHA gets pinned scripts. `working-directory` sets where the command and report path resolve.
+The workflow runs the ecosystem's native tool, converts the result with [`hive-coverage.py`](../../.github/scripts/hive-coverage.py) and uploads the `hive-coverage` artifact. Set `publish: true` to also publish the file to the conventional `hive-coverage` branch — the stable, known path the quality-report collector reads, so a repository that adopts it needs no per-repo configuration on the hive side. `publish-branch` publishes to a different branch instead when a repository needs one, but a custom name is not discoverable by the convention: the hive then reads that repository only through its fallbacks. Publishing runs in a separate `publish` job that alone holds `contents: write` (the caller must grant it), so the command that measures coverage runs with read access only. The publish step force-pushes a single-file orphan commit, replacing that branch wholesale, so use a dedicated branch: it refuses the repository's default branch, release-style names such as `main`, `v6`, `1.2` or `release/*` (in any case), a branch that has protection rules, and the head branch of an open change request. The scripts come from the same commit as the workflow, so a caller that pins the workflow by SHA gets pinned scripts. `working-directory` sets where the command and report path resolve.
 
 | Ecosystem | Default command | Report read |
 |---|---|---|
@@ -51,4 +52,4 @@ Override the command with the `command` input when a repository needs a differen
 
 ## Collector side
 
-`hive-coverage.py` also holds `read_contract()`, which returns the validated document or `None`. The quality-report collector should call it for each repository in the hive's managed-repos list and fall back to log-parsing where no contract is published. Wiring it into the per-repo report lands with the per-repo coverage dashboard change.
+`hive-coverage.py` also holds `read_contract()`, which returns the validated document or `None`. The quality-report collector should call it for each repository in the hive's managed-repos list — reading `hive-coverage.json` from the conventional `hive-coverage` branch that `publish: true` maintains — and fall back to log-parsing where no contract is published. Wiring it into the per-repo report lands with the per-repo coverage dashboard change (#28738).

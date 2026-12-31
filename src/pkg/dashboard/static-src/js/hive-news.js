@@ -8,10 +8,13 @@
     const HIVE_NEWS_POLL_MS = 10 * 60 * 1000;
     // Stories of a theme shown before "Show more".
     const HIVE_NEWS_THEME_STORIES = 6;
+    const HIVE_NEWS_WINDOWS = Object.freeze([[6, 'Last 6 hours'], [24, 'Last 24 hours'], [168, 'Last 7 days']]);
     const HIVE_NEWS_STATES = Object.freeze({ merged: 'finished', open: 'being worked on', reported: 'reported' });
     const HIVE_NEWS_PRIVATE = '<span class="news-private" title="This story uses text from a private project. Do not share it outside your team.">🔒 private</span>';
     // shown is the date on the page; follow is true while it is the newest.
-    var _hiveNews = { archive: [], shown: '', follow: true, seq: 0, nextAt: '', html: '', art: {} };
+    // edition and record are what is on the page; follow is false while the
+    // reader is on a past day or a window of their own.
+    var _hiveNews = { archive: [], shown: '', follow: true, seq: 0, nextAt: '', html: '', art: {}, edition: null, record: null, sections: { highlights: true, themes: true, projects: true } };
     // The stylesheet is a served file of its own, like the Flow panel's
     // (#28792): the 1 MiB initial-HTML budget (#23619) has no room for a
     // section's CSS inline, so the sheet is added when the news first loads.
@@ -26,9 +29,9 @@
       document.head.appendChild(link);
     }
 
-    // The view buttons and the search box are drawn here rather than served
-    // in the page: nothing can use them before this script runs (their
-    // actions are dispatched by it), and the served shell is capped at
+    // The view buttons, the window picker's host and the search box are
+    // drawn here rather than served in the page: nothing can use them before
+    // this script runs (their actions are dispatched by it), and the served shell is capped at
     // 1 MiB (#23619) — the same reason the stylesheet above is a file of
     // its own. They are put in front of #hive-news-results, which stays in
     // the page as the anchor. The node harnesses stub a document without
@@ -41,6 +44,7 @@
       if (!results || typeof results.insertAdjacentHTML !== 'function') return;
       results.insertAdjacentHTML('beforebegin',
         '<div class="news-views" role="group" aria-label="How to read the news"><button type="button" data-ux-tier="beginner" data-action="hiveNewsView" data-arg0="paper" aria-pressed="true">Newspaper</button><button type="button" data-ux-tier="beginner" data-action="hiveNewsView" data-arg0="feed" aria-pressed="false">Feed</button></div>' +
+        '<div id="hive-news-tools" class="news-tools"></div>' +
         '<div class="hive-news-search-row"><label for="hive-news-search" class="hive-news-search-label">Search</label>' +
         '<input id="hive-news-search" class="hive-news-search" type="search" placeholder="Search every edition…" autocomplete="off" data-ux-tier="beginner" data-input-action="hiveNewsSearchInput" aria-controls="hive-news-results">' +
         '<span id="hive-news-search-count" class="hive-news-search-count" aria-live="polite"></span></div>');
@@ -113,13 +117,14 @@
       return headline.indexOf(name + ': ') === 0 ? headline.slice(name.length + 2) : headline;
     }
 
-    function hiveNewsReposHTML(e, byId) {
+    function hiveNewsReposHTML(e, byId, onPage) {
       const busy = [], quiet = [];
       (e.repos || []).forEach(function(r) { (r.stories && r.stories.length ? busy : quiet).push(r); });
       if (!busy.length && !quiet.length) return '';
       const rows = busy.map(function(r) {
         const name = hiveNewsShortRepo(r.repo);
         const links = r.stories.filter(function(id) { return byId[id]; }).map(function(id) {
+          if (!onPage(id)) return '<li>' + esc(hiveNewsUnder(name, byId[id].headline)) + '</li>';
           return '<li><button type="button" data-ux-tier="beginner" class="news-jump" data-action="hiveNewsJump" data-arg0="' + esc(id) + '">' + esc(hiveNewsUnder(name, byId[id].headline)) + '</button></li>';
         }).join('');
         return '<section class="news-repo"><h4 class="news-repo-name">' + esc(name) + (r.private ? ' <span class="news-private">🔒 private</span>' : '') + '</h4>'
@@ -153,29 +158,42 @@
       }).join('');
     }
 
-    function hiveNewsHTML(e, archive) {
+    // The line that says a window starts before the merge record does.
+    function hiveNewsRecordHTML(record) {
+      if (!record || !record.record_short) return '';
+      return '<p class="news-short" role="note">' + esc(record.record_since
+        ? 'The merge record only goes back to ' + formatDashboardDateTime(record.record_since) + ', so changes finished before then are missing.'
+        : 'There is no merge on record yet, so finished changes are missing.') + '</p>';
+    }
+
+    function hiveNewsHTML(e, archive, sections, record) {
       const byId = {}, titles = {}, front = {};
       _hiveNews.art = e.art || {};
       (e.stories || []).forEach(function(s) { byId[s.id] = s; });
       (e.themes || []).forEach(function(t) { titles[t.theme] = t.title; });
-      [e.lead].concat(e.highlights || []).forEach(function(id) { front[id] = true; });
+      // Highlights that are not shown stay in their sections.
+      [e.lead].concat(sections.highlights ? e.highlights || [] : []).forEach(function(id) { front[id] = true; });
       const at = archive.findIndex(function(l) { return l.date === e.date; });
       const step = function(i, label, name) {
         const to = at >= 0 && archive[i] ? archive[i].date : '';
         return '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary btn-sm" data-action="hiveNewsOpen" data-arg0="' + esc(to) + '" aria-label="' + name + '"' + (to ? '' : ' disabled') + '>' + label + '</button>';
       };
       const lead = byId[e.lead];
-      const high = (e.highlights || []).filter(function(id) { return byId[id]; });
+      const high = (sections.highlights && e.highlights || []).filter(function(id) { return byId[id]; });
+      const onPage = function(id) { return sections.themes || id === e.lead || high.indexOf(id) >= 0; };
       return '<header class="news-masthead"><h3 class="news-title" id="news-title" tabindex="-1">' + esc(hiveNewsDate(e.date)) + '</h3>'
-        + '<nav class="news-nav" aria-label="Editions">' + step(at + 1, '← Day before', 'Open the edition before this one') + step(at - 1, 'Day after →', 'Open the edition after this one') + '</nav>'
+        + (e.on_demand
+          ? '<p class="news-on-demand">On demand</p>'
+          : '<nav class="news-nav" aria-label="Editions">' + step(at + 1, '← Day before', 'Open the edition before this one') + step(at - 1, 'Day after →', 'Open the edition after this one') + '</nav>')
         + '<p class="news-made">Generated from ' + hiveNewsPlural(e.generated_from || 0, 'item', 'items') + ' at ' + esc(formatDashboardDateTime(e.generated_at))
-        + '. It covers ' + esc(formatDashboardDateTime(e.start)) + ' to ' + esc(formatDashboardDateTime(e.end)) + '.</p></header>'
+        + '. It covers ' + esc(formatDashboardDateTime(e.start)) + ' to ' + esc(formatDashboardDateTime(e.end)) + '.</p>'
+        + hiveNewsRecordHTML(record) + '</header>'
         + '<div class="news-page"><div class="news-main">'
         + '<div class="news-overview"><p class="news-overview-head">' + esc(e.headline) + '</p><p class="news-text">' + esc(e.overview) + '</p></div>'
         + (lead ? hiveNewsStoryHTML(lead, titles, 'lead') : '')
         + (high.length ? '<section class="news-section"><h3 class="news-section-title">Highlights</h3><div class="news-grid">' + high.map(function(id) { return hiveNewsStoryHTML(byId[id], titles); }).join('') + '</div></section>' : '')
-        + hiveNewsThemesHTML(e, byId, titles, front) + hiveNewsReposHTML(e, byId)
-        + '</div><aside class="news-archive" aria-label="Past editions"><h3 class="news-section-title">Past editions</h3>' + hiveNewsArchiveHTML(archive, e.date) + '</aside></div>';
+        + (sections.themes ? hiveNewsThemesHTML(e, byId, titles, front) : '') + (sections.projects ? hiveNewsReposHTML(e, byId, onPage) : '')
+        + '</div><aside class="news-archive" aria-label="Past editions"><h3 class="news-section-title">Past editions</h3>' + hiveNewsArchiveHTML(archive, e.on_demand ? '' : e.date) + '</aside></div>';
     }
 
     function hiveNewsNote(text, role) { return '<p class="news-note" role="' + (role || 'status') + '">' + esc(text) + '</p>'; }
@@ -187,45 +205,106 @@
       host.innerHTML = html;
     }
 
-    function hiveNewsShow(e) {
+    function hiveNewsShow(e, record) {
       const host = document.getElementById('hive-news');
       if (!host) return;
       refreshSectionCardShell('hive-news-section');
+      hiveNewsOwnerGear();
+      _hiveNews.edition = e || null;
+      _hiveNews.record = record || null;
       if (!e) {
         _hiveNews.shown = '';
         hiveNewsPut(host, hiveNewsNote('There is no edition yet. The first one comes out ' + (_hiveNews.nextAt ? 'at ' + formatDashboardDateTime(_hiveNews.nextAt) + ' or a few minutes after the hive has read your projects' : 'soon') + '.'));
         return;
       }
-      _hiveNews.shown = e.date;
-      hiveNewsPut(host, hiveNewsHTML(e, _hiveNews.archive));
-      setSectionSummary('hive-news-section', hiveNewsDate(e.date, { month: 'short', day: 'numeric' }) + ' · ' + e.headline);
+      _hiveNews.shown = e.on_demand ? '' : e.date;
+      hiveNewsPut(host, hiveNewsHTML(e, _hiveNews.archive, _hiveNews.sections, record));
+      setSectionSummary('hive-news-section', (e.on_demand ? 'On demand' : hiveNewsDate(e.date, { month: 'short', day: 'numeric' })) + ' · ' + e.headline);
     }
 
+    function hiveNewsIsOwner() { return window._hiveRole === 'owner'; }
+
+    // The settings button is the owner's: only they can save.
+    function hiveNewsOwnerGear() {
+      const gear = document.querySelector('#hive-news-section .section-settings-gear');
+      if (gear) gear.hidden = !hiveNewsIsOwner();
+    }
+
+    // While Hive News is off only the owner still sees the section, so that
+    // there is a place to turn it on again.
     function hiveNewsSetEnabled(on) {
+      _hiveNews.enabled = on;
+      const visible = on || hiveNewsIsOwner();
       const section = document.getElementById('hive-news-section');
-      if (section) section.hidden = !on;
+      if (section) section.hidden = !visible;
       const nav = document.querySelector('.oc-nav-item[data-section="hive-news-section"]');
-      if (nav) nav.hidden = !on;
+      if (nav) nav.hidden = !visible;
+      const tools = document.getElementById('hive-news-tools');
+      if (tools) tools.hidden = !on;
     }
 
-    async function hiveNewsFetch(path) {
-      const r = await fetch(path);
+    // The window picker. It is drawn once, outside the edition, so loading
+    // one moves neither it nor the page; its status line keeps its height.
+    function hiveNewsTools() {
+      const host = document.getElementById('hive-news-tools');
+      if (!host || host.firstChild) return;
+      const button = function(action, arg, label) {
+        return '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary btn-sm" data-action="' + action + '" data-arg0="' + arg + '" aria-pressed="' + (arg === '') + '">' + label + '</button>';
+      };
+      const date = function(id, label) { return '<label>' + label + ' <input type="date" data-ux-tier="beginner" id="' + id + '"></label>'; };
+      host.innerHTML = '<div class="news-windows" role="group" aria-label="Time the page covers">' + button('hiveNewsLatest', '', 'Daily edition')
+        + HIVE_NEWS_WINDOWS.map(function(w) { return button('hiveNewsHours', String(w[0]), w[1]); }).join('')
+        + date('news-from', 'From') + date('news-to', 'To') + button('hiveNewsRange', 'range', 'Show') + '</div>'
+        + '<p class="news-status" role="status"></p>';
+    }
+
+    function hiveNewsStatus(text) {
+      const line = document.querySelector('#hive-news-tools .news-status');
+      if (line) line.textContent = text;
+    }
+
+    function hiveNewsPressed(arg) {
+      document.querySelectorAll('#hive-news-tools button').forEach(function(b) {
+        b.setAttribute('aria-pressed', String(b.getAttribute('data-arg0') === arg));
+      });
+    }
+
+    async function hiveNewsFetch(path, options) {
+      const r = await fetch(path, options);
       const body = await r.json().catch(function() { return null; });
       if (!r.ok || !body) throw new Error((body && body.error) || 'HTTP ' + r.status);
       return body;
     }
 
-    // The newest edition. A reader who opened a past day keeps it.
+    // The newest edition. A reader who opened a past day or a window of
+    // their own keeps it.
     async function hiveNewsLoad() {
       hiveNewsStyle();
+      hiveNewsTools();
       const seq = _hiveNews.seq;
       let body;
       try { body = await hiveNewsFetch('/api/news'); } catch (err) {
         const host = document.getElementById('hive-news');
-        if (host && !_hiveNews.shown) hiveNewsPut(host, hiveNewsNote('Hive News could not be opened. The page tries again in a few minutes.', 'alert'));
+        if (host && !_hiveNews.edition) hiveNewsPut(host, hiveNewsNote('Hive News could not be opened. The page tries again in a few minutes.', 'alert'));
         return;
       }
       hiveNewsSetEnabled(body.enabled !== false);
+      if (body.enabled === false) {
+        const host = document.getElementById('hive-news');
+        refreshSectionCardShell('hive-news-section');
+        hiveNewsOwnerGear();
+        _hiveNews.seq++;
+        _hiveNews.shown = '';
+        _hiveNews.edition = null;
+        _hiveNews.follow = true;
+        if (host) hiveNewsPut(host, hiveNewsNote('Hive News is off. Turn it on with the settings button above.'));
+        return;
+      }
+      const sections = body.sections || _hiveNews.sections;
+      if (JSON.stringify(sections) !== JSON.stringify(_hiveNews.sections)) {
+        _hiveNews.sections = sections;
+        if (_hiveNews.edition) hiveNewsShow(_hiveNews.edition, _hiveNews.record);
+      }
       _hiveNews.archive = body.archive || [];
       _hiveNews.nextAt = body.next_at || '';
       if (seq !== _hiveNews.seq || !_hiveNews.follow) return;
@@ -241,6 +320,8 @@
         if (seq !== _hiveNews.seq) return;
         _hiveNews.follow = !_hiveNews.archive.length || _hiveNews.archive[0].date === date;
         hiveNewsView('paper', false);
+        hiveNewsPressed(_hiveNews.follow ? '' : null);
+        hiveNewsStatus('');
         hiveNewsShow(e);
         const title = document.getElementById('news-title');
         if (title) { title.focus({ preventScroll: true }); title.scrollIntoView({ block: 'nearest' }); }
@@ -248,6 +329,105 @@
         if (seq === _hiveNews.seq && typeof showToast === 'function') showToast('That edition could not be opened: ' + err.message, 'error');
       }
     }
+
+    // An edition for a picked window. What is on the page stays until the
+    // new one is here.
+    async function hiveNewsOnDemand(query, pressed) {
+      const seq = ++_hiveNews.seq;
+      const follow = _hiveNews.follow;
+      _hiveNews.follow = false;
+      hiveNewsStatus('Loading…');
+      try {
+        const body = await hiveNewsFetch('/api/news/on-demand?' + query);
+        if (seq !== _hiveNews.seq) return;
+        hiveNewsPressed(pressed);
+        hiveNewsStatus('');
+        hiveNewsShow(body.edition, body);
+      } catch (err) {
+        if (seq !== _hiveNews.seq) return;
+        _hiveNews.follow = follow;
+        hiveNewsStatus('That time could not be shown: ' + err.message);
+      }
+    }
+    function hiveNewsHours(hours) { return hiveNewsOnDemand('hours=' + encodeURIComponent(hours), String(hours)); }
+    function hiveNewsRange() {
+      const from = document.getElementById('news-from'), to = document.getElementById('news-to');
+      if (!from || !to || !from.value || !to.value) { hiveNewsStatus('Pick a from date and a to date.'); return; }
+      return hiveNewsOnDemand('from=' + encodeURIComponent(from.value) + '&to=' + encodeURIComponent(to.value), 'range');
+    }
+
+    function hiveNewsLatest() {
+      _hiveNews.seq++;
+      _hiveNews.follow = true;
+      _hiveNews.shown = '';
+      hiveNewsPressed('');
+      hiveNewsStatus('');
+      return hiveNewsLoad();
+    }
+
+    // The settings (dashboard.news in hive.yaml), in a dialog so that opening
+    // them moves nothing. Owner only, like the route. The dialog is the shared
+    // overlay (.hive-dialog-overlay), not a native <dialog> element: the
+    // dashboard's modal machinery — Escape, focus restore, closing on
+    // navigation — only knows overlays.
+    function hiveNewsSettingsDialog() {
+      const check = function(id, label) { return '<label><input type="checkbox" data-ux-tier="beginner" id="' + id + '"> ' + label + '</label>'; };
+      const overlay = document.createElement('div');
+      overlay.id = 'news-settings';
+      overlay.className = 'hive-dialog-overlay';
+      hiveRememberModalOpen(overlay);
+      overlay.innerHTML = '<div class="hive-dialog news-settings" role="dialog" aria-modal="true" aria-labelledby="news-settings-title">'
+        + '<h3 id="news-settings-title" class="hive-dialog-title">Hive News settings</h3>'
+        + check('news-set-enabled', 'On (dashboard.news.enabled)')
+        + '<label>Publishing time (dashboard.news.publish_at) <input type="time" data-ux-tier="beginner" id="news-set-publish" required></label>'
+        + '<label>Hours an edition covers, 1 to 168 (dashboard.news.window_h) <input type="number" data-ux-tier="beginner" id="news-set-window" min="1" max="168" required></label>'
+        + '<fieldset><legend>Sections to show</legend>'
+        + check('news-set-highlights', 'Highlights (dashboard.news.show_highlights)')
+        + check('news-set-themes', 'Themes (dashboard.news.show_themes)')
+        + check('news-set-projects', 'Projects (dashboard.news.show_projects)')
+        + '</fieldset><p class="news-status" role="alert"></p>'
+        + '<div class="hive-dialog-buttons"><button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary hive-dialog-btn cancel">Cancel</button>'
+        + '<button type="button" data-ux-tier="beginner" class="hv-btn btn-primary hive-dialog-btn primary">Save</button></div></div>';
+      document.body.appendChild(overlay);
+      return overlay;
+    }
+
+    const HIVE_NEWS_CHECKS = Object.freeze({ 'news-set-enabled': 'enabled', 'news-set-highlights': 'showHighlights', 'news-set-themes': 'showThemes', 'news-set-projects': 'showProjects' });
+
+    async function hiveNewsOpenSettings() {
+      if (!hiveNewsIsOwner()) return;
+      if (document.getElementById('news-settings')) return;
+      hiveNewsStyle();
+      let cfg;
+      try { cfg = await hiveNewsFetch('/api/config/news'); } catch (err) {
+        if (typeof showToast === 'function') showToast('Hive News settings could not be opened: ' + err.message, 'error');
+        return;
+      }
+      const overlay = hiveNewsSettingsDialog();
+      Object.keys(HIVE_NEWS_CHECKS).forEach(function(id) { document.getElementById(id).checked = !!cfg[HIVE_NEWS_CHECKS[id]]; });
+      document.getElementById('news-set-publish').value = cfg.publishAt;
+      document.getElementById('news-set-window').value = cfg.windowH;
+      hiveWireDialog(overlay, function() {}, null, '.primary', '.cancel', async function(close) {
+        const body = { publishAt: document.getElementById('news-set-publish').value, windowH: Number(document.getElementById('news-set-window').value) };
+        Object.keys(HIVE_NEWS_CHECKS).forEach(function(id) { body[HIVE_NEWS_CHECKS[id]] = document.getElementById(id).checked; });
+        try {
+          await hiveNewsFetch('/api/config/news', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        } catch (err) {
+          overlay.querySelector('.news-status').textContent = 'Not saved: ' + err.message;
+          return;
+        }
+        close();
+        if (typeof showToast === 'function') showToast('Hive News settings saved', 'success');
+        return hiveNewsLoad();
+      }, false);
+    }
+
+    // The role arrives after the first load: show or hide what is the owner's.
+    function hiveNewsOnRoleReady() {
+      hiveNewsOwnerGear();
+      if (_hiveNews.enabled !== undefined) hiveNewsSetEnabled(_hiveNews.enabled);
+    }
+    (window._hiveRoleListeners = window._hiveRoleListeners || []).push(hiveNewsOnRoleReady);
 
     // From a project's list to the story, opening the fold it is in.
     function hiveNewsJump(id) {

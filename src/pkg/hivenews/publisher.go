@@ -104,6 +104,29 @@ func NextDue(now time.Time, s Settings) time.Time {
 	return dueOn(lastDue(now, s), 1, s)
 }
 
+// OnDemand makes an edition for a window a reader picked. It never touches
+// the Store, so it is not archived and no published edition changes. ok is
+// false while the hive has just started and does not know its open work yet.
+// A window that ended a while ago says nothing about open work, like a
+// missed day.
+func (p *Publisher) OnDemand(ctx context.Context, start, end time.Time) (e Edition, ok bool) {
+	set := p.Settings()
+	loc := set.Location
+	if loc == nil {
+		loc = time.UTC
+	}
+	now := p.Now()
+	late := now.Sub(end) > lateAfter
+	c, ok := p.Collect(ctx, start, end, !late)
+	if !ok {
+		return Edition{}, false
+	}
+	// The last instant inside the window names the day, so a window ending
+	// at midnight is dated by the day it covers.
+	date := end.Add(-time.Nanosecond).In(loc).Format(DateLayout)
+	return Build(Input{Date: date, Start: start, End: end, Now: now, Repos: c.Repos, Items: c.Items, Late: late, OnDemand: true}), true
+}
+
 // PublishDue publishes the newest due edition and the days missed before
 // it, and returns the dates it published.
 func (p *Publisher) PublishDue(ctx context.Context) []string {

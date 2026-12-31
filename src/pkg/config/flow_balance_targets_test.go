@@ -66,3 +66,20 @@ func TestFlowTargetsYAML(t *testing.T) {
 		t.Fatalf("an unset block writes %q (%v)", out, err)
 	}
 }
+
+func TestFlowStages(t *testing.T) {
+	all := FlowStagesConfig{DefaultFlowSlowMinItems, DefaultFlowOldTimesUsual, DefaultFlowOldMinMinutes, DefaultFlowUsualMinDays}
+	var fb FlowBalanceConfig
+	if err := yaml.Unmarshal([]byte("stages: {slow_min_items: 5, old_times_usual: 4, old_min_minutes: 30, usual_min_days: 14}\n"), &fb); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct{ set, want FlowStagesConfig }{
+		"none set are the defaults":             {FlowStagesConfig{}, all},
+		"the documented keys load":              {fb.Stages, FlowStagesConfig{5, 4, 30, 14}},
+		"a value that cannot be is the default": {FlowStagesConfig{-1, 0, FlowTargetMax + 1, 7}, all},
+	} {
+		if got := (GovernorConfig{FlowBalance: FlowBalanceConfig{Stages: c.set}}).FlowStages(); got != c.want {
+			t.Errorf("%s: %+v, want %+v", name, got, c.want)
+		}
+	}
+}

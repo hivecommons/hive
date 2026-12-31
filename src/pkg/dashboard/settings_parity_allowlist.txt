@@ -298,9 +298,6 @@ dashboard.kick_failure_threshold # deep-health tuning knob, no Settings control 
 dashboard.matrix.enabled # experimental default-off Matrix block; gates the header tab via /api/status, no Settings control (#15862, #16042)
 dashboard.matrix.exclude_paths[] # experimental default-off Matrix block; nothing reads it yet (#15862)
 dashboard.matrix.repos[] # experimental default-off Matrix block; nothing reads it yet (#15862)
-dashboard.news.enabled # TODO #28896 (Hive News; edited in hive.yaml, Settings control pending)
-dashboard.news.publish_at # TODO #28896 (Hive News; edited in hive.yaml, Settings control pending)
-dashboard.news.window_h # TODO #28896 (Hive News; edited in hive.yaml, Settings control pending)
 dashboard.work_flow.cache_ttl_s # how long the Throughput chart is served before it is recomputed; tuning knob, no Settings control (#28087)
 dashboard.work_flow.feeds[] # addresses of other tools' flow charts, read hourly; set by the owner in hive.yaml, no Settings control (#28383)
 dashboard.work_flow.stage_history_days # how long every stage change is kept for the Throughput charts; retention knob, no Settings control (#28364)
@@ -876,6 +873,7 @@ shared_ci_issues.min_prs # shared-CI tracking issue sweep; yaml-only
 session_taint.max_decisions # bound on the in-memory decision ring; yaml-only (#18987)
 session_taint.max_labels_per_session # bound on labels per session; yaml-only (#18987)
 session_taint.max_sessions # bound on tracked sessions; yaml-only (#18987)
+supersession_sweep.close_held_duplicate_prs # closes a relay's held duplicate after the winner merges, same guards as close_contributor_prs (#29023); yaml-only
 swarm.themes.<key>.call_to_arms # TODO #11854
 swarm.themes.<key>.event_name # TODO #11854
 swarm.themes.<key>.leaderboard_title # TODO #11854
@@ -1161,6 +1159,10 @@ governor.producer_repo_weighting.window_hours # TODO #28991 (time over which mer
 governor.producer_repo_weighting.full_list_roles[] # TODO #28991 (roles whose prompt always names every repository, sec-check by default; set through PUT /api/config/governor/producer-repo-weighting, Settings control pending)
 governor.clanker_cadence_classes[] # TODO #26195 (queue-effect classes whose Clanker-run roles follow the governor cadence, produces by default; edited in hive.yaml and reported per role as cadence.enforced by GET /api/contribute/producer-allowed, Settings control pending)
 governor.flow_balance.interval_s # TODO #22459 (spacing of the auto-balancer's alert; edited in hive.yaml. The other flow_balance keys are set on the Flow panel in Throughput, #28692)
+governor.flow_balance.stages.slow_min_items # TODO #28911 (items a stage must hold before it can be called the slowest; edited in hive.yaml, Settings control pending)
+governor.flow_balance.stages.old_times_usual # TODO #28911 (times the usual stay that makes an item old at a stage; edited in hive.yaml, Settings control pending)
+governor.flow_balance.stages.old_min_minutes # TODO #28911 (minutes an item must have stood at a stage before it can be called old; edited in hive.yaml, Settings control pending)
+governor.flow_balance.stages.usual_min_days # TODO #28911 (days of record before a stage's usual time is said; edited in hive.yaml, Settings control pending)
 hub.owner_actions[] # opt-in owner-action allowlist for self-service hives; yaml-only on the spoke hub config, no Settings control yet (#24408 follow-up)
 hub.owner_action_public_key # owner approval key enrolled locally in the spoke's YAML, not managed by the hub
 hub.tunnel # outbound spoke tunnel opt-in; yaml-only, see register-self-hosted-hive.md (#24407)
