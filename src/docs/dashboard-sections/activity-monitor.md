@@ -36,7 +36,8 @@ click Merge on GitHub"), the manual-merge word reads `Awaiting human merge · wo
 `040 Covered by PR` shares the *PR in progress* column with 030;
 `060 Reviewed`, `080 Awaiting merge admission` and `100 Merge queue` all light *Merge gate* as "Ready for auto merge" (the chevron tooltip says "not yet admitted — <reason>" for 060/080 and "admitted, merging" for 100);
 `095 Pre-merge soak` lights the same column as "Soaking" (hive's move;
-tooltip "admitted, soaking — Xm left", headline "Pre-merge soak — Xm left" counted down in the page from the payload's `soak.until` / `merge_gate.soak_until` and re-derived on the 15 s cue tick while the poll answers 304, aged from the lane's last sweep), so an admitted PR inside its soak window is no longer drawn as merging; the lane's soak clock is kept on the record also when a person's approval answered the review, whose stage reason (`reviewer-verdict:requires_human:human-approved@login`) then stands in place of `contributor-lane:soaking` ([#28611](https://github.com/hivecommons/hive/issues/28611));
+tooltip "admitted, soaking — Xm left", headline "Pre-merge soak — Xm left" counted down in the page from the payload's `soak.until` / `merge_gate.soak_until` and re-derived on the 15 s cue tick while the poll answers 304, aged from the lane's last sweep), so an admitted PR inside its soak window is no longer drawn as merging;
+the lane's soak clock is kept on the record also when a person's approval answered the review, whose stage reason (`reviewer-verdict:requires_human:human-approved@login`) then stands in place of `contributor-lane:soaking` ([#28611](https://github.com/hivecommons/hive/issues/28611));
 the chevron's own tooltip names the exact stage.
 Covering pull requests nest under their issue.
 An issue with no PR yet draws the whole strip like any other row, lit at Open, Actionable or Claimed with the steps ahead faint.
@@ -376,7 +377,8 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   What the server calls the row's fact (`simple.fact`: *draft*, *red*, *conflicts*, *fix owed*, *red, decision deferred*, *released to agents*, *owner must choose an option* and the like) is no longer on the chevron: the hover says it as a sentence (*A check is red.*, *The branch has conflicts.*, *A fix is owed.*, *Owner must choose an option.*)
   with the row's reason.
   *decided, still held: failure cooldown* reads *Actionable · hold*, with the reason in the hover.
-  A train member whose CI runs again reads *CI · 85/86*, and its hover says *2nd in the merge queue, behind #6.* — the place stays, and names the front it waits behind ([#28786](https://github.com/hivecommons/hive/issues/28786)).
+  A train member whose CI runs again reads *CI · 85/86*, and its hover says *2nd in the merge queue, behind #6.*
+  — the place stays, and names the front it waits behind ([#28786](https://github.com/hivecommons/hive/issues/28786)).
   When signals disagree the first of these wins: a conflict (*PR in progress*);
   the hive re-running a failed check (*CI · re-running a check*, even while the last reading of it is still red), unless a worker is on the row, the review asked for changes, the row is parked on a decision or a deferred fix, or the re-run is for another head, which read *PR in progress*;
   a red check or a fix owed (*PR in progress*);
@@ -458,7 +460,8 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   The first button drawn is the filled one.
   There is no **Send back** button: *Give direction*, the closes, *Hold* and *Adopt* are in the row menu, and the menu of a blocked issue that does not ask opens with *Unblock*.
   A pull request that is listed under one issue while that issue's row speaks for a different pull request has its pill and buttons on the row of the other issue it names.
-  A pull request asks only at *Review · passed* (*Review · filed for help* is that state under its policy's name), *Review · fix pushed*, *Review* with the shield icon, whether a count stands (*Review · 2/5*) or nothing is counted yet (a security sign-off on a flagged head that is still parked before its review has passed, or on a hive with no reviewer; it offers no merge) and *PR in progress · stuck: needs you*: the resolver moves every other ask to the stuck state, so a pill never stands beside a chevron that says work is in progress, waiting or running.
+  A pull request asks only at *Review · passed* (*Review · filed for help* is that state under its policy's name), *Review · fix pushed*, *Review* with the shield icon, whether a count stands (*Review · 2/5*) or nothing is counted yet (a security sign-off on a flagged head that is still parked before its review has passed, or on a hive with no reviewer;
+  it offers no merge) and *PR in progress · stuck: needs you*: the resolver moves every other ask to the stuck state, so a pill never stands beside a chevron that says work is in progress, waiting or running.
   The payload's `consistency.by_rule` counts what does not fit: `ask-outside-allowed-stage` (always zero), `approve-offered-not-mergeable`, `chevron-text-not-in-vocabulary`, `asking-row-off-grammar` (a reason that is missing or too long, a lead button that is not an approval), `needs-decision-but-nothing-to-press` (no row can draw the ask), and, for visibility and not as a fault, `stuck-needs-you`.
   A row whose review checked a maintainer's requested changes also carries a line such as *2 of 2 requested changes done*, with each point and its evidence on hover.
   One line under the title says why, always as one sentence of at most 90 characters from a fixed set (a reviewer's own question is shown whole instead), picked by what parked the row (`stage_tracker_simple_why.go`);
@@ -488,9 +491,12 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   | An issue the hive verified done but could not close (`hive/verify-close`, `hive/already-done`, `hive/covered-by-pr`) | *The hive verified this is done but could not close it — close it?* |
   | Anything else | the row's own question, or *Nothing says what this needs. It was parked as …* with the reason's name. A row with neither does not ask: it reads stuck |
 
-  The whole *Why you:* line is drawn in the skin's warning yellow (`--status-warn`) so it stands out under the title, in dark mode, light mode and every skin; a link in it takes the same colour and keeps an underline.
+  The whole *Why you:* line is drawn in the skin's warning yellow (`--status-warn`) so it stands out under the title, in dark mode, light mode and every skin;
+  a link in it takes the same colour and keeps an underline.
   The other lines drawn under a title (what an open issue waits for, a wait for somebody else, a *Waiting for you* outcome, requested changes, the facts line under *Why you:*) keep the plain text colour ([#28611](https://github.com/hivecommons/hive/issues/28611)).
-  A GitHub Approve review answers the review's question as a recorded `/hive decision approve` does: when the newest trusted review on the head approves it, was given after the verdict that asked, comes from the person the stage pass accepted as the head's approver, and no change request stands beside it, the row stops asking for that question — the security perspective's included — and the ownership pass no longer counts it as your turn; it waits for the hive with *@login approved this head on GitHub, which answers Hive's review; …*.
+  A GitHub Approve review answers the review's question as a recorded `/hive decision approve` does: when the newest trusted review on the head approves it, was given after the verdict that asked, comes from the person the stage pass accepted as the head's approver, and no change request stands beside it, the row stops asking for that question — the security perspective's included — and the ownership pass no longer counts it as your turn;
+  it waits for the hive with *@login approved this head on GitHub, which answers Hive's review;
+  …*.
   That wait says the hive merges the pull request, so where no Hive lane merges it (a hand-merge verdict, an author no merge lane admits) the hand-merge decision still asks instead ([#28620](https://github.com/hivecommons/hive/pull/28620)).
   A new push, a later verdict that asks a person again, a standing sentinel flag and a breaking change still ask ([#28611](https://github.com/hivecommons/hive/issues/28611)).
 
@@ -538,7 +544,8 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   Rows are sorted oldest first, with rows on hold at the end (starred rows come before both);
   members of a merge train stay together under one *Merge queue · one at a time · 12 PRs · front #26031* line with trains off, *Merge train · …* with them on ([#28786](https://github.com/hivecommons/hive/issues/28786)).
   The places on their chevrons run from 1st to the count in that line, and the front is the row marked 1st.
-  A member whose CI runs again keeps its place, as it does in the train: its chevron reads *CI · 85/86* and its hover says *1st in the merge queue.*, and a member behind it *2nd in the merge queue, behind #6.* — the place stays and names the front it waits behind ([#28786](https://github.com/hivecommons/hive/issues/28786));
+  A member whose CI runs again keeps its place, as it does in the train: its chevron reads *CI · 85/86* and its hover says *1st in the merge queue.*, and a member behind it *2nd in the merge queue, behind #6.*
+  — the place stays and names the front it waits behind ([#28786](https://github.com/hivecommons/hive/issues/28786));
   one that merged, expired or is held is not counted and everyone behind it moves up.
 - **Issues fixed by one pull request** are a group, drawn like a merge train: one line for the pull request (*Pull request #26674 · fixes 10 issues*, then its title) with the one chevron strip, its age and its buttons, and a short line under it for each issue: star, repository, base, number and title.
   An issue's line carries a marker or buttons only for something of its own: its own hold, its own question, or a blocker the pull request does not share (`simple.own`).
