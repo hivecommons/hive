@@ -3186,7 +3186,7 @@ func fixRepoWithheldComment(w fixRepoWithheld) string {
 	b.WriteString(fmt.Sprintf("hive: this issue declares its fix belongs in %q, but this hive cannot start a task session for that repository:\n\n> ", fixRepoNoteText(w.declared)))
 	b.WriteString(fixRepoNoteText(w.reason))
 	b.WriteString("\n\nNo worker is offered this issue while that stands — a worker would take it, prepare the fix, and be unable to deliver it. ")
-	b.WriteString("Add the repository to this hive's managed repositories (`project.repos`) and make sure the hive's credential covers it, or drop the declaration, and the issue is offered again.")
+	b.WriteString("Add the repository to this hive's managed repositories (project.repos) and make sure the hive's credential covers it, or drop the declaration, and the issue is offered again.")
 	return b.String()
 }
 
