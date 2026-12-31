@@ -1246,8 +1246,13 @@ L6 hive, a hive PR with `needs-human` in a repository held below L5 is a
 person's at once, with no adjudicator wait and no adjudicator-recommended-close
 row, and an agent PR opened in a repository held at L3–L5 carries the level
 gate's hold exactly as it would if the whole hive ran at that level. The
-self-authorization hold row is the exception: the hold reads the hive's own
-level, with its per-repository switch.
+self-authorization hold row is no exception: the hold, too, is resolved at
+the level in force for the repository — on by default below L6, off at L6 —
+so on an L6 hive a repository held below L6 keeps the hold on, and an
+agent-filed issue there is yours to triage. The repository's own hold switch
+(`project.repo_policies[].self_authorization_hold`), or the hive-wide
+`github.self_authorization_hold` override, can turn the hold on or off at any
+level.
 
 The PR rows below have two additional exceptions at every applicable level.
 A person's PR carrying `needs-human` waits on the hive (`fork_rehome_takeover`)
