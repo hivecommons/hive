@@ -1485,7 +1485,8 @@ Under the four numbers a thin track has three steps of dots (`trackSteps`, `dots
 - *Not known how many changes merged in the last hour.*
 - *Slower dots, longer time: CI takes 40 minutes, the median of 36 stays in the last 24 hours, from the hive's flow record.*
 - *They bunch because more came to CI than left it in the last hour, 30 and 12, from the hive's flow record.*
-- *Stopped squares are old items, 2 now. Click Working to see where.* (*The stopped square is an old item* for one)
+- *Stopped squares are old items, 2 now. Click Working to see where.*
+- *The stopped square is an old item. Click Working to see where.* (for one)
 
 A card narrowed by the choices draws its dots from the choice's own rates.
 Working opens its stages (`stagesView`, with the sentence from Go `ViewFlowStages`), five or the workflow's own columns.
