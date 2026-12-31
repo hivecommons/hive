@@ -31,13 +31,20 @@ func encodeModel(t *testing.T, m *workflowmodel.Model) []byte {
 }
 
 // The shipped file is byte for byte what the engine's own tables generate, so
-// a new stage in the engine fails here until the file has it (#28654).
+// a new stage in the engine fails here until the file has it (#28654). Only
+// the lineage block is the file's own: the tables do not know it.
 func TestBundledFileIsTheGeneratedModel(t *testing.T) {
 	got, err := os.ReadFile(bundledPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := encodeModel(t, Generate())
+	var shipped workflowmodel.Model
+	if err := json.Unmarshal(got, &shipped); err != nil {
+		t.Fatal(err)
+	}
+	generated := Generate()
+	generated.Metadata.Lineage = shipped.Metadata.Lineage
+	want := encodeModel(t, generated)
 	if os.Getenv(updateGoldenEnv) != "" {
 		if err := os.WriteFile(bundledPath, want, 0o644); err != nil {
 			t.Fatal(err)

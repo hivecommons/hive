@@ -12,7 +12,8 @@ import (
 
 // bundled is hive-default as it ships: hive-default/<version>.json, laid out
 // as the store lays out a saved model (hivecommons/hive#28654). A test keeps
-// it identical to Generate.
+// it identical to Generate but for its lineage block, which says where it came
+// from and what it assumes about its forge, and which nothing compiled reads.
 //
 //go:embed hive-default/1.json
 var bundled []byte

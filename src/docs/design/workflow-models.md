@@ -199,7 +199,9 @@ result at the next integer version under `name` (default: the repository slug). 
 a `metadata.lineage` block naming the forge and repository read, the commit, every input file and
 the ingest tool ([#28760](https://github.com/hivecommons/hive/issues/28760)); a pasted-files
 ingest records no forge. Binding or importing such a model reports one warning per lineage
-assumption the forge's adapter does not report — warnings, never refusals.
+assumption the forge's adapter does not report — warnings, never refusals. hive-default carries a
+block too: made for GitHub, generated from the engine's tables, and what it assumes there
+([#28654](https://github.com/hivecommons/hive/issues/28654)).
 
 `cmd/workflow-survey` now compiles every corpus repository's lifecycle model (`lifecycle.json`
 alongside `model.json`) and reports pass/refusal counts by diagnostic code.
