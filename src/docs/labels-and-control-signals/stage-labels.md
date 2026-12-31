@@ -1845,8 +1845,10 @@ When a contributor-agent PR goes red the hive does not just relabel it (a human-
      close as `superseded-agent-pr` by policy
      (`governor.labels.stage.adoption.close_superseded`, `on_adopt` by
      default, `on_merge` to keep it open until the copy merges), because
-     the copy carries the same commits and sign-off
-     (hivecommons/hive#15526). `close_first: false` restores the keep-open behaviour
+     the copy carries the same commits and sign-off, without message lines
+     that credit an AI tool (hivecommons/hive#15526). An original whose fix no
+     worker may push is not closed first: it stays open until the copy merges
+     ([simple-workflow.md](../simple-workflow.md#when-no-worker-may-push-the-fix-the-hive-carries-it-on)). `close_first: false` restores the keep-open behaviour
      below: the note has no `close_first` field, the original moves to
      `stage/074-adopted-by-hive` (its linked issue mirrors the stage) and
      closes only when the copy merges. The hub drops the PR from the
@@ -2383,8 +2385,21 @@ A backend or model name (`copilot`, `claude`, `codex`, `gemini`, `pi`) is
 **never** a suffix: it names the tool, not who answers for the work. A
 hive-agent claim whose name is a backend falls back to
 `hive/claimed-by-agent`; a human/contributor claim with no usable login gets
-no label. An agent name is reduced to `[A-Za-z0-9_-]`; `human` is reserved
-(no agent may be named `human`); `session=` / `hive=` are not inputs. The
+no label. An agent name is reduced to `[A-Za-z0-9_-]`; `human` and `agent`
+are both reserved (no hive agent may be named either —
+`config.ValidateAgentName` refuses both at every entry point, and the loader
+drops one a hand-edited config still carries, so the agent is not silently
+anonymous), and a `kind=agent` holder whose sanitized name collides with
+either, whatever spelling it arrived in (`@human`, `hu man`, any case), maps
+onto the `hive/claimed-by-agent` fallback, so no machine claim can wear the
+generic human label; a name that collides with the fallback is refused by
+`config.ValidateAgentName` rather than minted as an ordinary label
+([#29008](https://github.com/hivecommons/hive/issues/29008)). The guard
+lives in `claims.ReservedClaimSuffix`, the one collision rule both the label
+derivation and the name validation ask, so it binds every hive running this
+code — including another hive's agent on a shared repository, whose claims
+map onto the fallback rather than minting `hive/claimed-by-human` there.
+`session=` / `hive=` are not inputs. The
 writers all go through the helper — the claim relay (`hive-open-issue claim`,
 `src/pkg/github/issue_inprogress.go`) and the claim-ledger hooks
 (`src/cmd/hive/claimswire.go`, `Client.ApplyClaimedByLabel`), which add the

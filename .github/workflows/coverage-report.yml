@@ -36,7 +36,7 @@ on:
         type: string
         default: ''
       publish-branch:
-        description: 'If set, also publish hive-coverage.json to this branch (the publish job needs contents: write; it refuses the default branch and release lines)'
+        description: 'If set, also publish hive-coverage.json to this branch (the publish job needs contents: write; it refuses the default branch, release lines, protected branches and open change request heads)'
         type: string
         default: ''
 
@@ -83,6 +83,13 @@ jobs:
             *) echo "unknown ecosystem: $ECOSYSTEM" >&2; exit 2 ;;
           esac
           bash -c "$cmd"
+          # A green command that wrote no report (java and js defaults can do
+          # this when the build skips tests or the reporter) must fail here
+          # with a message naming what is missing, not in the builder (#29019).
+          if [ ! -f "$rpt" ]; then
+            echo "$ECOSYSTEM coverage command succeeded but wrote no report at '$rpt'; make the command (or report-path for custom) write it there" >&2
+            exit 1
+          fi
           python3 "$GITHUB_WORKSPACE/.hive-contract/.github/scripts/hive-coverage.py" build \
             --format "$fmt" --input "$rpt" --tool "$tool" --out "$GITHUB_WORKSPACE/hive-coverage.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -122,7 +129,27 @@ jobs:
         run: |
           set -euo pipefail
           default=$(gh api "repos/$REPO" --jq .default_branch)
-          python3 .hive-contract/.github/scripts/hive-coverage.py check-branch --branch "$BRANCH" --default "$default"
+          # Also refuse a publish target that carries protection rules or is
+          # the head of an open change request (#29019). A 404 means the branch
+          # does not exist yet, so neither can apply; any other lookup failure
+          # stops the job instead of publishing blind.
+          protected=false
+          if gh api "repos/$REPO/branches/$BRANCH" --jq .protected > "$RUNNER_TEMP/publish-protected" 2> "$RUNNER_TEMP/publish-branch-error"; then
+            protected=$(cat "$RUNNER_TEMP/publish-protected")
+          elif grep -qi "not found" "$RUNNER_TEMP/publish-branch-error"; then
+            protected=false
+          else
+            echo "cannot read the protection state of $BRANCH:" >&2
+            cat "$RUNNER_TEMP/publish-branch-error" >&2
+            exit 1
+          fi
+          open_change_requests=$(gh api "repos/$REPO/pulls?head=${REPO%%/*}:${BRANCH}&state=open" --jq 'length')
+          protected_flag=()
+          if [ "$protected" = "true" ]; then protected_flag=(--protected); fi
+          python3 .hive-contract/.github/scripts/hive-coverage.py check-branch \
+            --branch "$BRANCH" --default "$default" \
+            --open-change-requests "$open_change_requests" \
+            "${protected_flag[@]}"
           python3 .hive-contract/.github/scripts/hive-coverage.py validate "$RUNNER_TEMP/hive-coverage/hive-coverage.json"
           install -m 644 "$RUNNER_TEMP/hive-coverage/hive-coverage.json" "$RUNNER_TEMP/hive-coverage.json"
           git config user.name "github-actions[bot]"

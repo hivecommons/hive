@@ -48,9 +48,12 @@ assert_eq() {
 # Fake `gh`: only `gh api repos/<owner>/<repo>/commits/<sha> --jq .sha` is
 # ever called by the check. Every call is appended to $FAKE_GH_LOG; a call
 # whose SHA equals $FAKE_GH_MISSING fails like the real API does for a commit
-# that does not exist in the repository (HTTP 422 on stderr), and one whose
-# SHA equals $FAKE_GH_TRANSIENT fails like a rate limit (HTTP 403), which is
-# not a verdict on the pin.
+# that does not exist in the repository (HTTP 422 on stderr), one whose SHA
+# equals $FAKE_GH_TRANSIENT fails like a rate limit (HTTP 403), which is not
+# a verdict on the pin, and one whose SHA equals $FAKE_GH_IP_ALLOWLIST fails
+# the way the API does when the pin's repository sits in an organization
+# whose IP allow list blocks the caller — also not a verdict on the pin, and
+# unlike a rate limit, not fixable by re-running either.
 BIN="$TMP/bin"
 mkdir -p "$BIN"
 cat >"$BIN/gh" <<'SH'
@@ -61,6 +64,8 @@ case "$2" in
     echo "gh: No commit found for SHA: ${2##*/} (HTTP 422)" >&2; exit 1 ;;
   *"/commits/${FAKE_GH_TRANSIENT:-no-such-sha}")
     echo "gh: API rate limit exceeded for installation ID 1 (HTTP 403)" >&2; exit 1 ;;
+  *"/commits/${FAKE_GH_IP_ALLOWLIST:-no-such-sha}")
+    echo "gh: Although you appear to have the correct authorization credentials, the \`aquasecurity\` organization has an IP allow list enabled, and your IP address is not permitted to access this resource. (HTTP 403)" >&2; exit 1 ;;
 esac
 printf '%s\n' "${2##*/}"
 exit 0
@@ -209,6 +214,8 @@ case "$2" in
     echo "gh: No commit found for SHA: ${2##*/} (HTTP 422)" >&2; exit 1 ;;
   *"/commits/${FAKE_GH_TRANSIENT:-no-such-sha}")
     echo "gh: API rate limit exceeded for installation ID 1 (HTTP 403)" >&2; exit 1 ;;
+  *"/commits/${FAKE_GH_IP_ALLOWLIST:-no-such-sha}")
+    echo "gh: Although you appear to have the correct authorization credentials, the \`aquasecurity\` organization has an IP allow list enabled, and your IP address is not permitted to access this resource. (HTTP 403)" >&2; exit 1 ;;
 esac
 printf '%s\n' "${2##*/}"
 exit 0
@@ -231,6 +238,24 @@ assert_contains "$OUT" "(HTTP 403)" "quotes the API error"
 assert_contains "$OUT" "action pin check FAILED" "prints the failure banner"
 assert_eq 3 "$(grep -c "commits/$SHA_B" <<<"$GH_CALLS")" "the transient failure is retried three times"
 assert_eq 1 "$(grep -c "commits/$SHA_A" <<<"$GH_CALLS")" "a pin that resolves first time is not retried"
+
+echo "case: an org IP allow list refusal is deterministic, not a re-run demand"
+D="$TMP/ipallowlist"
+workflow "$D" ci.yml <<EOF
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@$SHA_A
+      - uses: aquasecurity/trivy-action@$SHA_B # v0.36.0
+EOF
+run_check ipallowlist FAKE_GH_IP_ALLOWLIST="$SHA_B" -- "$D"
+assert_exit 0 "$RC" "a pin in an IP-allow-listed org does not fail the check"
+assert_not_contains "$OUT" "MISSING-SHA" "an IP allow list is not reported as a missing SHA"
+assert_not_contains "$OUT" "UNRESOLVED" "an IP allow list is not reported as a re-runnable UNRESOLVED"
+assert_contains "$OUT" "UNVERIFIED aquasecurity/trivy-action@$SHA_B" "reports the pin as UNVERIFIED"
+assert_contains "$OUT" "action pin check OK" "still prints the pass verdict"
+assert_eq 1 "$(grep -c "commits/$SHA_B" <<<"$GH_CALLS")" "the deterministic refusal is not retried"
+assert_contains "$GH_CALLS" "api repos/actions/checkout/commits/$SHA_A" "other pins still resolve"
 
 echo "case: a directory with no third-party actions passes with gh present"
 D="$TMP/nopins"

@@ -106,7 +106,7 @@ func (s *Server) handleAgentCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := config.ValidateAgentNameNotReserved(body.Name); err != nil {
+	if err := config.ValidateAgentName(body.Name); err != nil {
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -525,7 +525,7 @@ func (s *Server) checkNewAgentName(name string) (int, error) {
 	if len(name) > maxAgentNameLen {
 		return http.StatusBadRequest, fmt.Errorf("agent name must be at most %d characters", maxAgentNameLen)
 	}
-	if err := config.ValidateAgentNameNotReserved(name); err != nil {
+	if err := config.ValidateAgentName(name); err != nil {
 		return http.StatusBadRequest, err
 	}
 	if _, exists := s.deps.Config.Agents[name]; exists {

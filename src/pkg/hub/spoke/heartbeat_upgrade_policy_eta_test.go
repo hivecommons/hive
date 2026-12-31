@@ -24,3 +24,24 @@ func TestHeartbeatUpgradePolicyDecodesNextUpdateAt(t *testing.T) {
 		t.Fatalf("UpgradePolicy = %+v, want empty NextUpdateAt from an older hub", old.UpgradePolicy)
 	}
 }
+
+// #28744: the hub relays an instant hive's cooldown — and an interval hive's
+// own minimum — on the same two fields, so they must decode here; an older
+// hub that does not send them leaves both empty (unknown).
+func TestHeartbeatUpgradePolicyDecodesCooldownFields(t *testing.T) {
+	var resp HeartbeatResponse
+	if err := json.Unmarshal([]byte(`{"ok":true,"upgrade_policy":{"hub_managed":true,"schedule":"interval","target_resolved":true,"cooldown_seconds":43200,"next_eligible_at":"2026-10-03T19:00:00Z"}}`), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.UpgradePolicy == nil || resp.UpgradePolicy.CooldownSeconds != 43200 || resp.UpgradePolicy.NextEligibleAt != "2026-10-03T19:00:00Z" {
+		t.Fatalf("UpgradePolicy = %+v, want cooldown_seconds/next_eligible_at decoded", resp.UpgradePolicy)
+	}
+
+	var old HeartbeatResponse
+	if err := json.Unmarshal([]byte(`{"ok":true,"upgrade_policy":{"hub_managed":true,"schedule":"instant","target_resolved":true}}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	if old.UpgradePolicy == nil || old.UpgradePolicy.CooldownSeconds != 0 || old.UpgradePolicy.NextEligibleAt != "" {
+		t.Fatalf("UpgradePolicy = %+v, want empty cooldown fields from an older hub", old.UpgradePolicy)
+	}
+}

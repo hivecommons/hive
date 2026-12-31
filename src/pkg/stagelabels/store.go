@@ -770,6 +770,9 @@ type Record struct {
 	// WorkerTakeover counts the takeovers of a head its workers gave up on
 	// (NoteWorkerTakeover, hivecommons/hive#28269). omitzero, as above.
 	WorkerTakeover WorkerTakeover `json:"worker_takeover,omitzero"`
+	// CopyOutcome is why the engine opened no copy of a head no worker may push
+	// the fix to (hivecommons/hive#28951).
+	CopyOutcome CopyOutcome `json:"copy_outcome,omitzero"`
 	// FixAttempts are the workers' turns on this pull request, over every head
 	// it had, newest last (EditFixAttempts, hivecommons/hive#28269).
 	FixAttempts []FixAttempt `json:"fix_attempts,omitempty"`
@@ -2824,12 +2827,18 @@ const AdoptBlockedLegacyApprovedAsIs = "approved-as-is"
 // recorded, the original keeps its lane and one note names the failure.
 const AdoptBlockedSupersedeConflict = "supersede-conflict"
 
+// AdoptBlockedTakeoverGuarded is the AdoptBlockedBy reason for a takeover the
+// hive asked for by itself and no longer may do when the engine gets to it: a
+// security flag, a hold, a new head or the policy came in between
+// (hivecommons/hive#28951).
+const AdoptBlockedTakeoverGuarded = "takeover-guarded"
+
 // AdoptionRequestConsumed reports whether a delegated adoption request at
 // head was settled by a terminal refusal that recorded no adoption: the
 // request label clears so the engine does not retry every sweep.
 func (r Record) AdoptionRequestConsumed(head string) bool {
 	switch r.AdoptionBlocked(head) {
-	case AdoptBlockedSelfAuthored, AdoptBlockedSupersedeConflict:
+	case AdoptBlockedSelfAuthored, AdoptBlockedSupersedeConflict, AdoptBlockedTakeoverGuarded:
 		return true
 	}
 	return false

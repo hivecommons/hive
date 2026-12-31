@@ -159,6 +159,11 @@ func newGitHubForgeWithReader(r githubReader, org string) *gitHubForge {
 
 func (f *gitHubForge) Kind() Kind { return KindGitHub }
 
+// githubFacts are the facts the GitHub adapter reports (facts.go): branch
+// protection can require approvals from the code owners of each path, so a
+// workflow may count approvals by role.
+var githubFacts = []Fact{FactApprovalsByRole}
+
 func (f *gitHubForge) GetRepo(ctx context.Context, repo string) (*Repo, error) {
 	owner, name := splitRepo(repo, f.org)
 	r, _, err := f.client.GetRepo(ctx, owner, name)
