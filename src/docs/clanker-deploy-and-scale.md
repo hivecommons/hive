@@ -357,6 +357,12 @@ kubectl -n <namespace> patch configmap <scripts-configmap> --type merge \
   --patch "$(jq -n --rawfile p src/deploy/clanker-producer/focus/sec-check.md '{data: {"focus-sec-check.md": $p}}')"
 ```
 
+The multi-pass launcher is not the one this repository ships: `bin/producer-entrypoint.sh`
+runs one pass a turn and reads no focus file, and no manifest here creates or mounts a
+scripts ConfigMap. A deployment of this repository's own launcher has no step to do —
+the patch above is for a deployment already running the other launcher, and bringing
+the two launchers together is separate work.
+
 The sec-check prompt runs `bin/cve-sweep.py` from the launcher's checkout of
 this repository, and it covers the repositories in `HIVE_PRODUCER_REPOS` and no
 others. Add a repository there when the hive starts to manage it.

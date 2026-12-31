@@ -469,15 +469,19 @@ func TestCVESweepNamesARepositoryItCouldNotClone(t *testing.T) {
 	}
 }
 
-// A credential riding in a committed download URL must not reach the report:
-// the report lands in the agent transcript, and a token echoed there is a leak.
-// Both shapes a credential takes: the userinfo part and the query string (a
-// presigned URL's signature, a ?token=).
+// A credential riding in a committed URL must not reach the report, whatever
+// line of it quotes the URL: the report lands in the agent transcript, and a
+// token echoed there is a leak. Both shapes a credential takes - the userinfo
+// part and the query string (a presigned URL's signature, a ?token=) - and
+// every note kind that quotes one: a download, a requirements line, a
+// submodule URL.
 func TestCVESweepRedactsACredentialBearingURL(t *testing.T) {
 	dir := gitCheckout(t, map[string]string{
 		"Dockerfile": "FROM alpine:3.1\n" +
 			"RUN curl -fsSL https://deploy:s3cret-pw@dl.example.net/tool -o /t\n" +
 			"RUN curl -fsSL 'https://dl.example.net/tool2.bin?X-Amz-Signature=deadbeef&token=s3cret-qs' -o /t2\n",
+		"requirements.txt": "--extra-index-url https://deploy:s3cret-ix@pypi.corp/simple?token=s3cret-ix\n",
+		".gitmodules":      "[submodule \"private\"]\n\tpath = private\n\turl = https://deploy:s3cret-sub@github.com/corp/private.git?token=s3cret-sub\n",
 	})
 	out, code := runCVESweep(t, dir, "--inventory")
 	if code != 0 {
@@ -486,12 +490,14 @@ func TestCVESweepRedactsACredentialBearingURL(t *testing.T) {
 	for _, want := range []string{
 		"DOWNLOAD Dockerfile:2 https://dl.example.net/tool",
 		"DOWNLOAD Dockerfile:3 https://dl.example.net/tool2.bin?...",
+		"UNLOCKED requirements.txt:1 not pinned: --extra-index-url https://pypi.corp/simple?...",
+		"VENDORED .gitmodules submodule https://github.com/corp/private.git?...",
 	} {
 		if !strings.Contains(out, want) {
-			t.Errorf("report lacks the redacted download %q:\n%s", want, out)
+			t.Errorf("report lacks the redacted line %q:\n%s", want, out)
 		}
 	}
-	for _, leak := range []string{"s3cret-pw", "s3cret-qs", "deadbeef", "X-Amz-Signature"} {
+	for _, leak := range []string{"s3cret-pw", "s3cret-qs", "deadbeef", "X-Amz-Signature", "s3cret-ix", "s3cret-sub"} {
 		if strings.Contains(out, leak) {
 			t.Errorf("a credential riding in a committed URL reached the report: %q", leak)
 		}
@@ -518,7 +524,7 @@ func TestCVESweepNamesWhatItCannotRead(t *testing.T) {
 	}
 	for _, want := range []string{
 		"UNLOCKED pnpm-lock.yaml no package found in it",
-		"UNLOCKED requirements.txt:2 not pinned: -e git+https://github.com/corp/private.git#egg=private",
+		"UNLOCKED requirements.txt:2 not pinned: -e git+https://github.com/corp/private.git?...",
 		"UNLOCKED requirements.txt:3 not pinned: --index-url https://pypi.example/simple",
 		"UNLOCKED .github/workflows/ci.yml:4 action acme/thing@012345678901 names no release",
 		"EXCEPTION osv-scanner.toml 1 expire 2027-02-31 EXPIRED (not a real date)",
@@ -615,6 +621,180 @@ func TestCVESweepNamesAFileItCannotRead(t *testing.T) {
 	}
 	if strings.Contains(out, "Traceback") {
 		t.Error("an unreadable file crashed the sweep instead of being named")
+	}
+	if t.Failed() {
+		t.Log(out)
+	}
+}
+
+// A lockfile that pins a package to a git commit or a direct URL is supply
+// chain the registry may not carry: the pin is swept at its recorded version
+// and named for where it came from, never dropped without a word. The
+// repository's own code (a path or virtual entry) is not a dependency.
+func TestCVESweepSweepsGitAndURLPinnedPythonDeps(t *testing.T) {
+	dir := gitCheckout(t, map[string]string{
+		"poetry.lock": "[[package]]\nname = \"left\"\nversion = \"1.2.3\"\nsource = { registry = \"https://pypi.org/simple\" }\n\n" +
+			"[[package]]\nname = \"forked\"\nversion = \"2.0.0\"\nsource = { git = \"https://github.com/corp/forked#abcdef\" }\n\n" +
+			"[[package]]\nname = \"wheeled\"\nversion = \"3.1.4\"\nsource = { url = \"https://dl.corp/wheeled-3.1.4-py3-none-any.whl\" }\n\n" +
+			"[[package]]\nname = \"zz-own-code\"\nversion = \"0.0.1\"\nsource = { virtual = \".\" }\n",
+	})
+	osv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if id, ok := strings.CutPrefix(r.URL.Path, "/vulns/"); ok {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": id, "aliases": []string{"CVE-2026-4"}, "summary": "a flaw",
+				"affected": []any{map[string]any{
+					"package": map[string]string{"ecosystem": "PyPI", "name": "forked"},
+					"ranges":  []any{map[string]any{"type": "SEMVER", "events": []any{map[string]string{"introduced": "0"}, map[string]string{"fixed": "2.0.1"}}}},
+				}},
+			})
+			return
+		}
+		var body struct {
+			Queries []struct {
+				Package struct{ Name string }
+			}
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		results := make([]map[string]any, len(body.Queries))
+		for i, q := range body.Queries {
+			var vulns []map[string]string
+			if q.Package.Name == "forked" {
+				vulns = []map[string]string{{"id": "GHSA-git"}}
+			}
+			results[i] = map[string]any{"vulns": vulns}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
+	}))
+	defer osv.Close()
+
+	out, code := runCVESweep(t, dir, "--osv", osv.URL)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	for _, want := range []string{
+		"FINDING unknown PyPI forked 2.0.0 [CVE-2026-4 GHSA-git] fixed in 2.0.1",
+		"    poetry.lock (git)",
+		"PACKAGES PyPI=3",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "UNLOCKED poetry.lock") {
+		t.Error("a parsed lockfile was named as one the sweep cannot read")
+	}
+	if strings.Contains(out, "zz-own-code") {
+		t.Error("the repository's own code was swept as a dependency")
+	}
+	if t.Failed() {
+		t.Log(out)
+	}
+}
+
+// GitHub's database closes some ranges only in a side field, and one advisory
+// record can name the same package in several ecosystems: only a bound on the
+// finding's own ecosystem may suppress it, or a same-named package elsewhere
+// hides a real finding.
+func TestCVESweepDoesNotLetAnotherEcosystemSuppressAFinding(t *testing.T) {
+	dir := gitCheckout(t, map[string]string{
+		"requirements.txt": "flask==1.0\n",
+	})
+	osv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if id, ok := strings.CutPrefix(r.URL.Path, "/vulns/"); ok {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": id, "aliases": []string{"CVE-2026-5"}, "summary": "a flaw",
+				"affected": []any{
+					map[string]any{
+						"package": map[string]string{"ecosystem": "PyPI", "name": "flask"},
+						"ranges":  []any{map[string]any{"type": "SEMVER", "events": []any{map[string]string{"introduced": "0"}, map[string]string{"fixed": "2.0"}}}},
+					},
+					map[string]any{
+						"package":           map[string]string{"ecosystem": "npm", "name": "flask"},
+						"database_specific": map[string]string{"last_known_affected_version_range": "< 0.5"},
+					},
+				},
+			})
+			return
+		}
+		var body struct {
+			Queries []struct {
+				Package struct{ Name string }
+			}
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		results := make([]map[string]any, len(body.Queries))
+		for i, q := range body.Queries {
+			var vulns []map[string]string
+			if q.Package.Name == "flask" {
+				vulns = []map[string]string{{"id": "GHSA-cross"}}
+			}
+			results[i] = map[string]any{"vulns": vulns}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
+	}))
+	defer osv.Close()
+
+	out, code := runCVESweep(t, dir, "--osv", osv.URL)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	if !strings.Contains(out, "FINDING unknown PyPI flask 1.0") {
+		t.Errorf("a same-named package in another ecosystem suppressed a real finding:\n%s", out)
+	}
+	if t.Failed() {
+		t.Log(out)
+	}
+}
+
+// The database answers a page at a time: an advisory on a later page is as
+// real as one on the first, so every page token is followed.
+func TestCVESweepFollowsEveryOSVAnswerPage(t *testing.T) {
+	dir := gitCheckout(t, map[string]string{
+		"go.mod": "module example.com/m\n\ngo 1.24\n\nrequire example.org/bad v1.0.0\n",
+	})
+	osv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if id, ok := strings.CutPrefix(r.URL.Path, "/vulns/"); ok {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": id, "aliases": []string{"CVE-2026-6"}, "summary": "a flaw",
+				"affected": []any{map[string]any{
+					"package": map[string]string{"ecosystem": "Go", "name": "example.org/bad"},
+					"ranges":  []any{map[string]any{"type": "SEMVER", "events": []any{map[string]string{"introduced": "0"}, map[string]string{"fixed": "1.0.1"}}}},
+				}},
+			})
+			return
+		}
+		var body struct {
+			Queries []struct {
+				Package   struct{ Name string }
+				PageToken string `json:"page_token"`
+			}
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		results := make([]map[string]any, len(body.Queries))
+		for i, q := range body.Queries {
+			var vulns []map[string]string
+			next := ""
+			if q.Package.Name == "example.org/bad" {
+				if q.PageToken == "" {
+					vulns, next = []map[string]string{{"id": "GHSA-page1"}}, "page2"
+				} else {
+					vulns = []map[string]string{{"id": "GHSA-page2"}}
+				}
+			}
+			results[i] = map[string]any{"vulns": vulns, "next_page_token": next}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
+	}))
+	defer osv.Close()
+
+	out, code := runCVESweep(t, dir, "--osv", osv.URL)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	for _, want := range []string{"GHSA-page1", "GHSA-page2"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("an advisory on a later answer page was dropped (%q):\n%s", want, out)
+		}
 	}
 	if t.Failed() {
 		t.Log(out)
