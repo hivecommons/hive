@@ -1468,6 +1468,29 @@ governor:
 
 A role with no per-role entry reads the global number. A per-role entry replaces the global for that role — it may raise the cap above the global as well as lower it — and with no global set, a role without an entry has no hive-stated cap at all. Role names in the per-role map are matched case-insensitively (`Quality` and `quality` name the same role), so two spellings of one role are refused at load.
 
+**Which repository a producer works on.** By default every scheduled producer turn takes the next repository of its own list, so each gets the same number of turns, however full it is. With weighting on, producers favour the repositories with room ([#28991](https://github.com/hivecommons/hive/issues/28991)):
+
+```yaml
+governor:
+  producer_repo_weighting:
+    enabled: true            # default false
+    free_hours: 3            # up to this much work, full weight
+    held_hours: 8            # from this much work, held back
+    held_weight_percent: 5   # what a repository that is held back still gets; 0 is nothing
+    min_in_flight: 10        # with fewer items than this it always has room
+    window_hours: 24         # the time merges are counted over
+    full_list_roles:         # their prompt always names every repository
+      - sec-check
+```
+
+The owner can change it while the hive runs, without editing `hive.yaml`: `PUT /api/config/governor/producer-repo-weighting` with any of these keys, for example `{"enabled": true}`. It takes effect with the next producer turn. `GET /api/producers/repo-weights` shows the settings in force.
+
+The hive estimates how many hours a new item would wait in each repository: its items in flight divided by its merges an hour, plus the time in checks and in review where [Buzzsaw](buzzsaw-panel.md) reports them. When 5 or more changes are open and half of them have been open for longer than that, their age is used. Between `free_hours` and `held_hours` the weight falls in a straight line, and it rises again as the repository catches up. Buzzsaw's durations are used for the one repository its panel is set up for; the others are weighed without them.
+
+A turn's focus repository is drawn by weight, and its prompt no longer names the repositories that are held back. A role in `full_list_roles` keeps the whole list, and only its focus follows the weights. For its [producer limit](clanker-autoscaler.md) the worker autoscaler then counts only the issues agents can work on, in the repositories with room. A role that resolves work, such as `dedupe`, is not weighted. `GET /api/producers/repo-weights` shows every weight and why, also while the setting is off.
+
+This reaches scheduled turns that run this version's `bin/producer-entrypoint.sh`. It does not reach the hive's own producer agents or a producer turn on the cadence lane, and a deployment with its own copy of the script rotates as before until the copy is replaced.
+
 **In "All agents"**, a Clanker row shows its role's cadence the way a hive agent row does: the cadence and mode with the next allowed time (`30m (busy mode) · next 15:30`), `paused by governor (surge mode)`, or `due now`, and the hover names the last turn, the next allowed time and the hive's reason for waiting. A role run as scheduled turns holds no connection between turns; once the hive has heard from it, its row reads `scheduled turns` with the same cadence line instead of `no runner registered`. While a scheduled turn runs it has a row of its own (`producing for 2m`, or `producing on hive for 2m` when its worker names the repository it focuses on), named after its worker once that reports the start, and the role line counts it (`1 producing · 1 idle`); a turn that never reports its end is dropped after 50 minutes, one the worker never confirmed after 10. Under it, `last turn 18:45: filed 1 issue, opened 1 pull request` says what the role's last finished turn came to; the hover names those items and the opened row links them, when the worker named them. In `/api/status`, `clankerRoleCadences[]` carries one decision per role (`role`, `mode`, `queue_effect`, `enforced`, `cadence`, `source`, `interval_seconds`, `paused`, `due`, `refusal`, `reason`, `next_allowed_at`, `kicked_at`, `last_turn`, `last_finished_turn`, `last_asked_at`), and each `clankerAgents[]` row repeats the essentials as `cadenceMode`, `cadence`, `cadenceSource`, `cadenceEnforced`, `cadenceWait`, `nextAllowedAt` and `lastTurnAt`.
 
 Not applied to a Clanker-run role, unlike the hive agent: a governor boost, the weekly budget gate, and per-repository modes (`cadence_scope: per_repo`). A Clanker-run role is paced by the hive-wide mode.

@@ -182,15 +182,24 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// the GitHub config save handler and the Evidence panel read instead of
 	// private copies of the paths, so moving either file cannot leave the
 	// dashboard writing or reading where the writer no longer does
-	// (hivecommons/hive#28450), plus pkg/adjudication, pkg/forge and
+	// (hivecommons/hive#28450), plus pkg/hivenews, which builds, dates and
+	// stores the daily Hive News edition the /api/news routes serve
+	// (hivecommons/hive#28901), plus pkg/adjudication, pkg/forge and
 	// pkg/prosefilter behind the adjudicator recommendation route
 	// (hivecommons/hive#28793, #28737): the fail-closed record check that
 	// decides whether an adjudicator's approve may stand, the
 	// ChangeFactsReader seam the route reads a change request's checks,
 	// commits and changed paths through (so the dashboard never reads a
 	// forge itself), and the shared AI-attribution rule that names a commit
-	// crediting an AI tool.
-	const maxDashboardInternalImports = 111
+	// crediting an AI tool, plus pkg/repoweight, the leaf (it imports no
+	// other hive package) whose one rule weighs how much new work each
+	// repository gets, served by GET /api/producers/repo-weights and the
+	// producer-allowed turn answer so the panel and the focus order cannot
+	// drift (hivecommons/hive#28991). The workflow lineage warnings
+	// (hivecommons/hive#28760) share the same pkg/forge import, consulting
+	// the adapters' fact table (forge.ReportsFact) so a model's assumptions
+	// are judged by the adapter that owns them.
+	const maxDashboardInternalImports = 113
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

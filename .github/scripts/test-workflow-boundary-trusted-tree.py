@@ -15,7 +15,11 @@ Two orderings make that trustworthy:
     changelog and api-reference checks later in the same job run the PR's
     own scripts, which could otherwise repoint the local origin/<base>
     ref — and the extraction, the judge and the diff it computes all read
-    that immutable SHA, never the ref;
+    that immutable SHA, never the ref. The same pin step resolves the git
+    and bash the changelog guard step below invokes by absolute path
+    (#28988), and collects the PATH that step runs with (#29013): both
+    run after PR-tree scripts, so a PATH-resolved tool could be an
+    impostor an earlier PR-head step supplied;
   * the boundary step sits directly after the pin step, ahead of every
     step that runs PR-head code, so no PR-tree script has executed
     anywhere in the job when the rules are extracted and the verdict is
@@ -53,7 +57,18 @@ UNIT_TEST = "python3 .github/scripts/test-workflow-boundary.py"
 PIN_STEP = "Pin the base branch commit"
 BOUNDARY_STEP = "A change to one workflow"
 PIN_REV_PARSE = 'git rev-parse "origin/${BASE_REF}"'
-PIN_OUTPUT = 'echo "sha=$(git rev-parse "origin/${BASE_REF}")" >> "$GITHUB_OUTPUT"'
+PIN_SHA = 'sha="$(git rev-parse "origin/${BASE_REF}")"'
+PIN_ECHO_SHA = 'echo "sha=${sha}" >> "$GITHUB_OUTPUT"'
+PIN_GIT = 'echo "git=$(command -v git)" >> "$GITHUB_OUTPUT"'
+PIN_BASH = 'echo "bash=$(command -v bash)" >> "$GITHUB_OUTPUT"'
+# #29013: the pin step also collects a PATH holding only the directories of
+# the external tools the trusted changelog guard script invokes, so that
+# step can run with a PATH a PR-head step could not have poisoned. The
+# collection loop is shell builtins plus parameter expansion — still no
+# command but git rev-parse and command -v executes in the pin step.
+PIN_TRUSTED_PATH = 'trusted_path=""'
+PIN_TOOL_LIST = "for tool in git bash grep sed tr cut basename mktemp cat cp rm mkdir; do"
+PIN_ECHO_TRUSTED_PATH = 'echo "trusted_path=${trusted_path}" >> "$GITHUB_OUTPUT"'
 BOUNDARY_ENV = "${{ steps.base_commit.outputs.sha }}"
 TRUSTED_DIR = 'trusted="${RUNNER_TEMP}/workflow-boundary"'
 EXTRACT_MANIFEST = 'git show "${BASE_SHA}:.github/workflow-boundary.json"'
@@ -109,15 +124,33 @@ class TrustedTreeWiring(unittest.TestCase):
             checkout + 1,
             f"the '{PIN_STEP}' step must sit directly after actions/checkout, before any PR-head code runs",
         )
-        # The pin step itself must run nothing but git rev-parse: it is the
-        # one step whose output the trusted extraction believes.
-        run = steps[pin]["run"]
+        # The pin step itself must run nothing but git rev-parse and
+        # command -v: it is the one step whose output the trusted
+        # extraction believes. Comment lines do not count. The #29013
+        # trusted-PATH collection is shell builtins only.
+        commands = run_commands(steps[pin])
         self.assertEqual(
-            [line.strip() for line in run.strip().splitlines()],
-            ["set -euo pipefail", PIN_OUTPUT],
-            f"the '{PIN_STEP}' step must run only git rev-parse, never a PR-head script",
+            [line.strip() for line in commands.strip().splitlines()],
+            [
+                "set -euo pipefail",
+                PIN_SHA,
+                PIN_ECHO_SHA,
+                PIN_GIT,
+                PIN_BASH,
+                PIN_TRUSTED_PATH,
+                PIN_TOOL_LIST,
+                'tool_path="$(command -v "$tool")"',
+                'tool_dir="${tool_path%/*}"',
+                'case ":${trusted_path}:" in',
+                '*":${tool_dir}:"*) ;;',
+                '*) trusted_path="${trusted_path:+${trusted_path}:}${tool_dir}" ;;',
+                "esac",
+                "done",
+                PIN_ECHO_TRUSTED_PATH,
+            ],
+            f"the '{PIN_STEP}' step must run only git rev-parse and command -v, never a PR-head script",
         )
-        self.assertIn(PIN_REV_PARSE, run, "the pin step must resolve origin/${BASE_REF} to a commit")
+        self.assertIn(PIN_REV_PARSE, commands, "the pin step must resolve origin/${BASE_REF} to a commit")
         # The first step that runs a script from the PR's own tree must come
         # after the pin, so it can never influence which commit is pinned.
         # Comment lines do not count: the sync-branch step names the script

@@ -1,0 +1,243 @@
+    // ---- Hive News (hivecommons/hive#28901) -----------------------------
+    // The daily newspaper: GET /api/news gives the newest edition and the
+    // archive, GET /api/news/YYYY/MM/DD one past day. An edition never
+    // changes once it is published, so the page is only drawn again when a
+    // newer one is out and the reader is on the front page: a refresh moves
+    // nothing.
+    const HIVE_NEWS_POLL_MS = 10 * 60 * 1000;
+    // Stories of a theme shown before "Show more".
+    const HIVE_NEWS_THEME_STORIES = 6;
+    const HIVE_NEWS_STATES = Object.freeze({ merged: 'finished', open: 'being worked on', reported: 'reported' });
+    const HIVE_NEWS_PRIVATE = '<span class="news-private" title="This story uses text from a private project. Do not share it outside your team.">🔒 private</span>';
+    // shown is the date on the page; follow is true while it is the newest.
+    var _hiveNews = { archive: [], shown: '', follow: true, seq: 0, nextAt: '', html: '', art: {} };
+    // The stylesheet is a served file of its own, like the Flow panel's
+    // (#28792): the 1 MiB initial-HTML budget (#23619) has no room for a
+    // section's CSS inline, so the sheet is added when the news first loads.
+    const HIVE_NEWS_STYLE = '/hive-news.css';
+    var _hiveNewsStyleAsked = false;
+    function hiveNewsStyle() {
+      if (_hiveNewsStyleAsked) return;
+      _hiveNewsStyleAsked = true;
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = HIVE_NEWS_STYLE;
+      document.head.appendChild(link);
+    }
+
+    function hiveNewsPlural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+    // Noon, so that no time zone turns the edition's date into the day before.
+    // Dates go through the shared dashboard timezone helper so an edition
+    // follows the display timezone the reader picked, like every other date.
+    function hiveNewsDate(date, options) {
+      return formatDashboardDateTime(date + 'T12:00:00', options || { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+    }
+    function hiveNewsShortRepo(repo) { return String(repo || '').split('/').pop(); }
+    function hiveNewsHref(url) { return /^https?:\/\//i.test(String(url || '')) ? String(url) : ''; }
+    function hiveNewsStoryDomId(id) { return 'news-story-' + String(id || '').replace(/[^a-z0-9-]/g, ''); }
+
+    function hiveNewsItemsHTML(story) {
+      const many = (story.repos || []).length > 1;
+      const rows = (story.items || []).map(function(it) {
+        const href = hiveNewsHref(it.url);
+        const text = esc((many ? hiveNewsShortRepo(it.repo) + ' ' : '') + '#' + it.number + ' ' + it.title);
+        return '<li>' + (href ? '<a href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">' + text + '</a>' : text)
+          + ' <span class="news-state">' + esc(HIVE_NEWS_STATES[it.state] || it.state) + '</span></li>';
+      });
+      return '<details class="news-items" data-keep="news:items:' + esc(story.id) + '"><summary>Read the ' + (rows.length === 1 ? 'item' : rows.length + ' items') + ' behind this story</summary><ul>' + rows.join('') + '</ul></details>';
+    }
+
+    // Pictures, section signs and "How we know" lines come drawn and escaped
+    // from the hive (pkg/hivenews/picture.go, hivecommons/hive#28912).
+    function hiveNewsArt(kind, key) {
+      const set = _hiveNews.art[kind] || {};
+      return Object.prototype.hasOwnProperty.call(set, key) ? set[key] : '';
+    }
+
+    function hiveNewsStoryHTML(story, titles, place) {
+      const repos = story.repos || [];
+      const where = repos.length > 1 ? repos.length + ' projects' : hiveNewsShortRepo(repos[0]);
+      const lock = story.private ? HIVE_NEWS_PRIVATE : '';
+      const source = hiveNewsArt('sources', story.id);
+      return '<article class="news-story' + (place ? ' news-' + place : '') + '" id="' + hiveNewsStoryDomId(story.id) + '" tabindex="-1">'
+        + hiveNewsArt('pictures', story.id)
+        + '<p class="news-kicker"><span>' + esc(titles[story.theme] || 'News') + '</span><span>' + esc(where) + '</span>' + lock + '</p>'
+        + '<h4 class="news-headline">' + esc(story.headline) + '</h4>'
+        + '<p class="news-text">' + esc(story.summary) + '</p>'
+        + '<p class="news-why"><strong>Why it matters</strong> ' + esc(story.why) + '</p>'
+        + (source ? '<p class="news-source"><strong>How we know</strong> ' + esc(source) + '</p>' : '')
+        + hiveNewsItemsHTML(story) + '</article>';
+    }
+
+    function hiveNewsThemesHTML(e, byId, titles, front) {
+      return (e.themes || []).map(function(t) {
+        const ids = (t.stories || []).filter(function(id) { return byId[id] && !front[id]; });
+        if (!ids.length) return '';
+        const cards = function(list) { return '<div class="news-grid">' + list.map(function(id) { return hiveNewsStoryHTML(byId[id], titles); }).join('') + '</div>'; };
+        const rest = ids.slice(HIVE_NEWS_THEME_STORIES);
+        return '<section class="news-section"><h3 class="news-section-title">' + hiveNewsArt('signs', t.theme) + esc(t.title) + '</h3>' + cards(ids.slice(0, HIVE_NEWS_THEME_STORIES))
+          + (rest.length ? '<details class="news-more" data-keep="news:more:' + esc(t.theme) + '"><summary>Show ' + hiveNewsPlural(rest.length, 'more story', 'more stories') + '</summary>' + cards(rest) + '</details>' : '') + '</section>';
+      }).join('');
+    }
+
+    function hiveNewsCountsText(c, late) {
+      c = c || {};
+      const parts = [hiveNewsPlural(c.merged || 0, 'change finished', 'changes finished')];
+      if (!late) parts.push((c.open || 0) + ' being worked on', hiveNewsPlural(c.reported || 0, 'new issue', 'new issues'));
+      return parts.join(' · ');
+    }
+
+    // Under a project's own name a headline does not repeat it.
+    function hiveNewsUnder(name, headline) {
+      return headline.indexOf(name + ': ') === 0 ? headline.slice(name.length + 2) : headline;
+    }
+
+    function hiveNewsReposHTML(e, byId) {
+      const busy = [], quiet = [];
+      (e.repos || []).forEach(function(r) { (r.stories && r.stories.length ? busy : quiet).push(r); });
+      if (!busy.length && !quiet.length) return '';
+      const rows = busy.map(function(r) {
+        const name = hiveNewsShortRepo(r.repo);
+        const links = r.stories.filter(function(id) { return byId[id]; }).map(function(id) {
+          return '<li><button type="button" data-ux-tier="beginner" class="news-jump" data-action="hiveNewsJump" data-arg0="' + esc(id) + '">' + esc(hiveNewsUnder(name, byId[id].headline)) + '</button></li>';
+        }).join('');
+        return '<section class="news-repo"><h4 class="news-repo-name">' + esc(name) + (r.private ? ' <span class="news-private">🔒 private</span>' : '') + '</h4>'
+          + '<p class="news-repo-counts">' + esc(hiveNewsCountsText(r.counts, e.late)) + '</p><ul>' + links + '</ul></section>';
+      }).join('');
+      const none = quiet.length ? '<p class="news-note">No news from: ' + quiet.map(function(r) { return esc(hiveNewsShortRepo(r.repo)); }).join(', ') + '.</p>' : '';
+      return '<section class="news-section"><h3 class="news-section-title">Project by project</h3><div class="news-repos">' + rows + '</div>' + none + '</section>';
+    }
+
+    // Year, then month, then day; the period on the page is open.
+    function hiveNewsArchiveHTML(archive, shown) {
+      const years = [];
+      (archive || []).forEach(function(line) {
+        const y = line.date.slice(0, 4), m = line.date.slice(0, 7);
+        let year = years.find(function(v) { return v.key === y; });
+        if (!year) years.push(year = { key: y, months: [] });
+        let month = year.months.find(function(v) { return v.key === m; });
+        if (!month) year.months.push(month = { key: m, days: [] });
+        month.days.push(line);
+      });
+      const open = function(key) { return shown.indexOf(key) === 0 ? ' open' : ''; };
+      const day = function(line) {
+        const on = line.date === shown;
+        return '<li><button type="button" data-ux-tier="beginner" class="news-day" data-action="hiveNewsOpen" data-arg0="' + esc(line.date) + '"' + (on ? ' aria-current="date"' : '') + '>'
+          + '<span class="news-day-date">' + esc(hiveNewsDate(line.date, { weekday: 'short', day: 'numeric' })) + '</span><span class="news-day-head">' + esc(line.headline) + '</span></button></li>';
+      };
+      return years.map(function(y) {
+        return '<details data-keep="news:archive:' + y.key + '"' + open(y.key) + '><summary>' + esc(y.key) + '</summary>' + y.months.map(function(m) {
+          return '<details class="news-month" data-keep="news:archive:' + m.key + '"' + open(m.key) + '><summary>' + esc(hiveNewsDate(m.key + '-01', { month: 'long' })) + '</summary><ul>' + m.days.map(day).join('') + '</ul></details>';
+        }).join('') + '</details>';
+      }).join('');
+    }
+
+    function hiveNewsHTML(e, archive) {
+      const byId = {}, titles = {}, front = {};
+      _hiveNews.art = e.art || {};
+      (e.stories || []).forEach(function(s) { byId[s.id] = s; });
+      (e.themes || []).forEach(function(t) { titles[t.theme] = t.title; });
+      [e.lead].concat(e.highlights || []).forEach(function(id) { front[id] = true; });
+      const at = archive.findIndex(function(l) { return l.date === e.date; });
+      const step = function(i, label, name) {
+        const to = at >= 0 && archive[i] ? archive[i].date : '';
+        return '<button type="button" data-ux-tier="beginner" class="hv-btn btn-secondary btn-sm" data-action="hiveNewsOpen" data-arg0="' + esc(to) + '" aria-label="' + name + '"' + (to ? '' : ' disabled') + '>' + label + '</button>';
+      };
+      const lead = byId[e.lead];
+      const high = (e.highlights || []).filter(function(id) { return byId[id]; });
+      return '<header class="news-masthead"><h3 class="news-title" id="news-title" tabindex="-1">' + esc(hiveNewsDate(e.date)) + '</h3>'
+        + '<nav class="news-nav" aria-label="Editions">' + step(at + 1, '← Day before', 'Open the edition before this one') + step(at - 1, 'Day after →', 'Open the edition after this one') + '</nav>'
+        + '<p class="news-made">Generated from ' + hiveNewsPlural(e.generated_from || 0, 'item', 'items') + ' at ' + esc(formatDashboardDateTime(e.generated_at))
+        + '. It covers ' + esc(formatDashboardDateTime(e.start)) + ' to ' + esc(formatDashboardDateTime(e.end)) + '.</p></header>'
+        + '<div class="news-page"><div class="news-main">'
+        + '<div class="news-overview"><p class="news-overview-head">' + esc(e.headline) + '</p><p class="news-text">' + esc(e.overview) + '</p></div>'
+        + (lead ? hiveNewsStoryHTML(lead, titles, 'lead') : '')
+        + (high.length ? '<section class="news-section"><h3 class="news-section-title">Highlights</h3><div class="news-grid">' + high.map(function(id) { return hiveNewsStoryHTML(byId[id], titles); }).join('') + '</div></section>' : '')
+        + hiveNewsThemesHTML(e, byId, titles, front) + hiveNewsReposHTML(e, byId)
+        + '</div><aside class="news-archive" aria-label="Past editions"><h3 class="news-section-title">Past editions</h3>' + hiveNewsArchiveHTML(archive, e.date) + '</aside></div>';
+    }
+
+    function hiveNewsNote(text, role) { return '<p class="news-note" role="' + (role || 'status') + '">' + esc(text) + '</p>'; }
+
+    // Text that is already on the page is not drawn again.
+    function hiveNewsPut(host, html) {
+      if (html === _hiveNews.html) return;
+      _hiveNews.html = html;
+      host.innerHTML = html;
+    }
+
+    function hiveNewsShow(e) {
+      const host = document.getElementById('hive-news');
+      if (!host) return;
+      refreshSectionCardShell('hive-news-section');
+      if (!e) {
+        _hiveNews.shown = '';
+        hiveNewsPut(host, hiveNewsNote('There is no edition yet. The first one comes out ' + (_hiveNews.nextAt ? 'at ' + formatDashboardDateTime(_hiveNews.nextAt) + ' or a few minutes after the hive has read your projects' : 'soon') + '.'));
+        return;
+      }
+      _hiveNews.shown = e.date;
+      hiveNewsPut(host, hiveNewsHTML(e, _hiveNews.archive));
+      setSectionSummary('hive-news-section', hiveNewsDate(e.date, { month: 'short', day: 'numeric' }) + ' · ' + e.headline);
+    }
+
+    function hiveNewsSetEnabled(on) {
+      const section = document.getElementById('hive-news-section');
+      if (section) section.hidden = !on;
+      const nav = document.querySelector('.oc-nav-item[data-section="hive-news-section"]');
+      if (nav) nav.hidden = !on;
+    }
+
+    async function hiveNewsFetch(path) {
+      const r = await fetch(path);
+      const body = await r.json().catch(function() { return null; });
+      if (!r.ok || !body) throw new Error((body && body.error) || 'HTTP ' + r.status);
+      return body;
+    }
+
+    // The newest edition. A reader who opened a past day keeps it.
+    async function hiveNewsLoad() {
+      hiveNewsStyle();
+      const seq = _hiveNews.seq;
+      let body;
+      try { body = await hiveNewsFetch('/api/news'); } catch (err) {
+        const host = document.getElementById('hive-news');
+        if (host && !_hiveNews.shown) hiveNewsPut(host, hiveNewsNote('Hive News could not be opened. The page tries again in a few minutes.', 'alert'));
+        return;
+      }
+      hiveNewsSetEnabled(body.enabled !== false);
+      _hiveNews.archive = body.archive || [];
+      _hiveNews.nextAt = body.next_at || '';
+      if (seq !== _hiveNews.seq || !_hiveNews.follow) return;
+      if (body.edition && body.edition.date === _hiveNews.shown) return;
+      hiveNewsShow(body.edition);
+    }
+
+    async function hiveNewsOpen(date) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return;
+      const seq = ++_hiveNews.seq;
+      try {
+        const e = await hiveNewsFetch('/api/news/' + date.replace(/-/g, '/'));
+        if (seq !== _hiveNews.seq) return;
+        _hiveNews.follow = !_hiveNews.archive.length || _hiveNews.archive[0].date === date;
+        hiveNewsView('paper', false);
+        hiveNewsShow(e);
+        const title = document.getElementById('news-title');
+        if (title) { title.focus({ preventScroll: true }); title.scrollIntoView({ block: 'nearest' }); }
+      } catch (err) {
+        if (seq === _hiveNews.seq && typeof showToast === 'function') showToast('That edition could not be opened: ' + err.message, 'error');
+      }
+    }
+
+    // From a project's list to the story, opening the fold it is in.
+    function hiveNewsJump(id) {
+      const story = document.getElementById(hiveNewsStoryDomId(id));
+      if (!story) return;
+      const fold = story.closest('details');
+      if (fold) fold.open = true;
+      story.scrollIntoView({ block: 'start' });
+      story.focus({ preventScroll: true });
+    }
+
+    dashboardScheduleWork('hive-news', hiveNewsLoad).catch(console.error);
+    dashboardSetInterval('hive-news', hiveNewsLoad, HIVE_NEWS_POLL_MS);
+    // ---- end Hive News --------------------------------------------------

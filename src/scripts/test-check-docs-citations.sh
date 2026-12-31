@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # test-check-docs-citations.sh — exercises check-docs-citations.py against
 # fixture Markdown trees with valid, missing-file, and out-of-range citations,
-# plus the --fix re-anchoring (Go declarations, and a struct field or call that
-# exactly one line matches) and its fail-closed rules (#14713).
+# plus the --fix re-anchoring (Go declarations, a struct field or call that
+# exactly one line matches, and a bare name placed by its only call site or
+# only nearby one) and its fail-closed rules (#14713, #28430).
 set -u -o pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -336,6 +337,110 @@ else
   printf '%s\n' "$output" | sed 's/^/      | /'
 fi
 rm -f "${DOCS}/fix-call.md"
+
+# --fix: a bare name the cited file only calls, not declares (#28430). The
+# docs cite the call without its receiver, so the struct-field and
+# qualified-call rules cannot place it; the call-site rules do. grab is
+# called at 4, 21 and 59, seal only at 10.
+cat > "${FIXTURE_SRC}/pkg/widget/calls.go" <<'EOF'
+package widget
+
+func dispatch() {
+	grab()
+}
+
+func relay() {
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	grab()
+}
+
+func audit() {
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	grab()
+}
+EOF
+cat > "${FIXTURE_SRC}/pkg/widget/handoff.go" <<'EOF'
+package widget
+
+func handoff() {
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	// padding
+	seal()
+}
+EOF
+
+run_fix fix-call-unique.md 'The handoff ends with `seal` (`pkg/widget/handoff.go:7`).'
+if [ "$rc" -eq 0 ] && grep -qF '`pkg/widget/handoff.go:10`' "${DOCS}/fix-call-unique.md"; then
+  pass "--fix re-anchors a bare name the cited file calls once"
+else
+  bad "--fix should re-anchor a bare-name call that appears once"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+rm -f "${DOCS}/fix-call-unique.md"
+
+run_fix fix-call-near.md 'The retry submits with `grab` (`pkg/widget/calls.go:15`).'
+if [ "$rc" -eq 0 ] && grep -qF '`pkg/widget/calls.go:21`' "${DOCS}/fix-call-near.md"; then
+  pass "--fix re-anchors a bare name to the only call site near the cited range"
+else
+  bad "--fix should re-anchor a bare name to its only nearby call site"
+  printf '%s\n' "$output" | sed 's/^/      | /'
+fi
+rm -f "${DOCS}/fix-call-near.md"
+
+expect_untouched fix-call-ambiguous.md 'The retry submits with `grab` (`pkg/widget/calls.go:12`).' \
+  "--fix leaves a bare name with two call sites near the cited range untouched + DRIFT"
+expect_untouched fix-call-far.md 'The retry submits with `grab` (`pkg/widget/calls.go:40`).' \
+  "--fix leaves a bare name whose every call site moved away untouched + DRIFT"
 expect_untouched fix-two-fields.md 'The counter is `twice` (`pkg/widget/fields.go:14`).' \
   "--fix leaves a field two structs declare untouched + DRIFT"
 

@@ -2220,7 +2220,8 @@ func (c *Config) ImplyReviewDispatchForEnforcingGate() bool {
 
 // reviewerAgentConfigured reports whether any enabled, unpaused, non-on-demand
 // agent is review-capable under the dispatcher's rule: review.reviewer_agents
-// names it, or its name/role/keywords carry the review token. It mirrors
+// names it, or its name/role/keywords carry the review token, unless it works
+// the adjudication lane (AgentAdjudicates, hivecommons/hive#28781). It mirrors
 // review.ReviewCapable without importing the review package (which imports
 // config), so load can decide before the dispatcher is built.
 func (c *Config) reviewerAgentConfigured() bool {
@@ -2241,6 +2242,11 @@ func (c *Config) reviewerAgentConfigured() bool {
 			if allowed[name] || allowed[agent.ReplicaOf] {
 				return true
 			}
+			continue
+		}
+		// An adjudicator is not a reviewer by role alone
+		// (hivecommons/hive#28781).
+		if AgentAdjudicates(name, agent) {
 			continue
 		}
 		fields := append([]string{name, agent.Role}, agent.Aliases...)
@@ -2548,6 +2554,22 @@ type TrainPullRequestAutoMergeConfig struct {
 	// it, so one slow member cannot hold every merge on the base
 	// (hivecommons/hive#27720). 0 means DefaultTrainPullRequestMemberWait.
 	MemberWait time.Duration `yaml:"member_wait,omitempty" json:"member_wait,omitempty"`
+	// PartnerWait bounds how long a ready pull request waits in line for a
+	// second one to share a train with. Past it it merges alone, by the path
+	// it would take without trains (hivecommons/hive#28920). The wait stands
+	// still while a train is open. 0 means DefaultTrainPullRequestPartnerWait.
+	PartnerWait time.Duration `yaml:"partner_wait,omitempty" json:"partner_wait,omitempty"`
+	// OnlyWhenFaster opens a train only while the hive's own recent numbers
+	// say it lands the ready pull requests sooner than merging them one at a
+	// time; otherwise the base merges as with trains off
+	// (hivecommons/hive#28920). Unset means on.
+	OnlyWhenFaster *bool `yaml:"only_when_faster,omitempty" json:"only_when_faster,omitempty"`
+	// SingleMergeTime is how long one merge takes when nothing has to be
+	// tested again. 0 means DefaultTrainPullRequestSingleMergeTime.
+	SingleMergeTime time.Duration `yaml:"single_merge_time,omitempty" json:"single_merge_time,omitempty"`
+	// MinSaving is how much sooner a train must be. 0 means
+	// DefaultTrainPullRequestMinSaving.
+	MinSaving time.Duration `yaml:"min_saving,omitempty" json:"min_saving,omitempty"`
 }
 
 // Defaults and bounds for auto_merge.train_pull_request.*.
@@ -2557,6 +2579,16 @@ const (
 	// re-runs its label-triggered checks for a minute or two, and ten
 	// minutes covers that with room while staying far below proof_ttl.
 	DefaultTrainPullRequestMemberWait = 10 * time.Minute
+	// DefaultTrainPullRequestPartnerWait is how long a ready pull request
+	// waits for a second one: about the time one combined CI run takes, so a
+	// lone one is never held longer than riding a train would take.
+	DefaultTrainPullRequestPartnerWait = 10 * time.Minute
+	// DefaultTrainPullRequestSingleMergeTime is how long one merge takes: a
+	// label merger such as Prow Tide lands about one a minute.
+	DefaultTrainPullRequestSingleMergeTime = time.Minute
+	// DefaultTrainPullRequestMinSaving keeps a train from opening for a gain
+	// smaller than the error of the forecast.
+	DefaultTrainPullRequestMinSaving = 2 * time.Minute
 	// DefaultTrainPullRequestBatchSize is k, the members one train pull
 	// request carries, when batch_size is unset.
 	DefaultTrainPullRequestBatchSize = 5
@@ -2618,6 +2650,15 @@ func (t TrainPullRequestAutoMergeConfig) Validate() error {
 	if t.MemberWait < 0 {
 		return fmt.Errorf("auto_merge.train_pull_request.member_wait must not be negative, got %s", t.MemberWait)
 	}
+	if t.PartnerWait < 0 {
+		return fmt.Errorf("auto_merge.train_pull_request.partner_wait must not be negative, got %s", t.PartnerWait)
+	}
+	if t.SingleMergeTime < 0 {
+		return fmt.Errorf("auto_merge.train_pull_request.single_merge_time must not be negative, got %s", t.SingleMergeTime)
+	}
+	if t.MinSaving < 0 {
+		return fmt.Errorf("auto_merge.train_pull_request.min_saving must not be negative, got %s", t.MinSaving)
+	}
 	return nil
 }
 
@@ -2627,6 +2668,35 @@ func (t TrainPullRequestAutoMergeConfig) EffectiveMemberWait() time.Duration {
 		return DefaultTrainPullRequestMemberWait
 	}
 	return t.MemberWait
+}
+
+// OpensOnlyWhenFaster is only_when_faster with the default applied.
+func (t TrainPullRequestAutoMergeConfig) OpensOnlyWhenFaster() bool {
+	return t.OnlyWhenFaster == nil || *t.OnlyWhenFaster
+}
+
+// EffectiveSingleMergeTime is single_merge_time with the default applied.
+func (t TrainPullRequestAutoMergeConfig) EffectiveSingleMergeTime() time.Duration {
+	if t.SingleMergeTime <= 0 {
+		return DefaultTrainPullRequestSingleMergeTime
+	}
+	return t.SingleMergeTime
+}
+
+// EffectiveMinSaving is min_saving with the default applied.
+func (t TrainPullRequestAutoMergeConfig) EffectiveMinSaving() time.Duration {
+	if t.MinSaving <= 0 {
+		return DefaultTrainPullRequestMinSaving
+	}
+	return t.MinSaving
+}
+
+// EffectivePartnerWait is partner_wait with the default applied.
+func (t TrainPullRequestAutoMergeConfig) EffectivePartnerWait() time.Duration {
+	if t.PartnerWait <= 0 {
+		return DefaultTrainPullRequestPartnerWait
+	}
+	return t.PartnerWait
 }
 
 // EffectiveBatchSize is batch_size with the default applied.

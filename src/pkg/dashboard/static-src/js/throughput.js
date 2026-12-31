@@ -314,7 +314,7 @@
     const FLOW_PANEL_STYLE = '/flow-panel.css';
     // The card's height from the first paint, so nothing below it moves when it
     // fills.
-    const FLOW_PANEL_HEIGHT = '19rem', FLOW_PANEL_PHONE_HEIGHT = '25rem';
+    const FLOW_PANEL_HEIGHT = '23rem', FLOW_PANEL_PHONE_HEIGHT = '32rem';
     let _flowPanelLast = null, _flowPanelAsked = false;
     function flowPanelCard() {
       const card = document.getElementById('flow-panel');
@@ -332,7 +332,11 @@
       if (d && d.flow) _flowPanelLast = d;
       const card = flowPanelCard();
       if (!card) return;
-      if (window.HiveFlowPanel) { window.HiveFlowPanel.update(card, _flowPanelLast); return; }
+      if (window.HiveFlowPanel) {
+        const repos = [...new Set(((window._lastStatus || {}).repos || []).map(r => r.full || r.name).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+        window.HiveFlowPanel.update(card, _flowPanelLast, { repo: prtRepo, repos, pick: setPRThroughputRepo });
+        return;
+      }
       if (_flowPanelAsked) return;
       _flowPanelAsked = true;
       const load = () => {

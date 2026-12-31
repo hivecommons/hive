@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 const (
@@ -15,6 +16,12 @@ const (
 	acmmIssuePlanRead    = "acmm_issue_plan_internal"
 	ACMMIssuesPath       = "/api/acmm/issues"
 )
+
+// ACMMFilingTimeout is how long a client waits for one confirmed batch of ACMM
+// issues. The hive ends the batch itself, after the per-issue limit times the
+// number of issues, and its answer names each issue that failed. A client that
+// gives up sooner loses that answer (hivecommons/hive#28864).
+const ACMMFilingTimeout = 30 * time.Minute
 
 // ACMMIssueSelection is shared by the preview operation and its dashboard read.
 type ACMMIssueSelection struct {
