@@ -2474,6 +2474,12 @@ func isPrivateURL(ctx context.Context, rawURL string) bool {
 	return netguard.IsPrivateURL(ctx, rawURL, netguard.Resolver(privateURLResolver))
 }
 
+// apiV1QueueAutomergePath is the documented shape of the queue-automerge
+// endpoint: a live request carries concrete owner, repo and number segments
+// in place of the braces, matched by the prefix and suffix checks in the
+// default arm of handleAPIv1.
+const apiV1QueueAutomergePath = "/api/v1/prs/{owner}/{repo}/{number}/queue-automerge"
+
 // handleAPIv1 wraps contribute API endpoints with GitHub token auth.
 //
 // Authentication accepts BOTH the bearer scheme (hosted clients) and the legacy
@@ -2492,13 +2498,6 @@ func isPrivateURL(ctx context.Context, rawURL string) bool {
 // route where it is handled (src/docs/api-reference.md cites this file for
 // every /api/v1 row; src/scripts/check-api-reference-citations.sh greps for
 // the path in a case, HandleFunc argument or assignment).
-//
-// apiV1QueueAutomergePath is the documented shape of the queue-automerge
-// endpoint: a live request carries concrete owner, repo and number segments
-// in place of the braces, matched by the prefix and suffix checks in the
-// default arm.
-const apiV1QueueAutomergePath = "/api/v1/prs/{owner}/{repo}/{number}/queue-automerge"
-
 func (s *Server) handleAPIv1(w http.ResponseWriter, r *http.Request) {
 	// Defense in depth: strip any client-supplied identity headers up front so no
 	// downstream handler can ever observe a client-forged identity on this route.
