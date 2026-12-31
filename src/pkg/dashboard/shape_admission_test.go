@@ -126,22 +126,10 @@ import (
 // This merge of v6's newer tip keeps both sides' growth: the six
 // adjudicator_forge_decisions.go methods and v6's gzip_json.go root file,
 // re-measured on the merged tree (314 / 3,289 / 1,044).
-//
-// baselineRootGoFiles was bumped 1,038 → 1,039, baselineServerFields
-// 314 → 316 and baselineServerMethods 3,255 → 3,268 for standing_rules.go
-// (hivecommons/hive#28824): the standing-rules store is the pure
-// pkg/standingrules package, and what stays in this root is the dashboard
-// wiring — the store accessor, the feed the row-decision wrapper calls, the
-// exclusion/shape readers over the row's own fields, and one handler per
-// route — following operator_actions.go's root pattern for the owner
-// row-action surface it builds on. An intentional, review-visible bump
-// rather than a subpackage move.
-// Stacked on the merged tree that is fields 314 + 2 = 316, methods
-// 3,289 + 13 = 3,302 and root files 1,044 + 1 = 1,045.
 const (
-	baselineServerFields  = 316
-	baselineServerMethods = 3302
-	baselineRootGoFiles   = 1045
+	baselineServerFields  = 314
+	baselineServerMethods = 3289
+	baselineRootGoFiles   = 1044
 )
 
 // packageShape is what the walker measures for one package directory.
