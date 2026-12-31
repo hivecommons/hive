@@ -70,7 +70,6 @@
     async function loadMeetingAttendeeInline() {
       const host = document.getElementById('meeting-attendee-inline');
       if (!host) return;
-      if (typeof meetingsStyle === 'function') meetingsStyle();
       try {
         const r = await fetch('/api/meetings/persona');
         const data = await r.json().catch(() => ({}));

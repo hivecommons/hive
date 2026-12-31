@@ -32,21 +32,6 @@
     // takes it. Joining, lobby and live meetings are left first.
     const MEETINGS_FINAL_STATES = { ended: 1, failed: 1, blocked: 1, handed_off: 1, purged: 1 };
 
-    // The stylesheet is a served file of its own, like Hive News's (#28923):
-    // the 1 MiB initial-HTML budget (#23619, #29078) has no room for it
-    // inline, so the sheet is added the first time meeting markup is drawn
-    // (this list, the attendee settings, an Inbox meeting transcript).
-    const MEETINGS_STYLE = '/meetings.css';
-    var _meetingsStyleAsked = false;
-    function meetingsStyle() {
-      if (_meetingsStyleAsked || !document.head) return;
-      _meetingsStyleAsked = true;
-      const link = document.createElement('link');
-      link.rel = 'stylesheet';
-      link.href = MEETINGS_STYLE;
-      document.head.appendChild(link);
-    }
-
     function meetingsIsOwner() { return window._hiveRole === 'owner'; }
     // The role is known once /api/role settled (answered, or its retries gave
     // up). Until then the panel shows a neutral loading state, never the
@@ -382,7 +367,6 @@
       if (typeof oneSectionDefer === 'function' && oneSectionDefer('meetings-section', 'meetings', renderMeetings)) return;
       const host = document.getElementById('meetings-panel');
       if (!host) return;
-      meetingsStyle();
       let html = '';
       if (_meetingsError) {
         html += '<p class="kc-error muted-xs">' + escapeHtml(_meetingsError) + '</p>';

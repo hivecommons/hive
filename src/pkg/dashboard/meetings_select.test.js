@@ -161,13 +161,3 @@ test('the shared dialog starts a danger question on Cancel and closes on Escape'
   assert.match(wire, /danger \? cancelButton : okButton/);
   assert.match(wire, /e\.key === 'Escape'[^]*?close\(cancelValue\)/);
 });
-
-test('the Meetings stylesheet is its own served file, added once when the list is drawn (#29078)', async () => {
-  const p = await page();
-  const sheets = () => Array.from(p.document.head.querySelectorAll('link')).map(l => l.href);
-  assert.deepEqual(sheets(), ['/meetings.css']);
-  p.ctx.renderMeetings();
-  assert.deepEqual(sheets(), ['/meetings.css'], 'a re-render does not add it again');
-  assert.ok(fs.existsSync(path.join(__dirname, 'static', 'meetings.css')), 'served from the embedded static tree');
-  assert.doesNotMatch(fs.readFileSync(path.join(__dirname, 'static-src', 'manifest.txt'), 'utf8'), /^css\/meetings\.css$/m, 'not inlined into the shell');
-});

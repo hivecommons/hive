@@ -37,6 +37,7 @@ css/nous.css
 css/knowledge.css
 css/inbox.css
 css/inbox-access.css
+css/meetings.css
 css/meeting-drafts.css
 css/calendar.css
 css/meeting-attendee.css
