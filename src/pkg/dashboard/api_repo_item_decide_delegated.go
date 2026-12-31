@@ -1680,8 +1680,10 @@ func (s *Server) executeDelegatedDecisionAs(ctx context.Context, in delegatedeci
 				if unattended {
 					// Nobody asked: it runs under the guards of the hive's own
 					// takeovers and never as an operator's Adopt now
-					// (hivecommons/hive#28269).
-					by = stagelabels.AdoptForcedByAbandoned
+					// (hivecommons/hive#28269). The cause is the elapsed
+					// grace, not a fork nobody may push to, so the mark says
+					// that (hivecommons/hive#28361).
+					by = stagelabels.AdoptForcedByGraceElapsed
 				}
 				store.NoteAdoptionForced(key, by, time.Now())
 				if superseding := s.nudgeSweepAndAwaitAdoption(ctx, store, key, repoFull, number); superseding > 0 {
