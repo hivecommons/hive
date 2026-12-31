@@ -139,7 +139,18 @@ review are settled.
 The response also carries `flow.control`, the Flow panel's block
 ([#28692](https://github.com/hivecommons/hive/issues/28692)): `enabled`
 (false when the owner switched the advice off; `advice` is then absent),
-`say` (the one sentence, with the record it is from), `targets` and
+`say` (the sentence, with the record it is from; about a red base it is
+two, naming the probable cause after the problem), `base_red` (what the
+panel knows about the primary repository's red base branch beyond the
+sentence, [#28743](https://github.com/hivecommons/hive/issues/28743):
+`repo`, `checks` (the checks failing on the base), `since` (RFC3339, when
+the oldest was first seen red), `suspect` and `suspect_url` (the likely
+cause, `#123`, named as soon as the sweep has read it and left out where
+the forge reports none), and `fix` (the fix under way: `issue` and
+`issue_url` for an open `[shared-ci]` tracker, `pr` and `pr_url` for the
+fix change; absent when none is, which is when the panel's **Start a fix**
+button may show); the whole field is absent when the base is green),
+`targets` and
 `targets_in_force` (the owner's `governor.flow_balance` targets as set, and
 with the defaults filled in), `by_producers`, `by_people` and `by_unknown`
 (issues opened in the last hour, by who opened them), `stages` (the counts

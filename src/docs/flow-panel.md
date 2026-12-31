@@ -46,6 +46,7 @@ The sentence names one problem, the first in this list that holds.
 The base branch counts as failing when a change in the primary repository fails only on checks that fail on the base too.
 The hive does not know that on every forge. Where it does not, the sentence never shows.
 The likely cause is the change that merged the commit the failing run settled at, read from the forge's own record of the commit; where the forge reports nothing for a commit, or no merged change carried it, the cause is left out and the sentence stops at the problem ([#28743](https://github.com/hivecommons/hive/issues/28743)).
+The cause, the date and the fix are named as soon as the sweep has read them — the six hours the hive waits before it pauses new pull requests for a red main is a different clock, and it does not hold the sentence back.
 Which checks fail on the base, since when the hive has seen one red, the likely cause and the fix under way are in Details; each part is left out where the hive does not know it, and the **Start a fix** button hides while a fix is under way — an open `[shared-ci]` tracking issue, a change labelled `fixes-main`, or the red-main fact's fix change.
 While the sentence shows, Auto (step 3 of [#28692](https://github.com/hivecommons/hive/issues/28692)) holds its advice, as it does for every hold.
 
