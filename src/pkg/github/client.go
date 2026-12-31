@@ -815,6 +815,9 @@ type Client struct {
 	// MergeRequestPolicyGate). nil installs no gate: the relay then applies
 	// only its own authz, label and CI checks, as before the gate existed.
 	mergePolicyGate MergeRequestPolicyGate
+	// trainAdmission puts an approved pull request in line for a merge
+	// train (see SetTrainAdmission). nil: no trains.
+	trainAdmission func(ctx context.Context, repo string, number int) bool
 	// forgeMergeSelector routes a relayed merge for a repo on a non-GitHub
 	// forge to that forge's merger (see ForgeMergeSelector). nil keeps every
 	// repo on the GitHub path.
@@ -4789,6 +4792,15 @@ func (c *Client) QueuePRAutoMergeWithNoteResultAtHead(ctx context.Context, repo 
 	switch {
 	case (inLine || riding) && c.TrainLandsBase(full, pr.GetBase().GetRef()):
 		res.LandsWithTrain = true
+	case c.AdmitToTrain(ctx, full, number):
+		// In line now: the hold label is on, so both labels record the
+		// approval and hand the pull request to nobody until the train
+		// lands it or its wait for a partner is over
+		// (hivecommons/hive#28920).
+		res.LandsWithTrain = true
+		if strings.EqualFold(label, prowLgtmLabel) {
+			labels = append(labels, prowApprovedLabel)
+		}
 	case inLine:
 		if err := c.RemoveLabelsFresh(ctx, full, number, TrainTideHoldLabel); err != nil { // writeback:solicited the approver's own approval of this pull request; the label is the hive's own
 			return res, fmt.Errorf("removing %s label: %w", TrainTideHoldLabel, err)

@@ -11,6 +11,38 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.498.0)
+
+### Added
+
+- When the adjudicator has recorded something about an item that asks you, its row and the "Let hive decide" preview show it as one line of text, with the next step for a maintainer when it handed the item off. It is information only: "Let hive decide" and Approve do exactly the same with and without it ([#28783](https://github.com/hivecommons/hive/issues/28783)).
+- The Flow panel's Details now shows the adjudicator's track record: whether people agree with its recommendations (a kind with fewer than 20 decided cases says "not enough yet" instead of a percentage), how many items wait for a recommendation and how long the oldest has waited, per-day and per-kind counts of what was made, accepted, overridden and refused by the fact check with why, each with how often people agreed and the median minutes to a recommendation, and — once the endpoint carries them — every change self-tuning made and the freeze switch ([#28825](https://github.com/hivecommons/hive/issues/28825)). The panel offers no control there: turning shadow mode off and approving in bulk stay a person's click.
+
+### Fixed
+
+- An issue may declare the managed repository its fix belongs to (`Fix repository: owner/repo`); the worker that takes it now receives its session and credential scoped to that repository instead of the one the issue is filed in, so a fix for a repository with issues turned off can be delivered by the contributor relay workers. The target must be on the issue's own forge and pass every repository-level gate the issue's own repository passes (enabled, not archived, not CI-paused, inside the relay's acknowledged repo scope), so a declaration routes the work but never the gates. A declaration the hive cannot honour (unmanaged repository, malformed slug, an unsupported or different forge, or a target it cannot mint for) withholds the issue and posts one comment on it naming the missing access, instead of handing it to worker after worker that each stop at the same permission error ([#28829](https://github.com/hivecommons/hive/issues/28829)).
+- The activity monitor no longer shows a pull request as "checking" for hours while it conflicts with its base or a required check such as the sign-off check has failed. The row now says it conflicts, or names the failed check. A row that has read "checking" for more than two hours now reads stuck instead of waiting without end (#28997).
+
+### Security
+
+- The gosec HIGH gate and the changelog-fragment guard now judge every pull request with the base branch's rules: the gosec job pins the base branch's exact commit immediately after checkout and extracts the gate script, its baseline, the guard script, and the git, bash and python3 that run them from that immutable commit, so a pull request can no longer exempt itself from either required check by growing the baseline, weakening a script, repointing the local base ref, planting a `git replace`, or redirecting PATH — an edit to any of those files takes effect only from the next push to the base branch, through review ([#28988](https://github.com/hivecommons/hive/issues/28988)).
+- A hive agent named `human` (in any case) no longer makes its claims wear the `hive/claimed-by-human` label reserved for a person's claim: the label-derivation path now treats that name and the fallback name `agent` as no holder, so such an agent's claims wear the anonymous `hive/claimed-by-agent` label like a nameless agent, and every reader or label-driven rule that distinguishes a person's hold from a machine's can trust the label again ([#29008](https://github.com/hivecommons/hive/issues/29008)).
+
+## 2026-12-31 (v6.497.0)
+
+### Added
+
+- The hive now keeps a 35-day record of how work flows, split by repository, workflow, end user and author, so the Flow panel can be filtered by them later. Nothing on the screen changes yet, and earlier days cannot be filled in ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+- Scheduled producers can favour the repositories with room, so one full repository no longer slows issue production in all the others. Turn it on with `governor.producer_repo_weighting.enabled` (off by default); `GET /api/producers/repo-weights` shows each repository's weight, the figures behind it and why, also while it is off ([#28991](https://github.com/hivecommons/hive/issues/28991)).
+
+### Changed
+
+- Settings > Extensions now hydrates from a small relay-peer list instead of the full contributor fleet snapshot, so opening the tab no longer downloads megabytes of work rows and policy to show a short list of connected contributors (#28841).
+
+### Fixed
+
+- Flow panel: "up 12 in the last hour" under Open says which two counts it compares and where they are from, and is left out while a scan of the repositories is not complete. What came in and left is drawn by the same clock hours as the stages, and Open keeps its plain line until there is enough history ([#28887](https://github.com/hivecommons/hive/issues/28887)).
+
 ## 2026-12-31 (v6.496.0)
 
 ### Added
