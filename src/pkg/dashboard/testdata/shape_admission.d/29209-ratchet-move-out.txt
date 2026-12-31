@@ -1,9 +1,8 @@
 root-files +2
-contribute_ws_presence.go and contribute_landing_head.go hold what the
-go-file-size ratchet moved out of contribute_ws.go and contribute_landing.go
-(#29197): the Live Activity presence rows (addPresence, absorbUpdateLocked,
-absorbReconnectFlapLocked, reconnectFlapWindow and the two display-reason
-constants) and the landing page's injected head/card constants. Line moves
-only, no behaviour change; the moved code keeps its ContributeWSHub
-receivers and unexported package constants, which cannot leave the package
-root for a subpackage.
+contribute_ws_presence.go holds the Live Activity presence code extracted
+from contribute_ws.go for the go-file-size ratchet. The feature (#29197)
+reserves update departures for returns that identify the previous socket.
+Ordinary reconnects collapse trailing departures without an update reason.
+The presence methods use ContributeWSHub and package-local state.
+contribute_landing_head.go holds the injected head and card constants
+extracted from contribute_landing.go for the same ratchet.

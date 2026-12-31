@@ -5,12 +5,9 @@ import (
 	"time"
 )
 
-// The Live Activity feed's presence rows: the two fixed update causes a relay
-// may report (#29197), how a presence row is booked from a contributor
-// connection, and how a return retracts the departure it closed — both the
-// update replacement (#29197) and the reconnect flap (#5151). Moved out of
-// contribute_ws.go by the go-file-size ratchet (hivecommons/hive#29197):
-// line moves only, no behaviour change.
+// Live Activity tracks ordinary reconnect flaps (#5151) and relay or hive
+// updates (#29197). An ordinary reconnect can collapse a trailing departure.
+// An update return can replace a recent departure from its previous socket.
 
 const (
 	activityRelayUpdate = "relay_update"
@@ -75,8 +72,8 @@ func (h *ContributeWSHub) absorbUpdateLocked(join *ActivityEntry) {
 // "released: connection lost" that may immediately precede it — written for this
 // user by a disconnect that a reconnect has now undone (kubestellar/hive#5151).
 //
-// Called from addActivity with activityMu already held, immediately before a
-// "joined" is appended. It walks back over at most the two rows one flap can
+// Called from recordActivity with activityMu already held, immediately before a
+// "joined" is appended. It walks back over at most the three rows one flap can
 // write, requires them to belong to THIS user and to be inside
 // reconnectFlapWindow, and stops at anything else. It therefore cannot reach past
 // a flap into unrelated history, cannot collapse two different users' rows
