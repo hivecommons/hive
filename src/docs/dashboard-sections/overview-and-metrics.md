@@ -494,6 +494,11 @@ Each story has a headline, a short summary, a line that says what this kind of w
 
 **A time of your own.** Pick the last 6 hours, the last 24 hours, the last 7 days, or a from and a to date. The page shows an edition for that time, marked **On demand**. It is made for you: it is not added to the past editions and changes none of them. If the time starts before the oldest merge the hive has on record, the page says so.
 
+**Pictures.** Every story has a picture that the hive draws from the story's own facts: the initials of its projects, a sign for the kind of work, and a small bar of how much is finished, being worked on and reported.
+Section headings use the same signs.
+A before and after chart appears, with a **How we know** line, only for a story that records both values and where they came from; the plain editions record none.
+The same story always gets the same picture, editions published earlier get pictures too, and nothing is fetched or sent anywhere.
+
 **Private projects.** A story from a project that is not known to be public is marked **🔒 private**. Such a story never mixes in public projects, and every edition records which projects it used. Hive News sends nothing anywhere: it is only shown here.
 
 **What it is good for.** Read it in the morning to see what changed while you were away, or go back to a day to see when something was finished.

@@ -103,6 +103,9 @@ type Story struct {
 	Private bool     `json:"private,omitempty"`
 	Counts  Counts   `json:"counts"`
 	Items   []Item   `json:"items"`
+	// Comparison is the measurement behind a story that says something got
+	// better or worse. The plain builder makes no comparison and leaves it nil.
+	Comparison *Comparison `json:"comparison,omitempty"`
 
 	// weight ranks stories; rest marks a "more of the same" story, which
 	// cannot open the page: it only makes sense after the ones before it.
@@ -149,6 +152,8 @@ type Edition struct {
 	Repos      []RepoSection `json:"repos"`
 	HasPrivate bool          `json:"has_private"`
 	Stories    []Story       `json:"stories"`
+	// Art is drawn when the edition is served (Illustrate). It is never stored.
+	Art *Art `json:"art,omitempty"`
 }
 
 // Summary is an edition's line in the archive.

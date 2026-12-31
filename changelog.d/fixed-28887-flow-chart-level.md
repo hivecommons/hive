@@ -1,1 +1,0 @@
-- Flow panel: the line under Open stands level with the other three, and a button that can do nothing now, such as *Approve* with no row ticked, looks switched off ([#28887](https://github.com/hivecommons/hive/issues/28887)).

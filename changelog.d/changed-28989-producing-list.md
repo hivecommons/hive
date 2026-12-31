@@ -1,0 +1,1 @@
+- Flow panel: the list under *Producing* follows the Repo choice of the card, folds the sources under *How we know*, and says "under 1%" for a repository that is held back instead of "0%". *Producing* has an arrow, so it shows that it opens. The weights are read once a minute at most ([#28989](https://github.com/hivecommons/hive/issues/28989)).

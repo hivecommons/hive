@@ -58,12 +58,12 @@ func TestWorkflowIngestFromFilesCompilesAndSaves(t *testing.T) {
 func TestWorkflowIngestFromRepoUsesForgeFetcher(t *testing.T) {
 	s := workflowTestServer(t, true)
 	var asked string
-	s.deps.WorkflowRepoFiles = func(_ context.Context, repo string) (map[string][]byte, string, error) {
+	s.deps.WorkflowRepoFiles = func(_ context.Context, repo string) (map[string][]byte, string, string, error) {
 		asked = repo
 		if repo == "acme/missing" {
-			return nil, "", errors.New("404")
+			return nil, "", "", errors.New("404")
 		}
-		return map[string][]byte{".github/workflows/ci.yml": []byte(ingestCIYAML)}, "main", nil
+		return map[string][]byte{".github/workflows/ci.yml": []byte(ingestCIYAML)}, "main", "0123abc456", nil
 	}
 	rec := wfReq(s, http.MethodPost, "/api/workflows/ingest", map[string]any{"repo": "acme/widgets"}, true)
 	if rec.Code != http.StatusOK || asked != "acme/widgets" {
