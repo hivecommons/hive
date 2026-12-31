@@ -1,3 +1,45 @@
+    // Per-repo role coverage (hivecommons/hive#28769): the dashboard's
+    // per-repo transpose of the role-repos answer the workers act on. Which
+    // roles cover this repository, and the setting that restricts a role
+    // that does not — the incident behind the issue was two repositories no
+    // producer ever visited, with nothing on the dashboard reporting the
+    // difference. Pure functions, so the node suite executes them out of the
+    // served shell.
+    function repoCoverageSummary(r) {
+      const rows = (r && r.roleCoverage) || [];
+      let covered = 0;
+      const missing = [];
+      for (const c of rows) {
+        if (!c) continue;
+        if (c.covered) covered++;
+        else missing.push(c);
+      }
+      return { total: rows.length, covered, missing, held: (r && r.coverageHeld) || [] };
+    }
+
+    function repoCoverageSettingText(setting) {
+      if (setting === 'paused') return 'paused — a pause holds this repository back entirely; no agent work runs on it';
+      return "scope — the role's own repo scope excludes this repository";
+    }
+
+    function repoCoverageTip(sum) {
+      const lines = [];
+      for (const m of sum.missing) lines.push(m.role + ': ' + repoCoverageSettingText(m.setting));
+      if (sum.held.length) lines.push('writes held: ' + sum.held.join(', ') + ' — the repository stays covered');
+      return 'Role coverage: ' + sum.covered + ' of ' + sum.total + ' roles cover this repository.' +
+        (lines.length ? '\n' + lines.join('\n') : '');
+    }
+
+    // The pill names a GAP only: a repository every running role covers stays
+    // silent (the absence of the pill is the report), and a paused repository
+    // already carries the paused pill, whose tooltip says no agent is handed
+    // work on it — a second pill naming every role "paused" would repeat it.
+    function repoCoveragePillHTML(r) {
+      const sum = repoCoverageSummary(r);
+      if (!sum.total || !sum.missing.length || (r && r.paused)) return '';
+      return `<span class="repo-coverage-pill" title="${esc(repoCoverageTip(sum))}">🛡 ${sum.covered}/${sum.total}</span>`;
+    }
+
     function renderRepos(repos) {
       refreshSectionCardShell('repos-section');
       if (_repoResizeDrag || _repoOrderDrag) return;
@@ -315,6 +357,8 @@
             + '. No agent writes to it and none is handed work on it; it is still watched, scored and counted here.'
           : '';
         const pausedPill = r.paused ? `<span class="repo-paused-pill" title="${esc(pauseTip)}">⏸ ${r.archived ? 'archived' : 'paused'}</span>` : '';
+        // Role coverage gap (#28769): which roles cover this repository.
+        const coveragePill = repoCoveragePillHTML(r);
         const ciPressurePill = r.ciPressure && r.ciPressure.level && r.ciPressure.level !== 'normal'
           ? `<span class="repo-ci-pressure-pill" data-level="${esc(r.ciPressure.level)}" title="${esc('CI queue: ' + r.ciPressure.queued + ' queued, ' + r.ciPressure.inProgress + ' running, oldest queued ' + Math.round(r.ciPressure.oldestQueuedAgeS / 60) + 'm')}">CI ${esc(r.ciPressure.level)}</span>` : '';
         // Red-main circuit breaker (#13630): a required check red on the
@@ -406,7 +450,7 @@
           ${cardForge.kind === 'github'
             ? `<div class="repo-provider-label" style="color:${isPublic ? 'var(--muted)' : 'var(--indigo)'}" title="This repo lives on ${esc(hostLabel)}${isPublic ? '' : ' (GitHub Enterprise), not public github.com'}">${esc(hostLabel)}${isPublic ? '' : ' · Enterprise'}</div>`
             : `<div class="repo-provider-label" data-forge="${esc(cardForge.kind)}" style="color:var(--indigo)" title="This repo lives on ${esc(cardForge.name)} at ${esc(cardForge.host)}">${cardForge.icon} ${esc(cardForge.name)} · ${esc(cardForge.host)}</div>`}
-          <div class="repo-name">${orderHandle}<a href="${esc(repoUrl)}" target="_blank" rel="noopener" title="${esc(r.full || r.name)}" style="color:inherit;text-decoration:none">${esc(r.full || r.name)}</a><span class="repo-header-badges">${overviewFilter && overviewRepoMatches ? `<span class="repo-filtered-chip">${overviewRepoMatches.count} matching</span>` : ''}${pillFilterIsActive ? repoPillFilterClearChip(repoFilterCounts) : ''}${swarmPill}${currentBasePill}${forkPill}${ciPressurePill}${pausedPill}${repoHealthSlotHTML(cardRepo)}</span>${autoMergeBtn}${openPrsCtl}${strategyBtn}<span class="repo-header-spacer"></span><span class="repo-header-actions">${writebackCtl}${swarmBtn}${pauseBtn}</span></div>${redMainHtml}
+          <div class="repo-name">${orderHandle}<a href="${esc(repoUrl)}" target="_blank" rel="noopener" title="${esc(r.full || r.name)}" style="color:inherit;text-decoration:none">${esc(r.full || r.name)}</a><span class="repo-header-badges">${overviewFilter && overviewRepoMatches ? `<span class="repo-filtered-chip">${overviewRepoMatches.count} matching</span>` : ''}${pillFilterIsActive ? repoPillFilterClearChip(repoFilterCounts) : ''}${swarmPill}${currentBasePill}${forkPill}${ciPressurePill}${coveragePill}${pausedPill}${repoHealthSlotHTML(cardRepo)}</span>${autoMergeBtn}${openPrsCtl}${strategyBtn}<span class="repo-header-spacer"></span><span class="repo-header-actions">${writebackCtl}${swarmBtn}${pauseBtn}</span></div>${redMainHtml}
           <div class="repo-stats">
             <div class="repo-stat"><a href="${esc(repoUrl + cardForge.issuesPath)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><div class="spark-row"><span class="num">${r.issues >= 0 ? r.issues : '?'}</span>${iSpark}</div><div class="label">issues</div></a>${issueBreakdown}</div>
             <div class="repo-stat"><a href="${esc(repoUrl + cardForge.changesPath)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><div class="spark-row"><span class="num">${r.prs >= 0 ? r.prs : '?'}</span>${pSpark}</div><div class="label">PRs</div></a>${prBreakdown}</div>

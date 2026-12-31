@@ -1,0 +1,8 @@
+root-files +2
+stdio_build.go and repo_row.go hold what the go-file-size ratchet moved out
+of server.go and status_builder.go (377b249, after #29117 turned the
+baseline enforcement on): the stdio build sighting methods (#12318) from
+server.go's tail and the repoRowKey/repoMode row helpers from
+status_builder.go. Line moves only, no behaviour change; the moved code keeps
+its Server receivers and unexported package helpers, which cannot leave the
+package root for a subpackage.
