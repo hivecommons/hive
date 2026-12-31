@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // This file holds the signals close-on-merge reads in the target issue's own
@@ -34,9 +36,23 @@ func closeOnMergeUntickedComment(prNumber, checked, unchecked int) string {
 		closeOnMergeUntickedMarker, prNumber, unchecked, checked, checked+unchecked)
 }
 
+// closeOnMergeUntickedNoteAllowed consults the write-back gate for the
+// unticked-boxes note before any of its writes: the note is close-on-merge's
+// write on an issue the hive did not open, so it asks with the same kind the
+// close would (KindIssueClose) — wherever the policy admits the lane's close
+// comment it admits the note that withholds one, and a refusal withholds
+// both (the note is the close's stand-in; posting neither is the gate's
+// answer, not a half state).
+func (c *Client) closeOnMergeUntickedNoteAllowed(repo string, issue *gh.Issue) bool {
+	author := safeGetLogin(issue.GetUser())
+	item := writeback.Item{Number: issue.GetNumber(), Author: author, Labels: issueLabelNames(issue.Labels), CreatedAt: issue.GetCreatedAt().Time, HiveAuthored: c.IsHiveAuthorLogin(author)}
+	return c.WritebackAllowed(repo, item, writeback.KindIssueClose, "unticked task-list boxes note").Allowed
+}
+
 // ensureCloseOnMergeUntickedNote posts desired's body as the issue's one
 // unticked-boxes note, or edits the prior note in place, following
-// ensureSweepComment's create-or-edit-or-noop pattern.
+// ensureSweepComment's create-or-edit-or-noop pattern. Its writes are gated:
+// closeOnMergeUntickedNoteAllowed was consulted before it runs.
 func (c *Client) ensureCloseOnMergeUntickedNote(ctx context.Context, owner, repo string, number, prNumber, checked, unchecked int) error {
 	desired := closeOnMergeUntickedComment(prNumber, checked, unchecked)
 	comments, err := c.listIssueComments(ctx, owner, repo, number)
@@ -50,13 +66,13 @@ func (c *Client) ensureCloseOnMergeUntickedNote(ctx context.Context, owner, repo
 		if cm.GetBody() == desired {
 			return nil
 		}
-		_, _, err := c.client.Issues.EditComment(ctx, owner, repo, cm.GetID(), &gh.IssueComment{Body: gh.Ptr(desired)})
+		_, _, err := c.client.Issues.EditComment(ctx, owner, repo, cm.GetID(), &gh.IssueComment{Body: gh.Ptr(desired)}) // writeback:gated — closeOnMergeUntickedNoteAllowed consulted before the note is posted
 		if err != nil {
 			return fmt.Errorf("editing unticked-boxes note on %s/%s#%d: %w", owner, repo, number, err)
 		}
 		return nil
 	}
-	_, _, err = c.client.Issues.CreateComment(ctx, owner, repo, number, &gh.IssueComment{Body: gh.Ptr(desired)})
+	_, _, err = c.client.Issues.CreateComment(ctx, owner, repo, number, &gh.IssueComment{Body: gh.Ptr(desired)}) // writeback:gated — closeOnMergeUntickedNoteAllowed consulted before the note is posted
 	if err != nil {
 		return fmt.Errorf("creating unticked-boxes note on %s/%s#%d: %w", owner, repo, number, err)
 	}

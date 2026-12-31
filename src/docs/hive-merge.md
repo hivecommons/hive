@@ -4369,7 +4369,10 @@ the sweep either, whatever the merged PR's text claimed: the boxes are the
 same work-remains signal the task-list sweep trusts, so the strong-claim
 close is withheld (verdict `unticked_task_boxes`) and the issue gets one
 `<!-- hive:close-on-merge-unticked -->` note naming the merged PR
-([#29126](https://github.com/hivecommons/hive/issues/29126)). The claim is
+([#29126](https://github.com/hivecommons/hive/issues/29126)). The note asks
+the write-back gate first, with the close's own kind (`issue_close`): a
+repository whose policy refuses it gets neither the note nor the close
+(verdict `writeback_gated`, re-checked after the same window). The claim is
 re-checked after the recheck window, so ticking the last box lets a later
 sweep close the issue; a person can always close it by hand.
 

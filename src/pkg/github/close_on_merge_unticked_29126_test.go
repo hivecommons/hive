@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	gh "github.com/google/go-github/v72/github"
+
+	"github.com/hivecommons/hive/pkg/writeback"
 )
 
 // newUntickedBoxesServer serves the close-on-merge decision path for issue 7
@@ -49,6 +51,10 @@ func newUntickedBoxesServer(t *testing.T, issueBody string, existingComments []m
 				t.Errorf("patch = %+v, want closed/completed", req)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"number": 7, "state": "closed"})
+		case r.Method == "DELETE" && r.URL.Path == "/repos/o/r/issues/7/labels/needs-reporter-confirmation":
+			// CloseIssue clears the label best-effort after every close
+			// (issue_close.go); the issue never carried it here.
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
@@ -159,6 +165,33 @@ func TestCloseOnMergeUntickedNoteFailureIsTransient(t *testing.T) {
 	}
 	if *patched {
 		t.Fatalf("issue was closed despite unticked boxes")
+	}
+}
+
+// TestCloseOnMergeUntickedNoteGateRefusal: the note is close-on-merge's
+// write on an issue the hive did not open, so it asks the write-back gate
+// before posting; a refusal withholds the note and the close together, as a
+// settled skip (the dedupe lane's writeback_gated), never a transient retry.
+func TestCloseOnMergeUntickedNoteGateRefusal(t *testing.T) {
+	body := "## Verification\n\n- [x] reproduced the misparse\n- [ ] confirm the roadmap item\n"
+	srv, patched, posted, edited := newUntickedBoxesServer(t, body, nil, func(w http.ResponseWriter, _ string) {
+		t.Errorf("note was posted despite the write-back gate refusing it")
+	})
+	c := newTestClient(t, srv, "o", []string{"r"})
+	c.SetWritebackGate(writeback.New(writeback.Config{PerRepo: map[string]writeback.RepoOverride{"o/r": {Mode: writeback.RepoModeOff}}}, writeback.Deps{}, ""))
+	pr := mergedTestPR(42, "hive[bot]", "scanner/fix-7", "Fixes #7")
+	pr.MergedBy = &gh.User{Login: gh.Ptr("hive[bot]")}
+	res := c.closeIssueForMergedPRClaim(context.Background(), "o/r", 7, pr, true, CloseOnMergeOptions{
+		Identity: HiveIdentity{AppLogin: "hive[bot]"},
+	})
+	if res.Action != CloseOnMergeSkipped || res.Reason != "writeback_gated" {
+		t.Fatalf("result = %s (%s), want skipped writeback_gated", res.Action, res.Reason)
+	}
+	if !res.Settles() {
+		t.Fatalf("result %+v must settle: a gate refusal is a verdict, not a failed step", res)
+	}
+	if *patched || len(*posted) != 0 || len(*edited) != 0 {
+		t.Fatalf("patched = %v, posted = %#v, edited = %#v; want no writes", *patched, *posted, *edited)
 	}
 }
 

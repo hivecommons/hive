@@ -901,6 +901,21 @@ func (c *Client) closeIssueForMergedPRClaimWithIssue(ctx context.Context, issueR
 	// settled for one recheck window and re-read after it, so ticking the
 	// boxes lets a later sweep close the issue.
 	if checked, unchecked := countTaskListBoxes(issue.GetBody()); unchecked > 0 {
+		// The note is the close's stand-in, so it asks the write-back gate
+		// with the close's own kind first: a refusal withholds the note and
+		// the close together — a settled skip like the dedupe lane's, so the
+		// claim is re-read after the recheck window and a policy change or a
+		// hand close still settles it.
+		if !c.closeOnMergeUntickedNoteAllowed(issueRepo, issue) {
+			res.Action, res.Reason = CloseOnMergeSkipped, "writeback_gated"
+			if opts.Logger != nil {
+				// The gate already records the refusal for the dashboard;
+				// a verdict, not a failed step, so INFO rather than WARN.
+				opts.Logger.Info("close-on-merge: write-back gate refused the unticked-boxes note; leaving the issue open",
+					"repo", issueRepo, "issue", issueNumber, "pr", pr.GetNumber())
+			}
+			return res
+		}
 		body := closeOnMergeUntickedComment(pr.GetNumber(), checked, unchecked)
 		if _, err := c.PostIssueNote(WithRESTCaller(ctx, "hive:close_on_merge"), issueRepo, issueNumber, prstatus.KeyIssueClose, body, func(ctx context.Context) error {
 			return c.ensureCloseOnMergeUntickedNote(ctx, owner, repoName, issueNumber, pr.GetNumber(), checked, unchecked)
