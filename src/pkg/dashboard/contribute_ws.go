@@ -7241,11 +7241,11 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				}
 				// A verified pull request proves this contributor can push
 				// to their fork of the repository: forget the repository-wide
-				// hold and its count. Per-PR rework holds stay until they lapse.
+				// hold and its count, booked on the push target (taskPushTargetRepo: the fix repository when the task carries one, else the issue's). Per-PR rework holds stay until they lapse.
 				// A no-PR idle announces what its reason did to the push hold above.
 				switch {
 				case verifiedPR != "":
-					h.clearContributorRepoPushHold(contributorFlapIdentity(s.contributor), completedTask.Repo)
+					h.clearContributorRepoPushHold(contributorFlapIdentity(s.contributor), taskPushTargetRepo(completedTask))
 					h.clearContributorCredentialProblem(contributorFlapIdentity(s.contributor))
 				case verdict == completionVerdictIdle:
 					h.announceRepoPushHold(s.contributor, completedTask, verdictReason, pushHold)

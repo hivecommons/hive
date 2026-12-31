@@ -16,8 +16,9 @@ import (
 )
 
 // repoPushHoldReport is what one terminal report's reason did to the
-// reporting contributor's push hold for the task's repository. The zero
-// value is a report that did nothing.
+// reporting contributor's push hold for the task's push target (the fix
+// repository when the task carries one, else the issue's repository). The
+// zero value is a report that did nothing.
 type repoPushHoldReport struct {
 	hold    contributorRepoPushHold
 	outcome repoPushFailureOutcome
@@ -47,10 +48,15 @@ func (r repoPushHoldReport) releasesIssue() bool {
 // recordRepoPushHoldReport is the first half of the push hold for both
 // terminal reports: a task_failed, and a task_complete booked idle with no
 // pull request. It classifies reason and applies it for c and the task's
-// repository: a failed push with workflow-scope or archived-fork evidence
+// push target — the repository the contributor could not push to, so the
+// repository the selection scan skips and the dispatch check reads (the fix
+// repository when the task carries one, hivecommons/hive#28829, else the
+// issue's own): a failed push with workflow-scope or archived-fork evidence
 // books the hold at once; a refused push with no such evidence is a strike
 // the first time and books the hold the second time within
-// contributorRepoPushStrikeWindow. It
+// contributorRepoPushStrikeWindow. The classifier reads the same repository,
+// so a reason that names the fork of a fix repository matches the named-fork
+// guard instead of reading as a fork of some other repository. It
 // changes only the push hold ledger, so the caller can book the issue knowing
 // the outcome: when a hold was booked, or already stood (releasesIssue()),
 // the issue is released (the ten-minute release cooldown,
@@ -58,14 +64,23 @@ func (r repoPushHoldReport) releasesIssue() bool {
 // hold keeps this contributor off the whole repository. The caller then calls
 // announceRepoPushHold.
 func (h *ContributeWSHub) recordRepoPushHoldReport(c *ContributorConnection, task *WSTaskAssign, reason string) repoPushHoldReport {
-	if h == nil || c == nil || c.profile == nil || task == nil || task.Repo == "" {
+	if h == nil || c == nil || c.profile == nil || task == nil {
 		return repoPushHoldReport{}
 	}
-	evidence := classifyContributorForkPushFailure(reason, task.Repo)
+	// The hold is booked on the push target (taskPushTargetRepo), where the
+	// selection scan's skip (contribute_select.go reads the fix repository
+	// for a fix-repository task) and the archived-fork cache entry already
+	// look, so all three withhold the same repository and the notice names
+	// the repository the contributor could not push to.
+	repo := taskPushTargetRepo(task)
+	if repo == "" {
+		return repoPushHoldReport{}
+	}
+	evidence := classifyContributorForkPushFailure(reason, repo)
 	if evidence == forkPushNoEvidence {
 		return repoPushHoldReport{}
 	}
-	hold, outcome := h.recordContributorRepoPushFailure(c, task.Repo, reason, forkPushDirectEvidence(evidence), time.Now())
+	hold, outcome := h.recordContributorRepoPushFailure(c, repo, reason, forkPushDirectEvidence(evidence), time.Now())
 	return repoPushHoldReport{hold: hold, outcome: outcome, archived: evidence == forkPushArchivedBacked}
 }
 

@@ -294,8 +294,8 @@ func TestForkArchived_RefusalWireShape(t *testing.T) {
 
 // TestForkArchived_RefusalUsesFixRepoPushTarget: for a task that routes its
 // fix to another managed repository (#28829), the push target — and so the
-// cached archived answer — is the FIX repository, while the comment goes on
-// the issue itself.
+// cached archived answer, the booked hold and the classifier's named-fork
+// guard — is the FIX repository, while the comment goes on the issue itself.
 func TestForkArchived_RefusalUsesFixRepoPushTarget(t *testing.T) {
 	hub, _ := covK2Hub(t)
 	rec := &noteRecorder{}
@@ -313,8 +313,32 @@ func TestForkArchived_RefusalUsesFixRepoPushTarget(t *testing.T) {
 	if _, archived := hub.forkArchivedSkip("myorg/issues", "walled", time.Now()); archived {
 		t.Fatal("the issue's own repository is not the push target and must not be withheld")
 	}
+	// The hold follows the push target too, where the selection scan looks
+	// for it (contribute_select.go checks the fix repository for a
+	// fix-repository task): booked on the fix repository, not on the issue's,
+	// so past the cache's 30 minutes the push target stays withheld and the
+	// notice names the repository the contributor could not push to.
+	if hold, active := hub.contributorRepoPushHoldActive(contributorFlapIdentity(walled), "myorg/repo", time.Now()); !active || hold.Count != 1 {
+		t.Fatalf("the hold must be booked on the fix repository (the push target), got active=%v %+v", active, hold)
+	}
+	if _, active := hub.contributorRepoPushHoldActive(contributorFlapIdentity(walled), "myorg/issues", time.Now()); active {
+		t.Fatal("the hold must not be booked on the issue's own repository, which is not the push target")
+	}
 	if rec.count() != 1 || !strings.Contains(rec.last(), "myorg/issues#5") || !strings.Contains(rec.last(), "myorg/repo") {
 		t.Fatalf("the note must sit on the issue and name the fix repository, got %d notes, last %q", rec.count(), rec.last())
+	}
+
+	// A reason that names the fork names a fork of the FIX repository (the
+	// push target), so the classifier's named-fork guard must read it
+	// against that — against the issue's repository it would be a fork of
+	// some other repository and book nothing.
+	named := hub.recordRepoPushHoldReport(streakConn("named"), task,
+		"agent reported complete without a pull request: push to fork named/repo rejected because the fork is archived (403)")
+	if !named.booked() || !named.archived {
+		t.Fatalf("a reason naming the fork of the fix repository must book the hold on the first report, got %+v", named)
+	}
+	if _, active := hub.contributorRepoPushHoldActive("named", "myorg/repo", time.Now()); !active {
+		t.Fatal("a named-fork refusal must hold the fix repository (the push target)")
 	}
 }
 

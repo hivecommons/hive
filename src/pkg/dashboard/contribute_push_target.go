@@ -254,6 +254,23 @@ const (
 	forkArchivedRefusalMarker = "<!-- hive:fork-archived-release -->"
 )
 
+// taskPushTargetRepo is the repository the task's push target lives in: the
+// fix repository when the task carries one (the credential is scoped to it,
+// hivecommons/hive#28829), else the issue's own repository. It is the
+// repository the dispatch check reads, the selection scan skips and the push
+// hold withholds, so every one of them lands on the same place — the same
+// repository recordRepoPushHoldReport books the hold on and
+// noteForkArchivedRefusal caches the archived answer under.
+func taskPushTargetRepo(task *WSTaskAssign) string {
+	if task == nil {
+		return ""
+	}
+	if fix := strings.TrimSpace(task.FixRepo); fix != "" {
+		return fix
+	}
+	return strings.TrimSpace(task.Repo)
+}
+
 // noteContributorForkArchived remembers login's fork of repoFull as archived
 // in the push-target cache, as a live forge read would: the selection scan and
 // the dispatch check then withhold the repository from that account for
@@ -342,10 +359,7 @@ func (h *ContributeWSHub) noteForkArchivedRefusal(c *ContributorConnection, task
 	// fix repository when the task carries one, else the issue's (#28829) —
 	// the same repository the dispatch check reads and the selection scan
 	// skips, so the cache entry lands where they look.
-	repo := strings.TrimSpace(task.Repo)
-	if strings.TrimSpace(task.FixRepo) != "" {
-		repo = strings.TrimSpace(task.FixRepo)
-	}
+	repo := taskPushTargetRepo(task)
 	if login == "" || repo == "" {
 		return
 	}
