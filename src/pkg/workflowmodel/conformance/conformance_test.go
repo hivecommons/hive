@@ -39,9 +39,12 @@ const (
 	// the scripts assume L6: their pull request steps feed the engine a merge
 	// lane's reason, and merge lanes stage pull requests only at L6; below L5
 	// the label writes the transcripts record would not go through either.
-	// The level becomes an input with the evaluator (#28656); until then the
-	// header is the record of the assumption, and the scenarios at the other
-	// levels and for restricted openers (#28679) wait on it.
+	// The level becomes an engine input with the evaluator (#28656); until
+	// then the header is the record of the assumption. The scenarios at the
+	// other levels and for restricted openers (#28679) no longer wait on
+	// it: scenarios_test.go runs that table next to the engine, calling the
+	// functions that apply the level and the opener today, and only the
+	// rows whose answer is the engine's alone still do.
 	transcriptLevel = "L6"
 )
 
