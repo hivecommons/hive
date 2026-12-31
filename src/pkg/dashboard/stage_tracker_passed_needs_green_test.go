@@ -104,13 +104,13 @@ func TestPassedAndApproveNeedKnownGreenCI(t *testing.T) {
 			t.Fatalf("the rule is off and the row was read: %+v (rules %v)", *row, broke)
 		}
 	})
-	t.Run("a security flag keeps its ask and never reads passed", func(t *testing.T) {
+	t.Run("a security flag waits for green checks and never reads passed", func(t *testing.T) {
 		it := passedRow(nil)
 		it.SentinelAlert = true
 		resp, _ := applyOneRule(config.OneRuleModeEnforce, nil, it)
 		row := resp.Items[0].Simple
-		if row.Outcome == nil || row.Outcome.Ask != string(askpolicy.AskPRSecurity) || !row.NeedsDecision {
-			t.Fatalf("a security flag asks as soon as it stands: %+v (outcome %+v)", *row, row.Outcome)
+		if row.Outcome == nil || row.Outcome.Ask != "" || row.NeedsDecision {
+			t.Fatalf("a flagged head asks before its checks are known (hivecommons/hive#28794): %+v (outcome %+v)", *row, row.Outcome)
 		}
 		if row.Fact != simpleFactChecking || !row.Outcome.Checking {
 			t.Fatalf("fact = %q, outcome %+v; want %q on a row that is checking", row.Fact, row.Outcome, simpleFactChecking)

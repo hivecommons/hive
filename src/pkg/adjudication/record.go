@@ -72,6 +72,24 @@ type Record struct {
 	// something else, and Refusals says why, one entry per fact.
 	Requested Recommendation `json:"requested,omitempty"`
 	Refusals  []Refusal      `json:"refusals,omitempty"`
+	// Shadow and Says are set when the record is shown, never stored. Shadow
+	// is true while the hive only watches how the adjudicator does, and Says
+	// is the recommendation in words.
+	Shadow bool   `json:"shadow,omitempty"`
+	Says   string `json:"says,omitempty"`
+}
+
+// Show returns the record as a reader sees it.
+func (r Record) Show(shadow bool) Record {
+	verb := "recommends"
+	if shadow {
+		verb = "would recommend"
+	}
+	r.Shadow = shadow
+	r.Says = "The adjudicator " + verb + ": " + map[Recommendation]string{
+		Approve: "approve", SendBack: "send it back with a note", Hold: "hold it", Close: "close it", NeedsOwner: "the owner decides",
+	}[r.Recommendation] + "."
+	return r
 }
 
 // Normalize trims and bounds the record's text, and drops the note from a

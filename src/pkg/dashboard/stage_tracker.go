@@ -818,12 +818,6 @@ type StageTrackerItem struct {
 	StallBudget int    `json:"stall_budget,omitempty"`
 	StallAction string `json:"stall_action,omitempty"`
 	StallActor  string `json:"stall_actor,omitempty"`
-	// SoakRemainingSeconds is, at 095 pre-merge-soak, how much of the lane's
-	// soak window is left now (the record's soak deadline; a record written
-	// before the deadline existed falls back to its `soaking(remaining=…)`
-	// reason aged by the time since it was recorded); 0 when unknown or
-	// not soaking.
-	SoakRemainingSeconds int64 `json:"soak_remaining_seconds,omitempty"`
 	// MergeGate narrates a PR's position at the merge gate (060 / 080 /
 	// 095 / 100): state, what holds it, whether hive's merge sweep is on
 	// it now, the next pass and the soak countdown (hivecommons/hive#15073).
@@ -1006,6 +1000,10 @@ type StageTrackerItem struct {
 	// blocker it is (hivecommons/hive#26394). Unexported: the sentence, not
 	// the fact, is the payload.
 	changesRequestedOnOlderCommit bool
+	// changeRequestCommitKnown: the forge named the commit of every standing
+	// change request. Where it does not, the stage engine's re-review park is
+	// what says the author has pushed since (stageTrackerSetChangeRequests).
+	changeRequestCommitKnown bool
 	// mergePoolBlockedNote is the clause naming the labelled PRs in this
 	// repository's merge pool a standing change request blocks, for the
 	// rows queued behind them (stageTrackerResolveHumanGates fills it):
@@ -1405,11 +1403,10 @@ type StageTrackerLinkedPR struct {
 	// DecisionNeeded mirrors the nested PR's own row field so the issue's
 	// sub-row can open the same "Needs human" popover.
 	DecisionNeeded *StageTrackerDecision `json:"decision_needed,omitempty"`
-	// SoakRemainingSeconds / MergeGate mirror the PR item's (#15073): a
-	// nested Soaking sub-row shows its time left too.
-	SoakRemainingSeconds int64                   `json:"soak_remaining_seconds,omitempty"`
-	MergeGate            *StageTrackerMergeGate  `json:"merge_gate,omitempty"`
-	MergeTrain           *StageTrackerMergeTrain `json:"merge_train,omitempty"`
+	// MergeGate mirrors the PR item's (#15073): a nested Soaking sub-row
+	// shows its clock through the gate's soak_until.
+	MergeGate  *StageTrackerMergeGate  `json:"merge_gate,omitempty"`
+	MergeTrain *StageTrackerMergeTrain `json:"merge_train,omitempty"`
 	// HumanGate mirrors the nested PR's own row gate (stage_tracker_gate.go).
 	HumanGate *StageTrackerHumanGate `json:"human_gate,omitempty"`
 	// MergeBlocker mirrors the nested PR's own row field.

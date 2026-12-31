@@ -8944,7 +8944,7 @@
           "Governor"
         ],
         "summary": "Set the Flow panel's targets",
-        "description": "Owner only. Any of enabled (whether the panel gives advice), targets (merges_per_hour_min, merges_per_hour_max, open_items_max, waiting_for_person_max; 0 is the default, the block is replaced whole) and average_since (RFC 3339 in the last 90 days, empty for the default 24 hours). An absent key is left alone (hivecommons/hive#28692).",
+        "description": "Owner only. Any of enabled (whether the panel gives advice), targets (merges_per_hour_min, merges_per_hour_max, in_work_max, waiting_for_person_max; 0 is the default, the block is replaced whole) and average_since (RFC 3339 in the last 90 days, empty for the default 24 hours). An absent key is left alone (hivecommons/hive#28692).",
         "responses": {
           "200": {
             "description": "The settings as stored"
@@ -29530,6 +29530,168 @@
           },
           "503": {
             "description": "The stage tracker could not be read or the record could not be saved. Retry-After says when to send it again."
+          }
+        }
+      }
+    },
+    "/api/contribute/role-work/facts": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "What the hive reads about an item that asks a person",
+        "description": "For an adjudicator only, with the identity and role grant of GET /api/contribute/role-work. Reads the item from its forge now and answers the facts an approval is checked against, and what would refuse one. Only an item the board lists as asking a person is read.",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "query",
+            "required": true,
+            "description": "The caller's role; it must work the adjudication_queue lane.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "query",
+            "required": true,
+            "description": "The item's repository.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "description": "The item's id on its forge, as opaque text.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "facts, and refusals: one entry per fact that would refuse an approval."
+          },
+          "401": {
+            "description": "No verified GitHub identity."
+          },
+          "403": {
+            "description": "Role is unknown, not permitted for this caller, or does not work the adjudication lane."
+          },
+          "409": {
+            "description": "The item does not ask a person right now (status not_asking), or the lane is dormant at this hive's level."
+          },
+          "503": {
+            "description": "The board could not be read. Retry-After says when to ask again."
+          }
+        }
+      }
+    },
+    "/api/adjudicator/track-record": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "How often people agree with the adjudicator",
+        "description": "Per day and per kind of item: recommendations made, accepted, overridden, left to the owner, refused by the fact check and why, taken back within a week, and the median minutes from the start of the ask to the recommendation. lane says how many items wait for a recommendation and for how long, for a platform that sizes the adjudicator.",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "description": "How many days to count, 1 to 90 (default 14).",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The track record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "shadow_mode": {
+                      "type": "boolean"
+                    },
+                    "days": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "kinds": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "total": {
+                      "type": "object",
+                      "properties": {
+                        "made": {
+                          "type": "integer"
+                        },
+                        "accepted": {
+                          "type": "integer"
+                        },
+                        "overridden": {
+                          "type": "integer"
+                        },
+                        "left_to_owner": {
+                          "type": "integer"
+                        },
+                        "no_decision": {
+                          "type": "integer"
+                        },
+                        "pending": {
+                          "type": "integer"
+                        },
+                        "reversed": {
+                          "type": "integer"
+                        },
+                        "refused": {
+                          "type": "integer"
+                        },
+                        "refused_then_approved": {
+                          "type": "integer"
+                        },
+                        "agreement": {
+                          "type": "number"
+                        },
+                        "median_wait_minutes": {
+                          "type": "number"
+                        }
+                      }
+                    },
+                    "lane": {
+                      "type": "object",
+                      "properties": {
+                        "waiting": {
+                          "type": "integer"
+                        },
+                        "oldest_wait_s": {
+                          "type": "integer"
+                        },
+                        "target_wait_s": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The track record could not be read."
           }
         }
       }

@@ -33,7 +33,7 @@ func TestStageTrackerMergeGatePayload(t *testing.T) {
 	if mg.SweepRunning || mg.LastSweepAt == nil || !mg.LastSweepAt.Equal(seen) || mg.NextSweepAt == nil || !mg.NextSweepAt.Equal(next) {
 		t.Errorf("060 timing: %+v", mg)
 	}
-	if mg.SoakUntil != nil || mg.SoakRemainingSeconds != 0 {
+	if mg.SoakUntil != nil {
 		t.Errorf("060 carries no soak: %+v", mg)
 	}
 
@@ -62,9 +62,11 @@ func TestStageTrackerMergeGatePayload(t *testing.T) {
 	}
 
 	// 095 soaking (hivecommons/hive#15044): the reason's remaining aged by
-	// the time since the lane last looked.
+	// the time since the lane last looked. The gate carries the deadline
+	// only — the page works the countdown out from it, so a rebuild with
+	// nothing changed keeps its ETag (hivecommons/hive#28840).
 	mg = stageTrackerMergeGate("hivecommons/hive", 15044, stagelabels.PreMergeSoak, rec(stagelabels.PreMergeSoak, "contributor-lane:soaking(remaining=10m0s)"), true, idle, now)
-	if mg == nil || mg.State != MergeGateStateSoaking || mg.SoakRemainingSeconds != 8*60 || mg.SoakUntil == nil || !mg.SoakUntil.Equal(now.Add(8*time.Minute)) {
+	if mg == nil || mg.State != MergeGateStateSoaking || mg.SoakUntil == nil || !mg.SoakUntil.Equal(now.Add(8*time.Minute)) {
 		t.Errorf("095: %+v", mg)
 	}
 
@@ -86,17 +88,16 @@ func TestStageTrackerMergeGatePayload(t *testing.T) {
 }
 
 // TestStageTrackerMergeGateInPayload: buildStageTracker stamps merge_gate
-// on the PR item and mirrors it (with soak_remaining_seconds) onto the
-// issue's nested linked_prs, reading the sweep state through the Server's
-// seam.
+// on the PR item and mirrors it (with the soak's end) onto the issue's
+// nested linked_prs, reading the sweep state through the Server's seam.
 func TestStageTrackerMergeGateInPayload(t *testing.T) {
 	now := time.Date(2026, 10, 28, 19, 23, 0, 0, time.UTC)
 	s, store := stageTrackerFixture(t, now)
 	s.sweepState = func() automerge.SweepState { return automerge.SweepState{NextFloorAt: now.Add(90 * time.Second)} }
 	resp := s.buildStageTracker(s.status, store, now)
-	// PR 102: soaking, 12m left as of a sweep 5m ago → 7m.
+	// PR 102: soaking until 7m from now (a 30m window seen 23m ago).
 	pr := trackerItem(t, resp, "pr", 102)
-	if pr.MergeGate == nil || pr.MergeGate.State != MergeGateStateSoaking || pr.MergeGate.SoakRemainingSeconds != 7*60 || pr.MergeGate.NextSweepAt == nil || !pr.MergeGate.NextSweepAt.Equal(now.Add(90*time.Second)) || pr.MergeGate.SweepRunning {
+	if pr.MergeGate == nil || pr.MergeGate.State != MergeGateStateSoaking || pr.MergeGate.SoakUntil == nil || !pr.MergeGate.SoakUntil.Equal(now.Add(7*time.Minute)) || pr.MergeGate.NextSweepAt == nil || !pr.MergeGate.NextSweepAt.Equal(now.Add(90*time.Second)) || pr.MergeGate.SweepRunning {
 		t.Fatalf("PR 102 merge_gate: %+v", pr.MergeGate)
 	}
 	// Off the gate: no merge_gate.
@@ -106,7 +107,7 @@ func TestStageTrackerMergeGateInPayload(t *testing.T) {
 	if issue := trackerItem(t, resp, "issue", 8); issue.MergeGate != nil {
 		t.Errorf("issue rows carry no merge_gate: %+v", issue.MergeGate)
 	}
-	// Issue 7 mirrors PR 102: the nested copy carries the gate and the soak.
+	// Issue 7 mirrors PR 102: the nested copy carries the gate and the soak's end.
 	issue := trackerItem(t, resp, "issue", 7)
 	var lp *StageTrackerLinkedPR
 	for i := range issue.LinkedPRs {
@@ -114,14 +115,14 @@ func TestStageTrackerMergeGateInPayload(t *testing.T) {
 			lp = &issue.LinkedPRs[i]
 		}
 	}
-	if lp == nil || lp.MergeGate == nil || lp.MergeGate.State != MergeGateStateSoaking || lp.SoakRemainingSeconds != 7*60 {
-		t.Fatalf("nested PR 102 must mirror merge_gate + soak_remaining_seconds: %+v", issue.LinkedPRs)
+	if lp == nil || lp.MergeGate == nil || lp.MergeGate.State != MergeGateStateSoaking || lp.MergeGate.SoakUntil == nil || !lp.MergeGate.SoakUntil.Equal(now.Add(7*time.Minute)) {
+		t.Fatalf("nested PR 102 must mirror merge_gate + soak_until: %+v", issue.LinkedPRs)
 	}
 	raw, err := json.Marshal(pr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"merge_gate":{`, `"state":"soaking"`, `"soak_remaining_seconds":420`, `"next_sweep_at":`, `"soak_until":`, `"last_sweep_at":`} {
+	for _, want := range []string{`"merge_gate":{`, `"state":"soaking"`, `"next_sweep_at":`, `"soak_until":`, `"last_sweep_at":`} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("PR 102 json missing %s: %s", want, raw)
 		}
@@ -201,7 +202,7 @@ const pr15054 = { repo: 'hivecommons/hive', number: 15054, kind: 'pr', base_ref:
   caption: 'Review swarm approved; a gate is still pending — check build-and-test still running',
   merge_gate: { state: 'gate-pending', reason: 'required-check-pending:build-and-test', last_sweep_at: iso(now - 120000), next_sweep_at: iso(now + 42000) } };
 const pr15044 = { repo: 'hivecommons/hive', number: 15044, kind: 'pr', base_ref: 'v5', author_kind: 'clanker', stage: 95, stage_slug: 'pre-merge-soak',
-  merge_gate: { state: 'soaking', reason: 'contributor-lane:soaking(remaining=10m0s)', last_sweep_at: iso(now - 60000), next_sweep_at: iso(now + 200000), soak_until: iso(now + 452000), soak_remaining_seconds: 452 } };
+  merge_gate: { state: 'soaking', reason: 'contributor-lane:soaking(remaining=10m0s)', last_sweep_at: iso(now - 60000), next_sweep_at: iso(now + 200000), soak_until: iso(now + 452000) } };
 const ready = { repo: 'hivecommons/hive', number: 15060, kind: 'pr', stage: 80, merge_gate: { state: 'ready', last_sweep_at: iso(now - 10000), next_sweep_at: iso(now + 42000) } };
 const merging = { repo: 'hivecommons/hive', number: 15061, kind: 'pr', stage: 100, merge_gate: { state: 'merging', last_sweep_at: iso(now - 1000) } };
 
@@ -243,8 +244,8 @@ assert.strictEqual(stageTrackerMergeGateInfo(merging, now).tip, 'Admitted and so
 const old = stageTrackerMergeGateInfo({ stage: 80 }, now);
 assert.deepStrictEqual([old.word, old.detail, old.cue], ['Queued for merge', '', 'waiting']);
 assert.strictEqual(old.tip, "Approved and green; waiting for hive's next merge pass. A GitHub event on the PR (check run, review, push) triggers a pass sooner.");
-assert.strictEqual(stageTrackerMergeGateInfo({ stage: 95, soak_remaining_seconds: 90 }, now).detail, '2m left', 'legacy soak_remaining_seconds still counts');
-assert.strictEqual(stageTrackerSoakLeft({ merge_gate: { soak_remaining_seconds: 452 } }), ' — 8m left', 'the 095 chevron tooltip reads the mirrored field too');
+assert.strictEqual(stageTrackerMergeGateInfo({ stage: 95, merge_gate: { state: 'soaking', soak_until: iso(now + 90000) } }, now).detail, '2m left', 'the countdown is worked out from the end time');
+assert.strictEqual(stageTrackerSoakLeft({ merge_gate: { soak_until: new Date(Date.now() + 452000).toISOString() } }), ' — 8m left', 'the 095 chevron tooltip reads the end time');
 
 // Reason words.
 assert.strictEqual(stageTrackerGateReasonText('check-pending'), 'CI running');
@@ -442,7 +443,7 @@ assert.strictEqual(stageTrackerMergeGateInfo(tok, now).detail, 'waiting for merg
 
 // The issue row follows the PR's live gate state when the mirrored stage lags it
 // (soaking PR, issue still labelled 060): both rows say Soaking.
-const soakPR = { number: 15029, kind: 'pr', stage: 95, merge_gate: { state: 'soaking', soak_until: iso(now + 300000), soak_remaining_seconds: 300 } };
+const soakPR = { number: 15029, kind: 'pr', stage: 95, merge_gate: { state: 'soaking', soak_until: iso(now + 300000) } };
 const soakIssue = { number: 15023, kind: 'issue', stage: 60, reason: 'open PR #15029 covers it (PR at 095-pre-merge-soak)', linked_prs: [{ number: 15029, stage: 95, merge_gate: soakPR.merge_gate }] };
 assert.strictEqual(stageTrackerMergeGateInfo(soakIssue, now).word, stageTrackerMergeGateInfo(soakPR, now).word);
 assert.strictEqual(stageTrackerMergeGateInfo(soakIssue, now).detail, '5m left');

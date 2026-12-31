@@ -76,7 +76,9 @@ func clankerLaneClaimIsFix(claim clankerLaneClaim) bool {
 	// A cadence-lane claim is a turn lease on the role's reserved item
 	// (clanker_cadence_lane.go), not a fix on any pull request: it neither
 	// blocks a fixer nor is blocked by one.
-	return claim.Source != string(clankerLaneReviewQueue) && claim.Source != string(clankerLaneCadence)
+	// Neither is an adjudicator's turn on an item that asks a person: it
+	// writes nothing to the item (your_turn_lane.go).
+	return claim.Source != string(clankerLaneReviewQueue) && claim.Source != string(clankerLaneCadence) && claim.Source != string(clankerLaneYourTurn)
 }
 
 // sameLaneRepo reports whether two repository spellings name one repository,
@@ -375,7 +377,7 @@ func (s *Server) laneItemIsActionableIssue(repo string, number int) bool {
 //     does refuse the claim.
 func (s *Server) lockLaneFixClaim(kind clankerLaneKind, role, repo string, number int, holder string) (blocked *clankerLaneClaim, viaQueue bool, unlock func()) {
 	unlock = func() {}
-	if s == nil || kind == clankerLaneReviewQueue || kind == clankerLaneCadence {
+	if s == nil || kind == clankerLaneReviewQueue || kind == clankerLaneCadence || kind == clankerLaneYourTurn {
 		return nil, false, unlock
 	}
 	// The resident fixer's pending fix on this PR, read from the dispatch

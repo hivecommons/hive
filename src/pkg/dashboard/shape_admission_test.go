@@ -66,6 +66,12 @@ import (
 // file's Server-method pattern rather than a subpackage move. Both bumps land
 // together in this merge.
 //
+// baselineServerMethods was bumped 3,264 → 3,281 and baselineRootGoFiles
+// 1,039 → 1,040 for your_turn_lane.go (#28793): the adjudicator's lane over
+// the board's own asking rows sits on the role-work claim store and the board
+// build. What needs neither, the record, the check and the track record, is in
+// pkg/adjudication.
+//
 // Then the Flow worker health line (#28746) bumped baselineServerMethods
 // 3,256 → 3,258 and baselineRootGoFiles 1,038 → 1,039: the two route handlers
 // in flow_worker_health.go, which read the roster, the lane demand and the CI
@@ -83,18 +89,15 @@ import (
 // so on the tree that merges this branch with that v6 the two stack:
 // 1,038 + flow_worker_health.go + conn_timing.go = 1,040.
 //
-// Merging that v6 into this branch stacks a third file on the same 1,038:
-// the branch's own clanker_adjudication_recommendation.go (#28737), which
-// v6 does not carry. So the merged tree pins
-// 1,038 + conn_timing.go + clanker_adjudication_recommendation.go +
-// flow_worker_health.go = 1,041 root files, and baselineServerMethods
-// 3,264 (this branch) + the two flow_worker_health.go route handlers v6
-// added (#28746) = 3,266. baselineServerFields does not move: the
-// fleet-report store is package state, not a Server field.
+// Merging that v6 into this branch stacks its Flow worker health line
+// (#28746) on top of the your-turn lane's counts above (conn_timing.go is
+// already on both sides): 3,281 + the two route handlers in
+// flow_worker_health.go = 3,283 methods, and 1,041 + flow_worker_health.go
+// = 1,042 root files. baselineServerFields does not move.
 const (
 	baselineServerFields  = 314
-	baselineServerMethods = 3266
-	baselineRootGoFiles   = 1041
+	baselineServerMethods = 3283
+	baselineRootGoFiles   = 1042
 )
 
 // packageShape is what the walker measures for one package directory.

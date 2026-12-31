@@ -2,8 +2,10 @@ package dashboard
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -234,6 +236,47 @@ func TestRecommendationApproveRefused(t *testing.T) {
 			}
 			recWantRefused(t, rec, tc.want)
 		})
+	}
+}
+
+// A worker whose delivery times out mid-check must not leave unread-facts
+// refusals behind: the reads behind one check outlive the caller, so the
+// record states what was read, not what the caller waited for.
+func TestRecommendationRecordedAfterCallerHangsUp(t *testing.T) {
+	s, _ := recServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	orig := recommendationTestReads.change
+	recommendationTestReads.change = func(rctx context.Context, repo, id string) (forge.ChangeFacts, error) {
+		// The worker hangs up while the read runs; a real forge read sees the
+		// request's context canceled and fails.
+		cancel()
+		if err := rctx.Err(); err != nil {
+			return forge.ChangeFacts{}, err
+		}
+		return orig(context.Background(), repo, id)
+	}
+	body, err := json.Marshal(map[string]any{"role": "adjudicator", "repo": adjTestRepo, "id": recID, "type": "change",
+		"recommendation": "approve", "reason": "Green on this head and the review approved it.", "revision": recHead})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/contribute/role-work/recommendation", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Hive-User", "alice")
+	rec := httptest.NewRecorder()
+	s.mux.ServeHTTP(rec, req.WithContext(ctx))
+	if ctx.Err() == nil {
+		t.Fatal("the read never saw the caller hang up")
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("recommendation = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	stored, ok := s.clankerLaneClaims().recommendationFor(s.canonicalLaneRepo(adjTestRepo), recID)
+	if !ok {
+		t.Fatal("no recommendation was stored")
+	}
+	if stored.Recommendation != adjudication.Approve || stored.Refusals != nil {
+		t.Fatalf("stored %+v, want the approval as given, not unread-facts refusals", stored)
 	}
 }
 

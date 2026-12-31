@@ -23,11 +23,13 @@ import (
 // The adjudicator's recommendation on an item that asks a person
 // (hivecommons/hive#28737, #28793, part of #28692).
 //
-// The stage tracker's row shows, beside every item that asks a person, what
-// the adjudicator recommends. pkg/adjudication holds the record and the check;
-// this file keeps the record, reads the facts and serves the route. Acting on
-// the recommended items together is the Flow card's later work (#28692); no
-// frontend does it at head.
+// What ships here is the record: kept, checked against facts the hive reads
+// itself, and set on the board's row (StageTrackerItem.Recommendation) for the
+// Flow card's "Your turn" section to show beside every item that asks a
+// person. Rendering it there, and approving the recommended ones together, is
+// the board's front-end work, not this file's. pkg/adjudication holds the
+// record and the check; this file keeps the record, reads the facts and serves
+// the route.
 //
 // The record is written through one route, POST
 // /api/contribute/role-work/recommendation, by a caller whose verified login
@@ -319,7 +321,7 @@ func recommendationRedTeam(cfg *config.Config, agents, labels []string, title st
 
 // recommendationFacts reads everything the check needs about an item. A read
 // that fails leaves its part unset, which refuses an approval.
-func (s *Server) recommendationFacts(ctx context.Context, rec adjudication.Record, row recommendationRow) adjudication.Facts {
+func (s *Server) recommendationFacts(ctx context.Context, rec adjudication.Record, row recommendationRow) (adjudication.Facts, forge.ChangeFacts) {
 	ctx, cancel := context.WithTimeout(ctx, recommendationFactsTimeout)
 	defer cancel()
 	cfg := s.laneConfig()
@@ -328,15 +330,15 @@ func (s *Server) recommendationFacts(ctx context.Context, rec adjudication.Recor
 	if rec.Type == adjudication.TypeIssue {
 		open, title, body, err := s.recommendationReadIssue(ctx, rec.Repo, rec.ID)
 		if err != nil {
-			return f
+			return f, forge.ChangeFacts{}
 		}
 		f.Open, f.Revision = open, review.PullRequestBodyDigest(title, body)
 		f.RedTeam = recommendationRedTeam(cfg, []string{row.Origin}, row.Labels, title, nil)
-		return f
+		return f, forge.ChangeFacts{}
 	}
 	change, err := s.recommendationReadChange(ctx, rec.Repo, rec.ID)
 	if err != nil {
-		return f
+		return f, forge.ChangeFacts{}
 	}
 	f.Open, f.Revision, f.Author = change.Open, change.Head, change.Author
 	f.ChecksRead, f.Checks = change.ChecksRead, change.Checks
@@ -359,7 +361,7 @@ func (s *Server) recommendationFacts(ctx context.Context, rec adjudication.Recor
 			f.ProtectedPaths = slices.Concat(f.ProtectedPaths, cfg.AutoMerge.DecisionGate.EffectivePaths())
 		}
 	}
-	return f
+	return f, change
 }
 
 // recommendationAlert is the alert's reason in words, "" when there is none.
@@ -433,7 +435,14 @@ func (s *Server) handleAdjudicationRecommendation(w http.ResponseWriter, r *http
 	}
 	rec.Repo = s.canonicalLaneRepo(rec.Repo)
 	rec.By, rec.Login = role, username
-	row, found, err := s.recommendationTrackerRow(r.Context(), rec.Repo, rec.ID)
+	// The reads behind one check outlive a caller that hangs up
+	// (context.WithoutCancel, the recordLaneNoWorkOutcome rule): a worker's
+	// delivery timeout is shorter than the 30 seconds these reads may take,
+	// and canceling them with the request would store unread-facts refusals
+	// for a change the hive read moments later — misstating a green change as
+	// unread and burning the turn that delivered it.
+	fctx := context.WithoutCancel(r.Context())
+	row, found, err := s.recommendationTrackerRow(fctx, rec.Repo, rec.ID)
 	if err != nil {
 		writeWorkerRouteFailure(w, r, http.StatusServiceUnavailable, workerRouteReasonPullRequestUnreadable,
 			"the stage tracker could not be read, so nothing was recorded", err.Error(), adjudicationReadRetry)
@@ -446,9 +455,8 @@ func (s *Server) handleAdjudicationRecommendation(w http.ResponseWriter, r *http
 		})
 		return
 	}
-	if rec.Recommendation == adjudication.Approve {
-		rec.Refuse(adjudication.Check(rec.Revision, s.recommendationFacts(r.Context(), rec, row)))
-	}
+	facts, change := s.recommendationFacts(fctx, rec, row)
+	rec.Refuse(adjudication.Check(rec.Revision, facts))
 	rec.At = mergedLedgerNow().UTC()
 	if !s.clankerLaneClaims().recordRecommendation(rec) {
 		writeWorkerRouteFailure(w, r, http.StatusServiceUnavailable, recommendationReasonNotSaved,
@@ -458,7 +466,10 @@ func (s *Server) handleAdjudicationRecommendation(w http.ResponseWriter, r *http
 	s.logger.Info("[clanker-lane] adjudication recommendation recorded",
 		"repo", rec.Repo, "id", rec.ID, "by", rec.By, "login", rec.Login, "instance", rec.Instance,
 		"recommendation", rec.Recommendation, "requested", rec.Requested, "refusals", len(rec.Refusals))
-	writeJSONStatus(w, http.StatusOK, map[string]any{"ok": true, "status": recommendationStatusRecorded, "recommendation": rec})
+	if track := s.adjudicatorTrack(); track != nil {
+		s.logTrackWrite(track.Recommended(rec, adjudicationKind(rec, row, change, facts.AuthorTrusted)))
+	}
+	writeJSONStatus(w, http.StatusOK, map[string]any{"ok": true, "status": recommendationStatusRecorded, "recommendation": rec.Show(s.adjudicatorShadow())})
 }
 
 // stageTrackerApplyRecommendations sets `recommendation` on every row that
@@ -471,6 +482,7 @@ func (s *Server) stageTrackerApplyRecommendations(items []StageTrackerItem) {
 	if claims == nil {
 		return
 	}
+	shadow := s.adjudicatorShadow()
 	for i := range items {
 		it := &items[i]
 		if it.Simple == nil || !it.Simple.NeedsDecision {
@@ -484,7 +496,8 @@ func (s *Server) stageTrackerApplyRecommendations(items []StageTrackerItem) {
 		if rec.Recommendation == adjudication.Approve {
 			rec.Refuse(adjudication.Check(rec.Revision, s.recommendationRowFacts(rec, *it)))
 		}
-		it.Recommendation = &rec
+		shown := rec.Show(shadow)
+		it.Recommendation = &shown
 	}
 }
 
