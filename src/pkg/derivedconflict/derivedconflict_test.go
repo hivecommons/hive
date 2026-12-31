@@ -188,12 +188,14 @@ func TestAttemptDeclinesWithoutResolver(t *testing.T) {
 	}
 }
 
-// plainEnv strips every token-shaped variable and carries no credential
-// header, so the resolver step cannot leak one.
+// plainEnv strips every token- and key-shaped variable and carries no
+// credential header, so the resolver step cannot leak one.
 func TestPlainEnvStripsTokens(t *testing.T) {
 	t.Setenv("GH_TOKEN", "secret-one")
 	t.Setenv("SOME_TOKEN", "secret-two")
 	t.Setenv("GITHUB_ENTERPRISE_TOKEN", "secret-three")
+	t.Setenv("SOME_API_KEY", "leak-four")
+	t.Setenv("AWS_ACCESS_KEY_ID", "leak-five")
 	t.Setenv("PATH", "/usr/bin")
 	env := plainEnv("/tmp/dir", "https://github.com/acme/widget.git")
 	for _, kv := range env {
@@ -201,8 +203,9 @@ func TestPlainEnvStripsTokens(t *testing.T) {
 		if strings.Contains(up, "SECRET") || strings.Contains(up, "X-ACCESS-TOKEN") || strings.Contains(up, "AUTHORIZATION") {
 			t.Fatalf("plainEnv leaks a credential: %q", kv)
 		}
-		if strings.HasPrefix(kv, "GH_TOKEN=") || strings.HasPrefix(kv, "SOME_TOKEN=") || strings.HasPrefix(kv, "GITHUB_") {
-			t.Fatalf("plainEnv keeps a token-shaped variable: %q", kv)
+		if strings.HasPrefix(kv, "GH_TOKEN=") || strings.HasPrefix(kv, "SOME_TOKEN=") || strings.HasPrefix(kv, "GITHUB_") ||
+			strings.HasPrefix(kv, "SOME_API_KEY=") || strings.HasPrefix(kv, "AWS_ACCESS_KEY_ID=") {
+			t.Fatalf("plainEnv keeps a token- or key-shaped variable: %q", kv)
 		}
 	}
 	found := false
@@ -213,5 +216,43 @@ func TestPlainEnvStripsTokens(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("plainEnv dropped PATH")
+	}
+}
+
+// An attempt leaves no stale worktree entries in the persistent mirror: the
+// prune runs after the scratch tree is deleted, not before it, on every path
+// (here a decline and a resolution off the one mirror). The mirror survives
+// the attempt, so entries left behind would accumulate across attempts.
+func TestAttemptPrunesTheMirrorWorktrees(t *testing.T) {
+	r := runnerFor(t)
+	remote, head := newConflictRemote(t, true)
+	if out := r.Attempt(context.Background(), Request{
+		Repo: "acme/widget", Number: 7, HeadRef: "pr", HeadSHA: head, BaseRef: "main",
+		Remote:    remote,
+		Committer: Signature{Name: "dc", Email: "dc@hive"},
+	}); out.Status != StatusDeclined {
+		t.Fatalf("status = %q (%s), want declined", out.Status, out.Reason)
+	}
+	remote, head = newConflictRemote(t, false)
+	if out := r.Attempt(context.Background(), Request{
+		Repo: "acme/widget", Number: 8, HeadRef: "pr", HeadSHA: head, BaseRef: "main",
+		Remote:    remote,
+		Committer: Signature{Name: "dc", Email: "dc@hive"},
+	}); out.Status != StatusResolved {
+		t.Fatalf("status = %q (%s), want resolved", out.Status, out.Reason)
+	}
+	entries, err := os.ReadDir(filepath.Join(r.MirrorRoot, "acme", "widget.git", "worktrees"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return // the prune removed the directory itself: nothing stale
+		}
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		names := make([]string, len(entries))
+		for i, e := range entries {
+			names[i] = e.Name()
+		}
+		t.Fatalf("mirror worktrees = %v, want none left after the attempts", names)
 	}
 }

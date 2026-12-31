@@ -243,11 +243,12 @@ func plainEnv(dir, remote string) []string {
 }
 
 // credentialShapedEnvName reports whether an upper-cased variable NAME looks
-// like a credential: it carries TOKEN, SECRET, PASSWORD, PASSWD, CREDENTIAL or
-// AUTHORIZATION, or sits under the GH_/GITHUB_ namespaces (which hold the
+// like a credential: it carries TOKEN, SECRET, PASSWORD, PASSWD, CREDENTIAL,
+// AUTHORIZATION, API_KEY or ACCESS_KEY (cloud access keys, AWS_ACCESS_KEY_ID
+// included), or sits under the GH_/GITHUB_ namespaces (which hold the
 // runner's job token even when the name says otherwise).
 func credentialShapedEnvName(up string) bool {
-	for _, marker := range []string{"TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "AUTHORIZATION"} {
+	for _, marker := range []string{"TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "AUTHORIZATION", "API_KEY", "ACCESS_KEY"} {
 		if strings.Contains(up, marker) {
 			return true
 		}
@@ -367,6 +368,12 @@ func (r *Runner) Attempt(ctx context.Context, req Request) Outcome {
 	if err != nil {
 		return fail(fmt.Sprintf("scratch directory: %v", err))
 	}
+	// Defers run last-in-first-out, so the prune is registered first to run
+	// last, after RemoveAll has deleted both worktree directories: pruning
+	// while they still exist is a no-op, and the mirror is persistent, so
+	// every attempt would leave two stale entries under <mirror>/worktrees/.
+	// Registering before the adds also covers a worktree whose add failed.
+	defer r.git(context.Background(), mirror, nil, "worktree", "prune")
 	defer os.RemoveAll(scratch)
 	prDir := filepath.Join(scratch, "pr")
 	trustedDir := filepath.Join(scratch, "trusted")
@@ -375,7 +382,6 @@ func (r *Runner) Attempt(ctx context.Context, req Request) Outcome {
 			return fail(fmt.Sprintf("worktree %s: %v (exit %d)", w.dir, err, code))
 		}
 	}
-	defer r.git(context.Background(), mirror, nil, "worktree", "prune")
 
 	script := filepath.Join(trustedDir, r.scriptPath())
 	if _, err := os.Stat(script); err != nil {
