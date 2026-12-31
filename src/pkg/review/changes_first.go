@@ -28,8 +28,9 @@ const ChangesFirstReason = "a reviewer asked for changes, so the question for a 
 // It leaves alone a head somebody rejected, and one whose fix cycle is spent:
 // the hive has no further fix to ask for, so the person is asked.
 //
-// AggregateReports ends with it and Normalize starts with it, so a verdict
-// recorded before the rule existed reads the same as a fresh one.
+// AggregateReports ends with it and Normalize starts with it, so a stored
+// verdict reads the same as a fresh one. One stored before NotedChangeRequests
+// existed gains its low-rated requests when its reports are next collected.
 func changesFirst(a Aggregate) Aggregate {
 	if a.Verdict != VerdictRequiresHuman || FixCycleCapReached(a) {
 		return a
