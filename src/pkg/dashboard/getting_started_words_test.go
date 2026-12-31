@@ -86,16 +86,21 @@ func TestGettingStartedSentencesAreShort(t *testing.T) {
 	if start < 0 {
 		t.Fatal("welcome-overlay not found in dialogs.html")
 	}
-	end := strings.Index(dialogs[start:], `<!--`)
-	if end < 0 {
-		end = len(dialogs) - start
+	tagEnd := strings.IndexByte(dialogs[start:], '>')
+	if tagEnd < 0 {
+		t.Fatal("welcome-overlay opening tag is unclosed in dialogs.html")
 	}
+	end := len(dialogs) - start
 	// Scope to the welcome-overlay block (up to the next top-level overlay).
-	if next := strings.Index(dialogs[start+1:], `class="config-overlay`); next >= 0 {
-		end = next + 1
+	if next := strings.Index(dialogs[start+tagEnd+1:], `class="config-overlay`); next >= 0 {
+		end = tagEnd + 1 + next
 	}
 	welcomeHTML := dialogs[start : start+end]
-	for _, m := range gettingStartedTitleRe.FindAllStringSubmatch(welcomeHTML, -1) {
+	titles := gettingStartedTitleRe.FindAllStringSubmatch(welcomeHTML, -1)
+	if len(titles) == 0 {
+		t.Fatal("no title attributes found in welcome-overlay")
+	}
+	for _, m := range titles {
 		check("dialogs.html welcome title", m[1])
 	}
 }
