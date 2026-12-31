@@ -411,9 +411,9 @@ func (s *Server) stageTrackerFlow(resp *StageTrackerResponse, status *StatusPayl
 	s.recordOpenedStatus(status, now)
 	h.NoteProducerTurns(s.roleTurns().list(), now)
 	if resp.Health != nil && resp.freshness.restoredAt.IsZero() {
-		open, person := resp.OpenIssues+resp.OpenPRs, stageTrackerYourTurnCount(resp)
-		sample := flowMovingSample{Moving: resp.Health.Moving, Open: &open, Person: &person}
-		if resp.OpenCountsStaleReason == "" {
+		person := stageTrackerYourTurnCount(resp)
+		sample := flowMovingSample{Moving: resp.Health.Moving, Open: flowBoardOpen(resp), Person: &person}
+		if sample.Open != nil {
 			h.NoteOpen(flowOpenKeys(resp.Items), now)
 			sample.Stages = flowStageCounts(resp.Items)
 		}

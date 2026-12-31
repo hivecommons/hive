@@ -1408,7 +1408,7 @@ Under *Open*, in place of its line, whether the queue grew, and the chart of wha
 - *▲ up 12 in the last hour*
 - *▼ down 8 in the last hour*
 - *▬ the same as an hour ago*
-- *Not enough history yet*
+- *Open items: 201 now, 189 an hour ago, from the hive's own readings of the board, one every 15 minutes. Read Dec 30, 21:05.* (its hover, and a line in Details)
 - *Coming in and leaving per hour, last 24 hours. Latest recorded hour: 26 came in, 19 left.* (the chart's accessible name)
 - *Solid line: came in. Dashed line: left. Filled between them: growing or shrinking.* (the chart's hover)
 
