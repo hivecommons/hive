@@ -153,8 +153,6 @@ func rfcItems(stories []RFCStory, states []string) []string {
 	return out
 }
 
-func itemRef(it Item) string { return fmt.Sprintf("%s#%d", it.Repo, it.Number) }
-
 func webLink(u string) bool {
 	return (strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://")) && !strings.ContainsAny(u, " \t\r\n()<>")
 }
