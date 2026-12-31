@@ -28,6 +28,7 @@
 100755 d864f129f9032a7554c08af8e883fd36a22e0d76 src/scripts/cli-pin-signoff.sh
 100755 c9f92f1c2ae74c772d52503ec726c2871cb0747b src/scripts/comment-merged-refs.sh
 100755 58097de06b417a7c97e0085c4992439cead9ed61 src/scripts/compile-changelog.sh
+100755 456e4c06d9b59a87525ac560318e1a6cff06623e src/scripts/contribute-funnel-canary.sh
 100755 536bd02ac12a598ba407bcbcdb8210dce5fe2751 src/scripts/crux-publish.sh
 100755 77aa88e3b50dbada8212b8633e941e733dd40095 src/scripts/crux-tag-target.sh
 100644 d7a949b577ca917d746c8a1da065636d8e0c37f9 src/scripts/dashboard-mobile-shots.mjs
@@ -90,6 +91,7 @@
 100755 62af4a489d0de5f871478e7b34b82f1873f210a8 src/scripts/test-cli-pin-signoff.sh
 100755 66b32943b51930931a4f5aef3642f9bd25084a9d src/scripts/test-comment-merged-refs.sh
 100755 28205e8e100e4e956ecdcc25f990f0127d69cf0f src/scripts/test-compile-changelog.sh
+100755 eb9dc9c3be8077bf8276e021819845069229f403 src/scripts/test-contribute-funnel-canary.sh
 100755 b688726061f10f86106ddbb645fdcebba9c1a308 src/scripts/test-crux-publish-keep.sh
 100755 22e6af5d4e292d840ed34072791b9d9a9172c4af src/scripts/test-crux-tag-target.sh
 100755 144e755249952a3df4f48b92d1058979e983c803 src/scripts/test-derive-release-version.sh

@@ -6,6 +6,10 @@ hives, and provisions spoke dashboards for approved requests. The legacy
 `https://hive.kubestellar.io` hostname redirects during the cutover; use
 `https://hive.hivecommons.dev` for new bookmarks and configuration.
 
+The public `/contribute` join funnel is checked every six hours from a GitHub-hosted runner by
+`.github/workflows/contribute-funnel-canary.yml` (`src/scripts/contribute-funnel-canary.sh`); a listed hive
+that does not answer opens or updates an issue labelled `contribute-canary`.
+
 This guide follows the current hub and dashboard UI:
 
 - hub routes such as `/login`, `/get-started`, `/dashboard`, `/my-hives`, and
