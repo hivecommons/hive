@@ -507,7 +507,9 @@ The same story always gets the same picture, editions published earlier get pict
 
 **Private projects.** A story from a project that is not known to be public is marked **🔒 private**. Such a story never mixes in public projects, and every edition records which projects it used. Hive News sends nothing anywhere: it is only shown here.
 
-**What it is good for.** Read it in the morning to see what changed while you were away, or go back to a day to see when something was finished.
+**Search.** One box above the Newspaper and the Feed reaches every stored edition, not just the day on the page. A story matches when every word of your query appears somewhere in it: the headline, the summary, the why-it-matters line, an item's title, its project or its number (`42` and `#42` both find item 42). Results are listed newest edition first, and each one opens the story inside its edition, in the Newspaper view. Work that is on the Feed but not yet in an edition is found once the next edition is out. An edition whose file cannot be read is skipped, not searched, so one damaged file cannot blank the memory.
+
+**What it is good for.** Read it in the morning to see what changed while you were away, go back to a day to see when something was finished, or search the whole archive to find the day a change landed.
 
 **When it appears.** From ACMM level 2, on the v6 line. Anyone who can open the dashboard can read it. Editions need the hive's data volume, because they are kept there under `/data/hive-news/`, one file per day. The hive does not remove old editions, so the folder grows by one file a day; delete the files of days you no longer need.
 

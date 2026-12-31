@@ -8,6 +8,7 @@ It works with nothing set and changes nothing by itself ([#28692](https://github
 
 - **Four numbers** in the order work goes, each with a line for the last 24 hours: **Producing** (issues opened in the last hour), **Open** (every open issue and change), **Working** (what the hive can move now) and **Merging** (changes merged in the last hour). Merging is coloured only when it is outside the target.
 - Under **Open**, whether the queue grew: "▲ up 12 in the last hour". Its line has two sides: what came in (solid) and what left (dashed), per hour. The space between is orange while the queue grows and blue while it shrinks.
+- **A track** under the four numbers, with dots on each step (see below).
 - **One sentence** that says how things are, such as "On target. Nothing needs you." or "Review is the limit: 21 changes are in review."
 - **How we know**: point at the sentence, or open Details, for the numbers behind it, the time they cover, the record they are from and when they were read.
 - **One switch**: **Off** says how things are and suggests nothing. It also turns off the auto-balancer, which uses the same setting. **Advise** also suggests what to change.
@@ -251,3 +252,16 @@ To act on the advice, change the producers' cadences in **Settings → Governor*
 The advice and the auto-balancer do not merge, approve, label, pause or change autonomy, and they do not decide how many workers run.
 The [worker autoscaler](clanker-autoscaler.md) does that, and has its own merge target for the per-turn issue limit.
 The [Your turn](#your-turn) list and the [Request upgrade](#details) button are the exceptions: **Approve** records the approvals you give it, **Request upgrade** asks for one upgrade of the hive itself, and nothing is approved or upgraded without your click.
+
+## The track and the stages of Working
+
+A thin track under the four figures has three steps: Producing to Open, Open to Working, Working to Merging.
+Dots sit on a step, one for each 5 items an hour through it, from 1 to 8, and none at 0.
+Only the opened and merged rates are recorded, so the middle step has no dots yet.
+No stage time is read back yet, so the dots stand still and evenly spaced; nothing on the card moves.
+The track is hidden on a phone and reads in forced colours.
+
+**Stages of Working** in *Details* lists how many items stand at each stage.
+Of the stages holding at least 3 items, the one holding the most is ringed and marked with a symbol, and named: "Review is the slow step: 21 items sit there."
+Until stage times are read back, "slow" means "holds the most", and the line gives no time.
+Stage medians and the usual over 30 days are not built yet; the record they will be read from is written already ([The record behind it](#the-record-behind-it)).

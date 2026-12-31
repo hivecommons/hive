@@ -1017,8 +1017,12 @@ nothing.
   (*app: 3 problems fixed about “settings”*),
   its counts,
   *Why it matters*,
-  and *Generated from 490 items at …*.
-  New (hivecommons/hive#28901)
+  *Generated from 490 items at …*,
+  and the search box over every stored edition
+  (*Search every edition…*,
+  its result count,
+  *No story in any edition matches.*).
+  New (hivecommons/hive#28901, search hivecommons/hive#28899)
 - **Words** — one story ≤ 60 + the quoted titles
 - **Held by** — `TestHiveNewsPage`, `TestBuildGroupsByTopicAndAcrossProjects`
 
@@ -1450,6 +1454,20 @@ Working is the Throughput menu chip's middle number.
 - *Open 201 items*
 - *Producing 12 per hour*
 - *Working 62 in work*
+
+Under the four numbers a thin track has three steps (`trackView`, `trackDots`, `dotsFor`); it carries dots and no words.
+A card narrowed by the choices draws its dots from the choice's own rates (`trackDots`), and shows no stages list.
+Details has a *Stages of Working* summary (`stagesView`) with five stops, for the whole hive only:
+
+- *Ready for a worker: 4*
+- *Being worked on: 9*
+- *CI: 2*
+- *Review: 21*
+- *Merging: 3*
+
+The stop holding the most items (at least 3) is marked with ◎, and one sentence names it:
+
+- *Review is the slow step: 21 items sit there.*
 
 The card shows the switch *Off / Advise*, one sentence and, when the hive offers it,
 the one button *Request upgrade* (its words in The Flow card's upgrade words below).
