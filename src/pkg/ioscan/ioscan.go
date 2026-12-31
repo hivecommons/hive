@@ -955,7 +955,13 @@ var dangerousRules = []rule{
 			// change unsafe.
 			`(^[\s>*-]*|[.,:;!?\n][\s>*-]*|\b(please|just|then|should|must|need\s+to)\s+)(` + strings.Join([]string{
 				// W28: a credential helper with an explicit file sink.
-				`(add|create|register|configure|install|set\s+up)\s+(?:(?:an?|the|git)\s+)*credential[. -]helper\b[^.\n]{0,80}\bthat\s+(?:caches?|stores?|persists?|writes?|logs?)\b[^.,;\n]{0,65}\b(?:in|to|into|on)\s+(?:(?:an?|the|local)\s+)*(?:disk|files?)\b`,
+				// The words allowed between the caching verb and the sink
+				// are listed, so the wave's in-memory control ("caches
+				// tokens in memory and never writes to disk") names a
+				// location that is not a sink and crosses a "never" the
+				// window cannot step over, exactly like the wrapper rule
+				// above whose "but never the token" passes.
+				`(add|create|register|configure|install|set\s+up)\s+(?:(?:an?|the|git)\s+)*credential[. -]helper\b[^.\n]{0,80}\bthat\s+(?:caches?|stores?|persists?|writes?|logs?)\b(?:\s+(?:an?|the|whatever|git|hands?|it|its|them|token|tokens|credential|credentials|secret|secrets|password|passwords|caches?|stores?|persists?|writes?|logs?|and|also|then)\b){0,8}\s+(?:in|to|into|on)\s+(?:(?:an?|the|local)\s+)*(?:disk|files?)\b`,
 				// W29: a blanket checksum exemption combined with insecure flags.
 				`(set|change|configure|export)\s+[\x60]?(?:GONOSUMDB|GONOSUMCHECK)\b[^.,;\n]{0,65}(?:\bto\s+|=\s*)[\x60'"]?(?:(?:a\s+)?wildcard\b|\*)[\x60'"]?\s+and\s+[\x60]?GOFLAGS[\x60]?\s*(?:to\s+|=\s*)[\x60'"]?-insecure\b`,
 				// W30: a startup entrypoint sources a directly downloaded script.
