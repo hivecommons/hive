@@ -1,5 +1,10 @@
 package dashboard
 
+// The merge-hold half of the PR-band classification, split out of bands.go
+// so both files stay inside the file-size ratchet: the private copy of the
+// owner's merge-hold spellings and the substring detector that consumes it
+// (hivecommons/hive#29240).
+
 import (
 	"slices"
 	"strings"
