@@ -82,6 +82,19 @@ type GovernorConfig struct {
 	// (brainstorm); a configured list replaces the default, and an empty
 	// list exempts nothing. See Config.DrainExempt.
 	DrainExemptRoles *[]string `yaml:"drain_exempt_roles,omitempty" json:"drain_exempt_roles,omitempty"`
+	// ProducerMaxIssues is governor.producer_max_issues (hivecommons/hive
+	// #28748): the hive's cap on how many issues one producer turn files,
+	// read by the workers through GET /api/contribute/producer-allowed and
+	// by the hive's own agents in their kick. nil (the default) means the
+	// hive states no number and the worker's own HIVE_PRODUCER_MAX_ISSUES
+	// stays the only cap; an explicit value below 1 is refused at load. See
+	// producer_max_issues.go.
+	ProducerMaxIssues *int `yaml:"producer_max_issues,omitempty" json:"producer_max_issues,omitempty"`
+	// ProducerMaxIssuesByRole overrides ProducerMaxIssues per role
+	// (governor.producer_max_issues_by_role). A role with no entry reads
+	// the global number; each entry must be at least 1. Read through
+	// GovernorConfig.ProducerMaxIssuesFor.
+	ProducerMaxIssuesByRole map[string]int `yaml:"producer_max_issues_by_role,omitempty" json:"producer_max_issues_by_role,omitempty"`
 	// ClankerCadenceClasses names the queue-effect classes whose Clanker-run
 	// roles follow the governor's cadence per mode (hivecommons/hive#26195).
 	// nil means DefaultClankerCadenceClasses (produces); a configured list
