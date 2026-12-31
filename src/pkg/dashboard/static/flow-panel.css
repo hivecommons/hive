@@ -25,3 +25,13 @@
 .flow-panel p.flow-note { min-height: 1.5em; color: var(--text-muted); }
 /* The "Not moving" line: each number opens the activity monitor on its rows. */
 .flow-notmoving-part { padding: var(--sp-0); border: none; background: none; color: var(--status-info); font: inherit; font-variant-numeric: tabular-nums; text-decoration: underline; cursor: pointer; }
+/* The adjudicator's half of Details (#28825): the track record in two small
+   tables. Tokens only, like the rest of the panel. */
+.flow-adj { margin-top: var(--sp-5); }
+.flow-adj-title { color: var(--text-muted); }
+.flow-adj p { margin: var(--sp-2) var(--sp-0) var(--sp-0); }
+.flow-adj-caption { margin-top: var(--sp-4); color: var(--text-muted); }
+.flow-adj-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.flow-adj-table th, .flow-adj-table td { padding: var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-0); text-align: left; vertical-align: top; border-bottom: var(--line-width) solid var(--line-subtle); }
+.flow-adj-table thead th { color: var(--text-muted); font-weight: var(--fw-medium); }
+.flow-adj-table tbody th { font-weight: inherit; }
