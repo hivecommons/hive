@@ -539,15 +539,17 @@ func (s *Server) handleKick(w http.ResponseWriter, r *http.Request) {
 	}
 	// Extract the caller's W3C trace context (hivecommons/hive#28931), so
 	// the runtime's agent.send_kick span joins the caller's trace instead
-	// of rooting at Background. The span context is detached onto a fresh
-	// Background: the delivery keeps typing after this request is answered,
-	// so it must not be cancelled with the request. Only a valid extracted
-	// context is attached — a request without a traceparent must behave
-	// exactly as before, and the request context already carries the
-	// middleware's serve span (metrics.go instrument), which must not
-	// silently become the delivery span's parent.
+	// of rooting at Background. The propagator extracts onto a fresh
+	// Background, never r.Context(): with no traceparent header Extract
+	// returns its base context unchanged, and the request context carries
+	// the middleware's serve span (metrics.go instrument), which must not
+	// silently become the delivery span's parent. The span context is
+	// detached onto Background anyway — the delivery keeps typing after
+	// this request is answered, so it must not be cancelled with the
+	// request — and a request without a valid traceparent behaves exactly
+	// as before.
 	kickCtx := context.Background()
-	if sc := trace.SpanContextFromContext(otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))); sc.IsValid() {
+	if sc := trace.SpanContextFromContext(otel.GetTextMapPropagator().Extract(kickCtx, propagation.HeaderCarrier(r.Header))); sc.IsValid() {
 		kickCtx = trace.ContextWithSpanContext(kickCtx, sc)
 	}
 	// SendKickWithContext keeps the empty-source call on the runtime's own

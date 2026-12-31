@@ -1260,16 +1260,22 @@ func TestIsTrue(t *testing.T) {
 // kick POST carrying a W3C traceparent delivers with the caller's trace
 // context, so the runtime's agent.send_kick span parents to the caller's
 // span instead of rooting at Background. A POST without traceparent
-// delivers exactly as before.
+// delivers exactly as before. The global tracer provider is a real one, so
+// the instrument middleware starts a valid serve span on every request:
+// the caller's traceparent must win over it, and without one the delivery
+// context must stay empty rather than adopting that serve span.
 func TestKickJoinsCallerTrace(t *testing.T) {
 	prev := otel.GetTextMapPropagator()
 	otel.SetTextMapPropagator(propagation.TraceContext{})
 	t.Cleanup(func() { otel.SetTextMapPropagator(prev) })
+	prevTP := otel.GetTracerProvider()
+	tp := sdktrace.NewTracerProvider()
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() { otel.SetTracerProvider(prevTP) })
 
 	s := startServer(t, "", false)
 	s.rt.add("fixer", "f1", crux.StateRunning)
 
-	tp := sdktrace.NewTracerProvider()
 	ctx, span := tp.Tracer("test").Start(context.Background(), "governor.kick")
 	postKick := func() {
 		t.Helper()
@@ -1302,7 +1308,9 @@ func TestKickJoinsCallerTrace(t *testing.T) {
 	}
 
 	// No traceparent on the request: the delivery still works, and the
-	// runtime's context carries no span.
+	// runtime's context carries no span — not even the middleware's serve
+	// span, which is valid on the request context now that the server is
+	// traced.
 	req, err := http.NewRequest(http.MethodPost, "http://crux"+api.KickPath("fixer"), strings.NewReader(`{"message":"again"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -1319,7 +1327,7 @@ func TestKickJoinsCallerTrace(t *testing.T) {
 	kickCtx = s.rt.kickCtx
 	s.rt.mu.Unlock()
 	if trace.SpanContextFromContext(kickCtx).IsValid() {
-		t.Fatal("a request without traceparent must not inject a span context")
+		t.Fatal("a request without traceparent must not inject a span context, not even the middleware's serve span")
 	}
 	if got := s.rt.Kicks(); len(got) != 2 {
 		t.Fatalf("kicks = %v, want both delivered", got)

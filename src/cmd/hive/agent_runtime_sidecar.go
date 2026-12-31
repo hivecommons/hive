@@ -120,6 +120,19 @@ func (h *sidecarHost) GetStatusFast(name string) (*crux.Process, error) {
 	return p, err
 }
 
+// SendKickWithContext looks through the interface embedding: the host holds
+// the runtime as the crux.Runtime interface, so Go promotes only that
+// interface's methods and the client's context-aware kick
+// (crux.ContextKicker) is invisible to crux.SendKickWithContext's assertion —
+// every hive kick call site (governor, mention, hooks, CI failure, release
+// feed) would silently fall back to the context-less SendKickWithSource and
+// the POST would carry no traceparent (#28931). The supervision probe looks
+// through the same wrapper (agent_runtime_supervise.go); a wrapped runtime
+// without the method keeps the context-less fallback.
+func (h *sidecarHost) SendKickWithContext(ctx context.Context, name string, message string, source string) error {
+	return crux.SendKickWithContext(ctx, h.Runtime, name, message, source)
+}
+
 // ---- observers: fed from the event stream ----
 
 // install subscribes to the event stream once, on the first observer.
