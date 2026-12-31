@@ -9146,6 +9146,29 @@
                       "type": "string",
                       "format": "date-time"
                     },
+                    "stages": {
+                      "type": "object",
+                      "description": "The stages Working opens into, with a choice or without: a sentence, its source, and for each stage the count, the median and usual time, the oldest item, and whether it is the slowest or holds an old item",
+                      "properties": {
+                        "line": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string"
+                        },
+                        "usual_from": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "When usual can be said, absent once it is"
+                        },
+                        "stages": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        }
+                      }
+                    },
                     "view": {
                       "type": "object",
                       "description": "Absent when nothing is chosen. A null number is not known, never 0",
@@ -9277,6 +9300,29 @@
                     "generated_at": {
                       "type": "string",
                       "format": "date-time"
+                    },
+                    "stages": {
+                      "type": "object",
+                      "description": "The stages Working opens into, with a choice or without: a sentence, its source, and for each stage the count, the median and usual time, the oldest item, and whether it is the slowest or holds an old item",
+                      "properties": {
+                        "line": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string"
+                        },
+                        "usual_from": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "When usual can be said, absent once it is"
+                        },
+                        "stages": {
+                          "type": "array",
+                          "items": {
+                            "type": "object"
+                          }
+                        }
+                      }
                     },
                     "view": {
                       "type": "object",
