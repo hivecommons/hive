@@ -29,11 +29,12 @@ func TestStageTrackerMergeTrainQueueFacts(t *testing.T) {
 	}
 	soaking := func(left time.Duration) func(*StageTrackerItem) {
 		return func(it *StageTrackerItem) {
-			it.MergeGate = &StageTrackerMergeGate{State: "soaking", SoakRemainingSeconds: int64(left / time.Second)}
+			at := opts.Now.Add(left)
+			it.MergeGate = &StageTrackerMergeGate{State: "soaking", SoakUntil: &at}
 		}
 	}
 	headSoaking := &StageTrackerItem{Repo: "hivecommons/hive", Kind: "pr", Number: 15315, Stage: trackerNumberPreMergeSoak, StageSince: since(10 * time.Minute),
-		MergeGate: &StageTrackerMergeGate{State: "soaking", SoakRemainingSeconds: 12 * 60}}
+		MergeGate: &StageTrackerMergeGate{State: "soaking", SoakUntil: timePtr(now.Add(12 * time.Minute))}}
 	headHuman := &StageTrackerItem{Repo: "hivecommons/hive", Kind: "pr", Number: 15315, Stage: trackerNumberReadyForHuman, StageSince: since(8 * time.Hour), HumanMergeReason: "untrusted-author",
 		MergeGate: &StageTrackerMergeGate{State: MergeGateStateTrainFront}}
 	headCI := &StageTrackerItem{Repo: "hivecommons/hive", Kind: "pr", Number: 15315, Stage: trackerNumberReviewed, StageSince: since(3 * time.Hour)}
