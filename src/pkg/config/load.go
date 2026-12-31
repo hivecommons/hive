@@ -131,6 +131,9 @@ func loadWithOverrides(path, envPath string, validateOpts ValidateOptions) (*Con
 		return nil, fmt.Errorf("expanding agent replicas: %w", err)
 	}
 	cfg.CompileModePolicies()
+	if cfg.PinWorkflowEnabled() {
+		slog.Warn("[config] workflow.enabled is not set and repositories are bound: it is pinned to false, the emergency stop, as it ran before; turn it on from Settings → Workflows", "bindings", len(cfg.Project.WorkflowBindings))
+	}
 
 	if err := cfg.validateWithOptions(validateOpts); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)
@@ -282,6 +285,8 @@ func loadWithDashboardOverlay(path string, validateOpts ValidateOptions) (*Confi
 			}
 		}
 		cfg.applyBootstrapEnv()
+		// An adopted workflow block replaces the pinned one whole.
+		cfg.PinWorkflowEnabled()
 	}
 	if len(overlay.RemovedAgents) > 0 {
 		cfg.RemovedAgents = overlay.RemovedAgents

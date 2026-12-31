@@ -81,7 +81,7 @@ func TestWorkflowDispatchActive(t *testing.T) {
 	if workflowDispatchActive(cfg) {
 		t.Fatal("active with workflow.enabled off")
 	}
-	cfg.Workflow.Enabled = true
+	cfg.Workflow.SetEnabled(true)
 	if !workflowDispatchActive(cfg) {
 		t.Fatal("dispatch must default on")
 	}

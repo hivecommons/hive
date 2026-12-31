@@ -4,8 +4,10 @@
 [#17620](https://github.com/hivecommons/hive/issues/17620) merged (v6 via top-up
 [#17747](https://github.com/hivecommons/hive/pull/17747)), with the follow-ups
 [#18354](https://github.com/hivecommons/hive/issues/18354)–[#18357](https://github.com/hivecommons/hive/issues/18357)
-closed; a hive's built-in lifecycle is untouched until `workflow.enabled` is on and a repository
-is bound to a model.
+closed; a hive's built-in lifecycle is untouched until a repository is bound to a model. Binding
+a repository turns its workflow on; `workflow.enabled: false` is the hive-wide emergency stop
+([#28680](https://github.com/hivecommons/hive/issues/28680), see
+[The switch is an emergency stop](#the-switch-is-an-emergency-stop)).
 
 ## What this is
 
@@ -233,7 +235,8 @@ and `GET /api/workflows/{name}/{version}`:
   Export shows the model JSON in-app (copy to clipboard) for everyone.
 - **Derivation switch** — the Library header carries an owner-only toggle, *Derive stages from
   bound models* (`renderWorkflowEnabledToggle`, `PUT /api/workflows/enabled {enabled}`), so a
-  hosted hive with no `hive.yaml` access can turn `workflow.enabled` on or off. Off: a binding
+  hosted hive with no `hive.yaml` access can turn `workflow.enabled` on or off. It is the
+  emergency stop: off is shown as such on the page. Off: a binding
   only changes the Activity Monitor's columns. On: a bound repository's stages are derived by its
   model's rules and the model's labels are provisioned. Turning on asks for confirmation (it
   changes derivation for every bound repository and creates labels in them); turning off is
@@ -652,13 +655,39 @@ now also remembers what it provisioned and reconciles on change
   the label and logs it). Anything kept stays in the record so the next pass retries it. Every
   deletion is audited as `workflow_label_removed` with the repository, label and the model key it
   belonged to.
-- **Knob.** `workflow.label_gc` (`WorkflowConfig.LabelGC`, default `true`). `false` keeps every
+- **Owner.** The record names, per label, the workflow (`name@version`) that provisioned it
+  (`ProvisionedLabels.Owners`; a record written before it attributes every label to its own
+  model). A label kept past a rebinding stays the previous workflow's, so its clean-up follows
+  that workflow's `label_gc` and its deletion is audited under that workflow's key, never the
+  workflow bound now ([#28680](https://github.com/hivecommons/hive/issues/28680)).
+- **Knob.** `workflow.label_gc` (`WorkflowConfig.LabelGC`, default `true`), or the owning
+  workflow's `workflow.per_workflow.<name>.label_gc`. `false` keeps every
   label and logs what would have gone; the record is still maintained, so turning it back on
   reclaims what accumulated. The knob is yaml-only (no Settings control; allowlisted in
   `settings_parity_allowlist.txt`).
 - **Zero change for unbound repositories.** With no `ProvisionedStore` wired, or for a repository
   that was never bound, nothing is remembered and nothing is deleted; the pre-P4 path is unchanged
   and its tests are byte-identical.
+
+### The switch is an emergency stop
+
+[#28680](https://github.com/hivecommons/hive/issues/28680). Binding a repository turns its
+workflow on for that repository. `workflow.enabled` (`WorkflowConfig.Enabled`, a `*bool` read
+through `IsEnabled`) stays only as the hive-wide emergency stop: an explicit `false` stops every
+bound workflow at once and the built-in engine derives their stages, as before a binding.
+
+- **Missing means on, except where it meant off.** Before #28680 a missing key meant off. A hive
+  whose config has bindings, or `unbound_path: false`, and no value is pinned to an explicit
+  `false` on load (`Config.PinWorkflowEnabled`, logged once) and saved that way, so the upgrade
+  turns nothing on that was off. The Workflows page shows the stop on, and an owner lifts it there.
+- **Binding writes true.** `SetWorkflowBinding` writes `enabled: true` on a hive with no value, so
+  a binding made after the upgrade is not mistaken at the next load for one made while the switch
+  was off. It never lifts an explicit `false`: binding under the stop records the binding only.
+- **Per-workflow settings.** `workflow.per_workflow.<name>` sets `label_gc`, `sticky_label_removal`
+  and `handoff_retry` for one workflow (keyed by the bound model's name, without `@version`); a
+  setting left out, and each `handoff_retry` field left out, takes the hive's value. `GET
+  /api/workflows` lists what each bound or configured workflow runs with as `per_workflow`.
+- **Roll back.** Setting `workflow.enabled` by hand works as it did: `false` stops, `true` runs.
 
 ### Sticky label removal
 
@@ -685,8 +714,12 @@ leaves it off.
 - **Effect.** While the fingerprint is unchanged the label is left out of what the reconciler
   writes. Stage labels (`stage/*`), roles, gates and labels the model does not bind to a state are
   unaffected. A person putting the label back clears the suppression.
+- **Per workflow.** `workflow.per_workflow.<name>.sticky_label_removal` sets it for the items one
+  workflow derives; a workflow with no entry takes the hive's value
+  ([#28680](https://github.com/hivecommons/hive/issues/28680)). An item whose workflow has it off
+  forgets its own suppressions only.
 - **Clears** when the head SHA or the model state changes, the item is merged, or the setting is
-  turned off (turning it off forgets every suppression). `workflow.sticky_label_removal` is a
+  turned off (turning it off forgets the suppressions of every item it applies to). `workflow.sticky_label_removal` is a
   boolean with no mode: a state change and a new commit each clear the override, whichever happens
   first.
 - **Persistence.** Suppressions live in `sticky-label-removals.json` under the workflows data root
@@ -997,6 +1030,13 @@ dispatch profiles (shown once, under the first bound repository whose model hand
 profile), saved through `PUT /api/workflows/dispatch/retry`; `GET /api/workflows` carries the
 configured, effective, default and largest values as `handoff_retry`. The next pass reads the
 live config.
+
+One workflow can set its own under `workflow.per_workflow.<name>.handoff_retry`
+([#28680](https://github.com/hivecommons/hive/issues/28680), `Config.WorkflowHandoffRetryFor`):
+each field it sets replaces the hive's, each one it leaves out takes the hive's. The pass reads
+the workflow from the hand-off's key (`scheduler.WorkflowDispatchKeyWorkflow`), so a record
+written before the key named its workflow follows the hive's values. The Settings row edits the
+hive's values only; `GET /api/workflows` lists each workflow's in `per_workflow`.
 
 The pass plans a not-started hand-off again as follows:
 

@@ -49,11 +49,11 @@ func TestWorkflowProfileForRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	org := s.deps.Config.Project.Org
-	s.deps.Config.Workflow.Enabled = false
+	s.deps.Config.Workflow.SetEnabled(false)
 	if s.workflowProfileForRepo(org+"/repo1") != nil {
 		t.Fatal("workflow.enabled=false must resolve nothing")
 	}
-	s.deps.Config.Workflow.Enabled = true
+	s.deps.Config.Workflow.SetEnabled(true)
 	if p := s.workflowProfileForRepo(org + "/repo1"); p == nil || p.Name != "cncf-techdocs" {
 		t.Fatalf("bound repo: %+v", p)
 	}
@@ -86,7 +86,7 @@ func TestRepoItemDecisionModelReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.deps.WorkflowStore = store
-	srv.deps.Config.Workflow.Enabled = true
+	srv.deps.Config.Workflow.SetEnabled(true)
 	if _, err := srv.deps.Config.SetWorkflowBinding("testrepo", "cncf-techdocs", "1"); err != nil {
 		t.Fatal(err)
 	}

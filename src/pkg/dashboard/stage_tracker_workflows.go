@@ -125,7 +125,7 @@ func stageTrackerWorkflowBlock(p *workflowmodel.Profile) StageTrackerWorkflow {
 // profile for it, while the dashboard treats the repository as unbound, so
 // a model reply on its issue is refused as unbound rather than stopped.
 func (s *Server) workflowProfileForRepo(repoFull string) *workflowmodel.Profile {
-	if s == nil || s.deps == nil || s.deps.Config == nil || !s.deps.Config.Workflow.Enabled {
+	if s == nil || s.deps == nil || s.deps.Config == nil || !s.deps.Config.Workflow.IsEnabled() {
 		return nil
 	}
 	lookup := s.workflowProfileLookup()

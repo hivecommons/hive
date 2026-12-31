@@ -78,7 +78,7 @@ type intakeResolver func(repo string) (workflowmodel.Intake, bool)
 // the model's spec, not on the compiled profile.
 func workflowIntakeResolver(cfg *config.Config, st *wfstore.Store) intakeResolver {
 	return func(repo string) (workflowmodel.Intake, bool) {
-		if cfg == nil || st == nil || !cfg.Workflow.Enabled {
+		if cfg == nil || st == nil || !cfg.Workflow.IsEnabled() {
 			return workflowmodel.Intake{}, false
 		}
 		b, ok := cfg.WorkflowBindingFor(repo)

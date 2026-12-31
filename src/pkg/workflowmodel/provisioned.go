@@ -1,6 +1,9 @@
 package workflowmodel
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // ProvisionedLabels is what the stage engine remembers having created in
 // one repository for a bound model (hivecommons/hive#17620, RFC phase 4
@@ -17,8 +20,32 @@ type ProvisionedLabels struct {
 	// Labels are the model labels the engine created or recoloured, in
 	// declaration order, plus any stale label a previous pass kept because
 	// it was still in use.
-	Labels    []string  `json:"labels"`
-	UpdatedAt time.Time `json:"updatedAt,omitzero"`
+	Labels []string `json:"labels"`
+	// Owners maps a lower-cased label in Labels to the workflow
+	// (name@version) that provisioned it, so a label kept past a rebinding
+	// stays the previous workflow's: its clean-up follows that workflow's
+	// label_gc and is audited under its name (hivecommons/hive#28680). A
+	// label with no entry, as in a record written before Owners, belongs to
+	// the record's own Name@Version.
+	Owners    map[string]string `json:"owners,omitempty"`
+	UpdatedAt time.Time         `json:"updatedAt,omitzero"`
+}
+
+// Key is the record's own workflow, name@version, or "" for none.
+func (p ProvisionedLabels) Key() string {
+	if p.Name == "" {
+		return ""
+	}
+	return p.Name + "@" + p.Version
+}
+
+// OwnerOf is the workflow (name@version) that provisioned label, or "" when
+// the record names none.
+func (p ProvisionedLabels) OwnerOf(label string) string {
+	if o := p.Owners[strings.ToLower(label)]; o != "" {
+		return o
+	}
+	return p.Key()
 }
 
 // ProvisionedStore persists ProvisionedLabels per repository. The workflow

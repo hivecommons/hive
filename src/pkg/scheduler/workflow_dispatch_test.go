@@ -157,6 +157,21 @@ func TestWorkflowDispatchKeyNamesWorkflow(t *testing.T) {
 	}
 }
 
+// A hand-off key gives back the workflow it names, so its retry policy is
+// that workflow's (hivecommons/hive#28680).
+func TestWorkflowDispatchKeyWorkflow(t *testing.T) {
+	d := drafterDispatch()
+	if got := WorkflowDispatchKeyWorkflow(WorkflowDispatchKey(d, nil)); got != "cncf-techdocs-assessment" {
+		t.Fatalf("workflow = %q", got)
+	}
+	if got := WorkflowDispatchKeyWorkflow(WorkflowDispatchKey(verifierDispatch(), &github.DispatchReply{CommentID: 42})); got != "cncf-techdocs-assessment" {
+		t.Fatalf("reply key workflow = %q", got)
+	}
+	if got := WorkflowDispatchKeyWorkflow("cncf/techdocs#395|techdocs-drafter|accepted"); got != "" {
+		t.Fatalf("a key written before the workflow was in it named %q", got)
+	}
+}
+
 // The verifier waits for /verify; each new /verify comment is a new pass.
 func TestPlanWorkflowDispatchReply(t *testing.T) {
 	done := map[string]bool{}
