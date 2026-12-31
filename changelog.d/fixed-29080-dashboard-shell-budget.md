@@ -1,0 +1,1 @@
+- The dashboard's initial HTML is back under its 1 MiB budget: comments in the inline menu boot script and sidebar markup were trimmed, which turns the red `test (rest 1/4)` check on v6 green again (hivecommons/hive#29080).
