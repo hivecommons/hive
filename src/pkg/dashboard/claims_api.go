@@ -591,8 +591,14 @@ func (h *ContributeWSHub) recordCompletionPRClaim(task *WSTaskAssign, prURL, use
 	if h.server == nil || h.server.deps == nil || h.server.deps.RecordIssueClaim == nil {
 		return
 	}
+	// #28829: the PR a fix-repository task opens lives in the repository the
+	// fix belongs to. The claim it backs is still on the ISSUE (task.Repo,
+	// task.Number); only the PR's own repository is compared and recorded as
+	// the fix target's, so a correctly-opened fix-repo PR is not dropped here
+	// (review on hivecommons/hive#28886).
+	targetRepo, _ := task.taskCredentialTarget()
 	ref, err := ghpkg.ParsePRURL(prURL)
-	if err != nil || !strings.EqualFold(ref.FullName(), task.Repo) {
+	if err != nil || !strings.EqualFold(ref.FullName(), targetRepo) {
 		return
 	}
 	claim := ghpkg.IssueClaim{Repo: task.Repo, Issue: task.Number, PRRepo: ref.FullName(), PRNumber: ref.Number,

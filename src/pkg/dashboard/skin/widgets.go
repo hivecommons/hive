@@ -80,7 +80,7 @@ func WidgetByID(id string) (WidgetDef, bool) {
 // the two cannot disagree about what a valid section is.
 var SectionTemplate = []string{
 	"overview-section", "governor", "runs-section", "pr-throughput-section", "repos-section",
-	"activity-monitor-section", "knowledge-section", "search-section", "inbox-section",
+	"activity-monitor-section", "hive-news-section", "knowledge-section", "search-section", "inbox-section",
 	"calendar-section", "meetings-section", "customers-section", "review-queue-section",
 	"contributors-section", "advisory-section", "token-panel", "cost-panel", "sessions-section",
 	"acmm-eval-section", "debug-section", "audit-section", "approvals-section", "nous-section",

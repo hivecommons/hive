@@ -498,7 +498,9 @@
       const other = stageTrackerSimpleWaitsFor(state);
       if (other) return `<p class="ham-simple-why" title="${esc(state.why_full || state.why)}">${esc(stageTrackerSimpleWaitsWhy(other))} ${stageTrackerSimpleRefsHtml(state.why, subject)}</p>`;
       return `<p class="ham-simple-why" title="${esc(state.why_full || state.why)}">Why you: ${stageTrackerSimpleRefsHtml(state.why, subject)}</p>`
-        + (state.facts ? `<p class="ham-simple-why">${esc(state.facts)}</p>` : '');
+        + (state.facts ? `<p class="ham-simple-why">${esc(state.facts)}</p>` : '')
+        // Information only: nothing to press, and no choice changes with it.
+        + (subject.adjudicator_says ? `<p class="ham-simple-why">${esc(subject.adjudicator_says)}</p>` : '');
     }
     function stageTrackerSimpleStripHtml(state, words, key, open, work) {
       const lit = STAGE_TRACKER_SIMPLE_COLUMNS.findIndex(c => c.name === state.stage);

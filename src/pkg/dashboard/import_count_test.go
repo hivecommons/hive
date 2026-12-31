@@ -182,7 +182,9 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// the GitHub config save handler and the Evidence panel read instead of
 	// private copies of the paths, so moving either file cannot leave the
 	// dashboard writing or reading where the writer no longer does
-	// (hivecommons/hive#28450), plus pkg/adjudication, pkg/forge and
+	// (hivecommons/hive#28450), plus pkg/hivenews, which builds, dates and
+	// stores the daily Hive News edition the /api/news routes serve
+	// (hivecommons/hive#28901), plus pkg/adjudication, pkg/forge and
 	// pkg/prosefilter behind the adjudicator recommendation route
 	// (hivecommons/hive#28793, #28737): the fail-closed record check that
 	// decides whether an adjudicator's approve may stand, the
@@ -194,7 +196,7 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// repository gets, served by GET /api/producers/repo-weights and the
 	// producer-allowed turn answer so the panel and the focus order cannot
 	// drift (hivecommons/hive#28991).
-	const maxDashboardInternalImports = 112
+	const maxDashboardInternalImports = 113
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

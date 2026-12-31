@@ -2744,10 +2744,12 @@ adapter all refuse; a relay request stays queued without spending an
 attempt), does not update a member's branch, and does not offer a member or
 the train pull request itself as rework or fix work. On a repository Prow
 Tide merges, the [Prow self-satisfaction pass](#prow-merge-gate-self-satisfaction-lgtm--approved)
-applies no `lgtm` or `approved` label to any pull request on that base, the
-train pull request included, and logs the skip as `train-pr:open#<n>`: Tide
-would merge on those labels within the minute and void the train
-([#27654](https://github.com/hivecommons/hive/issues/27654)). A push or a merge by a
+applies no `lgtm` or `approved` label to a pull request that would void the
+train, the train pull request included, and logs the skip as
+`train-pr:open#<n>`: Tide would merge on those labels within the minute and
+void the train ([#27654](https://github.com/hivecommons/hive/issues/27654)).
+One that shares nothing with the train lands beside it (see *What may merge
+beside an open train*, below) and is labelled as usual. A push or a merge by a
 person or another bot is outside its control and voids the train, and so
 does a person's own merge from the dashboard; a person's `/lgtm` and
 `/approve` still let Tide merge until its query excludes
@@ -2907,6 +2909,31 @@ use the train pull request. Setting `auto_merge.train_pull_request` off
 restores the one-front-at-a-time drain; an open train pull request is
 closed with a comment that says so.
 
+**Standing in line.** On a base the hive lands with trains, a ready pull request
+is not handed to another merger. The hive's labelling pass (the one that writes
+`lgtm` and `approved` for a pull request it finds ready) puts it in line
+instead, with the `lands-with-merge-train` label. An approval through the
+dashboard puts it in line first and is written after that, so its labels merge
+nothing on their own ([#28920](https://github.com/hivecommons/hive/issues/28920)).
+
+- With a second ready pull request that shares files with it the lanes build a
+  train. A lone one waits
+  `partner_wait` (default 10 minutes, counted from when the hive reads its checks
+  green, and standing still while a train is open), then leaves the line and
+  merges alone — and so does one that shares files with no other ready pull
+  request, which no train can carry. The clock is kept in memory, like the
+  forecast numbers: after a restart it starts again.
+- Not put in line: a fork, a pull request a person must merge (a hold,
+  `needs-human`, a human-merge path, an oversize label), one the hive may not
+  label, and one that may merge beside the open train. They keep the path they
+  have without trains.
+- When a person writes `lgtm` and `approved` on the forge, the hive puts the pull
+  request in line as soon as the event arrives. Tide may be faster; then it
+  merges alone. The board's hover says when a row stands in line.
+
+The line is the hive's own and needs no queue on the forge. The label matters
+only where another merger acts on labels.
+
 **What may merge beside an open train.** A pull request that shares no file
 with the train and changes no build, dependency or workflow file. The merge
 lanes and the merge relay apply the same rule; any other pull request waits
@@ -2980,8 +3007,58 @@ landing would void the proof), exactly as they wait behind a front today.
 | `auto_merge.train_pull_request.proof_ttl` | `90m` | How long a train pull request may wait for its checks. |
 | `auto_merge.train_pull_request.check_every` | `3m` | How often an open train pull request is re-read. |
 | `auto_merge.train_pull_request.member_wait` | `10m` | How long an open train waits for a member whose own checks are running again, before it is rebuilt without that member. |
+| `auto_merge.train_pull_request.partner_wait` | `10m` | How long a ready pull request waits in line for a second one, before it merges alone. The wait stands still while a train is open. |
+| `auto_merge.train_pull_request.only_when_faster` | `true` | Open a train only while it is forecast to be faster than merging one at a time. |
+| `auto_merge.train_pull_request.single_merge_time` | `1m` | How long one merge takes when nothing has to be tested again. |
+| `auto_merge.train_pull_request.min_saving` | `2m` | How much sooner a train must be. |
 
-**Turning it on.** The eight settings can be changed without editing
+**When a train is faster.** One train is open per base at a time, so trains land
+at most one batch per combined CI run:
+
+`batch_size` x 60 / minutes of the combined CI run = pull requests per hour
+
+Turn trains on only when that is more than the base merges per hour without them,
+and at least `batch_size` pull requests are ready most of the time. Otherwise
+trains make merging slower, because the pull requests behind an open train wait.
+
+- A merger that lands ready pull requests on labels, such as Prow Tide, lands
+  about one a minute. With the largest batch, 8, the combined CI run would have to
+  finish in under 8 minutes to beat it; with 5, in under 5 minutes. A longer queue
+  does not change that.
+- With a combined run of 22 minutes, batches of 8 land at most 22 an hour, and
+  batches of 5 at most 14.
+- Where every merge needs a CI run of its own first, one after another, a train
+  is faster from two ready pull requests on.
+
+**The hive checks this itself** (`only_when_faster`, on by default). For each base
+it compares two forecasts and opens a train only when the train is at least
+`min_saving` sooner:
+
+- by train: the ready pull requests divided by `batch_size`, rounded up, times
+  how long checks take;
+- one at a time: the ready pull requests times `single_merge_time`. Where no
+  merger acts on labels, each one that shares files with another ready one adds
+  one more CI run, because it is tested again after that merge.
+
+How long checks take is the median of the last 10 green pull requests on the
+base; with fewer than 3 the answer is "one at a time". So it is where no two
+ready pull requests share files: a train is one group of pull requests that
+share files and a group of one is dropped, so no train can form however long
+the queue is. While that is the answer,
+everything works as with trains off: the labelling pass and approvals label as
+usual. A train that is already open is finished. The merge queue header's hover says
+which it is and why, for example "Merging one at a time: checks take about 22
+minutes, so a train would be slower (measured on the last 10 green pull
+requests)", and each change is logged as `merge train: trains or one at a time`
+with the numbers. The numbers are kept in memory and measured again after a
+restart.
+
+A train has a second use: it tests the pull requests together before they land.
+Where that matters more than speed, turn `only_when_faster` off and accept the
+slower queue
+([#28920](https://github.com/hivecommons/hive/issues/28920)).
+
+**Turning it on.** The twelve settings can be changed without editing
 `hive.yaml` ([#26688](https://github.com/hivecommons/hive/issues/26688)): on
 the dashboard under **Settings → Features → Auto-merge → Merge train → Train
 pull request**, or through the owner-only settings API. The toggle reads
@@ -3303,6 +3380,11 @@ A PR is labelled only when all of these hold:
 - it does not carry both `lgtm` and `approved` yet — a head wearing only one
   of the two gets the other on the pass's next sweep — and this head has not
   already been labelled by the pass;
+- on a base the hive lands with trains it is put in line for a train rather
+  than labelled, and while an open train it cannot merge beside is tested it
+  waits; one that may merge beside the open train, or whose `partner_wait` has
+  run out, is labelled as usual (see **Standing in line**,
+  [#28920](https://github.com/hivecommons/hive/issues/28920));
 - it wears no `do-not-merge/*`, `hold`, `needs-human`, `needs-owner-merge`,
   `stage/045-needs-decision`, `stage/085-needs-decision` or WIP label;
 - it wears no `size/xl` or `size/xxl` label: an oversize change stays a
@@ -3353,9 +3435,9 @@ A PR is labelled only when all of these hold:
 - it is older than the soak, and its current head is too, so a new push
   re-arms the pass only after another soak;
 - no [train pull request](#the-train-pull-request-one-pull-request-lands-a-train)
-  is open on its base, and it is not in line for one (it does not wear
-  `lands-with-merge-train` on a base the hive lands with trains): a merge by
-  Tide would void the train
+  is open on its base unless it may merge beside it, and it is not in line for
+  one (it does not wear `lands-with-merge-train` on a base the hive lands with
+  trains): a merge by Tide would void the train
   ([#27654](https://github.com/hivecommons/hive/issues/27654),
   [#27720](https://github.com/hivecommons/hive/issues/27720));
 - its head edits no fenced file — a CI workflow or action file, the workflow

@@ -35,3 +35,11 @@ func TestOpenTrainMemberIsNotOfferedAsRework(t *testing.T) {
 		t.Fatalf("verdict %+v, want it offered again after the train closed", v)
 	}
 }
+
+// The board's hover says when a row stands in line; the chevron's words do not
+// change.
+func TestSimpleRowSaysItStandsInTheTrainLine(t *testing.T) {
+	if !stageTrackerInTrainLine([]string{"lgtm", "approved", github.TrainTideHoldLabel}) || stageTrackerInTrainLine([]string{"lgtm", "approved"}) {
+		t.Fatal("the row's place in line must follow the hive's own label")
+	}
+}

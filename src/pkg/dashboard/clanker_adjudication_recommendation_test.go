@@ -424,3 +424,46 @@ func TestRecommendationSurvivesRestart(t *testing.T) {
 		t.Fatalf("after restart = %+v %v, want the newest record with its refusal", got, ok)
 	}
 }
+
+// The row's one line about the adjudicator (hivecommons/hive#28783): what it
+// recorded about this version, with a hand-off's next step, and nothing else.
+func TestAdjudicatorSaysOneLineOrNothing(t *testing.T) {
+	const looked = "The adjudicator has looked at this. "
+	handOff := &clankerLaneRuling{Outcome: adjudicationOutcomeHandOff, NextStep: "Add the missing secret."}
+	labelled := recRow(recHead, true)
+	labelled.Labels = []string{"reviewer-handoff"}
+	for name, c := range map[string]struct {
+		ruling *clankerLaneRuling
+		posted map[string]any
+		row    StageTrackerItem
+		want   string
+	}{
+		"nothing recorded":     {row: recRow(recHead, true)},
+		"only a label":         {row: labelled},
+		"a recommendation":     {posted: map[string]any{"recommendation": "hold", "reason": "Two lines\nof reason."}, row: recRow(recHead, true), want: "The adjudicator would recommend: hold it. Two lines of reason."},
+		"a hand-off":           {ruling: handOff, row: recRow(recHead, true), want: looked + "Only a person can do the next step: Add the missing secret."},
+		"an older hand-off":    {ruling: &clankerLaneRuling{Outcome: adjudicationOutcomeHandOff}, row: recRow(recHead, true), want: looked + "Only a person can do the next step. Its comment names it."},
+		"a repair":             {ruling: &clankerLaneRuling{Outcome: adjudicationOutcomeRepair}, row: recRow(recHead, true)},
+		"newer commits":        {ruling: handOff, row: recRow("bbb", true)},
+		"a row asking nothing": {ruling: handOff, row: recRow(recHead, false)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := recServer(t)
+			if c.posted != nil {
+				recStored(t, s, c.posted)
+			}
+			if c.ruling != nil {
+				rec := *c.ruling
+				rec.HeadSHA, rec.Holder = recHead, "sam"
+				if !s.clankerLaneClaims().recordRuling(s.canonicalLaneRepo(adjTestRepo), 70, rec) {
+					t.Fatal("the verdict was not stored")
+				}
+			}
+			items := []StageTrackerItem{c.row}
+			s.stageTrackerApplyRecommendations(items)
+			if got := items[0].AdjudicatorSays; got != c.want {
+				t.Errorf("%q, want %q", got, c.want)
+			}
+		})
+	}
+}

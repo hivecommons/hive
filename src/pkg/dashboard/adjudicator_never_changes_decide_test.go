@@ -15,10 +15,10 @@ import (
 // The owner's rule (hivecommons/hive#28793): "Let hive decide" is the hive's
 // own rules deciding. The adjudicator only informs. What the click does, and
 // what a person's Approve does, is the same with no recommendation, with one
-// that agrees and with one that disagrees. If this test fails, the adjudicator
+// that agrees, with one that disagrees and with the lane's hand-off. If this test fails, the adjudicator
 // has started to change what a click does: that needs the owner's word first.
 func TestLetHiveDecideIgnoresTheAdjudicator(t *testing.T) {
-	const repo = "testorg/testrepo"
+	const repo, preview = "testorg/testrepo", "let hive decide, the preview"
 	pinDelegatedClock(t, "2026-12-30T12:00:00Z")
 	// What differs between two runs of the same click: job ids and times.
 	volatile := regexp.MustCompile(`@[0-9a-z]{8,}|\d{4}-\d\d-\d\dT[0-9:.]+(Z|[+-]\d\d:\d\d)`)
@@ -37,6 +37,10 @@ func TestLetHiveDecideIgnoresTheAdjudicator(t *testing.T) {
 				w := postDelegated(t, s, item.number, "writer", `{"type":"`+item.kind+`"}`, nil)
 				return w.Code, w.Body.String()
 			},
+			preview: func(t *testing.T, s *Server) (int, string) {
+				w := postDelegatedPlan(t, s, item.number, "writer", `{"type":"`+item.kind+`"}`, nil)
+				return w.Code, w.Body.String()
+			},
 			"approve": func(t *testing.T, s *Server) (int, string) {
 				w := postRepoItemDecision(t, s, item.number, "writer", `{"type":"`+item.kind+`","decision":"approve"}`)
 				return w.Code, w.Body.String()
@@ -44,7 +48,7 @@ func TestLetHiveDecideIgnoresTheAdjudicator(t *testing.T) {
 		}
 		for name, press := range click {
 			t.Run(item.name+"/"+name, func(t *testing.T) {
-				outcome := func(rec *adjudication.Record) string {
+				outcome := func(rec *adjudication.Record, handOff bool) string {
 					mock := &repoItemDecisionMock{issueLabels: []string{"stage/045-needs-decision", "needs-human"}}
 					s := newDelegatedServer(t, mock)
 					s.operatorActionStore = newOperatorActionStore("")
@@ -58,6 +62,16 @@ func TestLetHiveDecideIgnoresTheAdjudicator(t *testing.T) {
 							if it := &s.stageTrackerCache.items[i]; it.Number == item.number {
 								it.Recommendation = rec
 							}
+						}
+						s.stageTrackerCacheMu.Unlock()
+					}
+					if handOff {
+						if !s.clankerLaneClaims().recordRuling(repo, item.number, clankerLaneRuling{HeadSHA: "aaa", Outcome: adjudicationOutcomeHandOff, Holder: "sam", NextStep: "Add the secret."}) {
+							t.Fatal("the hand-off was not stored")
+						}
+						s.stageTrackerCacheMu.Lock()
+						for i := range s.stageTrackerCache.items {
+							s.stageTrackerCache.items[i].AdjudicatorSays = "Only a person can do the next step: Add the secret."
 						}
 						s.stageTrackerCacheMu.Unlock()
 					}
@@ -76,16 +90,19 @@ func TestLetHiveDecideIgnoresTheAdjudicator(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if len(mock.comments) == 0 {
+					if name != preview && len(mock.comments) == 0 {
 						t.Fatalf("the click wrote nothing, so it pins nothing: %s", wrote)
 					}
 					return volatile.ReplaceAllString(string(wrote), "~")
 				}
-				want := outcome(nil)
+				want := outcome(nil, false)
 				for _, what := range adjudication.Recommendations {
-					if got := outcome(recommend(what, item.itemType, item.id)); got != want {
+					if got := outcome(recommend(what, item.itemType, item.id), false); got != want {
 						t.Errorf("with the adjudicator recommending %q the click does something else\n got %s\nwant %s", what, got, want)
 					}
+				}
+				if got := outcome(nil, true); got != want {
+					t.Errorf("with a hand-off on record the click does something else\n got %s\nwant %s", got, want)
 				}
 			})
 		}
