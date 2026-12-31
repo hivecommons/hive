@@ -623,47 +623,8 @@ func overviewKPIIncomplete(cfg *config.Config, actionable *github.ActionableResu
 	return false
 }
 
-// buildOverviewCoverage builds the Overview tile's coverage payload from the
-// quality agent's metrics. A measured reading carries the percentage; a
-// degraded one (the badge's "unknown"/"stale" message, or an unreadable
-// badge, #28644) keeps the tile with that status instead of letting it
-// silently vanish, so a reader can tell a lost measurement from a feature
-// that was never configured. nil — no tile at all — only when no badge is
-// configured.
-func buildOverviewCoverage(agentMetrics map[string]any, cfg *config.Config) *FrontendOverviewCoverage {
-	quality, _ := agentMetrics[qualityAgentName].(map[string]any)
-	if quality == nil {
-		return nil
-	}
-	target, ok := overviewMetricInt(quality["coverageTarget"])
-	if !ok || target <= 0 {
-		target = coverageTarget
-	}
-	source, _ := quality["coverageSource"].(string)
-	if strings.TrimSpace(source) == "" {
-		source = qualityCoverageSource
-	}
-	coverage, hasCoverage := overviewMetricInt(quality["coverage"])
-	if !hasCoverage {
-		status, _ := quality[coverageStatusKey].(string)
-		status = strings.TrimSpace(status)
-		if status == "" {
-			return nil
-		}
-		return &FrontendOverviewCoverage{
-			Target: target,
-			Source: source,
-			Repo:   overviewCoverageRepo(cfg),
-			Status: status,
-		}
-	}
-	return &FrontendOverviewCoverage{
-		Coverage: coverage,
-		Target:   target,
-		Source:   source,
-		Repo:     overviewCoverageRepo(cfg),
-	}
-}
+// buildOverviewCoverage moved to coverage_payload.go, beside the per-repo
+// coverage payload builders it shares the quality agent's metrics with.
 
 func overviewMetricInt(v any) (int, bool) {
 	switch n := v.(type) {

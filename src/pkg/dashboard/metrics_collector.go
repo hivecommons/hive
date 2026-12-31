@@ -964,27 +964,6 @@ const (
 // overviewCoverage payload the dashboard JS reads in overview.js.
 const coverageStatusKey = "coverageStatus"
 
-// qualityCoverageMetrics is the quality agent's view of the same coverage
-// reading (#11150): the figure the ACMM Level 3 coverage loop drives toward
-// the target. Unlike the ci-maintainer map, an unknown reading omits
-// "coverage" entirely so the card renders "—" instead of a fabricated 0%.
-// A degraded reading keeps its status (#28644) so the Overview tile can show
-// the badge's "unknown"/"stale" message instead of quietly disappearing.
-func qualityCoverageMetrics(pct int, ok bool, status string, target int) map[string]any {
-	result := map[string]any{
-		metricscache.CoverageTargetKey: target,
-		"coverageSource":               qualityCoverageSource,
-	}
-	if ok {
-		result[metricscache.CoverageKey] = pct
-		return result
-	}
-	if status != "" {
-		result[coverageStatusKey] = status
-	}
-	return result
-}
-
 func (mc *MetricsCollector) collectArchitect() map[string]any {
 	return map[string]any{
 		"prs":    0,

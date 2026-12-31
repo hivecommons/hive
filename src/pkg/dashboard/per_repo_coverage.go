@@ -9,14 +9,13 @@ import (
 	"net/url"
 	"os"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	gogithub "github.com/google/go-github/v72/github"
 
-	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/crux/metricscache"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 )
 
@@ -156,6 +155,29 @@ func (mc *MetricsCollector) watchedRepos() []string {
 		seen[repo] = true
 	}
 	return out
+}
+
+// qualityCoverageMetrics is the quality agent's view of the same coverage
+// reading (#11150): the figure the ACMM Level 3 coverage loop drives toward
+// the target. Unlike the ci-maintainer map, an unknown reading omits
+// "coverage" entirely so the card renders "—" instead of a fabricated 0%.
+// A degraded reading keeps its status (#28644) so the Overview tile can show
+// the badge's "unknown"/"stale" message instead of quietly disappearing.
+// It lives here because the per-repo rows ride the same map, under
+// perRepoCoverageKey, beside the primary repo's own figure.
+func qualityCoverageMetrics(pct int, ok bool, status string, target int) map[string]any {
+	result := map[string]any{
+		metricscache.CoverageTargetKey: target,
+		"coverageSource":               qualityCoverageSource,
+	}
+	if ok {
+		result[metricscache.CoverageKey] = pct
+		return result
+	}
+	if status != "" {
+		result[coverageStatusKey] = status
+	}
+	return result
 }
 
 // collectPerRepoCoverage assembles the per-repo coverage map for the quality
@@ -638,101 +660,4 @@ func perRepoPct(raw string) *float64 {
 		return nil
 	}
 	return &v
-}
-
-// ---- payload assembly --------------------------------------------------------
-
-// buildPerRepoCoverage projects the quality agent's per-repo coverage
-// metrics onto the /api/status payload map. Every watched repo keeps a row:
-// an unmeasured one carries no coverage figure and its reason, which the UI
-// renders as "no coverage reporting" rather than a fake number.
-func buildPerRepoCoverage(agentMetrics map[string]any, cfg *config.Config) map[string]FrontendPerRepoCoverage {
-	quality, _ := agentMetrics[qualityAgentName].(map[string]any)
-	if quality == nil {
-		return nil
-	}
-	raw, _ := quality[perRepoCoverageKey].(map[string]any)
-	if len(raw) == 0 {
-		return nil
-	}
-	target := perRepoCoverageTarget()
-	out := make(map[string]FrontendPerRepoCoverage, len(raw))
-	for repo, entry := range raw {
-		fields, _ := entry.(map[string]any)
-		if fields == nil {
-			continue
-		}
-		row := FrontendPerRepoCoverage{
-			Target: target,
-			Status: perRepoString(fields["status"]),
-			Reason: perRepoString(fields["reason"]),
-			Source: perRepoString(fields["source"]),
-		}
-		if pct := perRepoFloat(fields["coverage"]); pct != nil {
-			row.Coverage = pct
-		}
-		if measured := perRepoString(fields["lastMeasured"]); measured != "" {
-			row.LastMeasured = measured
-			// Re-stamp at assembly: staleness was judged when the entry was
-			// measured, so a last-good figure the fail-soft path keeps serving
-			// must still flip to "stale" once it ages past the window — the
-			// value and date stay, the status is what the tile renders.
-			if t := perRepoParseTime(measured); !t.IsZero() && time.Since(t) > perRepoCoverageStaleWindow {
-				row.Status = "stale"
-			}
-		}
-		out[repo] = row
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
-// perRepoReposOrder lists the payload's perRepoCoverage rows in display
-// order: measured repos weakest-first (the repo furthest below the floor
-// leads), then unmeasured repos alphabetically — the gaps the section exists
-// to expose.
-func perRepoReposOrder(rows map[string]FrontendPerRepoCoverage) []string {
-	measured := make([]string, 0, len(rows))
-	unmeasured := make([]string, 0, len(rows))
-	for repo, row := range rows {
-		if row.Coverage != nil {
-			measured = append(measured, repo)
-		} else {
-			unmeasured = append(unmeasured, repo)
-		}
-	}
-	sort.Slice(measured, func(i, j int) bool {
-		a, b := rows[measured[i]], rows[measured[j]]
-		if a.Coverage != nil && b.Coverage != nil && *a.Coverage != *b.Coverage {
-			return *a.Coverage < *b.Coverage
-		}
-		return measured[i] < measured[j]
-	})
-	sort.Strings(unmeasured)
-	return append(measured, unmeasured...)
-}
-
-// perRepoString reads a metrics field that may have round-tripped JSON.
-func perRepoString(v any) string {
-	s, _ := v.(string)
-	return strings.TrimSpace(s)
-}
-
-// perRepoFloat reads a numeric metrics field that may have round-tripped
-// JSON (float64 after a disk reload, json.Number under some decoders).
-func perRepoFloat(v any) *float64 {
-	switch n := v.(type) {
-	case float64:
-		return &n
-	case json.Number:
-		if f, err := n.Float64(); err == nil {
-			return &f
-		}
-	case int:
-		f := float64(n)
-		return &f
-	}
-	return nil
 }

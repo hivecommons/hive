@@ -1208,29 +1208,8 @@ type FrontendInception struct {
 	Answers   map[string]string        `json:"answers,omitempty"`
 }
 
-type FrontendOverviewCoverage struct {
-	Coverage int    `json:"coverage"`
-	Target   int    `json:"target"`
-	Source   string `json:"source"`
-	Repo     string `json:"repo,omitempty"`
-	// Status names the badge's degraded state ("unknown", "stale" or
-	// "unreadable") when the badge could be read but carried no coverage
-	// percentage (#28644). Empty means Coverage holds a real reading.
-	Status string `json:"status,omitempty"`
-}
-
-// FrontendPerRepoCoverage is one watched repo's row of the per-repo quality
-// coverage map: the measured percentage (nil when the repo has no readable
-// measurement), the floor it is judged against, when it was measured, where
-// the figure came from, and why nothing could be read when nothing could.
-type FrontendPerRepoCoverage struct {
-	Coverage     *float64 `json:"coverage,omitempty"`
-	Target       int      `json:"target"`
-	LastMeasured string   `json:"lastMeasured,omitempty"`
-	Source       string   `json:"source,omitempty"`
-	Status       string   `json:"status,omitempty"`
-	Reason       string   `json:"reason,omitempty"`
-}
+// FrontendOverviewCoverage and FrontendPerRepoCoverage — the coverage
+// payload types — live in coverage_payload.go beside their builders.
 
 type FrontendOverviewTotals struct {
 	Issues FrontendOverviewTotal `json:"issues"`
