@@ -878,7 +878,7 @@ func ClassifyStage(o stageObservation) stageVerdict {
 		if HasLabelFold(o.Labels, "needs-rebase") {
 			return stageVerdict{Stage: fixing, Rank: stageRankOwned}
 		}
-		if v, ok := HumanChangeRequestStage(o); ok {
+		if v, ok := changesBeforePark(o); ok {
 			// The "needs a human" the lane parked on — a sentinel alert, a
 			// workflow-path fence, a hold — is answered for this head: a
 			// trusted maintainer reviewed it and asked for changes, so the

@@ -9045,10 +9045,75 @@
           "Governor"
         ],
         "summary": "Apply the flow-balance suggestion",
-        "description": "Applies the proposed cadence changes from the deterministic balancer's suggestion.",
+        "description": "Owner only. Applies the cadence changes of the suggestion or Flow panel advice the id names (hivecommons/hive#28692). A stale id is refused with 409. Every applied plan is recorded in the change log, so it can be undone.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "The id of the suggestion or advice to apply."
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "description": "Applied cadence changes"
+            "description": "Applied cadence changes, with the change-log entry"
+          },
+          "400": {
+            "description": "The body has no id"
+          },
+          "403": {
+            "description": "Not the owner"
+          },
+          "409": {
+            "description": "The id is stale or has no cadence changes; the current suggestion is returned"
+          }
+        }
+      }
+    },
+    "/api/flow-balance/undo": {
+      "post": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Undo one applied flow-balance change",
+        "description": "Owner only. Puts back the from-values of one change-log entry (hivecommons/hive#28692). Refused with 409 when somebody changed a value since or the entry was already undone, so an undo never quietly discards a later hand edit. An undo starts the cool-down like any cadence change.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "The id of the change-log entry to undo."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The from-values are back"
+          },
+          "400": {
+            "description": "The body has no id"
+          },
+          "403": {
+            "description": "Not the owner"
+          },
+          "404": {
+            "description": "No such change"
+          },
+          "409": {
+            "description": "A value changed since the apply, or the entry was already undone"
           }
         }
       }

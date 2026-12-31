@@ -1,0 +1,3 @@
+methods +2
+root-files +1
+The undo route and the advice half of the apply route read the change log beside the governor config the apply route already holds, and reuse its cadence-restore helpers; their routes moved with them into registerFlowBalanceRoutes, the registerGovernorBoostRoutes pattern, which also keeps api.go under the Go file-size ratchet. The change log itself and the advice id are in pkg/autobalance (flow_changes.go), and the entries ride the stage tracker's flow control, so no new route serves them.

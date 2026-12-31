@@ -156,7 +156,11 @@ right, comment why at the suppression site.
 `gosec` blocks a PR on any new HIGH finding that is not in
 [`.github/gosec-high-baseline.json`](.github/gosec-high-baseline.json). Fix it,
 or add `#nosec <rule> -- <reason>` naming why the input is bounded. Never add
-to the baseline: it is code-owner-reviewed and only shrinks. gosec's G703/G704
+to the baseline: it is code-owner-reviewed and only shrinks. Your PR is judged
+by the base branch's copy of the baseline and of the gate script, so editing
+either one in the PR does not change its own result. The
+`gosec HIGH gate self-test` check runs the PR's copy of the gate's tests and has
+to pass too. gosec's G703/G704
 taint results vary between runs, so if one fires on code you did not touch,
 re-run the job once before suppressing. Semgrep rules (`.semgrep/`), the CodeQL
 query (`.github/codeql/`) and zizmor run from
