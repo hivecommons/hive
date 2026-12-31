@@ -1395,6 +1395,19 @@ Working is the Throughput menu chip's middle number.
 - *Producing 12 per hour*
 - *Working 62 in work*
 
+Under the four numbers a thin track has three steps (`trackView`, `dotsFor`); it carries dots and no words.
+Details has a *Stages of Working* summary (`stagesView`) with five stops:
+
+- *Ready for a worker: 4*
+- *Being worked on: 9*
+- *CI: 2*
+- *Review: 21*
+- *Merging: 3*
+
+The stop holding the most items (at least 3) is marked with ◎, and one sentence names it:
+
+- *Review is the slow step: 21 items sit there.*
+
 The card shows the switch *Off / Advise* and one sentence.
 
 - *Merging is the limit: 14 changes are approved but not merging.*

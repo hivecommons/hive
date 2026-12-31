@@ -126,7 +126,6 @@
     };
   }
 
-
   // Pure: how many dots ride a step. One for each 5 items an hour, from 1 to
   // 8, none at 0 or when the rate is not known. A drawing size only.
   function dotsFor(rate) { return known(rate) && rate > 0 ? Math.min(8, Math.max(1, Math.ceil(rate / 5))) : 0; }
