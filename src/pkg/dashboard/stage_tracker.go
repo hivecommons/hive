@@ -516,9 +516,11 @@ type StageTrackerItem struct {
 	FromFork            bool `json:"from_fork,omitempty"`
 	MaintainerCanModify bool `json:"maintainer_can_modify,omitempty"`
 	Adoptable           bool `json:"adoptable,omitempty"`
-	// WorkflowPath marks a head whose recorded diff fence edits
-	// .github/workflows/: the hive's App cannot publish that upstream, so
-	// the head cannot be superseded and its human route stands.
+	// WorkflowPath marks a head whose recorded diff fence edits a fenced
+	// file — a CI workflow / action definition, a workflow boundary guard
+	// rule file or a pinned workflow golden file: the hive never publishes
+	// those upstream, so the head cannot be superseded and its human route
+	// stands.
 	WorkflowPath bool `json:"workflow_path,omitempty"`
 	// AdoptionQueued / Adopted read the stage record's adoption write: an
 	// adopt already queued for the sweep, or a head already adopted. Either

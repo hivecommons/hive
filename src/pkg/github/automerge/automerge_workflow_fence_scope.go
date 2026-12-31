@@ -64,11 +64,19 @@ func (p ContributorLanePolicy) workflowFenceScopedToHumanMergePaths(repo string)
 }
 
 // contributorLaneWorkflowFiles returns the changed files that trip the
-// workflow fence (contributorLaneWorkflowPaths).
+// workflow fence (contributorLaneWorkflowPaths). A fenced file renamed
+// away is listed under its new path only, so the old path counts too
+// (AdoptionWorkflowFenced, GHSA-g7f3-mc7r-ffvm): without it, the scoped
+// fence and the held-run guard would both let a rename slip a fenced file
+// out from under them.
 func contributorLaneWorkflowFiles(files []intent.ChangedFile) []intent.ChangedFile {
 	var out []intent.ChangedFile
 	for _, f := range files {
 		if intent.PathMatchesAny(f.Filename, contributorLaneWorkflowPaths) {
+			out = append(out, f)
+			continue
+		}
+		if prev := strings.TrimSpace(f.PreviousFilename); prev != "" && intent.PathMatchesAny(prev, contributorLaneWorkflowPaths) {
 			out = append(out, f)
 		}
 	}

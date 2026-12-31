@@ -139,9 +139,9 @@ func (in Input) Facts() []Fact {
 		}
 		if in.WorkflowPath {
 			if in.WorkflowsPushable {
-				add("Fenced files", "edits "+prstage.FencedFileList+"; the hive can push workflow files here", FactInfo)
+				add("Fenced files", "edits "+prstage.FencedFileList+"; the hive never publishes those itself, though it can land workflow files here", FactInfo)
 			} else {
-				add("Fenced files", "edits "+prstage.FencedFileList+"; the hive cannot push workflow files here", FactBlocks)
+				add("Fenced files", "edits "+prstage.FencedFileList+"; the hive never publishes those itself, whatever the App's permissions", FactBlocks)
 			}
 		}
 		if c := in.SupersededBy; c != nil && c.PR > 0 {

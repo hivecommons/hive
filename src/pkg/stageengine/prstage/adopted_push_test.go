@@ -46,7 +46,7 @@ func TestAdoptedPushFactsRefusal(t *testing.T) {
 		{"rehome refused", AdoptedPushFacts{Fork: true, MaintainerCanModify: true, RehomeRefused: true}, "fork-rehome-refused"},
 		{"rehome-refused escalation", AdoptedPushFacts{Escalation: stalled + AdoptStallForkRehomeRefused}, "fork-rehome-refused"},
 		{"fork without maintainer edits", AdoptedPushFacts{Fork: true}, "does not allow edits by maintainers"},
-		{"fork changing workflows", AdoptedPushFacts{Fork: true, MaintainerCanModify: true, WorkflowPath: true}, "cannot push to a fork"},
+		{"fork changing workflows", AdoptedPushFacts{Fork: true, MaintainerCanModify: true, WorkflowPath: true}, "changes " + FencedFileList + ", which the hive cannot push to a fork"},
 		{"same-repo branch changing workflows", AdoptedPushFacts{WorkflowPath: true}, ""},
 		{"workflow-path escalation", AdoptedPushFacts{Escalation: stalled + ContributorLaneReasonWorkflowPath}, "adoption stalled because the PR changes CI workflow / action files"},
 		{"capability blocker", AdoptedPushFacts{Capability: "App lacks workflows permission"}, "reported it cannot push: App lacks workflows permission"},

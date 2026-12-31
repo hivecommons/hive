@@ -50,7 +50,7 @@ func TestFactsBlockedPRNamesEveryBlocker(t *testing.T) {
 		"Sign-off":     "DCO sign-off missing",
 		"Review":       "the changes maint requested on GitHub still stand",
 		"Sentinel":     "changes 1 sensitive path(s)",
-		"Fenced files": "edits CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files; the hive cannot push workflow files here",
+		"Fenced files": "edits CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files; the hive never publishes those itself, whatever the App's permissions",
 	}
 	for label, value := range blocks {
 		if f := m[label]; f.Value != value || f.State != FactBlocks {
