@@ -1288,10 +1288,12 @@ review_turn_dir() { printf '%s/review-turn/%s' "$STATE" "${1:-worker}"; }
 
 # turn_scratch_dir <worker-id> prints the directory one turn's clones and
 # temporary files go to. It is the turn's TMPDIR, the prompt names it, and it
-# goes when the turn ends (hivecommons/hive#29083): review turns used to clone into /tmp and leave every
-# clone there until the node ran out of disk.
+# goes when the turn ends (hivecommons/hive#29083): review turns used to
+# clone into /tmp and leave every clone there until the node ran out of disk.
 turn_scratch_dir() { printf '%s-scratch' "$(review_turn_dir "$1")"; }
 
+# turn_scratch_note <scratch dir> prints the prompt note that tells the agent
+# where its clones and temporary files go: the scratch directory, its TMPDIR.
 turn_scratch_note() {
   cat <<NOTE
 Where to put files:
@@ -1312,16 +1314,19 @@ remove_tree() {
 }
 
 # sweep_checkouts removes leftover git checkouts from SWEEP_DIR: its entries
-# that are a checkout or hold one directly. Never one this worker runs from or
-# keeps its state in.
+# that are a checkout or hold one directly, hidden ones included. Never one
+# this worker runs from or keeps its state in.
 sweep_checkouts() {
   [[ -n "$SWEEP_DIR" && -d "$SWEEP_DIR" ]] || return 0
   local entry real keep dir found
-  for entry in "$SWEEP_DIR"/*/; do
+  # The dot patterns also match . and ..; the case guards keep those out.
+  for entry in "$SWEEP_DIR"/*/ "$SWEEP_DIR"/.*/; do
     entry="${entry%/}"
+    case "${entry##*/}" in .|..) continue ;; esac
     [[ -d "$entry" && ! -L "$entry" && -O "$entry" ]] || continue
     found=0
-    for dir in "$entry" "$entry"/*; do
+    for dir in "$entry" "$entry"/* "$entry"/.*; do
+      case "${dir##*/}" in .|..) continue ;; esac
       [[ ! -e "$dir/.git" ]] || { found=1; break; }
     done
     (( found )) || continue
@@ -1465,7 +1470,10 @@ run_review() {
   if (( read_only )); then
     if [[ -z "${HIVE_REVIEW_TURN_TOKEN_FILE:-}" ]]; then
       turn_broker_dir="$turn_dir-broker"
-      review_turn_broker_start "$turn_broker_dir" "$repo" "$(turn_token_file "$id")" || return 78
+      # The scratch directory is already this turn's: leave nothing of it
+      # behind on the way out either.
+      review_turn_broker_start "$turn_broker_dir" "$repo" "$(turn_token_file "$id")" ||
+        { remove_tree "$scratch"; return 78; }
     fi
   else
     turn_env+=(-u HIVE_REVIEWER_TOKEN_FILE)

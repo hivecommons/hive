@@ -1564,6 +1564,7 @@ Configuration is sourced from `$HIVE_REVIEWER_FARM_CONFIG` (default
 | `HIVE_REVIEWER_FARM_PREFER_SOURCES` | empty | optional comma-separated lane `source` values in priority order; their rows are tried first and nothing is dropped |
 | `HIVE_REVIEWER_FARM_QUEUE_LIMIT` | `200` | lane rows read per cycle; a value above the hive's 200-row page cap, below 1, or not a number is clamped to 200 |
 | `HIVE_REVIEWER_FARM_STATE` | `~/.local/state/hive/reviewer-farm` | state directory |
+| `HIVE_REVIEWER_FARM_SWEEP_DIR` | empty | directory, for example `/tmp`, cleared of leftover git checkouts after each turn; for a container with ONE worker and nothing else that keeps a checkout there ([above](#run-a-reviewer-farm)) |
 | `HIVE_REVIEWER_FARM_POLL_SEC` | `60` | idle poll interval: the wait after a pass that took nothing, or whose turn failed or was not delivered. A worker that just delivered a review reads the lane again at once and takes the next unclaimed head |
 | `HIVE_REVIEWER_FARM_CLAIM_TTL` | `1800` | local claim expiry in seconds |
 | `HIVE_REVIEWER_FARM_INSTANCE_HOST` | `$HOSTNAME` / `hostname` | machine name folded into the hub claim's instance id; worker ids repeat across machines, so this is what makes one worker's hub claim unique across the fleet |

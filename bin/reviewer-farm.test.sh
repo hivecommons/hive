@@ -4967,13 +4967,25 @@ if [[ -d "$sc/tmp/rev1/.git" && -d "$sc/tmp/rev2/repo/.git" ]]; then
 else
   bad "scratch: checkouts outside the scratch directory went without the setting"
 fi
+# A worker killed mid-turn leaves its scratch directory behind; the next turn
+# must not start over the killed turn's files (the stub records that it saw
+# one as a third line, saw_last_turn).
+mkdir -p "$sc_dir"
+: >"$sc_dir/from-last-turn"
+scratch_case start ""
+if [[ "$(cat "$sc/start.env")" == "tmpdir=$sc_dir"$'\n'"told" ]]; then
+  ok "scratch: what a killed turn left is gone before the next turn starts"
+else
+  bad "scratch: the next turn ran over the last turn's files: $(tr '\n' ' ' <"$sc/start.env")"
+fi
 STUB_RC=1 scratch_case failed ""
 if [[ ! -e "$sc_dir" ]]; then ok "scratch: a review that failed leaves nothing either"; else bad "scratch: a failed review left $(ls -A "$sc_dir" | tr '\n' ' ')"; fi
-mkdir -p "$sc/tmp/keep/.git" "$sc/tmp/keep/inner"
+mkdir -p "$sc/tmp/keep/.git" "$sc/tmp/keep/inner" "$sc/tmp/.hid/repo/.git" "$sc/tmp/plain/.hid/.git"
 ln -s "$sc/tmp/keep" "$sc/tmp/link"
 HIVE_REVIEWER_FARM_WORKDIR="$sc/tmp/keep/inner" scratch_case sweep "$sc/tmp"
-if [[ ! -e "$sc/tmp/rev1" && ! -e "$sc/tmp/rev2" && -d "$sc/tmp/notes" && -d "$sc/tmp/keep/.git" && -L "$sc/tmp/link" ]]; then
-  ok "sweep: leftover checkouts go; other files, links and the checkout the worker runs from stay"
+if [[ ! -e "$sc/tmp/rev1" && ! -e "$sc/tmp/rev2" && ! -e "$sc/tmp/.hid" && ! -e "$sc/tmp/plain" &&
+  -d "$sc/tmp/notes" && -d "$sc/tmp/keep/.git" && -L "$sc/tmp/link" ]]; then
+  ok "sweep: leftover checkouts go, hidden ones too; other files, links and the checkout the worker runs from stay"
 else
   bad "sweep: left $(ls -A "$sc/tmp" | tr '\n' ' ') $(tail -3 "$sc/sweep.log" | tr '\n' ' ')"
 fi
