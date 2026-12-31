@@ -2,7 +2,9 @@ package hivenews
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -183,5 +185,50 @@ func TestPublishedEditionNotWrittenAgain(t *testing.T) {
 	}
 	if err := p.Store.Publish(e1); !errors.Is(err, ErrPublished) {
 		t.Fatalf("republish = %v", err)
+	}
+}
+
+// coversReply names exactly the items the prompt carries, so it passes the
+// accept checks for whatever story was asked.
+func coversReply(prompt string) string {
+	covers := []string{}
+	for _, m := range regexp.MustCompile(`"ref":"([^"]+)"`).FindAllStringSubmatch(prompt, -1) {
+		covers = append(covers, m[1])
+	}
+	data, _ := json.Marshal(covers)
+	return `{"headline":"Work finished","summary":"Work in the project was finished. The listed items are closed.","why":"Closed work keeps the project moving.","covers":` + string(data) + `}`
+}
+
+// A story of private repositories keeps its plain words unless the owner
+// turned the model on for those (dashboard.news.model_writes_private).
+func TestPrivateStoriesKeepPlainWords(t *testing.T) {
+	m := &fakeModel{reply: func(p string) (string, error) { return coversReply(p), nil }}
+	e := newWriter(m, 1000000).Write(context.Background(), Build(sample()))
+	worded := 0
+	for _, s := range e.Stories {
+		if s.Private {
+			if s.WrittenBy != "" {
+				t.Fatalf("private story %q was worded by the model", s.ID)
+			}
+			continue
+		}
+		if s.WrittenBy != "" {
+			worded++
+		}
+	}
+	if worded == 0 {
+		t.Fatal("no public story was worded, so the sample proves nothing")
+	}
+	opted := newWriter(m, 1000000)
+	opted.WritesPrivate = true
+	e = opted.Write(context.Background(), Build(sample()))
+	privateWorded := 0
+	for _, s := range e.Stories {
+		if s.Private && s.WrittenBy != "" {
+			privateWorded++
+		}
+	}
+	if privateWorded == 0 {
+		t.Fatal("model_writes_private left every private story in plain words")
 	}
 }

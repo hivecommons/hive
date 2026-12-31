@@ -477,6 +477,8 @@ func (s *Server) SetHiveNewsModel(fn HiveNewsModel) {
 // installed, charged to a daily budget of its own
 // (dashboard.news.model_daily_tokens). The model is resolved at each
 // edition; with none the writer has no model and the plain stories stand.
+// Stories of private repositories also keep their plain words unless the
+// owner turned dashboard.news.model_writes_private on.
 func hiveNewsWriter(s *Server) func() *hivenews.Writer {
 	budget := &hivenews.Budget{}
 	return func() *hivenews.Writer {
@@ -496,7 +498,7 @@ func hiveNewsWriter(s *Server) func() *hivenews.Writer {
 		if model == nil {
 			return nil
 		}
-		return &hivenews.Writer{Model: model, Budget: budget}
+		return &hivenews.Writer{Model: model, Budget: budget, WritesPrivate: cfg.NewsModelWritesPrivate()}
 	}
 }
 

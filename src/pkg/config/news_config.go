@@ -35,6 +35,10 @@ type DashboardNewsConfig struct {
 	// the stories. 0 means the default (20000); negative turns the model
 	// off, and every story keeps its plain words.
 	ModelDailyTokens int `yaml:"model_daily_tokens,omitempty" json:"model_daily_tokens,omitempty"`
+	// ModelWritesPrivate lets the model word stories whose repositories are
+	// all private. Default false: no title from a private repository is
+	// sent to any model, so those stories keep their plain words.
+	ModelWritesPrivate bool `yaml:"model_writes_private,omitempty" json:"model_writes_private,omitempty"`
 	// ShowHighlights, ShowThemes and ShowProjects choose the parts of the
 	// page: the highlights, a section per kind of work and the list by
 	// project. Each defaults to true. They change what is shown, never what
@@ -101,4 +105,11 @@ func (c *Config) NewsModelDailyTokens() int {
 		return defaultNewsModelDailyTokens
 	}
 	return max(c.Dashboard.News.ModelDailyTokens, 0)
+}
+
+// NewsModelWritesPrivate is the effective
+// dashboard.news.model_writes_private: false (also for a nil config) keeps
+// every story of private repositories in plain words.
+func (c *Config) NewsModelWritesPrivate() bool {
+	return c != nil && c.Dashboard.News.ModelWritesPrivate
 }

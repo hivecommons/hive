@@ -105,6 +105,10 @@ func estimate(texts ...string) int {
 type Writer struct {
 	Model  Completer
 	Budget *Budget
+	// WritesPrivate lets the model word a story whose repositories are all
+	// private. Default false: such a story keeps its plain words, so no
+	// title from a private repository is sent to any model.
+	WritesPrivate bool
 }
 
 // systemPrompt is what the model is told. It carries the wording rule that
@@ -123,7 +127,8 @@ Answer with one JSON object and nothing else:
 // Write returns the edition with each story the model wrote well replaced by
 // its words. A story keeps its plain words when there is no model, the
 // budget is spent, the call fails, the story would mix private and public
-// repositories, or the result fails a check. After a failed call no more are
+// repositories, the story is of private repositories and WritesPrivate is
+// off, or the result fails a check. After a failed call no more are
 // made, so a model that is down does not delay the edition.
 func (w *Writer) Write(ctx context.Context, e Edition) Edition {
 	if w == nil || w.Model == nil {
@@ -137,6 +142,9 @@ func (w *Writer) Write(ctx context.Context, e Edition) Edition {
 	for i, s := range e.Stories {
 		if w.Budget.Left() <= 0 || ctx.Err() != nil {
 			break
+		}
+		if s.Private && !w.WritesPrivate {
+			continue
 		}
 		if !uniformPrivacy(s, private) {
 			continue
