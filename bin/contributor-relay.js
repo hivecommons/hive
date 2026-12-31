@@ -3210,11 +3210,7 @@ function readRelayControlDirective() {
 // headless child's) process and every descendant, leaves first, leaving out
 // the pane's login shell so the pane itself stays usable. Empty when the
 // agent cannot be found.
-// childPids and processComm read the live /proc. They are `let` bindings so the
-// test seam below can replace them: a test's fake pid can name a real process
-// on the host running the suite (a busy self-hosted runner reuses low pids),
-// and the pause tests assert the exact signalled pids (#24846 H13).
-let childPids = function childPids(pid) {
+function childPids(pid) {
   const out = [];
   try {
     for (const tid of fs.readdirSync(`/proc/${pid}/task`)) {
@@ -3229,13 +3225,13 @@ let childPids = function childPids(pid) {
     for (const p of text.split(/\s+/)) if (/^\d+$/.test(p)) out.push(Number(p));
   } catch (_) {}
   return out;
-};
+}
 
-let processComm = function processComm(pid) {
+function processComm(pid) {
   try { return fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim(); } catch (_) {}
   try { return execFileSync('ps', ['-o', 'comm=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000 }).trim(); } catch (_) {}
   return '';
-};
+}
 
 let agentRootPid = function agentRootPid() {
   if (CONTRIBUTOR_MODE === MODE_HEADLESS) return headlessChild && headlessChild.pid ? headlessChild.pid : 0;
@@ -21030,11 +21026,6 @@ if (CHECK_ADMISSION) {
     relayTaskTable,
     getRelayHandBack: () => relayHandBack,
     setAgentProcessSeams: (root, signal) => { agentRootPid = root; signalAgentProcess = signal; },
-    // Hermetic pause tests (#24846): the process-tree walk reads the host's
-    // live /proc, so a fake pid can name a real process with real children and
-    // the signalled-pid assertions flake on a busy runner. Tests replace the
-    // walk's two /proc reads; production never does.
-    setProcessTreeSeams: (children, comm) => { childPids = children; processComm = comm; },
     setContributorQuotaStayPaused: (v) => { contributorQuotaStayPaused = !!v; },
     getContributorQuotaPaused: () => contributorQuotaPaused,
     paneShowsLoginRequiredError,

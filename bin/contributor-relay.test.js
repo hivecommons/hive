@@ -5582,7 +5582,6 @@ test('hivectl relay pause freezes the agent and reports task_paused; resume thaw
     requested_at: '2026-12-17T10:00:00Z', ...fields }));
   const signals = [];
   relay.setAgentProcessSeams(() => 4242, (pid, sig) => signals.push([pid, sig]));
-  relay.setProcessTreeSeams(() => [], () => 'contributor-relay');
   try {
     const hub = relay.getHubs()[0];
     const sent = [];
@@ -5639,7 +5638,6 @@ test('unsupported hand-back resumes a paused task even when the hub sends an out
   const relay = loadRelay({ env: { HIVE_HUB: 'wss://hub.example/contribute', HIVE_REGISTRATION_TOKEN: 'tok' } });
   const signals = [];
   relay.setAgentProcessSeams(() => 4242, (pid, sig) => signals.push([pid, sig]));
-  relay.setProcessTreeSeams(() => [], () => 'contributor-relay');
   const control = directive => fs.writeFileSync(relay.RELAY_CONTROL_FILE, JSON.stringify({
     schema: relay.RELAY_CONTROL_SCHEMA, directive, pid: process.pid, started_at: relay.relayStartedAt,
     requested_at: '2026-12-17T10:00:00Z',
@@ -5683,10 +5681,6 @@ function pauseTestRelay(opts = {}) {
   const signals = [];
   let root = 4242;
   relay.setAgentProcessSeams(() => root, (pid, sig) => signals.push([pid, sig]));
-  // The fake pids here (4242, 5555) must not touch the host's live /proc: on a
-  // busy self-hosted runner a real process can carry one of them, and the
-  // tree walk would then freeze that process's real children too (#24846 H13).
-  relay.setProcessTreeSeams(() => [], () => 'contributor-relay');
   const hub = relay.getHubs()[0];
   const sent = [];
   hub.ws = { readyState: 1, send: p => sent.push(JSON.parse(p)) };
