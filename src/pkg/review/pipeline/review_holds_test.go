@@ -34,16 +34,45 @@ func TestDerive_CarriedVerdictHold(t *testing.T) {
 		t.Fatalf("reasons = %v, want the carried verdict named", card.Reasons)
 	}
 
-	// changes_requested on the new head neither holds nor releases.
+	// changes_requested on the new head puts the changes first: nobody is
+	// asked while they are owed, and the self-merge hold still stands
+	// (hivecommons/hive#28794).
 	in.Verdicts = append(in.Verdicts, reviewedAgg(review.VerdictChangesRequested, "head", 1))
-	if card := Derive(in); card.Stage != StageHumanHold {
-		t.Fatalf("changes_requested on the new head released the hold: %s", card.Stage)
+	if card := Derive(in); card.Stage == StageHumanHold || card.NextAction.Kind == ActionHuman {
+		t.Fatalf("a head that owes changes still asks a person: %+v", card)
+	}
+	if _, held := review.LatestVerdictHold(in.Verdicts); !held {
+		t.Fatal("changes_requested on the new head released the self-merge hold")
 	}
 
 	// A fresh merge-eligible approve releases it.
 	in.Verdicts = append(in.Verdicts, reviewedAgg(review.VerdictApprove, "head", 2))
 	if card := Derive(in); card.Stage != StageApproved {
 		t.Fatalf("approve on the new head: stage = %s, want approved", card.Stage)
+	}
+}
+
+// A question that waits behind a change request asks nobody on that head, nor
+// on the head pushed to answer it until that head has a verdict of its own.
+// The verdicts are stored as they were recorded before the rule — a raw
+// requires_human with the sibling's change request in its perspectives — so
+// the read is what normalizes them (HeadVerdict, carriedVerdictHold), the
+// same way the dispatcher and the stage tracker normalize theirs.
+func TestDerive_WaitingQuestionAsksNobody(t *testing.T) {
+	waiting := agg(review.VerdictRequiresHuman, "head", t0)
+	waiting.RequiresHuman, waiting.Reasons = true, []string{"security requires human: confirm the credential"}
+	waiting.Perspectives = map[review.Perspective]review.Verdict{"security": review.VerdictRequiresHuman, "correctness": review.VerdictChangesRequested}
+	dispatch := review.DispatchState{Human: []review.HumanReviewHold{{Repo: testRepo, Number: 7, HeadSHA: "head", Reason: waiting.Reasons[0]}}}
+	if got := ReviewHolds(Inputs{PR: basePR(), Verdicts: []review.Aggregate{waiting}, Dispatch: dispatch}); len(got) != 0 {
+		t.Fatalf("holds on the head that owes changes = %+v, want none", got)
+	}
+	waiting.HeadSHA = "old"
+	if got := ReviewHolds(Inputs{PR: basePR(), Verdicts: []review.Aggregate{waiting}}); len(got) != 0 {
+		t.Fatalf("holds on the pushed head before its review = %+v, want none", got)
+	}
+	again := reviewedAgg(review.VerdictRequiresHuman, "head", 1)
+	if got := ReviewHolds(Inputs{PR: basePR(), Verdicts: []review.Aggregate{waiting, again}}); len(got) != 1 || got[0].Kind != ReviewHoldRequiresHuman {
+		t.Fatalf("holds once the new head's review asks = %+v, want the question", got)
 	}
 }
 

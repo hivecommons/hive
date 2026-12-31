@@ -6665,6 +6665,10 @@
                             },
                             "description": "Why the hive hands this item out before others (hub.priority_items): starred (a user whose role counts under star_roles starred it - not necessarily the viewer), end_user (an issue an end-user customer opened) and/or high_priority (a label that counts as high priority). Absent on an ordinary item; it describes the offer order only - a held, withheld or gated row keeps its hold."
                           },
+                          "recommendation": {
+                            "type": "object",
+                            "description": "The adjudicator's standing recommendation on a row that asks a person: the record as stored (repo, id, type, recommendation, reason, note, checked, revision, by, login, instance, at), plus requested and refusals when the hive stored needs-owner in place of an approval it re-checked against facts it reads itself. Absent when the item carries no standing record, or the record is void because the item's revision moved or it stopped asking."
+                          },
                           "linked_pr": {
                             "type": "integer"
                           },
@@ -29500,6 +29504,274 @@
           },
           "503": {
             "description": "Claim store unavailable, or GitHub could not be reached to check the caller's identity (reason_code identity_unavailable; the credential was not rejected, and Retry-After with retry_after_s say when to ask again)."
+          }
+        }
+      }
+    },
+    "/api/contribute/role-work/recommendation": {
+      "post": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "Record the adjudicator's recommendation on an item that asks a person",
+        "description": "Stores one recommendation per item, the newest wins, and writes nothing to the forge. Uses the same identity and role grant as GET /api/contribute/role-work, and the role must work the adjudication_queue lane. The hive reads the facts behind an approve itself: one they do not support is stored as needs-owner, with requested and one entry in refusals per fact. GET /api/stage-tracker shows the record as recommendation until the item's revision changes or it stops asking.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "role",
+                  "repo",
+                  "id",
+                  "type",
+                  "recommendation",
+                  "reason",
+                  "revision"
+                ],
+                "properties": {
+                  "role": {
+                    "type": "string"
+                  },
+                  "instance": {
+                    "type": "string",
+                    "description": "The worker process, 1-64 characters of letters, digits, dots, underscores or dashes."
+                  },
+                  "repo": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string",
+                    "description": "The item's id on its forge, as opaque text."
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "change",
+                      "issue"
+                    ]
+                  },
+                  "recommendation": {
+                    "type": "string",
+                    "enum": [
+                      "approve",
+                      "send-back",
+                      "hold",
+                      "close",
+                      "needs-owner"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "description": "One or two plain sentences."
+                  },
+                  "note": {
+                    "type": "string",
+                    "description": "The text to send with a send-back; required for one."
+                  },
+                  "checked": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "What the adjudicator looked at. Shown, never used as proof."
+                  },
+                  "revision": {
+                    "type": "string",
+                    "description": "The commit that was read, or the digest of the issue text that was read, as opaque text."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Recorded; recommendation is the record as stored."
+          },
+          "400": {
+            "description": "Incomplete or invalid recommendation."
+          },
+          "401": {
+            "description": "No verified GitHub identity."
+          },
+          "403": {
+            "description": "Role is unknown, not permitted for this caller, or does not work the adjudication lane."
+          },
+          "409": {
+            "description": "The item does not ask a person right now (status not_asking), or the lane is dormant at this hive's level."
+          },
+          "429": {
+            "description": "GitHub is rate limiting the hive's check of the caller's token. Retry-After says when to ask again."
+          },
+          "500": {
+            "description": "The handler hit a bug (reason_code internal_error); the hive's log has the detail."
+          },
+          "503": {
+            "description": "The stage tracker could not be read or the record could not be saved. Retry-After says when to send it again."
+          }
+        }
+      }
+    },
+    "/api/contribute/role-work/facts": {
+      "get": {
+        "tags": [
+          "Contribute"
+        ],
+        "summary": "What the hive reads about an item that asks a person",
+        "description": "For an adjudicator only, with the identity and role grant of GET /api/contribute/role-work. Reads the item from its forge now and answers the facts an approval is checked against, and what would refuse one. Only an item the board lists as asking a person is read.",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "query",
+            "required": true,
+            "description": "The caller's role; it must work the adjudication_queue lane.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "query",
+            "required": true,
+            "description": "The item's repository.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "description": "The item's id on its forge, as opaque text.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "facts, and refusals: one entry per fact that would refuse an approval."
+          },
+          "401": {
+            "description": "No verified GitHub identity."
+          },
+          "403": {
+            "description": "Role is unknown, not permitted for this caller, or does not work the adjudication lane."
+          },
+          "409": {
+            "description": "The item does not ask a person right now (status not_asking), or the lane is dormant at this hive's level."
+          },
+          "503": {
+            "description": "The board could not be read. Retry-After says when to ask again."
+          }
+        }
+      }
+    },
+    "/api/adjudicator/track-record": {
+      "get": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "How often people agree with the adjudicator",
+        "description": "Per day and per kind of item: recommendations made, accepted, overridden, left to the owner, refused by the fact check and why, taken back within a week, and the median minutes from the start of the ask to the recommendation. lane says how many items wait for a recommendation and for how long, for a platform that sizes the adjudicator.",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "description": "How many days to count, 1 to 90 (default 14).",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The track record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "shadow_mode": {
+                      "type": "boolean"
+                    },
+                    "days": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "kinds": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "total": {
+                      "type": "object",
+                      "properties": {
+                        "made": {
+                          "type": "integer"
+                        },
+                        "accepted": {
+                          "type": "integer"
+                        },
+                        "overridden": {
+                          "type": "integer"
+                        },
+                        "left_to_owner": {
+                          "type": "integer"
+                        },
+                        "no_decision": {
+                          "type": "integer"
+                        },
+                        "pending": {
+                          "type": "integer"
+                        },
+                        "reversed": {
+                          "type": "integer"
+                        },
+                        "refused": {
+                          "type": "integer"
+                        },
+                        "refused_then_approved": {
+                          "type": "integer"
+                        },
+                        "agreement": {
+                          "type": "number"
+                        },
+                        "median_wait_minutes": {
+                          "type": "number"
+                        }
+                      }
+                    },
+                    "lane": {
+                      "type": "object",
+                      "properties": {
+                        "waiting": {
+                          "type": "integer"
+                        },
+                        "oldest_wait_s": {
+                          "type": "integer"
+                        },
+                        "target_wait_s": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The track record could not be read."
           }
         }
       }

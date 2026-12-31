@@ -62,7 +62,7 @@ jobs:
     # pull_request events github.repository is the BASE repository, and the
     # read-only token they hold can read its branches.
     if: github.repository == 'hivecommons/hive'
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON(vars.HIVE_LIGHT_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

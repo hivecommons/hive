@@ -1,0 +1,1 @@
+- An adjudicator on an external worker is now offered every item the board says asks a person, issues included, and records what it would recommend. In shadow mode (`hub.adjudicator_shadow_mode`, on by default) nothing acts on it, and `GET /api/adjudicator/track-record` shows per day how often people decided the same ([#28793](https://github.com/hivecommons/hive/issues/28793)).
