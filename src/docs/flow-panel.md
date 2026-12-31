@@ -13,6 +13,7 @@ It works with nothing set and changes nothing by itself ([#28692](https://github
 - **How we know**: point at the sentence, or open Details, for the numbers behind it, the time they cover, the record they are from and when they were read.
 - **One switch**: **Off** says how things are and suggests nothing. It also turns off the auto-balancer, which uses the same setting. **Advise** also suggests what to change.
 - **Your turn**: what waits for you, with what the adjudicator recommends.
+- **Producing opens into a list** of where producers work now, per repository. Click it again to close it. It is read-only: no switch, box or button in it changes a weight.
 - **Details**, closed until you open it.
 
 **Working is not Open.** Working is the middle number of the Throughput menu entry and the activity monitor's *Moving*: rows that are ready for a worker, claimed, in progress, in checks, in review or about to merge.
@@ -70,6 +71,22 @@ The hive checks every approval of several itself: the item must be recommended f
 The facts that refuse an approval are the record's own, the same ones everywhere ([when the hive refuses an approval](adjudicator-recommendations.md#when-the-hive-refuses-an-approval)): a review that asks for changes, an unfinished review, checks that have not passed, an AI credit line in a commit, and the rest.
 They turn "approve" into "needs the owner".
 Each approval is in the audit log with who, the item, its head, the name of the press that covered it, and the adjudicator's reason.
+
+## Where producers work now
+
+Click **Producing** and a short list opens under the numbers; click it again and it closes ([#28989](https://github.com/hivecommons/hive/issues/28989)).
+The card looks the same until then, and a refresh changes the list's texts only, never whether it is open.
+It shows what `GET /api/producers/repo-weights` says ([#28991](https://github.com/hivecommons/hive/issues/28991)): the panel works out no share, reason or rank of its own.
+
+- One line per repository, in the endpoint's order: the name, its share of the whole hive, and the endpoint's own reason for it. A repository with a share of 0 is listed too, with its reason, so it does not seem forgotten.
+- The first five lines, then "and 4 more", which shows the rest.
+- When what was really opened in the last hour differs from the aim, the line says both: "aims for 45%, 30% of the last hour's issues".
+- It says when weighting is off — the shares are then what the weights would do — or not learned yet, in which case no share is shown. It never shows equal shares as if they had been worked out.
+- With one repository there is nothing to compare, so Producing does not open.
+- With no answer, the list says the hive has not said where producers work yet.
+
+Every figure's source is in the line's hover and as text under it, so it is also there on a phone and with a keyboard: the measure, the time it covers, the sample size, the record it is from, and when it was worked out.
+A figure the endpoint gives no source for says "source not given"; the panel does not make one up.
 
 ## Show only a part
 

@@ -195,6 +195,9 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 	if s.nudgeQueueLabelEvent(event, body, res) {
 		resp["queue_label_nudge"] = true
 	}
+	if s.deps.GHClient.AdmitLabelledToTrain(event, body, res) {
+		resp["train_admission"] = true
+	}
 	if n, ok := sentinelPREventTarget(event, body); ok && s.deps.SentinelPREvent != nil {
 		s.deps.SentinelPREvent(res.ConfiguredRepo, n)
 		resp["sentinel"] = n
