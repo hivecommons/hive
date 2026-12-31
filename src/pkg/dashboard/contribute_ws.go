@@ -1025,6 +1025,9 @@ type WSMessage struct {
 	// ConnectionID is the hub's per-socket id, advertised on auth_ok so relay
 	// close logs can be correlated with hub disconnect/cleanup logs for #5090.
 	ConnectionID string `json:"connection_id,omitempty"`
+	// Optional auth_response hints for Live Activity only (#29197).
+	ReconnectReason      string `json:"reconnect_reason,omitempty"`
+	PreviousConnectionID string `json:"previous_connection_id,omitempty"`
 	// MaxMessageBytes is the hub's WebSocket read limit (wsMaxMessageSize),
 	// advertised on auth_ok (hivecommons/hive#7932). It is the one server bound a
 	// relay cannot discover by behaving well: exceeding it is answered with a
@@ -1488,7 +1491,13 @@ type ActivityEntry struct {
 	// entries, so the feed says why a run failed instead of just that it did,
 	// and by "completed" entries whose verdict is not shipped
 	// (hivecommons/hive#25715): the hub's reason the run produced no PR.
+	// Presence rows use only the two fixed update causes (#29197).
 	Reason string `json:"reason,omitempty"`
+	// RelayKey identifies a presence row's socket. Replaces is the previous
+	// socket's key on a quick return, so a live subscriber can retire the
+	// same presence rows as the retained feed.
+	RelayKey string `json:"relay_key,omitempty"`
+	Replaces string `json:"replaces,omitempty"`
 	// Prewalk*: omp prewalk's planner and executor (hivecommons/hive#21253),
 	// when the connection reported them.
 	PrewalkPlannerModel   string `json:"prewalk_planner_model,omitempty"`
@@ -2791,16 +2800,25 @@ func (h *ContributeWSHub) addActivityEntry(reason, verifiedPR, username, action,
 	h.addActivityEntryVerdict(reason, verifiedPR, "", "", 0, username, action, role, cli, model, effort, effortSource, task, advisor...)
 }
 
-// addActivityEntryVerdict is the one place a feed entry is built and appended.
+// addActivityEntryVerdict prepares a work entry for the shared feed.
 func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict, fixPush string, durationS int, username, action, role, cli, model, effort, effortSource, task string, advisor ...advisorInfo) {
+	h.recordActivity(ActivityEntry{
+		Username: username, Action: action, Role: role, CLI: cli, Model: model, Effort: effort,
+		EffortSource: effortSource, Task: task, Reason: activityFeedReason(reason, task), FixPush: fixPush,
+	}, verifiedPR, verdict, durationS, advisor...)
+}
+
+func (h *ContributeWSHub) recordActivity(entry ActivityEntry, verifiedPR, verdict string, durationS int, advisor ...advisorInfo) {
 	adv := advisorInfo{}
 	if len(advisor) > 0 {
 		adv = advisor[0]
 	}
+	username, action := entry.Username, entry.Action
 	h.activityMu.Lock()
 	if len(h.activity) > 0 && (action == "joined" || action == "left") {
 		last := h.activity[len(h.activity)-1]
-		if last.Username == username && last.Action == action {
+		samePresence := last.Reason == entry.Reason && (entry.Reason == "" || last.RelayKey == entry.RelayKey)
+		if last.Username == username && last.Action == action && samePresence {
 			if t, err := time.Parse(time.RFC3339, last.Timestamp); err == nil && time.Since(t) < activityDebounceSecs*time.Second {
 				h.activityMu.Unlock()
 				return
@@ -2830,24 +2848,14 @@ func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict, f
 	// by the defer itself when that resume landed while it was booking (#22208). No
 	// window is ever open in which the issue is both out of activeIssues and out of
 	// cooldown.
-	if action == "joined" {
+	if entry.Replaces != "" {
+		h.absorbUpdateLocked(&entry)
+	} else if action == "joined" {
 		h.absorbReconnectFlapLocked(username)
 	}
-	entry := ActivityEntry{
-		Timestamp:     time.Now().UTC().Format(time.RFC3339),
-		Username:      username,
-		Action:        action,
-		Role:          role,
-		CLI:           cli,
-		Model:         model,
-		Effort:        effort,
-		EffortSource:  sanitizeReasoningEffortSource(effortSource),
-		AdvisorModel:  adv.Model,
-		AdvisorEffort: adv.Effort,
-		Task:          task,
-		Reason:        activityFeedReason(reason, task),
-		FixPush:       fixPush,
-	}
+	entry.Timestamp = time.Now().UTC().Format(time.RFC3339)
+	entry.EffortSource = sanitizeReasoningEffortSource(entry.EffortSource)
+	entry.AdvisorModel, entry.AdvisorEffort = adv.Model, adv.Effort
 	if action == "completed" {
 		entry.PRURL, entry.PRRef = activityPRLink(verifiedPR)
 		entry.Verdict = verdict
@@ -2884,97 +2892,6 @@ func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict, f
 	// center). Done AFTER releasing activityMu, and the fan-out itself is a
 	// non-blocking send, so a subscribed browser can never stall the WS path.
 	h.broadcastActivity(entry)
-}
-
-// reconnectFlapWindow is how recently a "left" must have been written for the
-// following "joined" to count as the same contributor bouncing rather than a
-// genuine departure followed later by a fresh arrival.
-//
-// It is sized against the relay's reconnect backoff, not against human behaviour:
-// BASE_RECONNECT_DELAY_MS is 1s and MAX_RECONNECT_DELAY_MS is 60s, so a relay that
-// is coming back does so inside a minute. Matching activityDebounceSecs keeps one
-// notion of "the same session, still" in this file rather than two that can drift.
-const reconnectFlapWindow = activityDebounceSecs * time.Second
-
-// absorbReconnectFlapLocked retracts the trailing "left" — and the
-// "released: connection lost" that may immediately precede it — written for this
-// user by a disconnect that a reconnect has now undone (kubestellar/hive#5151).
-//
-// Called from addActivity with activityMu already held, immediately before a
-// "joined" is appended. It walks back over at most the two rows one flap can
-// write, requires them to belong to THIS user and to be inside
-// reconnectFlapWindow, and stops at anything else. It therefore cannot reach past
-// a flap into unrelated history, cannot collapse two different users' rows
-// together, and cannot touch a "picked up" or "completed" — the rows an operator
-// actually wants and that this churn was evicting.
-//
-// A departure with no reconnect behind it is never reached at all: this runs only
-// on "joined". A departure whose reconnect arrives later than the window keeps its
-// rows, because at that distance it is no longer a flap.
-//
-// The flap stays COUNTABLE. #5151 is explicit that absorbing must not become
-// silence — the hub-side "[contribute-ws] disconnected" log line and the relay's
-// describeWsClose output are untouched and unconditional (they are the #5107
-// instrumentation and the real diagnostic surface), and absorbedReconnects
-// increments here so "this contributor flapped N times" stays answerable more
-// cheaply than by counting feed rows, which is what the issue asked for.
-func (h *ContributeWSHub) absorbReconnectFlapLocked(username string) {
-	if username == "" {
-		return
-	}
-	end := len(h.activity)
-	i := end
-	sawLeft := false
-	// At most three rows, which is everything one flap cycle can leave behind:
-	// the "left", the "released: connection lost" that may precede it, and the
-	// "joined" written by the PREVIOUS absorbed flap.
-	//
-	// That third row is what makes repeated flapping actually collapse. Each
-	// absorbed flap leaves its own "joined" as the new trailing row, so on the next
-	// flap the walk would stop at it and the feed would still grow by one row per
-	// flap — 20 flaps leaving 20 "joined" rows, which is the same eviction #5151
-	// reports, only quieter. Consuming the superseded "joined" makes a contributor
-	// that flaps N times in a row occupy ONE row rather than N: the arrival that is
-	// still true is the one about to be appended, and the earlier ones describe a
-	// presence that never lapsed.
-	//
-	// Bounded explicitly rather than by a general scan so this can never chew
-	// through the feed.
-	for i > 0 && end-i < 3 {
-		e := h.activity[i-1]
-		if e.Username != username {
-			break
-		}
-		t, err := time.Parse(time.RFC3339, e.Timestamp)
-		if err != nil || time.Since(t) >= reconnectFlapWindow {
-			break
-		}
-		if e.Action == "left" && !sawLeft {
-			sawLeft = true
-			i--
-			continue
-		}
-		if sawLeft && e.Action == "released: connection lost" {
-			i--
-			continue
-		}
-		// Only reachable once the left (and any released) above it have been
-		// consumed, so this can only ever be the arrival that opened the session
-		// this flap just closed — never an unrelated join.
-		if sawLeft && e.Action == "joined" {
-			i--
-			continue
-		}
-		break
-	}
-	// Only collapse when a "left" was actually found. Without it there is no
-	// departure to undo, and a bare "released: connection lost" must survive — it
-	// describes work, not presence.
-	if !sawLeft {
-		return
-	}
-	h.activity = h.activity[:i]
-	h.absorbedReconnects++
 }
 
 // AbsorbedReconnects returns how many contributor reconnects have been absorbed
@@ -4079,6 +3996,10 @@ func (h *ContributeWSHub) HandleWS(w http.ResponseWriter, r *http.Request) {
 	for {
 		_, raw, err := conn.ReadMessage()
 		if err != nil {
+			var closed *websocket.CloseError
+			if errors.As(err, &closed) && closed.Code == websocket.CloseNormalClosure && closed.Text == relayUpdateClose {
+				s.relayUpdating = true
+			}
 			// #7932: an oversized client frame arrives here as ErrReadLimit, and
 			// gorilla has already sent the peer a 1009 close. It is not a
 			// *CloseError, so IsUnexpectedCloseError below does not match it and
@@ -4275,6 +4196,7 @@ type wsSession struct {
 	authDone        chan *ContributorConnection
 	contributor     *ContributorConnection
 	pendingReleased bool
+	relayUpdating   bool // only the exact update close on this socket
 	// inbound is the ordered queue of frames the connection's worker handles
 	// off the read goroutine (ws_inbox.go, hivecommons/hive#26207).
 	inbound wsInbound
@@ -4449,7 +4371,14 @@ func (s *wsSession) releaseOnDisconnect() {
 		}
 		h.auditRelay(s.contributor, agentaudit.AuditRelayDisconnected, nil,
 			"reason", closeReason, "uptime_s", int(time.Since(s.contributor.connectedAt).Seconds()), "tasks", closedTasks)
-		h.addActivity(s.contributor.profile.GitHubUsername, "left", s.contributor.role, s.contributor.cliBackend, s.contributor.model, s.contributor.reasoningEffort, s.contributor.reasoningEffortSource, "", s.contributor.advisor())
+		var reason string
+		switch {
+		case closeReason == "server_shutdown":
+			reason = activityHiveUpgrade
+		case closeReason == "client" && s.relayUpdating:
+			reason = activityRelayUpdate
+		}
+		h.addPresence(s.contributor, "left", reason, "")
 	}
 	_ = s.conn.Close()
 }
@@ -4966,7 +4895,7 @@ func (s *wsSession) handleAuthResponse(msg WSMessage) (stop bool) {
 		"cli", msg.CLIBackend,
 		"role", requestedRole,
 	)
-	h.addActivity(profile.GitHubUsername, "joined", requestedRole, msg.CLIBackend, msg.Model, msg.ReasoningEffort, sanitizeReasoningEffortSource(msg.ReasoningEffortSource), "", advisorInfo{Model: advisorModel, Effort: advisorEffort, State: adv.State, Prewalk: prewalk, ModelSource: profile.ModelSource, ResolvedModel: profile.ResolvedModel, ResolvedModelSource: profile.ResolvedModelSource, ResolvedModelStatus: profile.ResolvedModelStatus})
+	h.addPresence(s.contributor, "joined", msg.ReconnectReason, msg.PreviousConnectionID)
 
 	select {
 	case s.authDone <- s.contributor:

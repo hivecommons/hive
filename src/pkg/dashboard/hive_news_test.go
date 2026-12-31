@@ -277,7 +277,7 @@ const art = { pictures: { s0: '<svg id="p0"></svg>' }, signs: { fix: '<svg id="s
 const edition = date => ({ date, art, start: 'a', end: 'b', generated_at: 'c', generated_from: 9, headline: 'Head ' + date, overview: 'O', counts: {},
   lead: 's0', highlights: ['s1'], themes: [{ theme: 'fix', title: 'Problems and fixes', stories: ['s0', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9'] }],
   repos: [{ repo: 'o/r', counts: { merged: 1 }, stories: ['s0', 's9'] }, { repo: 'o/quiet', counts: {}, stories: [] }],
-  stories: [story('s0', { private: true, items: [{ repo: 'o/r', number: 2, title: 'bad', url: 'javascript:alert(1)', state: 'open' }] })].concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => story('s' + n))) });
+  stories: [story('s0', { private: true, items: [{ repo: 'o/r', number: 2, title: 'bad', url: 'javascript:alert(1)', state: 'open' }] })].concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => story('s' + n, n === 1 ? { written_by: 'model' } : null))) });
 const archive = ['2026-12-30', '2026-12-29', '2025-11-02'].map(date => ({ date, headline: 'Head ' + date }));
 let newest = '2026-12-30', list = archive;
 global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { enabled: true, edition: edition(newest), archive: list } : edition(p.slice('/api/news/'.length).replace(/\//g, '-')) });
@@ -291,6 +291,7 @@ global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { e
   assert.ok(out.includes('s0 &lt;b&gt;') && !out.includes('<b>'), 'text is escaped');
   assert.ok(!out.includes('javascript:') && out.includes('href="https://forge.test/1"'), 'only web links are links');
   assert.equal(out.split('🔒 private').length - 1, 1);
+  assert.equal(out.split('>written by an AI model<').length - 1, 1, 'a story the model wrote is marked in the Newspaper');
   for (let i = 0; i < 10; i++) assert.equal(out.split('id="news-story-s' + i + '"').length - 1, 1, 'story s' + i + ' is told once');
   assert.equal(out.split('<svg id="p0"></svg>').length - 1, 1, 'the story carries its picture');
   assert.ok(out.includes('<svg id="sign-fix"></svg>Problems and fixes'), 'the section heading carries its sign');
@@ -657,6 +658,7 @@ global.dashboardScheduleWork = () => Promise.resolve(); global.dashboardSetInter
 const card = (n, over) => Object.assign({ key: 'k' + n, kind: 'item', at: new Date(1e12 + n * 1e6).toISOString(), theme: 'fix', theme_title: 'Problems and fixes', headline: 'H' + n + ' <b>', summary: 'S', why: 'W', repos: ['o/r'], counts: {}, picture: '<svg></svg>', items: [{ repo: 'o/r', number: n, title: 'T', url: 'https://forge.test/' + n, state: 'merged' }] }, over);
 let cards = [9, 8, 7, 6, 5, 4, 3, 2, 1].map(n => card(n)), asked = [], fail = false;
 cards[1] = card(8, { kind: 'story', private: true, items: [{ repo: 'o/r', number: 80, title: 'bad', url: 'javascript:alert(1)', state: 'open' }, { repo: 'o/r', number: 81, title: 'T', state: 'merged' }] });
+cards[2] = card(7, { kind: 'story', written_by: 'model' });
 global.fetch = async p => { asked.push(p); if (fail) throw new Error('down'); const after = new URL(p, 'http://x').searchParams.get('after'); const from = after ? cards.findIndex(c => c.key === after) + 1 : 0; const got = cards.slice(from, from + 3); return { ok: true, json: async () => ({ cards: got, next: from + 3 < cards.length ? got[2].key : '' }) }; };
 `+paper+feed+`
 const drawn = () => [...list.innerHTML.matchAll(/data-news-card="([^"]*)"/g)].map(m => m[1]);
@@ -674,6 +676,7 @@ const frame = async () => { frames.splice(0).forEach(fn => fn()); await settle()
   assert.deepEqual(drawn(), ['k9', 'k8', 'k7']);
   assert.ok(!list.innerHTML.includes('<b>') && !list.innerHTML.includes('javascript:'), 'text is escaped and only web links are links');
   assert.equal(list.innerHTML.split('🔒 private').length - 1, 1);
+  assert.equal(list.innerHTML.split('>written by an AI model<').length - 1, 1, 'a model-written story is marked in the Feed too');
   assert.ok(list.innerHTML.includes('Read the 2 items behind this story') && list.innerHTML.includes('Open #9 in r'));
   assert.equal(list.attrs['aria-busy'], 'false');
 

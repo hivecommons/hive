@@ -13,6 +13,8 @@ const (
 	defaultNewsWindowH = 24
 	// MaxNewsWindowH is the longest period one edition may cover: 7 days.
 	MaxNewsWindowH = 7 * hoursPerDay
+	// defaultNewsModelDailyTokens is the default model budget per day.
+	defaultNewsModelDailyTokens = 20000
 	// Defaults of the limits on real pictures.
 	defaultNewsImagesPerEdition = 5
 	defaultNewsImageMaxMB       = 2
@@ -38,6 +40,14 @@ type DashboardNewsConfig struct {
 	// WindowH is how many hours an edition looks back. 0 means the default
 	// (24); at most 168.
 	WindowH int `yaml:"window_h,omitempty" json:"window_h,omitempty"`
+	// ModelDailyTokens is the token budget per day for the model that words
+	// the stories. 0 means the default (20000); negative turns the model
+	// off, and every story keeps its plain words.
+	ModelDailyTokens int `yaml:"model_daily_tokens,omitempty" json:"model_daily_tokens,omitempty"`
+	// ModelWritesPrivate lets the model word stories whose repositories are
+	// all private. Default false: no title from a private repository is
+	// sent to any model, so those stories keep their plain words.
+	ModelWritesPrivate bool `yaml:"model_writes_private,omitempty" json:"model_writes_private,omitempty"`
 	// ImagesPerEdition is how many real pictures from pull requests and
 	// issues one edition keeps. 0 means the default (5); negative turns real
 	// pictures off.
@@ -117,6 +127,22 @@ func (c *Config) NewsWindow() time.Duration {
 		h = min(c.Dashboard.News.WindowH, MaxNewsWindowH)
 	}
 	return time.Duration(h) * time.Hour
+}
+
+// NewsModelDailyTokens is the effective dashboard.news.model_daily_tokens;
+// 0 or less means the model is off.
+func (c *Config) NewsModelDailyTokens() int {
+	if c == nil || c.Dashboard.News.ModelDailyTokens == 0 {
+		return defaultNewsModelDailyTokens
+	}
+	return max(c.Dashboard.News.ModelDailyTokens, 0)
+}
+
+// NewsModelWritesPrivate is the effective
+// dashboard.news.model_writes_private: false (also for a nil config) keeps
+// every story of private repositories in plain words.
+func (c *Config) NewsModelWritesPrivate() bool {
+	return c != nil && c.Dashboard.News.ModelWritesPrivate
 }
 
 // NewsImageLimits is the effective picture limits: per edition, bytes for

@@ -97,6 +97,9 @@ type Metadata struct {
 // Spec is the model body: the process graph (states, transitions, guards,
 // lanes) and the execution graphs (pipelines) bound into it.
 type Spec struct {
+	// Engine names the facts and verdict contract. An empty value follows
+	// the current contract.
+	Engine      string       `json:"engine,omitempty"`
 	Meta        Meta         `json:"meta,omitzero"`
 	Scope       Scope        `json:"scope"`
 	Sources     []Source     `json:"sources,omitempty"`

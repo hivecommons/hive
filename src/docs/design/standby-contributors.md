@@ -53,7 +53,7 @@ negotiable:
    next step.
 
 The shape to avoid is already in the tree.
-`checkModelAllowed` (`src/pkg/dashboard/contribute_ws.go:8030`) returns
+`checkModelAllowed` (`src/pkg/dashboard/contribute_ws.go:7958`) returns
 `true` for a relay that reported *no* model whenever
 `contribute_reject_unknown_models` is false — an undeterminable value admitted
 as permission. That is the fail-open the boundary document names as the
@@ -91,7 +91,7 @@ phase map stays small.
   configuration standby matches on. Nothing new needs to be invented to report
   it.
 - **Additive protocol negotiation.** `relay_capabilities` (declared by the
-  relay, `RELAY_CAPABILITIES` at `bin/contributor-relay.js:2488`) and
+  relay, `RELAY_CAPABILITIES` at `bin/contributor-relay.js:2491`) and
   `serverCapabilities()` (`src/pkg/dashboard/contribute_protocol.go:179`) let a
   new feature be gated on an advertised token rather than a version proxy. Both
   peers already ignore message types they do not know: the hub's
@@ -145,7 +145,7 @@ capability token.
 - New server token `standby_v1` appended to `serverCapabilities()`
   (`src/pkg/dashboard/contribute_protocol.go:85`), advertised on `auth_ok`.
 - New relay token `standby_v1` appended to `RELAY_CAPABILITIES`
-  (`bin/contributor-relay.js:2488`), declared inside `capabilities`.
+  (`bin/contributor-relay.js:2491`), declared inside `capabilities`.
 - `contributorProtocolVersion` (`src/pkg/dashboard/contribute_protocol.go:16`)
   is **not** bumped. The precedent is `token_refresh_failed`: a new message type
   introduced behind a capability token left the version at 1.2, because the

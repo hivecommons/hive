@@ -11,6 +11,22 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.519.0)
+
+### Added
+
+- The Flow panel's hourly entry now ends with what changed in the hour: every change to a producer's cadence or to a flow target, made by the owner, by the hive (a suggestion or advice the owner applied, or an undo) or by drain mode, is recorded where the setting is saved with what, from what, to what, who and when, and kept with the flow history, so each entry ends with the hour's changes ("Changed: quality from 3h to 4h, by the owner.") or says "Nothing changed." The plans the panel's Apply moved keep their own change log with Undo. ([#28750](https://github.com/hivecommons/hive/issues/28750), refs [#28692](https://github.com/hivecommons/hive/issues/28692)).
+
+## 2026-12-31 (v6.518.0)
+
+### Added
+
+- When checks are the limit, the Flow panel's sentence and the CI stage say how a change's time in checks divides between waiting for a runner and running, from Buzzsaw's per-change measurement of the repository it measures: both numbers come off the same changes, and the card says the two parts need not sum to the whole. Where Buzzsaw does not report the split it says nothing about it and keeps to how long a job waits for a runner ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+
+### Changed
+
+- Rewrote the Settings Dashboard tab's copy in plain, short sentences that explain the hub, the relay and issue bands at first use, and added help to the agent poll interval, display names and stale-days fields. A regression test now keeps every sentence on the tab at 20 words or fewer (Refs #28843).
+
 ## 2026-12-31 (v6.517.0)
 
 ### Added

@@ -1572,8 +1572,8 @@ func (p *relayLaunchPlan) launch(ctx context.Context) error {
 			fmt.Fprintf(p.stderr, "Hub:      %s\n", p.hub)
 			fmt.Fprintf(p.stderr, "\n")
 		}
+		err := p.attempt(ctx, signalled, restarting)
 		restarting = false
-		err := p.attempt(ctx, signalled)
 		var fallback *relayLaunchFallback
 		if errors.As(err, &fallback) && attempt == 0 {
 			// Auto-detected docker failed on a mounted-config permission
@@ -1602,17 +1602,10 @@ func (p *relayLaunchPlan) launch(ctx context.Context) error {
 	}
 }
 
-// relayLaunchFallback asks launch to retry with podman.
-type relayLaunchFallback struct{}
-
-func (e *relayLaunchFallback) Error() string {
-	return "the contributor container exited during startup under docker (permission denied on the mounted config)"
-}
-
 // attempt stages, runs and waits for one contributor container. It returns
 // nil when the container has run and exited (whatever its exit code was, like
 // the Justfile), and an error when the launch failed before or during startup.
-func (p *relayLaunchPlan) attempt(ctx context.Context, signalled <-chan struct{}) error {
+func (p *relayLaunchPlan) attempt(ctx context.Context, signalled <-chan struct{}, restarting bool) error {
 	st, err := p.newStaging()
 	if err != nil {
 		return err
@@ -1714,6 +1707,9 @@ func (p *relayLaunchPlan) attempt(ctx context.Context, signalled <-chan struct{}
 	if err != nil {
 		cleanup("")
 		return err
+	}
+	if restarting {
+		envArgs = append(envArgs, "-e=HIVE_RELAY_IMAGE_UPDATE_RESTART=1")
 	}
 	containerName := "hive-contributor-" + InstanceName(p.cfg.Name)
 	// #25178: with a local model server, docker on Linux needs the host alias

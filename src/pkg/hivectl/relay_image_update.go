@@ -129,14 +129,11 @@ func (u *relayImageUpdater) newer(ctx context.Context) bool {
 	return latestID != "" && runningID != "" && latestID != runningID
 }
 
-// ours reports whether the control file holds this watcher's own drain request
-// for the relay run the snapshot describes.
-func (u *relayImageUpdater) ours(snap relayImageUpdateSnapshot) bool {
+// ownRequest reads this watcher's drain request for the relay run the snapshot
+// describes, if still in force.
+func (u *relayImageUpdater) ownRequest(snap relayImageUpdateSnapshot) (relayControlFile, bool) {
 	control, err := readRelayControl(filepath.Join(u.instance.dir, relayControlFileName))
-	if err != nil {
-		return false
-	}
-	return control.Schema == RelayControlSchemaV1 && control.Directive == relayDirectiveDrain &&
+	return control, err == nil && control.Schema == RelayControlSchemaV1 && control.Directive == relayDirectiveDrain &&
 		control.RequestedBy == relayImageUpdateRequestedBy &&
 		control.PID == snap.PID && control.StartedAt == snap.StartedAt
 }
@@ -219,7 +216,7 @@ func (u *relayImageUpdater) once(ctx context.Context) {
 		return
 	}
 	checked := false
-	if u.ours(snap) {
+	if _, ok := u.ownRequest(snap); ok {
 		u.pending = true
 	} else {
 		u.pending = false
@@ -252,6 +249,12 @@ func (u *relayImageUpdater) once(ctx context.Context) {
 		return
 	}
 	u.plan.imageUpdateRestart.Store(true)
+	// The drain alone can be withdrawn. Mark only our own request at the
+	// point of the stop, and keep the restart independent of this hint.
+	if control, ok := u.ownRequest(snap); ok {
+		control.UpdateRestart = true
+		_ = writeRelayControl(filepath.Join(u.instance.dir, relayControlFileName), control)
+	}
 	u.log("the relay is drained and idle; stopping the container to restart on the new image (#26601).")
 	u.plan.stopContainer(u.container)
 }
