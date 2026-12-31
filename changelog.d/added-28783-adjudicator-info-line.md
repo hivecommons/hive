@@ -1,1 +1,0 @@
-- When the adjudicator has recorded something about an item that asks you, its row and the "Let hive decide" preview show it as one line of text, with the next step for a maintainer when it handed the item off. It is information only: "Let hive decide" and Approve do exactly the same with and without it ([#28783](https://github.com/hivecommons/hive/issues/28783)).
