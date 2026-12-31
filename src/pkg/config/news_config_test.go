@@ -75,8 +75,9 @@ func TestNewsEnabled(t *testing.T) {
 }
 
 // TestParseNewsPublishAt covers the HH:MM reader: the plain form, surrounding
-// whitespace, midnight, and the rejections (wrong shape, out-of-range hour,
-// empty) with an error that quotes the bad input.
+// whitespace, midnight, a one-digit hour (time.Parse's "15" reads one or two
+// digits, so "6:00" is the same 6am as "06:00"), and the rejections (wrong
+// shape, out-of-range hour, empty) with an error that quotes the bad input.
 func TestParseNewsPublishAt(t *testing.T) {
 	for _, tt := range []struct {
 		in   string
@@ -85,6 +86,7 @@ func TestParseNewsPublishAt(t *testing.T) {
 		{"06:00", 6 * time.Hour},
 		{" 23:45 ", 23*time.Hour + 45*time.Minute},
 		{"00:00", 0},
+		{"6:00", 6 * time.Hour},
 	} {
 		got, err := ParseNewsPublishAt(tt.in)
 		if err != nil {
@@ -95,7 +97,7 @@ func TestParseNewsPublishAt(t *testing.T) {
 			t.Errorf("ParseNewsPublishAt(%q) = %v, want %v", tt.in, got, tt.want)
 		}
 	}
-	for _, bad := range []string{"", "6:00", "25:00", "12:5", "twelve", "12:00:00"} {
+	for _, bad := range []string{"", "25:00", "12:5", "twelve", "12:00:00"} {
 		got, err := ParseNewsPublishAt(bad)
 		if err == nil {
 			t.Errorf("ParseNewsPublishAt(%q) = %v, want an error", bad, got)
