@@ -33,6 +33,10 @@
   // The card narrowed (hivecommons/hive#28911). Repo is the section's own
   // choice; the hive keeps all four for the account and does the counting.
   var FILTER_API = '/api/stage-tracker/flow', FILTER_EVERY_MS = 10000;
+  // The Start a fix button's endpoint (#28743): files or reuses the shared
+  // tracking issue for the checks failing on the base branch and kicks the
+  // agent it is routed to. The endpoint is the owner's.
+  var FIX_API = '/api/stage-tracker/flow/base-red/start-fix';
   var FILTERS = ['repo', 'workflow', 'for', 'author'];
   var FILTER_WORDS = { 'end-user': 'end users', internal: 'internal work', hive: 'written by the hive', contributor: 'written by contributors' };
   // The adjudicator's half of Details (#28825): the track record of
@@ -105,6 +109,34 @@
     var left = 'Forge requests: ' + num(b.remaining) + ' of ' + num(b.limit) + ' left';
     var at = b.reset_at ? new Date(b.reset_at) : null;
     return at && !isNaN(at) ? left + '. They go on at ' + when(b.reset_at) + '.' : left + '.';
+  }
+
+  // Pure: whether the Start a fix button shows (#28743): the sentence is
+  // about the base branch and no fix is under way. A fix already filed or
+  // opened hides it, so nothing is started twice.
+  function startFixShows(c) {
+    if (!c || (c.say || {}).about !== 'base') return false;
+    var b = c.base_red || {}, f = b.fix || {};
+    return !(f.issue || f.pr);
+  }
+
+  // Pure: the Details lines about a red base branch (#28743): which checks
+  // fail on it, since when, the likely cause and the fix under way. Each
+  // part is left out when the hive does not know it, and with no base_red
+  // there is nothing to say.
+  function baseRedDetails(b) {
+    if (!b) return [];
+    var parts = [];
+    var checks = (b.checks || []).join(', ');
+    if (checks) parts.push('Failing on the base branch: ' + checks + '.');
+    if (b.since && !isNaN(new Date(b.since))) parts.push('Red since ' + when(b.since) + '.');
+    if (b.suspect) parts.push('Likely cause: ' + b.suspect + '.');
+    var f = b.fix || {};
+    var under = [];
+    if (f.issue) under.push('tracking issue #' + f.issue);
+    if (f.pr) under.push('change #' + f.pr);
+    if (under.length) parts.push('Fix under way: ' + under.join(' and ') + '.');
+    return parts;
   }
 
   // Pure: a duration the server sends as nanoseconds, in the panel's words:
@@ -284,8 +316,13 @@
       say: has ? (c.say || {}).line || '' : 'Reading the numbers…',
       source: has ? sourceOf((c.say || {}).source, d.generated_at) : '',
       notMoving: stuck,
+      // The base branch's own failure (#28743): the button beside the
+      // sentence, and what Details says about it.
+      startFix: has && startFixShows(c),
+      baseRed: has ? c.base_red || null : null,
       details: !has ? [] : [
         (c.say || {}).source ? 'How we know: ' + sourceOf(c.say.source, d.generated_at) : '',
+      ].filter(Boolean).concat(baseRedDetails(has ? c.base_red : null)).concat([
         open == null ? '' : netSource((c.queue || {}).change, open, d.generated_at),
         'Opened in the last hour: ' + c.by_producers + ' by producers, ' + c.by_people + ' by people' + (c.by_unknown ? ', ' + c.by_unknown + ' not known yet' : '') + '.',
         open == null ? '' : 'Open now: ' + d.open_issues + ' issues and ' + d.open_prs + ' changes, also those on hold or blocked. In work ' + num(working) + ': ready ' + num(s.ready) + ', being worked on ' + num(s.working) + ', in checks ' + num(s.ci) + ', in review ' + num(s.review) + ', merging ' + num(s.merging) + '. Not in work: waiting for a person ' + num(s.person) + ', stuck ' + num(s.stuck) + '.',
@@ -295,7 +332,7 @@
         advice && advice.limit ? 'What limits the flow: ' + advice.limit.line : '',
         advice ? advice.line + (advice.until ? ' Until ' + when(advice.until) + '.' : '') : '',
         changes ? 'How often they would run: ' + changes + '.' : '',
-      ].filter(Boolean),
+      ].filter(Boolean)),
       lines: { produced: list(flow.produced_series), working: list(flow.moving_series).concat(working == null ? [] : [working]), open: list(c.open_series).concat(open == null ? [] : [open]), merged: list(((d && d.merged) || {}).velocity_series) },
       turn: Array.isArray(c.your_turn) ? c.your_turn : null,
       targets: c.targets || {}, target: target, targetWords: range(target), enabled: has ? c.enabled !== false : true,
@@ -330,6 +367,10 @@
     v.say = a ? a.say.line : failed ? 'The numbers for ' + words + ' could not be read. The next refresh tries again.' : 'Reading the numbers for ' + words + '…';
     v.source = a ? sourceOf(a.say.source, at) : '';
     v.notMoving = [];
+    // A narrowed card says its own sentence about a stage, so the base-red
+    // sentence and its button are the whole card's (#28743).
+    v.startFix = false;
+    v.baseRed = null;
     v.details = !a ? [] : [
       'How we know: ' + v.source,
       known(a.produced) ? 'Opened in the last hour: ' + a.produced + '.' : '',
@@ -551,6 +592,11 @@
       + number('Working', 'working', 'What the hive can move now: ready for a worker, claimed, in progress, in checks, in review or about to merge. The Throughput menu shows the same number')
       + number('Merging', 'merged', 'Changes merged in the last hour')
       + '</div><p class="flow-say" role="status" data-flow="say"></p>'
+      // The one action beside the sentence (#28743): starts the fix for a red
+      // base branch while no fix is under way. It never reverts or merges
+      // anything, and only the owner's click is accepted.
+      + '<button type="button" class="hv-btn btn-primary btn-sm" data-flow-start-fix title="Files the shared tracking issue for the failing checks and kicks the agent that fixes CI" hidden>Start a fix</button>'
+      + '<span class="flow-fix-note" role="status" data-flow-fix></span>'
       + '<section class="flow-turn" aria-label="Your turn"><div class="flow-head"><h4 class="flow-title" data-turn-title>Your turn</h4><span>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-turn-all title="Ticks what the adjudicator recommends and nothing flags" disabled>Select all recommended</button> '
       + '<button type="button" class="hv-btn btn-primary btn-sm" data-turn-approve disabled>Approve</button></span></div>'
@@ -704,6 +750,32 @@
     });
   }
 
+  // The Start a fix button (#28743): one click asks the hive to file or
+  // reuse the shared tracking issue for the checks failing on the base
+  // branch and kick the agent it is routed to. The answer's line stays
+  // beside the button until the next refresh shows the fix under way; the
+  // endpoint refuses a caller who is not the owner, and the button is
+  // hidden for one anyway.
+  function startFix(card) {
+    var st = card._flow, btn = card.querySelector('[data-flow-start-fix]'), out = card.querySelector('[data-flow-fix]');
+    if (st.fixing || !st.owner) return;
+    st.fixing = true;
+    btn.disabled = true;
+    setText(out, 'Starting a fix…');
+    root.fetch(FIX_API, { method: 'POST' }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (answer) {
+        if (!r.ok) throw new Error(answer.error || 'the hive answered ' + r.status);
+        setText(out, answer.line || 'Done.');
+        // The next refresh shows the fix under way and hides the button.
+      });
+    }).catch(function (err) {
+      setText(out, err.message);
+    }).then(function () {
+      st.fixing = false;
+      btn.disabled = false;
+    });
+  }
+
   // Each number of the "Not moving" line opens the activity monitor on the
   // rows behind it, the same way the health line's counts do. No button here
   // fixes anything: the hive's own paths own every reason, so the number only
@@ -810,7 +882,7 @@
 
   function build(card) {
     card.innerHTML = markup();
-    card._flow = { section: { repo: '', repos: [] }, filter: {}, drawn: {}, asks: 0, askedAt: 0, turn: [], lines: {}, dirty: false, busy: false, said: '', owner: false, saved: null };
+    card._flow = { section: { repo: '', repos: [] }, filter: {}, drawn: {}, asks: 0, askedAt: 0, turn: [], lines: {}, dirty: false, busy: false, fixing: false, said: '', owner: false, saved: null };
     card.querySelector('[data-flow-details]').addEventListener('click', function (e) {
       var b = e.target.closest ? e.target.closest('[data-flow-notmoving]') : null;
       if (b) showInMonitor(card, b.getAttribute('data-flow-notmoving'));
@@ -856,6 +928,7 @@
       // The hive refuses a start in its own future, and the clocks may differ.
       send(card, { average_since: new Date(Date.now() - 60000).toISOString().replace(/\.\d+Z$/, 'Z') }, function () {});
     });
+    card.querySelector('[data-flow-start-fix]').addEventListener('click', function () { startFix(card); });
   }
 
   function isFiltered(f) { return FILTERS.some(function (n) { return !!f[n]; }); }
@@ -1024,6 +1097,13 @@
     var nm = (d && d.flow && d.flow.control && d.flow.control.not_moving) || {};
     st.notMovingRefs = v.notMoving.length ? nm.refs || {} : {};
     st.owner = root._hiveRole === 'owner';
+    // The Start a fix button shows only while the sentence is about the base
+    // branch and no fix is under way (#28743), and only for the owner: the
+    // endpoint is the owner's, so nothing offers a click it would refuse.
+    var fixBtn = card.querySelector('[data-flow-start-fix]');
+    fixBtn.hidden = !v.startFix || !st.owner;
+    fixBtn.disabled = !!st.fixing;
+    if (v.baseRed && v.baseRed.fix) setText(card.querySelector('[data-flow-fix]'), '');
     // Who may approve is the decision endpoint's to say, not only the owner.
     card.querySelectorAll('.flow-switch input, .flow-form input, .flow-form button').forEach(function (el) { el.disabled = !st.owner; });
     if (v.turn) drawTurn(card, v.turn);
@@ -1051,7 +1131,7 @@
     note(card);
   }
 
-  var api = { filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, notMoving: notMoving, targetsOf: targetsOf, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw };
+  var api = { filterWords: filterWords, filtered: filtered, netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, notMoving: notMoving, startFixShows: startFixShows, baseRedDetails: baseRedDetails, targetsOf: targetsOf, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.HiveFlowPanel = api;
 })(typeof window !== 'undefined' ? window : this);

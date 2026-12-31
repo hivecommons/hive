@@ -35,7 +35,10 @@ test('the top level is four numbers, one sentence and one switch, with no target
   assert.deepEqual([...top.matchAll(/class="flow-name">([^<]*)</g)].map(m => m[1]), ['Producing', 'Open', 'Working', 'Merging'], 'in the order work goes');
   assert.equal(count(/<fieldset/g), 1, 'one switch');
   const [state, turn] = top.split('<section');
-  assert.ok((state.match(/<button/g) || []).length <= 1, 'at most one action beside the sentence');
+  // "Beside the sentence" starts at the sentence: the filters' Show all is
+  // above it and not an action on the sentence.
+  const beside = (state.split('data-flow="say"')[1] || '');
+  assert.ok((beside.match(/<button/g) || []).length <= 1, 'at most one action beside the sentence');
   assert.equal((turn.match(/<button/g) || []).length, 2, 'Your turn: select all, approve');
   assert.deepEqual([...top.matchAll(/<select data-flow-filter="([^"]*)"/g)].map(m => m[1]), ['repo', 'workflow', 'for', 'author'], 'the four choices of what to show');
   assert.equal(count(/<select/g), 4, 'and no other');
@@ -485,4 +488,51 @@ test('the adjudicator half is asked for on its own, at most once a minute', asyn
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+// The base branch's own failure (#28743): the sentence names the likely
+// cause when the hive knows it, the one button beside it starts a fix while
+// none is under way, and Details says which checks, since when and what is
+// being done about them.
+test('a red base branch: the sentence, the button and what Details says', () => {
+  // The sentence itself is the server's (SayFlow, tested in Go); the panel
+  // draws the line it is given.
+  const base = (extra, line) => answer({
+    say: { about: 'base', line: line || 'The base branch is failing its checks, so nothing can merge until that is fixed.', source: 'A change in the primary repository fails only checks that fail on its base branch too, from the check results the hive read last.' },
+    base_red: Object.assign({ repo: 'acme/console', checks: ['build', 'lint'] }, extra),
+  });
+  // Green base: no sentence about it, no button, nothing in Details.
+  assert.equal(panel.startFixShows((answer().flow || {}).control), false);
+  assert.ok(!panel.view(answer()).details.some(l => l.includes('base branch')));
+
+  // Red, nothing else known: the button shows, Details names the checks.
+  const plain = panel.view(base());
+  assert.equal(plain.startFix, true);
+  assert.equal(plain.say, 'The base branch is failing its checks, so nothing can merge until that is fixed.');
+  assert.match(plain.details.join('\n'), /Failing on the base branch: build, lint\./);
+
+  // Red with a likely cause: the sentence names it, Details says since when.
+  const caused = panel.view(base({ since: '2026-12-30T06:16:00Z', suspect: '#123', suspect_url: 'https://github.test/acme/console/pull/123' },
+    'The base branch is failing its checks, so nothing can merge until that is fixed. Probably #123.'));
+  assert.equal(caused.say, 'The base branch is failing its checks, so nothing can merge until that is fixed. Probably #123.');
+  assert.match(caused.details.join('\n'), /Red since /);
+  assert.match(caused.details.join('\n'), /Likely cause: #123\./);
+
+  // A fix already under way hides the button, whichever half is filed.
+  for (const fix of [{ issue: 77 }, { pr: 124 }, { issue: 77, pr: 124 }]) {
+    const v = panel.view(base({ fix }));
+    assert.equal(v.startFix, false, 'button hides for ' + JSON.stringify(fix));
+    assert.match(v.details.join('\n'), /Fix under way: /);
+  }
+  assert.match(panel.view(base({ fix: { issue: 77, pr: 124 } })).details.join('\n'), /Fix under way: tracking issue #77 and change #124\./);
+
+  // A narrowed card says its own sentence, so the button is the whole card's.
+  const narrowed = panel.filtered(answer(), { view: { series: {}, say: { line: 'Review is the limit.', source: 'x' } }, produced: 2, open: 9, working: 4, merged: 1, queue: { change: 0 } }, { repo: 'acme/console' });
+  assert.equal(narrowed.startFix, false);
+
+  // The button is the one action beside the sentence, and it is the
+  // owner's: the endpoint refuses anybody else.
+  const beside = panel.markup().split('data-flow="say"')[1] || '';
+  assert.match(beside, /data-flow-start-fix[^>]*>Start a fix</);
+  assert.equal((beside.split('<section')[0].match(/<button/g) || []).length, 1, 'exactly one button beside the sentence');
 });

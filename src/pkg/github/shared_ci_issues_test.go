@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/redmain"
 )
@@ -733,5 +734,118 @@ func TestRenderSharedCIIssueBodyListsEveryWaitingPR(t *testing.T) {
 	}
 	if span, bad := bodyPlaceholder(body); bad {
 		t.Fatalf("body trips the issue template guard on %q", span)
+	}
+}
+
+// The Flow panel's Start a fix button (hivecommons/hive#28743) files the
+// same tracker the sweep would, with no settling and no minimum of pull
+// requests — a check red on the base is shared on the base's own evidence —
+// and a second click reuses the first issue instead of filing another.
+func TestEnsureSharedCIIssue(t *testing.T) {
+	s := &sharedCIIssueServer{}
+	srv := httptest.NewServer(s.handler(t))
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	pr := zizmorPR(594, true)
+	pr.BaseRedChecks = []string{"zizmor"}
+	cl := SharedCICluster{Repo: "acme/widget", Check: "zizmor", BaseRed: true, PRs: []int{594}}
+
+	// No tracker open: the click files one, labelled with the lane the fix
+	// is routed to.
+	res, err := c.EnsureSharedCIIssue(context.Background(), cl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Action != "filed" || res.Issue != 77 || len(s.created) != 1 {
+		t.Fatalf("first click = %+v, creates = %d", res, len(s.created))
+	}
+	if title := s.created[0]["title"]; title != "[shared-ci] zizmor failing across acme/widget" {
+		t.Fatalf("title = %v", title)
+	}
+	body, _ := s.created[0]["body"].(string)
+	if !strings.Contains(body, "red on the base branch") || !strings.Contains(body, "#594") {
+		t.Fatalf("body:\n%s", body)
+	}
+	labels, _ := json.Marshal(s.created[0]["labels"])
+	if !strings.Contains(string(labels), "agent/ci-maintainer") {
+		t.Fatalf("labels = %s, want the ci-maintainer lane", labels)
+	}
+
+	// The second click finds the open tracker and reuses it: no second issue.
+	s.mu.Lock()
+	s.open = []map[string]any{{"number": 77, "title": "[shared-ci] zizmor failing across acme/widget", "body": body, "user": map[string]any{"login": "hive-bot"}}}
+	s.mu.Unlock()
+	res, err = c.EnsureSharedCIIssue(context.Background(), cl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Action != "reused" || res.Issue != 77 || len(s.created) != 1 {
+		t.Fatalf("second click = %+v, creates = %d, want the same issue reused", res, len(s.created))
+	}
+
+	// A grown failure is brought up to date, still without a second issue.
+	snapPR := zizmorPR(645, true)
+	snapPR.BaseRedChecks = []string{"zizmor"}
+	cl.PRs = []int{594, 645}
+	res, err = c.EnsureSharedCIIssue(context.Background(), cl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Action != "updated" || res.Issue != 77 || len(s.created) != 1 || len(s.edits) != 1 || !strings.Contains(s.edits[0], "#645") {
+		t.Fatalf("grown failure = %+v, creates = %d, edits = %v", res, len(s.created), s.edits)
+	}
+
+	// An incident someone else opened is theirs: reused, never edited or
+	// duplicated.
+	s.mu.Lock()
+	s.open = []map[string]any{{"number": 77, "title": "[shared-ci] zizmor failing across acme/widget", "body": "Filed by hand.", "user": map[string]any{"login": "kylerankin"}}}
+	s.mu.Unlock()
+	if res, err = c.EnsureSharedCIIssue(context.Background(), cl); err != nil || res.Action != "reused" || res.Issue != 77 || len(s.created) != 1 || len(s.edits) != 1 {
+		t.Fatalf("foreign incident = %+v (%v), creates = %d, edits = %v", res, err, len(s.created), s.edits)
+	}
+
+	// A recently closed incident is not re-filed: the note says so.
+	s.mu.Lock()
+	s.open, s.closed = nil, []map[string]any{{"number": 77, "title": "[shared-ci] zizmor failing across acme/widget", "state_reason": "not_planned",
+		"closed_at": time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)}}
+	s.mu.Unlock()
+	res, err = c.EnsureSharedCIIssue(context.Background(), cl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Action != "not-filed" || res.Issue != 0 || len(s.created) != 1 {
+		t.Fatalf("recently closed = %+v, creates = %d, want nothing filed", res, len(s.created))
+	}
+
+	// A cluster without a repository or check is a caller's mistake.
+	if _, err := c.EnsureSharedCIIssue(context.Background(), SharedCICluster{Check: "zizmor"}); err == nil {
+		t.Fatal("a cluster with no repository must be refused")
+	}
+}
+
+// The Flow panel reads the trackers the sweep remembers to know a fix is
+// already under way before the red-main breaker trips
+// (hivecommons/hive#28743): the lookup makes no GitHub call and matches the
+// repository and check without case.
+func TestOpenSharedCITracker(t *testing.T) {
+	s := &sharedCIIssueServer{}
+	srv := httptest.NewServer(s.handler(t))
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	if n := c.OpenSharedCITracker("acme/widget", "zizmor"); n != 0 {
+		t.Fatalf("nothing read yet: %d", n)
+	}
+	open := map[string]map[string]*gh.Issue{"acme/widget": {
+		"zizmor": {Number: gh.Ptr(77), Title: gh.Ptr("[shared-ci] zizmor failing across acme/widget"), Body: gh.Ptr(SharedCIIssueMarker), User: &gh.User{Login: gh.Ptr("hive-bot")}},
+	}}
+	c.rememberSharedCITrackers(open, nil)
+	if n := c.OpenSharedCITracker("ACME/Widget", "Zizmor"); n != 77 {
+		t.Fatalf("tracker = %d, want 77 matched without case", n)
+	}
+	if n := c.OpenSharedCITracker("acme/widget", "lint"); n != 0 {
+		t.Fatalf("another check's tracker = %d, want none", n)
+	}
+	if n := c.OpenSharedCITracker("acme/other", "zizmor"); n != 0 {
+		t.Fatalf("another repository's tracker = %d, want none", n)
 	}
 }

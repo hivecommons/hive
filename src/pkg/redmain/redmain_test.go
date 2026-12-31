@@ -241,3 +241,23 @@ func TestActiveCarriesSettledSHA(t *testing.T) {
 		t.Fatal("blank or nil SHA must give no short SHA")
 	}
 }
+
+// The suspect — the pull request that merged the commit the red settled at —
+// rides the run into the fact, so the Flow panel can name the likely cause
+// (hivecommons/hive#28743).
+func TestActiveCarriesSuspect(t *testing.T) {
+	tr := NewTracker()
+	tr.Observe("acme/widget", "main", map[string]RedRun{"unit": {
+		URL: "u1", SHA: "abc1234", CompletedAt: t0, Suspect: 123, SuspectURL: "https://github.test/acme/widget/pull/123",
+	}}, t0)
+	f := tr.Active("acme/widget", time.Hour, t0.Add(2*time.Hour))
+	if f == nil || f.Suspect != 123 || f.SuspectURL != "https://github.test/acme/widget/pull/123" {
+		t.Fatalf("Active = %+v, want the suspect PR #123", f)
+	}
+	// An observation without one (the commit had no merged pull request)
+	// clears it: the cause is left out, never left stale.
+	tr.Observe("acme/widget", "main", map[string]RedRun{"unit": {URL: "u2", SHA: "abc1234", CompletedAt: t0.Add(3 * time.Hour)}}, t0.Add(3*time.Hour))
+	if f = tr.Active("acme/widget", time.Hour, t0.Add(3*time.Hour)); f == nil || f.Suspect != 0 || f.SuspectURL != "" {
+		t.Fatalf("Active = %+v, want the suspect gone", f)
+	}
+}

@@ -1386,7 +1386,7 @@ nothing.
 - **Words** — headline ≤ 16 + the caption
 - **Held by** — `flow_charts.test.js`, `TestBuildModelFlow`
 
-### `static/flow-panel.js` (`view`, `notMoving`, `markup`, `targetsOf`, `send`, `note`, `netWords`, `gapSvg`, `bandsSvg`, `bandWords`, `legendHtml`, `bandsTable`) and `SayFlow`, `AdviseFlow` (Go, `pkg/autobalance`)
+### `static/flow-panel.js` (`view`, `notMoving`, `markup`, `targetsOf`, `send`, `note`, `netWords`, `gapSvg`, `bandsSvg`, `bandWords`, `legendHtml`, `bandsTable`, `startFix`, `startFixShows`, `baseRedDetails`) and `SayFlow`, `AdviseFlow` (Go, `pkg/autobalance`)
 
 The Flow card in Throughput shows four numbers, each with a small line.
 Working is the Throughput menu chip's middle number.
@@ -1401,6 +1401,7 @@ The card shows the switch *Off / Advise* and one sentence.
 - *Merging is the limit: 14 changes are approved but not merging.*
 - *On target. Nothing needs you.*
 - *Review is the limit: 21 changes are in review.*
+- *The base branch is failing its checks, so nothing can merge until that is fixed. Probably #123.* (the likely cause is left out where the hive does not know it, hivecommons/hive#28743)
 - *The hive has used up its requests to the forge. It goes on at 15:42Z.*
 - *The one rule is off, so what is in work is not counted.*
 
@@ -1420,6 +1421,7 @@ The sentence's hover and the first line of Details say:
 The rest of Details explains what the numbers are made of.
 
 - *Forge requests: 1320 of 5000 left. They go on at …*
+- *Failing on the base branch: build, lint. Red since Dec 30, 06:16. Likely cause: #123. Fix under way: tracking issue #77 and change #124.* (each part is left out where the hive does not know it, hivecommons/hive#28743)
 - *How often they would run: quality from 3h to 4h.*
 - *Not moving: 9 ready but not merging, oldest 2 h. 4 conflicts. 2 failed checks. 1 AI credit line.* (each number opens the activity monitor on its rows)
 - *What limits the flow: …*
@@ -1446,6 +1448,11 @@ Details also has four target boxes, form notes and two validation messages.
 - *The higher number of merges per hour is below the lower one.*
 - *Use whole numbers from 0 to 10000. Empty means the default.*
 
+The one button beside the sentence, while the base branch fails its checks and no fix is under way (hivecommons/hive#28743):
+
+- *Start a fix* — files or reuses the shared tracking issue and kicks the agent it is routed to; the owner's
+- *Starting a fix…* / *Tracking issue filed: #77. ci-maintainer was kicked.* (the endpoint's answer line beside the button)
+
 Loading and failure messages:
 
 - *Reading the numbers…*
@@ -1453,10 +1460,10 @@ Loading and failure messages:
 - *The Flow panel could not be loaded. Reload the page to try again.*
 
 It says *change* for a pull request or a merge request, so it reads the same on every forge.
-New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28745](https://github.com/hivecommons/hive/issues/28745), [#28747](https://github.com/hivecommons/hive/issues/28747), [#28887](https://github.com/hivecommons/hive/issues/28887)).
+New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28745](https://github.com/hivecommons/hive/issues/28745), [#28747](https://github.com/hivecommons/hive/issues/28747), [#28743](https://github.com/hivecommons/hive/issues/28743), [#28887](https://github.com/hivecommons/hive/issues/28887)).
 
 - **Words** — 2 sentences; notes and refusals ≤ 12
-- **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`
+- **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`, `flow_balance_panel_test.go` (`startFix`, the button and the endpoint)
 
 ### `static/flow-panel.js` (`drawFilters`, `filterWords`, `filtered`) and `SayFlowView` (Go, `pkg/autobalance`), the card narrowed
 

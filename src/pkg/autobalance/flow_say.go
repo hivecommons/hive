@@ -58,7 +58,7 @@ func sayFlow(r FlowReadings, t FlowTargets, advise bool) FlowSentence {
 	s := r.Stages
 	switch {
 	case r.BaseRed:
-		return FlowSentence{About: FlowSayBase, Line: "The base branch is failing its checks, so nothing can merge until that is fixed."}
+		return FlowSentence{About: FlowSayBase, Line: flowBaseRedLine(r.BaseRedDetail)}
 	case r.Budget.UsedUp(r.Now):
 		return FlowSentence{About: FlowSayBudget, Line: flowBudgetLine(r.Budget, r.Now)}
 	case !r.StartedAt.IsZero() && r.Now.Before(r.StartedAt.Add(FlowRestartHold)):
@@ -99,6 +99,19 @@ func flowBudgetLine(b *FlowBudget, now time.Time) string {
 	line := "The hive has used up its requests to the forge."
 	if b != nil && b.ResetAt != nil && now.Before(*b.ResetAt) {
 		line += " It goes on at " + b.ResetAt.UTC().Format("15:04Z") + "."
+	}
+	return line
+}
+
+// flowBaseRedLine is the sentence about a red base branch
+// (hivecommons/hive#28743). With a likely cause known it names it — "the
+// operator reads the failing checks, finds the change that broke it" is what
+// the sentence does for them — and where the cause is not known it stops at
+// the problem.
+func flowBaseRedLine(d *FlowBaseRed) string {
+	line := "The base branch is failing its checks, so nothing can merge until that is fixed."
+	if d != nil && d.Suspect != "" {
+		line += " Probably " + d.Suspect + "."
 	}
 	return line
 }
@@ -148,7 +161,11 @@ func flowSource(about string, r FlowReadings, t FlowTargets) string {
 	}
 	switch about {
 	case FlowSayBase:
-		return "A change in the primary repository fails only checks that fail on its base branch too, from the check results the hive read last."
+		src := "A change in the primary repository fails only checks that fail on its base branch too, from the check results the hive read last."
+		if d := r.BaseRedDetail; d != nil && d.Suspect != "" {
+			src += " The likely cause is the change that merged the commit the failing run settled at, from the forge's own record of the commit."
+		}
+		return src
 	case FlowSayBudget:
 		if r.Budget != nil && r.Budget.Limit > 0 {
 			return fmt.Sprintf("%d of %d requests left in this window, from the forge's own answer.", r.Budget.Remaining, r.Budget.Limit)
