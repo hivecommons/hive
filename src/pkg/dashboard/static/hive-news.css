@@ -28,6 +28,12 @@
 .news-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); gap: var(--sp-7) var(--sp-8); align-items: start; }
 .news-story { min-width: 0; overflow-wrap: anywhere; scroll-margin-top: var(--sp-9); }
 .news-story > * + * { margin-top: var(--sp-3) !important; }
+/* The box's shape is fixed, by the SVG's own width and height and here. */
+.news-picture { display: block; width: 100%; max-width: 20rem; height: auto; aspect-ratio: 8 / 3; color: var(--news-accent); }
+.news-lead .news-picture { max-width: 30rem; }
+.news-sign { margin-right: var(--sp-3); vertical-align: text-bottom; color: var(--news-accent); }
+.news-source { max-width: 75ch; color: var(--muted); font-size: var(--fs-sm); }
+@media (forced-colors: active) { .news-picture, .news-sign { color: CanvasText; } }
 .news-kicker { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); color: var(--muted); font-size: var(--fs-sm); }
 .news-kicker > span:first-child { color: var(--news-accent); font-weight: var(--fw-semibold); }
 .news-private { color: color-mix(in srgb, var(--yellow) 55%, var(--text)); font-size: var(--fs-sm); font-weight: var(--fw-semibold); }

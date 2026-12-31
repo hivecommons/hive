@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Offline tests for hive-coverage.py (#28675)."""
+"""Offline tests for hive-coverage.py (#28675, #29019)."""
+import contextlib
 import importlib.util
+import io
 import json
 import pathlib
+import tempfile
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -47,16 +50,52 @@ class BranchGuardTests(unittest.TestCase):
         self.assertIn("default branch", hc.branch_refusal("refs/heads/dev", "dev"))
 
     def test_release_lines_refused(self):
-        for b in ("main", "master", "v6", "release/1.2", "release-2", ""):
+        for b in ("main", "master", "v6", "1.2", "Main", "MAIN", "V6", "Release-2",
+                  "release/1.2", "releases/9", ""):
             self.assertIsNotNone(hc.branch_refusal(b, "other"), b)
 
     def test_dedicated_branch_allowed(self):
         for b in ("hive-coverage", "quality-badges", "coverage/data"):
             self.assertIsNone(hc.branch_refusal(b, "main"), b)
 
+    def test_protected_branch_refused(self):
+        why = hc.branch_refusal("hive-coverage", "main", protected=True)
+        self.assertIn("protection", why)
+        self.assertIsNone(hc.branch_refusal("hive-coverage", "main", protected=False))
+
+    def test_open_change_request_head_refused(self):
+        why = hc.branch_refusal("hive-coverage", "main", open_change_requests=1)
+        self.assertIn("open change request", why)
+        self.assertIn("2 open change requests",
+                      hc.branch_refusal("hive-coverage", "main", open_change_requests=2))
+        self.assertIsNone(hc.branch_refusal("hive-coverage", "main", open_change_requests=0))
+
     def test_cli(self):
         self.assertEqual(hc.main(["check-branch", "--branch", "main", "--default", "main"]), 1)
         self.assertEqual(hc.main(["check-branch", "--branch", "hive-coverage", "--default", "main"]), 0)
+        self.assertEqual(
+            hc.main(["check-branch", "--branch", "hive-coverage", "--default", "main", "--protected"]), 1)
+        self.assertEqual(hc.main(
+            ["check-branch", "--branch", "hive-coverage", "--default", "main",
+             "--open-change-requests", "1"]), 1)
+        self.assertEqual(hc.main(
+            ["check-branch", "--branch", "hive-coverage", "--default", "main",
+             "--open-change-requests", "0"]), 0)
+
+
+class BuildCliTests(unittest.TestCase):
+    def test_missing_report_file_clear_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = str(pathlib.Path(tmp) / "jacoco.xml")
+            out = str(pathlib.Path(tmp) / "hive-coverage.json")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = hc.main(["build", "--format", "jacoco", "--input", missing,
+                              "--tool", "JaCoCo", "--out", out])
+            self.assertEqual(rc, 1)
+            self.assertIn("jacoco.xml", err.getvalue())
+            self.assertNotIn("Traceback", err.getvalue())
+            self.assertFalse(pathlib.Path(out).exists())
 
 
 class ValidateTests(unittest.TestCase):

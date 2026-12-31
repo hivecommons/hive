@@ -157,7 +157,11 @@ func (s *Server) handleWorkflowImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.auditFromRequest(r, "workflow_import", fmt.Sprintf("%s hash=%s tier=%s", e.Key(), shortHash(b.Hash), b.Tier), "")
-	jsonStatusResponse(w, http.StatusCreated, map[string]interface{}{"entry": e, "verified": true})
+	// The imported model's lineage assumptions are checked against the
+	// hive's forge and warned about, never refused (#28760).
+	jsonStatusResponse(w, http.StatusCreated, map[string]interface{}{
+		"entry": e, "verified": true, "assumptions": workflowLineageWarnings(s.deps.Config, "", b.Model),
+	})
 }
 
 type importVerifyError struct{ err error }
@@ -360,7 +364,10 @@ func (s *Server) handleMarketplaceImport(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.auditFromRequest(r, "workflow_import", fmt.Sprintf("%s from marketplace %s@%s hash=%s tier=%s", e.Key(), name, version, shortHash(b.Hash), b.Tier), "")
-	jsonStatusResponse(w, http.StatusCreated, map[string]interface{}{"entry": e, "verified": true, "source": name + "@" + version})
+	jsonStatusResponse(w, http.StatusCreated, map[string]interface{}{
+		"entry": e, "verified": true, "source": name + "@" + version,
+		"assumptions": workflowLineageWarnings(s.deps.Config, "", b.Model),
+	})
 }
 
 // marketplacePublishRequest is the body of POST /api/marketplace/workflows/publish.
