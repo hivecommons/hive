@@ -502,6 +502,7 @@
       const count = document.getElementById('hive-news-search-count');
       if (!input || !box || !count) return;
       const q = input.value.trim();
+      const seq = ++_hiveNewsSearchSeq; // an emptied box also drops the search in flight
       if (!q) { box.hidden = true; box.innerHTML = ''; count.textContent = ''; return; }
       const projectSel = document.getElementById('hive-news-project');
       const themeSel = document.getElementById('hive-news-theme');
@@ -510,7 +511,6 @@
       let url = '/api/news/search?q=' + encodeURIComponent(q);
       if (project) url += '&project=' + encodeURIComponent(project);
       if (theme) url += '&theme=' + encodeURIComponent(theme);
-      const seq = ++_hiveNewsSearchSeq;
       try {
         const data = await hiveNewsFetch(url);
         if (seq !== _hiveNewsSearchSeq) return; // a newer search is in flight

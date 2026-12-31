@@ -410,6 +410,18 @@ global.fetch = async p => ({ ok: true, json: async () => p === '/api/news' ? { e
   await hiveNewsSearch();
   assert.equal(resultsBox.hidden, true);
   assert.equal(searchCount.textContent, '');
+  // An answer that arrives after the box was emptied is not drawn.
+  let answer;
+  global.fetch = () => new Promise(done => { answer = done; });
+  els['hive-news-search'].value = 'docker';
+  const late = hiveNewsSearch();
+  els['hive-news-search'].value = '';
+  await hiveNewsSearch();
+  answer({ ok: true, json: async () => ({ results: [{ edition_date: '2026-12-30', story_id: 's1', headline: 'Late', snippet: 'S' }] }) });
+  await late;
+  assert.equal(resultsBox.hidden, true, 'a late answer does not bring the results back');
+  assert.equal(resultsBox.innerHTML, '');
+  assert.equal(searchCount.textContent, '');
   global.fetch = async () => ({ ok: true, json: async () => ({ enabled: false, archive: [] }) });
   await hiveNewsLoad();
   assert.ok(els['hive-news-section'].hidden && nav.hidden, 'switched off, the section and its menu entry go');
@@ -720,4 +732,17 @@ const frame = async () => { frames.splice(0).forEach(fn => fn()); await settle()
   fail = false; await hiveNewsFeedMore(); assert.equal(drawn().length, 6);
 })().catch(err => { console.error(err); process.exit(1); });
 `)
+}
+
+// The narrowing lists stay out of sight until there is something to narrow:
+// their display rule outranks the browser's own rule for hidden, so the sheet
+// has to say it (#28978).
+func TestHiveNewsNarrowRowHides(t *testing.T) {
+	css, err := os.ReadFile("static/hive-news.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(css), ".hive-news-narrow[hidden] { display: none; }") {
+		t.Fatal("hive-news.css does not hide .hive-news-narrow[hidden]")
+	}
 }
