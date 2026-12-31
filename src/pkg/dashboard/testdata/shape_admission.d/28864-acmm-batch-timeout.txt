@@ -1,0 +1,7 @@
+methods +1
+agentsPushWorkflows (#28864) reports whether this hive's GitHub App holds
+workflows: write, so the ACMM issue's "Do not change" text stops ruling out
+the workflow files the issue offers when the App can push them. It reads
+Server.deps.GHAppAuth like the neighbouring probe in acmm_issue_filing.go
+(acmmRepoOwnedByUser), and the issue builders it feeds are package-level
+functions, so a subpackage would only wrap one probe call.
