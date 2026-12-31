@@ -63,6 +63,13 @@
 # final say. A hive that states no number, or an older hive whose answer has
 # no such field, changes nothing.
 #
+# WHICH REPOSITORY (hivecommons/hive#28991). The run names its own
+# HIVE_PRODUCER_REPOS in the question. While governor.producer_repo_weighting
+# is on, the answer carries repo_weighting: focus_order (where to work, drawn by
+# how much room each repository has) and repos (what the prompt names). Only
+# repositories on the job's own list are used. With no repo_weighting in the
+# answer the run rotates over its list by the clock, as before.
+#
 # GitHub writes go through the image's gh wrapper with
 # HIVE_AGENT_TOKEN_CACHE (the wrapper's own token-injection mechanism),
 # under the contributor identity. The agent turn is launched exactly the
@@ -215,7 +222,7 @@ echo "[producer] role gate passed: $ROLE (identity $(python3 -c 'import json,sys
 #                                        for, so the turn is not started blind
 DRAIN_JSON="$CFG/producer-allowed.json"
 DRAIN_CODE="$(curl -sS -o "$DRAIN_JSON" -w '%{http_code}' \
-  -H @"$HDR" "$HIVE_URL/api/contribute/producer-allowed?role=$ROLE" 2>/dev/null || echo 000)"
+  -H @"$HDR" "$HIVE_URL/api/contribute/producer-allowed?role=$ROLE&repos=$(printf '%s' "${HIVE_PRODUCER_REPOS:-}" | tr -d '[:space:]')" 2>/dev/null || echo 000)"
 rm -f "$HDR"
 drain_field() { # drain_field <dotted.key> ; one line, "" when absent or unreadable
   python3 -c 'import json,sys
@@ -387,6 +394,26 @@ HIVE_PRODUCER_REPOS="${HIVE_PRODUCER_REPOS:?HIVE_PRODUCER_REPOS not set}"
 IFS=',' read -r -a REPOS <<< "$HIVE_PRODUCER_REPOS"
 REPO_OF_RUN="${REPOS[$(( $(date -u +%s) / 60 % ${#REPOS[@]} ))]}"
 
+# ── Weighting: the hive favours repositories with room (hivecommons/hive#28991) ──
+# weighted_repos <key>: that list of the answer's repo_weighting, comma-joined,
+# kept to the job's own repositories. "" when the hive sent none.
+weighted_repos() {
+  python3 -c 'import json,sys
+own=[r.strip() for r in sys.argv[2].split(",")]
+sent=(json.load(open(sys.argv[1])).get("repo_weighting") or {}).get(sys.argv[3]) or []
+print(",".join(r for r in sent if r in own))' "$DRAIN_JSON" "$HIVE_PRODUCER_REPOS" "$1" 2>/dev/null || true
+}
+PROMPT_REPOS="$HIVE_PRODUCER_REPOS"
+FOCUS_ORDER="$(weighted_repos focus_order)"
+WEIGHTED_REPOS="$(weighted_repos repos)"
+if [ -n "$FOCUS_ORDER" ] && [ -n "$WEIGHTED_REPOS" ]; then
+  REPO_OF_RUN="${FOCUS_ORDER%%,*}"
+  PROMPT_REPOS="$WEIGHTED_REPOS"
+  # A repository that is held back still gets a turn now and then.
+  case ",$PROMPT_REPOS," in *",$REPO_OF_RUN,"*) ;; *) PROMPT_REPOS="$REPO_OF_RUN,$PROMPT_REPOS" ;; esac
+  echo "[producer] the hive weighs repositories: focus=$REPO_OF_RUN prompt=$PROMPT_REPOS"
+fi
+
 # ── Render the role's producer prompt ──
 PROMPT_FILE="$PROMPTS_DIR/$ROLE.md"
 if [ ! -f "$PROMPT_FILE" ]; then
@@ -394,7 +421,7 @@ if [ ! -f "$PROMPT_FILE" ]; then
 fi
 PROMPT_OUT="$CFG/producer-prompt.md"
 sed -e "s|@@ROLE@@|$ROLE|g" \
-    -e "s|@@REPOS@@|$HIVE_PRODUCER_REPOS|g" \
+    -e "s|@@REPOS@@|$PROMPT_REPOS|g" \
     -e "s|@@REPO_OF_RUN@@|$REPO_OF_RUN|g" \
     -e "s|@@MAX_ISSUES@@|$MAX_ISSUES|g" \
     -e "s|@@USERNAME@@|$GIT_USER|g" \
