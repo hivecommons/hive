@@ -20,7 +20,8 @@
 #
 # The pattern, and why each part is safe to apply without a human:
 #
-#   - src/crux/** and .github/workflows/crux-sync.yml are deleted on v7.
+#   - src/crux/**, .github/workflows/crux-sync.yml and
+#     .github/workflows/crux-file-size-ratchet.yml are deleted on v7.
 #     Keep v7's deletion. Any v6-only file under src/crux is removed too: the
 #     module does not exist on this line at all, not even partially.
 #   - Every import of github.com/hivecommons/hive/crux becomes
@@ -262,7 +263,7 @@ while IFS= read -r entry; do
   status="${entry%% *}"
   path="${entry#* }"
   case "${path}" in
-    "${RETIRED_DIR}"/*|"${RETIRED_WORKFLOW}")
+    "${RETIRED_DIR}"/*|"${RETIRED_WORKFLOW}"|"${RETIRED_RATCHET}")
       git rm -q -f -- "${path}" ;;
     *)
       # A delete/modify conflict anywhere else is a v7 deletion the resolver
@@ -290,7 +291,7 @@ while IFS= read -r entry; do
   status="${entry%% *}"
   path="${entry#* }"
   case "${path}" in
-    "${RETIRED_DIR}"/*|"${RETIRED_WORKFLOW}") continue ;;
+    "${RETIRED_DIR}"/*|"${RETIRED_WORKFLOW}"|"${RETIRED_RATCHET}") continue ;;
   esac
   case "${status}" in
     DD|AU|UD|UA|DU|AA|UU) ;;
@@ -339,7 +340,7 @@ if [ -e "${RETIRED_DIR}" ] || [ -n "$(git ls-files -- "${RETIRED_DIR}")" ]; then
   git rm -r -q -f --cached -- "${RETIRED_DIR}" 2>/dev/null || true
   rm -rf -- "${RETIRED_DIR}"
 fi
-git rm -q -f --ignore-unmatch -- "${RETIRED_WORKFLOW}" 2>/dev/null || true
+git rm -q -f --ignore-unmatch -- "${RETIRED_WORKFLOW}" "${RETIRED_RATCHET}" 2>/dev/null || true
 
 # v6's releases consume changelog.d fragments (compile them into CHANGELOG.md
 # and delete them) while v7 has not compiled them yet, so the forward-merge
@@ -503,6 +504,30 @@ if [ -f "${SHELLCHECK_RATCHET}" ]; then
   sed -i.bak -e "\\#^${RETIRED_DIR}/#d" "${SHELLCHECK_RATCHET}"
   rm -f -- "${SHELLCHECK_RATCHET}.bak"
 fi
+
+# A workflow v7 owns keeps v7's side of its conflicts, and with it the runner
+# line v7 had. v6 decides which pool each job uses, so every job both lines
+# have takes v6's runs-on (#28939: a job missed the pool split). Copying the
+# line covers every routing v6 applies, without running each routing script
+# with its list of jobs.
+while IFS= read -r path; do
+  [ -n "${path}" ] || continue
+  git show "${theirs}:${path}" > "${path}.v6"
+  awk '
+    FNR == 1 { in_jobs = 0; job = "" }
+    /^[^[:space:]#]/ { in_jobs = ($0 ~ /^jobs:/); job = "" }
+    in_jobs && /^  [A-Za-z0-9_-]+:[[:space:]]*(#.*)?$/ {
+      job = $1; sub(/:.*/, "", job)
+    }
+    in_jobs && job != "" && /^    runs-on:[[:space:]]*[^[:space:]#]/ {
+      if (NR == FNR) runs_on[job] = $0
+      else if (job in runs_on) $0 = runs_on[job]
+    }
+    NR != FNR { print }
+  ' "${path}.v6" "${path}" > "${path}.new"
+  cat "${path}.new" > "${path}"
+  rm -f -- "${path}.v6" "${path}.new"
+done <<<"$(git diff --name-only --diff-filter=M "${theirs}" -- .github/workflows)"
 
 # --- 4. Coherence checks ---------------------------------------------------
 

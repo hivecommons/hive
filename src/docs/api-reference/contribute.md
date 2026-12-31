@@ -15,7 +15,7 @@ Part of the [Dashboard REST API reference](../api-reference.md); see that page f
 | `GET` | `/api/v1/contributor/me/waiting` | Contributor registration token | Items waiting on the calling contributor (`hive.contributor.waiting/v1`); see [api-reference.md](../api-reference.md) ([#25003](https://github.com/hivecommons/hive/issues/25003)) | `pkg/dashboard/contribute_waiting.go` |
 | `GET` | `/api/contribute/repositories` | Public | Contribution-eligible repositories for a contributor `repo_scope`: `{repositories:[{id,forge,host,full_name}],refused:[{forge,host,full_name,reason}],generated_at}`, the monitored repos minus `hub.disabled_repos`; `id` is `{forge}/{host}/{owner}/{name}` lower-cased ([#12805](https://github.com/hivecommons/hive/issues/12805)). `refused` lists each monitored repo that is not offered, with the reason `unsupported_forge` or `disabled_repo` ([#20417](https://github.com/hivecommons/hive/issues/20417)) | `pkg/dashboard/api_contribute.go:332` |
 | `GET` | `/api/contribute/activity` | Public | Contribute Activity | `pkg/dashboard/api_contribute.go:336` |
-| `GET` | `/api/contribute/fleet` | Public | Contribute Fleet | `pkg/dashboard/api_contribute.go:337` |
+| `GET` | `/api/contribute/fleet` | Public | Contribute Fleet; honors `Accept-Encoding: gzip`; `Cache-Control: private`, so a shared cache never serves one viewer's role-filtered copy to another | `pkg/dashboard/api_contribute.go:337` |
 | `GET` | `/api/contribute/events` | Public | Contribute Events (SSE). Every frame carries a monotonic `seq`; a connection whose channel filled gets a `gap` frame naming how many events it missed, so a long-lived client can tell "nothing happened" from "I missed events" ([#6218](https://github.com/hivecommons/hive/issues/6218)) | `pkg/dashboard/api_contribute.go:341` |
 | `GET` | `/api/contribute/queue` | Public | Contribute Queue | `pkg/dashboard/api_contribute.go:344` |
 | `GET` | `/api/contribute/opportunistic` | Public | Contribute Opportunistic | `pkg/dashboard/api_contribute.go:348` |
@@ -57,7 +57,7 @@ Part of the [Dashboard REST API reference](../api-reference.md); see that page f
 | `POST` | `/api/contribute/queue/hold/clear` | Public | Contribute Queue Hold Clear | `pkg/dashboard/api_contribute.go:431` |
 | `GET` | `/api/contribute/interests` | Public | Contribute Interests | `pkg/dashboard/api_contribute.go:444` |
 | `PUT` | `/api/contribute/interests` | Public | Contribute Interests | `pkg/dashboard/api_contribute.go:445` |
-| `GET` | `/api/contributors` | Dashboard auth/session | Contributors List | `pkg/dashboard/api_contribute.go:453` |
+| `GET` | `/api/contributors` | Dashboard auth/session | Contributors List; honors `Accept-Encoding: gzip` | `pkg/dashboard/api_contribute.go:453` |
 | `GET` | `/api/contributors/{id}` | Dashboard auth/session | Contributor Get | `pkg/dashboard/api_contribute.go:455` |
 | `POST` | `/api/contributors/{id}/wall-mute` | Owner only | Mute or unmute a contributor from posting to the contributor wall; action is audit logged. | `pkg/dashboard/api_contribute.go` |
 | `PUT` | `/api/contributors/{id}/trust` | Owner only | Contributor Trust | `pkg/dashboard/api_contribute.go:457` |
