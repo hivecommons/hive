@@ -1,0 +1,227 @@
+package dashboard
+
+import (
+	"strings"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
+	"github.com/hivecommons/hive/pkg/lanehealth"
+	"github.com/hivecommons/hive/pkg/rotation"
+)
+
+// Lane health and the standby failover trigger (hivecommons/hive#29294).
+//
+// A native agent lane whose provider guards fire — the inference budget
+// latch, or the provider headroom below the autoscale floor — used to keep
+// its queue while standby clankers sat idle: suppression (the governor
+// pausing the lane) was the only trigger the standby machinery had, and the
+// dashboard said nothing about a lane that was degraded but not paused. The
+// 2026-12-31 stall on hosted-kubestellar-hive-ojv6 was exactly that shape:
+// the reviewer and adjudicator hit the Anthropic monthly spend limit,
+// review heads ended in review-dispatch-exhausted holds, and GLM-backed
+// clankers were connected and idle the whole time.
+//
+// This file closes the gap in the smallest way that reuses everything: the
+// pure latch lives in pkg/lanehealth, the rows below fold it into the
+// status payload, and the standby dispatch path (contribute_standby_dispatch.go)
+// accepts a degraded lane whose standby block opted into
+// failover_on_degraded. Qualification, floors, daily caps, suspension and
+// hold-gated completion are untouched — the trigger widened, not the path.
+
+// LaneHealthRow is one lane's health verdict in the status payload. It is
+// server-derived like the autoscaler snapshots beside it: built in the
+// status pass, never written by a client.
+type LaneHealthRow struct {
+	// Lane is the agent name the verdict is about.
+	Lane string `json:"lane"`
+	// State is lanehealth.StateHealthy or lanehealth.StateDegraded.
+	State string `json:"state"`
+	// Reason names the provider guard that latched a degraded lane
+	// (autoscale's GuardProviderBudget / GuardProviderHeadroom).
+	Reason string `json:"reason,omitempty"`
+	// Since is when the lane entered the state it is in.
+	Since time.Time `json:"since,omitempty"`
+	// Failover is true when the lane is degraded and its standby block
+	// opted into failover_on_degraded: the lane's queued work is being
+	// offered to standby clankers (auto dispatch additionally requires
+	// auto_dispatch, exactly as a paused lane's does).
+	Failover bool `json:"failover,omitempty"`
+	// Detail is the one-sentence form the dashboard renders, so the board
+	// says "degraded, failed over to clankers" instead of silently parking
+	// items.
+	Detail string `json:"detail,omitempty"`
+}
+
+// laneHealthMonitor returns the server's lane-health latch, building it on
+// first use so a Server assembled without one (tests, embedded hives)
+// still observes lanes.
+func (s *Server) laneHealthMonitor() *lanehealth.Monitor {
+	s.laneHealthMu.Lock()
+	defer s.laneHealthMu.Unlock()
+	if s.laneHealth == nil {
+		s.laneHealth = lanehealth.NewMonitor()
+	}
+	return s.laneHealth
+}
+
+// laneHealthObservations reads every configured, enabled agent lane's
+// provider-guard inputs: the same two signals the autoscale controller
+// reads each cycle, so a lane-health row can never disagree with an
+// autoscale decision about the same cycle. No I/O — the budget latch is
+// the registered provider's in-memory state and the headroom is the
+// rotation manager's last snapshot.
+func (s *Server) laneHealthObservations(now time.Time) map[string]lanehealth.Observation {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return nil
+	}
+	cfg := s.deps.Config
+	cause, _, _, _ := InferenceBudgetExceeded()
+	budgetExceeded := strings.TrimSpace(cause) != ""
+	var reporter rotation.HeadroomReporter
+	if !headroomReporterDisabled(s.deps.RotationMgr) {
+		reporter = s.deps.RotationMgr
+	} else if !headroomReporterDisabled(s.deps.HeadroomPublisher) {
+		reporter = s.deps.HeadroomPublisher
+	}
+	obs := make(map[string]lanehealth.Observation)
+	for lane, ac := range cfg.Agents {
+		lane = strings.ToLower(strings.TrimSpace(lane))
+		if lane == "" || !ac.Enabled {
+			continue
+		}
+		headroom := lanehealth.UnknownHeadroomPct
+		if reporter != nil {
+			provider := rotation.UsageProviderForBackend(ac.Backend, cfg.Governor.Rotation.Providers)
+			if pct, ok := reporter.HeadroomResponse().LowestPctRemainingFor(provider); ok {
+				headroom = pct
+			}
+		}
+		obs[lane] = lanehealth.Observation{
+			Now:            now,
+			BudgetExceeded: budgetExceeded,
+			HeadroomPct:    headroom,
+		}
+	}
+	return obs
+}
+
+// observeLaneHealth folds one status cycle's provider signals into the
+// lane-health latch and returns the status rows: every configured lane's
+// verdict, with the failover marker where the lane's standby block opted
+// in. Nil when the server has no config, so a hive without agents adds no
+// rows.
+func (s *Server) observeLaneHealth(now time.Time) []LaneHealthRow {
+	if s == nil || s.deps == nil || s.deps.Config == nil {
+		return nil
+	}
+	cfg := s.deps.Config
+	verdicts := s.laneHealthMonitor().Observe(s.laneHealthObservations(now))
+	return laneHealthRowsForConfig(verdicts, func(lane string) *config.StandbyConfig {
+		return cfg.Agents[lane].Standby
+	}, now)
+}
+
+// laneHealthDetail renders the row's one sentence. A degraded lane without
+// the failover switch says so: "degraded, standby failover not configured"
+// is the honest board state, not a silent park.
+func laneHealthDetail(row LaneHealthRow, now time.Time) string {
+	switch {
+	case row.State != lanehealth.StateDegraded:
+		return ""
+	case row.Failover:
+		return "degraded (" + row.Reason + ") since " + formatLaneHealthTime(row.Since, now) + "; its queued work is offered to standby clankers"
+	default:
+		return "degraded (" + row.Reason + ") since " + formatLaneHealthTime(row.Since, now) + "; standby failover is not configured for this lane"
+	}
+}
+
+// formatLaneHealthTime renders a timestamp as the clock form the board's
+// other rows use, falling back to the RFC3339 instant.
+func formatLaneHealthTime(t, now time.Time) string {
+	if t.IsZero() {
+		return "unknown"
+	}
+	if sameDay(t, now) {
+		return t.Format("15:04") + " UTC"
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+// sameDay reports whether t and now fall on the same UTC calendar day.
+func sameDay(t, now time.Time) bool {
+	a, b := t.UTC(), now.UTC()
+	return a.Year() == b.Year() && a.YearDay() == b.YearDay()
+}
+
+// standbyDispatchLanes is the lane set standby auto-dispatch considers this
+// cycle: the governor-suppressed lanes (the original trigger, unchanged)
+// plus the lanes the lane-health latch marked degraded whose standby block
+// opted into failover_on_degraded. A hive where no lane opted in gets
+// exactly the suppressed list, byte for byte the previous behaviour.
+func (s *Server) standbyDispatchLanes(status *StatusPayload) []string {
+	if status == nil {
+		return nil
+	}
+	lanes := make([]string, 0, len(status.Governor.SuppressedLanes)+len(status.LaneHealth))
+	lanes = append(lanes, status.Governor.SuppressedLanes...)
+	for _, row := range status.LaneHealth {
+		if !row.Failover {
+			continue
+		}
+		seen := false
+		for _, lane := range lanes {
+			if strings.EqualFold(lane, row.Lane) {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			lanes = append(lanes, row.Lane)
+		}
+	}
+	return lanes
+}
+
+// standbyLaneFailoverEligible reports whether the lane-health latch marks
+// lane degraded with the failover marker on: the half of the standby
+// dispatch gate that accepts a degraded lane where it used to accept only
+// a governor-paused one. It reads the published status under its lock, the
+// same read standbyLaneCurrentlyPaused makes.
+func (h *ContributeWSHub) standbyLaneFailoverEligible(lane string) bool {
+	lane = strings.ToLower(strings.TrimSpace(lane))
+	if lane == "" || h == nil || h.server == nil {
+		return false
+	}
+	h.server.statusMu.RLock()
+	defer h.server.statusMu.RUnlock()
+	if h.server.status == nil {
+		return false
+	}
+	for _, row := range h.server.status.LaneHealth {
+		if strings.EqualFold(strings.TrimSpace(row.Lane), lane) {
+			return row.State == lanehealth.StateDegraded && row.Failover
+		}
+	}
+	return false
+}
+
+// laneHealthRowsForConfig is the pure half of observeLaneHealth: verdicts
+// plus config folded into rows without touching the server. It exists so
+// the row shaping (the failover marker, the detail sentence) is testable
+// without a monitor or a status build. A nil standbyFor means no lane has
+// a standby block.
+func laneHealthRowsForConfig(verdicts []lanehealth.Status, standbyFor func(lane string) *config.StandbyConfig, now time.Time) []LaneHealthRow {
+	rows := make([]LaneHealthRow, 0, len(verdicts))
+	for _, v := range verdicts {
+		row := LaneHealthRow{Lane: v.Lane, State: v.State, Reason: v.Reason, Since: v.Since}
+		degraded := v.State == lanehealth.StateDegraded
+		var standby *config.StandbyConfig
+		if standbyFor != nil {
+			standby = standbyFor(v.Lane)
+		}
+		row.Failover = degraded && standby != nil && standby.IsStandbyEnabled() && standby.StandbyFailoverOnDegraded()
+		row.Detail = laneHealthDetail(row, now)
+		rows = append(rows, row)
+	}
+	return rows
+}

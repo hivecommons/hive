@@ -1,0 +1,219 @@
+// Package lanehealth latches a native agent lane's provider health so the
+// hive can route around a degraded lane instead of parking its work
+// (hivecommons/hive#29294).
+//
+// Today the provider signals a lane's guards read — the inference budget
+// latch and the per-provider headroom floor — are surfaced (the usage gauge,
+// the review queue's throttled_intervals, an autoscale decision's blocked
+// reason) but nothing ACTS on them at the lane level: a reviewer lane whose
+// provider hit its monthly spend limit keeps its queue while standby
+// clankers sit idle, and the dashboard says nothing. This package is the
+// missing half: a small, pure state machine that folds one observation per
+// status cycle into a per-lane verdict, with hysteresis in both directions
+// so a one-cycle blip neither fails work over nor claims recovery.
+//
+// Like pkg/standby it is deliberately pure — no I/O, no ambient clock, no
+// hub or config types. The dashboard reads the signals, calls in, and
+// renders the answer; what lives here is the latch, so "when is a lane
+// degraded?" has exactly one answer and that answer is a table test.
+package lanehealth
+
+import (
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/hivecommons/hive/pkg/review/autoscale"
+)
+
+// Lane states on the wire. A lane with no row has never been observed.
+const (
+	// StateHealthy is a lane whose provider guards are not firing.
+	StateHealthy = "healthy"
+	// StateDegraded is a lane the monitor latched: its provider guards
+	// fired for LatchCycles consecutive observations.
+	StateDegraded = "degraded"
+)
+
+// Reasons a lane is degraded. They name the autoscale guard that fired, so a
+// lane-health row never disagrees with the autoscaler's own vocabulary.
+const (
+	// ReasonProviderBudget is the inference budget latch
+	// (autoscale.GuardProviderBudget): the provider is refusing on a money
+	// limit.
+	ReasonProviderBudget = autoscale.GuardProviderBudget
+	// ReasonProviderHeadroom is the per-provider headroom floor
+	// (autoscale.GuardProviderHeadroom): the lowest remaining quota of the
+	// provider the lane's backends spend fell below
+	// autoscale.MinProviderHeadroomPct.
+	ReasonProviderHeadroom = autoscale.GuardProviderHeadroom
+)
+
+const (
+	// LatchCycles is how many consecutive degraded observations it takes to
+	// latch a lane degraded. One cycle is a blip — a probe timeout, a status
+	// build that raced a reset — and failing a lane's work over on it would
+	// hand clankers work the lane was still able to run. Two consecutive
+	// cycles is the shortest run that is not a blip.
+	LatchCycles = 2
+	// RecoverCycles is how many consecutive healthy observations it takes to
+	// un-latch a degraded lane. It matches LatchCycles so recovery is no
+	// easier to claim than degradation; anything shorter would flap a lane
+	// whose quota sits exactly on the floor.
+	RecoverCycles = 2
+	// UnknownHeadroomPct is the sentinel for "no provider headroom
+	// reading", the same convention the autoscale controller uses: negative
+	// never fires the floor, because a missing probe must not stop a lane.
+	UnknownHeadroomPct = -1.0
+)
+
+// Observation is one lane's provider-guard inputs for one status cycle.
+// Both fields mirror what the autoscale controller's ProviderGuard reads,
+// so a lane-health row and an autoscale decision can never disagree about
+// the same cycle.
+type Observation struct {
+	Now time.Time
+	// BudgetExceeded is the inference budget latch
+	// (dashboard.InferenceBudgetExceeded): true while the provider is
+	// refusing on a money limit.
+	BudgetExceeded bool
+	// HeadroomPct is the lowest remaining quota of the provider the lane's
+	// backends spend; UnknownHeadroomPct when no provider has a reading,
+	// which never degrades the lane.
+	HeadroomPct float64
+}
+
+// Degraded reports whether the provider guard fires for these inputs, and
+// under which reason. It is the same predicate as
+// autoscale.ProviderGuard, restated here so the package stays pure while
+// sharing the guard constants and the floor.
+func Degraded(budgetExceeded bool, headroomPct float64) (bool, string) {
+	if budgetExceeded {
+		return true, ReasonProviderBudget
+	}
+	if headroomPct >= 0 && headroomPct < autoscale.MinProviderHeadroomPct {
+		return true, ReasonProviderHeadroom
+	}
+	return false, ""
+}
+
+// Status is one lane's verdict, the durable half of what the status payload
+// exposes. The failover decision is the caller's: it needs the config, and
+// this package must not.
+type Status struct {
+	// Lane is the agent name the observation was keyed on.
+	Lane string `json:"lane"`
+	// State is StateHealthy or StateDegraded.
+	State string `json:"state"`
+	// Reason names the guard that latched a degraded lane; empty while
+	// healthy and until the latch fires.
+	Reason string `json:"reason,omitempty"`
+	// Since is when the lane entered the state it is in.
+	Since time.Time `json:"since,omitempty"`
+}
+
+// laneState is the monitor's private per-lane bookkeeping.
+type laneState struct {
+	status Status
+	// degradedStreak counts consecutive cycles the guard fired;
+	// healthyStreak counts consecutive cycles it did not. Only one is
+	// non-zero at a time.
+	degradedStreak int
+	healthyStreak  int
+}
+
+// Monitor folds one observation set per status cycle into per-lane
+// verdicts. Safe for concurrent use: the status build and the serve paths
+// can overlap on a busy hive.
+type Monitor struct {
+	mu    sync.Mutex
+	lanes map[string]*laneState
+}
+
+// NewMonitor returns an empty monitor.
+func NewMonitor() *Monitor {
+	return &Monitor{lanes: map[string]*laneState{}}
+}
+
+// Observe folds one cycle's observations and returns the current verdict
+// for every lane in obs, sorted by lane name. Lanes absent from obs are
+// forgotten: a lane removed from the config must not keep a degraded row
+// alive in the status payload. A nil or empty map clears everything, the
+// same way.
+func (m *Monitor) Observe(obs map[string]Observation) []Status {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	present := make(map[string]bool, len(obs))
+	for lane := range obs {
+		present[lane] = true
+	}
+	for lane := range m.lanes {
+		if !present[lane] {
+			delete(m.lanes, lane)
+		}
+	}
+	out := make([]Status, 0, len(obs))
+	for lane, o := range obs {
+		out = append(out, m.observeLocked(lane, o))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Lane < out[j].Lane })
+	return out
+}
+
+// observeLocked is Observe for one lane; the caller holds m.mu.
+func (m *Monitor) observeLocked(lane string, o Observation) Status {
+	st, ok := m.lanes[lane]
+	if !ok {
+		st = &laneState{status: Status{Lane: lane, State: StateHealthy, Since: o.Now}}
+		m.lanes[lane] = st
+	}
+	now := o.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	degraded, reason := Degraded(o.BudgetExceeded, o.HeadroomPct)
+	switch {
+	case degraded && st.status.State == StateDegraded:
+		// Already latched and still firing: the streak matters only for the
+		// latch itself, so it is reset rather than grown.
+		st.degradedStreak, st.healthyStreak = 0, 0
+		if reason != "" {
+			st.status.Reason = reason
+		}
+	case degraded:
+		st.degradedStreak++
+		st.healthyStreak = 0
+		if st.degradedStreak >= LatchCycles {
+			st.status = Status{Lane: lane, State: StateDegraded, Reason: reason, Since: now}
+		}
+	case st.status.State == StateDegraded:
+		st.healthyStreak++
+		st.degradedStreak = 0
+		if st.healthyStreak >= RecoverCycles {
+			st.status = Status{Lane: lane, State: StateHealthy, Since: now}
+		}
+	default:
+		st.degradedStreak, st.healthyStreak = 0, 0
+	}
+	return st.status
+}
+
+// Snapshot returns the current verdict for every tracked lane, sorted by
+// lane name, without folding any observation. Nil for a monitor that has
+// never observed anything.
+func (m *Monitor) Snapshot() []Status {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Status, 0, len(m.lanes))
+	for _, st := range m.lanes {
+		out = append(out, st.status)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Lane < out[j].Lane })
+	return out
+}

@@ -1,0 +1,53 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+
+// hivecommons/hive#29294: a degraded native lane must be visible as
+// "degraded, failed over to standby clankers" (or the honest
+// not-configured sentence) instead of silently parking its items. The tile
+// reads window._lastStatus.laneHealth, the status payload's lane-health
+// rows, and renders nothing when no lane is degraded.
+const html = fs.readFileSync(path.join(__dirname, 'static', 'index.html'), 'utf8');
+const m = html.match(/    function laneHealthFactsHtml\(variant\) \{[\s\S]*?\n    \}\n/);
+assert.ok(m, 'laneHealthFactsHtml not found in the shipped index.html');
+const src = m[0];
+
+function renderTile(status, variant) {
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const formatDashboardDateTime = () => '22:02';
+  const window = { _lastStatus: status };
+  const fn = new Function('window', 'esc', 'formatDashboardDateTime', src + '; return laneHealthFactsHtml;')(window, esc, formatDashboardDateTime);
+  return fn(variant);
+}
+
+test('a healthy hive renders no lane-health tile', () => {
+  assert.strictEqual(renderTile({ laneHealth: [{ lane: 'reviewer', state: 'healthy' }] }), '');
+  assert.strictEqual(renderTile({}), '');
+  assert.strictEqual(renderTile(null), '');
+});
+
+test('a degraded lane without the failover switch says so honestly', () => {
+  const out = renderTile({ laneHealth: [
+    { lane: 'reviewer', state: 'healthy' },
+    { lane: 'adjudicator', state: 'degraded', reason: 'provider-headroom', since: '2026-12-31T22:02:00Z', failover: false },
+  ] });
+  assert.match(out, /adjudicator degraded \(provider-headroom\) since 22:02, standby failover not configured/);
+  assert.doesNotMatch(out, /reviewer/);
+});
+
+test('a degraded lane opted into failover says it failed over to clankers', () => {
+  const out = renderTile({ laneHealth: [
+    { lane: 'reviewer', state: 'degraded', reason: 'provider-budget', since: '2026-12-31T22:02:00Z', failover: true },
+  ] }, 'stat');
+  assert.match(out, /reviewer degraded \(provider-budget\) since 22:02, failed over to standby clankers/);
+  assert.match(out, /id="gov-lane-health-tile"/);
+});
+
+test('the strip variant renders the gm-alert metric, not the stat', () => {
+  const out = renderTile({ laneHealth: [
+    { lane: 'reviewer', state: 'degraded', reason: 'provider-budget', failover: true },
+  ] });
+  assert.match(out, /<div class="gov-metric gm-alert"/);
+  assert.doesNotMatch(out, /gov-stat/);
+});
