@@ -1,0 +1,1 @@
+- Flow panel: clicking Producing opens where producers work now, per repository — its share of the whole hive, the reason and the source of every figure, read from `GET /api/producers/repo-weights`. The list is read-only, shows the first five and then "and N more", and says when weighting is off or not learned yet ([#28989](https://github.com/hivecommons/hive/issues/28989)).

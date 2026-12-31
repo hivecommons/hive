@@ -95,6 +95,7 @@ html/customers.html
 html/debug-logs.html
 html/agents.html
 html/tracker.html
+html/hive-news.html
 html/faq.html
 html/skin-coach.html
 glue/main-script-open.html
@@ -193,6 +194,7 @@ js/throughput.js
 js/buzzsaw.js
 js/evidence.js
 js/approvals.js
+js/hive-news.js
 js/nous.js
 js/knowledge.js
 js/email-in.js

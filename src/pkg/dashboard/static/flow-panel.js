@@ -13,9 +13,11 @@
   'use strict';
 
   var API = '/api/config/governor/flow-balance';
+  var WEIGHTS_API = '/api/producers/repo-weights';
   var TARGETS = ['merges_per_hour_min', 'merges_per_hour_max', 'in_work_max', 'waiting_for_person_max'];
   var TARGET_MAX = 10000; // config.FlowTargetMax
   var LINE_W = 240, LINE_H = 28;
+  var REPOS_SHOWN = 5; // #28989: the first five, then "and N more"
   var UNKNOWN = '–';
   var TURN_HEIGHT = 384, TURN_MIN = 72; // px, the list scrolls inside
   var TURN_RESULT_MS = 300000; // how long the result of an approval stays
@@ -30,6 +32,11 @@
   var GROWS = 'var(--status-attention)', SHRINKS = 'var(--status-info)';
   var NO_HISTORY = 'Not enough history yet';
 
+  // The card narrowed (hivecommons/hive#28911). Repo is the section's own
+  // choice; the hive keeps all four for the account and does the counting.
+  var FILTER_API = '/api/stage-tracker/flow', FILTER_EVERY_MS = 10000;
+  var FILTERS = ['repo', 'workflow', 'for', 'author'];
+  var FILTER_WORDS = { 'end-user': 'end users', internal: 'internal work', hive: 'written by the hive', contributor: 'written by contributors' };
   // The adjudicator's half of Details (#28825): the track record of
   // GET /api/adjudicator/track-record, the endpoint #28817 added. The panel
   // counts nothing itself and decides nothing: it never turns shadow mode
@@ -79,7 +86,8 @@
 
   function known(v) { return typeof v === 'number' && isFinite(v); }
   function num(v) { return known(v) ? String(v) : UNKNOWN; }
-  function list(v) { return Array.isArray(v) ? v.map(Number).filter(isFinite) : []; }
+  // An hour that is not known has no point in a line, and is not 0.
+  function list(v) { return Array.isArray(v) ? v.filter(function (x) { return x != null; }).map(Number).filter(isFinite) : []; }
   function when(iso) {
     var at = new Date(iso);
     return isNaN(at) ? UNKNOWN : at.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -131,6 +139,74 @@
   // Pure: where a statement is from, and when it was read. Whatever says
   // too much, under, over or the limit goes through here.
   function sourceOf(source, at) { return source ? source + (at ? ' Read ' + when(at) + '.' : '') : ''; }
+
+  // Pure: a time window the server sends as minutes, in the panel's words:
+  // "45 minutes", "1 hour", "24 hours".
+  function spanWords(minutes) {
+    var m = Math.round(Number(minutes) || 0);
+    if (m > 0 && m % 60 === 0) { var h = m / 60; return h === 1 ? '1 hour' : h + ' hours'; }
+    return m === 1 ? '1 minute' : m + ' minutes';
+  }
+
+  // Pure: one input of a repository's weight, as a sentence with its source:
+  // the measure, the time it covers, the sample size, the record it is from
+  // and when it was worked out (#28911's rule). A figure the endpoint gives
+  // no source for says so; the panel makes none up.
+  function figureWords(f) {
+    if (!f) return '';
+    if (!f.record) return (f.measure || f.key || 'this figure') + ': source not given';
+    var words = f.measure + ': ' + (f.value != null ? num(f.value) + (f.unit ? ' ' + f.unit : '') : 'at ' + when(f.at));
+    if (f.window_minutes) words += ' over the last ' + spanWords(f.window_minutes);
+    if (f.samples != null) words += ', ' + f.samples + (f.samples === 1 ? ' sample' : ' samples');
+    return words + '. From ' + f.record + (f.as_of ? ', worked out at ' + when(f.as_of) : '') + '.';
+  }
+
+  // Pure: the source text of one repository's line. Every input is listed;
+  // with none, the panel says so rather than staying quiet, so a line with a
+  // reason never lacks source text (#28989).
+  function repoSource(r) {
+    var parts = ((r && r.inputs) || []).map(figureWords).filter(Boolean);
+    return parts.length ? parts.join(' ') : 'source not given';
+  }
+
+  // Pure: one repository's line for the list Producing opens (#28989): its
+  // name, its share in words, the endpoint's own reason, and the source
+  // behind it. The share is a share of the whole hive; when what was really
+  // opened in the last hour differs from the aim, the line says both. The
+  // panel works out no share, reason or rank of its own.
+  function repoLine(r, on) {
+    var share = '';
+    if (r && r.share != null) {
+      share = Math.round(r.share * 100) + '%';
+      var opened = r.issues_opened_share;
+      if (on && opened != null && Math.round(opened * 100) !== Math.round(r.share * 100))
+        share = 'aims for ' + share + ', ' + Math.round(opened * 100) + '% of the last hour\u2019s issues';
+    }
+    return { repo: (r && r.repo) || '', share: share, reason: (r && r.reason) || '', source: repoSource(r) };
+  }
+
+  // Pure: the texts of the list Producing opens (#28989). `a` is the last
+  // answer of GET /api/producers/repo-weights: undefined while it is being
+  // read, null when the hive gave none, the answer itself otherwise. The
+  // order is the endpoint's, a share of 0 is listed, and with one repository
+  // there is nothing to compare, so it does not open.
+  function reposView(a) {
+    var none = a == null, repos = none ? [] : a.repos || [], on = !none && a.state === 'on';
+    var lead;
+    if (none) lead = a === undefined ? 'Reading where producers work\u2026' : 'The hive has not said where producers work yet.';
+    else {
+      lead = a.message || '';
+      if (a.state === 'off') lead += ' The shares are what the weights would do.';
+      if (a.as_of) lead += ' Worked out at ' + when(a.as_of) + '.';
+    }
+    return {
+      canOpen: none || repos.length > 1,
+      heading: 'Where producers work now',
+      lead: lead,
+      lines: repos.map(function (r) { return repoLine(r, on); }),
+      more: Math.max(0, repos.length - REPOS_SHOWN),
+    };
+  }
 
   function esc(v) {
     return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -296,6 +372,47 @@
     };
   }
 
+  // Pure: what the card is narrowed to, in words; '' for all of it.
+  function filterWords(f) {
+    return FILTERS.map(function (n) {
+      var v = (f || {})[n];
+      return !v ? '' : n === 'repo' ? v.split('/').pop() : FILTER_WORDS[v] || v;
+    }).filter(Boolean).join(', ');
+  }
+
+  // Pure: the card's texts for a filter. What the hive does not know for it is
+  // a dash and is said. The numbers without the filter never stand in: `whole`
+  // gives only what no filter narrows, Your turn, the targets and the switch.
+  function filtered(whole, answer, filter, failed) {
+    var v = view(whole), a = (answer && answer.view) || null, words = filterWords(filter), s = (a && a.series) || {}, at = a && answer.generated_at;
+    var short = a && (a.produced == null || a.merged == null || (a.queue || {}).change == null);
+    var history = !a ? '' : NO_HISTORY + ' for ' + words + '. ' + (a.began ? 'The record that tells these apart began ' + when(a.began) + '.' : 'The record that tells these apart has not begun.');
+    var of = ' for ' + words + ', from the hive\u2019s record of ';
+    v.produced = num(a && a.produced) + ' per hour';
+    v.open = num(a && a.open) + ' items';
+    v.working = num(a && a.working) + ' in work';
+    v.merged = num(a && a.merged) + ' per hour';
+    v.mergedOutside = false;
+    v.mergedSource = !a ? '' : known(a.merged) ? sourceOf(a.merged + ' merged in the last hour' + of + 'merges.', at) : history;
+    v.net = a ? netWords((a.queue || {}).change) : '';
+    v.netSource = v.net ? sourceOf('Open items' + of + 'what came onto the board and left it in the last hour.', at) : '';
+    v.queue = a ? a.queue : null;
+    v.say = a ? a.say.line : failed ? 'The numbers for ' + words + ' could not be read. The next refresh tries again.' : 'Reading the numbers for ' + words + '…';
+    v.source = a ? sourceOf(a.say.source, at) : '';
+    v.notMoving = [];
+    v.details = !a ? [] : [
+      'How we know: ' + v.source,
+      known(a.produced) ? 'Opened in the last hour: ' + a.produced + '.' : '',
+      v.netSource ? v.netSource : '',
+      v.mergedSource,
+      a.untold ? a.untold + ' more opened or merged in the last hour cannot be told apart, so they are in none of these numbers.' : '',
+      short ? history : '',
+    ].filter(function (line, i, all) { return line && all.indexOf(line) === i; });
+    v.short = !!a;
+    v.lines = { produced: list(s.produced), working: list(s.working), open: list(s.open), merged: list(s.merged) };
+    return v;
+  }
+
   // Pure: the form's texts as targets, or what is wrong with them.
   function targetsOf(values) {
     var out = {};
@@ -340,10 +457,10 @@
     var ok = a.map(function (v, i) { return known(v) && known(b[i]); });
     var parts = runs(ok).filter(function (r) { return r[1] > r[0]; });
     if (!parts.length) return '';
-    // Scaled to the two lines, not from 0: the space between them is what is
-    // read here, and the numbers are beside it.
-    var all = a.concat(b).filter(known), low = Math.min.apply(null, all), span = Math.max(1, Math.max.apply(null, all) - low);
-    var x = function (i) { return i * w / (a.length - 1); }, y = function (v) { return h - 2 - (v - low) / span * (h - 4); };
+    // As the lines beside it are drawn: from 0, with the same margin, and from
+    // the first hour on record at the left edge to the last at the right.
+    var first = parts[0][0], end = parts[parts.length - 1][1], top = Math.max.apply(null, a.concat(b).filter(known).concat(1));
+    var x = function (i) { return (i - first) * w / (end - first); }, y = function (v) { return h - 1 - v / top * (h - 2); };
     var up = '', down = '', lineA = '', lineB = '';
     var shape = function (pts) { return 'M' + pts.map(function (p) { return r1(p[0]) + ' ' + r1(p[1]); }).join('L') + 'Z'; };
     parts.forEach(function (r) {
@@ -361,8 +478,7 @@
         else if (d0 + d1 < 0) down += shape([p0, p1, q1, q0]);
       }
     });
-    var last = parts[parts.length - 1][1];
-    return '<svg class="flow-gap" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" role="img" aria-label="Coming in and leaving per hour, last 24 hours. Latest recorded hour: ' + a[last] + ' came in, ' + b[last] + ' left.">'
+    return '<svg class="flow-gap" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" role="img" aria-label="Coming in and leaving per hour, last ' + (end - first + 1) + ' hours. Latest recorded hour: ' + a[end] + ' came in, ' + b[end] + ' left.">'
       + '<title>Solid line: came in. Dashed line: left. Filled between them: growing or shrinking.</title>'
       + '<path class="flow-gap-up" d="' + up + '" fill="' + GROWS + '" fill-opacity="0.45"/><path class="flow-gap-down" d="' + down + '" fill="' + SHRINKS + '" fill-opacity="0.45"/>'
       + '<path class="flow-gap-line" d="' + lineA + '"/><path class="flow-gap-line is-leaving" d="' + lineB + '"/></svg>';
@@ -482,23 +598,29 @@
     };
   }
 
-  function number(title, name, tip) {
+  function number(title, name, tip, open) {
     // The queue history's words stand under the Open number, whose count they
     // are about (#28908 made Working the in-work count).
-    return '<div title="' + tip + '"><div class="flow-name">' + title + '</div><div class="flow-big" data-flow="' + name + '"></div><div class="flow-net"' + (name === 'open' ? ' data-flow="net"' : '') + '></div><div class="flow-line" data-flow-line="' + name + '"></div></div>';
+    return '<div title="' + tip + '"' + (open ? ' data-flow-open="' + open + '" role="button" tabindex="0" aria-expanded="false"' : '') + '><div class="flow-name">' + title + '</div><div class="flow-big" data-flow="' + name + '"></div><div class="flow-net"' + (name === 'open' ? ' data-flow="net"' : '') + '></div><div class="flow-line" data-flow-line="' + name + '"></div></div>';
   }
   function choice(value, label, tip) { return '<label title="' + tip + '"><input type="radio" name="flow-mode" value="' + value + '"> ' + label + '</label>'; }
   function field(name, label) { return '<label>' + label + ' <input type="number" min="0" max="' + TARGET_MAX + '" step="1" inputmode="numeric" name="' + name + '"></label>'; }
+  function filterBox(name, label, tip) { return '<label title="' + tip + '" data-flow-filter-box="' + name + '" hidden>' + label + ' <select data-flow-filter="' + name + '"></select></label>'; }
   function markup() {
     return '<div class="flow-head"><h3 class="flow-title">Flow</h3><fieldset class="flow-switch" aria-label="What the panel does">'
       + choice('off', 'Off', 'Show how things are and suggest nothing') + choice('advise', 'Advise', 'Suggest what to change. Nothing changes by itself')
-      + '</fieldset></div><div class="flow-numbers">'
-      + number('Producing', 'produced', 'Issues opened in the last hour')
+      + '</fieldset></div><div class="flow-filters" role="group" aria-label="Show only">'
+      + filterBox('repo', 'Repo', 'Also narrows the rest of Throughput') + filterBox('workflow', 'Workflow', 'The workflow the repository uses')
+      + filterBox('for', 'For', 'End users: opened by a person Customers tags end-user, or a change that closes such an issue') + filterBox('author', 'Author', 'Hive: opened by the hive\u2019s own agents, also under a person\u2019s account')
+      + '<div class="flow-shown"><span role="status" data-flow-showing></span> <button type="button" class="hv-btn btn-secondary btn-sm" data-flow-all hidden>Show all</button></div>'
+      + '</div><div class="flow-numbers">'
+      + number('Producing', 'produced', 'Issues opened in the last hour. Opens where producers work now, per repository', 'producing')
       // In the order work goes through the hive.
       + number('Open', 'open', 'Every open issue and change, also those on hold, blocked or waiting for a person')
       + number('Working', 'working', 'What the hive can move now: ready for a worker, claimed, in progress, in checks, in review or about to merge. The Throughput menu shows the same number')
       + number('Merging', 'merged', 'Changes merged in the last hour')
-      + '</div><p class="flow-say" role="status" data-flow="say"></p>'
+      // The list Producing opens (#28989): closed until the figure is clicked.
+      + '</div><div class="flow-repos" data-flow-repos hidden></div><p class="flow-say" role="status" data-flow="say"></p>'
       + '<section class="flow-turn" aria-label="Your turn"><div class="flow-head"><h4 class="flow-title" data-turn-title>Your turn</h4><span>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-turn-all title="Ticks what the adjudicator recommends and nothing flags" disabled>Select all recommended</button> '
       + '<button type="button" class="hv-btn btn-primary btn-sm" data-turn-approve disabled>Approve</button></span></div>'
@@ -613,7 +735,7 @@
       t.el.remove();
       return false;
     });
-    setText(card.querySelector('[data-turn-title]'), 'Your turn (' + rows.length + ')');
+    setText(card.querySelector('[data-turn-title]'), 'Your turn (' + rows.length + ')' + (isFiltered(st.filter) ? ', all repos' : ''));
     if (!st.turnHeight) {
       // Set once, at the first answer that has rows: later ones scroll in here
       // and move nothing below.
@@ -662,6 +784,98 @@
     root.ocNavigate('activity-monitor-section');
     root.hamFilter('reset');
     root.hamFilter('q', refs.join(' '));
+  }
+
+  // The list Producing opens (#28989). Read-only: no switch, no box, no
+  // button in it changes a weight. It is read again only while it is open,
+  // riding the page's own refresh, and a refresh changes its texts only,
+  // never whether it is open.
+  function renderRepos(card) {
+    var st = card._flow, el = card.querySelector('[data-flow-repos]'), tile = card.querySelector('[data-flow-open]');
+    if (!el || !tile) return;
+    var v = reposView(st.weights);
+    // One repository is nothing to compare: what is open closes, and the
+    // figure does not open again.
+    if (st.producingOpen && st.weights && (st.weights.repos || []).length < 2) st.producingOpen = false;
+    el.hidden = !st.producingOpen;
+    tile.setAttribute('aria-expanded', st.producingOpen ? 'true' : 'false');
+    tile.classList.toggle('flow-openable', v.canOpen);
+    tile.title = v.canOpen ? 'Issues opened in the last hour. Opens where producers work now, per repository' : 'Issues opened in the last hour. One repository is nothing to compare';
+    if (!st.producingOpen) { st.reposKey = ''; return; }
+    var key = JSON.stringify(v) + (st.reposMore ? '+' : '-');
+    if (st.reposKey === key) return;
+    st.reposKey = key;
+    el.textContent = '';
+    var head = document.createElement('p');
+    head.className = 'flow-repos-head';
+    head.textContent = v.heading;
+    el.appendChild(head);
+    if (v.lead) {
+      var lead = document.createElement('p');
+      lead.className = 'flow-repos-lead';
+      lead.textContent = v.lead;
+      el.appendChild(lead);
+    }
+    var list = document.createElement('ol');
+    v.lines.slice(0, st.reposMore ? v.lines.length : REPOS_SHOWN).forEach(function (line) {
+      var li = document.createElement('li');
+      // The source is in the hover and as text, so it is also there on a
+      // phone and with a keyboard.
+      li.title = line.source;
+      var main = document.createElement('p');
+      main.className = 'flow-repo-line';
+      main.textContent = [line.repo, line.share].filter(Boolean).join(' ') + (line.reason ? ' \u00b7 ' + line.reason : '');
+      var source = document.createElement('p');
+      source.className = 'flow-repo-source';
+      source.textContent = line.source;
+      li.appendChild(main);
+      li.appendChild(source);
+      list.appendChild(li);
+    });
+    el.appendChild(list);
+    if (v.more > 0) {
+      var more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'flow-notmoving-part';
+      more.setAttribute('data-flow-more', '');
+      more.setAttribute('aria-expanded', st.reposMore ? 'true' : 'false');
+      more.textContent = st.reposMore ? 'Show fewer' : 'and ' + v.more + ' more';
+      more.addEventListener('click', function () {
+        card._flow.reposMore = !card._flow.reposMore;
+        renderRepos(card);
+      });
+      el.appendChild(more);
+    }
+  }
+
+  // Reads the weights endpoint, one request at a time. The answer is kept
+  // while the list is closed, so opening it again shows the last one at once.
+  function fetchWeights(card) {
+    var st = card._flow;
+    if (st.weightsBusy) return;
+    st.weightsBusy = true;
+    fetch(WEIGHTS_API).then(function (r) {
+      if (!r.ok) throw new Error('the hive answered ' + r.status);
+      return r.json();
+    }).then(function (a) {
+      st.weights = a && Array.isArray(a.repos) ? a : null;
+    }).catch(function () {
+      st.weights = null;
+    }).then(function () {
+      st.weightsBusy = false;
+      renderRepos(card);
+    });
+  }
+
+  function toggleProducing(card) {
+    var st = card._flow;
+    if (st.producingOpen) st.producingOpen = false;
+    else {
+      if (!reposView(st.weights).canOpen) return;
+      st.producingOpen = true;
+      fetchWeights(card);
+    }
+    renderRepos(card);
   }
 
   // The adjudicator's half is asked for on its own, at most once a minute
@@ -713,6 +927,12 @@
   // Only drawn while Details is open: a closed one has no width.
   function drawBands(card) {
     var st = card._flow, box = card.querySelector('[data-flow-bands]'), q = st.queue;
+    if (!q && st.bandsKey) {
+      // Another filter was chosen and its numbers are not here yet.
+      st.bandsKey = '';
+      box.textContent = '';
+      card.querySelector('[data-flow-table]').textContent = '';
+    }
     if (!q || !card.querySelector('.flow-details').open) return;
     var width = Math.max(BANDS_MIN_W, Math.floor(box.clientWidth)), key = width + JSON.stringify([q.hours, q.stages]);
     if (st.bandsKey === key) return;
@@ -752,12 +972,30 @@
 
   function build(card) {
     card.innerHTML = markup();
-    card._flow = { turn: [], lines: {}, dirty: false, busy: false, said: '', owner: false, saved: null };
+    card._flow = { section: { repo: '', repos: [] }, filter: {}, drawn: {}, asks: 0, askedAt: 0, turn: [], lines: {}, dirty: false, busy: false, said: '', owner: false, saved: null, weights: undefined, weightsBusy: false, producingOpen: false, reposMore: false, reposKey: '' };
     card.querySelector('[data-flow-details]').addEventListener('click', function (e) {
       var b = e.target.closest ? e.target.closest('[data-flow-notmoving]') : null;
       if (b) showInMonitor(card, b.getAttribute('data-flow-notmoving'));
     });
+    var openTile = card.querySelector('[data-flow-open]');
+    openTile.addEventListener('click', function () { toggleProducing(card); });
+    openTile.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      toggleProducing(card);
+    });
     listenBands(card);
+    card.querySelectorAll('[data-flow-filter]').forEach(function (el) {
+      el.addEventListener('change', function () {
+        var next = Object.assign({}, card._flow.filter);
+        next[el.getAttribute('data-flow-filter')] = el.value;
+        choose(card, next);
+      });
+    });
+    card.querySelector('[data-flow-all]').addEventListener('click', function () {
+      choose(card, {});
+      card.querySelector('[data-flow-filter="repo"]').focus({ preventScroll: true });
+    });
     var form = card.querySelector('form');
     form.addEventListener('input', function () { card._flow.dirty = true; });
     form.addEventListener('submit', function (e) {
@@ -789,10 +1027,121 @@
     });
   }
 
-  // Draws one answer; null draws dashes. Called on every refresh.
-  function update(card, d) {
+  function isFiltered(f) { return FILTERS.some(function (n) { return !!f[n]; }); }
+
+  // The four choices. One that could choose nothing is not shown.
+  function drawFilters(card) {
+    var st = card._flow, f = st.filter, have = st.options || {}, words = filterWords(f), gone = (st.gone || []).map(function (g) { return g.split('/').pop(); }).join(', ');
+    var choices = {
+      repo: [['', 'All repos']].concat(st.section.repos.map(function (r) { return [r, r]; })),
+      workflow: [['', 'All workflows']].concat((have.workflows || []).map(function (w) { return [w, w]; })),
+      'for': [['', 'Everyone'], ['end-user', 'End users'], ['internal', 'Internal']],
+      author: [['', 'Everyone'], ['hive', 'Hive'], ['contributor', 'Contributors']],
+    };
+    var show = { repo: st.section.repos.length > 1, workflow: (have.workflows || []).length > 1, 'for': !!have.end_users, author: !!st.options };
+    FILTERS.forEach(function (n) {
+      var box = card.querySelector('[data-flow-filter-box="' + n + '"]'), el = box.querySelector('select'), key = JSON.stringify(choices[n]);
+      box.hidden = !show[n] && !f[n];
+      if (st.drawn[n] !== key && document.activeElement !== el) {
+        st.drawn[n] = key;
+        el.textContent = '';
+        choices[n].forEach(function (c) { var o = document.createElement('option'); o.value = c[0]; o.textContent = c[1]; el.appendChild(o); });
+      }
+      if (document.activeElement !== el || !st.asking) el.value = f[n] || '';
+    });
+    setText(card.querySelector('[data-flow-showing]'), (words ? 'Showing: ' + words : '') + (gone ? (words ? '. ' : '') + 'Not here any more: ' + gone : '') + (st.unsaved ? '. Not kept: ' + st.unsaved : ''));
+    card.querySelector('[data-flow-all]').hidden = !words;
+  }
+
+  // Asks the hive for the filter's numbers. An answer to an older choice is
+  // dropped. Somebody who may not save still sees what they chose.
+  function askFiltered(card, save) {
+    var st = card._flow, ask = ++st.asks, body = {}, query = '';
+    FILTERS.forEach(function (n) { body[n] = st.filter[n] || ''; query += (query ? '&' : '?') + n + '=' + encodeURIComponent(body[n]); });
+    st.asking = true;
+    st.askedAt = Date.now();
+    var get = function (why) { st.unsaved = why; return root.fetch(FILTER_API + query, { cache: 'no-store' }); };
+    // What somebody chose before the saved choice was read wins.
+    var first = !st.started && !save;
+    if (save) st.started = true;
+    (first ? root.fetch(FILTER_API, { cache: 'no-store' }) : !save ? get(st.unsaved) : root.fetch(FILTER_API, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(function (r) {
+      if (r.ok || r.status === 404 || r.status === 400) { st.unsaved = ''; return r; }
+      return get('the hive answered ' + r.status);
+    })).then(function (r) {
+      if (!r.ok) throw new Error('' + r.status);
+      return r.json();
+    }).then(function (answer) {
+      if (ask !== st.asks) return;
+      st.asking = false;
+      st.failed = false;
+      st.options = answer.options;
+      if (first) {
+        st.started = true;
+        st.gone = answer.gone;
+        if (answer.saved || !st.section.repo) {
+          st.filter = answer.filter || {};
+          st.answer = answer;
+          pickRepo(card);
+        } else {
+          // Chosen in this browser before the hive kept it.
+          st.filter = { repo: st.section.repo };
+          askFiltered(card, true);
+          return;
+        }
+      } else {
+        st.filter = answer.filter || {};
+        st.answer = answer;
+      }
+      redraw(card);
+    }).catch(function () {
+      if (ask !== st.asks) return;
+      st.asking = false;
+      st.failed = true;
+      if (!isFiltered(st.filter)) return;
+      st.answer = null;
+      redraw(card);
+    });
+  }
+
+  // The section's Repo choice and the card's are one.
+  function pickRepo(card) {
+    var st = card._flow, repo = st.filter.repo || '';
+    if (repo.toLowerCase() === (st.section.repo || '').toLowerCase()) return;
+    st.section.repo = repo;
+    if (st.section.pick) st.section.pick(repo);
+  }
+
+  function choose(card, filter) {
+    var st = card._flow;
+    st.filter = filter;
+    st.answer = null;
+    st.gone = null;
+    askFiltered(card, true);
+    pickRepo(card);
+    redraw(card);
+  }
+
+  function redraw(card) { update(card, card._flow.whole, null); }
+
+  // Draws one answer; null draws dashes. Called on every refresh, with the
+  // section's Repo choice: { repo, repos, pick }.
+  function update(card, d, section) {
     if (!card._flow) build(card);
-    var v = view(d), st = card._flow, form = card.querySelector('form');
+    var st = card._flow, form = card.querySelector('form'), refreshed = d && d !== st.whole;
+    if (d) st.whole = d; else d = st.whole;
+    if (section) {
+      var was = st.section.repo;
+      st.section = { repo: section.repo || '', repos: section.repos || [], pick: section.pick };
+      // Chosen in the section, not here.
+      if (st.started && was !== st.section.repo && st.section.repo.toLowerCase() !== (st.filter.repo || '').toLowerCase()) {
+        choose(card, Object.assign({}, st.filter, { repo: st.section.repo }));
+        return;
+      }
+    }
+    if (d && !st.started && !st.asking && Date.now() - st.askedAt > FILTER_EVERY_MS) askFiltered(card, false);
+    else if (refreshed && st.started && isFiltered(st.filter) && !st.asking && Date.now() - st.askedAt > FILTER_EVERY_MS) askFiltered(card, false);
+    drawFilters(card);
+    var v = isFiltered(st.filter) ? filtered(d, st.answer, st.filter, st.failed) : view(d);
     ['produced', 'working', 'open', 'net', 'merged', 'say'].forEach(function (n) { setText(card.querySelector('[data-flow="' + n + '"]'), v[n]); });
     var merged = card.querySelector('[data-flow="merged"]');
     merged.classList.toggle('is-outside', v.mergedOutside);
@@ -801,7 +1150,7 @@
     card.querySelector('[data-flow="net"]').title = v.netSource;
     var gap = gapSvg(v.queue, LINE_W, LINE_H);
     Object.keys(v.lines).forEach(function (n) {
-      var series = v.lines[n], key = series.join();
+      var series = v.lines[n], short = v.short && series.length < 2, key = short ? NO_HISTORY : series.join();
       // The queue chart takes Open's line once two hours in a row are on
       // record. Until then it is the open count.
       if (n === 'open' && gap) {
@@ -811,10 +1160,10 @@
       }
       if (st.lines[n] === key) return;
       st.lines[n] = key;
-      card.querySelector('[data-flow-line="' + n + '"]').innerHTML = series.length > 1 && root.renderSparkline
+      card.querySelector('[data-flow-line="' + n + '"]').innerHTML = short ? NO_HISTORY : series.length > 1 && root.renderSparkline
         ? root.renderSparkline(null, series, { width: LINE_W, height: LINE_H, min: 0, color: 'var(--text-muted)', dot: false, id: 'flow-panel:' + n, label: n + ', last 24 hours' }) : '';
     });
-    if (v.queue) st.queue = v.queue;
+    if (v.queue || isFiltered(st.filter)) st.queue = v.queue;
     drawBands(card);
     var details = card.querySelector('[data-flow-details]'), text = v.details.join('\n');
     if (st.details !== text) {
@@ -866,12 +1215,16 @@
       var mode = (st.enabled === undefined ? v.enabled : st.enabled) ? 'advise' : 'off';
       card.querySelectorAll('[name="flow-mode"]').forEach(function (el) { if (el.checked !== (el.value === mode)) el.checked = el.value === mode; });
     }
+    // The list under Producing follows the same answers. While it is open it
+    // is read again; closed, nothing about it moves.
+    if (st.producingOpen) fetchWeights(card);
+    renderRepos(card);
     adjRefresh(card);
     adjDraw(card);
     note(card);
   }
 
-  var api = { netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, notMoving: notMoving, targetsOf: targetsOf, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw };
+  var api = { netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, notMoving: notMoving, targetsOf: targetsOf, reposView: reposView, figureWords: figureWords, update: update, markup: markup, adjView: adjView, adjHtml: adjHtml, adjRefresh: adjRefresh, adjDraw: adjDraw, filterWords: filterWords, filtered: filtered };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.HiveFlowPanel = api;
 })(typeof window !== 'undefined' ? window : this);

@@ -12,6 +12,7 @@ It works with nothing set and changes nothing by itself ([#28692](https://github
 - **How we know**: point at the sentence, or open Details, for the numbers behind it, the time they cover, the record they are from and when they were read.
 - **One switch**: **Off** says how things are and suggests nothing. It also turns off the auto-balancer, which uses the same setting. **Advise** also suggests what to change.
 - **Your turn**: what waits for you, with what the adjudicator recommends.
+- **Producing opens into a list** of where producers work now, per repository. Click it again to close it. It is read-only: no switch, box or button in it changes a weight.
 - **Details**, closed until you open it.
 
 **Working is not Open.** Working is the middle number of the Throughput menu entry and the activity monitor's *Moving*: rows that are ready for a worker, claimed, in progress, in checks, in review or about to merge.
@@ -67,17 +68,50 @@ The facts that refuse an approval are the record's own, the same ones everywhere
 They turn "approve" into "needs the owner".
 Each approval is in the audit log with who, the item, its head, the name of the press that covered it, and the adjudicator's reason.
 
-## The record behind the filters
+## Where producers work now
 
-A record of how work flows is written for the filters to come ([#28911](https://github.com/hivecommons/hive/issues/28911)).
-It has one file per day in `flow-record/` in the data directory, kept for 35 days.
+Click **Producing** and a short list opens under the numbers; click it again and it closes ([#28989](https://github.com/hivecommons/hive/issues/28989)).
+The card looks the same until then, and a refresh changes the list's texts only, never whether it is open.
+It shows what `GET /api/producers/repo-weights` says ([#28991](https://github.com/hivecommons/hive/issues/28991)): the panel works out no share, reason or rank of its own.
+
+- One line per repository, in the endpoint's order: the name, its share of the whole hive, and the endpoint's own reason for it. A repository with a share of 0 is listed too, with its reason, so it does not seem forgotten.
+- The first five lines, then "and 4 more", which shows the rest.
+- When what was really opened in the last hour differs from the aim, the line says both: "aims for 45%, 30% of the last hour's issues".
+- It says when weighting is off — the shares are then what the weights would do — or not learned yet, in which case no share is shown. It never shows equal shares as if they had been worked out.
+- With one repository there is nothing to compare, so Producing does not open.
+- With no answer, the list says the hive has not said where producers work yet.
+
+Every figure's source is in the line's hover and as text under it, so it is also there on a phone and with a keyboard: the measure, the time it covers, the sample size, the record it is from, and when it was worked out.
+A figure the endpoint gives no source for says "source not given"; the panel does not make one up.
+
+## Show only a part
+
+One row of choices narrows the whole card: the four numbers, their lines, the sentence, and the chart in Details.
+
+| Choice | What it means |
+|---|---|
+| **Repo** | One repository. It is the same choice as the Repo of the Throughput section, so one changes the other |
+| **Workflow** | The workflow the repository used when the reading was made. Shown when the hive uses more than one |
+| **For** | *End users*: opened by a person Customers tags `end-user`, or a change that closes such an issue. *Internal*: everything else. Shown when the hive has work for end users |
+| **Author** | *Hive*: opened by the hive's own agents. An issue goes by the origin its labels name, because an agent may use a person's account. *Contributors*: everybody else, but not another bot such as Renovate, which is in neither |
+
+The choices narrow together, and the card says so: "Showing: buzzsaw, end users". **Show all** goes back.
+Your choice is kept for your account, so it is there on another device too.
+
+- **What is not known is said.** The hive can split the past only from the day its record began. Until then a number is a dash and its line says "Not enough history yet". The number of the whole hive never stands in for it. The merges and new issues of a repository are known from before.
+- **Targets and advice are for the whole hive**, so a narrowed card shows none. Its sentence says which stage holds the most.
+- **Your turn is never narrowed**, so no decision hides behind a choice.
+- A repository or workflow the hive has no longer is left out, and the card says so.
+
+The numbers come from `GET /api/stage-tracker/flow`, which takes `repo`, `workflow`, `for` and `author`.
+
+### The record behind it
+
+The hive writes one file per day in `flow-record/` in its data directory, and keeps it for 35 days.
 It says how many items stood at each stage each hour, when an item came and left, and how long it stood at a stage.
-Each line names the repository, its workflow, whether it is for an end user, and whether the hive or a contributor wrote it.
+A line names the repository, its workflow, whether it is for an end user, and whether the hive or a contributor wrote it, when the hive can tell.
 It holds no names of people.
 What happened while the hive did not look is not in it.
-An item came in when it was not on the board before, and left when it is gone, so the two sides add up to the change in the open count.
-An item that comes and goes between two readings is not counted.
-An hour nobody recorded stays empty, and until there are two hours in a row it says "Not enough history yet". Nothing is filled in afterwards.
 
 ## Details
 
