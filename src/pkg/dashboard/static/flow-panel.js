@@ -141,7 +141,7 @@
       name: row.repo + '#' + row.id, title: row.title || '',
       about: [row.author ? row.author + (row.author_trusted ? '' : ', not trusted') : '', row.since ? waited(row.since, now) : ''].filter(Boolean).join(' · '),
       flags: (row.flags || []).join(' · '), why: row.why || '',
-      said: rec ? 'Adjudicator: ' + (RECOMMENDS[rec.recommendation] || 'needs the owner') + '. ' + (rec.reason || '') : 'Waiting for the adjudicator.',
+      said: rec ? (rec.says || 'Adjudicator: ' + (RECOMMENDS[rec.recommendation] || 'needs the owner') + '.') + ' ' + (rec.reason || '') : 'Waiting for the adjudicator.',
       selectable: !!row.selectable, flagged: !!(row.flags || []).length, revision: row.revision || '',
     };
   }

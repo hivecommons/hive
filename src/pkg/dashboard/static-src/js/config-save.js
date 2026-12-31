@@ -755,7 +755,12 @@
     async function settingsReaderFor(base, path) {
       async function get(p) {
         try {
-          var res = await base(p);
+          // The comparison must see the hive's value as it is now, not an
+          // answer shared from the last half minute (config-reads.js): a
+          // write that crossed the window would be judged against a value
+          // the hive no longer holds. `cache: 'no-store'` also bypasses the
+          // share layer, which never serves a read that carries it.
+          var res = await base(p, { cache: 'no-store' });
           if (!res || !res.ok) return null;
           var data = await res.json();
           return settingsIsObject(data) ? data : null;

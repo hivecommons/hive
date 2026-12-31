@@ -159,6 +159,13 @@ test('a Your turn row says who, why, how long and what the adjudicator thinks', 
   assert.equal(c.said, 'Adjudicator: close it. It is covered by #9.');
 });
 
+test('a recommendation on record is said in its own words, shadow mode too', () => {
+  const says = 'The adjudicator would recommend: approve.';
+  const v = panel.turnView(turnRow({ selectable: false, recommendation: { recommendation: 'approve', says, shadow: true, reason: 'The checks pass.', revision: 'abc' } }), 0);
+  assert.equal(v.said, says + ' The checks pass.');
+  assert.equal(panel.selectAllTicks(v), false);
+});
+
 test('an approval of several goes to the decision endpoint, pinned to the revision that was ticked', () => {
   assert.deepEqual(panel.approval(turnRow(), 'abc', 'flow-1'), { url: '/api/repos/acme/console/items/8/decision',
     body: { decision: 'approve', type: 'pr', comment: '', head: 'abc', bulk: 'flow-1' } });

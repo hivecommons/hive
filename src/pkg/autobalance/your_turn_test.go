@@ -29,6 +29,9 @@ func TestMayApproveTogether(t *testing.T) {
 		"needs the owner": func(r *TurnRow) {
 			r.Recommendation = &Recommendation{Recommendation: adjudication.NeedsOwner, Revision: "r1"}
 		},
+		"shadow mode": func(r *TurnRow) {
+			r.Recommendation = &Recommendation{Recommendation: adjudication.Approve, Revision: "r1", Shadow: true}
+		},
 		"closing": func(r *TurnRow) {
 			r.Recommendation = &Recommendation{Recommendation: adjudication.Close, Revision: "r1"}
 		},

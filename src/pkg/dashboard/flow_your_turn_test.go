@@ -143,12 +143,21 @@ func TestFlowRecommendationFromTheRecord(t *testing.T) {
 		t.Errorf("a standing approval: %+v", row)
 	}
 
+	// Shadow mode, the default: the row says what would be recommended, and
+	// nothing can be approved on it.
+	shown := it.Recommendation.Show(true)
+	shadowed := it
+	shadowed.Recommendation = &shown
+	if row := flowYourTurnRow(&config.Config{}, turnClaims(t), shadowed); row.Selectable || row.Recommendation.Says != "The adjudicator would recommend: approve." {
+		t.Errorf("shadow mode: %+v %+v", row, row.Recommendation)
+	}
+
 	refused := *it.Recommendation
 	refused.Recommendation, refused.Requested = adjudication.NeedsOwner, adjudication.Approve
 	refused.Refusals = []adjudication.Refusal{{Fact: adjudication.FactReviewUnfinished, Detail: "The review of this commit has not finished."}}
 	it.Recommendation = &refused
 	got := flowRecommendation(turnClaims(t), it)
-	if got == nil || got.Recommendation != adjudication.NeedsOwner || got.Reason != "The review of this commit has not finished." {
+	if got == nil || got.Recommendation != adjudication.NeedsOwner || !strings.HasSuffix(got.Reason, "the hive refused: The review of this commit has not finished.") {
 		t.Errorf("a refused approval: %+v", got)
 	}
 	if row := flowYourTurnRow(&config.Config{}, turnClaims(t), it); row.Selectable {
@@ -214,5 +223,23 @@ func TestBulkApprovalNeedsTheRecommendation(t *testing.T) {
 	}
 	if len(m.comments) != 0 || len(m.added) != 0 {
 		t.Fatalf("a refused bulk approval wrote %v %v", m.comments, m.added)
+	}
+
+	// The same press goes through once the adjudicator recommends it, and not
+	// in shadow mode.
+	press := `{"type":"pr","decision":"approve","bulk":"flow-1","head":"` + turnHead + `"}`
+	for _, shadow := range []bool{true, false} {
+		shown := adjudication.Record{Type: adjudication.TypeChange, Recommendation: adjudication.Approve, Reason: "The checks pass.", Revision: turnHead}.Show(shadow)
+		it.WaitingOnYou, it.Recommendation = true, &shown
+		s.stageTrackerCacheMu.Lock()
+		s.stageTrackerCache.items = []StageTrackerItem{it}
+		s.stageTrackerCacheMu.Unlock()
+		want := http.StatusOK
+		if shadow {
+			want = http.StatusConflict
+		}
+		if rec := postRepoItemDecision(t, s, 8, "writer", press); rec.Code != want {
+			t.Errorf("recommended, shadow %v: %d %s, want %d", shadow, rec.Code, rec.Body.String(), want)
+		}
 	}
 }

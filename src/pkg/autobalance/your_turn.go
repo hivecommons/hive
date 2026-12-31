@@ -31,6 +31,11 @@ type Recommendation struct {
 	// Recommendation is one of adjudication's words: approve, send-back,
 	// hold, close or needs-owner.
 	Recommendation adjudication.Recommendation `json:"recommendation"`
+	// Says is the recommendation in words, when the record has them.
+	Says string `json:"says,omitempty"`
+	// Shadow: the hive only watches how the adjudicator does
+	// (hub.adjudicator_shadow_mode), so nothing may be approved on its word.
+	Shadow bool `json:"shadow,omitempty"`
 	// Reason is one or two sentences.
 	Reason string `json:"reason"`
 	// Revision is what was judged: the head commit of a change. Empty when it
@@ -72,5 +77,5 @@ type TurnRow struct {
 // letting its checks run.
 func (r TurnRow) MayApproveTogether(plainApprove bool) bool {
 	return plainApprove && r.Type == adjudication.TypeChange && r.Revision != "" && r.Recommendation != nil &&
-		r.Recommendation.Recommendation == adjudication.Approve && r.Recommendation.Revision == r.Revision
+		!r.Recommendation.Shadow && r.Recommendation.Recommendation == adjudication.Approve && r.Recommendation.Revision == r.Revision
 }

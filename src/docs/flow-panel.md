@@ -57,7 +57,7 @@ Each says who opened it, why it asks, how long it has waited, and what the [adju
 - The adjudicator only recommends. Nothing is approved without your click, and what an approval leads to is the same as in the activity monitor.
 
 A row carries the adjudicator's recorded recommendation for the version it judged when one stands, the same record the item's own row shows ([#28737](https://github.com/hivecommons/hive/issues/28737)); a record on another version is not shown.
-**Today the adjudicator does not recommend approvals**, so no row has a checkbox yet.
+**In [shadow mode](adjudicator-recommendations.md#shadow-mode), the default, no row has a checkbox.** The row says "The adjudicator would recommend: approve" and why, and you decide as before.
 The hive's own adjudicator does not record recommendations yet: it rules only on the hive's own pull requests that got stuck, and where it recommends closing one, or hands it to a person, the row says "needs the owner".
 Other rows say "Waiting for the adjudicator".
 
