@@ -588,11 +588,10 @@ func (c *Client) SubmitExternalVerdict(ctx context.Context, req ExternalVerdictR
 	for i := range reports {
 		report := &reports[i]
 		// The structured verdict is the only place a human decision may be
-		// asked for. A decision_requested report is a requires_human report,
-		// exactly as the resident relay stamps a body marker.
+		// asked for, recorded exactly as the resident relay stamps a body
+		// marker.
 		if report.DecisionRequested {
-			report.DecisionRequested = true
-			report.Verdict = review.VerdictRequiresHuman
+			report.AskPerson(report.DecisionQuestion, report.DecisionRiskHigh)
 		}
 		// redundant_of is a resident-relay close instruction, stamped from the
 		// review body after the relay resolved it. An external reviewer may
