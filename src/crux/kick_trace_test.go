@@ -42,7 +42,11 @@ func TestContextWithKickID(t *testing.T) {
 	if got := KickIDFromContext(context.Background()); got != "" {
 		t.Fatalf("context without an id read %q", got)
 	}
-	if got := KickIDFromContext(nil); got != "" {
+	// A nil context also reads as "" rather than panicking. SA1012 forbids
+	// passing a nil literal where a context.Context is expected, so the
+	// guard is exercised through a nil-valued context variable instead.
+	var nilCtx context.Context
+	if got := KickIDFromContext(nilCtx); got != "" {
 		t.Fatalf("nil context read %q", got)
 	}
 }
