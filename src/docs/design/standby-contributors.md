@@ -67,7 +67,7 @@ phase map stays small.
 
 **Present:**
 
-- **The budget pause.** `budgetExhausted` (`src/pkg/governor/governor.go:919`)
+- **The budget pause.** `budgetExhausted` (`src/pkg/governor/governor.go:925`)
   closes the kick gate, and `agentsDueForKick`
   (`src/pkg/governor/governor.go:787`) counts the agents it suppressed and logs
   the count. The signal exists. It is not published: `EvalSnapshot`
@@ -281,7 +281,7 @@ hub:
 `standby` is a new block on `AgentConfig` (`src/crux/config/agent_config.go:104`); the
 three `hub.standby_*` keys are new fields on `HubConfig`. Both landed in S2:
 `AgentConfig.Standby` (`src/crux/config/agent_config.go:374`) and
-`HubConfig.StandbyContributors` (`src/pkg/config/hub_config.go:807`) with its two
+`HubConfig.StandbyContributors` (`src/pkg/config/hub_config.go:813`) with its two
 neighbours. The per-lane type — `StandbyConfig`, including `auto_dispatch` —
 is `src/crux/config/standby.go`; the hub-side lists and the defaults and
 validation pass are `src/pkg/config/standby.go`.
@@ -392,6 +392,14 @@ stating plainly:
   (`CanCreatePRs`, `src/crux/agentmode/agentmode.go:67`). Standby dispatch on
   such a lane is **refused**, with reason `mode_ceiling`. Donating cannot raise
   a lane's ceiling, so there is no PR to hold and nothing to dispatch.
+- **A repository held below the hive's level** — the ceiling is read per
+  repository too (`standbyModeCeilingReason`,
+  `src/pkg/dashboard/contribute_standby_dispatch.go`): a repo policy that holds
+  the item's repository below the hive's ACMM level can put it below the level
+  where the lane's default mode opens PRs (hivecommons/hive#28677). Standby
+  dispatch on such an item is **refused** with the same `mode_ceiling`, naming
+  the repository — donating cannot raise a repository's level any more than it
+  raises a lane's ceiling.
 
 So "a donated task yields a hold-gated PR at every ACMM level" holds for every
 level where the lane may open a PR, and at the levels where it may not, the

@@ -59,7 +59,7 @@ func forkRefusedParkedLabels(extra ...string) []string {
 	return append([]string{stagelabels.NeedsDecision.Label(), "role/contributor", "author/clanker"}, extra...)
 }
 
-// An editable fork whose diff leaves workflow files alone, no sentinel
+// An editable fork whose diff leaves fenced files alone, no sentinel
 // alert and no hold is supersede-eligible: the hive opens its own branch
 // carrying the author's head and its own PR, and the original leaves 085
 // for the hive's adopted stage.

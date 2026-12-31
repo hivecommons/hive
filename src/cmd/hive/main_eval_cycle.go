@@ -1140,6 +1140,13 @@ func runEvalCycle(
 	gov.SetPaceOffloadRoster(paceOffloadRoster(dashSrv, time.Now()))
 	gov.ObservePaceOffload()
 
+	// Adjudicator self-tuning (#28822): tell the governor how many rows wait
+	// in each adjudication-lane agent's lane, so the in-pod adjudicator's
+	// cadence is due when something waits instead of waiting out an interval
+	// set for quiet hours. The same scheduler read a kick's work list is
+	// built from, so the two never disagree.
+	gov.SetAdjudicatorLaneWaiting(adjudicatorLaneWaiting(cfg, sched))
+
 	agentsDue := gov.EvaluateWithRepoDepths(
 		actionable.Issues.Count,
 		actionable.PRs.Count,
@@ -1981,7 +1988,7 @@ func runEvalCycle(
 		dispatchAgentKicks(messages, releaseProviderBudgetProbe, kickDispatchDeps{
 			backoffRemaining: agentMgr.ProviderErrorBackoffRemaining,
 			sendKick: fixKickReservingSender(reviewKickByMessage, dashSrv.ReserveResidentFix, kickOutcomeSender(kickOutcomesFor(cfg, logger), func(agentName, message string) error {
-				return agentMgr.SendKickWithSource(agentName, message, crux.GovernorCadenceKickSource)
+				return sendKickWithTraceContext(ctx, agentMgr, agentName, message, crux.GovernorCadenceKickSource)
 			}, func(agent, message string) bool {
 				_, ok := workflowKickByMessage[workflowDispatchKickKey(scheduler.KickMessage{Agent: agent, Message: message})]
 				return ok

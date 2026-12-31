@@ -334,7 +334,7 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("POST /api/contribute/announcement/dismiss", s.handleContributeAnnouncementDismiss)
 	s.mux.HandleFunc("PUT /api/contribute/help-links", s.handleContributeHelpLinks)
 	s.mux.HandleFunc("GET /api/contribute/activity", s.handleContributeActivity)
-	s.mux.HandleFunc("GET /api/contribute/fleet", s.handleContributeFleet)
+	s.mux.HandleFunc("GET /api/contribute/fleet", gzipJSON(s.handleContributeFleet))
 	// Read-only live event stream for the Operations command center. Under the
 	// /api/contribute* prefix, so isPublicPath (server.go) makes it PUBLIC —
 	// anonymous viewers may subscribe to this read-only info. GET only.
@@ -450,7 +450,7 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("POST /api/contribute/dossier", s.handleContributeDossier)
 	s.mux.HandleFunc("POST /api/contributors/tokens/revoke-all", s.handleContributorTokenRevoke)
 	s.mux.HandleFunc("POST /api/contributors/{id}/token/revoke", s.handleContributorTokenRevoke)
-	s.mux.HandleFunc("GET /api/contributors", s.handleContributorsList)
+	s.mux.HandleFunc("GET /api/contributors", gzipJSON(s.handleContributorsList))
 	s.mux.HandleFunc("GET /api/contributors/registration-clients", s.handleContributorRegistrationClients)
 	s.mux.HandleFunc("GET /api/contributors/{id}", s.handleContributorGet)
 	s.mux.HandleFunc("POST /api/contributors/{id}/wall-mute", s.handleContributorWallMute)
@@ -543,6 +543,11 @@ func (s *Server) registerContributeRoutes() {
 	s.mux.HandleFunc("POST /api/contribute/role-work/claim", s.workerRoute(s.handleClankerRoleWorkClaim))
 	s.mux.HandleFunc("POST /api/contribute/role-work/renew", s.workerRoute(s.handleClankerRoleWorkRenew))
 	s.mux.HandleFunc("POST /api/contribute/role-work/release", s.workerRoute(s.handleClankerRoleWorkRelease))
+	// The adjudicator's recommendation on an item that asks a person
+	// (clanker_adjudication_recommendation.go, hivecommons/hive#28737).
+	s.mux.HandleFunc("POST /api/contribute/role-work/recommendation", s.workerRoute(s.handleAdjudicationRecommendation))
+	s.mux.HandleFunc("GET /api/contribute/role-work/facts", s.workerRoute(s.handleAdjudicatorFacts))
+	s.mux.HandleFunc("GET /api/adjudicator/track-record", s.handleAdjudicatorTrackRecord)
 	s.registerExternalAgentJoinRoutes()
 	// Drain mode's question for a one-shot producer turn
 	// (hivecommons/hive#26131). Tail-registered for the same file:line
@@ -1751,6 +1756,11 @@ func contributorAgentRoleGrantableRoles(cfg *config.Config) []string {
 // Management & Operations tab hydrates. GET only, no side effects: it surfaces
 // the hub's live connection state and the already-configured admission policy.
 func (s *Server) handleContributeFleet(w http.ResponseWriter, r *http.Request) {
+	// The answer varies by the viewer's role (pane tails, operator messages,
+	// the model allowlist are kept or stripped per viewer), and the path is
+	// public, so a shared cache must never store one viewer's copy for
+	// another. Private, like the stage tracker's answer.
+	w.Header().Set("Cache-Control", "private")
 	snap := FleetSnapshot{Clankers: []FleetClanker{}, Work: []FleetWorkItem{}}
 	// cooldownCount = completed issues still within their cooldown window (held out
 	// of the queue); inFlightCount = issues currently held by a live connection.

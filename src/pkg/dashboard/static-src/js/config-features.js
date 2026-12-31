@@ -731,7 +731,7 @@
       const amContributorLaneScopeOptions = amContributorLaneScopes.map(v => `<option value="${esc(v)}"${v === amContributorLaneScope ? ' selected' : ''}>${esc(amContributorLaneScopeLabel[v] || v)}</option>`).join('');
       const amContributorLaneFenceScope = typeof amContributorLane.workflow_fence_scope === 'string' && amContributorLane.workflow_fence_scope ? amContributorLane.workflow_fence_scope : 'all';
       const amContributorLaneFenceScopes = Array.isArray(amContributorLane.workflow_fence_scopes) && amContributorLane.workflow_fence_scopes.length ? amContributorLane.workflow_fence_scopes : ['all','human_merge_paths'];
-      const amContributorLaneFenceScopeLabel = { all: "all — every workflow / action file edit", human_merge_paths: "human_merge_paths — only workflow / action files listed in Human-merge paths" };
+      const amContributorLaneFenceScopeLabel = { all: "all — every fenced file edit (workflow / action, boundary-rule and golden files)", human_merge_paths: "human_merge_paths — only fenced files listed in Human-merge paths" };
       const amContributorLaneFenceScopeOptions = amContributorLaneFenceScopes.map(v => `<option value="${esc(v)}"${v === amContributorLaneFenceScope ? ' selected' : ''}>${esc(amContributorLaneFenceScopeLabel[v] || v)}</option>`).join('');
       const amContributorLaneFenceScopeRepos = Array.isArray(amContributorLane.workflow_fence_scope_repos) ? amContributorLane.workflow_fence_scope_repos : [];
       const amContributorLaneFenceScopeReposText = amContributorLaneFenceScopeRepos.length ? amContributorLaneFenceScopeRepos.map(o => `<code>${esc(o.repo)}</code>: <code>${esc(o.workflow_fence_scope)}</code>`).join(', ') : 'none';
@@ -930,7 +930,7 @@
       return `
         ${securityModelDatalistHtml()}
         <p class="text-muted fs-sm mb-5">Opt-in capabilities, grouped by what they govern. Each section below has a stable heading; use the chips to jump to one. Hive's own telemetry export lives under <b>Integrations &amp; observability</b>; use <b>Project Observability</b> to choose what telemetry and operations agents target in managed repositories.</p>
-        <div style="font-size:0.72rem;color:var(--muted);background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:14px">
+        <div class="config-callout config-callout-plain">
           Input/Output Scanning (ioscan) moved to <b>Security → Input Defense</b> so its enablement, fail mode, canaries, and classifier settings have one canonical control surface.
         </div>
         ${featuresSectionTocHtml()}
@@ -1111,7 +1111,7 @@
                 </div>
               </div>
               <div class="config-field">
-                <label>Owner approval releases the workflow-path fence ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Owner approval releases the workflow-path fence', `When on (the default), a trusted merger's GitHub Approve review on the current head — or a dashboard /hive decision approve bound to it — lets the hive merge a PR that edits .github/workflows/** or .github/actions/** once CI and the other gates are clear. Until then no merge path takes it, whoever wrote it. Approval on an earlier head does not count, except across the hive's own merge of the base branch that leaves the PR's diff unchanged. Needs the App's Workflows: Read and write; without it the merge is refused, the PR is marked hive:unauthorized and parks at 090 for a person's Merge click. Off keeps every workflow-path PR a person's merge.`)}</label>
+                <label>Owner approval releases the workflow-path fence ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Owner approval releases the workflow-path fence', `When on (the default), a trusted merger's GitHub Approve review on the current head — or a dashboard /hive decision approve bound to it — lets the hive merge a PR that edits a fenced file (.github/workflows/** or .github/actions/**, the workflow boundary guard's rule files, or the pinned workflow golden files) once CI and the other gates are clear. Until then no merge path takes it, whoever wrote it. Approval on an earlier head does not count, except across the hive's own merge of the base branch that leaves the PR's diff unchanged. Needs the App's Workflows: Read and write; without it the merge is refused, the PR is marked hive:unauthorized and parks at 090 for a person's Merge click. Off keeps every workflow-path PR a person's merge.`)}</label>
                 <div class="config-toggle">
                   <div id="am-contributor-lane-owner-approval-workflow-fence" class="config-toggle-switch ${amContributorLaneWorkflowApproval ? 'on' : ''}" data-action="gh103" role="switch" aria-checked="${amContributorLaneWorkflowApproval ? 'true' : 'false'}"></div>
                   <span class="config-toggle-label">Merge owner-approved workflow-file PRs ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Merge owner-approved workflow-file PRs', `YAML: auto_merge.contributor_lane.owner_approval_releases_workflow_fence. If you approved it, the hive merges it; a stale approval re-arms the fence on the next push, but the hive's own update-branch keeps it.`)}</span>
@@ -1124,7 +1124,7 @@
               <p class="am-trusted-authors-note">A contributor's trust is a property of the person, not the repository: with <code>hive</code>, nine clean merges in the main repo also admit their first PR to a docs repo.</p>
             </div>
             <div class="config-field mt-4">
-              <label for="am-contributor-lane-workflow-fence-scope">Workflow fence scope ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Workflow fence scope', `Which CI workflow / action edits wait for an owner's approval of the head, on every merge path and whether or not the contributor lane is enabled. all (the default) fences every edit under .github/workflows or .github/actions. human_merge_paths fences only an edit to a file that is also in that repository's Human-merge paths, so routine workflow edits (pin bumps, permission tightening) go through review, CI and soak like any other change. A repository with no Human-merge paths keeps the full fence, and a renamed workflow file always trips it. Held fork CI runs are still never approved for a workflow edit, and Sentinel and the tests-removed fence still apply.`)}</label>
+              <label for="am-contributor-lane-workflow-fence-scope">Workflow fence scope ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Workflow fence scope', `Which edits wait for an owner's approval of the head, on every merge path and whether or not the contributor lane is enabled. all (the default) fences every edit under .github/workflows or .github/actions, the workflow boundary guard's rule files, and the pinned workflow golden files. human_merge_paths fences only an edit to a file that is also in that repository's Human-merge paths, so routine workflow edits (pin bumps, permission tightening) go through review, CI and soak like any other change. A repository with no Human-merge paths keeps the full fence, and a renamed fenced file always trips it. Held fork CI runs are still never approved for a fenced-file edit, and Sentinel and the tests-removed fence still apply.`)}</label>
               <select id="am-contributor-lane-workflow-fence-scope" data-change-action="gh104">${amContributorLaneFenceScopeOptions}</select>
               <p class="am-trusted-authors-note">With <code>human_merge_paths</code>, list every workflow, reusable workflow and local action your release workflows use in Human-merge paths: an edit to an unlisted one merges after review without an owner's approval.</p>
               <p class="am-trusted-authors-note">Per-repository overrides: ${amContributorLaneFenceScopeReposText}. A listed repository uses its own scope; this setting does not apply to it.</p>
@@ -1132,7 +1132,7 @@
             <div class="config-field mt-4" id="am-fence-scope-repos">
               <label>Workflow fence scope per repository ${yamlHint('project.repo_policies[].workflow_fence_scope')} ${settingHelpMark('hive-merge', 'contributor-lane-auto-merge', 'Workflow fence scope per repository', `Gives one repository its own workflow fence scope, so you can loosen the fence only where that repository's maintainer agrees. hive-wide (the default) follows Workflow fence scope above; all or human_merge_paths replaces it for that repository alone, and a later change to the hive-wide scope does not reach it. Choose hive-wide again to clear the override. human_merge_paths still keeps the full fence in a repository with no Human-merge paths. Saving changes only the repositories you changed here, and it is recorded in the audit log.`)}</label>
               ${amProjectRepos.length ? `<table class="am-fence-repo-table"><thead><tr><th>Repository</th><th>Scope</th><th>Human-merge paths</th></tr></thead><tbody>${amFenceRepoRows}</tbody></table>` : '<p class="am-trusted-authors-note">No repositories in project.repos yet.</p>'}
-              <p class="am-trusted-authors-note">Hive-wide scope: <code>${esc(amContributorLaneFenceScope)}</code>. A repository set to human_merge_paths lets workflow edits outside its Human-merge paths merge without an owner Approve.</p>
+              <p class="am-trusted-authors-note">Hive-wide scope: <code>${esc(amContributorLaneFenceScope)}</code>. A repository set to human_merge_paths lets fenced-file edits outside its Human-merge paths merge without an owner Approve.</p>
             </div>
             <div class="config-field mt-4">
               <label for="am-contributor-lane-exclude-labels">Excluded labels</label>
@@ -1296,7 +1296,7 @@
             <span class="config-toggle-label">Final review before merge (final_review) ${yamlHint('review.final_review.enabled')} ${settingHelpMark('review-swarm', 'final-review-before-merge', 'Final review before merge (final_review)', `OFF by default. Adds the built-in final_review perspective. It is not dispatched until every other perspective has approved the PR&apos;s current head, so it runs at most once per head and never on its own schedule. With review.require_approval on, a PR is not merge-eligible until final_review approves too. Changes it requests go to the fixer; the fixed head is reviewed by the regular perspectives first, then by final_review again. Pin its model and reasoning effort with review.final_review.backend, model and effort in hive.yaml. Cannot be combined with max_perspectives_per_pr or review_heads.`)}</span>
           </div>
           <div id="rv-perspectives" style="margin-top:10px">
-            <p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-0) var(--sp-0) var(--sp-2)">Which questions the reviewer asks of every PR, and what each one looks for. Edit the text to tell this hive&apos;s reviewer what matters in <em>your</em> repos &mdash; e.g. name the conventions doc for <code>style</code>. Blank means the built-in. Unchecking a perspective stops it running and stops its verdicts being accepted.</p>
+            <p class="muted-xs m-0 mb-2">Which questions the reviewer asks of every PR, and what each one looks for. Edit the text to tell this hive&apos;s reviewer what matters in <em>your</em> repos &mdash; e.g. name the conventions doc for <code>style</code>. Blank means the built-in. Unchecking a perspective stops it running and stops its verdicts being accepted.</p>
             ${rvSourceControls}
             ${rvLinkedBanner}
             ${rvBuiltin.map(b => rvPerspectiveRow(b.name, b.focus)).join('')}
@@ -1434,7 +1434,7 @@
           <div class="config-subgroup" style="margin-top:14px">Effectiveness ${settingHelpMark('review-swarm', 'measuring-effectiveness', 'Effectiveness', `Does reviewing PRs actually shrink the queue? Every eval cycle the hive records each open PR it sees and, when it later leaves the queue, whether it merged or closed. PRs the hive reviewed before their outcome are compared against the ones it did not (the control group) on merge rate and median time to merge. Verdict counts alone cannot answer this; the comparison can.`)}</div>
           <div class="config-field">
             <button class="hv-btn btn-secondary btn" data-action="loadReviewOutcomes">Load 30-day outcomes</button>
-            <div id="review-outcomes-summary" style="font-size:0.72rem;color:var(--muted);margin-top:var(--sp-3)"></div>
+            <div class="muted-xs mt-3" id="review-outcomes-summary"></div>
           </div>
         </div>
         ${renderExternalVerdictsSection(rv, rvCanEdit)}
@@ -1524,7 +1524,7 @@
             <div class="config-toggle-switch ${planOn ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="planFromLabel"></div>
             <span class="config-toggle-label">Auto-plan from label ${yamlHint('planning.plan_from_label')} ${settingHelpMark('settings', 'features', 'Auto-plan from label', `When on, an actionable issue carrying the plan/epic label auto-mints an epic and requests decomposition — no per-kick review. Opt-in for safety.`)}</span>
           </div>
-          <p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-3) var(--sp-0) var(--sp-0)">Auto-plan issues carrying the plan/epic label — L5+ only.</p>
+          <p class="muted-xs m-0 mt-3">Auto-plan issues carrying the plan/epic label — L5+ only.</p>
           <div class="config-toggle">
             <div class="config-toggle-switch ${childRoutingOn ? 'on' : ''}" data-ux-tier="advanced" data-action="toggleConfigSwitch" data-section="features" data-key="childRouting"></div>
             <span class="config-toggle-label">Route plan children to workers ${yamlHint('planning.child_routing')} ${settingHelpMark('settings', 'features', 'Route plan children to workers', `When on, each eval cycle copies approved, dependency-ready agent-suitable plan children from the architect&apos;s ledger into an eligible worker&apos;s, so that worker&apos;s own claim flow can pick them up. On by default at L5+; off keeps children in the architect&apos;s ledger only.`)}</span>
@@ -1680,11 +1680,11 @@
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px">
             <div>
-              <label style="font-size:0.7rem;color:var(--muted);display:block;margin-bottom:3px">Reviewer model ${yamlHint('governor.trajectory.model')} ${settingHelpMark('trajectory-review', 'configuration', 'Reviewer model', `Model id sent to the reviewer endpoint. Empty = the Governor's LiteLLM default model. A cheap-but-capable model is right; a tiny model gives weaker verdicts (fails open, so it catches less rather than false-pausing).`)}</label>
+              <label class="muted-xs d-block" style="margin-bottom:3px">Reviewer model ${yamlHint('governor.trajectory.model')} ${settingHelpMark('trajectory-review', 'configuration', 'Reviewer model', `Model id sent to the reviewer endpoint. Empty = the Governor's LiteLLM default model. A cheap-but-capable model is right; a tiny model gives weaker verdicts (fails open, so it catches less rather than false-pausing).`)}</label>
               <input type="text" value="${esc(traj.model || '')}" placeholder="${esc(trajModel || 'litellm default')}" data-change-action="saveTrajectoryField" data-arg0="model" data-arg-types="s,v" style="width:100%">
             </div>
             <div>
-              <label style="font-size:0.7rem;color:var(--muted);display:block;margin-bottom:3px">Review interval (sec) ${yamlHint('governor.trajectory.interval_s')} ${settingHelpMark('trajectory-review', 'configuration', 'Review interval (sec)', `How often the lane reviews running agents. Floored by the Governor eval interval. Empty/0 = default (600s).`)}</label>
+              <label class="muted-xs d-block" style="margin-bottom:3px">Review interval (sec) ${yamlHint('governor.trajectory.interval_s')} ${settingHelpMark('trajectory-review', 'configuration', 'Review interval (sec)', `How often the lane reviews running agents. Floored by the Governor eval interval. Empty/0 = default (600s).`)}</label>
               <input type="number" min="0" value="${trajInterval || ''}" placeholder="600" data-change-action="gh42" style="width:100%">
             </div>
             <div class="config-field m-0">
@@ -1703,12 +1703,12 @@
               <input type="number" min="0" step="1" value="${traj.maxTokens || ''}" placeholder="${trajEffort === 'none' ? '200' : '1024'}" data-ux-tier="intermediate" data-change-action="saveTrajectoryField" data-arg0="maxTokens" data-arg-types="s,N">
             </div>
             <div style="grid-column:1 / -1">
-              <label style="font-size:0.7rem;color:var(--muted);display:block;margin-bottom:3px">Reviewer endpoint ${yamlHint('governor.trajectory.endpoint')} ${settingHelpMark('trajectory-review', 'configuration', 'Reviewer endpoint', `OpenAI-compatible base URL for the reviewer (LiteLLM / vLLM / llm-d). Empty = inherit the Governor's LiteLLM endpoint. The API key is inherited from LiteLLM or set in hive.yaml (governor.trajectory.api_key_env/api_key_file); a bare vLLM server needs none.`)}</label>
+              <label class="muted-xs d-block" style="margin-bottom:3px">Reviewer endpoint ${yamlHint('governor.trajectory.endpoint')} ${settingHelpMark('trajectory-review', 'configuration', 'Reviewer endpoint', `OpenAI-compatible base URL for the reviewer (LiteLLM / vLLM / llm-d). Empty = inherit the Governor's LiteLLM endpoint. The API key is inherited from LiteLLM or set in hive.yaml (governor.trajectory.api_key_env/api_key_file); a bare vLLM server needs none.`)}</label>
               <input type="text" value="${esc(traj.endpoint || '')}" placeholder="${trajEndpoint ? esc(trajEndpoint) + '  (inherited from LiteLLM)' : 'https://litellm-or-vllm-or-llmd:port'}" data-change-action="saveTrajectoryField" data-arg0="endpoint" data-arg-types="s,v" style="width:100%">
               <span style="font-size:var(--fs-2xs);margin-top:3px;display:block;color:${trajOn && !trajEndpoint ? 'var(--amber)' : 'var(--muted)'}">Resolved: ${trajEndpoint ? esc(trajEndpoint) + ' (' + esc(traj.endpointSource || '') + (traj.hasKey ? ', key set' : ', no key') + ')' : (trajOn ? 'none — Trajectory Review is ON but no agents are being reviewed. Set an endpoint above (or a Governor LiteLLM endpoint) to activate it.' : 'none — reviewer will not run')}</span>
             </div>
             <div style="grid-column:1 / -1">
-              <label style="font-size:0.7rem;color:var(--muted);display:block;margin-bottom:3px">On divergence ${yamlHint('governor.trajectory.on_divergence')}</label>
+              <label class="muted-xs d-block" style="margin-bottom:3px">On divergence ${yamlHint('governor.trajectory.on_divergence')}</label>
               <div style="display:flex;gap:14px;font-size:0.8rem">
                 <label style="display:flex;align-items:center;gap:5px;cursor:pointer"><input type="radio" name="traj-div" ${trajDiv === 'pause' ? 'checked' : ''} data-change-action="saveTrajectoryField" data-arg0="onDivergence" data-arg1="pause"> Pause the agent &amp; alert</label>
                 <label style="display:flex;align-items:center;gap:5px;cursor:pointer"><input type="radio" name="traj-div" ${trajDiv === 'alert' ? 'checked' : ''} data-change-action="saveTrajectoryField" data-arg0="onDivergence" data-arg1="alert"> Alert only (don't pause)</label>
@@ -1912,7 +1912,7 @@
           <div class="config-field" style="margin-top:10px">
             <label>Issuer ${settingHelpMark('token-mint', '', 'Issuer', `The 'iss' claim and the identity WIF providers are configured to trust — typically the mint's public URL.`)}</label>
             <input type="text" value="${esc(f.mintIssuer || '')}" placeholder="https://mint.example.com" data-change-action="markDirty" data-arg0="features" data-arg1="mintIssuer" data-arg-types="s,s,w">
-            <p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-2) var(--sp-0) var(--sp-0)">Signing key is provisioned on-disk, not here.</p>
+            <p class="muted-xs m-0 mt-2">Signing key is provisioned on-disk, not here.</p>
           </div>
         </div>
 
@@ -1980,7 +1980,7 @@
             <div class="config-toggle-switch ${formalAvailable && f.formalEnabled ? 'on' : ''} ${formalAvailable ? '' : 'disabled'}" data-action="${formalAvailable ? 'toggleConfigSwitch' : ''}" data-section="features" data-key="formalEnabled" data-disabled="${formalAvailable ? 'false' : 'true'}" title="${formalAvailable ? '' : 'Requires ACMM L' + formalMinACMMLevel + '+'}"></div>
             <span class="config-toggle-label">Formal verification (quality lane) ${settingHelpMark('formal-verification', '', 'Formal verification (quality lane)', `OFF by default; effective only at ACMM L5 and L6; when on, the quality agent may author Spin/Promela models under formal/&lt;subsystem&gt;/, add a path-gated reporting-only CI job, and keep one deduplicated issue per violated property; see src/docs/formal-verification.md.`)}</span>
           </div>
-          ${formalAvailable ? '' : `<p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-3) var(--sp-0) var(--sp-0)">Requires ACMM L${formalMinACMMLevel}+</p>`}
+          ${formalAvailable ? '' : `<p class="muted-xs m-0 mt-3">Requires ACMM L${formalMinACMMLevel}+</p>`}
         </div>
         <div class="settings-subsection">
           <div class="settings-subsection-title">Audit publication ${settingHelpMark('audit-campaign', 'publication', 'Audit publication', `The audit campaign's authorized issue publisher: files each validated finding as exactly one issue through the mutation journal, and routes security-sensitive findings to a private channel instead. Off by default; see src/docs/audit-campaign.md.`)}</div>
@@ -1988,7 +1988,7 @@
             <div class="config-toggle-switch ${publicationAvailable && f.publicationEnabled ? 'on' : ''} ${publicationAvailable ? '' : 'disabled'}" data-action="${publicationAvailable ? 'toggleConfigSwitch' : ''}" data-section="features" data-key="publicationEnabled" data-disabled="${publicationAvailable ? 'false' : 'true'}" title="${publicationAvailable ? '' : 'Requires ACMM L' + publicationMinACMMLevel + '+'}"></div>
             <span class="config-toggle-label">Audit issue publisher ${settingHelpMark('audit-campaign', 'publication', 'Audit issue publisher', `OFF by default; effective only at ACMM L3 and above and only in the enforce convergence mode (shadow and off never write). When on, each validated audit finding is filed once as an issue carrying its finding marker, Hive-Run trailer, and run link; a rerun replays the recorded issue instead of filing again. Requires a campaign owner below; see src/docs/audit-campaign.md.`)}</span>
           </div>
-          ${publicationAvailable ? '' : `<p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-3) var(--sp-0) var(--sp-0)">Requires ACMM L${publicationMinACMMLevel}+</p>`}
+          ${publicationAvailable ? '' : `<p class="muted-xs m-0 mt-3">Requires ACMM L${publicationMinACMMLevel}+</p>`}
           <div class="config-field" style="margin-top:10px">
             <label>Campaign owner ${yamlHint('publication.owner')} ${settingHelpMark('audit-campaign', 'publication', 'Campaign owner', `The maintainer principal every publication runs under and the actor on the outcome ledger. Publication stays off until an owner is named; the engine identity is never used.`)}</label>
             <input type="text" value="${esc(f.publicationOwner || '')}" placeholder="maintainer login" data-change-action="markDirty" data-arg0="features" data-arg1="publicationOwner" data-arg-types="s,s,w">
@@ -2045,7 +2045,7 @@
         </div>
         <div class="settings-subsection">
           <div class="settings-subsection-title">Linear Agent ${settingHelpMark('linear-agent', '', 'Linear Agent', `Connect this hive to a Linear workspace as a first-class agent (RFC #4492 Part 2). Once connected the hive is assignable and @-mentionable in Linear; delegating an issue to it opens an agent session that kicks the configured session agent. Requires LINEAR_CLIENT_ID / LINEAR_CLIENT_SECRET / LINEAR_WEBHOOK_SECRET on the hive.`)}</div>
-          <div id="linear-agent-panel" style="font-size:0.72rem;color:var(--muted)">Loading…</div>
+          <div class="muted-xs" id="linear-agent-panel">Loading…</div>
           <div class="config-field" style="margin-top:10px">
             <button class="hv-btn btn-secondary btn" data-action="linearAgentConnect">Connect workspace</button>
             <button class="hv-btn btn-secondary btn" data-action="linearAgentDisconnect">Disconnect</button>
@@ -2100,7 +2100,7 @@
             <div class="config-toggle-switch ${f.extFlueEnabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="extFlueEnabled"></div>
             <span class="config-toggle-label">Flue binding (runs.external.flue) ${settingHelpMark('settings', 'features', 'Flue binding (runs.external.flue)', `OFF by default. When on with no mode it runs in shadow: Hive persists admissions and observes but performs no external start and no external mutation. Only mode report-only dispatches, and only to relays that declare the ext-exec/flue capability; a relay without it is refused that work, never handed it as local work. Mode, endpoint and workflow version are set below. Requires a build with the extwork_flue tag; see src/docs/design/external-workflow-admission.md.`)}</span>
           </div>
-          <p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-3) var(--sp-0) var(--sp-0)">Mode: <b>${esc(f.extFlueMode || 'off')}</b> · adapter ${f.extFlueLinked ? 'linked into this build' : 'not linked into this build (build tag extwork_flue); the toggle stays inert'} · endpoint ${f.extFlueEndpointSet ? 'configured' : 'not configured'}.</p>
+          <p class="muted-xs m-0 mt-3">Mode: <b>${esc(f.extFlueMode || 'off')}</b> · adapter ${f.extFlueLinked ? 'linked into this build' : 'not linked into this build (build tag extwork_flue); the toggle stays inert'} · endpoint ${f.extFlueEndpointSet ? 'configured' : 'not configured'}.</p>
           <div class="config-field-row">
             <div class="config-field"><label>Flue mode ${yamlHint('runs.external.flue.mode')} ${settingHelpMark('settings', 'features', 'Flue mode', `shadow (the default when enabled) persists and observes admissions but starts nothing external. report-only dispatches one bounded generation workflow to the endpoint below. Has no effect while the binding is off.`)}</label><select data-change-action="markDirty" data-arg0="features" data-arg1="extFlueMode" data-arg-types="s,s,v">${(Array.isArray(f.extFlueModes) ? f.extFlueModes : ['shadow', 'report-only']).map(m => `<option value="${esc(m)}"${(f.extFlueModeSetting || runsDefaults.extFlueMode || 'shadow') === m ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select></div>
             <div class="config-field"><label>Flue endpoint ${yamlHint('runs.external.flue.endpoint')} ${settingHelpMark('settings', 'features', 'Flue endpoint', `Base URL of the Flue runtime, e.g. http://127.0.0.1:8585. Never a credential: URLs with a user or password are rejected.`)}</label><input type="text" value="${esc(f.extFlueEndpoint || '')}" placeholder="http://127.0.0.1:8585" autocomplete="off" spellcheck="false" data-change-action="markDirty" data-arg0="features" data-arg1="extFlueEndpoint" data-arg-types="s,s,w"></div>
@@ -2110,7 +2110,7 @@
             <div class="config-toggle-switch ${f.extOmpEnabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="extOmpEnabled"></div>
             <span class="config-toggle-label">OMP workbench host (runs.external.omp) ${settingHelpMark('settings', 'features', 'OMP workbench host (runs.external.omp)', `OFF by default and independent of the Flue toggle. An already-running OMP workbench takes a lease over the contributor relay it already holds: it sees the assignment summary, must accept before the bounded context bundle is delivered, reports progress, and ends with a stage receipt that Hive verifies. Report-only: no repository credential, no dashboard token; OMP is unconfined (T3), so write-capable stages are refused outright. Only relays declaring ext-exec/omp are offered this work. Requires a build with the extwork_omp tag; see src/docs/design/external-workflow-admission.md.`)}</span>
           </div>
-          <p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-3) var(--sp-0) var(--sp-0)">Mode: <b>${esc(f.extOmpMode || 'off')}</b> · adapter ${f.extOmpLinked ? 'linked into this build' : 'not linked into this build (build tag extwork_omp); the toggle stays inert'} · workflow version ${f.extOmpVersionSet ? 'pinned' : 'not pinned'}.</p>
+          <p class="muted-xs m-0 mt-3">Mode: <b>${esc(f.extOmpMode || 'off')}</b> · adapter ${f.extOmpLinked ? 'linked into this build' : 'not linked into this build (build tag extwork_omp); the toggle stays inert'} · workflow version ${f.extOmpVersionSet ? 'pinned' : 'not pinned'}.</p>
           <div class="config-field-row">
             <div class="config-field"><label>OMP mode ${yamlHint('runs.external.omp.mode')} ${settingHelpMark('settings', 'features', 'OMP mode', `shadow (the default when enabled) observes only. report-only offers read-only stages to workbenches that declared ext-exec/omp. Has no effect while the host is off.`)}</label><select data-change-action="markDirty" data-arg0="features" data-arg1="extOmpMode" data-arg-types="s,s,v">${(Array.isArray(f.extOmpModes) ? f.extOmpModes : ['shadow', 'report-only']).map(m => `<option value="${esc(m)}"${(f.extOmpModeSetting || runsDefaults.extFlueMode || 'shadow') === m ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select></div>
             <div class="config-field"><label>OMP workflow version ${yamlHint('runs.external.omp.workflow_version')} ${settingHelpMark('settings', 'features', 'OMP workflow version', `The workbench workflow version a peer must declare before it is offered work.`)}</label><input type="text" value="${esc(f.extOmpWorkflowVersion || '')}" placeholder="not pinned" spellcheck="false" data-change-action="markDirty" data-arg0="features" data-arg1="extOmpWorkflowVersion" data-arg-types="s,s,w"></div>
@@ -2119,7 +2119,7 @@
             <div class="config-toggle-switch ${f.extVibeKanbanEnabled ? 'on' : ''}" data-action="toggleConfigSwitch" data-section="features" data-key="extVibeKanbanEnabled"></div>
             <span class="config-toggle-label">vibe-kanban host ${yamlHint('runs.external.vibe_kanban.enabled')} ${settingHelpMark('settings', 'features', 'vibe-kanban host', `OFF by default and independent of the Flue and OMP toggles. Hands report-only stages to a local vibe-kanban board through its MCP server. When on with no mode it runs in shadow and starts nothing. Only relays declaring ext-exec/vibe-kanban are offered this work.`)}</span>
           </div>
-          <p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-3) var(--sp-0) var(--sp-0)">Mode: <b>${esc(f.extVibeKanbanMode || 'off')}</b> · adapter ${f.extVibeKanbanLinked ? 'linked into this build' : 'not linked into this build; the toggle stays inert'}.</p>
+          <p class="muted-xs m-0 mt-3">Mode: <b>${esc(f.extVibeKanbanMode || 'off')}</b> · adapter ${f.extVibeKanbanLinked ? 'linked into this build' : 'not linked into this build; the toggle stays inert'}.</p>
           <div class="config-field-row">
             <div class="config-field"><label>vibe-kanban mode ${yamlHint('runs.external.vibe_kanban.mode')} ${settingHelpMark('settings', 'features', 'vibe-kanban mode', `shadow (the default when enabled) observes only. report-only creates board work for read-only stages. Has no effect while the host is off.`)}</label><select data-change-action="markDirty" data-arg0="features" data-arg1="extVibeKanbanMode" data-arg-types="s,s,v">${(Array.isArray(f.extOmpModes) ? f.extOmpModes : ['shadow', 'report-only']).map(m => `<option value="${esc(m)}"${(f.extVibeKanbanModeSetting || runsDefaults.extFlueMode || 'shadow') === m ? ' selected' : ''}>${esc(m)}</option>`).join('')}</select></div>
             <div class="config-field"><label>Project ID ${yamlHint('runs.external.vibe_kanban.project_id')} ${settingHelpMark('settings', 'features', 'vibe-kanban project ID', `The vibe-kanban project that receives the work. Required for the host to start.`)}</label><input type="text" value="${esc(f.extVibeKanbanProjectId || '')}" placeholder="not set" spellcheck="false" data-change-action="markDirty" data-arg0="features" data-arg1="extVibeKanbanProjectId" data-arg-types="s,s,w"></div>
@@ -2145,7 +2145,7 @@
           <div class="config-field" style="margin-top:10px">
             <label>Spektacular binary ${yamlHint('runs.spektacular.binary')} ${settingHelpMark('spektacular', '', 'Spektacular binary', `Path of the spektacular executable the runner shells out to. Empty resolves spektacular through PATH.`)}</label>
             <input type="text" value="${esc(f.spektacularBinary || '')}" placeholder="spektacular" data-change-action="markDirty" data-arg0="features" data-arg1="spektacularBinary" data-arg-types="s,s,w">
-            <p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-2) var(--sp-0) var(--sp-0)">Poll every ${esc(String(f.spektacularPollS || ''))}s (runs.spektacular.poll_interval_s, yaml only).</p>
+            <p class="muted-xs m-0 mt-2">Poll every ${esc(String(f.spektacularPollS || ''))}s (runs.spektacular.poll_interval_s, yaml only).</p>
           </div>
           <div class="settings-subsection-title mt-5">OpenSpec engine</div>
           <div class="config-toggle">
@@ -2178,7 +2178,7 @@
             <div class="config-toggle-switch ${checkpointImplementAvailable && f.runsCheckpointImplement !== false ? 'on' : ''} ${checkpointImplementAvailable ? '' : 'disabled'}" data-action="${checkpointImplementAvailable ? 'toggleConfigSwitch' : ''}" data-section="features" data-key="runsCheckpointImplement"></div>
             <span class="config-toggle-label">Hold before implement lands ${yamlHint('runs.checkpoints.implement')} ${settingHelpMark('settings', 'features', 'Hold before implement lands', `The last gate in front of code changes. On by default. Turning it off is honoured only at ACMM L${esc(String(runsDefaults.implementCheckpointMinAcmm || 5))}+; below that the checkpoint keeps holding.`)}</span>
           </div>
-          ${checkpointImplementAvailable ? '' : `<p style="font-size:0.72rem;color:var(--muted);margin:6px 0 0">Requires ACMM L${checkpointImplementMinACMMLevel}+</p>`}
+          ${checkpointImplementAvailable ? '' : `<p class="muted-xs m-0 mt-3">Requires ACMM L${checkpointImplementMinACMMLevel}+</p>`}
           <div class="config-field-row">
             <div class="config-field"><label>Checkpoint wait timeout (s) ${yamlHint('runs.wait_timeout_seconds')} ${settingHelpMark('settings', 'features', 'Checkpoint wait timeout', `How long a checkpoint waits for owner approval before it escalates (default ${esc(String(runsDefaults.runsWaitTimeoutSeconds || 3600))} seconds). It also floors how far a held plan lease is extended. 0 uses the default.`)}</label><input type="number" min="0" step="1" value="${esc(String(f.runsWaitTimeoutSeconds || ''))}" placeholder="${esc(String(runsDefaults.runsWaitTimeoutSeconds || 3600))}" data-change-action="markDirty" data-arg0="features" data-arg1="runsWaitTimeoutSeconds" data-arg-types="s,s,N"><div class="config-help">0 = default.</div></div>
             <div class="config-field"><label>Timed-out severity ${yamlHint('runs.wait_severity')} ${settingHelpMark('settings', 'features', 'Timed-out checkpoint severity', `Escalation severity for a checkpoint that waited past the timeout. decision means a person must choose; info is a notice only. Empty uses ${esc(runsDefaults.runsWaitSeverity || 'decision')}.`)}</label><select data-change-action="markDirty" data-arg0="features" data-arg1="runsWaitSeverity" data-arg-types="s,s,v"><option value=""${!f.runsWaitSeverity ? ' selected' : ''}>default (${esc(runsDefaults.runsWaitSeverity || 'decision')})</option>${(Array.isArray(f.runsWaitSeverities) ? f.runsWaitSeverities : ['decision', 'info']).map(v => `<option value="${esc(v)}"${f.runsWaitSeverity === v ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
@@ -2289,11 +2289,11 @@
             <select data-change-action="markDirty" data-arg0="convergence" data-arg1="mode" data-arg-types="s,s,v">
               ${(Array.isArray(cv.modes) ? cv.modes : ['off','shadow','enforce']).map(m => `<option value="${esc(m)}" ${cv.mode === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}
             </select>
-            ${cv.env_override ? `<p style="font-size:0.72rem;color:var(--yellow);margin:var(--sp-2) var(--sp-0) var(--sp-0)">HIVE_CONVERGENCE_MODE is set — the effective mode is <strong>${esc(cv.effective_mode || 'off')}</strong> regardless of this setting.</p>` : `<p style="font-size:0.72rem;color:var(--muted);margin:var(--sp-2) var(--sp-0) var(--sp-0)">Effective mode: <strong>${esc(cv.effective_mode || 'off')}</strong> (generation ${cv.generation || 0}).</p>`}
+            ${cv.env_override ? `<p style="font-size:0.72rem;color:var(--yellow);margin:var(--sp-2) var(--sp-0) var(--sp-0)">HIVE_CONVERGENCE_MODE is set — the effective mode is <strong>${esc(cv.effective_mode || 'off')}</strong> regardless of this setting.</p>` : `<p class="muted-xs m-0 mt-2">Effective mode: <strong>${esc(cv.effective_mode || 'off')}</strong> (generation ${cv.generation || 0}).</p>`}
           </div>
           <div class="config-field" style="margin-top:10px">
             <button class="hv-btn btn-secondary btn" data-action="loadConvergenceSoak">Load soak summary</button>
-            <div id="convergence-soak-summary" style="font-size:0.72rem;color:var(--muted);margin-top:var(--sp-3)"></div>
+            <div class="muted-xs mt-3" id="convergence-soak-summary"></div>
           </div>
         </div>
         <div class="settings-subsection">

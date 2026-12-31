@@ -77,3 +77,27 @@ func TestSendKickSpanAgentNameOnlyAfterResolve(t *testing.T) {
 		t.Fatalf("known-agent span agent.name = %q, want known", got)
 	}
 }
+
+func TestSendKickWithContextParentsSpanToCaller(t *testing.T) {
+	rec := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
+	m := NewManager(nil, slog.Default(), ProjectContext{})
+	m.SetSpanStarter(func(ctx context.Context, name string, attrs ...attribute.KeyValue) (context.Context, trace.Span) {
+		return tp.Tracer("test").Start(ctx, name, trace.WithAttributes(attrs...))
+	})
+
+	ctx, parent := tp.Tracer("test").Start(context.Background(), "governor.kick")
+	_ = m.SendKickWithContext(ctx, "missing", "hello", "governor-eval")
+	parent.End()
+
+	for _, s := range rec.Ended() {
+		if s.Name() != "agent.send_kick" {
+			continue
+		}
+		if s.Parent().SpanID() != parent.SpanContext().SpanID() || s.SpanContext().TraceID() != parent.SpanContext().TraceID() {
+			t.Fatalf("agent.send_kick not joined to caller trace: parent=%v", s.Parent())
+		}
+		return
+	}
+	t.Fatal("no agent.send_kick span recorded")
+}

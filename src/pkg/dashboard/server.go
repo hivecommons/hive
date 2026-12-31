@@ -249,7 +249,7 @@ type Server struct {
 	adoptNowWait     time.Duration
 	rerouteAfterFunc func(time.Duration, func())
 	// adoptWorkflowFence remembers the PR heads whose files the decision
-	// endpoint found to edit workflow or action files, so the row stops
+	// endpoint found to edit fenced files, so the row stops
 	// offering Adopt now there (adopt_workflow_fence.go).
 	adoptWorkflowFence adoptWorkflowFenceCache
 	// rerouteCandidates overrides the contribute hub as the tracker's
@@ -1804,6 +1804,14 @@ type FrontendGovernor struct {
 	NextKickAt   string                          `json:"nextKickAt,omitempty"`
 	NextKickIn   string                          `json:"nextKickIn,omitempty"`
 	NextAgents   []string                        `json:"nextAgents,omitempty"`
+	// ProducerMaxIssues is the hive's cap on how many issues one producer
+	// turn files (producer_max_issues, under governor, hivecommons/hive#28748):
+	// 0 when the hive states no number. The worker autoscaler reads it to
+	// know when to stand back from HIVE_PRODUCER_MAX_ISSUES.
+	ProducerMaxIssues int `json:"producerMaxIssues,omitempty"`
+	// ProducerMaxIssuesByRole is governor.producer_max_issues_by_role, the
+	// per-role overrides of ProducerMaxIssues. nil when none are set.
+	ProducerMaxIssuesByRole map[string]int `json:"producerMaxIssuesByRole,omitempty"`
 }
 
 // FrontendLaneCoverage is one contributor-first lane the governor is

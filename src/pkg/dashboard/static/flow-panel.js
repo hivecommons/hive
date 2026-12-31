@@ -1,6 +1,6 @@
 // The Throughput section's Flow panel (hivecommons/hive#28692). The top level
-// is three numbers, one sentence and one switch, and works with nothing set.
-// Everything else is in "Details", closed until somebody opens it.
+// is four numbers, one sentence, one switch and the Your turn list, and works
+// with nothing set. Everything else is in "Details", closed until somebody opens it.
 //
 // Served on its own and loaded by static-src/js/throughput.js when the section
 // first comes into view. It draws `flow` of GET /api/stage-tracker, the hive's
@@ -11,12 +11,22 @@
   'use strict';
 
   var API = '/api/config/governor/flow-balance';
-  var TARGETS = ['merges_per_hour_min', 'merges_per_hour_max', 'open_items_max', 'waiting_for_person_max'];
+  var TARGETS = ['merges_per_hour_min', 'merges_per_hour_max', 'in_work_max', 'waiting_for_person_max'];
   var TARGET_MAX = 10000; // config.FlowTargetMax
   var LINE_W = 240, LINE_H = 28;
   var UNKNOWN = '–';
+  var TURN_HEIGHT = 384, TURN_MIN = 72; // px, the list scrolls inside
+  var TURN_RESULT_MS = 300000; // how long the result of an approval stays
+  var RECOMMENDS = { 'approve': 'approve', 'send-back': 'send it back', 'hold': 'hold', 'close': 'close it', 'needs-owner': 'needs the owner' };
   // The Details line the panel builds from flow.control.not_moving (#28745).
   var notMovingPrefix = 'Not moving: ';
+
+  // One colour per stage, in the monitor's column order. Neighbours in this
+  // order stay apart in both modes, for colour-blind readers too.
+  var BAND_COLORS = [8, 7, 3, 2, 4, 1, 6].map(function (n) { return 'var(--chart-' + n + ')'; });
+  var BANDS_H = 200, BANDS_TOP = 8, BANDS_FOOT = 20, BANDS_LEFT = 34, BANDS_RIGHT = 8, BANDS_MIN_W = 240, BANDS_LABEL = 18;
+  var GROWS = 'var(--status-attention)', SHRINKS = 'var(--status-info)';
+  var NO_HISTORY = 'Not enough history yet';
 
   function known(v) { return typeof v === 'number' && isFinite(v); }
   function num(v) { return known(v) ? String(v) : UNKNOWN; }
@@ -30,6 +40,16 @@
   function range(t) {
     var low = t.merges_per_hour_min, high = t.merges_per_hour_max;
     return low && high ? low + ' to ' + high : low ? 'at least ' + low : high ? 'at most ' + high : '';
+  }
+
+  // Pure: the Details line about the forge request budget, what is left and
+  // when it resets (left out when the forge does not say); "" when the forge
+  // reports none.
+  function budgetLine(b) {
+    if (!b) return '';
+    var left = 'Forge requests: ' + num(b.remaining) + ' of ' + num(b.limit) + ' left';
+    var at = b.reset_at ? new Date(b.reset_at) : null;
+    return at && !isNaN(at) ? left + '. They go on at ' + when(b.reset_at) + '.' : left + '.';
   }
 
   // Pure: a duration the server sends as nanoseconds, in the panel's words:
@@ -59,6 +79,10 @@
     return parts;
   }
 
+  // Pure: where a statement is from, and when it was read. Whatever says
+  // too much, under, over or the limit goes through here.
+  function sourceOf(source, at) { return source ? source + (at ? ' Read ' + when(at) + '.' : '') : ''; }
+
   // Pure: every text of the panel for one stage-tracker answer. An answer
   // without the numbers gives dashes, never zeros.
   function view(d) {
@@ -66,25 +90,38 @@
     var opened = has ? c.by_producers + c.by_people + c.by_unknown : null;
     var open = has && known(d.open_issues) && known(d.open_prs) ? d.open_issues + d.open_prs : null;
     var merged = has ? c.merged_hour : null;
+    // The Throughput chip's own middle number and line (tracker-flow.js), so the
+    // two cannot disagree.
+    var working = d && d.health && known(d.health.moving) ? d.health.moving : null;
     var changes = ((advice && advice.changes) || []).map(function (x) { return x.agent + ' from ' + x.from + ' to ' + x.to; }).join(', ');
     var stuck = notMoving(c.not_moving);
     return {
       produced: num(opened) + ' per hour',
-      working: num(open) + ' open',
+      working: num(working) + ' in work',
+      open: num(open) + ' items',
+      // The queue history is about what is open, so its words stand under the
+      // Open number (#28908 made Working the in-work count).
+      net: open == null ? '' : netWords((c.queue || {}).change),
+      queue: c.queue || null,
       merged: num(merged) + ' per hour',
       mergedOutside: known(merged) && !!(target.merges_per_hour_min && merged < target.merges_per_hour_min || target.merges_per_hour_max && merged > target.merges_per_hour_max),
+      mergedSource: has ? sourceOf(num(merged) + ' merged in the last hour, from the hive\u2019s record of merges.' + (range(target) ? ' The target is ' + range(target) + '.' : ''), d.generated_at) : '',
       say: has ? (c.say || {}).line || '' : 'Reading the numbers…',
+      source: has ? sourceOf((c.say || {}).source, d.generated_at) : '',
       notMoving: stuck,
       details: !has ? [] : [
+        (c.say || {}).source ? 'How we know: ' + sourceOf(c.say.source, d.generated_at) : '',
         'Opened in the last hour: ' + c.by_producers + ' by producers, ' + c.by_people + ' by people' + (c.by_unknown ? ', ' + c.by_unknown + ' not known yet' : '') + '.',
-        open == null ? '' : 'Open now: ' + d.open_issues + ' issues and ' + d.open_prs + ' changes. Ready ' + num(s.ready) + ', being worked on ' + num(s.working) + ', in checks ' + num(s.ci) + ', in review ' + num(s.review) + ', merging ' + num(s.merging) + ', waiting for a person ' + num(s.person) + ', stuck ' + num(s.stuck) + '.',
+        open == null ? '' : 'Open now: ' + d.open_issues + ' issues and ' + d.open_prs + ' changes, also those on hold or blocked. In work ' + num(working) + ': ready ' + num(s.ready) + ', being worked on ' + num(s.working) + ', in checks ' + num(s.ci) + ', in review ' + num(s.review) + ', merging ' + num(s.merging) + '. Not in work: waiting for a person ' + num(s.person) + ', stuck ' + num(s.stuck) + '.',
         stuck.length ? notMovingPrefix + stuck.map(function (p) { return p.words; }).join('. ') + '.' : '',
         'Merged: ' + c.merged_recent + ' in the last ' + c.recent_minutes + ' minutes. ' + c.merged_average + ' per hour on average ' + (c.average_since ? 'since ' + when(c.average_since) : 'over 24 hours') + '.',
+        budgetLine(c.forge_budget),
         advice && advice.limit ? 'What limits the flow: ' + advice.limit.line : '',
         advice ? advice.line + (advice.until ? ' Until ' + when(advice.until) + '.' : '') : '',
         changes ? 'How often they would run: ' + changes + '.' : '',
       ].filter(Boolean),
-      lines: { produced: list(flow.produced_series), working: list(c.open_series), merged: list(((d && d.merged) || {}).velocity_series) },
+      lines: { produced: list(flow.produced_series), working: list(flow.moving_series).concat(working == null ? [] : [working]), open: list(c.open_series).concat(open == null ? [] : [open]), merged: list(((d && d.merged) || {}).velocity_series) },
+      turn: Array.isArray(c.your_turn) ? c.your_turn : null,
       targets: c.targets || {}, target: target, targetWords: range(target), enabled: has ? c.enabled !== false : true,
     };
   }
@@ -101,8 +138,179 @@
     return { targets: out };
   }
 
-  function number(title, name) {
-    return '<div><div class="flow-name">' + title + '</div><div class="flow-big" data-flow="' + name + '"></div><div class="flow-line" data-flow-line="' + name + '"></div></div>';
+  // Pure: whether the open work grew. The mark and the words carry it, so the
+  // colour in the chart is never the only sign.
+  function netWords(change) {
+    if (!known(change)) return '';
+    return change > 0 ? '\u25B2 up ' + change + ' in the last hour' : change < 0 ? '\u25BC down ' + -change + ' in the last hour' : '\u25AC the same as an hour ago';
+  }
+  function r1(v) { return Math.round(v * 10) / 10; }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (ch) { return '&#' + ch.charCodeAt(0) + ';'; }); }
+
+  // Pure: the stretches of hours with a number, as [first, last]. A line never
+  // crosses an hour nobody recorded.
+  function runs(ok) {
+    var out = [], from = -1;
+    for (var i = 0; i <= ok.length; i++) {
+      if (i < ok.length && ok[i]) { if (from < 0) from = i; } else if (from >= 0) { out.push([from, i - 1]); from = -1; }
+    }
+    return out;
+  }
+
+  // Pure: what comes in against what leaves, with the space between filled in
+  // one colour where the queue grows and another where it shrinks. '' without
+  // two hours in a row to draw.
+  function gapSvg(queue, w, h) {
+    var a = (queue && queue.arriving) || [], b = (queue && queue.leaving) || [];
+    var ok = a.map(function (v, i) { return known(v) && known(b[i]); });
+    var parts = runs(ok).filter(function (r) { return r[1] > r[0]; });
+    if (!parts.length) return '';
+    // Scaled to the two lines, not from 0: the space between them is what is
+    // read here, and the numbers are beside it.
+    var all = a.concat(b).filter(known), low = Math.min.apply(null, all), span = Math.max(1, Math.max.apply(null, all) - low);
+    var x = function (i) { return i * w / (a.length - 1); }, y = function (v) { return h - 2 - (v - low) / span * (h - 4); };
+    var up = '', down = '', lineA = '', lineB = '';
+    var shape = function (pts) { return 'M' + pts.map(function (p) { return r1(p[0]) + ' ' + r1(p[1]); }).join('L') + 'Z'; };
+    parts.forEach(function (r) {
+      for (var i = r[0]; i <= r[1]; i++) {
+        var pen = i === r[0] ? 'M' : 'L';
+        lineA += pen + r1(x(i)) + ' ' + r1(y(a[i]));
+        lineB += pen + r1(x(i)) + ' ' + r1(y(b[i]));
+        if (i === r[1]) break;
+        var d0 = a[i] - b[i], d1 = a[i + 1] - b[i + 1], p0 = [x(i), y(a[i])], q0 = [x(i), y(b[i])], p1 = [x(i + 1), y(a[i + 1])], q1 = [x(i + 1), y(b[i + 1])];
+        if (d0 * d1 < 0) {
+          // The lines cross: one side of the crossing grows, the other shrinks.
+          var t = d0 / (d0 - d1), c = [x(i + t), y(a[i] + (a[i + 1] - a[i]) * t)], left = shape([p0, c, q0]), right = shape([c, p1, q1]);
+          if (d0 > 0) { up += left; down += right; } else { down += left; up += right; }
+        } else if (d0 + d1 > 0) up += shape([p0, p1, q1, q0]);
+        else if (d0 + d1 < 0) down += shape([p0, p1, q1, q0]);
+      }
+    });
+    var last = parts[parts.length - 1][1];
+    return '<svg class="flow-gap" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" role="img" aria-label="Coming in and leaving per hour, last 24 hours. Latest recorded hour: ' + a[last] + ' came in, ' + b[last] + ' left.">'
+      + '<title>Solid line: came in. Dashed line: left. Filled between them: growing or shrinking.</title>'
+      + '<path class="flow-gap-up" d="' + up + '" fill="' + GROWS + '" fill-opacity="0.45"/><path class="flow-gap-down" d="' + down + '" fill="' + SHRINKS + '" fill-opacity="0.45"/>'
+      + '<path class="flow-gap-line" d="' + lineA + '"/><path class="flow-gap-line is-leaving" d="' + lineB + '"/></svg>';
+  }
+
+  // Pure: where each band is. at(i) is the x of hour i.
+  function bandsOf(queue, width) {
+    var hours = (queue && queue.hours) || [], names = (queue && queue.stages) || [];
+    var ok = hours.map(function (hour) { return Array.isArray(hour.counts); });
+    var totals = hours.map(function (hour, i) { return ok[i] ? hour.counts.reduce(function (n, v) { return n + v; }, 0) : 0; });
+    var top = Math.max(1, Math.max.apply(null, totals.concat(0))), step = (width - BANDS_LEFT - BANDS_RIGHT) / Math.max(1, hours.length - 1), room = BANDS_H - BANDS_TOP - BANDS_FOOT;
+    return {
+      hours: hours, names: names, ok: ok, top: top, step: step, width: width, recorded: ok.filter(Boolean).length, runs: runs(ok).filter(function (r) { return r[1] > r[0]; }),
+      at: function (i) { return BANDS_LEFT + i * step; },
+      y: function (v) { return BANDS_TOP + room - v / top * room; },
+      // The count below band n in hour i. The first stage is at the top.
+      below: function (i, n) { return hours[i].counts.slice(n + 1).reduce(function (sum, v) { return sum + v; }, 0); },
+    };
+  }
+  function clock(iso) { var at = new Date(iso); return isNaN(at) ? UNKNOWN : at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+
+  // Pure: the stacked bands at a width, '' without two hours in a row.
+  function bandsSvg(queue, width) {
+    var m = bandsOf(queue, width);
+    if (!m.runs.length) return '';
+    var bands = m.names.map(function (name, n) {
+      var d = m.runs.map(function (r) {
+        var upper = [], lower = [];
+        for (var i = r[0]; i <= r[1]; i++) {
+          var under = m.below(i, n);
+          upper.push(r1(m.at(i)) + ' ' + r1(m.y(under + m.hours[i].counts[n])));
+          lower.unshift(r1(m.at(i)) + ' ' + r1(m.y(under)));
+        }
+        return 'M' + upper.concat(lower).join('L') + 'Z';
+      }).join('');
+      return '<path class="flow-band" data-band="' + n + '" d="' + d + '" fill="' + BAND_COLORS[n % BAND_COLORS.length] + '"/>';
+    }).join('');
+    // The name stands in a band where the last hour leaves room for it.
+    var end = m.runs[m.runs.length - 1][1], labels = m.names.map(function (name, n) {
+      var under = m.below(end, n), upper = m.y(under + m.hours[end].counts[n]), lower = m.y(under);
+      return lower - upper < BANDS_LABEL ? '' : '<text class="flow-band-name" x="' + r1(m.at(end) - 6) + '" y="' + r1((upper + lower) / 2 + 4) + '" text-anchor="end">' + esc(name) + ' ' + m.hours[end].counts[n] + '</text>';
+    }).join('');
+    var ticks = [0, Math.floor((m.hours.length - 1) / 2), m.hours.length - 1].map(function (i, k) {
+      return '<text x="' + r1(m.at(i)) + '" y="' + (BANDS_H - 5) + '" text-anchor="' + ['start', 'middle', 'end'][k] + '">' + esc(clock(m.hours[i].at)) + '</text>';
+    }).join('');
+    var grid = [0, m.top].map(function (v) { return '<line class="flow-grid" x1="' + BANDS_LEFT + '" x2="' + (width - BANDS_RIGHT) + '" y1="' + r1(m.y(v)) + '" y2="' + r1(m.y(v)) + '"/><text x="' + (BANDS_LEFT - 6) + '" y="' + r1(m.y(v) + 4) + '" text-anchor="end">' + v + '</text>'; }).join('');
+    return '<svg class="flow-bands" width="' + width + '" height="' + BANDS_H + '" viewBox="0 0 ' + width + ' ' + BANDS_H + '" role="group" tabindex="0" aria-label="Open rows at each stage, by hour. Arrow keys: left and right change the hour, up and down the stage.">' + grid + bands + labels + ticks
+      + '<line class="flow-cursor" y1="' + BANDS_TOP + '" y2="' + (BANDS_H - BANDS_FOOT) + '" visibility="hidden"/></svg>';
+  }
+
+  // Pure: the hour and stage under a point of the drawing. Every point belongs
+  // to the nearest hour, so there is no gap between two of them.
+  function bandAt(queue, width, px, py) {
+    var m = bandsOf(queue, width), i = Math.max(0, Math.min(m.hours.length - 1, Math.round((px - BANDS_LEFT) / m.step)));
+    if (!m.hours.length || !m.ok[i]) return { hour: i, stage: -1 };
+    for (var n = 0; n < m.names.length; n++) if (m.hours[i].counts[n] && py <= m.y(m.below(i, n))) return { hour: i, stage: n };
+    return { hour: i, stage: -1 };
+  }
+  // Pure: what the box above the bands says.
+  function bandWords(queue, spot) {
+    var hour = spot && queue && (queue.hours || [])[spot.hour];
+    if (!hour) return 'Point at a band to see its stage and count. A band that gets thicker is where work piles up.';
+    if (!hour.counts) return clock(hour.at) + ': not recorded.';
+    var total = hour.counts.reduce(function (n, v) { return n + v; }, 0);
+    return clock(hour.at) + ': ' + (spot.stage < 0 ? '' : queue.stages[spot.stage] + ' ' + hour.counts[spot.stage] + ', of ') + total + ' rows.';
+  }
+  function legendHtml(queue) {
+    return queue.stages.map(function (name, n) { return '<li><svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" fill="' + BAND_COLORS[n % BAND_COLORS.length] + '"/></svg> ' + esc(name) + '</li>'; }).join('');
+  }
+  // Pure: the same numbers as a table, newest hour first.
+  function bandsTable(queue) {
+    return '<table><thead><tr><th scope="col">Hour</th>' + queue.stages.map(function (name) { return '<th scope="col">' + esc(name) + '</th>'; }).join('') + '</tr></thead><tbody>'
+      + queue.hours.slice().reverse().map(function (hour) {
+        return '<tr><th scope="row">' + esc(clock(hour.at)) + '</th>' + (hour.counts ? hour.counts.map(function (v) { return '<td>' + v + '</td>'; }).join('') : '<td colspan="' + queue.stages.length + '">not recorded</td>') + '</tr>';
+      }).join('') + '</tbody></table>';
+  }
+
+  // Pure: how long since, in the largest unit that fits.
+  function waited(iso, now) {
+    var min = Math.floor((now - new Date(iso)) / 60000);
+    if (!isFinite(min) || min < 0) return '';
+    return 'waiting ' + (min < 60 ? min + ' min' : min < 2880 ? Math.floor(min / 60) + ' h' : Math.floor(min / 1440) + ' days');
+  }
+
+  // Pure: the texts of one Your turn row.
+  function turnView(row, now) {
+    var rec = row.recommendation;
+    return {
+      name: row.repo + '#' + row.id, title: row.title || '',
+      about: [row.author ? row.author + (row.author_trusted ? '' : ', not trusted') : '', row.since ? waited(row.since, now) : ''].filter(Boolean).join(' · '),
+      flags: (row.flags || []).join(' · '), why: row.why || '',
+      said: rec ? (rec.says || 'Adjudicator: ' + (RECOMMENDS[rec.recommendation] || 'needs the owner') + '.') + ' ' + (rec.reason || '') : 'Waiting for the adjudicator.',
+      selectable: !!row.selectable, flagged: !!(row.flags || []).length, revision: row.revision || '',
+    };
+  }
+
+  // Pure: why a tick does not hold any more, or ''. It was given for one
+  // version with the flags shown then.
+  function tick(v) { return { revision: v.revision, flags: v.flags }; }
+  function untick(ticked, v) {
+    if (ticked.revision !== v.revision) return 'Not selected any more: there are new commits.';
+    if (!v.selectable) return 'Not selected any more: the recommendation changed.';
+    return ticked.flags !== v.flags && v.flags ? 'Not selected any more: look at its flags again.' : '';
+  }
+
+  // Pure: whether Select all recommended ticks the row: only what the
+  // adjudicator recommends and nothing flags is ticked for you.
+  function selectAllTicks(v) { return v.selectable && !v.flagged; }
+
+  // Pure: what one approval of several sends. The revision is the one shown
+  // when it was ticked, and the hive refuses any other.
+  function approval(row, revision, bulk) {
+    var at = row.repo.indexOf('/');
+    return {
+      url: '/api/repos/' + encodeURIComponent(row.repo.slice(0, at)) + '/' + encodeURIComponent(row.repo.slice(at + 1)) + '/items/' + encodeURIComponent(row.id) + '/decision',
+      body: { decision: 'approve', type: 'pr', comment: '', head: revision, bulk: bulk },
+    };
+  }
+
+  function number(title, name, tip) {
+    // The queue history's words stand under the Open number, whose count they
+    // are about (#28908 made Working the in-work count).
+    return '<div title="' + tip + '"><div class="flow-name">' + title + '</div><div class="flow-big" data-flow="' + name + '"></div><div class="flow-net"' + (name === 'open' ? ' data-flow="net"' : '') + '></div><div class="flow-line" data-flow-line="' + name + '"></div></div>';
   }
   function choice(value, label, tip) { return '<label title="' + tip + '"><input type="radio" name="flow-mode" value="' + value + '"> ' + label + '</label>'; }
   function field(name, label) { return '<label>' + label + ' <input type="number" min="0" max="' + TARGET_MAX + '" step="1" inputmode="numeric" name="' + name + '"></label>'; }
@@ -110,11 +318,22 @@
     return '<div class="flow-head"><h3 class="flow-title">Flow</h3><fieldset class="flow-switch" aria-label="What the panel does">'
       + choice('off', 'Off', 'Show how things are and suggest nothing') + choice('advise', 'Advise', 'Suggest what to change. Nothing changes by itself')
       + '</fieldset></div><div class="flow-numbers">'
-      + number('Producing', 'produced') + number('Working', 'working') + number('Merging', 'merged')
+      + number('Producing', 'produced', 'Issues opened in the last hour')
+      // In the order work goes through the hive.
+      + number('Open', 'open', 'Every open issue and change, also those on hold, blocked or waiting for a person')
+      + number('Working', 'working', 'What the hive can move now: ready for a worker, claimed, in progress, in checks, in review or about to merge. The Throughput menu shows the same number')
+      + number('Merging', 'merged', 'Changes merged in the last hour')
       + '</div><p class="flow-say" role="status" data-flow="say"></p>'
-      + '<details class="flow-details"><summary>Details</summary><div data-flow-details></div><form class="flow-form" novalidate>'
+      + '<section class="flow-turn" aria-label="Your turn"><div class="flow-head"><h4 class="flow-title" data-turn-title>Your turn</h4><span>'
+      + '<button type="button" class="hv-btn btn-secondary btn-sm" data-turn-all title="Ticks what the adjudicator recommends and nothing flags" disabled>Select all recommended</button> '
+      + '<button type="button" class="hv-btn btn-primary btn-sm" data-turn-approve disabled>Approve</button></span></div>'
+      + '<ul class="flow-turn-list" data-turn-list tabindex="0"></ul></section>'
+      + '<details class="flow-details"><summary>Details</summary><div data-flow-details></div>'
+      + '<h4 class="flow-title">Where the open work stands, by hour</h4><p class="flow-spot" role="status" data-flow-spot></p><div class="flow-bands-box" data-flow-bands></div>'
+      + '<ul class="flow-legend" data-flow-legend></ul><details class="flow-data"><summary>Show as a table</summary><div class="flow-table" tabindex="0" data-flow-table></div></details>'
+      + '<form class="flow-form" novalidate>'
       + field('merges_per_hour_min', 'Merges per hour, from') + field('merges_per_hour_max', 'to')
-      + field('open_items_max', 'Open items, at most') + field('waiting_for_person_max', 'Waiting for a person, at most')
+      + field('in_work_max', 'In work, at most') + field('waiting_for_person_max', 'Waiting for a person, at most')
       + '<button type="submit" class="hv-btn btn-primary btn-sm">Save targets</button>'
       + '<button type="button" class="hv-btn btn-secondary btn-sm" data-flow-since title="Count the average merge rate from this moment on">Start the average now</button>'
       + '</form><p class="flow-note" role="status" data-flow-note></p></details>';
@@ -147,6 +366,115 @@
     setText(card.querySelector('[data-flow-note]'), st.said || (st.owner ? 'An empty box uses the default it shows.' : 'Only the owner can change this.'));
   }
 
+  function turnButtons(card) {
+    var st = card._flow, n = st.turn.filter(function (t) { return t.box.checked && !t.box.disabled; }).length;
+    var approve = card.querySelector('[data-turn-approve]'), all = card.querySelector('[data-turn-all]');
+    setText(approve, n ? 'Approve ' + n : 'Approve');
+    approve.disabled = !n || st.approving;
+    all.disabled = st.approving || !st.turn.some(function (t) { return selectAllTicks(t.view) && !t.done; });
+  }
+
+  // One row, made once. A refresh changes its texts only.
+  function turnRow(card, row) {
+    var t = { key: row.key, el: document.createElement('li'), parts: {} };
+    var part = function (tag, name, to) { var el = document.createElement(tag); el.className = 'flow-turn-' + name; t.parts[name] = el; to.appendChild(el); return el; };
+    t.box = document.createElement('input');
+    t.box.type = 'checkbox';
+    t.box.addEventListener('change', function () { t.ticked = t.box.checked ? tick(t.view) : null; turnButtons(card); });
+    t.el.appendChild(t.box);
+    var text = document.createElement('div');
+    text.className = 'flow-turn-text';
+    t.el.appendChild(text);
+    var link = part('a', 'link', text);
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    ['about', 'flags', 'why', 'said', 'result'].forEach(function (name) { part('div', name, text); });
+    t.parts.result.setAttribute('role', 'status');
+    t.decide = document.createElement('button');
+    t.decide.type = 'button';
+    t.decide.className = 'hv-btn btn-secondary btn-sm';
+    t.decide.textContent = 'Decide';
+    t.decide.title = 'Go to this row in the activity monitor, where every choice is';
+    t.decide.addEventListener('click', function () {
+      var monitor = document.getElementById('activity-monitor-panel');
+      var found = monitor && typeof root.stageTrackerScrollToRow === 'function' && root.stageTrackerScrollToRow(monitor, t.key, t.row.under);
+      if (!found && link.href) root.open(link.href, '_blank', 'noopener');
+    });
+    t.el.appendChild(t.decide);
+    return t;
+  }
+
+  function drawTurn(card, rows) {
+    var st = card._flow, now = Date.now(), list = card.querySelector('[data-turn-list]'), seen = {};
+    rows.forEach(function (row) {
+      seen[row.key] = true;
+      var t = st.turn.find(function (x) { return x.key === row.key; });
+      if (!t) {
+        // At the end, so nothing above it moves.
+        t = turnRow(card, row);
+        st.turn.push(t);
+        list.appendChild(t.el);
+      }
+      var v = turnView(row, now), p = t.parts;
+      t.row = row;
+      t.view = v;
+      setText(p.link, v.name + '  ' + v.title);
+      if (/^https?:\/\//.test(row.url || '')) p.link.href = row.url; else p.link.removeAttribute('href');
+      ['about', 'flags', 'why', 'said'].forEach(function (name) { setText(p[name], v[name]); });
+      t.box.setAttribute('aria-label', 'Approve ' + v.name);
+      if (t.done && t.done.revision !== v.revision) t.done = null;
+      var gone = t.ticked && untick(t.ticked, v);
+      if (gone) { setText(p.result, gone); t.ticked = null; }
+      t.box.checked = !!t.ticked;
+      t.box.disabled = !v.selectable || !!t.done || !!st.approving;
+      t.box.style.visibility = v.selectable ? '' : 'hidden';
+    });
+    st.turn = st.turn.filter(function (t) {
+      // An approved row leaves the board at once. Its result stays a while.
+      if (seen[t.key] || t.done && now - t.done.at < TURN_RESULT_MS) return true;
+      if (t.el.contains(document.activeElement)) list.focus({ preventScroll: true });
+      t.el.remove();
+      return false;
+    });
+    setText(card.querySelector('[data-turn-title]'), 'Your turn (' + rows.length + ')');
+    if (!st.turnHeight) {
+      // Set once, at the first answer that has rows: later ones scroll in here
+      // and move nothing below.
+      if (rows.length) st.turnHeight = Math.max(TURN_MIN, Math.min(list.scrollHeight, TURN_HEIGHT));
+      list.style.height = (st.turnHeight || TURN_MIN) + 'px';
+    }
+    turnButtons(card);
+  }
+
+  // One after another, each with its own answer. One refusal stops nothing.
+  function approveTicked(card) {
+    var st = card._flow, bulk = 'flow-' + Date.now().toString(36);
+    var todo = st.turn.filter(function (t) { return t.ticked && !t.box.disabled; });
+    if (st.approving || !todo.length) return;
+    st.approving = true;
+    todo.forEach(function (t) { t.box.disabled = true; setText(t.parts.result, 'Waiting…'); });
+    turnButtons(card);
+    todo.reduce(function (before, t) {
+      return before.then(function () {
+        // A refresh took the tick while it waited its turn. The row says why.
+        if (!t.ticked) return null;
+        var revision = t.ticked.revision, req = approval(t.row, revision, bulk);
+        setText(t.parts.result, 'Approving…');
+        return fetch(req.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req.body) }).then(function (r) {
+          return r.json().catch(function () { return {}; }).then(function (answer) {
+            if (!r.ok) throw new Error(answer.error || 'Not approved: the hive answered ' + r.status + '.');
+            t.done = { at: Date.now(), revision: revision };
+            setText(t.parts.result, (answer.result && answer.result.outcome) || 'Approved.');
+          });
+        }).catch(function (err) { setText(t.parts.result, err.message); }).then(function () { t.ticked = null; t.box.checked = false; });
+      });
+    }, Promise.resolve()).then(function () {
+      st.approving = false;
+      st.turn.forEach(function (t) { t.box.disabled = !t.view.selectable || !!t.done; });
+      turnButtons(card);
+    });
+  }
+
   // Each number of the "Not moving" line opens the activity monitor on the
   // rows behind it, the same way the health line's counts do. No button here
   // fixes anything: the hive's own paths own every reason, so the number only
@@ -159,13 +487,67 @@
     root.hamFilter('q', refs.join(' '));
   }
 
+  // Marks one stage in one hour and says it. The box has a fixed height, so
+  // nothing moves.
+  function showSpot(card, spot) {
+    var st = card._flow, svg = card.querySelector('.flow-bands');
+    st.spot = spot;
+    setText(card.querySelector('[data-flow-spot]'), bandWords(st.queue, spot));
+    if (!svg) return;
+    svg.querySelectorAll('.flow-band').forEach(function (p) { p.classList.toggle('is-on', !!spot && Number(p.dataset.band) === spot.stage); });
+    var line = svg.querySelector('.flow-cursor'), m = spot && bandsOf(st.queue, st.bandsWidth);
+    line.setAttribute('visibility', spot ? 'visible' : 'hidden');
+    if (spot) { line.setAttribute('x1', r1(m.at(spot.hour))); line.setAttribute('x2', r1(m.at(spot.hour))); }
+  }
+
+  // Only drawn while Details is open: a closed one has no width.
+  function drawBands(card) {
+    var st = card._flow, box = card.querySelector('[data-flow-bands]'), q = st.queue;
+    if (!q || !card.querySelector('.flow-details').open) return;
+    var width = Math.max(BANDS_MIN_W, Math.floor(box.clientWidth)), key = width + JSON.stringify([q.hours, q.stages]);
+    if (st.bandsKey === key) return;
+    st.bandsKey = key;
+    st.bandsWidth = width;
+    var focused = box.contains(document.activeElement), svg = bandsSvg(q, width);
+    if (svg) box.innerHTML = svg; else box.textContent = NO_HISTORY + '. The hive records it from now on, every 15 minutes.';
+    card.querySelector('[data-flow-legend]').innerHTML = legendHtml(q);
+    var table = card.querySelector('[data-flow-table]'), top = table.scrollTop;
+    table.innerHTML = bandsTable(q);
+    table.scrollTop = top;
+    showSpot(card, st.spot);
+    if (focused && svg) box.firstChild.focus({ preventScroll: true });
+  }
+
+  function listenBands(card) {
+    var box = card.querySelector('[data-flow-bands]'), st = card._flow;
+    box.addEventListener('pointermove', function (e) {
+      var svg = box.querySelector('svg');
+      if (!svg) return;
+      var at = svg.getBoundingClientRect();
+      showSpot(card, bandAt(st.queue, st.bandsWidth, (e.clientX - at.left) * st.bandsWidth / at.width, (e.clientY - at.top) * BANDS_H / at.height));
+    });
+    box.addEventListener('pointerleave', function () { showSpot(card, null); });
+    box.addEventListener('focusin', function () { if (!st.spot && st.queue) showSpot(card, { hour: st.queue.hours.length - 1, stage: 0 }); });
+    box.addEventListener('focusout', function () { showSpot(card, null); });
+    box.addEventListener('keydown', function (e) {
+      var move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (!move || !st.queue || !box.querySelector('svg')) return;
+      e.preventDefault();
+      var spot = st.spot || { hour: st.queue.hours.length - 1, stage: 0 }, clamp = function (v, n) { return Math.max(0, Math.min(n - 1, v)); };
+      showSpot(card, { hour: clamp(spot.hour + move[0], st.queue.hours.length), stage: clamp(spot.stage + move[1], st.queue.stages.length) });
+    });
+    card.querySelector('.flow-details').addEventListener('toggle', function () { drawBands(card); });
+    root.addEventListener('resize', function () { drawBands(card); });
+  }
+
   function build(card) {
     card.innerHTML = markup();
-    card._flow = { lines: {}, dirty: false, busy: false, said: '', owner: false, saved: null };
+    card._flow = { turn: [], lines: {}, dirty: false, busy: false, said: '', owner: false, saved: null };
     card.querySelector('[data-flow-details]').addEventListener('click', function (e) {
       var b = e.target.closest ? e.target.closest('[data-flow-notmoving]') : null;
       if (b) showInMonitor(card, b.getAttribute('data-flow-notmoving'));
     });
+    listenBands(card);
     var form = card.querySelector('form');
     form.addEventListener('input', function () { card._flow.dirty = true; });
     form.addEventListener('submit', function (e) {
@@ -182,6 +564,15 @@
         send(card, { enabled: on }, function () { card._flow.enabled = on; });
       });
     });
+    card.querySelector('[data-turn-approve]').addEventListener('click', function () { approveTicked(card); });
+    card.querySelector('[data-turn-all]').addEventListener('click', function () {
+      card._flow.turn.forEach(function (t) {
+        if (!selectAllTicks(t.view) || t.box.disabled) return;
+        t.box.checked = true;
+        t.ticked = tick(t.view);
+      });
+      turnButtons(card);
+    });
     card.querySelector('[data-flow-since]').addEventListener('click', function () {
       // The hive refuses a start in its own future, and the clocks may differ.
       send(card, { average_since: new Date(Date.now() - 60000).toISOString().replace(/\.\d+Z$/, 'Z') }, function () {});
@@ -192,17 +583,27 @@
   function update(card, d) {
     if (!card._flow) build(card);
     var v = view(d), st = card._flow, form = card.querySelector('form');
-    ['produced', 'working', 'merged', 'say'].forEach(function (n) { setText(card.querySelector('[data-flow="' + n + '"]'), v[n]); });
+    ['produced', 'working', 'open', 'net', 'merged', 'say'].forEach(function (n) { setText(card.querySelector('[data-flow="' + n + '"]'), v[n]); });
     var merged = card.querySelector('[data-flow="merged"]');
     merged.classList.toggle('is-outside', v.mergedOutside);
-    merged.title = v.targetWords ? 'Target: ' + v.targetWords + ' per hour' : '';
+    merged.title = v.mergedSource;
+    card.querySelector('[data-flow="say"]').title = v.source;
     Object.keys(v.lines).forEach(function (n) {
+      // The queue chart takes the Open number's line, so it draws no sparkline.
+      if (n === 'open') return;
       var series = v.lines[n], key = series.join();
       if (st.lines[n] === key) return;
       st.lines[n] = key;
       card.querySelector('[data-flow-line="' + n + '"]').innerHTML = series.length > 1 && root.renderSparkline
         ? root.renderSparkline(null, series, { width: LINE_W, height: LINE_H, min: 0, color: 'var(--text-muted)', dot: false, id: 'flow-panel:' + n, label: n + ', last 24 hours' }) : '';
     });
+    var gap = gapSvg(v.queue, LINE_W, LINE_H), line = card.querySelector('[data-flow-line="open"]');
+    if (d && st.gap !== gap) {
+      st.gap = gap;
+      if (gap) line.innerHTML = gap; else line.textContent = NO_HISTORY;
+    }
+    if (v.queue) st.queue = v.queue;
+    drawBands(card);
     var details = card.querySelector('[data-flow-details]'), text = v.details.join('\n');
     if (st.details !== text) {
       st.details = text;
@@ -231,8 +632,9 @@
     var nm = (d && d.flow && d.flow.control && d.flow.control.not_moving) || {};
     st.notMovingRefs = v.notMoving.length ? nm.refs || {} : {};
     st.owner = root._hiveRole === 'owner';
-    // The "Not moving" numbers only open the monitor: anybody may press them.
-    card.querySelectorAll('input, button').forEach(function (el) { el.disabled = !st.owner && !el.hasAttribute('data-flow-notmoving'); });
+    // Who may approve is the decision endpoint's to say, not only the owner.
+    card.querySelectorAll('.flow-switch input, .flow-form input, .flow-form button').forEach(function (el) { el.disabled = !st.owner; });
+    if (v.turn) drawTurn(card, v.turn);
     // The boxes follow the hive until somebody types in them. An answer built
     // before a save still has the old targets, so the saved ones stand until
     // an answer agrees.
@@ -255,7 +657,7 @@
     note(card);
   }
 
-  var api = { view: view, notMoving: notMoving, targetsOf: targetsOf, update: update, markup: markup };
+  var api = { netWords: netWords, gapSvg: gapSvg, bandsSvg: bandsSvg, bandAt: bandAt, bandWords: bandWords, bandsTable: bandsTable, turnView: turnView, untick: untick, selectAllTicks: selectAllTicks, approval: approval, view: view, notMoving: notMoving, targetsOf: targetsOf, update: update, markup: markup };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.HiveFlowPanel = api;
 })(typeof window !== 'undefined' ? window : this);

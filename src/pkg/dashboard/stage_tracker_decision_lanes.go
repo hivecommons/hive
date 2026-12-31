@@ -266,8 +266,8 @@ func decisionChangesRequested(base string) bool {
 }
 
 // decisionLaneRule reports whether the base reason is a lane rule that
-// never merges unattended whoever approves (workflow files, removed tests,
-// human-merge paths, no reviewer, refused merges, …).
+// never merges unattended whoever approves (fenced workflow files, removed
+// tests, human-merge paths, no reviewer, refused merges, …).
 func decisionLaneRule(base string) bool {
 	lower := strings.ToLower(strings.TrimSpace(base))
 	switch lower {
@@ -314,7 +314,9 @@ func hiveSignedCommitsAre(commits []string) string {
 func decisionPlainReason(base string) string {
 	switch strings.ToLower(strings.TrimSpace(base)) {
 	case stageengineprstage.ContributorLaneReasonWorkflowPath:
-		return "it edits CI workflow files"
+		// The fence holds more than CI definitions since #28724; name every
+		// class so a golden-file-only PR is not told it edits workflow files.
+		return "it edits " + stageengineprstage.FencedFileList
 	case stageengineprstage.ContributorLaneReasonTestsRemoved:
 		return "it removes tests"
 	case stageengineprstage.ContributorLaneReasonNoReviewer:

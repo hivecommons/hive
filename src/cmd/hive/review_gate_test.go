@@ -47,9 +47,10 @@ func TestSelfMergeReviewGateVerdictFromArtifact(t *testing.T) {
 		{name: "legacy normalized", head: "legacy-human", want: automerge.ReviewGateVerdict{Loaded: true, Found: true, Verdict: "changes_requested", ChangesRequested: []string{"correctness"}}},
 		{name: "newest aggregate wins", head: "rereviewed", want: automerge.ReviewGateVerdict{Loaded: true, Found: true, Approved: true, Verdict: "approve"}},
 		// The aggregate is the one source of truth the contributor lane and
-		// the 085 stage already read; the gate must not reclassify it from
-		// the perspective map.
-		{name: "requires human aggregate keeps its verdict", head: "decision", want: automerge.ReviewGateVerdict{Loaded: true, Found: true, Verdict: "requires_human", ChangesRequested: []string{"style"}}},
+		// the stage pass already read: the changes style asked for come before
+		// the question, and the head is not approved either way
+		// (hivecommons/hive#28794).
+		{name: "requested changes come before the question", head: "decision", want: automerge.ReviewGateVerdict{Loaded: true, Found: true, Verdict: "changes_requested", ChangesRequested: []string{"security", "style"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

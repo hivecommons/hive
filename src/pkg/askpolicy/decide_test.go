@@ -28,9 +28,20 @@ func TestDecideAsksOnlyInTheFiveCases(t *testing.T) {
 		// 1. Security flag.
 		{"sentinel flag on a ready hive pull request", with(readyPR(TrustHive), func(f *Facts) { f.SentinelFlag = true }), AskPRSecurity},
 		{"security review wants a person", with(readyPR(TrustHive), func(f *Facts) { f.SecurityReviewRequiresPerson, f.ReviewFinished = true, false }), AskPRSecurity},
-		{"sentinel flag while CI is red: asks at once", with(readyPR(TrustHive), func(f *Facts) { f.SentinelFlag, f.CI = true, CIRed }), AskPRSecurity},
-		{"sentinel flag while it conflicts: asks at once", with(readyPR(TrustHive), func(f *Facts) { f.SentinelFlag, f.Conflicting = true, true }), AskPRSecurity},
-		{"sentinel flag before the review started", Facts{Kind: KindPR, Author: TrustHive, CI: CIPending, SentinelFlag: true}, AskPRSecurity},
+		{"sentinel flag while CI is red: fix first", with(readyPR(TrustHive), func(f *Facts) { f.SentinelFlag, f.CI = true, CIRed }), ""},
+		{"sentinel flag while it conflicts: fix first", with(readyPR(TrustHive), func(f *Facts) { f.SentinelFlag, f.Conflicting = true, true }), ""},
+		{"sentinel flag before the review started: review first", with(readyPR(TrustHive), func(f *Facts) { f.SentinelFlag, f.ReviewFinished = true, false }), ""},
+		{"sentinel flag where no review is coming", with(readyPR(TrustHive), func(f *Facts) { f.SentinelFlag, f.ReviewFinished, f.NoReviewComing = true, false, true }), AskPRSecurity},
+		{"sentinel flag on a head behind its base", with(readyPR(TrustHive), func(f *Facts) { f.SentinelFlag, f.BehindBase = true, true }), AskPRSecurity},
+		// Changes are owed: nobody is asked, whatever else stands on it
+		// (hivecommons/hive#28794).
+		{"sentinel flag, changes requested", with(readyPR(TrustHive), func(f *Facts) { f.SentinelFlag, f.ChangesRequested = true, true }), ""},
+		{"security review wants a person, changes requested", with(readyPR(TrustUntrusted), func(f *Facts) { f.SecurityReviewRequiresPerson, f.ChangesRequested = true, true }), ""},
+		{"the review asks the owner a question, changes requested", with(readyPR(TrustHive), func(f *Facts) { f.ReviewOwnerQuestion, f.ChangesRequested = "Which one?", true }), ""},
+		{"security review wants a person, a person requested changes", with(readyPR(TrustUntrusted), func(f *Facts) { f.SecurityReviewRequiresPerson, f.PersonChangeRequest = true, true }), ""},
+		{"security review wants a person on the head pushed since", with(readyPR(TrustUntrusted), func(f *Facts) {
+			f.SecurityReviewRequiresPerson, f.PersonChangeRequest, f.PushedSinceChangeRequest = true, true, true
+		}), AskPRSecurity},
 		{"sentinel flag on a superseded pull request", with(readyPR(TrustHive), func(f *Facts) { f.SentinelFlag, f.Superseded = true, true }), ""},
 		{"security review wants a person, CI red: fix first", with(readyPR(TrustHive), func(f *Facts) { f.SecurityReviewRequiresPerson, f.CI = true, CIRed }), ""},
 		{"a trust hold on the person behind the work asks at once", Facts{Kind: KindPR, Author: TrustHive, CI: CIPending, AuthorHold: true}, AskPRUntrustedAuthor},
@@ -346,16 +357,18 @@ func TestResolveIsExactlyOneThing(t *testing.T) {
 }
 
 func TestHealthLineCountsEveryState(t *testing.T) {
-	h := Summarise([]Outcome{
-		Resolve(readyPR(TrustHive), nil),
-		Resolve(readyPR(TrustUntrusted), nil),
-		Resolve(Facts{Kind: KindIssue, TriagePending: true}, nil),
-		Resolve(Facts{Kind: KindIssue, OwnerOnlyStep: "set the secret"}, nil),
-		Resolve(Facts{Kind: KindIssue, BlockedOn: "#3"}, nil),
-		Resolve(Facts{Kind: KindIssue, WorkerFailed: true}, Tried{StepRedispatch: DefaultRedispatchLimit, StepEscalate: DefaultEscalateLimit}),
-		Resolve(Facts{Kind: KindPR, Held: true}, nil),
-	})
-	if h.Moving != 1 || h.WaitingForYou != 3 || h.WaitingOutside != 1 || h.Stuck != 1 || h.Held != 1 {
+	outsider, triage := Resolve(readyPR(TrustUntrusted), nil), Resolve(Facts{Kind: KindIssue, TriagePending: true}, nil)
+	h := Summarise([]Row{
+		{Outcome: Resolve(readyPR(TrustHive), nil)},
+		{Checking: true},
+		{Outcome: outsider, YourTurn: true},
+		{Outcome: triage, YourTurn: true},
+		{Outcome: Resolve(Facts{Kind: KindIssue, OwnerOnlyStep: "set the secret"}, nil)},
+		{Outcome: Resolve(Facts{Kind: KindIssue, BlockedOn: "#3"}, nil)},
+		{Outcome: Resolve(Facts{Kind: KindIssue, WorkerFailed: true}, Tried{StepRedispatch: DefaultRedispatchLimit, StepEscalate: DefaultEscalateLimit})},
+		{Outcome: Resolve(Facts{Kind: KindPR, Held: true}, nil)},
+	}, []Outcome{outsider, triage})
+	if h.Moving != 2 || h.Checking != 1 || h.YourTurn != 2 || h.WaitingOutside != 2 || h.Stuck != 1 || h.Held != 1 {
 		t.Fatalf("health = %+v", h)
 	}
 	if h.Decisions[AskPRUntrustedAuthor] != 1 || h.Decisions[AskIssueTriage] != 1 || h.OwnerWaits[WaitOwnerOnlyStep] != 1 {
@@ -364,7 +377,7 @@ func TestHealthLineCountsEveryState(t *testing.T) {
 	if len(h.Decisions) != len(AskKinds) {
 		t.Fatalf("every decision kind must be present, got %v", h.Decisions)
 	}
-	const want = "Moving 1 · Waiting for you 3 (outside contributor 1, triage 1, only you can do 1) · Waiting on something else 1 · Stuck 1"
+	const want = "Moving 2 · Your turn 2 · Waiting on something else 2 · Stuck 1"
 	if h.Line != want {
 		t.Fatalf("line = %q\nwant   %q", h.Line, want)
 	}
