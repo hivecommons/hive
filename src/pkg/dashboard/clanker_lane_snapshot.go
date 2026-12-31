@@ -262,8 +262,7 @@ func (s *Server) issueLaneSnapshot(ctx context.Context, role string) (*clankerLa
 //
 // A stage-070 fixing row is one pull request on every fixing role's lane and
 // its claim is exclusive per PR (ClaimFixingExclusive), so its holder is
-// whoever holds the PR in ANY role, read live here as the lane builder reads
-// it (clankerFixingLaneItems), from one liveFixClaims read per page. Stamping the caller's own role alone listed a
+// whoever holds the PR in ANY role, read live here (markFixers). Stamping the caller's own role alone listed a
 // PR the scanner was fixing as free on the quality lane, where the claim then
 // answered `held`: the listing and the claim must not disagree. With no live
 // holder the row reports the role's own lapsed record, as every other row
@@ -276,32 +275,15 @@ func (s *Server) issueLanePage(snap *clankerLaneSnapshot, role string, limit int
 	items = make([]clankerRoleWorkItem, len(page))
 	copy(items, page)
 	records := s.clankerLaneClaims().claimRecords(role)
-	// Read once, and only for a page that carries a fixing row.
-	var fixClaims []clankerLaneClaim
-	fixClaimsRead := false
 	for i := range items {
 		items[i].ClaimedBy, items[i].ClaimExpiresAt, items[i].residentFixer = "", time.Time{}, false
 		if claim, ok := records[items[i].ClaimKey]; ok {
 			items[i].ClaimedBy = claim.Holder
 			items[i].ClaimExpiresAt = claim.ExpiresAt
 		}
-		if items[i].fixingRow {
-			if !fixClaimsRead {
-				fixClaims, fixClaimsRead = s.clankerLaneClaims().liveFixClaims(), true
-			}
-			if claim, held := laneFixClaimOn(fixClaims, items[i].Repo, items[i].Number); held {
-				items[i].ClaimedBy = claim.Holder
-				items[i].ClaimExpiresAt = claim.ExpiresAt
-			}
-		}
-		if items[i].Source == clankerLaneSourceRework {
-			s.markFixQueueHolders(items[i : i+1])
-		}
 	}
-	// A PR the hive's resident fixer is working names that fixer, read live
-	// like the relay above: the snapshot is up to its TTL old, and the claim
-	// on such a row is refused as held (hivecommons/hive#26253).
-	s.markResidentFixerHolders(items)
+	// Whoever is fixing a pull request is read live: the snapshot is up to its
+	// TTL old, and the claim on such a row is refused as held.
 	s.markFixers(items)
 	withheld = snap.withheld
 	if len(withheld) > clankerLaneWorkMaxLimit {

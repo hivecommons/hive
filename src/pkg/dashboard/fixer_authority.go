@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"slices"
 	"strings"
 	"time"
 
@@ -101,6 +100,11 @@ type fixerAsker struct {
 // fixerRecordReuse is how old a display reader's copy of an earlier hub's task
 // files may be. The lane listing is polled several times a second.
 const fixerRecordReuse = 5 * time.Second
+
+// fixHeldAfterLeaveTTL bounds how long a fix task a relay still holds keeps its
+// pull request, counted from the hand-out, so a relay that never reports cannot
+// keep it for good.
+const fixHeldAfterLeaveTTL = time.Hour
 
 // relayFixTask is one pull request of a fix task a connected relay holds.
 type relayFixTask struct {
@@ -213,7 +217,7 @@ func (e *fixerEvidence) whoIsFixing(repo string, number int, head string) (fixer
 		if d.ID == ask.taskID || ask.relay.holdsFixTask(d.ID) {
 			continue
 		}
-		if slices.ContainsFunc(d.Items, func(it fixqueue.Item) bool { return it.Number == number && sameLaneRepo(it.Repo, repo) }) {
+		if carriesFix(d.Items, repo, number) {
 			return fixerHold{fixerSourceQueue, hub.fixDispatchHolderClaim(d, repo, number)}, true
 		}
 	}
@@ -243,7 +247,7 @@ func (e *fixerEvidence) whoIsFixing(repo string, number int, head string) (fixer
 		if rec.ID == ask.taskID || ask.idle && ask.relay.isRecordedHolder(rec) {
 			continue
 		}
-		if slices.ContainsFunc(rec.Items, func(it fixqueue.Item) bool { return it.Number == number && sameLaneRepo(it.Repo, repo) }) {
+		if carriesFix(rec.Items, repo, number) {
 			return fixerHold{fixerSourceEarlierHub, clankerLaneClaim{
 				Repo: normalizeClankerLaneRepo(repo), Number: number, Source: fixerHolderSourceFixQueue,
 				Holder: laneClaimHolder(rec.Holder, rec.Session), ClaimedAt: rec.At, ExpiresAt: e.earlierUntil,

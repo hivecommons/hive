@@ -315,7 +315,7 @@ type clankerRoleWorkItem struct {
 	// the ask (hivecommons/hive#27329).
 	FinishDraft bool `json:"finish_draft,omitempty"`
 	// residentFixer marks a row whose claimed_by is the hive's resident
-	// fixer (markResidentFixerHolders), so a relay's idle answer can name
+	// fixer (markFixers), so a relay's idle answer can name
 	// that reason apart from another worker's claim. Never serialised.
 	residentFixer bool
 	// reworkAsk is what the row's current head needs repaired (laneReworkAsk),
@@ -2167,15 +2167,10 @@ func (s *Server) clankerFixLaneItems(ctx context.Context, role string) (items []
 	// has no live relay here (measured live, 2026-12-21). Items already queued
 	// above are not listed twice.
 	reworkItems, reworkWithheld := s.authorOwnedReworkLaneItems(trackerItems, trackerOK, role, queued, now)
-	// A rework row a relay is already fixing from the fix queue names that
-	// relay as its holder, read live (hivecommons/hive#25978).
-	s.markFixQueueHolders(reworkItems)
 	items = append(items, reworkItems...)
 	withheld = append(withheld, reworkWithheld...)
-	// A row whose PR the hive's resident fixer holds a pending fix kick on
-	// names that fixer the same way, so the listing never offers what the
-	// claim refuses as held (hivecommons/hive#26253).
-	s.markResidentFixerHolders(items)
+	// A row somebody is fixing already names them, so the listing never offers
+	// what the claim refuses as held.
 	s.markFixers(items)
 	return items, withheld
 }

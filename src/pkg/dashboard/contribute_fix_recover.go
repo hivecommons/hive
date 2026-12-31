@@ -195,8 +195,14 @@ func (h *ContributeWSHub) requeueLostReworkFor(c *ContributorConnection, login s
 			held[it.Key()] = true
 		}
 	}
-	for key := range h.recordedFixPRs(c, time.Now()) {
-		held[key] = true
+	earlier, _ := h.earlierHubFixTasks(time.Now(), 0)
+	for _, rec := range earlier {
+		if c.isRecordedHolder(rec) {
+			continue
+		}
+		for _, it := range rec.Items {
+			held[it.Key()] = true
+		}
 	}
 	open := h.openPRIndex()
 	h.warmReworkPRStatesForUsers(nil, open)

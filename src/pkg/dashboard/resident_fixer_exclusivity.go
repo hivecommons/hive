@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hivecommons/hive/pkg/fixqueue"
 	"github.com/hivecommons/hive/pkg/review"
 )
 
@@ -207,98 +206,14 @@ func (s *Server) ReviewFixerHeld(repo string, number int) (string, bool) {
 	e := s.fixerStores(repo, number, fixerAsker{hiveFixer: true}, time.Now())
 	claims.fixerExclusionMu.Lock()
 	defer claims.fixerExclusionMu.Unlock()
-	return s.hiveFixerHeldLocked(claims, e, repo, number)
+	return e.hiveFixerHeldLocked(repo, number)
 }
 
 // hiveFixerHeldLocked names whoever keeps the hive's own fixer off repo#number,
 // for the plan (ReviewFixerHeld) and for the kick itself (ReserveResidentFix).
 // Callers hold fixerExclusionMu and read e's stores before they took it.
-func (s *Server) hiveFixerHeldLocked(claims *clankerLaneClaimStore, e *fixerEvidence, repo string, number int) (string, bool) {
-	holder, own := s.workerHoldLocked(claims, repo, number, e.now)
-	if !own && e.handout != nil {
-		// A hand-out the stage record booked moments ago: after a restart the
-		// relay still works its task and the fix queue has forgotten it.
-		holder, own = e.handout.Holder, true
-	}
+func (e *fixerEvidence) hiveFixerHeldLocked(repo string, number int) (string, bool) {
 	e.readLive()
 	hold, held := e.whoIsFixing(repo, number, "")
-	if s.takesFixerHold(fixerCallerHive, repo, number, own, hold, held) {
-		return hold.claim.Holder, held
-	}
-	return holder, own
-}
-
-// workerHoldLocked names the lane worker or relay fixing repo#number now.
-// Callers hold fixerExclusionMu.
-func (s *Server) workerHoldLocked(claims *clankerLaneClaimStore, repo string, number int, now time.Time) (string, bool) {
-	if claim, held := laneFixClaimOn(claims.liveFixClaims(), repo, number); held {
-		return claim.Holder, true
-	}
-	if hub := s.contributeHub; hub != nil {
-		if d, ok := hub.liveFixDispatchFor(repo, number, now); ok {
-			return hub.fixDispatchHolderClaim(d, repo, number).Holder, true
-		}
-	}
-	return "", false
-}
-
-// markResidentFixerHolders names the hive's resident fixer on a listed lane
-// row whose PR carries a pending fix kick, through the row's existing
-// claimed_by / claim_expires_at fields — the same treatment a relay working
-// the row from the fix queue gets (markFixQueueHolders) — so the listing
-// names who owns the work while a claim on it is refused as held by the same
-// reading (lockLaneFixClaim). A row the ledger already names a live holder
-// for is left as it is; a lapsed record gives way to the fixer that is
-// actually on the PR.
-func (s *Server) markResidentFixerHolders(items []clankerRoleWorkItem) {
-	if s == nil || len(items) == 0 {
-		return
-	}
-	state := s.residentFixState()
-	now := time.Now()
-	ttl := s.residentFixTTL()
-	for i := range items {
-		if items[i].ClaimedBy != "" && items[i].ClaimExpiresAt.After(now) {
-			continue
-		}
-		f, ok := s.residentFixerOn(state, items[i].Repo, items[i].Number, items[i].HeadSHA, ttl, now)
-		if !ok {
-			continue
-		}
-		rec := s.residentFixHolderClaim(f, items[i].Repo, items[i].Number)
-		items[i].ClaimedBy = rec.Holder
-		items[i].ClaimExpiresAt = laneClaimWireTime(rec.ExpiresAt)
-		items[i].residentFixer = true
-	}
-}
-
-// withoutResidentHeldFixes drops from takeable every queued PR the resident
-// fixer has a pending fix kick on, so the dispatch pass hands the relay the
-// next candidate instead. The item stays queued: when the pending fix lands
-// a head, expires or is re-planned elsewhere, the next pass offers it again.
-// The lane's fix rows are the same queue, so the listing and the claim-time
-// re-check (lockLaneFixClaim) read the same file and cannot disagree with
-// this for long.
-func (h *ContributeWSHub) withoutResidentHeldFixes(takeable map[string]fixTake, queued []fixqueue.Item) map[string]fixTake {
-	if h == nil || h.server == nil || len(takeable) == 0 || len(queued) == 0 {
-		return takeable
-	}
-	state := h.server.residentFixState()
-	now := time.Now()
-	ttl := h.server.residentFixTTL()
-	held := 0
-	for _, it := range queued {
-		if _, ok := takeable[it.Key()]; !ok {
-			continue
-		}
-		if _, pending := h.server.residentFixerOn(state, it.Repo, it.Number, it.HeadSHA, ttl, now); pending {
-			delete(takeable, it.Key())
-			held++
-		}
-	}
-	if held > 0 && h.logger != nil {
-		h.logger.Debug("[contribute-ws] fix queue: skipped a PR the hive's resident fixer holds a pending fix on",
-			"prs", held)
-	}
-	return takeable
+	return hold.claim.Holder, held
 }

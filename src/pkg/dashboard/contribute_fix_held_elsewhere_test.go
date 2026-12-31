@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"net/http"
 	"testing"
 	"time"
 
@@ -74,7 +75,7 @@ func TestFixHoldDoesNotApplyToTheHolder(t *testing.T) {
 		target *ContributorConnection
 		want   bool
 	}{{"holder", first, true}, {"other relay", second, false}} {
-		takeable := hub.withoutFixesHeldElsewhere(tc.target, map[string]fixTake{it.Key(): fixTakeOwn}, []fixqueue.Item{it}, time.Now())
+		takeable := hub.withoutHeldFixes(fixerAsker{relay: tc.target}, map[string]fixTake{it.Key(): fixTakeOwn}, []fixqueue.Item{it})
 		if _, ok := takeable[it.Key()]; ok != tc.want {
 			t.Errorf("%s: takeable = %v, want %v", tc.name, ok, tc.want)
 		}
@@ -90,5 +91,42 @@ func TestFixHeldByAQuietRelayGoesOutAfterAnHour(t *testing.T) {
 	nudgeNewHead(hub)
 	if len(*got) != 2 {
 		t.Fatalf("after an hour: %d fix tasks handed out, want 2", len(*got))
+	}
+}
+
+// Observed 2026-12-29 on hivecommons/hive#27826 (hive v6): a scanner worker was
+// given the pull request through the role-work lane while a relay still worked it
+// (hivecommons/hive#28028).
+func TestLaneClaimIsRefusedWhileARelayStillHoldsTheFix(t *testing.T) {
+	s, hub := oneFixerTestServer(t)
+	c := fixConn(hub, oneFixerRelay, fixCaps(capFixPRInterrupt), time.Now())
+	oneFixerEnqueue(t, hub, oneFixerPR)
+	msg := hub.dispatchFixes([]*ContributorConnection{c}, false)
+	if msg == nil {
+		t.Fatal("setup: the relay was given no fix task")
+	}
+	// The pull request leaves stage 072. The relay is not told.
+	hub.fixQueue().RemoveFor("", oneFixerRepo, oneFixerPR, fixRemoveLeftStage072)
+
+	relay := oneFixerRelay + "#" + c.connID
+	code, body := oneFixerLaneClaim(t, s, oneFixerWorker, oneFixerPR)
+	if code != http.StatusConflict || body["status"] != "held" {
+		t.Fatalf("a lane worker was given the pull request while a relay still holds its fix task: status = %v", body["status"])
+	}
+	if body["held_by"] != relay {
+		t.Fatalf("held_by = %v, want %q", body["held_by"], relay)
+	}
+	rows := []clankerRoleWorkItem{{Repo: oneFixerRepo, Number: oneFixerPR}}
+	s.markFixers(rows)
+	if rows[0].ClaimedBy != relay {
+		t.Fatalf("the lane row names %q, want the relay %q", rows[0].ClaimedBy, relay)
+	}
+
+	// The relay reports, and the lane may have the pull request.
+	c.mu.Lock()
+	c.dropFixTaskLocked(msg.TaskID)
+	c.mu.Unlock()
+	if code, body := oneFixerLaneClaim(t, s, oneFixerWorker, oneFixerPR); code != http.StatusOK || body["status"] != "claimed" {
+		t.Fatalf("after the relay reported: lane claim = %d %v, want claimed", code, body)
 	}
 }
