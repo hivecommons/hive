@@ -91,7 +91,12 @@ Rules reach only the facts the engine already computes; no LLM is ever in the de
 transition gated by a role with `human: true`; closure edges — the item closed unmerged — are
 observations and exempt), `duplicate-event-fact`, `state-no-column` / `unknown-column`,
 `duplicate-stage-number`, `unknown-fact` / `bad-op`, `no-rules`, `no-version`. Elements marked
-`confidence: inferred` compile with an `inferred-element` warning the editor shows.
+`confidence: inferred` compile with an `inferred-element` warning the editor shows. A gate whose
+`minApprovals` is above one compiles with a `gate-not-enforced` warning, whatever the gate's id —
+the field is plain `minApprovals` on every gate, and `review` is only the id the GitHub
+branch-rules ingest gives the gate it generates: nothing evaluates the count yet, so merging
+follows the hive-wide `auto_merge` and `review` settings and the gate's own count is ignored
+(hivecommons/hive#28660).
 
 Stage numbers in a model are Hive's label numbers (`stagelabels.Table`), so a bound repo's
 labels, tracker anchors and replies keep working; a state whose number does not apply to the item
@@ -160,7 +165,10 @@ numbered state starts a new built-in stage record.
   kicks until the model is fixed or the repository is unbound. Review dispatch still plans from
   the raw actionable set, so a reviewer can still be kicked for a stopped repository's pull
   request. Other repositories carry on. A binding to any version of `hive-default` is the
-  built-in workflow and never stops.
+  built-in workflow and never stops. With `workflow.unbound_path: false` (default `true`) an
+  unbound repository runs through the `hive-default` bundle instead of beside the workflow path
+  ([#28655](https://github.com/hivecommons/hive/issues/28655)); stages, labels and hand-outs are the
+  same either way.
 - **Tracker**: the response gains `workflows: {default: {...}, repos: {<repo>: {name, version,
   columns, numbers, error}}}` (nil when nothing is bound). The JS labels the model column,
   renders a per-row column strip by stage number, and shows an amber "Not covered" chevron for

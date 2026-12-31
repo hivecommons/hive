@@ -477,8 +477,10 @@ push broker's sign-off rules to them
 ([#19297](https://github.com/hivecommons/hive/issues/19297)): a commit the lane
 authored and committed must carry the lane's `Signed-off-by`, and a lane
 sign-off on a commit someone else authored or committed is refused. It fails
-closed, so a push whose body is over 64 MiB, whose pack cannot be parsed, or
-that holds a commit object over 1 MiB is refused as well. Every refusal carries
+closed, so a push whose body is over 64 MiB, whose pack cannot be parsed, that
+holds a commit object over 1 MiB or any object over 256 MiB, or whose pack
+inflates past 2 GiB while being checked is refused as well
+([#29220](https://github.com/hivecommons/hive/issues/29220)). Every refusal carries
 the reason code `push_signoff` (see
 [github-cli-compact.md](github-cli-compact.md)). This is a best-effort guard,
 not the enforcement point: commits made through the REST or GraphQL APIs are

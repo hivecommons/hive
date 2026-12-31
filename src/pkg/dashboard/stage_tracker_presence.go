@@ -121,6 +121,12 @@ func stageTrackerWaitingOn(it StageTrackerItem, stage stagelabels.Stage) string 
 	switch stage {
 	case stagelabels.NeedsAuthor, stagelabels.ReturnedToContributor, stagelabels.PossiblyExisting:
 		return strings.TrimSpace(it.Author)
+	case stagelabels.NeedsDecision:
+		// Parked because the hive may not finish it on its author's branch:
+		// whether the author is still there is what the row must not guess.
+		if stageTrackerForkRefusedPark(it) {
+			return strings.TrimSpace(it.Author)
+		}
 	case stagelabels.None:
 		if it.AuthorKind == authorKindClanker {
 			return strings.TrimSpace(it.Author)
@@ -194,7 +200,7 @@ func stageTrackerPresenceFor(it StageTrackerItem, login string, stage stagelabel
 		out.LastSeen = &t
 	}
 	start := time.Time{}
-	if started := rec.TakeoverClock(); hasRec && started.Started && !started.Since.IsZero() {
+	if started := rec.TakeoverClock(); hasRec && stage != stagelabels.NeedsDecision && started.Started && !started.Since.IsZero() {
 		start = started.Since
 	} else if it.StageSince != nil {
 		start = *it.StageSince

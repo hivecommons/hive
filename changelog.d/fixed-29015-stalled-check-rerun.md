@@ -1,1 +1,0 @@
-- A check GitHub leaves "in progress" after its job finished no longer holds the hive's own pull request unseen: the hive re-runs that job once, the board names the stuck check instead of saying CI is running, and a person is asked only if that re-run fails or cannot be made ([#29015](https://github.com/hivecommons/hive/issues/29015)).
