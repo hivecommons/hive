@@ -16,7 +16,6 @@ import (
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/hooks"
-	"github.com/hivecommons/hive/pkg/issueclaim"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/worksource"
 )
@@ -307,7 +306,7 @@ func (s *Server) decideNextStepClaim(ctx context.Context, row StageTrackerItem, 
 func nextStepHolderSpoke(comments []*gh.IssueComment, holder string) time.Time {
 	var at time.Time
 	for _, c := range comments {
-		if strings.EqualFold(c.GetUser().GetLogin(), holder) && !strings.Contains(c.GetBody(), issueclaim.MarkerPrefix) &&
+		if strings.EqualFold(c.GetUser().GetLogin(), holder) && !strings.Contains(c.GetBody(), claims.MarkerPrefix) &&
 			!strings.Contains(c.GetBody(), claims.LedgerMarker) && c.GetCreatedAt().Time.After(at) {
 			at = c.GetCreatedAt().Time
 		}

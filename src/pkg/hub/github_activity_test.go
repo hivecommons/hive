@@ -431,3 +431,25 @@ func TestGitHubActivityReloadAppliesEventFilterWithoutReplay(t *testing.T) {
 		t.Fatalf("unexpected posts after reload: %#v", got)
 	}
 }
+
+// TestIssueBodyHasClaimMarker: the activity feed's snapshot must see both
+// marker generations — the canonical `hive:claim` comment and the legacy
+// positional marker — and nothing else (hivecommons/hive#29271).
+func TestIssueBodyHasClaimMarker(t *testing.T) {
+	for _, tt := range []struct {
+		body string
+		want bool
+	}{
+		{"", false},
+		{"just prose", false},
+		{"<!-- hive:preempt target=scanner -->", false},
+		{"<!-- hive:release who=scanner -->", false},
+		{"prose <!-- hive:claim who=scanner kind=agent until=2026-10-14T17:00:00Z --> more", true},
+		{"<!-- hive:claim", true},
+		{"<!-- hive-claim: scanner 2026-10-14T17:00:00Z -->", true},
+	} {
+		if got := issueBodyHasClaimMarker(tt.body); got != tt.want {
+			t.Errorf("issueBodyHasClaimMarker(%q) = %v, want %v", tt.body, got, tt.want)
+		}
+	}
+}
