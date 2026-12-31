@@ -1822,8 +1822,8 @@ type blockedSweepScan struct {
 // does not count, nor does an outside-event marker of an untrusted author
 // (dropUntrustedOutsideEvents), and, when recheckAfter is set, whether the unblocked
 // note for that deadline or a soak-evidence comment is already there. A
-// `/hive hold until` hold narrows the read to the hive's own reply
-// (holdUntilReply): no other account's marker moves it.
+// `/hive hold until` hold that has not ended narrows the read to the
+// hive's own reply (holdUntilReply): no other account's marker moves it.
 func (c *Client) blockedSweepComments(ctx context.Context, repo string, number int, recheckAfter time.Time) (blockedSweepScan, error) {
 	var scan blockedSweepScan
 	owner, name := c.splitRepo(repo)
@@ -1838,8 +1838,13 @@ func (c *Client) blockedSweepComments(ctx context.Context, repo string, number i
 	// item, an artifact wait — can neither lift nor re-target the hold a
 	// maintainer asked for, on the issue side as on the pull-request side
 	// (blockedPRHoldTargets). The newest such reply wins, so a later
-	// hold's condition replaces an earlier one's.
-	if i := c.holdUntilReply(comments); i >= 0 {
+	// hold's condition replaces an earlier one's. The narrowing lasts
+	// only while the hold stands: once the hive's own unblocked note ends
+	// it (holdUntilEnded) the reply is one old marker among the rest, and
+	// a block a relay or a person's marker has since carried wins as the
+	// newest one again — left narrowed, the ended hold's settled blockers
+	// would defeat that later block on every pass.
+	if i := c.holdUntilReply(comments); i >= 0 && !c.holdUntilEnded(comments, i) {
 		comments = comments[i : i+1]
 	}
 	var passed string

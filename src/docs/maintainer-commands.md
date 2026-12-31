@@ -262,11 +262,14 @@ than "is done" (`until #12 merges and legal agrees`, `until #12 is reviewed`,
 `until #12 or #13`) is not one Hive can check, so the hold stays a plain one.
 
 Such a hold is Hive's ordinary [`blocked`](labels-and-control-signals/reference.md#blocked)
-label with a marker that names each item. The row says what it waits for, and
-the blocked sweep, which already does this for blocks that workers report,
-lifts it once every item is merged or closed. An item closed in favour of
-another one ("Superseded by #N", "Replaced by #N", "Closing in favour of #N")
-is followed to that one. A newer `/hive hold until` replaces the older
+label with a marker that names each item. Hive's reply opens with the
+`<!-- hive:hold-until -->` marker beside one blocked-on marker per named item
+(`<!-- hive:blocked-on pr=owner/repo#N -->`, or the `issue=` form), and the
+blocked sweep reads the wait back from that reply. The row says what it waits
+for, and the blocked sweep, which already does this for blocks that workers
+report, lifts it once every item is merged or closed. An item closed in favour
+of another one ("Superseded by #N", "Replaced by #N", "Closing in favour of
+#N") is followed to that one. A newer `/hive hold until` replaces the older
 condition, and removing `blocked` by hand releases the item at once. What the
 hold waits for is read from Hive's own reply and nothing else: a marker any
 other account writes cannot lift or re-target it. A hold label that was
@@ -277,7 +280,9 @@ Hive keeps a plain hold, and its reply says why, when the condition names the
 held item itself, when it cannot read an item, when a pull request is told to
 wait for an issue, and when an issue is told to wait for the pull request that
 closes it: a held issue keeps that pull request from merging, so neither would
-ever move.
+ever move. The named item already waiting for this one is refused for the same
+reason — two holds waiting for each other could never lift — as is a chain of
+such waits that leads back to this item.
 
 ### A direction makes the issue work
 

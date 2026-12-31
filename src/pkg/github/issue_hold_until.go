@@ -72,10 +72,16 @@ func (c *Client) holdUntilTargets(ctx context.Context, self BlockedRef, onPR boo
 		}
 		owner, name := c.splitRepo(r.Repo)
 		item, _, err := c.client.Issues.Get(ctx, owner, name, r.Number)
-		if githubStatusError(err, http.StatusNotFound) || githubStatusError(err, http.StatusGone) {
-			return nil, "Hive cannot read " + r.From(self.Repo), nil
-		}
 		if err != nil {
+			// A read GitHub will not reconsider — not just a missing item,
+			// but a refusal like 403 no-access, as the successor path reads
+			// it (blockedSuccessorRefused) — cannot become a wait: the
+			// command would retry for ever and the maintainer's hold never
+			// land. It takes the plain-hold path with the hint instead.
+			// A rate limit or a 5xx may pass, so it stays an error.
+			if blockedSuccessorRefused(err) {
+				return nil, "Hive cannot read " + r.From(self.Repo), nil
+			}
 			return nil, "", fmt.Errorf("reading %s for /hive hold on %s: %w", r, self, err)
 		}
 		if onPR && !item.IsPullRequest() {
@@ -94,7 +100,54 @@ func (c *Client) holdUntilTargets(ctx context.Context, self BlockedRef, onPR boo
 		}
 		blockers = append(blockers, blockedOnRef{repo: r.Repo, number: r.Number, issue: !item.IsPullRequest()})
 	}
+	if why, cycle := c.holdUntilCycle(ctx, self, refs); cycle {
+		return nil, why, nil
+	}
 	return blockers, "", nil
+}
+
+// holdUntilCycleMaxHops bounds the walk holdUntilCycle makes, as the successor
+// chain's three-replacement cap does: a longer wait-of-waits than this is read
+// as no cycle, and the command proceeds.
+const holdUntilCycleMaxHops = 5
+
+// holdUntilCycle reports whether the refs a `/hive hold until` names already
+// wait, through the hive's own hold-until replies standing on them, for the
+// held item itself: `/hive hold until #B` on A while B holds until #A leaves
+// both carrying `blocked` on an item that is open by construction, so neither
+// hold could ever lift, each under a reply that promises the opposite. The
+// command refuses such a condition like the others it cannot follow. A reply
+// the hive already lifted (an unblocked note postdates it) names nothing, a
+// read that fails ends that branch of the walk, and only a reply the hive
+// itself wrote is followed, as everywhere else the marker is read.
+func (c *Client) holdUntilCycle(ctx context.Context, self BlockedRef, refs []BlockedRef) (string, bool) {
+	seen := map[string]bool{}
+	queue := refs
+	for hop := 0; hop < holdUntilCycleMaxHops && len(queue) > 0; hop++ {
+		var next []BlockedRef
+		for _, r := range queue {
+			if r.Number == self.Number && strings.EqualFold(r.Repo, self.Repo) {
+				return "a hold there already waits for this item, so neither could ever lift", true
+			}
+			key := strings.ToLower(r.Repo) + "#" + strconv.Itoa(r.Number)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			owner, name := c.splitRepo(r.Repo)
+			comments, err := c.listIssueComments(ctx, owner, name, r.Number)
+			if err != nil {
+				continue
+			}
+			if i := c.holdUntilReply(comments); i >= 0 && !c.holdUntilEnded(comments, i) {
+				for _, b := range parseBlockedOnRefs(comments[i].GetBody()) {
+					next = append(next, BlockedRef{Repo: b.repo, Number: b.number})
+				}
+			}
+		}
+		queue = next
+	}
+	return "", false
 }
 
 // holdIssueUntil turns a hold that is already on (label) into a wait for
@@ -128,13 +181,15 @@ func (c *Client) holdIssueUntil(ctx context.Context, owner, repo string, issue *
 	if err := c.holdUntilAddLabel(ctx, full, number, BlockedLabel); err != nil { // writeback:solicited follows a maintainer's `/hive hold until` command
 		return fmt.Errorf("applying `%s` for /hive hold on %s#%d: %w", BlockedLabel, full, number, err)
 	}
-	// The plain `hold` label has other sources; one that was already there
-	// before this command may be theirs and stays. The hive's own write
-	// does not count as already there — it is what an earlier, half-failed
-	// attempt of this same command left behind — and with no hive id
-	// configured the label has no prefix to tell the two apart, so the
-	// item's label events are read back.
-	kept := labelPresent(labels, label) && !strings.HasPrefix(label, HiveHoldLabelPrefix)
+	// The hold label has other sources; one that was already there before
+	// this command may be theirs and stays — the prefixed hive-pause label
+	// too, which a person can apply by hand in the GitHub UI. The hive's own
+	// write does not count as already there — it is what an earlier,
+	// half-failed attempt of this same command, or the dashboard hold that
+	// opened it, left behind — and neither the plain label (no hive id
+	// configured, no prefix to tell the two apart) nor the prefix alone says
+	// whose it is, so the item's label events are read back.
+	kept := labelPresent(labels, label)
 	if kept {
 		hiveApplied, err := c.holdLabelHiveApplied(ctx, owner, repo, number, label)
 		if err != nil {
@@ -192,9 +247,10 @@ func holdUntilHint(note, why string) string {
 
 // blockedPRHoldTargets returns the pull requests a `/hive hold until` on this
 // pull request waits for: the blocked-on markers of the newest such reply the
-// hive wrote. A later hold's condition replaces an earlier one's.
+// hive wrote that it has not since lifted (holdUntilEnded). A later hold's
+// condition replaces an earlier one's, and an ended hold lists nothing.
 func (c *Client) blockedPRHoldTargets(comments []*gh.IssueComment) []blockedPRTarget {
-	if i := c.holdUntilReply(comments); i >= 0 {
+	if i := c.holdUntilReply(comments); i >= 0 && !c.holdUntilEnded(comments, i) {
 		return blockedPRMarkedTargets(comments[i : i+1])
 	}
 	return nil
@@ -211,6 +267,24 @@ func (c *Client) holdUntilReply(comments []*gh.IssueComment) int {
 		}
 	}
 	return -1
+}
+
+// holdUntilEnded reports whether the hold the hive's hold-until reply at
+// comments[i] recorded has since been lifted: an unblocked note the hive
+// itself posted after that reply. The reply stays on the item for ever —
+// nothing retires it — so a reader that narrowed the item's comments to it
+// (blockedSweepComments) must stop once the hold is over, or a later block a
+// relay or a person's marker carries would lose to the ended hold's
+// already-settled blockers and be lifted again on every pass. Only the hive's
+// own note counts, like the reply itself: one pasted by any other account
+// ends nothing.
+func (c *Client) holdUntilEnded(comments []*gh.IssueComment, i int) bool {
+	for _, cm := range comments[i+1:] {
+		if cm != nil && strings.Contains(cm.GetBody(), blockedUnblockedMarker) && c.isHiveAccount(cm.GetUser()) {
+			return true
+		}
+	}
+	return false
 }
 
 // holdUntilAddLabel adds label to repo#number unless a fresh read already
@@ -261,14 +335,22 @@ func (c *Client) holdUntilLabelState(ctx context.Context, repo string, number in
 // earlier, half-failed pass — is not one that "was already there": left on,
 // it would keep the item held after the wait ends, and in the no-hive-id
 // configuration, where the hive's hold label is the plain `hold`, no prefix
-// tells the two apart. An unlabel, a person's or another bot's label, or no
-// event at all leaves the question open, and the caller keeps the label.
+// tells the two apart. The prefixed hive-pause label is decided the same
+// way: it is normally the hive's, but a person can apply it by hand in the
+// GitHub UI, and only its label event says whose it is. An unlabel, a
+// person's or another bot's label, or no event at all leaves the question
+// open, and the caller keeps the label; an events list that is not there
+// (the item gone, its events unreadable) is no event at all, not a failure
+// to retry — a read that merely failed stays an error.
 func (c *Client) holdLabelHiveApplied(ctx context.Context, owner, repo string, number int, label string) (bool, error) {
 	opts := &gh.ListOptions{PerPage: 100}
 	var latest *gh.IssueEvent
 	for {
 		events, resp, err := c.client.Issues.ListIssueEvents(ctx, owner, repo, number, opts)
 		if err != nil {
+			if githubStatusError(err, http.StatusNotFound) || githubStatusError(err, http.StatusGone) {
+				return false, nil
+			}
 			return false, fmt.Errorf("listing issue events for %s/%s#%d: %w", owner, repo, number, err)
 		}
 		for _, ev := range events {

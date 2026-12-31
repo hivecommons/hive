@@ -2,7 +2,10 @@ package github
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -55,6 +58,11 @@ func TestHoldUntilLiftsItselfWhenTheBlockerMerges(t *testing.T) {
 	blocker := unparkWireIssue{Number: 481, State: "open", PullRequest: &unparkWirePRLink{URL: "x"}}
 	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, map[string]string{"maintainer": "write"})
 	rec.postAuthor = "hive[bot]"
+	// The prefixed hold label is the hive's own earlier write, which the
+	// swap takes off: its label event says so.
+	rec.timelines = map[int][]unparkWireTimelineEvent{480: {
+		labeledAt(90, "hive[bot]", "hive-pause/h1", time.Now().Add(-time.Minute)),
+	}}
 	rec.register(blocker)
 	c := newTestClient(t, server, "org", []string{"repo"})
 	c.SetCanonicalHoldLabel("hive-pause/h1")
@@ -341,5 +349,159 @@ func TestHoldUntilPlainHoldTheHiveAppliedComesOff(t *testing.T) {
 				t.Fatalf("reply = %s, want the kept-hold note %v", reply, tc.stays)
 			}
 		})
+	}
+}
+
+// The prefixed hold label is decided the same way as the plain one: a person
+// can apply `hive-pause/<hive-id>` by hand in the GitHub UI, and only the
+// label's event says whose it is. The hive's own write comes off with the
+// swap; a person's stays beside `blocked`, and the reply says so.
+func TestHoldUntilPrefixedHoldTheHiveAppliedComesOff(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		actor string
+		stays bool
+	}{
+		{"the hive itself applied it", "hive[bot]", false},
+		{"a person applied it by hand", "maintainer", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issue := parkedIssue(497, humanComment(73, "maintainer", "/hive hold until #498"))
+			issue.State = "open"
+			issue.CommentCount = 1
+			issue.Labels = []wireLabel{{Name: stagelabels.Actionable.Label()}, {Name: "hive-pause/h1"}}
+			server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, map[string]string{"maintainer": "write"})
+			rec.timelines = map[int][]unparkWireTimelineEvent{497: {
+				labeledAt(81, tc.actor, "hive-pause/h1", time.Now()),
+			}}
+			rec.register(unparkWireIssue{Number: 498, State: "open", PullRequest: &unparkWirePRLink{URL: "x"}})
+			c := newTestClient(t, server, "org", []string{"repo"})
+			c.SetCanonicalHoldLabel("hive-pause/h1")
+			c.SetAppBotLogin("hive[bot]")
+
+			if _, err := c.SweepIssueUnparkCommands(context.Background(), IssueUnparkSweepOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Contains(rec.added[497], BlockedLabel) {
+				t.Fatalf("added = %v, want blocked", rec.added[497])
+			}
+			if slices.Contains(rec.removed[497], "hive-pause/h1") != !tc.stays {
+				t.Fatalf("removed = %v, want the prefixed hold %s", rec.removed[497], map[bool]string{true: "kept", false: "off"}[tc.stays])
+			}
+			reply := rec.posted[497][0]
+			if strings.Contains(reply, "was already here and stays") != tc.stays {
+				t.Fatalf("reply = %s, want the kept-hold note %v", reply, tc.stays)
+			}
+		})
+	}
+}
+
+// A block a relay or a person's marker carries after the hive lifted a
+// `/hive hold until` hold is not defeated by the ended hold's reply: the
+// narrowing to the hive's own reply lasts only while the hold stands, so the
+// newer marker wins again and the sweep keeps the new block. Left narrowed,
+// the settled blockers of the ended hold would unblock the item on every
+// pass.
+func TestHoldUntilAnEndedHoldDoesNotDefeatALaterBlock(t *testing.T) {
+	t.Cleanup(func() { forgetBlockedOnSeen("org/repo", 499); forgetBlockedOnSeen("repo", 499) })
+	const held, settled, open = 499, 500, 501
+	reply := renderHoldUntilReply("org/repo", "maintainer", "until #500", "hold", false, []blockedOnRef{{repo: "org/repo", number: settled}})
+	issue := unparkWireIssue{
+		Number: held, State: "open", User: wireUser{Login: "hive[bot]"},
+		Labels: []wireLabel{{Name: BlockedLabel}},
+		Comments: []unparkWireComment{
+			{ID: 82, Body: reply, User: wireUser{Login: "hive[bot]"}, CreatedAt: unparkOld(), UpdatedAt: unparkOld(), HTMLURL: "https://example.test/c/82"},
+			{ID: 83, Body: blockedUnblockedMarker + "\nUnblocked: org/repo#" + strconv.Itoa(settled) + " is closed. This issue is actionable again.", User: wireUser{Login: "hive[bot]"}, CreatedAt: unparkNow(), UpdatedAt: unparkNow(), HTMLURL: "https://example.test/c/83"},
+			{ID: 84, Body: BlockedOnMarker("org/repo", open), User: wireUser{Login: "relay"}, CreatedAt: unparkNow(), UpdatedAt: unparkNow(), HTMLURL: "https://example.test/c/84"},
+		},
+	}
+	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, nil)
+	rec.register(unparkWireIssue{Number: settled, State: "closed", PullRequest: &unparkWirePRLink{URL: "x"}})
+	rec.register(unparkWireIssue{Number: open, State: "open", PullRequest: &unparkWirePRLink{URL: "x"}})
+	c := newTestClient(t, server, "org", []string{"repo"})
+	c.SetAppBotLogin("hive[bot]")
+
+	target := blockedIssueTarget{repo: "org/repo", number: held, labels: []string{BlockedLabel}, reason: blockedFilterReasonPrefix}
+	if r := c.reconcileBlockedTargets(context.Background(), []blockedIssueTarget{target}, nil); r.Unblocked != 0 || r.Errors != 0 {
+		t.Fatalf("block re-applied after the hold ended: %+v, want the new block kept", r)
+	}
+}
+
+// An unblocked note only the hive itself wrote ends the hold: one pasted by
+// any other account keeps the narrowing on, like a marker pasted by one.
+func TestHoldUntilAStrangersUnblockedNoteEndsNothing(t *testing.T) {
+	t.Cleanup(func() { forgetBlockedOnSeen("org/repo", 502); forgetBlockedOnSeen("repo", 502) })
+	const held, blocker = 502, 503
+	reply := renderHoldUntilReply("org/repo", "maintainer", "until #503", "hold", false, []blockedOnRef{{repo: "org/repo", number: blocker}})
+	issue := unparkWireIssue{
+		Number: held, State: "open", User: wireUser{Login: "hive[bot]"},
+		Labels: []wireLabel{{Name: BlockedLabel}},
+		Comments: []unparkWireComment{
+			{ID: 85, Body: reply, User: wireUser{Login: "hive[bot]"}, CreatedAt: unparkOld(), UpdatedAt: unparkOld(), HTMLURL: "https://example.test/c/85"},
+			{ID: 86, Body: blockedUnblockedMarker + "\nUnblocked: pasted by a stranger.", User: wireUser{Login: "stranger"}, CreatedAt: unparkNow(), UpdatedAt: unparkNow(), HTMLURL: "https://example.test/c/86"},
+		},
+	}
+	server, rec := newUnparkServer(t, "org", "repo", []unparkWireIssue{issue}, nil)
+	rec.register(unparkWireIssue{Number: blocker, State: "open", PullRequest: &unparkWirePRLink{URL: "x"}})
+	c := newTestClient(t, server, "org", []string{"repo"})
+	c.SetAppBotLogin("hive[bot]")
+
+	target := blockedIssueTarget{repo: "org/repo", number: held, labels: []string{BlockedLabel}, reason: blockedFilterReasonPrefix}
+	if r := c.reconcileBlockedTargets(context.Background(), []blockedIssueTarget{target}, nil); r.Unblocked != 0 || r.Errors != 0 {
+		t.Fatalf("stranger's unblocked note: %+v, want the hold still narrowing to the hive's reply", r)
+	}
+}
+
+// A read GitHub will not reconsider — a 403 no-access, as the successor path
+// reads it — cannot become a wait: the command would retry for ever and the
+// maintainer's hold never land. It takes the plain-hold path with the hint,
+// as a missing item already does.
+func TestHoldUntilRefusedReadStaysAPersonsHold(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+	c := testClient(t, server.URL)
+	blockers, why, err := c.holdUntilTargets(context.Background(), BlockedRef{Repo: "org/repo", Number: 504}, false, parseHoldUntil("org/repo", "until #505"))
+	if err != nil || len(blockers) != 0 || !strings.Contains(why, "Hive cannot read #505") {
+		t.Fatalf("blockers = %v, why = %q, err = %v; want the refused read answered with the plain-hold hint", blockers, why, err)
+	}
+}
+
+// `/hive hold until #B` on A while B already holds until #A is refused: both
+// would carry `blocked` on an item that is open by construction, so neither
+// hold could ever lift.
+func TestHoldUntilRefusesAMutualWait(t *testing.T) {
+	const a, b = 506, 507
+	reply := renderHoldUntilReply("org/repo", "maintainer", "until #506", "hold", false, []blockedOnRef{{repo: "org/repo", number: a}})
+	server, rec := newUnparkServer(t, "org", "repo", nil, nil)
+	rec.register(unparkWireIssue{Number: b, State: "open", Comments: []unparkWireComment{
+		{ID: 87, Body: reply, User: wireUser{Login: "hive[bot]"}, CreatedAt: unparkOld(), UpdatedAt: unparkOld(), HTMLURL: "https://example.test/c/87"},
+	}})
+	c := newTestClient(t, server, "org", []string{"repo"})
+	c.SetAppBotLogin("hive[bot]")
+
+	blockers, why, err := c.holdUntilTargets(context.Background(), BlockedRef{Repo: "org/repo", Number: a}, false, parseHoldUntil("org/repo", "until #"+strconv.Itoa(b)))
+	if err != nil || len(blockers) != 0 || !strings.Contains(why, "already waits for this item") {
+		t.Fatalf("blockers = %v, why = %q, err = %v; want the mutual wait refused", blockers, why, err)
+	}
+}
+
+// An ended hold on the named item does not make a cycle: its reply names
+// nothing once the hive's unblocked note postdates it.
+func TestHoldUntilAnEndedHoldOnTheTargetIsNoCycle(t *testing.T) {
+	const a, b = 508, 509
+	reply := renderHoldUntilReply("org/repo", "maintainer", "until #508", "hold", false, []blockedOnRef{{repo: "org/repo", number: a}})
+	server, rec := newUnparkServer(t, "org", "repo", nil, nil)
+	rec.register(unparkWireIssue{Number: b, State: "open", Comments: []unparkWireComment{
+		{ID: 88, Body: reply, User: wireUser{Login: "hive[bot]"}, CreatedAt: unparkOld(), UpdatedAt: unparkOld(), HTMLURL: "https://example.test/c/88"},
+		{ID: 89, Body: blockedUnblockedMarker + "\nUnblocked: org/repo#" + strconv.Itoa(a) + " is closed. This issue is actionable again.", User: wireUser{Login: "hive[bot]"}, CreatedAt: unparkNow(), UpdatedAt: unparkNow(), HTMLURL: "https://example.test/c/89"},
+	}})
+	c := newTestClient(t, server, "org", []string{"repo"})
+	c.SetAppBotLogin("hive[bot]")
+
+	blockers, why, err := c.holdUntilTargets(context.Background(), BlockedRef{Repo: "org/repo", Number: a}, false, parseHoldUntil("org/repo", "until #"+strconv.Itoa(b)))
+	if err != nil || len(blockers) != 1 || why != "" {
+		t.Fatalf("blockers = %v, why = %q, err = %v; want the wait accepted", blockers, why, err)
 	}
 }
