@@ -598,8 +598,11 @@ test('Claude-family headless launches disable native attribution by default', ()
     ['litellm', 'false', false],
     ['copilot', '', false],
   ]) {
-    const relay = loadRelay({ backend, env: { HIVE_AGENT_STRIP_AI_COAUTHORS: stripCredit } });
+    const relay = loadRelay({ backend });
+    const previousStripCredit = process.env.HIVE_AGENT_STRIP_AI_COAUTHORS;
     try {
+      // The relay reads this setting when it builds the launch arguments.
+      process.env.HIVE_AGENT_STRIP_AI_COAUTHORS = stripCredit;
       const { args } = relay.buildHeadlessArgv('fix the thing');
       const settings = args.indexOf('--settings');
       assert.strictEqual(settings >= 0, wantSettings, backend);
@@ -609,7 +612,14 @@ test('Claude-family headless launches disable native attribution by default', ()
           includeCoAuthoredBy: false,
         });
       }
-    } finally { teardown(relay); }
+    } finally {
+      if (previousStripCredit === undefined) {
+        delete process.env.HIVE_AGENT_STRIP_AI_COAUTHORS;
+      } else {
+        process.env.HIVE_AGENT_STRIP_AI_COAUTHORS = previousStripCredit;
+      }
+      teardown(relay);
+    }
   }
 });
 
