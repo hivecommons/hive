@@ -233,18 +233,19 @@ func TestEvaluateFakeNonGitHubAdapterMatchesGitHubAdapter(t *testing.T) {
 // not checked, so every case asserts exactly the fields that distinguish its
 // branch; wantWhy is a substring of Row.Why.
 type verdictCase struct {
-	name      string
-	facts     EvalFacts
-	cap       Cap
-	abstain   bool
-	wantStage stagelabels.Stage
-	wantFact  string
-	wantWhy   string
-	wantNext  ActionKind
-	wantWait  string
-	wantHold  string
-	wantAsk   askpolicy.AskKind
-	wantReady bool
+	name        string
+	facts       EvalFacts
+	cap         Cap
+	abstain     bool
+	wantStage   stagelabels.Stage
+	wantFact    string
+	wantWhy     string
+	wantNext    ActionKind
+	wantWait    string
+	wantNextWhy string
+	wantHold    string
+	wantAsk     askpolicy.AskKind
+	wantReady   bool
 }
 
 func runVerdictCases(t *testing.T, b *workflowmodel.Profile, cases []verdictCase) {
@@ -269,6 +270,9 @@ func runVerdictCases(t *testing.T, b *workflowmodel.Profile, cases []verdictCase
 			}
 			if tc.wantWait != "" && v.Next.WaitFor != tc.wantWait {
 				t.Fatalf("next waits for %q, want %q", v.Next.WaitFor, tc.wantWait)
+			}
+			if tc.wantNextWhy != "" && !strings.Contains(v.Next.Reason, tc.wantNextWhy) {
+				t.Fatalf("next reason = %q, want it to contain %q", v.Next.Reason, tc.wantNextWhy)
 			}
 			if tc.wantHold != "" && (v.Hold == nil || v.Hold.By != tc.wantHold) {
 				t.Fatalf("hold = %+v, want by %q", v.Hold, tc.wantHold)
@@ -352,6 +356,8 @@ func TestEvaluateIssueVerdictPaths(t *testing.T) {
 			cap:       cap6,
 			wantStage: stagelabels.Excluded,
 			wantWhy:   "held: hold/review",
+			wantNext:  ActionWait,
+			wantWait:  "unhold",
 			wantHold:  "person",
 		},
 		{
@@ -371,6 +377,8 @@ func TestEvaluateIssueVerdictPaths(t *testing.T) {
 			cap:       cap6,
 			wantStage: stagelabels.Excluded,
 			wantWhy:   "blocked",
+			wantNext:  ActionWait,
+			wantWait:  "blocker",
 			wantHold:  "blocked",
 		},
 		{
@@ -445,6 +453,7 @@ func TestEvaluateIssueVerdictPaths(t *testing.T) {
 			wantStage: stagelabels.CoveredByPR,
 			wantFact:  "covered by PR",
 			wantWhy:   "open PR #43 addresses part of it",
+			wantNext:  ActionWait,
 			wantWait:  "covering-pr",
 		},
 		{
@@ -543,14 +552,15 @@ func TestEvaluateIssueVerdictPaths(t *testing.T) {
 			wantWait:  "child-issues",
 		},
 		{
-			name:      "actionable below L3 waits for a person",
-			facts:     issue(EvalIssueFacts{}),
-			cap:       Cap{Level: 2},
-			wantStage: stagelabels.Actionable,
-			wantFact:  "actionable",
-			wantWhy:   "agents do not open PRs",
-			wantNext:  ActionWait,
-			wantWait:  "person",
+			name:        "actionable below L3 waits for a person",
+			facts:       issue(EvalIssueFacts{}),
+			cap:         Cap{Level: 2},
+			wantStage:   stagelabels.Actionable,
+			wantFact:    "actionable",
+			wantWhy:     reasonIssueActionable,
+			wantNext:    ActionWait,
+			wantWait:    "person",
+			wantNextWhy: "agents do not open PRs",
 		},
 		{
 			name:      "actionable at L6 is handed to a worker",
@@ -627,6 +637,8 @@ func TestEvaluatePRVerdictPaths(t *testing.T) {
 			wantStage: stagelabels.None,
 			wantFact:  "held",
 			wantWhy:   "held by a person",
+			wantNext:  ActionWait,
+			wantWait:  "unhold",
 			wantHold:  "person",
 		},
 		{
