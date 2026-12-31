@@ -2,13 +2,11 @@ package main
 
 import (
 	"context"
-	"net/http"
 	"time"
 
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard"
 	"github.com/hivecommons/hive/pkg/hivenews"
-	"github.com/hivecommons/hive/pkg/meetings/betty"
 	"github.com/hivecommons/hive/pkg/meetings/meetllm"
 )
 
@@ -25,19 +23,10 @@ var hiveNewsModel dashboard.HiveNewsModel = func(cfg *config.Config) hivenews.Co
 	if cfg == nil {
 		return nil
 	}
-	llm := cfg.ResolveMeetingsLLM(context.Background())
 	mc := meetllm.Config{Timeout: hiveNewsModelTimeout, MaxInFlight: 1}
-	switch llm.Backend {
-	case config.MeetingsLLMModeOpenAI:
-		client, err := meetllm.HTTPClient(llm.CABundle)
-		if err != nil {
-			return nil
-		}
-		mc.Endpoint, mc.Model, mc.APIKey = llm.Endpoint, llm.Model, llm.APIKey
-		return betty.MeetLLM{Config: mc, Client: client}
-	case config.MeetingsLLMModeAnthropic:
-		mc.Provider, mc.Model, mc.APIKey = meetllm.ProviderAnthropic, llm.Model, llm.AnthropicKey
-		return betty.MeetLLM{Config: mc, Client: &http.Client{}}
+	model, ok := meetingsAPIModel(cfg.ResolveMeetingsLLM(context.Background()), mc)
+	if !ok {
+		return nil
 	}
-	return nil
+	return model
 }

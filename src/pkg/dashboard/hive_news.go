@@ -553,10 +553,13 @@ func hiveNewsWriter(s *Server) func() *hivenews.Writer {
 		hiveNewsSettingsMu.RLock()
 		daily, writesPrivate := cfg.NewsModelDailyTokens(), cfg.NewsModelWritesPrivate()
 		hiveNewsSettingsMu.RUnlock()
-		budget.Daily = daily
-		if budget.Daily <= 0 {
+		if daily <= 0 {
 			return nil
 		}
+		// The allowance is set under the Budget's own lock, like every
+		// other write to it, so the type keeps its promise of being safe
+		// for concurrent use.
+		budget.SetDaily(daily)
 		resolve := s.hiveNewsModel.Load()
 		if resolve == nil || *resolve == nil {
 			return nil

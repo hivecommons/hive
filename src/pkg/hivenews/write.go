@@ -70,13 +70,28 @@ func (b *Budget) roll() {
 
 // Left is how many tokens the day still allows.
 func (b *Budget) Left() int {
-	if b == nil || b.Daily <= 0 {
+	if b == nil {
 		return 0
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.roll()
+	if b.Daily <= 0 {
+		return 0
+	}
 	return max(b.Daily-b.used, 0)
+}
+
+// SetDaily sets the day's allowance, so an owner's setting reaches the next
+// edition without a restart. Safe for concurrent use, like every field of
+// Budget.
+func (b *Budget) SetDaily(n int) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.Daily = n
 }
 
 // Spend records tokens a call used.
@@ -294,6 +309,9 @@ func checkCovers(s Story, covers []string) error {
 var (
 	numberRe  = regexp.MustCompile(`\d+`)
 	repoRefRe = regexp.MustCompile(`[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+`)
+	// numberSlashRe is a slash token whose parts are both numbers, like
+	// "24/7" or a date: a word, never a repository.
+	numberSlashRe = regexp.MustCompile(`^\d+/\d+$`)
 )
 
 // checkFacts rejects a story with an item, number or repository that is not
@@ -321,14 +339,17 @@ func checkFacts(s Story, text string) error {
 	}
 	for _, ref := range repoRefRe.FindAllString(text, -1) {
 		ref = strings.ToLower(strings.TrimRight(ref, "."))
-		if !names[ref] {
-			// "and/or" and "24/7" are words, not repositories; a name that
-			// has an owner part must be one of the group's.
-			if strings.ContainsAny(ref, "0123456789") || ref == "and/or" || ref == "he/she" {
-				continue
-			}
-			return fmt.Errorf("names repository %q, which is not in the story", ref)
+		if names[ref] {
+			continue
 		}
+		// "and/or" and "24/7" are words, not repositories, and a number
+		// over a number is a date or a ratio; any other name — digits in it
+		// included — must be one of the group's, so a made-up repository
+		// cannot pass by carrying an allowed number.
+		if ref == "and/or" || ref == "he/she" || numberSlashRe.MatchString(ref) {
+			continue
+		}
+		return fmt.Errorf("names repository %q, which is not in the story", ref)
 	}
 	for _, n := range numberRe.FindAllString(text, -1) {
 		if !allowed[strings.TrimLeft(n, "0")] && !allowed[n] {

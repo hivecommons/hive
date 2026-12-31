@@ -99,12 +99,27 @@ func TestMadeUpItemRejected(t *testing.T) {
 		"made-up number":    strings.Replace(goodReply, "Two problems in app", "Forty problems in app: 40", 1),
 		"made-up item ref":  strings.Replace(goodReply, "Fixes make", "Fix #4521 makes", 1),
 		"other repository":  strings.Replace(goodReply, "the app", "other/thing", 1),
+		// A digit in a made-up name is almost always an allowed number (an
+		// item number, a count), so it must not excuse the name either.
+		"repository with a digit": strings.Replace(goodReply, "the app", "other/thing7", 1),
 	} {
 		m := &fakeModel{reply: func(string) (string, error) { return reply, nil }}
 		e := newWriter(m, 10000).Write(context.Background(), Build(writeInput("Settings: save the time zone")))
 		if e.Stories[0].WrittenBy != "" {
 			t.Errorf("%s: accepted %+v", name, e.Stories[0])
 		}
+	}
+}
+
+func TestCheckFactsSlashTokens(t *testing.T) {
+	s := Story{ID: "x", Repos: []string{"acme/app"}, Items: []Item{item("acme/app", 7, StateMerged, "a"), item("acme/app", 8, StateMerged, "b")}}
+	if err := checkFacts(s, "Two problems in acme/app were fixed by other/tools7."); err == nil {
+		t.Fatal("a made-up repository with a digit in its name must be rejected")
+	}
+	// A number over a number is a date or a ratio, not a repository: both
+	// numbers here are the group's item numbers.
+	if err := checkFacts(s, "Items 7/8 of acme/app were fixed."); err != nil {
+		t.Fatalf("a number over a number is a word, not a repository: %v", err)
 	}
 }
 
