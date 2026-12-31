@@ -1,1 +1,0 @@
-- Every dialog and Settings tab now uses the same title, section heading, help text and close button. The Feedback, iPhone widget and Linux widgets dialogs are back at their intended width, the widget, sign-in and key dialogs close with Escape, and the Linux widgets dialog shows its close button at every experience level.
