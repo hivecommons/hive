@@ -1009,12 +1009,12 @@ func (c *Engine) applyPassStageLabels(ctx context.Context) {
 	}
 }
 
-// listOpenAppAuthoredPullRequests returns every open PR in owner/repo. Uses the
-// PR list endpoint (not issue search) because the caller needs PullRequest
-// objects: PullRequests.List populates Labels and Head.SHA, so cheap gates can
-// run before paying for PullRequests.Get. It does not populate MergeableState;
-// PRs that survive the cheap gates are fetched once for that safety-critical
-// evaluation data and fetched again immediately before merge to re-verify SHA.
+// listOpenAppAuthoredPullRequests returns every open PR in owner/repo, via the
+// PR list endpoint (not issue search): PullRequests.List populates Labels and
+// Head.SHA, so cheap gates can run before paying for PullRequests.Get (it does
+// not populate MergeableState; surviving PRs are fetched once for that data
+// and again before merge to re-verify SHA). A page's transient transport
+// failure is retried (listPullRequestsPageWithRetry) before giving up.
 func (c *Engine) listOpenPullRequests(ctx context.Context, owner, repo string) ([]*gh.PullRequest, error) {
 	opts := &gh.PullRequestListOptions{
 		State:       "open",
@@ -1022,7 +1022,7 @@ func (c *Engine) listOpenPullRequests(ctx context.Context, owner, repo string) (
 	}
 	var out []*gh.PullRequest
 	for {
-		prs, resp, err := c.gh.PullRequests.List(ctx, owner, repo, opts)
+		prs, resp, err := c.listPullRequestsPageWithRetry(ctx, owner, repo, opts)
 		if err != nil {
 			return nil, fmt.Errorf("listing open PRs for %s/%s: %w", owner, repo, err)
 		}

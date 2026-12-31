@@ -1,1 +1,0 @@
-- Workflow models can declare `spec.engine: "1"` to name their engine contract. Omitted contracts follow the current engine, and unsupported contracts produce a warning during the transition release ([#28664](https://github.com/hivecommons/hive/issues/28664)).

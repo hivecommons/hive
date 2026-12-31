@@ -172,7 +172,7 @@ var notificationWriteSites = map[string]NotificationWriteSite{
 	"github.(*Client).PostClaimNote":                     {Class: NotificationClassProtocolCommand},
 	"github.(*Client).reportOperatorPullRequestApproval": {Class: NotificationClassProtocolCommand},
 	"main.githubClaimHooksOn":                            {Class: NotificationClassProtocolCommand},
-	"github.(*Client).postBlockedOnPRMarker":             {Class: NotificationClassProtocolCommand},
+	"github.(*Client).postBlockedOnMarkerComment":        {Class: NotificationClassProtocolCommand},
 	"github.(*Client).markBlockedPRSuccessor":            {Class: NotificationClassProtocolCommand},
 	"github.blockedSuccessorRetargetIssue":               {Class: NotificationClassProtocolCommand},
 	"github.retargetBlockedOnAll":                        {Class: NotificationClassProtocolCommand},
