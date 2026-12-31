@@ -112,6 +112,16 @@ type MergedLedgerEntry struct {
 	// ApprovedBy means "no human approval recorded" rather than unknown.
 	ApprovedBy     []string `json:"approved_by,omitempty"`
 	ApprovalsKnown bool     `json:"approvals_known,omitempty"`
+	// Labels are the PR's labels and LinkedIssues the issues in its repo it
+	// is linked to (closing or referenced), both as the tracker last saw
+	// them; Folders are the top folders it changed, read once through the
+	// forge's optional ChangedPathsReader after the merge is recorded.
+	// Hive News groups merged work by them (hivecommons/hive#28897). Each
+	// is empty when not known, as on every entry recorded before they
+	// existed; an entry is never refused for lacking them.
+	Labels       []string `json:"labels,omitempty"`
+	LinkedIssues []int    `json:"linked_issues,omitempty"`
+	Folders      []string `json:"folders,omitempty"`
 }
 
 // Author kinds on MergedLedgerEntry.AuthorKind.
@@ -437,6 +447,15 @@ func (l *MergedLedger) upsertLocked(e MergedLedgerEntry) {
 	}
 	if cur.AuthorKind == "" {
 		cur.AuthorKind = e.AuthorKind
+	}
+	if len(cur.Labels) == 0 {
+		cur.Labels = append([]string(nil), e.Labels...)
+	}
+	if len(cur.LinkedIssues) == 0 {
+		cur.LinkedIssues = append([]int(nil), e.LinkedIssues...)
+	}
+	if len(cur.Folders) == 0 {
+		cur.Folders = append([]string(nil), e.Folders...)
 	}
 	if !cur.ApprovalsKnown && e.ApprovalsKnown {
 		cur.ApprovedBy = append([]string(nil), e.ApprovedBy...)

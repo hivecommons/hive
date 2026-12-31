@@ -323,11 +323,22 @@ top-level `pkg/` dependencies must route through an existing seam or be added to
 the allowlist with PR justification, while stale allowlist entries must be
 removed so the dependency surface only shrinks.
 `pkg/dashboard/shape_admission_test.go` ratchets the dashboard package root's
-own shape the same way: it pins three checked-in baselines — fields on the
+own shape the same way: it pins three frozen baselines — fields on the
 `Server` struct, methods with a `Server` receiver, and non-test `.go` files
 directly in the package root — so growth must either land in a
-`pkg/dashboard/` subpackage or arrive as a visible baseline bump in review,
-while extraction and shrinking only tighten the counts.
+`pkg/dashboard/` subpackage or arrive as a visible entry in review: one file
+per pull request under `pkg/dashboard/testdata/shape_admission.d/`, added to the
+baselines by the test, so two growing pull requests never edit the same lines.
+Extraction and shrinking only tighten the counts.
+`pkg/github/shape_admission_test.go` ratchets the github package root's shape
+the same way, on the counts its god-package history makes the risky ones:
+fields on the `Client` struct, `Set*` methods with a `Client` receiver (the
+configuration seam wired from `cmd/hive`), and non-test `.go` files directly
+in the package root — so a new GitHub-facing subsystem must land in a
+`pkg/github/` subpackage (the `automerge/` and `requestwatch/` pattern) or
+arrive as a visible entry in review: one file per pull request under
+`pkg/github/testdata/shape_admission.d/`, added to the baselines by the test,
+so two growing pull requests never edit the same lines.
 
 ---
 

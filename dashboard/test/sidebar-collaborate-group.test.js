@@ -175,7 +175,7 @@ for (const sessionsEnabled of [true, false]) {
     for (const id of COLLABORATE_SECTIONS) assert.ok(!inDashboard.includes(id), `${id} is not in the Dashboard group`);
     // Links authored in the Dashboard group are still sorted by the saved layout.
     // runs-section is the v6 line's Runs link, placed after governor by the default layout.
-    assert.deepEqual(inDashboard, ['overview-section', 'governor', 'runs-section', 'pr-throughput-section', 'activity-monitor-section']);
+    assert.deepEqual(inDashboard, ['overview-section', 'governor', 'runs-section', 'pr-throughput-section', 'activity-monitor-section', 'hive-news-section']);
   });
 }
 

@@ -1,0 +1,6 @@
+methods +2
+root-files +2
+The Flow card's Start a fix button (#28743): handleFlowBaseRedStartFix serves
+the one owner-only route, kickFlowBaseRedAgent delivers the kick through the
+same runtime the manual kick uses, and the board reading lives in free
+functions in flow_base_red.go (no Server fields).

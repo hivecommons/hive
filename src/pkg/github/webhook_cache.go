@@ -103,6 +103,41 @@ type WebhookEventResult struct {
 	// workflow_run / workflow_job delivery did to the head's check set
 	// (hivecommons/hive#16521).
 	CIEvidence *WebhookCIEvidence `json:"ci_evidence,omitempty"`
+	// Closed is set when a person closed an item on the forge — a
+	// `pull_request` delivery that closed without merging, or an `issues`
+	// delivery that closed an issue — and names that person and the close
+	// instant, so the adjudicator's track record counts it as their
+	// decision (hivecommons/hive#28820). A close by the hive's own
+	// identities or another bot is not a person deciding and is left unset.
+	Closed *WebhookClosed `json:"closed,omitempty"`
+	// Revert is set when a merged pull request's title or body names the
+	// same-repository pull requests it reverts (`Reverts #N`, GitHub's
+	// Revert button), so the track record can mark the undone cases as
+	// taken back (hivecommons/hive#28820). SHAs a revert body names are
+	// not resolved here: no bundle walk runs on the delivery.
+	Revert *WebhookRevert `json:"revert,omitempty"`
+}
+
+// WebhookClosed is one item a person closed on the forge, read from the
+// delivery that reported the close. Repo is owner/name and By the person's
+// login; the track record compares them opaquely.
+type WebhookClosed struct {
+	Repo string `json:"repo"`
+	// Number is the item's number on the forge.
+	Number int       `json:"number"`
+	IsPR   bool      `json:"is_pr"`
+	By     string    `json:"by"`
+	At     time.Time `json:"at"`
+}
+
+// WebhookRevert is one merged pull request whose text names the
+// same-repository pull requests it undid. Targets holds their numbers; At is
+// the reverting merge's own instant.
+type WebhookRevert struct {
+	Repo    string    `json:"repo"`
+	Number  int       `json:"number"`
+	Targets []int     `json:"targets"`
+	At      time.Time `json:"at"`
 }
 
 // WebhookItemHint is the state a webhook payload reports for the item it
@@ -550,8 +585,13 @@ type webhookEventPayload struct {
 	Repository struct {
 		FullName string `json:"full_name"`
 	} `json:"repository"`
-	Number      int    `json:"number"`
-	Action      string `json:"action"`
+	Number int    `json:"number"`
+	Action string `json:"action"`
+	// Sender is the account that triggered the delivery: the person who
+	// closed an item, or the bot that pushed the event.
+	Sender *struct {
+		Login string `json:"login"`
+	} `json:"sender"`
 	PullRequest *struct {
 		Number    int        `json:"number"`
 		Title     string     `json:"title"`
@@ -578,6 +618,7 @@ type webhookEventPayload struct {
 	Issue *struct {
 		Number      int              `json:"number"`
 		State       string           `json:"state"`
+		ClosedAt    *time.Time       `json:"closed_at"`
 		UpdatedAt   *time.Time       `json:"updated_at"`
 		PullRequest *json.RawMessage `json:"pull_request"`
 	} `json:"issue"`
@@ -702,7 +743,9 @@ func (c *Client) HandleWebhookEvent(event string, payload []byte) (WebhookEventR
 		// A merged revert names the PR it undid; the payload already carries
 		// the title and body, so this costs no GitHub call (#13241).
 		c.RecordReviewEvidenceRevert(merged)
+		res.Revert = webhookRevertTargets(merged)
 	}
+	res.Closed = c.webhookClosedByPerson(event, p)
 	res.HeadSHA = webhookHeadSHA(event, p)
 	if res.HeadSHA != "" {
 		sharedCIReportingCache.invalidate(p.Repository.FullName, res.HeadSHA)
@@ -1001,12 +1044,12 @@ func (c *Client) webhookCIFailureResult(event string, p webhookEventPayload, ali
 			ref.Title = pr.GetTitle()
 			ref.URL = pr.GetHTMLURL()
 			ref.BaseRef = pr.GetBase().GetRef()
+			ref.HeadRef = pr.GetHead().GetRef()
 			ref.HiveAuthored = c.IsHiveAuthorLogin(ref.Author)
 			ref.Draft = pr.GetDraft()
-			// A train is recognised by its head branch in the repository
-			// itself, the same test IsTrainBranchPR makes: a fork that
-			// borrows the name is an ordinary pull request
-			// (hivecommons/hive#28351).
+			// A train is recognised by its head branch in the repository itself,
+			// the same test IsTrainBranchPR makes: a fork that borrows the name
+			// is an ordinary pull request (hivecommons/hive#28351).
 			ref.Train = ref.HiveAuthored && !pullRequestIsFromFork(pr) && IsTrainPRBranch(pr.GetHead().GetRef())
 			break
 		}

@@ -259,6 +259,10 @@
         data = hamUpdateTake(data, readers);
       }
       const updateMark = typeof hamUpdateBegin === 'function' ? hamUpdateBegin() : null;
+      // The 095 caption ships without its countdown so the payload (and its
+      // ETag) stays byte-stable while a soak runs (#28840); the page adds
+      // the words back here, before anything reads the captions.
+      if (data && typeof data === 'object' && typeof stageTrackerSoakCaptionsLive === 'function') stageTrackerSoakCaptionsLive(data);
       if (data && typeof data === 'object') { _stageTracker = data; stageTrackerReconcileMerges(data); stageTrackerNoteOpened(data); stageTrackerNoteMoves(data); }
       if (typeof stageTrackerApplyDensity === 'function') stageTrackerApplyDensity();
       // Row-action feedback rides the payload: a result toast leaves and a

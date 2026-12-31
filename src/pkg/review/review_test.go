@@ -814,22 +814,22 @@ func TestAggregateReportsContributorUnbackedDecisionWithChangesRoutesToFixer(t *
 
 // projectbluefin/utah-packages#890: the security review withheld approval on
 // a new App credential while intent-alignment asked for a PR-body edit. The
-// security hold is the contributor rule's one early exit to a person
-// (hivecommons/hive#15640); the sibling change request folded it into the
-// fix cycle and the PR went back to its author at 072 instead of 085.
-func TestAggregateReportsContributorSecurityHoldSurvivesSiblingChangeRequest(t *testing.T) {
+// owner's rule: the change is owed first and nobody is asked beside it; the
+// security question keeps its finding and its merge hold until a later review
+// approves (hivecommons/hive#28794).
+func TestAggregateReportsContributorChangeRequestGoesAheadOfSecurityHold(t *testing.T) {
 	sec := baseReport(PerspectiveSecurity, VerdictRequiresHuman)
 	sec.Summary = "New App credential minted in a scheduled workflow; a maintainer must confirm the credential choice."
 	intent := baseReport(PerspectiveIntentAlignment, VerdictChangesRequested, outputschema.Finding{Title: "`Closes #874` contradicts the issue's own handoff", Severity: outputschema.SeverityMedium, ReviewScope: "in-scope"})
 	got := AggregateReports([]PerspectiveReport{sec, intent}, AggregateOptions{})
-	if got.Verdict != VerdictRequiresHuman || !got.RequiresHuman || got.FixCycle || got.MergeEligible {
-		t.Fatalf("aggregate = %+v, want the security hold kept for a person", got)
+	if got.Verdict != VerdictChangesRequested || got.RequiresHuman || !got.FixCycle || got.MergeEligible || !got.PersonQuestionWaits {
+		t.Fatalf("aggregate = %+v, want the changes owed first and the question waiting", got)
+	}
+	if !BlocksSelfMerge(got) {
+		t.Fatal("the waiting security question must still hold a self-merge")
 	}
 	if !strings.Contains(got.DecisionFinding, "security review withheld approval") {
 		t.Fatalf("DecisionFinding = %q, want the security hold named", got.DecisionFinding)
-	}
-	if got.Perspectives[PerspectiveSecurity] != VerdictRequiresHuman {
-		t.Fatalf("perspectives = %v, want the security perspective left as requires_human", got.Perspectives)
 	}
 
 	// An unbacked requires_human beside a change request still goes to the fixer.

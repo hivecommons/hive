@@ -86,11 +86,14 @@ pinned:
   # dco-post-merge.yml above: v4 is the line whose pushes it audits, v5 and
   # v6 the sync targets inheriting them; v2 is sunset and takes no pushes.
   dco-push-delta.yml: []
-  # FOSSA license scanning runs on the CNCF onboarding line only: the Hive
-  # Commons FOSSA project is imported from ONE branch, v5. v4 is
-  # feature-frozen; v6 inherits v5's dependency set through the top-ups and
-  # is not a second FOSSA project.
-  fossa.yml: [ -v6]
+  # FOSSA licence scanning on every release line, like static-security.yml
+  # and scorecard.yml: v6 is the default branch that publishes candidate and
+  # promotes stable, so its PRs and merges take the licence gate at the same
+  # time as the other lines instead of hours later through the v7 sync
+  # (#29051). One FOSSA project already covers every branch — v5, v7 and PR
+  # heads all upload under github.head_ref — so scanning v6 adds no second
+  # project.
+  fossa.yml: []
   # GitHub Actions Workflow triage compiles only on the default v5 line, where
   # the gh-aw agentic workflows are registered; v4 does not carry the gh-aw
   # automation surface and v6 only mirrors v5's compiled lock files.
@@ -237,6 +240,10 @@ pinned:
   # v6 only: that is the one line still developing src/crux in-tree — v7
   # deleted it for the external module, and v5 reaches v7 through v6.
   crux-port-reminder.yml: [-v5, -v7]
+  # Go file-size ratchet (#29106). Its push trigger exists so that baseline
+  # drift on v6 (#29127) shows as a red run there. The filter names v6 only,
+  # so v5 and v7 are written down as exclusions.
+  go-file-size-ratchet.yml: [-v5, -v7]
   # Lint + hermetic functional test for the root install.sh/uninstall.sh
   # (#26090). The workflow and its test were added on v6 and reach v7 through
   # v7-sync; v5 never carried them, hence the exclusion.

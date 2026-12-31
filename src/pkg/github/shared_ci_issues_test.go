@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	gh "github.com/google/go-github/v72/github"
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/redmain"
 )
@@ -161,7 +162,9 @@ func TestSharedCIClustersKeepsABaseRedCheckBelowTheThreshold(t *testing.T) {
 		t.Fatalf("PRs = %v, want only #642", got[0].PRs)
 	}
 	body := RenderSharedCIIssueBody(got[0])
-	for _, want := range []string{"`zizmor` check is red on the base branch", "1 open pull request", "#642", "base branch is red too"} {
+	// The signature rule marked the check base red without reading a run
+	// there, so the body names the shared base commit, not a red run.
+	for _, want := range []string{"`zizmor` check is failing on 1 open pull request", "#642", "no run of this check was read on the base branch"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("body lacks %q:\n%s", want, body)
 		}
@@ -469,8 +472,8 @@ func TestSweepSharedCIIssuesFilesOneTrackerForASingleBaseRedPR(t *testing.T) {
 		t.Fatalf("title = %v", title)
 	}
 	body, _ := s.created[0]["body"].(string)
-	if !strings.Contains(body, "#594") || !strings.Contains(body, "red on the base branch") {
-		t.Fatalf("body must list the pull request and say the base is red:\n%s", body)
+	if !strings.Contains(body, "#594") || !strings.Contains(body, "no run of this check was read on the base branch") {
+		t.Fatalf("body must list the pull request and say no base run was read:\n%s", body)
 	}
 	if len(events) != 1 || events[0].Action != "filed" || events[0].Issue != 77 || !sharedCIIssueEventLists(events[0], 594) {
 		t.Fatalf("events = %+v", events)
@@ -733,5 +736,208 @@ func TestRenderSharedCIIssueBodyListsEveryWaitingPR(t *testing.T) {
 	}
 	if span, bad := bodyPlaceholder(body); bad {
 		t.Fatalf("body trips the issue template guard on %q", span)
+	}
+}
+
+// The Flow panel's Start a fix button (hivecommons/hive#28743) files the
+// same tracker the sweep would, with no settling and no minimum of pull
+// requests — a check red on the base is shared on the base's own evidence —
+// and a second click reuses the first issue instead of filing another.
+// The board reads the base's own runs, so the cluster carries
+// BaseRedRunRead and the tracker body may say the base branch is red
+// (hivecommons/hive#29016).
+func TestEnsureSharedCIIssue(t *testing.T) {
+	s := &sharedCIIssueServer{}
+	srv := httptest.NewServer(s.handler(t))
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	pr := zizmorPR(594, true)
+	pr.BaseRedChecks = []string{"zizmor"}
+	cl := SharedCICluster{Repo: "acme/widget", Check: "zizmor", BaseRed: true, BaseRedRunRead: true, PRs: []int{594}}
+
+	// No tracker open: the click files one, labelled with the lane the fix
+	// is routed to.
+	res, err := c.EnsureSharedCIIssue(context.Background(), cl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Action != "filed" || res.Issue != 77 || len(s.created) != 1 {
+		t.Fatalf("first click = %+v, creates = %d", res, len(s.created))
+	}
+	if title := s.created[0]["title"]; title != "[shared-ci] zizmor failing across acme/widget" {
+		t.Fatalf("title = %v", title)
+	}
+	body, _ := s.created[0]["body"].(string)
+	if !strings.Contains(body, "red on the base branch") || !strings.Contains(body, "#594") {
+		t.Fatalf("body:\n%s", body)
+	}
+	labels, _ := json.Marshal(s.created[0]["labels"])
+	if !strings.Contains(string(labels), "agent/ci-maintainer") {
+		t.Fatalf("labels = %s, want the ci-maintainer lane", labels)
+	}
+
+	// The second click finds the open tracker and reuses it: no second issue.
+	s.mu.Lock()
+	s.open = []map[string]any{{"number": 77, "title": "[shared-ci] zizmor failing across acme/widget", "body": body, "user": map[string]any{"login": "hive-bot"}}}
+	s.mu.Unlock()
+	res, err = c.EnsureSharedCIIssue(context.Background(), cl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Action != "reused" || res.Issue != 77 || len(s.created) != 1 {
+		t.Fatalf("second click = %+v, creates = %d, want the same issue reused", res, len(s.created))
+	}
+
+	// A grown failure is brought up to date, still without a second issue.
+	snapPR := zizmorPR(645, true)
+	snapPR.BaseRedChecks = []string{"zizmor"}
+	cl.PRs = []int{594, 645}
+	res, err = c.EnsureSharedCIIssue(context.Background(), cl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Action != "updated" || res.Issue != 77 || len(s.created) != 1 || len(s.edits) != 1 || !strings.Contains(s.edits[0], "#645") {
+		t.Fatalf("grown failure = %+v, creates = %d, edits = %v", res, len(s.created), s.edits)
+	}
+
+	// An incident someone else opened is theirs: reused, never edited or
+	// duplicated.
+	s.mu.Lock()
+	s.open = []map[string]any{{"number": 77, "title": "[shared-ci] zizmor failing across acme/widget", "body": "Filed by hand.", "user": map[string]any{"login": "kylerankin"}}}
+	s.mu.Unlock()
+	if res, err = c.EnsureSharedCIIssue(context.Background(), cl); err != nil || res.Action != "reused" || res.Issue != 77 || len(s.created) != 1 || len(s.edits) != 1 {
+		t.Fatalf("foreign incident = %+v (%v), creates = %d, edits = %v", res, err, len(s.created), s.edits)
+	}
+
+	// A recently closed incident is not re-filed: the note says so.
+	s.mu.Lock()
+	s.open, s.closed = nil, []map[string]any{{"number": 77, "title": "[shared-ci] zizmor failing across acme/widget", "state_reason": "not_planned",
+		"closed_at": time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)}}
+	s.mu.Unlock()
+	res, err = c.EnsureSharedCIIssue(context.Background(), cl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Action != "not-filed" || res.Issue != 0 || len(s.created) != 1 {
+		t.Fatalf("recently closed = %+v, creates = %d, want nothing filed", res, len(s.created))
+	}
+
+	// A cluster without a repository or check is a caller's mistake.
+	if _, err := c.EnsureSharedCIIssue(context.Background(), SharedCICluster{Check: "zizmor"}); err == nil {
+		t.Fatal("a cluster with no repository must be refused")
+	}
+}
+
+// The Flow panel reads the trackers the sweep remembers to know a fix is
+// already under way before the red-main breaker trips
+// (hivecommons/hive#28743): the lookup makes no GitHub call and matches the
+// repository and check without case.
+func TestOpenSharedCITracker(t *testing.T) {
+	s := &sharedCIIssueServer{}
+	srv := httptest.NewServer(s.handler(t))
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	if n := c.OpenSharedCITracker("acme/widget", "zizmor"); n != 0 {
+		t.Fatalf("nothing read yet: %d", n)
+	}
+	open := map[string]map[string]*gh.Issue{"acme/widget": {
+		"zizmor": {Number: gh.Ptr(77), Title: gh.Ptr("[shared-ci] zizmor failing across acme/widget"), Body: gh.Ptr(SharedCIIssueMarker), User: &gh.User{Login: gh.Ptr("hive-bot")}},
+	}}
+	c.rememberSharedCITrackers(open, nil)
+	if n := c.OpenSharedCITracker("ACME/Widget", "Zizmor"); n != 77 {
+		t.Fatalf("tracker = %d, want 77 matched without case", n)
+	}
+	if n := c.OpenSharedCITracker("acme/widget", "lint"); n != 0 {
+		t.Fatalf("another check's tracker = %d, want none", n)
+	}
+	if n := c.OpenSharedCITracker("acme/other", "zizmor"); n != 0 {
+		t.Fatalf("another repository's tracker = %d, want none", n)
+	}
+}
+
+// A credit line is in each PR's own commit messages: four PRs failing the AI
+// credit check are no shared CI failure, while an ordinary check still is
+// (#29016).
+func TestSharedCIClustersSkipsTheAICreditCheck(t *testing.T) {
+	var prs []PullRequest
+	for n := 1; n <= 4; n++ {
+		prs = append(prs, PullRequest{Repo: "acme/widget", Number: n, CIStatus: "failure",
+			FailingChecks: []string{AICreditCheck, "unit"}})
+	}
+	got := SharedCIClusters(prs, nil, nil, 3)
+	if len(got) != 1 || got[0].Check != "unit" {
+		t.Fatalf("clusters = %+v, want only unit", got)
+	}
+}
+
+// A squash sign-off check failing on a credit line in each PR's own commit
+// messages is no shared CI failure either, while the same check failing for
+// another reason still is (#29016): the tracker that would hold such PRs for
+// a repair that cannot come never opens.
+func TestSharedCIClustersSkipsCreditLineFailuresOfTheSquashSignoffCheck(t *testing.T) {
+	var prs []PullRequest
+	for n := 11; n <= 16; n++ {
+		pr := zizmorPR(n, false)
+		pr.FailingChecks = []string{SquashSignoffCheck, "unit"}
+		prs = append(prs, pr)
+	}
+	// 11-13 fail the check on a credit line in their own commit messages;
+	// 14-16 fail it for a reason a repair on the base could clear.
+	for _, n := range []int{11, 12, 13} {
+		prs[n-11].AICreditLineChecks = []string{SquashSignoffCheck}
+	}
+	got := SharedCIClusters(prs, nil, nil, 3)
+	if len(got) != 2 {
+		t.Fatalf("clusters = %+v, want the squash sign-off check and unit", got)
+	}
+	for _, cl := range got {
+		if cl.Check == SquashSignoffCheck && !slices.Equal(cl.PRs, []int{14, 15, 16}) {
+			t.Fatalf("squash sign-off cluster = %+v, want only the PRs without a credit line", cl)
+		}
+	}
+}
+
+// A tracker may call the base branch red only when a run on it was read: the
+// signature rule marks a check base red with no base read at all, and the
+// tracker body must not claim a red run for it (#29016).
+func TestRenderSharedCIIssueBodyNamesTheBaseRunOnlyWhenRead(t *testing.T) {
+	sig := SharedCICluster{Repo: "acme/widget", Check: "zizmor", PRs: []int{594, 637}, BaseRed: true}
+	if body := RenderSharedCIIssueBody(sig); strings.Contains(body, "red on the base branch") || strings.Contains(body, "is red too") {
+		t.Fatalf("body claims a red base run that was not read:\n%s", body)
+	} else if !strings.Contains(body, "no run of this check was read on the base branch") {
+		t.Fatalf("body does not say no base run was read:\n%s", body)
+	}
+	read := sig
+	read.BaseRedRunRead = true
+	body := RenderSharedCIIssueBody(read)
+	if !strings.Contains(body, "red on the base branch") || !strings.Contains(body, "is red too") {
+		t.Fatalf("body must name the red base run it read:\n%s", body)
+	}
+	if span, bad := bodyPlaceholder(body); bad {
+		t.Fatalf("body trips the issue template guard on %q", span)
+	}
+}
+
+// The PR whose failing check is a credit line in its own commit messages
+// stays with whoever may rewrite them: an open tracker that lists it and
+// covers the check does not hold it (#29016).
+func TestSharedCIOwnedTrackerForPRKeepsACreditLineFailureWithItsAuthor(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	c := newTestClient(t, srv, "acme", []string{"widget"})
+	c.sharedCITrackersMu.Lock()
+	c.sharedCITrackers = []sharedCIOwnedTracker{{repo: "acme/widget", check: strings.ToLower(SquashSignoffCheck), issue: 77, prs: map[int]bool{594: true}}}
+	c.sharedCITrackersMu.Unlock()
+
+	credit := zizmorPR(594, false)
+	credit.FailingChecks = []string{SquashSignoffCheck}
+	credit.AICreditLineChecks = []string{SquashSignoffCheck}
+	if got := c.sharedCIOwnedTrackerForPR(&credit); got != 0 {
+		t.Fatalf("a credit line failure is held on tracker #%d, want none", got)
+	}
+	other := zizmorPR(594, false)
+	other.FailingChecks = []string{SquashSignoffCheck}
+	if got := c.sharedCIOwnedTrackerForPR(&other); got != 77 {
+		t.Fatalf("the same check failing for a shared reason must stay held on #%d, got #%d", 77, got)
 	}
 }

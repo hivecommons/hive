@@ -93,6 +93,10 @@ keeps one `<!-- hive:pr-supersession-sweep -->` notice per PR, edited in place.
 - **Human-authored PRs** get the notice and are surfaced to operators in the
   dashboard Review Queue and inbox (below); they are never closed automatically
   unless `supersession_sweep.close_contributor_prs` is set (and the repo is at L6).
+  One exception: a registered relay's PR that the hive held as a duplicate of
+  the PR that then merged is closed under the same guards when
+  `supersession_sweep.close_held_duplicate_prs` (below) is set
+  (hivecommons/hive#29023).
   With it set, the sweep closes the PR, a draft included, only when **all** of these hold: every
   file it touches was also touched by the merged PR; it is
   `size/XS`–`size/M` (or under 100 changed lines when unlabeled);
@@ -133,6 +137,7 @@ keeps one `<!-- hive:pr-supersession-sweep -->` notice per PR, edited in place.
 | Key | Default | Meaning |
 |---|---|---|
 | `supersession_sweep.close_contributor_prs` | `false` | Allows closing superseded human-authored PRs after the grace window. Off: they get the notice and a Review Queue close/keep-open decision, but are never closed automatically. On, at ACMM L6, it also covers drafts and other PRs wearing `do-not-merge/work-in-progress`, which the sweep skipped before hivecommons/hive#27304; a hold label or another exempt label still keeps the PR open for a person. |
+| `supersession_sweep.close_held_duplicate_prs` | `false` | Allows closing a registered relay's PR the hive held as a duplicate of the PR that then merged, after the grace window, under the same guards as `close_contributor_prs` (every file touched by the winner, size gate, ACMM L6, write-back gate, keep-open label) but without that key (hivecommons/hive#29023). Off: the held duplicate gets the notice and a Review Queue close/keep-open decision like any contributor PR. |
 | `supersession_sweep.grace_period` | `24h` (`DefaultSupersessionGracePeriod`) when 0/unset | How long a human-authored PR stays open after the grace-window notice. Changing it rewrites the notice and restarts the window. |
 
 ## Stage labels (`governor.labels.stage`)
@@ -318,7 +323,9 @@ or hive-authored original is exempt from the opt-in label: with
 `on_merge` keeps it open until the copy merges) the gate admits its close
 as `superseded-agent-pr` once the copy carries its commits and sign-off, so
 an agent's PR never lingers open beside hive's copy
-(hivecommons/hive#15526) (a pause
+(hivecommons/hive#15526). The exception is an original whose fix no worker may
+push: it stays open until the copy merges
+([simple-workflow.md](../simple-workflow.md#when-no-worker-may-push-the-fix-the-hive-carries-it-on)) (a pause
 lifting lands it; a policy change after the close is warned in the log and
 leaves the PR closed until a person reopens it). `close_first:
 false` keeps the earlier behaviour: the original moves to 074 and closes
@@ -505,8 +512,13 @@ governor's own snapshot every ~15 minutes:
   every fork PR by design. It also skips a check whose failure annotation says
   the red is that PR's own: `PR state, not a CI failure` (held, draft, head or
   base moved) or `not a shared CI incident` (a provider verdict), the two
-  phrases `hive-baseline-check.sh` excuses. The dashboard's shared-CI wait
-  skips the same checks.
+  phrases `hive-baseline-check.sh` excuses. A credit line in the PR's own
+  commit messages is skipped the same way and needs no annotation
+  (hivecommons/hive#29016): the AI credit check fails only for that, and a
+  squash sign-off check failing on it is read from the branch's commits
+  during CI enrichment (`ai_credit_line_checks`), so however many PRs fail
+  it, no `[shared-ci]` issue is opened or joined for it. The dashboard's
+  shared-CI wait skips the same checks.
 - For each check, the largest group must reach `min_prs` (default 3, the same
   threshold the baseline helper uses). The signature is the check's first
   failure message in the annotations, lower-cased and with each run of
@@ -520,7 +532,11 @@ governor's own snapshot every ~15 minutes:
   every PR failing that check, whatever error it prints. So does a check
   that is red on the PRs' base branch (`BaseRedChecks`), with one red PR
   enough: the base's own red run proves the failure is shared
-  (hivecommons/hive#27774).
+  (hivecommons/hive#27774). The tracker body says the base branch is red
+  only when a run of the check there was read (the tip rule's
+  `base_red_run_checks`); the signature and derived rules mark a check base
+  red without reading any run, and for those the body says no run was read
+  instead (hivecommons/hive#29016).
 - A PR cluster must last 30 minutes before an issue is filed, so a burst of
   runner errors that clears on the next run files nothing. A red-main check
   is filed at once: the breaker already waited.
@@ -551,7 +567,11 @@ governor's own snapshot every ~15 minutes:
   as a marker would hold it, through the same open / awaiting-rerun /
   rerun-stamped rules — so the PRs a tracker lists stay out of the repair
   lists and the tracker stays the one fix task, without waiting for an
-  agent to stamp markers (few ever were). A check the pass folded into an
+  agent to stamp markers (few ever were). A failing check a credit line in
+  the PR's own commit messages causes never counts as covered: only a
+  rewrite of them, by whoever owns the branch, clears it, so the PR stays
+  with its author and its row names that person (hivecommons/hive#29016).
+  A check the pass folded into an
   owned tracker (above) is covered by it too, for the listed PRs that share
   that check's failure. A PR that closes the tracker (the
   fix itself) is never held on it, and an incident an agent or a person
@@ -579,9 +599,20 @@ governor's own snapshot every ~15 minutes:
   through the write-back gate as `issue_file` and is audited as
   `shared-ci-issue-filed` or `shared-ci-issue-updated`.
 
+The Flow panel's **Start a fix** button is a third way a tracker comes to
+exist (hivecommons/hive#28743): the owner's click on a red base branch files
+or reuses the tracker for the checks failing on the primary repository's
+base, at most five checks a click, through the same path as the sweep with
+every gate above (an open tracker reused, a foreign incident left alone, the
+wait after a close, the write-back gate) — but with no `min_prs` minimum and
+no 30-minute settling, since the base's own red is the evidence and the click
+is a person's deliberate ask. It then kicks the `ci-maintainer` agent the
+issue is routed to. It files nothing while `shared_ci_issues.enabled` is
+`false`.
+
 | Key | Default | Meaning |
 |---|---|---|
-| `shared_ci_issues.enabled` | `true` (unset) | Set `false` to stop filing `[shared-ci]` tracking issues. |
+| `shared_ci_issues.enabled` | `true` (unset) | Set `false` to stop filing `[shared-ci]` tracking issues, from the sweep and from the Flow panel's Start a fix button (`POST /api/stage-tracker/flow/base-red/start-fix` answers 409). |
 | `shared_ci_issues.min_prs` | `3` (unset) | Minimum open PRs in one repository failing the same check with the same error signature. Unread errors count with the check's largest group. The red-main breaker and a check red on the base branch bypass this threshold. The sweep treats `1` as `2`. |
 
 ## Stale-red base refresh (`stale_red_base_refresh`)
@@ -1030,7 +1061,7 @@ that level, the power the write-back exists to govern?
 | PR↔issue linker (`pr_issue_link.go`, `pr_contributor_link.go`, `linked_prs.go`) | PR watcher | "covered by PR" label on the issue, link comments | issues referenced by any PR | `covered_by_pr_label` → L5 + label |
 | Verdict / decision labels (`pr_decision_operator.go`, `human_decision_label.go`, `legacy_decision_labels.go`, `contribute_verdict_settle.go`) | review verdicts, dashboard decisions | `hive:verdict-*`, decision labels | reviewed PRs | `verdict_label` → L3 + label; dashboard-triggered decisions are solicited |
 | Contributor adopt / nudge / bot takeover (`automerge/automerge_contributor_*.go`, `automerge_bot_takeover.go`) | auto-merge sweep | adopt comment, update-branch push, workflow approval, nudge comments | contributor PRs in the contributor lane | `contributor_adopt` → L6 + label. The one `maintainer_policy: ask` question per head is solicited by that setting and does not ask this gate |
-| Adoption close-first (`automerge/automerge_adoption_close_first.go`) | auto-merge sweep, when a supersede adoption opens the hive's copy; close-first poll | close-first note, `hive/superseded` label and close on the original; reopen, copy-failed note and label removal when the copy fails | the contributor's original PR | `contributor_adopt` → L6 + label (an agent-authored original closes without the label, `adoption.close_superseded: on_adopt`); refused by policy: the original stays open until the copy merges; held by the content layer (burst, duplicate, rate cap): the close is retried on a later copy poll while the copy is open and the original has gained no commits the copy lacks and no hold label; and a due reopen waits for the next poll |
+| Adoption close-first (`automerge/automerge_adoption_close_first.go`) | auto-merge sweep, when a supersede adoption opens the hive's copy; close-first poll | close-first note, `hive/superseded` label and close on the original; reopen, copy-failed note and label removal when the copy fails | the contributor's original PR | `contributor_adopt` → L6 + label (an agent-authored original closes without the label, `adoption.close_superseded: on_adopt`); refused by policy: the original stays open until the copy merges, as does one whose fix no worker may push ([simple-workflow.md](../simple-workflow.md#when-no-worker-may-push-the-fix-the-hive-carries-it-on)); held by the content layer (burst, duplicate, rate cap): the close is retried on a later copy poll while the copy is open and the original has gained no commits the copy lacks and no hold label; and a due reopen waits for the next poll |
 | Claims (`prclaims.go`, `claimed_by_label.go`, `cmd/hive/claimswire.go`, `claimescalation.go`) | claim ledger changes | `claimed-by:*` labels, claim/escalation comments | claimed issues | `claim_comment` → L4 + label (hive-claimed issues are own items) |
 | Issue close / task-list / decomposed parents (`issue_close.go`, `task_list_sweep.go`, `decomposed_parents.go`, `close_on_merge.go`, `tracking_issue.go`) | merges, sweeps | close, body edits (checkbox ticks), `Refs` rewrites | issues linked from hive PRs | `issue_close`, `parent_issue_edit` → L5 + label; hive-filed issues are own items |
 | Gate comments (`pkg/scheduler/clarity_gate.go`, `prior_art_gate.go`, `triage.go`, `verdict_blocker.go`, `pr_blocked_depends_on.go`, `issue_recheck_soak.go`) | scheduler intake | clarity/prior-art/triage questions, `blocked` labels | issues admitted by the issue filter | `gate_comment` → L5 + label; items carrying the intake label are opted in |
@@ -1047,7 +1078,7 @@ that level, the power the write-back exists to govern?
 | Dependency-bot rebase request (`cmd/hive/dependency_bot_rebase_request.go`, `pkg/github/dependency_bot_rebase.go`) | governor eval, in the dependency-bot hand-off sweep | ticks Renovate's rebase/retry checkbox (only that line of the PR description changes); once per head, no other comment. Never asks Dependabot, which refuses commands from apps: a stranded Dependabot PR is handed to a person at once | dependency-bot PRs behind or conflicting with their base past `governor.dependency_bot_rebase_after_s` (4h) whose bot stopped rebasing them; never a branch carrying someone else's non-merge commit. The stale-red base refresh also asks through it for a red bot branch (row above), and a head unmoved and still red one window later is handed to a person. A bot head the merge queue rejected for being behind its base (the native-queue lanes' mark, also after a restart) is asked about at once, without the window and whether GitHub says `behind` or `blocked` ([native-merge-queue.md](../native-merge-queue.md#a-dependency-bots-rejected-behind-head)) | `bot_rebase_request` → L6 + label; refused: the PR is handed to a person instead (see [README](README.md)) |
 | Dependency-bot adoption request (`cmd/hive/dependency_bot_adopt.go`) | governor eval, in the dependency-bot hand-off sweep, where the red-CI hand-off would fire; only with `auto_merge.dependency_bot_adopt.enabled` (default off) | `adoption/supersede` label (the dashboard Adopt decision's label); once per head, no comment | red dependency-bot PRs by a `trusted_bot_authors` bot whose head the review swarm marked `changes_requested`; never held, human-merge-labelled or `human_merge_paths` PRs, or with stage adoption off | `contributor_adopt` → L6 + label; refused: the PR gets the usual person hand-off |
 | Dependency-bot red-CI issue (`cmd/hive/dependency_bot_red_issue.go`, `pkg/github/dependency_bot_red_issues.go`) | governor eval, in the dependency-bot hand-off sweep, where the red-CI hand-off fires and adoption did not apply, or once for a newer red head of a PR its own earlier hand-off parked; only with `auto_merge.dependency_bot_red_issue.enabled` (default off); at most 3 PRs evaluated per pass, never holding a hand-off | **new** issue asking for the repository change a red bump needs, once per PR and failing check set (first-line marker in the body); one note on that issue when the PR merges, closes or goes green; the hand-off comment gains a line naming it | red dependency-bot PRs whose failure never passed on the head and reproduced in-suite (on a head containing the base tip, a failing re-run after an earlier failing attempt finished, or the transient re-run failed again) or across heads (the same checks failed, never passing, on the previous head, and the newer head contains a base commit the previous head lacks, on which every failing check passed), on checks no other open PR fails, every one concluding `success` on the base tip in a run newer than the failure, with failure-level error annotations; also once for the newer red head of a PR still parked by its own earlier hand-off, or again for the hand-off's head after a temporary answer (at most 3 attempts per head; a lasting 4xx is final), only while its needs-human is the App's own (issue only); never a red or unknown base, an in-suite head behind a passing base, a pending bot rebase, an open `[shared-ci]` incident, or a transient, external or shared-CI triage | `issue_file` → L3, no label (own items); checked before any read; refused: the hand-off posts without an issue |
-| Prow merge-gate self-satisfaction (`automerge/automerge_self_satisfy.go`) | auto-merge sweep | `lgtm` + `approved` labels only (never a merge; Tide merges) | green, clean, soaked, non-draft PRs by `author/hive`, `role/trusted` or an author a merge lane has admitted for that head (its per-PR admission, or the lane author rule's trust), whose rule answer is ready (`askpolicy.MergeReady`, the same decision the row shows) on the default branch; no `do-not-merge/*`, `hold`, `needs-human`, 045/085, WIP, ADOPTERS or llm-d; a head with one of the two labels gets the other | `self_satisfy_approval` → L6 |
+| Prow merge-gate self-satisfaction (`automerge/automerge_self_satisfy.go`) | auto-merge sweep | `lgtm` + `approved` labels only (never a merge; Tide merges) | green, clean, soaked, non-draft PRs by `author/hive`, `role/trusted` or an author a merge lane has admitted for that head (its per-PR admission, or the lane author rule's trust), whose rule answer is ready (`askpolicy.MergeReady`, the same decision the row shows) on the default branch; no `do-not-merge/*`, `hold`, `needs-human`, 045/085, WIP, ADOPTERS or llm-d; a head with one of the two labels gets the other; on a base the hive lands with trains a ready one is put in line for a train instead — it waits out the open train when it cannot merge beside it, and is labelled as usual when it can or when its `partner_wait` has run out | `self_satisfy_approval` → L6 |
 | Level hold, self-authorization & reporter-trust releases (`pr_level_hold.go`, `automerge/self_authorization_release.go`, `reporter_trust_release.go`) | PR watcher | `hold` label add/remove | agent PRs | own items (hive-authored) — not gated |
 | Migrations & retirements (`hive_hold_migration.go`, `hive_id_label_retire.go`, `claimed_by_human_migration.go`, `origin_labels.go`) | boot, one-shot | label renames | items carrying hive labels | opted in by carrying hive labels |
 
@@ -1682,7 +1713,7 @@ Both floors are on Settings → Forge App, and the admin MCP operation `github.s
 
 **Sweeps that read "everything since a time" round that time down to the hour.** A free `304` answer needs the request URL to match the one the hive fetched before, query string included. The un-park sweep's comment reads (comments from the last seven days), the closed-issue stage sweep and the review backlog split (issues closed since the last pass), the shared-CI rerun sweep (incidents closed in its lookback) and the same-component check when an agent files an issue all used to build that time from the current clock, so the URL changed on every pass and every pass was charged in full. Now the time sent to GitHub is rounded down to the hour, so every pass in the same hour asks for the same URL. The window only gets wider, by less than an hour, and each sweep still filters on its exact cutoff, so nothing is missed and no old command is answered again.
 
-**`/api/gh-rate-limits` names the sweep behind each call.** In `top_consumers`, the calls a periodic sweep makes are listed as `hive:<sweep name>` (for example `hive:issue_unpark` or `hive:closed_issue_stage`), the governor cycle's calls as `hive:eval_cycle` (its issue listing as `hive:enumerate_actionable`), the state cache's as `hive:forgestate`, the dashboard metrics as `hive:metrics_collector`, and the calls made while serving a dashboard request as `hive:dashboard_api`. A call that a sweep already tags more narrowly keeps that name. Plain `hive` is now only what none of these cover.
+**`/api/gh-rate-limits` names the sweep behind each call.** In `top_consumers`, the calls a periodic sweep makes are listed as `hive:<sweep name>` (for example `hive:issue_unpark` or `hive:closed_issue_stage`), the governor cycle's calls as `hive:eval_cycle` (its issue listing as `hive:enumerate_actionable`), the state cache's as `hive:forgestate`, the dashboard metrics as `hive:metrics_collector` (the per-repo coverage scan's workflow-run, job and job-log reads as `hive:metrics_per_repo_coverage`), and the calls made while serving a dashboard request as `hive:dashboard_api`. A call that a sweep already tags more narrowly keeps that name. Plain `hive` is now only what none of these cover.
 
 - Recovery from a provider spending limit is automatic, via a probe. Withholding kicks also withholds the inference calls that would reveal the provider is serving again, so the hive suppresses only while the last refusal is recent and then lets a single kick through to test the gateway; the probe re-arms suppression the moment it is released, so at most one probe run flies per interval. A still-clipped key refuses the probe and suppression resumes for another interval; once the provider's window resets the probe succeeds, normal kicking resumes with no operator action, and a one-time recovery notification is sent (the entering notification is likewise sent once per clip, not once per cycle). Tune with `governor.provider_budget.probe_interval_s` (default 1800 — 30 minutes):
 

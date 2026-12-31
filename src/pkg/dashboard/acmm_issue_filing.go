@@ -112,8 +112,19 @@ func (d acmmIssueDraft) fingerprint() string {
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
-func (s *Server) draftACMMIssue(ctx context.Context, target acmmFilingTarget, criterion *ACMMCriterion) acmmIssueDraft {
-	title, body := acmmIssueContentFor(criterion, target.cfg, target.slug())
+// appGrantsWorkflowsWrite reports whether this hive's GitHub App is known to
+// hold workflows: write. A missing App or a failed probe reads as false, so the
+// issue text keeps its warning when that is not known (#28864).
+func appGrantsWorkflowsWrite(ctx context.Context, auth *github.AppAuth) bool {
+	if auth == nil {
+		return false
+	}
+	info, err := installationPermissionProbe(ctx, auth)
+	return err == nil && info != nil && info.Granted("workflows", "write")
+}
+
+func (s *Server) draftACMMIssue(ctx context.Context, target acmmFilingTarget, criterion *ACMMCriterion, workflowsWrite bool) acmmIssueDraft {
+	title, body := acmmIssueContentFor(criterion, target.cfg, target.slug(), workflowsWrite)
 	personal := criterion.ID == acmmMergeQueueID && s.acmmRepoOwnedByUser(ctx, target.owner, target.repo)
 	if personal {
 		title, body = acmmMergeQueuePersonalIssueContent(criterion, target.repo)
@@ -154,7 +165,14 @@ func (s *Server) fileACMMIssue(r *http.Request, target acmmFilingTarget, criteri
 		return acmmFiledIssue{}, err
 	}
 
-	draft := s.draftACMMIssue(ctx, target, criterion)
+	workflowsWrite := appGrantsWorkflowsWrite(ctx, s.deps.GHAppAuth)
+	draft := s.draftACMMIssue(ctx, target, criterion, workflowsWrite)
+	if approval.Fingerprint != "" && approval.Fingerprint != draft.fingerprint() {
+		// The permission read can fail once between the preview and now. The
+		// text the owner approved is the one to file, so the other answer counts
+		// too.
+		draft = s.draftACMMIssue(ctx, target, criterion, !workflowsWrite)
+	}
 	if approval.Fingerprint != "" && approval.Fingerprint != draft.fingerprint() {
 		return acmmFiledIssue{}, fmt.Errorf("issue content or labels changed; preview the gap again")
 	}

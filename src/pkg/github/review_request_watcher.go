@@ -86,6 +86,11 @@ type ReviewRequest struct {
 	// notification, one resolvable thread per comment. A comment the diff
 	// cannot anchor is folded into Body. See review_inline_comments.go.
 	Comments []ReviewInlineComment `json:"comments,omitempty"`
+	// Recommendation carries event "recommendation": the adjudicator's
+	// recommendation on the item that asks a person
+	// (review_request_recommendation.go). Who recommended is not in it; the
+	// file's owner is the identity.
+	Recommendation *RecommendationRequest `json:"recommendation,omitempty"`
 }
 
 // ReviewResponse is written next to a consumed request as <name>.result.json.
@@ -273,7 +278,7 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	if !c.reviewRetries.allows(path, nowFn()) {
 		return
 	}
-	data, _, err := readUntrustedFile(path, requestMaxBytes)
+	data, fi, err := readUntrustedFile(path, requestMaxBytes)
 	if err != nil {
 		if errors.Is(err, errDropBoxFileRejected) {
 			// A FIFO, symlink, or oversize drop can never become a valid
@@ -302,6 +307,15 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	// whatever the file says (hivecommons/hive#14986).
 	if src.agent != "" {
 		req.Agent = src.agent
+	}
+
+	// A recommendation is not a review: it writes nothing to the forge, so
+	// none of the review machinery below (events, label gates, verdict
+	// routing) applies. It shares only the drop box, the shape discipline
+	// and the file-owner identity (review_request_recommendation.go).
+	if isRecommendationEvent(req.Event) {
+		c.handleRecommendationRequest(ctx, path, req, src, fi, nowFn)
+		return
 	}
 
 	apiEvent, state, okEvent := reviewEventToAPI(req.Event)
@@ -386,8 +400,11 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	}
 
 	// Authorize: forge-resistance (file UID must be the claimed agent) + the same
-	// push-capability gate as opening a PR. A nil authorizer fails closed.
-	fileUID := statUID(data, path)
+	// push-capability gate as opening a PR. A nil authorizer fails closed. The
+	// UID is the owner of the inode the bytes were read from (fi above), not a
+	// re-stat of the path, so a path swapped for a symlink after the read
+	// cannot change whose request this is.
+	fileUID := fileOwnerUID(fi)
 	if src.agent != "" {
 		// A staged spool file is owned by hive, not the agent: its owning
 		// UID proves nothing. The proving was done at ingest instead: the
@@ -761,11 +778,19 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	meta := c.attributionMeta(req.Agent)
 	buildBody := func(text string) string {
 		text = c.relayBody(req.Agent, text)
-		// Only a reviewer-role lane (the adjudicator is one) may carry the
-		// adjudication marker the stall fallback's needs-human lift reads:
-		// the review posts under the hive App, so any other agent's body
-		// would otherwise forge the clearance (#25831).
-		if !c.isReviewerAgent(req.Agent) {
+		// Only a reviewer-role lane may carry the adjudication marker the
+		// stall fallback's needs-human lift reads: the review posts under
+		// the hive App, so any other agent's body would otherwise forge the
+		// clearance (#25831). The adjudicator is one such lane even though
+		// it is not a review-capable agent (review.ReviewCapable is false
+		// for it, hivecommons/hive#28781): its reviewer role exists to route
+		// its kick to the adjudication lane, and the marker is its verdict.
+		// Whether isReviewerAgent alone admits it depends on the wiring
+		// (production installs ReviewsOrAdjudicates, true for it until
+		// review.reviewer_agents excludes it), so the separate
+		// isAdjudicationLane term keeps the marker carried in every
+		// configuration.
+		if !c.isReviewerAgent(req.Agent) && !c.isAdjudicationLane(req.Agent) {
 			text = quoteAdjudicationMarker(text)
 		}
 		b := leadWithDecisionQuestion(text)
@@ -774,6 +799,9 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 		if c.confidenceScoreOn() && sameHeadNote == "" {
 			b = appendConfidenceLine(b, req.Report, c.perspectives, c.reviewBlockAt())
 		}
+		// A review whose every requested change is low or info on a PR the
+		// hive did not author says so plainly (hivecommons/hive#29138).
+		b = c.appendNonBlockingChangeRequestNote(ctx, req, b, apiEvent)
 		if c.attributionTrailerOn() {
 			b = AppendTrailer(b, meta)
 		}
@@ -1371,23 +1399,6 @@ func reviewNoFindingsSection(req ReviewRequest) string {
 		b.WriteString(NeutralizeSlashCommands(body))
 		b.WriteString("\n\n</details>")
 	}
-	return b.String()
-}
-
-// sameHeadFindingsSection renders, for the status comment, the accepted
-// perspectives' findings of a review the watcher did not post because a
-// stricter verdict on the head stands (sameHeadAcceptedFindingsBody).
-func sameHeadFindingsSection(agent, body string) string {
-	return fmt.Sprintf("**Review findings** from `%s` (folded here because a stricter verdict on this head stands):\n\n%s", strings.TrimSpace(agent), strings.TrimSpace(body))
-}
-
-// reviewFindingsSection renders a perspective's findings for the status
-// comment: who found them, then the body as written.
-func reviewFindingsSection(req ReviewRequest) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "**Review findings** from `%s`", strings.TrimSpace(req.Agent))
-	b.WriteString(" (folded here because this head already carries its hive review):\n\n")
-	b.WriteString(NeutralizeSlashCommands(foldInlineComments(strings.TrimSpace(req.Body), req.Comments)))
 	return b.String()
 }
 

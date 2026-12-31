@@ -61,10 +61,19 @@ var inheritedCredentialEnvVars = []string{
 	"HIVE_DASHBOARD_TOKEN",
 	// Per-hive signing keys the hub injects into the hive container, and the
 	// legacy master they were derived from. The terminal key alone forges a
-	// /terminal grant to a ttyd shell as the hive user.
+	// /terminal grant to a ttyd shell as the hive user. HIVE_SESSION_KEY is
+	// retired (the hub's reconcile sweep strips it from every Deployment),
+	// but legacy spokes still carry one, so it is removed here too.
+	//
+	// The names in this block are hand copies of root-module constants crux
+	// cannot import (src/go.work keeps this module consumable on its own).
+	// They are pinned against the root side by the registry in
+	// internal/testutil/secret_env_contract.txt, which
+	// manager_tmux_env_contract_test.go requires this list to cover.
 	"HIVE_TERMINAL_KEY",
 	"HIVE_INVITE_KEY",
 	"HIVE_HEARTBEAT_KEY",
+	"HIVE_SESSION_KEY",
 	"HIVE_HUB_SECRET",
 	"HIVE_TTYD_CREDENTIAL",
 	// The per-boot key behind the user-session ttyd attach tokens

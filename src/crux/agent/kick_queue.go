@@ -1,8 +1,6 @@
 package agent
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -53,16 +51,20 @@ const (
 
 	// maxKickIDLen bounds a caller-supplied kick ID.
 	maxKickIDLen = 128
-	// generatedKickIDBytes is the random part of a generated kick ID.
-	generatedKickIDBytes = 8
-	// generatedKickIDPrefix marks a runtime-generated kick ID.
-	generatedKickIDPrefix = "k-"
 
 	kickQueueErrWaitTimeout = "agent did not become idle within %s"
 	kickQueueErrTurnTimeout = "turn did not end within %s"
 )
 
 var kickIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]+$`)
+
+// validKickID reports whether id is a legal queue kick id: the character
+// vocabulary and length a caller-supplied id must match. An id that fails it
+// is never a delivery failure — the caller mints or passes on telemetry, so
+// the queue drops it and mints its own.
+func validKickID(id string) bool {
+	return len(id) <= maxKickIDLen && kickIDPattern.MatchString(id)
+}
 
 // Compile-time proof the in-process runtime offers queued kicks.
 var _ crux.KickQueuer = (*Manager)(nil)
@@ -186,7 +188,7 @@ func (m *Manager) EnqueueKick(name, kickID, message string) (string, error) {
 			return "", err
 		}
 		kickID = id
-	} else if len(kickID) > maxKickIDLen || !kickIDPattern.MatchString(kickID) {
+	} else if !validKickID(kickID) {
 		return "", fmt.Errorf("%w: %q", crux.ErrInvalidKickID, kickID)
 	}
 
@@ -204,7 +206,7 @@ func (m *Manager) enqueueKickLocked(name, kickID, message string) (string, error
 			return "", err
 		}
 		kickID = id
-	} else if len(kickID) > maxKickIDLen || !kickIDPattern.MatchString(kickID) {
+	} else if !validKickID(kickID) {
 		return "", fmt.Errorf("%w: %q", crux.ErrInvalidKickID, kickID)
 	}
 	q := &m.kickQueue
@@ -454,12 +456,12 @@ func (m *Manager) deliverQueuedKick(name, message string) error {
 	return nil
 }
 
+// newKickID mints a queue kick id through the one shared generator
+// (crux.NewKickID, hivecommons/hive#28931), so queue records and the ids a
+// dispatch site stamps on a kick's spans and audit records keep the same
+// shape and never drift apart.
 func newKickID() (string, error) {
-	b := make([]byte, generatedKickIDBytes)
-	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("generate kick id: %w", err)
-	}
-	return generatedKickIDPrefix + hex.EncodeToString(b), nil
+	return crux.NewKickID()
 }
 
 func kickQueueSize() int {

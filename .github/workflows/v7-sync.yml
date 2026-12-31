@@ -514,6 +514,9 @@ jobs:
           # CRUX_SRC_DIR is read by v7's copy of the script, which is the one in
           # this merged tree; v6's copy has no external Crux and ignores it.
           crux_src="$(cd src && GOWORK=off go list -m -f '{{.Dir}}' github.com/hivecommons/crux)"
+          # First follow the cited v6 line into the pinned Crux: the fixer goes
+          # by symbol and cannot place a call that appears twice (#28980).
+          CRUX_SRC_DIR="${crux_src}" python3 .github/scripts/v7-sync-map-crux-lines.py origin/v6
           CRUX_SRC_DIR="${crux_src}" python3 src/scripts/check-docs-citations.py --fix src/docs \
             || echo "::warning::some src/docs citations still drift from the pinned Crux; the link check on the sync PR will name them."
           # The resolver's import rewrite shortens the crux keys in Go map

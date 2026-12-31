@@ -247,6 +247,9 @@ var heartbeatMirrorFieldPolicy = map[string]mirrorFieldPolicy{
 	"GitHubAppKeyFingerprint":    mirrorFieldDropped,
 	"WebhookRelayKeyFingerprint": mirrorFieldDropped,
 	"GitHubAppKeysHeld":          mirrorFieldDropped,
+	// Relay signing capability (#29067): only the hub that relays webhooks
+	// to this spoke acts on it; a report-only hub relays nothing.
+	"WebhookRelayEventBound": mirrorFieldDropped,
 	// Dropped: the text of authentication errors.
 	"InferenceAuthError":  mirrorFieldDropped,
 	"GitHubAppTokenError": mirrorFieldDropped,
@@ -266,6 +269,9 @@ var heartbeatMirrorFieldPolicy = map[string]mirrorFieldPolicy{
 	// a mirrored copy would double-count them.
 	"Skins":       mirrorFieldDropped,
 	"SkinApplies": mirrorFieldDropped,
+	// Dropped: the feature-negotiation offer (#19237) belongs to the primary
+	// hub; the mirror's response is never applied, so it must not answer one.
+	"Protocol": mirrorFieldDropped,
 }
 
 // heartbeatMirrorResponseHarmless names the HeartbeatResponse fields that

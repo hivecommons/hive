@@ -212,6 +212,23 @@ summarises it; an operator who expects bigger bursts writes a `route:
 operators` hook by hand with a higher `rate_limit_per_minute`. A notice the
 hook limit held back also gets a `rate_limit` row in the notice audit.
 
+### Hourly flow summary
+
+`notifications.flow_summary` sends the [Flow panel's](flow-panel.md#hour-by-hour) hourly entry through the ntfy, Slack and Discord webhook channels above ([#28750](https://github.com/hivecommons/hive/issues/28750)).
+Set it in **Settings → Notifications → Hourly flow summary**, or in `hive.yaml`:
+
+```yaml
+notifications:
+  flow_summary: under_target   # off (the default), every_hour or under_target
+```
+
+- `off`, or no value, sends nothing. The entry is still written and shown under Details on the Flow panel.
+- `every_hour` sends each hour's entry once, at the first reading after the hour ends.
+- `under_target` sends only an hour that merged less than `governor.flow_balance.targets.merges_per_hour_min` in force.
+
+The title is *Hive: the last hour*, sent at low priority.
+Each hour is sent at most once, also across a restart: the hive remembers which hours it wrote in `/data/flow-history.json`.
+
 ### Per-recipient attention budget (opt-in, off by default)
 
 Per-condition reminder limits do not add up to an attention budget: ten
@@ -754,9 +771,11 @@ without a class. Review submissions and review requests are always counted as
 | `main.unparkEscalatedPR` | `status` |  |
 | `mention.(*StageCommenter).Post` | `status` | deduplicated stage transition note |
 | `mergelane.(*RESTGitHub).CreateIssueComment` | `status` | passthrough wrapper; attributed to its caller |
+| `dashboard.(*ContributeWSHub).deliverFixRepoWithheldNotes` | `attention` | says an issue's fix-repository declaration cannot be honoured (unmanaged repository, malformed slug, a forge it cannot start a session for or one different from the issue's, or a target inside its mint-failure cooldown), why, and what makes the issue offerable again (#28829) |
 | `dashboard.(*ContributeWSHub).parkWrongBase` | `attention` |  |
 | `automerge.(*Engine).trainPRSendBack` | `attention` | tells a pull request it left the merge train because a check failed on the combined tree, with the check and the train named ([hive-merge.md](hive-merge.md)) |
 | `dashboard.(*ContributeWSHub).noteAlreadyDoneUnverified` | `attention` | asks a maintainer to verify an unsupported already-done claim |
+| `dashboard.(*ContributeWSHub).noteForkArchivedRefusal` | `attention` | the one comment on an issue whose worker's fork is archived: says the finished fix could not be delivered because every push to the fork is refused, names the fork, and how to fix it (#28935) |
 | `dashboard.(*ContributeWSHub).needsDecisionParkPost` | `attention` | the question a contributor's needs-decision park was left without |
 | `dashboard.(*Server).applyStallFallback` | `attention` | the terminating fallback for a reason that kept returning an item: adoption or reroute requested, or the escalation to a person when the cycle budget is spent |
 | `dashboard.(*Server).handleReviewPipelineSendToHuman` | `attention` |  |
@@ -821,7 +840,7 @@ without a class. Review submissions and review requests are always counted as
 | `main.githubClaimHooksOn` | `protocol_command` |  |
 | `github.(*Client).postBlockedOnPRMarker` | `protocol_command` | carries the machine-consumed blocked-on marker; shared by a relay's blocked verdict and a PR's `Depends-on:` placement |
 | `github.(*Client).markBlockedPRSuccessor` | `protocol_command` | moves a PR's `Depends-on:` hold to the open pull request that replaced a target closed without merging; carries the blocked-on marker and the `hive:depends-on-successor` link the sweep reads back |
-| `github.blockedSuccessorRetargetIssue` | `protocol_command` | moves an issue's block to the open issue that replaced its closed blocker (a duplicate closure or a trusted "Superseded by"); carries the issue-form blocked-on marker |
+| `github.blockedSuccessorRetargetIssue` | `protocol_command` | moves an issue's block to the open issue that replaced its closed blocker (a duplicate closure or a trusted "Superseded by", "Replaced by" or "Closing in favour of"); carries the issue-form blocked-on marker |
 | `github.retargetBlockedOnAll` | `protocol_command` | moves one or more of an issue's several blockers to their open replacements; carries the blocked-on marker of every blocker still open, so the newest marker-bearing comment names all of them |
 | `github.(*Client).handleOnePRRequest` | `security_event` |  |
 | `github.(*Client).markReporterTrustAwaiting` | `security_event` |  |
@@ -835,6 +854,7 @@ Go client; listed for completeness):
 |---|---|---|
 | `changelog-fragment-guard.yml`, `changelog-reminder.yml`, `docs-index-reminder.yml` | `status` | PR reminders about changelog fragments and the docs index. The guard's two sticky comments (`.github/scripts/changelog-guard-comments.cjs`) are help, not the check: a refused API call, a rate limit included, is a warning and never fails the required check; the PR's comments are read once for both, and not at all on a label flip other than `no-changelog` or on a just-opened PR with nothing to post (#26198). |
 | `issue-closed-reopen-hint.yml`, `issue-reopen-command.yml` | `status` | Reopen hint on closed issues; reply to a reopen command. |
+| `crux-drift-report.yml` | `status` | Comment on the scheduled and dispatch lanes with the bounded [src/crux drift report](crux-publish.md) on one standing tracking issue (label `crux-drift-report`); the pull_request lane only writes the job summary and never posts. |
 | `backend-smoke.yml`, `ci-runner-canary.yml`, `coverage-hourly.yml`, `dco-post-merge.yml`, `flue-smoke.yml`, `omp-smoke.yml`, `wavefront-smoke.yml`, `v2-ci.yml`, `v2-tests.yml` | `attention` | "Still failing" comments on an open failure-tracking issue. |
 | `promote-stable.yml` | `attention` | Emergency stable-promotion exception note. |
 | `hive-ok-to-test.yml` | `protocol_command` | The `/ok-to-test` command that releases held workflow runs. |

@@ -17,13 +17,14 @@ def workflow(name):
 
 
 class NativeQueueWorkflows(unittest.TestCase):
-    def test_six_required_contexts_have_unfiltered_group_triggers(self):
+    def test_seven_required_contexts_have_unfiltered_group_triggers(self):
         expected = {
             "v2-ci.yml": ["build-and-test"],
             "v2-tests.yml": ["test", "coverage"],
             "go-security-analysis.yml": [
                 "golangci-lint",
                 "gosec (insecure patterns)",
+                "gosec HIGH gate self-test",
                 "govulncheck (known vulnerabilities)",
             ],
         }
@@ -414,7 +415,7 @@ class NativeQueueWorkflows(unittest.TestCase):
                 steps = job.get("steps") or []
                 if not any("python3 -m pip install" in (step.get("run") or "") for step in steps):
                     continue
-                self_hosted = "HIVE_RUNNER_LABELS" in str(job.get("runs-on", ""))
+                self_hosted = bool(re.search(r"HIVE_(LIGHT_)?RUNNER_LABELS", str(job.get("runs-on", ""))))
                 python_ready = False
                 for step in steps:
                     uses = step.get("uses") or ""

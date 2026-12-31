@@ -127,7 +127,7 @@ func TestSandboxKickCommandJobStreamsAndTees(t *testing.T) {
 	// A kick with no queued ID still gets its own log.
 	spec.KickID = ""
 	cmd, err = sandboxKickCommand(spec, sandboxPromptRelPath)
-	if err != nil || !strings.Contains(cmd[2], "'.hive/agent-"+generatedKickIDPrefix) {
+	if err != nil || !strings.Contains(cmd[2], "'.hive/agent-k-") {
 		t.Fatalf("generated kick log missing: %v\n%v", err, cmd)
 	}
 

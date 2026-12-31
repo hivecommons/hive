@@ -105,6 +105,11 @@ func giteaFamilyTokenEnv(kind Kind) string {
 
 func (f *giteaForge) Kind() Kind { return KindGitea }
 
+// giteaFacts are the facts the Gitea adapter reports (facts.go): approvals
+// are carried by the conventional lgtm/approved labels its review gate
+// reads (gitea_review_gate.go), not counted by a role.
+var giteaFacts = []Fact{FactApprovalsByLabel}
+
 // gtRepo is the subset of a Gitea repository we map onto Repo.
 type gtRepo struct {
 	FullName      string `json:"full_name"`
@@ -112,9 +117,13 @@ type gtRepo struct {
 	HTMLURL       string `json:"html_url"`
 	DefaultBranch string `json:"default_branch"`
 	Description   string `json:"description"`
+	Archived      bool   `json:"archived"`
 	Owner         struct {
 		Login string `json:"login"`
 	} `json:"owner"`
+	Parent *struct {
+		FullName string `json:"full_name"`
+	} `json:"parent"`
 }
 
 // gtUser is the author shape returned inline on issues and pull requests.
@@ -205,6 +214,10 @@ func (f *giteaForge) GetRepo(ctx context.Context, repo string) (*Repo, error) {
 	if outName == "" {
 		outName = name
 	}
+	parent := ""
+	if r.Parent != nil {
+		parent = r.Parent.FullName
+	}
 	return &Repo{
 		FullName:      full,
 		Owner:         outOwner,
@@ -212,6 +225,8 @@ func (f *giteaForge) GetRepo(ctx context.Context, repo string) (*Repo, error) {
 		URL:           r.HTMLURL,
 		DefaultBranch: r.DefaultBranch,
 		Description:   r.Description,
+		Archived:      r.Archived,
+		Parent:        parent,
 	}, nil
 }
 

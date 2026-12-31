@@ -13,7 +13,7 @@ that a person is asked.
 
 | kind | when |
 |---|---|
-| `pr-security` | A security flag stands on a pull request: the Sentinel flag (its blocking label; an informational notice on a trusted author's pull request is not one) or the sensitive-path decision gate, as soon as it stands, whatever else the head still needs; or the hive's own security review perspective returning "requires a person" on a head that is otherwise ready, also when another perspective wants changes. The row shows the reviewer's own question, whole, with "High risk" when the reviewer marked it so. Also a pull request whose changed files or reviews the hive could not read at all, so it cannot tell whether the change is security-relevant. |
+| `pr-security` | A security flag stands on a pull request: the Sentinel flag (its blocking label; an informational notice on a trusted author's pull request is not one) or the sensitive-path decision gate, once the review has passed on the current head; or the hive's own security review perspective returning "requires a person" on a head that is otherwise ready. The row shows the reviewer's own question, whole, with "High risk" when the reviewer marked it so. Also a pull request whose changed files or reviews the hive could not read at all, so it cannot tell whether the change is security-relevant. |
 | `pr-untrusted-author` | The author is an outside contributor and the pull request is otherwise ready: its review finished with no change request, CI is green, it merges cleanly, it is signed off. An author without write access is this case, unless a merge lane trusts them (a registry tier the contributor lane accepts): the board asks the lanes' own rule, so a trusted author's pull request that only waits its turn asks nothing. A trust hold on the person behind the work (the reporter-trust hold, a self-authorization hold) is this case too and asks as soon as it stands. Once a person approved the head, it is not asked again. |
 | `issue-triage` | The issue's triage has not been accepted. |
 | `issue-choice` | The hive proposed options or a recommendation and a choice is owed. A decision that policy reserves to a maintainer (a sign-off waiver, branch protection, repository governance) arrives as a proposal with a recommendation, never as a bare "a person must decide". |
@@ -56,9 +56,9 @@ when the question itself names one (hivecommons/hive#27736).
 A pull request asks only when nothing mechanical is left on it, with these
 exceptions, all deliberate:
 
-- **A security flag.** It asks for the owner's sign-off as soon as it stands;
-  until the head is ready the row says what is owed and its buttons follow
-  when CI and review finish.
+- **A security flag where no review is coming.** A flag waits for the review
+  like any other ask. On a hive with no reviewer it asks once the head is
+  otherwise ready. It does not wait for the base branch to stand still.
 - **A trust hold on the person behind the work.** Nothing is worked on until
   the owner admits them.
 
@@ -89,6 +89,33 @@ exceptions, all deliberate:
   reviews after every point is done. It rereads the standing reviews, checks
   the current head and author, and records the reason on GitHub and in the
   audit log. GitHub's merge rules still apply.
+
+### Requested changes come first
+
+A pull request whose current head owes changes asks nobody to decide,
+whatever else stands on it
+([#28794](https://github.com/hivecommons/hive/issues/28794)). The changes are
+owed when a review perspective of the hive, or a person whose review blocks the
+merge, asked for them on the current commit. The rule is one function,
+`askpolicy.Facts.FixOwed`; the row's column, its buttons, its reason, the
+"Your turn" count and the decision endpoint all read it.
+
+- The row reads `PR in progress · fix owed` and says who owes the fix: the
+  author, or the hive's fixer. The usual send-back and takeover clock run.
+- An open security or trust question is not dropped. The next commit is reviewed
+  again, and the question is asked once that review has passed.
+- A person's own "request changes" review is that person's answer to an open
+  question.
+- A new commit clears the request and goes back to review.
+- The self-merge hold of an open question stays in place the whole time.
+
+A blocking review whose commit the forge does not name counts as made on the
+current one, so it stays owed until its reviewer withdraws it or approves, or
+the stage engine has seen the push that answered it.
+
+Rows no worker can move keep saying so: a hold, `needs-human`, a pull request
+the adjudicator has, a worker's report that it cannot do it, and a fix cycle
+that is spent.
 
 ### Parks lifted at their source
 
@@ -293,10 +320,14 @@ and audited (`one_rule_park_label_dropped`).
 
 At the top of the activity monitor:
 
-`Moving 74 · Your turn 4 · Waiting on something else 11 · Stuck 2`
+`Moving 74 · Your turn 4 · Waiting on something else 11 · Stuck 2 · 3 PRs failing for over 6 h`
 
-Each count filters the table, and every row is in one count
-([#28903](https://github.com/hivecommons/hive/issues/28903)):
+Each count but the last filters the table, and every row is in one count
+([#28903](https://github.com/hivecommons/hive/issues/28903)). The failing
+count is the exception: it is not a filter, and a pull request workers have
+been failing on for longer than the longest retry pause
+([#28269](https://github.com/hivecommons/hive/issues/28269)) is in another
+count too:
 
 - **Moving**: the hive is taking a step, or the row is in a queue that ends by
   itself. A row whose facts the hive is checking again counts here; the row
@@ -310,6 +341,9 @@ Each count filters the table, and every row is in one count
   nothing. None of these rows has a question to answer. The hover names the last
   two.
 - **Stuck**: the hive ran out of steps.
+- **3 PRs failing for over 6 h**: pull requests workers have been failing on
+  for longer than the longest pause between two rounds of retries. Each is in
+  another count too, and this one does not filter the table.
 
 A row on hold is in no count. Only a non-zero "Stuck" is coloured.
 
@@ -324,8 +358,8 @@ A row that needs nothing from the owner gives him nothing to read.
 | `· hold` | A person put this item on hold: its own `hold` label. A pull request never reads "hold" because the issue it closes is held or blocked; it waits for that issue, and the hover names it. |
 | `· blocked` | It waits on something named. On a pull request, for a step only the owner can take, which the second line says. |
 | `Review · passed` | Every reviewer has answered and none asked for changes, whether or not the row asks, and also when a reviewer says a person decides. A security icon follows when a security sign-off is what it waits for. |
-| `Review · changes requested` | The review's verdict on this head asks for changes. While the hive has not taken the verdicts together yet, a row whose verdict asks a person keeps `changes requested`; any other reads their count, `Review · 5/5`. |
-| `Review · n/5`, or bare `Review`, with a security icon | A security flag asks for the sign-off before the review has passed, a draft included; while nothing is counted yet the row reads bare `Review`. No merge is offered. |
+| `Review · changes requested` | One of the review's perspectives asked for changes on this head. While the hive has not taken the verdicts together yet the row keeps the words; once they are taken and the verdict asks for changes, the row moves to `PR in progress · fix owed` and asks nobody ([#28794](https://github.com/hivecommons/hive/issues/28794)). Any other reads their count, `Review · 5/5`. |
+| `Review · n/5`, or bare `Review`, with a security icon | A security flag asks for the sign-off once the review has passed on this head — on a hive with no reviewer, once nothing else is owed — and not before ([#28794](https://github.com/hivecommons/hive/issues/28794)); while nothing is counted yet the row reads bare `Review`. No merge is offered. |
 | `· stuck` | The stuck state. A stuck issue stands at `Actionable`, never at `Claimed`. |
 | `Claimed` | The holder commented, committed or opened a pull request inside the no-output window, or a person claimed it. |
 | `Open · blocked` | The `blocked` label keeps it from every worker, whatever a worker reported. The line says until when or for what: the marker's date and reason, or the worker's own report. |

@@ -1,0 +1,122 @@
+package config
+
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
+const (
+	// defaultNewsPublishAt is the default dashboard.news.publish_at.
+	defaultNewsPublishAt = 6 * time.Hour
+	// defaultNewsWindowH is the default dashboard.news.window_h.
+	defaultNewsWindowH = 24
+	// MaxNewsWindowH is the longest period one edition may cover: 7 days.
+	MaxNewsWindowH = 7 * hoursPerDay
+	// Defaults of the limits on real pictures.
+	defaultNewsImagesPerEdition = 5
+	defaultNewsImageMaxMB       = 2
+	defaultNewsImagesTotalMB    = 256
+	bytesPerMB                  = 1 << 20
+	// newsClockLayout is the form of dashboard.news.publish_at.
+	newsClockLayout = "15:04"
+)
+
+// DashboardNewsConfig is dashboard.news, the Hive News section: a daily
+// summary of what was finished and what is being worked on in every project
+// (hivecommons/hive#28901).
+type DashboardNewsConfig struct {
+	// Enabled turns the section and its daily edition on. Default true.
+	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	// PublishAt is the time of day an edition is made, as HH:MM on a 24 hour
+	// clock in the hive's own time zone. Empty or not a time means 06:00.
+	PublishAt string `yaml:"publish_at,omitempty" json:"publish_at,omitempty"`
+	// WindowH is how many hours an edition looks back. 0 means the default
+	// (24); at most 168.
+	WindowH int `yaml:"window_h,omitempty" json:"window_h,omitempty"`
+	// ImagesPerEdition is how many real pictures from pull requests and
+	// issues one edition keeps. 0 means the default (5); negative turns real
+	// pictures off.
+	ImagesPerEdition int `yaml:"images_per_edition,omitempty" json:"images_per_edition,omitempty"`
+	// ImageMaxMB is the largest picture kept, in megabytes. 0 means 2.
+	ImageMaxMB int `yaml:"image_max_mb,omitempty" json:"image_max_mb,omitempty"`
+	// ImagesTotalMB is the space all kept pictures may use, in megabytes.
+	// 0 means 256.
+	ImagesTotalMB int `yaml:"images_total_mb,omitempty" json:"images_total_mb,omitempty"`
+	// ShowHighlights, ShowThemes and ShowProjects choose the parts of the
+	// page: the highlights, a section per kind of work and the list by
+	// project. Each defaults to true. They change what is shown, never what
+	// an edition holds.
+	ShowHighlights *bool `yaml:"show_highlights,omitempty" json:"show_highlights,omitempty"`
+	ShowThemes     *bool `yaml:"show_themes,omitempty" json:"show_themes,omitempty"`
+	ShowProjects   *bool `yaml:"show_projects,omitempty" json:"show_projects,omitempty"`
+}
+
+// NewsSections says which parts of the page are shown.
+type NewsSections struct {
+	Highlights bool `json:"highlights"`
+	Themes     bool `json:"themes"`
+	Projects   bool `json:"projects"`
+}
+
+// NewsShownSections is the effective dashboard.news.show_*.
+func (c *Config) NewsShownSections() NewsSections {
+	on := func(v *bool) bool { return v == nil || *v }
+	if c == nil {
+		return NewsSections{Highlights: true, Themes: true, Projects: true}
+	}
+	n := c.Dashboard.News
+	return NewsSections{Highlights: on(n.ShowHighlights), Themes: on(n.ShowThemes), Projects: on(n.ShowProjects)}
+}
+
+// ParseNewsPublishAt reads an HH:MM time of day as time since midnight.
+func ParseNewsPublishAt(s string) (time.Duration, error) {
+	t, err := time.Parse(newsClockLayout, strings.TrimSpace(s))
+	if err != nil {
+		return 0, fmt.Errorf("publish time %q is not HH:MM on a 24 hour clock", s)
+	}
+	return time.Duration(t.Hour())*time.Hour + time.Duration(t.Minute())*time.Minute, nil
+}
+
+// NewsEnabled is the effective dashboard.news.enabled.
+func (c *Config) NewsEnabled() bool {
+	return c != nil && (c.Dashboard.News.Enabled == nil || *c.Dashboard.News.Enabled)
+}
+
+// NewsPublishAt is the effective dashboard.news.publish_at, since midnight.
+func (c *Config) NewsPublishAt() time.Duration {
+	if c != nil {
+		if at, err := ParseNewsPublishAt(c.Dashboard.News.PublishAt); err == nil {
+			return at
+		}
+	}
+	return defaultNewsPublishAt
+}
+
+// NewsWindow is the effective dashboard.news.window_h.
+func (c *Config) NewsWindow() time.Duration {
+	h := defaultNewsWindowH
+	if c != nil && c.Dashboard.News.WindowH > 0 {
+		h = min(c.Dashboard.News.WindowH, MaxNewsWindowH)
+	}
+	return time.Duration(h) * time.Hour
+}
+
+// NewsImageLimits is the effective picture limits: per edition, bytes for
+// one picture and bytes for all pictures. A per-edition count of 0 means off.
+func (c *Config) NewsImageLimits() (perEdition int, maxBytes, totalBytes int64) {
+	perEdition, maxMB, totalMB := defaultNewsImagesPerEdition, defaultNewsImageMaxMB, defaultNewsImagesTotalMB
+	if c != nil {
+		n := c.Dashboard.News
+		if n.ImagesPerEdition != 0 {
+			perEdition = max(n.ImagesPerEdition, 0)
+		}
+		if n.ImageMaxMB > 0 {
+			maxMB = n.ImageMaxMB
+		}
+		if n.ImagesTotalMB > 0 {
+			totalMB = n.ImagesTotalMB
+		}
+	}
+	return perEdition, int64(maxMB) * bytesPerMB, int64(totalMB) * bytesPerMB
+}

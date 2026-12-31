@@ -705,6 +705,24 @@ type HeartbeatGPUSummary struct {
 	Types     []string `json:"types"`
 }
 
+// HeartbeatProtocol is the spoke's optional feature-negotiation offer in a
+// heartbeat. Keep the JSON tags in step with hub.HeartbeatProtocol
+// (heartbeat_protocol.go); the wire-mirror parity gate holds the pair.
+type HeartbeatProtocol struct {
+	Version  int      `json:"version"`
+	Features []string `json:"features,omitempty"`
+}
+
+// HeartbeatProtocolAck is the hub's answer to a HeartbeatProtocol offer.
+// Keep the JSON tags in step with hub.HeartbeatProtocolAck; the wire-mirror
+// parity gate holds the pair.
+type HeartbeatProtocolAck struct {
+	Version            int      `json:"version"`
+	Accepted           []string `json:"accepted"`
+	Ignored            []string `json:"ignored"`
+	UnsupportedVersion *int     `json:"unsupported_version,omitempty"`
+}
+
 type HeartbeatPayload struct {
 	HiveID      string   `json:"hive_id"`
 	Org         string   `json:"org"`
@@ -1198,6 +1216,12 @@ type HeartbeatPayload struct {
 	// no key (or a spoke too old to report one); the key itself never travels
 	// spoke → hub.
 	WebhookRelayKeyFingerprint string `json:"webhook_relay_key_fingerprint,omitempty"`
+	// WebhookRelayEventBound reports that this spoke verifies hub relay
+	// signatures that bind X-GitHub-Event (hivecommons/hive#29067,
+	// github.VerifyWebhookRelaySignatureCrossing). The hub signs GitHub
+	// relays to this spoke in the event-bound shape only while it is set;
+	// older spokes omit it and keep receiving the unbound shape.
+	WebhookRelayEventBound bool `json:"webhook_relay_event_bound,omitempty"`
 	// GitHubAppID is the App ID this spoke believes it is authenticating AS —
 	// cfg.GitHub.AppID, non-secret. It exists to make one specific distinction
 	// decidable on the hub: a per-hive key that is WRONG versus a per-hive key
@@ -1331,6 +1355,11 @@ type HeartbeatPayload struct {
 	// (#15963) at send time; nil when hub.activity is off or the tracker has
 	// nothing yet, an etag-only marker when the hub holds it already.
 	Activity *hubactivity.Digest `json:"activity,omitempty"`
+	// Protocol is the optional feature-negotiation offer (#19237). Nil on
+	// the wire until a sender opts in; the hub answers it only while
+	// HIVE_HUB_HEARTBEAT_PROTOCOL is on. Keep the JSON tags in step with
+	// hub.HeartbeatPayload.Protocol.
+	Protocol *HeartbeatProtocol `json:"protocol,omitempty"`
 	// Skins is this spoke's installed marketplace skin report (RFC #22969
 	// S-35): id, version and channel per skin, at most 32 entries. The hub
 	// folds it into install/active counts and answers skin_updates.
@@ -3237,6 +3266,11 @@ type HeartbeatResponse struct {
 	// them (self_host_aliases.go), because on a push-reported cluster the hub
 	// cannot patch it. Empty means the cluster declares none: leave it alone.
 	HostAliases []HostAlias `json:"host_aliases,omitempty"`
+	// Protocol answers the payload's protocol offer with the accepted and
+	// ignored features (#19237). Nil (absent) when this spoke made no offer
+	// or the hub's HIVE_HUB_HEARTBEAT_PROTOCOL is off. Keep the JSON tags in
+	// step with hub.HeartbeatResponse.Protocol.
+	Protocol *HeartbeatProtocolAck `json:"protocol,omitempty"`
 	// PermissionsManifestVersion is the version of the hub's
 	// desired-permissions manifest (#22483), decoded from
 	// hub.HeartbeatResponse.PermissionsManifestVersion. 0 means the hub has
@@ -3351,78 +3385,6 @@ type ProjectConfigCallback func(cfg *HeartbeatProjectConfig)
 // delivers one via the heartbeat response. The spoke adopts it only when its
 // own hub.cluster_id is empty, which enables cluster_health on later beats.
 type ClusterIDCallback func(clusterID string)
-
-// HeartbeatUpgradePolicy is the hub's authoritative upgrade posture for one
-// spoke (#7262). Every field is descriptive: nothing here instructs the spoke
-// to change its image (UpgradeTo / SwitchToTag still do that). Wire-compatible
-// with pkg/hub.HeartbeatUpgradePolicy.
-type HeartbeatUpgradePolicy struct {
-	// HubManaged is true when the hub rolls this hive's Deployment itself.
-	HubManaged bool `json:"hub_managed"`
-	// SpokeManaged is true when the spoke self-upgrades on UpgradeTo
-	// instructions from the heartbeat. Mutually exclusive with HubManaged.
-	SpokeManaged bool `json:"spoke_managed"`
-	// Schedule is the hub-side cadence: "instant", "daily" or "weekly".
-	Schedule string `json:"schedule,omitempty"`
-	// ScheduleHour is the 24h local hour at/after which scheduled daily/weekly
-	// auto-upgrades may fire. Omitted for instant/manual policies.
-	ScheduleHour int `json:"schedule_hour,omitempty"`
-	// ScheduleTimezone is the IANA timezone for ScheduleHour.
-	ScheduleTimezone string `json:"schedule_timezone,omitempty"`
-	// ScheduleWeekday is the weekly window's opening day, e.g. "Tuesday".
-	ScheduleWeekday string `json:"schedule_weekday,omitempty"`
-	// Paused is the fleet-wide spoke-upgrade kill switch state.
-	Paused bool `json:"paused"`
-	// Branch is the git line the spoke reports running (its target line).
-	Branch string `json:"branch,omitempty"`
-	// Channel is the release channel the spoke's Deployment actually follows
-	// ("stable"/"candidate"/"edge"), "" for a branch tag or a pin.
-	Channel string `json:"channel,omitempty"`
-	// TargetSHA is the newest commit this spoke can actually land on. The
-	// spoke's "N behind" is measured against THIS.
-	TargetSHA string `json:"target_sha,omitempty"`
-	// TargetResolved is false only when the spoke tracks a channel the hub
-	// could not resolve to a commit; the spoke must then render "unknown".
-	TargetResolved bool `json:"target_resolved"`
-	// ArmedTarget is the SHA the hub currently has armed for this hive, "" when none.
-	ArmedTarget string `json:"armed_target,omitempty"`
-	// NextUpdateAt is the next operator-relevant update time (RFC3339 UTC):
-	// either the stable-channel promotion ETA or the next daily/weekly managed
-	// upgrade window. Empty means unknown — including older hubs that do not
-	// send it — and must not be rendered as "no update coming".
-	NextUpdateAt     string `json:"next_update_at,omitempty"`
-	NextUpdateStatus string `json:"next_update_status,omitempty"`
-	// ScheduledHoldReason is why the hub did not apply this hive's daily/weekly
-	// upgrade while its window was open; ScheduledHoldAt (RFC3339 UTC) is when
-	// it was recorded. Empty when nothing is held or the hub is too old to say.
-	ScheduledHoldReason string `json:"scheduled_hold_reason,omitempty"`
-	ScheduledHoldAt     string `json:"scheduled_hold_at,omitempty"`
-	// NextWindowAt is this hive's OWN next daily/weekly window (RFC3339
-	// UTC), independent of the channel promotion estimate in NextUpdateAt.
-	// Empty for instant/manual policies and for hubs too old to send it.
-	NextWindowAt string `json:"next_window_at,omitempty"`
-	// UpgradeHistory is the hub's record of this hive's recent upgrade
-	// attempts and missed windows, newest last, so the spoke dashboard can
-	// show why a window did not land without asking the hub.
-	UpgradeHistory []UpgradeAttempt `json:"upgrade_history,omitempty"`
-	// ChannelDigestVerdict is the hub's digest-verifiable deployment verdict
-	// (#26127): "verified" when the running digest this spoke reported
-	// (image_digest) matches the digest its tracked channel currently
-	// resolves to, "drifted" when both are known and differ. Empty for every
-	// unknown — no tracked channel, a digest pin, a spoke too old to report a
-	// running digest, or an unresolved channel — and rendered as nothing,
-	// never as drift. ChannelDigestReason explains a drifted verdict.
-	ChannelDigestVerdict string `json:"channel_digest_verdict,omitempty"`
-	ChannelDigestReason  string `json:"channel_digest_reason,omitempty"`
-}
-
-// Schedule values carried by HeartbeatUpgradePolicy.Schedule. These mirror
-// pkg/hub's AutoUpgradeMode* constants; the spoke package cannot import pkg/hub.
-const (
-	AutoUpgradeModeInstant = "instant"
-	AutoUpgradeModeDaily   = "daily"
-	AutoUpgradeModeWeekly  = "weekly"
-)
 
 // UpgradePolicyCallback is called on every beat whose response carries an
 // UpgradePolicy. nil is never delivered.

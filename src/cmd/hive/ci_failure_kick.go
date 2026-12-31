@@ -68,11 +68,11 @@ func (b *boot) newCIFailureKicker() *ciFailureKicker {
 		return b.sched.CIFailureKickMessage(agent, sig)
 	}
 	k.isPaused = func(agent string) bool { return b.agentMgr != nil && b.agentMgr.IsPaused(agent) }
-	k.send = func(_ context.Context, agent, message string) error {
+	k.send = func(ctx context.Context, agent, message string) error {
 		if b.agentMgr == nil {
 			return errNoAgentRuntime
 		}
-		return b.agentMgr.SendKick(agent, message)
+		return sendKickWithTraceContext(ctx, b.agentMgr, agent, message, "")
 	}
 	return k
 }
@@ -103,6 +103,15 @@ func (k *ciFailureKicker) React(sig github.CIFailureSignal) dashboard.CIFailureK
 		agent = ciFailureKickDefaultAgent
 	}
 	out := dashboard.CIFailureKickOutcome{Agent: agent}
+	// A forward-merge sync branch (sync/v5-to-v6, a namespaced variant,
+	// topup/…) is carried by its workflow and a maintainer, not the fix
+	// lane: an agent "repairing" one signed off other people's commits
+	// (hivecommons/hive#29094). No gate below can make one a repair
+	// target, so refuse before attributing or rendering.
+	if github.IsForwardMergeHead(sig.HeadRef) {
+		out.Reason = "forward-merge sync branch"
+		return out
+	}
 	if reason := k.gate(sig, agent); reason != "" {
 		out.Reason = reason
 		return out

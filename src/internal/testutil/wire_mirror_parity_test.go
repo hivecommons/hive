@@ -30,8 +30,14 @@ import (
 // directions. Deliberate one-sided fields live in
 // wire_mirror_parity_allowlist.txt, which only tightens: stale entries fail.
 //
-// Out of scope here (follow-ups on #28740): anonymous request structs, the
-// hivectl relay-status decoder families and crux/api's mirrors.
+// The registry covers three families beyond the heartbeat and dashboard-row
+// pairs: the contribute-registration request (hivectl encodes it, the hub
+// decodes it), the relay-status.json decoders (RelayStatus is the declared
+// schema owner; the lenient projection and image-update snapshots are
+// deliberate subsets, held by the baseline), and the crux/api sidecar
+// mirrors whose originals carry json tags. crux/api mirrors whose originals
+// have no json tags (in-memory types, wire shape only on the api side) stay
+// in crux/api/mirror_parity_test.go, which checks Go field-name parity.
 
 const wireMirrorAllowlistFile = "wire_mirror_parity_allowlist.txt"
 
@@ -55,12 +61,64 @@ var wireMirrorPairs = []wireMirrorPair{
 	{"heartbeat-response",
 		wireMirrorSide{"pkg/hub/heartbeat.go", "HeartbeatResponse"},
 		wireMirrorSide{"pkg/hub/spoke/heartbeat.go", "HeartbeatResponse"}},
+	{"heartbeat-protocol-offer",
+		wireMirrorSide{"pkg/hub/heartbeat_protocol.go", "HeartbeatProtocol"},
+		wireMirrorSide{"pkg/hub/spoke/heartbeat.go", "HeartbeatProtocol"}},
+	{"heartbeat-protocol-ack",
+		wireMirrorSide{"pkg/hub/heartbeat_protocol.go", "HeartbeatProtocolAck"},
+		wireMirrorSide{"pkg/hub/spoke/heartbeat.go", "HeartbeatProtocolAck"}},
 	{"tui-agent",
 		wireMirrorSide{"pkg/tui/client/agents.go", "Agent"},
 		wireMirrorSide{"pkg/dashboard/api_agents.go", "agentListEntry"}},
 	{"tui-approval-row",
 		wireMirrorSide{"pkg/tui/client/approvals.go", "ApprovalRow"},
 		wireMirrorSide{"pkg/dashboard/api_approvals.go", "ApprovalRow"}},
+	{"contribute-registration",
+		wireMirrorSide{"pkg/hivectl/contribute.go", "registrationRequest"},
+		wireMirrorSide{"pkg/dashboard/api_contribute.go", "contributeRegisterRequest"}},
+	// relay-status.json decoders: RelayStatus (relay_status.go) is the
+	// declared schema owner. The v1 projection snapshot and the image-update
+	// watcher snapshot are deliberate subsets; the baseline holds their
+	// one-sided fields so a new field on any side must be mirrored or
+	// consciously allowlisted.
+	{"relay-status-snapshot",
+		wireMirrorSide{"pkg/hivectl/relay_status.go", "RelayStatus"},
+		wireMirrorSide{"pkg/hivectl/relay_lifecycle.go", "relayStatusSnapshot"}},
+	{"relay-image-update-snapshot",
+		wireMirrorSide{"pkg/hivectl/relay_status.go", "RelayStatus"},
+		wireMirrorSide{"pkg/hivectl/relay_image_update.go", "relayImageUpdateSnapshot"}},
+	// crux/api sidecar mirrors whose originals carry json tags. The
+	// tag-less originals (PauseCausation, ResumeHandle,
+	// StartFailureSnapshot, PauseTransition) are gated by Go field-name
+	// parity in crux/api/mirror_parity_test.go instead. Both sides of
+	// these pairs live in the in-tree src/crux module; TestWireMirrorParity
+	// skips them on the v7 line, where that module is retired.
+	{"crux-kick-dispatch",
+		wireMirrorSide{"crux/kick.go", "KickDispatch"},
+		wireMirrorSide{"crux/api/runtime.go", "KickDispatch"}},
+	{"crux-kick-log-info",
+		wireMirrorSide{"crux/kick.go", "KickLogInfo"},
+		wireMirrorSide{"crux/api/runtime.go", "KickLogInfo"}},
+	{"crux-restart-event",
+		wireMirrorSide{"crux/process_types.go", "RestartEvent"},
+		wireMirrorSide{"crux/api/runtime.go", "RestartEvent"}},
+	{"crux-kick-record",
+		wireMirrorSide{"crux/process_types.go", "KickRecord"},
+		wireMirrorSide{"crux/api/runtime.go", "KickRecord"}},
+	{"crux-condition",
+		wireMirrorSide{"crux/watchdog_conditions.go", "Condition"},
+		wireMirrorSide{"crux/api/runtime.go", "Condition"}},
+	{"crux-kick-outcome",
+		wireMirrorSide{"crux/kick.go", "KickOutcome"},
+		wireMirrorSide{"crux/api/runtime.go", "KickOutcome"}},
+	// terminal-assertion-claims: pkg/terminalassert owns the terminal grant's
+	// wire shape. Its claims were extracted from the SSO handoff claims and
+	// keep the same v/u/r/h/iat/exp core, so the two shapes must not drift
+	// apart field-by-field; the SSO-only GitHub-link fields are held by the
+	// baseline (#29168).
+	{"terminal-assertion-claims",
+		wireMirrorSide{"pkg/terminalassert/terminal_assertion.go", "claims"},
+		wireMirrorSide{"pkg/hub/spoke/sso.go", "ssoClaims"}},
 }
 
 // wireMirrorJSONFields returns the set of json field names encoding/json
@@ -180,10 +238,35 @@ func checkWireMirror(diffs []string, allow map[string]bool) (violations, stale [
 	return violations, stale
 }
 
+// wireMirrorInCrux reports whether a mirror side is declared inside the
+// in-tree Crux module (any path under src/crux).
+func wireMirrorInCrux(s wireMirrorSide) bool {
+	return s.file == "crux" || strings.HasPrefix(s.file, "crux/")
+}
+
 func TestWireMirrorParity(t *testing.T) {
 	allow := readWireMirrorAllowlist(t, wireMirrorAllowlistFile)
+	// The crux/* sides in the registry name the in-tree Crux module,
+	// src/crux, which the v7 line retires in favour of the external
+	// module github.com/hivecommons/crux (#22792). Without it those pairs
+	// have no file to read on that line; their parity is enforced here on
+	// the v6 line and by the published module's own crux/api tests, so
+	// skip them and their allowlist entries instead of failing on the
+	// missing files. TestWireContractRatchet carries the same tolerance
+	// for the external-module line.
+	cruxDir := filepath.Join(wireContractRoot, "crux")
+	_, statErr := os.Stat(cruxDir)
+	skipCrux := os.IsNotExist(statErr)
+	if !skipCrux && statErr != nil {
+		t.Fatalf("stat %s: %v", cruxDir, statErr)
+	}
+	skipped := map[string]bool{}
 	var diffs []string
 	for _, p := range wireMirrorPairs {
+		if skipCrux && (wireMirrorInCrux(p.left) || wireMirrorInCrux(p.right)) {
+			skipped[p.name] = true
+			continue
+		}
 		sides := [2]map[string]bool{}
 		for i, s := range []wireMirrorSide{p.left, p.right} {
 			path := filepath.Join(wireContractRoot, filepath.FromSlash(s.file))
@@ -198,6 +281,18 @@ func TestWireMirrorParity(t *testing.T) {
 			sides[i] = fields
 		}
 		diffs = append(diffs, wireMirrorDiff(p.name, sides[0], sides[1])...)
+	}
+	if skipCrux {
+		t.Logf("no src/crux on this line; skipped %d crux-side pair(s) judged only on the v6 line", len(skipped))
+		// Allowlist entries are "<pair> <left-only|right-only> <json-name>"
+		// (readWireMirrorAllowlist pins the shape), so the pair is the
+		// first field. Entries for skipped pairs are data for the v6 line
+		// and must not read as stale here.
+		for e := range allow {
+			if pair := strings.Fields(e)[0]; skipped[pair] {
+				delete(allow, e)
+			}
+		}
 	}
 	violations, stale := checkWireMirror(diffs, allow)
 	if len(violations) > 0 {

@@ -123,3 +123,19 @@ func TestAbandonedForkIsSupersededUnderTheAutomaticGuards(t *testing.T) {
 		t.Fatalf("record after the takeover: %+v", rec)
 	}
 }
+
+// hivecommons/hive#28361: the delegate's unattended adopt-now after the grace
+// elapsed is forced like an operator's, but under its own reason — never the
+// fork takeover's, whatever branch the work sits on.
+func TestGraceElapsedAdoptNowIsForcedUnderItsOwnReason(t *testing.T) {
+	reason := forcedAdoptReason(stagelabels.AdoptForcedByGraceElapsed)
+	if reason != AdoptReasonGraceForced || !adoptReasonForced(reason) {
+		t.Fatalf("reason = %q, want grace-elapsed-forced and a forced adoption", reason)
+	}
+	if !operatorAdoptRequest(reason) {
+		t.Fatal("the unattended adopt-now is a deliberate adoption, never given back as a mistaken one")
+	}
+	if forcedAdoptReason(stagelabels.AdoptForcedByAbandoned) != AdoptReasonForkRefusedRehome {
+		t.Fatal("the fork takeover keeps its own reason")
+	}
+}

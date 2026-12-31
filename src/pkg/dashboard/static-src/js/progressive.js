@@ -26,6 +26,8 @@
       'review-queue': ['review-queue-section'],
       'review-pipeline': ['review-queue-section'],
       'stage-tracker': ['activity-monitor-section'],
+      'hive-news': ['hive-news-section'],
+      'hive-news-feed': ['hive-news-section'],
       'contributors': ['contributors-section'],
       'leaderboard': ['contributors-section'],
       'git-version': ['debug-section'],

@@ -776,6 +776,7 @@ psecrets="$tmp/producer-secrets"
 pprompts="$tmp/producer-prompts"
 pwork="$tmp/producer-work"
 panswer="$tmp/producer-allowed.json"
+prepos="$tmp/role-repos.json"
 pseen="$tmp/producer-requests.log"
 mkdir -p "$phome" "$psecrets" "$pprompts" "$pwork/hive/.git" "$pwork/hive/bin"
 printf 'HIVE_HUB=ws://unused/contribute\nHIVE_REGISTRATION_TOKEN=unused\nCONTRIBUTOR_USERNAME=octocat\n' >"$psecrets/contributor.env"
@@ -793,12 +794,14 @@ STUB
 chmod +x "$pwork/hive/bin/agent-launch.sh"
 
 # The fake hive: role-trust always admits; producer-allowed serves whatever
-# $panswer holds (or the status code in $panswer.code), and every request line
-# is appended to $pseen with whether it carried the bearer token.
+# $panswer holds (or the status code in $panswer.code); role-repos serves
+# whatever $prepos holds, and 404s while no such file exists (the older hive
+# the fallback is for). Every request line is appended to $pseen with whether
+# it carried the bearer token.
 pport_file="$tmp/producer-port"
-python3 - "$pport_file" "$panswer" "$pseen" <<'PY' &
+python3 - "$pport_file" "$panswer" "$prepos" "$pseen" <<'PY' &
 import http.server, json, os, sys
-port_file, answer, seen = sys.argv[1:4]
+port_file, answer, repos_answer, seen = sys.argv[1:5]
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
@@ -812,6 +815,12 @@ class H(http.server.BaseHTTPRequestHandler):
             if os.path.exists(answer + ".code"):
                 code = int(open(answer + ".code").read().strip())
             body = open(answer, "rb").read() if os.path.exists(answer) else b"{}"
+        elif self.path.startswith("/api/contribute/role-repos"):
+            if os.path.exists(repos_answer + ".code"):
+                code = int(open(repos_answer + ".code").read().strip())
+            elif os.path.exists(repos_answer):
+                code = 200
+            body = open(repos_answer, "rb").read() if os.path.exists(repos_answer) else b"{}"
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -844,7 +853,9 @@ for _ in $(seq 1 50); do [[ -s "$pport_file" ]] && break; sleep 0.1; done
 pport="$(cat "$pport_file")"
 
 # run_producer <role>: one entry-point run against the fake hive. Sets prc
-# (exit code) and pout (combined output).
+# (exit code) and pout (combined output). PRODUCER_TEST_REPOS overrides the
+# worker-side repository list; set it empty to run with none (the fresh-hive
+# case: the list must come from the hive alone).
 run_producer() {
   rm -f "$tmp/producer-turn-ran" "$pseen" "$panswer.turns"
   rm -rf "$phome/.config"
@@ -852,8 +863,9 @@ run_producer() {
   pout="$(env -i PATH="$PATH" HOME="$phome" \
     HIVE_PRODUCER_ROLE="$1" \
     HIVE_PRODUCER_SECRETS_DIR="$psecrets" HIVE_PRODUCER_PROMPTS_DIR="$pprompts" \
-    HIVE_PRODUCER_WORK_DIR="$pwork" HIVE_PRODUCER_REPOS="myorg/repo1" \
+    HIVE_PRODUCER_WORK_DIR="$pwork" HIVE_PRODUCER_REPOS="${PRODUCER_TEST_REPOS-myorg/repo1}" \
     HIVE_PRODUCER_TURN_TIMEOUT_S=30 HIVE_URL="http://127.0.0.1:$pport" \
+    HIVE_PRODUCER_MAX_ISSUES="${HIVE_PRODUCER_MAX_ISSUES:-}" \
     bash "$ENTRY" 2>&1)" || prc=$?
 }
 
@@ -873,7 +885,7 @@ if grep -q '^PRODUCER_RESULT .*until=2026-12-22T16:30:00Z$' <<<"$pout"; then ok 
 if [[ ! -e "$tmp/producer-turn-ran" ]]; then ok "drain: the agent turn is not started"; else bad "drain: the agent turn ran while the hive was draining"; fi
 if [[ ! -e "$phome/.config/hive/producer-gh-token.cache" ]]; then ok "drain: no GitHub credential is staged for a skipped run"; else bad "drain: a GitHub token cache was staged before the drain answer"; fi
 if [[ ! -e "$phome/.config/hive/role-trust-header.txt" ]]; then ok "drain: the bearer header file is removed"; else bad "drain: the bearer header file was left behind"; fi
-if grep -q '^/api/contribute/producer-allowed?role=quality auth=yes$' "$pseen"; then ok "drain: asks producer-allowed for its role, and nothing else, with the bearer token"; else bad "drain: producer-allowed request not as expected: $(cat "$pseen" 2>/dev/null)"; fi
+if grep -q '^/api/contribute/producer-allowed?role=quality&repos=myorg/repo1 auth=yes$' "$pseen"; then ok "drain: asks producer-allowed for its role and names its repositories, and nothing else, with the bearer token"; else bad "drain: producer-allowed request not as expected: $(cat "$pseen" 2>/dev/null)"; fi
 
 # dedupe runs through this same entry point (its job is a "producer" job by
 # name only). It resolves work, so the hive allows its turn during Drain mode
@@ -884,7 +896,7 @@ cat >"$panswer" <<'JSON'
 JSON
 run_producer dedupe
 if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q '^PRODUCER_RESULT role=dedupe status=ok ' <<<"$pout"; then ok "drain: a dedupe turn the hive allows runs during Drain mode"; else bad "drain: dedupe exit $prc, turn marker $([[ -e "$tmp/producer-turn-ran" ]] && echo present || echo absent): $pout"; fi
-if grep -q '^/api/contribute/producer-allowed?role=dedupe auth=yes$' "$pseen"; then ok "drain: the dedupe turn asks for its own role with no kind"; else bad "drain: dedupe request not as expected: $(cat "$pseen" 2>/dev/null)"; fi
+if grep -q '^/api/contribute/producer-allowed?role=dedupe&repos=myorg/repo1 auth=yes$' "$pseen"; then ok "drain: the dedupe turn asks for its own role with no kind"; else bad "drain: dedupe request not as expected: $(cat "$pseen" 2>/dev/null)"; fi
 if grep -q 'Drain mode is on, and the hive allows this dedupe turn (class=resolves)' <<<"$pout"; then ok "drain: the log says the turn ran during Drain mode and why"; else bad "drain: no allowed-during-drain line: $pout"; fi
 # Drain mode off: the turn runs and the run ends status=ok. This is the
 # control that proves the skip above is the drain answer, not a broken run.
@@ -907,6 +919,68 @@ printf '404' >"$panswer.code"
 run_producer quality
 if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'has no producer-allowed check' <<<"$pout"; then ok "older hive: a 404 on the check runs the turn and says Drain mode cannot be honoured"; else bad "older hive: exit $prc: $pout"; fi
 rm -f "$panswer.code"
+
+# -- Hive issue cap (hivecommons/hive#28748) -----------------------------------
+# The producer-allowed answer carries the hive's producer_max_issues for the
+# role. The LOWER of it and the job's own HIVE_PRODUCER_MAX_ISSUES is the cap
+# (default 2), so whoever runs the machine keeps the final say. A hive that
+# states no number, or an older hive whose answer has no field, changes
+# nothing. The starting-turn log line names the cap that took effect.
+
+# No field on the answer: the job's own default (2) stays the cap.
+printf '{"role":"quality","allowed":true}\n' >"$panswer"
+run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'starting one quality turn (focus=myorg/repo1 cap=2 ' <<<"$pout"; then ok "issue cap: an answer with no number keeps the job's own cap of 2"; else bad "issue cap: no-field answer: exit $prc: $pout"; fi
+if grep -q 'hive producer_max_issues' <<<"$pout"; then bad "issue cap: a no-field answer must not log a hive number: $pout"; else ok "issue cap: a no-field answer logs no hive number"; fi
+
+# The hive's number is LOWER than the job's own: it caps the turn.
+printf '{"role":"quality","allowed":true,"producer_max_issues":1}\n' >"$panswer"
+run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'starting one quality turn (focus=myorg/repo1 cap=1 ' <<<"$pout"; then ok "issue cap: a lower hive number (1 below the job's 2) caps the turn"; else bad "issue cap: lower hive number: exit $prc: $pout"; fi
+if grep -q '^\[producer\] hive producer_max_issues=1 caps this turn below the job'"'"'s HIVE_PRODUCER_MAX_ISSUES=2$' <<<"$pout"; then ok "issue cap: the log says the hive's number capped the turn"; else bad "issue cap: no capped-below log line: $pout"; fi
+
+# The hive's number is HIGHER than the job's own: the job's stays (the lower wins).
+printf '{"role":"quality","allowed":true,"producer_max_issues":5}\n' >"$panswer"
+run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'starting one quality turn (focus=myorg/repo1 cap=2 ' <<<"$pout"; then ok "issue cap: a higher hive number (5 over the job's 2) leaves the job's cap in force"; else bad "issue cap: higher hive number: exit $prc: $pout"; fi
+if grep -q '^\[producer\] hive producer_max_issues=5; the job'"'"'s own cap 2 stays (the lower wins)$' <<<"$pout"; then ok "issue cap: the log says the job's own cap stays"; else bad "issue cap: no own-cap-stays log line: $pout"; fi
+
+# The job's own number is raised (3): a hive number below it caps, above it does not.
+printf '{"role":"quality","allowed":true,"producer_max_issues":2}\n' >"$panswer"
+HIVE_PRODUCER_MAX_ISSUES=3 run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'starting one quality turn (focus=myorg/repo1 cap=2 ' <<<"$pout"; then ok "issue cap: a hive 2 below the job's 3 caps the turn"; else bad "issue cap: hive 2 vs job 3: exit $prc: $pout"; fi
+printf '{"role":"quality","allowed":true,"producer_max_issues":5}\n' >"$panswer"
+HIVE_PRODUCER_MAX_ISSUES=3 run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'starting one quality turn (focus=myorg/repo1 cap=3 ' <<<"$pout"; then ok "issue cap: a hive 5 over the job's 3 leaves the job's cap in force"; else bad "issue cap: hive 5 vs job 3: exit $prc: $pout"; fi
+unset HIVE_PRODUCER_MAX_ISSUES
+
+# An older hive (404 on the check) keeps its own number: no field to read.
+printf '404' >"$panswer.code"
+HIVE_PRODUCER_MAX_ISSUES=3 run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q 'starting one quality turn (focus=myorg/repo1 cap=3 ' <<<"$pout"; then ok "issue cap: an older hive runs with the job's own cap untouched"; else bad "issue cap: older hive: exit $prc: $pout"; fi
+unset HIVE_PRODUCER_MAX_ISSUES
+rm -f "$panswer.code"
+
+# -- Repository weighting (hivecommons/hive#28991) -----------------------------
+# The answer may carry repo_weighting. The turn then works on the first of
+# focus_order and its prompt names repos, both kept to the job's own list.
+PRODUCER_TEST_REPOS="myorg/full, myorg/free"
+printf 'focus @@REPO_OF_RUN@@ list @@REPOS@@\n' >"$pprompts/architect.md"
+pprompt="$phome/.config/hive/producer-prompt.md"
+printf '{"role":"architect","allowed":true,"repo_weighting":{"focus_order":["other/repo","myorg/free","myorg/full"],"repos":["other/repo","myorg/free"]}}\n' >"$panswer"
+run_producer architect
+if [[ "$prc" == "0" ]] && grep -qx 'focus myorg/free list myorg/free' "$pprompt"; then ok "weighting: the turn works where the hive says, and never outside the job's own list"; else bad "weighting: exit $prc prompt=$(cat "$pprompt" 2>/dev/null): $pout"; fi
+if grep -q '^/api/contribute/producer-allowed?role=architect&repos=myorg/full,myorg/free auth=yes$' "$pseen"; then ok "weighting: the job's list is sent without spaces"; else bad "weighting: request $(cat "$pseen" 2>/dev/null)"; fi
+printf '{"role":"architect","allowed":true,"repo_weighting":{"focus_order":["myorg/full"],"repos":["myorg/free"]}}\n' >"$panswer"
+run_producer architect
+if grep -qx 'focus myorg/full list myorg/full,myorg/free' "$pprompt"; then ok "weighting: a held-back repository whose turn it is joins the list"; else bad "weighting: held-back focus: $(cat "$pprompt" 2>/dev/null)"; fi
+# No repo_weighting, or one that cannot be read: the job's own list and rotation.
+for panswer_body in '{"role":"architect","allowed":true}' '{"role":"architect","allowed":true,"repo_weighting":"broken"}' '{"role":"architect","allowed":true,"repo_weighting":{"focus_order":["other/repo"],"repos":["other/repo"]}}'; do
+  printf '%s\n' "$panswer_body" >"$panswer"
+  run_producer architect
+  if [[ "$prc" == "0" ]] && grep -qE '^focus .*myorg/(full|free) list myorg/full, myorg/free$' "$pprompt" && ! grep -q 'the hive weighs' <<<"$pout"; then ok "weighting: without a usable answer the run rotates over its own list"; else bad "weighting: fallback for $panswer_body: exit $prc prompt=$(cat "$pprompt" 2>/dev/null): $pout"; fi
+done
+unset PRODUCER_TEST_REPOS
 
 # -- Governor cadence (hivecommons/hive#26195) ---------------------------------
 # The scheduler's schedule is only a polling tick: the hive's answer carries
@@ -1050,6 +1124,71 @@ gout="$(env -i PATH="$ghstub:$PATH" HOME="$phome" BASH_ENV=/nonexistent GH_STUB_
 if [[ "$grc" == "0" ]] && grep -q '^gh args=issue view 1 --repo myorg/repo1 token=not-a-real-token bash_env=unset$' "$tmp/gh-stub.log"; then ok "launcher: the turn's bare gh reaches the real gh with the scoped token and no scrub hook"; else bad "launcher gh shim: exit $grc log: $(cat "$tmp/gh-stub.log" 2>/dev/null): $gout"; fi
 if ! grep -q 'not-a-real-token' <<<"$gout"; then ok "launcher: the token is not printed in the run output"; else bad "launcher: the run output carries the token"; fi
 mv "$tmp/agent-launch.keep" "$pwork/hive/bin/agent-launch.sh"
+
+# -- The repository list comes from the hive (hivecommons/hive#28769) ---------
+# The entry point asks GET /api/contribute/role-repos for the role's managed
+# repositories and rotates over THAT list; the worker-side
+# HIVE_PRODUCER_REPOS is only the fallback for a hive that cannot be reached,
+# and the log says so when it is used. The default $prepos state is absent,
+# so every case above ran against the fallback (the older hive) already.
+printf '{"role":"quality","allowed":true}\n' >"$panswer"
+
+# The hive serves a list of three, one of them restricted by a setting; the
+# worker-side list names a different repository. The hive's list must win:
+# the prompt's focus comes from it, the restricted repository is named in the
+# log, and the worker-side value is not consulted.
+cat >"$prepos" <<'JSON'
+{"role":"quality","repos":["myorg/one","myorg/two"],
+ "restricted":[{"repo":"myorg/three","setting":"paused"}]}
+JSON
+PRODUCER_TEST_REPOS="handkept/legacy" run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q '^PRODUCER_RESULT role=quality status=ok ' <<<"$pout"; then ok "hive list: the turn runs on the hive's list"; else bad "hive list: exit $prc: $pout"; fi
+if grep -q 'repositories from the hive: myorg/one,myorg/two' <<<"$pout"; then ok "hive list: the log names the hive's repositories"; else bad "hive list: no hive-repositories line: $pout"; fi
+if grep -q 'myorg/three (paused)' <<<"$pout"; then ok "hive list: a restricted repository is named with its setting"; else bad "hive list: the restricted repository is not named: $pout"; fi
+if grep -Eq 'repo myorg/(one|two) cap 2' "$phome/.config/hive/producer-prompt.md" 2>/dev/null; then ok "hive list: the prompt's focus repository comes from the hive's list"; else bad "hive list: the prompt does not carry the hive's repositories: $(cat "$phome/.config/hive/producer-prompt.md" 2>/dev/null | tr '\n' ' ')"; fi
+if grep -q 'handkept/legacy' "$phome/.config/hive/producer-prompt.md" 2>/dev/null; then bad "hive list: the worker-side list leaked into the prompt"; else ok "hive list: the worker-side list is not consulted"; fi
+if grep -q '^/api/contribute/role-repos?role=quality auth=yes$' "$pseen"; then ok "hive list: asks role-repos for its role with the bearer token"; else bad "hive list: role-repos request not as expected: $(cat "$pseen" 2>/dev/null)"; fi
+if grep -q '^/api/contribute/producer-allowed?role=quality&repos=myorg/one,myorg/two auth=yes$' "$pseen"; then ok "hive list: the turn question names the hive's list, so repo weighting weighs it (#28991)"; else bad "hive list: producer-allowed does not name the hive's list: $(cat "$pseen" 2>/dev/null)"; fi
+if [[ ! -e "$phome/.config/hive/role-repos-header.txt" ]]; then ok "hive list: the repos bearer header file is removed"; else bad "hive list: the repos bearer header file was left behind"; fi
+
+# A fresh worker with NO worker-side list at all: the hive's list alone runs
+# the turn (the acceptance case — coverage with no worker-side setting).
+PRODUCER_TEST_REPOS="" run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q '^PRODUCER_RESULT role=quality status=ok ' <<<"$pout"; then ok "hive list: no worker-side list is needed when the hive serves one"; else bad "hive list: no worker-side list: exit $prc: $pout"; fi
+
+# The hive serves no repository for the role: an authoritative empty answer,
+# so the fallback must NOT run the worker-side list (the hive may have paused
+# everything). A quiet skip, like a drained run.
+printf '{"role":"quality","repos":[],"restricted":[{"repo":"myorg/one","setting":"paused"},{"repo":"myorg/two","setting":"open_prs:off"}]}\n' >"$prepos"
+run_producer quality
+if [[ "$prc" == "0" && ! -e "$tmp/producer-turn-ran" ]] && grep -q '^PRODUCER_RESULT role=quality status=no_repos ' <<<"$pout"; then ok "no repos: an empty hive answer is a quiet skip that runs nothing"; else bad "no repos: exit $prc: $pout"; fi
+if grep -q 'the hive serves no repository for quality this turn' <<<"$pout"; then ok "no repos: the log says the hive covers nothing this turn"; else bad "no repos: no such line: $pout"; fi
+if [[ ! -e "$phome/.config/hive/producer-prompt.md" ]]; then ok "no repos: no prompt is rendered, so the worker-side list ran nothing"; else bad "no repos: the worker-side fallback ran a turn the hive held back: $(cat "$phome/.config/hive/producer-prompt.md" | tr '\n' ' ')"; fi
+
+# The list is unreachable and no worker-side list is set: a setup failure
+# that names the HTTP code, not an unbound-variable death.
+rm -f "$prepos"
+printf '500' >"$prepos.code"
+PRODUCER_TEST_REPOS="" run_producer quality
+rm -f "$prepos.code"
+if [[ "$prc" == "4" && ! -e "$tmp/producer-turn-ran" ]] && grep -q '^PRODUCER_RESULT role=quality status=setup_failed reason=no-repositories-http-500$' <<<"$pout"; then ok "unreachable: no list from the hive and none worker-side is a named setup failure"; else bad "unreachable: exit $prc: $pout"; fi
+
+# The list is unreachable but a worker-side list exists: the fallback runs
+# and SAYS so in the turn's log (#28769: reported, not silently honoured).
+printf '{"role":"quality","allowed":true}\n' >"$panswer"
+printf '404' >"$prepos.code"
+run_producer quality
+rm -f "$prepos.code"
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q '^PRODUCER_RESULT role=quality status=ok ' <<<"$pout"; then ok "fallback: an unreachable list still runs the turn on the worker-side value"; else bad "fallback: exit $prc: $pout"; fi
+if grep -q "repository list is unavailable (http 404); falling back to the worker-side HIVE_PRODUCER_REPOS: myorg/repo1" <<<"$pout"; then ok "fallback: the log says the worker-side list was used and why"; else bad "fallback: no fallback line: $pout"; fi
+
+# A 200 body that is not a JSON object is a broken answer, not "covers
+# nothing": the fallback runs and says so, as for an unreachable list (the
+# lane worker's adapter guards the same shape with jq).
+printf '[]' >"$prepos"
+run_producer quality
+if [[ "$prc" == "0" && -e "$tmp/producer-turn-ran" ]] && grep -q "falling back to the worker-side HIVE_PRODUCER_REPOS: myorg/repo1" <<<"$pout"; then ok "shape: a non-object answer falls back to the worker-side list, not to no_repos"; else bad "shape: exit $prc: $pout"; fi
+rm -f "$prepos"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))

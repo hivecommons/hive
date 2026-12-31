@@ -112,3 +112,28 @@ func TestPRRetryPauseGrowsToItsCap(t *testing.T) {
 		t.Errorf("pause under a shorter cap = %s, want the cap", got)
 	}
 }
+
+// hivecommons/hive#28951: both waits are on by default, and one switch turns
+// each off.
+func TestPRCopyAndStuckWaits(t *testing.T) {
+	never := -1
+	for _, tc := range []struct {
+		name            string
+		in              HubConfig
+		copyAt, stuckAt time.Duration
+		copies, stuck   bool
+	}{
+		{"unset", HubConfig{}, 30 * time.Minute, time.Hour, true, true},
+		{"set", HubConfig{PRCopyAfter: "5m", PRStuckAfter: "2h"}, 5 * time.Minute, 2 * time.Hour, true, true},
+		{"copies off", HubConfig{PRCopyAfter: " Off "}, 0, 0, false, false},
+		{"no stuck limit", HubConfig{PRStuckAfter: "off"}, 30 * time.Minute, 0, true, false},
+		{"every takeover off", HubConfig{PRTakeoverLimit: &never}, 0, 0, false, false},
+	} {
+		if got, on := tc.in.PRCopyAfterWait(); got != tc.copyAt || on != tc.copies {
+			t.Errorf("%s: PRCopyAfterWait = %s, %v", tc.name, got, on)
+		}
+		if got, on := tc.in.PRStuckAfterWait(); got != tc.stuckAt || on != tc.stuck {
+			t.Errorf("%s: PRStuckAfterWait = %s, %v", tc.name, got, on)
+		}
+	}
+}

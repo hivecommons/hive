@@ -68,6 +68,39 @@ func SetReviewerLaneFarmClaimed(claimed func(repo string, number int) bool) {
 	reviewerLaneFarmClaimed.Store(&claimed)
 }
 
+// reviewerLaneRepoLevel reports the ACMM level in force for a repository
+// (Config.EffectiveACMMLevelForRepo — the hive's level, lowered by a repo
+// policy). Nil until the boot installs it, so tests and a stripped binary see
+// no held repositories and keep the lane's previous behavior. A repository
+// held below the lane's minimum level is not adjudicated at all, and one held
+// below the close-authority level is adjudicated without close authority
+// (hivecommons/hive#28677): the relays gate every other write at the
+// repository's own level, and the lane must not be the one place that
+// ignores it.
+var reviewerLaneRepoLevel atomic.Pointer[func(repo string) int]
+
+// SetReviewerLaneRepoLevel installs (or, with nil, removes) the resolver that
+// tells the lane the ACMM level in force for a repository. The resolver is
+// read on every call, so a config reload takes effect without a restart.
+func SetReviewerLaneRepoLevel(fn func(repo string) int) {
+	if fn == nil {
+		reviewerLaneRepoLevel.Store(nil)
+		return
+	}
+	reviewerLaneRepoLevel.Store(&fn)
+}
+
+// reviewerLaneRepoLevelFor is the level in force for repo, 0 when no resolver
+// is installed or it names none. 0 means "not held": every consumer fails
+// toward the lane's previous, hive-level behavior.
+func reviewerLaneRepoLevelFor(repo string) int {
+	fnp := reviewerLaneRepoLevel.Load()
+	if fnp == nil || *fnp == nil {
+		return 0
+	}
+	return (*fnp)(repo)
+}
+
 // ErrReviewerLaneNotWritten reports that the hive's work file does not exist
 // yet. It lives on the container's own filesystem and is written at the end of
 // the merge-eligibility pass, so it is absent from every restart until the
@@ -128,9 +161,26 @@ var reviewerLaneInPodOffers = struct {
 // adjudicator. The caller calls it once the kick was delivered: a kick that was
 // deferred, withheld or failed holds nothing (hivecommons/hive#28782). A kick
 // that is not a lane kick, a review kick to the same agent among them, holds
-// nothing either.
+// nothing either. The items that ask a person are held the same way, and their
+// hand-out is counted on the your-turn lane's track record
+// (reviewer_lane_yourturn.go) — one adjudicator at a time, wherever it runs.
 func RecordReviewerLaneKick(msg KickMessage, deliveredAt time.Time) {
 	holdReviewerLaneRows(msg.reviewerLaneRows, deliveredAt)
+	holdReviewerLaneYourTurn(msg.reviewerLaneYourTurnItems, deliveredAt)
+}
+
+// holdReviewerLaneYourTurn withholds the items that ask a person from farm
+// workers and counts the hand-out on the your-turn lane's track record.
+// Scheduled kicks reach it through RecordReviewerLaneKick once delivered; a
+// kick started by hand, which reports no delivery, holds at once. Both hand
+// it the same slice the kick's message listed, read once per kick build.
+func holdReviewerLaneYourTurn(items []ReviewerLaneYourTurnItem, at time.Time) {
+	keys := make([]string, 0, len(items))
+	for _, it := range items {
+		keys = append(keys, reviewerLaneRowKey(it.Repo, it.Number))
+	}
+	holdReviewerLaneRows(keys, at)
+	noteReviewerLaneYourTurnHandOut(items, at)
 }
 
 // reviewerLaneKickRows are the rows a kick built now hands the in-pod

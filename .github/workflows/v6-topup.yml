@@ -219,12 +219,11 @@ jobs:
           #   - discord/ + discord-syntax.yml modify/delete: keep v6's
           #     deletion (#9277, #11551).
           #   - CHANGELOG.md: both lines prepend release sections, keep both.
-          #   - integration-governance.cjs TRUSTED_SCRIPTS_TREE literal only:
-          #     re-pin to the merged src/scripts tree.
+          #   - trusted-scripts.pin: rebuild from the merged src/scripts tree.
           #   - static/index.html: regenerate from static-src/manifest.txt.
           # When the ONLY conflicts match those patterns, resolve them and
           # finish the merge. Anything else (other content conflicts, other
-          # deletions, other hunks in the pin file) still fails loudly below.
+          # deletions, a conflict in integration-governance.cjs) still fails loudly below.
           # src/pkg/config/config.go is deliberately NOT auto-resolved: v6
           # split it, so keeping v6's side would silently drop v5's change.
           # The resolver runs from the copy taken off the triggering ref
@@ -417,7 +416,7 @@ jobs:
     # this job runs INSTEAD of top-up so the run log says why nothing was
     # merged, rather than the workflow silently doing nothing (#26399).
     if: vars.V5_FEATURE_FREEZE != ''
-    runs-on: ${{ fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(vars.HIVE_LIGHT_RUNNER_LABELS || '["ubuntu-latest"]') }}
     timeout-minutes: 10
     steps:
       - name: Report the freeze

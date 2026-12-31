@@ -156,6 +156,11 @@ const (
 	// (forkRehomeSupersedeEligible). It is the automatic counterpart of the
 	// operator's editable-fork adopt (hivecommons/hive#24311).
 	AdoptReasonForkRefusedRehome = "fork-refused-rehome"
+	// AdoptReasonUnwritable takes over a pull request on a branch of the
+	// repository itself whose fix no worker may push: the dashboard recorded
+	// the mark after the author had hub.pr_copy_after to act
+	// (hivecommons/hive#28951). The original stays open until the copy merges.
+	AdoptReasonUnwritable = "branch-not-writable"
 	// AdoptReasonOperatorForced marks an operator's "Adopt now": adoption
 	// taken at once by supersession, regardless of the author's presence,
 	// the grace window and maintainer_policy. The marker carries by=@login.
@@ -166,17 +171,26 @@ const (
 	// place of an operator: everything an operator-forced adoption bypasses,
 	// it bypasses too (adoptReasonForced). The marker carries by=<hive>.
 	AdoptReasonPersonTimer = "person-timer"
+	// AdoptReasonGraceForced marks the same forced adoption when the
+	// delegate's adopt-now rule ran unattended because the adoption grace
+	// had already elapsed (api_repo_item_decide_delegated.go): everything an
+	// operator-forced adoption bypasses, it bypasses too (adoptReasonForced),
+	// but its cause is the elapsed grace, not a fork no worker may push to.
+	// The marker carries by=<hive>.
+	AdoptReasonGraceForced = "grace-elapsed-forced"
 )
 
 // adoptReasonForced reports whether reason is an Adopt now adoption, by an
-// operator or by the person-PR takeover timer.
+// operator, by the person-PR takeover timer, or by the delegate's unattended
+// adopt-now after the grace elapsed.
 func adoptReasonForced(reason string) bool {
-	return reason == AdoptReasonOperatorForced || reason == AdoptReasonPersonTimer
+	return reason == AdoptReasonOperatorForced || reason == AdoptReasonPersonTimer || reason == AdoptReasonGraceForced
 }
 
 // forcedAdoptReason is the adoption reason for a forced mark recorded by
 // forcedBy: the timer's own, the fork takeover for a branch no worker may push
-// to (hivecommons/hive#28269), or an operator's.
+// to (hivecommons/hive#28269), the delegate's unattended adopt-now after the
+// grace elapsed, or an operator's.
 func forcedAdoptReason(forcedBy string) string {
 	switch forcedBy {
 	case stagelabels.AdoptForcedByPersonTimer:
@@ -185,15 +199,24 @@ func forcedAdoptReason(forcedBy string) string {
 		// The hive's own takeover, not a person's: the fork takeover's guards
 		// (forkRehomeSupersedeEligible) and maintainer_policy: never hold it.
 		return AdoptReasonForkRefusedRehome
+	case stagelabels.AdoptForcedByUnwritable:
+		return AdoptReasonUnwritable
+	case stagelabels.AdoptForcedByGraceElapsed:
+		// The hive's own adopt-now after the grace elapsed, not a person's
+		// and not a fork takeover: maintainer_policy never holds it, the fork
+		// takeover's guards still do (forkSupersedeAllowed).
+		return AdoptReasonGraceForced
 	}
 	return AdoptReasonOperatorForced
 }
 
 // operatorAdoptRequest reports whether reason is a person's explicit adopt:
 // the owner-delegate's adoption/supersede request or an Adopt now (by an
-// operator or the person-PR takeover timer). These, not the automatic clock,
-// are the triggers allowed to supersede an editable fork (hivecommons/hive
-// #24311).
+// operator, the person-PR takeover timer, or the delegate's unattended
+// adopt-now after the grace elapsed). These, not the automatic clock, are the
+// triggers allowed to supersede an editable fork (hivecommons/hive
+// #24311) — except the unattended adopt-now, which forkSupersedeAllowed
+// still holds to the fork takeover's guards.
 func operatorAdoptRequest(reason string) bool {
 	return reason == AdoptReasonOperator || adoptReasonForced(reason)
 }
@@ -203,7 +226,7 @@ func operatorAdoptRequest(reason string) bool {
 const AdoptionStalledMarker = "<!-- hive:adoption-stalled"
 
 // AdoptionWorkflowRefusedMarker opens the one note posted when the hive
-// refuses to publish a head carrying workflow / action edits upstream.
+// refuses to publish a head carrying fenced-file edits upstream.
 const AdoptionWorkflowRefusedMarker = "<!-- hive:adoption-workflow-refused"
 
 // adoptionWorkflowRefusedReason is the stage-085 reason for that refusal. It
@@ -313,6 +336,8 @@ func adoptReasonText(reason string, grace time.Duration, online bool, wait adopt
 		return "the hive can no longer push to the contributor branch"
 	case AdoptReasonForkRefusedRehome:
 		return "the work cannot be finished on your fork's branch and nobody who can push to it is working on it, so this hive took it over"
+	case AdoptReasonUnwritable:
+		return "the fix this branch needs is one no worker may push here, and nothing moved it in the time the hive gave you"
 	case AdoptReasonInPlaceStalled:
 		return "the review swarm's finding on this head went unaddressed past the stage dwell and the in-place fix lane only repairs CI"
 	case AdoptReasonOperatorForced:
@@ -322,6 +347,8 @@ func adoptReasonText(reason string, grace time.Duration, online bool, wait adopt
 		return "a maintainer asked the hive to take it over now rather than wait out the offline grace window"
 	case AdoptReasonPersonTimer:
 		return "it went without a push, comment or review past this repository's takeover timer, and nobody answered the notice above"
+	case AdoptReasonGraceForced:
+		return "its adoption grace window ran out without your hive picking it up, so this hive took it over on its own"
 	}
 	if online {
 		return fmt.Sprintf("%s for %s after the nudge and the relay nudge went unanswered", wait.stayed(), formatGrace(grace))
@@ -341,9 +368,10 @@ func adoptionBlocked(labels []string) string {
 	return ""
 }
 
-// adoptionDiffRefusal reads the contributor lane's diff fences (CI
-// workflow/action definitions, test deletion) for the head about to be
-// adopted. It returns the contributor-lane reason, or "" when the diff reads
+// adoptionDiffRefusal reads the contributor lane's diff fences (the workflow
+// fence's files — CI workflow/action definitions, the boundary guard's rule
+// files, the pinned golden trees — and test deletion) for the head about to
+// be adopted. It returns the contributor-lane reason, or "" when the diff reads
 // clean. A fence verdict does not refuse adoption — adoption is not a merge;
 // it is recorded and carried so the merge stays manual
 // (automerge_adoption_fence.go) — but a verdict the fence could not reach
@@ -358,7 +386,7 @@ func adoptionBlocked(labels []string) string {
 //
 // The verdict is deliberately the UNSCOPED one (workflow_fence_scope does not
 // apply): every caller in this file uses the workflow-path verdict to refuse
-// publishing workflow edits as an upstream branch, an execution guard, not a
+// publishing fenced-file edits as an upstream branch, an execution guard, not a
 // merge decision. The merge-side readers use adoptionMergeFence.
 func (c *Engine) adoptionDiffRefusal(ctx context.Context, obs stageObservation) (string, error) {
 	files, reason, err := c.adoptionDiffFiles(ctx, obs)
@@ -649,6 +677,8 @@ func adoptionBodyCause(reason, forcedBy string, wait adoptionWait) string {
 		return "adopted in place, re-homed because the contributor branch is no longer pushable"
 	case AdoptReasonForkRefusedRehome:
 		return "taken over because the branch could not be finished on the contributor's fork and nobody who can push to it was working on it"
+	case AdoptReasonUnwritable:
+		return "taken over because no worker may push the fix to the original branch and its author did not act in time"
 	case AdoptReasonInPlaceStalled:
 		return "adopted in place, re-homed because a review finding on the adopted head sat unaddressed past the stage dwell"
 	case AdoptReasonDCORehome:
@@ -662,6 +692,8 @@ func adoptionBodyCause(reason, forcedBy string, wait adoptionWait) string {
 		return "adopted at an operator's request with Adopt now"
 	case AdoptReasonPersonTimer:
 		return "adopted after its author stayed idle past the repository's takeover timer and its notice"
+	case AdoptReasonGraceForced:
+		return "adopted at once after its adoption grace window ran out, on the hive's own decision"
 	case AdoptReasonPushHeld:
 		return "adopted because GitHub refused the contributor's push to this repository"
 	}
@@ -709,156 +741,16 @@ func adoptionStalledComment(obs stageObservation, rec stagelabels.Record, reason
 // AdoptionWorkflowRefusedComment is the one note left on a PR whose head the
 // hive will not publish upstream: supersession pushes it to a branch in the
 // base repository, where its workflow / action edits would run with
-// repository context (hivecommons/hive#14055).
+// repository context (hivecommons/hive#14055) and its boundary-rule and
+// golden-file edits would set what that CI enforces (#28724).
 func AdoptionWorkflowRefusedComment(obs stageObservation) string {
 	return fmt.Sprintf("%s head=%s reason=%s -->\n"+
-		"The hive will not publish head `%s` upstream: it edits GitHub workflow / action files, which would run with this repository's context once pushed to a branch here. "+
+		"The hive will not publish head `%s` upstream: it edits "+contributorLaneFencedFileList+". "+
+		"A workflow or action file would run with this repository's context once pushed to a branch here, and the boundary guard's rule files and golden pins set what that CI enforces. "+
 		"The hive will not re-home or supersede this head.\n\n"+
 		"**Ask:** a maintainer pushes the fix to this PR's branch and merges it, or cherry-picks the change onto a maintainer-owned branch. "+
 		"Moving to `%s` so a person sees it.",
 		AdoptionWorkflowRefusedMarker, obs.HeadSHA, adoptionWorkflowRefusedReason, shortSHA(obs.HeadSHA), stagelabels.NeedsDecision.Label())
-}
-
-// mergeCommitRefusalText is the maintainer ask for a hive-caused
-// hive-signoff-attribution block (the stage/085 note and the adoption stall
-// note): why the hive did not select a merge commit itself
-// (stageDetail.MergeCommitRefused) and what a maintainer can do. The
-// contributor did not make the hive's commits, so it never asks them to
-// rewrite anything.
-//
-// A head under a lane rule no approval overrides (Detail.ManualMergeRule)
-// is never offered the approve route: the lane would still refuse it, so
-// the note named an approval while the 085 entry comment said none helps
-// (projectbluefin/testsuite#1037). An open sentinel alert is named too: its
-// label must be cleared whichever way the head lands.
-//
-// In a squash-only repo (Detail.SquashOnly) a merge commit is not a route,
-// so every refusal but mergeCommitRefusedSquashOnly, which already names the
-// policy, takes squashOnlyMergeAsk instead (projectbluefin/bluefin-bling#200
-// was told to `--merge` where GitHub allows only squash). Elsewhere the
-// text is unchanged.
-func mergeCommitRefusalText(obs stageObservation) string {
-	var b strings.Builder
-	rule := strings.TrimSpace(obs.Detail.ManualMergeRule)
-	switch {
-	case obs.Detail.MergeCommitRefused == mergeCommitRefusedSquashOnly:
-		fmt.Fprintf(&b, "Every commit already carries a sign-off matching its own author, so a merge commit would land them without rewriting history, but `%s` is squash-only (`auto_merge.squash_only`), so the hive did not select one. ", obs.Display)
-		then := "the hive then merges with a merge commit on its next sweep"
-		if rule != "" {
-			then = "a maintainer still merges it by hand with a merge commit: " + rule
-		}
-		b.WriteString("**Ask (maintainer):** either lift the squash-only policy for this repo (" + then + "), or re-author the hive's commits under a maintainer's own sign-off and push a new head.")
-	case obs.Detail.SquashOnly:
-		squashOnlyMergeAsk(&b, obs, rule)
-	case obs.Detail.MergeCommitRefused == mergeCommitRefusedRole && rule != "":
-		fmt.Fprintf(&b, "The hive will not merge this head itself, approved or not: %s. ", rule)
-		fmt.Fprintf(&b, "**Ask (maintainer):** every commit already carries a sign-off matching its own author, so DCO holds without rewriting history: review the change and merge it by hand with a merge commit (`gh pr merge %d --merge`, not squash); an approving review would not land it.", obs.Number)
-	case obs.Detail.MergeCommitRefused == mergeCommitRefusedRole:
-		fmt.Fprintf(&b, "The hive selects a merge commit for this shape by itself only on a `%s` PR or a head a trusted maintainer has approved; this one is neither yet. ", stagelabels.RoleTrusted.Label())
-		fmt.Fprintf(&b, "**Ask (maintainer):** every commit already carries a sign-off matching its own author, so DCO holds without rewriting history: approve the current head with a GitHub **Approve** review (the hive then selects the merge commit itself), or merge it by hand with a merge commit (`gh pr merge %d --merge`, not squash).", obs.Number)
-	case obs.Detail.MergeCommitRefused == mergeCommitRefusedHiveOnly:
-		fmt.Fprintf(&b, "Every non-merge commit on the head is the hive's, so there is no contributor authorship for a merge commit to preserve. **Ask (maintainer):** merge with a merge commit (`gh pr merge %d --merge`, not squash), or close this PR if the hive's change is not wanted.", obs.Number)
-	case obs.Detail.MergeCommitRefused == mergeCommitRefusedUnsigned:
-		fmt.Fprintf(&b, "Some commits on the head carry no sign-off at all, so the hive did not select a merge commit. **Ask (maintainer):** decide whether those commits need a sign-off before merging; if not, merge with a merge commit (`gh pr merge %d --merge`, not squash).", obs.Number)
-	case obs.Detail.MergeCommitRefused == mergeCommitRefusedLabelsSuppressed:
-		fmt.Fprintf(&b, "Every commit already carries a sign-off matching its own author, so the hive elected a merge commit, but the write-back gate keeps the hive's labels off this PR, so `%s` could not be applied and the attribution check still applies the squash rule. ", stagelabels.MergeCommitLabel)
-		if rule != "" {
-			fmt.Fprintf(&b, "**Ask (maintainer):** add `%s` so the attribution check uses the merge rule, then merge by hand with `gh pr merge %d --merge`, not squash: %s. An approving review would not land it.", stagelabels.MergeCommitLabel, obs.Number, rule)
-		} else {
-			fmt.Fprintf(&b, "**Ask (maintainer):** add `%s` (the check re-runs under the merge rule and the hive merges with a merge commit), or merge by hand with `gh pr merge %d --merge`, not squash.", stagelabels.MergeCommitLabel, obs.Number)
-		}
-	default:
-		fmt.Fprintf(&b, "**Ask (maintainer):** every commit already carries a sign-off matching its own author, so a maintainer can merge this PR with a merge commit (`gh pr merge %d --merge`, not squash) and DCO holds without rewriting history.", obs.Number)
-	}
-	if obs.Detail.SentinelAlert {
-		b.WriteString(" A sentinel alert is open on this PR: resolve it and have a maintainer clear its label first.")
-	}
-	return b.String()
-}
-
-// squashOnlyMergeAsk is mergeCommitRefusalText's ask, for a refusal other
-// than mergeCommitRefusedSquashOnly, in a repo that forbids merge commits:
-// each refusal keeps its own context and question, and the routes it names
-// are the ones such a repo has (squashOnlyMergeChoices). The approve route
-// is never offered: an approval would only meet the squash-only refusal.
-func squashOnlyMergeAsk(b *strings.Builder, obs stageObservation, rule string) {
-	policy := fmt.Sprintf("`%s` is squash-only (`auto_merge.squash_only`), so a merge commit is not available", obs.Display)
-	ruleNamed := false
-	switch obs.Detail.MergeCommitRefused {
-	case mergeCommitRefusedRole:
-		if rule != "" {
-			fmt.Fprintf(b, "The hive will not merge this head itself, approved or not: %s. %s. ", rule, policy)
-			b.WriteString("**Ask (maintainer):** review the change and land it by hand (an approving review would not land it), one of these ways: ")
-			ruleNamed = true
-		} else {
-			fmt.Fprintf(b, "The hive selects a merge commit for this shape by itself only on a `%s` PR or a head a trusted maintainer has approved; this one is neither yet, and %s, so an approval would not get one either. ", stagelabels.RoleTrusted.Label(), policy)
-			b.WriteString("**Ask (maintainer):** pick one: ")
-		}
-	case mergeCommitRefusedHiveOnly:
-		fmt.Fprintf(b, "Every non-merge commit on the head is the hive's, so there is no contributor authorship for a merge commit to preserve, and %s. ", policy)
-		b.WriteString("**Ask (maintainer):** close this PR if the hive's change is not wanted; otherwise pick one: ")
-	case mergeCommitRefusedUnsigned:
-		fmt.Fprintf(b, "Some commits on the head carry no sign-off at all, so the hive did not select a merge commit, and %s. ", policy)
-		b.WriteString("**Ask (maintainer):** decide whether those commits need a sign-off before merging; if not, pick one: ")
-	case mergeCommitRefusedLabelsSuppressed:
-		// `merge-method/merge` asks for the merge commit the repo forbids,
-		// so the label step is not offered.
-		fmt.Fprintf(b, "Every commit already carries a sign-off matching its own author, but %s, so `%s` (which the write-back gate also keeps off this PR) would not help. ", policy, stagelabels.MergeCommitLabel)
-		b.WriteString("**Ask (maintainer):** pick one: ")
-	default:
-		fmt.Fprintf(b, "Every commit already carries a sign-off matching its own author, but %s. ", policy)
-		b.WriteString("**Ask (maintainer):** pick one: ")
-	}
-	b.WriteString(squashOnlyMergeChoices(obs))
-	if rule != "" && !ruleNamed {
-		fmt.Fprintf(b, " The hive will not merge this head itself, approved or not: %s, so a maintainer lands it by hand whichever way; an approving review would not land it.", rule)
-	}
-}
-
-// squashOnlyMergeChoices names the routes a squash-only repo has for a head
-// the hive will not squash itself. A maintainer's own squash goes through
-// GitHub's squash message, not the one the hive builds for its merges
-// (MergeCreditor.SquashSignoff): GitHub's default can drop the branch's
-// Signed-off-by lines (hivecommons/hive#18203), `gh pr merge --squash`
-// without a body sends that default, and a merge queue squashes with the
-// repo's default message, so the squash route says how to keep them rather
-// than promising they survive. Where the attribution check runs on the head
-// (squashSignoffGateNote) it must pass or be bypassed first. A hive-only
-// head has no sign-off from the PR author, whom a squash names as the
-// author, so re-authoring leads there. Lifting squash-only also needs
-// GitHub to allow merge commits, which the hive's policy alone does not.
-func squashOnlyMergeChoices(obs stageObservation) string {
-	squash := fmt.Sprintf("accept the squash, which lands the hive's commits under the PR author's name, and squash by hand with a message that keeps each commit's `Signed-off-by` line, edited in the web UI or passed as `gh pr merge %d --squash --body-file FILE` (`gh pr merge %d --squash` alone sends GitHub's default squash message, which can drop those lines, and a merge queue squashes with the repo's default message and no edit, so they may be lost there)", obs.Number, obs.Number)
-	if squashSignoffGateNote(obs) != "" {
-		squash += ", and only once the `" + squashSignoffCheck + "` check passes or an admin bypasses it"
-	}
-	reauthor := "re-author the hive's commits under a maintainer's own sign-off and push a new head"
-	lift := "lift the squash-only policy for this repo (`auto_merge.squash_only`, and allow merge commits on GitHub, in the repo settings and the branch ruleset), then a maintainer merges with a merge commit"
-	if obs.Detail.MergeCommitRefused == mergeCommitRefusedHiveOnly {
-		squash += " (not recommended here: no commit carries the PR author's `Signed-off-by`, so the squash fails DCO unless its message carries the PR author's own sign-off)"
-		return "(a) " + reauthor + "; (b) " + squash + "; or (c) " + lift + "."
-	}
-	return "(a) " + squash + "; (b) " + reauthor + "; or (c) " + lift + "."
-}
-
-// withMergeAskFacts fills the Detail facts mergeCommitRefusalText reads:
-// the absolute manual-merge rule for the head, the sentinel alert, and
-// whether the repo is squash-only (the auto_merge.squash_only policy
-// mergeCommitElection reads, for the same "owner/repo"). It runs only right
-// before a note is posted, once per head, so the diff read the rule may
-// need is one cached files read per head (headDiffFence), not a call per
-// sweep; the squash-only read is config only.
-func (c *Engine) withMergeAskFacts(ctx context.Context, key string, obs stageObservation) stageObservation {
-	obs.Detail.ManualMergeRule = c.headManualMergeRule(ctx, key, obs)
-	if policy := c.stagePolicy(); policy.SquashOnly != nil {
-		obs.Detail.SquashOnly = policy.SquashOnly(stageRepoFullName(obs))
-	}
-	sentinel := c.sentinelLabelName()
-	if sentinel == "" {
-		sentinel = defaultSentinelLabel
-	}
-	obs.Detail.SentinelAlert = hasLabelFold(obs.Labels, sentinel)
-	return obs
 }
 
 // headManualMergeRule names the lane rule under which the hive never
@@ -998,7 +890,7 @@ func (c *Engine) forkUpdateBlockFor(ctx context.Context, obs stageObservation) f
 // holds (the fork's own limits are then the blocker).
 func (c *Engine) forkTakeoverGuardName(ctx context.Context, obs stageObservation) string {
 	if fence, err := c.adoptionDiffRefusal(ctx, obs); err == nil && fence == contributorLaneReasonWorkflowPath {
-		return "this head's own diff changes workflow or action files, which the hive never publishes from a fork"
+		return "this head's own diff changes " + contributorLaneFencedFileList + ", which the hive never publishes from a fork"
 	}
 	switch {
 	case c.isHeld(obs.Labels):
@@ -1266,8 +1158,9 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		// An operator's "Adopt now" (hivecommons/hive#15038): adopt at
 		// once by supersession, whatever the author's presence, the grace
 		// window and maintainer_policy say. Only a hold label stops it. The
-		// person-PR takeover timer's mark takes the same path under its own
-		// reason.
+		// person-PR takeover timer's mark and the delegate's unattended
+		// adopt-now after the grace elapsed take the same path under their
+		// own reasons.
 		due, reason = true, forcedAdoptReason(forcedBy)
 	} else if requested && obs.HeadSHA != "" && !(rec.Adopted(obs.HeadSHA) && rec.AdoptedBy > 0 && !rec.AdoptionCopyFailed()) {
 		// An explicit owner-delegate decision bypasses the nudge/grace and
@@ -1344,8 +1237,39 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 		}
 		return 0, nil
 	}
+	if reason == AdoptReasonUnwritable {
+		if why := c.unwritableCopyRefused(obs, rec, policy); why != "" {
+			// Withdrawn, not kept for later: the dashboard asks again when its
+			// own guards allow it.
+			store.ClearAdoptionForced(key)
+			store.NoteAdoptionBlocked(key, obs.HeadSHA, stagelabels.AdoptBlockedTakeoverGuarded, now)
+			c.info("stage labels: takeover of a branch no worker may push to refused; a guard came in after it was asked for", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "why", why)
+			return 0, nil
+		}
+		landed, err := c.coveringCopyLanded(ctx, obs, rec)
+		if err != nil {
+			c.warn("stage labels: the pull request that carried a branch no worker may push to could not be read; asked again next pass", "repo", obs.Display, "pr", obs.Number, "covered_by", rec.CopyOutcome.CoveredBy, "error", err)
+			return 0, err
+		}
+		if landed != "" {
+			store.MarkAdopted(key, obs.HeadSHA, 0, now)
+			store.NoteCopyOutcome(key, stagelabels.CopyOutcome{Head: obs.HeadSHA, CoveredBy: rec.CopyOutcome.CoveredBy, Refused: landed})
+			return 0, nil
+		}
+		if other, covered := c.copyAlreadyOpen(ctx, obs, rec, policy); covered {
+			// Somebody already carries the change on. The attempt is recorded
+			// so the mark is spent, with its outcome, so the dashboard does not
+			// take it for a failed one. Nothing is closed.
+			store.MarkAdopted(key, obs.HeadSHA, 0, now)
+			store.NoteCopyOutcome(key, stagelabels.CopyOutcome{Head: obs.HeadSHA, CoveredBy: other})
+			c.info("stage labels: not copying a branch no worker may push to; another open PR already carries it", "repo", obs.Display, "pr", obs.Number, "head", obs.HeadSHA, "covered_by", other)
+			return 0, nil
+		}
+	}
 	if forced {
 		switch {
+		case reason == AdoptReasonUnwritable:
+			c.info("stage labels: taking over a branch whose fix no worker may push", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "author_kind", obs.AuthorKind.String(), "head", obs.HeadSHA, "by", forcedBy)
 		case reason == AdoptReasonForkRefusedRehome:
 			// No worker may push to the fork: the dashboard recorded the mark.
 			c.info("stage labels: taking over a fork no worker may push to", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "author_kind", obs.AuthorKind.String(), "head", obs.HeadSHA, "by", forcedBy)
@@ -1354,6 +1278,11 @@ func (c *Engine) adoptContributorPR(ctx context.Context, store *stagelabels.Stor
 			// (governor.labels.stage.adoption.person_*); the timer, not an
 			// operator, recorded the mark after its notice and grace.
 			c.info("stage labels: takeover-timer adoption over a person-authored PR", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "author_kind", obs.AuthorKind.String(), "head", obs.HeadSHA, "by", forcedBy)
+		case reason == AdoptReasonGraceForced:
+			// The delegate's adopt-now rule ran unattended once the adoption
+			// grace had elapsed; the hive, not an operator, recorded the mark
+			// on whatever branch the work sits on.
+			c.info("stage labels: adopt-now after the grace elapsed", "repo", obs.Display, "pr", obs.Number, "author", obs.Author, "author_kind", obs.AuthorKind.String(), "head", obs.HeadSHA, "by", forcedBy)
 		case person:
 			// An operator may take over anyone's PR, owners and
 			// maintainers included: the click is the decision, logged
@@ -1672,6 +1601,8 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 	// resignedTip stays "" when the branch falls back to the unsigned
 	// contributor head; the body then keeps the manual DCO repair steps.
 	var resignedTip string
+	// creditLines is how many AI credit lines the copy's messages lost.
+	creditLines := 0
 	pushBranch := func(prior int) error {
 		_, err := effects.Execute(ctx, c.mutation, effects.Claim{
 			Repo: fullRepo, Kind: effects.KindBranchPush, Target: branch, Actor: "stage_labels",
@@ -1684,6 +1615,21 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 				} else if signed != "" {
 					tip = signed
 					resignedTip = signed
+				}
+			}
+			if !dcoRehome {
+				// Copied as it is, a head whose messages credit an AI tool
+				// fails the same check on the copy (hivecommons/hive#28951).
+				clean, removed, cleanErr := c.dropAdoptionCreditLines(ctx, obs)
+				if errors.Is(cleanErr, errCreditLinesStay) && reason == AdoptReasonUnwritable {
+					store.NoteCopyOutcome(key, stagelabels.CopyOutcome{Head: obs.HeadSHA, Refused: "its commits cannot be written again without the lines that credit an AI tool"})
+				}
+				if cleanErr != nil && reason == AdoptReasonUnwritable {
+					return effects.Result{}, effects.NotApplied(cleanErr) // the copy would have no use
+				} else if cleanErr != nil {
+					c.warn("stage labels: the commit messages of an adopted head were not checked for AI credit lines; copying it as it is", "repo", obs.Display, "pr", number, "error", cleanErr)
+				} else if removed > 0 {
+					tip, resignedTip, creditLines = clean, clean, removed
 				}
 			}
 			_, _, apiErr := c.gh.Git.CreateRef(ctx, owner, repo, &gh.Reference{
@@ -1709,7 +1655,9 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 		}
 		return err
 	}
-	if err := pushBranch(priorCopy); err != nil {
+	if err := pushBranch(priorCopy); errors.Is(err, errCreditLinesStay) {
+		return 0, nil // an answer, not a failure: recorded above
+	} else if err != nil {
 		return 0, err
 	}
 	// fixerResolves is set when the replay conflicted and the fixer's
@@ -1749,7 +1697,7 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 				Title: gh.Ptr(nonEmpty(strings.TrimSpace(obs.Title), fmt.Sprintf("Adopt #%d", number))),
 				Head:  gh.Ptr(branch),
 				Base:  gh.Ptr(obs.BaseRef),
-				Body:  gh.Ptr(signAdoptionCopyBody(AdoptionPRBody(obs, rec, dcoRehome, resignedTip) + adoptionCopyConflictNote(obs, fixerResolves) + adoptionCarriedApprovalNote(obs, admittedBy))),
+				Body:  gh.Ptr(signAdoptionCopyBody(adoptionCreditBody(AdoptionPRBody(obs, rec, dcoRehome, resignedTip), creditLines, resignedTip) + adoptionCopyConflictNote(obs, fixerResolves) + adoptionCarriedApprovalNote(obs, admittedBy))),
 			}
 			if obs.Draft {
 				// Unfinished work: the merge lanes must not take the copy
@@ -1803,12 +1751,12 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 		c.requestAdoptionCopyRebase(ctx, store, key, obs, branch, superseding, created.GetHead().GetSHA())
 	}
 
-	if policy.AdoptSupersedeCloseFirst && reason != AdoptReasonPersonTimer {
+	if policy.AdoptSupersedeCloseFirst && reason != AdoptReasonPersonTimer && reason != AdoptReasonUnwritable {
 		// hivecommons/hive#15135: one PR per issue — the original closes
 		// now, with the note naming the copy, not when the copy merges.
 		// A person's PR the takeover timer adopted stays open until its
 		// copy merges (hivecommons/hive#19395): its author may still come
-		// back to it.
+		// back to it. So does one whose branch no worker may push to.
 		return c.closeSupersededOriginalFirst(ctx, store, key, obs, policy, superseding, reason, forcedBy, rec.AdoptDiffFence, now)
 	}
 	body := AdoptionComment(obs, policy.HiveID, superseding, reason, grace, online)
@@ -1819,6 +1767,9 @@ func (c *Engine) supersedeAdoptedPR(ctx context.Context, store *stagelabels.Stor
 	}
 	if dcoRehome {
 		body = AdoptionDCORehomeComment(obs, policy.HiveID, superseding)
+	}
+	if creditLines > 0 {
+		body = strings.Replace(body, "carries your commits (and sign-off) unchanged", "carries your commits and sign-off, with only the lines crediting an AI tool taken out of the commit messages", 1)
 	}
 	body += adoptionFenceNote(rec.AdoptDiffFence)
 	if _, _, err := c.gh.Issues.CreateComment(ctx, owner, repo, number, &gh.IssueComment{Body: gh.Ptr(body)}); err != nil {
@@ -2008,20 +1959,27 @@ func adoptionReplayedPRNumber(provenance string) int {
 
 // resignAdoptionCommits replays the PR's commits with the App's
 // Signed-off-by added where missing (the API equivalent of
-// `git rebase --signoff`), keeping each commit's tree, author and message,
-// and returns the new tip. Parents inside the PR map to their rewritten
-// counterparts, so a base-sync merge commit (which the DCO checks exempt and
-// hivecommons/hive#14500's recovery adds) replays with its tree and both
-// parents rather than refusing the rewrite (hivecommons/hive#14666). It
-// returns "" when the listing does not end at the observed head or a parent
-// cannot be resolved, so the caller keeps the unsigned head.
+// `git rebase --signoff`). See replayAdoptionCommits for what it keeps and when
+// it returns "".
 func (c *Engine) resignAdoptionCommits(ctx context.Context, obs stageObservation) (string, error) {
+	trailer := hgithub.BotSignedOffByTrailer(c.transport.AppBotLogin())
+	tip, _, err := c.replayAdoptionCommits(ctx, obs, func(msg string, merge bool) string {
+		if merge || signedOffByRE.MatchString(msg) {
+			return msg
+		}
+		return strings.TrimRight(msg, "\n") + "\n\n" + trailer + "\n"
+	})
+	return tip, err
+}
+
+// adoptionCommits lists the PR's commits, oldest first.
+func (c *Engine) adoptionCommits(ctx context.Context, obs stageObservation) ([]*gh.RepositoryCommit, error) {
 	opts := &gh.ListOptions{PerPage: 100}
 	var all []*gh.RepositoryCommit
 	for page := 0; page < stageDCOMaxPages; page++ {
 		commits, resp, err := c.gh.PullRequests.ListCommits(ctx, obs.Owner, obs.Repo, obs.Number, opts)
 		if err != nil {
-			return "", fmt.Errorf("listing commits for %s#%d: %w", obs.Display, obs.Number, err)
+			return nil, fmt.Errorf("listing commits for %s#%d: %w", obs.Display, obs.Number, err)
 		}
 		all = append(all, commits...)
 		if resp == nil || resp.NextPage == 0 {
@@ -2029,17 +1987,33 @@ func (c *Engine) resignAdoptionCommits(ctx context.Context, obs stageObservation
 		}
 		opts.Page = resp.NextPage
 	}
+	return all, nil
+}
+
+// replayAdoptionCommits replays the PR's commits with each message passed
+// through edit, keeping each commit's tree and author, and returns the new tip
+// and how many messages changed. Parents inside the PR map to their rewritten
+// counterparts, so a base-sync merge commit (which the DCO checks exempt and
+// hivecommons/hive#14500's recovery adds) replays with its tree and both
+// parents rather than refusing the rewrite (hivecommons/hive#14666). It
+// returns "" when the listing does not end at the observed head or a parent
+// cannot be resolved, so the caller keeps the unsigned head.
+func (c *Engine) replayAdoptionCommits(ctx context.Context, obs stageObservation, edit func(msg string, merge bool) string) (string, int, error) {
+	all, err := c.adoptionCommits(ctx, obs)
+	if err != nil {
+		return "", 0, err
+	}
 	if len(all) == 0 || all[len(all)-1].GetSHA() != obs.HeadSHA {
-		return "", nil
+		return "", 0, nil
 	}
 	inPR := make(map[string]bool, len(all))
 	for _, rc := range all {
 		if rc == nil || len(rc.Parents) == 0 || rc.GetSHA() == "" {
-			return "", nil
+			return "", 0, nil
 		}
 		inPR[rc.GetSHA()] = true
 	}
-	trailer := hgithub.BotSignedOffByTrailer(c.transport.AppBotLogin())
+	changed := 0
 	rewritten := make(map[string]string, len(all))
 	for _, rc := range all {
 		parents := make([]*gh.Commit, 0, len(rc.Parents))
@@ -2051,15 +2025,15 @@ func (c *Engine) resignAdoptionCommits(ctx context.Context, obs stageObservation
 				// topological and the replay would detach it.
 				mapped, ok := rewritten[sha]
 				if !ok {
-					return "", nil
+					return "", 0, nil
 				}
 				sha = mapped
 			}
 			parents = append(parents, &gh.Commit{SHA: gh.Ptr(sha)})
 		}
-		msg := rc.GetCommit().GetMessage()
-		if len(rc.Parents) == 1 && !signedOffByRE.MatchString(msg) {
-			msg = strings.TrimRight(msg, "\n") + "\n\n" + trailer + "\n"
+		msg := edit(rc.GetCommit().GetMessage(), len(rc.Parents) > 1)
+		if msg != rc.GetCommit().GetMessage() {
+			changed++
 		}
 		created, _, err := c.gh.Git.CreateCommit(hgithub.WithRESTCaller(ctx, "hive:automerge_sweep"), obs.Owner, obs.Repo, &gh.Commit{
 			Message: gh.Ptr(msg),
@@ -2068,11 +2042,11 @@ func (c *Engine) resignAdoptionCommits(ctx context.Context, obs stageObservation
 			Author:  rc.GetCommit().GetAuthor(),
 		}, nil)
 		if err != nil {
-			return "", fmt.Errorf("re-signing %s: %w", shortSHA(rc.GetSHA()), err)
+			return "", 0, fmt.Errorf("replaying %s: %w", shortSHA(rc.GetSHA()), err)
 		}
 		rewritten[rc.GetSHA()] = created.GetSHA()
 	}
-	return rewritten[obs.HeadSHA], nil
+	return rewritten[obs.HeadSHA], changed, nil
 }
 
 // adoptionDCORepaired is the reason logged and recorded when the hive
@@ -2145,7 +2119,8 @@ func (c *Engine) settleAdoption(ctx context.Context, store *stagelabels.Store, k
 	}
 	if adoptReasonForced(rec.AdoptReason) {
 		// An operator (or the person-PR takeover timer an owner opted
-		// into) forced this adoption; maintainer_policy: never does not
+		// into, or the delegate's unattended adopt-now after the grace
+		// elapsed) forced this adoption; maintainer_policy: never does not
 		// hand it back.
 	} else if maintainer, deferred := c.maintainerReleasesAdoption(ctx, obs, policy, now); deferred {
 		// No evidence either way: neither re-home nor release this pass.
@@ -2699,8 +2674,10 @@ func (c *Engine) forkAllowsMaintainerEdits(ctx context.Context, obs stageObserva
 // is re-read here, and again by supersedeAdoptedPR before any ref moves:
 //
 //   - adoption must be on for this hive (policy.Adoption);
-//   - the diff must not publish a workflow / action change (the App has no
-//     `workflows` permission, and a copy is published upstream), and the
+//   - the diff must not publish a fenced-file change (a workflow / action
+//     edit needs the `workflows` permission the App lacks, and a copy is
+//     published upstream, where boundary rules and golden pins would ride
+//     it), and the
 //     file evidence must be readable. The fence is returned so the caller
 //     can record it: the copy must carry the fence and the 085 row reads it;
 //   - the fork must allow maintainer edits (the author let the hive carry
@@ -2744,12 +2721,14 @@ func (c *Engine) forkRehomeSupersedeEligible(ctx context.Context, obs stageObser
 // forkSupersedeAllowed is the one gate supersedeAdoptedPR reads before it
 // copies a fork head into the base repository: an operator's adopt of an
 // editable fork (hivecommons/hive#24311), or the automatic takeover of a
-// fork the hive declined to re-home (AdoptReasonForkRefusedRehome) while
-// forkRehomeSupersedeEligible still holds. The eligibility is re-read here,
-// not trusted from the caller, so a head that grew a workflow change, a
-// sentinel alert, a pause or a lock between the two reads is still refused.
+// fork the hive declined to re-home (AdoptReasonForkRefusedRehome) and the
+// delegate's unattended adopt-now after the grace elapsed
+// (AdoptReasonGraceForced) while forkRehomeSupersedeEligible still holds.
+// The eligibility is re-read here, not trusted from the caller, so a head
+// that grew a workflow change, a sentinel alert, a pause or a lock between
+// the two reads is still refused.
 func (c *Engine) forkSupersedeAllowed(ctx context.Context, obs stageObservation, policy StageLabelPolicy, reason string) bool {
-	if reason == AdoptReasonForkRefusedRehome {
+	if reason == AdoptReasonForkRefusedRehome || reason == AdoptReasonGraceForced {
 		_, _, ok := c.forkRehomeSupersedeEligible(ctx, obs, policy)
 		return ok
 	}

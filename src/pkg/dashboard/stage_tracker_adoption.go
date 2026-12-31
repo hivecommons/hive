@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -282,8 +281,8 @@ func stageTrackerForkRehomeRefused(it StageTrackerItem, rec stagelabels.Record) 
 }
 
 // stageTrackerWorkflowPathHeld reports whether the hive's recorded evidence
-// refuses a supersede of this head because it edits .github/workflows/: the
-// App cannot publish that upstream. Read from the record's carried diff
+// refuses a supersede of this head because it edits a fenced file: the hive
+// never publishes that upstream. Read from the record's carried diff
 // fence, else a reason lineage that named the path.
 func stageTrackerWorkflowPathHeld(reason string, rec stagelabels.Record, hasRec bool) bool {
 	if hasRec && rec.AdoptDiffFence == stageengineprstage.ContributorLaneReasonWorkflowPath {
@@ -590,6 +589,12 @@ func stageTrackerAdoptionText(author string, a StageTrackerAdoption, now time.Ti
 	if a.QueuedBy == stagelabels.AdoptForcedByAbandoned {
 		return "Adopting… (no worker can push to this fork's branch; the hive opens its copy on the next stage pass)"
 	}
+	if a.QueuedBy == stagelabels.AdoptForcedByUnwritable {
+		return "Adopting… (no worker may push the fix to this branch; the hive opens its copy on the next stage pass)"
+	}
+	if a.QueuedBy == stagelabels.AdoptForcedByGraceElapsed {
+		return "Adopting… (adoption grace elapsed; the hive opens its copy on the pass now running)"
+	}
 	if a.QueuedBy != "" {
 		if a.PoolOffered {
 			return "released — the shared clanker lane will take the rework (adoption queued by @" + a.QueuedBy + ")"
@@ -682,6 +687,8 @@ func stageTrackerAdoptionBlockedText(blockedBy, policy string) string {
 		return "PR is self-authored"
 	case stagelabels.AdoptBlockedSupersedeConflict:
 		return "supersede conflicts with base"
+	case stagelabels.AdoptBlockedTakeoverGuarded:
+		return "the hive did not take it over: a security flag, a hold, a new commit or the adoption policy came in between"
 	}
 	if blockedBy != "" {
 		return "adoption blocked: " + blockedBy
@@ -770,46 +777,4 @@ func stageTrackerAdoptionCaption(caption string, a *StageTrackerAdoption) string
 		head = caption[:i]
 	}
 	return head + " — " + a.Text
-}
-
-// stageTrackerSupersedesIndex maps each superseding PR's store key to the
-// closed original it replaced (hivecommons/hive#15135). The original's
-// record carries SupersededBy; the tracker never renders that record as a
-// row (addPR drops it, and a closed PR has no open item), so the live
-// PR's chip is the one trace the tracker keeps. When several originals
-// name the same superseder the lowest-numbered one is kept.
-func stageTrackerSupersedesIndex(store *stagelabels.Store, baseURL string) map[string]StageTrackerSupersedes {
-	out := map[string]StageTrackerSupersedes{}
-	if store == nil {
-		return out
-	}
-	for _, key := range store.Keys() {
-		rec, ok := store.Get(key)
-		if !ok || !rec.Superseded() {
-			continue
-		}
-		repo, numText, found := strings.Cut(key, "#")
-		number, err := strconv.Atoi(numText)
-		if !found || err != nil || number <= 0 || repo == "" {
-			continue
-		}
-		by := stagelabels.Key(repo, rec.SupersededBy)
-		if prev, dup := out[by]; dup && prev.Number <= number {
-			continue
-		}
-		sup := StageTrackerSupersedes{Number: number, URL: overviewItemURL("", repo, number, "pr", baseURL), Open: rec.SupersededOpen}
-		if !rec.SupersededAt.IsZero() {
-			t := rec.SupersededAt
-			sup.ClosedAt = &t
-		}
-		out[by] = sup
-	}
-	return out
-}
-
-// stageTrackerLinkedPRFinished reports whether a PR state the caches
-// resolved (stageTrackerPRStateResolver) means the PR is no longer open
-// work: closed unmerged or merged. Unknown ("") is not finished.
-func stageTrackerLinkedPRFinished(state string) bool {
-	return state == blockedOnPRStateClosed || state == blockedOnPRStateMerged
 }

@@ -680,3 +680,103 @@ func TestReviewerLane_ExcludesRowsNotHiveBotAuthored(t *testing.T) {
 		}
 	}
 }
+
+// hivecommons/hive#28677: a repository held below the lane's minimum ACMM
+// level keeps its needs-human queue for people — the lane is dormant there,
+// as it would be if the whole hive ran at that level — and one held below the
+// close-authority level is adjudicated without close authority.
+func TestReviewerLaneFollowsRepoLevel(t *testing.T) {
+	SetReviewerLaneRepoLevel(func(repo string) int {
+		switch repo {
+		case "test-org/low":
+			return 3 // below reviewerLaneMinACMMLevel: not adjudicated at all
+		case "test-org/mid":
+			return 5 // lane runs, close authority does not
+		default:
+			return 6
+		}
+	})
+	t.Cleanup(func() { SetReviewerLaneRepoLevel(nil) })
+
+	rows := []string{
+		`{"number":1,"repo":"test-org/low","title":"held below the lane","agent":"scanner","escalated":true,"hive_bot_authored":true}`,
+		`{"number":2,"repo":"test-org/mid","title":"held below close authority","agent":"scanner","escalated":true,"hive_bot_authored":true}`,
+		`{"number":3,"repo":"test-org/console","title":"at the hive level","agent":"scanner","escalated":true,"hive_bot_authored":true}`,
+	}
+	data := `{"ci_failing":[` + strings.Join(rows, ",") + `]}`
+
+	got := reviewerWorkRows([]byte(data))
+	if len(got) != 2 {
+		t.Fatalf("work rows = %d, want 2 (the L3 repo's row must be left to people):\n%v", len(got), got)
+	}
+	list := formatReviewerWorkList([]byte(data))
+	if strings.Contains(list, "#1 ") || strings.Contains(list, "held below the lane") {
+		t.Errorf("a repository held below the lane's minimum level must not be adjudicated:\n%s", list)
+	}
+	if !strings.Contains(list, "test-org/mid#2") {
+		t.Errorf("a repository held at the lane's minimum level stays adjudicable:\n%s", list)
+	}
+	if !strings.Contains(list, "close: operator-only") || !strings.Contains(list, "held at ACMM L5") {
+		t.Errorf("a row held below the close-authority level must carry the operator-only close note:\n%s", list)
+	}
+	// Exactly one close note, and it belongs to the held repo's row.
+	if n := strings.Count(list, "close: operator-only"); n != 1 {
+		t.Fatalf("close notes = %d, want 1:\n%s", n, list)
+	}
+	midAt, noteAt := strings.Index(list, "test-org/mid#2"), strings.Index(list, "close: operator-only")
+	if midAt < 0 || noteAt < midAt {
+		t.Errorf("the close note must belong to the held repo's row:\n%s", list)
+	}
+
+	// Without a resolver installed the lane lists everything, as before.
+	SetReviewerLaneRepoLevel(nil)
+	if got := reviewerWorkRows([]byte(data)); len(got) != 3 {
+		t.Fatalf("no resolver installed: work rows = %d, want 3", len(got))
+	}
+}
+
+// The reviewer lane's merge-after-green clause must not promise a sweep merge
+// for a PR in a repository held at a hold-gated level below the hive's
+// (hivecommons/hive#28677): such a PR carries ready-for-review once repaired.
+func TestReviewerLaneMergeAfterGreenNamesHeldRepoRows(t *testing.T) {
+	s := reviewerTestScheduler(t, 6, `{"ci_failing":[
+  {"number":7,"repo":"test-org/mid","title":"escalated in a held repo","agent":"scanner","escalated":true,"hive_bot_authored":true}
+]}`)
+	SetReviewerLaneRepoLevel(func(repo string) int {
+		if repo == "test-org/mid" {
+			return 5
+		}
+		return 6
+	})
+	t.Cleanup(func() { SetReviewerLaneRepoLevel(nil) })
+
+	if !reviewerLaneHeldRepoRows() {
+		t.Fatal("a row in a repository held at L5 must count as a held-repo row")
+	}
+	label := "`" + github.ReadyForReviewLabelName() + "`"
+	got := s.reviewerLaneMergeAfterGreen("adjudicator", true)
+	if !strings.Contains(got, label) || strings.Contains(got, "the moment its checks are green") {
+		t.Errorf("merge-after-green for a held-repo row must name %s and not promise a sweep merge, got:\n%s", label, got)
+	}
+	if got := s.reviewerLaneMergeAfterGreen("adjudicator", false); !strings.Contains(got, "the moment its checks are green") {
+		t.Errorf("an L6 lane without held-repo rows keeps the sweep wording, got:\n%s", got)
+	}
+
+	// The rendered contract carries the same clause (the template and the
+	// hardcoded builder agree — the parity test pins the rest).
+	workList := s.buildReviewerWorkList()
+	if workList == "" {
+		t.Fatal("fixture produced no work list")
+	}
+	for name, rendered := range map[string]string{
+		"template":  s.renderReviewerLaneTemplate("adjudicator", &github.ActionableResult{}, 6, workList, true, nil),
+		"hardcoded": s.buildReviewerMessageHardcoded("adjudicator", 6, workList, true, nil),
+	} {
+		if !strings.Contains(rendered, label) {
+			t.Errorf("%s contract lost the held-repo merge-after-green clause:\n%s", name, rendered)
+		}
+		if !strings.Contains(rendered, "close: operator-only") {
+			t.Errorf("%s contract lost the close-authority carve-out:\n%s", name, rendered)
+		}
+	}
+}

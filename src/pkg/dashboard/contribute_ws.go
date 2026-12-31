@@ -24,6 +24,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/consolediag"
 	"github.com/hivecommons/hive/pkg/fixqueue"
+	"github.com/hivecommons/hive/pkg/forge"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stagelabels"
@@ -923,6 +924,11 @@ type WSMessage struct {
 	Forge    string `json:"forge,omitempty"`
 	Host     string `json:"host,omitempty"`
 	ForgeURL string `json:"forge_url,omitempty"`
+	// FixRepo and FixForge mirror WSTaskAssign on task_assign frames whose
+	// fix belongs in a different managed repository than the issue
+	// (hivecommons/hive#28829). Additive and omitted on ordinary tasks.
+	FixRepo  string `json:"fix_repo,omitempty"`
+	FixForge string `json:"fix_forge,omitempty"`
 	// ForgeLogin is the forge user the task credential acts as, when it is
 	// not the contributor's GitHub login: the integration contributor_login
 	// on a Forgejo task. The relay attributes a PR to the task only when that
@@ -1344,6 +1350,13 @@ type WSTaskAssign struct {
 	Forge      string `json:"forge,omitempty"`
 	Host       string `json:"host,omitempty"`
 	ForgeURL   string `json:"forge_url,omitempty"`
+	// FixRepo and FixForge name the MANAGED repository the task's fix
+	// belongs to when it is not the repository the issue is in
+	// (hivecommons/hive#28829): the credential is scoped to FixRepo, on
+	// FixForge, while Repo/Number keep naming the issue itself. Additive and
+	// omitted on every ordinary task.
+	FixRepo  string `json:"fix_repo,omitempty"`
+	FixForge string `json:"fix_forge,omitempty"`
 	// Labels are the assigned issue's labels as of dispatch. The wrong-base
 	// verdict resolver reads them to refuse re-routing a task onto a frozen
 	// release line it is not exempt for (hivecommons/hive#26399); the
@@ -2008,6 +2021,13 @@ type ContributeWSHub struct {
 	fixPushFacts    map[string]fixPushFactsEntry
 	fixPushLevelsMu sync.Mutex
 	fixPushLevels   map[string]fixPushLevelEntry
+	// forkArchived is the archived-fork state — the fork push-target cache,
+	// the release-comment dedup set and its detached-post tracker
+	// (hivecommons/hive#28935, contribute_push_target.go).
+	forkArchived forkArchivedState
+	// forkRepoReaderHook replaces the forge read of a contributor's fork; a
+	// test hook.
+	forkRepoReaderHook forge.RepoReader
 	// fixPushKeys holds the push keys the hub lent to fix-pr tasks, by
 	// task id (hivecommons/hive#25022). An entry lives exactly as long as
 	// its dispatch is in flight; endFixPushKey revokes its keys. It is on
@@ -2092,6 +2112,14 @@ type ContributeWSHub struct {
 	// See contribute_admission_log.go.
 	admissionSkipLogged map[string]string
 	admissionSkipMu     sync.Mutex
+	// fixRepoNoted is the set of item keys a fix-repository withholding note
+	// has been posted for, so the one-shot issue note (contribute_select.go's
+	// fix-repository block, #28829) is delivered once per item rather than on
+	// every selection pass — keyed on the item alone, never on the reason,
+	// which embeds issue-body text (review on hivecommons/hive#28886). Its
+	// own mutex for the same reason as admissionSkipMu.
+	fixRepoNoted   map[string]struct{}
+	fixRepoNotedMu sync.Mutex
 	// taskGen is the monotonically increasing source of assignment GENERATION tokens
 	// (kubestellar/hive#2568, the Gate). nextTaskGen() hands out a fresh value for
 	// every assignment and every release, so a generation is never reused across the
@@ -2288,7 +2316,16 @@ type ContributeWSHub struct {
 	// cleanup, hivecommons/hive#28096) would otherwise race the save's rename
 	// and fail its own cleanup.
 	activitySaves sync.WaitGroup
-	completedMu   sync.Mutex
+	// activitySaveSpawnMu + activitySavesDrained close the window #28096's
+	// Wait could not: a feed entry appended while the read loops unwind AFTER
+	// Close already returned (a relay's "left" row, written by the disconnect
+	// release) used to Add(1) and spawn a save nobody waits for, which raced
+	// the same teardown the Wait exists to protect. Under the spawn mutex an
+	// Add either happens before Close's Wait (so the Wait covers it) or is
+	// refused, and the late entry saves on its caller's goroutine instead.
+	activitySaveSpawnMu  sync.Mutex
+	activitySavesDrained bool
+	completedMu          sync.Mutex
 	// standbyReconcileMu serializes reconcileOpenStandbyOutcomes (#9184): two
 	// reconciles that both snapshot a still-open PR before either appends would
 	// each record its closure, and one closed PR would count twice toward the
@@ -2599,6 +2636,25 @@ var activityPersistenceEnabled = true
 
 var taskLedgerPersistenceEnabled = true
 
+// claimActivitySaveSlot registers one detached activity save with
+// activitySaves and reports whether the caller should run it on a new
+// goroutine. Once Close has drained the saves it reports false, so a feed
+// entry appended after that point (the disconnect release writes a relay's
+// "left" row while the read loops unwind, which can be after Close already
+// waited) saves on the caller's goroutine instead of spawning a save nobody
+// waits for. The mutex makes the Add and the drain flag mutually ordered:
+// every Add either precedes Close's Wait (which then covers it) or is
+// refused. Called with no hub locks held, so it stays a leaf lock.
+func (h *ContributeWSHub) claimActivitySaveSlot() bool {
+	h.activitySaveSpawnMu.Lock()
+	defer h.activitySaveSpawnMu.Unlock()
+	if h.activitySavesDrained {
+		return false
+	}
+	h.activitySaves.Add(1)
+	return true
+}
+
 func (h *ContributeWSHub) loadActivity() {
 	if h != nil && !h.persistActivity {
 		return
@@ -2818,11 +2874,10 @@ func (h *ContributeWSHub) addActivityEntryVerdict(reason, verifiedPR, verdict, f
 		h.activity = h.activity[len(h.activity)-maxActivityEntries:]
 	}
 	h.activityMu.Unlock()
-	if h.asyncActivitySave {
+	if h.asyncActivitySave && h.claimActivitySaveSlot() {
 		// Tracked (activitySaves) so Close can wait the save out before the
 		// hub's data directory goes away; the synchronous leg below needs no
 		// tracking.
-		h.activitySaves.Add(1)
 		go func() {
 			defer h.activitySaves.Done()
 			h.saveActivity()
@@ -2982,18 +3037,25 @@ func (h *ContributeWSHub) verifyReportedPR(assignedRepo, prURL, contributorUsern
 // a same-named GitHub repository must never verify a Forgejo task. A
 // non-GitHub task's PR stays unverified, which withholds the PR-gated
 // rewards, the claim and the PR-issue link (hivecommons/hive#20413).
+//
+// #28829: the PR a fix-repository task opens lives in the repository the
+// fix belongs to, so it is verified against THAT repository (and the fix
+// target's forge), not the issue's — without this every delivered fix-repo
+// PR would fail verification, book a short cooldown and hand the issue to a
+// second worker that repeats the fix (review on hivecommons/hive#28886).
 func (h *ContributeWSHub) verifyReportedPRForTask(task *WSTaskAssign, prURL, contributorUsername string) ghpkg.PRVerification {
 	if task == nil {
 		return ghpkg.PRVerification{Reason: "no task"}
 	}
-	if forge := strings.TrimSpace(task.Forge); forge != "" && forge != config.ForgeGitHub {
+	targetRepo, targetForge := task.taskCredentialTarget()
+	if forge := strings.TrimSpace(targetForge); forge != "" && forge != config.ForgeGitHub {
 		if prURL != "" {
 			h.logger.Info("[contribute-ws] reported PR not verified: task is not on GitHub",
-				"repo", task.Repo, "forge", forge, "pr_url", prURL, "username", contributorUsername)
+				"repo", targetRepo, "forge", forge, "pr_url", prURL, "username", contributorUsername)
 		}
 		return ghpkg.PRVerification{Reason: "task forge " + forge + " has no PR verification; completion is treated as no-PR"}
 	}
-	return h.verifyReportedPRDetail(task.Repo, prURL, contributorUsername)
+	return h.verifyReportedPRDetail(targetRepo, prURL, contributorUsername)
 }
 
 // verifyReportedPRDetail is verifyReportedPR's full result. Callers that need
@@ -6233,6 +6295,18 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 					return
 				}
 				resumeHost, resumeForgeURL = host, forgeURL
+				// #28829: the forge identity the relay engages (host, forge
+				// URL, forge login) describes the repository the resumed
+				// session's credential is scoped to — the fix repository when
+				// the lease carries one, which may live on another instance
+				// than the issue's. resolveTaskFixRepo refuses a fix target on
+				// a different forge than the issue's, so the forge kind the
+				// admission above checked is unchanged.
+				if strings.TrimSpace(lease.fixRepo) != "" {
+					if _, fixHost, fixURL, fixEligible := contributorRepoIdentity(cfg, lease.fixRepo); fixEligible {
+						resumeHost, resumeForgeURL = fixHost, fixURL
+					}
+				}
 				// The admission check may perform network I/O; the original lease
 				// must still exist before its task can be adopted.
 				if h.lookupLease(identity, lease.taskID, lease.repo, lease.number, lease.gen, time.Now()) == nil {
@@ -6242,6 +6316,10 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 					return
 				}
 			}
+			// The forge login is resolved from the credential target
+			// repository (#28829): the fix repository when the lease carries
+			// one, the issue's own otherwise.
+			loginRepo, _ := lease.leaseCredentialTarget()
 			// Adopt the task from the AUTHORITATIVE lease record, not the client
 			// fields: repo/number/tier are the server's, and the task keeps its
 			// ORIGINAL generation so it stays fenced against any older-generation
@@ -6263,16 +6341,22 @@ func (s *wsSession) handleTaskProgress(msg WSMessage) {
 			// "#0"; SourceType is not in the lease and a client-declared value is
 			// not adopted here, exactly as repo and number are not.
 			rebuilt := &WSTaskAssign{
-				TaskID:   lease.taskID,
-				Kind:     msg.Kind,
-				Stage:    lease.stage,
-				Repo:     lease.repo,
-				Forge:    lease.forge,
+				TaskID: lease.taskID,
+				Kind:   msg.Kind,
+				Stage:  lease.stage,
+				Repo:   lease.repo,
+				Forge:  lease.forge,
+				// #28829: a resumed fix-repository task keeps its credential
+				// target, so the refresh cycle re-mints for the repository the
+				// fix belongs to.
+				FixRepo:  lease.fixRepo,
+				FixForge: lease.fixForge,
 				Host:     resumeHost,
 				ForgeURL: resumeForgeURL,
 				// The relay credits a Forgejo PR to the task only when this user
-				// opened it; rebuild it per contributor, as task_assign does.
-				ForgeLogin: forgejoContributorLogin(h, lease.forge, lease.repo, s.contributor.profile.GitHubUsername),
+				// opened it; rebuild it per contributor, as task_assign does —
+				// resolved from the credential target repository (#28829).
+				ForgeLogin: forgejoContributorLogin(h, lease.forge, loginRepo, s.contributor.profile.GitHubUsername),
 				Number:     lease.number,
 				Key:        lease.key,
 				Title:      msg.Title,
@@ -7157,11 +7241,11 @@ func (s *wsSession) handleTaskComplete(msg WSMessage) {
 				}
 				// A verified pull request proves this contributor can push
 				// to their fork of the repository: forget the repository-wide
-				// hold and its count. Per-PR rework holds stay until they lapse.
+				// hold and its count, booked on the push target (taskPushTargetRepo: the fix repository when the task carries one, else the issue's). Per-PR rework holds stay until they lapse.
 				// A no-PR idle announces what its reason did to the push hold above.
 				switch {
 				case verifiedPR != "":
-					h.clearContributorRepoPushHold(contributorFlapIdentity(s.contributor), completedTask.Repo)
+					h.clearContributorRepoPushHold(contributorFlapIdentity(s.contributor), taskPushTargetRepo(completedTask))
 					h.clearContributorCredentialProblem(contributorFlapIdentity(s.contributor))
 				case verdict == completionVerdictIdle:
 					h.announceRepoPushHold(s.contributor, completedTask, verdictReason, pushHold)
@@ -8199,7 +8283,13 @@ func (h *ContributeWSHub) Close() {
 	h.fixPushChecks.Wait()
 	// Same for a detached activity-feed save: it recreates the contributors
 	// directory on its way to the rename, so a caller removing that directory
-	// right after Close must not race it (hivecommons/hive#28096).
+	// right after Close must not race it (hivecommons/hive#28096). The drain
+	// flag is set BEFORE the Wait so a feed entry appended after it cannot
+	// spawn a further unwaited save: the late entry saves on its caller's
+	// goroutine instead (see claimActivitySaveSlot).
+	h.activitySaveSpawnMu.Lock()
+	h.activitySavesDrained = true
+	h.activitySaveSpawnMu.Unlock()
 	h.activitySaves.Wait()
 	h.flushRelayRejected()
 	if h.server != nil {

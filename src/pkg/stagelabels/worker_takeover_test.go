@@ -78,3 +78,30 @@ func TestFixAttemptsCountDroppedRedPushes(t *testing.T) {
 		t.Fatalf("RedDropped = %d after a fixed push was cut, want 0", rec.RedDropped)
 	}
 }
+
+// Red pushes cut from the capped list are left out by a person's decision
+// newer than them, so they cannot lengthen the pauses after it
+// (hivecommons/hive#28361).
+func TestDroppedRedPushesEndAtAPersonsDecision(t *testing.T) {
+	s, t0 := NewStore("", nil), time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	s.Observe("o/r#1", Fixing, "check-failing:unit")
+	at := func(h int) FixAttempt {
+		return FixAttempt{At: t0.Add(time.Duration(h) * time.Minute), EndedAt: t0.Add(time.Duration(h) * time.Minute), By: "sam", Outcome: FixAttemptRed}
+	}
+	s.EditFixAttempts("o/r#1", func(l []FixAttempt) []FixAttempt {
+		for i := range FixAttemptsMax + 5 {
+			l = append(l, at(i))
+		}
+		return l
+	})
+	rec, _ := s.Get("o/r#1")
+	if rec.RedDropped != 5 {
+		t.Fatalf("RedDropped = %d, want 5", rec.RedDropped)
+	}
+	if got := rec.RedDroppedSince(t0); got != 5 {
+		t.Fatalf("RedDroppedSince(the start) = %d, want 5", got)
+	}
+	if got := rec.RedDroppedSince(t0.Add(4*time.Minute + 30*time.Second)); got != 0 {
+		t.Fatalf("RedDroppedSince(a decision after the cut reds) = %d, want 0", got)
+	}
+}

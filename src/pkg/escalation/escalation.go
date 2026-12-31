@@ -170,6 +170,12 @@ type Entry struct {
 	// worked PR never reads as stale.
 	CurRedSHA  string    `json:"cur_red_sha,omitempty"`
 	FirstRedAt time.Time `json:"first_red_at,omitempty"`
+	// CurRedHeadRef is the head branch CurRedSHA sits on, "" when the pass
+	// that observed it red did not know the branch. Kept so a caller that
+	// knows only the PR (the merge watcher's re-engagement hook) can still
+	// refuse a forward-merge sync branch before kicking a fixer at it
+	// (hivecommons/hive#29094).
+	CurRedHeadRef string `json:"cur_red_head_ref,omitempty"`
 	// ReEngagements counts how many fix re-dispatches have been DELIVERED for
 	// the CURRENT red SHA (CurRedSHA) — a kick the owning agent (or the
 	// fallback fixer) actually accepted, not merely an intent to nudge. Reset
@@ -285,6 +291,11 @@ type Observation struct {
 	Repo    string
 	Number  int
 	HeadSHA string
+	// HeadRef is the PR's head branch name, "" when unknown. The
+	// re-engagement paths read it to refuse a forward-merge sync branch
+	// (github.IsForwardMergeHead): its workflow and a maintainer carry it,
+	// not a fixer's checkout-and-push repair (hivecommons/hive#29094).
+	HeadRef string
 	Red     bool // CI status is failure
 	// Pending is set when this pass could NOT conclude CI state for the PR:
 	// checks still running, no check runs yet, or the check-run fetch itself
@@ -880,106 +891,6 @@ func (s *Store) Sweep(obs []Observation, threshold int) map[string]Result {
 	return results
 }
 
-func (s *Store) SweepRuns(obs []RunObservation, timeout time.Duration, severity escalatepkg.Severity) []RunEscalation {
-	if timeout <= 0 {
-		return nil
-	}
-	if !escalatepkg.SeverityAtLeast(severity, escalatepkg.SeverityInfo) {
-		severity = escalatepkg.SeverityDecision
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	now := s.now()
-	seen := make(map[string]bool, len(obs))
-	events := make([]RunEscalation, 0)
-	for _, o := range obs {
-		if strings.TrimSpace(o.Key) == "" {
-			continue
-		}
-		key := runWaitKey(o.Key)
-		seen[key] = true
-		if o.WaitingOn != "human" || o.WaitingSince.IsZero() || now.Sub(o.WaitingSince) < timeout {
-			continue
-		}
-		e := s.entries[key]
-		if e == nil {
-			e = &Entry{Machinery: MachineryVersion}
-			s.entries[key] = e
-		}
-		e.UpdatedAt = now
-		if e.RunWaitEscalatedGen == o.Gen {
-			continue
-		}
-		events = append(events, RunEscalation{
-			Key: o.Key,
-			Gen: o.Gen,
-			Event: escalatepkg.Event{
-				Severity: severity,
-				Title:    fmt.Sprintf("Run checkpoint waiting: %s", o.Key),
-				Body:     runWaitEventBody(o, now),
-				Link:     o.Link,
-			},
-		})
-	}
-	for key, e := range s.entries {
-		if strings.HasPrefix(key, runWaitEntryPrefix) && !seen[key] && now.Sub(e.UpdatedAt) >= PruneAfter {
-			delete(s.entries, key)
-		}
-	}
-	s.saveLocked()
-	return events
-}
-
-func (s *Store) MarkRunWaitEscalated(key string, gen uint64) {
-	if strings.TrimSpace(key) == "" {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	entryKey := runWaitKey(key)
-	e := s.entries[entryKey]
-	if e == nil {
-		e = &Entry{Machinery: MachineryVersion}
-		s.entries[entryKey] = e
-	}
-	e.RunWaitEscalatedGen = gen
-	e.UpdatedAt = s.now()
-	s.saveLocked()
-}
-
-const runWaitEntryPrefix = "run-wait:"
-
-func runWaitKey(key string) string {
-	return runWaitEntryPrefix + key
-}
-
-func runWaitEventBody(o RunObservation, now time.Time) string {
-	parts := []string{
-		fmt.Sprintf("Run: %s", o.Key),
-		fmt.Sprintf("Stage: %s", firstNonEmpty(o.Stage, "unknown")),
-		fmt.Sprintf("Generation: %d", o.Gen),
-		fmt.Sprintf("Waiting since: %s", o.WaitingSince.UTC().Format(time.RFC3339)),
-		fmt.Sprintf("Wait age: %s", now.Sub(o.WaitingSince).Round(time.Second)),
-	}
-	if o.Title != "" && o.Title != o.Key {
-		parts = append(parts, "Title: "+o.Title)
-	}
-	if o.Repo != "" {
-		parts = append(parts, "Repo: "+o.Repo)
-	}
-	return strings.Join(parts, "\n")
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 // recordRedHeadLocked folds one red observation's head into the entry: the
 // distinct-attempt ledger and the zero-API staleness clock.
 //
@@ -1010,6 +921,9 @@ func (s *Store) recordRedHeadLocked(e *Entry, o Observation) {
 		e.ReEngagements = 0
 		e.LastReEngagedAt = time.Time{}
 	}
+	if o.HeadRef != "" {
+		e.CurRedHeadRef = o.HeadRef
+	}
 	if o.CIRunning {
 		return
 	}
@@ -1033,6 +947,7 @@ func (s *Store) unparkLocked(e *Entry) {
 	e.ReEngagements = 0
 	e.LastReEngagedAt = time.Time{}
 	e.CurRedSHA = ""
+	e.CurRedHeadRef = ""
 	e.FirstRedAt = time.Time{}
 	e.AutoUnparked = true
 	clearDiagnosedFix(e)
@@ -1265,6 +1180,7 @@ func (s *Store) ObserveRed(obs []Observation) {
 			// Sweep, not here.)
 			if e := s.entries[key]; e != nil {
 				e.CurRedSHA = ""
+				e.CurRedHeadRef = ""
 				e.FirstRedAt = time.Time{}
 				e.ReEngagements = 0
 				e.LastReEngagedAt = time.Time{}
@@ -1286,6 +1202,9 @@ func (s *Store) ObserveRed(obs []Observation) {
 			e.FirstRedAt = time.Time{}
 			e.ReEngagements = 0
 			e.LastReEngagedAt = time.Time{}
+		}
+		if o.HeadRef != "" {
+			e.CurRedHeadRef = o.HeadRef
 		}
 		// The clock starts when CI SETTLES, not when the first shard reports
 		// a failure: see recordRedHeadLocked (hivecommons/hive#9472).

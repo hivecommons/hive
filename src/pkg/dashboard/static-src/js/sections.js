@@ -16,7 +16,7 @@
       'pr-throughput-section', 'token-panel', 'cost-panel', 'advisory-section', 'knowledge-section', 'inbox-section',
       'calendar-section', 'meetings-section', 'customers-section',
       'contributors-section', 'sessions-section', 'acmm-eval-section', 'debug-section', 'audit-section',
-      'logs-section', 'nous-section', 'faq-section', 'runs-section', 'search-section'
+      'logs-section', 'nous-section', 'faq-section', 'runs-section', 'search-section', 'hive-news-section'
     ]);
     // Level-driven defaults: a section listed here starts collapsed once the
     // hive runs at or above the ACMM level, until the operator picks a state
@@ -173,6 +173,7 @@
       'agents-section': { title: '🎛 Control panel', summary: '0 running / 0 total' },
       'agent-activity-section': { title: '📡 Activity', summary: '0 working / 0 total' },
       'activity-monitor-section': { title: '📍 Hive activity monitor', summary: '0 items', actionIds: ['activity-monitor-settings'], settingsHtml: sectionSettingsGear('Hive activity monitor', 'toggleStageTrackerSettings', 'Configure Hive activity monitor sounds — open buzz, merge zap, your own WAV files, volume', ' aria-haspopup="true" aria-expanded="false" aria-controls="activity-monitor-settings"') + STAGE_TRACKER_HEADER_TOOLS_HTML, countHtml: STAGE_TRACKER_HEADER_COUNT_HTML, badgeHtml: STAGE_TRACKER_HEADER_FLOW_HTML },
+      'hive-news-section': { title: '📰 Hive News', summary: 'daily summary', settingsHtml: sectionSettingsGear('Hive News', 'hiveNewsOpenSettings', 'Hive News settings: on or off, publishing time, hours covered and sections', ' data-ux-tier="beginner" aria-haspopup="dialog"') },
       'faq-section': { title: '❓ FAQ', summary: 'questions' },
     });
     // Section help marks (#10915). Each entry's help sentence is word for word
@@ -215,6 +216,7 @@
       'agents-section': { heading: 'Control panel', help: 'One card per worker with its status and buttons to pause, restart or configure it.' },
       'agent-activity-section': { heading: 'Activity', help: 'One line per worker showing what it is doing now, how long since it last acted, and which issues it has reserved.' },
       'activity-monitor-section': { heading: 'Hive activity monitor', help: 'A progress strip per open issue and pull request showing which step of the pipeline it is on and who must act next.' },
+      'hive-news-section': { heading: 'Hive News', help: 'A daily newspaper about your projects: what was finished, what is being worked on, why it matters, and every past day to read again.' },
       'faq-section': { heading: 'FAQ', help: 'Short answers to the questions people ask once a hive is running, each linking to the guide that explains it fully.' },
       'runs-section': { heading: 'Runs', help: 'Longer pieces of work Hive is carrying out in stages, and which ones are waiting for you.' },
     });

@@ -160,7 +160,6 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.AdoptedBy = rec.AdoptedBy
 			it.AdoptedByState = stageTrackerAdoptedByState(rec)
 			it.SupersededBy = stageTrackerSupersededBy(rec)
-			it.SoakRemainingSeconds = int64(stageTrackerSoakRemaining(rec, now) / time.Second)
 			it.AdmittedBy = rec.Admission(it.Head)
 			if total, unsigned, ok := rec.DCOFor(it.Head); ok {
 				it.DCOTotal, it.DCOUnsigned = total, unsigned
@@ -236,6 +235,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.DeferredModifiers = slices.DeleteFunc(it.DeferredModifiers, notTriage)
 		}
 		stageTrackerApplyMergeTrain(it)
+		stageTrackerApplyRecordedDuplicate(it, rec, hasRec)
 		it.Caption, it.Actor = stageTrackerCaption(stage, it.Reason, it.Author, it.Kind, it.Mirrored, rec, hasRec, it.LinkedPR, it.Head)
 		if hasRec && it.Kind == "pr" && rec.Abandoned() {
 			// The idle clock's flag: same stage, same recorded reason; the
@@ -364,6 +364,10 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		if stage == stagelabels.Fixing && it.Kind == "pr" && stageTrackerBotAuthor(it.Author, it.AuthorKind) {
 			it.Caption, it.Actor = stageTrackerBotFixingCaption(*it), StageActorBot
 		}
+		if c := stageTrackerDuplicateCaption(it); c != "" {
+			// Last, so no push or CI wording hides what the row waits for.
+			it.Caption, it.Actor = c, StageActorHuman
+		}
 		it.History = stageTrackerHistory(rec)
 		// The reason's stall countdown: how many times this head has
 		// re-entered a stage it already visited on the same reason, the
@@ -462,6 +466,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.FiledForHelp = ""
 		}
 		it.Credits = github.ParseCreditMarker(issue.Body)
+		it.bodyDigest = review.PullRequestBodyDigest(issue.Title, issue.Body)
 		it.Pipeline = s.stageTrackerPipelineIssue(issue.Repo, issue.Number, issue.Body)
 		stageTrackerBlockedBy(&it, issue.OpenBlockers())
 		unread := s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.BlockedReasonUnread(issue.Repo, issue.Number, now)
@@ -570,6 +575,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.FromFork, it.MaintainerCanModify = pr.FromFork, pr.MaintainerCanModify
 		it.ReviewConversationBlocker = pr.ReviewConversationBlockReason()
 		it.ciRed = strings.EqualFold(pr.CIStatus, "failure") || len(pr.FailingChecks) > 0
+		it.failingChecks = append([]string(nil), pr.FailingChecks...)
 		it.ciChecking = it.Head != "" && !it.ciRed && strings.EqualFold(pr.CIStatus, "pending") && pr.CIChecksRunning
 		it.ciUnsettled = it.Head != "" && pr.CIChecksRunning
 		it.ciGreen = it.Head != "" && !it.ciRed && !pr.CIChecksRunning && strings.EqualFold(pr.CIStatus, "success")
@@ -597,6 +603,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.ChangesRequestedBy = stageTrackerChangesRequestedBy(pr)
 		it.changesRequestedOnOlderCommit = prChangeRequestOnOlderCommit(pr)
 		if pr.Protection != nil && len(pr.Protection.HumanChangeRequestHeads) != 0 {
+			it.changeRequestCommitKnown = !slices.Contains(pr.Protection.HumanChangeRequestHeads, "")
 			// One current or unknown review still belongs to the author,
 			// even if a different reviewer asked for changes before the push.
 			it.changesRequestedOnOlderCommit = pr.HeadSHA != "" && !slices.ContainsFunc(pr.Protection.HumanChangeRequestHeads, func(head string) bool {
@@ -706,6 +713,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		activityPR.CIActivity = github.HeadCIActivity(activityPR.Repo, pr.HeadSHA, pr.CIActivity)
 		s.stageTrackerRelistStaleCI(activityPR, now)
 		it.CIActivity = stageTrackerCIActivity(activityPR, now)
+		stageTrackerMarkStalledCheck(it.CIActivity, verdict)
 		if it.CIActivity != nil {
 			allowed := s.deps != nil && s.deps.GHClient.HeldRunsAllowed(activityPR.Repo, pr.Number, pr.HeadSHA)
 			it.CIActivity.HeldRuns = stageTrackerHeldRunsOf(activityPR, it.authorTrusted, allowed)
@@ -729,15 +737,19 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			a.Repo = activityPR.Repo
 			currentAggregate = &a
 		}
-		// A person's recorded approval decision on this head answers the
-		// verdict that asked it, so the row must not ask again
-		// (hivecommons/hive#25370). recordedReviewAnswer applies the same
-		// approval-kind, decision-source filter the ownership pass does, so
-		// a changes_requested directive never clears the ask.
+		// A person's recorded approval decision, or the accepted approver's GitHub
+		// Approve (hivecommons/hive#28611), on this head answers the verdict that
+		// asked it (hivecommons/hive#25370). recordedReviewAnswer applies the
+		// ownership pass's approval-kind, decision-source filter.
 		_, it.reviewAnswered = recordedReviewAnswer([]string{activityPR.Repo, repoName}, pr.Number, pr.HeadSHA, currentAggregate)
+		it.reviewAnswered = it.reviewAnswered || stageTrackerApprovalAnswersReview(it, pr, rec, currentAggregate) // #28611
 		it.reviewRefusedChecks, it.personReview, it.reviewByPerson = pr.ReviewBlockingChecks(), stageTrackerPersonReview(pr), !reviewerLane
 		if currentAggregate != nil && currentAggregate.HeadSHA == pr.HeadSHA && currentAggregate.BodyDigest == pr.BodyDigest {
 			it.RequestedChanges = currentAggregate.RequestedChanges
+		}
+		if currentAggregate != nil && review.SameHeadSHA(currentAggregate.HeadSHA, pr.HeadSHA) {
+			headReview := recommendationReviewFacts(*currentAggregate)
+			it.headReview = &headReview
 		}
 		it.ReviewActivity = stageTrackerReviewActivity(activityPR, bundle, currentAggregate, dispatchState, status, now)
 		stageTrackerCountPerspectives(it.ReviewActivity, activityPR, bundle, currentAggregate, dispatchState, stageTrackerRepoQualifier(status), expectedPerspectives)
@@ -879,6 +891,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	s.stageTrackerApplyLiveHolderPresentation(resp.Items, status, now)
 	s.stageTrackerApplyWorkerFindings(resp.Items, now)
 	s.stageTrackerCoverAbandoned(resp.Items, store, now)
+	stageTrackerSettleFixOwed(resp.Items)
 	resp.NeedsHuman, resp.OnHold, resp.WaitingOnPR = stageTrackerHumanCounts(resp.Items)
 	resp.IntegrationQueues = s.stageTrackerNativeQueues(now)
 	resp.IntegrationExecution = s.stageTrackerIntegrationExecution()
@@ -936,6 +949,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerResolveMergeBlockers(resp.Items)
 	s.stageTrackerApplyWork(resp.Items, status, now)
 	s.stageTrackerApplyConsistency(&resp)
+	// After the one rule settled which rows ask: only those carry the
+	// adjudicator's recommendation (hivecommons/hive#28737).
+	s.stageTrackerApplyRecommendations(resp.Items)
 	// On the settled rows: who is drawn in a train follows what each row says.
 	stageTrackerTrainsWithoutAsks(resp.Items, mergeTrainQueueOptionsFrom(cfg, sweep, now), &s.mergeTrains)
 	stageTrackerSettleTrains(resp.MergeTrainModes, resp.BasePreparation, resp.Items, s.trainSharedFilesSource(), qualifyRepo)
@@ -951,6 +967,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	sort.SliceStable(resp.Items, stageTrackerLess(resp.Items))
 	resp.Rows = len(stageTrackerRowIndices(resp.Items))
 	resp.Flow = s.stageTrackerFlow(&resp, status, now)
+	// Last: the adjudicator's lane is the finished board's own list of what
+	// asks a person (your_turn_lane.go).
+	s.observeYourTurn(&resp, now)
 	return resp
 }
 
@@ -1481,6 +1500,24 @@ func (s *Server) encodeStageTracker(status *StatusPayload, now time.Time, ttl ti
 			hashResp.MergeTrainStacks[i].Slots[j].BuiltAt = time.Time{}
 		}
 	}
+	// The merge train's estimate is recomputed from now on every rebuild
+	// (eta_s sums the soaks left and the wait for the next sweep), a
+	// soaking head's head_reason carries the same countdown in words and a
+	// stalled train's stalled_s grows with the clock — zero them in the
+	// hash copy too, or any board carrying a train would still pull the
+	// full payload on every rebuild (hivecommons/hive#28840). The served
+	// body keeps them; HeadState, Position and the roster still move the
+	// ETag when the train really changes. Items and their LinkedPRs are
+	// cloned for the same reason as Slots above: MergeTrain is a pointer
+	// shared with the served rows.
+	hashResp.Items = slices.Clone(resp.Items)
+	for i := range hashResp.Items {
+		hashResp.Items[i].MergeTrain = mergeTrainCopyForHash(resp.Items[i].MergeTrain)
+		hashResp.Items[i].LinkedPRs = slices.Clone(resp.Items[i].LinkedPRs)
+		for j := range hashResp.Items[i].LinkedPRs {
+			hashResp.Items[i].LinkedPRs[j].MergeTrain = mergeTrainCopyForHash(resp.Items[i].LinkedPRs[j].MergeTrain)
+		}
+	}
 	if err := json.NewEncoder(&hashBuf).Encode(hashResp); err != nil {
 		logOverviewEncodeFailure(err)
 		return stageTrackerCache{}, false
@@ -1491,6 +1528,25 @@ func (s *Server) encodeStageTracker(status *StatusPayload, now time.Time, ttl ti
 		return stageTrackerCache{}, false
 	}
 	return stageTrackerCache{body: buf.Bytes(), etag: webstatic.ETagFor(hashBuf.Bytes()), generatedAt: now, items: built}, true
+}
+
+// mergeTrainCopyForHash returns mt with the fields a rebuild recomputes
+// from now zeroed, for the ETag hash only (encodeStageTracker): the
+// estimate (eta_s, eta_at, eta_basis), the head reason's countdown words
+// and a stalled train's stalled_s. The served body keeps every one of
+// them — the SPA counts down from eta_at — so only the hash ignores the
+// copies that move with the clock while nothing happened.
+func mergeTrainCopyForHash(mt *StageTrackerMergeTrain) *StageTrackerMergeTrain {
+	if mt == nil {
+		return nil
+	}
+	cp := *mt
+	cp.EtaS = 0
+	cp.EtaAt = nil
+	cp.EtaBasis = ""
+	cp.HeadReason = ""
+	cp.StalledS = 0
+	return &cp
 }
 
 // invalidateStageTrackerCache marks the memoised payload stale.
@@ -1590,26 +1646,6 @@ func stageTrackerSinceUnblock(it *StageTrackerItem, rec stagelabels.Record, hasR
 	}
 	t := rec.UnblockedAt
 	it.StageSince = &t
-}
-
-// stageTrackerRelistStaleCI asks for one fresh check-run listing of a head
-// whose CI snapshot still claims a check running or queued after
-// dashboard.stage_tracker.ci_activity_stale_m (default 10). The cycle's
-// listing can outlive the checks it describes — the GraphQL batch skips a
-// clean repository, an ETag replays — and nothing else re-reads a head
-// whose PR has not changed; promptargs#467 rendered `CI 2/3 · running` for
-// eight hours after every check had passed (hivecommons/hive#17508). The
-// listing is coalesced and budget-aware; it lands in the webhook CI
-// evidence store for the next build.
-func (s *Server) stageTrackerRelistStaleCI(pr github.PullRequest, now time.Time) bool {
-	if s == nil || s.deps == nil || s.deps.GHClient == nil || pr.HeadSHA == "" {
-		return false
-	}
-	maxAge := s.deps.Config.StageTrackerCIActivityStale()
-	if !github.CIActivityStale(pr.CIActivity, now, maxAge) {
-		return false
-	}
-	return s.deps.GHClient.RequestHeadCIRelist(pr.Repo, pr.Number, pr.HeadSHA, pr.BaseRef, maxAge)
 }
 
 // stageTrackerApplyIssueChurn rewrites an actionable issue row the

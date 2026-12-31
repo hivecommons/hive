@@ -93,7 +93,7 @@ func (c *ciReportingCache) observe(ctx context.Context, client *gh.Client, owner
 	}
 	if len(checks) > ciReportingMaxChecks {
 		return []CIReportingObservation{{State: "unverified", HeadSHA: sha,
-			Detail: "observation-check-capacity", Recovery: "owner-action-required"}}
+			Detail: "observation-check-capacity", Recovery: CIReportingRecoveryOwner}}
 	}
 	sort.Slice(checks, func(i, j int) bool {
 		if checks[i].GetName() != checks[j].GetName() {
@@ -146,7 +146,7 @@ func (c *ciReportingCache) observe(ctx context.Context, client *gh.Client, owner
 			if oldestKey == "" {
 				c.mu.Unlock()
 				return []CIReportingObservation{{State: "unverified", HeadSHA: sha, ObservedAt: now,
-					Detail: "observation-capacity", Recovery: "owner-action-required"}}
+					Detail: "observation-capacity", Recovery: CIReportingRecoveryOwner}}
 			}
 			delete(c.entries, oldestKey)
 		}
@@ -177,7 +177,7 @@ func (c *ciReportingCache) observe(ctx context.Context, client *gh.Client, owner
 		next[signature] = first
 		if seen && now.Sub(first) >= grace {
 			observation.State = "stalled"
-			observation.Recovery = "owner-action-required"
+			observation.Recovery = CIReportingRecoveryOwner
 			observation.Detail = "terminal workflow still reports an unfinished blocking check; inspect the latest attempt before one owner-authorized affected-workflow rerun"
 		} else {
 			observation.State = "propagation-grace"

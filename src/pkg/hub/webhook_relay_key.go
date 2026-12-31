@@ -54,11 +54,27 @@ func webhookRelayKeyFingerprint(key string) string {
 }
 
 // signWebhookRelayHeaders adds the relay timestamp and signature for one
-// target hive's key to an outgoing relay.
-func signWebhookRelayHeaders(h http.Header, key string, now time.Time, delivery string, body []byte) {
+// target hive's key to an outgoing relay. event is the X-GitHub-Event the
+// relay is dispatched under and is bound into the MAC (#29067); pass "" for
+// a non-GitHub relay (hive-mx mail) or a spoke that has not reported
+// webhook_relay_event_bound (relayEventForMAC), which then gets the unbound
+// shape every spoke verifies.
+func signWebhookRelayHeaders(h http.Header, key string, now time.Time, delivery, event string, body []byte) {
 	ts := strconv.FormatInt(now.Unix(), 10)
 	h.Set(github.WebhookRelayTimestampHeader, ts)
-	h.Set(github.WebhookRelaySignatureHeader, github.WebhookRelaySignature(key, ts, delivery, body))
+	h.Set(github.WebhookRelaySignatureHeader, github.WebhookRelaySignature(key, ts, delivery, event, body))
+}
+
+// relayEventForMAC is the event name to bind into a GitHub relay's MAC for a
+// spoke: the event itself once the spoke's heartbeat reports it verifies the
+// event-bound shape, "" for one that predates it (it verifies only the
+// unbound shape, and would reject every bound relay). This is how the fleet
+// crosses (#29067): the accepting side reports, then the hub signs bound.
+func relayEventForMAC(event string, spokeEventBound bool) string {
+	if !spokeEventBound {
+		return ""
+	}
+	return event
 }
 
 // webhookRelayKeyForHive is the relay key on a hive's hub record, or "" for a

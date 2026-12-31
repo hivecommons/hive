@@ -37,7 +37,7 @@ state it fills. One workflow serving several triggers binds to each role its tri
 | Package | Role |
 |---|---|
 | `pkg/workflowmodel` | types, `Validate`, `Hash`, `HiveDefault`, `Bind`, topological `Levels`, `Compile` → `Profile` |
-| `pkg/workflowmodel/hivedefault` | `Generate()` the `hive-default` model from `stagelabels.Table` + `stageengine.DiagramEdges()`; `Profile()` compiled |
+| `pkg/workflowmodel/hivedefault` | `Model()`: the `hive-default` model from its file, `hive-default/1.json`, built into the binary; `Profile()` compiled; `Generate()`: the same model from `stagelabels.Table` + `stageengine.DiagramEdges()`, which a test compares the file with |
 | `pkg/stageengine` (`workflow.go`) | `DeriveFromModel(profile, kind)`: builtin delegation or the rules evaluator; `Options.Workflow` |
 | `pkg/workflowmodel/githubactions` | `.github/workflows/*.y*ml` → pipelines |
 | `pkg/workflowmodel/tekton` | Pipeline / PipelineRun / Task (+ Pipelines-as-Code annotations) → pipelines |
@@ -69,8 +69,9 @@ outside the repository; the results are on #17620.
 ## Lifecycle half and the compiler (RFC phase 1)
 
 The RFC (#17620) asks for one engine that derives under any model. The decision that keeps v5/v6
-byte-identical is that **`hive-default` derivation stays in Go**: `hivedefault.Generate()` builds
-the model from the stage table, the engine's expected edges and the monitor's column anchors, and
+byte-identical is that **`hive-default` derivation stays in Go**: its file
+([#28654](https://github.com/hivecommons/hive/issues/28654)) is what `hivedefault.Generate()` builds
+from the stage table, the engine's expected edges and the monitor's column anchors, and
 declares `derivation: builtin`. `stageengine.DeriveFromModel` then delegates to `IssueDeriver` /
 `PRDeriver` and only checks coverage — a stage the model has no state for abstains with
 `workflow: not covered` instead of writing a label the model does not know. The parity test
@@ -137,7 +138,8 @@ numbered state starts a new built-in stage record.
 
 - **Store** (`pkg/workflowmodel/store`): `<DataDir>/workflows/<name>/<version>.json` plus an
   `index.json` rebuilt on write; names/versions are regex-guarded, writes are atomic.
-  `hive-default` is virtual and read-only. Drafts (models that do not compile) save but
+  `hive-default` ships inside the binary as a file and is read-only; if that file cannot be used,
+  the hive logs it and runs the same model from the generator. Drafts (models that do not compile) save but
   `Profile()` returns `ErrNotCompiled`.
 - **Binding** (`pkg/config/workflow_binding.go`): `project.workflow_bindings: [{repo, name,
   version}]`, mirroring `repo_policies`. `WorkflowBindingFor` is keyed like repo pauses
@@ -169,7 +171,7 @@ numbered state starts a new built-in stage record.
 `ingest.Repository` (phase 0) is unchanged and still produces the process half. `ingest.Lifecycle`
 composes on top of it:
 
-1. Start from `hivedefault.Generate()` — the compiled hive-default lifecycle, `derivation: builtin`.
+1. Start from `hivedefault.Model()` — the compiled hive-default lifecycle, `derivation: builtin`.
 2. Copy the ingested pipelines, sources and coverage; `meta.source` is the system(s) read,
    `meta.provenance` is `ingested-unreviewed`, `meta.version` is `1` (the store assigns later
    versions).
@@ -193,7 +195,13 @@ is what moves provenance to `local`/`curated`.
 branch through `FetchDefaultBranchTree`, `ingest.ReadTree` keeps GitHub Actions workflows, YAML
 under Tekton directories and pipeline-named YAML that looks like Tekton (the survey collector's
 rules), and the checkout is removed. `{files}` accepts pasted definitions. `save: true` stores the
-result at the next integer version under `name` (default: the repository slug).
+result at the next integer version under `name` (default: the repository slug). The model carries
+a `metadata.lineage` block naming the forge and repository read, the commit, every input file and
+the ingest tool ([#28760](https://github.com/hivecommons/hive/issues/28760)); a pasted-files
+ingest records no forge. Binding or importing such a model reports one warning per lineage
+assumption the forge's adapter does not report — warnings, never refusals. hive-default carries a
+block too: made for GitHub, generated from the engine's tables, and what it assumes there
+([#28654](https://github.com/hivecommons/hive/issues/28654)).
 
 `cmd/workflow-survey` now compiles every corpus repository's lifecycle model (`lifecycle.json`
 alongside `model.json`) and reports pass/refusal counts by diagnostic code.
@@ -204,11 +212,15 @@ Settings → **Workflows** is the spoke's home for models (`static-src/js/config
 `css/workflows.css`). It has two sub-views and a detail page, all built from `GET /api/workflows`
 and `GET /api/workflows/{name}/{version}`:
 
-- **Library** — one row per `name@version`: provenance badge (`built-in` for the virtual
-  hive-default and any read-only entry, else `meta.provenance`), compile badge (`compiles`,
+- **Library** — one row per `name@version`: provenance badge (`built-in` for hive-default
+  and any read-only entry, else `meta.provenance`), compile badge (`compiles`,
   `compiles · N warnings`, `does not compile`, with the diagnostics as the tooltip), source,
   states / columns, and the repositories bound to it. Built-in rows sort first. Owners get
-  Duplicate (saves a copy under a new name at version 1, provenance `local`) and Delete; Delete is
+  Duplicate (saves a copy under a new name at version 1, or the next free version when
+  that slot is taken — an existing workflow is never overwritten — provenance `local`, the copy's
+  `metadata.lineage` recording what it was copied from and inheriting the source's forge, inputs
+  and assumptions with `editedSince` false, [#28760](https://github.com/hivecommons/hive/issues/28760))
+  and Delete; Delete is
   withheld while anything is bound (the API returns 409 anyway) and the row says `bound` instead.
   Export shows the model JSON in-app (copy to clipboard) for everyone.
 - **Derivation switch** — the Library header carries an owner-only toggle, *Derive stages from
@@ -1259,7 +1271,9 @@ Routes (`pkg/dashboard/api_workflows_marketplace.go`):
 - `GET /api/workflows/{name}/{version}/bundle` — export a stored model as a bundle (any role).
 - `POST /api/workflows/import` (owner) — body is a bundle; `Verify` → recompile → `store.Save`
   pinned to the bundle's version when free, else the next free version; `201 {entry,
-  verified:true}`; `422` when verification fails. Audit `workflow_import`.
+  verified:true, assumptions[]}` where `assumptions` carries one warning per lineage assumption
+  the hive's forge does not report ([#28760](https://github.com/hivecommons/hive/issues/28760));
+  `422` when verification fails. Audit `workflow_import`.
 - `GET /api/marketplace/workflows` — proxy to the hub with `If-None-Match`; response
   `{index, stale, etag, fetchedAt, error?}`. Hub unreachable → `502` with the cached index
   and `stale:true` so the UI can still render.

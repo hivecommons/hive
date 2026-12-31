@@ -520,12 +520,15 @@ Jobs that hard-coded `runs-on: ubuntu-latest` now read the repository variable
 Empty or unset keeps today's behaviour. A job moves only when the event is a
 same-repo `pull_request` and its switch is listed; forks, pushes, schedules and
 `workflow_dispatch` stay on `ubuntu-latest`. The pool label comes from the
-existing `HIVE_RUNNER_LABELS`.
+existing `HIVE_RUNNER_LABELS`, except for light jobs: those use
+`HIVE_LIGHT_RUNNER_LABELS` and stay on `ubuntu-latest` while it is unset, even
+when their switch is listed ([ci-runner-labels.md](../../docs/ci-runner-labels.md#light-jobs-do-not-wait-behind-heavy-ones)).
 
 | Switch | Workflow (job) |
 |---|---|
 | `native-queue-policy` | Native queue policy |
 | `pr-overlap` | Open PR Overlap |
+| `crux-drift-report` | Crux Drift Report (`report`) |
 | `dashboard-lint` | Dashboard Lint (both jobs) |
 | `fleet-schedule-watch` | Fleet schedule watch (both jobs) |
 | `kustomize-render` | Kustomize Render |

@@ -5,11 +5,21 @@ name: Go file-size ratchet
 # src/.go-file-size-ratchet.txt may shrink but not grow; new files may not
 # exceed 800 lines (#20019).
 #
-# Rollout: warning-only for one release, then enforced. Until then the check
-# step runs with continue-on-error, so a violation shows as an error
-# annotation on the PR diff without failing the job. To enforce, delete the
-# continue-on-error line below.
+# Enforced since #29106, which ended the #20019 warning-only rollout and
+# reset the baseline once at the then-current line counts: a violation fails
+# the job, not just an annotation on the PR diff.
+#
+# It also runs on pushes to v6 so base drift (a PR merged after another one
+# reset the baseline, #29127) shows as a red run on the default branch rather
+# than surfacing only as unrelated failures on every open PR.
 on:
+  push:
+    branches: [v6]
+    paths:
+      - 'src/**/*.go'
+      - 'src/.go-file-size-ratchet.txt'
+      - 'src/scripts/check-go-file-size-ratchet.sh'
+      - '.github/workflows/go-file-size-ratchet.yml'
   pull_request:
     paths:
       - 'src/**/*.go'
@@ -28,7 +38,7 @@ permissions:
 jobs:
   go-file-size-ratchet:
     name: go-file-size-ratchet
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.HIVE_LIGHT_RUNNER_LABELS || '["ubuntu-latest"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,7 +47,5 @@ jobs:
           sparse-checkout: src
 
       - name: Check non-test Go file sizes against the baseline
-        # Warning-only rollout (#20019): remove after one release to enforce.
-        continue-on-error: true
         working-directory: src
         run: bash scripts/check-go-file-size-ratchet.sh .go-file-size-ratchet.txt

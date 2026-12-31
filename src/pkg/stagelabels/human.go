@@ -194,6 +194,20 @@ type Evidence struct {
 	// Summary, and GitHub keeps refusing the merge for it after the
 	// person's step.
 	MergeRefused bool
+	// ApprovalOverOptionalRed is true when the head waits for an owner's
+	// approval of a workflow change (ManualMerge with
+	// ApprovalReleasesFence: the workflow-path fence an approval releases)
+	// and every red check on it is one the base's required set does not
+	// hold — the set was read and none of the red checks is required, so
+	// the required ones are green. The owner asked to approve the head is
+	// the one who can weigh such a red check (it often cannot pass before
+	// the merge), so it stays in Summary for them to see and is never the
+	// author's fixing reason: the 085 ask must not hide behind a repair
+	// stage nobody works (hivecommons/hive#29149). A red check the
+	// required set holds, or a set that could not be read, still sends the
+	// head to its author. The route weighs the flag only under the fence
+	// it names, so a flag without the fence silences nothing.
+	ApprovalOverOptionalRed bool
 	// DecisionQuestion is the maintainer-facing question from the reviewer
 	// verdict/comment, when the swarm explicitly deferred a product call.
 	DecisionQuestion string
@@ -216,8 +230,8 @@ type Evidence struct {
 	SelfAuthored bool
 	AuthorKind   authorkind.Kind
 	// ManualMerge is true when the lane's rule leaves no unattended way to
-	// merge this head (workflow / action files edited, tests removed, a
-	// human-merge path touched): a review approval or `/hive approve` does
+	// merge this head (a fenced file edited, tests removed, a human-merge
+	// path touched): a review approval or `/hive approve` does
 	// not override it, only a person merging does (hivecommons/hive#13087).
 	ManualMerge bool
 	// ApprovalReleasesFence is true when the manual-merge reason is the
@@ -265,7 +279,7 @@ type Evidence struct {
 	HumanChangeRequester string
 	// ManualMergeRule is true when CauseReason names a lane rule no
 	// approval can override — the hive never merges the head unattended
-	// (CI workflow / action edits, removed tests, a human-merge path). With
+	// (a fenced-file edit, removed tests, a human-merge path). With
 	// HumanApprover set and nothing else outstanding the PR is at 090:
 	// the only step left is the merge click, not an open-ended decision.
 	ManualMergeRule bool
@@ -802,11 +816,18 @@ func routeProgress(e Evidence) Route {
 	}
 	// A red check sends the head back to its author, unless the lane has
 	// already merged past it: the merge was refused for a person's step
-	// (MergeRefused), and the route must agree with the lane. A fork guard
+	// (MergeRefused), and the route must agree with the lane. A head the
+	// lane holds for an owner's approval of a workflow change is that
+	// owner's to rule on when only checks the base does not require are red
+	// (ApprovalOverOptionalRed under the fence an approval releases): the
+	// 085 ask below stands, the digest names the red checks for the owner
+	// to weigh, and nobody is told the hive is fixing the pull request
+	// (hivecommons/hive#29149). A fork guard
 	// still gets its own 085 ask below: the maintainer approving the merge
 	// is the person who can run it. A held check (HeldChecks) is skipped the
 	// same way: it is red for the needs-human label, not for the code.
-	if e.Checks.Known && len(e.Checks.Red) > 0 && !e.MergeRefused {
+	approvalOutranksRed := e.ApprovalOverOptionalRed && e.ManualMerge && e.ApprovalReleasesFence
+	if e.Checks.Known && len(e.Checks.Red) > 0 && !e.MergeRefused && !approvalOutranksRed {
 		var red []string
 		for _, name := range e.Checks.Red {
 			if !slices.Contains(e.ForkGuard, name) && !slices.Contains(e.HeldChecks, name) {
@@ -1165,11 +1186,12 @@ func SupersededDecisionComment(next Stage, at time.Time) string {
 // An approved manual-merge route (r.ManualMerge) names the lane rule and
 // the approver instead of a trust cause, and tells the person the one step
 // left — the merge click — since no review or reply can make the hive
-// merge CI workflow edits itself:
+// merge fenced-file edits itself:
 //
 //	Ready for a human merge: verdict requires_human @abc1234, approved by
-//	@octocat, 55/55 checks green, DCO yes. The PR edits CI workflow /
-//	action files, which the lane never merges unattended; @octocat approved
+//	@octocat, 55/55 checks green, DCO yes. The PR edits CI workflow / action
+//	files, the workflow boundary guard's rule files, or pinned workflow
+//	golden files, which the lane never merges unattended; @octocat approved
 //	this head, so the only step left is the merge.
 func ReadyComment(r Route, blockedBy string) string {
 	var b strings.Builder
@@ -1456,55 +1478,14 @@ func AuthorRepliedRoute(head, author, changesBy string) Route {
 	}
 }
 
-// BotAuthorOptionalRedReason is the 085 reason for a bot's PR whose only
-// red checks are not required (LaneReasonBotAuthorOptionalRedPrefix), named
-// by the first of them; "" when checks names none.
-func BotAuthorOptionalRedReason(checks []string) string {
-	for _, c := range checks {
-		if c = strings.TrimSpace(c); c != "" {
-			return LaneReasonBotAuthorOptionalRedPrefix + c
-		}
-	}
-	return ""
-}
-
-// ParseBotAuthorOptionalRed returns the check a
-// LaneReasonBotAuthorOptionalRedPrefix reason names, and whether reason is
-// one.
-func ParseBotAuthorOptionalRed(reason string) (string, bool) {
-	check, ok := strings.CutPrefix(strings.TrimSpace(reason), LaneReasonBotAuthorOptionalRedPrefix)
-	check = strings.TrimSpace(check)
-	return check, ok && check != ""
-}
-
-// BotAuthorOptionalRedRoute is the 085 route for a PR another bot opened
-// that only a person merges, parked with reason (a
-// LaneReasonBotAuthorOptionalRedPrefix reason) because the only red checks
-// on head failed and are ones the base branch does not require. bot is the
-// PR's author login. The merge-request relay refuses a PR with any failed
-// check, the hive does not push to the bot's branch, and nothing the hive
-// does to the branch changes what the check reports about the bump, so the
-// comment hands the PR to a person with the check named, once per head.
-// The route is built from the reason alone, so a pass that keeps the park
-// while the checks re-run writes the same comment and never edits it.
-func BotAuthorOptionalRedRoute(head, bot, reason string) Route {
-	bot = strings.TrimSpace(bot)
-	what := "a check the base branch does not require failed"
-	if check, ok := ParseBotAuthorOptionalRed(reason); ok {
-		what = "the non-required check `" + check + "` failed"
-	}
-	return Route{
-		Stage:          NeedsDecision,
-		Reasons:        []string{what + " on head " + ShortSHA(head) + ", and only checks the base branch does not require are red: this PR needs a person to merge it, the merge-request relay refuses a PR with any failed check, and the hive does not push to a branch that " + bot + " opened and regenerates"},
-		Head:           head,
-		ActionsHeading: "Your options:",
-		Actions: []string{
-			"**Merge it by hand**: when the failure is acceptable for this update, merge the PR yourself.",
-			"**Re-run or fix the check**: re-run it when the failure looks flaky, or fix the cause on the base branch so " + bot + "'s next run brings it in.",
-			"**Close or hold it**: close the PR, or put a hold on it, when this update should not land yet.",
-		},
-	}
-}
+// FencedFileList mirrors prstage.FencedFileList (stagelabels cannot import
+// prstage, which imports this package): the file classes the workflow-path
+// fence holds since hivecommons/hive#28724 — CI definitions, the workflow
+// boundary guard's rule files, and the pinned workflow golden files. A PR
+// held only for a rule file or a golden file must not be told it edits CI
+// workflow files. Exported so the consumer-contract test can pin the two
+// copies equal (they cannot share one constant).
+const FencedFileList = "CI workflow / action files, the workflow boundary guard's rule files, or pinned workflow golden files"
 
 // DecisionActions names what clears an 085 park, per lane
 // (hivecommons/hive#13041, hivecommons/hive#13087). Empty when the route
@@ -1564,7 +1545,7 @@ func DecisionActions(r Route) string {
 		if r.Verdict == VerdictRequiresHuman {
 			settles = " and settles the reviewer's `requires_human` verdict"
 		}
-		steps = append(steps, "a trusted merger approves this head ("+head+") with a GitHub **Approve** review (or a `/hive decision approve` reply, typed here or from the dashboard), which releases the CI workflow-file fence"+settles+", and the hive merges the PR once the other gates clear; approval on an earlier head carries over only the hive's own merge of the base branch (diff unchanged), and a `/hive approve` reply does not release the fence")
+		steps = append(steps, "a trusted merger approves this head ("+head+") with a GitHub **Approve** review (or a `/hive decision approve` reply, typed here or from the dashboard), which releases the workflow-path fence (it holds "+FencedFileList+")"+settles+", and the hive merges the PR once the other gates clear; approval on an earlier head carries over only the hive's own merge of the base branch (diff unchanged), and a `/hive approve` reply does not release the fence")
 	} else if r.Verdict == VerdictRequiresHuman && r.TrustedAuthorMerges {
 		// The trusted-author lane does not hold on the verdict here, so an
 		// approval releases nothing: the answer decides the question, and

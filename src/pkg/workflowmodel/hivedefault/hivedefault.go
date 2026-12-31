@@ -1,10 +1,13 @@
-// Package hivedefault generates the `hive-default` workflow model: Hive's
-// own lifecycle expressed in the workflow-model schema
-// (hivecommons/hive#17620). Nothing here is hand-maintained: states come
-// from stagelabels.Table, transitions from stageengine.DiagramEdges and
-// the columns from the Activity Monitor's layout constants, so the model
-// is the schema's conformance test — if it cannot express Hive's graph,
-// the schema is not done.
+// Package hivedefault holds the `hive-default` workflow model: Hive's own
+// lifecycle expressed in the workflow-model schema (hivecommons/hive#17620).
+// It ships as a file, hive-default/1.json, which Model decodes like any saved
+// workflow (bundled.go, hivecommons/hive#28654).
+//
+// Generate builds the same model from the engine: states from
+// stagelabels.Table, transitions from stageengine.DiagramEdges and the
+// columns from the Activity Monitor's layout constants. A test compares the
+// two, so a new stage in the engine fails until the file has it, and a hive
+// whose file cannot be read runs the generated model.
 //
 // The model declares derivation mode builtin: an item's state is still
 // decided by the Go derivers, and DeriveFromModel only checks that what
@@ -126,7 +129,8 @@ func StateID(s stagelabels.Stage) string {
 	return s.Slug()
 }
 
-// Generate builds the hive-default model from the live stage table.
+// Generate builds the hive-default model from the live stage table. Use Model
+// to read hive-default; this is what the shipped file is checked against.
 func Generate() *workflowmodel.Model {
 	m := workflowmodel.New(Name, workflowmodel.Scope{Forge: "github.com", Repository: "*"})
 	m.Spec.Meta = workflowmodel.Meta{Version: Version, Author: "hivecommons", Description: "Hive's built-in issue and pull-request lifecycle, generated from the stage table", License: "Apache-2.0", Source: workflowmodel.SourceBuiltIn, Provenance: workflowmodel.ProvenanceBuiltIn}
@@ -247,11 +251,11 @@ func label(d stagelabels.Definition) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// Profile generates and compiles the model. It panics on a compile
-// error: the generator and the schema ship together, so a refusal is a
-// programming error, not an operator one.
+// Profile compiles Model. It panics on a compile error: Model returns the
+// shipped file only when it compiles, and the generator and the schema ship
+// together, so a refusal is a programming error, not an operator one.
 func Profile() *workflowmodel.Profile {
-	p, diags, err := workflowmodel.Compile(Generate())
+	p, diags, err := workflowmodel.Compile(Model())
 	if err != nil {
 		panic(fmt.Sprintf("hivedefault: %v (%d diagnostics)", err, len(diags)))
 	}

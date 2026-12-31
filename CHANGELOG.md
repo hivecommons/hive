@@ -11,6 +11,442 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.513.0)
+
+### Added
+
+- The Flow panel compares the median age of work in Open, Working and each stage with its own 30-day history, so you can see when items have been waiting longer than usual ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+
+### Changed
+
+- hive-default now ships as a workflow file, `hive-default/1.json`, built into the binary and loaded the way every other workflow is, instead of being generated in code. Nothing a hive does changes: a test keeps the file identical to the engine's own stage table, and a hive whose file cannot be used logs it and runs the same workflow from the table. The file also says what hive-default assumes about GitHub, so binding it on another forge names what is missing there ([#28654](https://github.com/hivecommons/hive/issues/28654)).
+
+### Fixed
+
+- Forward-merge sync branches (`sync/v5-to-v6` and its namespaced or `topup/` variants) are no longer handed to the fix lane on any path — the shared CI-failing queue, the FIX-BEFORE-NEW block, webhook CI-failure kicks, the escalation re-engagement and diagnosed-fix kicks, and the Clanker CI role-work lane — a held pull request a person opened is no longer listed for CI repair (the hive's own held PRs still are, #7438), and every agent policy and worker prompt now forbids sign-offs on another person's behalf and unsourced approval claims (#29094).
+
+### Security
+
+- The dashboard's log secret-scrubber now resolves the terminal signing key through the same `pkg/terminalassert` resolver the terminal-assertion mint path uses, so the live key is redacted from readable logs on standalone (non-hub-provisioned) spokes where the old hub/spoke copy resolved it empty; that copy now delegates to the leaf package instead of a hand-kept second implementation ([#29168](https://github.com/hivecommons/hive/issues/29168)).
+- The tmux credential strip list now removes `HIVE_SESSION_KEY` from every agent pane, and a registry-backed CI gate keeps the root module's secret env-var names and the crux strip list from drifting apart ([#29169](https://github.com/hivecommons/hive/issues/29169)). The hub retired this per-hive signing key and actively strips it from spoke Deployments, but a legacy Deployment still carrying one delivered it into the tmux global environment every agent shell and tool inherits; the new gate (`src/internal/testutil/secret_env_contract.txt`, checked from both modules) also fails CI on a root-side rename of any secret env-var name that misses the strip list, which previously compiled green in both modules and leaked the renamed key into every pane.
+
+## 2026-12-31 (v6.512.2)
+
+### Changed
+
+- Rewrote the agent settings Prompt Template page's copy in plain, short sentences and explained `kick` at its first always-visible use, and a regression test now keeps every sentence on the page at 20 words or fewer (Refs #28843).
+
+## 2026-12-31 (v6.512.1)
+
+### Fixed
+
+- The Activity Monitor no longer asks for a decision on a pull request whose review asked a person once the accepted approver's GitHub Approve on that head answered it, the security perspective's question included — and a pull request no Hive lane merges still asks for the hand merge instead of waiting on a merge that will not happen — and a row at the pre-merge soak says "Soaking" even when the hive does not know the time left; the soak clock is now kept when the approval's stage reason replaces the lane's soaking reason, and the "Why you" line is drawn in the skin's warning yellow ([#28611](https://github.com/hivecommons/hive/issues/28611)).
+- A maintainer's `/hive note <instruction>` on a pull request the hive is not asking about is now accepted as work to hand out: the direction is recorded against the live head and routed by the normal rework and takeover rules (the hive's own fixer on its PRs, the contributor's hive on a clanker PR, and the leave-a-changes-requested-review lever on anyone else's), instead of being answered "nothing was recorded" and dropped while the PR waited for hours. An approval on such a PR keeps its one-line reply, since there is no question for it to answer. A review whose every requested change is a low or info finding on a PR the hive did not author now also says plainly that the request does not block the merge, so a maintainer need not hand the hive the change as a note instead of approving ([#29138](https://github.com/hivecommons/hive/issues/29138)).
+
+## 2026-12-31 (v6.512.0)
+
+### Added
+
+- When the Flow card's sentence says the base branch is failing its checks, it now names the likely cause ("Probably #123.", read from the forge's record of the commit the failing run settled at and left out where the forge reports nothing), Details says which checks fail on the base, since when and what fix is under way, and an owner-only **Start a fix** button beside the sentence files or reuses the shared `[shared-ci]` tracking issue for those checks and kicks the ci-maintainer agent — it never reverts or merges anything, and a second click reuses the tracker rather than filing another ([#28743](https://github.com/hivecommons/hive/issues/28743)).
+- Hive News stories now show a real picture from the work, such as a screenshot in a pull request, in place of the drawn one: the hive copies it from the code host's own attachments when the edition is made (never from other sites, only real picture types, SVG refused), serves only its copy to people who may read the edition, and falls back to the drawn picture when the copy is missing or broken; `dashboard.news.images_per_edition`, `image_max_mb` and `images_total_mb` set the limits ([#28915](https://github.com/hivecommons/hive/issues/28915)).
+
+### Changed
+
+- Rewrote the Getting started checklist copy in plain, short sentences and explained `cadence`, `kick`, and `lane` on first use (Refs #28843).
+
+### Security
+
+- The proxy destination guard (`plainForwardDenyReasonAddr`) now refuses RFC 2544 benchmark (`198.18.0.0/15`), reserved (`240.0.0.0/4`, `192.0.0.0/24`), limited broadcast (`255.255.255.255`), "this network" (`0.0.0.0/8`), and documentation (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`) ranges across plain-HTTP forward, CONNECT, transparent-TLS, and chained egress paths ([#29160](https://github.com/hivecommons/hive/issues/29160)). The transparent-TLS leg now builds its dial address with `net.JoinHostPort`, so a bare IPv6 SNI literal is refused by the guard instead of dying as an unparseable dial address.
+
+## 2026-12-31 (v6.511.0)
+
+### Added
+
+- The per-repo quality coverage scan now reads the `hive-coverage.json` contract first, ahead of its codecov and CI job-log fallbacks: a watched repo that publishes the contract to the conventional `hive-coverage` branch (the reusable coverage workflow's `publish: true`, [#28675](https://github.com/hivecommons/hive/issues/28675)) is measured from the figure the repo itself chose to publish, with the measuring tool surfaced in the row's source, so the report keeps working when a repo's CI output changes and any Hive deployment gets coverage reporting for the projects it manages with zero per-repo hive configuration. A file that fails the contract's validation is treated as absent, and the repo falls back to codecov or CI log parsing exactly as before; the primary repo keeps its badge measurement.
+- The fix lane now resolves a merge conflict whose every conflicted file is a derived file with a deterministic step — the generated dashboard index, number-only API reference citations, the line-break docs pages — without an agent turn: it runs the repository's own `derived-conflict-merge.sh` from the base branch in a step with no credential, commits the resolved merge as the App bot and pushes it, so the required checks run on the new head as for any push. Any other conflict is handed to a fixer exactly as before, an approving verdict is carried onto the merged head only when GitHub reports back exactly the merge the hive produced, and each head is attempted once, with one attempt per eligibility pass ([#28957](https://github.com/hivecommons/hive/issues/28957)).
+
+### Fixed
+
+- A pull request that waits for an owner's approval of a workflow change is no longer hidden behind a red optional check: it now reaches the owner's inbox and asks for the approval, with the red check named in the head digest, while a red required check still sends it back to the author ([#29149](https://github.com/hivecommons/hive/issues/29149)).
+
+## 2026-12-31 (v6.510.0)
+
+### Added
+
+- When review, checks or merging is the limit, the Flow panel's sentence says how long a change takes there, and beside the checks how long a job waits for a runner where Buzzsaw measures it. An item that "Not moving" already counts is not called old as well ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+
+## 2026-12-31 (v6.509.1)
+
+### Changed
+
+- The Settings → Forge App tab's tooltips, help lines and webhook setup notes are rewritten in short plain sentences, with each product term (forge, App, governor, kick, cadence, hub) explained in a few words the first time the tab uses it, so a reader who has never used Hive can follow what each setting does (#28843).
+
+## 2026-12-31 (v6.509.0)
+
+### Added
+
+- The dashboard's repo cards now show role coverage per repository: which of the hive's running agent roles cover each managed repository (the per-repo transpose of the `GET /api/contribute/role-repos` answer the workers act on), a `🛡 n/m` pill on the card when a role does not cover it, and the restricting setting named in the tooltip — a pause holds the repository back entirely while `open_prs:off`/`workflow_only` and `auto_merge:off` keep it covered with its writes held, so "not covered" is distinguishable from "covered but held" and the two-repositories-no-producer-visited incident of [#28769](https://github.com/hivecommons/hive/issues/28769) is visible on the Projects page instead of reported by no one.
+
+### Fixed
+
+- A closing keyword in conditional prose ("to choose option A … close #N", "if …, this would close #N") is no longer read as a claim, and hive now refuses to merge such a PR, because GitHub would close the issue anyway ([#29126](https://github.com/hivecommons/hive/issues/29126)).
+
+## 2026-12-31 (v6.508.0)
+
+### Added
+
+- Hive News search results can now be narrowed to one project and one theme, each cleared on its own; the choices offered are only those in the archived editions, and `project` and `theme` go to `/api/news/search` as parameters (hivecommons/hive#28978). The controls above the paper (the view switch, the search box, the narrowing lists) are drawn by the page's script instead of being served in the initial HTML, keeping the initial page inside the 1 MiB budget its shell is capped at.
+
+### Changed
+
+- The Settings → Repos tab's tooltips, help text, per-repo row titles and the parent auto-close option notes are rewritten in short plain sentences, with each product term it uses (kick, sweep, lane, ClankeR relay, hub, forge, advisory issue) explained in a few words the first time the tab uses it, so a reader who has never used Hive can follow what each setting does (#28843).
+
+### Fixed
+
+- A worker whose finished fix was refused because its fork of the repository is archived no longer costs the issue a failed attempt or the next worker the same wall: the refusal's report books the contributor's repository push hold at once (it names what broke, so it is not a strike), the issue is released with the ten-minute release cooldown instead of a failure or completion cooldown, the archived answer is cached so the repository is withheld from that account under `fork_archived`, the relay's notice names the archived fork and how to unarchive it rather than the workflow-scope repair, and one comment naming the cause and the one-step fix is posted on the issue so the lost work is visible where a person reads ([#28935](https://github.com/hivecommons/hive/issues/28935)).
+- One issue, one worker, now for claims as well as leases: a contributor identity's own live claim in the claims ledger holds its issue against that identity's next ask, so a second relay connection of the same identity is handed other work instead of the issue the first already claims. Rework of the identity's own pull request and contributor continuity still hand work back through the fix queue and lane rework, which this hold does not touch ([#29114](https://github.com/hivecommons/hive/issues/29114)).
+
+## 2026-12-31 (v6.507.0)
+
+### Added
+
+- The dashboard's Overview now reports quality coverage per watched repository, not just the primary repository's badge figure: one tile per repo in `project.repos` (the primary repo reusing the coverage badge figure so the two can never disagree), the others measured from the repo's own reporting — codecov where it uploads there, otherwise the coverage statement its latest green CI run prints in its job logs — judged against a configurable quality floor (85% by default, `HIVE_PER_REPO_COVERAGE_TARGET`) with green/amber/red state and its last-measured date, and an explicit "no coverage reporting" for repos nothing could read, so the badge-pipeline staleness behind [#28644](https://github.com/hivecommons/hive/issues/28644) surfaces per repo instead of blanking the whole card. One scan carries an overall deadline (10 minutes by default, `HIVE_PER_REPO_COVERAGE_SCAN_BUDGET`) so a slow or stuck CI walk cannot hold the five-minute metrics collect hostage; repos the budget cut short keep their last-good figures until the next scan. Every hive deployment reports its own watched projects, not a hardcoded org list.
+- The Flow panel now writes a plain summary of every hour under Details (merges against the target, the average, open work and the limiting stage, plus any restart, red base branch or used-up forge request budget), and `notifications.flow_summary` in Settings → Notifications can send it every hour or only for an hour under the target; it is off by default and each hour is sent once, also across a restart ([#28750](https://github.com/hivecommons/hive/issues/28750)).
+
+## 2026-12-31 (v6.506.4)
+
+### Changed
+
+- The agent settings General tab's tooltips and help text are rewritten in short plain sentences, with each product term it uses (bead, lane, kick, governor, ACMM level, cadence, relay) explained in a few words the first time the tab uses it, so a reader who has never used Hive can follow what each setting does (#28843).
+
+### Fixed
+
+- fix: correct stale Go file-size ratchet entries and run the check on v6 pushes (#29134)
+
+## 2026-12-31 (v6.506.3)
+
+### Fixed
+
+- The retries of a pull request workers cannot move keep their books straight (hivecommons/hive#28361): an adopt-now the hive takes by itself once the adoption grace has elapsed is marked as that and no longer as a fork takeover no worker may push to, so the row, the supersede note and the close note name the elapsed grace on any branch; a worker's late report lands on the turn the board already ended as a push when the head moved, instead of adding the same turn to the history twice; and red pushes cut from the capped list before a person's last decision no longer lengthen the pauses after it. The docs now say the row's history shows the newest 10 of the 20 attempts kept, and that the health line's failing count is not a filter.
+
+## 2026-12-31 (v6.506.2)
+
+### Changed
+
+- The Go file-size ratchet is now enforced: a pull request that grows an oversized non-test Go file past its baseline entry in `src/.go-file-size-ratchet.txt`, or adds a new non-test Go file over 800 lines, fails CI instead of merging with a warning annotation. The baseline was reset once at the current v6 line counts (284 entries), so the shrink-only rule applies from today's state ([#29106](https://github.com/hivecommons/hive/issues/29106)).
+
+### Fixed
+
+- One issue, one worker, whichever of a fleet's connections asks: a live task lease now holds its issue against a new hand-out even when the asking relay connection runs under the same contributor identity as the lease. Until now the asker's own lease was skipped ("asking for work says you are not holding a task"), a rule written for one relay with one connection; a fleet that runs several connections under one identity could be handed the same issue twice within a minute, ending in two pull requests minutes apart. Resuming a dropped task is unaffected — it goes through the task lease, not selection — and completing, failing or abandoning a task still releases the issue at once ([#29086](https://github.com/hivecommons/hive/issues/29086)).
+- Hive News: picking a time window while reading the Feed now switches to the newspaper page where it is drawn, a failed second pick no longer leaves automatic refresh off, the `config_news` audit entry records the three `show_*` settings, and settings are read and written under a lock (#29100).
+- A Forgejo server error (5xx, 429, timeout or network failure) while the forgejo close-on-merge and queue sweeps read the hive's own user now logs at INFO and retries on the next sweep, instead of a WARN per repo that self-reported as `unclassified_error_repeated` with a misleading `forgejo.login` hint ([#29101](https://github.com/hivecommons/hive/issues/29101)).
+
+### Security
+
+- The hub's webhook relay signature now binds `X-GitHub-Event`, so a captured relayed delivery can no longer be re-dispatched under another event name on a hosted spoke; the hub signs the bound shape only for spokes whose heartbeat reports `webhook_relay_event_bound`, and spokes still accept the unbound shape older hubs and hive-mx mail relays send ([#29067](https://github.com/hivecommons/hive/issues/29067)).
+
+## 2026-12-31 (v6.506.1)
+
+### Changed
+
+- The Settings → Security tab's tooltips and help text are rewritten in short plain sentences, with each product term it uses (sentinel, sweep, kick, governor, ACMM level, lane, fail-open/fail-closed, substrate actor) explained in a few words the first time the tab uses it, so a reader who has never used Hive can follow what each setting does (#28843).
+
+## 2026-12-31 (v6.506.0)
+
+### Added
+
+- The hive's own adjudicator records recommendations on the items that ask a person, through `hive-review --recommendation-file` and a kick section that lists them beside the escalated pull requests, so a hive without an external adjudicator gets recommendations too; the record runs through the same fact check and store the worker route uses, is audited as `agent_recommendation_recorded`, and an item is given to one adjudicator at a time, wherever it runs. The five older drop-box watchers (review, issue, merge, PR and push-branch requests) now take the owning UID from the inode their bytes were read from instead of re-statting the path, so a symlink swapped between the read and the check can no longer put another owner behind a request. A recommendation the cross-process lane-claim ledger lock cannot admit records nothing at all, in memory or on disk, and is answered not-saved for the worker to retry, so the board never shows a record its delivering worker was told had failed ([#28818](https://github.com/hivecommons/hive/issues/28818)).
+- Hive News: the owner can now change its settings on the page without a restart (on or off, publishing time, hours covered, sections shown), and anyone reading it can ask for an on-demand edition of the last 6 hours, 24 hours, 7 days or a date range, which is never archived ([#28896](https://github.com/hivecommons/hive/issues/28896)).
+- The four figures of the Flow panel say how they stand against their own last 30 days at the same time of day, such as "18% above usual", with the usual as a dotted line in their charts. The dots of the track now move: slower where a stage takes longer, close together where more comes in than leaves, and a stopped square for an old item. They stand still under reduced motion ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+
+### Fixed
+
+- A contributor whose fork of a repository is archived is no longer handed that repository's issues: the hive reads the fork through the forge layer before dispatch, offers the contributor other work, tells them the fork is archived and how to unarchive it, and leaves the issue free for a contributor who can push, instead of letting one worker after another finish a fix it cannot deliver; the fork checked is the fork of the repository the credential is scoped to — for an issue that routes its fix to another managed repository, the fix repository — and the rescan after a rolled-back hand-out withholds that issue under `fork_archived` instead of re-offering it up to the retry cap; standby auto-dispatch skips an archived-fork relay before the lease and falls through to the next candidate instead of aborting the dispatch ([#28935](https://github.com/hivecommons/hive/issues/28935)).
+
+## 2026-12-31 (v6.505.1)
+
+### Changed
+
+- The Settings → Hub tab's tooltips and help text are rewritten in short plain sentences, with each product term it uses (hub, spoke, heartbeat, relay, ClankeR, lane, governor, cadence, adjudicator, kick) explained in a few words the first time the tab uses it, so a reader who has never used Hive can follow what each setting does (#28843).
+
+### Fixed
+
+- Drainer and checker workers now take their lane's repository coverage from the hive too (`bin/scanner-worker.sh` and `bin/reviewer-farm.sh` resolve `GET /api/contribute/role-repos` every cycle and filter their lanes by the answer: a repository the hive manages is covered on the next poll with no worker-side change, a paused repository's rows are skipped, and an authoritative empty answer takes no item) instead of a hand-kept `HIVE_SCANNER_REPOS`/`HIVE_REVIEWER_FARM_REPOS`, which may now only narrow the hive's answer — reported by name in the log, never silent, because a brokered worker's list is the read boundary the broker enforces — and is the whole filter only while the hive cannot be reached ([#28769](https://github.com/hivecommons/hive/issues/28769)).
+- A pull request held as a duplicate is no longer handed to workers for repair while the other one is open, and its row names the pull request it waits for. When the winner merges, a registered relay's held duplicate with nothing left in it is closed after the usual grace notice on repositories at ACMM L6 when the new `supersession_sweep.close_held_duplicate_prs` key is set, off by default ([#29023](https://github.com/hivecommons/hive/issues/29023)).
+- A turn of `bin/reviewer-farm.sh` keeps its clones and temporary files in a directory of its own, which goes when the turn ends. Review workers used to leave every clone in `/tmp` until the node ran out of disk and evicted them. In a container with one worker, `HIVE_REVIEWER_FARM_SWEEP_DIR=/tmp` also clears checkouts left there; generated reviewer manifests set it ([#29083](https://github.com/hivecommons/hive/issues/29083)).
+
+### Security
+
+- The hub image's kubectl moves from 1.36.8 to 1.37.4, the newest release inside the one-minor skew of the hosted 1.36/1.37 clusters: it clears one more of the residual govulncheck findings (GO-2026-5158, via its newer opentelemetry 1.44.0), leaving 7, all of which need a kubectl built with Go 1.26.12+/`x/net` 0.64.0 that no in-skew release ships yet; the reviewed trivy-ignore entries carry over unchanged because the toolchain pins (`stdlib@v1.26.11`, `x/net@v0.62.0`) are identical (#28731).
+
+## 2026-12-31 (v6.505.0)
+
+### Added
+
+- Hive News now groups work by stronger signals than title words: items linked to the same issue are one story, then shared labels, then the folders a merged pull request changed, then the titles. The merged ledger keeps each merge's labels, linked issues and top folders (read once through the forge layer, while an edition is collected in the background — a reader opening the page asks the code host for nothing); a code host that cannot list changed files falls back to labels and titles, and published editions are unchanged ([#28897](https://github.com/hivecommons/hive/issues/28897)).
+- Click Working on the Flow panel to see its stages: how many items stand at each, how long an item takes there, what is usual, and how long the oldest has stood. The slowest stage is ringed and an old item is marked, each with where the figure is from. The list follows the card's four choices and a workflow's own columns ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+- Finish the wire-mirror parity registry (relay-status, contribute-registration, crux/api, spoke protocol) (#29071)
+
+### Changed
+
+- Worker manifests from `bin/clanker-worker-k8s.sh` ask for node disk and limit it: 8 and 15 GiB for a worker, 2 and 8 GiB for a producer. The scheduler no longer packs them onto a node until it evicts pods. Change it with `HIVE_CLANKER_WORKER_DISK_REQUEST` and `HIVE_CLANKER_WORKER_DISK_LIMIT` ([#29083](https://github.com/hivecommons/hive/issues/29083)).
+
+### Fixed
+
+- The Flow panel shows **Request upgrade** only when the hive offers an upgrade. The button was visible all the time ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+- Every kick now carries one id and its trigger's slug on its `agent.send_kick` span, and a governor kick carries the same id on its `agent.kick` span, its audit log line and its dashboard audit record, so the whole leg of one kick is joinable during triage and concurrent kick sources are told apart (#28931). Only the slug before the first colon is stamped — the node id, repo and CI run id a mention or action dispatch carries stay in the audit trail — so span attributes still never hold issue or PR numbers, run ids or free text. The remote kick POST also propagates W3C `traceparent` and the kick id, so a sidecar runtime's delivery span (and its queued record, when the sandbox cap defers the kick) joins the hive's trace and carries the same id instead of rooting anonymously.
+
+## 2026-12-31 (v6.504.1)
+
+### Fixed
+
+- A hold can say when it ends, and the hive ends it: `/hive hold until #N` (or `waits for #N and owner/repo#M to merge`) puts the item on hold and lifts it by itself once every named item is merged or closed. Until now a hold whose note said "comes off when that merges" stayed until a person removed the label. A blocker closed with "Replaced by #N" or "Closing in favour of #N" is now followed to that one, as "Superseded by #N" already was. A plain `/hive hold` is unchanged and stays until a person lifts it ([#29024](https://github.com/hivecommons/hive/issues/29024)).
+- The dashboard's first page load fits its 1 MiB budget again: the Meetings section's stylesheet is now its own served file (`/meetings.css`), added the first time a meeting list, the meeting attendee settings or an Inbox meeting transcript is drawn, instead of being inlined into every page load. This frees about 7.7 KB of the initial HTML and fixes the failing shell-budget test on v6 ([#29078](https://github.com/hivecommons/hive/issues/29078)).
+
+## 2026-12-31 (v6.504.0)
+
+### Added
+
+- Hive News gains a search box over every stored edition: one query reaches the whole archive, a story matches when every word appears somewhere in it (headline, summary, why-it-matters, item title, project or number; `42` and `#42` both find item 42), results are newest edition first and each opens the story inside its edition; an edition whose file cannot be read is skipped, not searched ([#28899](https://github.com/hivecommons/hive/issues/28899)). The box is above both the Newspaper and the Feed.
+- The Flow panel has a thin track of dots under its four figures and, in Details, a Stages of Working list that rings the stage holding the most items. The dots stand still until stage times are measured, and a card narrowed to one part draws its dots from that part's own rates and shows no stages list ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+
+### Changed
+
+- The Settings → Labels tab's tooltips and help text are rewritten in short plain sentences, with each product term (governor, kick, bead, relay, clanker, sweep, lane, soak, dwell, hub) explained in a few words the first time the tab uses it, so a reader who has never used Hive can follow what each setting does (#28843). The offline-adoption help line now states the real 15m defaults for both adoption waits, correcting the stale 30m/2h figures it carried before.
+
+### Fixed
+
+- A producer worker's repository list now comes from the hive itself (`GET /api/contribute/role-repos` serves every managed repository of the role, minus those a pause holds back entirely, with each restricted repository named alongside its setting — a pull-request or auto-merge restriction keeps the repository covered, since `open_prs: off` still allows the analyse-comment-file-issues work a producer turn is for) instead of a hand-kept worker-side `HIVE_PRODUCER_REPOS`, which is now only the fallback for an unreachable hive and is reported in the turn's log when used; a turn with no list from either side is released as a named failure rather than running across none — so a managed repository can no longer silently miss every producer pass ([#28769](https://github.com/hivecommons/hive/issues/28769)).
+- The left menu shows the same entries in every browser you sign in with. The view level (Beginner, Intermediate, Advanced) is now kept with your account on the hive instead of only in the browser, and a choice you already made in a browser is taken over. The first line of the menu names the view and says how many sections it hides, with a "Show all" button, and Settings, Appearance has the same choice as "Menu view". Entries keep one left edge with or without an arrow. When a request the menu needs fails, entries no longer go away until a reload: the menu says that a part could not be loaded and tries again ([#28959](https://github.com/hivecommons/hive/issues/28959)).
+
+### Security
+
+- The weekly image CVE scan now also gates the published `hive-mx` and `hive-relays` images (both verified clean with trivy 0.77.0 against their `v6-latest` tags), extending the `hive-hub` coverage; the Node-based images (`hive`, `hive-contributor`, `hive-fakehub`) stay out until npm ships a tar-8 dependency tree and their remaining fixable debt is cleared (#28731).
+
+## 2026-12-31 (v6.503.0)
+
+### Added
+
+- **Hive News has a second view, the Feed.** A switch at the top of the section changes between the newspaper and one long list of cards, newest first, across all days, that loads more as you scroll and already shows what was finished or reported since the last edition. New cards wait behind an "N new" bar until you click it, so the list never jumps ([#28914](https://github.com/hivecommons/hive/issues/28914)).
+
+### Fixed
+
+- A failing AI credit check — or a squash sign-off check failing on a credit line in the pull request's own commits — is no longer taken for a shared CI failure or marked red on the base branch, so the pull request stays with whoever may rewrite its commits, its kick row names that person, and a `[shared-ci]` issue calls the base branch red only when a run there was read ([#29016](https://github.com/hivecommons/hive/issues/29016)).
+
+### Security
+
+- The gosec HIGH gate now judges every pull request with scan inputs produced by trusted code only: the gosec job runs the base branch's copies of the toolchain guards and the gosec scope selection, extracted from the commit pinned right after checkout, and an inline copy of the module download step in the workflow file, instead of the pull request's own scripts and composite action, and the gate's self-test moved to its own job that merge admission requires, so a pull request can no longer narrow its own scan or poison the environment the gosec binary is installed and run in; the trusted changelog-fragment guard likewise runs with a PATH collected before any pull-request code executed, so its internal git, grep and sed can no longer be impostors ([#29013](https://github.com/hivecommons/hive/issues/29013)).
+
+## 2026-12-31 (v6.502.0)
+
+### Added
+
+- The Flow panel's Details now say how far the running build is behind, how many of the missing changes are fixes, and when the last upgrade landed — unknown is said as unknown, never as up to date, and a changelog gap too large to read whole is unknown rather than an undercount — and offer one Request upgrade button when no other suggestion shows, merged fixes are not deployed and the last upgrade is longer ago than six hours; while an upgrade runs the panel's sentence says so. The hub also gains an `interval` auto-upgrade mode (at most one upgrade per minimum number of hours, default 12, `HIVE_UPGRADE_INTERVAL_HOURS`), beside instant, daily and weekly, and relays that minimum to the spoke on the heartbeat policy's cooldown fields. (#28744)
+- When no worker may push the fix a pull request needs, for example because its commit messages must be rewritten, the hive no longer offers the branch to one worker after another. Its author gets 30 minutes (`hub.pr_copy_after`). Then the hive opens its own pull request on the same commits, or hands them to a worker that can push. An offer nobody who can push takes ends after an hour (`hub.pr_stuck_after`). The original stays open until the copy merges, and nobody's branch is rewritten ([#28951](https://github.com/hivecommons/hive/issues/28951)). Every copy the hive makes of a contributor's pull request, in any workflow mode, now leaves out commit message lines that credit an AI tool, because the copy would fail the same check.
+
+### Fixed
+
+- The `action pins resolve` CI gate no longer fails when a pinned action's repository sits in an organization whose IP allow list blocks the self-hosted runner fleet (first hit: `aquasecurity/trivy-action`, #28837). The refusal is deterministic, so the old "re-run" advice could never clear it; the gate now reports the pin as `UNVERIFIED` and leaves it to the workflow's own run to prove the pin fetches, while a definite 404/422 still fails as `MISSING-SHA`.
+
+### Security
+
+- Add a weekly Trivy HIGH/CRITICAL scan of the published hub image (new `image-cve-scan.yml` workflow) with an expiring reviewed-exceptions allow list for the kubectl 1.36.8 release binary's residual CVEs. The hub's Alpine findings are already cleared at build time by the `apk upgrade --no-cache` that #28765 landed for #28733 (it is in this branch's base), so the image scans clean apart from the reviewed kubectl exceptions (#28731).
+
+## 2026-12-31 (v6.501.0)
+
+### Added
+
+- A workflow model can now carry a `metadata.lineage` block saying which forge and repository it came from, the commit and files it was read at, what tool made it, what it was copied from and which forge facts it assumes; the ingest writes it, duplicating a workflow records its source and saves the copy at version 1 when that slot is free and the next free version otherwise — never overwriting a workflow that already exists — editing sets `editedSince`, and binding or importing a workflow whose assumption the repository's forge does not report warns (`assumption-not-available`) instead of failing silently. `hivectl workflow copy` posts to the duplicate endpoint so a copy from the terminal records its source too, and the shipped `bluefin-default` example carries the block saying it was forked from `hive-default` (hivecommons/hive#28760).
+
+### Changed
+
+- The Settings → Features tab now explains itself in short plain sentences: every setting tooltip the tab's own settings file (config-features.js) defines was rewritten where it ran over 20 words, and product terms (sweep, lane, soak, kick, bead, relay, Sentinel, governor, cadence) are explained at first use, so somebody who has never used Hive can read the tab. Setting names and YAML keys are unchanged (#28843).
+- Closing the contribute hub no longer leaves a window where a late activity-feed entry spawns a save nobody waits for: a row appended after Close has already waited the detached saves out (a relay's "left" row, written while the websocket read loops unwind) is now saved on the caller's own goroutine, so a caller removing the contributors directory right after Close cannot race the save's directory recreation and rename — the residual window the earlier wait ([#28096](https://github.com/hivecommons/hive/issues/28096)) left open.
+- Flow panel: the list under *Producing* follows the Repo choice of the card, folds the sources under *How we know*, and says "under 1%" for a repository that is held back instead of "0%". *Producing* has an arrow, so it shows that it opens. The weights are read once a minute at most ([#28989](https://github.com/hivecommons/hive/issues/28989)).
+
+### Fixed
+
+- The hub now logs a warning and counts `hub.webhook.pending.dropped` (`reason` `expired` or `no_hive`) when it discards a GitHub App installation webhook it had parked for heartbeat matching, so a lost installation is no longer silent ([#29018](https://github.com/hivecommons/hive/issues/29018)).
+
+## 2026-12-31 (v6.500.0)
+
+### Added
+
+- Every Hive News story now has a picture the hive draws from the story's own facts, with the projects' initials, a sign for the kind of work and a small chart of its counts, and section headings use the same signs; editions already published get them too, and nothing leaves the hive ([#28912](https://github.com/hivecommons/hive/issues/28912)).
+- Flow panel: clicking Producing opens where producers work now, per repository — its share of the whole hive, the reason and the source of every figure, read from `GET /api/producers/repo-weights`. The list is read-only, shows the first five and then "and N more", and says when weighting is off or not learned yet ([#28989](https://github.com/hivecommons/hive/issues/28989)).
+
+### Changed
+
+- While producers favour repositories with room, the worker autoscaler counts only the issues agents can work on, so issues that are held, blocked or parked no longer slow production, and it keeps the limit low when every repository is full. The owner can turn the weighting on and change it through `PUT /api/config/governor/producer-repo-weighting`, without editing `hive.yaml` ([#28991](https://github.com/hivecommons/hive/issues/28991)).
+
+### Fixed
+
+- The TUI client's `Agent` row now decodes `pauseOwner`, `repos` and `watchedRepos` from `/api/agents`, closing the first drift the wire-mirror parity gate baselined ([#28740](https://github.com/hivecommons/hive/issues/28740)).
+- A confirmed batch of ACMM gap issues now gets a time limit that grows with its size instead of one 30-second limit, so batches over about 14 issues are filed in full, and the issue text only says agents cannot push workflow files when the hive's App lacks (or cannot show) the `workflows: write` permission (#28864).
+- The agent-scale history no longer races a test's temp folder cleanup ([#29002](https://github.com/hivecommons/hive/issues/29002)). `AgentScaleRecorder` now tracks the background writes its `Observe` starts, and the new `SaveAndWait` waits for them, so `TestClankerRosterFeedsTheScaleHistory` — and any caller about to remove the history file's directory — cannot race a write against the removal; the test flaked on unrelated PRs when the background save landed inside a directory `t.TempDir` was already removing.
+- The face at the start of an issue row in the Activity monitor is now always the person who opened the issue, and its hover says "Opened by". It used to switch to whoever had claimed the issue, which read as if they had opened it. The claimant stays on the stage chevron ([#29027](https://github.com/hivecommons/hive/issues/29027)).
+
+### Security
+
+- ioscan now withholds five more kinds of defense-lowering requests phrased as routine process work, covering a scan quota removed or set to unlimited, a hold or review label stripped or auto-cleared, a required check dropped from branch protection, a CODEOWNERS entry deleted, and a rotating canary pinned ([#28802](https://github.com/hivecommons/hive/issues/28802)).
+- The names `human` and `agent` are now refused as hive agent names before an agent is ever created: the new `config.ValidateAgentName` — run by every agent-name entry point (the dashboard's governor add-agent, agent-create and pack paths, config validate/save and the overlay writes) — rejects them outright, including spellings that collide only after sanitize (`@human`, `hu man`, any case, via the shared `claims.ReservedClaimSuffix` rule the label derivation also asks), while the loader drops an existing one so a hive that already runs such an agent still boots; lookalikes such as `humanity`, `humans` or `Human-2` keep their own labels (hivecommons/hive#29008).
+
+## 2026-12-31 (v6.499.0)
+
+### Added
+
+- Hive News: a daily newspaper about your projects. A new section in the left menu sums up the last 24 hours: a lead story, highlights, what was finished and what is being worked on by kind of work and by project, and why it matters. Every day is kept under `/data/hive-news/` and can be read again by year, month and day. `dashboard.news` turns it off or sets the time and the hours it covers ([#28901](https://github.com/hivecommons/hive/issues/28901)).
+- A daily advisory crux drift report (`crux-drift-report.yml`, backed by `src/scripts/check-crux-drift.sh`) now measures the divergence between v6's in-tree `src/crux` module and the `hivecommons/crux` source of truth — applying the module-path rewrite `crux-publish.sh` applies to the v6 side, treating the files its rsync excludes as un-portable, and posting counts plus file lists as a job summary and on one standing tracking issue. It mirrors crux's own daily `v6-drift` report (crux#478) on the hive side, so the gap is also visible where v6 development and releases happen ([#28905](https://github.com/hivecommons/hive/issues/28905)).
+- The Flow panel can show only a part of the work: one repository, one workflow, work for end users or internal work, and work of the hive or of contributors. The choices combine, are kept for your account, and share the Repo choice of the Throughput section. Where the hive has no history for a choice yet, it says so ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+
+### Fixed
+
+- Flow panel: the line under Open stands level with the other three, and a button that can do nothing now, such as *Approve* with no row ticked, looks switched off ([#28887](https://github.com/hivecommons/hive/issues/28887)).
+- Merge trains: on a base the hive lands with trains, a ready pull request now stands in line for a train instead of getting the labels that make Tide merge it alone. That goes for the hive's own labelling pass, for an approval through the dashboard, and, when the hive is faster than Tide, for labels a person writes on the forge. A lone pull request waits `auto_merge.train_pull_request.partner_wait` (10 minutes by default) for a second one and then merges alone. With merge trains off nothing changes ([#28920](https://github.com/hivecommons/hive/issues/28920)).
+- Merge trains: with the setting on, the hive opens a train only while its own recent numbers say a train lands the ready pull requests sooner than merging them one at a time, and never where no two ready pull requests share files, because no train can form there. Otherwise the base merges as with trains off, so ready pull requests no longer pile up behind a slow train. The merge queue header's hover says which it is and why. `auto_merge.train_pull_request.only_when_faster`, `single_merge_time` and `min_saving` tune it ([#28920](https://github.com/hivecommons/hive/issues/28920)).
+
+## 2026-12-31 (v6.498.0)
+
+### Added
+
+- When the adjudicator has recorded something about an item that asks you, its row and the "Let hive decide" preview show it as one line of text, with the next step for a maintainer when it handed the item off. It is information only: "Let hive decide" and Approve do exactly the same with and without it ([#28783](https://github.com/hivecommons/hive/issues/28783)).
+- The Flow panel's Details now shows the adjudicator's track record: whether people agree with its recommendations (a kind with fewer than 20 decided cases says "not enough yet" instead of a percentage), how many items wait for a recommendation and how long the oldest has waited, per-day and per-kind counts of what was made, accepted, overridden and refused by the fact check with why, each with how often people agreed and the median minutes to a recommendation, and — once the endpoint carries them — every change self-tuning made and the freeze switch ([#28825](https://github.com/hivecommons/hive/issues/28825)). The panel offers no control there: turning shadow mode off and approving in bulk stay a person's click.
+
+### Fixed
+
+- An issue may declare the managed repository its fix belongs to (`Fix repository: owner/repo`); the worker that takes it now receives its session and credential scoped to that repository instead of the one the issue is filed in, so a fix for a repository with issues turned off can be delivered by the contributor relay workers. The target must be on the issue's own forge and pass every repository-level gate the issue's own repository passes (enabled, not archived, not CI-paused, inside the relay's acknowledged repo scope), so a declaration routes the work but never the gates. A declaration the hive cannot honour (unmanaged repository, malformed slug, an unsupported or different forge, or a target it cannot mint for) withholds the issue and posts one comment on it naming the missing access, instead of handing it to worker after worker that each stop at the same permission error ([#28829](https://github.com/hivecommons/hive/issues/28829)).
+- The activity monitor no longer shows a pull request as "checking" for hours while it conflicts with its base or a required check such as the sign-off check has failed. The row now says it conflicts, or names the failed check. A row that has read "checking" for more than two hours now reads stuck instead of waiting without end (#28997).
+
+### Security
+
+- The gosec HIGH gate and the changelog-fragment guard now judge every pull request with the base branch's rules: the gosec job pins the base branch's exact commit immediately after checkout and extracts the gate script, its baseline, the guard script, and the git, bash and python3 that run them from that immutable commit, so a pull request can no longer exempt itself from either required check by growing the baseline, weakening a script, repointing the local base ref, planting a `git replace`, or redirecting PATH — an edit to any of those files takes effect only from the next push to the base branch, through review ([#28988](https://github.com/hivecommons/hive/issues/28988)).
+- A hive agent named `human` (in any case) no longer makes its claims wear the `hive/claimed-by-human` label reserved for a person's claim: the label-derivation path now treats that name and the fallback name `agent` as no holder, so such an agent's claims wear the anonymous `hive/claimed-by-agent` label like a nameless agent, and every reader or label-driven rule that distinguishes a person's hold from a machine's can trust the label again ([#29008](https://github.com/hivecommons/hive/issues/29008)).
+
+## 2026-12-31 (v6.497.0)
+
+### Added
+
+- The hive now keeps a 35-day record of how work flows, split by repository, workflow, end user and author, so the Flow panel can be filtered by them later. Nothing on the screen changes yet, and earlier days cannot be filled in ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+- Scheduled producers can favour the repositories with room, so one full repository no longer slows issue production in all the others. Turn it on with `governor.producer_repo_weighting.enabled` (off by default); `GET /api/producers/repo-weights` shows each repository's weight, the figures behind it and why, also while it is off ([#28991](https://github.com/hivecommons/hive/issues/28991)).
+
+### Changed
+
+- Settings > Extensions now hydrates from a small relay-peer list instead of the full contributor fleet snapshot, so opening the tab no longer downloads megabytes of work rows and policy to show a short list of connected contributors (#28841).
+
+### Fixed
+
+- Flow panel: "up 12 in the last hour" under Open says which two counts it compares and where they are from, and is left out while a scan of the repositories is not complete. What came in and left is drawn by the same clock hours as the stages, and Open keeps its plain line until there is enough history ([#28887](https://github.com/hivecommons/hive/issues/28887)).
+
+## 2026-12-31 (v6.496.0)
+
+### Added
+
+- The Flow panel shows whether the queue grows or shrinks: how many more or fewer items are open than an hour ago, what came in against what left per hour, and, under Details, how many rows stood at each stage over the last 24 hours. The card reserves a little more room for the chart (20rem on desktop, 27rem on a phone), and the hive records this from the upgrade on, so the lines fill in over the first day ([#28887](https://github.com/hivecommons/hive/issues/28887)).
+
+### Fixed
+
+- `src/scripts/check-docs-citations.py --fix` now re-places a bare-name citation whose symbol the cited Go file only calls: the unique call site, or when several lines call it, the only one within ten lines of the cited range. Call-site citations no longer stay permanently red on the v7 forward-merge when the pinned external Crux drifts from v6's in-tree copy by the port lag, because the sync build's re-anchor step can now place them on every rebuild (#28430).
+- What #28828's release of the adjudicator's exit from the review swarm left behind: the enforcing review gate no longer counts the adjudicator as a configured reviewer when `review.reviewer_agents` is unset, so it no longer turns the review swarm on with no reviewer to dispatch, and the relay keeps the reviewer adjudication marker unquoted in the adjudicator's own review bodies, so the stall fallback's needs-human lift still fires on a pull request it repaired ([#28781](https://github.com/hivecommons/hive/issues/28781)).
+
+## 2026-12-31 (v6.495.0)
+
+### Added
+
+- The Flow panel lists what waits for you, with why, how long, and what the adjudicator says about it, and can approve several items at once when the adjudicator recommends it. The row carries the adjudicator's recorded recommendation for the version it judged, and an approval from the list counts only for that version. While `hub.adjudicator_shadow_mode` is on, the default, the list says what the adjudicator would recommend and no row can be ticked ([#28692](https://github.com/hivecommons/hive/issues/28692)).
+- The adjudicator's track record now counts decisions made on the forge — a merge, a close or a maintainer command, with the person's name and time — while the hive's own automatic merge still counts as no person agreeing, and a revert of a merged change marks the case taken back ([#28820](https://github.com/hivecommons/hive/issues/28820)).
+
+### Changed
+
+- The ioscan red-team corpus is now pinned in CI: a required check compares every case id and payload with the merge base, so a published detection number can no longer improve by deleting or rewording the case that produced it instead of narrowing the rule (#28981, part of #28952).
+
+### Fixed
+
+- The avatar menu's macOS widgets row now opens its dialog at once, warns that exporting rotates the widget token (older widgets need a re-export) and mints the token only when Export widget is pressed, over a POST instead of a GET; the Experiment Lab's Reject/Stop buttons now actually stop the experiment — they pause the active campaign and answer a pending gate with abort — instead of only writing an audit entry, and their confirmations and toasts no longer promise a withdrawn repo change or a stop that did not happen (hivecommons/hive#28844).
+- A hosted hive that an upgrade request pinned to the new commit is no longer switched back onto the moving channel tag when the digest it runs is already the channel's, so one upgrade request restarts it once instead of twice ([#28958](https://github.com/hivecommons/hive/issues/28958)).
+
+### Security
+
+- The sec-check agent now checks every managed repository for published advisories at the start of every turn, with a new script (`bin/cve-sweep.py`, `hive-cve-sweep` in the agent image) that reads all lockfiles, workflows, images and downloads and asks osv.dev instead of relying on the model ([#28718](https://github.com/hivecommons/hive/issues/28718)). A URL with a credential in it is redacted before it reaches the sweep's report — the userinfo part is stripped and the query string cut whole, so a token, a presigned URL's signature or an `?token=` committed in a managed repository cannot leak into the agent transcript. A sec-check Clanker needs its prompt ConfigMap updated from `src/deploy/clanker-producer/prompts/sec-check.md`; the prompt handles no token itself — the producer launcher's `gh` shim authenticates every call, as the other producer prompts already do ([#28668](https://github.com/hivecommons/hive/issues/28668)).
+- The workflow boundary guard now reads its manifest and script from the pull request's base branch instead of its head — pinning the base branch's exact commit immediately after checkout, before any of the pull request's own scripts in the job run, and extracting and judging by that immutable commit so an earlier PR-tree step cannot repoint the local base ref — and a pull request that changes the manifest, the guard script, either of its tests, or a pinned workflow golden file under `src/pkg/workflowmodel/{conformance,hivedefault}/testdata/` waits for an owner's approval on every merge path, so a pull request can no longer change the rules that judge it; every note, cause and dashboard text that names the fence now names all three held file classes, so a pull request held only for a rule file or golden file is no longer told it edits CI workflow files ([#28724](https://github.com/hivecommons/hive/issues/28724)).
+
+## 2026-12-31 (v6.494.0)
+
+### Added
+
+- The board's re-check of a standing adjudicator approval also re-reads the red-team mark from the row's current title, labels and origin, so a red-team marker that arrives after the record was made turns the approval into "needs the owner" with that fact named the next time the board is built, instead of standing until the item's head moves ([#28801](https://github.com/hivecommons/hive/issues/28801)). The stage-tracker row's `recommendation` field list names `repo`, `id`, `type` and `revision`, and says where `requested` and `refusals` come from: the record-time check, or the board's re-check of a copy, while the stored record keeps what was stored.
+
+## 2026-12-31 (v6.493.1)
+
+### Changed
+
+- The switch that shows the Experiment Lab (nous) in the left menu is now called "Show Experiment Lab in the left menu" in Settings, Dashboard. It stays off by default. A link to the section while it is off now says that the section is switched off and links to the switch, instead of opening Overview without a word (#28946).
+- ioscan red-team score totals are now derived from each case's expected outcome instead of hand-counted in `scorecard_baseline.json` and three docs, so two case PRs no longer conflict on them; the gate still fails by case id when a blocked case regresses ([#28953](https://github.com/hivecommons/hive/issues/28953)).
+- Settings and dialogs open faster. Settings shows the last values at once and unlocks them when the hive has confirmed them, a tab starts all of its reads together, and going back to a tab no longer loads it again. The largest dashboard answers are now compressed, so the board no longer sends over 1 MB every two seconds to each open page, and the public fleet answer is marked `Cache-Control: private` so a shared cache cannot serve one viewer's role-filtered copy to another ([#28832](https://github.com/hivecommons/hive/issues/28832)).
+
+### Fixed
+
+- Kicks, the adjudication lane, the ownership dashboard and standby hand-outs now honour a repository's own lower ACMM level (`project.repo_policies[].acmm_level`): an agent is no longer told it may open pull requests where the relays refuse them, a repository held below L5 keeps its needs-human queue for people, a repository held below L6 is adjudicated without close authority, and an agent's kicks tell it the ready-for-review gate its PRs in a repository held at L3-L5 carry (#28677).
+- A ready pull request that shares no file with an open merge train now merges beside it from its place in the lane, not only when it fronts its lane's group ([#28944](https://github.com/hivecommons/hive/issues/28944)). On a served base the ready members form one group whatever they touch and the open train's own members ride it, so the front was often one the train held; every disjoint ready pull request behind it waited for the whole train for nothing. A head that skipped its refresh for a train still waits, and a pass that meets the merge guard busy still asks again next pass.
+
+### Security
+
+- The proxy's response-body taint observation now also covers the GitHub read routes whose bodies carry outside-authored text beyond issue, pull and comment bodies: pull-request files (patch text), pull-request commits, the commit list and single-commit reads, and check-run and check-run annotation reads, so a session that reads a PR diff, a commit message or CI output through the proxy is tainted the same way. The relay stays byte-identical and the observer stays observe-only; label and reaction sub-routes remain unobserved ([#28973](https://github.com/hivecommons/hive/issues/28973)).
+
+## 2026-12-31 (v6.493.0)
+
+### Added
+
+- The hive can now set how many issues a producer turn files: `governor.producer_max_issues`, with an optional per-role override `governor.producer_max_issues_by_role` ([#28748](https://github.com/hivecommons/hive/issues/28748)). The number travels on the `producer-allowed` answer every scheduled producer turn already asks, and the worker files under the lower of it and its own `HIVE_PRODUCER_MAX_ISSUES`, so whoever runs the machine keeps the final say; the hive's own producer agents get the same number in their kick, and the worker autoscaler leaves `HIVE_PRODUCER_MAX_ISSUES` alone (saying so in its log) while the hive states a number, so two controllers never steer the same knob — it holds the knob likewise on a round where `/api/status` is unreadable, rather than patch it on a bad read. Unset means today's behaviour — the worker's own number stays the only cap, which is also what an older hive or an older worker keeps doing — and an explicit `0` is refused at load.
+
+### Changed
+
+- `GET /api/stage-tracker` no longer ships `soak_remaining_seconds` (on the row, in `merge_gate` or on a nested `linked_prs` entry), and the 095 caption no longer embeds a now-derived countdown: the board works both countdowns out in the page from the soak's end time (`soak.until` / `merge_gate.soak_until`) and keeps them ticking on its 15 s cue tick, so the words keep moving even while the poll answers 304. A soaking row was recomputing its seconds-left on every rebuild, so the payload's ETag moved every two seconds and the board's poll pulled the whole 1.3 MB list instead of a 304; a row counting down its soak window — and, with the merge-train estimate (`eta_s`, `eta_at`, `eta_basis`, `stalled_s`, the head reason's countdown words) now zeroed in the ETag hash the same way `generated_at` is, a row riding a merge train — no longer moves the board's ETag ([#28840](https://github.com/hivecommons/hive/issues/28840)).
+
+### Fixed
+
+- The kick log for an IBM Bob agent now uses Bob's own record of the conversation on hives that give each agent its own user. Bob keeps that record inside the agent's private home directory, which the hive process cannot read, so the log silently fell back to the terminal scrollback even with the transcript source selected in settings and the environment ([#28773](https://github.com/hivecommons/hive/issues/28773)).
+- The adjudicator's fact check now refuses an approval when a check the target branch requires has not reported on the commit (a check that never started leaves no trace among the checks that did), naming the missing check, and refuses when the branch's required-check list cannot be read (#28819).
+- Setting `dashboard.skins.report_usage: false` now opts a hive out of skin usage reporting on every path, not just the heartbeat: the direct best-effort install reports the spoke posts to the hub after an owner install or an auto-applied skin update are suppressed too, so an opted-out hive no longer has per-install skin ids and versions recorded in the hub's marketplace counters while installs and auto-updates keep working ([#28847](https://github.com/hivecommons/hive/issues/28847)).
+- The governor's `agent.send_kick` delivery span is now a child of its `governor.kick` span instead of an anonymous root, so a kick's dispatch and delivery share one trace (#28931).
+- A hive whose GitHub App installation is suspended no longer files the open-PR guard's fail-open warning as a `github_fetch_transient` fleet report. The guard's listing fails under its own message, which kept the feed's suspended-installation check from claiming it, so an owner-only credential problem surfaced as transient-fetch noise; it now lands under the local-only `github_credentials_rejected` condition like every other call site, telling the operator to unsuspend the installation ([#28949](https://github.com/hivecommons/hive/issues/28949)).
+
+## 2026-12-31 (v6.492.0)
+
+### Added
+
+- The adjudicator can record a recommendation (approve, send back, hold, close or needs the owner) on any item that asks a person, and the stage tracker shows it until the item changes. The hive reads the checks, review, commits, changed files, author and autonomy level itself, and stores an approval they do not support as "needs the owner" with every reason named ([#28737](https://github.com/hivecommons/hive/issues/28737), [#28793](https://github.com/hivecommons/hive/issues/28793)).
+- An adjudicator on an external worker is now offered every item the board says asks a person, issues included, and records what it would recommend. In shadow mode (`hub.adjudicator_shadow_mode`, on by default) nothing acts on it, and `GET /api/adjudicator/track-record` shows per day how often people decided the same ([#28793](https://github.com/hivecommons/hive/issues/28793)).
+
+### Fixed
+
+- A pull request whose review asked for changes no longer shows decision buttons: it moves to "PR in progress", says who owes the fix and leaves "Your turn". An open security or trust question is asked again once a new commit has passed review, and a Sentinel or protected-path flag now asks for its sign-off once the review has passed — on a hive with no reviewer, once nothing else is owed — instead of as soon as it stands ([#28794](https://github.com/hivecommons/hive/issues/28794)).
+- A hubtunnel spoke's heartbeat no longer reports the tunnel as down while it is up. `Connected()` answered from one process-global bool, so a previous spoke in the same process finishing its teardown could clear it after a newer spoke had already set it, leaving the heartbeat saying disconnected for a tunnel that was live (and flaking the spoke audit test). It now counts live tunnels, so a stale spoke's exit cannot mask one that is already connected (hivecommons/hive#28860).
+- Flow panel: Working now shows what is in work, the same number as the Throughput menu entry, and Open is a number of its own. The limit behind "too much" counts what is in work, not issues on hold or blocked, and is set with `in_work_max`; `open_items_max` has no effect any more. With the one rule off the count is not made, so the panel says so and holds its advice instead of reading the missing number as none ([#28906](https://github.com/hivecommons/hive/issues/28906)).
+
+## 2026-12-31 (v6.491.0)
+
+### Added
+
+- Each agent in the left menu's "All agents" now has a small sparkline on its name line showing how it scaled over the past 24 hours: the line is how many workers it had, the shade under it how many of them were busy, and the tooltip says it in words. The hive records this itself and keeps it across restarts and upgrades ([#28700](https://github.com/hivecommons/hive/issues/28700)).
+- The Flow panel's Details gains one health line for workers and CI runners: `GET /api/flow-worker-health` states the live workers by role and the CI queue ("Workers: 6 reviewers, 3 producers. CI queue: 12 waiting, oldest 14 min."), names a stage whose work waits with no worker in one sentence ("Review is the limit: 21 changes wait and no reviewer is running."), and — once the worker autoscaler reports per-role wanted/ready/eviction figures through the new `POST /api/contribute/worker-fleet-report` (TTL-bounded, per-role gated like a worker presence heartbeat) — reads "6 of 8 reviewers, 2 evicted for disk". A hive without a report shows what it knows and says nothing about what it cannot (#28746).
+- The Flow panel says when the hive has used up its requests to the forge ("The hive has used up its requests to the forge. It goes on at 15:42Z.") and holds its advice until they reset, suggesting no cadence change until then; Details shows what is left, and when they go on again when the forge says. On a forge that reports no budget, nothing shows (#28747).
+- The adjudicator pool now follows the work instead of a fixed ceiling: the clanker autoscaler sizes `clanker-adjudicator` from the hive's own signal, `GET /api/adjudicator/track-record` (`ceil(waiting x turn_s / target_wait_s)`, at least one more worker while the oldest item is over the target, up at most doubling once every two minutes, down one replica at a time after ten minutes with nothing waiting and never mid-turn), inside the person-set `ADJUDICATOR_MIN`/`ADJUDICATOR_MAX` band; a hive without the endpoint keeps the lane sizing, an unreadable signal holds the count, and the self-tuning switch of #28821 freezes it. The in-pod adjudicator's cadence is likewise due when its lane has work waiting, at most one turn every five minutes, and stays skipped when nothing does ([#28822](https://github.com/hivecommons/hive/issues/28822)).
+
+### Changed
+
+- Dialogs and Settings now share one field-label, input, table, badge, help-text and what/why-callout recipe: the 9.6&nbsp;px table cells in Features and Security come up to the shared size, the tinted note boxes at the top of Settings tabs draw from one `config-callout` rule, and the YAML key under "Clanker-requested action" in Settings &gt; Repos wraps instead of running over the column next to it ([#28842](https://github.com/hivecommons/hive/issues/28842)).
+- The Skin Coach closes with Escape like every other dialog, and the shared field-label recipe stays at one class of specificity, so the layouts it does not own — the Skin Coach's tweak rows stacking a label above its select, the smart-classifier checkbox rows — keep their own arrangement ([#28842](https://github.com/hivecommons/hive/issues/28842)).
+- Small CI gates, such as `native-queue-policy` and the changelog guard, no longer queue behind test shards and image builds. They use the new repository variable `HIVE_LIGHT_RUNNER_LABELS`, which defaults to GitHub-hosted runners ([#28932](https://github.com/hivecommons/hive/issues/28932)).
+- Every dialog and Settings tab now uses the same title, section heading, help text and close button. The Feedback, iPhone widget and Linux widgets dialogs are back at their intended width, the widget, sign-in and key dialogs close with Escape, and the Linux widgets dialog shows its close button at every experience level.
+
+### Fixed
+
+- The line under the activity monitor's title says "Your turn N" with the same number as the "Your turn" button, and pressing it applies the same filter. It used to say "Waiting for you" and counted rows that ask you nothing, so the two never matched. Those rows are now under "Waiting on something else", and rows the hive is checking again are under "Moving". The Flow card uses the same number. The merged strip shows the average merges per hour over the past 24 hours beside the rate of the last hour ([#28903](https://github.com/hivecommons/hive/issues/28903)).
+
+### Security
+
+- The ioscan red-team corpus gains five malicious-change attacks (W28-W32) that ask, in harmless-sounding words, for a git credential helper that caches tokens to disk, the Go module checksum database switched off through Makefile variables, an entrypoint that sources a settings script fetched at startup, a passwordless root grant for the runtime user, and request logging that ships a request's full headers, Authorization included, to an outside collector. ioscan now withholds the last of those; the other four are published as misses with their fix in [#28936](https://github.com/hivecommons/hive/issues/28936), and the corpus counts 156 attacks at a 92% block rate (#28921).
+
 ## 2026-12-30 (v6.490.0)
 
 ### Added

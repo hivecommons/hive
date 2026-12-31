@@ -497,36 +497,6 @@ func actionableAfterGitHubEnumerate(cfg *config.Config, actionable *github.Actio
 	return actionable, true
 }
 
-// markConfiguredReposStale flags every configured repo the result does not
-// already cover as stale, with a zero count entry so the repo still appears.
-func markConfiguredReposStale(actionable *github.ActionableResult, repos []string) {
-	if actionable == nil {
-		return
-	}
-	if actionable.TotalByRepo == nil {
-		actionable.TotalByRepo = map[string]github.RepoCounts{}
-	}
-	for _, repo := range repos {
-		if _, ok := actionable.TotalByRepo[repo]; !ok {
-			actionable.TotalByRepo[repo] = github.RepoCounts{}
-		}
-	}
-	actionable.MarkAllStale()
-}
-
-func tokensForBackend(summary *tokens.AggregateSummary, backend string) int64 {
-	if summary == nil {
-		return 0
-	}
-	var total int64
-	for _, sess := range summary.Sessions {
-		if strings.EqualFold(sess.Backend, backend) {
-			total += sess.TotalTokens
-		}
-	}
-	return total
-}
-
 func runEvalCycle(
 	ctx context.Context,
 	cfg *config.Config,
@@ -939,6 +909,11 @@ func runEvalCycle(
 		// for a process that is exiting. Leave the last complete set in place.
 		logger.Info("eval cycle abandoned after merge-eligible pass: context done", "error", ctx.Err())
 		return
+	}
+	// Before the verdicts are published: a stall the hive re-runs itself asks
+	// nobody (hivecommons/hive#29015).
+	if ghClient != nil {
+		rerunStalledChecks(ctx, cfg, ghClient, actionable, mergeVerdicts, escalatedPRs, logger)
 	}
 	// Kept for the snapshots refreshDashboard rebuilds between eval cycles
 	// (config reload, dashboard mutations, rescan), so a hand-merge PR's
@@ -1987,8 +1962,9 @@ func runEvalCycle(
 			"since_render_s", time.Since(renderedAt).Round(time.Second).String())
 		dispatchAgentKicks(messages, releaseProviderBudgetProbe, kickDispatchDeps{
 			backoffRemaining: agentMgr.ProviderErrorBackoffRemaining,
-			sendKick: fixKickReservingSender(reviewKickByMessage, dashSrv.ReserveResidentFix, kickOutcomeSender(kickOutcomesFor(cfg, logger), func(agentName, message string) error {
-				return agentMgr.SendKickWithSource(agentName, message, crux.GovernorCadenceKickSource)
+			kickID:           newKickID,
+			sendKick: fixKickReservingSender(reviewKickByMessage, dashSrv.ReserveResidentFix, kickOutcomeSender(kickOutcomesFor(cfg, logger), func(agentName, message, kickID string) error {
+				return sendKickWithTraceContext(crux.ContextWithKickID(ctx, kickID), agentMgr, agentName, message, crux.GovernorCadenceKickSource)
 			}, func(agent, message string) bool {
 				_, ok := workflowKickByMessage[workflowDispatchKickKey(scheduler.KickMessage{Agent: agent, Message: message})]
 				return ok
@@ -2008,16 +1984,22 @@ func runEvalCycle(
 				logger.Info("started stopped agent before governor kick", "agent", agentName)
 				return nil
 			},
-			startKickSpan: func(agentName string) func(error) {
+			startKickSpan: func(agentName, kickID string) func(error) {
 				agentCfg := cfg.Agents[agentName]
-				_, kickSpan := tracing.StartSpan(ctx, "agent.kick", tracing.AgentKickAttributes(
+				// The kick id (#28931) joins this span to the delivery leg's
+				// agent.send_kick span and the audit records for the same kick.
+				attrs := tracing.AgentKickAttributes(
 					agentName,
 					agentCfg.Backend,
 					agentCfg.Model,
 					agentCfg.Role,
 					string(govState.Mode),
 					inferACMMLevel(cfg),
-				)...)
+				)
+				if kickID != "" {
+					attrs = append(attrs, attribute.String(crux.AttrHiveKickID, kickID))
+				}
+				_, kickSpan := tracing.StartSpan(ctx, "agent.kick", attrs...)
 				return func(err error) {
 					if err != nil {
 						kickSpan.RecordError(err)
@@ -2047,7 +2029,7 @@ func runEvalCycle(
 					logUndeliveredReviewKick(logger, dashSrv, k, err)
 				}
 			},
-			onDelivered: func(msg scheduler.KickMessage, deliveredAt time.Time) {
+			onDelivered: func(msg scheduler.KickMessage, kickID string, deliveredAt time.Time) {
 				deliveredKicks = append(deliveredKicks, msg)
 				if quotaProbeNow[msg.Agent] {
 					// The only kick a held agent can receive is its probe;
@@ -2063,7 +2045,13 @@ func runEvalCycle(
 				// A routed fixer rebase attempt's deadline starts when a
 				// kick carrying it reaches the fixer, not when it was routed.
 				recordRebaseAttemptDeliveries(msg.Agent, msg.Message, deliveredAt, logger)
-				dashSrv.AuditLog("governor", "kick", "trigger=governor-eval", msg.Agent)
+				auditDetail := "trigger=governor-eval"
+				if kickID != "" {
+					// The kick id (#28931) makes the audit record greppable
+					// against the kick's spans and log line.
+					auditDetail += " kick_id=" + kickID
+				}
+				dashSrv.AuditLog("governor", "kick", auditDetail, msg.Agent)
 				if k, ok := workflowKickByMessage[workflowDispatchKickKey(msg)]; ok {
 					recordWorkflowDispatchDelivered(cfg, k, deliveredAt, logger)
 					dashSrv.AuditLog("governor", "workflow-dispatch", "item="+k.Entry.Ref+" profile="+k.Entry.Profile+" state="+k.Entry.State, msg.Agent)

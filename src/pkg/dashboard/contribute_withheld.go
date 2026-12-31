@@ -262,7 +262,11 @@ var withheldReasonLabels = withLaneReasons(map[string]string{
 	withheldReasonAuthorDirection:               "The author's recorded direction waits for the author's own relay or worker, so it is not offered to anyone else's",
 	withheldReasonMergeTrainWaits:               "Waiting member of a merge train; rebased when it reaches the front",
 	withheldReasonAdjudicated:                   "An adjudicator already ruled on this head, so no other adjudicator is offered it until the head changes or the hive escalates it afresh",
-	withheldReasonInPodAdjudicator:              "The hive's own adjudicator was handed this pull request on its last kick; it is offered to a farm adjudicator if it is not ruled on within the hold window",
+	withheldReasonInPodAdjudicator:              "The hive's own adjudicator was handed this item on its last kick; it is offered to a farm adjudicator if it is not ruled on within the hold window",
+	withheldReasonRecommended:                   "The adjudicator already recorded its recommendation for this revision, so the item is not offered again until it changes",
+	withheldReasonChecksRunning:                 "Checks are still running on this version; the item is offered once they finish",
+	withheldReasonReviewRunning:                 "The review of this version is still running; the item is offered once it settles",
+	withheldReasonNoAnswer:                      "Two turns on this version ended without a recommendation; the item is offered again when it changes or after a few hours",
 }, func(r laneWithheldReason) string { return r.label })
 
 // withheldReasonLabel returns the operator-facing prose for a reason code,
@@ -343,6 +347,10 @@ var withheldReasonTags = withLaneReasons(map[string]string{
 	withheldReasonMergeTrainWaits:               "Merge train, not the front",
 	withheldReasonAdjudicated:                   "Already adjudicated",
 	withheldReasonInPodAdjudicator:              "In-pod adjudicator has it",
+	withheldReasonRecommended:                   "Already recommended",
+	withheldReasonChecksRunning:                 "Checks running",
+	withheldReasonReviewRunning:                 "Review running",
+	withheldReasonNoAnswer:                      "Turns spent",
 	// A dependency refusal's row carries the convergence Decision's own reason
 	// (withheldItemFromDecision), not dependency_blocked / dependency_unknown.
 	convergence.ReasonWaitingForDependency: "Waiting on another issue",

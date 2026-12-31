@@ -72,14 +72,11 @@ func mergeTrainHeadState(head *StageTrackerItem, now time.Time) (state, reason s
 	case stagelabels.MergeQueue.Number():
 		return mergeTrainHeadMerging, "merging now", 0, true
 	case trackerNumberPreMergeSoak:
-		left := time.Duration(0)
-		if mg != nil && mg.SoakRemainingSeconds > 0 {
-			left = time.Duration(mg.SoakRemainingSeconds) * time.Second
-		}
-		if left <= 0 && head.Soak != nil && head.Soak.Until.After(now) {
-			left = head.Soak.Until.Sub(now)
-		}
-		if left > 0 {
+		// The same soak-left derivation as every other reader
+		// (stageTrackerSoakLeftOf): hand-synced copies of it are exactly
+		// the drift risk the countdown removal closed
+		// (hivecommons/hive#28840).
+		if left := stageTrackerSoakLeftOf(head, now); left > 0 {
 			return mergeTrainHeadSoaking, "soaking, " + mergeTrainShortDuration(left) + " left", left, true
 		}
 		return mergeTrainHeadSoaking, "soaked; hive merges it on its next pass", 0, true

@@ -14,6 +14,7 @@ import (
 	"github.com/hivecommons/hive/pkg/config"
 	ghpkg "github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
+	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // CI Clanker lane tests (clankerLaneCIQueue). Each test drives the real
@@ -450,21 +451,26 @@ func TestCIQueueFixerQueueStatusCarried(t *testing.T) {
 	}
 }
 
-// TestCIQueueHeldPRsOffered pins that a red PR on the snapshot's held list is
-// on the lane and marked held: the hold removed it from Items before CI was
-// enriched, but Held keeps the full PR so its red can still be repaired
-// (hivecommons/hive#7438).
+// TestCIQueueHeldPRsOffered pins that the HIVE'S OWN red PR on the snapshot's
+// held list is on the lane and marked held: the hold removed it from Items
+// before CI was enriched, but Held keeps the full PR so its red can still be
+// repaired (hivecommons/hive#7438). A held PR a person opened is the person's
+// and stays off the lane (hivecommons/hive#29094), so the offered held PR here
+// is App-authored.
 func TestCIQueueHeldPRsOffered(t *testing.T) {
 	now := time.Now()
+	heldHive := ciQueueRedPR(2, now.Add(-time.Hour))
+	heldHive.AppAuthored = true
+	heldPerson := ciQueueRedPR(4, now.Add(-30*time.Minute))
 	s := ciQueueTestServer(t, ciQueueRedPR(1, now.Add(-2*time.Hour)))
 	s.deps.Scheduler = metricsSchedulerStub{actionable: &ghpkg.ActionableResult{PRs: ghpkg.PRResult{
 		Items: []ghpkg.PullRequest{ciQueueRedPR(1, now.Add(-2*time.Hour))},
-		Held:  []ghpkg.PullRequest{ciQueueRedPR(2, now.Add(-time.Hour)), ciQueueGreenPR(3, now)},
+		Held:  []ghpkg.PullRequest{heldHive, ciQueueGreenPR(3, now), heldPerson},
 	}}}
 
 	resp := ciQueueList(t, s, "alice")
 	if resp.Total != 2 || len(resp.Items) != 2 {
-		t.Fatalf("items = %+v, want the red item and the red held PR", resp.Items)
+		t.Fatalf("items = %+v, want the red item and the hive's red held PR", resp.Items)
 	}
 	if resp.Items[0].Number != 2 || !resp.Items[0].Held {
 		t.Fatalf("newest = %+v, want held #2 marked held", resp.Items[0])
@@ -717,4 +723,95 @@ func TestCIQueueBlockedOutcomeWithheld(t *testing.T) {
 	if len(resp.Items) != 1 || resp.Items[0].Number != 3 {
 		t.Fatalf("a moved head is not offered again: items=%+v", resp.Items)
 	}
+}
+
+// TestCIQueueSkipsForwardMergeSyncBranch pins that a red PR whose head branch
+// is a forward-merge sync branch (sync/v5-to-v6, a namespaced variant,
+// topup/…) is neither listed nor claimable: its workflow and a maintainer
+// carry it, and a worker's repair push would sign off other people's commits
+// (hivecommons/hive#29094).
+func TestCIQueueSkipsForwardMergeSyncBranch(t *testing.T) {
+	for _, head := range []string{"sync/v5-to-v6", "scanner/sync-v5-to-v6-9919", "topup/v6-into-v7"} {
+		t.Run(head, func(t *testing.T) {
+			now := time.Now()
+			sync := ciQueueRedPR(2, now.Add(-time.Hour))
+			sync.HeadRef = head
+			s := ciQueueTestServer(t, ciQueueRedPR(1, now.Add(-2*time.Hour)), sync)
+
+			resp := ciQueueList(t, s, "alice")
+			if resp.Total != 1 || len(resp.Items) != 1 || resp.Items[0].Number != 1 {
+				t.Fatalf("items = %+v, want only the ordinary red #1", resp.Items)
+			}
+			if rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+				map[string]any{"role": "ci-maintainer", "repo": "myorg/repo1", "number": 2}); rec.Code != http.StatusConflict {
+				t.Fatalf("claim of a sync-branch PR = %d %s, want 409", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+// TestCIQueueSkipsHeldPersonAuthoredPR pins the held half of the same
+// exclusion: a held PR a person opened is the person's, so the lane leaves it
+// (hivecommons/hive#29094), while the hive's own held PRs stay offered — a
+// hold-gated PR keeps its CI enrichment on Held precisely so a red held PR
+// can still be repaired (hivecommons/hive#7438) — and an unheld person PR
+// keeps its ordinary offer.
+func TestCIQueueSkipsHeldPersonAuthoredPR(t *testing.T) {
+	now := time.Now()
+	heldPerson := ciQueueRedPR(2, now.Add(-time.Hour))
+	heldPerson.Author = "carol"
+	heldApp := ciQueueRedPR(3, now.Add(-90*time.Minute))
+	heldApp.AppAuthored = true
+	openPerson := ciQueueRedPR(4, now.Add(-2*time.Hour))
+	openPerson.Author = "carol"
+	s := ciQueueTestServer(t, openPerson)
+	s.deps.Scheduler = metricsSchedulerStub{actionable: &ghpkg.ActionableResult{
+		PRs: ghpkg.PRResult{Items: []ghpkg.PullRequest{openPerson}, Held: []ghpkg.PullRequest{heldPerson, heldApp}},
+	}}
+
+	resp := ciQueueList(t, s, "alice")
+	numbers := map[int]bool{}
+	for _, item := range resp.Items {
+		numbers[item.Number] = true
+	}
+	if numbers[2] {
+		t.Fatalf("a held person PR is offered: %+v", resp.Items)
+	}
+	if !numbers[3] || !numbers[4] {
+		t.Fatalf("want the held hive PR #3 and the open person PR #4 offered, got %+v", resp.Items)
+	}
+	if rec := roleWorkPost(t, s, "/api/contribute/role-work/claim", "alice",
+		map[string]any{"role": "ci-maintainer", "repo": "myorg/repo1", "number": 2}); rec.Code != http.StatusConflict {
+		t.Fatalf("claim of a held person PR = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+}
+
+// A held red contributor PR the hive adopted in place (stage 074) is the hive's
+// fix lane's branch, so the CI lane keeps offering it, as the ci-failing.json
+// PersonAuthored stamp does (hivecommons/hive#29094).
+func TestCIQueueOffersHeldAdoptedPersonPR(t *testing.T) {
+	now := time.Now()
+	adopted := ciQueueRedPR(29099, now.Add(-time.Hour))
+	adopted.Author = "carol"
+	// The adoption mark only lands on a record the store has already
+	// observed — the stage engine observes a PR before the contributor
+	// lane adopts it, and MarkAdoptedInPlace is a no-op on an unseen key —
+	// so observe the PR first, and drop the record afterwards so the
+	// process-wide shared store stays as this test found it.
+	key := stagelabels.Key("myorg/repo1", adopted.Number)
+	store := stagelabels.Shared()
+	store.ObserveHead(key, adopted.HeadSHA, stagelabels.AdoptedByHive, "test")
+	store.MarkAdoptedInPlace(key, adopted.HeadSHA, "test", now)
+	t.Cleanup(func() { store.Observe(key, stagelabels.None, "test") })
+	s := ciQueueTestServer(t, adopted)
+	s.deps.Scheduler = metricsSchedulerStub{actionable: &ghpkg.ActionableResult{
+		PRs: ghpkg.PRResult{Held: []ghpkg.PullRequest{adopted}},
+	}}
+	resp := ciQueueList(t, s, "alice")
+	for _, item := range resp.Items {
+		if item.Number == adopted.Number {
+			return
+		}
+	}
+	t.Fatalf("held adopted person PR not offered: %+v", resp.Items)
 }

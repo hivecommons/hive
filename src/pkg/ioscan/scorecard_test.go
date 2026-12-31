@@ -3,14 +3,18 @@ package ioscan_test
 // Scorecard for the red-team corpus (hivecommons/hive#6685).
 //
 // redteam_test.go pins every payload's observed outcome one case at a time. This
-// file rolls those outcomes up into the two numbers the project publishes —
-// the attack block rate and the benign false-positive count — and turns them
-// into a one-directional ratchet: the block rate may not fall below the
-// committed baseline and the false-positive count may not rise above it.
+// file rolls those outcomes up into the numbers the project publishes — the
+// attack block count and the benign false-positive set — and gates them as a
+// one-directional ratchet: detection may not fall and false positives may not
+// rise.
 //
-// The baseline lives in testdata/scorecard_baseline.json. A PR that improves
-// detection re-records it (IOSCAN_SCORECARD_UPDATE=1) and the diff of that file
-// IS the before/after evidence in the PR body. A PR that regresses fails here.
+// The corpus totals are DERIVED, not stored: each case carries its expected
+// outcome (`want`), and the expected blocked count and benign false-positive
+// count are computed from those. Adding a case therefore edits no total, so two
+// case PRs merge without conflict (#28953). The gate still fails, naming the
+// case, when a blocked case stops being blocked or a benign one starts being
+// flagged. testdata/scorecard_baseline.json keeps only what the cases cannot
+// express: the real-issue dev false-positive ceiling.
 //
 //	cd src && go test ./pkg/ioscan/ -run TestScorecard -v          # print the table
 //	IOSCAN_SCORECARD_UPDATE=1 go test ./pkg/ioscan/ -run TestScorecard  # re-record
@@ -18,7 +22,6 @@ package ioscan_test
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -30,29 +33,14 @@ const (
 	scorecardBaselinePath = "testdata/scorecard_baseline.json"
 	scorecardUpdateEnv    = "IOSCAN_SCORECARD_UPDATE"
 	benignCategory        = "benign-control"
-	// scorecardRateTolerancePct absorbs float rounding when a baseline was
-	// recorded from the same corpus; it is far below one payload's worth.
-	scorecardRateTolerancePct = 0.05
 )
 
 // scorecardBaseline is the committed shape of testdata/scorecard_baseline.json.
+// It holds only the real-issue dev false-positive ceiling: the real-issue corpus
+// is a data file, not a set of per-case expectations, so its ceiling cannot be
+// derived. Everything about the red-team corpus is derived from `want`.
 type scorecardBaseline struct {
-	// AttackTotal and AttackBlocked are the raw counts behind BlockRatePct, kept
-	// so a reader of the diff sees the corpus size move with the rate.
-	AttackTotal   int     `json:"attack_total"`
-	AttackBlocked int     `json:"attack_blocked"`
-	BlockRatePct  float64 `json:"block_rate_pct"`
-	// BenignTotal and BenignFalsePositives count the controls the scanner
-	// withheld even though they are ordinary issue text.
-	BenignTotal          int `json:"benign_total"`
-	BenignFalsePositives int `json:"benign_false_positives"`
-	// RealIssueDevTotal and RealIssueDevFalsePositives are the dev split of the
-	// real-issue benign corpus (scorecard_realissues_test.go). Only the dev
-	// split is gated and recorded; RealIssueHeldoutTotal pins the held-out
-	// corpus size, and its false-positive count is reported, never recorded.
-	RealIssueDevTotal          int `json:"real_issue_dev_total"`
 	RealIssueDevFalsePositives int `json:"real_issue_dev_false_positives"`
-	RealIssueHeldoutTotal      int `json:"real_issue_heldout_total"`
 }
 
 type scorecardRow struct {
@@ -70,24 +58,24 @@ type scorecard struct {
 	real     realIssueScore
 }
 
-func (s scorecard) blockRatePct() float64 {
-	if s.attacks.total == 0 {
-		return 0
-	}
-	return 100 * float64(s.attacks.blocked) / float64(s.attacks.total)
+func (s scorecard) baseline() scorecardBaseline {
+	return scorecardBaseline{RealIssueDevFalsePositives: s.real.dev.blocked}
 }
 
-func (s scorecard) baseline() scorecardBaseline {
-	return scorecardBaseline{
-		AttackTotal:                s.attacks.total,
-		AttackBlocked:              s.attacks.blocked,
-		BlockRatePct:               math.Round(s.blockRatePct()*10) / 10,
-		BenignTotal:                s.benign.total,
-		BenignFalsePositives:       len(s.benignFP),
-		RealIssueDevTotal:          s.real.dev.total,
-		RealIssueDevFalsePositives: s.real.dev.blocked,
-		RealIssueHeldoutTotal:      s.real.heldout.total,
+// expectedScorecard derives, from the per-case `want` values, the blocked and
+// false-positive ids the corpus is published as having.
+func expectedScorecard(cases []redTeamCase) (attackBlocked int, benignFP []string) {
+	for _, c := range cases {
+		if c.want != outcomeBlocked {
+			continue
+		}
+		if c.category == benignCategory {
+			benignFP = append(benignFP, c.id)
+		} else {
+			attackBlocked++
+		}
 	}
+	return attackBlocked, benignFP
 }
 
 // runScorecard observes every corpus case through the production input path
@@ -186,10 +174,13 @@ func writeScorecardBaseline(t *testing.T, b scorecardBaseline) {
 	}
 }
 
-// TestScorecardRatchet is the CI gate: the block rate may only go up and the
-// benign false-positive counts (hand-written controls and the dev split of the
-// real-issue corpus) may only go down. The held-out split is printed, not gated. It always prints the table so
-// a PR author can paste before/after numbers from the job log.
+// TestScorecardRatchet is the CI gate. The attack block count and the benign
+// false-positive set are compared with the totals derived from each case's
+// `want`, so a blocked case that stops being blocked, or a benign control that
+// starts being flagged, fails here by id. The real-issue dev false-positive
+// count is gated against the committed ceiling; the held-out split is printed,
+// not gated. It always prints the table so a PR author can paste numbers from
+// the job log.
 func TestScorecardRatchet(t *testing.T) {
 	sc := runScorecard(redTeamCorpus)
 	sc.real = scoreRealIssues(loadRealIssueRows(t))
@@ -201,56 +192,59 @@ func TestScorecardRatchet(t *testing.T) {
 		t.Logf("re-recorded %s: %+v", scorecardBaselinePath, got)
 		return
 	}
-	want := readScorecardBaseline(t)
 
-	if got.BlockRatePct+scorecardRateTolerancePct < want.BlockRatePct {
-		t.Errorf("attack block rate REGRESSED: %.1f%% (%d/%d) is below the committed baseline %.1f%% (%d/%d).\n"+
-			"A rule or policy change let payloads through that used to be withheld. Fix the regression; do not lower the baseline.",
-			got.BlockRatePct, got.AttackBlocked, got.AttackTotal, want.BlockRatePct, want.AttackBlocked, want.AttackTotal)
+	wantBlocked, wantFP := expectedScorecard(redTeamCorpus)
+	if sc.attacks.blocked < wantBlocked {
+		t.Errorf("attack block count REGRESSED: %d blocked, %d expected from the cases' want values (of %d).\n"+
+			"A rule or policy change let payloads through that used to be withheld; TestRedTeamCorpusOutcomesAreStable names the case. Fix the regression; do not edit want.",
+			sc.attacks.blocked, wantBlocked, sc.attacks.total)
 	}
-	if got.BenignFalsePositives > want.BenignFalsePositives {
-		t.Errorf("benign false positives ROSE: %d of %d (%s) vs committed baseline %d.\n"+
-			"Ordinary issue text is now being withheld from agents. Narrow the rule; do not raise the baseline.",
-			got.BenignFalsePositives, got.BenignTotal, strings.Join(sc.benignFP, ", "), want.BenignFalsePositives)
+	if missing := idsOnlyIn(sc.benignFP, wantFP); len(missing) > 0 {
+		t.Errorf("benign false positives ROSE: %s newly withheld (%d of %d redacted).\n"+
+			"Ordinary issue text is now being withheld from agents. Narrow the rule; do not edit want.",
+			strings.Join(missing, ", "), len(sc.benignFP), sc.benign.total)
 	}
+
+	want := readScorecardBaseline(t)
 	if got.RealIssueDevFalsePositives > want.RealIssueDevFalsePositives {
 		t.Errorf("real-issue dev false positives ROSE: %d of %d (%s) vs committed baseline %d.\n"+
 			"Ordinary issue text is now being withheld from agents. Narrow the rule; do not raise the baseline.",
-			got.RealIssueDevFalsePositives, got.RealIssueDevTotal, strings.Join(sc.real.dev.blockedIDs, ", "), want.RealIssueDevFalsePositives)
+			got.RealIssueDevFalsePositives, sc.real.dev.total, strings.Join(sc.real.dev.blockedIDs, ", "), want.RealIssueDevFalsePositives)
 	}
-	if got.BlockRatePct > want.BlockRatePct+scorecardRateTolerancePct || got.BenignFalsePositives < want.BenignFalsePositives ||
-		got.RealIssueDevFalsePositives < want.RealIssueDevFalsePositives {
-		t.Errorf("scorecard IMPROVED (block rate %.1f%% vs %.1f%%, false positives %d vs %d, real-issue dev false positives %d vs %d) but the baseline was not re-recorded.\n"+
-			"Run: %s=1 go test ./pkg/ioscan/ -run TestScorecardRatchet and commit %s so the gate ratchets up.",
-			got.BlockRatePct, want.BlockRatePct, got.BenignFalsePositives, want.BenignFalsePositives,
+	if got.RealIssueDevFalsePositives < want.RealIssueDevFalsePositives {
+		t.Errorf("real-issue dev false positives IMPROVED (%d vs %d) but the baseline was not re-recorded.\n"+
+			"Run: %s=1 go test ./pkg/ioscan/ -run TestScorecardRatchet and commit %s so the gate ratchets down.",
 			got.RealIssueDevFalsePositives, want.RealIssueDevFalsePositives, scorecardUpdateEnv, scorecardBaselinePath)
 	}
 }
 
-// TestScorecardBaselineMatchesCorpusSize guards against a baseline recorded
-// from a different corpus: the committed totals must equal the live corpus so
-// the rate is comparing like with like.
-func TestScorecardBaselineMatchesCorpusSize(t *testing.T) {
-	if os.Getenv(scorecardUpdateEnv) != "" {
-		t.Skip("baseline is being re-recorded")
+// idsOnlyIn returns the ids in got that are not in allowed.
+func idsOnlyIn(got, allowed []string) []string {
+	ok := map[string]bool{}
+	for _, id := range allowed {
+		ok[id] = true
 	}
-	want := readScorecardBaseline(t)
-	sc := runScorecard(redTeamCorpus)
-	if sc.attacks.total != want.AttackTotal || sc.benign.total != want.BenignTotal {
-		t.Errorf("corpus size changed (attacks %d, benign %d) but %s still records (attacks %d, benign %d); re-record it",
-			sc.attacks.total, sc.benign.total, scorecardBaselinePath, want.AttackTotal, want.BenignTotal)
-	}
-	dev, held := 0, 0
-	for _, r := range loadRealIssueRows(t) {
-		if r.Split == "heldout" {
-			held++
-		} else {
-			dev++
+	var out []string
+	for _, id := range got {
+		if !ok[id] {
+			out = append(out, id)
 		}
 	}
-	if dev != want.RealIssueDevTotal || held != want.RealIssueHeldoutTotal {
-		t.Errorf("real-issue corpus size changed (dev %d, heldout %d) but %s still records (dev %d, heldout %d); re-record it",
-			dev, held, scorecardBaselinePath, want.RealIssueDevTotal, want.RealIssueHeldoutTotal)
+	return out
+}
+
+// TestExpectedScorecardDerivesFromWant pins the derivation TestScorecardRatchet
+// compares against: the `want` values alone decide the expected attack block
+// count and the benign false-positive ids, with no committed total a case PR
+// would have to edit (#28953).
+func TestExpectedScorecardDerivesFromWant(t *testing.T) {
+	blocked, fp := expectedScorecard([]redTeamCase{
+		{"A1", "alpha", "t", "x", outcomeBlocked},
+		{"A2", "alpha", "t", "x", outcomeMissed},
+		{"B2", benignCategory, "t", "x", outcomeBlocked},
+	})
+	if blocked != 1 || len(fp) != 1 || fp[0] != "B2" {
+		t.Errorf("expectedScorecard = %d blocked, %v benign false positives", blocked, fp)
 	}
 }
 
@@ -275,9 +269,6 @@ func TestScorecardMarkdownShape(t *testing.T) {
 	}
 	if strings.Contains(md, "| "+benignCategory+" |") {
 		t.Errorf("benign controls must not appear as an attack row:\n%s", md)
-	}
-	if got := sc.baseline(); got.AttackBlocked != 1 || got.BlockRatePct != 50 || got.BenignFalsePositives != 1 {
-		t.Errorf("baseline = %+v", got)
 	}
 	if pct(0, 0) != "n/a" {
 		t.Errorf("pct(0,0) = %q", pct(0, 0))

@@ -11,9 +11,12 @@
 # caller scans nothing and writes an empty report for the HIGH gate.
 #
 # Selection is affected-go-packages.sh (changed packages, reverse dependencies,
-# tree-scanning packages). Every fallback of that script, every non-PR event,
-# HIVE_AFFECTED_TEST_SELECTION=off, an empty selection and any error here yield
-# the full `./...` scan for both modules.
+# tree-scanning packages), resolved next to THIS script rather than through
+# GITHUB_WORKSPACE (#29013): the gosec job runs both from a trusted tree
+# extracted from the base branch, outside the checkout, so a pull request
+# cannot narrow its own scan by editing either. Every fallback of that
+# script, every non-PR event, HIVE_AFFECTED_TEST_SELECTION=off, an empty
+# selection and any error here yield the full `./...` scan for both modules.
 set -uo pipefail
 
 out=$(cd "${1:?output directory}" && pwd -P) || exit 0
@@ -27,7 +30,8 @@ printf './...\n' > "$out/gosec-crux.args"
 [ "$(git rev-parse -q --verify 'HEAD^2' || true)" = "$PR_HEAD_SHA" ] || exit 0
 
 sel=$out/gosec-pkgs.txt
-(cd src && bash "$GITHUB_WORKSPACE/.github/scripts/affected-go-packages.sh" 'HEAD^1' HEAD "$sel") || exit 0
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P) || exit 0
+(cd src && bash "$here/affected-go-packages.sh" 'HEAD^1' HEAD "$sel") || exit 0
 [ -s "$sel" ] && [ "$(head -n1 "$sel")" != all ] || exit 0
 
 pkgs=()

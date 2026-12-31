@@ -628,11 +628,18 @@ Deliveries for repositories the hive does not manage are ignored.
    with the original signature and `X-GitHub-Delivery`, to the spoke whose
    reported dashboard URL manages the repository. For a hosted hive it also
    adds `X-Hive-Relay-Timestamp` and `X-Hive-Relay-Signature-256`
-   (`sha256=` HMAC-SHA256 over `timestamp.delivery-id.body`) keyed with that
-   hive's own relay key, which the hub mints at provisioning and delivers over
-   the heartbeat (persisted on the spoke as `/data/webhook-relay.key`). The
-   spoke rejects a relay whose signature does not verify, whose timestamp is
-   more than 5 minutes off, or whose delivery ID it already accepted.
+   (`sha256=` HMAC-SHA256 over `event:<X-GitHub-Event>.timestamp.delivery-id.body`)
+   keyed with that hive's own relay key, which the hub mints at provisioning
+   and delivers over the heartbeat (persisted on the spoke as
+   `/data/webhook-relay.key`). The event name is in the MAC so a captured
+   relay cannot be re-dispatched under another event
+   ([#29067](https://github.com/hivecommons/hive/issues/29067)); the hub
+   binds it only for a spoke whose heartbeat reports
+   `webhook_relay_event_bound`, and signs `timestamp.delivery-id.body` (the
+   shape hive-mx mail relays also use) for an older spoke. The spoke accepts
+   either shape and rejects a relay whose signature does not verify, whose
+   timestamp is more than 5 minutes off, or whose delivery ID it already
+   accepted.
    Nothing to configure.
 4. **Pacing (optional).** `governor.eval_interval_webhook_s` (default `900`)
    is the base tick while webhooks are healthy; `governor.webhook_wake_debounce_s`
@@ -1141,6 +1148,16 @@ dashboard:
     merged_hold_s: 8               # ceiling on the "Merging · merge landed" bridge; celebration fires on the merged fact (min 3)
     flow_window_m: 60              # minutes the title bar's Produced and Merged gauges count back (max 1440)
     flow_sustained_h: 3            # hours in a row issues opened must outrun merges before Produced is marked (max 24)
+  news:                            # the Hive News section and its daily edition (#28901)
+    enabled: true                  # false hides the section and makes no new editions; the stored ones are kept
+    publish_at: "06:00"            # time of day an edition is made, HH:MM in the hive's time zone (the TZ variable, or the host's local zone when TZ is unset)
+    window_h: 24                   # hours an edition looks back (1 to 168)
+    show_highlights: true          # show the highlights under the lead story
+    show_themes: true              # show a section for each kind of work
+    show_projects: true            # show the list project by project
+    images_per_edition: 5          # real pictures from pull requests and issues one edition keeps (default 5; -1 turns real pictures off)
+    image_max_mb: 2                # largest picture kept, in megabytes (default 2)
+    images_total_mb: 256           # space all kept pictures of all editions may use, in megabytes (default 256)
   work_flow:
     windows_h: [24, 168, 720]      # windows Throughput's "Where the work went" chart offers, in hours (1 to 4320, at most 6); it opens on the first
     cache_ttl_s: 300               # how long a computed chart is served before it is computed again

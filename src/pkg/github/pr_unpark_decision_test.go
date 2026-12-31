@@ -971,6 +971,9 @@ func (s reviewOnlyStore) Record(r review.HumanChangeRequest) error { return s.in
 func (s reviewOnlyStore) For(repo string, n int, head string) (review.HumanChangeRequest, bool) {
 	return s.inner.For(repo, n, head)
 }
+func (s reviewOnlyStore) NewestByPerson(repo string, n int) (review.HumanChangeRequest, bool) {
+	return s.inner.NewestByPerson(repo, n)
+}
 func (s reviewOnlyStore) Forget(repo string, n int, source string, sourceID int64) error {
 	return s.inner.Forget(repo, n, source, sourceID)
 }

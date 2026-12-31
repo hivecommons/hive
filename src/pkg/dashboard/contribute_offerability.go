@@ -49,7 +49,7 @@ type admissionLadder struct {
 // the status payload's repository set (the same slice every surface reads),
 // used for the live issue-hold scan.
 func (h *ContributeWSHub) newAdmissionLadder(now time.Time, repos []FrontendRepo) *admissionLadder {
-	lc := &admissionLadder{hub: h, now: now, active: h.issueHolds("", repos, now)}
+	lc := &admissionLadder{hub: h, now: now, active: h.issueHolds(repos, now)}
 	if h != nil && h.server != nil && h.server.deps != nil {
 		lc.cfg = h.server.deps.Config
 		if lc.cfg != nil {
@@ -364,6 +364,7 @@ var filteredMapKeys = map[string]bool{
 	filterConfigFilter: true, filterAssignedToOthers: true, filterLiveGate: true,
 	filterArchivedRepo: true, filterCIPressure: true, filterRepoOutOfScope: true,
 	filterRepoPushHold: true, taskUnavailableRepoUnmintable: true,
+	filterForkArchived: true,
 }
 
 // withheldFilteredKey maps one ladder refusal code onto the
@@ -405,6 +406,12 @@ func withheldFilteredKey(reason string) string {
 	case withheldReasonReviewStage, withheldReasonReviewRedCI, withheldReasonReviewChecksRunning, withheldReasonReviewHeadMoved, withheldReasonReviewOwnPR, withheldReasonReviewNotGranted:
 		// Not offered to this reviewer at all: the head is out of the review
 		// lane, or a verdict on it would be refused. Same class as above.
+		return filterExcluded
+	case withheldReasonRecommended, withheldReasonChecksRunning, withheldReasonReviewRunning, withheldReasonNoAnswer:
+		// The your-turn lane's withholds: the adjudicator already answered
+		// this revision, CI or review still own it, or its turns are spent.
+		// Not offered at this head — the same class as the review lane's own
+		// busy rows above, never a claim by another holder.
 		return filterExcluded
 	case fixingWithheldTaken:
 		// A stage-070 pull request somebody is fixing right now.
@@ -525,6 +532,14 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "already adjudicated"
 	case withheldReasonInPodAdjudicator:
 		return "in-pod adjudicator"
+	case withheldReasonRecommended:
+		return "already recommended"
+	case withheldReasonChecksRunning:
+		return "checks still running"
+	case withheldReasonReviewRunning:
+		return "review still running"
+	case withheldReasonNoAnswer:
+		return "turns spent without an answer"
 	case withheldReasonContributorFilter, filterConfigFilter:
 		return "filtered out"
 	case withheldReasonNoWorkNeeded, filterNoWorkVerdict:
@@ -555,6 +570,8 @@ func withheldShortPhrase(w AdmissionWithheldItem) string {
 		return "outside the connection's repo scope"
 	case filterRepoPushHold:
 		return "repository push hold"
+	case filterForkArchived:
+		return "your fork is archived"
 	}
 	if tag, ok := withheldReasonTags[w.Reason]; ok {
 		return strings.ToLower(tag)

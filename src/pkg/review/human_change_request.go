@@ -149,6 +149,10 @@ type HumanChangeRequestStore interface {
 	Record(req HumanChangeRequest) error
 	// For returns the newest request recorded against repo#number at head.
 	For(repo string, number int, head string) (HumanChangeRequest, bool)
+	// NewestByPerson returns the newest request recorded against repo#number
+	// at any head, without the directions the hive recorded as its owner's
+	// delegate.
+	NewestByPerson(repo string, number int) (HumanChangeRequest, bool)
 	// Forget drops the entry recorded from source/sourceID against
 	// repo#number, leaving every other entry (an older instruction on the
 	// same head included) standing. Unknown entries are a no-op.
@@ -163,6 +167,23 @@ type HumanChangeRequests struct {
 	mu     sync.Mutex
 	loaded bool
 	items  []HumanChangeRequest
+	// observer, when set, is notified (without the lock) after a record is
+	// stored, so a listener can count the maintainer's answer as it lands
+	// (the adjudicator's track record, hivecommons/hive#28820). Never
+	// persisted, and never set on a store a test built directly.
+	observer func(HumanChangeRequest)
+}
+
+// SetObserver installs (or, with nil, removes) the listener notified after
+// every stored record. It must be called before the store is shared; the
+// default store is process-wide, so a boot wires it once.
+func (s *HumanChangeRequests) SetObserver(fn func(HumanChangeRequest)) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.observer = fn
+	s.mu.Unlock()
 }
 
 // NewHumanChangeRequests returns a store persisted at path ("" for memory
@@ -256,7 +277,6 @@ func (s *HumanChangeRequests) Record(req HumanChangeRequest) error {
 		req.RecordedAt = time.Now().UTC()
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.load()
 	prior := s.items
 	kept := make([]HumanChangeRequest, 0, len(s.items)+1)
@@ -269,11 +289,18 @@ func (s *HumanChangeRequests) Record(req HumanChangeRequest) error {
 		kept = append(kept, item)
 	}
 	s.items = append(kept, req)
-	if err := s.persist(); err != nil {
+	var observer func(HumanChangeRequest)
+	err := s.persist()
+	if err != nil {
 		s.items = prior
-		return err
+	} else {
+		observer = s.observer
 	}
-	return nil
+	s.mu.Unlock()
+	if observer != nil {
+		observer(req)
+	}
+	return err
 }
 
 // For implements HumanChangeRequestStore.
@@ -325,10 +352,9 @@ func (s *HumanChangeRequests) Forget(repo string, number int, source string, sou
 	return s.persist()
 }
 
-// Newest returns the newest request recorded against repo#number at any
-// head. It is how the base-refresh carry finds the decision the PR's
-// previous head still holds.
-func (s *HumanChangeRequests) Newest(repo string, number int) (HumanChangeRequest, bool) {
+// newest is the one scan behind Newest and NewestByPerson: the newest request
+// recorded against repo#number at any head, skipping the items skip refuses.
+func (s *HumanChangeRequests) newest(repo string, number int, skip func(HumanChangeRequest) bool) (HumanChangeRequest, bool) {
 	if s == nil {
 		return HumanChangeRequest{}, false
 	}
@@ -339,36 +365,28 @@ func (s *HumanChangeRequests) Newest(repo string, number int) (HumanChangeReques
 	var newest HumanChangeRequest
 	found := false
 	for _, item := range s.items {
-		if item.Number != number || !strings.EqualFold(item.Repo, repo) {
+		if item.Number != number || !strings.EqualFold(item.Repo, repo) || found && !item.RecordedAt.After(newest.RecordedAt) {
 			continue
 		}
-		if !found || item.RecordedAt.After(newest.RecordedAt) {
-			newest = item
-			found = true
-		}
-	}
-	return newest, found
-}
-
-// NewestByPerson is Newest without the directions the hive recorded as its
-// owner's delegate.
-func (s *HumanChangeRequests) NewestByPerson(repo string, number int) (HumanChangeRequest, bool) {
-	if s == nil {
-		return HumanChangeRequest{}, false
-	}
-	repo = strings.TrimSpace(repo)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.load()
-	var newest HumanChangeRequest
-	found := false
-	for _, item := range s.items {
-		if item.Delegated || item.Number != number || !strings.EqualFold(item.Repo, repo) || found && !item.RecordedAt.After(newest.RecordedAt) {
+		if skip != nil && skip(item) {
 			continue
 		}
 		newest, found = item, true
 	}
 	return newest, found
+}
+
+// Newest returns the newest request recorded against repo#number at any
+// head. It is how the base-refresh carry finds the decision the PR's
+// previous head still holds.
+func (s *HumanChangeRequests) Newest(repo string, number int) (HumanChangeRequest, bool) {
+	return s.newest(repo, number, nil)
+}
+
+// NewestByPerson is Newest without the directions the hive recorded as its
+// owner's delegate.
+func (s *HumanChangeRequests) NewestByPerson(repo string, number int) (HumanChangeRequest, bool) {
+	return s.newest(repo, number, func(item HumanChangeRequest) bool { return item.Delegated })
 }
 
 // CarriedFor returns the newest request carried onto repo#number at head

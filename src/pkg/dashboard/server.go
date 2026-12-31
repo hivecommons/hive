@@ -30,6 +30,7 @@ import (
 	"github.com/hivecommons/hive/pkg/compliance"
 	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
+	"github.com/hivecommons/hive/pkg/dashboard/viewlevel"
 	"github.com/hivecommons/hive/pkg/dashboard/webstatic"
 	"github.com/hivecommons/hive/pkg/fleetreport"
 	"github.com/hivecommons/hive/pkg/github"
@@ -249,7 +250,7 @@ type Server struct {
 	adoptNowWait     time.Duration
 	rerouteAfterFunc func(time.Duration, func())
 	// adoptWorkflowFence remembers the PR heads whose files the decision
-	// endpoint found to edit workflow or action files, so the row stops
+	// endpoint found to edit fenced files, so the row stops
 	// offering Adopt now there (adopt_workflow_fence.go).
 	adoptWorkflowFence adoptWorkflowFenceCache
 	// rerouteCandidates overrides the contribute hub as the tracker's
@@ -321,6 +322,10 @@ type Server struct {
 	merged     *MergedLedger
 	mergedOnce sync.Once
 	flow       flowHistoryOnce
+	// flowUpgrade is the Flow panel's reading of the running build against
+	// its target, rebuilt at most once a minute (flow_upgrade.go,
+	// hivecommons/hive#28744).
+	flowUpgrade flowUpgradeCache
 	// clanker is the clanker MTTR / rework ledger (clanker_resolution.go,
 	// hivecommons/hive#20604); built lazily by clankerLedger.
 	clanker     *clankerLedger
@@ -344,6 +349,11 @@ type Server struct {
 	// hivecommons/hive#26195). Loaded on first use.
 	roleTurnStore *roleTurnStore
 	roleTurnOnce  sync.Once
+	// repoVisitStore is the durable record of each managed repository's
+	// last producer visit, recorded from producer-class role-turn reports
+	// (repo_visits.go, hivecommons/hive#28769). Loaded on first use.
+	repoVisitStore *repoVisitStore
+	repoVisitOnce  sync.Once
 	// externalWorkerPresence is the in-memory, TTL-bounded registry behind
 	// POST/GET /api/contribute/worker-presence (api_external_worker_presence.go).
 	// It is DISPLAY ONLY: no path reads it as a relay, a claim or liveness.
@@ -934,6 +944,13 @@ type StatusPayload struct {
 	// sidebar pill and the Hive activity monitor all count (open_items.go).
 	OpenItems        FrontendOpenItems         `json:"openItems"`
 	OverviewCoverage *FrontendOverviewCoverage `json:"overviewCoverage,omitempty"`
+	// PerRepoCoverage is the org-wide quality-coverage map: one row per
+	// watched repo with its measured coverage against the configured floor
+	// (HIVE_PER_REPO_COVERAGE_TARGET, 85% by default), the last-measured
+	// date and its source. Repos with no readable measurement
+	// carry status "unknown" and no coverage figure — the UI renders those
+	// as "no coverage reporting" (per_repo_coverage.go).
+	PerRepoCoverage map[string]FrontendPerRepoCoverage `json:"perRepoCoverage,omitempty"`
 	// LabelPresets are the built-in label-filter presets the Projects cards'
 	// faceted filter offers (hivecommons/hive#12172). Served rather than
 	// hard-coded in the page so the "Needs human" preset is the same
@@ -1197,16 +1214,8 @@ type FrontendInception struct {
 	Answers   map[string]string        `json:"answers,omitempty"`
 }
 
-type FrontendOverviewCoverage struct {
-	Coverage int    `json:"coverage"`
-	Target   int    `json:"target"`
-	Source   string `json:"source"`
-	Repo     string `json:"repo,omitempty"`
-	// Status names the badge's degraded state ("unknown", "stale" or
-	// "unreadable") when the badge could be read but carried no coverage
-	// percentage (#28644). Empty means Coverage holds a real reading.
-	Status string `json:"status,omitempty"`
-}
+// FrontendOverviewCoverage and FrontendPerRepoCoverage — the coverage
+// payload types — live in coverage_payload.go beside their builders.
 
 type FrontendOverviewTotals struct {
 	Issues FrontendOverviewTotal `json:"issues"`
@@ -1804,6 +1813,14 @@ type FrontendGovernor struct {
 	NextKickAt   string                          `json:"nextKickAt,omitempty"`
 	NextKickIn   string                          `json:"nextKickIn,omitempty"`
 	NextAgents   []string                        `json:"nextAgents,omitempty"`
+	// ProducerMaxIssues is the hive's cap on how many issues one producer
+	// turn files (producer_max_issues, under governor, hivecommons/hive#28748):
+	// 0 when the hive states no number. The worker autoscaler reads it to
+	// know when to stand back from HIVE_PRODUCER_MAX_ISSUES.
+	ProducerMaxIssues int `json:"producerMaxIssues,omitempty"`
+	// ProducerMaxIssuesByRole is governor.producer_max_issues_by_role, the
+	// per-role overrides of ProducerMaxIssues. nil when none are set.
+	ProducerMaxIssuesByRole map[string]int `json:"producerMaxIssuesByRole,omitempty"`
 }
 
 // FrontendLaneCoverage is one contributor-first lane the governor is
@@ -2056,6 +2073,30 @@ type FrontendRepo struct {
 	// (hivecommons/hive#18495): file size, effective cap, injected size and
 	// any sections dropped by the cap. Nil until a kick has read the file.
 	AgentsMd *agentsmd.InjectionStatus `json:"agentsMd,omitempty"`
+	// RoleCoverage is every running agent role's coverage of this repository
+	// (hivecommons/hive#28769): the per-repo transpose of the role-repos
+	// answer the workers act on, so the dashboard shows which roles cover it
+	// and names the setting that restricts a role that does not. Empty while
+	// the hive has no running role.
+	RoleCoverage []FrontendRepoRoleCoverage `json:"roleCoverage,omitempty"`
+	// CoverageHeld names the write-restricting settings in force on this
+	// repository (open_prs:off, open_prs:workflow_only, auto_merge:off, the
+	// role-repos vocabulary): the repository stays covered by its roles
+	// while these hold its writes back (hivecommons/hive#28769).
+	CoverageHeld []string `json:"coverageHeld,omitempty"`
+	// The producer rotation flag (hivecommons/hive#28769): the evidence over
+	// time behind the coverage above. LastProducerVisit is the last producer
+	// visit recorded from a turn report (RFC3339, empty when none is);
+	// ProducerRotationSeconds is the expected rotation window (a producer
+	// cadence interval times the repositories that role covers); and
+	// ProducerRotationOverdue flags a managed repository no producer has
+	// visited within that window — the incident the issue opened on, two
+	// repositories covered on paper that no producer pass ever reached.
+	// Empty window means no expectation is known, and a hive whose
+	// producers report nothing flags nothing.
+	LastProducerVisit       string `json:"lastProducerVisit,omitempty"`
+	ProducerRotationSeconds int64  `json:"producerRotationSeconds,omitempty"`
+	ProducerRotationOverdue bool   `json:"producerRotationOverdue,omitempty"`
 }
 
 type FrontendBeads struct {
@@ -2470,6 +2511,14 @@ func (s *Server) registerCoreRoutes() {
 	s.mux.HandleFunc("GET /api/status/summary", s.handleStatusSummary)
 	s.mux.HandleFunc("GET /api/onboarding/status", s.handleOnboardingStatus)
 	s.mux.HandleFunc("GET /api/experience/layers", s.handleExperienceLayers)
+	// The view level belongs to the signed-in account, not the browser
+	// (#28959). Its store and handlers live in pkg/dashboard/viewlevel so
+	// Server does not grow a field and a method per feature
+	// (shape_admission_test.go); the closure reads the account the same
+	// npsActor way the handlers-once-here did.
+	viewLevelActor := func(r *http.Request) string { login, _ := s.npsActor(r); return login }
+	s.mux.HandleFunc("GET /api/experience/tier", viewlevel.HandleGet(viewLevelActor))
+	s.mux.HandleFunc("PUT /api/experience/tier", viewlevel.HandlePut(viewLevelActor, experienceTiers))
 	s.mux.HandleFunc("GET /api/classifier/stats", s.handleClassifierStats)
 	s.mux.HandleFunc("POST "+adminMCPEndpointPath, s.handleAdminMCP)
 	s.mux.HandleFunc("GET /api/overview/issues.csv", s.handleOverviewIssuesCSV)
@@ -2635,6 +2684,8 @@ func (s *Server) Start() error {
 	s.StartAppPermissionPreflight(followCtx)
 	// Contributor MCP: return lapsed external agent claims to the queue.
 	s.StartExternalAgentReaper(followCtx)
+	// Hive News: publish the daily edition when it is due.
+	startHiveNews(followCtx, s)
 	err = srv.Serve(ln)
 	// Serve returning means the listener is gone (or refused to serve). A pod
 	// whose HTTP server died must not keep advertising readiness.
@@ -3904,8 +3955,10 @@ func (s *Server) roleEnforcement(next http.Handler) http.Handler {
 			// "/api/contributors/...", letting a "read" viewer promote/revoke/delete
 			// contributors past this gate.
 			isContributeFlow := r.URL.Path == "/api/contribute" || strings.HasPrefix(r.URL.Path, "/api/contribute/")
-			// /api/stars is a personal view preference (api_stars.go), not hive state.
-			if !isContributeFlow && r.URL.Path != "/api/gh-user-auth/status" && r.URL.Path != "/api/stars" {
+			// /api/stars and /api/experience/tier are personal view preferences
+			// (api_stars.go, viewlevel), not hive state.
+			isViewPreference := r.URL.Path == "/api/stars" || r.URL.Path == "/api/experience/tier"
+			if !isContributeFlow && r.URL.Path != "/api/gh-user-auth/status" && !isViewPreference {
 				http.Error(w, `{"error":"your permissions on this hive are read-only, so changes are not allowed. Contact the owner of this hive to ask for write permissions."}`, http.StatusForbidden)
 				return
 			}
@@ -4561,6 +4614,15 @@ func (s *Server) UpdateGitHubClient(client *github.Client, auth *github.AppAuth)
 		s.deps.GHClient = client
 		s.deps.GHAppAuth = auth
 	}
+	// The in-pod adjudicator's recommendation relay is a hook on the client,
+	// not a dashboard field: the review-request watcher that calls it runs on
+	// this same client, so a client adopted after a rebuild starts without
+	// the relay and every recommendation would be denied fail-closed (#9614).
+	// adoptGitHubClient calls this before it re-arms the request relays, so
+	// the relay is in place before the new watcher generation reads it. The
+	// scheduler seams the same wiring sets are idempotent re-installs of the
+	// same bound methods.
+	s.registerInPodAdjudicator()
 }
 
 // UpdateGitHubAppAuth swaps only the App credential the installation-discovery
@@ -6833,48 +6895,4 @@ type FrontendRequestWatcher struct {
 	// Consolidated counts agent findings folded into an open twin instead of
 	// filed; each one is also an agent_issue_folded row in /api/audit.
 	Consolidated int64 `json:"consolidated"`
-}
-
-// RecordStdioBuild records the last-seen stdio client build and the time it was seen (#12318).
-func (s *Server) RecordStdioBuild(build string, at time.Time) {
-	if s == nil {
-		return
-	}
-	build = strings.TrimSpace(build)
-	if build == "" {
-		return
-	}
-	s.stdioBuildMu.Lock()
-	s.lastSeenStdio = build
-	s.lastSeenStdioAt = at
-	s.stdioBuildMu.Unlock()
-}
-
-// RecordStdioFromRequest inspects the User-Agent header of an incoming request
-// and records the stdio build sighting if sent by a stdio client (#12318).
-// It is hooked into /api/version, /api/status and /api/status/summary because
-// the stdio hive-admin-mcp binary serves its read tools from those REST paths
-// through hivectl.Client and never calls /api/admin/mcp itself. Only a
-// validated hive-admin-mcp/<version>+<short> UA is recorded (see
-// parseStdioBuildFromUserAgent), so dashboard sessions and the hivectl CLI
-// polling the same paths cannot clobber a genuine sighting.
-func (s *Server) RecordStdioFromRequest(r *http.Request) {
-	if s == nil || r == nil {
-		return
-	}
-	if ua := r.Header.Get("User-Agent"); ua != "" {
-		if build := parseStdioBuildFromUserAgent(ua); build != "" {
-			s.RecordStdioBuild(build, time.Now().UTC())
-		}
-	}
-}
-
-// LastSeenStdio returns the recorded last-seen stdio build and sighting timestamp (#12318).
-func (s *Server) LastSeenStdio() (string, time.Time) {
-	if s == nil {
-		return "", time.Time{}
-	}
-	s.stdioBuildMu.RLock()
-	defer s.stdioBuildMu.RUnlock()
-	return s.lastSeenStdio, s.lastSeenStdioAt
 }

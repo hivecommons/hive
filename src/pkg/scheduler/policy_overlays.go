@@ -237,10 +237,18 @@ const (
 // it. Unattributed rows default to scanner — the fleet's primary PR creator.
 // Escalated (needs-human) PRs are never listed: they belong to a human.
 func (s *Scheduler) addRedPRFixFirst(agentName string, message string) string {
+	return s.addRedPRFixFirstFor(agentName, "", message)
+}
+
+// addRedPRFixFirstFor is addRedPRFixFirst for a kick whose target repository
+// is known (a repo-scoped kick's cadence target, or the single pull request a
+// CI-failure signal names): the merge-after-green clause follows the level in
+// force there (hivecommons/hive#28677).
+func (s *Scheduler) addRedPRFixFirstFor(agentName, repo, message string) string {
 	if message == "" || !s.isPRCapableAgent(agentName) {
 		return message
 	}
-	section := s.redPRFixSection(agentName)
+	section := s.redPRFixSectionAt(agentName, repo)
 	if section == "" {
 		return message
 	}
@@ -262,6 +270,12 @@ var markAdoptedFixerAttempt = func(repo string, number int, head string) {
 // listed — with its name and log pointer — before the next eval tick
 // rewrites the file. Empty when the agent has nothing to repair.
 func (s *Scheduler) redPRFixSection(agentName string) string {
+	return s.redPRFixSectionAt(agentName, "")
+}
+
+// redPRFixSectionAt is redPRFixSection for a kick whose target repository is
+// known (hivecommons/hive#28677): "" keeps the hive-level clause.
+func (s *Scheduler) redPRFixSectionAt(agentName, repo string) string {
 	base := s.cfg.BaseAgentName(agentName)
 	data, err := os.ReadFile(ciFailingPath)
 	if err != nil {
@@ -270,7 +284,7 @@ func (s *Scheduler) redPRFixSection(agentName string) string {
 	section := formatRedPRFixDataWithTopics(data, base, github.CIFailureSignals().ForAgent(base), s.busyBranchChecker(base), s.topicClaimsFor(agentName))
 	// The formatter has no config; the level decides whether green CI merges
 	// the repaired PR or a maintainer does (hivecommons/hive#20044).
-	return strings.Replace(section, redPRFixMergeAfterGreenDefault, s.mergeAfterGreenSentence(agentName), 1)
+	return strings.Replace(section, redPRFixMergeAfterGreenDefault, s.mergeAfterGreenSentenceFor(agentName, repo), 1)
 }
 
 // redPRFixMergeAfterGreenDefault is the fix-before-new section's "what happens
@@ -281,13 +295,16 @@ const redPRFixMergeAfterGreenDefault = "the sweep merges green PRs"
 // CIFailureKickMessage is the targeted kick a webhook CI-failure signal
 // sends to the owning agent: the same fix-before-new section a regular kick
 // would carry, under a one-line header naming the trigger. Empty when the
-// agent is not PR-capable or has no red PR to repair (e.g. every failing
-// check is red on the base branch too).
+// agent is not PR-capable, has no red PR to repair (e.g. every failing check
+// is red on the base branch too) or the PR is a forward-merge sync branch.
 func (s *Scheduler) CIFailureKickMessage(agentName string, sig github.CIFailureSignal) string {
-	if s == nil || !s.isPRCapableAgent(agentName) {
+	if s == nil || !s.isPRCapableAgent(agentName) || github.IsForwardMergeHead(sig.HeadRef) {
 		return ""
 	}
-	section := s.redPRFixSection(agentName)
+	// The signal names one pull request, so the section's merge-after-green
+	// clause follows the level in force in that repository
+	// (hivecommons/hive#28677).
+	section := s.redPRFixSectionAt(agentName, sig.Repo)
 	if section == "" {
 		return ""
 	}
@@ -329,14 +346,13 @@ func reroutedNoPushNote(owner string) string {
 
 // formatRedPRFixData renders the fix-before-new section for one agent from
 // raw ci-failing.json bytes. Empty result means the agent has no open,
-// non-escalated red or conflicted PRs it can repair. A held red PR
-// (hivecommons/hive#7438) is listed like any other — with heldRedPRNote —
-// except for outreach's. A red PR already deferred to a still-open shared-CI
-// incident (deferred_incident, hivecommons/hive#10528), or triaged as failing
-// upstream at its current head (deferred_external, hivecommons/hive#11609),
-// has nothing to repair: it is named in one line without repair instructions,
-// and when every red PR the agent owns is deferred there is no section — and
-// no banner — at all.
+// non-escalated red or conflicted PRs it can repair; a forward-merge sync
+// branch never is one (withoutForwardMergeRows). A held red PR (#7438) is
+// listed with heldRedPRNote unless it is outreach's or a person's. A red PR
+// deferred to a still-open shared-CI incident (deferred_incident, #10528), or
+// triaged as failing upstream at its head (deferred_external, #11609), has
+// nothing to repair: it is named in one line without repair instructions; when
+// every red PR the agent owns is deferred there is no section (or banner).
 func formatRedPRFixData(data []byte, agent string) string {
 	return formatRedPRFixDataWithSignals(data, agent, nil)
 }
@@ -428,6 +444,15 @@ func formatRedPRFixDataWithTopics(data []byte, agent string, signals []github.CI
 				if slices.Contains(r.BaseRedChecks, sig.Check) {
 					continue
 				}
+				if r.HeadRef == "" {
+					// Carry the signal's head branch onto a file row written
+					// without one, the same store-level carry-forward
+					// ci_failure_signal.go keeps: the forward-merge filter
+					// below reads the merged row, and an empty head_ref there
+					// would let a sync branch through (hivecommons/hive
+					// #29094).
+					r.HeadRef = sig.HeadRef
+				}
 				if r.BaseRed {
 					// The file says every failing check is base-red; a new
 					// check the file has not seen yet changes that.
@@ -445,6 +470,7 @@ func formatRedPRFixDataWithTopics(data []byte, agent string, signals []github.CI
 				Title:         sig.Title,
 				Agent:         sig.Agent,
 				Author:        sig.Author,
+				HeadRef:       sig.HeadRef,
 				FailingChecks: []string{sig.Check},
 				Excerpt:       ciFailureSignalEvidence(sig),
 			}
@@ -462,7 +488,7 @@ func formatRedPRFixDataWithTopics(data []byte, agent string, signals []github.CI
 	}
 	var busyRows, depBotRows []busyRow
 	forks := 0
-	for _, pr := range payload.Items {
+	for _, pr := range withoutForwardMergeRows(payload.Items, func(r ciFailingRow) string { return r.HeadRef }) {
 		if pr.Escalated {
 			continue // needs-human: hands off for agents
 		}
@@ -485,7 +511,7 @@ func formatRedPRFixDataWithTopics(data []byte, agent string, signals []github.CI
 		if owner != agent {
 			continue
 		}
-		if pr.Held && owner == heldRedPRExemptAgent {
+		if pr.Held && (owner == heldRedPRExemptAgent || pr.PersonAuthored) {
 			continue // a human may already be reading it; leave it alone
 		}
 		if pr.DeferredIncident > 0 {
@@ -619,9 +645,22 @@ func formatRedPRFixDataWithTopics(data []byte, agent string, signals []github.CI
 		}
 		if len(pr.FailingChecks) > 0 {
 			b.WriteString(fmt.Sprintf("    failing: %s\n", strings.Join(pr.FailingChecks, ", ")))
-			if check := github.MessageRewriteCheck(pr.FailingChecks); check != "" && pr.AppAuthored && !pr.PersonAuthored && !pr.Adopted {
-				// The hive's own branch (hivecommons/hive#28004).
-				b.WriteString("    sign-off: " + github.AICreditRepairNote(check, "origin", pr.BaseRef) + "\n")
+			if check := github.MessageRewriteCheck(pr.FailingChecks); check != "" {
+				if pr.AppAuthored && !pr.PersonAuthored && !pr.Adopted {
+					// The hive's own branch (hivecommons/hive#28004).
+					b.WriteString("    sign-off: " + github.AICreditRepairNote(check, "origin", pr.BaseRef) + "\n")
+				} else {
+					// Somebody else's branch: whoever may rewrite its commits
+					// owns the repair, and the row names that person instead
+					// of reading as CI work (hivecommons/hive#29016). No
+					// command is handed out — the rewrite is not this lane's
+					// to run on a branch that is not its own.
+					who := "the branch's owner"
+					if a := strings.TrimSpace(pr.Author); a != "" {
+						who = "@" + a
+					}
+					b.WriteString("    sign-off: " + github.AICreditFailure(check) + " a commit credits an AI tool and no new commit can clear it. Only " + who + " may rewrite this branch's commits — push nothing for it.\n")
+				}
 			}
 		}
 		if excerpt := strings.TrimSpace(pr.Excerpt); excerpt != "" {
@@ -1044,33 +1083,3 @@ const adoptedSentinelNote = "sentinel-alert: repair CI / rebase as usual, but do
 // pending `tide` or a missing lgtm is never the hive's blocker below stage
 // 080 (hivecommons/hive#12858).
 const adoptedPRStatusRule = "    ADOPTED BRANCH: when needs-rebase/conflicting, fetch the contributor's actual fork branch and the PR base, rebase onto the base, preserve original authors and Signed-off-by trailers (never --reset-author), and push back to that fork with --force-with-lease against the observed head. Stop if the contributor moved it; never overwrite their new work. Sign only your own new commits.\n    STATUS RULE: green CI is not done on a 074 PR. Read the stage comment/lane reason: an open review-swarm finding (reviewer-verdict:changes_requested) is YOUR blocker — fix it and let the swarm re-review. Never report \"only tide remains\" or \"needs maintainer lgtm/approve\" unless the stage label is already >= stage/080; below that, a pending tide check means the lane has not admitted the head yet, not that a person owes an approval.\n"
-
-// rebaseResolveInstructions is the fixer's rebase-resolve task for a
-// conflicting PR (hivecommons/hive#15103): rebase onto the base branch,
-// resolve, force-with-lease to the PR's own branch, never open a new PR.
-// attempt/max is the loop guard the fixer sees so it knows a second dirty
-// head ends the hive's attempts.
-func rebaseResolveInstructions(baseRef string, attempt, max int, trustedAuthor bool) string {
-	base := strings.TrimSpace(baseRef)
-	if base == "" {
-		base = "the base branch"
-	} else {
-		base = "origin/" + base
-	}
-	if attempt < 1 {
-		attempt = 1
-	}
-	if max < attempt {
-		max = attempt
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "rebase-resolve (attempt %d/%d): `gh pr checkout`, `git rebase %s`, resolve every conflict keeping both sides' intent, re-run the build and tests, then `git push --force-with-lease` to the PR's OWN branch. Do not open a new PR; do not squash away the author's commits.", attempt, max, base)
-	b.WriteString(" " + stagelabels.SessionNotesRebaseRule)
-	if trustedAuthor {
-		b.WriteString(" This is a trusted author's PR the hive carries on their behalf: replay their commits with their authorship and sign-off intact, and add no commit or Signed-off-by of your own.")
-	}
-	if attempt >= max {
-		b.WriteString(" Last attempt: if the head is still conflicting after this push the hive stops and asks a person.")
-	}
-	return b.String()
-}
