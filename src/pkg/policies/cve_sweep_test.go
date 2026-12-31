@@ -469,6 +469,27 @@ func TestCVESweepNamesARepositoryItCouldNotClone(t *testing.T) {
 	}
 }
 
+// A credential riding in a committed download URL must not reach the report:
+// the report lands in the agent transcript, and a token echoed there is a leak.
+func TestCVESweepRedactsACredentialBearingURL(t *testing.T) {
+	dir := gitCheckout(t, map[string]string{
+		"Dockerfile": "FROM alpine:3.1\nRUN curl -fsSL https://deploy:s3cret-pw@dl.example.net/tool -o /t\n",
+	})
+	out, code := runCVESweep(t, dir, "--inventory")
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	if !strings.Contains(out, "DOWNLOAD Dockerfile:2 https://dl.example.net/tool") {
+		t.Errorf("report lacks the redacted download:\n%s", out)
+	}
+	if strings.Contains(out, "s3cret-pw") {
+		t.Error("a credential riding in a committed URL reached the report")
+	}
+	if t.Failed() {
+		t.Log(out)
+	}
+}
+
 // Input the sweep half understands must be named for a person to read, never
 // dropped: an older lockfile format, an action pinned to a bare commit, and an
 // expiry no calendar has.
