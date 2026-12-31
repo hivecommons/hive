@@ -556,8 +556,7 @@ func TestReviewBacklogFilesIntroducedAndTouchedItemsBlockedOnItsPR(t *testing.T)
 }
 
 // The sweep lifts `blocked` once the tracked PR is merged (one note, marker
-// included), strips `help wanted` while it is open, and leaves issues whose
-// PR cannot be read alone.
+// included) or does not exist, and strips `help wanted` while it is open.
 func TestReconcileBlockedIssues(t *testing.T) {
 	var mu sync.Mutex
 	var calls []string
@@ -634,7 +633,7 @@ func TestReconcileBlockedIssues(t *testing.T) {
 		}},
 	}}
 	res := ReconcileBlockedIssues(context.Background(), c, result, nil)
-	if res.Items != 8 || res.Unblocked != 3 || res.AskedHuman != 1 || res.Stripped != 3 || res.Errors != 1 {
+	if res.Items != 8 || res.Unblocked != 4 || res.AskedHuman != 1 || res.Stripped != 3 || res.Errors != 0 {
 		t.Fatalf("result = %+v", res)
 	}
 	mu.Lock()
@@ -646,6 +645,8 @@ func TestReconcileBlockedIssues(t *testing.T) {
 		"DELETE /repos/o/r/issues/20/labels/help wanted",
 		"GET /repos/o/r/issues/30/comments",
 		"DELETE /repos/o/r/issues/30/labels/blocked",
+		// #40 waits for a pull request that does not exist.
+		"DELETE /repos/o/r/issues/40/labels/blocked",
 		"GET /repos/o/r/issues/60/comments",
 		"DELETE /repos/o/r/issues/60/labels/help wanted",
 		"GET /repos/o/r/issues/70/comments",
@@ -667,7 +668,6 @@ func TestReconcileBlockedIssues(t *testing.T) {
 	}
 	for _, never := range []string{
 		"DELETE /repos/o/r/issues/20/labels/blocked",
-		"DELETE /repos/o/r/issues/40/",
 		"/repos/o/r/issues/50",
 		"DELETE /repos/o/r/issues/60/labels/blocked",
 		"GET /repos/o/r/issues/30/timeline",
@@ -828,8 +828,13 @@ func TestEnumerateActionableRecordsBlockedRecheckAfter(t *testing.T) {
 	if r := rows[1]; r.Bucket != workBucketFiltered || r.Reason != "blocked until 2026-10-21T21:20:00Z" || !r.RecheckAfter.Equal(at) || !r.OpsTracking {
 		t.Fatalf("deadline row = %+v", r)
 	}
-	if r := rows[2]; r.Bucket != workBucketFiltered || r.Reason != "blocked" || !r.RecheckAfter.IsZero() || r.OpsTracking || r.ReviewBacklog || r.OpenBlockedBy != 0 {
-		t.Fatalf("bare row = %+v", r)
+	// The label alone blocks nothing: #2 is work, and its row does not carry it.
+	found := false
+	for _, issue := range result.Issues.Items {
+		found = found || issue.Number == 2 && !hasBlockedLabel(issue.Labels)
+	}
+	if _, filtered := rows[2]; filtered && rows[2].Bucket == workBucketFiltered || !found {
+		t.Fatalf("bare label: row = %+v, actionable = %+v", rows[2], result.Issues.Items)
 	}
 	if r := rows[3]; r.Bucket != workBucketFiltered || r.Reason != "blocked" || !r.ReviewBacklog || r.OpenBlockedBy != 2 {
 		t.Fatalf("backlog row = %+v", r)
@@ -2129,7 +2134,7 @@ func TestBlockedOnSeenKeepsIssueForm(t *testing.T) {
 // A pr= blocked-on marker that names an issue (projectbluefin/testsuite#1259
 // named issue #909 with pr=) used to 404 on every pass and never lift. The
 // sweep now reads such a blocker as the issue it is: a closed one lifts the
-// block, an open one holds it, and a number that is neither stays an error.
+// block, an open one holds it, and a number that is neither holds nothing.
 func TestReconcileBlockedIssuesPRMarkerNamingAnIssue(t *testing.T) {
 	var mu sync.Mutex
 	var calls []string
@@ -2166,12 +2171,12 @@ func TestReconcileBlockedIssuesPRMarkerNamingAnIssue(t *testing.T) {
 			{Repo: "o/r", Number: 60, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked on o/r#7"},
 			// pr= names an open issue: still blocked, and not an error.
 			{Repo: "o/r", Number: 61, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked on o/r#8"},
-			// pr= names nothing at all: today's error, block kept.
+			// pr= names nothing at all: nothing holds the issue.
 			{Repo: "o/r", Number: 62, Labels: []string{"blocked"}, Bucket: workBucketFiltered, Reason: "blocked on o/r#9"},
 		}},
 	}}
 	res := ReconcileBlockedIssues(context.Background(), c, result, nil)
-	if res.Items != 3 || res.Unblocked != 1 || res.Errors != 1 {
+	if res.Items != 3 || res.Unblocked != 2 || res.Errors != 0 {
 		t.Fatalf("result = %+v", res)
 	}
 	mu.Lock()
@@ -2182,8 +2187,8 @@ func TestReconcileBlockedIssuesPRMarkerNamingAnIssue(t *testing.T) {
 			t.Errorf("missing call %q in:\n%s", want, joined)
 		}
 	}
-	if strings.Contains(joined, "DELETE /repos/o/r/issues/61/labels/blocked") || strings.Contains(joined, "DELETE /repos/o/r/issues/62/labels/blocked") {
-		t.Errorf("a block that still holds was lifted:\n%s", joined)
+	if strings.Contains(joined, "DELETE /repos/o/r/issues/61/labels/blocked") || !strings.Contains(joined, "DELETE /repos/o/r/issues/62/labels/blocked") {
+		t.Errorf("want the block on #62 lifted and the one on #61 kept:\n%s", joined)
 	}
 }
 

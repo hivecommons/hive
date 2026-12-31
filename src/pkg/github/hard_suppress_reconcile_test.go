@@ -138,6 +138,7 @@ func runHardSuppressFixture(t *testing.T, appBot string, fx hardSuppressFixture)
 
 func TestReconcileHiveHardSuppress(t *testing.T) {
 	shaNotice := wireComment{User: wireUser{testHiveAppBotLogin}, Body: shaHoldComment, CreatedAt: "2026-10-13T12:00:01Z"}
+	lateNotice := wireComment{User: wireUser{testHiveAppBotLogin}, Body: shaHoldComment, CreatedAt: "2026-10-14T19:00:01Z"}
 	cases := []struct {
 		name        string
 		appBot      string
@@ -163,7 +164,7 @@ func TestReconcileHiveHardSuppress(t *testing.T) {
 			fx: hardSuppressFixture{
 				number: 1, label: "hold",
 				events:   []map[string]any{labelEvent("labeled", "alice", "2026-10-14T18:12:08Z", "hold")},
-				comments: []wireComment{shaNotice},
+				comments: []wireComment{lateNotice},
 				timeline: []map[string]any{crossRefMergedPR(2, "2026-10-15T01:00:00Z")},
 			},
 		},
@@ -177,7 +178,7 @@ func TestReconcileHiveHardSuppress(t *testing.T) {
 					labelEvent("unlabeled", "alice", "2026-10-14T18:30:00Z", "hold"),
 					labelEvent("labeled", "alice", "2026-10-14T19:00:00Z", "hold"),
 				},
-				comments: []wireComment{shaNotice},
+				comments: []wireComment{lateNotice},
 				timeline: []map[string]any{crossRefMergedPR(2, "2026-10-15T01:00:00Z")},
 			},
 		},
@@ -196,7 +197,7 @@ func TestReconcileHiveHardSuppress(t *testing.T) {
 			fx: hardSuppressFixture{
 				number: 1, label: "hold",
 				events:   []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "hold")},
-				comments: []wireComment{shaNotice},
+				comments: []wireComment{lateNotice},
 				timeline: []map[string]any{crossRefMergedPR(2, "2026-10-14T10:00:00Z")},
 			},
 		},
@@ -206,7 +207,7 @@ func TestReconcileHiveHardSuppress(t *testing.T) {
 			fx: hardSuppressFixture{
 				number: 1, label: "hold",
 				events:   []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "hold")},
-				comments: []wireComment{shaNotice},
+				comments: []wireComment{lateNotice},
 				timeline: []map[string]any{crossRefMergedPR(2, "")},
 			},
 		},
@@ -239,7 +240,7 @@ func TestReconcileHiveHardSuppress(t *testing.T) {
 			fx: hardSuppressFixture{
 				number: 1, label: "hold",
 				events:   []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "hold")},
-				comments: []wireComment{shaNotice},
+				comments: []wireComment{lateNotice},
 				timeline: []map[string]any{crossRefMergedPRBy(2, "2026-10-15T01:00:00Z", "hive-agent", "testorg/console")},
 				aiAuthor: "hive-agent",
 			},
@@ -262,7 +263,7 @@ func TestReconcileHiveHardSuppress(t *testing.T) {
 			fx: hardSuppressFixture{
 				number: 1, label: "hold",
 				events:   []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "hold")},
-				comments: []wireComment{shaNotice},
+				comments: []wireComment{lateNotice},
 				timeline: []map[string]any{crossRefMergedPRBy(2, "2026-10-15T01:00:00Z", "", "")},
 			},
 		},
@@ -272,7 +273,7 @@ func TestReconcileHiveHardSuppress(t *testing.T) {
 			fx: hardSuppressFixture{
 				number: 1, label: "hold",
 				events:   []map[string]any{labelEvent("labeled", testHiveAppBotLogin, "2026-10-14T18:12:08Z", "hold")},
-				comments: []wireComment{shaNotice},
+				comments: []wireComment{lateNotice},
 				timeline: []map[string]any{crossRefMergedPR(2, "2026-10-15T01:00:00Z")},
 			},
 		},
