@@ -615,11 +615,20 @@ func TestMarketplaceRefreshRoutesAndStatus(t *testing.T) {
 	// A full refresh walks the whole embedded corpus with disk writes per
 	// repo; a loaded CI runner can exceed a few seconds (waitRefresh below
 	// already allows 30s for the same crawl).
-	testutil.Eventually(t, 30*time.Second, func() bool {
-		rf.mu.Lock()
-		defer rf.mu.Unlock()
-		return !rf.running && rf.last != nil && rf.last != previous && strings.HasPrefix(rf.last.Trigger, "on-demand:")
-	}, "background refresh did not finish")
+	waitFull := func() {
+		t.Helper()
+		testutil.Eventually(t, 30*time.Second, func() bool {
+			rf.mu.Lock()
+			defer rf.mu.Unlock()
+			return !rf.running && rf.last != nil && rf.last != previous && strings.HasPrefix(rf.last.Trigger, "on-demand:")
+		}, "background refresh did not finish")
+	}
+	// Even a later fatal must not tear the fixture down (restoring
+	// marketplaceRepoPause and hubMarketplaceDir) while the accepted full
+	// run is still crawling; waitRefresh below guards its calls the same
+	// way.
+	t.Cleanup(waitFull)
+	waitFull()
 
 	rec = mktDo(s, httptest.NewRequest(http.MethodGet, "/api/marketplace/status", nil))
 	if rec.Code != 200 {
