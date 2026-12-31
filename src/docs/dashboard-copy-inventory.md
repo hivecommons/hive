@@ -993,6 +993,19 @@ nothing.
 - **Words** — 1 each + 2
 - **Held by** — the view choice by `stage_tracker_simple_view.test.js` (*Simple is the default; the browser choice wins over the hub default*); the settings markup itself has no test
 
+### `hive-news.js` (`hiveNewsHTML`, `hiveNewsStoryHTML`) and `Build` (Go, `pkg/hivenews`)
+
+- **Reaches** — the *Hive News* section:
+  *300 changes finished in 17 projects*,
+  a story's headline
+  (*app: 3 problems fixed about “settings”*),
+  its counts,
+  *Why it matters*,
+  and *Generated from 490 items at …*.
+  New (hivecommons/hive#28901)
+- **Words** — one story ≤ 60 + the quoted titles
+- **Held by** — `TestHiveNewsPage`, `TestBuildGroupsByTopicAndAcrossProjects`
+
 ### Go `nextStepOwnerActions` (`stage_tracker_next_step.go`)
 
 - **Reaches** — the owner's own buttons that stand in for *Let hive decide* once the hive answered:
@@ -1410,7 +1423,7 @@ Under *Open*, in place of its line, whether the queue grew, and the chart of wha
 - *▼ down 8 in the last hour*
 - *▬ the same as an hour ago*
 - *Open items: 201 now, 189 an hour ago, from the hive's own readings of the board, one every 15 minutes. Read Dec 30, 21:05.* (its hover, and a line in Details)
-- *Coming in and leaving per hour, last 24 hours. Latest recorded hour: 26 came in, 19 left.* (the chart's accessible name)
+- *Coming in and leaving per hour, last 9 hours. Latest recorded hour: 26 came in, 19 left.* (the chart's accessible name; the count runs from the first hour on record to the last, so it says 24 only once a full day is on record)
 - *Solid line: came in. Dashed line: left. Filled between them: growing or shrinking.* (the chart's hover)
 
 The sentence's hover and the first line of Details say:
@@ -1457,6 +1470,45 @@ New ([#28692](https://github.com/hivecommons/hive/issues/28692), [#28745](https:
 
 - **Words** — 2 sentences; notes and refusals ≤ 12
 - **Held by** — `flow_panel.test.js`, `pkg/autobalance/flow_say_test.go`, `flow_not_moving_test.go`, `flow_queue_test.go`
+
+### `static/flow-panel.js` (`drawFilters`, `filterWords`, `filtered`) and `SayFlowView` (Go, `pkg/autobalance`), the card narrowed
+
+The four choices are Repo, Workflow, For and Author, each with a value for all of it:
+
+- *All repos*
+- *All workflows*
+- *Everyone*
+- *End users*
+- *Internal*
+- *Hive*
+- *Contributors*
+
+What is shown, beside the button that goes back:
+
+- *Showing: buzzsaw, end users*
+- *Not here any more: crux*
+- *Not kept: the hive answered 403*
+- *Show all*
+
+The sentence, and what stands in for it:
+
+- *CI holds the most: 22 of 31 items in work.*
+- *Nothing is in work here now.*
+- *Reading the numbers for buzzsaw…*
+- *The numbers for buzzsaw could not be read. The next refresh tries again.*
+
+Where the past is not known:
+
+- *Not enough history yet* (in place of a line)
+- *Not enough history yet for end users. The record that tells these apart began Dec 31, 03:00.*
+- *2 more opened or merged in the last hour cannot be told apart, so they are in none of these numbers.*
+
+The title of the list that no choice narrows:
+
+- *Your turn (3), all repos*
+
+- **Words** — 1 sentence; choices ≤ 2
+- **Held by** — `flow_panel.test.js`, `flow_filter_test.go`, `pkg/autobalance/flow_filter_test.go`
 
 ### `static/flow-panel.js` (`adjView`, `adjHtml`, `adjRefresh`)
 
