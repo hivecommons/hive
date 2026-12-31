@@ -2740,10 +2740,12 @@ adapter all refuse; a relay request stays queued without spending an
 attempt), does not update a member's branch, and does not offer a member or
 the train pull request itself as rework or fix work. On a repository Prow
 Tide merges, the [Prow self-satisfaction pass](#prow-merge-gate-self-satisfaction-lgtm--approved)
-applies no `lgtm` or `approved` label to any pull request on that base, the
-train pull request included, and logs the skip as `train-pr:open#<n>`: Tide
-would merge on those labels within the minute and void the train
-([#27654](https://github.com/hivecommons/hive/issues/27654)). A push or a merge by a
+applies no `lgtm` or `approved` label to a pull request that would void the
+train, the train pull request included, and logs the skip as
+`train-pr:open#<n>`: Tide would merge on those labels within the minute and
+void the train ([#27654](https://github.com/hivecommons/hive/issues/27654)).
+One that shares nothing with the train lands beside it (see *What may merge
+beside an open train*, below) and is labelled as usual. A push or a merge by a
 person or another bot is outside its control and voids the train, and so
 does a person's own merge from the dashboard; a person's `/lgtm` and
 `/approve` still let Tide merge until its query excludes
@@ -2913,7 +2915,8 @@ nothing on their own ([#28920](https://github.com/hivecommons/hive/issues/28920)
 - With a second ready pull request the lanes build a train. A lone one waits
   `partner_wait` (default 10 minutes, counted from when the hive reads its checks
   green, and standing still while a train is open), then leaves the line and
-  merges alone.
+  merges alone. The clock is kept in memory, like the forecast numbers: after a
+  restart it starts again.
 - Not put in line: a fork, a pull request a person must merge (a hold,
   `needs-human`, a human-merge path, an oversize label), one the hive may not
   label, and one that may merge beside the open train. They keep the path they

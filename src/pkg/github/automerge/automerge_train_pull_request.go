@@ -145,8 +145,14 @@ type TrainPullRequestPolicy struct {
 	// forecast to land the ready pull requests at least MinSaving sooner
 	// than merging them singly, one every SingleMergeTime
 	// (automerge_train_choice.go).
-	OnlyWhenFaster             bool
-	SingleMergeTime, MinSaving time.Duration
+	OnlyWhenFaster bool
+	// SingleMergeTime is how long one merge takes when nothing has to be
+	// tested again; the one-at-a-time forecast multiplies it by the ready
+	// pull requests.
+	SingleMergeTime time.Duration
+	// MinSaving is how much sooner a train must be than merging one at a
+	// time before one opens.
+	MinSaving time.Duration
 }
 
 // DefaultTrainPullRequestMemberWait is the wait for a member's own
