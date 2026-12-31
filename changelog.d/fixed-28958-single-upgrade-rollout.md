@@ -1,1 +1,1 @@
-- A hosted hive that an upgrade request pinned to the new commit is no longer switched back onto the moving channel tag when the digest it runs is already the channel's, so one upgrade request restarts it once instead of twice (#28958).
+- A hosted hive that an upgrade request pinned to the new commit is no longer switched back onto the moving channel tag when the digest it runs is already the channel's, so one upgrade request restarts it once instead of twice ([#28958](https://github.com/hivecommons/hive/issues/28958)).
