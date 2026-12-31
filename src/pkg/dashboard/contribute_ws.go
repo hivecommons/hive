@@ -2026,6 +2026,14 @@ type ContributeWSHub struct {
 	// (hivecommons/hive#28935, contribute_push_target.go).
 	forkPushTargetsMu sync.Mutex
 	forkPushTargets   map[string]forkPushTargetEntry
+	// forkArchivedNoted remembers the issues that already carry the
+	// archived-fork release comment, so one refusal posts it once
+	// (#28935, contribute_push_target.go). Guarded by forkArchivedNotedMu.
+	forkArchivedNotedMu sync.Mutex
+	forkArchivedNoted   map[string]struct{}
+	// forkArchivedNotes tracks the detached archived-fork note posts, so
+	// tests can wait for them (#28935).
+	forkArchivedNotes sync.WaitGroup
 	// forkRepoReaderHook replaces the forge read of a contributor's fork; a
 	// test hook.
 	forkRepoReaderHook forge.RepoReader
