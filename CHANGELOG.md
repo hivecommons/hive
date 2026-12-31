@@ -11,6 +11,40 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.506.2)
+
+### Changed
+
+- The Go file-size ratchet is now enforced: a pull request that grows an oversized non-test Go file past its baseline entry in `src/.go-file-size-ratchet.txt`, or adds a new non-test Go file over 800 lines, fails CI instead of merging with a warning annotation. The baseline was reset once at the current v6 line counts (284 entries), so the shrink-only rule applies from today's state ([#29106](https://github.com/hivecommons/hive/issues/29106)).
+
+### Fixed
+
+- One issue, one worker, whichever of a fleet's connections asks: a live task lease now holds its issue against a new hand-out even when the asking relay connection runs under the same contributor identity as the lease. Until now the asker's own lease was skipped ("asking for work says you are not holding a task"), a rule written for one relay with one connection; a fleet that runs several connections under one identity could be handed the same issue twice within a minute, ending in two pull requests minutes apart. Resuming a dropped task is unaffected — it goes through the task lease, not selection — and completing, failing or abandoning a task still releases the issue at once ([#29086](https://github.com/hivecommons/hive/issues/29086)).
+- Hive News: picking a time window while reading the Feed now switches to the newspaper page where it is drawn, a failed second pick no longer leaves automatic refresh off, the `config_news` audit entry records the three `show_*` settings, and settings are read and written under a lock (#29100).
+- A Forgejo server error (5xx, 429, timeout or network failure) while the forgejo close-on-merge and queue sweeps read the hive's own user now logs at INFO and retries on the next sweep, instead of a WARN per repo that self-reported as `unclassified_error_repeated` with a misleading `forgejo.login` hint ([#29101](https://github.com/hivecommons/hive/issues/29101)).
+
+### Security
+
+- The hub's webhook relay signature now binds `X-GitHub-Event`, so a captured relayed delivery can no longer be re-dispatched under another event name on a hosted spoke; the hub signs the bound shape only for spokes whose heartbeat reports `webhook_relay_event_bound`, and spokes still accept the unbound shape older hubs and hive-mx mail relays send ([#29067](https://github.com/hivecommons/hive/issues/29067)).
+
+## 2026-12-31 (v6.506.1)
+
+### Changed
+
+- The Settings → Security tab's tooltips and help text are rewritten in short plain sentences, with each product term it uses (sentinel, sweep, kick, governor, ACMM level, lane, fail-open/fail-closed, substrate actor) explained in a few words the first time the tab uses it, so a reader who has never used Hive can follow what each setting does (#28843).
+
+## 2026-12-31 (v6.506.0)
+
+### Added
+
+- The hive's own adjudicator records recommendations on the items that ask a person, through `hive-review --recommendation-file` and a kick section that lists them beside the escalated pull requests, so a hive without an external adjudicator gets recommendations too; the record runs through the same fact check and store the worker route uses, is audited as `agent_recommendation_recorded`, and an item is given to one adjudicator at a time, wherever it runs. The five older drop-box watchers (review, issue, merge, PR and push-branch requests) now take the owning UID from the inode their bytes were read from instead of re-statting the path, so a symlink swapped between the read and the check can no longer put another owner behind a request. A recommendation the cross-process lane-claim ledger lock cannot admit records nothing at all, in memory or on disk, and is answered not-saved for the worker to retry, so the board never shows a record its delivering worker was told had failed ([#28818](https://github.com/hivecommons/hive/issues/28818)).
+- Hive News: the owner can now change its settings on the page without a restart (on or off, publishing time, hours covered, sections shown), and anyone reading it can ask for an on-demand edition of the last 6 hours, 24 hours, 7 days or a date range, which is never archived ([#28896](https://github.com/hivecommons/hive/issues/28896)).
+- The four figures of the Flow panel say how they stand against their own last 30 days at the same time of day, such as "18% above usual", with the usual as a dotted line in their charts. The dots of the track now move: slower where a stage takes longer, close together where more comes in than leaves, and a stopped square for an old item. They stand still under reduced motion ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+
+### Fixed
+
+- A contributor whose fork of a repository is archived is no longer handed that repository's issues: the hive reads the fork through the forge layer before dispatch, offers the contributor other work, tells them the fork is archived and how to unarchive it, and leaves the issue free for a contributor who can push, instead of letting one worker after another finish a fix it cannot deliver; the fork checked is the fork of the repository the credential is scoped to — for an issue that routes its fix to another managed repository, the fix repository — and the rescan after a rolled-back hand-out withholds that issue under `fork_archived` instead of re-offering it up to the retry cap; standby auto-dispatch skips an archived-fork relay before the lease and falls through to the next candidate instead of aborting the dispatch ([#28935](https://github.com/hivecommons/hive/issues/28935)).
+
 ## 2026-12-31 (v6.505.1)
 
 ### Changed

@@ -1216,6 +1216,12 @@ type HeartbeatPayload struct {
 	// no key (or a spoke too old to report one); the key itself never travels
 	// spoke → hub.
 	WebhookRelayKeyFingerprint string `json:"webhook_relay_key_fingerprint,omitempty"`
+	// WebhookRelayEventBound reports that this spoke verifies hub relay
+	// signatures that bind X-GitHub-Event (hivecommons/hive#29067,
+	// github.VerifyWebhookRelaySignatureCrossing). The hub signs GitHub
+	// relays to this spoke in the event-bound shape only while it is set;
+	// older spokes omit it and keep receiving the unbound shape.
+	WebhookRelayEventBound bool `json:"webhook_relay_event_bound,omitempty"`
 	// GitHubAppID is the App ID this spoke believes it is authenticating AS —
 	// cfg.GitHub.AppID, non-secret. It exists to make one specific distinction
 	// decidable on the hub: a per-hive key that is WRONG versus a per-hive key

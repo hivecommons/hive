@@ -89,7 +89,7 @@ func TestAssignGate_HeldIssueNeverAssignedFromStaleCache(t *testing.T) {
 	if fake.readCount(gateHeldIssue) != 1 {
 		t.Fatalf("held issue read %d times, want exactly 1 before assignment", fake.readCount(gateHeldIssue))
 	}
-	for key := range hub.leasedIssueKeys("someone-else", time.Now()) {
+	for key := range hub.leasedIssueKeys(time.Now()) {
 		if key == gateRepo+"#19788" {
 			t.Fatal("a lease was recorded for the held issue")
 		}

@@ -5,10 +5,9 @@ name: Go file-size ratchet
 # src/.go-file-size-ratchet.txt may shrink but not grow; new files may not
 # exceed 800 lines (#20019).
 #
-# Rollout: warning-only for one release, then enforced. Until then the check
-# step runs with continue-on-error, so a violation shows as an error
-# annotation on the PR diff without failing the job. To enforce, delete the
-# continue-on-error line below.
+# Enforced since #29106, which ended the #20019 warning-only rollout and
+# reset the baseline once at the then-current line counts: a violation fails
+# the job, not just an annotation on the PR diff.
 on:
   pull_request:
     paths:
@@ -37,7 +36,5 @@ jobs:
           sparse-checkout: src
 
       - name: Check non-test Go file sizes against the baseline
-        # Warning-only rollout (#20019): remove after one release to enforce.
-        continue-on-error: true
         working-directory: src
         run: bash scripts/check-go-file-size-ratchet.sh .go-file-size-ratchet.txt

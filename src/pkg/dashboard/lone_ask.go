@@ -14,7 +14,6 @@ import (
 	"github.com/hivecommons/hive/pkg/delegatedecision"
 	"github.com/hivecommons/hive/pkg/escalation"
 	"github.com/hivecommons/hive/pkg/gfi"
-	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine/prstage"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 	"github.com/hivecommons/hive/pkg/worksource"
@@ -53,11 +52,13 @@ func workerNoteAsks(note string) bool {
 }
 
 // personDecidedAt is itemDecidedAt without what the hive decided by itself, so
-// the hive's own step never hands a head a fresh limit.
+// the hive's own step never hands a head a fresh limit. The recorded directions
+// are read through repoItemDecisionChangeRequests, the same store the dashboard
+// writes them in.
 func (s *Server) personDecidedAt(repo string, number int) time.Time {
 	repo = s.canonicalLaneRepo(repo)
 	at, hiveID := time.Time{}, s.delegateHiveID()
-	if req, ok := review.DefaultHumanChangeRequests().NewestByPerson(repo, number); ok {
+	if req, ok := repoItemDecisionChangeRequests().NewestByPerson(repo, number); ok {
 		at = req.RecordedAt
 	}
 	for _, a := range s.operatorActions().List(repo, number) {
@@ -68,6 +69,8 @@ func (s *Server) personDecidedAt(repo string, number int) time.Time {
 	return at
 }
 
+// loneAskHead is the head a lone ask waits on: the pull request's own, or the
+// loneAskIssueHead stand-in for an issue, which has no head of its own.
 func loneAskHead(it StageTrackerItem) string {
 	if it.Kind == "issue" {
 		return loneAskIssueHead
