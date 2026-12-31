@@ -178,6 +178,44 @@ func TestFlowRunnerWait(t *testing.T) {
 	}
 }
 
+// The split of a change's time in checks is said for the repository it was
+// measured in, while the measurement is fresh, and only where Buzzsaw reports
+// it: a Buzzsaw older than the field leaves the stop to a job's wait, and the
+// card says nothing about the split (hivecommons/hive#28911).
+func TestFlowCISplit(t *testing.T) {
+	s, ask := flowFilterServer(t)
+	set := func(panel string, readAt time.Time) {
+		s.buzzsaw.mu.Lock()
+		defer s.buzzsaw.mu.Unlock()
+		s.buzzsaw.panel, s.buzzsaw.fetchedAt = json.RawMessage(panel), readAt
+	}
+	split := `{"repo":"acme/console","since":"2026-12-24T00:00:00Z","until":"2026-12-31T00:00:00Z","change_ci":{"wall_minutes_p50":34,"blocked_waiting_minutes_p50":25,"running_minutes_p50":9,"n":212},"queue_seconds":{"p50":720,"n":840}}`
+	set(split, time.Now())
+	for query, want := range map[string]bool{"": true, "?repo=acme/console": true, "?repo=acme/docs": false} {
+		_, got := ask(http.MethodGet, query, "rita", "")
+		ci := got.Stages.Stages[2]
+		if (ci.CISplit != nil) != want || want && (ci.CISplit.WallMinutes != 34 || ci.CISplit.WaitingMinutes != 25 || ci.CISplit.RunningMinutes != 9 || ci.CISplit.Changes != 212 || ci.CISplit.WindowHours != 168) {
+			t.Errorf("%q: %+v", query, ci.CISplit)
+		}
+		// Where the split is said, it takes the per-job wait's place; for
+		// another repository, neither measurement applies.
+		if ci.RunnerWait != nil {
+			t.Errorf("%q: wait %+v", query, ci.RunnerWait)
+		}
+	}
+	// A Buzzsaw older than the split serves change_ci without the field, so a
+	// zero must not read as a measured "no waiting".
+	set(`{"repo":"acme/console","change_ci":{"wall_minutes_p50":34,"n":212},"queue_seconds":{"p50":720,"n":840}}`, time.Now())
+	_, got := ask(http.MethodGet, "", "rita", "")
+	if ci := got.Stages.Stages[2]; ci.CISplit != nil || ci.RunnerWait == nil {
+		t.Errorf("no split in the answer: split %+v, wait %+v", ci.CISplit, ci.RunnerWait)
+	}
+	set(split, time.Now().Add(-48*time.Hour))
+	if c := flowCISplit(s, time.Now()); c != nil {
+		t.Errorf("two days old: %+v", c)
+	}
+}
+
 func TestFlowAgeFollowsTheChoice(t *testing.T) {
 	s, _ := flowFilterServer(t)
 	s.flowHistory()
