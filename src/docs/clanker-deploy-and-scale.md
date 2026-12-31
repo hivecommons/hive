@@ -370,8 +370,14 @@ the patch above is for a deployment already running the other launcher, and brin
 the two launchers together is separate work.
 
 The sec-check prompt runs `bin/cve-sweep.py` from the launcher's checkout of
-this repository, and it covers the repositories in `HIVE_PRODUCER_REPOS` and no
-others. Add a repository there when the hive starts to manage it.
+this repository. The sweep's `--repos` is the prompt's `@@REPOS@@`, so it
+covers the resolved list — the hive's `role-repos` answer, every managed
+repository of the role that a pause has not held back entirely
+([#28769](https://github.com/hivecommons/hive/issues/28769)) — and
+`HIVE_PRODUCER_REPOS` only sets the fallback list for a hive that cannot be
+reached. A repository the hive starts to manage is swept with nothing to set;
+the hand-kept list this page used to describe is no longer how coverage is
+decided.
 
 A producer role with no item lane (`strategist`, `redteam`), or `dedupe`, can
 also run as a lane worker: its cadence lane offers exactly one turn item while the

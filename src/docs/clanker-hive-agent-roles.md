@@ -2983,20 +2983,24 @@ scheduler (for example one Kubernetes CronJob per role) starts
 `bin/producer-entrypoint.sh`, which runs one bounded agent turn that files
 issues and exits. The turn files on GitHub with the contributor's own token,
 so the hive never sees the write and cannot stop the scheduler. The entry
-point is the control point, and it asks the hive three questions: two
-before it stages a credential or starts a turn, and one before the turn
-picks its repositories:
+point is the control point, and it asks the hive three questions, in the
+order it asks them — the repository list is resolved before the turn is
+asked for, so the question that starts the turn names the resolved list and
+a role the hive covers nowhere skips the tick without consuming cadence:
 
 1. `GET /api/contribute/role-trust?role=<role>`: may this identity run the
    role at all.
-2. `GET /api/contribute/producer-allowed?role=<role>`: may a turn of this
-   role start now.
-3. `GET /api/contribute/role-repos?role=<role>`: which repositories the
+2. `GET /api/contribute/role-repos?role=<role>`: which repositories the
    role's turn covers
    ([#28769](https://github.com/hivecommons/hive/issues/28769)) — every
    repository the hive manages for the role, minus those a pause holds back
    entirely (write-restricting settings are named, not dropped). See [The turn's repository
    list](#the-turns-repository-list) below.
+3. `GET /api/contribute/producer-allowed?role=<role>`: may a turn of this
+   role start now — asked with the resolved list as `repos`, so while
+   `governor.producer_repo_weighting` is on the hive weighs the
+   repositories this run really rotates over
+   ([#28991](https://github.com/hivecommons/hive/issues/28991)).
 
 ```bash
 curl -sS -H "Authorization: Bearer $HIVE_REVIEWER_TOKEN" \
@@ -3058,7 +3062,7 @@ The entry point reads its settings from the environment:
 | `HIVE_PRODUCER_REPOS` | Comma-separated repositories of the FALLBACK list, used only when the hive cannot be reached. The list a run rotates across comes from the hive (`GET /api/contribute/role-repos`, [#28769](https://github.com/hivecommons/hive/issues/28769)): every managed repository of the role, minus those a pause holds back entirely. Nothing needs to be set for a producer to cover every managed repository. Whichever list the run resolved — the hive's, or this fallback — is sent with the `producer-allowed` question as `repos`; while `governor.producer_repo_weighting` is on, the hive answers with `repo_weighting` and the focus and the prompt's list follow it, never outside the resolved list ([#28991](https://github.com/hivecommons/hive/issues/28991)). |
 | `HIVE_PRODUCER_MAX_ISSUES` | Issue cap passed to the prompt: the most one turn files. Default `2`. The turn files under the LOWER of this and the hive's `governor.producer_max_issues` for the role (carried on the `producer-allowed` answer as `producer_max_issues`, [#28748](https://github.com/hivecommons/hive/issues/28748)); when the hive states no number this one stays the only cap. How often a turn runs is the governor's cadence, not this. |
 | `HIVE_PRODUCER_TURN_TIMEOUT_S` | Turn deadline in seconds. Default `2400`. |
-| `HIVE_PRODUCER_TURN_REPORT_TIMEOUT_S` | Bound in seconds on one turn report to the hive (`POST /api/contribute/role-turn`), so a slow hive cannot hold the job. Default `15`. |
+| `HIVE_PRODUCER_TURN_REPORT_TIMEOUT_S` | Bound in seconds on the entry point's asks of the hive — the `role-repos` question and one turn report (`POST /api/contribute/role-turn`) — so a slow hive cannot hold the job. Default `15`. |
 | `HIVE_PRODUCER_PROMPTS_DIR` | Directory holding `<role>.md`. Default `/opt/clanker-prompts`. |
 | `HIVE_PRODUCER_SECRETS_DIR` | Directory holding `contributor.env`, `litellm.env` and `reviewer-token`. Default `/opt/clanker-secrets`. |
 | `HIVE_PRODUCER_WORK_DIR` | Working directory. Default `/work`. |
