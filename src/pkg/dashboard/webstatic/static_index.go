@@ -109,6 +109,9 @@ func gzipBytes(raw []byte) []byte {
 	return nil
 }
 
+// AcceptsGzip reports whether an Accept-Encoding header allows gzip.
+func AcceptsGzip(acceptEncoding string) bool { return acceptsGzip(acceptEncoding) }
+
 // acceptsGzip reports whether the request's Accept-Encoding allows gzip.
 // A bare substring check would treat "gzip;q=0" (an explicit refusal) as
 // acceptance, so each listed coding is inspected for a zero q-value.

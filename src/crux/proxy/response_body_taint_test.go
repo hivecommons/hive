@@ -18,6 +18,16 @@ func TestIsUntrustedBodyRESTRead(t *testing.T) {
 		"/repos/o/r/pulls/7/reviews",
 		"/repos/o/r/pulls/7/reviews/9/comments",
 		"/repos/o/r/issues/7?state=all",
+		// PR files (patch text), PR commits, commits and check runs (#28973).
+		"/repos/o/r/pulls/7/files",
+		"/repos/o/r/pulls/7/files?per_page=100",
+		"/repos/o/r/pulls/7/commits",
+		"/repos/o/r/commits",
+		"/repos/o/r/commits/0123456789abcdef0123456789abcdef01234567",
+		"/repos/o/r/commits/main",
+		"/repos/o/r/commits/deadbeef/check-runs",
+		"/repos/o/r/check-runs/12345",
+		"/repos/o/r/check-runs/12345/annotations",
 	}
 	for _, p := range yes {
 		if !isUntrustedBodyRESTRead("GET", p) {
@@ -28,7 +38,9 @@ func TestIsUntrustedBodyRESTRead(t *testing.T) {
 		{"POST", "/repos/o/r/issues/7"},
 		{"PATCH", "/repos/o/r/issues/7"},
 		{"GET", "/repos/o/r/issues/7/labels"},
-		{"GET", "/repos/o/r/pulls/7/files"},
+		{"GET", "/repos/o/r/issues/7/reactions"},
+		{"GET", "/repos/o/r/issues/comments/123/reactions"},
+		{"GET", "/repos/o/r/pulls/7/files/README.md"},
 		{"GET", "/repos/o/r/repos/other"},
 		{"GET", "/user"},
 	}

@@ -232,13 +232,13 @@ assert.ok(strip(row).includes('title="Merge queue — admitted, merging · Next 
 assert.ok(text(row).includes('#102') && text(row).includes('Merging'), text(row));
 // Full PR row for 095: Merge gate lit as Soaking (not a detour), hive actor,
 // chevron tooltip names the real stage and the time left; headline carries it too.
-row = stageTrackerRowHtml({ repo: 'acme/console', number: 13020, kind: 'pr', stage: 95, author: 'hive-bot', author_kind: 'hive', soak_remaining_seconds: 17 * 60 + 1 }, stages, ctx);
+row = stageTrackerRowHtml({ repo: 'acme/console', number: 13020, kind: 'pr', stage: 95, author: 'hive-bot', author_kind: 'hive', soak: { until: new Date(Date.now() + 1050000).toISOString() } }, stages, ctx);
 assert.deepStrictEqual(segStates(row), [D, D, D, D, D, 'active', 'todo cap'], '095 lights the Merge gate column, no detour');
 assert.ok(strip(row).includes('title="Pre-merge soak — admitted, soaking — 18m left · Next move: hive"'), 'chevron tooltip carries 095 + time left: ' + row);
 assert.ok(tooltip(row).startsWith('Pre-merge soak — 18m left'), 'headline: ' + tooltip(row));
-assert.strictEqual(stageTrackerHeadline({ stage: 95 }), 'Pre-merge soak', 'no remaining known → plain headline');
-assert.strictEqual(stageTrackerHeadline({ stage: 95, soak_remaining_seconds: 5400 }), 'Pre-merge soak — 1h30m left');
-assert.strictEqual(stageTrackerHeadline({ stage: 95, kind: 'issue', soak_remaining_seconds: 60 }), 'Pre-merge soak — 1m left (its PR)');
+assert.strictEqual(stageTrackerHeadline({ stage: 95 }), 'Pre-merge soak', 'no end time known → plain headline');
+assert.strictEqual(stageTrackerHeadline({ stage: 95, soak: { until: new Date(Date.now() + 5400000).toISOString() } }), 'Pre-merge soak — 1h30m left');
+assert.strictEqual(stageTrackerHeadline({ stage: 95, kind: 'issue', soak: { until: new Date(Date.now() + 60000).toISOString() } }), 'Pre-merge soak — 1m left (its PR)');
 assert.strictEqual(stageTrackerAnchor(95, stages, 'pr'), STAGE_TRACKER_MERGE_COLUMN, '095 anchors on the merge gate column');
 
 // PR returned to contributor: detour badge rides Review; chip cap = author kind + first modifier (+N).
