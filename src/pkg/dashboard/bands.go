@@ -50,10 +50,6 @@ var (
 	prHumanGateLabels         = []string{"needs-human", prNeedsDecisionLabel, "needs-decision", "2-discussing"}
 	issueBandOrder            = []string{"ready", "in-progress", "agent-filed", "waiting", "done"}
 	prBandOrder               = []string{"waiting", "eligible", "blocked", "in-review", "open", "draft"}
-	// holdLabelSpellings is a private copy of the owner's merge-hold set so
-	// a test that mutates stagelabels.MergeHoldLabels cannot leak into band
-	// classification; it is never re-spelled here (hivecommons/hive#29240).
-	holdLabelSpellings = slices.Clone(stagelabels.MergeHoldLabels)
 )
 
 // issueLabelChips names the label that put an issue in the waiting band, in
@@ -816,38 +812,6 @@ func issueStale(createdAt, updatedAt time.Time, staleDays int, now time.Time) bo
 		return false
 	}
 	return now.Sub(activity) > time.Duration(staleDays*hoursPerDay)*time.Hour
-}
-
-func holdLabels(labels []string, hiveID string) []string {
-	canonical := strings.ToLower(github.CanonicalHiveHoldLabel(hiveID))
-	out := make([]string, 0)
-	for _, label := range labels {
-		lower := strings.ToLower(label)
-		// A `hive-pause/` label holds only the hive it names. Any other one is
-		// a stale foreign hold whose hive is gone and can never lift it, so it
-		// must not read as a hold here either — and it must not fall through
-		// to the substring rule, where a hosted id's "placeHOLDer" reads as a
-		// generic `hold` (hivecommons/hive#25178 family; rows 18524, 20809, 21298, 24964).
-		if strings.HasPrefix(lower, github.HiveHoldLabelPrefix) {
-			if lower == canonical {
-				out = append(out, label)
-			}
-			continue
-		}
-		if stagelabels.IsDoNotMerge(lower) || containsAnyHoldLabel(lower, holdLabelSpellings) || github.IsHiveGateLabel(label) {
-			out = append(out, label)
-		}
-	}
-	return out
-}
-
-func containsAnyHoldLabel(s string, needles []string) bool {
-	for _, needle := range needles {
-		if strings.Contains(s, needle) {
-			return true
-		}
-	}
-	return false
 }
 
 // heldReason is the hold tooltip / hold_reason. It names a hold label only

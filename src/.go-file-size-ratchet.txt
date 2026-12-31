@@ -85,7 +85,7 @@
 1182 pkg/dashboard/api_version.go
 1159 pkg/dashboard/api_widget_panels.go
 994 pkg/dashboard/audit.go
-898 pkg/dashboard/bands.go
+865 pkg/dashboard/bands.go
 973 pkg/dashboard/claims_api.go
 949 pkg/dashboard/clanker_resolution.go
 2784 pkg/dashboard/cli_models.go
@@ -288,5 +288,5 @@
 1131 pkg/tui/panes/hives.go
 856 pkg/tui/panes/hives_tree.go
 841 pkg/worksource/jira.go
-1040 pkg/worksource/linear.go
+1037 pkg/worksource/linear.go
 939 pkg/writeback/gate.go

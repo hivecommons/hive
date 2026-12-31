@@ -26,7 +26,6 @@ import (
 
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/prosefilter"
-	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
 // defaultLinearBaseURL is Linear's single GraphQL endpoint.
@@ -34,12 +33,6 @@ const defaultLinearBaseURL = "https://api.linear.app/graphql"
 
 // defaultLinearStates is used when a team's States list is empty.
 var defaultLinearStates = []string{"Todo", "In Progress", "Backlog"}
-
-// defaultLinearHoldLabels is a private copy of the owner's merge-hold set
-// (stagelabels.MergeHoldLabels), so Linear and GitHub hold gating cannot
-// drift and a test that mutates the owner's slice cannot leak into Linear
-// tests (hivecommons/hive#29240).
-var defaultLinearHoldLabels = slices.Clone(stagelabels.MergeHoldLabels)
 
 // LinearTeamConfig maps one Linear team to the GitHub repo its agents clone.
 type LinearTeamConfig struct {
