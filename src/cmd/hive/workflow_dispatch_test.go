@@ -78,12 +78,16 @@ func TestWorkflowDispatchPendingLapses(t *testing.T) {
 func TestWorkflowDispatchActive(t *testing.T) {
 	off := false
 	cfg := &config.Config{}
+	if !workflowDispatchActive(cfg) {
+		t.Fatal("dispatch must default on with workflow.enabled unset")
+	}
+	cfg.Workflow.SetEnabled(false)
 	if workflowDispatchActive(cfg) {
-		t.Fatal("active with workflow.enabled off")
+		t.Fatal("workflow.enabled: false ignored")
 	}
 	cfg.Workflow.SetEnabled(true)
 	if !workflowDispatchActive(cfg) {
-		t.Fatal("dispatch must default on")
+		t.Fatal("workflow.enabled: true must dispatch")
 	}
 	cfg.Workflow.Dispatch.Enabled = &off
 	if workflowDispatchActive(cfg) {
