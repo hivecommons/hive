@@ -157,6 +157,11 @@ github.com/hivecommons/hive/pkg/gfi
 github.com/hivecommons/hive/pkg/github
 github.com/hivecommons/hive/pkg/governor
 github.com/hivecommons/hive/pkg/hiveadvisor
+# hivenews: GET /api/news and GET /api/news/{year}/{month}/{day} serve the
+# editions the news publisher builds, dates and stores; a leaf importing no
+# dashboard code (pkg/atomicfile beside the standard library), and no
+# existing seam reaches it (hivecommons/hive#28901).
+github.com/hivecommons/hive/pkg/hivenews
 github.com/hivecommons/hive/pkg/hivestate
 # holdguard: dashboard releases record the reviewed head in the governor's shared hold-guard ledger (hivecommons/hive#20164).
 github.com/hivecommons/hive/pkg/holdguard
