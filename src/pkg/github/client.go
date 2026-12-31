@@ -1168,11 +1168,16 @@ func (c *Client) isReviewerAgent(agent string) bool {
 }
 
 // SetAdjudicatorAgentFunc tells the relay which lanes work the adjudication
-// lane (config.AgentAdjudicates). Such a lane is not a reviewer —
-// SetReviewerAgentFunc reports false for it — but it carries the reviewer
-// role, so the review-request watcher admits it beside reviewers to carry
-// the adjudication marker the stall fallback's needs-human lift reads
-// (hivecommons/hive#25831, hivecommons/hive#28781).
+// lane (config.AgentAdjudicates). Such a lane is not a reviewer
+// (review.ReviewCapable is false for it) but it carries the reviewer role,
+// so the review-request watcher admits it beside reviewers to carry the
+// adjudication marker the stall fallback's needs-human lift reads
+// (hivecommons/hive#25831, hivecommons/hive#28781). Whether the installed
+// reviewer func reports it is configuration-dependent — production wires
+// ReviewsOrAdjudicates, true for the adjudicator until
+// review.reviewer_agents excludes it — so this separate func is what keeps
+// the marker carried in that case; the two terms guard different
+// configurations and neither subsumes the other.
 func (c *Client) SetAdjudicatorAgentFunc(fn func(agent string) bool) {
 	if c == nil {
 		return

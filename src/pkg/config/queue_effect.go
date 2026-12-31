@@ -108,10 +108,10 @@ const (
 // that routes it to its contract; it is no reviewer of the review swarm
 // (hivecommons/hive#28781).
 //
-// It mirrors the dashboard's agentAdjudicates
-// (src/pkg/dashboard/clanker_adjudication_lane.go), which admits the same
-// agents to the Clanker adjudication lane (hivecommons/hive#26216); keep the
-// two in step.
+// The dashboard's agentAdjudicates
+// (src/pkg/dashboard/clanker_adjudication_lane.go) delegates to this
+// function, so the Clanker adjudication lane admits the same agents
+// (hivecommons/hive#26216).
 func AgentAdjudicates(name string, a AgentConfig) bool {
 	base := name
 	if a.ReplicaOf != "" {

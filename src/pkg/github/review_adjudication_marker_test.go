@@ -11,12 +11,12 @@ import (
 )
 
 // hivecommons/hive#28781 made the adjudicator a non-reviewer
-// (isReviewerAgent is false for it with no review.reviewer_agents list), but
-// its reviewer role exists to route its kick to the adjudication lane, and
-// the lane's verdict is the REVIEWER ADJUDICATION marker the stall
-// fallback's needs-human lift reads (hivecommons/hive#25831). The watcher
-// must keep admitting the adjudication lane to carry the marker, while every
-// other non-reviewer lane's body still has the marker defanged.
+// (review.ReviewCapable is false for it), but its reviewer role exists to
+// route its kick to the adjudication lane, and the lane's verdict is the
+// REVIEWER ADJUDICATION marker the stall fallback's needs-human lift reads
+// (hivecommons/hive#25831). The watcher must keep admitting the
+// adjudication lane to carry the marker, while every other non-reviewer
+// lane's body still has the marker defanged.
 
 // adjudicationMarkerFake is a GitHub fake for PR o/r#5 (hive-authored) that
 // records the body of every review posted on it.
@@ -58,10 +58,13 @@ func (f *adjudicationMarkerFake) serve(t *testing.T) *httptest.Server {
 	return srv
 }
 
-// adjudicationMarkerClient is a review relay client wired the way
-// installReviewVerdictSettings wires it after hivecommons/hive#28781: only
-// the reviewer is review-capable, and the adjudication lane is named
-// separately.
+// adjudicationMarkerClient is a review relay client wired like a hive whose
+// review.reviewer_agents names only the reviewer, so isReviewerAgent is
+// false for the adjudication lane and the separately-named adjudication
+// func is the only term keeping its marker unquoted — the configuration
+// where the hivecommons/hive#28781 term is load-bearing. (Production's
+// installReviewVerdictSettings installs ReviewsOrAdjudicates instead, which
+// admits the adjudicator until a list excludes it.)
 func adjudicationMarkerClient(t *testing.T, srvURL string) *Client {
 	t.Helper()
 	c := reviewTestClient(t, srvURL)
