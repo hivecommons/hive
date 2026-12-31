@@ -599,6 +599,17 @@ governor's own snapshot every ~15 minutes:
   through the write-back gate as `issue_file` and is audited as
   `shared-ci-issue-filed` or `shared-ci-issue-updated`.
 
+The Flow panel's **Start a fix** button is a third way a tracker comes to
+exist (hivecommons/hive#28743): the owner's click on a red base branch files
+or reuses the tracker for the checks failing on the primary repository's
+base, at most five checks a click, through the same path as the sweep with
+every gate above (an open tracker reused, a foreign incident left alone, the
+wait after a close, the write-back gate) — but with no `min_prs` minimum and
+no 30-minute settling, since the base's own red is the evidence and the click
+is a person's deliberate ask. It then kicks the `ci-maintainer` agent the
+issue is routed to. It files nothing while `shared_ci_issues.enabled` is
+`false`.
+
 | Key | Default | Meaning |
 |---|---|---|
 | `shared_ci_issues.enabled` | `true` (unset) | Set `false` to stop filing `[shared-ci]` tracking issues, from the sweep and from the Flow panel's Start a fix button (`POST /api/stage-tracker/flow/base-red/start-fix` answers 409). |

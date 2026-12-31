@@ -9388,7 +9388,7 @@
           "Status"
         ],
         "summary": "Start a fix for a red base branch (the Flow card's Start a fix button)",
-        "description": "Owner-only. For each check the Flow card's sentence names as failing on the primary repository's base branch, up to the shared-CI sweep's own write cap of five a click, file or reuse the shared [shared-ci] tracking issue (the base's own red is the evidence; every gate the sweep keeps still holds, so an open tracker is reused, never duplicated, and a recently closed one is not re-filed), then kick the agent the issue is routed to (ci-maintainer; the message is built from the governor's own snapshot, never typed by the caller). Never reverts or merges anything.",
+        "description": "Owner-only. For each check the Flow card's sentence names as failing on the primary repository's base branch, at most five checks a click, file or reuse the shared [shared-ci] tracking issue (the base's own red is the evidence; every gate the sweep keeps still holds, so an open tracker is reused, never duplicated, and a recently closed one is not re-filed), then kick the agent the issue is routed to (ci-maintainer; the message is built from the governor's own snapshot, never typed by the caller). Never reverts or merges anything.",
         "responses": {
           "200": {
             "description": "The tracking issues and the kick",
@@ -9458,7 +9458,7 @@
             "description": "Owner role required"
           },
           "409": {
-            "description": "The base branch is not failing its checks"
+            "description": "The base branch is not failing its checks, or shared_ci_issues.enabled is false"
           },
           "502": {
             "description": "No tracking issue could be filed; the hive's log says why"

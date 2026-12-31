@@ -156,3 +156,24 @@ func TestSayFlowBaseRedSource(t *testing.T) {
 		t.Errorf("the sentence names the fix under way: %q", got.Line)
 	}
 }
+
+// UnderWay is the panel's rule for hiding the Start a fix button
+// (hivecommons/hive#28743): a fix is under way when either half of it
+// stands, the tracker the hive filed or the pull request that fixes main.
+func TestFlowBaseRedFixUnderWay(t *testing.T) {
+	var none *FlowBaseRedFix
+	for name, c := range map[string]struct {
+		fix  *FlowBaseRedFix
+		want bool
+	}{
+		"nothing known": {none, false},
+		"nothing filed": {&FlowBaseRedFix{}, false},
+		"tracker filed": {&FlowBaseRedFix{Issue: 77}, true},
+		"fix pr opened": {&FlowBaseRedFix{PR: 124}, true},
+		"both halves":   {&FlowBaseRedFix{Issue: 77, PR: 124}, true},
+	} {
+		if got := c.fix.UnderWay(); got != c.want {
+			t.Errorf("%s: UnderWay() = %v, want %v", name, got, c.want)
+		}
+	}
+}

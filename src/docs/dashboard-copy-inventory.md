@@ -1557,6 +1557,7 @@ The *Start a fix* button beside the sentence, while the base branch fails its ch
 - *Tracking issue filed for each of the checks: #77. ci-maintainer was kicked.* (with more than one check; the answer names the first issue only, and says why the agent was not kicked when it was not)
 - *Tracking issue already open: #77. …* (the opening when the tracker was reused or brought up to date, also on a second click)
 - *No tracking issue filed. …* (the opening when a gate refused every check)
+- *filing [shared-ci] tracking issues is switched off (shared_ci_issues.enabled: false)* (the endpoint's refusal while the switch is off, shown beside the button)
 - *the kick is queued until the hive has read the repositories once* (an ending in place of the agent kicked, with its siblings: no agent of the lane configured, the runtime or scheduler unavailable, or the kick not delivered and the hive's log saying why)
 
 Loading and failure messages:
