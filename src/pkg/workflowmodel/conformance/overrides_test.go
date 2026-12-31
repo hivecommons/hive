@@ -97,7 +97,13 @@ func TestShippedWorkflowsWithStageOverrides(t *testing.T) {
 						t.Fatalf("unmatched live rule did not fall back: %+v %+v", unmatched, trace)
 					}
 					facts.Labels = f.Labels
+					// A held issue reaches the deriver with the hold in both
+					// shapes the fact corpus carries it: Park.Holds (the raw
+					// decision-class labels) and Issue.HoldLabel (the family
+					// the enumeration resolves). The builtin derivation
+					// excludes it and canOverrideStage keeps the override off.
 					facts.Park.Holds = []string{"hold"}
+					facts.Issue.HoldLabel = "hold"
 					if held := deriver.Derive(facts); held.Stage != stagelabels.Excluded {
 						t.Fatalf("override displaced a hold: %+v", held)
 					}
