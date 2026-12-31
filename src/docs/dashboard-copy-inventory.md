@@ -1449,6 +1449,7 @@ A verdict on an escalated pull request, or nothing yet:
 
 - *Adjudicator: needs the owner. It recommends closing this. Its comment says why.*
 - *Adjudicator: needs the owner. Only a person can do the next step. Its comment names it.*
+- *Adjudicator: needs the owner. Only a person can do the next step: …* (a hand-off whose record names the step, hivecommons/hive#28783)
 - *Waiting for the adjudicator.*
 
 The buttons:

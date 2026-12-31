@@ -49,7 +49,9 @@ does are the same with a record, with one that disagrees and with none.
 When a record stands for the item as it is now, the row shows it as one line of
 text beside the choice, and the "Let hive decide" preview shows the same line.
 There is nothing to press and no second question. For a hand-off the line names
-the next step for a maintainer. With no record there is no line. A label alone
+the next step for a maintainer. A hand-off recorded before the upgrade that
+added this line kept no next step, so its line reads "Only a person can do the
+next step. Its comment names it." With no record there is no line. A label alone
 is not a record. The line is `adjudicator_says` on the row of
 `GET /api/stage-tracker`.
 
