@@ -1483,7 +1483,12 @@ Each number says how it stands against its usual (`usualWords`), or nothing whil
 - *Usual: 22, the average for 20:00 to 23:00 over the last 30 days, 28 days of data, from the hive's record of merges.
   Worked out Dec 30, 21:05.* (its hover, and a line in Details)
 - *Not enough history yet to say what is usual for Producing, Open. It is known from Jan 7, 10:00.* (Details)
-- *Of the 62 items in work the oldest, change 7 of acme/console, is open 6 days, and half of them 12 hours or longer. Without what is on hold, blocked or waiting for a person.* (the hover of the Working number, and Details)
+- *Age of the 62 in work, without 80 outside Working.* (the hovers of Open and Working, and Details)
+- *This leaves out items on hold, blocked, stuck or waiting for a person.*
+- *The oldest, change 7 of acme/console, is open 6 days.*
+- *Median age since opening: 12 hours for 62 items, ▲ 20% above usual.*
+- *Usual: 600 min, average of 82 hourly medians for 20:00 to 23:00 over the last 30 days, 28 days of data, from the hive's flow record.*
+- *Not enough history yet for this median.*
 
 Under the four numbers a thin track has three steps of dots (`trackSteps`, `dotsFor`, `dotSeconds`) and no words but its hovers:
 
@@ -1519,7 +1524,10 @@ Where the figures are from is in each hover and under *How we know*:
 - *A job in acme/console waits 12 minutes for a runner, the median of 840 jobs over 7 days, from Buzzsaw.*
 - *A job's wait: median of 840 jobs in acme/console over 7 days, from Buzzsaw.*
 - *It is change 3 of acme/docs, one of 14 items in Review, from the hive's flow record.*
-- *Oldest there: change 12 of acme/console, opened 2 days ago. Half of them have stood there 30 minutes or longer.*
+- *Oldest there: change 12 of acme/console, opened 2 days ago.*
+- *Oldest since opening: issue 9, open 4 days.*
+- *Median time here now: 30 minutes for 30 items, ▼ 50% below usual.*
+- *Median age since opening: 1 hour for 31 items, ▬ about usual.*
 - *Time on hold, blocked or waiting for a person does not count.*
 - *What is usual is known from Jan 7, 10:00.*
 

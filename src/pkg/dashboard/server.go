@@ -344,6 +344,11 @@ type Server struct {
 	// hivecommons/hive#26195). Loaded on first use.
 	roleTurnStore *roleTurnStore
 	roleTurnOnce  sync.Once
+	// repoVisitStore is the durable record of each managed repository's
+	// last producer visit, recorded from producer-class role-turn reports
+	// (repo_visits.go, hivecommons/hive#28769). Loaded on first use.
+	repoVisitStore *repoVisitStore
+	repoVisitOnce  sync.Once
 	// externalWorkerPresence is the in-memory, TTL-bounded registry behind
 	// POST/GET /api/contribute/worker-presence (api_external_worker_presence.go).
 	// It is DISPLAY ONLY: no path reads it as a relay, a claim or liveness.
@@ -2077,6 +2082,19 @@ type FrontendRepo struct {
 	// role-repos vocabulary): the repository stays covered by its roles
 	// while these hold its writes back (hivecommons/hive#28769).
 	CoverageHeld []string `json:"coverageHeld,omitempty"`
+	// The producer rotation flag (hivecommons/hive#28769): the evidence over
+	// time behind the coverage above. LastProducerVisit is the last producer
+	// visit recorded from a turn report (RFC3339, empty when none is);
+	// ProducerRotationSeconds is the expected rotation window (a producer
+	// cadence interval times the repositories that role covers); and
+	// ProducerRotationOverdue flags a managed repository no producer has
+	// visited within that window — the incident the issue opened on, two
+	// repositories covered on paper that no producer pass ever reached.
+	// Empty window means no expectation is known, and a hive whose
+	// producers report nothing flags nothing.
+	LastProducerVisit       string `json:"lastProducerVisit,omitempty"`
+	ProducerRotationSeconds int64  `json:"producerRotationSeconds,omitempty"`
+	ProducerRotationOverdue bool   `json:"producerRotationOverdue,omitempty"`
 }
 
 type FrontendBeads struct {

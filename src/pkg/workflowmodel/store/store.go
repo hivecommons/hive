@@ -6,8 +6,8 @@
 //	workflows/<name>/<version>.json   the model, as saved
 //	workflows/index.json              catalogue: one entry per saved version
 //
-// hive-default is virtual: it is generated, listed read-only, and never
-// written. Every save recompiles; a model that does not compile is still
+// hive-default is built in: it ships as a file inside the binary, is listed
+// read-only, and is never written. Every save recompiles; a model that does not compile is still
 // saved (so an editor can keep a draft) but its entry carries the
 // diagnostics and Compiled=false, and Profile refuses it.
 package store
@@ -115,11 +115,11 @@ func checkKey(name, version string) error {
 	return nil
 }
 
-// IsBuiltin reports whether name is the generated, read-only model.
+// IsBuiltin reports whether name is the built-in, read-only model.
 func IsBuiltin(name string) bool { return name == hivedefault.Name }
 
 func builtinEntry() Entry {
-	m := hivedefault.Generate()
+	m := hivedefault.Model()
 	p := hivedefault.Profile()
 	return Entry{
 		Name: p.Name, Version: p.Version, Hash: p.Hash,
@@ -161,13 +161,13 @@ func (s *Store) List() ([]Entry, error) {
 	return append([]Entry{builtinEntry()}, idx...), nil
 }
 
-// Get returns a saved model (or the generated hive-default) with its entry.
+// Get returns a saved model (or the built-in hive-default) with its entry.
 func (s *Store) Get(name, version string) (*workflowmodel.Model, Entry, error) {
 	if IsBuiltin(name) {
 		if version != "" && version != hivedefault.Version {
 			return nil, Entry{}, fmt.Errorf("%w: %s@%s", ErrNotFound, name, version)
 		}
-		return hivedefault.Generate(), builtinEntry(), nil
+		return hivedefault.Model(), builtinEntry(), nil
 	}
 	if err := checkKey(name, version); err != nil {
 		return nil, Entry{}, err

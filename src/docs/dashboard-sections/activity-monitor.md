@@ -828,6 +828,8 @@ Different filters combine with AND, and every number on a chip is the rows it wo
 - Label chips, described below, alphabetical and case-insensitive.
   Chips within one family OR;
   families AND.
+  The **blocked** chip reads the row, not the raw GitHub label: it lists the rows that say *blocked*.
+  An issue that keeps the label while its row shows *Claimed*, *CI* or *On hold* is not among them.
   The former 🙋 **Needs human** chip is retired;
   a stored filter or an old `am.needsHuman=1` link migrates to **Your turn**.
 

@@ -188,6 +188,9 @@ func TestFlowStagesLastHourAndAge(t *testing.T) {
 	if v.Age == nil || v.Age.Item != "x" || v.Age.Count != 3 || !v.Age.HalfOpened.Equal(stageNow.Add(-2*time.Hour)) {
 		t.Errorf("age %+v, want x, without the held one", v.Age)
 	}
+	if ci := v.Stages[1]; ci.Age == nil || ci.Age.Count != 3 || ci.StandingCount != 2 || !ci.HalfSince.Equal(stageNow.Add(-105*time.Minute)) || v.Excluded != 1 {
+		t.Errorf("CI %+v, want 3 opened, 2 known starts and one item outside Working", ci)
+	}
 	// A new hour has 15 minutes for its first reading. After that, or with a
 	// reading missing before, what moved is not known, and it is not 0.
 	for name, c := range map[string]struct {

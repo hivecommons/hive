@@ -431,6 +431,18 @@ func (o statusOptions) stageStore() *stagelabels.Store {
 	return s.stageStoreOrShared()
 }
 
+// producerRotationSnapshot resolves the rotation expectation the repo rows
+// flag from (repo_visits.go, hivecommons/hive#28769): the hub's server's
+// visit ledger, when the build has one. A build without a hub (agent-only
+// snapshots, tests) records no visits and flags nothing.
+func (o statusOptions) producerRotationSnapshot(cfg *config.Config, mode string, now time.Time) producerRotation {
+	var s *Server
+	if o.hub != nil {
+		s = o.hub.server
+	}
+	return buildProducerRotation(cfg, mode, s.repoVisits(), now)
+}
+
 // ownershipEnvAdjust hands the options the your-turn decision reads to its
 // environment.
 func (o statusOptions) ownershipEnvAdjust(env *ownershipEnv) {
@@ -495,6 +507,10 @@ func BuildFrontendStatus(
 	}
 	repos := buildReposWithForge(cfg, actionable, govState, forge)
 	generatedAt := time.Now().UTC()
+	// The producer rotation flag (#28769): which managed repositories no
+	// producer has visited within their expected rotation, from the visit
+	// ledger the turn reports feed.
+	attachProducerRotation(repos, options.producerRotationSnapshot(cfg, strings.ToLower(string(govState.Mode)), generatedAt), generatedAt)
 	attachRepoMergeVerdicts(repos, options.mergeVerdicts)
 	// Before the your-turn decision: it reads the stage the write-back gate
 	// kept off GitHub (frontendPullRequest), as the card and bands do.
