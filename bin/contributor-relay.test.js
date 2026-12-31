@@ -2409,8 +2409,10 @@ test('#29083 a checkout that may hold unpushed work is kept', async () => {
   // and on no remote), a stash (where preserveTaskLeftovers puts uncommitted
   // work), a commit no remote has, a git that fails, a linked worktree (its
   // tree is invisible to the status read), a `.git` FILE (the checkout IS a
-  // worktree of a repository elsewhere), and initialized submodules
-  // (repositories of their own).
+  // worktree of a repository elsewhere), initialized submodules (repositories
+  // of their own), a gitlink (an embedded repository the .git/modules probe
+  // cannot see, #29118 review), and a file the index hides from the status
+  // reads (skip-worktree or assume-unchanged, #29118 review).
   const cases = [
     { name: 'dirty tree', git: () => (args) => {
         if (args[2] === 'status') return DIRTY_TREE;
@@ -2418,6 +2420,18 @@ test('#29083 a checkout that may hold unpushed work is kept', async () => {
       } },
     { name: 'an ignored file', git: () => (args) => {
         if (args.includes('--ignored')) return '!! node_modules/\n';
+        return FULLY_PUSHED_GIT(null)(args);
+      } },
+    { name: 'a gitlink (an embedded repository)', git: () => (args) => {
+        if (args[2] === 'ls-files' && args[3] === '-s') return '160000 4567890123456789012345678901234567890123 0\tvendored\n';
+        return FULLY_PUSHED_GIT(null)(args);
+      } },
+    { name: 'a skip-worktree file', git: () => (args) => {
+        if (args[2] === 'ls-files' && args[3] === '-v') return 'S tracked.txt\n';
+        return FULLY_PUSHED_GIT(null)(args);
+      } },
+    { name: 'an assume-unchanged file', git: () => (args) => {
+        if (args[2] === 'ls-files' && args[3] === '-v') return 'h tracked.txt\n';
         return FULLY_PUSHED_GIT(null)(args);
       } },
     { name: 'a stash', git: () => (args) => {

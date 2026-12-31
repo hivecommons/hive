@@ -612,6 +612,73 @@ test('a checkout whose commit no remote has is kept', { skip: !haveGit && 'needs
   }
 });
 
+test('a checkout whose hidden work the index or a gitlink conceals is kept', { skip: !haveGit && 'needs git' }, async () => {
+  // #29118 review: two refusals the plain reads cannot see, reproduced on
+  // real git rather than the relay suite's stubs. A tracked file marked
+  // skip-worktree (assume-unchanged is the same shape) and then edited is
+  // invisible to both status reads and to the leftovers stash; a nested
+  // repository added with a plain `git add` keeps its own <dir>/.git — no
+  // .git/modules, and rev-list does not recurse into gitlinks — so its
+  // unpushed commits ride along with a tree every other check calls clean.
+  // Both checkouts must stay; the fully-pushed sentinel proves the sweep
+  // RAN and refused both, not that it never started.
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-retire-hidden-');
+  const own = makeGitCheckout(dir, 'org/repo');
+  const skipped = makeGitCheckout(dir, 'other/repo');
+  const embedded = makeGitCheckout(dir, 'embedded/repo');
+  const sentinel = makeGitCheckout(dir, 'third/repo');
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.org',
+    GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.org',
+  };
+  const gitIn = (repo, args) => spawnSync('git', ['-C', path.join(dir, 'workspace', repo), ...args], { encoding: 'utf8', env: gitEnv });
+  try {
+    // The index-hidden edit: skip-worktree makes it invisible to the status
+    // reads and to `git stash`, so only the ls-files -v mark betrays it.
+    fs.writeFileSync(path.join(skipped, 'file.txt'), 'an edit no remote has\n');
+    assert.equal(gitIn('other/repo', ['update-index', '--skip-worktree', 'file.txt']).status, 0,
+      'git update-index --skip-worktree failed');
+    assert.equal(gitIn('other/repo', ['status', '--porcelain', '--untracked-files=all']).stdout.trim(), '',
+      'precondition: the skip-worktree edit must be invisible to the status read');
+    // The embedded repository: a nested clone git-added as a gitlink and
+    // pushed as part of the tree, its own commits on no remote anywhere.
+    const nested = path.join(embedded, 'vendored');
+    assert.equal(spawnSync('git', ['init', '-q', nested], { encoding: 'utf8', env: gitEnv }).status, 0,
+      'git init of the nested repository failed');
+    fs.writeFileSync(path.join(nested, 'inside.txt'), 'inner work no remote has\n');
+    assert.equal(spawnSync('git', ['-C', nested, 'add', '.'], { encoding: 'utf8', env: gitEnv }).status, 0,
+      'git add inside the nested repository failed');
+    assert.equal(spawnSync('git', ['-C', nested, 'commit', '-qm', 'inner'], { encoding: 'utf8', env: gitEnv }).status, 0,
+      'git commit inside the nested repository failed');
+    assert.equal(gitIn('embedded/repo', ['add', 'vendored']).status, 0,
+      'git add of the embedded repository failed');
+    assert.equal(gitIn('embedded/repo', ['commit', '-qm', 'vendored']).status, 0,
+      'git commit of the gitlink failed');
+    assert.equal(gitIn('embedded/repo', ['push', '-q', 'origin', 'HEAD']).status, 0,
+      'git push of the gitlink failed');
+    assert.ok(gitIn('embedded/repo', ['ls-files', '-s']).stdout.includes('160000 '),
+      'precondition: the nested repository must be a gitlink in the index');
+    const runner = startRunner('node', [RUNNER], runnerEnv(broker.url, dir, { HIVE_RELAY_RETIRE_CHECKOUTS: '1' }));
+    try {
+      broker.state.bundle = mkBundle({ repo: 'org/repo' });
+      const result = await waitFor(() => broker.state.results[0], 'the result POST');
+      assert.equal(result.code, 0, 'the task itself must complete');
+      await waitFor(() => (fs.existsSync(sentinel) ? null : true), 'the sentinel checkout');
+      assert.ok(!fs.existsSync(sentinel), 'the fully-pushed sentinel must be retired, proving the sweep ran');
+      assert.ok(fs.existsSync(skipped), 'the checkout with a skip-worktree edit must stay: the index hid unpushed work from every other check');
+      assert.ok(fs.existsSync(embedded), 'the checkout with an embedded repository must stay: the gitlink hid a repository of its own');
+      assert.ok(fs.existsSync(own), 'the task\'s own checkout must stay');
+    } finally {
+      runner.child.kill('SIGTERM');
+      await runner.done;
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a run whose own clone failed still claims its checkout against a sweep in flight', { skip: !haveGit && 'needs git' }, async () => {
   // #29118 review: when ensureCheckout's clone fails (a broker fetch hiccup,
   // CLONE_TIMEOUT_MS on a first-touch repo) the run proceeds on the task

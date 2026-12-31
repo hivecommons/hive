@@ -30,11 +30,22 @@
 //     worktree of a repository elsewhere), and it has no initialized
 //     submodules (.git/modules) — those are repositories of their own whose
 //     unpushed work the checks below cannot see;
+//   - no gitlink in the index (`git ls-files -s`): a nested repository added
+//     with a plain `git add` keeps its own <dir>/.git, which the .git/modules
+//     probe above cannot see and rev-list does not recurse into, so its
+//     unpushed commits would go with the tree (#29118 review) — any gitlink
+//     keeps the checkout, embedded repository or uninitialized submodule
+//     alike, because telling them apart needs the network;
 //   - a clean tree (`git status --porcelain --untracked-files=all` empty) and
 //     no ignored file (`git status --porcelain --ignored` empty) — an ignored
 //     file is invisible to the first read and is on no remote: build state or
 //     local config, the checkout that has any keeps it, or "byte-for-byte
 //     re-creatable from the remotes" below would not be true;
+//   - no file the index itself hides from those reads (`git ls-files -v`): a
+//     tracked file marked skip-worktree or assume-unchanged and then edited
+//     is invisible to both status reads AND to the exit-time leftovers stash,
+//     so it can hold edits no remote has while every other check passes
+//     (#29118 review);
 //   - no stash — preserveTaskLeftovers puts uncommitted work THERE, and a
 //     stash is by definition work nobody pushed;
 //   - no commit on any local ref that no remote-tracking ref contains
@@ -57,7 +68,7 @@
 // is byte-for-byte re-creatable from the remotes, so a later task on the repo
 // pays a re-clone and nothing else.
 //
-// The sweep is ASYNC: its git reads (up to five per checkout) and the chmod
+// The sweep is ASYNC: its git reads (up to seven per checkout) and the chmod
 // of a read-only tree can run for minutes on a workspace of hundreds of
 // checkouts, and a synchronous sweep would hold the caller's event loop for
 // all of it — no heartbeat answers, no pause/drain/stop, and the task's
@@ -100,6 +111,17 @@ async function checkoutHoldsNothingUnpushed(dir, runGit, error = console.error) 
   try {
     if ((await runGit(dir, ['status', '--porcelain', '--untracked-files=all'])).trim() !== '') return false;
     if ((await runGit(dir, ['status', '--porcelain', '--ignored'])).trim() !== '') return false;
+    // A gitlink is a repository pointer the two reads above and rev-list
+    // below cannot see into: an embedded repository (its own <dir>/.git, no
+    // .git/modules) and an uninitialized submodule look the same from the
+    // index, so any gitlink keeps the checkout.
+    const indexEntries = await runGit(dir, ['ls-files', '-s']);
+    if (indexEntries.split('\n').some(line => line.startsWith('160000 '))) return false;
+    // skip-worktree (tagged S) and assume-unchanged (tagged lowercase) hide a
+    // tracked file's edits from both status reads and from the exit-time
+    // leftovers stash, so a checkout using either keeps its edits — and itself.
+    const indexMarks = await runGit(dir, ['ls-files', '-v']);
+    if (indexMarks.split('\n').some(line => line.startsWith('S') || /^[a-z]/.test(line))) return false;
     if ((await runGit(dir, ['stash', 'list'])).trim() !== '') return false;
     if ((await runGit(dir, ['rev-list', '--all', '--not', '--remotes', '--count'])).trim() !== '0') return false;
     const worktrees = (await runGit(dir, ['worktree', 'list', '--porcelain']))
@@ -116,17 +138,22 @@ async function checkoutHoldsNothingUnpushed(dir, runGit, error = console.error) 
 // removeCheckoutTree removes a retired checkout, tolerating the read-only
 // directories a Go module cache or an agent's chmod can leave behind. A
 // leftover is logged and never fatal. `claimed` is checked again after the
-// chmod, which yields to the event loop: a checkout a task took back while
-// its read-only tree was being cleared is kept.
+// chmod, which yields to the event loop — but by then a failed first removal
+// has usually already deleted part of the tree, and "kept" would hand the
+// claiming task a gutted checkout its git cannot repair, so a checkout a
+// task took back mid-clearing is finished instead: the rule proved it held
+// nothing unpushed, so the claimer re-clones it and loses nothing (#29118
+// review).
 async function removeCheckoutTree(dir, label, reason, claimed, { chmod, log = console.log, error = console.error }) {
   const remove = () => fs.rmSync(dir, { recursive: true, force: true });
   try {
     remove();
-  } catch (e) {
+  } catch (_) {
     try {
       await chmod(dir);
       if (claimed()) {
-        log(`Kept the ${label} checkout at ${dir}: a task took it back while its read-only tree was being cleared`);
+        remove();
+        log(`Removed the ${label} checkout at ${dir} after ${reason}: a task took it back while its read-only tree was being cleared, but the tree was already part-gone — it held nothing that was not pushed, so the task re-clones it.`);
         return;
       }
       remove();
@@ -135,7 +162,7 @@ async function removeCheckoutTree(dir, label, reason, claimed, { chmod, log = co
       return;
     }
   }
-  log(`Removed the ${label} checkout at ${dir} after ${reason}: it held nothing that was not pushed (clean tree, no ignored file, no stash, every commit on a remote) — a later task on ${label} re-clones it.`);
+  log(`Removed the ${label} checkout at ${dir} after ${reason}: it held nothing that was not pushed (clean tree, no ignored or index-hidden file, no stash, every commit on a remote) — a later task on ${label} re-clones it.`);
 }
 
 // createCheckoutRetirement wires the rule to one process's workspace. `root`
