@@ -80,6 +80,13 @@ func (f trainForecast) choose() (train bool, sentence string) {
 		return false, "Merging one at a time: the hive has not measured yet how long checks take on this base."
 	case f.Ready < 2:
 		return false, "Merging one at a time: fewer than two pull requests are ready, so there is nothing to combine."
+	// A train pull request is built from one group of ready pull requests
+	// that share files, and a group of one is dropped, so where nothing is
+	// shared no train can form however long the queue is. Holding every
+	// ready pull request the partner wait for a train that never comes
+	// would be slower than trains off, the thing this setting prevents.
+	case f.Chain < 2:
+		return false, "Merging one at a time: no two ready pull requests share files, so no train can form."
 	}
 	minutes := max(1, int(f.Checks.Round(time.Minute)/time.Minute))
 	unit := "minutes"

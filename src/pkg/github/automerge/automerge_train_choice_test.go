@@ -11,7 +11,7 @@ import (
 
 // Both sides of the threshold (hivecommons/hive#28920).
 func TestTrainForecastChoosesTheFasterWay(t *testing.T) {
-	base := trainForecast{Ready: 8, Batch: 8, Samples: 10, LabelMerger: true, SingleMerge: time.Minute, MinSaving: 2 * time.Minute}
+	base := trainForecast{Ready: 8, Chain: 8, Batch: 8, Samples: 10, LabelMerger: true, SingleMerge: time.Minute, MinSaving: 2 * time.Minute}
 	for name, tc := range map[string]struct {
 		edit  func(*trainForecast)
 		train bool
@@ -22,9 +22,10 @@ func TestTrainForecastChoosesTheFasterWay(t *testing.T) {
 		"a second short of it":                                 {func(f *trainForecast) { f.Checks = 6*time.Minute + time.Second }, false, "a train would be slower"},
 		"a longer queue does not beat a label merger":          {func(f *trainForecast) { f.Checks, f.Ready = 22*time.Minute, 80 }, false, "a train would be slower"},
 		"no label merger, shared files are tested again":       {func(f *trainForecast) { f.Checks, f.Ready, f.Chain, f.LabelMerger = 22*time.Minute, 3, 3, false }, true, "a train is faster"},
-		"no label merger, nothing shared":                      {func(f *trainForecast) { f.Checks, f.Ready, f.LabelMerger = 22*time.Minute, 3, false }, false, "a train would be slower"},
-		"one ready":                                            {func(f *trainForecast) { f.Checks, f.Ready = time.Minute, 1 }, false, "fewer than two"},
-		"not measured":                                         {func(f *trainForecast) { f.Checks, f.Samples = time.Minute, trainChoiceMinSamples-1 }, false, "has not measured yet"},
+		"no label merger, nothing shared":                      {func(f *trainForecast) { f.Checks, f.Ready, f.Chain, f.LabelMerger = 22*time.Minute, 3, 0, false }, false, "no two ready pull requests share files"},
+		"a long queue of strangers is not a train":             {func(f *trainForecast) { f.Checks, f.Ready, f.Chain = 6*time.Minute, 80, 1 }, false, "no two ready pull requests share files"},
+		"one ready":    {func(f *trainForecast) { f.Checks, f.Ready = time.Minute, 1 }, false, "fewer than two"},
+		"not measured": {func(f *trainForecast) { f.Checks, f.Samples = time.Minute, trainChoiceMinSamples-1 }, false, "has not measured yet"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := base
@@ -52,7 +53,7 @@ func TestTrainsServeTheBaseOnlyWhileTheyAreFaster(t *testing.T) {
 	var members []mergeTrainMember
 	for n := 10; n < 18; n++ {
 		c.noteMergeTrainOutcome(stageLaneSelf, "acme", "widget", n, trainPRSHA(n), "")
-		members = append(members, mergeTrainMember{Number: n, Base: "main", Head: "b", HeadSHA: trainPRSHA(n), Files: []string{fmt.Sprint(n)}, MergeableState: "clean"})
+		members = append(members, mergeTrainMember{Number: n, Base: "main", Head: "b", HeadSHA: trainPRSHA(n), Files: []string{"pkg/widget.go", fmt.Sprint(n)}, Readiness: mergeTrainReadinessReady, MergeableState: "clean"})
 	}
 	c.trainPRSeatMembers(stageLaneSelf, "acme", "widget", members)
 
