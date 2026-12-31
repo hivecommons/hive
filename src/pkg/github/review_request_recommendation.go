@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"io/fs"
 	"log/slog"
 	"os"
 	"strings"
@@ -126,9 +127,12 @@ func recommendationShapeError(req ReviewRequest) string {
 
 // handleRecommendationRequest is the recommendation tail of
 // handleOneReviewRequest. The request file has been read and its agent
-// attributed; everything else — shape, authorization, delivery, the result
-// file — mirrors the review paths it sits beside.
-func (c *Client) handleRecommendationRequest(ctx context.Context, path string, req ReviewRequest, src reviewRequestSource, nowFn func() time.Time) {
+// attributed; fi is the post-open FileInfo of that same read, so the
+// ownership proof below is taken from the inode the bytes came from; the
+// staged spool case (src.agent) is exempt, hive owns those files.
+// Everything else — shape, authorization, delivery, the result file —
+// mirrors the review paths it sits beside.
+func (c *Client) handleRecommendationRequest(ctx context.Context, path string, req ReviewRequest, src reviewRequestSource, fi fs.FileInfo, nowFn func() time.Time) {
 	if shapeErr := recommendationShapeError(req); shapeErr != "" {
 		c.writeReviewResult(path, ReviewResponse{OK: false, Error: shapeErr, At: nowFn().UTC().Format(time.RFC3339)})
 		_ = os.Rename(path, path+".bad")
@@ -141,8 +145,16 @@ func (c *Client) handleRecommendationRequest(ctx context.Context, path string, r
 	// the request names) plus the same converse-or-push capability gate a
 	// review is gated with. A nil authorizer fails closed. Which lane the
 	// agent may work is the dashboard relay's question, answered there with
-	// the live config.
-	fileUID := statUID(nil, path)
+	// the live config. The UID comes from the FileInfo of the descriptor
+	// the bytes were read from, never a fresh stat of the path: in the
+	// group-write drop box a co-located process can rename its own entry
+	// away and plant a symlink to a settled file between the read and a
+	// re-stat, forging the record's identity (the same race a review's
+	// O_NOFOLLOW open already closes at the read itself).
+	fileUID := -1
+	if fi != nil {
+		fileUID = fileOwnerUID(fi)
+	}
 	if src.agent != "" {
 		// A staged spool file is owned by hive; the manifest named the
 		// agent and the request's MAC proved that agent's sandbox wrote it.

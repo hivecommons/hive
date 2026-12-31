@@ -278,7 +278,7 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	if !c.reviewRetries.allows(path, nowFn()) {
 		return
 	}
-	data, _, err := readUntrustedFile(path, requestMaxBytes)
+	data, fi, err := readUntrustedFile(path, requestMaxBytes)
 	if err != nil {
 		if errors.Is(err, errDropBoxFileRejected) {
 			// A FIFO, symlink, or oversize drop can never become a valid
@@ -314,7 +314,7 @@ func (c *Client) handleOneReviewRequest(ctx context.Context, path string, src re
 	// routing) applies. It shares only the drop box, the shape discipline
 	// and the file-owner identity (review_request_recommendation.go).
 	if isRecommendationEvent(req.Event) {
-		c.handleRecommendationRequest(ctx, path, req, src, nowFn)
+		c.handleRecommendationRequest(ctx, path, req, src, fi, nowFn)
 		return
 	}
 
