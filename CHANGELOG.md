@@ -11,6 +11,12 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.521.2)
+
+### Fixed
+
+- A pull request whose author repaired an unsigned commit with the DCO app's own remediation commit now merges: `no-dco` comes off and every merge lane accepts it, where the repository's DCO config allows that and the DCO check passed. A refused pull request now names the unsigned commit ([#29175](https://github.com/hivecommons/hive/issues/29175)).
+
 ## 2026-12-31 (v6.521.1)
 
 ### Fixed
