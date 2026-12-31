@@ -238,7 +238,7 @@ test('Open says whether the queue grew, in words and with a mark', () => {
   assert.equal(panel.view(answer({ queue: { change: 0 } })).net, '\u25AC the same as an hour ago');
   assert.equal(panel.view(answer()).net, '', 'nothing to compare with says nothing');
   const v = panel.view(answer({ queue: { change: 12 } }));
-  assert.match(v.netSource, /^Open items: 84 now, 72 an hour ago, from the hive.s own readings of the board/);
+  assert.match(v.netSource, /^Open items: 84 now, 72 an hour ago, from the hive.s own readings of the board, every 15 minutes at most\.$/);
   assert.ok(v.details.includes(v.netSource), 'without a pointer too');
   assert.equal(panel.view(answer()).netSource, '');
 });

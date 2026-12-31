@@ -145,7 +145,7 @@
     return change > 0 ? '\u25B2 up ' + change + ' in the last hour' : change < 0 ? '\u25BC down ' + -change + ' in the last hour' : '\u25AC the same as an hour ago';
   }
   function netSource(change, open, at) {
-    return known(change) ? sourceOf('Open items: ' + open + ' now, ' + (open - change) + ' an hour ago, from the hive\u2019s own readings of the board, one every 15 minutes.', at) : '';
+    return known(change) ? sourceOf('Open items: ' + open + ' now, ' + (open - change) + ' an hour ago, from the hive\u2019s own readings of the board, every 15 minutes at most.', at) : '';
   }
   function r1(v) { return Math.round(v * 10) / 10; }
   function esc(s) { return String(s).replace(/[&<>"]/g, function (ch) { return '&#' + ch.charCodeAt(0) + ';'; }); }
@@ -231,7 +231,7 @@
     // The name stands in a band where the last hour leaves room for it.
     var end = m.runs[m.runs.length - 1][1], labels = m.names.map(function (name, n) {
       var under = m.below(end, n), upper = m.y(under + m.hours[end].counts[n]), lower = m.y(under);
-      return lower - upper < BANDS_LABEL ? '' : '<text class="flow-band-name" x="' + r1(m.at(end) - 6) + '" y="' + r1((upper + lower) / 2 + 4) + '" text-anchor="end">' + esc(name) + ' ' + m.hours[end].counts[n] + '</text>';
+      return lower - upper < BANDS_LABEL ? '' : '<text class="flow-band-name" x="' + r1(m.at(end) - 6) + '" y="' + r1((upper + lower) / 2 + 4) + '" text-anchor="end">' + esc(name) + ' ' + esc(m.hours[end].counts[n]) + '</text>';
     }).join('');
     var ticks = [0, Math.floor((m.hours.length - 1) / 2), m.hours.length - 1].map(function (i, k) {
       return '<text x="' + r1(m.at(i)) + '" y="' + (BANDS_H - 5) + '" text-anchor="' + ['start', 'middle', 'end'][k] + '">' + esc(clock(m.hours[i].at)) + '</text>';
@@ -264,7 +264,7 @@
   function bandsTable(queue) {
     return '<table><thead><tr><th scope="col">Hour</th>' + queue.stages.map(function (name) { return '<th scope="col">' + esc(name) + '</th>'; }).join('') + '</tr></thead><tbody>'
       + queue.hours.slice().reverse().map(function (hour) {
-        return '<tr><th scope="row">' + esc(clock(hour.at)) + '</th>' + (hour.counts ? hour.counts.map(function (v) { return '<td>' + v + '</td>'; }).join('') : '<td colspan="' + queue.stages.length + '">not recorded</td>') + '</tr>';
+        return '<tr><th scope="row">' + esc(clock(hour.at)) + '</th>' + (hour.counts ? hour.counts.map(function (v) { return '<td>' + esc(v) + '</td>'; }).join('') : '<td colspan="' + queue.stages.length + '">not recorded</td>') + '</tr>';
       }).join('') + '</tbody></table>';
   }
 
@@ -389,7 +389,7 @@
     st.bandsKey = key;
     st.bandsWidth = width;
     var focused = box.contains(document.activeElement), svg = bandsSvg(q, width);
-    if (svg) box.innerHTML = svg; else box.textContent = NO_HISTORY + '. The hive records it from now on, every 15 minutes.';
+    if (svg) box.innerHTML = svg; else box.textContent = NO_HISTORY + '. The hive records it from now on, every 15 minutes at most.';
     card.querySelector('[data-flow-legend]').innerHTML = legendHtml(q);
     var table = card.querySelector('[data-flow-table]'), top = table.scrollTop;
     table.innerHTML = bandsTable(q);

@@ -1443,15 +1443,20 @@ Under *Open*, with a hover that says where it is from:
 - *▲ up 12 in the last hour*
 - *▼ down 8 in the last hour*
 - *▬ the same as an hour ago*
-- *Open items: 201 now, 189 an hour ago, from the hive's own readings of the board, one every 15 minutes. Read Dec 30, 21:05.* (the hover, and a line in Details)
+- *Open items: 201 now, 189 an hour ago, from the hive's own readings of the board, every 15 minutes at most. Read Dec 30, 21:05.* (the hover, and a line in Details)
+- *Coming in and leaving per hour, last 24 hours. Latest recorded hour: 12 came in, 8 left.* (what screen readers say of the chart under Open)
+- *Solid line: came in. Dashed line: left. Filled between them: growing or shrinking.* (the chart under Open, on pointing at it)
 
 In Details, the rows by stage and hour:
 
 - *Where the open work stands, by hour*
+- *Point at a band to see its stage and count. A band that gets thicker is where work piles up.* (before anything is pointed at)
 - *CI 49, of 144 rows.* (after the hour)
 - *not recorded*
-- *Not enough history yet. The hive records it from now on, every 15 minutes.*
+- *Not enough history yet. The hive records it from now on, every 15 minutes at most.*
+- *Open rows at each stage, by hour. Arrow keys: left and right change the hour, up and down the stage.* (what screen readers say of the chart)
 - *Show as a table*
+- *Hour* (the table's first column heading)
 
 - **Words** — ≤ 8 under the number; 1 sentence for the source
 - **Held by** — `flow_panel.test.js`, `flow_queue_test.go`
