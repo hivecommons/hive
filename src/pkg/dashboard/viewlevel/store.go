@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/hivecommons/hive/pkg/atomicfile"
 )
 
 // DefaultPath is where each account's chosen view level persists.
@@ -131,9 +133,5 @@ func (st *Store) persist() error {
 	if err != nil {
 		return err
 	}
-	tmp := st.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, st.path)
+	return atomicfile.WriteFile(st.path, data, 0o600)
 }

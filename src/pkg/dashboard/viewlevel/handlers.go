@@ -1,10 +1,15 @@
 package viewlevel
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"slices"
+	"syscall"
 )
 
 // maxBody bounds the PUT /api/experience/tier body.
@@ -71,7 +76,7 @@ func HandlePut(actor func(*http.Request) string, tiers []string) http.HandlerFun
 func writeJSON(w http.ResponseWriter, data any) {
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(data); err != nil {
-		slog.Warn("viewlevel: encode failed", "error", err)
+		logEncodeFailure("viewlevel: jsonResponse encode failed", err)
 	}
 }
 
@@ -79,6 +84,26 @@ func writeError(w http.ResponseWriter, msg string, code int) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	if err := json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": msg}); err != nil {
-		slog.Warn("viewlevel: encode failed", "error", err)
+		logEncodeFailure("viewlevel: jsonError encode failed", err)
 	}
+}
+
+// isClientDisconnect mirrors the dashboard package's own classification
+// (api.go): a write error caused by the client going away (broken pipe,
+// reset, cancelled request, handler timeout) is an expected condition on a
+// dashboard behind probes and restarts, not a hive defect.
+func isClientDisconnect(err error) bool {
+	return errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, net.ErrClosed) || errors.Is(err, context.Canceled) ||
+		errors.Is(err, http.ErrHandlerTimeout) || errors.Is(err, io.ErrClosedPipe)
+}
+
+// logEncodeFailure logs client disconnects at DEBUG and genuine encode
+// failures at WARN, like the dashboard package's own helpers.
+func logEncodeFailure(msg string, err error) {
+	if isClientDisconnect(err) {
+		slog.Debug(msg+" (client disconnected)", "error", err)
+		return
+	}
+	slog.Warn(msg, "error", err)
 }
