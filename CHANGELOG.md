@@ -11,6 +11,45 @@ Hive did not historically maintain a complete changelog. This file starts a prag
 
 ## Unreleased
 
+## 2026-12-31 (v6.521.0)
+
+### Added
+
+- Hive News stories can now be worded by the hive's model, with a daily token budget of their own (`dashboard.news.model_daily_tokens`, default 20000, negative turns it off). A story is kept only when it names exactly its own items, invents no item, number or repository, ties every comparison to a recorded measurement and uses plain words; otherwise, and with no model or no budget left, the plain story is published on time. Stories of private repositories keep their plain words unless the owner turns `dashboard.news.model_writes_private` on, so no title from a private repository is sent to any model by default. The page marks the stories a model wrote, item titles pass the `ioscan` scan before the model reads them, and a published edition is never written again ([#28898](https://github.com/hivecommons/hive/issues/28898)).
+- Live Activity now says when a relay leaves to update itself and when it reconnects after a relay update or a hive upgrade, so contributors can tell a planned restart from a dropped connection ([#29197](https://github.com/hivecommons/hive/issues/29197)).
+
+## 2026-12-31 (v6.520.0)
+
+### Added
+
+- Workflow models can declare `spec.engine: "1"` to name their engine contract. Omitted contracts follow the current engine, and unsupported contracts produce a warning during the transition release ([#28664](https://github.com/hivecommons/hive/issues/28664)).
+
+## 2026-12-31 (v6.519.0)
+
+### Added
+
+- The Flow panel's hourly entry now ends with what changed in the hour: every change to a producer's cadence or to a flow target, made by the owner, by the hive (a suggestion or advice the owner applied, or an undo) or by drain mode, is recorded where the setting is saved with what, from what, to what, who and when, and kept with the flow history, so each entry ends with the hour's changes ("Changed: quality from 3h to 4h, by the owner.") or says "Nothing changed." The plans the panel's Apply moved keep their own change log with Undo. ([#28750](https://github.com/hivecommons/hive/issues/28750), refs [#28692](https://github.com/hivecommons/hive/issues/28692)).
+
+## 2026-12-31 (v6.518.0)
+
+### Added
+
+- When checks are the limit, the Flow panel's sentence and the CI stage say how a change's time in checks divides between waiting for a runner and running, from Buzzsaw's per-change measurement of the repository it measures: both numbers come off the same changes, and the card says the two parts need not sum to the whole. Where Buzzsaw does not report the split it says nothing about it and keeps to how long a job waits for a runner ([#28911](https://github.com/hivecommons/hive/issues/28911)).
+
+### Changed
+
+- Rewrote the Settings Dashboard tab's copy in plain, short sentences that explain the hub, the relay and issue bands at first use, and added help to the agent poll interval, display names and stale-days fields. A regression test now keeps every sentence on the tab at 20 words or fewer (Refs #28843).
+
+## 2026-12-31 (v6.517.0)
+
+### Added
+
+- The Flow panel's advice can be applied with one click on the button beside the sentence, every applied change is recorded in Details with who asked, what moved, from, to and why, and each entry can be undone unless somebody changed a value since (hivecommons/hive#28692).
+
+### Fixed
+
+- A pull request in "PR in progress" no longer offers "Approve and merge" or "Let hive decide", on its own row or its issue's, and shows no "Why you" or adjudicator note there. Any reviewer's change request on the current commit goes first, also one with only low findings, or beside a question marked high risk or escalated (`self_authored_decision_policy: escalate`). Red CI goes first too: where the base branch requires no check by name, every red check counts, so a workflow-file question no longer parks such a pull request. It goes to its fixing stage, where the takeover runs by itself, also over a security notice that does not block the merge. The question comes back once a new commit has passed review, and the merge stays held until then. An issue whose only park is a worker's "could not finish" note reads "stuck" instead of asking (#29211).
+
 ## 2026-12-31 (v6.516.1)
 
 ### Changed

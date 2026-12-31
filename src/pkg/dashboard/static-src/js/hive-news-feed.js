@@ -49,6 +49,7 @@
         + hiveNewsPhotoCredit({ photo: card.photo })
         + '<p class="news-kicker"><span>' + esc(card.theme_title) + '</span><span>' + esc(repos.length > 1 ? repos.length + ' projects' : hiveNewsShortRepo(repos[0])) + '</span>'
         + (card.private ? HIVE_NEWS_PRIVATE : '')
+        + (card.written_by === 'model' ? HIVE_NEWS_MODEL : '')
         + (one ? '<span>' + esc(HIVE_NEWS_STATES[items[0].state] || items[0].state) + '</span>' : '')
         + '<time datetime="' + esc(card.at) + '">' + esc(formatDashboardDateTime(card.at)) + '</time></p>'
         + '<h4 class="news-headline" id="' + id + '">' + esc(card.headline) + '</h4>'

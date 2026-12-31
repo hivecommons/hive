@@ -654,6 +654,7 @@ A draft's chevron stays *PR in progress* and shows the head's checks as a count 
 
 A pull request on which a worker found nothing to change, and whose checks all passed, is finished work: its caption reads *Nothing to change at this head, a worker reported;
 every check on it passed, so it goes to review and then the merge gate*, the hive is its next mover and the Simple row reads *Review*.
+A head held by a commit without its author's sign-off is the exception (hivecommons/hive#29175): green checks and a worker's "nothing to change" do not sign a commit off, so the caption keeps naming the unsigned commit and what its author does about it.
 Before hivecommons/hive#27329 it read *waiting for a person to re-run or look at its CI* over a green head.
 
 `awaits-operator-without-decision` counts rows whose own signals say the hive waits for an operator (the supersession sweep's record "held;

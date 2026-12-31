@@ -33,6 +33,32 @@ func (s *Store) NoteDCO(key, head string, total, unsigned, unsignedHive, squashU
 	s.dirty = true
 }
 
+// NoteDCOUnsignedCommits caches which commits of head are unsigned on an
+// existing record (see Record.DCOUnsignedCommitsFor).
+func (s *Store) NoteDCOUnsignedCommits(key, head string, commits []string) {
+	if head == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.items[key]
+	if !ok || (r.DCOUnsignedHead == head && slices.Equal(r.DCOUnsignedCommits, commits)) {
+		return
+	}
+	r.DCOUnsignedHead, r.DCOUnsignedCommits = head, slices.Clone(commits)
+	s.items[key] = r
+	s.dirty = true
+}
+
+// DCOUnsignedCommitsFor returns the SHAs of head's unsigned commits, oldest
+// first, and whether they were recorded for this head at all.
+func (r Record) DCOUnsignedCommitsFor(head string) ([]string, bool) {
+	if head == "" || r.DCOUnsignedHead != head {
+		return nil, false
+	}
+	return slices.Clone(r.DCOUnsignedCommits), true
+}
+
 // NoteDCOSignoff caches the sign-off attribution split for head on an
 // existing record (see Record.DCOSignoffHead): squashUnsafeOther commits
 // self-signed by an author other than the PR author, mismatched commits

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,10 +36,15 @@ const stageDCOMaxPages = 3
 var signedOffByRE = regexp.MustCompile(`(?mi)^Signed-off-by: .+`)
 
 type dcoStats struct {
-	total            int
-	unsigned         int
-	unsignedHive     int
-	unsignedOther    int
+	total         int
+	unsigned      int
+	unsignedHive  int
+	unsignedOther int
+	// unsignedCommits are the SHAs counted in unsigned, oldest first.
+	unsignedCommits []string
+	// unsettled is true while a remediation commit waits for the DCO check
+	// (dcoRemediatedCommits): the result must not be cached for the head.
+	unsettled        bool
 	squashUnsafeHive int
 	// squashUnsafeOther counts signed commits the PR author did not
 	// certify but their own author did: a maintainer's fix pushed onto
@@ -210,13 +216,18 @@ func (c *Engine) stageDCO(ctx context.Context, store *stagelabels.Store, key str
 			// (hivecommons/hive#27633) is read again once too.
 			hiveCommits, hiveFirst, hiveCommitsCached := rec.DCOHiveCommitsFor(obs.HeadSHA)
 			signoffCached = signoffCached && (rec.DCOSquashUnsafeHive == 0 || hiveCommitsCached)
-			if (u > 0 || rec.DCOSquashUnsafeKnown) && (u == 0 || rec.DCOSplitKnown(obs.HeadSHA) || !rec.AdoptedInPlace()) && (signoffCached || selfSquash) {
+			// Records from before unsigned commits were named are read once
+			// more too: their author may have repaired them since
+			// (hivecommons/hive#29175).
+			unsignedCommits, named := rec.DCOUnsignedCommitsFor(obs.HeadSHA)
+			signoffCached = signoffCached && (u == 0 || named)
+			if (u > 0 || rec.DCOSquashUnsafeKnown) && (u == 0 || rec.DCOSplitKnown(obs.HeadSHA) || !rec.AdoptedInPlace()) && (signoffCached || (selfSquash && (u == 0 || named))) {
 				unsafe := rec.DCOSquashUnsafeHive
 				if selfSquash {
 					unsafe, other, mismatched = 0, 0, 0
 					hiveCommits, hiveFirst = nil, false
 				}
-				return dcoStats{total: t, unsigned: u, unsignedHive: rec.DCOUnsignedHive, unsignedOther: u - rec.DCOUnsignedHive, squashUnsafeHive: unsafe, squashUnsafeOther: other, mismatchedSignoff: mismatched, hiveCommits: hiveCommits, hiveCommitsFirst: hiveFirst}, nil
+				return dcoStats{total: t, unsigned: u, unsignedCommits: unsignedCommits, unsignedHive: rec.DCOUnsignedHive, unsignedOther: u - rec.DCOUnsignedHive, squashUnsafeHive: unsafe, squashUnsafeOther: other, mismatchedSignoff: mismatched, hiveCommits: hiveCommits, hiveCommitsFirst: hiveFirst}, nil
 			}
 		}
 	}
@@ -227,7 +238,38 @@ func (c *Engine) stageDCO(ctx context.Context, store *stagelabels.Store, key str
 	}
 	stats := dcoCommitStatsForHive(all, appLogin, obs.Author, selfSquash, policy.HiveAuthor)
 	stats.firstCommitAt = earliestAuthoredAt(all)
+	if stats.unsigned == 0 {
+		return stats, nil
+	}
+	repaired, settled, err := c.dcoRemediatedCommits(ctx, obs.Owner, obs.Repo, obs.HeadSHA, all)
+	if err != nil {
+		return dcoStats{}, err
+	}
+	stats.unsettled = !settled
+	stats.dropRemediated(all, repaired, func(rc *gh.RepositoryCommit) bool { return dcoCommitOwnedByHive(rc, appLogin, policy.HiveAuthor) })
 	return stats, nil
+}
+
+// dropRemediated takes the repaired commits (dcoRemediatedCommits) out of the
+// unsigned counts and names the ones that are left. The squash attribution
+// counts do not change.
+func (s *dcoStats) dropRemediated(commits []*gh.RepositoryCommit, repaired map[string]bool, ownedByHive func(*gh.RepositoryCommit) bool) {
+	s.unsignedCommits = nil
+	for _, rc := range commits {
+		if rc == nil || len(rc.Parents) > 1 || signedOffByRE.MatchString(rc.GetCommit().GetMessage()) {
+			continue
+		}
+		switch {
+		case !repaired[rc.GetSHA()]:
+			s.unsignedCommits = append(s.unsignedCommits, rc.GetSHA())
+			continue
+		case ownedByHive(rc):
+			s.unsignedHive--
+		default:
+			s.unsignedOther--
+		}
+		s.unsigned--
+	}
 }
 
 // dcoGateSeen is what the last CI walk of a PR's head saw: whether a DCO
@@ -299,6 +341,10 @@ func (c *Engine) contributorDCORequired(owner, repo string, pr *gh.PullRequest) 
 // bot-authored, so there is no person whose certification the gate could
 // require. This includes the stage reconciler's own no-dco label, which the
 // gate would otherwise read as a refusal (hivecommons/hive#23951).
+//
+// A commit whose own author signed it off with a later DCO remediation commit
+// counts as signed where the repository allows that and the DCO app's check
+// passed on the head (dcoRemediatedCommits, hivecommons/hive#29175).
 func (c *Engine) contributorDCOGate(ctx context.Context, owner, repo string, pr *gh.PullRequest) (string, error) {
 	author := hgithub.SafeGetLogin(pr.GetUser())
 	if botSquashAuthor(author) || hiveAuthoredPR(stageObservation{Author: author}, c.stagePolicy(), c.transport.AppBotLogin()) {
@@ -325,10 +371,21 @@ func (c *Engine) contributorDCOGate(ctx context.Context, owner, repo string, pr 
 	if len(commits) == 0 || head == "" || commits[len(commits)-1].GetSHA() != head {
 		return checkReason, fmt.Errorf("commit list for %s/%s#%d does not match head %s", owner, repo, pr.GetNumber(), head)
 	}
+	var unsigned []string
 	for _, commit := range commits {
 		if len(commit.Parents) <= 1 && !commitHasAuthorSignoff(commit) {
-			return prstage.ContributorLaneReasonNoDCO, nil
+			unsigned = append(unsigned, commit.GetSHA())
 		}
+	}
+	if len(unsigned) == 0 {
+		return "", nil
+	}
+	repaired, _, err := c.dcoRemediatedCommits(ctx, owner, repo, head, commits)
+	if err != nil {
+		return checkReason, err
+	}
+	if slices.ContainsFunc(unsigned, func(sha string) bool { return !repaired[sha] }) {
+		return prstage.ContributorLaneReasonNoDCO, nil
 	}
 	return "", nil
 }
@@ -481,7 +538,11 @@ func dcoAsk(d stageDetail) string {
 	if n <= 0 {
 		return "a commit is missing its `Signed-off-by` trailer (DCO) — run `" + dcoRebaseCommand(d.DCOTotal) + "`"
 	}
-	return fmt.Sprintf("%d commit%s missing the `Signed-off-by` trailer (DCO) — run `%s`", n, plural, dcoRebaseCommand(d.DCOTotal))
+	which := hiveCommitList(d.DCOUnsignedCommits)
+	if which != "" {
+		which = " (not signed off: " + which + ")"
+	}
+	return fmt.Sprintf("%d commit%s missing the `Signed-off-by` trailer (DCO) — run `%s`%s", n, plural, dcoRebaseCommand(d.DCOTotal), which)
 }
 
 // signoffResetCommand is the exact fix handed to the author whose commits

@@ -41,8 +41,10 @@ type relayControlFile struct {
 	RequestedAt string `json:"requested_at"`
 	// RequestedBy names who asked for the request: RelayDrainByStartCount,
 	// "launcher-auto-update" (bin/relay-image-update.sh), or empty for a
-	// person's `hivectl relay drain`. The relay ignores it (#28143).
+	// person's `hivectl relay drain`.
 	RequestedBy string `json:"requested_by,omitempty"`
+	// UpdateRestart is a display hint written only at the actual update stop.
+	UpdateRestart bool `json:"update_restart,omitempty"`
 }
 
 // relayControlNow is a seam for tests.

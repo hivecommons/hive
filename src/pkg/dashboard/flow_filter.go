@@ -464,7 +464,15 @@ func flowStageView(s *Server, f autobalance.FlowFilter, items []autobalance.Flow
 			st.UsualStanding = &standing
 		}
 	}
-	if w := flowRunnerWait(s, now); w != nil && (f.Repo == "" || strings.EqualFold(f.Repo, w.Repo)) {
+	// The split of a change's time in checks takes the per-job wait's place
+	// where Buzzsaw reports it; without it the stop keeps to a job's wait.
+	if c := flowCISplit(s, now); c != nil && (f.Repo == "" || strings.EqualFold(f.Repo, c.Repo)) {
+		for i := range v.Stages {
+			if v.Stages[i].Label == flowStopCI {
+				v.Stages[i].CISplit = c
+			}
+		}
+	} else if w := flowRunnerWait(s, now); w != nil && (f.Repo == "" || strings.EqualFold(f.Repo, w.Repo)) {
 		for i := range v.Stages {
 			if v.Stages[i].Label == flowStopCI {
 				v.Stages[i].RunnerWait = w
