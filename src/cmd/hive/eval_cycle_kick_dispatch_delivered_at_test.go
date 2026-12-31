@@ -44,7 +44,7 @@ func TestDispatchAgentKicks_OnDeliveredCarriesLaneDeliveryTime(t *testing.T) {
 	r := newKickDispatchRecorder()
 	deps := r.deps()
 	deps.now = now
-	deps.sendKick = func(agent, message string) error {
+	deps.sendKick = func(agent, message, kickID string) error {
 		switch agent {
 		case "reviewer":
 			<-scannerSent

@@ -181,7 +181,10 @@ func (b *boot) newReleaseFeedKicker() *releaseFeedKicker {
 				_, err := q.EnqueueKick(agent, "", message)
 				return err
 			}
-			return b.agentMgr.SendKick(agent, message)
+			// No span covers release-feed handling yet, so this is a root
+			// span today; routing through the context-aware call keeps the
+			// delivery leg ready to join one (hivecommons/hive#28931).
+			return sendKickWithTraceContext(b.kickTraceContext(), b.agentMgr, agent, message, "")
 		},
 	}
 }

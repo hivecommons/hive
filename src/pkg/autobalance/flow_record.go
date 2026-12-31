@@ -79,7 +79,11 @@ type FlowItem struct {
 	// Working is whether the hive can move it now: not held, blocked, stuck or
 	// waiting for a person.
 	Working bool
-	Tags    FlowTags
+	// Column is the workflow's own column, "" where the monitor's are used.
+	Column string
+	// Opened is when the item was opened, or the issue it belongs to.
+	Opened time.Time
+	Tags   FlowTags
 }
 
 // FlowLine is one line of the record.
@@ -89,6 +93,7 @@ type FlowLine struct {
 	FlowTags
 	Key     string `json:"i,omitempty"`
 	Stage   string `json:"s,omitempty"`
+	Column  string `json:"c,omitempty"`
 	Working bool   `json:"m,omitempty"`
 	Count   int    `json:"n,omitempty"`
 	// Since is when a stay began, and IdleSeconds how much of it the item was
@@ -99,6 +104,7 @@ type FlowLine struct {
 
 type flowStay struct {
 	Stage   string        `json:"s,omitempty"`
+	Column  string        `json:"c,omitempty"`
 	Since   time.Time     `json:"from"`
 	Known   bool          `json:"known,omitempty"` // the start was seen
 	Working bool          `json:"m,omitempty"`
@@ -174,7 +180,7 @@ func (f *FlowRecorder) observe(items []FlowItem, now time.Time) {
 		if had && !was.Working {
 			was.Idle += since
 		}
-		if had && was.Stage == it.Stage {
+		if had && was.Stage == it.Stage && was.Column == it.Column {
 			was.Working, was.Tags = it.Working, it.Tags
 			next[it.Key] = was
 			continue
@@ -186,7 +192,7 @@ func (f *FlowRecorder) observe(items []FlowItem, now time.Time) {
 				f.addLocked(FlowLine{At: now, Kind: FlowLineIn, FlowTags: it.Tags, Key: it.Key})
 			}
 		}
-		next[it.Key] = flowStay{Stage: it.Stage, Since: now, Known: seen, Working: it.Working, Tags: it.Tags}
+		next[it.Key] = flowStay{Stage: it.Stage, Column: it.Column, Since: now, Known: seen, Working: it.Working, Tags: it.Tags}
 	}
 	if seen {
 		for _, key := range sortedKeys(f.state.Items) {
@@ -217,7 +223,7 @@ func (f *FlowRecorder) addLocked(line FlowLine) {
 
 func (f *FlowRecorder) endStayLocked(key string, was flowStay, now time.Time) {
 	if was.Known && was.Stage != "" {
-		f.addLocked(FlowLine{At: now, Kind: FlowLineStay, FlowTags: was.Tags, Key: key, Stage: was.Stage, Since: was.Since, IdleSeconds: int64(was.Idle / time.Second)})
+		f.addLocked(FlowLine{At: now, Kind: FlowLineStay, FlowTags: was.Tags, Key: key, Stage: was.Stage, Column: was.Column, Since: was.Since, IdleSeconds: int64(was.Idle / time.Second)})
 	}
 }
 
@@ -227,7 +233,7 @@ func (f *FlowRecorder) readLocked(now time.Time) {
 	var lines []FlowLine
 	for _, key := range sortedKeys(f.state.Items) {
 		it := f.state.Items[key]
-		line := FlowLine{At: now, Kind: FlowLineRead, FlowTags: it.Tags, Stage: it.Stage, Working: it.Working}
+		line := FlowLine{At: now, Kind: FlowLineRead, FlowTags: it.Tags, Stage: it.Stage, Column: it.Column, Working: it.Working}
 		i, ok := at[line]
 		if !ok {
 			i = len(lines)

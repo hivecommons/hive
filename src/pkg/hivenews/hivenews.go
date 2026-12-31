@@ -37,8 +37,14 @@ type Item struct {
 	URL    string    `json:"url,omitempty"`
 	State  string    `json:"state"`
 	At     time.Time `json:"at"`
-	// Labels help to tell the kind of work. They are not stored.
-	Labels []string `json:"-"`
+	// Labels help to tell the kind of work and group it. Issues are the
+	// issues in the item's repository it is linked to; a reported issue is
+	// also linked to itself. Folders are the top folders a pull request
+	// changed (TopFolders), empty when the forge could not list its files.
+	// None of them is stored, so an edition's shape does not change.
+	Labels  []string `json:"-"`
+	Issues  []int    `json:"-"`
+	Folders []string `json:"-"`
 }
 
 // Repo is one repository the hive manages.
