@@ -202,7 +202,9 @@
       oneSectionLeaveAgent();
       if (!oneSectionAvailable(page)) { oneSectionFallBack(page); return; }
       const same = page === _onePage;
-      oneSectionShow(page, { top: true, focus: true, address: same ? 'replace' : 'push' });
+      // The Feed is one long list: coming back to it returns to the card.
+      const keep = !same && typeof hiveNewsFeedKeepsPlace === 'function' && hiveNewsFeedKeepsPlace(page);
+      oneSectionShow(page, { top: !keep, focus: true, address: same ? 'replace' : 'push' });
       if (typeof hfOnNavigate === 'function') hfOnNavigate(page);
     }
     // An agent of the left menu is a page of its own.

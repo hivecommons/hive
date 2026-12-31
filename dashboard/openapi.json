@@ -40159,6 +40159,158 @@
         }
       }
     },
+    "/api/news/feed": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "The Hive News Feed, one page of cards",
+        "description": "Stories and single items as cards, newest first, across every stored edition, with what was merged or reported after the newest edition on top. A reading that follows next stays on the editions it began with. picture is an SVG drawn by the hive, safe to put in a page. private marks a card made from a private repository. Reads the hive's own records only; no request reaches a code host.",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The next value of the page before this one."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 12
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "cards": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "key": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "story",
+                              "item"
+                            ]
+                          },
+                          "at": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "theme": {
+                            "type": "string"
+                          },
+                          "theme_title": {
+                            "type": "string"
+                          },
+                          "headline": {
+                            "type": "string"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "why": {
+                            "type": "string"
+                          },
+                          "repos": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "private": {
+                            "type": "boolean"
+                          },
+                          "counts": {
+                            "type": "object",
+                            "properties": {
+                              "merged": {
+                                "type": "integer"
+                              },
+                              "open": {
+                                "type": "integer"
+                              },
+                              "reported": {
+                                "type": "integer"
+                              }
+                            }
+                          },
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "repo": {
+                                  "type": "string"
+                                },
+                                "number": {
+                                  "type": "integer"
+                                },
+                                "title": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                },
+                                "state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "merged",
+                                    "open",
+                                    "reported"
+                                  ]
+                                },
+                                "at": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                }
+                              }
+                            }
+                          },
+                          "picture": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "next": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "after is not a place in the feed"
+          },
+          "404": {
+            "description": "Hive News is off"
+          }
+        }
+      }
+    },
     "/api/news/{year}/{month}/{day}": {
       "get": {
         "tags": [
