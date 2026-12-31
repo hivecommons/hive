@@ -319,6 +319,14 @@ func (h *flowHistory) Produced(now time.Time, window time.Duration) (int, []floa
 	return count, series
 }
 
+// OpenedSince lists the issues opened at or after since, oldest first.
+func (h *flowHistory) OpenedSince(since time.Time) []flowOpenedIssue {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	i := sort.Search(len(h.issues), func(i int) bool { return !h.issues[i].OpenedAt.Before(since) })
+	return append([]flowOpenedIssue(nil), h.issues[i:]...)
+}
+
 // MovingSince lists the samples taken at or after since, oldest first.
 func (h *flowHistory) MovingSince(since time.Time) []flowMovingSample {
 	h.mu.Lock()
@@ -335,6 +343,8 @@ type flowHistoryOnce struct {
 	// record is the long record the Flow card is narrowed with
 	// (hivecommons/hive#28911).
 	record *autobalance.FlowRecorder
+	// filters is what each account narrowed the Flow card to (flow_filter.go).
+	filters flowFilterStore
 	// agentScale is the left menu's history of how many workers each agent
 	// had. It is a day of samples kept beside the merged ledger too.
 	agentScale collect.AgentScaleRecorder
@@ -360,6 +370,7 @@ func (s *Server) flowHistory() *flowHistory {
 			dir = filepath.Join(filepath.Dir(path), flowRecordDir)
 		}
 		s.flow.record = autobalance.OpenFlowRecorder(dir)
+		s.flow.filters.path = flowFilterPath(path)
 	})
 	return s.flow.history
 }

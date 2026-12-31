@@ -8972,6 +8972,289 @@
         }
       }
     },
+    "/api/stage-tracker/flow": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "The Flow card's numbers for a repository, workflow, end user or author",
+        "description": "Narrows the Flow card. Without a query the caller's saved choice is used. Nothing falls back to the numbers without a filter.",
+        "parameters": [
+          {
+            "name": "repo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A watched repository, with or without its organization"
+          },
+          {
+            "name": "workflow",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A workflow in use, as options.workflows names it"
+          },
+          {
+            "name": "for",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "end-user",
+                "internal"
+              ]
+            },
+            "description": "End user: opened by a person Customers tags end-user, or a change that closes such an issue"
+          },
+          {
+            "name": "author",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "hive",
+                "contributor"
+              ]
+            },
+            "description": "Who wrote it, by an issue's origin label"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The numbers for the choice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "filter": {
+                      "type": "object"
+                    },
+                    "saved": {
+                      "type": "boolean",
+                      "description": "The account has chosen before, All included"
+                    },
+                    "gone": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Saved choices the hive has no longer"
+                    },
+                    "options": {
+                      "type": "object",
+                      "properties": {
+                        "workflows": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "end_users": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "generated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "view": {
+                      "type": "object",
+                      "description": "Absent when nothing is chosen. A null number is not known, never 0",
+                      "properties": {
+                        "say": {
+                          "type": "object"
+                        },
+                        "open": {
+                          "type": "integer"
+                        },
+                        "working": {
+                          "type": "integer"
+                        },
+                        "produced": {
+                          "type": "integer",
+                          "nullable": true
+                        },
+                        "merged": {
+                          "type": "integer",
+                          "nullable": true
+                        },
+                        "untold": {
+                          "type": "integer",
+                          "description": "Events of the last hour the hive cannot place"
+                        },
+                        "series": {
+                          "type": "object"
+                        },
+                        "queue": {
+                          "type": "object"
+                        },
+                        "began": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "When the record that splits the past was started"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An unknown workflow, for or author"
+          },
+          "404": {
+            "description": "The hive does not watch this repository"
+          },
+          "503": {
+            "description": "The hive has not read the repositories yet"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Save the caller's Flow card filter",
+        "description": "Saves the caller's own choice and answers as the GET does. An empty field is all.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string"
+                  },
+                  "workflow": {
+                    "type": "string"
+                  },
+                  "for": {
+                    "type": "string",
+                    "enum": [
+                      "end-user",
+                      "internal"
+                    ]
+                  },
+                  "author": {
+                    "type": "string",
+                    "enum": [
+                      "hive",
+                      "contributor"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The numbers for the choice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "filter": {
+                      "type": "object"
+                    },
+                    "saved": {
+                      "type": "boolean",
+                      "description": "The account has chosen before, All included"
+                    },
+                    "gone": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Saved choices the hive has no longer"
+                    },
+                    "options": {
+                      "type": "object",
+                      "properties": {
+                        "workflows": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "end_users": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "generated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "view": {
+                      "type": "object",
+                      "description": "Absent when nothing is chosen. A null number is not known, never 0",
+                      "properties": {
+                        "say": {
+                          "type": "object"
+                        },
+                        "open": {
+                          "type": "integer"
+                        },
+                        "working": {
+                          "type": "integer"
+                        },
+                        "produced": {
+                          "type": "integer",
+                          "nullable": true
+                        },
+                        "merged": {
+                          "type": "integer",
+                          "nullable": true
+                        },
+                        "untold": {
+                          "type": "integer",
+                          "description": "Events of the last hour the hive cannot place"
+                        },
+                        "series": {
+                          "type": "object"
+                        },
+                        "queue": {
+                          "type": "object"
+                        },
+                        "began": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "When the record that splits the past was started"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An unknown workflow, for or author"
+          },
+          "404": {
+            "description": "The hive does not watch this repository"
+          },
+          "503": {
+            "description": "The hive has not read the repositories yet"
+          },
+          "500": {
+            "description": "The choice was not saved"
+          }
+        }
+      }
+    },
     "/api/flow-worker-health": {
       "get": {
         "tags": [
