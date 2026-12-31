@@ -136,9 +136,10 @@ func flowLimitTimes(s *Server, resp *StageTrackerResponse, now time.Time) (map[s
 	if c.times == nil || now.Sub(c.at) >= flowLimitEvery {
 		c.at, c.times = now, map[string]autobalance.FlowTime{}
 		v := autobalance.ViewFlowStages(autobalance.FlowFilter{}, flowMonitorStops, flowRecordItems(resp), s.flow.record.Standing(), s.flow.record.Lines(now.Add(-flowStageSpan)), nil, nil, autobalance.FlowStageRules{}, now)
-		for i, limit := range map[int]string{2: autobalance.FlowLimitCI, 3: autobalance.FlowLimitReview, 4: autobalance.FlowLimitMerge} {
-			if t := v.Stages[i].Time; t != nil {
-				c.times[limit] = *t
+		limits := map[string]string{flowStopCI: autobalance.FlowLimitCI, flowStopReview: autobalance.FlowLimitReview, flowStopMerging: autobalance.FlowLimitMerge}
+		for _, stage := range v.Stages {
+			if limit := limits[stage.Label]; limit != "" && stage.Time != nil {
+				c.times[limit] = *stage.Time
 			}
 		}
 	}

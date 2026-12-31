@@ -1506,6 +1506,7 @@ the one button *Request upgrade* (its words in The Flow card's upgrade words bel
 
 - *An upgrade of the hive is being applied. It restarts when it lands, and the numbers settle within 20 minutes.*
 - *Merging is the limit: 14 changes are approved but not merging.*
+- *Merging is the limit: 14 changes are ready but not merged yet, about 5 minutes each.* (without the time while it is not known)
 - *On target. Nothing needs you.*
 - *Review is the limit: 21 changes are in review, about 40 minutes each.* (without the time while it is not known)
 - *Checks are the limit: 32 changes wait for them, about 40 minutes each. A job in acme/console waits about 12 minutes for a runner.*

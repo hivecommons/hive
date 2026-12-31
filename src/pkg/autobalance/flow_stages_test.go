@@ -210,7 +210,7 @@ func TestFlowStagesLastHourAndAge(t *testing.T) {
 	// What "Not moving" reports is not said twice, and is still the oldest there.
 	items[0].Reported = true
 	v = ViewFlowStages(FlowFilter{}, stageStops, items, since, nil, usualOf(0, 15, 0), nil, stageRules, stageNow)
-	if ci := v.Stages[1]; ci.OldItems != 1 || ci.Oldest.Item != "x" || ci.old.Item != "y" {
+	if ci := v.Stages[1]; ci.OldItems != 1 || ci.Oldest.Item != "x" || ci.oldestOld.Item != "y" {
 		t.Errorf("one reported: %+v", ci)
 	}
 	items[1].Reported = true

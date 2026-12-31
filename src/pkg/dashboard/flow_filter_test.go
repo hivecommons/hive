@@ -178,6 +178,32 @@ func TestFlowRunnerWait(t *testing.T) {
 	}
 }
 
+// The sentence's times are the ones of the stage it names.
+func TestFlowLimitTimes(t *testing.T) {
+	s, _ := flowFilterServer(t)
+	dir := t.TempDir()
+	s.flow.record = autobalance.OpenFlowRecorder(dir)
+	now := time.Now().UTC()
+	at := func(minutes int, stage string) {
+		var items []autobalance.FlowItem
+		for i := range 3 {
+			items = append(items, autobalance.FlowItem{Key: "acme/console/pr#" + string(rune('1'+i)), Stage: stage, Working: true})
+		}
+		s.flow.record.Observe(items, now.Add(time.Duration(minutes)*time.Minute))
+	}
+	at(-60, simpleStageActionable)
+	at(-55, simpleStageCI)
+	at(-35, simpleStageReview)
+	at(-5, simpleStageMerge)
+	at(-1, simpleStageOpen)
+	times, _ := flowLimitTimes(s, &StageTrackerResponse{}, now)
+	for limit, minutes := range map[string]float64{autobalance.FlowLimitCI: 20, autobalance.FlowLimitReview: 30, autobalance.FlowLimitMerge: 4} {
+		if got := times[limit]; got.Minutes != minutes || got.Samples != 3 {
+			t.Errorf("%s: %+v, want %v minutes", limit, got, minutes)
+		}
+	}
+}
+
 func TestFlowMarkReported(t *testing.T) {
 	rows := []StageTrackerItem{
 		{Kind: "pr", Repo: "acme/console", Number: 1, ConflictsWithBase: true, Simple: &StageTrackerSimple{Stage: simpleStageReview}},

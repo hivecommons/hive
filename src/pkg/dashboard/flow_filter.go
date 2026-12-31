@@ -306,12 +306,13 @@ var flowMonitorStops = []autobalance.FlowStop{
 	{Label: "Being worked on", Stages: []string{simpleStageClaimed, simpleStagePR}},
 	{Label: flowStopCI, Stages: []string{simpleStageCI}},
 	{Label: flowStopReview, Stages: []string{simpleStageReview}},
-	{Label: "Merging", Stages: []string{simpleStageMerge}},
+	{Label: flowStopMerging, Stages: []string{simpleStageMerge}},
 }
 
 const (
-	flowStopCI     = "CI"
-	flowStopReview = "Review"
+	flowStopCI      = "CI"
+	flowStopReview  = "Review"
+	flowStopMerging = "Merging"
 
 	// flowUsualEvery is how long the usual times stand: 30 days of record move
 	// slowly, and reading them takes a while.

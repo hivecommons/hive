@@ -93,9 +93,9 @@ type FlowStage struct {
 	Slow      bool      `json:"slow,omitempty"`
 	Old       bool      `json:"old,omitempty"`
 	// OldItems is how many items there are old, without the ones "Not moving"
-	// reports. old is the oldest of them, for the sentence.
-	OldItems int `json:"old_items,omitempty"`
-	old      *FlowOldest
+	// reports. oldestOld is the oldest of them, for the sentence.
+	OldItems  int `json:"old_items,omitempty"`
+	oldestOld *FlowOldest
 	// RunnerWait is how long a job waits for a runner, at CI.
 	RunnerWait *FlowWait `json:"runner_wait,omitempty"`
 	// In and Out are how many items came to the stage and left it in the last
@@ -272,8 +272,8 @@ func ViewFlowStages(f FlowFilter, stops []FlowStop, items []FlowItem, standing m
 		if age := now.Sub(since); !it.Reported && st.Usual != nil && age >= rules.OldMin && age.Minutes() > float64(rules.OldTimes)*st.Usual.Minutes {
 			st.OldItems++
 			st.Old = true
-			if st.old == nil || since.Before(st.old.Since) {
-				st.old = this
+			if st.oldestOld == nil || since.Before(st.oldestOld.Since) {
+				st.oldestOld = this
 			}
 		}
 	}
@@ -379,17 +379,17 @@ func (v *FlowStagesView) say(rules FlowStageRules, now time.Time) {
 	}
 	old := -1
 	for i, st := range v.Stages {
-		if st.Old && i != slow && (old < 0 || now.Sub(st.old.Since).Minutes()/max(st.Usual.Minutes, 1) > now.Sub(v.Stages[old].old.Since).Minutes()/max(v.Stages[old].Usual.Minutes, 1)) {
+		if st.Old && i != slow && (old < 0 || now.Sub(st.oldestOld.Since).Minutes()/max(st.Usual.Minutes, 1) > now.Sub(v.Stages[old].oldestOld.Since).Minutes()/max(v.Stages[old].Usual.Minutes, 1)) {
 			old = i
 		}
 	}
 	if old >= 0 {
 		st, atLeast := v.Stages[old], ""
-		if st.old.AtLeast {
+		if st.oldestOld.AtLeast {
 			atLeast = "at least "
 		}
-		line = append(line, fmt.Sprintf("One item in %s has waited %s%s, usual is %s.", st.Label, atLeast, flowDuration(now.Sub(st.old.Since).Minutes()), flowDuration(st.Usual.Minutes)))
-		source = append(source, fmt.Sprintf("It is %s, one of %s in %s, from %s. Usual: %s", st.old.Item, flowCount(st.Count, "item", "items"), st.Label, flowStageRecord, st.Usual.words(st.Label)))
+		line = append(line, fmt.Sprintf("One item in %s has waited %s%s, usual is %s.", st.Label, atLeast, flowDuration(now.Sub(st.oldestOld.Since).Minutes()), flowDuration(st.Usual.Minutes)))
+		source = append(source, fmt.Sprintf("It is %s, one of %s in %s, from %s. Usual: %s", st.oldestOld.Item, flowCount(st.Count, "item", "items"), st.Label, flowStageRecord, st.Usual.words(st.Label)))
 	}
 	v.Line, v.Source = strings.Join(line, " "), strings.Join(source, " ")
 }
