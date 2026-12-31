@@ -754,6 +754,7 @@ without a class. Review submissions and review requests are always counted as
 | `main.unparkEscalatedPR` | `status` |  |
 | `mention.(*StageCommenter).Post` | `status` | deduplicated stage transition note |
 | `mergelane.(*RESTGitHub).CreateIssueComment` | `status` | passthrough wrapper; attributed to its caller |
+| `dashboard.(*ContributeWSHub).deliverFixRepoWithheldNotes` | `attention` | says an issue's fix-repository declaration cannot be honoured (unmanaged repository, malformed slug, a forge it cannot start a session for or one different from the issue's, or a target inside its mint-failure cooldown), why, and what makes the issue offerable again (#28829) |
 | `dashboard.(*ContributeWSHub).parkWrongBase` | `attention` |  |
 | `automerge.(*Engine).trainPRSendBack` | `attention` | tells a pull request it left the merge train because a check failed on the combined tree, with the check and the train named ([hive-merge.md](hive-merge.md)) |
 | `dashboard.(*ContributeWSHub).noteAlreadyDoneUnverified` | `attention` | asks a maintainer to verify an unsupported already-done claim |
@@ -835,6 +836,7 @@ Go client; listed for completeness):
 |---|---|---|
 | `changelog-fragment-guard.yml`, `changelog-reminder.yml`, `docs-index-reminder.yml` | `status` | PR reminders about changelog fragments and the docs index. The guard's two sticky comments (`.github/scripts/changelog-guard-comments.cjs`) are help, not the check: a refused API call, a rate limit included, is a warning and never fails the required check; the PR's comments are read once for both, and not at all on a label flip other than `no-changelog` or on a just-opened PR with nothing to post (#26198). |
 | `issue-closed-reopen-hint.yml`, `issue-reopen-command.yml` | `status` | Reopen hint on closed issues; reply to a reopen command. |
+| `crux-drift-report.yml` | `status` | Comment on the scheduled and dispatch lanes with the bounded [src/crux drift report](crux-publish.md) on one standing tracking issue (label `crux-drift-report`); the pull_request lane only writes the job summary and never posts. |
 | `backend-smoke.yml`, `ci-runner-canary.yml`, `coverage-hourly.yml`, `dco-post-merge.yml`, `flue-smoke.yml`, `omp-smoke.yml`, `wavefront-smoke.yml`, `v2-ci.yml`, `v2-tests.yml` | `attention` | "Still failing" comments on an open failure-tracking issue. |
 | `promote-stable.yml` | `attention` | Emergency stable-promotion exception note. |
 | `hive-ok-to-test.yml` | `protocol_command` | The `/ok-to-test` command that releases held workflow runs. |

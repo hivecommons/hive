@@ -53,6 +53,7 @@ func (c *Engine) publishOpenTrain(key string, s *trainPRSession) {
 // on a base (hgithub.Client.TrainLive).
 type trainServingTransport interface {
 	SetTrainServing(repo, base string, served bool, why string, batch int)
+	SetTrainChoice(repo, base, sentence string)
 }
 
 // publishTrainServing tells the client, on every lane pass, whether this
@@ -67,6 +68,11 @@ func (c *Engine) publishTrainServing(owner, repo, base string) {
 	}
 	why := c.trainPRNotServedWhy(owner, repo, base)
 	t.SetTrainServing(owner+"/"+repo, base, why == "", why, c.trainPRPolicy().batchSize())
+	choice := ""
+	if c.trainPRNotCoveredWhy(owner, repo, base) == "" {
+		_, choice = c.trainChoice(owner, repo, base)
+	}
+	t.SetTrainChoice(owner+"/"+repo, base, choice)
 }
 
 // trainPRHoldReason is the park reason of a member of an open train pull
@@ -132,7 +138,7 @@ func (c *Engine) driveTrainPRs(ctx context.Context, plan *mergeTrainPlan, prs []
 			}
 			continue
 		}
-		if !c.trainPRServesBase(plan.owner, plan.repo, base) {
+		if c.trainPRNotCoveredWhy(plan.owner, plan.repo, base) != "" {
 			continue
 		}
 		s := c.trainPRSessionFor(key)

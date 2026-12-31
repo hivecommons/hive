@@ -301,6 +301,11 @@ type StageTrackerSimple struct {
 	// stage_tracker_freshness.go): the lit chevron reads "<Stage> · checking" and the row offers nothing
 	// to press. Nothing shown may be out of date.
 	Checking bool `json:"checking,omitempty"`
+	// checkingSince is, on a row that reads checking, when the stale fact
+	// was last read; past stageTrackerCheckingStuckAfter the row reads stuck.
+	// checkingOn is that fact's kind (freshnessKindCI, ...).
+	checkingSince time.Time
+	checkingOn    string
 	// Unread is true while the row is as the previous process left it and
 	// this one has not read it yet. It offers nothing; the board says why
 	// once (StageTrackerResponse.Restart, hivecommons/hive#27873).
@@ -479,6 +484,7 @@ func (s *Server) stageTrackerApplyConsistency(resp *StageTrackerResponse) {
 	for i := range resp.Items {
 		stageTrackerSettleClaimed(&resp.Items[i], now)
 	}
+	stageTrackerSayStuckChecking(resp)
 	stageTrackerSettlePRWords(resp.Items)
 	stageTrackerSettleReviews(resp.Items)
 	stageTrackerSetChevronActors(resp.Items)
@@ -715,7 +721,10 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 	worked := it.LiveHolder != nil || slices.Contains(simpleCodeWorked, code.State)
 	// Without a known required set the row's CI state stays "unknown" beside a
 	// red check; a red one the merge policy counts is still a push somebody owes.
-	red := stageTrackerActivityRed(ci)
+	// The listing's own failing checks count too: a failed status such as the
+	// sign-off check posts no run on the CI track, and that head is as red as
+	// any other (hivecommons/hive#28997).
+	red := stageTrackerActivityRed(ci) || stageTrackerListingRed(it)
 	// Workers are offered the head's mechanical job while the decision waits:
 	// the row is theirs until the head is green and up to date.
 	// Changes asked for on this head come before any question about it: the row
@@ -887,6 +896,9 @@ func stageTrackerResolveRow(it StageTrackerItem) (StageTrackerSimple, []string) 
 			out.Fact = simpleFactTestingInBatch
 		case !it.trainsDisabled && (stageTrackerWaitsForTrainSlot(it) || stageTrackerHoldsRefreshSlot(it)):
 			out.Fact = simpleFactTrainSlot
+		}
+		if out.Why == "" && out.Stage == simpleStageMerge && it.TrainBatch == 0 && stageTrackerInTrainLine(it.Labels) {
+			out.Why = simpleWhyTrainLine
 		}
 	}
 

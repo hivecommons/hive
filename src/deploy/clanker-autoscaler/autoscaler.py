@@ -148,8 +148,9 @@ PRODUCER GATING (throughput mandate: sustained MERGE_TARGET_PER_HR):
   * BP > BP_HIGH_THRESHOLD and velocity < MERGE_TARGET_PER_HR -> PRODUCER_CAP_LOW
   * velocity >= MERGE_TARGET_PER_HR and BP < BP_HIGH_THRESHOLD -> PRODUCER_CAP_HIGH
   While the hive weighs repositories (GET /api/producers/repo-weights, state
-  on), BP leaves out the repositories it holds back, and BP below the
-  threshold is enough to restore the cap.
+  on), the issues agents can work on in the repositories with room, against
+  WORKABLE_HIGH_THRESHOLD, take the place of BP, and being under it is enough
+  to restore the cap. With no repository that has room the cap stays low.
   * mixed band -> leave the cap alone (no thrash)
   patched only when the value actually differs.
 
@@ -208,6 +209,12 @@ PRODUCER_CONFIGMAP = os.environ.get("PRODUCER_CONFIGMAP", "clanker-producer-conf
 PRODUCER_CAP_KEY = "HIVE_PRODUCER_MAX_ISSUES"
 PRODUCER_CAP_LOW = env_int("PRODUCER_CAP_LOW", 1)
 PRODUCER_CAP_HIGH = env_int("PRODUCER_CAP_HIGH", 2)
+# While the hive weighs repositories, the backlog is the issues agents can work
+# on, a far smaller number than all open ones, so it has its own line. 0 means
+# this many hours of merges at the target, the Flow panel's measure of too much
+# in work.
+WORKABLE_HOURS = 3
+WORKABLE_HIGH_THRESHOLD = env_int("WORKABLE_HIGH_THRESHOLD", 0) or WORKABLE_HOURS * MERGE_TARGET_PER_HR
 
 # Role names that carry a dedicated formula.
 ROLE_REVIEWER = "reviewer"
@@ -797,16 +804,21 @@ def describe_utilisation(role, entry):
     return "%d of %d %s workers busy (%s)" % (entry["busy"], entry["total"], role, parts)
 
 
-def held_back_open_issues():
-    """Open issues in the repositories the hive holds back from its producers
-    (hivecommons/hive#28991), or None when it does not weigh repositories: the
-    setting is off, there is nothing to weigh by yet, the hive is older than
-    the route, or it did not answer. The hive decides; this only adds up."""
+def producer_backlog():
+    """What producers may still add to, as the hive weighs it
+    (hivecommons/hive#28991): {"repos": how many repositories have room,
+    "workable": the issues agents can work on in them}. Issues that are held,
+    blocked, parked or already covered by a change are not counted: slowing
+    producers does nothing about those. None when the hive does not weigh
+    repositories: the setting is off, there is nothing to weigh by yet, the
+    hive is older than the count, or it did not answer. The hive decides; this
+    only adds up."""
     try:
         weights = hive_get("/api/producers/repo-weights")
         if weights.get("state") != "on":
             return None
-        return sum(int(r.get("open_issues") or 0) for r in weights["repos"] if r.get("held_back"))
+        room = [r for r in weights["repos"] if not r["held_back"] and r["state"] != "paused"]
+        return {"repos": len(room), "workable": sum(int(r["workable_issues"]) for r in room)}
     except Exception:  # noqa: BLE001 - without an answer the cap works as before
         return None
 
@@ -1013,7 +1025,7 @@ def sense(now=None):
         "producer_max_hive": producer_max_hive,
         "producer_max_hive_roles": producer_max_hive_roles,
         "producer_max_hive_known": producer_max_hive_known,
-        "held_back_open_issues": held_back_open_issues(),
+        "producer_backlog": producer_backlog(),
     }
 
 
@@ -1532,16 +1544,19 @@ def producer_cap_for(sig):
     """Desired HIVE_PRODUCER_MAX_ISSUES, or None to leave it alone."""
     bp = sig["bp_issues"]
     velocity = sig["velocity"]
-    held = sig.get("held_back_open_issues")
-    if held is not None:
-        # The hive already keeps producers out of the full repositories, so
-        # their issues must not throttle the others. The merge target does not
-        # gate the restore here: with production cut, merges cannot reach it.
-        room = max(0, bp - held)
-        said = "bp=%d less %d in repositories held back = %d, threshold=%d" % (bp, held, room, BP_HIGH_THRESHOLD)
-        if room > BP_HIGH_THRESHOLD and velocity < MERGE_TARGET_PER_HR:
+    backlog = sig.get("producer_backlog")
+    if backlog is not None:
+        # Every repository is full: more issues help nobody.
+        if not backlog["repos"]:
+            return PRODUCER_CAP_LOW, "no repository has room -> throttle producers"
+        # The merge target does not gate the restore here: with production
+        # cut, merges cannot reach it.
+        workable = backlog["workable"]
+        said = "workable issues=%d in %d repositories with room, threshold=%d" % (
+            workable, backlog["repos"], WORKABLE_HIGH_THRESHOLD)
+        if workable > WORKABLE_HIGH_THRESHOLD and velocity < MERGE_TARGET_PER_HR:
             return PRODUCER_CAP_LOW, said + " and velocity=%s < target=%d -> throttle producers" % (velocity, MERGE_TARGET_PER_HR)
-        if room < BP_HIGH_THRESHOLD:
+        if workable < WORKABLE_HIGH_THRESHOLD:
             return PRODUCER_CAP_HIGH, said + " -> restore producers"
         return None, "hold (%s)" % said
     if bp > BP_HIGH_THRESHOLD and velocity < MERGE_TARGET_PER_HR:

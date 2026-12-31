@@ -238,7 +238,7 @@ func parseRepoItemSupersededBy(raw, defaultRepo string) (string, error) {
 const (
 	repoItemStatusLandsWithTrain  = "approved-lands-with-merge-train"
 	repoItemOutcomeLandsWithTrain = "Approved, lands with the next merge train."
-	repoItemNextLandsWithTrain    = "Your approval is recorded. This pull request is in line for a merge train: the hive tests it together with the others that are ready, on a temporary branch, and merges exactly what was tested. If merge trains are switched off before then, the hive merges it from its ordinary queue."
+	repoItemNextLandsWithTrain    = "Your approval is recorded. This pull request is in line for a merge train: the hive tests it together with the others that are ready, on a temporary branch, and merges exactly what was tested. If no other one is ready soon, it merges alone. If merge trains are switched off before then, the hive merges it from its ordinary queue."
 )
 
 type repoItemDecisionResponse struct {
@@ -1247,7 +1247,7 @@ func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseW
 	var parkOpen []string
 	sentinelOpen, prow, prowRejected := false, false, false
 	toContributor := ""
-	hiveFixer, approvalLabels := false, false
+	hiveFixer, approvalLabels, landsWithTrain := false, false, false
 	approvalLabelsRefused := ""
 	if decision == repoItemDecisionApprove {
 		var event ghpkg.PullRequestApprovalEvent
@@ -1261,6 +1261,7 @@ func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseW
 		})
 		head = event.HeadSHA
 		approvalLabels, approvalLabelsRefused = event.ApprovalLabels, event.ApprovalLabelsRefused
+		landsWithTrain = event.LandsWithTrain
 		released, stage, sentinelOpen, prow = repoItemApprovalReleased(event), event.Stage, event.SentinelLabelOpen, event.ProwManaged
 		commandsSkipped, prowRejected = event.CommandsSkipped, event.ProwRejected
 		reportingError, parkOpen = event.ReportingError, event.ParkLabelsOpen
@@ -1315,6 +1316,9 @@ func (s *Server) handlePullRequestDecision(ctx context.Context, w http.ResponseW
 	result := repoItemDecisionResultWith(repoFull, number, "pr", decision, comment, "", "", repoItemApproveFacts{
 		User: user, Released: released, Stage: stage, SentinelOpen: sentinelOpen, SentinelLabel: s.sentinelLabel(), SoakMinutes: s.approveSoakMinutes(admitted != ""), Prow: prow, CommandsSkipped: commandsSkipped != "", ProwRejected: prowRejected, ToContributor: toContributor, HiveFixer: hiveFixer, ApprovalLabels: approvalLabels, ApprovalLabelsRefused: approvalLabelsRefused,
 	})
+	if landsWithTrain {
+		status, result.Outcome, result.Next = repoItemStatusLandsWithTrain, repoItemOutcomeLandsWithTrain, repoItemNextLandsWithTrain
+	}
 	if reportingError != "" {
 		s.audit.LogRecord(user, auditRepoItemDecisionApprove+"_reporting_failed", auditDetail("repo", repoFull, "number", numStr, "head", head, "error", reportingError), "", repoFull, number)
 		result.Next = "Native approval is recorded; external reporting is incomplete: " + reportingError + ". Current merge gates still apply."

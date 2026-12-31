@@ -40,6 +40,21 @@ on an item nobody touches can age out.
 A record is void as soon as the commit changes (for an issue, its text), or the
 item stops asking. A void record is not shown.
 
+## Information only
+
+"Let hive decide" is the hive's own rules deciding. It never reads the
+adjudicator: the preview, the answer, the labels and what a person's Approve
+does are the same with a record, with one that disagrees and with none.
+
+When a record stands for the item as it is now, the row shows it as one line of
+text beside the choice, and the "Let hive decide" preview shows the same line.
+There is nothing to press and no second question. For a hand-off the line names
+the next step for a maintainer. A hand-off recorded before the upgrade that
+added this line kept no next step, so its line reads "Only a person can do the
+next step. Its comment names it." With no record there is no line. A label alone
+is not a record. The line is `adjudicator_says` on the row of
+`GET /api/stage-tracker`.
+
 ## When the hive refuses an approval
 
 The hive reads these facts itself when the approval arrives. The adjudicator's

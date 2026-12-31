@@ -32,7 +32,7 @@ func TestStageTrackerSectionWiring(t *testing.T) {
 		`const STAGE_TRACKER_WAITING_FILTER_PARAM = 'waiting-on-you';`,
 		`'activity-monitor-section': { title: '📍 Hive activity monitor'`,
 		`'activity-monitor-section': { heading: 'Hive activity monitor'`,
-		`'activity-monitor-section', 'agents-section', 'agent-activity-section', 'faq-section'`,
+		`'activity-monitor-section', 'hive-news-section', 'agents-section', 'agent-activity-section', 'faq-section'`,
 		`fetch('/api/stage-tracker', Object.assign({ signal: abort.signal }, _stageTrackerEtag ? { headers: { 'If-None-Match': _stageTrackerEtag } } : null))`,
 		// A 304 carries no body: generated_at/source come from the headers so the
 		// "updated" chip stays truthful on a quiet hive.

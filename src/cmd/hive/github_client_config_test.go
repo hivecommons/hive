@@ -74,6 +74,9 @@ var clientSetterAllowlist = map[string]string{
 		"the merge relay runs on (the relay's watcher both raises and revalidates the " +
 		"merge-queue-required banner), and every rebuilt client re-arms the relays (armRequestRelays), " +
 		"so the check is reinstalled with them",
+	"SetTrainAdmission": "owned by the request-relay supervisor, like SetMergeRequestPolicyGate: " +
+		"startRequestRelays installs the merge engine's train admission on whichever client the relays " +
+		"run on, and every rebuilt client re-arms the relays (armRequestRelays) (#28920)",
 	"SetMergeTrainLandGate": "owned by the request-relay supervisor, like SetMergeRequestPolicyGate: " +
 		"startRequestRelays installs the merge train's last tested-tree check on whichever client " +
 		"the merge relay runs on, and every rebuilt client re-arms the relays (armRequestRelays), " +
@@ -85,6 +88,8 @@ var clientSetterAllowlist = map[string]string{
 		"on every lane pass (publishTrainServing in automerge), so a rebuilt client gets the current " +
 		"answer on its next pass rather than at boot; the dashboard's live state (train_pull_request_live) " +
 		"reads it back with TrainLiveAll (#27656)",
+	"SetTrainChoice": "not a hook, like SetTrainServing: the merge engine writes its sentence here on every " +
+		"lane pass (publishTrainServing) (#28920)",
 	"SetSandboxSpoolRelays": "owned by the request-relay supervisor, like SetMergeRequestPolicyGate: " +
 		"startRequestRelays installs the sandbox spool's issue authorizer and topic handler on whichever " +
 		"client the review relay (which drains the spool) runs on, and every rebuilt client re-arms the " +

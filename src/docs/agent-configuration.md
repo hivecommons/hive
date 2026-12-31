@@ -1483,9 +1483,11 @@ governor:
       - sec-check
 ```
 
+The owner can change it while the hive runs, without editing `hive.yaml`: `PUT /api/config/governor/producer-repo-weighting` with any of these keys, for example `{"enabled": true}`. It takes effect with the next producer turn. `GET /api/producers/repo-weights` shows the settings in force.
+
 The hive estimates how many hours a new item would wait in each repository: its items in flight divided by its merges an hour, plus the time in checks and in review where [Buzzsaw](buzzsaw-panel.md) reports them. When 5 or more changes are open and half of them have been open for longer than that, their age is used. Between `free_hours` and `held_hours` the weight falls in a straight line, and it rises again as the repository catches up. Buzzsaw's durations are used for the one repository its panel is set up for; the others are weighed without them.
 
-A turn's focus repository is drawn by weight, and its prompt no longer names the repositories that are held back. A role in `full_list_roles` keeps the whole list, and only its focus follows the weights. The worker autoscaler leaves the open issues of repositories that are held back out of its [producer limit](clanker-autoscaler.md). A role that resolves work, such as `dedupe`, is not weighted. `GET /api/producers/repo-weights` shows every weight and why, also while the setting is off.
+A turn's focus repository is drawn by weight, and its prompt no longer names the repositories that are held back. A role in `full_list_roles` keeps the whole list, and only its focus follows the weights. For its [producer limit](clanker-autoscaler.md) the worker autoscaler then counts only the issues agents can work on, in the repositories with room. A role that resolves work, such as `dedupe`, is not weighted. `GET /api/producers/repo-weights` shows every weight and why, also while the setting is off.
 
 This reaches scheduled turns that run this version's `bin/producer-entrypoint.sh`. It does not reach the hive's own producer agents or a producer turn on the cadence lane, and a deployment with its own copy of the script rotates as before until the copy is replaced.
 

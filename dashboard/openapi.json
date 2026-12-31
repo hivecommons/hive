@@ -8958,6 +8958,69 @@
         }
       }
     },
+    "/api/config/governor/producer-repo-weighting": {
+      "put": {
+        "tags": [
+          "Governor"
+        ],
+        "summary": "Set how producers favour repositories with room",
+        "description": "Owner only. Any key of governor.producer_repo_weighting (hivecommons/hive#28991). An absent key is left alone. Takes effect with the next producer turn. GET /api/producers/repo-weights shows the result.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "free_hours": {
+                    "type": "integer",
+                    "description": "0 is the default, 3."
+                  },
+                  "held_hours": {
+                    "type": "integer",
+                    "description": "0 is the default, 8. Must be above free_hours."
+                  },
+                  "held_weight_percent": {
+                    "type": "integer",
+                    "nullable": true,
+                    "description": "0 to 100. null is the default, 5."
+                  },
+                  "min_in_flight": {
+                    "type": "integer",
+                    "description": "0 is the default, 10."
+                  },
+                  "window_hours": {
+                    "type": "integer",
+                    "description": "0 is the default, 24."
+                  },
+                  "full_list_roles": {
+                    "type": "array",
+                    "nullable": true,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "null is the default, sec-check."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The settings as stored, and with the defaults filled in"
+          },
+          "400": {
+            "description": "A value out of range"
+          },
+          "403": {
+            "description": "Not the owner"
+          }
+        }
+      }
+    },
     "/api/flow-balance/apply": {
       "post": {
         "tags": [
@@ -8968,6 +9031,289 @@
         "responses": {
           "200": {
             "description": "Applied cadence changes"
+          }
+        }
+      }
+    },
+    "/api/stage-tracker/flow": {
+      "get": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "The Flow card's numbers for a repository, workflow, end user or author",
+        "description": "Narrows the Flow card. Without a query the caller's saved choice is used. Nothing falls back to the numbers without a filter.",
+        "parameters": [
+          {
+            "name": "repo",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A watched repository, with or without its organization"
+          },
+          {
+            "name": "workflow",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A workflow in use, as options.workflows names it"
+          },
+          {
+            "name": "for",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "end-user",
+                "internal"
+              ]
+            },
+            "description": "End user: opened by a person Customers tags end-user, or a change that closes such an issue"
+          },
+          {
+            "name": "author",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "hive",
+                "contributor"
+              ]
+            },
+            "description": "Who wrote it, by an issue's origin label"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The numbers for the choice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "filter": {
+                      "type": "object"
+                    },
+                    "saved": {
+                      "type": "boolean",
+                      "description": "The account has chosen before, All included"
+                    },
+                    "gone": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Saved choices the hive has no longer"
+                    },
+                    "options": {
+                      "type": "object",
+                      "properties": {
+                        "workflows": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "end_users": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "generated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "view": {
+                      "type": "object",
+                      "description": "Absent when nothing is chosen. A null number is not known, never 0",
+                      "properties": {
+                        "say": {
+                          "type": "object"
+                        },
+                        "open": {
+                          "type": "integer"
+                        },
+                        "working": {
+                          "type": "integer"
+                        },
+                        "produced": {
+                          "type": "integer",
+                          "nullable": true
+                        },
+                        "merged": {
+                          "type": "integer",
+                          "nullable": true
+                        },
+                        "untold": {
+                          "type": "integer",
+                          "description": "Events of the last hour the hive cannot place"
+                        },
+                        "series": {
+                          "type": "object"
+                        },
+                        "queue": {
+                          "type": "object"
+                        },
+                        "began": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "When the record that splits the past was started"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An unknown workflow, for or author"
+          },
+          "404": {
+            "description": "The hive does not watch this repository"
+          },
+          "503": {
+            "description": "The hive has not read the repositories yet"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Status"
+        ],
+        "summary": "Save the caller's Flow card filter",
+        "description": "Saves the caller's own choice and answers as the GET does. An empty field is all.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "repo": {
+                    "type": "string"
+                  },
+                  "workflow": {
+                    "type": "string"
+                  },
+                  "for": {
+                    "type": "string",
+                    "enum": [
+                      "end-user",
+                      "internal"
+                    ]
+                  },
+                  "author": {
+                    "type": "string",
+                    "enum": [
+                      "hive",
+                      "contributor"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The numbers for the choice",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "filter": {
+                      "type": "object"
+                    },
+                    "saved": {
+                      "type": "boolean",
+                      "description": "The account has chosen before, All included"
+                    },
+                    "gone": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "Saved choices the hive has no longer"
+                    },
+                    "options": {
+                      "type": "object",
+                      "properties": {
+                        "workflows": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "end_users": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "generated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "view": {
+                      "type": "object",
+                      "description": "Absent when nothing is chosen. A null number is not known, never 0",
+                      "properties": {
+                        "say": {
+                          "type": "object"
+                        },
+                        "open": {
+                          "type": "integer"
+                        },
+                        "working": {
+                          "type": "integer"
+                        },
+                        "produced": {
+                          "type": "integer",
+                          "nullable": true
+                        },
+                        "merged": {
+                          "type": "integer",
+                          "nullable": true
+                        },
+                        "untold": {
+                          "type": "integer",
+                          "description": "Events of the last hour the hive cannot place"
+                        },
+                        "series": {
+                          "type": "object"
+                        },
+                        "queue": {
+                          "type": "object"
+                        },
+                        "began": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "When the record that splits the past was started"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An unknown workflow, for or author"
+          },
+          "404": {
+            "description": "The hive does not watch this repository"
+          },
+          "503": {
+            "description": "The hive has not read the repositories yet"
+          },
+          "500": {
+            "description": "The choice was not saved"
           }
         }
       }
@@ -9032,6 +9378,28 @@
                       "type": "integer",
                       "description": "Issues opened in every repository."
                     },
+                    "settings": {
+                      "type": "object",
+                      "description": "The settings in force.",
+                      "properties": {
+                        "free_hours": {
+                          "type": "number",
+                          "description": "Wait up to which a repository has full weight."
+                        },
+                        "held_hours": {
+                          "type": "number",
+                          "description": "Wait from which it is held back."
+                        },
+                        "held_weight": {
+                          "type": "number",
+                          "description": "Its weight then."
+                        },
+                        "min_in_flight": {
+                          "type": "integer",
+                          "description": "Items below which a repository always has room."
+                        }
+                      }
+                    },
                     "repos": {
                       "type": "array",
                       "description": "Highest share first.",
@@ -9086,6 +9454,10 @@
                           "open_issues": {
                             "type": "integer",
                             "description": "Every open issue."
+                          },
+                          "workable_issues": {
+                            "type": "integer",
+                            "description": "The open issues agents can work on: not held, blocked, parked or covered by a change. The worker autoscaler throttles on these."
                           },
                           "inputs": {
                             "type": "array",
@@ -39393,6 +39765,504 @@
           },
           "500": {
             "description": "Review dispatch state unreadable"
+          }
+        }
+      }
+    },
+    "/api/news": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Newest Hive News edition and the archive",
+        "description": "The newest daily edition that can be read, the list of every stored edition (newest first) and when the next one is due. edition is null until the first is published. enabled is false when dashboard.news.enabled is false. Reads stored files only; no request reaches a code host.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "next_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "edition": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "integer"
+                        },
+                        "date": {
+                          "type": "string"
+                        },
+                        "start": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "end": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "generated_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "generated_from": {
+                          "type": "integer"
+                        },
+                        "late": {
+                          "type": "boolean"
+                        },
+                        "headline": {
+                          "type": "string"
+                        },
+                        "overview": {
+                          "type": "string"
+                        },
+                        "counts": {
+                          "type": "object",
+                          "properties": {
+                            "merged": {
+                              "type": "integer"
+                            },
+                            "open": {
+                              "type": "integer"
+                            },
+                            "reported": {
+                              "type": "integer"
+                            }
+                          }
+                        },
+                        "lead": {
+                          "type": "string"
+                        },
+                        "highlights": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "themes": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "theme": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "stories": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "repos": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "repo": {
+                                "type": "string"
+                              },
+                              "private": {
+                                "type": "boolean"
+                              },
+                              "counts": {
+                                "type": "object",
+                                "properties": {
+                                  "merged": {
+                                    "type": "integer"
+                                  },
+                                  "open": {
+                                    "type": "integer"
+                                  },
+                                  "reported": {
+                                    "type": "integer"
+                                  }
+                                }
+                              },
+                              "stories": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "has_private": {
+                          "type": "boolean"
+                        },
+                        "stories": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "theme": {
+                                "type": "string"
+                              },
+                              "headline": {
+                                "type": "string"
+                              },
+                              "summary": {
+                                "type": "string"
+                              },
+                              "why": {
+                                "type": "string"
+                              },
+                              "repos": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "private": {
+                                "type": "boolean"
+                              },
+                              "counts": {
+                                "type": "object",
+                                "properties": {
+                                  "merged": {
+                                    "type": "integer"
+                                  },
+                                  "open": {
+                                    "type": "integer"
+                                  },
+                                  "reported": {
+                                    "type": "integer"
+                                  }
+                                }
+                              },
+                              "items": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "repo": {
+                                      "type": "string"
+                                    },
+                                    "number": {
+                                      "type": "integer"
+                                    },
+                                    "title": {
+                                      "type": "string"
+                                    },
+                                    "url": {
+                                      "type": "string"
+                                    },
+                                    "state": {
+                                      "type": "string",
+                                      "enum": [
+                                        "merged",
+                                        "open",
+                                        "reported"
+                                      ]
+                                    },
+                                    "at": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "nullable": true
+                    },
+                    "archive": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "date": {
+                            "type": "string"
+                          },
+                          "headline": {
+                            "type": "string"
+                          },
+                          "counts": {
+                            "type": "object",
+                            "properties": {
+                              "merged": {
+                                "type": "integer"
+                              },
+                              "open": {
+                                "type": "integer"
+                              },
+                              "reported": {
+                                "type": "integer"
+                              }
+                            }
+                          },
+                          "late": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/news/{year}/{month}/{day}": {
+      "get": {
+        "tags": [
+          "System"
+        ],
+        "summary": "One day's Hive News edition",
+        "description": "The edition stored for a day. A stored edition never changes. private marks a story made from a private repository, and has_private an edition that holds one.",
+        "parameters": [
+          {
+            "name": "year",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "month",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "day",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "integer"
+                    },
+                    "date": {
+                      "type": "string"
+                    },
+                    "start": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "end": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "generated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "generated_from": {
+                      "type": "integer"
+                    },
+                    "late": {
+                      "type": "boolean"
+                    },
+                    "headline": {
+                      "type": "string"
+                    },
+                    "overview": {
+                      "type": "string"
+                    },
+                    "counts": {
+                      "type": "object",
+                      "properties": {
+                        "merged": {
+                          "type": "integer"
+                        },
+                        "open": {
+                          "type": "integer"
+                        },
+                        "reported": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "lead": {
+                      "type": "string"
+                    },
+                    "highlights": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "themes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "theme": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "stories": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "repos": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "repo": {
+                            "type": "string"
+                          },
+                          "private": {
+                            "type": "boolean"
+                          },
+                          "counts": {
+                            "type": "object",
+                            "properties": {
+                              "merged": {
+                                "type": "integer"
+                              },
+                              "open": {
+                                "type": "integer"
+                              },
+                              "reported": {
+                                "type": "integer"
+                              }
+                            }
+                          },
+                          "stories": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "has_private": {
+                      "type": "boolean"
+                    },
+                    "stories": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "theme": {
+                            "type": "string"
+                          },
+                          "headline": {
+                            "type": "string"
+                          },
+                          "summary": {
+                            "type": "string"
+                          },
+                          "why": {
+                            "type": "string"
+                          },
+                          "repos": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "private": {
+                            "type": "boolean"
+                          },
+                          "counts": {
+                            "type": "object",
+                            "properties": {
+                              "merged": {
+                                "type": "integer"
+                              },
+                              "open": {
+                                "type": "integer"
+                              },
+                              "reported": {
+                                "type": "integer"
+                              }
+                            }
+                          },
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "repo": {
+                                  "type": "string"
+                                },
+                                "number": {
+                                  "type": "integer"
+                                },
+                                "title": {
+                                  "type": "string"
+                                },
+                                "url": {
+                                  "type": "string"
+                                },
+                                "state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "merged",
+                                    "open",
+                                    "reported"
+                                  ]
+                                },
+                                "at": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a date"
+          },
+          "404": {
+            "description": "No edition for this day, or Hive News is off"
           }
         }
       }
