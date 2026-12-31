@@ -13,9 +13,9 @@
 # it. This script is the hive-side mirror of the same comparison, so the
 # drift is also measured where v6 development happens — feeding the counts
 # and file lists to .github/workflows/crux-drift-report.yml as a job
-# summary, and (scheduled lane only) as a comment on one standing hive-side
-# tracking issue that records which diverged files are deliberate and
-# which are missed ports.
+# summary, and (scheduled and dispatch lanes only) as a comment on one
+# standing hive-side tracking issue that records which diverged files are
+# deliberate and which are missed ports.
 #
 # It checks out both trees, normalizes the one mechanical rewrite a
 # faithful port applies — the module-path rewrite src/scripts/crux-publish.sh
