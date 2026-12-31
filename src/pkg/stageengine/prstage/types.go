@@ -72,6 +72,7 @@ type Detail struct {
 	DCOTotal            int
 	FirstCommitAt       time.Time // zero when the commits were not read this pass
 	DCOUnsigned         int
+	DCOUnsignedCommits  []string // the SHAs counted in DCOUnsigned, oldest first
 	DCOUnsignedHive     int
 	DCOUnsignedOther    int
 	DCOSquashUnsafeHive int

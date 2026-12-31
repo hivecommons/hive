@@ -23,16 +23,16 @@ Implement this contract:
 - `SourceType() string`: return the stable source label used in logs, dashboard badges, serialized items, and work keys (`src/pkg/worksource/worksource.go:74`).
 - `ListIssues(ctx) ([]Issue, error)`: return only currently actionable items. State filters, hold labels, assignment filters, project/cycle filters, and pagination belong in the adapter; Hive should not need source-specific post-processing (`src/pkg/worksource/worksource.go:77`).
 - Populate `Issue.Repo` with the `owner/name` repository agents clone and open change requests against, and `ExternalID` with the native item identifier (`src/pkg/worksource/worksource.go:22`, `src/pkg/worksource/worksource.go:25`).
-- Use `DependsOn` for source-native blockers. Linear maps incoming `blocks` relations into `Dependency` values and marks completed/canceled blockers resolved (`src/pkg/worksource/linear.go:357`).
+- Use `DependsOn` for source-native blockers. Linear maps incoming `blocks` relations into `Dependency` values and marks completed/canceled blockers resolved (`src/pkg/worksource/linear.go:354`).
 
-Writes are not part of the `WorkSource` interface. Existing write paths are source-specific helpers: Linear exposes `CreateIssue` for ACMM gap filing (`src/pkg/worksource/linear.go:610`); Jira has internal `addComment` and `transitionIssue` helpers (`src/pkg/worksource/jira.go:403`, `src/pkg/worksource/jira.go:414`). The review backlog sinks (`src/pkg/worksource/review_backlog_sink.go`) add `CreateIssueInState`/`CommentOnIssue` for Linear (`src/pkg/worksource/linear.go:686`, `src/pkg/worksource/linear.go:751`), `createIssue`/`transitionToStatus` for Jira (`src/pkg/worksource/jira.go:434`, `src/pkg/worksource/jira.go:471`), and `AddIssueToColumn` for GitHub Projects. Claiming, comments, state transitions, and PR/MR equivalents are therefore not pluggable provider methods today.
+Writes are not part of the `WorkSource` interface. Existing write paths are source-specific helpers: Linear exposes `CreateIssue` for ACMM gap filing (`src/pkg/worksource/linear.go:607`); Jira has internal `addComment` and `transitionIssue` helpers (`src/pkg/worksource/jira.go:403`, `src/pkg/worksource/jira.go:414`). The review backlog sinks (`src/pkg/worksource/review_backlog_sink.go`) add `CreateIssueInState`/`CommentOnIssue` for Linear (`src/pkg/worksource/linear.go:683`, `src/pkg/worksource/linear.go:748`), `createIssue`/`transitionToStatus` for Jira (`src/pkg/worksource/jira.go:434`, `src/pkg/worksource/jira.go:471`), and `AddIssueToColumn` for GitHub Projects. Claiming, comments, state transitions, and PR/MR equivalents are therefore not pluggable provider methods today.
 
 Hive's change-request execution still assumes a Git forge target repository. The work source tells Hive what work exists; agents still clone `Issue.Repo` and use Hive's existing pull-request relays for code changes. The forge is a separate setting (`project.forge`); see [Forges: GitLab, Gitea and Forgejo](forges.md).
 
 ## Step-by-step: contribute a primary adapter
 
 1. Add config fields under `WorkSourceConfig` in `src/pkg/config/work_sources.go` and include them in `IsZero`/validation if needed (`src/pkg/config/work_sources.go:12`).
-2. Implement a `WorkSource` in `src/pkg/worksource`, following `LinearSource`, `jiraSource`, or `githubProjectsSource` as shapes (`src/pkg/worksource/linear.go:80`, `src/pkg/worksource/jira.go:84`, `src/pkg/worksource/github_projects.go:49`).
+2. Implement a `WorkSource` in `src/pkg/worksource`, following `LinearSource`, `jiraSource`, or `githubProjectsSource` as shapes (`src/pkg/worksource/linear.go:77`, `src/pkg/worksource/jira.go:84`, `src/pkg/worksource/github_projects.go:49`).
 3. Register the adapter with `RegisterPrimary("<type>", build)` in `src/pkg/worksource/factory.go` and return a useful config error from the builder for every required field. Duplicate registrations panic, as with `RegisterAdditive`.
 4. Add dashboard settings round-trip support if operators should configure it from Settings -> Work source; the existing route is `handleGovernorWorkSourceGet` (`src/pkg/dashboard/api_governor_features.go:1433`) and `handleGovernorWorkSourcePut` (`src/pkg/dashboard/api_governor_features.go:1450`).
 5. Add docs to [Work sources](../work-sources.md) and this guide, using source-neutral terms from [Work-source terminology](../work-source-terminology.md).
@@ -102,11 +102,11 @@ governor:
 
 The Linear adapter is the implementation reference for a non-GitHub work source; these details are not additional setup steps.
 
-- `LinearConfig` maps teams to target repos, optional project routing, hold labels, cycle filtering, and an optional viewer ID (`src/pkg/worksource/linear.go:70`) used by `assigned_only` (`src/pkg/config/work_sources.go:118`).
-- `linearIssuesQuery` enumerates by team and state with pagination; `linearAssignedIssuesQuery` adds assignee/delegate filters when `assigned_only` is enabled (`src/pkg/worksource/linear.go:94`, `src/pkg/worksource/linear.go:138`).
-- `ListIssues` loops teams, applies default states, filters current cycle/project/hold labels, maps Linear priority to Hive priority, records tracker status, and carries dependency edges (`src/pkg/worksource/linear.go:282`).
-- `linearGraphQL` sends one GraphQL POST with Linear's API key in `Authorization`, enforces HTTP 200, and checks top-level GraphQL errors (`src/pkg/worksource/linear.go:492`).
-- `CreateIssue` resolves a team key and calls `issueCreate`; this is a Linear-specific write helper, not part of the generic interface (`src/pkg/worksource/linear.go:610`).
+- `LinearConfig` maps teams to target repos, optional project routing, hold labels, cycle filtering, and an optional viewer ID (`src/pkg/worksource/linear.go:67`) used by `assigned_only` (`src/pkg/config/work_sources.go:118`).
+- `linearIssuesQuery` enumerates by team and state with pagination; `linearAssignedIssuesQuery` adds assignee/delegate filters when `assigned_only` is enabled (`src/pkg/worksource/linear.go:91`, `src/pkg/worksource/linear.go:135`).
+- `ListIssues` loops teams, applies default states, filters current cycle/project/hold labels, maps Linear priority to Hive priority, records tracker status, and carries dependency edges (`src/pkg/worksource/linear.go:279`).
+- `linearGraphQL` sends one GraphQL POST with Linear's API key in `Authorization`, enforces HTTP 200, and checks top-level GraphQL errors (`src/pkg/worksource/linear.go:489`).
+- `CreateIssue` resolves a team key and calls `issueCreate`; this is a Linear-specific write helper, not part of the generic interface (`src/pkg/worksource/linear.go:607`).
 - `FromConfig` resolves `${LINEAR_API_KEY}`, requires at least one team with `key` and `repo`, validates `cycles`, and fails closed when `assigned_only` lacks a connected Linear agent (`buildLinearSource` in `src/pkg/worksource/factory.go`).
 
 ## Dashboard behavior
@@ -120,7 +120,7 @@ Use adapter-local HTTP/GraphQL fakes and table fixtures. Existing patterns cover
 ## Operational notes
 
 - Auth and secrets: resolve whole-value environment references at use time so dashboard overlays can store `${NAME}` without persisting literal credentials (`resolveSecretRef` in `src/pkg/worksource/factory.go`). The `external` adapter goes further and rejects literal credentials outright.
-- Rate limits: page at the provider maximum where documented. Linear and GitHub Projects use 100-item GraphQL pages (`src/pkg/worksource/linear.go:90`, `src/pkg/worksource/github_projects.go:55`); Jira uses `jiraSearchPageSize = 100` (`src/pkg/worksource/jira.go:19`).
+- Rate limits: page at the provider maximum where documented. Linear and GitHub Projects use 100-item GraphQL pages (`src/pkg/worksource/linear.go:87`, `src/pkg/worksource/github_projects.go:55`); Jira uses `jiraSearchPageSize = 100` (`src/pkg/worksource/jira.go:19`).
 - Webhooks vs polling: primary work sources are polled by the governor through `ListIssues`; Linear's webhook-backed agent sessions are a separate integration documented in [Linear agent integration](../linear-agent.md).
 - Identity mapping: always preserve source-native IDs in `ExternalID`, and route to a target repo through config rather than guessing.
 

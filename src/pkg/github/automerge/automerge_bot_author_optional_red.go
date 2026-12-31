@@ -18,6 +18,7 @@ package automerge
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -106,31 +107,17 @@ func (c *Engine) botAuthorOptionalRed(ctx context.Context, tracker *StageTracker
 	e := pass.Route
 	required := c.headRequiredChecks(ctx, tracker, obs, now)
 	if keep {
-		if e.Checks.Known {
-			for _, name := range e.Checks.Red {
-				if required[strings.TrimSpace(name)] {
-					return ""
-				}
-			}
+		if slices.ContainsFunc(e.AuthorRedChecks(), func(name string) bool { return required[name] }) {
+			return ""
 		}
 		return strings.TrimSpace(prev.Reason)
 	}
 	if _, ok := strings.CutPrefix(obs.Reason, "check-failing:"); !ok || verdict.Stage != fixingStage(obs) || !e.Checks.Known || e.Checks.Pending > 0 || len(required) == 0 {
 		return ""
 	}
-	failed := map[string]bool{}
-	for _, name := range e.Checks.Failed {
-		failed[strings.TrimSpace(name)] = true
-	}
-	var red []string
-	for _, name := range e.Checks.Red {
-		if name = strings.TrimSpace(name); name == "" {
-			continue
-		}
-		if !failed[name] || required[name] {
-			return ""
-		}
-		red = append(red, name)
+	red, ok := e.OnlyOptionalRed(required)
+	if !ok || slices.ContainsFunc(red, func(name string) bool { return !slices.Contains(e.Checks.Failed, name) }) {
+		return ""
 	}
 	return stagelabels.BotAuthorOptionalRedReason(red)
 }

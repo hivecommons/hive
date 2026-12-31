@@ -130,3 +130,30 @@ func TestIsOutreachAgent(t *testing.T) {
 		}
 	}
 }
+
+// The red-team lane (hivecommons/hive#17420) is held at every level, including
+// L6, by the alwaysHold predicate the relay wires to Config.IsRedTeamAgent;
+// this scenario set came in with the blocked-on-own-parent work (#29196) and
+// survives the merge with #29255's in-package coverage.
+func TestShouldHoldAgentPRHoldsRedTeamAtEveryLevel(t *testing.T) {
+	alwaysHold := func(agent string) bool { return agent == "redteam" }
+	tests := []struct {
+		agent string
+		level int
+		want  bool
+	}{
+		{agent: "redteam", level: 6, want: true},
+		{agent: "redteam", level: 2, want: true},
+		{agent: "scanner", level: 6, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.agent, func(t *testing.T) {
+			if got := ShouldHoldAgentPR(tt.agent, "hive", tt.level, func(_, _ string) bool { return true }, alwaysHold); got != tt.want {
+				t.Fatalf("ShouldHoldAgentPR(%q, L%d) = %v, want %v", tt.agent, tt.level, got, tt.want)
+			}
+		})
+	}
+	if ShouldHoldAgentPR("redteam", "hive", 6, func(_, _ string) bool { return true }, nil) {
+		t.Fatal("nil alwaysHold must add no reason to hold")
+	}
+}

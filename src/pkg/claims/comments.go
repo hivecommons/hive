@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/issueclaim"
 	"github.com/hivecommons/hive/pkg/stagelabels"
 )
 
@@ -39,6 +40,15 @@ const (
 	markerRelease    = "hive:release"
 	markerEscalation = "hive:claim-escalation"
 )
+
+// MarkerPrefix opens the canonical `hive:claim` marker comment. It re-exports
+// issueclaim.MarkerPrefix for the readers that already take their claim state
+// through this package — the dashboard's next-step view scans it beside
+// LedgerMarker — so they share the one literal instead of hand-copying it:
+// pkg/dashboard's import ratchet routes new claim reads through this seam
+// rather than a direct pkg/issueclaim edge, and the wire-contract ratchet
+// rejects a second hand copy (hivecommons/hive#29271).
+const MarkerPrefix = issueclaim.MarkerPrefix
 
 // UnclaimHint is how the claim comments say a claim is released. A `/unclaim`
 // comment counts only from the holder or from a hive owner, who releases

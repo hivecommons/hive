@@ -1136,6 +1136,10 @@ type HubServer struct {
 	// handler test reaches the network.
 	openGateProbe func(ctx context.Context, base string) int
 
+	// webhookDeliveriesSeen remembers GitHub deliveries already dispatched so
+	// a replayed one is not re-relayed or re-recorded (#29272).
+	webhookDeliveriesSeen hubWebhookReplayCache
+
 	// webhookNoSecretOnce limits the missing-webhook-secret warning to once per process (#13666).
 	webhookNoSecretOnce sync.Once
 	selfExperimentFlags sync.Map // hive ID -> nous.SelfFlagAssignment; restart fails closed
@@ -6018,29 +6022,6 @@ func sanitizeAgentNameList(in []string) []string {
 		out = append(out, name)
 	}
 	return out
-}
-
-// parseHeartbeatTime converts an RFC3339 timestamp from a heartbeat into a
-// time.Time, yielding the zero time for both an empty string (a spoke too old
-// to report it) and an unparseable one. Callers treat the zero time as "not
-// reported"; this mirrors how FleetStatsCollectedAt is handled at the upsert.
-func parseHeartbeatTime(s string) time.Time {
-	if s == "" {
-		return time.Time{}
-	}
-	t, err := time.Parse(time.RFC3339, s)
-	if err != nil || t.IsZero() {
-		return time.Time{}
-	}
-	return t
-}
-
-func sanitizeHeartbeatTime(s string) string {
-	t := parseHeartbeatTime(strings.TrimSpace(s))
-	if t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339)
 }
 
 // sanitizeAuditChainHead keeps a heartbeat's audit_chain_head only when it is

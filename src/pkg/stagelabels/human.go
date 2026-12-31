@@ -827,16 +827,8 @@ func routeProgress(e Evidence) Route {
 	// is the person who can run it. A held check (HeldChecks) is skipped the
 	// same way: it is red for the needs-human label, not for the code.
 	approvalOutranksRed := e.ApprovalOverOptionalRed && e.ManualMerge && e.ApprovalReleasesFence
-	if e.Checks.Known && len(e.Checks.Red) > 0 && !e.MergeRefused && !approvalOutranksRed {
-		var red []string
-		for _, name := range e.Checks.Red {
-			if !slices.Contains(e.ForkGuard, name) && !slices.Contains(e.HeldChecks, name) {
-				red = append(red, name)
-			}
-		}
-		if len(red) > 0 {
-			note("red checks: "+strings.Join(red, ", "), laneReasonCheckFailing+red[0])
-		}
+	if red := e.AuthorRedChecks(); len(red) > 0 && !e.MergeRefused && !approvalOutranksRed {
+		note("red checks: "+strings.Join(red, ", "), laneReasonCheckFailing+red[0])
 	}
 	if e.DCO == DCONo {
 		note("DCO sign-off missing", LaneReasonDCOMissing)

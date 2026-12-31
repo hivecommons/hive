@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -237,7 +238,7 @@ func (s *forgeWorkSource) includeIssue(it forge.Issue) bool {
 	if strings.TrimSpace(s.cfg.Assignee) != "" && !containsFold(it.Assignees, s.cfg.Assignee) {
 		return false
 	}
-	if hasAnyFold(it.Labels, append(defaultLinearHoldLabels, s.cfg.HoldLabels...)) {
+	if hasAnyFold(it.Labels, slices.Concat(defaultLinearHoldLabels, s.cfg.HoldLabels)) {
 		return false
 	}
 	for _, want := range s.cfg.Labels {

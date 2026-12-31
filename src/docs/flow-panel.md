@@ -9,7 +9,7 @@ It works with nothing set and changes nothing by itself ([#28692](https://github
 - **Four numbers** in the order work goes, each with a line for the last 24 hours: **Producing** (issues opened in the last hour), **Open** (every open issue and change), **Working** (what the hive can move now) and **Merging** (changes merged in the last hour). Merging is coloured only when it is outside the target.
 - Under **Open**, whether the queue grew: "▲ up 12 in the last hour". Its line has two sides: what came in (solid) and what left (dashed), per hour. The space between is orange while the queue grows and blue while it shrinks.
 - **A track** under the four numbers, with dots on each step (see below).
-- **One sentence** that says how things are, such as "On target. Nothing needs you." or "Review is the limit: 21 changes are in review, about 40 minutes each." When the limiting stage is measured, the sentence says how long a change usually takes there; when checks are the limit, it also says how long a job waits for a runner. When the base branch is red and the hive knows the likely cause, the sentence names it: "Probably #123."
+- **One sentence** that says how things are, such as "On target. Nothing needs you." or "Review is the limit: 21 changes are in review, about 40 minutes each." When the limiting stage is measured, the sentence says how long a change usually takes there; when checks are the limit, it also says how a change's time in them divides between waiting for a runner and running, where Buzzsaw measures that, and otherwise how long a job waits for a runner. When the base branch is red and the hive knows the likely cause, the sentence names it: "Probably #123."
 - Beside that sentence, and only for it, a button: **Start a fix**, shown while the base is red and no fix is under way ([#28743](https://github.com/hivecommons/hive/issues/28743)). It files or reuses the shared `[shared-ci]` tracking issue for the checks failing on the base, at most five checks a click, and kicks the agent that issue is routed to, the `ci-maintainer`. It never reverts or merges anything. It is the owner's: the endpoint refuses anybody else, and the button is hidden for one. A second click reuses the tracker the first filed; it files nothing twice. Which checks, since when and the fix under way are in Details.
 - **How we know**: point at the sentence, or open Details, for the numbers behind it, the time they cover, the record they are from and when they were read.
 - **Run producers less often** / **Run producers more often**, the advice's own button beside the sentence, only while the advice moves producers and no cool-down holds. One click applies the whole plan — every movable producer one step — and the sentence then says to wait for the effect. It is the owner's, like any change of how often a producer runs. What it did is in the change log in Details, and can be undone there.
@@ -212,13 +212,23 @@ It is the panel's one suggestion: it never shows while the sentence names anothe
 Details also has one entry for each of the last 24 hours, newest first ([#28750](https://github.com/hivecommons/hive/issues/28750)).
 The hive writes it from the numbers the panel shows, at the first reading after the hour ends. No model writes it.
 
-> 15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: review, 21 waiting.
+> 15:00 to 16:00 UTC: 14 merged, under the target of 20. Average 18.2 per hour. 84 open, 6 fewer than an hour ago. Limiting stage: review, 21 waiting. Changed: quality from 3h to 4h, by the owner.
 
 - "Under the target" is said in those words when the hour merged less than `merges_per_hour_min`, and "over the target" when it merged more than `merges_per_hour_max`. An hour at or between the targets says "on target", and one with no merge target in force says neither.
 - The merges are those inside the hour. The average and the open work are as the panel showed them when the entry was written. An hour whose only reading came from a board still stale or restoring says nothing about open work: the count is held rather than written as 0, as the panel holds its numbers for the same states.
 - An hour in which the hive restarted says "The hive restarted." An hour in which the base branch failed its checks, or the forge request budget was used up (the API budget in critical mode), names that too, even if it cleared before the hour ended.
 - Each hour is written once. The entries are kept in `/data/flow-history.json` for as long as the rest of the flow history (48 hours), so a restart neither loses nor repeats one.
-- What changed in the hour, such as a cadence moved by the owner, is not in the entry yet.
+- Every entry ends with the hour's changes from the record below, such as "Changed: quality from 3h to 4h, by the owner." Several changes are separated by semicolons, and an hour without one says "Nothing changed."
+
+## What changed in the hour
+
+Every change to a producer's cadence or to a flow target is written where the setting is saved, whoever made it: the owner in the cadence dialog or the Flow panel's targets, the hive when the owner applies a suggestion or the panel's advice (and the owner again when an entry of the change log below is undone), and drain mode pausing or restoring a producer.
+Each record says what changed, from what to what, who changed it and when: "quality from 3h to 4h, by the owner", "scanner from 15m to 1h, by the hive", "scanner from 1h to pause, by drain mode".
+A flow target says its own name and "none" for a value not set: "minimum merges per hour from none to 20, by the owner".
+The records are kept in `/data/flow-history.json` with the rest of the flow history (48 hours) and serve the hourly entries above; each entry carries its hour's changes in its `changes` field.
+A cadence template applied in bulk is not itemized — it moves every producer at once, and the audit line (`config_governor_cadence_template`) names it.
+
+This record is the hourly summary's. The plans the panel's Apply moved, and their Undo, are [the change log](#the-change-log) below, kept separately for undo; the two name the same moves differently, and only this one feeds the hourly entries.
 
 The entry can also be sent through the [notification channels](notifications.md#hourly-flow-summary) that are set up.
 That is off by default, and set in **Settings → Notifications**, not on the card.
@@ -329,7 +339,7 @@ Each stage says how many items stand there now, how long an item usually stays, 
 - **The slowest stage** is ringed and named above the list. It is the one with the longest median, among those holding at least 3 items, so a full stage that moves fast is not called slow. Without times yet, the line names the stage holding the most and says that how long they take is not known.
 - **An old item** is marked: it has stood more than 6 times the usual time there, and an hour or more. It is said beside a slow stage too, so it does not hide behind a busy one. What "Not moving" in Details counts already is not said again.
 - **CI and Review of the repository Buzzsaw measures** take Buzzsaw's times when only that repository is chosen, because it reads the runs themselves.
-- **The wait for a runner** is in the source of CI, for the repository Buzzsaw measures. A change has many jobs, some side by side, so the wait is never taken off the time in CI.
+- **The split of CI** — waiting for a runner and running — is in the words and the source of CI, for the repository Buzzsaw measures ([#28911](https://github.com/hivecommons/hive/issues/28911)). It is the time on the clock of each change Buzzsaw measured, so both numbers come off the same changes. The two parts need not sum to the whole: between attempts, with nothing queued and nothing running, time is neither, and the source says so. Where Buzzsaw does not report the split, the source keeps to how long a job waits for a runner; a change has many jobs, some side by side, so that wait is never taken off the time in CI.
 - An item that stood there before the record began reads "oldest at least 3 hours".
 
 The list follows the card's choices.
