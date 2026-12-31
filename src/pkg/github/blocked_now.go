@@ -85,6 +85,22 @@ func (c *Client) blockedNow(ctx context.Context, repo string, issue *gh.Issue, n
 	return ""
 }
 
+// blockedRow is the listed row of an issue blockedNow holds, or nil. rest is
+// labels, without `blocked` when nothing holds the issue, so that everything
+// reading the row agrees with the answer.
+func (c *Client) blockedRow(ctx context.Context, repo string, issue *gh.Issue, labels []string, nativeOpen int) (row *RepoWorkIssue, rest []string) {
+	if !hasBlockedLabel(labels) {
+		return nil, labels
+	}
+	reason := c.blockedNow(ctx, repo, issue, nativeOpen)
+	if reason == "" {
+		return nil, withoutLabels(labels, []string{BlockedLabel})
+	}
+	work := c.workIssue(repo, issue, labels, "filtered", reason)
+	setBlockedRowFacts(&work, issue.GetBody(), nativeOpen)
+	return &work, labels
+}
+
 // blocksNothing reports an open issue that cannot hold t: it does not exist, or
 // it is t itself, t's parent or t's child. A parent closes only after its
 // children, so either way both would wait for ever (hivecommons/hive#29166).

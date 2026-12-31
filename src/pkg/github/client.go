@@ -2979,16 +2979,12 @@ func (c *Client) fetchIssues(ctx context.Context, repo string, now time.Time, re
 		// Blocked on an item that is still open: out of the actionable set
 		// while it is. A label nothing backs any more counts as gone, for
 		// this pass and for everything that reads its rows.
-		if hasBlockedLabel(labels) {
-			if reason := c.blockedNow(ctx, repo, issue, blockedCounts[issue.GetNumber()]); reason != "" {
-				breakdown.Filtered++
-				breakdown.Blocked++
-				row := c.workIssue(repo, issue, labels, "filtered", reason)
-				setBlockedRowFacts(&row, issue.GetBody(), blockedCounts[issue.GetNumber()])
-				details = append(details, row)
-				continue
-			}
-			labels = withoutLabels(labels, []string{BlockedLabel})
+		blocked, labels := c.blockedRow(ctx, repo, issue, labels, blockedCounts[issue.GetNumber()])
+		if blocked != nil {
+			breakdown.Filtered++
+			breakdown.Blocked++
+			details = append(details, *blocked)
+			continue
 		}
 		if labelPresent(labels, issueNeedsReporterConfirmationLabel) {
 			breakdown.Filtered++

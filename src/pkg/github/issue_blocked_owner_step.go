@@ -307,7 +307,6 @@ func (c *Client) takeBlockedOwnerStep(ctx context.Context, t blockedIssueTarget,
 	// Remembered only once the block is off: a pass after a failed label
 	// removal must still be able to lift it.
 	rememberBlockedOwnerStep(t.repo, t.number, step, target)
-	c.forgetBlockedOwner(t.repo, t.number)
 	// The step answers the worker's report, as a closed blocker does. Without
 	// this the dashboard parks the issue for its owner on the same report
 	// (hivecommons/hive#28042).

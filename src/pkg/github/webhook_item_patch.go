@@ -90,13 +90,9 @@ func (c *Client) classifyWebhookIssue(ctx context.Context, repo string, issue *g
 	if _, tracking := isTrackingIssue(issue); tracking {
 		return sidelined("filtered", trackingFilterReason)
 	}
-	if hasBlockedLabel(labels) {
-		if reason := c.blockedNow(ctx, repo, issue, blockedBy); reason != "" {
-			row := c.workIssue(repo, issue, labels, "filtered", reason)
-			setBlockedRowFacts(&row, issue.GetBody(), blockedBy)
-			return WebhookItemPatch{Bucket: WebhookBucketSidelined, WorkIssue: &row}
-		}
-		labels = withoutLabels(labels, []string{BlockedLabel})
+	blocked, labels := c.blockedRow(ctx, repo, issue, labels, blockedBy)
+	if blocked != nil {
+		return WebhookItemPatch{Bucket: WebhookBucketSidelined, WorkIssue: blocked}
 	}
 	if labelPresent(labels, issueNeedsReporterConfirmationLabel) {
 		return sidelined("filtered", issueNeedsReporterConfirmationLabel)
