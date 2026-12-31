@@ -100,15 +100,19 @@ func TestStartHiveNewsPublisherSkipsUnwiredServer(t *testing.T) {
 	// its first pass, which runs at once, so a file appears within
 	// milliseconds. Watch the store's directory and fail the moment one
 	// does, rather than trusting the skip.
-	deadline := time.Now().Add(250 * time.Millisecond)
+	deadline := time.NewTimer(250 * time.Millisecond)
+	defer deadline.Stop()
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
 	for {
 		if entries, err := os.ReadDir(hiveNewsDir); err == nil && len(entries) > 0 {
 			t.Fatalf("an unwired server published %d edition file(s); a bare Start() must not write editions onto the data volume", len(entries))
 		}
-		if !time.Now().Before(deadline) {
+		select {
+		case <-deadline.C:
 			return
+		case <-poll.C:
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -125,7 +129,7 @@ func TestHiveNewsSourcesMapLedgerAndRepos(t *testing.T) {
 	}
 
 	merged := src.MergedSince(time.Now().UTC().Add(-24*time.Hour), time.Now().UTC())
-	if merged != nil {
+	if len(merged) != 0 {
 		t.Errorf("an empty merge record must yield no entries, got %d", len(merged))
 	}
 

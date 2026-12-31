@@ -55,7 +55,7 @@ func TestPRThroughputCardPinned(t *testing.T) {
 		"of recorded history",
 		"['pr-throughput', fetchPRThroughput]",
 		"['approvals', fetchApprovals]",
-		"'governor','runs-section','pr-throughput-section','repos-section',",
+		"'governor','runs-section','pr-throughput-section','hive-news-section','repos-section',",
 	} {
 		if !strings.Contains(html, snippet) {
 			t.Fatalf("Change Throughput card missing snippet %q", snippet)
