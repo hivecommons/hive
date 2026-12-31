@@ -1,0 +1,1 @@
+- The adjudicator's fact check now refuses an approval when a check the target branch requires has not reported on the commit (a check that never started leaves no trace among the checks that did), naming the missing check, and refuses when the branch's required-check list cannot be read (#28819).

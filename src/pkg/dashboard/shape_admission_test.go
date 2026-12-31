@@ -40,6 +40,12 @@ import (
 // status snapshot) like every other helper in feedback.go, following that
 // file's Server-method pattern rather than a subpackage move.
 //
+// baselineRootGoFiles was bumped 1,038 → 1,039 for gzip_json.go (#28834, refs
+// #28832): the gzipJSON middleware wraps five large read handlers registered
+// from the package root (api.go, api_contribute.go) and owns no Server state,
+// following the one-middleware-per-file pattern of the root's other http
+// helpers rather than a subpackage move.
+//
 // baselineRootGoFiles was bumped 1,037 → 1,038 and baselineServerMethods
 // 3,251 → 3,252 for contribute_forager_launch.go (#28631, refs #28307): the
 // contributor page's off-by-default Forager launch section renders inside
@@ -61,6 +67,10 @@ import (
 // now carries the Flow panel itself, #28719) into this branch: the forge
 // request budget this stack adds is free functions and payload fields, no
 // Server methods, so the count does not move.
+//
+// Both bumps land together in this branch's merge of v6: the Flow panel's
+// 3,252 → 3,255 methods and this branch's gzip_json.go root file,
+// 1,038 → 1,039, were re-measured on the merged tree.
 //
 // baselineServerMethods was bumped 3,255 → 3,263 and baselineRootGoFiles
 // 1,038 → 1,039 for clanker_adjudication_recommendation.go (#28737): the
@@ -119,10 +129,28 @@ import (
 // payload fields only, so the method count stays v6's own 3,283 and the
 // root-file count stacks its one file on v6's 1,042. baselineServerFields
 // does not move.
+//
+// Merging that v6 into this branch stacks its Flow worker health line
+// (#28746) on top of the your-turn lane's counts above (conn_timing.go is
+// already on both sides): 3,281 + the two route handlers in
+// flow_worker_health.go = 3,283 methods, and 1,041 + flow_worker_health.go
+// = 1,042 root files. baselineServerFields does not move.
+//
+// v6 then moved past that merge (through 899e174f31) and this branch's
+// latest merge of v6 stacks its gzip_json.go (#28834, refs #28832) on v6's
+// tip: 1,042 + 1 = 1,043 root files and no Server methods of its own,
+// re-measured on the merged tree (314 / 3,283 / 1,043).
+//
+// baselineRootGoFiles was bumped 1,043 → 1,044 merging v6 into #28738 once
+// more: v6 moved again (through aee19e6a9a, #28965) and its gzip_json.go
+// (#28834) landed on the base after this branch's last merge, so the merged
+// tree now carries that file beside per_repo_coverage.go, and it adds free
+// functions only, no Server methods. Re-measured on the merged tree
+// (314 / 3,283 / 1,044).
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3283
-	baselineRootGoFiles   = 1043
+	baselineRootGoFiles   = 1044
 )
 
 // packageShape is what the walker measures for one package directory.

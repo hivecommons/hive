@@ -24,6 +24,14 @@ type ChangeFacts struct {
 	ChecksRead bool
 	Checks     []adjudication.CheckResult
 
+	// RequiredRead is false when the checks the target branch requires could
+	// not be read; RequiredNotReported names those that have not reported on
+	// the head. It is a neutral fact, not a check state: a required check
+	// that never started leaves no trace in Checks
+	// (hivecommons/hive#28819).
+	RequiredRead        bool
+	RequiredNotReported []string
+
 	CommitsRead    bool
 	CommitMessages []string
 
@@ -62,6 +70,7 @@ func (f gitHubChangeFacts) ReadChangeFacts(ctx context.Context, repo, id string)
 	out := ChangeFacts{
 		Open: ev.Open, Head: ev.HeadSHA, Author: ev.Author, Title: ev.Title, Labels: ev.Labels, Agent: ev.Agent,
 		ChecksRead: ev.ChecksRead, CommitsRead: ev.CommitsRead, CommitMessages: ev.CommitMessages,
+		RequiredRead: ev.RequiredRead, RequiredNotReported: ev.RequiredNotReported,
 		PathsRead: ev.PathsRead, Paths: ev.Paths,
 	}
 	for _, c := range ev.Checks {

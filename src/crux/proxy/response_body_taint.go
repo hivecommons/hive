@@ -19,8 +19,11 @@ import (
 // observe-only taint policy then decides what the agent may do later
 // (crux/sessiontaint). Nothing here can change, delay or block a response.
 //
-// The class is deliberately small (issue, pull and comment reads); the
-// follow-up classes are listed in the design doc and the changelog fragment.
+// The class is the GET routes whose JSON body carries third-party authored
+// text: issue, pull and comment reads (#24004), plus pull-request file (patch
+// text), pull-request commit, commit list and single-commit, and check-run and
+// check-run annotation reads (#28973). Sub-routes that carry no body text (for
+// example labels or reactions) stay out of the class.
 
 // responseBodyTaintLimit bounds how much of a read body the observer is handed.
 // It comfortably exceeds GitHub's 65536-character issue/comment maximum plus
@@ -45,9 +48,8 @@ func (p *GitHubProxy) SetResponseBodyTaint(fn ResponseBodyTaint) {
 }
 
 var (
-	// The issue/pull/comment read routes whose bodies carry attacker-authored
-	// text. Writes are gated separately (enforceIssueShapeFor); this class is
-	// the read side.
+	// The read routes whose bodies carry attacker-authored text. Writes are
+	// gated separately (enforceIssueShapeFor); this class is the read side.
 	issueReadRESTPathRE       = regexp.MustCompile(`^/repos/[^/]+/[^/]+/issues/\d+$`)
 	issueCommentsReadRESTPath = regexp.MustCompile(`^/repos/[^/]+/[^/]+/issues/\d+/comments$`)
 	issueCommentReadRESTPath  = regexp.MustCompile(`^/repos/[^/]+/[^/]+/issues/comments/\d+$`)
@@ -55,12 +57,22 @@ var (
 	pullCommentsReadRESTPath  = regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/\d+/comments$`)
 	pullReviewsReadRESTPath   = regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/\d+/reviews$`)
 	pullReviewCommentPathRE   = regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/\d+/reviews/\d+/comments$`)
+	// Pull-request patch text, commit messages and check-run output: authored
+	// by an outside contributor or a CI job they control (#28973).
+	pullFilesReadRESTPath           = regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/\d+/files$`)
+	pullCommitsReadRESTPath         = regexp.MustCompile(`^/repos/[^/]+/[^/]+/pulls/\d+/commits$`)
+	commitListReadRESTPath          = regexp.MustCompile(`^/repos/[^/]+/[^/]+/commits$`)
+	commitReadRESTPath              = regexp.MustCompile(`^/repos/[^/]+/[^/]+/commits/[^/]+$`)
+	commitCheckRunsReadRESTPath     = regexp.MustCompile(`^/repos/[^/]+/[^/]+/commits/[^/]+/check-runs$`)
+	checkRunReadRESTPath            = regexp.MustCompile(`^/repos/[^/]+/[^/]+/check-runs/\d+$`)
+	checkRunAnnotationsReadRESTPath = regexp.MustCompile(`^/repos/[^/]+/[^/]+/check-runs/\d+/annotations$`)
 )
 
 // isUntrustedBodyRESTRead reports whether a (method, path) is a GET of a
-// route whose JSON body carries issue, pull or comment text an agent will
-// read. It is deliberately precise: sub-routes that carry no body text (for
-// example labels or reactions) are not observed.
+// route whose JSON body carries third-party authored text an agent will
+// read: issue, pull, comment, PR-file, commit or check-run text. It is
+// deliberately precise: sub-routes that carry no body text (for example
+// labels or reactions) are not observed.
 func isUntrustedBodyRESTRead(method, path string) bool {
 	if i := strings.IndexByte(path, '?'); i >= 0 {
 		path = path[:i]
@@ -74,7 +86,14 @@ func isUntrustedBodyRESTRead(method, path string) bool {
 		pullReadRESTPathRE.MatchString(path) ||
 		pullCommentsReadRESTPath.MatchString(path) ||
 		pullReviewsReadRESTPath.MatchString(path) ||
-		pullReviewCommentPathRE.MatchString(path)
+		pullReviewCommentPathRE.MatchString(path) ||
+		pullFilesReadRESTPath.MatchString(path) ||
+		pullCommitsReadRESTPath.MatchString(path) ||
+		commitListReadRESTPath.MatchString(path) ||
+		commitReadRESTPath.MatchString(path) ||
+		commitCheckRunsReadRESTPath.MatchString(path) ||
+		checkRunReadRESTPath.MatchString(path) ||
+		checkRunAnnotationsReadRESTPath.MatchString(path)
 }
 
 // responseBodyTaintRead wraps rc so the first responseBodyTaintLimit bytes the
