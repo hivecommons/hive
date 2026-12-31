@@ -11,6 +11,7 @@ It works with nothing set and changes nothing by itself ([#28692](https://github
 - **One sentence** that says how things are, such as "On target. Nothing needs you." or "Review is the limit: 21 changes are in review."
 - **How we know**: point at the sentence, or open Details, for the numbers behind it, the time they cover, the record they are from and when they were read.
 - **One switch**: **Off** says how things are and suggests nothing. It also turns off the auto-balancer, which uses the same setting. **Advise** also suggests what to change.
+- **One button**, **Request upgrade**, only when it is worth asking for one upgrade of the hive itself: the sentence names no other problem, merged fixes are not deployed, and the last upgrade is longer ago than the minimum interval. It asks the hive's own upgrade endpoint, and only the owner can press it.
 - **Your turn**: what waits for you, with what the adjudicator recommends.
 - **Producing opens into a list** of where producers work now, per repository. Click it again to close it. It is read-only: no switch, box or button in it changes a weight.
 - **Details**, closed until you open it.
@@ -21,6 +22,7 @@ Working is counted by [the one rule](one-decision-rule.md)'s summary of the boar
 
 A "change" is a pull request or a merge request.
 The panel reads the hive's own board and history, so it says the same on every [forge](forge-app-setup.md) and shows what the hive knows there.
+The running build is about the hive itself, which is published in one place, so it does not depend on where the work is.
 
 ## Which sentence shows
 
@@ -29,14 +31,15 @@ The sentence names one problem, the first in this list that holds.
 1. The base branch is failing its checks.
 2. The hive has used up its requests to the forge. It goes on at 15:42Z.
 3. The hive restarted less than 20 minutes ago, or is still reading the repositories.
-4. The one rule is off, so what is in work is not counted.
-5. More items wait for you than the target allows.
-6. Merges are under the target, and merging, review or checks hold the most work. The largest of the three is named. When the largest is work the hive itself calls ready that is not merging, the sentence says so: "Merging is the limit: 14 changes are approved but not merging."
-7. There is too much in work.
-8. There is too little in work.
-9. Merges are under the target for another reason.
-10. Merges are over the target.
-11. On target. If a few items wait for you, it says how many.
+4. An upgrade of the hive is being applied. It restarts when it lands, and the numbers settle within 20 minutes.
+5. The one rule is off, so what is in work is not counted.
+6. More items wait for you than the target allows.
+7. Merges are under the target, and merging, review or checks hold the most work. The largest of the three is named. When the largest is work the hive itself calls ready that is not merging, the sentence says so: "Merging is the limit: 14 changes are approved but not merging."
+8. There is too much in work.
+9. There is too little in work.
+10. Merges are under the target for another reason.
+11. Merges are over the target.
+12. On target. If a few items wait for you, it says how many.
 
 The base branch counts as failing when a change in the primary repository fails only on checks that fail on the base too.
 The hive does not know that on every forge. Where it does not, the sentence never shows.
@@ -129,14 +132,14 @@ Until there are two hours in a row, Open keeps the plain line of its count, and 
 While a scan of the repositories is not complete, no change is said, because items it did not read would look as if they had left.
 Point at "up 12 in the last hour", or open Details, to see the two counts and where they are from.
 
-Details has what the numbers are made of, what is left of the forge's requests and when they go on again (when the forge says when), the stage that limits the flow, the full advice with how often each producer would run, the targets, and *The adjudicator*: the adjudicator's track record ([#28825](https://github.com/hivecommons/hive/issues/28825)) — how often people accepted its recommendations, the shadow-mode line, what waits for a recommendation and how long, and tables by kind and by day. That half is read-only: the panel never turns shadow mode off and never selects items.
+Details has what the numbers are made of, what is left of the forge's requests and when they go on again (when the forge says when), the stage that limits the flow, the full advice with how often each producer would run, the running build against its target, the targets, and *The adjudicator*: the adjudicator's track record ([#28825](https://github.com/hivecommons/hive/issues/28825)) — how often people accepted its recommendations, the shadow-mode line, what waits for a recommendation and how long, and tables by kind and by day. That half is read-only: the panel never turns shadow mode off and never selects items.
 
 One line counts what is not moving, by reason, such as:
 
 > Not moving: 9 ready but not merging, oldest 2 h. 4 conflicts. 2 failed checks. 1 AI credit line.
 
 Each number opens the activity monitor on the rows behind it, up to 50 of them; a number can count more rows than it names.
-There are no action buttons: the hive's own paths fix every reason, so a number that stays up says one of those paths is failing.
+These numbers are not action buttons: the hive's own paths fix every reason, so a number that stays up says one of those paths is failing.
 
 | Reason | What it means | The hive's own path |
 |---|---|---|
@@ -154,6 +157,15 @@ A row on hold is paused on purpose, a finished row is done, and a row still bein
 An issue counts as a producer's when an account that is not a person opened it, or when a producer's turn named it.
 "Not known yet" is an issue the hive has not read in full.
 The average covers the last 24 hours until you press **Start the average now**.
+
+The running build says how many commits behind it is, how many of them are fixes, and when the last upgrade landed, such as "Running build is 14 commits behind, 3 of them fixes. Last upgrade 5 h ago."
+A fix is a merged change with a `fixed` or `security` changelog fragment, counted from the changelog gap between the running build and its target.
+What is not known is said as unknown, never as up to date, and while upgrades are paused by the hub it says so.
+The count is built in the background, so the first reading after a new target may say unknown.
+The card measures against the same target, and with the same published-image rule, as the version chip at the top of the dashboard, so the two never disagree; a target whose image is not published yet counts as unknown, not as behind.
+
+**Request upgrade** waits until the last upgrade that landed is at least six hours old — a fixed window the panel is built with, not a setting — because every restart makes the readings unreliable for about 20 minutes.
+It is the panel's one suggestion: it never shows while the sentence names another problem, and pressing it asks `POST /api/self-upgrade`, the same endpoint the version menu's upgrade uses.
 
 ## Targets
 
@@ -189,7 +201,7 @@ governor:
 Once you set a target, [the auto-balancer](agent-configuration.md#the-deterministic-auto-balancer)'s own alert stays silent, so there is one adviser.
 
 The panel saves through `PUT /api/config/governor/flow-balance` with any of `enabled`, `targets` and `average_since`.
-Its numbers are the `flow.control` block of `GET /api/stage-tracker`.
+Its numbers are the `flow.control` block of `GET /api/stage-tracker`, whose field-level shape is in [the API reference](api-reference/dashboard-misc.md).
 
 ## How the advice is made
 
@@ -198,6 +210,7 @@ The rules are one function, `AdviseFlow` in `src/pkg/autobalance/flow.go`. The f
 | Situation | Advice |
 |---|---|
 | The hive started less than 20 minutes ago, or has not finished reading the repositories | Wait |
+| An upgrade of the hive itself is being applied | Wait: the restart it causes is about to change the numbers |
 | Drain mode is on | Wait |
 | Changes in the primary repository fail only on checks that are red on the base branch too | Wait, and fix the base branch first |
 | The hive has used up its requests to the forge | Wait until they reset |
@@ -221,4 +234,4 @@ To act on the advice, change the producers' cadences in **Settings → Governor*
 
 The advice and the auto-balancer do not merge, approve, label, pause or change autonomy, and they do not decide how many workers run.
 The [worker autoscaler](clanker-autoscaler.md) does that, and has its own merge target for the per-turn issue limit.
-The [Your turn](#your-turn) list is the one exception: its **Approve** records the approvals you give it, and nothing is approved without your click.
+The [Your turn](#your-turn) list and the [Request upgrade](#details) button are the exceptions: **Approve** records the approvals you give it, **Request upgrade** asks for one upgrade of the hive itself, and nothing is approved or upgraded without your click.

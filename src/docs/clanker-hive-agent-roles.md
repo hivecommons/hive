@@ -802,7 +802,9 @@ hive acts on them on an issue lane's fix work (`fix_ci`, `fix_review`,
   author's own relay is connected, the report binds its
   reporter only: that login is not offered or granted the head again, others
   that can push are, and the limit on turns that move nothing still applies
-  ([#28233](https://github.com/hivecommons/hive/issues/28233)).
+  ([#28233](https://github.com/hivecommons/hive/issues/28233)). A head whose
+  commit messages must be rewritten is offered to nobody after the first report:
+  the hive [carries it on](simple-workflow.md#when-no-worker-may-push-the-fix-the-hive-carries-it-on).
 
 On an issue, `no_work_needed` and `blocked` (each with a one-line `reason`) are
 booked exactly as a relay's completion verdict is.

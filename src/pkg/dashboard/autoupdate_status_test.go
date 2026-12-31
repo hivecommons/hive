@@ -144,12 +144,13 @@ func TestBuildAutoUpdateStatusLastUpdatedAt(t *testing.T) {
 
 func TestNormalizeAutoUpdatePeriod(t *testing.T) {
 	for in, want := range map[string]string{
-		"instant": "instant",
-		"daily":   "daily",
-		"weekly":  "weekly",
-		"":        "daily",
-		"  ":      "daily",
-		"bogus":   autoUpdatePeriodUnknown,
+		"instant":  "instant",
+		"daily":    "daily",
+		"weekly":   "weekly",
+		"interval": "interval",
+		"":         "daily",
+		"  ":       "daily",
+		"bogus":    autoUpdatePeriodUnknown,
 	} {
 		if got := normalizeAutoUpdatePeriod(in); got != want {
 			t.Errorf("normalizeAutoUpdatePeriod(%q) = %q, want %q", in, got, want)
@@ -311,6 +312,49 @@ func TestBuildAutoUpdateStatusNextUpdateAt(t *testing.T) {
 	}
 	if strings.Contains(string(raw), "nextUpdateAt") {
 		t.Fatalf("nextUpdateAt serialized while unknown: %s", raw)
+	}
+}
+
+// #28744: the hub's relayed minimum between automatic upgrades — an instant
+// hive's cooldown, an interval hive's own minimum — and the time the hive is
+// next eligible travel on the heartbeat policy's cooldown fields, and the
+// spoke must surface both on /api/version's autoUpdate object so its Hub tab
+// can say when an interval hive may next upgrade. An older hub that sends
+// neither leaves both empty (unknown), never a zero minimum.
+func TestBuildAutoUpdateStatusRelaysCooldown(t *testing.T) {
+	behind := 2
+	got := buildAutoUpdateStatus(autoUpdateInputs{Policy: &spoke.HeartbeatUpgradePolicy{
+		HubManaged: true, Schedule: "interval", Channel: "stable", TargetResolved: true,
+		CooldownSeconds: 43200, NextEligibleAt: "2026-10-03T19:00:00Z",
+	}, CommitsBehind: &behind})
+	if got.CooldownSeconds != 43200 {
+		t.Fatalf("cooldownSeconds = %d, want 43200 (the interval minimum)", got.CooldownSeconds)
+	}
+	if got.NextEligibleAt != "2026-10-03T19:00:00Z" {
+		t.Fatalf("nextEligibleAt = %q, want the relayed time", got.NextEligibleAt)
+	}
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"cooldownSeconds":43200`, `"nextEligibleAt":"2026-10-03T19:00:00Z"`} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("autoUpdate JSON lacks %s: %s", want, raw)
+		}
+	}
+
+	older := buildAutoUpdateStatus(autoUpdateInputs{Policy: &spoke.HeartbeatUpgradePolicy{
+		HubManaged: true, Schedule: "instant", Channel: "stable", TargetResolved: true,
+	}, CommitsBehind: &behind})
+	if older.CooldownSeconds != 0 || older.NextEligibleAt != "" {
+		t.Fatalf("older hub cooldown = %d/%q, want empty (unknown, never a zero minimum)", older.CooldownSeconds, older.NextEligibleAt)
+	}
+	raw, err = json.Marshal(older)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "cooldownSeconds") || strings.Contains(string(raw), "nextEligibleAt") {
+		t.Fatalf("cooldown fields serialized while unknown: %s", raw)
 	}
 }
 
