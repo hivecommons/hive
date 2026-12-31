@@ -830,7 +830,10 @@ func deliverReEngagement(
 	if kicker == nil {
 		return false
 	}
-	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.ACMMLevelOrZero(), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
+	// The repository's own level decides the hold (hivecommons/hive#28677): a
+	// repository held below the hive's level is written at that level, so a PR
+	// there is held as it would be if the whole hive ran at it.
+	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.EffectiveACMMLevelForRepo(o.Repo), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
 	kick := redPRFixKickFor(o, fixer != redPRFixOwner(o.Agent), cfg.AgentPushBlocked(redPRFixOwner(o.Agent)), held)
 	if err := kicker.Kick(fixer, kick); err != nil {
 		if logger != nil {
@@ -885,7 +888,10 @@ func deliverDiagnosedFix(
 	if fixer == "" {
 		return
 	}
-	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.ACMMLevelOrZero(), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
+	// The repository's own level decides the hold (hivecommons/hive#28677): a
+	// repository held below the hive's level is written at that level, so a PR
+	// there is held as it would be if the whole hive ran at it.
+	held := shouldHoldAgentPR(redPRFixOwner(o.Agent), o.Repo, cfg.EffectiveACMMLevelForRepo(o.Repo), cfg.AgentOwnsRepo, cfg.IsRedTeamAgent)
 	kick := redPRFixKickFor(o, fixer != redPRFixOwner(o.Agent), cfg.AgentPushBlocked(redPRFixOwner(o.Agent)), held) +
 		diagnosedFixKickSection(note)
 	if err := kicker.Kick(fixer, kick); err != nil {
@@ -1569,7 +1575,7 @@ func governorAutoMergeOptions(cfg, live *config.Config, dashSrv *dashboard.Serve
 	}
 	if cfg != nil {
 		opts.QueueOnApproveAndUnhold = func(repo string) bool {
-			return cfg.AutoMerge.QueueOnApproveAndUnholdAllowed(repo, cfg.ACMMLevel)
+			return cfg.AutoMerge.QueueOnApproveAndUnholdAllowed(repo, repoLevelPtr(cfg, repo))
 		}
 		opts.RepoOnGitHub = func(repo string) bool { return cfg.RepoOnGitHub(repo) }
 		opts.RequireCurrentBaseStrict = func(repo string) bool { return cfg.AutoMerge.RequireCurrentBaseStrictFor(repo) }
@@ -2953,11 +2959,16 @@ func installReviewRelaySettings(client *github.Client, cfg *config.Config, logge
 // verdict by: the perspectives it may name, which lanes are reviewers, and
 // how a lane resolves to its base agent for the self-approval guard. The
 // GitHub client and the forge relay's verdict client (forge_review_relay.go)
-// share it, so the two cannot drift.
+// share it, so the two cannot drift. The adjudication-lane func beside them
+// keeps the review-request watcher quoting the adjudication marker for every
+// lane but a reviewer or the adjudicator (hivecommons/hive#28781).
 func installReviewVerdictSettings(client *github.Client, cfg *config.Config, logger *slog.Logger) {
 	client.SetPerspectives(reviewPerspectiveSet(cfg, logger))
 	client.SetReviewerAgentFunc(func(agent string) bool {
-		return review.ReviewCapable(reviewAgentCapability(cfg, agent), review.ReviewerAgentSet(cfg.Review.ReviewerAgents))
+		return review.ReviewsOrAdjudicates(reviewAgentCapability(cfg, agent), review.ReviewerAgentSet(cfg.Review.ReviewerAgents))
+	})
+	client.SetAdjudicatorAgentFunc(func(agent string) bool {
+		return reviewAgentCapability(cfg, agent).Adjudicates
 	})
 	client.SetAgentBaseFunc(func(agent string) string {
 		return reviewAuthorBase(cfg, agent)
@@ -4642,4 +4653,14 @@ func issueReleaseVersionSource(cfg *config.Config) func(repo string) string {
 		}
 		return cfg.RepoReleaseVersionSource(repo)
 	}
+}
+
+// repoLevelPtr is the level in force for repo as the pointer form
+// QueueOnApproveAndUnholdAllowed takes; nil when the hive has no level.
+func repoLevelPtr(cfg *config.Config, repo string) *int {
+	if cfg == nil || cfg.ACMMLevel == nil {
+		return nil
+	}
+	l := cfg.EffectiveACMMLevelForRepo(repo)
+	return &l
 }

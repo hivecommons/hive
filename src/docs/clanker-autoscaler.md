@@ -4,7 +4,8 @@ The clanker autoscaler is a small, stdlib-only Python process that sizes a
 fleet of ClankeR worker Deployments (`clanker-scanner`, `clanker-reviewer`,
 `clanker-architect`, ...) to the work the hive can actually hand out. It runs
 as one pod next to the workers and talks to two things: the hive's HTTP API
-(read-only) and the Kubernetes API of its own namespace.
+(it reads the board, and reports the fleet's health) and the Kubernetes API
+of its own namespace.
 
 | What | Where |
 |---|---|
@@ -110,9 +111,36 @@ never replaces a lane that could not be read. A refused lane sizes the pool
 at its busy workers (0 busy means the floor): no new work is measurable, but
 workers holding live claims are not removed mid-item.
 
-The adjudicator is sized on its adjudication lane alone
-(`GET /api/contribute/role-work?role=adjudicator`). This needs a hive that
-serves a lane of kind `adjudication_queue`, which
+The adjudicator is sized on the hive's own signal,
+`GET /api/adjudicator/track-record` ([#28822](https://github.com/hivecommons/hive/issues/28822)):
+the count follows the work instead of a fixed ceiling. The endpoint's `lane`
+object says how many items wait for a recommendation (`waiting`), how long the
+oldest of them has waited (`oldest_wait_s`), the target wait a person set on
+the hive (`target_wait_s`), the median length of a turn (`turn_s`) and how many
+turns are running now (`working`). From it:
+
+- **Wanted workers** `ceil(waiting x turn_s / target_wait_s)`, and at least one
+  more than the current count while the oldest item is over the target.
+- **Up** at most doubles the pool, once every `ADJUDICATOR_UP_COOLDOWN_S`.
+- **Down** one replica at a time, only after `ADJUDICATOR_DOWN_IDLE_S` with
+  nothing waiting, and never below the turns running now.
+- **Floor and ceiling** stay `ADJUDICATOR_MIN` and `ADJUDICATOR_MAX`, set by a
+  person; the ceiling is a cost limit. The count moves by itself inside the
+  band, and a change to the band, the target or the move rules is never
+  automatic.
+
+Every change is logged with from, to and the numbers behind it. When the
+signal cannot be read the count does not change, in either direction; a hive
+that predates the endpoint (HTTP 404/410) instead keeps the lane sizing below.
+When the answer says the hive's adjudicator self-tuning switch is off
+(`self_tuning: "off"`, the `hub.adjudicator_self_tuning` switch of
+[#28821](https://github.com/hivecommons/hive/issues/28821)), the count is held
+where it is. A signal that predates `turn_s` or `working` falls back to
+`ADJUDICATOR_TURN_S` and the roster's busy count for them.
+
+Before that signal exists, the adjudicator is sized on its adjudication lane
+alone (`GET /api/contribute/role-work?role=adjudicator`). This needs a hive
+that serves a lane of kind `adjudication_queue`, which
 [#26217](https://github.com/hivecommons/hive/pull/26217) adds. Until such a
 hive is deployed, the pool stays at its floor (`ADJUDICATOR_MIN`) and never
 scales. That lane lists the
@@ -120,7 +148,13 @@ hive-authored pull requests the hive escalated that carry no adjudicator
 verdict yet and that the hive's own in-pod adjudicator is not holding; a pull
 request a fixing lane, a relay, the hive's own fixer or a reviewer holds is
 withheld from the offer and the count, so the pool does not size on work
-another worker already has. The
+another worker already has. The lane also reads the level in force for each
+repository (`project.repo_policies[].acmm_level`,
+[#28677](https://github.com/hivecommons/hive/issues/28677)): a repo policy
+holding one below the level the adjudication lane requires keeps its
+needs-human queue for people, so its escalated pull requests are filtered out
+of the offer and the count alike, and a lane whose only escalations sit in
+such repositories offers nothing. The
 board's count of rows that mention adjudication is printed on the adjudicator's
 line, marked `seen but not used`, and never sizes the pool, not even with
 `LANE_STAGE_TAKE_MAX=1`: it is a substring match on board text, so it also
@@ -145,6 +179,7 @@ when the autoscaler cannot trust what it read:
 | `/api/status` unreadable (timeout, 5xx, any error) | every role |
 | `/api/status` `timestamp` older than `STATUS_STALE_SECONDS` | every role |
 | the role's lane listing fails, times out or answers 5xx | that role |
+| the adjudicator's track record fails, times out, answers 5xx or carries no usable `lane` object | the adjudicator (the count does not change; a hive that answers 404/410 has no such endpoint and keeps the lane sizing instead) |
 | the lane's `generated_at` is older than `LANE_STALE_SECONDS` | that role |
 | the lane's `offerable_total` is implausible for the board | that role |
 
@@ -291,6 +326,38 @@ With the opt-in
 `HiveClankerAutoscalerRestarting` alerts on those restarts and on a
 crash-loop.
 
+## Reporting the fleet's health
+
+The hive cannot know how many workers there should be, or what the cluster
+did to the ones that vanished — it never reaches into a cluster. The
+autoscaler can, so every round, after the scaling decisions, it reports what
+it knows to `POST /api/contribute/worker-fleet-report`
+([#28746](https://github.com/hivecommons/hive/issues/28746)):
+
+```json
+{"roles": [{"role": "reviewer", "wanted": 8, "ready": 6}],
+ "ttl_s": 600}
+```
+
+Per managed role whose Deployment was read that round: `wanted` (the demand
+figure the round computed) and `ready` (the Deployment's `readyReplicas`).
+Eviction reasons are not reported yet — the autoscaler has no pod read, and
+the report carries only what its sender knows, so the Flow panel's health
+line simply says nothing about them.
+
+The report is display only: it feeds the Flow panel's worker health line
+(`GET /api/flow-worker-health`), never a scaling decision, a lane claim or a
+relay. It replaces the previous report whole and lives under its TTL
+(`max(600, 3 × POLL_INTERVAL_SECONDS)`), so an autoscaler that stopped
+reporting is dropped instead of being quoted. Each reported role passes the
+same gate a worker presence heartbeat for that role passes — the token's
+login must be the hive owner (`dashboard.authorized_users`) or hold a
+`hub.clanker_agent_grants` entry for the role. Rows the login may not report
+are dropped and named in the response's `dropped_roles`; a login that may
+report nothing is refused outright. A refused or failed report is logged
+once per distinct message and retried next round; it never stops the
+scaling.
+
 ## Knobs
 
 All knobs are environment variables. Most are shipped in the
@@ -324,6 +391,10 @@ start: restart the Deployment after changing one.
 | `REVIEWER_FLOOR` | `1` | Reviewers kept while work waits and the merge rate is behind `MERGE_TARGET_PER_HR`. |
 | `ADJUDICATOR_TEMPLATE_DEPLOYMENT` | `clanker-reviewer` | Deployment whose pod template `clanker-adjudicator` is created from when it does not exist. |
 | `ADJUDICATOR_FARM_ROLE` | `adjudicator` | Role the created adjudicator pods run (their `HIVE_REVIEWER_FARM_ROLE`). Keep it `adjudicator`: with `reviewer`, a Deployment labelled adjudicator runs plain review turns, so nothing is adjudicated and the pool competes with the reviewer pool. It is read only when the Deployment is created; an existing Deployment keeps the value it was created with until an operator changes it. |
+| `ADJUDICATOR_TARGET_WAIT_S` | `300` | Fallback for the signal's `target_wait_s` (how soon the oldest waiting item should have a recommendation) when the hive's answer does not carry it. The target itself is a person's setting on the hive; the autoscaler never changes it. |
+| `ADJUDICATOR_TURN_S` | `300` | Fallback for the signal's `turn_s` (median length of a turn) when the hive's answer does not carry it. |
+| `ADJUDICATOR_UP_COOLDOWN_S` | `120` | How often an up on the signal may happen: at most once per this many seconds, and at most doubling the pool each time. |
+| `ADJUDICATOR_DOWN_IDLE_S` | `600` | How long the signal must show nothing waiting before a down may happen, and how often a down may happen: one replica at a time. |
 
 **Why 24 and 24.** Both ceilings used to be set to 100. The most work the hive
 was observed handing out at once was 17 busy scanners (of 35 connected, with
@@ -399,6 +470,10 @@ mark the added reference `optional: true`); the generator does not emit it.
 | `PRODUCER_CAP_LOW` | `1` | Cap applied when throttling. The shipped ConfigMap sets `3`. |
 | `PRODUCER_CAP_HIGH` | `2` | Cap restored when the merge rate meets the target and the backlog is below the threshold. The shipped ConfigMap sets `4`. |
 | `SHARED_CI_CHECKS` | `coverage,mutation,native-queue-policy,dco,shared-ci` | Check names owned by shared CI: a row whose only failure is one of these is not remediation work. The shipped ConfigMap sets the same list without `shared-ci`. |
+
+**Repositories that are held back** ([#28991](https://github.com/hivecommons/hive/issues/28991)). While the hive favours repositories with room ([`governor.producer_repo_weighting`](agent-configuration.md)), the autoscaler reads `GET /api/producers/repo-weights` and leaves the open issues of repositories that are held back out of the count it compares with `BP_HIGH_THRESHOLD`. The cap is then restored as soon as the rest is below the threshold, without waiting for the merge target. With the setting off, or on a hive without the route, the rule above is unchanged.
+
+**Standing back when the hive states the cap** ([#28748](https://github.com/hivecommons/hive/issues/28748)). While the hive states its own per-turn issue cap (`governor.producer_max_issues`, with or without per-role overrides) — published as `producerMaxIssues` / `producerMaxIssuesByRole` in the `governor` block of `/api/status`, which every round already reads — the autoscaler leaves `HIVE_PRODUCER_MAX_ISSUES` alone and says so in its log (`producer cap: the hive states producer_max_issues …; leaving HIVE_PRODUCER_MAX_ISSUES alone`), so two controllers never steer the same knob. The workers then read the hive's number from the `producer-allowed` answer and file under the lower of it and their own. A hive without the field (older than #28748) publishes nothing, which reads as "the hive states no number" and changes nothing. When `/api/status` itself is unreadable, the autoscaler cannot tell whether the hive states a cap, so it holds `HIVE_PRODUCER_MAX_ISSUES` at its current value for that round rather than patch it on a bad read.
 
 ## Deploying
 

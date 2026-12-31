@@ -29,7 +29,9 @@ check and a `CanMerge` ACMM gate (`AuthorizeMerge`) that a direct merge would
 need — an agent whose mode allows opening PRs but not merging them still
 cannot merge through this path.
 
-Auto-merge is effective only at L6. Below L6, stored per-repo values resolve
+Auto-merge is effective only at the L6 level in force for the repository: the
+hive's level, which a `project.repo_policies[].acmm_level` override can only
+lower (#28676). Below that level, stored per-repo values resolve
 to off; at L6, `project.repo_policies[].auto_merge: false` is also enforced
 here. A repo with that switch off may still receive Hive-opened PRs, but the
 relay refuses to merge them and reports that auto-merge is disabled for the
@@ -702,13 +704,16 @@ unchanged: it still refuses such a pull request.
 
 ### One human step at L5: approve and unhold
 
-At ACMM L5 an agent PR carries the level `hold`, and Hive cannot merge its own
-PRs below L6, so a person normally removes `hold` and then separately merges or
-queues the PR. `auto_merge.queue_on_approve_and_unhold` is a per-repo opt-in
+When the repository's level in force is ACMM L5, an agent PR carries the
+level `hold`, and Hive cannot merge its own PRs below L6, so a person normally
+removes `hold` and then separately merges or queues the PR.
+`auto_merge.queue_on_approve_and_unhold` is a per-repo opt-in
 (empty by default, so nothing changes until a repo is listed) that turns those
 two steps into one (RFC #13617 Proposal 2, #13629).
 
-For a listed repo, on a hive running at exactly L5, the queued sweep queues an
+For a listed repo whose level in force is exactly L5 — a hive running at L5,
+or a repository held at L5 on a higher-level hive through
+`project.repo_policies[].acmm_level` (#28676) — the queued sweep queues an
 open agent PR when **one trusted merger** (a `merger` or `owner` in
 `dashboard.authorized_users`) has both:
 
@@ -1179,26 +1184,30 @@ For a matching pull request:
   or an intent refusal, holds it; the swarm's verdict is not advisory here,
   unlike on the trusted-bot lane.
 - **The workflow-file fence** (`auto_merge.contributor_lane.workflow_fence_scope`)
-  holds on this lane too, on every merge path. A promotion that edits a fenced
-  workflow or action file waits for an owner's approval of the head, unless the
+  holds on this lane too, on every merge path. A promotion that edits a
+  fenced file — a CI workflow or action file, the workflow boundary guard's
+  rule files, or a pinned workflow golden file, the same
+  `contributorLaneWorkflowPaths` list as on every other merge path
+  ([#28724](https://github.com/hivecommons/hive/issues/28724)) — waits
+  for an owner's approval of the head, unless the
   author is a GitHub App and the hive proves the promotion brings nothing the
   protected `source` does not already have, **and** `source`'s pull-request
   protection requires at least one approving review — the classic setting's
   `required_approving_review_count`, or the highest count the active ruleset
   `pull_request` rules name, read live each time. That approval requirement is
   what makes "the edit already passed this fence on its way into `source`"
-  true: a `source` configured for zero approvals lets a workflow edit land
+  true: a `source` configured for zero approvals lets a fenced-file edit land
   with nobody approving it, and a promotion from it would carry that edit into
   `target` past the fence, so such a source — like one whose protection cannot
   be read — keeps the fence, and the promotion waits for an owner's approval
-  like any other workflow change. Two head shapes are exempt: every
+  like any other fenced-file change. Two head shapes are exempt: every
   commit is on `source` (the `source` tip or an ancestor of it), or the only
   commit not on `source` is a two-parent merge of a `source` commit into a
   `target` commit that leaves each fenced file exactly as it is on the `source`
   side. The single-commit `git commit-tree <source tree> -p <target>` shape
   above has one parent, so it still matches the promotion rule but is **not**
   exempt from the fence: a workflow that opens promotions that way and touches
-  workflow files needs an owner's approval of each head. A failed read keeps
+  a fenced file needs an owner's approval of each head. A failed read keeps
   the fence. Whichever way the fence answered it says why: the hold log names
   a source that requires no approving review, the exemption names the approval
   requirement it rested on, and a protection read that fails is logged as its
@@ -2902,7 +2911,17 @@ closed with a comment that says so.
 with the train and changes no build, dependency or workflow file. The merge
 lanes and the merge relay apply the same rule; any other pull request waits
 until the train has landed or closed, and a relayed request keeps its place
-([#28780](https://github.com/hivecommons/hive/issues/28780)). The rule is
+([#28780](https://github.com/hivecommons/hive/issues/28780)). A lane asks the
+question of a pull request wherever it sits in its lane, not only of a front
+that reached the merge point: on a served base the ready members form one
+group whatever they touch and the open train's own members ride it, so the
+front is often one the train holds, and a ready pull request behind it that
+shared nothing with the train used to wait for the whole train for nothing
+([#28944](https://github.com/hivecommons/hive/issues/28944)). Two waits are
+by design and not faults: a head that skipped its refresh for a train pull
+request was not tested on this base and waits for the train to land or close,
+and a lane pass that meets the merge guard busy evaluates nothing on the pull
+request and asks again on its next pass. The rule is
 the hive's own and works on any forge. A merger outside the hive cannot be asked
 to wait: where Prow Tide merges on labels, its query must list
 `lands-with-merge-train` under `missingLabels`, or it merges members alone and
@@ -3006,11 +3025,18 @@ pull requests, why not, and its batch size.
   serves ...`. `GET /api/config/governor` carries the same as
   `auto_merge.train_pull_request_live` (`state`, `text`).
 - **The Activity Monitor's merge train header** always names the mode:
-  `Merge queue · 7 PRs waiting to merge · 3 of 6 refreshing · 2 trains (2, 2)`
-  above the base's line, `Merge train · one at a time · 3 PRs · front #7` above
-  one train of pull requests that share files, or `Merge train · tested
-  together on a temporary branch · batch of 2 · testing #7 + #8` with a
-  **combined CI run** link to the train pull request, or, on a served base
+  `Merge queue · 7 PRs waiting to merge · 3 of 6 refreshing · 2 groups share
+  files (2, 2)` above the base's line with trains off — the groups are pull
+  requests that share files and merge one after another, and no combined
+  branch exists — or `2 trains (2, 2)` with them on
+  (hivecommons/hive#28786); `Merge queue · one at a time · 3 PRs · front #7`
+  above one group of pull requests that share files with trains off, or
+  `Merge train · one at a time · 3 PRs · front #7` with them on;
+  `Merge train · tested together on a temporary branch · batch of 2 · testing
+  #7 + #8` with a **combined CI run** link to the train pull request, which
+  is also drawn as a row of its own under the header, `Combined change
+  request #90 · testing #7 + #8`, so it can be found
+  (hivecommons/hive#28786); or, on a served base
   with no batch open, `Merge train · tested together on a temporary branch ·
   no batch under test now · 3 PRs · front #7`.
   The header ends in a small sparkline of the train's length over the last
@@ -3045,14 +3071,16 @@ pull requests, why not, and its batch size.
   their sizes. A train is a group of pull requests that share files, directly
   or through another member, and so merge one after another. A pull request that
   shares no file is in no train. The hover lists the shared files under each
-  train and then the pull requests in none; `merge_train_modes[].waiting` in
+  group — a train, with merge trains on — and then the pull requests in
+  none (hivecommons/hive#28786); `merge_train_modes[].waiting` in
   `GET /api/stage-tracker` carries the same (`prs`, `refreshing`, `slots`,
   `trains`, `alone`, `unread`).
 - **The header's pill is a button.** Hover, keyboard focus or a tap opens one
   popover: the length summary on top, then "Files changed by more than one
-  PR in this train (N)" with one file per line, its full path and the pull
-  requests that change it, "and N more" past 30, or "No file is changed by
-  more than one PR in this train." The popover is fixed to the viewport, so
+  PR in this group (N)" with trains off or "… in this train (N)" with them
+  on, with one file per line, its full path and the pull requests that
+  change it, "and N more" past 30, or "These pull requests share no files."
+  (hivecommons/hive#28786). The popover is fixed to the viewport, so
   it moves nothing on the page; its list scrolls inside it; Escape, a scroll
   of the page, a resize or a press away closes it. Before this, the page
   showed how many files a train's pull requests share and never which: the
@@ -3330,10 +3358,14 @@ A PR is labelled only when all of these hold:
   Tide would void the train
   ([#27654](https://github.com/hivecommons/hive/issues/27654),
   [#27720](https://github.com/hivecommons/hive/issues/27720));
-- its head edits no fenced workflow or action file that an owner has not
-  approved: the workflow-file fence holds on this pass too, because the
-  labels would hand Tide the merge of a head that changes what "CI is
-  green" means ([#28409](https://github.com/hivecommons/hive/issues/28409)).
+- its head edits no fenced file — a CI workflow or action file, the workflow
+  boundary guard's rule files, or a pinned workflow golden file, the same
+  list as the workflow fence
+  ([#28724](https://github.com/hivecommons/hive/issues/28724)) — that an
+  owner has not approved: the workflow-file fence holds on this pass too,
+  because the labels would hand Tide the merge of a head that changes what
+  "CI is green" means or moves the rules that judge it
+  ([#28409](https://github.com/hivecommons/hive/issues/28409)).
   The same approvals release it and the same two settings scope it as on
   the contributor lane, and the one exempt promotion — a protected release
   branch forward-merged carrying only what its source already took, from a
@@ -3422,7 +3454,10 @@ comment naming the author and tier, and logs `contributor-lane approved held
 runs` with the run ids (`approve_held_runs_for_registry_trusted`, default
 `true`). Claim-marker, auto-promotion and association admissions are never
 approved for, nor is a PR carrying the sentinel or an `exclude_labels` label,
-nor one touching `.github/workflows/**`. The App needs **Actions: Read and
+nor one touching a fenced file — `.github/workflows/**` /
+`.github/actions/**`, the workflow boundary guard's rule files, or the
+pinned workflow golden files, the same list as the workflow fence
+(#28724). The App needs **Actions: Read and
 write** for the call; without it the approve fails, the PR is marked
 `hive:unauthorized` once per head, and it waits for a person as before. The
 pass and the refusal are kept for the life of the hive process (not per
@@ -3561,7 +3596,10 @@ A PR merges through this tier only when all of the following hold:
   first PR to a repo, which left admitted, green, reviewer-approved PRs
   skipping every cycle (#12344; #12195, #12290). An unmarked, unregistered
   first-timer is still never admitted.
-- The diff does not touch `.github/workflows/**` or `.github/actions/**`
+- The diff does not touch `.github/workflows/**` or `.github/actions/**`, the
+  boundary guard's rule files (`.github/workflow-boundary.json`,
+  `.github/scripts/workflow-boundary.py`, its two tests), or the pinned
+  golden files under `src/pkg/workflowmodel/{conformance,hivedefault}/testdata/**`
   (`contributor-lane:workflow-path`) — **or** a hive owner / trusted merger
   has explicitly approved the current head
   (`owner_approval_releases_workflow_fence`, default `true`,
@@ -3682,16 +3720,18 @@ A PR merges through this tier only when all of the following hold:
 
   Which edits trip this fence is `workflow_fence_scope` (default `all`).
   With `all`, every file under `.github/workflows/**` or
-  `.github/actions/**` does. With `human_merge_paths`, only a workflow or
-  action file that also matches the repository's
+  `.github/actions/**` does, and so does every boundary-guard rule file and
+  every golden file under the two `testdata/**` trees named above. With
+  `human_merge_paths`, only a fenced file (a workflow or action file, a
+  boundary-guard rule file or a golden file) that also matches the repository's
   `auto_merge.human_merge_paths` does, read with the same matcher as the
   human-merge-path rule. Any other workflow edit, such as a pin bump or a
   tightened `permissions:` block, needs no owner approval: it goes through
   review, CI, soak and every other gate here like any other change. The
   scoped fence fails closed:
   - a repository with no `human_merge_paths` entry keeps the full fence;
-  - a renamed workflow or action file always trips it, because GitHub's
-    file list names only the new path;
+  - a renamed fenced file (any of the classes above) always trips it,
+    because GitHub's file list names only the new path;
   - when GitHub refuses the merge for want of the App's **Workflows: Read
     and write**, the head is marked `hive:unauthorized`
     (`merge-workflow-path`) and stays fenced for a person's merge, as an
@@ -3708,10 +3748,13 @@ A PR merges through this tier only when all of the following hold:
   the top-level files: an edit to an unlisted one merges after review.
   Three things ignore the scope:
   - the tests-removed fence below;
-  - held fork CI runs, which the lane never approves for any workflow edit
+  - held fork CI runs, which the lane never approves for any fenced-file
+    edit — a workflow or action file, a boundary-guard rule file or a
+    golden file, the same widened list the fence holds
+    ([#28724](https://github.com/hivecommons/hive/issues/28724)) —
     (`approve_held_runs_for_registry_trusted`);
-  - adoption, which never publishes any workflow edit as an upstream
-    branch.
+  - adoption, which never publishes any fenced-file edit (the same list)
+    as an upstream branch.
 
   Sentinel is separate. Its `sensitive_path` behaviour flags
   `.github/workflows/**` and `.github/actions/**` by default and labels a
@@ -4360,10 +4403,15 @@ that CANNOT be finished on the fork's own branch is left with its author at
 the nudge on that head, or at once while the author's relay is away past
 the adoption clock, the hive takes it over onto `hive/adopt-<n>` through
 `supersedeAdoptedPR`, but only while every guard holds: the fork allows
-maintainer edits, the PR's own diff publishes no `.github/workflows/`
-change (a branch in the base repository runs with the repository's secrets
+maintainer edits, the PR's own diff publishes no fenced-file change — a
+workflow or action file, the boundary guard's rule files
+(`.github/workflow-boundary.json`, `.github/scripts/workflow-boundary.py`
+and its two tests), or a pinned workflow golden file under
+`src/pkg/workflowmodel/{conformance,hivedefault}/testdata/**`
+([#28724](https://github.com/hivecommons/hive/issues/28724)); a branch in
+the base repository runs with the repository's secrets
 and write tokens and skips its fork-only guards, so a fork diff that edits
-workflow or action files is still never published from the hive), a diff
+any of them is still never published from the hive, a diff
 fence it trips (a test deletion) is carried in the copy's body so its merge
 stays a person's, and no sentinel alert, hold (a `hold`-class label, a
 configured hold or a `hive-pause/<id>` pause) or reviewer hand-off to a

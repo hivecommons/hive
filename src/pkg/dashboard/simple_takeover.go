@@ -94,8 +94,12 @@ func simpleTakeoverBarred(it StageTrackerItem) bool {
 }
 
 // simpleReviewAsksPerson reports that the review of the row's current head
-// hands it to a person.
+// hands it to a person. Not while it owes changes: those are the hive's to make
+// when their author does not (hivecommons/hive#28794).
 func simpleReviewAsksPerson(it StageTrackerItem) bool {
+	if stageTrackerFixOwed(it) {
+		return false
+	}
 	a := it.ReviewActivity
 	return stageTrackerHumanGateOnHead(a, it.Head) && (a.State == reviewStateHumanDecision || slices.ContainsFunc(a.Perspectives, func(p StageTrackerPerspective) bool {
 		return p.Verdict == reviewVerdictRequiresHuman
@@ -196,7 +200,9 @@ func (s *Server) simpleTakeOver(ctx context.Context, it StageTrackerItem, rec cl
 				return false
 			}
 			if workflow {
-				// GitHub refuses the hive this push. Kept on the record, so the
+				// The engine refuses to supersede this diff: GitHub refuses
+				// the hive the workflow-file push, and the fence refuses to
+				// publish the other fenced files. Kept on the record, so the
 				// row knows it too.
 				store.NoteAdoptDiffFence(key, prstage.ContributorLaneReasonWorkflowPath)
 			}

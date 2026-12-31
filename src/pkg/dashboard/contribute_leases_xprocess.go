@@ -41,6 +41,8 @@ func leaseFromRecord(rec persistedLease, key string, expiresAt time.Time) *taskL
 		stageRetries:    rec.StageRetries,
 		bundleKeys:      rec.BundleKeys,
 		finishPR:        rec.FinishPR,
+		fixRepo:         rec.FixRepo,
+		fixForge:        rec.FixForge,
 	}
 	if rec.ClaimExpiresAt != nil {
 		l.claimExpiresAt = *rec.ClaimExpiresAt

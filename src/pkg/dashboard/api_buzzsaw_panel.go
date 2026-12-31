@@ -167,6 +167,13 @@ func (b *buzzsawRuntime) snapshot() buzzsawPanelResponse {
 	return resp
 }
 
+// last returns the last document and when it was read, and starts nothing.
+func (b *buzzsawRuntime) last() (json.RawMessage, time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.panel, b.fetchedAt
+}
+
 // refresh fetches one document and records the outcome.
 func (b *buzzsawRuntime) refresh(cfg buzzsawConfig) {
 	panel, err := b.fetch(cfg)

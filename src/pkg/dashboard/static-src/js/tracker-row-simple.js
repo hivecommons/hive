@@ -339,9 +339,13 @@
       const dropped = said => (fact && fact !== said ? [count ? stage + ' ' + count + '.' : stageTrackerSimpleFactLine(fact), why] : []).filter(Boolean);
       if (stage === STAGE_TRACKER_SIMPLE_MERGE && !parked) {
         const words = stageTrackerSimpleWords(state, subject, place);
-        return { words, parked: '', reasons: dropped('').concat(opts.slot ? [opts.slot] : []) };
+        // A place in line says what it waits behind — the front of its
+        // train — never the word "train": with trains off there is no
+        // combined branch to look for (hivecommons/hive#28786).
+        const behind = place > 1 && opts.behind ? [stageTrackerOrdinal(place) + ', behind #' + opts.behind + '.'] : [];
+        return { words, parked: '', reasons: dropped('').concat(opts.slot ? [opts.slot] : [], behind) };
       }
-      const seat = place ? [stageTrackerOrdinal(place) + ' in its merge train.'] : [];
+      const seat = place ? [stageTrackerOrdinal(place) + ' in the merge queue' + (place > 1 && opts.behind ? ', behind #' + opts.behind : '') + '.'] : [];
       if (parked) return { words: (stage === STAGE_TRACKER_SIMPLE_PR ? STAGE_TRACKER_SIMPLE_PR_SHORT : stage) + ' · ' + parked, parked, reasons: dropped(parked).concat(seat) };
       if (state.claim) return { words: stage + ' · ' + state.claim, parked: '', reasons: dropped(state.claim).concat(!fact && state.why ? [String(state.why)] : [], seat) };
       // Why the pull request is in progress, whether or not anybody is on it.
@@ -494,7 +498,9 @@
       const other = stageTrackerSimpleWaitsFor(state);
       if (other) return `<p class="ham-simple-why" title="${esc(state.why_full || state.why)}">${esc(stageTrackerSimpleWaitsWhy(other))} ${stageTrackerSimpleRefsHtml(state.why, subject)}</p>`;
       return `<p class="ham-simple-why" title="${esc(state.why_full || state.why)}">Why you: ${stageTrackerSimpleRefsHtml(state.why, subject)}</p>`
-        + (state.facts ? `<p class="ham-simple-why">${esc(state.facts)}</p>` : '');
+        + (state.facts ? `<p class="ham-simple-why">${esc(state.facts)}</p>` : '')
+        // Information only: nothing to press, and no choice changes with it.
+        + (subject.adjudicator_says ? `<p class="ham-simple-why">${esc(subject.adjudicator_says)}</p>` : '');
     }
     function stageTrackerSimpleStripHtml(state, words, key, open, work) {
       const lit = STAGE_TRACKER_SIMPLE_COLUMNS.findIndex(c => c.name === state.stage);
@@ -551,6 +557,7 @@
       const placed = seated && (train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN || String(state.fact || '') !== STAGE_TRACKER_SIMPLE_SLOT);
       const label = stageTrackerSimpleLabel(state, subject, placed ? train.place : 0, {
         slot: stageTrackerSimpleSlotHint(subject, state, nowMs),
+        behind: train.front,
         queue: state.stage === STAGE_TRACKER_SIMPLE_MERGE ? stageTrackerSimpleWords(state, subject, train.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN ? train.place : 0) : '',
         age: claim ? claim.age : '', claim: claim ? stageTrackerSimpleClaimWords(item, nowMs, claim.age) : '', now: nowMs, parked: parkedLine ? stageTrackerParkedWord({ simple: state }) : '',
         work: answer ? stageTrackerWorkState(item, review) : '', finished: !!answer && (!!answer.finished || answer.idle === 'reviewed'),
@@ -639,7 +646,7 @@
         const t = it ? stageTrackerSimpleTrain(it, stages) : null;
         return t && t.key && t.size >= STAGE_TRACKER_SIMPLE_TRAIN_MIN ? t : null;
       });
-      const out = [], runs = {};
+      const out = [], runs = {}, combinedShown = new Set();
       entries.forEach((e, i) => {
         const t = trains[i], prev = trains[i - 1], next = trains[i + 1];
         if (t && (!prev || prev.key !== t.key)) {
@@ -654,6 +661,18 @@
             ? stageTrackerMergeTrainPillHtml(stageTrackerMergeTrainHead(t.repo, t.base || stageTrackerTrainBase(it, t.train), rest, t.train), icon)
             : `<span class="ham-train-chip">${icon} ${esc('Merge train · ' + rest)}</span>`;
           out.push({ key: 'simple-train:' + t.key + ':' + runs[t.key], html: `<div class="ham-train-head" role="row">${pill}</div>` });
+          // The combined change request is a row of its own under the first
+          // header of its base (hivecommons/hive#28786): with trains on and a
+          // batch under test, the train pull request is linked where its
+          // members are drawn, once per base.
+          if (typeof stageTrackerCombinedRowHtml === 'function' && typeof stageTrackerMergeTrainMode === 'function') {
+            const base = t.base || (it && it.base_ref) || stageTrackerTrainBase(it, t.train);
+            const combinedKey = 'simple-combined:' + (t.repo || '') + '|' + base;
+            if (!combinedShown.has(combinedKey)) {
+              const combined = stageTrackerCombinedRowHtml(stageTrackerMergeTrainMode(t.repo, base));
+              if (combined) { combinedShown.add(combinedKey); out.push({ key: combinedKey, html: combined }); }
+            }
+          }
         }
         out.push(rowOf(e, i, t ? ' ham-train' + (!next || next.key !== t.key ? ' ham-train-last' : '') : ''));
       });

@@ -68,6 +68,39 @@ func SetReviewerLaneFarmClaimed(claimed func(repo string, number int) bool) {
 	reviewerLaneFarmClaimed.Store(&claimed)
 }
 
+// reviewerLaneRepoLevel reports the ACMM level in force for a repository
+// (Config.EffectiveACMMLevelForRepo — the hive's level, lowered by a repo
+// policy). Nil until the boot installs it, so tests and a stripped binary see
+// no held repositories and keep the lane's previous behavior. A repository
+// held below the lane's minimum level is not adjudicated at all, and one held
+// below the close-authority level is adjudicated without close authority
+// (hivecommons/hive#28677): the relays gate every other write at the
+// repository's own level, and the lane must not be the one place that
+// ignores it.
+var reviewerLaneRepoLevel atomic.Pointer[func(repo string) int]
+
+// SetReviewerLaneRepoLevel installs (or, with nil, removes) the resolver that
+// tells the lane the ACMM level in force for a repository. The resolver is
+// read on every call, so a config reload takes effect without a restart.
+func SetReviewerLaneRepoLevel(fn func(repo string) int) {
+	if fn == nil {
+		reviewerLaneRepoLevel.Store(nil)
+		return
+	}
+	reviewerLaneRepoLevel.Store(&fn)
+}
+
+// reviewerLaneRepoLevelFor is the level in force for repo, 0 when no resolver
+// is installed or it names none. 0 means "not held": every consumer fails
+// toward the lane's previous, hive-level behavior.
+func reviewerLaneRepoLevelFor(repo string) int {
+	fnp := reviewerLaneRepoLevel.Load()
+	if fnp == nil || *fnp == nil {
+		return 0
+	}
+	return (*fnp)(repo)
+}
+
 // ErrReviewerLaneNotWritten reports that the hive's work file does not exist
 // yet. It lives on the container's own filesystem and is written at the end of
 // the merge-eligibility pass, so it is absent from every restart until the
@@ -124,19 +157,41 @@ var reviewerLaneInPodOffers = struct {
 	at map[string]time.Time
 }{at: map[string]time.Time{}}
 
-// noteReviewerLaneInPodOffer records the rows a kick is handing the in-pod
+// RecordReviewerLaneKick starts the hold on the rows msg handed the in-pod
+// adjudicator. The caller calls it once the kick was delivered: a kick that was
+// deferred, withheld or failed holds nothing (hivecommons/hive#28782). A kick
+// that is not a lane kick, a review kick to the same agent among them, holds
+// nothing either.
+func RecordReviewerLaneKick(msg KickMessage, deliveredAt time.Time) {
+	holdReviewerLaneRows(msg.reviewerLaneRows, deliveredAt)
+}
+
+// reviewerLaneKickRows are the rows a kick built now hands the in-pod
 // adjudicator: the first reviewerMaxPRsPerKick of its work list, the same
-// rows formatReviewerWorkList prints. Entries older than the hold window are
-// dropped here, so the record never outgrows the lane.
-func noteReviewerLaneInPodOffer(now time.Time) {
+// rows formatReviewerWorkList prints.
+func reviewerLaneKickRows() []string {
 	data, err := os.ReadFile(ciFailingPath)
 	if err != nil {
-		return
+		return nil
 	}
 	rows := reviewerWorkRows(data)
 	sortReviewerLaneRows(rows)
 	if len(rows) > reviewerMaxPRsPerKick {
 		rows = rows[:reviewerMaxPRsPerKick]
+	}
+	keys := make([]string, 0, len(rows))
+	for _, row := range rows {
+		keys = append(keys, reviewerLaneRowKey(row.Repo, row.Number))
+	}
+	return keys
+}
+
+// holdReviewerLaneRows withholds the rows from farm workers from now on.
+// Entries older than the hold window are dropped here, so the record never
+// outgrows the lane.
+func holdReviewerLaneRows(keys []string, now time.Time) {
+	if len(keys) == 0 {
+		return
 	}
 	reviewerLaneInPodOffers.mu.Lock()
 	defer reviewerLaneInPodOffers.mu.Unlock()
@@ -145,8 +200,8 @@ func noteReviewerLaneInPodOffer(now time.Time) {
 			delete(reviewerLaneInPodOffers.at, key)
 		}
 	}
-	for _, row := range rows {
-		reviewerLaneInPodOffers.at[reviewerLaneRowKey(row.Repo, row.Number)] = now
+	for _, key := range keys {
+		reviewerLaneInPodOffers.at[key] = now
 	}
 }
 

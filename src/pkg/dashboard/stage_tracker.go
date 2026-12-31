@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/hive/pkg/actortrail"
+	"github.com/hivecommons/hive/pkg/adjudication"
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/dashboard/collect"
 	forgequeue "github.com/hivecommons/hive/pkg/forgestate"
@@ -102,10 +103,10 @@ type StageTrackerResponse struct {
 	// this payload (stage_tracker_consistency.go).
 	Consistency StageTrackerConsistency `json:"consistency"`
 	// Health is the one-line summary at the top of the activity monitor: how
-	// many rows are moving, wait for the owner (by kind), wait on something
-	// else, and are stuck. It is counted from the same answer each row is
-	// drawn from (stageTrackerApplyAskPolicy), so the line and the rows
-	// cannot disagree. nil when decisions.one_rule.mode is off.
+	// many rows are moving, are your turn, wait on something else, and are
+	// stuck. Your turn is the length of YourTurn below, and the rest is counted
+	// from the answer each row is drawn from (stageTrackerCountHealth), so the
+	// line, the lists and the rows cannot disagree. nil when decisions.one_rule.mode is off.
 	Health *askpolicy.Health `json:"health,omitempty"`
 	// Restart is set while the board shows the previous process's snapshot
 	// (stage_tracker_freshness.go).
@@ -516,9 +517,11 @@ type StageTrackerItem struct {
 	FromFork            bool `json:"from_fork,omitempty"`
 	MaintainerCanModify bool `json:"maintainer_can_modify,omitempty"`
 	Adoptable           bool `json:"adoptable,omitempty"`
-	// WorkflowPath marks a head whose recorded diff fence edits
-	// .github/workflows/: the hive's App cannot publish that upstream, so
-	// the head cannot be superseded and its human route stands.
+	// WorkflowPath marks a head whose recorded diff fence edits a fenced
+	// file — a CI workflow / action definition, a workflow boundary guard
+	// rule file or a pinned workflow golden file: the hive never publishes
+	// those upstream, so the head cannot be superseded and its human route
+	// stands.
 	WorkflowPath bool `json:"workflow_path,omitempty"`
 	// AdoptionQueued / Adopted read the stage record's adoption write: an
 	// adopt already queued for the sweep, or a head already adopted. Either
@@ -586,6 +589,13 @@ type StageTrackerItem struct {
 	Pipeline *actortrail.Pipeline `json:"pipeline,omitempty"`
 	// Lane is the pipeline route the item is on: issue, hive or contributor.
 	Lane string `json:"lane"`
+	// Private is true when the row's repository is not in the hive's public
+	// set (HIVE_PUBLIC_REPOS or a public hive's own project repos — the same
+	// set the hub activity digest trusts, stamped by encodeStageTracker).
+	// The dashboard's "Report this row" (hivecommons/hive#28749) leaves a
+	// private repository's title and text out of the feedback form it
+	// prefills, because that report is filed in a public repository.
+	Private bool `json:"private,omitempty"`
 	// Stage is the stage number (0 = no stage known); StageSince is when
 	// the item entered it (nil when only the label is known).
 	Stage      int        `json:"stage"`
@@ -685,6 +695,12 @@ type StageTrackerItem struct {
 	// workerFinding is set by stageTrackerApplyWorkerFindings on a row no
 	// worker will be offered again: the sentence the owner is asked with.
 	workerFinding string
+	// workerUnmoved is set by the same pass on an issue row the workers'
+	// loop guard parked (simpleKeepUnmoved): workers left it without a pull
+	// request, the turns were spent and the hive asked the owner. Unlike
+	// workerFinding it does not depend on the row's stage, so the flow panel
+	// can count the park itself (hivecommons/hive#28745).
+	workerUnmoved bool
 	// takeoverDue is set by stageTrackerCoverAbandoned on a row whose worker or
 	// contributor is gone while somebody else takes it over: it asks nobody
 	// (simple_takeover.go).
@@ -771,6 +787,10 @@ type StageTrackerItem struct {
 	// re-review-requested, other-human-wait).
 	WaitingOnYou bool   `json:"waiting_on_you,omitempty"`
 	WaitKind     string `json:"wait_kind,omitempty"`
+	// HealthGroup is the count of the health line the item is in ("moving",
+	// "your-turn", "waiting-outside", "stuck", "held"), and what the line's
+	// filters match (stageTrackerCountHealth). Empty when it is in none.
+	HealthGroup askpolicy.Group `json:"health_group,omitempty"`
 	// Hold says who set the `hold` label and why, when the stage-label
 	// pass could read it (hivecommons/hive#15020): the pill then reads
 	// "Held by hive · reporter trust (issue #N by @X, contributor)" or
@@ -800,12 +820,6 @@ type StageTrackerItem struct {
 	StallBudget int    `json:"stall_budget,omitempty"`
 	StallAction string `json:"stall_action,omitempty"`
 	StallActor  string `json:"stall_actor,omitempty"`
-	// SoakRemainingSeconds is, at 095 pre-merge-soak, how much of the lane's
-	// soak window is left now (the record's soak deadline; a record written
-	// before the deadline existed falls back to its `soaking(remaining=…)`
-	// reason aged by the time since it was recorded); 0 when unknown or
-	// not soaking.
-	SoakRemainingSeconds int64 `json:"soak_remaining_seconds,omitempty"`
 	// MergeGate narrates a PR's position at the merge gate (060 / 080 /
 	// 095 / 100): state, what holds it, whether hive's merge sweep is on
 	// it now, the next pass and the soak countdown (hivecommons/hive#15073).
@@ -954,7 +968,7 @@ type StageTrackerItem struct {
 	// the current head settled a requires_human verdict or a manual-merge
 	// lane rule (the `:human-approved@login` suffix on the stage reason).
 	// ManualMerge is true when the stage reason is a lane rule the hive
-	// never merges unattended (CI workflow / action edits, removed tests,
+	// never merges unattended (fenced-file edits, removed tests,
 	// a human-merge path): at 090 the merge gate then reads "Awaiting
 	// human merge" and names the approver, since the only step left is
 	// the maintainer's merge click.
@@ -988,6 +1002,10 @@ type StageTrackerItem struct {
 	// blocker it is (hivecommons/hive#26394). Unexported: the sentence, not
 	// the fact, is the payload.
 	changesRequestedOnOlderCommit bool
+	// changeRequestCommitKnown: the forge named the commit of every standing
+	// change request. Where it does not, the stage engine's re-review park is
+	// what says the author has pushed since (stageTrackerSetChangeRequests).
+	changeRequestCommitKnown bool
 	// mergePoolBlockedNote is the clause naming the labelled PRs in this
 	// repository's merge pool a standing change request blocks, for the
 	// rows queued behind them (stageTrackerResolveHumanGates fills it):
@@ -999,7 +1017,7 @@ type StageTrackerItem struct {
 	// "workflow-files", "untrusted-author", "branch-protection", …;
 	// "policy" when the lane reason has no more specific code), and
 	// HumanMergeReasonText the one-sentence tooltip for it, so the gate
-	// cell reads "Ready for human merge · workflow files" rather than
+	// cell reads "Ready for human merge · fenced files" rather than
 	// leaving the owner to ask why (hivecommons/hive#14658).
 	HumanMergeReason     string `json:"human_merge_reason,omitempty"`
 	HumanMergeReasonText string `json:"human_merge_reason_text,omitempty"`
@@ -1280,6 +1298,22 @@ type StageTrackerItem struct {
 	// it as "New · waiting for …" (hivecommons/hive#15094).
 	New     *StageTrackerNew  `json:"new,omitempty"`
 	History []StageTrackerHop `json:"history"`
+	// Recommendation is the adjudicator's standing recommendation on a row
+	// that asks a person (pkg/adjudication, hivecommons/hive#28737): approve,
+	// send-back, hold, close or needs-owner, with its reason and the revision
+	// it read. A record on another revision, or on a row that no longer asks,
+	// is not shown.
+	Recommendation *adjudication.Record `json:"recommendation,omitempty"`
+	// AdjudicatorSays is what the adjudicator recorded about this version of
+	// the item, as one plain line beside the choice. It is information only:
+	// nothing that decides reads it (hivecommons/hive#28783).
+	AdjudicatorSays string `json:"adjudicator_says,omitempty"`
+	// bodyDigest is an issue's title-and-body digest, the issue's stand-in
+	// for a head when a recommendation is read.
+	bodyDigest string
+	// headReview is the hive's review of exactly Head, as the recommendation
+	// check reads it; nil when the head has none.
+	headReview *adjudication.Review
 }
 
 // StageTrackerLinkedIssue is one issue a PR closes, as its row's issue
@@ -1307,6 +1341,12 @@ type StageTrackerLinkedIssue struct {
 	// ("refs", "title", "mention"); the UI draws those as a soft `refs`
 	// link rather than a closing one.
 	Via string `json:"via,omitempty"`
+	// Private is true when the entry's repository is outside the public
+	// set (the parent row's own flag, stamped by encodeStageTracker): the
+	// issue lives in the PR's repository, so a linked-issue badge a menu
+	// acts on knows what "Report this row" must leave out
+	// (hivecommons/hive#28749).
+	Private bool `json:"private,omitempty"`
 }
 
 // StageTrackerLinkedPR is one covering PR nested under an issue row.
@@ -1369,11 +1409,10 @@ type StageTrackerLinkedPR struct {
 	// DecisionNeeded mirrors the nested PR's own row field so the issue's
 	// sub-row can open the same "Needs human" popover.
 	DecisionNeeded *StageTrackerDecision `json:"decision_needed,omitempty"`
-	// SoakRemainingSeconds / MergeGate mirror the PR item's (#15073): a
-	// nested Soaking sub-row shows its time left too.
-	SoakRemainingSeconds int64                   `json:"soak_remaining_seconds,omitempty"`
-	MergeGate            *StageTrackerMergeGate  `json:"merge_gate,omitempty"`
-	MergeTrain           *StageTrackerMergeTrain `json:"merge_train,omitempty"`
+	// MergeGate mirrors the PR item's (#15073): a nested Soaking sub-row
+	// shows its clock through the gate's soak_until.
+	MergeGate  *StageTrackerMergeGate  `json:"merge_gate,omitempty"`
+	MergeTrain *StageTrackerMergeTrain `json:"merge_train,omitempty"`
 	// HumanGate mirrors the nested PR's own row gate (stage_tracker_gate.go).
 	HumanGate *StageTrackerHumanGate `json:"human_gate,omitempty"`
 	// MergeBlocker mirrors the nested PR's own row field.
@@ -1446,6 +1485,15 @@ type StageTrackerLinkedPR struct {
 	Takeover *StageTrackerTakeover `json:"takeover,omitempty"`
 	// Supersedes mirrors the nested PR's own row field.
 	Supersedes *StageTrackerSupersedes `json:"supersedes,omitempty"`
+	// Private is true when the entry's repository is outside the public
+	// set (the parent row's own flag, stamped by encodeStageTracker). The
+	// parent's flag governs the sub-row's text: a cross-repo covering PR
+	// (the claim's PRRepo may differ from Repo, pkg/github/prclaims.go)
+	// survives only as a bare number and URL — its content is filled from
+	// a PR row in the issue's own repository alone — so the sub-row a menu
+	// acts on knows what "Report this row" must leave out
+	// (hivecommons/hive#28749).
+	Private bool `json:"private,omitempty"`
 }
 
 // StageTrackerSupersedes is the closed original a live PR replaced

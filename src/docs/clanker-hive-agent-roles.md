@@ -2678,6 +2678,12 @@ Which agent gets the lane: the agent named `adjudicator`, and any agent whose
 **Level gate.** The lane is dormant below ACMM level 5, exactly as for the
 in-pod adjudicator: the listing is empty and carries the reason, and claims and
 verdicts are refused. At that level the `needs-human` queue belongs to people.
+The gate reads the level in force for each repository
+(`project.repo_policies[].acmm_level`, hivecommons/hive#28677): a repository a
+repo policy holds below level 5 keeps its needs-human queue for people even on
+a higher hive, and one held below level 6 is adjudicated without close
+authority — the in-pod work list carries the `close: operator-only` note on
+its rows, and a farm outcome never closes a pull request at any level.
 
 **The per-kick cap.** The in-pod adjudicator takes at most three rows per kick.
 That cap bounds one agent's turn and is not applied to a farm: a farm worker
@@ -2702,7 +2708,9 @@ taken and when a verdict arrives, so what the list missed is refused there.
   work list and count; a row a kick handed the in-pod adjudicator is withheld
   from the farm (`in_pod_adjudicator`) for 30 minutes, renewed by each kick that
   hands it over again. With both running, the in-pod adjudicator takes the
-  oldest rows up to its cap and the farm takes the rest.
+  oldest rows up to its cap and the farm takes the rest. The hold
+  starts when the kick is delivered. A kick that was deferred or withheld holds
+  nothing.
 - Reviewer workers: a pull request under a live review claim cannot be claimed
   for adjudication, and one under adjudication cannot be claimed for review or
   offered to a relay for review.
@@ -2840,6 +2848,16 @@ its grant. The board's count of pull requests whose review state reads
 adjudicating is not the lane: it also counts pull requests already handed to a
 person or already ruled on. The adjudicator's queue effect is `resolves`, so
 Drain mode, which pauses agents that produce, does not pause it.
+
+**Recording a recommendation.** For any item that asks a person, an
+adjudicator can record what it recommends with
+`POST /api/contribute/role-work/recommendation`. The hive checks an approval
+against facts it reads itself. The record, the checks and what a reader sees
+are in [Adjudicator recommendations](adjudicator-recommendations.md). The same
+worker is handed those items when it names the source `your_turn`, which
+`bin/scanner-worker.sh` does by default. A worker with its own
+`HIVE_SCANNER_REST_SOURCES` must add it. `offerable_total` counts them only for a
+worker that names the source.
 
 ## Point Clankers at CI work
 
@@ -3030,8 +3048,8 @@ The entry point reads its settings from the environment:
 | Variable | Meaning |
 | --- | --- |
 | `HIVE_PRODUCER_ROLE` | The role to run. Required. |
-| `HIVE_PRODUCER_REPOS` | Comma-separated repositories; one is the focus of each run. Required. |
-| `HIVE_PRODUCER_MAX_ISSUES` | Issue cap passed to the prompt: the most one turn files. Default `2`. How often a turn runs is the governor's cadence, not this. |
+| `HIVE_PRODUCER_REPOS` | Comma-separated repositories; one is the focus of each run. Required. Sent with the `producer-allowed` question as `repos`; while `governor.producer_repo_weighting` is on, the hive answers with `repo_weighting` and the focus and the prompt's list follow it, never outside this list. |
+| `HIVE_PRODUCER_MAX_ISSUES` | Issue cap passed to the prompt: the most one turn files. Default `2`. The turn files under the LOWER of this and the hive's `governor.producer_max_issues` for the role (carried on the `producer-allowed` answer as `producer_max_issues`, [#28748](https://github.com/hivecommons/hive/issues/28748)); when the hive states no number this one stays the only cap. How often a turn runs is the governor's cadence, not this. |
 | `HIVE_PRODUCER_TURN_TIMEOUT_S` | Turn deadline in seconds. Default `2400`. |
 | `HIVE_PRODUCER_TURN_REPORT_TIMEOUT_S` | Bound in seconds on one turn report to the hive (`POST /api/contribute/role-turn`), so a slow hive cannot hold the job. Default `15`. |
 | `HIVE_PRODUCER_PROMPTS_DIR` | Directory holding `<role>.md`. Default `/opt/clanker-prompts`. |
@@ -3152,12 +3170,17 @@ report never fails the run, and the role is paced the same without it: the
 dashboard then shows the turn as allowed by the hive and not reported by the
 worker.
 
-`HIVE_PRODUCER_MAX_ISSUES` stays the cap on issues per turn. The governor has
-no per-mode issue cap; it decides how often a turn runs, not how much one
-turn files. An external autoscaler that changes this cap from its own backlog
-thresholds is a second opinion about the same question and is not needed once
-producers follow the governor: slow producers down by setting the cadence of
-the mode (`policies: {produces: 2h}`, or `pause`), not by shrinking the cap.
+The cap on issues per turn is the LOWER of the hive's
+`governor.producer_max_issues` for the role and the job's own
+`HIVE_PRODUCER_MAX_ISSUES` ([#28748](https://github.com/hivecommons/hive/issues/28748)):
+the hive states the number, the `producer-allowed` answer every turn already
+asks carries it, and whoever runs the machine keeps the final say. The
+governor has no per-mode issue cap; it decides how often a turn runs, not how
+much one turn files. An external autoscaler that changes this cap from its own
+backlog thresholds is a second opinion about the same question: while the
+hive states a number the autoscaler leaves `HIVE_PRODUCER_MAX_ISSUES` alone,
+and slowing producers down is better done by setting the cadence of the mode
+(`policies: {produces: 2h}`, or `pause`) than by shrinking the cap.
 
 ### The cadence lane: a producer turn as one lane item
 
@@ -3229,8 +3252,11 @@ The lane worker's produce adapter renders the role's producer prompt
 `bin/producer-entrypoint.sh` defines) and asks the agent to end the turn with
 one outcome line (`filed <owner/repo#n> ...` or `none`); the worker verifies
 the refs and releases the claim with the counts. `HIVE_PRODUCER_REPOS` (the
-rotation) and `HIVE_PRODUCER_MAX_ISSUES` (the per-turn cap) keep their
-meanings. On Kubernetes either form works: the CronJob
+rotation) and `HIVE_PRODUCER_MAX_ISSUES` keep their meanings, with one
+difference from the scheduled entry point: the lane worker does not ask
+`producer-allowed`, so its `HIVE_PRODUCER_MAX_ISSUES` is the per-turn cap
+alone — the hive's `governor.producer_max_issues` does not reach this form
+([#28748](https://github.com/hivecommons/hive/issues/28748)). On Kubernetes either form works: the CronJob
 (`HIVE_CLANKER_WORKER_KIND=producer`, see [Deploying and
 scaling](clanker-deploy-and-scale.md)) or a lane-worker Deployment whose
 replica count the autoscaler owns through the lane's `offerable_total`; mount

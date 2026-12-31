@@ -55,9 +55,6 @@ import (
 // an adjudicator's verdict.
 const clankerLaneAdjudication clankerLaneKind = "adjudication_queue"
 
-// clankerAdjudicatorAgentName is the shipped adjudicator agent's name.
-const clankerAdjudicatorAgentName = "adjudicator"
-
 const adjudicationLaneSource = "hive-authored pull requests escalated to needs-human that no adjudicator has ruled on yet (the in-pod adjudicator's own work list)"
 
 // Withheld reasons specific to this lane.
@@ -103,12 +100,8 @@ const adjudicationConfirmSetting = "hub.clanker_adjudicator_lifts_needs_human"
 // `resolves`. The second arm is what lets a renamed or user-added adjudicator
 // get the lane; an agent that merely carries the reviewer role with the
 // default `gates` effect (the review swarm's reviewer) keeps the review queue.
-func agentAdjudicates(cfg *config.Config, name string, agent config.AgentConfig) bool {
-	if normalizeAgentRole(name) == clankerAdjudicatorAgentName {
-		return true
-	}
-	return normalizeAgentRole(agent.Role) == scheduler.RoleReviewer &&
-		cfg.AgentQueueEffect(name) == config.QueueEffectResolves
+func agentAdjudicates(name string, agent config.AgentConfig) bool {
+	return config.AgentAdjudicates(name, agent)
 }
 
 // adjudicationLaneDormantReason is non-empty while the hive's level keeps the
@@ -360,6 +353,8 @@ type adjudicationVerdict struct {
 	// place (an adjudicationKept* code); empty when the verdict lifted it or
 	// never would have (recommend-close, hand-off).
 	NeedsHumanKept string
+	// NextStep is a hand-off's one step for a maintainer, cleaned.
+	NextStep string
 }
 
 // adjudicationNeedsHumanByHiveFunc replaces the forge read of who applied
@@ -492,6 +487,7 @@ func buildAdjudicationVerdict(holder string, req clankerRoleClaimRequest, needsH
 				"\n\nWhen the step is done, a trusted merger replies /hive approve: Hive lifts its own needs-human, removes " +
 				scheduler.ReviewerHandoffLabel + " and adds " + scheduler.ReviewerPassedLabel + "; a needs-human a person added is removed by hand." + by,
 			AddLabels: []string{scheduler.ReviewerHandoffLabel},
+			NextStep:  step,
 		}, nil
 	}
 	return adjudicationVerdict{}, fmt.Errorf("unknown adjudication outcome %q: use %s, %s, %s or %s", req.Outcome,
@@ -622,7 +618,7 @@ func (s *Server) deliverAdjudicationOnRelease(w http.ResponseWriter, r *http.Req
 		jsonError(w, err.Error(), http.StatusBadRequest)
 		return nil, true
 	}
-	ruling := clankerLaneRuling{HeadSHA: head, ListedHead: s.adjudicationListedHead(repo, req.Number), Outcome: verdict.Outcome, Holder: holder}
+	ruling := clankerLaneRuling{HeadSHA: head, ListedHead: s.adjudicationListedHead(repo, req.Number), Outcome: verdict.Outcome, Holder: holder, NextStep: verdict.NextStep}
 	pending, unfinished, resumed := s.pendingAdjudicationVerdict(repo, req.Number, head)
 	if resumed {
 		// An earlier verdict on this head has its comment on the pull request

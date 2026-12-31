@@ -60,7 +60,7 @@ type StageTrackerWaitingOnHuman struct {
 	Count int `json:"count"`
 	// Items lists the waits, longest waiting first.
 	Items []StageTrackerWaitingItem `json:"items"`
-	// OwnerWaits is how many rows show a plain "Waiting for you" line that is
+	// OwnerWaits is how many rows need a step only a person can take that is
 	// not a decision, and Stuck how many rows are stuck (the hive's own
 	// failure). Neither is in Count; the header badge lists them beside it so
 	// neither is ever silent (hivecommons/hive#27691).

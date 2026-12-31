@@ -160,7 +160,6 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.AdoptedBy = rec.AdoptedBy
 			it.AdoptedByState = stageTrackerAdoptedByState(rec)
 			it.SupersededBy = stageTrackerSupersededBy(rec)
-			it.SoakRemainingSeconds = int64(stageTrackerSoakRemaining(rec, now) / time.Second)
 			it.AdmittedBy = rec.Admission(it.Head)
 			if total, unsigned, ok := rec.DCOFor(it.Head); ok {
 				it.DCOTotal, it.DCOUnsigned = total, unsigned
@@ -462,6 +461,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 			it.FiledForHelp = ""
 		}
 		it.Credits = github.ParseCreditMarker(issue.Body)
+		it.bodyDigest = review.PullRequestBodyDigest(issue.Title, issue.Body)
 		it.Pipeline = s.stageTrackerPipelineIssue(issue.Repo, issue.Number, issue.Body)
 		stageTrackerBlockedBy(&it, issue.OpenBlockers())
 		unread := s.deps != nil && s.deps.GHClient != nil && s.deps.GHClient.BlockedReasonUnread(issue.Repo, issue.Number, now)
@@ -597,6 +597,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		it.ChangesRequestedBy = stageTrackerChangesRequestedBy(pr)
 		it.changesRequestedOnOlderCommit = prChangeRequestOnOlderCommit(pr)
 		if pr.Protection != nil && len(pr.Protection.HumanChangeRequestHeads) != 0 {
+			it.changeRequestCommitKnown = !slices.Contains(pr.Protection.HumanChangeRequestHeads, "")
 			// One current or unknown review still belongs to the author,
 			// even if a different reviewer asked for changes before the push.
 			it.changesRequestedOnOlderCommit = pr.HeadSHA != "" && !slices.ContainsFunc(pr.Protection.HumanChangeRequestHeads, func(head string) bool {
@@ -739,6 +740,10 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		if currentAggregate != nil && currentAggregate.HeadSHA == pr.HeadSHA && currentAggregate.BodyDigest == pr.BodyDigest {
 			it.RequestedChanges = currentAggregate.RequestedChanges
 		}
+		if currentAggregate != nil && review.SameHeadSHA(currentAggregate.HeadSHA, pr.HeadSHA) {
+			headReview := recommendationReviewFacts(*currentAggregate)
+			it.headReview = &headReview
+		}
 		it.ReviewActivity = stageTrackerReviewActivity(activityPR, bundle, currentAggregate, dispatchState, status, now)
 		stageTrackerCountPerspectives(it.ReviewActivity, activityPR, bundle, currentAggregate, dispatchState, stageTrackerRepoQualifier(status), expectedPerspectives)
 		stageTrackerReviewPresenceState(it.ReviewActivity, status, activityPR.Repo, pr.Number, now)
@@ -879,6 +884,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	s.stageTrackerApplyLiveHolderPresentation(resp.Items, status, now)
 	s.stageTrackerApplyWorkerFindings(resp.Items, now)
 	s.stageTrackerCoverAbandoned(resp.Items, store, now)
+	stageTrackerSettleFixOwed(resp.Items)
 	resp.NeedsHuman, resp.OnHold, resp.WaitingOnPR = stageTrackerHumanCounts(resp.Items)
 	resp.IntegrationQueues = s.stageTrackerNativeQueues(now)
 	resp.IntegrationExecution = s.stageTrackerIntegrationExecution()
@@ -936,6 +942,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	stageTrackerResolveMergeBlockers(resp.Items)
 	s.stageTrackerApplyWork(resp.Items, status, now)
 	s.stageTrackerApplyConsistency(&resp)
+	// After the one rule settled which rows ask: only those carry the
+	// adjudicator's recommendation (hivecommons/hive#28737).
+	s.stageTrackerApplyRecommendations(resp.Items)
 	// On the settled rows: who is drawn in a train follows what each row says.
 	stageTrackerTrainsWithoutAsks(resp.Items, mergeTrainQueueOptionsFrom(cfg, sweep, now), &s.mergeTrains)
 	stageTrackerSettleTrains(resp.MergeTrainModes, resp.BasePreparation, resp.Items, s.trainSharedFilesSource(), qualifyRepo)
@@ -951,6 +960,9 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	sort.SliceStable(resp.Items, stageTrackerLess(resp.Items))
 	resp.Rows = len(stageTrackerRowIndices(resp.Items))
 	resp.Flow = s.stageTrackerFlow(&resp, status, now)
+	// Last: the adjudicator's lane is the finished board's own list of what
+	// asks a person (your_turn_lane.go).
+	s.observeYourTurn(&resp, now)
 	return resp
 }
 
@@ -1426,6 +1438,33 @@ func (s *Server) encodeStageTracker(status *StatusPayload, now time.Time, ttl ti
 	// current; the readers of the cached items act on them and do not.
 	built := resp.Items
 	s.stageTrackerShowSavedBoard(&resp)
+	// Every row — fresh or restored from the saved board — knows whether its
+	// repository is private (hivecommons/hive#28749): the same public set the
+	// hub activity digest trusts, so the row's "Report this row" form can
+	// leave a private repository's title and text out.
+	public := s.publicRepos()
+	for i := range resp.Items {
+		private := !public.allows(resp.Items[i].Repo)
+		resp.Items[i].Private = private
+		// The nested entries carry the same flag, and the parent's is the
+		// one that governs their text: a linked issue is kept only when it
+		// lives in the PR's own repository (stageTrackerPRLinkedIssues
+		// drops the rest), and a covering PR that claims the issue from
+		// another repository (the claim's PRRepo may differ from Repo,
+		// pkg/github/prclaims.go) never brings its content along — its
+		// sub-row is built as a bare number and URL, and
+		// stageTrackerResolveLinkedPRs fills every content-bearing field
+		// from a PR row keyed to the issue's own repository alone. So
+		// whatever text a sub-row holds came from the parent's repository,
+		// and "Report this row" on it leaves a private repository's text
+		// out exactly as the top-level row's does (hivecommons/hive#28749).
+		for j := range resp.Items[i].LinkedPRs {
+			resp.Items[i].LinkedPRs[j].Private = private
+		}
+		for j := range resp.Items[i].LinkedIssues {
+			resp.Items[i].LinkedIssues[j].Private = private
+		}
+	}
 	s.saveStageTrackerBoard(&resp, now)
 	resp.CacheTTLSeconds = int64(ttl / time.Second)
 	resp.Settings = s.stageTrackerSettings()
@@ -1454,6 +1493,24 @@ func (s *Server) encodeStageTracker(status *StatusPayload, now time.Time, ttl ti
 			hashResp.MergeTrainStacks[i].Slots[j].BuiltAt = time.Time{}
 		}
 	}
+	// The merge train's estimate is recomputed from now on every rebuild
+	// (eta_s sums the soaks left and the wait for the next sweep), a
+	// soaking head's head_reason carries the same countdown in words and a
+	// stalled train's stalled_s grows with the clock — zero them in the
+	// hash copy too, or any board carrying a train would still pull the
+	// full payload on every rebuild (hivecommons/hive#28840). The served
+	// body keeps them; HeadState, Position and the roster still move the
+	// ETag when the train really changes. Items and their LinkedPRs are
+	// cloned for the same reason as Slots above: MergeTrain is a pointer
+	// shared with the served rows.
+	hashResp.Items = slices.Clone(resp.Items)
+	for i := range hashResp.Items {
+		hashResp.Items[i].MergeTrain = mergeTrainCopyForHash(resp.Items[i].MergeTrain)
+		hashResp.Items[i].LinkedPRs = slices.Clone(resp.Items[i].LinkedPRs)
+		for j := range hashResp.Items[i].LinkedPRs {
+			hashResp.Items[i].LinkedPRs[j].MergeTrain = mergeTrainCopyForHash(resp.Items[i].LinkedPRs[j].MergeTrain)
+		}
+	}
 	if err := json.NewEncoder(&hashBuf).Encode(hashResp); err != nil {
 		logOverviewEncodeFailure(err)
 		return stageTrackerCache{}, false
@@ -1464,6 +1521,25 @@ func (s *Server) encodeStageTracker(status *StatusPayload, now time.Time, ttl ti
 		return stageTrackerCache{}, false
 	}
 	return stageTrackerCache{body: buf.Bytes(), etag: webstatic.ETagFor(hashBuf.Bytes()), generatedAt: now, items: built}, true
+}
+
+// mergeTrainCopyForHash returns mt with the fields a rebuild recomputes
+// from now zeroed, for the ETag hash only (encodeStageTracker): the
+// estimate (eta_s, eta_at, eta_basis), the head reason's countdown words
+// and a stalled train's stalled_s. The served body keeps every one of
+// them — the SPA counts down from eta_at — so only the hash ignores the
+// copies that move with the clock while nothing happened.
+func mergeTrainCopyForHash(mt *StageTrackerMergeTrain) *StageTrackerMergeTrain {
+	if mt == nil {
+		return nil
+	}
+	cp := *mt
+	cp.EtaS = 0
+	cp.EtaAt = nil
+	cp.EtaBasis = ""
+	cp.HeadReason = ""
+	cp.StalledS = 0
+	return &cp
 }
 
 // invalidateStageTrackerCache marks the memoised payload stale.

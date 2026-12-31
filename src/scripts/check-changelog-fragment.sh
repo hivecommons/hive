@@ -54,8 +54,12 @@ esac
 # Two views of the diff: ALL changed paths (deletions included — a PR that only
 # removes code is still a code change an operator can see), and paths still
 # present at HEAD (a deleted fragment can be neither validated nor counted).
-git diff --name-only "${diff_base}...HEAD" > "$work_dir"/changed-files.txt
-git diff --name-only --diff-filter=d "${diff_base}...HEAD" > "$work_dir"/present-files.txt
+# --no-replace-objects (#28988): in CI this script runs after PR-tree scripts
+# (the workflow-boundary unit test), and a `git replace` they planted could
+# otherwise stand an impostor in for BASE_SHA whose diff against HEAD is empty
+# — an unchanged PR, a green guard.
+git --no-replace-objects diff --name-only "${diff_base}...HEAD" > "$work_dir"/changed-files.txt
+git --no-replace-objects diff --name-only --diff-filter=d "${diff_base}...HEAD" > "$work_dir"/present-files.txt
 echo "Changed files vs merge base with origin/${base_ref}:"
 sed 's/^/  /' "$work_dir"/changed-files.txt
 

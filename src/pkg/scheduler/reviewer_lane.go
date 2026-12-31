@@ -235,10 +235,10 @@ func (s *Scheduler) buildReviewerLaneMessage(agentName string, actionable *githu
 			"Nothing to adjudicate — stand down this kick. Do NOT go hunting for other work.\n", idleReason
 	}
 
-	// The rows this kick hands the in-pod adjudicator are its own for the
-	// hold window: a farm adjudicator is not offered them meanwhile.
-	noteReviewerLaneInPodOffer(time.Now())
-
+	// A repository held below the hive's level is adjudicated at its own level
+	// (hivecommons/hive#28677): when the work list carries a pull request in
+	// one, the merge-after-green clause must say so.
+	heldRepoRows := reviewerLaneHeldRepoRows()
 	// The shipped template renders the same contract from
 	// pkg/policies/defaults/reviewer-lane.md. It is proven byte-identical to the
 	// fallback below by TestReviewerLaneTemplate_ByteIdenticalToBuilder, so this
@@ -246,10 +246,29 @@ func (s *Scheduler) buildReviewerLaneMessage(agentName string, actionable *githu
 	// template cannot be resolved at all — a stripped binary, or an operator
 	// override that reads as empty — because a reviewer with no contract is far
 	// worse than one with the compiled-in wording.
-	if rendered := s.renderReviewerLaneTemplate(agentName, actionable, level, workList); rendered != "" {
+	if rendered := s.renderReviewerLaneTemplate(agentName, actionable, level, workList, heldRepoRows); rendered != "" {
 		return rendered, ""
 	}
-	return s.buildReviewerMessageHardcoded(agentName, level, workList), ""
+	return s.buildReviewerMessageHardcoded(agentName, level, workList, heldRepoRows), ""
+}
+
+// reviewerLaneHeldRepoRows reports whether the lane's work list carries a pull
+// request in a repository held at a hold-gated ACMM level below the hive's own
+// (hivecommons/hive#28677): such a PR carries the ready-for-review label once
+// repaired, whatever the hive's level does for its own repositories. The work
+// file is read fresh, as every other reader of it does; a row it can no longer
+// read fails toward the hive-level clause.
+func reviewerLaneHeldRepoRows() bool {
+	data, err := os.ReadFile(ciFailingPath)
+	if err != nil {
+		return false
+	}
+	for _, row := range reviewerWorkRows(data) {
+		if level := reviewerLaneRepoLevelFor(row.Repo); level >= holdGatedACMMMinLevel && level <= holdGatedACMMMaxLevel {
+			return true
+		}
+	}
+	return false
 }
 
 // reviewerKickHeader is the two-line preamble every reviewer kick opens with,
@@ -266,7 +285,7 @@ func reviewerKickHeader(agentName string) string {
 // list, that there is work to adjudicate. Re-reading ci-failing.json here would
 // let a rewrite between the two reads render a full adjudication contract over
 // an empty list.
-func (s *Scheduler) renderReviewerLaneTemplate(agentName string, actionable *github.ActionableResult, level int, workList string) string {
+func (s *Scheduler) renderReviewerLaneTemplate(agentName string, actionable *github.ActionableResult, level int, workList string, heldRepoRows bool) string {
 	tmpl := s.loadNamedTemplate(reviewerLaneTemplate)
 	if tmpl == "" {
 		return ""
@@ -281,7 +300,7 @@ func (s *Scheduler) renderReviewerLaneTemplate(agentName string, actionable *git
 		"REVIEWER_CLOSE_AUTHORITY":       func() string { return reviewerCloseAuthority(level) },
 		// What happens to a repaired PR once green depends on the ACMM hold
 		// gate (hivecommons/hive#20044), so the template takes it as a value.
-		"REVIEWER_MERGE_AFTER_GREEN": func() string { return s.reviewerLaneMergeAfterGreen(agentName) },
+		"REVIEWER_MERGE_AFTER_GREEN": func() string { return s.reviewerLaneMergeAfterGreen(agentName, heldRepoRows) },
 	}
 	body, failClosed := s.substituteTemplateWithVars(tmpl, actionable, agentName, nil, extra)
 	if failClosed || strings.TrimSpace(body) == "" {
@@ -294,11 +313,16 @@ func (s *Scheduler) renderReviewerLaneTemplate(agentName string, actionable *git
 // level. It is computed HERE, not expressed as template logic, for the same
 // reason the dormancy gate is: whether this agent may close a human-queued PR is
 // a trust decision, and an operator editing prompt wording must not be able to
-// grant it. Returns no trailing newline; the template supplies the spacing.
+// grant it. A repository held below the hive's level is adjudicated at its own
+// level (hivecommons/hive#28677): its rows carry a `close: operator-only` note
+// in the work list, and the clause says that note wins. Returns no trailing
+// newline; the template supplies the spacing.
 func reviewerCloseAuthority(level int) string {
 	if level >= reviewerCloseACMMLevel {
 		return fmt.Sprintf("     At this hive's ACMM level (%d) you MAY then close the PR yourself\n", level) +
-			"     (gh pr close <number>) after the audited review and bead are recorded."
+			"     (gh pr close <number>) after the audited review and bead are recorded, unless the\n" +
+			"     PR's row above says close: operator-only: a repository held below the hive's\n" +
+			"     level is adjudicated at its own level, and closing there is the operator's."
 	}
 	return fmt.Sprintf("     ⛔ NEVER close the PR yourself: closing is operator-only below ACMM level %d.\n", reviewerCloseACMMLevel) +
 		"     The audited recommendation is your entire verdict; leave needs-human in place."
@@ -307,8 +331,9 @@ func reviewerCloseAuthority(level int) string {
 // buildReviewerMessageHardcoded is the compiled-in contract the template was
 // extracted from, kept as the resolution fallback. Any edit here must be mirrored
 // in pkg/policies/defaults/reviewer-lane.md — the parity test fails otherwise,
-// which is exactly the drift guard that makes keeping both safe.
-func (s *Scheduler) buildReviewerMessageHardcoded(agentName string, level int, workList string) string {
+// which is exactly the drift guard that makes keeping both safe. heldRepoRows
+// is as in reviewerLaneMergeAfterGreen.
+func (s *Scheduler) buildReviewerMessageHardcoded(agentName string, level int, workList string, heldRepoRows bool) string {
 	var b strings.Builder
 	b.WriteString(reviewerKickHeader(agentName))
 	b.WriteString(s.ghAuthInstructions())
@@ -346,7 +371,9 @@ func (s *Scheduler) buildReviewerMessageHardcoded(agentName string, level int, w
 		"        gh pr edit <number> --add-label %s\n", ReviewerRecommendCloseLabel))
 	if level >= reviewerCloseACMMLevel {
 		b.WriteString(fmt.Sprintf("     At this hive's ACMM level (%d) you MAY then close the PR yourself\n", level))
-		b.WriteString("     (gh pr close <number>) after the audited review and bead are recorded.\n")
+		b.WriteString("     (gh pr close <number>) after the audited review and bead are recorded, unless the\n")
+		b.WriteString("     PR's row above says close: operator-only: a repository held below the hive's\n")
+		b.WriteString("     level is adjudicated at its own level, and closing there is the operator's.\n")
 	} else {
 		b.WriteString(fmt.Sprintf("     ⛔ NEVER close the PR yourself: closing is operator-only below ACMM level %d.\n", reviewerCloseACMMLevel))
 		b.WriteString("     The audited recommendation is your entire verdict; leave needs-human in place.\n")
@@ -389,7 +416,7 @@ func (s *Scheduler) buildReviewerMessageHardcoded(agentName string, level int, w
 	b.WriteString("Reading a PR's checks once to judge it is fine. **Never watch, poll, or sleep on\n")
 	b.WriteString("CI** — no `gh run watch`, no `gh run view` loops, no repeated `gh pr checks`,\n")
 	b.WriteString("`gh pr view --json statusCheckRollup`, or `gh pr status`. If you repaired or\n")
-	b.WriteString("pushed to a PR, that ends your work on it for this kick; " + s.reviewerLaneMergeAfterGreen(agentName) + ".\n")
+	b.WriteString("pushed to a PR, that ends your work on it for this kick; " + s.reviewerLaneMergeAfterGreen(agentName, heldRepoRows) + ".\n")
 	b.WriteString("The budget is per KICK, not per PR:\n")
 	b.WriteString("at most **two** CI-status commands in total across every PR on the list, and\n")
 	b.WriteString("none once the kick is ten minutes old — the harness nudges you past either\n")
@@ -491,6 +518,14 @@ func parseReviewerLaneRows(data []byte) ([]ciFailingRow, error) {
 			// Fails closed: a row without the marker is not listed.
 			continue
 		}
+		// A repository held below the lane's minimum ACMM level keeps its
+		// needs-human queue for people, exactly as it would if the whole hive
+		// ran at that level: the lane is dormant there
+		// (hivecommons/hive#28677). No resolver installed (tests, a stripped
+		// binary) lists everything, as before.
+		if level := reviewerLaneRepoLevelFor(pr.Repo); level > 0 && level < reviewerLaneMinACMMLevel {
+			continue
+		}
 		key := fmt.Sprintf("%s#%d", pr.Repo, pr.Number)
 		if seen[key] {
 			continue
@@ -569,6 +604,12 @@ func formatReviewerWorkList(data []byte) string {
 			b.WriteString(fmt.Sprintf("    opened: %s\n", pr.CreatedAt.UTC().Format(time.RFC3339)))
 		}
 		b.WriteString(fmt.Sprintf("    checkout: gh pr checkout %d --repo %s\n", pr.Number, pr.Repo))
+		if level := reviewerLaneRepoLevelFor(pr.Repo); level > 0 && level < reviewerCloseACMMLevel {
+			// A repository held below the close-authority level is adjudicated
+			// without close authority (hivecommons/hive#28677): closing there
+			// is the operator's, whatever the hive's own level allows.
+			b.WriteString(fmt.Sprintf("    close: operator-only: this repository is held at ACMM L%d, below the close-authority level\n", level))
+		}
 		if pr.Mergeable != "" || pr.CIStatus != "" {
 			b.WriteString(fmt.Sprintf("    state: mergeable=%s, ci=%s\n", orUnknown(pr.Mergeable), orUnknown(pr.CIStatus)))
 		}

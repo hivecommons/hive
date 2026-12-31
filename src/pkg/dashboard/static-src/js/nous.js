@@ -638,7 +638,7 @@
     }
 
     const NOUS_CAMPAIGN_ACTION_CONFIRM = {
-      archive: 'Archive this experiment? It stops observing and its results become read-only under Previous experiments.',
+      archive: { title: 'Archive this experiment?', message: 'It stops running. You can still read its results under Previous experiments.', confirmLabel: 'Archive', danger: false },
     };
 
     async function nousCampaignAction(id, action) {
@@ -726,7 +726,7 @@
         if (phaseInfo.phase !== 'IDLE') {
           const phaseIdx = NOUS_PHASES.indexOf(phaseInfo.phase);
           const phasePct = phaseIdx >= 0 ? Math.round(((phaseIdx + 1) / NOUS_PHASE_COUNT) * 100) : 0;
-          html += `<div style="font-size:0.72rem;color:var(--muted);margin-bottom:var(--sp-4)">`;
+          html += `<div class="muted-xs mb-4">`;
           html += `<strong>repo</strong>: ${phaseInfo.phase} (iteration ${phaseInfo.iteration})`;
           html += `<div class="nous-progress"><div class="nous-progress-fill" style="width:${phasePct}%;background:#7c3aed"></div></div>`;
           html += '</div>';
@@ -760,17 +760,17 @@
         const timeRange = ss.firstTs && ss.latestTs
           ? `${formatDashboardDate(ss.firstTs, {month:'short',day:'numeric'})} – ${formatDashboardDateTime(ss.latestTs, {month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'})}`
           : '';
-        if (timeRange) html += `<div style="font-size:0.7rem;color:var(--muted);margin-bottom:var(--sp-4)">${timeRange} · ${ss.recentWindow} recent samples</div>`;
+        if (timeRange) html += `<div class="muted-xs mb-4">${timeRange} · ${ss.recentWindow} recent samples</div>`;
 
         html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-4);font-size:0.78rem">';
 
         // Current values
         const cur = ss.latest || {};
         const regimeBadge = cur.mode ? `<span style="display:inline-block;padding:1px 6px;border-radius:var(--r-sm);font-size:0.7rem;background:${cur.mode==='quiet'?'#dbeafe':cur.mode==='busy'?'#fef3c7':'#fee2e2'};color:${cur.mode==='quiet'?'#1e40af':cur.mode==='busy'?'#92400e':'#991b1b'}">${cur.mode}</span>` : '';
-        html += `<div style="padding:var(--sp-4);background:var(--bg);border-radius:var(--r)"><div style="font-size:0.7rem;color:var(--muted)">Current Regime</div><div style="font-weight:600;margin-top:var(--sp-1)">${regimeBadge}</div></div>`;
-        html += `<div style="padding:var(--sp-4);background:var(--bg);border-radius:var(--r)"><div style="font-size:0.7rem;color:var(--muted)">Queue Depth</div><div style="font-weight:600;margin-top:var(--sp-1)">${cur.queue_depth != null ? cur.queue_depth : '–'}</div></div>`;
-        html += `<div style="padding:var(--sp-4);background:var(--bg);border-radius:var(--r)"><div style="font-size:0.7rem;color:var(--muted)">MTTR (avg)</div><div style="font-weight:600;margin-top:var(--sp-1)">${cur.mttr_avg != null ? cur.mttr_avg + ' min' : '–'}</div></div>`;
-        html += `<div style="padding:var(--sp-4);background:var(--bg);border-radius:var(--r)"><div style="font-size:0.7rem;color:var(--muted)">Budget Used</div><div style="font-weight:600;margin-top:var(--sp-1)">${cur.budget_pct != null ? cur.budget_pct + '%' : '–'}</div></div>`;
+        html += `<div style="padding:var(--sp-4);background:var(--bg);border-radius:var(--r)"><div class="muted-xs">Current Regime</div><div style="font-weight:600;margin-top:var(--sp-1)">${regimeBadge}</div></div>`;
+        html += `<div style="padding:var(--sp-4);background:var(--bg);border-radius:var(--r)"><div class="muted-xs">Queue Depth</div><div style="font-weight:600;margin-top:var(--sp-1)">${cur.queue_depth != null ? cur.queue_depth : '–'}</div></div>`;
+        html += `<div style="padding:var(--sp-4);background:var(--bg);border-radius:var(--r)"><div class="muted-xs">MTTR (avg)</div><div style="font-weight:600;margin-top:var(--sp-1)">${cur.mttr_avg != null ? cur.mttr_avg + ' min' : '–'}</div></div>`;
+        html += `<div style="padding:var(--sp-4);background:var(--bg);border-radius:var(--r)"><div class="muted-xs">Budget Used</div><div style="font-weight:600;margin-top:var(--sp-1)">${cur.budget_pct != null ? cur.budget_pct + '%' : '–'}</div></div>`;
         html += '</div>';
 
         // Ranges from recent window
@@ -835,12 +835,12 @@
         html += '<div class="nous-experiment-live">';
         html += `<h4>Active Experiment: ${escapeHtml(exp.id)}</h4>`;
         html += `<div class="nous-progress"><div class="nous-progress-fill" style="width:${exp.progressPct}%;background:var(--green)"></div></div>`;
-        html += `<div style="font-size:0.72rem;color:var(--muted)">${exp.progressPct}% complete — ${Math.round((exp.ttlSec - exp.elapsed) / 60)}min remaining</div>`;
+        html += `<div class="muted-xs">${exp.progressPct}% complete — ${Math.round((exp.ttlSec - exp.elapsed) / 60)}min remaining</div>`;
         html += '<div style="display:flex;gap:var(--sp-6);margin-top:var(--sp-4);font-size:var(--fs-sm)">';
         html += `<span>Queue limit: ${exp.fastFail.queueMax}</span>`;
         html += `<span>MTTR limit: ${exp.fastFail.mttrMax}min</span>`;
         html += '</div>';
-        html += `<button class="hv-btn btn-danger nous-btn nous-btn-abort" data-action="nousAbort" title="Immediately stop the running experiment and withdraw its proposed repo change. Results collected so far will be saved for analysis.">Abort Experiment</button>`;
+        html += `<button class="hv-btn btn-danger nous-btn nous-btn-abort" data-action="nousAbort" title="Stop the running experiment: the lab stops observing it, its scope is released and a pending gate is answered with abort. Results collected so far are kept; a repo change already proposed is not withdrawn.">Stop Experiment</button>`;
         html += '</div>';
       }
 
@@ -869,7 +869,7 @@
         } else {
           html += '<div style="margin-top:10px">';
           html += '<button class="hv-btn btn-primary nous-btn nous-btn-approve" data-action="nousApprove" title="Approve this experiment proposal and start running it. Nous will open the proposed repo change and measure it for the configured experiment duration.">Apply</button>';
-          html += '<button class="hv-btn btn-danger nous-btn nous-btn-reject" data-action="nousReject" title="Reject this experiment proposal. Nous will discard it and generate a new hypothesis based on collected data.">Reject</button>';
+          html += '<button class="hv-btn btn-danger nous-btn nous-btn-reject" data-action="nousReject" title="Reject this experiment proposal: any active experiment is stopped and a pending gate, if any, is answered with abort.">Reject</button>';
           html += '</div>';
         }
         html += '</div>';
@@ -940,7 +940,7 @@
         for (const r of recs) {
           html += `<div style="font-size:0.78rem;padding:var(--sp-2) var(--sp-0);border-bottom:1px solid var(--border)">`;
           html += `<strong>${escapeHtml(r.var)}</strong>: ${escapeHtml(String(r.current || '?'))} → <strong>${escapeHtml(String(r.proposed))}</strong>`;
-          html += `<div style="font-size:0.7rem;color:var(--muted)">${escapeHtml(r.rationale)} (${Math.round((r.confidence || 0) * 100)}% confidence)</div>`;
+          html += `<div class="muted-xs">${escapeHtml(r.rationale)} (${Math.round((r.confidence || 0) * 100)}% confidence)</div>`;
           html += '</div>';
         }
         html += '</div>';
@@ -1134,27 +1134,39 @@
       } catch (e) { showToast('Approve failed: ' + e.message, 'error'); }
     }
 
+    // Reject and Abort both POST /api/nous/abort, which stops the experiment
+    // (#28844): the active campaign is paused and a pending gate is answered
+    // with abort. Neither withdraws a repo change the experiment agent may
+    // already have opened — nothing in the hive can — so the confirmations
+    // and toasts say what actually happens.
     async function nousReject() {
       if (!experimentLabEnabled()) return;
-      if (!(await hiveConfirm('Reject this experiment proposal?'))) return;
+      if (!(await hiveConfirm({ title: 'Reject this experiment?', message: 'The active experiment is stopped and a pending gate, if any, is answered with abort. Hive records that you turned it down.', confirmLabel: 'Reject', danger: true }))) return;
       try {
         const r = await fetch('/api/nous/abort', { method: 'POST', headers: _inceptionAuthHeaders() });
         if (!r.ok) { showToast('Reject failed: ' + (await nousErrorFrom(r, 'request rejected')), 'error'); return; }
-        showToast('Proposal rejected', 'success');
+        const j = await r.json();
+        if (!j.ok) { showToast(j.error || 'Reject failed', 'error'); return; }
+        // The response says what was actually stopped; a rejection with no
+        // running campaign must not claim one was (#28844).
+        showToast(j.paused ? 'Proposal rejected — the active experiment is stopped' : 'Proposal rejected', 'success');
         fetchNousStatus();
       } catch (e) { showToast('Reject failed: ' + e.message, 'error'); }
     }
 
     async function nousAbort() {
       if (!experimentLabEnabled()) return;
-      if (!(await hiveConfirm('Abort the active experiment? Its proposed repo change will be withdrawn.'))) return;
+      if (!(await hiveConfirm({ title: 'Stop the running experiment?', message: 'The lab stops observing it and releases its scope; anything collected so far is kept and it can be resumed. A repo change already proposed is not withdrawn by this.', confirmLabel: 'Stop experiment', danger: true }))) return;
       try {
         const r = await fetch('/api/nous/abort', { method: 'POST', headers: _inceptionAuthHeaders() });
-        if (!r.ok) { showToast('Abort failed: ' + (await nousErrorFrom(r, 'request rejected')), 'error'); return; }
+        if (!r.ok) { showToast('Stop failed: ' + (await nousErrorFrom(r, 'request rejected')), 'error'); return; }
         const j = await r.json();
-        if (j.ok) { showToast('Experiment aborted: ' + j.aborted, 'success'); fetchNousStatus(); }
-        else showToast(j.error || 'Abort failed', 'error');
-      } catch (e) { showToast('Abort failed: ' + e.message, 'error'); }
+        if (!j.ok) { showToast(j.error || 'Stop failed', 'error'); return; }
+        showToast(j.paused
+          ? ('Experiment #' + ((j.campaign && j.campaign.id) || '?') + ' stopped — it stops observing until resumed' + (j.gateAborted ? '; the pending gate was answered with abort' : ''))
+          : 'No active experiment to stop', 'success');
+        fetchNousStatus();
+      } catch (e) { showToast('Stop failed: ' + e.message, 'error'); }
     }
 
     // ── Nous Config Dialog ──────────────────────────────────────────────────
@@ -1196,8 +1208,8 @@
     // Sources modal (#12000); sizing lives on .nous-lab-dialog.
     function nousLabShell(bodyHtml, footerHtml) {
       let h = '<div class="nous-config-dialog nous-lab-dialog" role="dialog" aria-modal="true" aria-labelledby="nous-lab-title">';
-      h += '<h2 id="nous-lab-title"><span class="nous-lab-title">⚙️ Experiment Lab Configuration</span>';
-      h += '<button type="button" class="hv-btn btn-icon btn-sm" data-action="closeNousConfig" aria-label="Close Experiment Lab configuration">✕</button></h2>';
+      h += '<h2 id="nous-lab-title" class="config-title"><span class="nous-lab-title">⚙️ Experiment Lab Configuration</span>';
+      h += '<button type="button" class="config-close" data-action="closeNousConfig" aria-label="Close Experiment Lab configuration">&times;</button></h2>';
       h += `<div class="nous-config-body modal-scroll">${bodyHtml}</div>`;
       if (footerHtml) h += `<div class="nous-config-footer nous-config-btn-bar">${footerHtml}</div>`;
       h += '</div>';
@@ -1329,7 +1341,7 @@
           h += '<div class="nous-config-principle-row">';
           h += `<span class="conf">${conf}%</span>`;
           h += `<span class="text">${escapeHtml(p.text || p.id)}</span>`;
-          h += `<button class="del-btn" data-action="deleteNousPrinciple" data-arg0="${escapeHtml(p.id)}" title="Invalidate this principle">✕</button>`;
+          h += `<button class="del-btn" data-action="deleteNousPrinciple" data-arg0="${escapeHtml(p.id)}" title="Remove this lesson">✕</button>`;
           h += '</div>';
         }
         h += '</div>';
@@ -1467,7 +1479,7 @@
 
     async function deleteNousPrinciple(id) {
       if (!experimentLabEnabled()) return;
-      if (!(await hiveConfirm('Invalidate this principle? It will be removed from the store.'))) return;
+      if (!(await hiveConfirm({ title: 'Remove this lesson?', message: 'Agents stop using it. You cannot undo this.', confirmLabel: 'Remove lesson', danger: true }))) return;
       try {
         const r = await fetch('/api/nous/principles/' + encodeURIComponent(id), { method: 'DELETE' });
         const j = await r.json();

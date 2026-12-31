@@ -9,6 +9,17 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-row-simple.js'), 'utf8');
+// Lift a single function out of a shipped source, as the single-note test
+// does: the Simple view's soak countdown must be the real page-side
+// derivation (tracker-words-stage.js), not a hand copy that can drift from
+// it (the ≥60 min "Xh Ym" branch already had).
+const fn = (file, name) => {
+  const text = fs.readFileSync(path.join(__dirname, 'static-src/js', file + '.js'), 'utf8');
+  const match = text.match(new RegExp('function ' + name + '\\([^\\n]*\\) \\{[^\\n]*\\}\\s*(?:\\n|$)'))
+    || text.match(new RegExp('function ' + name + '\\([^\\n]*\\) \\{[\\s\\S]*?\\n    \\}'));
+  assert.ok(match, name);
+  return match[0];
+};
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 const NOW = Date.parse('2026-12-23T12:00:00Z');
 
@@ -25,7 +36,6 @@ function load(overrides) {
     stageTrackerItemKey: it => it.repo + '/' + it.kind + '#' + it.number,
     stageTrackerRefOf: it => it.repo + '#' + it.number,
     stageTrackerShortAgo: ms => Math.floor(ms / 86400000) + 'd',
-    stageTrackerSoakLeft: it => (it.soak_remaining_seconds ? ' — ' + Math.ceil(it.soak_remaining_seconds / 60) + 'm left' : ''),
     stageTrackerOrdinal: n => ({ 1: '1st', 2: '2nd', 3: '3rd' }[n] || n + 'th'),
     stageTrackerIcon: key => '<svg data-icon="' + key + '"></svg>',
     stageTrackerIssueLeadIcon: () => '<svg></svg>',
@@ -46,6 +56,10 @@ function load(overrides) {
   }, overrides || {});
   ctx.renderStageTracker = () => { ctx.renders++; };
   vm.createContext(ctx);
+  // The real countdown the shipped page appends to a soaking row's words
+  // (hivecommons/hive#28840), lifted from its source so a change to the
+  // derivation fails here instead of living on as a divergent copy.
+  vm.runInContext(fn('tracker-words-stage', 'stageTrackerSoakLeft'), ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-work-mark.js'), 'utf8'), ctx);
   vm.runInContext(source, ctx);
   return ctx;
@@ -75,7 +89,7 @@ test('requested changes show on the row even when no decision is owed', () => {
 test('a row that needs nothing has no pill, no button and one lit chevron', () => {
   const app = load();
   for (const stage of ['Open', 'Actionable', 'Claimed', 'PR in progress', 'CI', 'Review', 'Merge queue']) {
-    const html = row(app, { stage, needs_decision: false }, { soak_remaining_seconds: 0 });
+    const html = row(app, { stage, needs_decision: false }, {});
     assert.deepEqual(pills(html), [], stage);
     assert.ok(!html.includes('ham-lead-act'), stage);
     assert.deepEqual(lit(html), [stage]);
@@ -202,13 +216,13 @@ test('the row reads differently after Let hive decide', () => {
 test('the merge queue may carry one fact: the soak left or the place in the train', () => {
   const app = load();
   const merge = { stage: 'Merge queue', needs_decision: false };
-  assert.deepEqual(lit(row(app, merge, { stage: 95, soak_remaining_seconds: 240 })), ['Soaking · 4m left']);
+  assert.deepEqual(lit(row(app, merge, { stage: 95, soak: { until: new Date(Date.now() + 240000).toISOString() } })), ['Soaking · 4m left']);
   assert.deepEqual(lit(row(app, merge, { stage: 80, merge_train: { id: 't', position: 2, size: 12, front: 6 } })), ['Merge queue · 2nd']);
   // A member whose CI runs again keeps its seat, so the header still counts
   // it; the chevron has one qualifier, so the seat is in the hover.
   const rerun = row(app, { stage: 'CI', fact: '85/86', needs_decision: false }, { stage: 80, merge_train: { id: 't', position: 2, size: 12, front: 6 } });
   assert.deepEqual(lit(rerun), ['CI · 85/86']);
-  assert.ok(rerun.includes('aria-current="step" title="CI · 85/86&#10;2nd in its merge train."'));
+  assert.ok(rerun.includes('aria-current="step" title="CI · 85/86&#10;2nd in the merge queue, behind #6."'));
 });
 
 test('a merge train is one header line over members with no pill', () => {
@@ -244,15 +258,15 @@ function refreshTrain(owner, waiting, stages, train, modes) {
 test('train places are 1..N over the members it has now, and the front is the 1st', () => {
   const t = n => ({ number: n }), gone = n => ({ number: n, state: 'inactive' });
   const before = refreshTrain(t(14), [t(13), t(99), t(23)]);
-  assert.deepEqual(before.head, ['Merge train · one at a time · 4 PRs · front #14']);
+  assert.deepEqual(before.head, ['Merge queue · one at a time · 4 PRs · front #14']);
   assert.deepEqual(before.rows, [[14, 'Merge queue · 1st'], [13, 'Merge queue · 2nd'], [99, 'Merge queue · 3rd'], [23, 'Merge queue · 4th']]);
   // The front merges, and tickets of merged pull requests are still in the
   // line: everyone moves up. This is the live report: "3 PRs · front #26214"
   // over rows marked CI, 3rd and 4th.
   const after = refreshTrain(gone(14), [gone(1), t(13), gone(2), t(99), t(23), gone(3)], { 13: { stage: 'CI', fact: '85/86' } });
-  assert.deepEqual(after.head, ['Merge train · one at a time · 3 PRs · front #13']);
+  assert.deepEqual(after.head, ['Merge queue · one at a time · 3 PRs · front #13']);
   assert.deepEqual(after.rows, [[13, 'CI · 85/86'], [99, 'Merge queue · 2nd'], [23, 'Merge queue · 3rd']]);
-  assert.equal(after.detailed, 'Merge train · one at a time · 3 PRs · front: #13');
+  assert.equal(after.detailed, 'Merge queue · one at a time · 3 PRs · front: #13');
   // A new member joins at the back; no recorded front at all reads the same.
   assert.deepEqual(refreshTrain(null, [t(99), t(23), t(40)]).rows.map(r => r[1]), ['Merge queue · 1st', 'Merge queue · 2nd', 'Merge queue · 3rd']);
   // One member left is no train: no header and, off the queue, no place.
@@ -272,9 +286,37 @@ test('a ticket still in CI is not drawn in the train, and the header counts the 
   assert.deepEqual(refreshTrain(t(27813), [t(27753), t(27792)], {}, [27753]).head, []);
 });
 
+// hivecommons/hive#28786: with trains on and a batch under test, the
+// combined change request is a row of its own under the header, linked and
+// naming the members it is testing, once per base — in the Simple view and
+// under the Detailed view's header alike. With trains off it is not drawn.
+test('a batch under test draws the combined change request as its own row', () => {
+  const app = load({ stageTrackerAdoptOrphanPRs: items => items, stageTrackerLinkedSorted: () => [], stageTrackerTrainAccentClass: () => '', stageTrackerPreparationAge: () => '4m' });
+  for (const f of ['tracker-preparation.js', 'tracker-health.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js', f), 'utf8'), app);
+  const item = n => Object.assign({}, noisy, { number: n, simple: { stage: 'Merge queue', needs_decision: false } });
+  const items = [item(14), item(13)];
+  const ticket = n => ({ number: n, state: 'current', head_sha: 'h' + n, refreshing: false });
+  const data = { items, base_preparation: [{ repo: 'acme/api', base_ref: 'v6', state: 'observed', owner: ticket(14), waiting: [ticket(13)] }],
+    merge_train_modes: [{ repo: 'acme/api', base_ref: 'v6', mode: 'batch', text: 'tested together on a temporary branch · batch of 2 · testing #7 + #8', train_pr: 90, members: [7, 8], url: 'https://github.com/acme/api/pull/90' }] };
+  const draw = () => {
+    const ordered = app.stageTrackerPreparationOrderRows(data, items, []);
+    app.stageTrackerPreparationVisualSync(data, ordered, ordered, [], NOW);
+    return app.stageTrackerSimpleRows(ordered, (it, i, rail) => ({ key: String(it.number), html: app.stageTrackerSimpleRowHtml(it, [], { nowMs: NOW, items, simpleTrain: rail }) }), []);
+  };
+  const rows = draw();
+  const combined = rows.filter(r => r.key.startsWith('simple-combined:'));
+  assert.equal(combined.length, 1, 'one combined row for the base');
+  assert.match(combined[0].html, /Combined change request #90 · testing #7 \+ #8/);
+  assert.match(combined[0].html, /href="https:\/\/github\.com\/acme\/api\/pull\/90"/);
+  assert.match(app.stageTrackerPreparationHeaderHtml(vm.runInContext('_stageTrackerPreparationInline', app)[0], 'x', false), /Combined change request #90/, 'the Detailed view header carries the row too');
+  // Trains off: the base merges one at a time and no combined row is drawn.
+  data.merge_train_modes = [];
+  assert.equal(draw().filter(r => r.key.startsWith('simple-combined:')).length, 0);
+});
+
 test('a front being re-checked is not called the front: the header says so and names the ready one after it', () => {
   const seen = refreshTrain({ number: 27852, refreshing: true }, [{ number: 27860 }], { 27852: { stage: 'CI', fact: '41/77' } }, [27852, 27860]);
-  assert.deepEqual(seen.head, ['Merge train · one at a time · 2 PRs · #27852 re-checked before it merges · next #27860']);
+  assert.deepEqual(seen.head, ['Merge queue · one at a time · 2 PRs · #27852 re-checked before it merges · next #27860']);
   assert.match(seen.detailed, /2 PRs · #27852 re-checked before it merges · next #27860$/);
 });
 
@@ -286,11 +328,11 @@ test('a queued row that carries the one rule\'s answer shows its place in the he
   const slot = { fact: 'waits for merge train slot', outcome };
   const stages = front => Object.assign(Object.fromEntries(nums.map(n => [n, slot])), front);
   const queued = refreshTrain(t(28098), nums.slice(1).map(t), stages(), nums);
-  assert.deepEqual(queued.head, ['Merge train · one at a time · 5 PRs · front #28098']);
+  assert.deepEqual(queued.head, ['Merge queue · one at a time · 5 PRs · front #28098']);
   assert.deepEqual(queued.rows, nums.map((n, i) => [n, 'Merge queue · ' + ['1st', '2nd', '3rd', '4th', '5th'][i]]));
   // The front is back in CI after its base refresh: the others keep their numbers.
   const again = refreshTrain({ number: 28098, refreshing: true }, nums.slice(1).map(t), stages({ 28098: { stage: 'CI', fact: '99/106', outcome } }), nums);
-  assert.deepEqual(again.head, ['Merge train · one at a time · 5 PRs · #28098 re-checked before it merges · next #28126']);
+  assert.deepEqual(again.head, ['Merge queue · one at a time · 5 PRs · #28098 re-checked before it merges · next #28126']);
   assert.deepEqual(again.rows, [[28098, 'CI · 99/106']].concat(queued.rows.slice(1)));
   // A pull request in no train keeps its words.
   assert.deepEqual(refreshTrain(t(28098), [], stages(), [28098]).rows, [[28098, 'Merge queue · waiting its turn']]);
@@ -301,7 +343,7 @@ test('a queued row that carries the one rule\'s answer says what stands before i
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-health.js'), 'utf8'), app);
   const outcome = { state: 'moving', line: 'In the merge queue: it is ready', step: 'merge' };
   const words = (fact, over) => lit(row(app, { stage: 'Merge queue', needs_decision: false, fact, outcome }, Object.assign({ stage: 80 }, over)))[0];
-  const train = { merge_train: { id: 't', position: 2, size: 5, front: 6 } }, soaking = { stage: 95, soak_remaining_seconds: 240 };
+  const train = { merge_train: { id: 't', position: 2, size: 5, front: 6 } }, soaking = { stage: 95, soak: { until: new Date(Date.now() + 240000).toISOString() } };
   const batch = 'testing in batch', slot = 'waits for merge train slot';
   // Each word alone.
   assert.equal(words(batch), 'Merge queue · testing in batch');
@@ -342,6 +384,17 @@ test('held CI reads "CI · held" and asks with its own button and the facts; wit
   assert.ok(html.includes('Why you: Allow CI to run on this pull request?') && html.includes('no workflow file changed'));
   const bare = app.stageTrackerSimpleRowHtml(Object.assign({}, noisy, { number: 602, simple: { stage: 'CI', fact: 'held', needs_decision: false, outcome } }), [], { nowMs: NOW, items: [] });
   assert.ok(!bare.includes('Why you:'), 'never a why line with nothing to press');
+});
+
+test('what the adjudicator recorded is one plain line beside the choice, and nothing when there is none', () => {
+  const app = load({ stageTrackerOrdinal: n => n + 'th' });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'static-src/js/tracker-health.js'), 'utf8'), app);
+  const ask = { stage: 'Review', needs_decision: true, approve: 'decide:approve', why: 'It is yours to merge.' };
+  const row = extra => app.stageTrackerSimpleRowHtml(Object.assign({}, noisy, { number: 602, simple: ask }, extra), [], { nowMs: NOW, items: [] });
+  const line = '<p class="ham-simple-why">The adjudicator has looked at this. &lt;b&gt; see #12</p>';
+  const said = row({ adjudicator_says: 'The adjudicator has looked at this. <b> see #12' });
+  assert.ok(said.includes(line), 'escaped text with no link or button in it');
+  assert.equal(said.replace(line, ''), row({}), 'the rest of the row, its buttons included, is the same');
 });
 
 test('a finished review reads "Review · passed", asked or not', () => {

@@ -332,8 +332,11 @@ func (c *Client) resolveOwnSupersededPR(ctx context.Context, prRepo, owner, repo
 		return event, "", nil
 	}
 	if level < acmmLevelAutonomous {
+		// level is the repo's level in force (opts.ACMMLevelForRepo), not
+		// the hive's raw level: an L6 hive can hold this one repo below L6
+		// (#28676), so the reason must not blame the hive.
 		return c.escalateSupersededPR(ctx, prRepo, owner, repo, pr, event, closer,
-			"this hive is below ACMM L6, so the sweep will not close or update PRs automatically. A human should decide whether to close this PR.")
+			"this repository's level in force is below ACMM L6, so the sweep will not close or update PRs automatically. A human should decide whether to close this PR.")
 	}
 	if subset {
 		event.Action = "closed"

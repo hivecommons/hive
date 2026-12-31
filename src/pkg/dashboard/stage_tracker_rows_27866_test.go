@@ -45,7 +45,7 @@ func TestAnAskNobodyCanAnswerYetIsNotAnAsk(t *testing.T) {
 	}{
 		"27786 while its checks run again": {rowPR(reviewStateHumanDecision, func(it *StageTrackerItem) {
 			it.Stage, it.SentinelAlert, it.CIActivity = 50, true, consistencyActivity("running")
-		}), "then the hive asks you"},
+		}), "CI is running"},
 		"27786 once it was answered": {rowPR(reviewStateHumanDecision, func(it *StageTrackerItem) {
 			security(it)
 			it.Decided = &StageTrackerDecided{Effect: decidedEffectPending}
@@ -66,20 +66,32 @@ func TestAnAskNobodyCanAnswerYetIsNotAnAsk(t *testing.T) {
 	})
 }
 
-// forager#765: a draft with a security flag asks for the sign-off in Review,
-// and never offers to merge a draft.
-func TestASecurityFlagAsksInReviewBeforeTheHeadIsReady(t *testing.T) {
-	for name, review := range map[string]string{"review passed": reviewStateApproved, "review not started": reviewStateNotStarted} {
-		it := rowPR(review, func(it *StageTrackerItem) {
-			it.Stage, it.hiveAuthored, it.SentinelAlert, it.Modifiers = 0, false, true, []string{modDraft}
-		})
+// A security flag asks once the review has passed on the head, and not before:
+// a draft and a head still in review wait for the hive or the author, not for a
+// person (hivecommons/hive#28794, which replaces the ask of
+// hivecommons/hive#27866 that came as soon as the flag stood).
+func TestASecurityFlagAsksOnceTheReviewHasPassed(t *testing.T) {
+	flagged := func(review string, mods ...string) StageTrackerItem {
+		return rowPR(review, func(it *StageTrackerItem) { it.SentinelAlert, it.Modifiers = true, mods })
+	}
+	for name, it := range map[string]StageTrackerItem{
+		"draft, review passed":  flagged(reviewStateApproved, modDraft),
+		"review not started":    flagged(reviewStateNotStarted),
+		"the review is running": flagged("reviewing"),
+	} {
 		eachRuleMode(t, name, it, func(s StageTrackerSimple) string {
-			if !s.NeedsDecision || s.NoDelegate || s.Stage != simpleStageReview || !s.Security || s.Approve != "" || (s.Fact == simpleFactPassed) != (name == "review passed") {
-				return "want Review with the security icon, Let hive decide, no merge, and passed only when it did"
+			if s.NeedsDecision || s.Approve != "" || s.Outcome.State != string(askpolicy.StateMoving) {
+				return "want no question before the review has passed"
 			}
 			return ""
 		})
 	}
+	eachRuleMode(t, "review passed", flagged(reviewStateApproved), func(s StageTrackerSimple) string {
+		if !s.NeedsDecision || s.NoDelegate || s.Stage != simpleStageReview || !s.Security || s.Fact != simpleFactPassed {
+			return "want Review · passed with the security icon and its question"
+		}
+		return ""
+	})
 }
 
 // 27784 and 27809: a draft reads "draft" whatever is known of its checks.
@@ -242,8 +254,8 @@ func TestAnInformationalSecurityNoticeAsksNobody(t *testing.T) {
 			it.SentinelReason = "changes 2 sensitive path(s)"
 			eachRuleMode(t, fmt.Sprintf("%s, notice %v", name, notice), it, func(s StageTrackerSimple) string {
 				asks := s.NeedsDecision && s.Security
-				if asks == notice {
-					return "want an ask only for the blocking flag"
+				if asks != (!notice && name == "approved") {
+					return "want an ask only for the blocking flag, once the review has passed"
 				}
 				if notice && (s.Outcome.Ask != "" || strings.Contains(s.wholeWhy(), "security")) {
 					return "an informational notice is worded as an ask"

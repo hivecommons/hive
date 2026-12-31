@@ -198,8 +198,11 @@ test('Simple: a row waiting for its merge train slot reads "Merge queue · 2nd" 
     const chevron = lit(views.Simple(at('Merge queue', 80, { fact: 'waits for merge train slot' })));
     assert.equal(textOf(chevron), 'Merge queue · 2nd');
     assert.match(chevron, /^<li class="ham-seg active ham-simple-go"/);
-    assert.deepEqual(hoverOf(chevron), ['Merge queue · 2nd', 'Waiting for a merge train slot.']);
+    // The hover says what the place waits behind — the front of its train —
+    // never the word "train" (hivecommons/hive#28786).
+    assert.deepEqual(hoverOf(chevron), ['Merge queue · 2nd', 'Waiting for a merge train slot.', '2nd, behind #5.']);
     assert.equal(textOf(lit(views.Simple(at('CI', 80, { fact: '13/30' })))), 'CI · 13/30', 'another stage keeps one qualifier: the seat is its hover');
+    assert.ok(lit(views.Simple(at('CI', 80, { fact: '13/30' }))).includes('2nd in the merge queue, behind #5.'), 'the seat names the front too');
   } finally { ctx.stageTrackerRowTrain = () => null; }
 });
 test('Simple: PR in progress has exactly three texts, whatever the fact', () => {
@@ -410,7 +413,7 @@ test('a chevron too narrow for its words has a short form that keeps the qualifi
   for (const [words, want] of Object.entries({
     'Open · blocked': 'Blocked', 'Open · hold': 'Hold', 'Actionable · hold': 'Hold', 'PR · hold': 'Hold', 'PR in progress': 'PR', 'PR waiting': 'Waiting', 'Review · 3/5': '3/5', 'Review · passed': 'Passed', 'Review · changes requested': 'Changes', 'CI · re-running a check': 'Re-running', 'Review · blocked': 'Blocked',
     'CI · 85/86': '85/86', 'Merge queue · 2nd': '2nd', 'Claimed · 12m': '12m',
-    'CI 12/66 · 54 running': '12/66', 'Soaking · 4m left': 'Soaking', 'Ready for human merge · workflow files': 'Ready for human merge', 'Hive deciding…': 'Deciding', Open: '', Actionable: '', Claimed: '', CI: '', Review: '', 'Merge queue': '',
+    'CI 12/66 · 54 running': '12/66', 'Soaking · 4m left': 'Soaking', 'Ready for human merge · fenced files': 'Ready for human merge', 'Hive deciding…': 'Deciding', Open: '', Actionable: '', Claimed: '', CI: '', Review: '', 'Merge queue': '',
   })) assert.equal(short(words), want, words);
   // The Detailed strip still draws longer words.
   for (const [words, want] of Object.entries({ 'PR in progress · fixing': 'Fixing', 'Review · waits for merge train slot': 'Waiting', 'CI · 85/86 · 1st': '85/86 · 1st', 'Actionable · claim released': 'Released' })) assert.equal(short(words), want, words);

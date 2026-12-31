@@ -65,13 +65,16 @@ name: v7 Sync
 # in one pass: it ports the v6 src/crux window to a hivecommons/crux branch
 # one commit at a time (a commit already recorded by a Hive-Commit trailer
 # on crux, or whose rewritten patch reverse-applies there, is skipped), opens
-# the port PR, bumps the v7 pin to that commit, and regenerates NOTICE, so
+# or reuses the one port PR (every port uses the same branch, so while the
+# open PR holds exactly the change this run would push, nothing is pushed),
+# bumps the v7 pin to that commit, and regenerates NOTICE, so
 # the sync PR proceeds without a hand-run port + pin + NOTICE cycle
 # (#24038, #27573). When the whole window is already on crux main (ported by
 # hand, which the subject-based pin-to-delta mapping cannot see, #25247) the
 # port is skipped and the pin is re-bumped to main's tip instead. When only
-# part of the window applies, the commits that did are still pushed as a
-# "(partial)" port PR that lists the ones needing a hand port, the pin is
+# part of the window applies, the commits that did still land on that one
+# port PR as a "(partial)" port (pushed, or the open PR reused when it
+# already carries them) that lists the ones needing a hand port, the pin is
 # NOT bumped, and the run stops (exit 4) naming those commits. If any step
 # fails the run still stops, names the failed step, and writes the recipe to
 # the job summary and the open sync PR body. Anything that is not the
@@ -511,8 +514,24 @@ jobs:
           # CRUX_SRC_DIR is read by v7's copy of the script, which is the one in
           # this merged tree; v6's copy has no external Crux and ignores it.
           crux_src="$(cd src && GOWORK=off go list -m -f '{{.Dir}}' github.com/hivecommons/crux)"
+          # First follow the cited v6 line into the pinned Crux: the fixer goes
+          # by symbol and cannot place a call that appears twice (#28980).
+          CRUX_SRC_DIR="${crux_src}" python3 .github/scripts/v7-sync-map-crux-lines.py origin/v6
           CRUX_SRC_DIR="${crux_src}" python3 src/scripts/check-docs-citations.py --fix src/docs \
             || echo "::warning::some src/docs citations still drift from the pinned Crux; the link check on the sync PR will name them."
+          # The resolver's import rewrite shortens the crux keys in Go map
+          # literals, which leaves the column alignment gofmt settles on
+          # stale, and the sync PR's own golangci-lint gofmt gate (#28544)
+          # fails on the pushed tree (#28430). v6 itself is gofmt-clean, so
+          # the drift is exactly the rewrite's; format it here rather than
+          # leave a red gate whose only branch-side fix is a commit on
+          # sync/v6-to-v7, which the #28498 carried-gate shape forbids.
+          gofmt_drift="$(cd src && gofmt -l .)"
+          if [ -n "${gofmt_drift}" ]; then
+            echo "gofmt: reformatting import-rewrite drift:"
+            echo "${gofmt_drift}"
+            (cd src && gofmt -w .)
+          fi
           # The pin bump above changed the module graph, so NOTICE no longer
           # matches it byte-for-byte. Without this regen the sync PR lands
           # with a permanently red "NOTICE matches the module graph" gate,

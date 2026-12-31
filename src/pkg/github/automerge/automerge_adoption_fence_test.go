@@ -126,6 +126,14 @@ func TestCarriedFenceStillApplies(t *testing.T) {
 		{name: "nested workflow edit", reason: contributorLaneReasonWorkflowPath, files: []intent.ChangedFile{file("sub/.github/workflows/ci.yml", "modified", 1, 1)}, want: true},
 		{name: "action edit", reason: contributorLaneReasonWorkflowPath, files: []intent.ChangedFile{file(".github/actions/x/action.yml", "added", 3, 0)}, want: true},
 		{name: "renamed out of workflows", reason: contributorLaneReasonWorkflowPath, files: []intent.ChangedFile{{Filename: "ci.yml", Status: "renamed", PreviousFilename: ".github/workflows/ci.yml"}}, want: true},
+		// #28724: a superseding head that edits only a boundary-guard rule
+		// file or a pinned golden file keeps the carried fence, like a
+		// workflow edit does.
+		{name: "boundary manifest edit", reason: contributorLaneReasonWorkflowPath, files: []intent.ChangedFile{file(".github/workflow-boundary.json", "modified", 1, 1)}, want: true},
+		{name: "boundary guard script edit", reason: contributorLaneReasonWorkflowPath, files: []intent.ChangedFile{file(".github/scripts/workflow-boundary.py", "modified", 1, 1)}, want: true},
+		{name: "boundary guard test edit", reason: contributorLaneReasonWorkflowPath, files: []intent.ChangedFile{file(".github/scripts/test-workflow-boundary-trusted-tree.py", "modified", 1, 1)}, want: true},
+		{name: "pinned conformance golden edit", reason: contributorLaneReasonWorkflowPath, files: []intent.ChangedFile{file("src/pkg/workflowmodel/conformance/testdata/hive-default@1.golden", "modified", 1, 1)}, want: true},
+		{name: "pinned hivedefault golden edit", reason: contributorLaneReasonWorkflowPath, files: []intent.ChangedFile{file("src/pkg/workflowmodel/hivedefault/testdata/hive-default.golden.json", "modified", 1, 1)}, want: true},
 		{name: "no workflow file", reason: contributorLaneReasonWorkflowPath, files: []intent.ChangedFile{file("src/main.go", "modified", 1, 1), file(".github/CODEOWNERS", "modified", 1, 0)}},
 		{name: "empty diff", reason: contributorLaneReasonWorkflowPath},
 		{name: "test file removed", reason: contributorLaneReasonTestsRemoved, files: []intent.ChangedFile{file("pkg/a_test.go", "removed", 0, 10)}, want: true},

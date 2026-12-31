@@ -27,6 +27,9 @@ func (s *Server) mergedLedger() *MergedLedger {
 			s.invalidateStageTrackerCache()
 			// A clanker PR's merge ends its MTTR clock (hivecommons/hive#20604).
 			s.noteClankerMerged(e)
+			// A person's merge is their decision on the item; the hive's own
+			// is not (hivecommons/hive#28820).
+			s.noteAdjudicatorForgeMerge(e)
 		}
 		s.merged = l
 		if s.audit != nil {

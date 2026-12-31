@@ -1719,6 +1719,15 @@ func (b *boot) bootGovernor() {
 	// one (#3498). Explicit thresholds are unaffected.
 	b.gov.SetRepoCount(b.cfg.Project.RepoCount())
 	b.sched = scheduler.New(b.cfg, b.logger)
+	// The adjudication lane asks the level in force per repository
+	// (hivecommons/hive#28677): a repository a repo policy holds below the
+	// hive's ACMM level keeps its needs-human queue for people, and one held
+	// below the close-authority level is adjudicated without close authority.
+	// The resolver reads b.cfg on every call, so a config reload takes effect
+	// without a restart.
+	scheduler.SetReviewerLaneRepoLevel(func(repo string) int {
+		return b.cfg.EffectiveACMMLevelForRepo(repo)
+	})
 	b.wireSchedulerTaskMCP()
 	// issues.write_for_floor_tier: the contributor model list the filing
 	// kicks ask agents to write for, from the resolver the issue relay uses.
@@ -2567,13 +2576,18 @@ func (b *boot) bootAgentsWith(deps bootAgentsDeps) {
 	// manage is public speech into someone else's project, so it remains
 	// human-reviewed at L6 too; outreach PRs into the agent's own repos are
 	// ordinary hive PRs. This is decided server-side from the authenticated
-	// agent identity, the PR's target repo and the authoritative hive level
-	// (GetACMMLevel), NOT from a client flag — the gh-wrapper.sh tail that used
+	// agent identity, the PR's target repo and the repository's level in force
+	// (GetACMMLevel, which the repo's acmm_level policy can only lower, #28676), NOT from a client flag — the gh-wrapper.sh tail that used
 	// to add the label was dead code after `exec hive-open-pr`. L1/L2 open no
 	// agent PRs (manual); non-outreach L6 PRs retain their existing automerge
 	// behavior. The red-team lane is held at every level (see shouldHoldAgentPR).
+	// The level is the one in force in the PR's repository
+	// (hivecommons/hive#28677): a repository held below the hive's level is
+	// written at its own level, and its agent PRs are held as they would be if
+	// the whole hive ran at it. The live agent manager's level is the ceiling
+	// the repository's policy lowers.
 	holdLabel := func(agentName, repo string) bool {
-		return shouldHoldAgentPR(agentName, repo, b.agentMgr.GetACMMLevel(), b.cfg.AgentOwnsRepo, b.cfg.IsRedTeamAgent)
+		return shouldHoldAgentPR(agentName, repo, b.cfg.EffectiveACMMLevelForRepoAtLevel(repo, b.agentMgr.GetACMMLevel()), b.cfg.AgentOwnsRepo, b.cfg.IsRedTeamAgent)
 	}
 	selfAuthorizationHoldEnabled := b.selfAuthorizationHoldEnabled
 

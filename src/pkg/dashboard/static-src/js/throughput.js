@@ -314,7 +314,7 @@
     const FLOW_PANEL_STYLE = '/flow-panel.css';
     // The card's height from the first paint, so nothing below it moves when it
     // fills.
-    const FLOW_PANEL_HEIGHT = '11rem';
+    const FLOW_PANEL_HEIGHT = '20rem', FLOW_PANEL_PHONE_HEIGHT = '27rem';
     let _flowPanelLast = null, _flowPanelAsked = false;
     function flowPanelCard() {
       const card = document.getElementById('flow-panel');
@@ -323,7 +323,7 @@
       const made = document.createElement('div');
       made.id = 'flow-panel';
       made.className = 'prt-card advisory-subsection-card flow-panel';
-      made.style.minHeight = FLOW_PANEL_HEIGHT;
+      made.style.minHeight = document.documentElement.getAttribute('data-ff') === 'phone' ? FLOW_PANEL_PHONE_HEIGHT : FLOW_PANEL_HEIGHT;
       made.textContent = 'Reading what the hive produces, works on and merges…';
       counts.parentNode.insertBefore(made, counts.parentNode.firstChild);
       return made;

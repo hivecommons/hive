@@ -283,45 +283,77 @@
        that key, and it is NOT in the file, so the owner must have it escrowed
        to restore. With no key configured the server refuses (412) rather than
        producing an unencrypted archive. */
-    /* Übersicht widget export (RFC #22969 S-51). The avatar menu's ⬇ macOS widgets
-       row fetches a ready widget file with this hive's origin, a freshly
-       minted read-only widget token and the skin choice baked in, and shows
-       it in the in-app export viewer (copy-based, like every other export —
-       the dashboard does not synthesize browser file downloads). Minting
-       rotates the hive's single widget token, so a previously exported
-       widget stops updating until it is re-exported; the toast says so.
+    /* Übersicht widget export (RFC #22969 S-51). The avatar menu's ⬇ macOS
+       widgets row opens the export dialog at once (#28844): minting a widget
+       token rotates the hive's single token, so a previously exported widget
+       stops updating until it is re-exported — the dialog says so up front,
+       before anything is minted, and the token is created only when the
+       person presses Export widget. The request is a POST (it is a write),
+       shows its progress in the dialog's status line, and the resulting file
+       lands in the in-app export viewer (copy-based, like every other
+       export — the dashboard does not synthesize browser file downloads).
        Per-panel and pinned-skin variants come from the same endpoint:
        ?per_panel=1 and ?skin=<ref>. */
     async function openWidgetExport() {
       hiveCloseGHUserMenu();
       const skin = (typeof window.hiveSkinCurrent === 'function' && window.hiveSkinCurrent()) || '';
-      let resp;
-      try {
-        resp = await fetch('/api/widget/export' + (skin ? ('?skin=' + encodeURIComponent(skin)) : ''), { credentials: 'same-origin', cache: 'no-store' });
-      } catch (e) {
-        showToast('Widget export failed: network error', 'error');
-        return;
-      }
-      if (!resp.ok) {
-        let msg = 'Widget export failed (' + resp.status + ')';
-        try { const d = await resp.json(); if (d && d.error) msg = d.error; } catch (e) { /* non-JSON body */ }
-        showToast(msg, 'error');
-        return;
-      }
-      const data = await resp.json();
-      if (!data || !Array.isArray(data.files) || !data.files.length) {
-        showToast('Widget export returned no files', 'error');
-        return;
-      }
-      if (data.rotated && typeof showToast === 'function') {
-        showToast('A new widget token was minted — previously exported widgets need a re-export to keep updating.', 'info');
-      }
-      const file = data.files[0];
-      hiveExportViewer({
-        title: 'Übersicht widget',
-        filename: file.name,
-        text: file.contents,
-        note: 'Copy this once into ~/Library/Application Support/Übersicht/widgets/' + String(file.name || '').split('/')[0] + '/. After that it updates itself in place (at most once a day) from GET /api/widget/source/<name>, keeping your configuration; set AUTOUPDATE = false inside it to opt out. One widget per panel or a pinned skin: GET /api/widget/export?per_panel=1 (and &skin=<id>).',
+      const overlay = document.createElement('div');
+      overlay.className = 'hive-dialog-overlay';
+      hiveRememberModalOpen(overlay);
+      overlay.innerHTML = `<div class="hive-dialog hive-export-dialog" role="dialog" aria-modal="true" aria-labelledby="hive-widget-export-title">
+        <div id="hive-widget-export-title" class="hive-dialog-title">macOS widgets</div>
+        <div class="hive-dialog-body long">
+          <p class="hive-export-note">Exports a ready Übersicht widget for this hive: its URL, a read-only widget token${skin ? ' and the pinned skin' : ' and the current look'} baked in.</p>
+          <p class="hive-export-note"><strong>Exporting creates a new widget token.</strong> A widget you exported earlier stops updating until you export it again.</p>
+        </div>
+        <p class="hive-export-status muted-xs" role="status" aria-live="polite"></p>
+        <div class="hive-dialog-buttons">
+          <button type="button" class="hv-btn btn-secondary hive-dialog-btn hive-widget-export-cancel">Cancel</button>
+          <button type="button" class="hv-btn btn-primary hive-dialog-btn hive-widget-export-go" data-initial-focus>Export widget</button>
+        </div></div>`;
+      document.body.appendChild(overlay);
+      const status = overlay.querySelector('.hive-export-status');
+      const go = overlay.querySelector('.hive-widget-export-go');
+      hiveWireDialog(overlay, function () {}, undefined, '.hive-widget-export-go', '.hive-widget-export-cancel', async function (close) {
+        if (go.dataset.busy === '1') return;
+        go.dataset.busy = '1';
+        go.style.opacity = '0.6';
+        status.textContent = 'Creating a widget token and rendering the widget…';
+        const reset = function () {
+          go.dataset.busy = '';
+          go.style.opacity = '';
+          status.textContent = '';
+        };
+        let resp;
+        try {
+          resp = await fetch('/api/widget/export' + (skin ? ('?skin=' + encodeURIComponent(skin)) : ''), { method: 'POST', credentials: 'same-origin', cache: 'no-store' });
+        } catch (e) {
+          reset();
+          showToast('Widget export failed: network error', 'error');
+          return;
+        }
+        if (!resp.ok) {
+          let msg = 'Widget export failed (' + resp.status + ')';
+          try { const d = await resp.json(); if (d && d.error) msg = d.error; } catch (e) { /* non-JSON body */ }
+          reset();
+          showToast(msg, 'error');
+          return;
+        }
+        const data = await resp.json();
+        if (!data || !Array.isArray(data.files) || !data.files.length) {
+          reset();
+          showToast('Widget export returned no files', 'error');
+          return;
+        }
+        if (!overlay.isConnected) return; /* cancelled while the export was in flight */
+        const file = data.files[0];
+        close();
+        hiveExportViewer({
+          title: 'Übersicht widget',
+          filename: file.name,
+          text: file.contents,
+          note: 'Copy this once into ~/Library/Application Support/Übersicht/widgets/' + String(file.name || '').split('/')[0] + '/. After that it updates itself in place (at most once a day) from GET /api/widget/source/<name>, keeping your configuration; set AUTOUPDATE = false inside it to opt out. One widget per panel or a pinned skin: POST /api/widget/export?per_panel=1 (and &skin=<id>).',
+        });
       });
     }
     window.openWidgetExport = openWidgetExport;
@@ -615,16 +647,15 @@
       overlay.id = 'copilot-auth-overlay';
       overlay.className = 'gh-auth-overlay cred-dialog-overlay';
       overlay.innerHTML = '<div class="gh-auth-modal" style="max-width:480px;text-align:center">' +
-        '<h3 class="text-success">Login GitHub Copilot</h3>' +
+        '<h3 class="hive-dialog-title">Login GitHub Copilot</h3>' +
         '<p style="color:var(--muted);font-size:0.85rem;margin:var(--sp-5) var(--sp-0)">Enter this one-time code at github.com/login/device:</p>' +
         '<div id="copilot-user-code" style="font-size:var(--fs-3xl);font-weight:700;letter-spacing:4px;color:var(--green);' +
           'background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:14px;margin:var(--sp-5) var(--sp-0);cursor:pointer" ' +
           'title="Click to copy" data-action="copyCopilotCode">' + userCode + '</div>' +
         '<div id="copilot-auth-status" style="color:var(--muted);font-size:0.8rem;min-height:20px;margin:var(--sp-4) var(--sp-0)">Waiting for authorization…</div>' +
-        '<div style="display:flex;gap:var(--sp-4);justify-content:center;margin-top:var(--sp-4)">' +
-          '<button data-action="ghOpenUrl" data-arg0="' + esc(verificationUri) + '" ' +
-            'style="background:var(--green);color:var(--bg);border:none;padding:var(--sp-3) var(--sp-6);border-radius:var(--r);font-weight:600;cursor:pointer">Open GitHub</button>' +
-          '<button data-action="cancelCopilotLogin" class="hv-btn btn-secondary gh-cancel btn-primary">Cancel</button>' +
+        '<div class="hive-dialog-buttons">' +
+          '<button data-action="cancelCopilotLogin" class="hv-btn btn-secondary">Cancel</button>' +
+          '<button data-action="ghOpenUrl" data-arg0="' + esc(verificationUri) + '" class="hv-btn btn-primary">Open GitHub</button>' +
         '</div>' +
       '</div>';
       document.body.appendChild(overlay);
@@ -787,7 +818,7 @@
       overlay.id = 'bob-key-overlay';
       overlay.className = 'gh-auth-overlay cred-dialog-overlay';
       overlay.innerHTML = '<div class="gh-auth-modal" style="max-width:520px;text-align:left">' +
-        '<h3 style="color:#4589ff;text-align:center">bob API key</h3>' +
+        '<h3 class="hive-dialog-title">bob API key</h3>' +
         '<p style="color:var(--muted);font-size:0.85rem;margin:var(--sp-5) var(--sp-0)">' +
           'bob cannot sign in with a browser inside this hive, so it authenticates with an API key. ' +
           'The key applies to every agent using the bob backend. It is stored in a private file ' +
@@ -805,16 +836,16 @@
           '<div style="color:var(--text);font-weight:600;margin-bottom:var(--sp-3)">How to get a key</div>' +
           '<ol style="margin:var(--sp-0);padding-left:18px;line-height:1.6">' +
             '<li>Sign in at <a href="' + BOB_PORTAL_URL + '" target="_blank" rel="noopener noreferrer" ' +
-              'style="color:#4589ff">bob.ibm.com</a> and open your subscription instance.</li>' +
+              'style="color:var(--accent)">bob.ibm.com</a> and open your subscription instance.</li>' +
             '<li>Go to <a href="' + BOB_API_KEY_MANAGE_URL + '" target="_blank" rel="noopener noreferrer" ' +
-              'style="color:#4589ff">API key management</a> and create a key with <strong>Scope: Inference</strong>.</li>' +
+              'style="color:var(--accent)">API key management</a> and create a key with <strong>Scope: Inference</strong>.</li>' +
             '<li>Copy it immediately — IBM shows the value only once.</li>' +
           '</ol>' +
           '<div class="mt-4">' +
             '<a href="' + BOB_API_KEY_DOCS_URL + '" target="_blank" rel="noopener noreferrer" ' +
-              'style="color:#4589ff">API key docs</a> · ' +
+              'style="color:var(--accent)">API key docs</a> · ' +
             '<a href="' + BOB_SHELL_SETUP_DOCS_URL + '" target="_blank" rel="noopener noreferrer" ' +
-              'style="color:#4589ff">bob Shell setup</a>' +
+              'style="color:var(--accent)">bob Shell setup</a>' +
           '</div>' +
         '</div>' +
         /* Optional label. Not a secret — it records WHICH key this is
@@ -832,13 +863,11 @@
           'style="width:100%;box-sizing:border-box;padding:var(--sp-4);border-radius:var(--r);border:1px solid var(--border);' +
           'background:var(--panel);color:var(--fg);font-family:monospace;margin:var(--sp-4) var(--sp-0)">' +
         '<div id="bob-key-status" style="color:var(--muted);font-size:0.8rem;min-height:20px;margin:var(--sp-2) var(--sp-0)"></div>' +
-        '<div style="display:flex;gap:var(--sp-4);justify-content:flex-end;margin-top:var(--sp-4)">' +
-          '<button id="bob-key-cancel" class="hv-btn btn-secondary gh-cancel btn-primary">Cancel</button>' +
-          '<button id="bob-key-test" style="background:var(--bg);color:var(--fg);border:1px solid var(--border);' +
-            'padding:var(--sp-3) var(--sp-6);border-radius:var(--r);font-weight:600;cursor:pointer" ' +
+        '<div class="hive-dialog-buttons">' +
+          '<button id="bob-key-cancel" class="hv-btn btn-secondary">Cancel</button>' +
+          '<button id="bob-key-test" class="hv-btn btn-secondary" ' +
             'title="Validate against the bob backend without saving: tests the pasted key if the field is non-empty, else the saved key">Test key</button>' +
-          '<button id="bob-key-save" style="background:#0f62fe;color:#fff;border:none;padding:var(--sp-3) var(--sp-6);' +
-            'border-radius:var(--r);font-weight:600;cursor:pointer">Save key</button>' +
+          '<button id="bob-key-save" class="hv-btn btn-primary">Save key</button>' +
         '</div>' +
       '</div>';
       document.body.appendChild(overlay);
@@ -985,7 +1014,7 @@
       overlay.className = 'gh-auth-overlay cred-dialog-overlay';
       var countdownSec = CLAUDE_AUTH_TAB_DELAY_MS / 1000;
       overlay.innerHTML = '<div class="gh-auth-modal" style="max-width:560px;text-align:left">' +
-        '<h3 style="color:#d97706;text-align:center">Sign in Claude for all agents</h3>' +
+        '<h3 class="hive-dialog-title">Sign in Claude for all agents</h3>' +
         '<p style="color:var(--muted);font-size:0.85rem;text-align:center;margin:var(--sp-2) var(--sp-0)">This is the fleet-wide sign-in: it replaces the one shared Claude login every claude agent uses, then resumes the agents the login detector paused.</p>' +
         '<div id="claude-countdown" style="text-align:center;color:#d97706;font-weight:600;font-size:0.9rem;margin:var(--sp-4) var(--sp-0)">' +
           'Opening Claude login in ' + countdownSec + 's…</div>' +
@@ -997,9 +1026,9 @@
         '<input id="claude-callback-input" type="text" placeholder="Paste the authorization code here" ' +
           'style="width:100%;padding:10px;border:1px solid #d1d5db;border-radius:var(--r);font-size:0.9rem;margin:var(--sp-5) var(--sp-0);box-sizing:border-box">' +
         '<div id="claude-exchange-status" style="color:var(--muted);font-size:0.8rem;min-height:20px;margin-bottom:var(--sp-4)"></div>' +
-        '<div style="display:flex;gap:var(--sp-4);justify-content:center">' +
+        '<div class="hive-dialog-buttons">' +
+          '<button data-action="cancelClaudeLogin" class="hv-btn btn-secondary">Cancel</button>' +
           '<button class="hv-btn btn-primary" data-action="submitClaudeCode">Submit</button>' +
-          '<button data-action="cancelClaudeLogin" class="hv-btn btn-secondary gh-cancel btn-primary">Cancel</button>' +
         '</div>' +
       '</div>';
       document.body.appendChild(overlay);
