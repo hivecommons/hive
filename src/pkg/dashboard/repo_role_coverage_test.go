@@ -99,7 +99,6 @@ func TestRepoRoleCoverageDefaultsToEveryRunningRole(t *testing.T) {
 // renders no pill at all — the failure shape #28769 opened on.
 func TestRepoRoleCoveragePayloadKeys(t *testing.T) {
 	cfg := repoCoverageTestConfig()
-	off := false
 	level := 6
 	cfg.ACMMLevel = &level
 	cfg.Project.RepoPolicies = []config.RepoPolicy{{Repo: "repo3", OpenPRs: "off"}}
