@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -137,6 +139,81 @@ func TestStoreLoadsOlderSchemaEntries(t *testing.T) {
 	}
 	if len(e.Sources) != 0 || e.Stories[0].WhyItMatters != "" {
 		t.Fatalf("older entry did not load at zero values: %+v", e)
+	}
+}
+
+func TestStoreDir(t *testing.T) {
+	dir := t.TempDir()
+	if got := NewStore(dir).Dir(); got != dir {
+		t.Fatalf("Dir() = %q, want %q", got, dir)
+	}
+	if got := NewStore("").Dir(); got != "" {
+		t.Fatalf("memory-only Dir() = %q, want empty", got)
+	}
+}
+
+func TestStoreMemoryOnlyListAndLatest(t *testing.T) {
+	s := NewStore("")
+	for _, date := range []string{"2026-12-28", "2026-12-30", "2026-12-29"} {
+		if err := s.Publish(testEdition(date, "✨ Story")); err != nil {
+			t.Fatalf("Publish %s: %v", date, err)
+		}
+	}
+	got := s.List()
+	want := []string{"2026-12-30", "2026-12-29", "2026-12-28"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("memory-only List = %v, want %v", got, want)
+	}
+	e, err := s.Latest()
+	if err != nil || e.Date != "2026-12-30" {
+		t.Fatalf("memory-only Latest = %v, %v; want 2026-12-30", e, err)
+	}
+	if _, err := NewStore("").Latest(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("empty memory-only Latest err = %v, want ErrNotExist", err)
+	}
+}
+
+func TestStoreLoadRejectsBadDate(t *testing.T) {
+	s := NewStore(t.TempDir())
+	if _, err := s.Load("30-12-2026"); err == nil {
+		t.Fatal("Load with a non-YYYY-MM-DD date should fail")
+	}
+}
+
+func TestStorePublishNilEdition(t *testing.T) {
+	if err := NewStore(t.TempDir()).Publish(nil); err == nil {
+		t.Fatal("Publish(nil) should fail")
+	}
+}
+
+func TestStorePublishBlockedYearPath(t *testing.T) {
+	dir := t.TempDir()
+	// A file where the year directory belongs: even stating the edition
+	// path fails, so Publish refuses rather than writing the archive.
+	if err := os.WriteFile(filepath.Join(dir, "2026"), []byte("not a directory"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := NewStore(dir).Publish(testEdition("2026-12-30", "✨ Story"))
+	if err == nil {
+		t.Fatal("Publish under a blocked year path should fail")
+	}
+}
+
+func TestStorePublishMkdirFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("read-only dir is not read-only for root")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o770) })
+	err := NewStore(dir).Publish(testEdition("2026-12-30", "✨ Story"))
+	if err == nil {
+		t.Fatal("Publish into a read-only archive root should fail")
+	}
+	if !strings.Contains(err.Error(), "creating") {
+		t.Fatalf("Publish error = %q, want it to mention creating the archive directory", err)
 	}
 }
 

@@ -1,8 +1,13 @@
 package hivenews
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -136,5 +141,63 @@ func TestCatchUpCarriesReposAndPrivacy(t *testing.T) {
 	}
 	if len(repoSections) != 2 || repoSections[1] != "org/quiet" {
 		t.Fatalf("repo sections = %v", repoSections)
+	}
+}
+
+func TestCatchUpRejectsNilStoreAndSource(t *testing.T) {
+	source := func(day time.Time) []Item { return nil }
+	if _, err := CatchUp(context.Background(), nil, source, fixedNow(), CatchUpOptions{}); err == nil {
+		t.Fatal("nil store should fail catch-up")
+	}
+	if _, err := CatchUp(context.Background(), NewStore(t.TempDir()), nil, fixedNow(), CatchUpOptions{}); err == nil {
+		t.Fatal("nil day source should fail catch-up")
+	}
+}
+
+func TestCatchUpPublishFailureStops(t *testing.T) {
+	dir := t.TempDir()
+	// A file where the year directory belongs: the first due day's edition
+	// cannot be written, so catch-up stops with the publishing error.
+	if err := os.WriteFile(filepath.Join(dir, "2027"), []byte("not a directory"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	source := func(day time.Time) []Item {
+		return []Item{{Repo: "org/hive", Number: 1, Kind: KindMerged, Title: "✨ Change", At: day}}
+	}
+	published, err := CatchUp(context.Background(), NewStore(dir), source, fixedNow(), CatchUpOptions{LookbackDays: 2})
+	if err == nil {
+		t.Fatal("blocked archive should fail catch-up")
+	}
+	if !strings.Contains(err.Error(), "publishing") {
+		t.Fatalf("error = %v, want a publishing error", err)
+	}
+	if len(published) != 0 {
+		t.Fatalf("published = %v, want nothing", published)
+	}
+}
+
+func TestCatchUpWithLogging(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	s := NewStore(t.TempDir())
+	source := func(day time.Time) []Item {
+		return []Item{{Repo: "org/hive", Number: 1, Kind: KindMerged, Title: "✨ Change", At: day}}
+	}
+	CatchUpWithLogging(context.Background(), logger, s, source, fixedNow(), CatchUpOptions{LookbackDays: 2})
+	if !strings.Contains(logs.String(), "hive news catch-up published editions") {
+		t.Fatalf("logs = %q, want the published-editions line", logs.String())
+	}
+	// A quiet pass (nothing left to publish) logs nothing.
+	logs.Reset()
+	CatchUpWithLogging(context.Background(), logger, s, source, fixedNow(), CatchUpOptions{LookbackDays: 2})
+	if strings.Contains(logs.String(), "hive news catch-up") {
+		t.Fatalf("quiet pass logged %q, want nothing", logs.String())
+	}
+	// A nil logger must not panic, and errors are logged, not returned.
+	CatchUpWithLogging(context.Background(), nil, s, source, fixedNow(), CatchUpOptions{LookbackDays: 2})
+	logs.Reset()
+	CatchUpWithLogging(context.Background(), logger, nil, source, fixedNow(), CatchUpOptions{LookbackDays: 2})
+	if !strings.Contains(logs.String(), "hive news catch-up stopped") {
+		t.Fatalf("logs = %q, want the stopped line", logs.String())
 	}
 }

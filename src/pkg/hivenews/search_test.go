@@ -142,6 +142,30 @@ func TestSearchStoreScansArchiveAndSkipsCorrupt(t *testing.T) {
 	}
 }
 
+func TestSortEditionsNewest(t *testing.T) {
+	editions := []*Edition{
+		{Date: "2026-12-28"},
+		{Date: "2026-12-30"},
+		{Date: "2026-12-29"},
+	}
+	SortEditionsNewest(editions)
+	var got []string
+	for _, e := range editions {
+		got = append(got, e.Date)
+	}
+	if !reflect.DeepEqual(got, []string{"2026-12-30", "2026-12-29", "2026-12-28"}) {
+		t.Fatalf("dates after sort = %v, want newest first", got)
+	}
+}
+
+func TestSearchSkipsNilEditions(t *testing.T) {
+	editions := []*Edition{nil, searchEditions()[0]}
+	got := Search(editions, "docker")
+	if len(got) != 1 || got[0].StoryID != "story-2" {
+		t.Fatalf("Search with a nil edition = %+v, want 2026-12-30/story-2 only", got)
+	}
+}
+
 func TestSearchTerms(t *testing.T) {
 	cases := []struct {
 		query string
