@@ -259,6 +259,19 @@ func (h *flowHistory) OpenedBy(since, now time.Time) (producers, people, unknown
 	return producers, people, unknown
 }
 
+// OpenedByRepo counts the issues opened since, per repository in lower case.
+func (h *flowHistory) OpenedByRepo(since, now time.Time) map[string]int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out, latest := map[string]int{}, now.Add(eventClockSkew)
+	for _, e := range h.issues {
+		if !e.OpenedAt.Before(since) && !e.OpenedAt.After(latest) {
+			out[strings.ToLower(e.Repo)]++
+		}
+	}
+	return out
+}
+
 // Sample keeps one reading of the board per flowMovingSampleInterval.
 func (h *flowHistory) Sample(sample flowMovingSample, now time.Time) bool {
 	h.mu.Lock()
@@ -426,9 +439,9 @@ func (s *Server) stageTrackerFlow(resp *StageTrackerResponse, status *StatusPayl
 	s.recordOpenedStatus(status, now)
 	h.NoteProducerTurns(s.roleTurns().list(), now)
 	if resp.Health != nil && resp.freshness.restoredAt.IsZero() {
-		open, person := resp.OpenIssues+resp.OpenPRs, stageTrackerYourTurnCount(resp)
-		sample := flowMovingSample{Moving: resp.Health.Moving, Open: &open, Person: &person}
-		if resp.OpenCountsStaleReason == "" {
+		person := stageTrackerYourTurnCount(resp)
+		sample := flowMovingSample{Moving: resp.Health.Moving, Open: flowBoardOpen(resp), Person: &person}
+		if sample.Open != nil {
 			h.NoteOpen(flowOpenKeys(resp.Items), now)
 			sample.Stages = flowStageCounts(resp.Items)
 		}
