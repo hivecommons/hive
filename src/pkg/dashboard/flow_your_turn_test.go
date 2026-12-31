@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/adjudication"
 	"github.com/hivecommons/hive/pkg/askpolicy"
 	"github.com/hivecommons/hive/pkg/autobalance"
 	"github.com/hivecommons/hive/pkg/config"
@@ -16,7 +17,9 @@ import (
 )
 
 // The Flow panel's Your turn list (hivecommons/hive#28692, step 4). When a
-// recommendation stands is tested in pkg/autobalance.
+// recommendation stands is pkg/adjudication's rule, tested there and in
+// clanker_adjudication_recommendation_test.go; these tests cover what the
+// row does with the settled record.
 
 const turnHead = "feedfacefeedfacefeedfacefeedfacefeedface"
 
@@ -58,7 +61,7 @@ func TestFlowYourTurnIsTheOneList(t *testing.T) {
 		}
 	}
 	at := slices.Index(keys, "acme/console/pr#20")
-	if at < 0 || rows[at].Under != "acme/console/issue#5" || rows[at].Type != autobalance.TurnChange || rows[at].Revision != turnHead {
+	if at < 0 || rows[at].Under != "acme/console/issue#5" || rows[at].Type != adjudication.TypeChange || rows[at].Revision != turnHead {
 		t.Errorf("rows %v, want the pull request drawn under issue 5", keys)
 	}
 
@@ -103,8 +106,8 @@ func TestFlowYourTurnFlags(t *testing.T) {
 // What the adjudicator records today never recommends an approval, and a new
 // head voids it.
 func TestFlowRecommendationFromTodaysVerdicts(t *testing.T) {
-	for outcome, want := range map[string]string{
-		adjudicationOutcomeRecommendClose: autobalance.RecommendOwner, adjudicationOutcomeHandOff: autobalance.RecommendOwner,
+	for outcome, want := range map[string]adjudication.Recommendation{
+		adjudicationOutcomeRecommendClose: adjudication.NeedsOwner, adjudicationOutcomeHandOff: adjudication.NeedsOwner,
 		adjudicationOutcomeRepair: "", adjudicationOutcomeDeEscalate: "",
 	} {
 		claims := turnClaims(t)
@@ -112,19 +115,54 @@ func TestFlowRecommendationFromTodaysVerdicts(t *testing.T) {
 			t.Fatal("not recorded")
 		}
 		it := turnItem(8, true)
-		got := flowRecommendation(claims, it, stageTrackerAskFacts(it))
+		got := flowRecommendation(claims, it)
 		if (got == nil) != (want == "") || got != nil && (got.Recommendation != want || got.Reason == "") {
 			t.Errorf("%s: %+v, want %q", outcome, got, want)
 		}
 		it.Head = "0123456789012345678901234567890123456789"
-		if got := flowRecommendation(claims, it, stageTrackerAskFacts(it)); got != nil {
+		if got := flowRecommendation(claims, it); got != nil {
 			t.Errorf("%s: still there after a push: %+v", outcome, got)
 		}
 	}
 	it := turnItem(8, true)
 	it.Labels = []string{scheduler.ReviewerHandoffLabel}
-	if got := flowRecommendation(turnClaims(t), it, stageTrackerAskFacts(it)); got == nil || got.Recommendation != autobalance.RecommendOwner {
+	if got := flowRecommendation(turnClaims(t), it); got == nil || got.Recommendation != adjudication.NeedsOwner {
 		t.Errorf("the hive's own adjudicator's label: %+v", got)
+	}
+}
+
+// The row carries the board's settled record (hivecommons/hive#28737): an
+// approval that stands selects the row, one the hive's own facts refused says
+// why it needs the owner, and an issue's record is shown too.
+func TestFlowRecommendationFromTheRecord(t *testing.T) {
+	it := turnItem(8, true)
+	it.WaitingOnYou = true
+	it.Recommendation = &adjudication.Record{Recommendation: adjudication.Approve, Reason: "It is fine.", Revision: turnHead, By: "adjudicator"}
+	row := flowYourTurnRow(&config.Config{}, turnClaims(t), it)
+	if row.Recommendation == nil || row.Recommendation.Recommendation != adjudication.Approve || row.Recommendation.By != "adjudicator" || !row.Selectable {
+		t.Errorf("a standing approval: %+v", row)
+	}
+
+	refused := *it.Recommendation
+	refused.Recommendation, refused.Requested = adjudication.NeedsOwner, adjudication.Approve
+	refused.Refusals = []adjudication.Refusal{{Fact: adjudication.FactReviewUnfinished, Detail: "The review of this commit has not finished."}}
+	it.Recommendation = &refused
+	got := flowRecommendation(turnClaims(t), it)
+	if got == nil || got.Recommendation != adjudication.NeedsOwner || got.Reason != "The review of this commit has not finished." {
+		t.Errorf("a refused approval: %+v", got)
+	}
+	if row := flowYourTurnRow(&config.Config{}, turnClaims(t), it); row.Selectable {
+		t.Error("a refused approval selects the row")
+	}
+
+	issue := turnItem(8, true)
+	issue.Kind, issue.Head = "issue", ""
+	issue.Recommendation = &adjudication.Record{Recommendation: adjudication.Hold, Reason: "Wait for the audit.", Revision: "d1"}
+	if got := flowRecommendation(turnClaims(t), issue); got == nil || got.Recommendation != adjudication.Hold {
+		t.Errorf("an issue's record: %+v", got)
+	}
+	if row := flowYourTurnRow(&config.Config{}, turnClaims(t), issue); row.Selectable {
+		t.Error("an issue is decided on its own")
 	}
 }
 

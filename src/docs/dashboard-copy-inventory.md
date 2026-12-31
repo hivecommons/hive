@@ -331,7 +331,7 @@ More of the Flow card (`static/flow-panel.js`, the row above), here because it d
 
 - The sentence's hover and the first line of *Details* say *How we know: 138 rows the hive can move now, from the activity monitor. The limit is 90. An hour ago it was 120. … Read Dec 30, 21:05.*
 - A row says *Adjudicator: needs the owner. It recommends closing this. Its comment says why.* or *Adjudicator: needs the owner. Only a person can do the next step. Its comment names it.* or *Waiting for the adjudicator.*, with *Select all recommended* (hover *Ticks what the adjudicator recommends and nothing flags*), *Approve 3* and *Decide* (hover *Go to this row in the activity monitor, where every choice is*).
-- The verdict is *approve*, *send it back*, *hold* or *needs the owner*.
+- The verdict is *approve*, *send it back*, *hold*, *close it* or *needs the owner*.
 - About the author: *rita, not trusted · waiting 2 h* (or *min*, *days*).
 - Flags: *Security finding*, *Workflow files*, *Protected files*, *ADOPTERS*, *Red team*, *Author not trusted*.
 - What a row says about its approval: *Waiting…*, *Approving…*, *Approved.*, *Not approved: the hive answered 500.*, *Not approved: it is no longer on the board.*, *Not approved: there are new commits since this was judged. Look at it again.*, *Not approved: the adjudicator does not recommend approving this now.*, *Not selected any more: there are new commits.*, *Not selected any more: the recommendation changed.*, *Not selected any more: look at its flags again.*

@@ -155,6 +155,8 @@ test('a Your turn row says who, why, how long and what the adjudicator thinks', 
   assert.deepEqual([v.name, v.about, v.why, v.said, v.flagged], ['acme/console#8', 'rita · waiting 2 h', 'It is yours to merge.', 'Adjudicator: approve. The checks pass.', false]);
   const w = panel.turnView(turnRow({ recommendation: undefined, selectable: false, author_trusted: false, flags: ['Workflow files', 'Author not trusted'] }), now);
   assert.deepEqual([w.said, w.about, w.flags, w.flagged, w.selectable], ['Waiting for the adjudicator.', 'rita, not trusted · waiting 2 h', 'Workflow files · Author not trusted', true, false]);
+  const c = panel.turnView(turnRow({ recommendation: { recommendation: 'close', reason: 'It is covered by #9.' } }), now);
+  assert.equal(c.said, 'Adjudicator: close it. It is covered by #9.');
 });
 
 test('an approval of several goes to the decision endpoint, pinned to the revision that was ticked', () => {

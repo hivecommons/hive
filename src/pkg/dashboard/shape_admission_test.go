@@ -94,10 +94,16 @@ import (
 // already on both sides): 3,281 + the two route handlers in
 // flow_worker_health.go = 3,283 methods, and 1,041 + flow_worker_health.go
 // = 1,042 root files. baselineServerFields does not move.
+//
+// baselineRootGoFiles was bumped 1,042 → 1,043 for flow_your_turn.go
+// (#28692): the Flow panel's Your-turn list moved out of
+// clanker_adjudication_ruling.go into the per-concern flow_*.go file its test
+// (flow_your_turn_test.go) already names. Code moved, none added: the method
+// and field counts do not move.
 const (
 	baselineServerFields  = 314
 	baselineServerMethods = 3283
-	baselineRootGoFiles   = 1042
+	baselineRootGoFiles   = 1043
 )
 
 // packageShape is what the walker measures for one package directory.

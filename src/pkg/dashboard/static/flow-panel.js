@@ -17,7 +17,7 @@
   var UNKNOWN = '–';
   var TURN_HEIGHT = 384, TURN_MIN = 72; // px, the list scrolls inside
   var TURN_RESULT_MS = 300000; // how long the result of an approval stays
-  var RECOMMENDS = { 'approve': 'approve', 'send-back': 'send it back', 'hold': 'hold', 'needs-owner': 'needs the owner' };
+  var RECOMMENDS = { 'approve': 'approve', 'send-back': 'send it back', 'hold': 'hold', 'close': 'close it', 'needs-owner': 'needs the owner' };
   // The Details line the panel builds from flow.control.not_moving (#28745).
   var notMovingPrefix = 'Not moving: ';
 
