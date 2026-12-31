@@ -147,6 +147,15 @@ func TestFixOwedFromTheRecordedVerdict(t *testing.T) {
 	if got := stored.Normalize().Verdict; got != review.VerdictChangesRequested {
 		t.Fatalf("recorded verdict reads %q, want changes_requested", got)
 	}
+	// hivecommons/hive#29029: the request counts when its findings are all low
+	// and the question is marked high risk.
+	noted := stored
+	noted.DecisionRequested, noted.DecisionQuestion, noted.DecisionRiskHigh = true, "Accept this gate change?", true
+	noted.Perspectives = map[review.Perspective]review.Verdict{review.PerspectiveSecurity: review.VerdictRequiresHuman, review.PerspectiveDocsCurrency: review.VerdictApprove}
+	noted.NotedChangeRequests = []review.Perspective{review.PerspectiveDocsCurrency}
+	if got := noted.Normalize(); got.Verdict != review.VerdictChangesRequested || got.DecisionRequested {
+		t.Fatalf("noted request reads %+v, want changes_requested with no question", got)
+	}
 	it := fixOwedRow(reviewStateChangesRequested, reviewVerdictRequiresHuman, reviewStateChangesRequested)
 	if stageTrackerHumanNeed(it) == HumanNeedPerson || len(stageTrackerHumanGateReasons(it)) != 0 || simpleReviewAsksPerson(it) {
 		t.Error("the gate, the human need or the takeover guard still puts the row on a person")

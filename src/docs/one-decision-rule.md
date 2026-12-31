@@ -96,7 +96,8 @@ A pull request whose current head owes changes asks nobody to decide,
 whatever else stands on it
 ([#28794](https://github.com/hivecommons/hive/issues/28794)). The changes are
 owed when a review perspective of the hive, or a person whose review blocks the
-merge, asked for them on the current commit. The rule is one function,
+merge, asked for them on the current commit. A perspective's request counts even
+when its findings are all rated low, if the row would otherwise ask a person. The rule is one function,
 `askpolicy.Facts.FixOwed`; the row's column, its buttons, its reason, the
 "Your turn" count and the decision endpoint all read it.
 

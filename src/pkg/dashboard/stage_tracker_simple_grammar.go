@@ -246,9 +246,9 @@ func stageTrackerMidFlightRow(it StageTrackerItem, mf *StageTrackerMidFlight) St
 func stageTrackerSetChangeRequests(it StageTrackerItem, review StageTrackerActivity, f *askpolicy.Facts) {
 	f.ChangesRequested = reviewAskedForChanges(review) || len(it.RequestedChanges) > 0 && !it.RequestedChanges.AllDone()
 	if review.State == reviewStateHumanDecision && !it.reviewAnswered && stageTrackerReviewAsksOwner(review) {
-		// The verdict on this head is the question. A change request goes
-		// ahead of one (review.Aggregate), so what another perspective wants
-		// here is notes, or the hive has no fix round left.
+		// The verdict on this head is the question. Any perspective's change
+		// request goes ahead of one (review.changesFirst), so where both show
+		// here a perspective rejected the head or no fix round is left.
 		f.ChangesRequested = false
 	}
 	if len(it.ChangesRequestedBy) == 0 && !stageTrackerSentBack(it) {
