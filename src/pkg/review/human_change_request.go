@@ -149,6 +149,10 @@ type HumanChangeRequestStore interface {
 	Record(req HumanChangeRequest) error
 	// For returns the newest request recorded against repo#number at head.
 	For(repo string, number int, head string) (HumanChangeRequest, bool)
+	// NewestByPerson returns the newest request recorded against repo#number
+	// at any head, without the directions the hive recorded as its owner's
+	// delegate.
+	NewestByPerson(repo string, number int) (HumanChangeRequest, bool)
 	// Forget drops the entry recorded from source/sourceID against
 	// repo#number, leaving every other entry (an older instruction on the
 	// same head included) standing. Unknown entries are a no-op.
