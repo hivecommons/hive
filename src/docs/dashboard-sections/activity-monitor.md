@@ -448,6 +448,10 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   means the issue names nothing;
   `consistency.by_rule` counts it as `blocked-without-reason`.
   To give a reason, name the issue in a `hive:blocked-on` marker, or write what it waits for in the marker's `reason`.
+  Hover a linked number in that sentence (or reach it with the keyboard, or tap it) to see the linked item's own row in a small card, without leaving the row you are on ([#29213](https://github.com/hivecommons/hive/issues/29213)).
+  A pull request drawn under its issue, or an issue its pull request closes, shows the row it is part of; an item with no row shows its title and state as far as the board knows them.
+  With a mouse or the keyboard the number is still a link to the item; on a touch screen the link is inside the card. Escape, or moving away, closes the card.
+  The card uses only what the board already loaded.
   A row that is both reads *hold*.
   Neither carries a work mark.
 - **A narrow chevron keeps the word that matters.**
