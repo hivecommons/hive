@@ -122,12 +122,18 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	adoptionClock := s.stageTrackerAdoptionClock()
 	rerouteCandidates := s.stageTrackerRerouteCandidates()
 	pushStaleAfter := s.stageTrackerWaitingPushStale()
+	issueFilter := s.issueFilterConfig()
+	var hardSuppress config.HardSuppressLabelsConfig
+	if issueFilter != nil {
+		hardSuppress = issueFilter.HardSuppressLabels
+	}
 	finish := func(it *StageTrackerItem, labels []string, stage stagelabels.Stage, rec stagelabels.Record, hasRec bool, draft bool) {
+		it.hardSuppressLabels = hardSuppress
 		// "Needs human decision" is read from the item's current labels, not
 		// a store record that outlived them: once the park label is gone
 		// (a `/hive decision` the engine has not re-derived yet) the row
 		// must stop asking (hivecommons/docs#419).
-		if hasRec && stageTrackerStaleDecisionRecord(rec, labels) {
+		if hasRec && stageTrackerStaleDecisionRecordWith(rec, labels, hardSuppress) {
 			rec, hasRec = stagelabels.Record{}, false
 		}
 		// Likewise a 015 record on an issue whose labels already say
@@ -196,7 +202,7 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 		// An issue wearing a PR stage (050+) is riding its covering PR; its
 		// own parking bay 045 is not a mirror.
 		it.Mirrored = it.Kind == "issue" && stage != stagelabels.None && !stage.Applies(stagelabels.IssueItem)
-		it.Modifiers, it.DeferredModifiers = stageTrackerModifiers(labels, status.HiveID, rec, hasRec, overrides, now, draft, it.Reason, it.Kind, stage, it.Mirrored)
+		it.Modifiers, it.DeferredModifiers = stageTrackerModifiersWith(labels, status.HiveID, rec, hasRec, overrides, now, draft, it.Reason, it.Kind, stage, it.Mirrored, hardSuppress)
 		// 045/085 have their own chevron word ("Needs human decision"); the
 		// chip only adds information when needs-decision modifies another
 		// stage — or when the 085 row's chevron is its real stage (CI /
@@ -392,7 +398,6 @@ func (s *Server) buildStageTracker(status *StatusPayload, store *stagelabels.Sto
 	prOpen := func(repo string, number int) bool { return prState(repo, number) == blockedOnPRStateOpen }
 	supersedes := stageTrackerSupersedesIndex(store, status.GitHubBaseURL)
 	lineage := stageTrackerLineageIndex(store, status.GitHubBaseURL)
-	issueFilter := s.issueFilterConfig()
 	addIssue := func(repoName string, decisions map[string]Ownership, issue github.Issue, bucket, bucketReason string, progress *github.IssueChildren, advisoryHint *github.IssueAdvisory) {
 		// A closed issue has no stage; a stage label it closed wearing is
 		// the closed-issue sweep's to remove, not a row to render

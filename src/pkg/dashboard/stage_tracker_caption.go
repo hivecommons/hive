@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hivecommons/hive/pkg/config"
 	"github.com/hivecommons/hive/pkg/github"
 	"github.com/hivecommons/hive/pkg/review"
 	"github.com/hivecommons/hive/pkg/stageengine"
@@ -56,37 +57,54 @@ func stageTrackerUnauthorizedActionableNow(reason string) bool {
 	return ok && strings.TrimSpace(rest) == stageengineprstage.UnauthorizedStepApproveWorkflowRuns
 }
 
+func labelMatchesAny(lower string, candidates []string) bool {
+	for _, c := range candidates {
+		if t := strings.ToLower(strings.TrimSpace(c)); t != "" && t == lower {
+			return true
+		}
+	}
+	return false
+}
+
 // stageTrackerClassifyModifiers derives the row's markers from its labels,
 // store record and draft flag, each with its class; reason is the lane's
 // stage reason, read for the unauthorized step. Order is the pill priority.
 func stageTrackerClassifyModifiers(labels []string, hiveID string, rec stagelabels.Record, hasRec bool, overrides map[string]time.Duration, now time.Time, draft bool, reason string) []stageTrackerModifier {
+	return stageTrackerClassifyModifiersWith(labels, hiveID, rec, hasRec, overrides, now, draft, reason, config.HardSuppressLabelsConfig{})
+}
+
+func stageTrackerClassifyModifiersWith(labels []string, hiveID string, rec stagelabels.Record, hasRec bool, overrides map[string]time.Duration, now time.Time, draft bool, reason string, hs config.HardSuppressLabelsConfig) []stageTrackerModifier {
+	needsHumanLabels := hs.EffectiveNeedsHuman()
+	needsDecisionLabels := hs.EffectiveNeedsDecision()
+	needsDirectionLabels := hs.EffectiveNeedsDirection()
 	set := map[string]bool{}
 	for _, l := range labels {
-		switch lower := strings.ToLower(strings.TrimSpace(l)); lower {
-		case stagelabels.StalledLabel:
+		switch lower := strings.ToLower(strings.TrimSpace(l)); {
+		case lower == stagelabels.StalledLabel:
 			set[modStalled] = true
-		case stagelabels.RegressedLabel:
+		case lower == stagelabels.RegressedLabel:
 			set[modRegressed] = true
-		case "needs-human":
+		case labelMatchesAny(lower, needsHumanLabels):
 			set[modNeedsHuman] = true
-		case needsDecisionLabel, prNeedsDecisionLabel, "needs-decision":
+		case lower == needsDecisionLabel || lower == prNeedsDecisionLabel || lower == config.LegacyNeedsDecisionLabel ||
+			labelMatchesAny(lower, needsDecisionLabels) || labelMatchesAny(lower, needsDirectionLabels):
 			// The stage label is the park signal (hivecommons/hive#12683;
 			// 045 on an issue, 085 on a PR); the retired spelling is read
-			// until migrated.
+			// until migrated, and owner-configured bucket overrides apply.
 			set[modNeedsDecision] = true
-		case "needs-triage":
+		case lower == "needs-triage":
 			// Still waiting on triage (reporter trust / maintainer look):
 			// the Open row's action chip reads "triage needed".
 			set[modNeedsTriage] = true
-		case stagelabels.PossiblyExisting.Label():
+		case lower == stagelabels.PossiblyExisting.Label():
 			set[modPossibleDupe] = true
-		case "needs-rebase":
+		case lower == "needs-rebase":
 			set[modNeedsRebase] = true
-		case "blocked":
+		case lower == "blocked":
 			set[modBlocked] = true
-		case stagelabels.UnauthorizedLabel:
+		case lower == stagelabels.UnauthorizedLabel:
 			set[modUnauthorized] = true
-		case prowWIPLabel:
+		case lower == prowWIPLabel:
 			// Prow's WIP label is the draft marker, present whether or not
 			// the snapshot's draft bit made it this far.
 			draft = true
@@ -300,8 +318,12 @@ func stageTrackerBlockerList(repo string, blockers []string) string {
 // merge-gate marker is shown once stageTrackerPillsDeferred says the row
 // is at or past the gate, or the row is an issue on its own stage.
 func stageTrackerModifiers(labels []string, hiveID string, rec stagelabels.Record, hasRec bool, overrides map[string]time.Duration, now time.Time, draft bool, reason string, kind string, stage stagelabels.Stage, mirrored bool) (shown, deferred []string) {
+	return stageTrackerModifiersWith(labels, hiveID, rec, hasRec, overrides, now, draft, reason, kind, stage, mirrored, config.HardSuppressLabelsConfig{})
+}
+
+func stageTrackerModifiersWith(labels []string, hiveID string, rec stagelabels.Record, hasRec bool, overrides map[string]time.Duration, now time.Time, draft bool, reason string, kind string, stage stagelabels.Stage, mirrored bool, hs config.HardSuppressLabelsConfig) (shown, deferred []string) {
 	held := stageTrackerPillsDeferred(kind, stage.Number(), mirrored)
-	for _, m := range stageTrackerClassifyModifiers(labels, hiveID, rec, hasRec, overrides, now, draft, reason) {
+	for _, m := range stageTrackerClassifyModifiersWith(labels, hiveID, rec, hasRec, overrides, now, draft, reason, hs) {
 		if m.ActionableNow || !held {
 			shown = append(shown, m.Name)
 		} else {
@@ -1236,15 +1258,24 @@ func (s *Server) stageDwellOverrides() map[string]time.Duration {
 // and dropping it read the row as an unclassified "PR in progress" for
 // hours while the engine held it at 085.
 func stageTrackerStaleDecisionRecord(rec stagelabels.Record, labels []string) bool {
+	return stageTrackerStaleDecisionRecordWith(rec, labels, config.HardSuppressLabelsConfig{})
+}
+
+func stageTrackerStaleDecisionRecordWith(rec stagelabels.Record, labels []string, hs config.HardSuppressLabelsConfig) bool {
 	if rec.Stage != stagelabels.NeedsDecision && rec.Stage != stagelabels.IssueNeedsDecision {
 		return false
 	}
 	if rec.LabelsSuppressed {
 		return false
 	}
+	needsHumanLabels := hs.EffectiveNeedsHuman()
+	needsDecisionLabels := hs.EffectiveNeedsDecision()
+	needsDirectionLabels := hs.EffectiveNeedsDirection()
 	for _, l := range labels {
-		switch strings.ToLower(strings.TrimSpace(l)) {
-		case needsDecisionLabel, prNeedsDecisionLabel, "needs-decision", "needs-human", "needs-direction":
+		switch lower := strings.ToLower(strings.TrimSpace(l)); {
+		case lower == needsDecisionLabel || lower == prNeedsDecisionLabel ||
+			lower == config.LegacyNeedsDecisionLabel || lower == config.DefaultNeedsHumanLabel || lower == config.DefaultNeedsDirectionLabel ||
+			labelMatchesAny(lower, needsHumanLabels) || labelMatchesAny(lower, needsDecisionLabels) || labelMatchesAny(lower, needsDirectionLabels):
 			return false
 		}
 	}

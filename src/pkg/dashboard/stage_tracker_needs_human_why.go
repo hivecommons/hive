@@ -104,14 +104,26 @@ func stageTrackerIssueWaitingOnCoveringPR(it StageTrackerItem) bool {
 	return true
 }
 
+func labelSetHasAny(labels map[string]bool, candidates []string) bool {
+	for _, c := range candidates {
+		if t := strings.ToLower(strings.TrimSpace(c)); t != "" && labels[t] {
+			return true
+		}
+	}
+	return false
+}
+
 // hasOwnHumanGate reports a human-gate label or pill the item itself wears,
 // as opposed to one it inherits from the PR that covers it.
 func hasOwnHumanGate(it StageTrackerItem) bool {
 	labels := labelSet(it.Labels)
-	if labels["needs-human"] || labelsNeedDecision(labels) {
+	if labelSetHasAny(labels, it.hardSuppressLabels.EffectiveNeedsHuman()) ||
+		labelSetHasAny(labels, it.hardSuppressLabels.EffectiveNeedsDecision()) ||
+		labelSetHasAny(labels, it.hardSuppressLabels.EffectiveNeedsDirection()) ||
+		labelsNeedDecision(labels) {
 		return true
 	}
-	return slices.Contains(it.Modifiers, modNeedsHuman) || slices.Contains(it.Modifiers, modUnauthorized)
+	return slices.Contains(it.Modifiers, modNeedsHuman) || slices.Contains(it.Modifiers, modNeedsDecision) || slices.Contains(it.Modifiers, modUnauthorized)
 }
 
 // stageTrackerNeedsHumanWhyFor derives the row's Needs human state from

@@ -1,0 +1,1 @@
+- Fixed the stage tracker classifying `needs-human` and `needs-decision` modifiers, stale decision records, and own human-gate checks from hardcoded label spellings instead of the owner-configured `project.issue_filter.hard_suppress_labels` buckets (#29241).
