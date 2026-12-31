@@ -1717,12 +1717,13 @@ func runSupersessionSweepIfDue(ctx context.Context, ghClient *github.Client, cfg
 		supersessionCfg = cfg.SupersessionSweep
 	}
 	result, err := ghClient.SweepSupersededOpenPRs(ctx, github.SupersessionSweepOptions{
-		MaxActions:          github.DefaultSupersessionSweepMaxActions,
-		CloseContributorPRs: supersessionCfg.CloseContributorPRs,
-		GracePeriod:         supersessionCfg.GracePeriod,
-		HumanChangeRequests: review.DefaultHumanChangeRequests(),
-		DuplicateHeldBy:     stagelabels.Shared().DuplicateHeldBy,
-		AutoCloseSuperseded: func() bool { return cfg == nil || cfg.Governor.AutoCloseSupersededEnabled() },
+		MaxActions:            github.DefaultSupersessionSweepMaxActions,
+		CloseContributorPRs:   supersessionCfg.CloseContributorPRs,
+		CloseHeldDuplicatePRs: supersessionCfg.CloseHeldDuplicatePRs,
+		GracePeriod:           supersessionCfg.GracePeriod,
+		HumanChangeRequests:   review.DefaultHumanChangeRequests(),
+		DuplicateHeldBy:       stagelabels.Shared().DuplicateHeldBy,
+		AutoCloseSuperseded:   func() bool { return cfg == nil || cfg.Governor.AutoCloseSupersededEnabled() },
 		ACMMLevelForRepo: func(repo string) int {
 			if cfg == nil {
 				return 0

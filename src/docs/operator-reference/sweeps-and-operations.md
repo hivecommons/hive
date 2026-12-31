@@ -94,7 +94,8 @@ keeps one `<!-- hive:pr-supersession-sweep -->` notice per PR, edited in place.
   dashboard Review Queue and inbox (below); they are never closed automatically
   unless `supersession_sweep.close_contributor_prs` is set (and the repo is at L6).
   One exception: a registered relay's PR that the hive held as a duplicate of
-  the PR that then merged is closed under the same guards without that key
+  the PR that then merged is closed under the same guards when
+  `supersession_sweep.close_held_duplicate_prs` (below) is set
   (hivecommons/hive#29023).
   With it set, the sweep closes the PR, a draft included, only when **all** of these hold: every
   file it touches was also touched by the merged PR; it is
@@ -135,7 +136,8 @@ keeps one `<!-- hive:pr-supersession-sweep -->` notice per PR, edited in place.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `supersession_sweep.close_contributor_prs` | `false` | Allows closing superseded human-authored PRs after the grace window. Off: they get the notice and a Review Queue close/keep-open decision, and only a relay's held duplicate (above) is closed automatically. On, at ACMM L6, it also covers drafts and other PRs wearing `do-not-merge/work-in-progress`, which the sweep skipped before hivecommons/hive#27304; a hold label or another exempt label still keeps the PR open for a person. |
+| `supersession_sweep.close_contributor_prs` | `false` | Allows closing superseded human-authored PRs after the grace window. Off: they get the notice and a Review Queue close/keep-open decision, but are never closed automatically. On, at ACMM L6, it also covers drafts and other PRs wearing `do-not-merge/work-in-progress`, which the sweep skipped before hivecommons/hive#27304; a hold label or another exempt label still keeps the PR open for a person. |
+| `supersession_sweep.close_held_duplicate_prs` | `false` | Allows closing a registered relay's PR the hive held as a duplicate of the PR that then merged, after the grace window, under the same guards as `close_contributor_prs` (every file touched by the winner, size gate, ACMM L6, write-back gate, keep-open label) but without that key (hivecommons/hive#29023). Off: the held duplicate gets the notice and a Review Queue close/keep-open decision like any contributor PR. |
 | `supersession_sweep.grace_period` | `24h` (`DefaultSupersessionGracePeriod`) when 0/unset | How long a human-authored PR stays open after the grace-window notice. Changing it rewrites the notice and restarts the window. |
 
 ## Stage labels (`governor.labels.stage`)

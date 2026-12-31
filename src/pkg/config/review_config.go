@@ -1366,6 +1366,11 @@ type SupersessionSweepConfig struct {
 	// CloseContributorPRs authorizes closing superseded human-authored PRs
 	// after the grace window. Default off.
 	CloseContributorPRs bool `yaml:"close_contributor_prs,omitempty" json:"close_contributor_prs,omitempty"`
+	// CloseHeldDuplicatePRs authorizes closing a registered relay's PR held
+	// as a duplicate once the winner merged, after the grace window, under
+	// the same guards as CloseContributorPRs but without that key
+	// (hivecommons/hive#29023). Default off.
+	CloseHeldDuplicatePRs bool `yaml:"close_held_duplicate_prs,omitempty" json:"close_held_duplicate_prs,omitempty"`
 	// GracePeriod is how long a human-authored PR stays open after the
 	// supersession notice. Non-positive means the sweep default.
 	GracePeriod time.Duration `yaml:"grace_period,omitempty" json:"grace_period,omitempty"`

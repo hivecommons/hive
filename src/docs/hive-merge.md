@@ -4572,8 +4572,8 @@ lasts while the winner is open, or merged and the issue it closed is still
 claimed; a winner closed unmerged, or a merge that left the issue open,
 puts the PR back on its normal path. When the winner merges, a registered
 relay's held duplicate with nothing left in it is closed after the usual
-grace notice on repositories at ACMM L6, without
-`supersession_sweep.close_contributor_prs` (see
+grace notice on repositories at ACMM L6 when
+`supersession_sweep.close_held_duplicate_prs` is set (see
 [the supersession sweep](operator-reference/sweeps-and-operations.md#supersession-sweep-supersession_sweep)). Its one notice
 is the duplicate-fix sweep's gated `<!-- hive:duplicate-fix -->` comment;
 the tracker pill reads *Duplicate of #winner · needs a pick*, the row's

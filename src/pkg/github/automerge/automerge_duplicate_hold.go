@@ -71,8 +71,9 @@ func (c *Engine) trackDuplicateHold(ctx context.Context, store *stagelabels.Stor
 // notice sourced, which carries the winner alone — also stands past the
 // winner's merge, because there is no issue read to lift it and the
 // supersession sweep settles the PR (a registered relay's held duplicate is
-// closed under the usual guards, hivecommons/hive#29023). A read that fails
-// keeps the hold.
+// closed under the usual guards when
+// supersession_sweep.close_held_duplicate_prs is set,
+// hivecommons/hive#29023). A read that fails keeps the hold.
 func (c *Engine) duplicateHoldStands(ctx context.Context, obs prstage.Observation, hold stagelabels.DuplicateHold) bool {
 	if c.gh == nil {
 		return true
