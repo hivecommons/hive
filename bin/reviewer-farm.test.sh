@@ -4980,6 +4980,8 @@ fi
 sc_fn="$(sed -n '/^review_turn_dir()/p;/^turn_scratch_dir()/p;/^remove_tree()/,/^}/p;/^sweep_checkouts()/,/^}/p;/^end_turn_files()/,/^}/p' "$FARM")"
 sc_left() { # $1=role, $2=exit status: is the scratch directory still there?
   mkdir -p "$sc/one/repo/.git"
+  # ROLE, SWEEP_DIR and STATE are read by the farm functions pulled in below.
+  # shellcheck disable=SC2034
   ( log() { :; }; ROLE="$1" SWEEP_DIR="" STATE="$sc"; eval "$sc_fn"; end_turn_files "$sc/one" "$2" )
   [[ -d "$sc/one" ]] && echo kept || echo gone
 }
