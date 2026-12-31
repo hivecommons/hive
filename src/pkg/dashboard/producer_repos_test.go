@@ -72,9 +72,13 @@ func TestRoleReposServesEveryManagedRepositoryByDefault(t *testing.T) {
 }
 
 // A repository setting restricts the hive: each restricted repository is
-// absent from repos and present in restricted with the setting that holds it,
-// and only those repositories move (#28769 acceptance: turning a setting off
-// removes exactly what it restricts, and the setting is named).
+// present in restricted with the setting that holds it, and only those
+// repositories move. A pause removes the repository from repos (it holds
+// back all agent work); the pull-request and auto-merge settings do not,
+// because they hold back writes only — open_prs "off" is
+// analyse-comment-file-issues, so the producer still covers the repository
+// (#28769 acceptance: turning a setting off removes exactly what it
+// restricts, and the setting is named).
 func TestRoleReposNamesTheSettingThatRestrictsARepository(t *testing.T) {
 	s := roleReposServer(t)
 	cfg := s.deps.Config
@@ -88,8 +92,8 @@ func TestRoleReposNamesTheSettingThatRestrictsARepository(t *testing.T) {
 	}
 
 	got := roleReposGet(t, s, "role=quality", "alice")
-	if joinRepos(got.Repos) != "myorg/repo1" {
-		t.Fatalf("repos = %q, want only myorg/repo1: the other three are restricted", joinRepos(got.Repos))
+	if joinRepos(got.Repos) != "myorg/repo1,myorg/repo3,myorg/repo4" {
+		t.Fatalf("repos = %q, want repo1, repo3 and repo4: only repo2's pause holds back all work; the pull-request and auto-merge settings do not", joinRepos(got.Repos))
 	}
 	if len(got.Restricted) != 3 {
 		t.Fatalf("restricted = %+v, want the three restricted repositories", got.Restricted)
@@ -134,6 +138,33 @@ func TestRoleReposCombinesRestrictionsOnOneRepository(t *testing.T) {
 	want := roleRepoRestrictionPaused + "," + roleRepoRestrictionOpenPRsWorkflowOnly
 	if got.Restricted[0].Setting != want {
 		t.Fatalf("repo1 setting = %q, want %q", got.Restricted[0].Setting, want)
+	}
+}
+
+// project.open_prs: false resolves every managed repository to open-PRs off
+// (#28852 review): that setting forbids pull requests only — agents may
+// still analyse, comment and file issues — so it must not empty the answer.
+// Every repository stays covered and is named restricted with the setting,
+// and the producer worker keeps running turns across all of them; an empty
+// repos answer would be authoritative (no turn at all), silently ending all
+// producer coverage on such a hive.
+func TestRoleReposKeepsEveryRepositoryWhenPullRequestsAreOffHiveWide(t *testing.T) {
+	s := roleReposServer(t)
+	off := false
+	s.deps.Config.Project.OpenPRs = &off
+
+	got := roleReposGet(t, s, "role=quality", "alice")
+	want := "myorg/repo1,myorg/repo2,myorg/repo3,myorg/repo4"
+	if joinRepos(got.Repos) != want {
+		t.Fatalf("repos = %q, want %q: project.open_prs: false holds back pull requests, not producer coverage", joinRepos(got.Repos), want)
+	}
+	if len(got.Restricted) != 4 {
+		t.Fatalf("restricted = %+v, want every managed repository named with its setting", got.Restricted)
+	}
+	for _, r := range got.Restricted {
+		if r.Setting != roleRepoRestrictionOpenPRsOff {
+			t.Errorf("%s setting = %q, want %q", r.Repo, r.Setting, roleRepoRestrictionOpenPRsOff)
+		}
 	}
 }
 

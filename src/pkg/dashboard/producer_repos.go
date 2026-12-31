@@ -22,9 +22,11 @@ import (
 // many repositories does this role cover": the repositories the hive manages
 // for the role (the role's own scope when it has one, project.repos
 // otherwise), org-qualified and in project.repos order, minus every
-// repository a repository setting restricts — with each restricted
-// repository named together with the setting that restricts it, so a caller
-// can tell "not covered" from "covered but held". bin/producer-entrypoint.sh
+// repository a pause holds back entirely — while each repository a
+// write-restricting setting holds (pull requests off or workflow-only,
+// auto-merge off) stays covered and is named together with the setting that
+// restricts it, so a caller can tell "not covered" from "covered but held".
+// bin/producer-entrypoint.sh
 // and the lane worker's produce adapter substitute this list into the
 // producer prompt template's @@REPOS@@/@@REPO_OF_RUN@@ placeholders and
 // rotate over it, falling back to the worker-side list only while the hive
@@ -63,11 +65,16 @@ type roleRepoRestriction struct {
 type roleReposResponse struct {
 	Role string `json:"role"`
 	// Repos is every managed repository the role covers, org-qualified and
-	// comma-joinable, in project.repos order. Empty is a real answer: the
-	// hive manages nothing for this role, or a setting restricts every one.
+	// comma-joinable, in project.repos order: everything the hive manages
+	// for the role minus the repositories a pause holds back entirely.
+	// Empty is a real answer: the hive manages nothing for this role, or
+	// every managed repository is paused.
 	Repos []string `json:"repos"`
 	// Restricted names each managed repository a setting restricts, with the
-	// setting, so "not in repos" is distinguishable from "held".
+	// setting. A repository absent from Repos (a pause) is not covered; one
+	// that appears in both is covered with its writes held back (pull
+	// requests off or workflow-only, auto-merge off), which is why the
+	// setting is named.
 	Restricted []roleRepoRestriction `json:"restricted,omitempty"`
 	// GitHubUsername is the verified caller the answer was computed for.
 	GitHubUsername string `json:"github_username,omitempty"`
@@ -135,21 +142,32 @@ func (s *Server) handleContributeRoleRepos(w http.ResponseWriter, r *http.Reques
 	// ReposForAgent is the same scoping the in-pod kick uses: project.repos
 	// for an unscoped role, the role's own scope when it has one. A repo the
 	// operator paused is skipped (and named) exactly as ActiveReposFor skips
-	// it for the in-pod agent of the same role.
+	// it for the in-pod agent of the same role. A pause is the only setting
+	// that does that, because it is the only one that holds back all agent
+	// work: the others hold back writes. open_prs off or workflow_only — per
+	// repo, or project.open_prs: false hive-wide, which resolves every repo
+	// to off — expressly allows the analyse-comment-file-issues work a
+	// producer turn is for, and auto_merge:off still allows pull requests;
+	// dropping such a repo from the answer would end its producer coverage
+	// entirely (an authoritative empty answer runs no turn at all), which is
+	// the #28769 incident this route exists to prevent. The repo stays
+	// covered and the restriction is still named, so a caller knows which
+	// writes are held.
 	for _, repo := range cfg.ReposForAgent(role) {
 		full := config.QualifyRepo(cfg.Project.Org, repo)
 		if strings.TrimSpace(full) == "" {
 			continue
 		}
 		restrictions := repoRestrictionsFor(cfg, full)
-		if len(restrictions) == 0 {
-			resp.Repos = append(resp.Repos, full)
-			continue
+		if len(restrictions) > 0 {
+			resp.Restricted = append(resp.Restricted, roleRepoRestriction{
+				Repo:    full,
+				Setting: strings.Join(restrictions, ","),
+			})
 		}
-		resp.Restricted = append(resp.Restricted, roleRepoRestriction{
-			Repo:    full,
-			Setting: strings.Join(restrictions, ","),
-		})
+		if !cfg.IsRepoPaused(full) {
+			resp.Repos = append(resp.Repos, full)
+		}
 	}
 	jsonResponse(w, resp)
 }

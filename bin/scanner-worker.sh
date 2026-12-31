@@ -1018,8 +1018,11 @@ PRODUCER_MAX_ISSUES="${HIVE_PRODUCER_MAX_ISSUES:-2}"
 
 # resolve_producer_repos sets the produce turn's repository list from the
 # hive (hivecommons/hive#28769): GET /api/contribute/role-repos answers every
-# repository the hive manages for this role, minus those a repository setting
-# restricts. The worker-side HIVE_PRODUCER_REPOS is only the FALLBACK for a
+# repository the hive manages for this role, minus those a pause holds back
+# entirely; a repository whose pull-request or auto-merge setting restricts
+# it stays in the list (open_prs "off" still allows the
+# analyse-comment-file-issues work this turn is for) and is named in the
+# answer's restricted field. The worker-side HIVE_PRODUCER_REPOS is only the FALLBACK for a
 # hive that cannot be reached (or one too old to serve the route), and the
 # log says so when it is used; when the hive answers, the worker-side list is
 # not consulted, so a hand-kept list can no longer silently drop managed
@@ -1079,7 +1082,7 @@ resolve_producer_repos() {
   log "produce-turn repositories from the hive: $PRODUCER_REPOS"
   local restricted
   restricted="$(printf '%s' "$body" | jq -r '(.restricted // []) | map(.repo + " (" + .setting + ")") | join("; ")' 2>/dev/null || true)"
-  [[ -z "$restricted" ]] || log "the hive holds these managed repositories back (a repository setting restricts them): $restricted"
+  [[ -z "$restricted" ]] || log "the hive restricts these managed repositories (a pause holds one out of the rotation; the other settings hold back writes only): $restricted"
   return 0
 }
 
@@ -2341,7 +2344,7 @@ one_cycle() {
   fi
   # A produce turn also needs its repository list, and that list comes from
   # the hive (hivecommons/hive#28769): every managed repository of the role,
-  # minus those a repository setting restricts. The worker-side list is only
+  # minus those a pause holds back entirely. The worker-side list is only
   # the fallback while the hive cannot be reached. An authoritative empty
   # answer releases the turn as failed — the hive may have paused everything,
   # and the fallback must not override it — and so does an unreachable hive

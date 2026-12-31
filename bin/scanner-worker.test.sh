@@ -1896,8 +1896,9 @@ fi
 
 # The produce turn's repository list comes from the hive
 # (hivecommons/hive#28769): GET /api/contribute/role-repos answers the
-# managed repositories of the role minus those a repository setting
-# restricts, and the worker-side HIVE_PRODUCER_REPOS is only the fallback for
+# managed repositories of the role minus those a pause holds back entirely
+# (write-restricting settings are named, not dropped), and the worker-side
+# HIVE_PRODUCER_REPOS is only the fallback for
 # a hive that cannot be reached. The stub serves the route from a file; with
 # no file it 404s (the older hive), which is what every case above ran on.
 repos_answer="$tmp/role-repos.json"

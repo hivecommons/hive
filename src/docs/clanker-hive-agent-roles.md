@@ -2988,8 +2988,8 @@ picks its repositories:
 3. `GET /api/contribute/role-repos?role=<role>`: which repositories the
    role's turn covers
    ([#28769](https://github.com/hivecommons/hive/issues/28769)) — every
-   repository the hive manages for the role, minus those a repository
-   setting restricts. See [The turn's repository
+   repository the hive manages for the role, minus those a pause holds back
+   entirely (write-restricting settings are named, not dropped). See [The turn's repository
    list](#the-turns-repository-list) below.
 
 ```bash
@@ -3049,7 +3049,7 @@ The entry point reads its settings from the environment:
 | Variable | Meaning |
 | --- | --- |
 | `HIVE_PRODUCER_ROLE` | The role to run. Required. |
-| `HIVE_PRODUCER_REPOS` | Comma-separated repositories of the FALLBACK list, used only when the hive cannot be reached. The list a run rotates across comes from the hive (`GET /api/contribute/role-repos`, [#28769](https://github.com/hivecommons/hive/issues/28769)): every managed repository of the role, minus those a repository setting restricts. Nothing needs to be set for a producer to cover every managed repository. |
+| `HIVE_PRODUCER_REPOS` | Comma-separated repositories of the FALLBACK list, used only when the hive cannot be reached. The list a run rotates across comes from the hive (`GET /api/contribute/role-repos`, [#28769](https://github.com/hivecommons/hive/issues/28769)): every managed repository of the role, minus those a pause holds back entirely. Nothing needs to be set for a producer to cover every managed repository. |
 | `HIVE_PRODUCER_MAX_ISSUES` | Issue cap passed to the prompt: the most one turn files. Default `2`. How often a turn runs is the governor's cadence, not this. |
 | `HIVE_PRODUCER_TURN_TIMEOUT_S` | Turn deadline in seconds. Default `2400`. |
 | `HIVE_PRODUCER_TURN_REPORT_TIMEOUT_S` | Bound in seconds on one turn report to the hive (`POST /api/contribute/role-turn`), so a slow hive cannot hold the job. Default `15`. |
@@ -3306,9 +3306,13 @@ repositories the role's turn covers
 (`GET /api/contribute/role-repos?role=<role>`,
 [#28769](https://github.com/hivecommons/hive/issues/28769)): every
 repository the hive manages for the role — the role's own scope when it
-declares one, `project.repos` otherwise — minus those a repository setting
-restricts. Each held-back repository is named in the run's log with its
-setting. The answer fills the prompt's `@@REPOS@@`/`@@REPO_OF_RUN@@`
+declares one, `project.repos` otherwise — minus those a pause holds back
+entirely. Each restricted repository is named in the run's log with its
+setting; a repository whose pull-request or auto-merge setting restricts it
+stays in the list, because `open_prs` "off" (per repo, or
+`project.open_prs: false` hive-wide) still allows the
+analyse-comment-file-issues work a producer turn is for. The answer fills
+the prompt's `@@REPOS@@`/`@@REPO_OF_RUN@@`
 placeholders, so a worker-side `HIVE_PRODUCER_REPOS` is only the fallback
 while the hive cannot be reached, and the fallback is reported in the log,
 not silently honoured.

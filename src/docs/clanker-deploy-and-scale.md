@@ -288,7 +288,7 @@ A layout that works: one Deployment per role, one worker per pod.
   takes its repositories from the hive itself
   ([#28769](https://github.com/hivecommons/hive/issues/28769)): the entry
   point asks `GET /api/contribute/role-repos` and rotates over every managed
-  repository of the role, minus those a repository setting restricts, so
+  repository of the role that a pause has not held back entirely, so
   nothing needs to be set for full coverage.
   `HIVE_CLANKER_PRODUCER_REPOS` is optional — the comma-separated
   `owner/name` fallback list for a hive that cannot be reached:

@@ -63,14 +63,17 @@
 # THE REPOSITORY LIST (hivecommons/hive#28769). The repositories this
 # entry point rotates over come from the hive:
 # GET /api/contribute/role-repos?role=<role> answers every repository the
-# hive manages for the role, minus those a repository setting restricts (a
-# pause, pull requests off or workflow-only, auto-merge off). That list is
+# hive manages for the role, minus those a pause holds back entirely; a
+# repository whose pull-request or auto-merge setting restricts it (pull
+# requests off or workflow-only, auto-merge off) stays in the list —
+# open_prs "off" still allows the analyse-comment-file-issues work this
+# turn is for — and is named in the answer's restricted field. That list is
 # what @@REPOS@@ carries and what the per-run rotation picks @@REPO_OF_RUN@@
 # from. HIVE_PRODUCER_REPOS is only the FALLBACK for a hive that cannot be
 # reached (or one too old to serve the route), and the turn's log says so
 # when it is used. An answer that serves no repository at all is
 # authoritative — status=no_repos, no turn — because the hive may have
-# paused or restricted everything; the fallback never overrides it.
+# paused everything; the fallback never overrides it.
 #
 # GitHub writes go through the image's gh wrapper with
 # HIVE_AGENT_TOKEN_CACHE (the wrapper's own token-injection mechanism),
@@ -374,9 +377,10 @@ fi
 
 # ── Rotation: the hive's managed repositories, one per run ──────────────────
 # The list is the hive's own (hivecommons/hive#28769): every repository the
-# hive manages for this role, minus those a repository setting restricts (a
-# pause, pull requests off or workflow-only, auto-merge off), each named with
-# its setting so the log can say why it is skipped. A worker-side
+# hive manages for this role, minus those a pause holds back entirely; a
+# repository whose pull-request or auto-merge setting restricts it (pull
+# requests off or workflow-only, auto-merge off) stays in the list and is
+# named with its setting so the log can say which writes are held. A worker-side
 # HIVE_PRODUCER_REPOS is only the FALLBACK for a hive that cannot be reached
 # (or one too old to serve the list), and the turn's log says so when it is
 # used; when the hive answers, the worker-side list is not consulted, so a
@@ -422,7 +426,7 @@ fi
 if [ -n "$HIVE_REPOS_RESOLVED" ]; then
   echo "[producer] repositories from the hive: $HIVE_REPOS_RESOLVED"
   if [ -n "$HIVE_REPOS_RESTRICTED" ]; then
-    echo "[producer] the hive holds these managed repositories back (a repository setting restricts them): $HIVE_REPOS_RESTRICTED"
+    echo "[producer] the hive restricts these managed repositories (a pause holds one out of the rotation; the other settings hold back writes only): $HIVE_REPOS_RESTRICTED"
   fi
   # The hive's list wins over any worker-side value: a hand-kept list may
   # not narrow the hive's coverage (#28769).
