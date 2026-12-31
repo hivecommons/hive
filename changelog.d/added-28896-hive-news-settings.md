@@ -1,1 +1,0 @@
-- Hive News: the owner can now change its settings on the page without a restart (on or off, publishing time, hours covered, sections shown), and anyone reading it can ask for an on-demand edition of the last 6 hours, 24 hours, 7 days or a date range, which is never archived ([#28896](https://github.com/hivecommons/hive/issues/28896)).
