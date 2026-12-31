@@ -10,11 +10,18 @@ import (
 	"testing"
 )
 
+// These baselines are frozen: do not bump them and do not add to this comment.
+// A PR that intentionally grows a count adds its own file under
+// testdata/shape_admission.d instead (format: shape_growth_test.go), so two
+// growing PRs never edit the same lines.
+//
 // Baselines for TestAdmissionDashboardShapeDoesNotGrow, measured at this
 // branch's v6 merge base 77c8f120c4 (314 / 3,249 / 1,036 — the branch itself
 // adds only a _test.go file and a src/docs/ entry, nothing the walker
-// counts). Re-pin to the current merge base whenever the base grows, so the
-// constants, the tree and the PR's verification evidence always agree.
+// counts). When v6 grows, the growing PR's entry file under
+// testdata/shape_admission.d merges with it, so these constants plus the
+// entries stay correct on their own: never re-pin them, or the growth is
+// counted twice.
 //
 // baselineRootGoFiles was bumped 1,036 → 1,037 for metrics_forgestate.go
 // (#28531, rendered on /metrics by #28532): the /metrics writer functions
@@ -33,6 +40,12 @@ import (
 // status snapshot) like every other helper in feedback.go, following that
 // file's Server-method pattern rather than a subpackage move.
 //
+// baselineRootGoFiles was bumped 1,038 → 1,039 for gzip_json.go (#28834, refs
+// #28832): the gzipJSON middleware wraps five large read handlers registered
+// from the package root (api.go, api_contribute.go) and owns no Server state,
+// following the one-middleware-per-file pattern of the root's other http
+// helpers rather than a subpackage move.
+//
 // baselineRootGoFiles was bumped 1,037 → 1,038 and baselineServerMethods
 // 3,251 → 3,252 for contribute_forager_launch.go (#28631, refs #28307): the
 // contributor page's off-by-default Forager launch section renders inside
@@ -49,6 +62,10 @@ import (
 // now carries the Flow panel itself, #28719) into this branch: the forge
 // request budget this stack adds is free functions and payload fields, no
 // Server methods, so the count does not move.
+//
+// Both bumps land together in this branch's merge of v6: the Flow panel's
+// 3,252 → 3,255 methods and this branch's gzip_json.go root file,
+// 1,038 → 1,039, were re-measured on the merged tree.
 //
 // baselineServerMethods was bumped 3,255 → 3,263 and baselineRootGoFiles
 // 1,038 → 1,039 for clanker_adjudication_recommendation.go (#28737): the
@@ -106,10 +123,27 @@ import (
 // tree with this test's own walker, 314 + 1 Server field = 315,
 // 3,283 + 6 Hive News route/lifecycle methods = 3,289, and
 // 1,042 + hive_news.go = 1,043 root files.
+//
+// v6 then moved past that merge: adjudicator_forge_decisions.go (#28820)
+// bumped its baselineServerMethods 3,283 → 3,289 and baselineRootGoFiles
+// 1,042 → 1,043 (the track record's forge legs — a person's merge, close,
+// maintainer command and change request, and a merged revert's targets —
+// read Server state like the neighbouring clanker_adjudication_*.go
+// handlers), and gzip_json.go (#28834, refs #28832) added one root file,
+// landing v6 at 314 / 3,289 / 1,044. Its newer growth arrives as
+// testdata/shape_admission.d entries instead (relay peers #28841, flow
+// queue history #28887, flow filter #28911, producer repo weights #28991:
+// methods +3, root files +3).
+//
+// This merge of v6's newest tip keeps both sides' growth — the Hive News
+// field, methods and root file above, v6's adjudicator and gzip_json
+// counts, and the four entry files — re-measured on the merged tree with
+// this test's own walker: 315 Server fields, 3,295 + 3 admitted methods,
+// 1,045 + 3 admitted root files.
 const (
 	baselineServerFields  = 315
-	baselineServerMethods = 3289
-	baselineRootGoFiles   = 1043
+	baselineServerMethods = 3295
+	baselineRootGoFiles   = 1045
 )
 
 // packageShape is what the walker measures for one package directory.
@@ -134,48 +168,47 @@ type packageShape struct {
 // Subpackages (pkg/dashboard/skin, pkg/dashboard/theme, pkg/dashchat, …)
 // are the intended home for new dashboard features and are not counted, so
 // moving code out always improves the numbers and adding a subpackage costs
-// nothing. Shrinking a count below its baseline passes; lower the baseline
-// in the same PR so the ratchet only tightens. An intentional bump must
-// edit the baseline constants, which makes the growth visible in review.
+// nothing. Shrinking a count passes; add an entry with a negative count in the
+// same PR so the ratchet only tightens. An intentional bump must add an entry
+// to testdata/shape_admission.d, which makes the growth visible in review.
 func TestAdmissionDashboardShapeDoesNotGrow(t *testing.T) {
-	shape := dashboardShape(t, dashboardPkgDir(t))
-	if shape.serverField > baselineServerFields {
+	root := dashboardPkgDir(t)
+	shape := dashboardShape(t, root)
+	admitted := admittedDashboardShape(t, root)
+	if shape.serverField > admitted.serverField {
 		t.Errorf(
-			"pkg/dashboard: Server grew to %d fields (baseline %d). New dashboard state "+
+			"pkg/dashboard: Server grew to %d fields (admitted %d). New dashboard state "+
 				"belongs in a subpackage of pkg/dashboard (see pkg/dashboard/skin or "+
 				"src/pkg/dashchat for the pattern), wired into Server through a small "+
 				"interface or extractor type — not more fields on the monolith. If the "+
-				"growth is intentional and reviewed, bump baselineServerFields in "+
-				"shape_admission_test.go. Refs hivecommons/hive#28368.",
-			shape.serverField, baselineServerFields)
+				"growth is intentional and reviewed, %s\n\nRefs hivecommons/hive#28368.",
+			shape.serverField, admitted.serverField, shapeGrowthFormat)
 	}
-	if shape.serverMeth > baselineServerMethods {
+	if shape.serverMeth > admitted.serverMeth {
 		t.Errorf(
-			"pkg/dashboard: %d methods now have a Server receiver (baseline %d). New "+
+			"pkg/dashboard: %d methods now have a Server receiver (admitted %d). New "+
 				"behaviour belongs in a subpackage of pkg/dashboard (see pkg/dashboard/skin "+
 				"or src/pkg/dashchat for the pattern), reached from Server through a small "+
 				"interface — not more methods on the monolith. If the growth is intentional "+
-				"and reviewed, bump baselineServerMethods in shape_admission_test.go. Refs "+
-				"hivecommons/hive#28368.",
-			shape.serverMeth, baselineServerMethods)
+				"and reviewed, %s\n\nRefs hivecommons/hive#28368.",
+			shape.serverMeth, admitted.serverMeth, shapeGrowthFormat)
 	}
-	if shape.rootGoFiles > baselineRootGoFiles {
+	if shape.rootGoFiles > admitted.rootGoFiles {
 		t.Errorf(
 			"pkg/dashboard: %d non-test .go files now sit directly in the package root "+
-				"(baseline %d). Place new dashboard features in a subpackage of "+
+				"(admitted %d). Place new dashboard features in a subpackage of "+
 				"pkg/dashboard (see pkg/dashboard/skin or src/pkg/dashchat for the pattern) "+
 				"instead of a new file in the package root. If the growth is intentional "+
-				"and reviewed, bump baselineRootGoFiles in shape_admission_test.go. Refs "+
-				"hivecommons/hive#28368.",
-			shape.rootGoFiles, baselineRootGoFiles)
+				"and reviewed, %s\n\nRefs hivecommons/hive#28368.",
+			shape.rootGoFiles, admitted.rootGoFiles, shapeGrowthFormat)
 	}
-	if shape.serverField < baselineServerFields || shape.serverMeth < baselineServerMethods || shape.rootGoFiles < baselineRootGoFiles {
+	if shape.serverField < admitted.serverField || shape.serverMeth < admitted.serverMeth || shape.rootGoFiles < admitted.rootGoFiles {
 		t.Logf(
-			"pkg/dashboard shrank below the pinned baseline (fields %d/%d, methods %d/%d, "+
-				"root files %d/%d): lower the constants in shape_admission_test.go in the "+
+			"pkg/dashboard shrank below the admitted shape (fields %d/%d, methods %d/%d, "+
+				"root files %d/%d): add an entry with negative counts to %s in the "+
 				"same PR so the ratchet only tightens.",
-			shape.serverField, baselineServerFields, shape.serverMeth, baselineServerMethods,
-			shape.rootGoFiles, baselineRootGoFiles)
+			shape.serverField, admitted.serverField, shape.serverMeth, admitted.serverMeth,
+			shape.rootGoFiles, admitted.rootGoFiles, shapeGrowthDir)
 	}
 }
 

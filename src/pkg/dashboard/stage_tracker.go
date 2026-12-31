@@ -517,9 +517,11 @@ type StageTrackerItem struct {
 	FromFork            bool `json:"from_fork,omitempty"`
 	MaintainerCanModify bool `json:"maintainer_can_modify,omitempty"`
 	Adoptable           bool `json:"adoptable,omitempty"`
-	// WorkflowPath marks a head whose recorded diff fence edits
-	// .github/workflows/: the hive's App cannot publish that upstream, so
-	// the head cannot be superseded and its human route stands.
+	// WorkflowPath marks a head whose recorded diff fence edits a fenced
+	// file — a CI workflow / action definition, a workflow boundary guard
+	// rule file or a pinned workflow golden file: the hive never publishes
+	// those upstream, so the head cannot be superseded and its human route
+	// stands.
 	WorkflowPath bool `json:"workflow_path,omitempty"`
 	// AdoptionQueued / Adopted read the stage record's adoption write: an
 	// adopt already queued for the sweep, or a head already adopted. Either
@@ -852,6 +854,9 @@ type StageTrackerItem struct {
 	// says — a header read "8 PRs" over seven seats because a red 090
 	// row was counted.
 	ciRed bool
+	// failingChecks names the checks the listing saw fail on the current
+	// head, for a row whose CI track does not name them (hivecommons/hive#28997).
+	failingChecks []string
 	// ciChecking is a real check observed running on this snapshot's head
 	// with no failing checks, not a pending reviewer or meta check.
 	ciChecking bool
@@ -966,7 +971,7 @@ type StageTrackerItem struct {
 	// the current head settled a requires_human verdict or a manual-merge
 	// lane rule (the `:human-approved@login` suffix on the stage reason).
 	// ManualMerge is true when the stage reason is a lane rule the hive
-	// never merges unattended (CI workflow / action edits, removed tests,
+	// never merges unattended (fenced-file edits, removed tests,
 	// a human-merge path): at 090 the merge gate then reads "Awaiting
 	// human merge" and names the approver, since the only step left is
 	// the maintainer's merge click.
@@ -1015,7 +1020,7 @@ type StageTrackerItem struct {
 	// "workflow-files", "untrusted-author", "branch-protection", …;
 	// "policy" when the lane reason has no more specific code), and
 	// HumanMergeReasonText the one-sentence tooltip for it, so the gate
-	// cell reads "Ready for human merge · workflow files" rather than
+	// cell reads "Ready for human merge · fenced files" rather than
 	// leaving the owner to ask why (hivecommons/hive#14658).
 	HumanMergeReason     string `json:"human_merge_reason,omitempty"`
 	HumanMergeReasonText string `json:"human_merge_reason_text,omitempty"`
@@ -1302,6 +1307,10 @@ type StageTrackerItem struct {
 	// it read. A record on another revision, or on a row that no longer asks,
 	// is not shown.
 	Recommendation *adjudication.Record `json:"recommendation,omitempty"`
+	// AdjudicatorSays is what the adjudicator recorded about this version of
+	// the item, as one plain line beside the choice. It is information only:
+	// nothing that decides reads it (hivecommons/hive#28783).
+	AdjudicatorSays string `json:"adjudicator_says,omitempty"`
 	// bodyDigest is an issue's title-and-body digest, the issue's stand-in
 	// for a head when a recommendation is read.
 	bodyDigest string

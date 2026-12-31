@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -392,6 +393,12 @@ const (
 	// no_matching_work message already names the repositories; the count says
 	// how many items they hold.
 	filterRepoPushHold = "repo_push_hold"
+	// filterFixRepoUnavailable: the issue declares a fix repository this hive
+	// cannot start a task session for (not managed, wrong forge, or currently
+	// unmintable — hivecommons/hive#28829). The item is withheld from every
+	// pass and noted on the issue, so no worker is handed a task it cannot
+	// deliver.
+	filterFixRepoUnavailable = "fix_repo_unavailable"
 )
 
 // taskUnavailable builds the explicit negative-ack the ready handler sends in
@@ -672,6 +679,11 @@ func (h *ContributeWSHub) selectTaskInTurn(c *ContributorConnection) (handed *WS
 		result = msg
 		break
 	}
+	// #28829: deliver the one-shot notes for issues withheld over an
+	// unhonourable fix-repository declaration. selectTaskPass has returned,
+	// so selectMu is released and the forge round-trip cannot block
+	// selection.
+	h.deliverFixRepoWithheldNotes(pass)
 	if !fixFirst && (result == nil || (result.Type == "task_unavailable" &&
 		(result.Reason == taskUnavailableNoMatchingWork || result.Reason == taskUnavailableQueueEmpty))) {
 		// No admissible issue at this end of the queue: the queued fix is the
@@ -879,6 +891,11 @@ type selectPassState struct {
 	// on an earlier pass to the refusal, so the next pass skips it as held
 	// and offers the next candidate (#23609).
 	refusedAtCommit map[string]string
+	// fixRepoWithheld collects the issues this pass withheld because their
+	// fix-repository declaration cannot be honoured (#28829). The notes are
+	// delivered after the pass returns, outside selectMu, by
+	// deliverFixRepoWithheldNotes.
+	fixRepoWithheld []fixRepoWithheld
 	// retry is set by a pass that returns nil after a refusal at commit so
 	// the caller scans again.
 	retry bool
@@ -1304,6 +1321,13 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		// stack is the candidate's active-stacking plan (#22903), nil
 		// when it is offered as before.
 		stack *scheduler.StackLayerPlan
+		// fixRepo / fixForge are the managed repository the task's fix
+		// belongs to when it is not the repository the issue is in, and that
+		// repository's forge (#28829). Empty for an ordinary task; resolved
+		// against the hive's managed repositories before the candidate is
+		// admissible, so issue text alone can never widen a credential.
+		fixRepo  string
+		fixForge string
 	}
 	var candidates []candidate
 	capabilityMismatchSeen := false
@@ -1356,23 +1380,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			continue
 		}
 		forge, host, forgeURL, eligible := contributorRepoIdentity(cfg, repo.Full)
-		onGitHub := cfg == nil || cfg.RepoOnGitHub(repo.Full)
-		inScope := false
-		if eligible {
-			inScope = repoScope.allows(repoScopeID(forge, host, repo.Full))
-		} else {
-			inScope = repoScope.allows(repoScopeID(repoScopeDefaultForge, scopeHost, repo.Full))
-		}
-		if !eligible && !inScope && !onGitHub {
-			forge := cfg.ForgeKindForRepo(repo.Full)
-			if u, err := url.Parse(cfg.ForgeURLForRepo(repo.Full)); err == nil && u.Host != "" {
-				inScope = repoScope.allows(repoScopeID(forge, u.Host, repo.Full))
-				if !inScope && forge == config.ForgeForgejo {
-					inScope = repoScope.allows(repoScopeID(config.ForgeGitea, u.Host, repo.Full))
-				}
-			}
-		}
-		if !inScope {
+		if !repoInAcknowledgedScope(cfg, repo.Full, repoScope, scopeHost) {
 			// Counted, not silent (the 2026-12-20 role-work incident). A scoped
 			// relay's refused-ready
 			// summary must account for every listed item; an out-of-scope
@@ -1755,6 +1763,73 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			lane, _ := issue["lane"].(string)
 			assignees := stringSliceFromAny(issue["assignees"])
 
+			// #28829: an issue may declare the managed repository its fix
+			// belongs to. Resolve it BEFORE the item can become a candidate:
+			// a declaration this hive cannot honour (unmanaged repository,
+			// wrong forge, or a target currently inside its mint-failure
+			// cooldown) withholds the item from every pass — the worker that
+			// would take it could prepare the fix but never deliver it, and
+			// handing it to a second worker only repeats the dead end. The
+			// pass collects the withholding so the note naming the missing
+			// access is posted on the issue once, outside the selection lock.
+			fixRepo, fixErr := resolveTaskFixRepo(h.fixRepoConfig(), body, repo.Full)
+			if fixErr == nil && fixRepo != "" && h.repoUnmintable(fixRepo, time.Now()) {
+				fixErr = fmt.Errorf("no task credential can currently be minted for repository %q", fixRepo)
+			}
+			if fixErr != nil {
+				filtered[filterFixRepoUnavailable]++
+				declared := fixRepositoryFromBody(body)
+				if h.admissionSkipChanged(ref.Key(), contributorAdmissionDecision{reason: filterFixRepoUnavailable + ": " + fixErr.Error()}) {
+					h.logger.Info("[contribute-ws] skip: issue's fix-repository declaration cannot be honoured",
+						"repo", repo.Full, "number", number,
+						"declared", declared, "reason", fixErr.Error())
+				}
+				pass.fixRepoWithheld = append(pass.fixRepoWithheld, fixRepoWithheld{
+					repo: repo.Full, number: number, key: ref.Key(),
+					declared: declared, reason: fixErr.Error(),
+				})
+				return
+			}
+			fixForge := ""
+			if fixRepo != "" {
+				fixForge = h.fixRepoConfig().ForgeKindForRepo(fixRepo)
+			}
+			// Review follow-up on #28829: every repository-level gate the
+			// issue's own repository passed in the loop above must also hold
+			// for the repository the credential is about to be scoped to.
+			// A declaration moves the WORK, never the gates: an issue in an
+			// enabled, in-scope, unpaused repository must not route a mint
+			// into a repository the operator switched off, this relay never
+			// acknowledged, or that is archived — and a Forgejo target needs
+			// this relay's capability and tier exactly as an issue there
+			// would. Filtered under the same key the repository loop uses,
+			// counted per item, and never noted on the issue: these gates
+			// speak for the hive's and this connection's state, not for the
+			// declaration, and several of them (scope, capability, tier,
+			// push hold) are per-connection while the note is global. All of
+			// them run here, before any lease or mint, exactly as the
+			// repo-scope contract documents.
+			if fixRepo != "" {
+				if reason := h.fixRepoAdmissionRefusal(fixRepo, cfg, disabledRepos, repoScope, scopeHost, declaredCaps, c.profile.TrustTier); reason != "" {
+					filtered[reason]++
+					return
+				}
+				// The per-contributor fork-push hold books the repository
+				// the push goes to — for a fix-repository task that is the
+				// fix repository, so the hold is checked against it, not
+				// against the issue's.
+				if hold, held, first := h.contributorRepoPushHoldSkip(contributorFlapIdentity(c), fixRepo, time.Now()); held {
+					filtered[filterRepoPushHold]++
+					pushHeldRepos = append(pushHeldRepos, hold)
+					if first {
+						h.logger.Info("[contribute-ws] skip: "+contributorRepoPushHoldReason,
+							"username", decisionUsername(c), "repo", fixRepo, "items", 1,
+							"hold_count", hold.Count, "held_until", hold.Until.UTC().Format(time.RFC3339))
+					}
+					return
+				}
+			}
+
 			// A tracker/umbrella issue is coordination-only: its children carry
 			// the work and are queued independently, so handing the parent to one
 			// contributor is never right. The enumerator has flagged these all
@@ -1873,6 +1948,8 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 				openSubIssues: trackerHold.openSubIssues,
 				stackBlocked:  stackBlocked,
 				stackDecision: decision,
+				fixRepo:       fixRepo,
+				fixForge:      fixForge,
 			})
 		})
 	}
@@ -2040,6 +2117,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		}
 		if msg.Message == "" && filtered[filterLiveGate] > 0 {
 			msg.Message = liveGateRefusalMessage(liveGateFirst, filtered[filterLiveGate])
+		}
+		if msg.Message == "" && filtered[filterFixRepoUnavailable] > 0 {
+			msg.Message = fixRepoUnavailableMessage(filtered[filterFixRepoUnavailable])
 		}
 		msg.Filtered = filtered
 		return msg
@@ -2252,6 +2332,9 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		msg := h.taskUnavailable(taskUnavailableNoMatchingWork)
 		msg.Filtered = filtered
 		msg.Message = liveGateRefusalMessage(liveGateFirst, filtered[filterLiveGate])
+		if msg.Message == "" && filtered[filterFixRepoUnavailable] > 0 {
+			msg.Message = fixRepoUnavailableMessage(filtered[filterFixRepoUnavailable])
+		}
 		return msg
 	}
 	chosen := ownFirst[chosenIdx]
@@ -2284,6 +2367,8 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		Stage:        chosen.stage,
 		Role:         requestedRole,
 		Repo:         chosen.repoFull,
+		FixRepo:      chosen.fixRepo,
+		FixForge:     chosen.fixForge,
 		Number:       chosen.number,
 		Title:        chosen.title,
 		Labels:       chosen.labels,
@@ -2400,6 +2485,10 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		return h.taskUnavailable(taskUnavailableLeasePersistFailed)
 	}
 	h.setLeaseFinishPR(identityOf(c), taskID, assignment.FinishPR)
+	// #28829: the lease carries the fix-repository target so a resume after
+	// a reconnect or restart re-mints the credential for the repository the
+	// fix belongs to, not the issue's.
+	h.setLeaseFixTarget(identityOf(c), taskID, chosen.fixRepo, chosen.fixForge)
 	if chosen.bundle != nil {
 		h.logger.Info("[contribute-ws] bundle claim: root assigned with its work package",
 			"username", identityOf(c), "task", taskID, "repo", chosen.repoFull,
@@ -2568,7 +2657,14 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// advertise tokens minted the same way (#2393 item 2). tokenMintedAt below
 	// arms the refresh ticker for the token we hand out here. C4: the token is
 	// scoped to the chosen issue's REPOSITORY, not the whole installation.
-	ghToken, err := h.mintTaskToken(chosen.forge, c.profile.TrustTier, chosen.repoFull, c.profile.GitHubUsername)
+	// #28829: when the fix belongs in a different managed repository, the
+	// credential is scoped to THAT repository — the one the worker must be
+	// able to push to — still a single repository and still at this tier.
+	credentialRepo, credentialForge := chosen.repoFull, chosen.forge
+	if chosen.fixRepo != "" {
+		credentialRepo, credentialForge = chosen.fixRepo, chosen.fixForge
+	}
+	ghToken, err := h.mintTaskToken(credentialForge, c.profile.TrustTier, credentialRepo, c.profile.GitHubUsername)
 	if err != nil {
 		// #7775: the claim was committed before the mint; hand it back in full so
 		// the item is offerable again at once and no slot, lease or cooldown
@@ -2601,10 +2697,10 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		// the App cannot mint for: exclude the repo for the same cooldown so
 		// every ready does not repeat the check against Forgejo.
 		if errors.Is(err, errForgejoCredentialRefused) {
-			h.markRepoUnmintable(chosen.repoFull, time.Now())
+			h.markRepoUnmintable(credentialRepo, time.Now())
 			h.logger.Warn("[contribute-ws] Forgejo contributor credential failed its identity or scope check — "+
 				"excluding the repo from selection; fix its contributor integration",
-				"repo", chosen.repoFull, "cooldown", mintFailureRepoCooldown.String(), "error", err)
+				"repo", credentialRepo, "cooldown", mintFailureRepoCooldown.String(), "error", err)
 			*skippedUnmintable++
 			if *skippedUnmintable <= maxUnmintableRepoRetries {
 				return nil // selectTask scans again without this repo
@@ -2612,10 +2708,10 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 			return h.taskUnavailable(taskUnavailableRepoUnmintable)
 		}
 		if ghpkg.IsRepoScopeMintError(err) {
-			h.markRepoUnmintable(chosen.repoFull, time.Now())
+			h.markRepoUnmintable(credentialRepo, time.Now())
 			h.logger.Warn("[contribute-ws] GitHub App cannot mint a token scoped to this repo — "+
 				"excluding it from selection; check the project repo list for a renamed or removed repository",
-				"repo", chosen.repoFull, "cooldown", mintFailureRepoCooldown.String(), "error", err)
+				"repo", credentialRepo, "cooldown", mintFailureRepoCooldown.String(), "error", err)
 			*skippedUnmintable++
 			if *skippedUnmintable <= maxUnmintableRepoRetries {
 				return nil // selectTask scans again without this repo
@@ -2631,7 +2727,7 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		// candidate, so every candidate in this pass would fail identically; do not
 		// fall through. Preserve the existing Warn log.
 		h.logger.Warn("[contribute-ws] failed to mint scoped token — task unavailable",
-			"tier", c.profile.TrustTier, "repo", chosen.repoFull, "error", err)
+			"tier", c.profile.TrustTier, "repo", credentialRepo, "error", err)
 		return h.taskUnavailable(taskUnavailableTokenMintFailed)
 	}
 
@@ -2642,16 +2738,21 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 	// the prompt), so previewing the prompt can never leak the token. buildTaskPrompt
 	// itself carries the #2545 workspace-clone instruction (real checkout into
 	// $HIVE_WORKSPACE_DIR rather than a fork-only --clone=false).
-	canPush := chosen.forge != config.ForgeForgejo && h.contributorCanPush(chosen.repoFull, ownUsername)
+	// #28829: push access is resolved against the repository the work
+	// happens in — the fix repository when the task carries one.
+	canPush := credentialForge != config.ForgeForgejo && h.contributorCanPush(credentialRepo, ownUsername)
 	// #8124: the guide is THIS hive's project.writing_guide, resolved here
 	// rather than inside the builder — the builder stays a pure function of task
 	// metadata, and the assigning hub is the only party that should decide how
 	// PRs in its repos read. A relay subscribed to two hives therefore gets each
 	// hive's guide on that hive's tasks. Unset renders nothing.
 	guide := h.writingGuideSection()
-	hints := h.taskPromptRepoHints(chosen.repoFull)
+	hints := h.taskPromptRepoHints(credentialRepo)
 	hints.UnparkDecision = chosen.unparkDecision
 	hints.RemainderAsk = h.partialRemainderAsk(chosen.repoFull, chosen.number, chosen.labels)
+	// #28829: a fix-repository task works in the repository its fix belongs
+	// to; the prompt's checkout, base and PR instructions name it.
+	hints.FixRepo = chosen.fixRepo
 	prompt := buildTaskPromptForContributorWithIssue(chosen.ref, chosen.title, chosen.body,
 		chosen.targetBranch, chosen.labels, canPush, guide, hints)
 	var releasedDrafts []int
@@ -2719,6 +2820,21 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		h.recordAgentClaim(context.Background(), c, taskID, chosen.repoFull, chosen.number, time.Now())
 	}
 
+	// #28829 review: the forge identity fields below (Forge, Host, ForgeURL,
+	// ForgeLogin) describe the repository the relay runs the session against
+	// — the one its token cache, clone route and PR route engage — so they
+	// are resolved from the repository the credential is scoped to: the fix
+	// repository when the issue declares one, the issue's own otherwise.
+	// resolveTaskFixRepo refuses a target on a different forge than the
+	// issue's, so this never changes the forge KIND, only which host and
+	// forge login the relay engages (a Forgejo fix target may live on
+	// another instance than the issue's repository).
+	frameRepo, frameForge, frameHost, frameForgeURL := chosen.repoFull, chosen.forge, chosen.host, chosen.forgeURL
+	if chosen.fixRepo != "" {
+		if f, hst, fu, eligible := contributorRepoIdentity(h.fixRepoConfig(), chosen.fixRepo); eligible {
+			frameRepo, frameForge, frameHost, frameForgeURL = chosen.fixRepo, f, hst, fu
+		}
+	}
 	return &WSMessage{
 		Type:       "task_assign",
 		Seq:        h.nextSeq(),
@@ -2731,14 +2847,16 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		Number:     chosen.number,
 		Title:      chosen.title,
 		URL:        chosen.url,
-		Forge:      chosen.forge,
-		Host:       chosen.host,
-		ForgeURL:   chosen.forgeURL,
-		ForgeLogin: forgejoContributorLogin(h, chosen.forge, chosen.repoFull, ownUsername),
+		Forge:      frameForge,
+		FixRepo:    chosen.fixRepo,
+		FixForge:   chosen.fixForge,
+		Host:       frameHost,
+		ForgeURL:   frameForgeURL,
+		ForgeLogin: forgejoContributorLogin(h, frameForge, frameRepo, ownUsername),
 		// #23930: a contributor without push access works from a fork whose
 		// base branch the relay brings up to date before the agent starts.
-		BaseBranch: taskBaseBranchForIssue(chosen.title, chosen.body, chosen.targetBranch, chosen.repoFull, upstreamBranch(), chosen.labels),
-		PushToFork: chosen.forge == config.ForgeGitHub && !canPush,
+		BaseBranch: taskBaseBranchForIssue(chosen.title, chosen.body, chosen.targetBranch, credentialRepo, upstreamBranch(), chosen.labels),
+		PushToFork: credentialForge == config.ForgeGitHub && !canPush,
 		// Source-aware identity (kubestellar/hive#4245). Additive: a GitHub
 		// assignment carries exactly the fields it always did, and these tell a
 		// relay working a Linear or Jira item what the item actually IS instead
@@ -2773,6 +2891,461 @@ func (h *ContributeWSHub) selectTaskPass(c *ContributorConnection, pass *selectP
 		ContribLabels:  contribLabels,
 		TurnEnvelopeID: turnEnvelopeID,
 	}
+}
+
+// ----------------------------------------------------------------------------
+// Fix-repository routing (hivecommons/hive#28829). This block folds what
+// used to be a separate contribute_fix_repo.go into contribute_select.go so
+// the package root does not grow another file (#28368's shape admission
+// test ratchets the root file count).
+//
+// Some managed repositories have issues turned off, so findings about them
+// are filed in the hive's own repository. A worker that takes such an issue
+// used to receive a credential for the repository the ISSUE is in, not for
+// the repository the FIX belongs to: it could do the work but not deliver
+// it, and neither could the next worker (#28788 — two sessions in a row
+// stopped at the same 403).
+//
+// The contract this block implements, per the accepted direction on #28829:
+// an issue may NAME the managed repository its fix belongs to with an
+// issue-body declaration, and the worker that takes it gets its session and
+// credential for that repository — never for one the hive does not manage.
+// Text in an issue alone is never enough to widen a credential: the declared
+// repository must already be one of the hive's managed repositories
+// (project.repos, Config.IsManagedRepo), on a forge the hive can start a
+// task session for, and it must pass every repository-level gate the issue's
+// own repository passes. When no session can be started for the target, the
+// hive says so on the issue at once and does not hand the issue to a second
+// worker: the item is filtered out of every selection pass while the
+// declaration stands, so no worker repeats the dead end.
+
+// fixRepoDeclarationKeyPattern matches the KEY of an issue-body declaration
+// of the repository a fix belongs to, in the same line-anchored shape as
+// the release-line declaration (targetBranchDeclarationPattern):
+//
+//	Fix repository: hivecommons/vexa
+//	fix-repo: hivecommons/vexa
+//	**Fix repo:** `hivecommons/vexa`
+//	Fix: hivecommons/vexa
+//	- Fix repository: hivecommons/vexa
+//	… prose. Fix repository: hivecommons/vexa (issues are off there).
+//
+// A declaration key starts a line (optionally behind a list marker) or
+// follows a sentence boundary. The capture group records whether the key
+// spelled the routing word out ("fix repository", "fix repo", "fix-repo")
+// or used the bare short form ("Fix:"): a value that is not an owner/repo
+// slug is only refused as a malformed declaration behind the EXPLICIT key —
+// behind the short key it is ordinary prose ("Fix: owner/repo#141", "Fix:
+// cmd/foo/bar.go"), which must not withhold a legitimate issue (review on
+// hivecommons/hive#28829: the short key is collision-prone, so it fails
+// safe). The VALUE is read by fixRepositoryFromBody as the first non-space
+// token after the colon, with backticks and trailing sentence punctuation
+// stripped. Prose that merely mentions a repository
+// ("the fix repository for this is undecided") has no colon-anchored
+// `fix …:` key, and a bare single name is not a routing directive: only an
+// "owner/repo" slug is.
+var fixRepoDeclarationKeyPattern = regexp.MustCompile("(?im)(?:^[ \t]*(?:[-*+][ \t]+)?|[.;)][ \t]+)(?:\\*\\*)?fix(?:[ \t-](repository|repo))?(?:\\*\\*)?:(?:\\*\\*)?[ \t]*")
+
+// fixRepoSlugPattern is the VALUE a declaration accepts: an "owner/repo"
+// slug, each side made of letters, digits, underscores, hyphens and dots.
+var fixRepoSlugPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*/[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$`)
+
+// fixRepositoryFromBody extracts the issue's explicit fix-repository
+// declaration (see fixRepoDeclarationKeyPattern): the declared value when
+// the body carries one, "" when it does not. A value that contains a slash
+// but is not a well-formed slug — a pasted URL, a path with extra slashes
+// or stray characters — is returned as-is behind the EXPLICIT key ("fix
+// repository:", "fix repo:", "fix-repo:"), so resolveTaskFixRepo can refuse
+// it instead of silently treating the issue as ordinary. Behind the bare
+// short key ("Fix:") a non-slug value is ordinary prose — a cross-reference
+// like "Fix: owner/repo#141" or a path like "Fix: cmd/foo/bar.go" — and
+// yields "" (review on hivecommons/hive#28829: the short key collides with
+// ordinary sentence shape, so it fails safe instead of withholding a
+// legitimate issue); a value with no slash is a bare name, which is not a
+// routing directive either way. A declaration that yields no value does not
+// shadow a later one: every key in the body is read in order and the first
+// VALUE-YIELDING declaration wins, so an early prose line behind the short
+// key cannot silence an explicit "Fix repository:" declaration further down
+// and leave the issue silently working in its own repository (review on
+// hivecommons/hive#28886).
+func fixRepositoryFromBody(body string) string {
+	for _, groups := range fixRepoDeclarationKeyPattern.FindAllStringSubmatchIndex(body, -1) {
+		explicitKey := groups[2] >= 0
+		rest := body[groups[1]:]
+		if i := strings.IndexByte(rest, '\n'); i >= 0 {
+			rest = rest[:i]
+		}
+		token := strings.TrimSpace(rest)
+		if i := strings.IndexAny(token, " \t"); i >= 0 {
+			token = token[:i]
+		}
+		token = strings.Trim(token, "`")
+		token = strings.TrimRight(token, ".,;)")
+		if token == "" || !strings.Contains(token, "/") {
+			continue
+		}
+		if !explicitKey && !fixRepoSlugPattern.MatchString(token) {
+			continue
+		}
+		return token
+	}
+	return ""
+}
+
+// resolveTaskFixRepo resolves the managed repository a task's fix belongs
+// to from the issue body: "" for an ordinary task (no declaration, or one
+// naming the repository the issue is already in), and an error when the
+// declaration cannot be honoured — the value is not an owner/repo slug, the
+// repository is not one the hive manages, or it sits on a forge the hive
+// cannot start a task session for. The error is what the selection filter
+// and the issue note report; it never widens a credential
+// (hivecommons/hive#28829).
+func resolveTaskFixRepo(cfg *config.Config, body, issueRepo string) (string, error) {
+	declared := fixRepositoryFromBody(body)
+	if declared == "" {
+		return "", nil
+	}
+	// A value with a slash that is not a well-formed slug is a malformed
+	// declaration, not prose: the body clearly means to route the fix
+	// somewhere, so refuse it loudly (withheld, noted on the issue) rather
+	// than silently working in the issue's repository.
+	if !fixRepoSlugPattern.MatchString(declared) {
+		return "", fmt.Errorf("fix repository %q is not an owner/repo slug", declared)
+	}
+	if cfg == nil {
+		return "", fmt.Errorf("fix repository %q cannot be verified without the hive configuration", declared)
+	}
+	// The managed-set check is the whole security posture of this feature: a
+	// repository an issue's text alone names is not a repository this hive
+	// will mint for. NormalizeOwnerPromptRepo refuses a malformed slug and
+	// anything outside project.repos, and returns the canonical spelling.
+	canonical, err := cfg.NormalizeOwnerPromptRepo(declared)
+	if err != nil {
+		return "", err
+	}
+	if issueRepo != "" && strings.EqualFold(canonical, strings.TrimSpace(issueRepo)) {
+		// The fix belongs where the issue already is: an ordinary task.
+		return "", nil
+	}
+	// The relay branches on the assignment's forge identity — token cache,
+	// clone and PR routes — for the repository the WORK happens in, so a
+	// target on a different forge than the issue would reach the worker as
+	// a task of the issue's forge holding a credential for the other: the
+	// same undeliverable dead end this feature exists to remove, in a shape
+	// the relay cannot be taught cheaply. Refused here, at the declaration,
+	// before any worker is handed the item (hivecommons/hive#28886 review:
+	// gate the feature to the modes that work).
+	if issueRepo != "" && !strings.EqualFold(cfg.ForgeKindForRepo(canonical), cfg.ForgeKindForRepo(issueRepo)) {
+		return "", fmt.Errorf("fix repository %q is on forge %q while the issue is in %s on forge %q; a fix may only route to a repository on the issue's own forge",
+			canonical, cfg.ForgeKindForRepo(canonical), issueRepo, cfg.ForgeKindForRepo(issueRepo))
+	}
+	// The routing decision must not depend on one forge's credential type:
+	// resolve the target's forge from the config, exactly as mintTaskToken
+	// will, and refuse here — before any worker is handed the item — when
+	// the hive has no task-credential path for it. GitHub and Forgejo have
+	// one; anything else cannot be started as a session today.
+	kind := cfg.ForgeKindForRepo(canonical)
+	if kind == config.ForgeForgejo {
+		// A Forgejo target needs a contributor audience for that repository;
+		// without one no credential can be minted for it, whatever the
+		// integration's other settings allow.
+		if err := forgejoTaskRepoEligible(cfg, canonical); err != nil {
+			return "", err
+		}
+	} else if kind != config.ForgeGitHub {
+		return "", fmt.Errorf("fix repository %q is on forge %q, for which this hive cannot start a task session", canonical, kind)
+	}
+	return canonical, nil
+}
+
+// repoInAcknowledgedScope reports whether repo falls inside a connection's
+// acknowledged repository scope (#12805). It is the one scope computation
+// both the repository loop in selectTaskPass and fixRepoAdmissionRefusal
+// gate with — the fix-repository refusal must answer exactly what the loop
+// would answer for an issue in that repository, so the two share this
+// helper instead of a copy that can drift (review on hivecommons/hive#28886).
+func repoInAcknowledgedScope(cfg *config.Config, repo string, repoScope *contributorRepoScope, scopeHost string) bool {
+	forge, host, _, eligible := contributorRepoIdentity(cfg, repo)
+	onGitHub := cfg == nil || cfg.RepoOnGitHub(repo)
+	inScope := false
+	if eligible {
+		inScope = repoScope.allows(repoScopeID(forge, host, repo))
+	} else {
+		inScope = repoScope.allows(repoScopeID(repoScopeDefaultForge, scopeHost, repo))
+	}
+	if !eligible && !inScope && !onGitHub {
+		kind := cfg.ForgeKindForRepo(repo)
+		if u, err := url.Parse(cfg.ForgeURLForRepo(repo)); err == nil && u.Host != "" {
+			inScope = repoScope.allows(repoScopeID(kind, u.Host, repo))
+			if !inScope && kind == config.ForgeForgejo {
+				inScope = repoScope.allows(repoScopeID(config.ForgeGitea, u.Host, repo))
+			}
+		}
+	}
+	return inScope
+}
+
+// fixRepoAdmissionRefusal mirrors selectTaskPass's repository-level gates
+// onto the repository a fix-repository task's credential is scoped to
+// (#28829 review follow-up): the gates the issue's own repository passed in
+// the repository loop must hold for the fix repository too, or the item is
+// filtered under the same key the loop would have used. "" when the target
+// is admissible for this connection. The repo-unmintable cooldown is
+// checked earlier, at the declaration, because it drives the issue note;
+// the per-contributor push hold is checked by the caller, because its
+// refusal message carries the booked hold.
+func (h *ContributeWSHub) fixRepoAdmissionRefusal(fixRepo string, cfg *config.Config, disabledRepos []string, repoScope *contributorRepoScope, scopeHost string, declaredCaps *ContributorCapabilities, tier string) string {
+	if fixRepo == "" {
+		return ""
+	}
+	// hub.disabled_repos / operator pause, asked of the target exactly as of
+	// the issue's repository.
+	name := fixRepo[strings.LastIndex(fixRepo, "/")+1:]
+	if repoSwitchedOff(cfg, fixRepo, name, disabledRepos) {
+		return filterDisabledRepo
+	}
+	// The relay's acknowledged repository scope: its documented contract is
+	// "skips every repo outside it here, before any lease or mint", and the
+	// mint here is for the FIX repository. The same helper the repository
+	// loop gates with, so the two can never drift (the gate-parity contract
+	// this refusal exists to uphold).
+	forge, _, _, eligible := contributorRepoIdentity(cfg, fixRepo)
+	if !repoInAcknowledgedScope(cfg, fixRepo, repoScope, scopeHost) {
+		return filterRepoOutOfScope
+	}
+	if !eligible {
+		return contributorRepoRefusal(cfg, fixRepo)
+	}
+	// A Forgejo target needs this relay's declared capability and tier
+	// exactly as an issue in that repository would.
+	if forge == config.ForgeForgejo {
+		if declaredCaps == nil || !declaredCaps.DeclaresCapability("forgejo_contributor_v1") {
+			return filterForgejoCapabilityRequired
+		}
+		if tier != "contributor" && tier != "trusted" && tier != "merger" {
+			return filterForgejoTierIneligible
+		}
+	}
+	// #22936: CI busy or worse in enforce mode pauses new issue tasks in the
+	// repository the work happens in.
+	if h.ciPressureRelayPaused(fixRepo) {
+		return filterCIPressure
+	}
+	// hivecommons/hive#24291: an archived repository is read-only; no
+	// contributor can open a PR there.
+	if h.repoArchived(fixRepo) {
+		return filterArchivedRepo
+	}
+	return ""
+}
+
+// fixRepoUnavailableMessage is the no_matching_work text when issues were
+// withheld over an unhonourable fix-repository declaration: it names the
+// missing access for the relay, which cannot see the notes posted on the
+// issues themselves.
+func fixRepoUnavailableMessage(count int) string {
+	return fmt.Sprintf("%d issue(s) name a fix repository this hive cannot start a task session for; each carries a comment on the issue naming the missing access (fix_repo_unavailable)", count)
+}
+
+// fixRepoConfig is the config resolveTaskFixRepo is answered from,
+// nil-safe for hubs constructed in tests without a full dependency graph.
+func (h *ContributeWSHub) fixRepoConfig() *config.Config {
+	if h == nil || h.server == nil || h.server.deps == nil {
+		return nil
+	}
+	return h.server.deps.Config
+}
+
+// fixRepoWithheld is one issue a selection pass withheld because its
+// fix-repository declaration cannot be honoured. It travels out of the
+// selection pass (which holds selectMu) to the note delivery below, so the
+// GitHub round-trip never runs under the lock.
+type fixRepoWithheld struct {
+	repo     string
+	number   int
+	key      string
+	declared string
+	reason   string
+}
+
+// fixRepoWithheldComment is the note posted on the issue once, naming the
+// missing access. It says why no worker is offered the issue and what makes
+// it offerable again, so a person reading the issue knows the work is not
+// being silently dropped (hivecommons/hive#28829: "the hive says so before
+// a worker starts, and does not hand the issue to a second worker").
+//
+// The declared value and the reason both originate in issue-body text, and
+// the note is posted under the hive's identity: neither may carry markdown
+// into it (review on hivecommons/hive#28886). Both are run through
+// fixRepoNoteText (backticks neutralised) and the value is %q-quoted, so an
+// interior backtick in a declared slug cannot break out of the quoting into
+// a live mention or arbitrary formatting.
+func fixRepoWithheldComment(w fixRepoWithheld) string {
+	var b strings.Builder
+	b.WriteString("<!-- hive:fix-repo-withheld -->\n")
+	b.WriteString(fmt.Sprintf("hive: this issue declares its fix belongs in %q, but this hive cannot start a task session for that repository:\n\n> ", fixRepoNoteText(w.declared)))
+	b.WriteString(fixRepoNoteText(w.reason))
+	b.WriteString("\n\nNo worker is offered this issue while that stands — a worker would take it, prepare the fix, and be unable to deliver it. ")
+	b.WriteString("Add the repository to this hive's managed repositories (project.repos) and make sure the hive's credential covers it, or drop the declaration, and the issue is offered again.")
+	return b.String()
+}
+
+// fixRepoNoteText makes a withholding reason safe to interpolate into the
+// issue note: reasons embed the issue-body's declared value verbatim
+// (ErrNotManagedRepo wraps it with %s), so a backtick in it must not open a
+// markdown code span inside the note's blockquote.
+func fixRepoNoteText(reason string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(reason, "`", "'"), "\r", " ")
+}
+
+// fixRepoPromptNote is the sentence the assignment prompt carries when the
+// fix belongs in a different repository than the issue: it tells the worker
+// where the work happens and that the credential it holds is scoped to that
+// repository alone. issueRef is the issue's own reference ("owner/repo#N");
+// the PR-body example must name it in full, because a bare repository slug
+// is not a reference any forge resolves, so it would link nothing (review
+// on #28886).
+func fixRepoPromptNote(issueRepo, fixRepo, issueRef string) string {
+	example := ""
+	if strings.Contains(issueRef, "#") {
+		example = fmt.Sprintf(" (for example 'Fixes %s')", issueRef)
+	}
+	return fmt.Sprintf(
+		" This issue is filed in %s, but its fix belongs in %s: do ALL work in %s — "+
+			"clone that repository (not the issue's), read ITS AGENTS.md and CONTRIBUTING, "+
+			"branch, implement, and open the pull request THERE. The task credential you "+
+			"receive is scoped to %s and cannot write to any other repository. "+
+			"A pull request in %s cannot close an issue in %s, so reference the issue "+
+			"from the PR body%s and leave closing it to the maintainers.",
+		issueRepo, fixRepo, fixRepo, fixRepo, fixRepo, issueRepo, example)
+}
+
+// fixRepoSkipChanged reports whether the one-shot note for this item should
+// be acted on: true the first time an item is withheld, never again for the
+// same item. The dedupe is keyed on the ITEM alone, not on the reason: a
+// reason string embeds the issue-body's declared value, so keying on it
+// would let editing the issue body re-arm the note without bound
+// (review on hivecommons/hive#28886 — the map is a bound on how often the
+// hive comments on one issue, and the bound holds only if the item key is
+// the whole key). At the cap one entry is evicted rather than the map
+// wiped, so a busy hive does not re-arm every previously noted item at
+// once — and the eviction runs only after the membership check below, so
+// the entry evicted is never the item being asked about (evicting first
+// let the cap itself re-arm the one-shot note, review on
+// hivecommons/hive#28886); the map is only advanced by a successful
+// delivery below.
+func (h *ContributeWSHub) fixRepoSkipChanged(itemKey string) bool {
+	h.fixRepoNotedMu.Lock()
+	defer h.fixRepoNotedMu.Unlock()
+	if h.fixRepoNoted == nil {
+		h.fixRepoNoted = make(map[string]struct{})
+	}
+	if _, noted := h.fixRepoNoted[itemKey]; noted {
+		return false
+	}
+	if len(h.fixRepoNoted) >= admissionSkipLogLimit {
+		for key := range h.fixRepoNoted {
+			delete(h.fixRepoNoted, key)
+			break
+		}
+	}
+	h.fixRepoNoted[itemKey] = struct{}{}
+	return true
+}
+
+// deliverFixRepoWithheldNotes posts the one-shot note on every issue the
+// pass withheld for an unhonourable fix-repository declaration. Called from
+// selectTaskInTurn AFTER the selection pass returned, so the comment post
+// (a forge round-trip) never runs under selectMu; a failed post is logged
+// and retried on the next pass that withholds the item, because the dedupe
+// map is only advanced by a successful delivery.
+func (h *ContributeWSHub) deliverFixRepoWithheldNotes(pass *selectPassState) {
+	if h == nil || pass == nil {
+		return
+	}
+	for _, w := range pass.fixRepoWithheld {
+		commenter := h.claimCommenterFor()
+		if commenter == nil || w.number <= 0 {
+			// No forge seam to post through. The dedupe map is NOT advanced,
+			// so a client wired later still delivers the note.
+			h.logger.Debug("[contribute-ws] fix-repository declaration cannot be honoured; no issue note without a forge client",
+				"repo", w.repo, "number", w.number, "declared", w.declared, "reason", w.reason)
+			continue
+		}
+		if !h.fixRepoSkipChanged(w.key) {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), claimCommentTimeout)
+		// The note answers the issue's own fix-repository declaration, which
+		// asked for this routing; it says why the hive cannot honour it, on
+		// the item that asked.
+		err := commenter.CreateIssueComment(ctx, w.repo, w.number, fixRepoWithheldComment(w)) // writeback:solicited the issue's own fix-repository declaration asked for this routing
+		cancel()
+		if err != nil {
+			// Roll the dedupe back so the next pass retries the note: the
+			// issue must not sit silent because one post failed.
+			h.fixRepoNotedMu.Lock()
+			delete(h.fixRepoNoted, w.key)
+			h.fixRepoNotedMu.Unlock()
+			h.logger.Warn("[contribute-ws] fix-repository withholding note could not be posted; will retry on the next pass",
+				"repo", w.repo, "number", w.number, "declared", w.declared, "error", err)
+			continue
+		}
+		h.logger.Info("[contribute-ws] fix-repository declaration cannot be honoured; issue withheld and noted",
+			"repo", w.repo, "number", w.number, "declared", w.declared, "reason", w.reason)
+	}
+}
+
+// setLeaseFixTarget records on the lease that the task's credential targets
+// a managed repository other than the issue's, so a task resumed after a
+// reconnect or a hub restart is still minted for the repository the fix
+// belongs to (the resume path re-mints from the lease, and without this it
+// would hand the resumed session a credential for the issue's repository —
+// the original #28829 failure, recurring on every flap). A failed save is
+// only logged: the lease in memory keeps the target, like setLeaseFinishPR.
+func (h *ContributeWSHub) setLeaseFixTarget(identity, taskID, fixRepo, fixForge string) {
+	if h == nil || identity == "" || taskID == "" || strings.TrimSpace(fixRepo) == "" {
+		return
+	}
+	h.leaseMu.Lock()
+	defer h.leaseMu.Unlock()
+	l := h.leases[leaseKey(identity, taskID)]
+	if l == nil {
+		return
+	}
+	l.fixRepo = strings.TrimSpace(fixRepo)
+	l.fixForge = strings.TrimSpace(fixForge)
+	if err := h.saveLeasesLocked(); err != nil {
+		h.logger.Warn("[contribute-ws] lease fix-repository target not persisted", "task", taskID, "error", err)
+	}
+}
+
+// taskCredentialTarget reports the repository and forge a task's credential
+// must be scoped to: the declared fix repository when the assignment carries
+// one, the issue's own repository otherwise. It is the one reader every mint
+// path (assignment, heartbeat refresh, resume) resolves through, so all
+// three advertise credentials scoped the same way for one task.
+func (t *WSTaskAssign) taskCredentialTarget() (repo, forge string) {
+	if t == nil {
+		return "", ""
+	}
+	if t.FixRepo != "" {
+		return t.FixRepo, t.FixForge
+	}
+	return t.Repo, t.Forge
+}
+
+// leaseCredentialTarget is taskCredentialTarget for a lease: the persisted
+// fix-repository target when the task carries one, the lease's issue
+// repository otherwise.
+func (l *taskLease) leaseCredentialTarget() (repo, forge string) {
+	if l == nil {
+		return "", ""
+	}
+	if l.fixRepo != "" {
+		return l.fixRepo, l.fixForge
+	}
+	return l.repo, l.forge
 }
 
 // runStageWorktreePrompt tells a run-stage-capable relay to put the task's

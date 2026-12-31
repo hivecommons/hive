@@ -2678,6 +2678,12 @@ Which agent gets the lane: the agent named `adjudicator`, and any agent whose
 **Level gate.** The lane is dormant below ACMM level 5, exactly as for the
 in-pod adjudicator: the listing is empty and carries the reason, and claims and
 verdicts are refused. At that level the `needs-human` queue belongs to people.
+The gate reads the level in force for each repository
+(`project.repo_policies[].acmm_level`, hivecommons/hive#28677): a repository a
+repo policy holds below level 5 keeps its needs-human queue for people even on
+a higher hive, and one held below level 6 is adjudicated without close
+authority — the in-pod work list carries the `close: operator-only` note on
+its rows, and a farm outcome never closes a pull request at any level.
 
 **The per-kick cap.** The in-pod adjudicator takes at most three rows per kick.
 That cap bounds one agent's turn and is not applied to a farm: a farm worker
@@ -3042,7 +3048,7 @@ The entry point reads its settings from the environment:
 | Variable | Meaning |
 | --- | --- |
 | `HIVE_PRODUCER_ROLE` | The role to run. Required. |
-| `HIVE_PRODUCER_REPOS` | Comma-separated repositories; one is the focus of each run. Required. |
+| `HIVE_PRODUCER_REPOS` | Comma-separated repositories; one is the focus of each run. Required. Sent with the `producer-allowed` question as `repos`; while `governor.producer_repo_weighting` is on, the hive answers with `repo_weighting` and the focus and the prompt's list follow it, never outside this list. |
 | `HIVE_PRODUCER_MAX_ISSUES` | Issue cap passed to the prompt: the most one turn files. Default `2`. The turn files under the LOWER of this and the hive's `governor.producer_max_issues` for the role (carried on the `producer-allowed` answer as `producer_max_issues`, [#28748](https://github.com/hivecommons/hive/issues/28748)); when the hive states no number this one stays the only cap. How often a turn runs is the governor's cadence, not this. |
 | `HIVE_PRODUCER_TURN_TIMEOUT_S` | Turn deadline in seconds. Default `2400`. |
 | `HIVE_PRODUCER_TURN_REPORT_TIMEOUT_S` | Bound in seconds on one turn report to the hive (`POST /api/contribute/role-turn`), so a slow hive cannot hold the job. Default `15`. |

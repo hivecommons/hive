@@ -111,10 +111,15 @@ func repeatedCIPollCommandLines(pane string, baseline []string) []string {
 	return lines
 }
 
-// reviewLaneAgent mirrors the review swarm's own admission rule
-// (review.hasReviewCapability): role reviewer is a reviewer, and (legacy) a
-// name or role carrying "review" is one too. pkg/review is not imported here
-// (cycle risk); the token is tiny.
+// reviewLaneAgent is this package's coarse reviewer-lane test: role reviewer
+// is a reviewer, and (legacy) a name or role carrying "review" is one too.
+// It no longer mirrors the review swarm's admission rule: since
+// hivecommons/hive#28781, review.ReviewCapable excludes the adjudication
+// lane (role reviewer, queue effect `resolves`) that the keyword rule
+// (review.hasReviewCapability) alone would admit. Counting that lane here
+// as well is intended, because its turns also read CI status across
+// repositories. pkg/review is not imported here (cycle risk); the token is
+// tiny.
 func reviewLaneAgent(agent *AgentProcess) bool {
 	role := agentmode.NormalizeRole(agent.Config.Role)
 	if role != "" && role != agentmode.NormalizeRole(agent.Name) {

@@ -147,6 +147,9 @@ PRODUCER GATING (throughput mandate: sustained MERGE_TARGET_PER_HR):
   reads clanker-producer-config (consumed by every clanker-produce-* CronJob)
   * BP > BP_HIGH_THRESHOLD and velocity < MERGE_TARGET_PER_HR -> PRODUCER_CAP_LOW
   * velocity >= MERGE_TARGET_PER_HR and BP < BP_HIGH_THRESHOLD -> PRODUCER_CAP_HIGH
+  While the hive weighs repositories (GET /api/producers/repo-weights, state
+  on), BP leaves out the repositories it holds back, and BP below the
+  threshold is enough to restore the cap.
   * mixed band -> leave the cap alone (no thrash)
   patched only when the value actually differs.
 
@@ -794,6 +797,20 @@ def describe_utilisation(role, entry):
     return "%d of %d %s workers busy (%s)" % (entry["busy"], entry["total"], role, parts)
 
 
+def held_back_open_issues():
+    """Open issues in the repositories the hive holds back from its producers
+    (hivecommons/hive#28991), or None when it does not weigh repositories: the
+    setting is off, there is nothing to weigh by yet, the hive is older than
+    the route, or it did not answer. The hive decides; this only adds up."""
+    try:
+        weights = hive_get("/api/producers/repo-weights")
+        if weights.get("state") != "on":
+            return None
+        return sum(int(r.get("open_issues") or 0) for r in weights["repos"] if r.get("held_back"))
+    except Exception:  # noqa: BLE001 - without an answer the cap works as before
+        return None
+
+
 def sense(now=None):
     """Collect every signal from the full board. Raises when the board itself is
     unreadable so the caller skips the round instead of scaling on a bad read."""
@@ -996,6 +1013,7 @@ def sense(now=None):
         "producer_max_hive": producer_max_hive,
         "producer_max_hive_roles": producer_max_hive_roles,
         "producer_max_hive_known": producer_max_hive_known,
+        "held_back_open_issues": held_back_open_issues(),
     }
 
 
@@ -1514,6 +1532,18 @@ def producer_cap_for(sig):
     """Desired HIVE_PRODUCER_MAX_ISSUES, or None to leave it alone."""
     bp = sig["bp_issues"]
     velocity = sig["velocity"]
+    held = sig.get("held_back_open_issues")
+    if held is not None:
+        # The hive already keeps producers out of the full repositories, so
+        # their issues must not throttle the others. The merge target does not
+        # gate the restore here: with production cut, merges cannot reach it.
+        room = max(0, bp - held)
+        said = "bp=%d less %d in repositories held back = %d, threshold=%d" % (bp, held, room, BP_HIGH_THRESHOLD)
+        if room > BP_HIGH_THRESHOLD and velocity < MERGE_TARGET_PER_HR:
+            return PRODUCER_CAP_LOW, said + " and velocity=%s < target=%d -> throttle producers" % (velocity, MERGE_TARGET_PER_HR)
+        if room < BP_HIGH_THRESHOLD:
+            return PRODUCER_CAP_HIGH, said + " -> restore producers"
+        return None, "hold (%s)" % said
     if bp > BP_HIGH_THRESHOLD and velocity < MERGE_TARGET_PER_HR:
         return PRODUCER_CAP_LOW, "bp=%d > %d and velocity=%s < target=%d -> throttle producers" % (
             bp, BP_HIGH_THRESHOLD, velocity, MERGE_TARGET_PER_HR)

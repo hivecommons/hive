@@ -34,8 +34,12 @@ test('the top level is four numbers, one sentence and one switch, with no target
   assert.equal(count(/class="flow-big"/g), 4, 'four numbers');
   assert.deepEqual([...top.matchAll(/class="flow-name">([^<]*)</g)].map(m => m[1]), ['Producing', 'Open', 'Working', 'Merging'], 'in the order work goes');
   assert.equal(count(/<fieldset/g), 1, 'one switch');
-  assert.ok(count(/<button/g) <= 1, 'at most one action');
-  assert.equal(count(/<(form|select|textarea)|type="(number|text|checkbox)"/g), 0, 'no setting');
+  const [state, turn] = top.split('<section');
+  assert.ok((state.match(/<button/g) || []).length <= 1, 'at most one action beside the sentence');
+  assert.equal((turn.match(/<button/g) || []).length, 2, 'Your turn: select all, approve');
+  assert.deepEqual([...top.matchAll(/<select data-flow-filter="([^"]*)"/g)].map(m => m[1]), ['repo', 'workflow', 'for', 'author'], 'the four choices of what to show');
+  assert.equal(count(/<select/g), 4, 'and no other');
+  assert.equal(count(/<(form|textarea)|type="(number|text|checkbox)"/g), 0, 'no setting');
   assert.doesNotMatch(top, /cadence|lane|acmm|governor|bucket|github|pull request/i);
   assert.match(panel.markup(), /<details class="flow-details"><summary>/, 'Details is closed');
 });
@@ -132,15 +136,122 @@ test('the card is made once, first in the section, and drawn from the last answe
     getElementById: id => id === 'flow-panel' ? card : counts };
   class IntersectionObserver { constructor(fn) { see = fn; } observe() {} disconnect() {} }
   const window = {};
-  const sync = new Function('document', 'window', 'IntersectionObserver', code + '\nreturn flowPanelSync;')(document, window, IntersectionObserver);
+  const sync = new Function('document', 'window', 'IntersectionObserver', 'prtRepo', 'setPRThroughputRepo', code + '\nreturn flowPanelSync;')(document, window, IntersectionObserver, 'acme/console', () => {});
   sync(null); sync({ flow: { n: 1 } }); sync({ flow: { n: 2 } });
-  assert.equal(card.style.minHeight, '12rem');
+  assert.equal(card.style.minHeight, '23rem');
   assert.equal(added.length, 0, 'nothing is fetched while the section is folded or off screen');
   see([{ isIntersecting: true }]);
   assert.deepEqual(added.map(el => el.href || el.src), ['/flow-panel.css', '/flow-panel.js']);
-  window.HiveFlowPanel = { update: (el, d) => drawn.push([el === card, d && d.flow.n]) };
+  window.HiveFlowPanel = { update: (el, d, section) => drawn.push([el === card, d && d.flow.n, section.repo]) };
   added[1].onload();
-  assert.deepEqual(drawn, [[true, 2]]);
+  assert.deepEqual(drawn, [[true, 2, 'acme/console']]);
+});
+
+// Test data, not a record: CI fills to 49 while merges slow down.
+const STAGES = ['Open', 'Actionable', 'Claimed', 'PR in progress', 'CI', 'Review', 'Merge queue'];
+const saturated = () => ({
+  arriving: [null, 20, 22, 25, 26], leaving: [null, 27, 26, 19, 19], stages: STAGES,
+  hours: [null, [20, 30, 12, 14, 10, 12, 6], [20, 32, 12, 14, 22, 12, 5], [21, 33, 12, 15, 49, 11, 3], [21, 34, 12, 15, 49, 11, 2]]
+    .map((counts, i) => ({ at: new Date(Date.UTC(2026, 11, 30, 16 + i)).toISOString(), counts })),
+});
+
+test('Open says whether the queue grew, in words and with a mark', () => {
+  assert.equal(panel.view(answer({ queue: { change: 12 } })).net, '\u25B2 up 12 in the last hour');
+  assert.equal(panel.view(answer({ queue: { change: -8 } })).net, '\u25BC down 8 in the last hour');
+  assert.equal(panel.view(answer({ queue: { change: 0 } })).net, '\u25AC the same as an hour ago');
+  assert.equal(panel.view(answer()).net, '', 'nothing to compare with says nothing');
+  const v = panel.view(answer({ queue: { change: 12 } }));
+  assert.match(v.netSource, /^Open items: 84 now, 72 an hour ago, from the hive.s own readings of the board/);
+  assert.ok(v.details.includes(v.netSource), 'without a pointer too');
+  assert.equal(panel.view(answer()).netSource, '');
+});
+
+test('the gap line fills growing and shrinking apart, and splits where the lines cross', () => {
+  const svg = panel.gapSvg(saturated(), 240, 28);
+  const d = cls => svg.match(new RegExp('class="' + cls + '" d="([^"]*)"'))[1];
+  assert.ok(d('flow-gap-up') && d('flow-gap-down'), 'both sides are drawn');
+  assert.doesNotMatch(svg, /NaN|undefined/);
+  assert.match(svg, /is-leaving/, 'the two lines differ in more than colour');
+  const lines = svg.match(/class="flow-gap-line" d="([^"]*)"/)[1];
+  assert.equal((lines.match(/[ML]/g) || []).length, 4, 'the hour nobody recorded has no point');
+  const only = panel.gapSvg({ arriving: [5, 6], leaving: [1, 1] }, 240, 28);
+  assert.match(only, /class="flow-gap-down" d=""/);
+});
+
+test('one recorded hour is no history: nothing is drawn or made up', () => {
+  assert.equal(panel.gapSvg({ arriving: [null, 4], leaving: [null, 2] }, 240, 28), '');
+  assert.equal(panel.gapSvg(null, 240, 28), '');
+  const q = saturated();
+  q.hours.forEach((h, i) => { if (i !== 2) h.counts = null; });
+  assert.equal(panel.bandsSvg(q, 600), '');
+});
+
+test('a full CI stage is the thickest band', () => {
+  const q = saturated(), svg = panel.bandsSvg(q, 600);
+  assert.equal((svg.match(/class="flow-band"/g) || []).length, STAGES.length);
+  assert.doesNotMatch(svg, /NaN|undefined/);
+  const height = (hour, stage) => { let n = 0; for (let y = 0; y <= 200; y += 0.5) { const s = panel.bandAt(q, 600, 34 + hour * (600 - 42) / 4, y); if (s.stage === stage) n += 0.5; } return n; };
+  const last = STAGES.map((_, n) => height(4, n));
+  assert.equal(last.indexOf(Math.max(...last)), 4, 'CI: ' + last);
+  assert.ok(height(4, 4) > 3 * height(1, 4), 'and it grew');
+});
+
+test('every point of the bands belongs to an hour, and an unrecorded hour says so', () => {
+  const q = saturated();
+  for (let x = -5; x < 610; x += 1) assert.ok(q.hours[panel.bandAt(q, 600, x, 100).hour], 'x ' + x);
+  assert.match(panel.bandWords(q, { hour: 3, stage: 4 }), /: CI 49, of 144 rows\.$/);
+  assert.match(panel.bandWords(q, { hour: 0, stage: -1 }), /: not recorded\.$/);
+  const table = panel.bandsTable(q);
+  assert.equal((table.match(/<tr>/g) || []).length, 6);
+  assert.match(table, /not recorded/);
+});
+
+const turnRow = over => Object.assign({ key: 'acme/console/pr#8', repo: 'acme/console', id: '8', type: 'change', title: 'Fix the loop', author: 'rita', author_trusted: true,
+  why: 'It is yours to merge.', since: '2026-12-30T12:00:00Z', revision: 'abc', selectable: true,
+  recommendation: { recommendation: 'approve', reason: 'The checks pass.', revision: 'abc' } }, over);
+
+test('a Your turn row says who, why, how long and what the adjudicator thinks', () => {
+  const now = Date.parse('2026-12-30T14:30:00Z');
+  const v = panel.turnView(turnRow(), now);
+  assert.deepEqual([v.name, v.about, v.why, v.said, v.flagged], ['acme/console#8', 'rita · waiting 2 h', 'It is yours to merge.', 'Adjudicator: approve. The checks pass.', false]);
+  const w = panel.turnView(turnRow({ recommendation: undefined, selectable: false, author_trusted: false, flags: ['Workflow files', 'Author not trusted'] }), now);
+  assert.deepEqual([w.said, w.about, w.flags, w.flagged, w.selectable], ['Waiting for the adjudicator.', 'rita, not trusted · waiting 2 h', 'Workflow files · Author not trusted', true, false]);
+  const c = panel.turnView(turnRow({ recommendation: { recommendation: 'close', reason: 'It is covered by #9.' } }), now);
+  assert.equal(c.said, 'Adjudicator: close it. It is covered by #9.');
+});
+
+test('a recommendation on record is said in its own words, shadow mode too', () => {
+  const says = 'The adjudicator would recommend: approve.';
+  const v = panel.turnView(turnRow({ selectable: false, recommendation: { recommendation: 'approve', says, shadow: true, reason: 'The checks pass.', revision: 'abc' } }), 0);
+  assert.equal(v.said, says + ' The checks pass.');
+  assert.equal(panel.selectAllTicks(v), false);
+});
+
+test('an approval of several goes to the decision endpoint, pinned to the revision that was ticked', () => {
+  assert.deepEqual(panel.approval(turnRow(), 'abc', 'flow-1'), { url: '/api/repos/acme/console/items/8/decision',
+    body: { decision: 'approve', type: 'pr', comment: '', head: 'abc', bulk: 'flow-1' } });
+});
+
+test('a tick holds for the version and the flags it was given for', () => {
+  const ticked = { revision: 'abc', flags: '' }, now = over => panel.untick(ticked, panel.turnView(turnRow(over), 0));
+  assert.equal(now({}), '');
+  assert.match(now({ revision: 'def' }), /new commits/);
+  assert.match(now({ selectable: false }), /recommendation changed/);
+  assert.match(now({ flags: ['Security finding'] }), /look at its flags again/);
+  assert.equal(panel.untick({ revision: 'abc', flags: 'Workflow files' }, panel.turnView(turnRow({ flags: ['Workflow files'] }), 0)), '', 'ticked by hand with the flag in view');
+});
+
+test('Select all recommended ticks what the adjudicator recommends and nothing flags', () => {
+  const ticks = over => panel.selectAllTicks(panel.turnView(turnRow(over), 0));
+  assert.equal(ticks({}), true, 'recommended, no flag');
+  assert.equal(ticks({ selectable: false }), false, 'not recommended');
+  assert.equal(ticks({ flags: ['Security finding'] }), false, 'a flagged row is never ticked for you');
+  assert.equal(ticks({ flags: ['Workflow files'], selectable: false }), false);
+});
+
+test('Your turn says nothing before the hive sent it, and an empty list is a list', () => {
+  assert.equal(panel.view(answer()).turn, null);
+  assert.deepEqual(panel.view(answer({ your_turn: [] })).turn, []);
 });
 
 // The menu's Throughput chip and the card read one number (health.moving) and
@@ -172,4 +283,206 @@ test('no comparative word on the card without a source', () => {
   // nothing else at the top level compares.
   const top = panel.markup().split('<details')[0];
   assert.doesNotMatch(top, /faster|slower|above|below|usual|normal|too (much|little)|slow step|backing up/i);
+});
+
+// The card narrowed (hivecommons/hive#28911).
+const narrowed = over => ({ generated_at: '2026-12-31T15:20:00Z', view: Object.assign({
+  say: { about: 'filtered', line: 'CI holds the most: 4 of 6 items in work.', source: 'Rows the hive can move now, from the activity monitor: CI 4, Review 2.' },
+  open: 9, working: 6, produced: 2, merged: 0, began: '2026-12-30T03:00:00Z',
+  series: { produced: [null, 1, 2], open: [null, 8, 9], working: [null, 5, 6], merged: [null, 0, 0] },
+  queue: { change: 1, arriving: [null, 2, 1], leaving: [null, 1, 0], stages: [], hours: [] } }, over) });
+
+test('a filter is said in plain words', () => {
+  assert.equal(panel.filterWords({}), '');
+  assert.equal(panel.filterWords({ repo: 'acme/buzzsaw', for: 'end-user' }), 'buzzsaw, end users');
+  assert.equal(panel.filterWords({ workflow: 'default@1', author: 'hive' }), 'default@1, written by the hive');
+});
+
+test('a narrowed card has the hive\u2019s numbers for the filter and no target or advice', () => {
+  const v = panel.filtered(answer(), narrowed(), { repo: 'acme/buzzsaw' });
+  assert.deepEqual([v.produced, v.open, v.working, v.merged], ['2 per hour', '9 items', '6 in work', '0 per hour']);
+  assert.equal(v.mergedOutside, false, 'the target is for the whole hive');
+  assert.equal(v.say, 'CI holds the most: 4 of 6 items in work.');
+  assert.match(v.source, /activity monitor: CI 4, Review 2\. Read /);
+  assert.match(v.mergedSource, /^0 merged in the last hour for buzzsaw, from the hive.s record of merges\. Read /);
+  assert.deepEqual(v.lines.open, [8, 9], 'an hour that is not known is no point, and no 0');
+  assert.doesNotMatch(v.details.join(), /limit|target|producers|Not enough/);
+  assert.deepEqual(v.targets, panel.view(answer()).targets, 'the form keeps the hive\u2019s targets');
+});
+
+test('what is not known for a filter is said, and never filled with the whole hive\u2019s number', () => {
+  const whole = answer({ your_turn: [] });
+  const v = panel.filtered(whole, narrowed({ produced: null, merged: null, queue: { change: null } }), { author: 'hive' });
+  assert.deepEqual([v.produced, v.merged, v.net], ['\u2013 per hour', '\u2013 per hour', '']);
+  assert.match(v.details.join('\n'), /Not enough history yet for written by the hive\. The record that tells these apart began /);
+  assert.deepEqual(v.turn, [], 'Your turn is not narrowed');
+  for (const [failed, say] of [[false, /^Reading the numbers for buzzsaw/], [true, /could not be read/]]) {
+    const none = panel.filtered(whole, null, { repo: 'acme/buzzsaw' }, failed);
+    assert.deepEqual([none.produced, none.open, none.working, none.merged, none.queue, none.details], ['\u2013 per hour', '\u2013 items', '\u2013 in work', '\u2013 per hour', null, []]);
+    assert.match(none.say, say);
+  }
+});
+
+// The adjudicator's half of Details (hivecommons/hive#28825): the track
+// record of GET /api/adjudicator/track-record, the endpoint #28817 added.
+const adjAnswer = extra => Object.assign({
+  ok: true, shadow_mode: true,
+  total: { made: 25, accepted: 18, overridden: 6, refused: 1, refused_facts: { check_failed: 1 }, median_wait_minutes: 26 },
+  kinds: [
+    { type: 'change', ask: 'Allow CI to run on this pull request?', made: 22, accepted: 15, overridden: 5, refused: 2, refused_facts: { check_failed: 1, author_not_trusted: 1 }, median_wait_minutes: 21.5 },
+    { type: 'issue', ask: 'This issue waits for triage to be accepted before any work starts.', made: 3, accepted: 0, overridden: 0, refused: 0, median_wait_minutes: 90 },
+  ],
+  days: [
+    { day: '2026-12-30', made: 5, accepted: 3, overridden: 1, refused: 1, refused_facts: { author_not_trusted: 1 }, median_wait_minutes: 12 },
+    { day: '2026-12-29', made: 20, accepted: 15, overridden: 5, refused: 1, refused_facts: { check_failed: 1 }, median_wait_minutes: 4320 },
+  ],
+  lane: { waiting: 3, oldest_wait_s: 720, target_wait_s: 300 },
+}, extra);
+
+test('the adjudicator half answers the owner\u2019s two questions in plain words', () => {
+  const v = panel.adjView(adjAnswer());
+  assert.equal(v.say, 'People accepted 18 of 24 decided recommendations: 75%.');
+  assert.equal(v.shadow, 'Shadow mode is on: the adjudicator recommends, nothing acts on it, and a person decides.');
+  assert.equal(panel.adjView(adjAnswer({ shadow_mode: false })).shadow,
+    'Shadow mode is off: a recommendation reads as the adjudicator\u2019s own. A person still decides.');
+  assert.equal(v.lane, '3 items wait for a recommendation now; the oldest has waited 12 minutes. The target is 5 minutes.');
+  assert.equal(panel.adjView(adjAnswer({ lane: { waiting: 0, oldest_wait_s: 0, target_wait_s: 300 } })).lane,
+    'No item waits for a recommendation now.');
+  assert.equal(panel.adjView(adjAnswer({ lane: { waiting: 1, oldest_wait_s: 30, target_wait_s: 300 } })).lane,
+    '1 item waits for a recommendation now; the oldest has waited less than a minute. The target is 5 minutes.');
+  assert.equal(panel.adjView(adjAnswer({ lane: { waiting: 2, oldest_wait_s: 7200 } })).lane,
+    '2 items wait for a recommendation now; the oldest has waited 2 hours.', 'no target said when the answer has none');
+  assert.equal(panel.adjView(adjAnswer({ lane: { waiting: 2, oldest_wait_s: 900000 } })).lane,
+    '2 items wait for a recommendation now; the oldest has waited 10 days.');
+});
+
+test('shapes the answer may not carry whole: a kind without its ask, a refusal without its why', () => {
+  const v = panel.adjView(adjAnswer({
+    kinds: [{ type: 'change', made: 7, accepted: 3, overridden: 2, refused: 1, median_wait_minutes: 61 },
+      { type: 'issue', ask: 'x?', made: 2, accepted: 1, overridden: 1, refused: 3, refused_facts: { red_team_item: 2, newly_added_fact: 1 }, median_wait_minutes: 0 }]
+  }));
+  assert.deepEqual(v.kinds.map(r => r.label), ['change', 'issue \u2014 x?']);
+  assert.deepEqual(v.kinds[0].cells, ['7', '3', '2', 'not enough yet', '1', '1 h']);
+  assert.deepEqual(v.kinds[1].cells, ['2', '1', '1', 'not enough yet', '3 (newly_added_fact 1, a red-team item 2)', '\u2013']);
+});
+
+test('per day and per kind: made, accepted, overridden, refused and why, and the minutes', () => {
+  const v = panel.adjView(adjAnswer());
+  assert.deepEqual(v.kinds.map(r => r.label),
+    ['change \u2014 Allow CI to run on this pull request?', 'issue \u2014 This issue waits for triage to be accepted before any work starts.']);
+  assert.deepEqual(v.kinds[0].cells, ['22', '15', '5', '75%', '2 (the author is not trusted 1, a check failed 1)', '21 m']);
+  assert.deepEqual(v.kinds[1].cells, ['3', '0', '0', 'not enough yet', '0', '1 h']);
+  assert.deepEqual(v.days.map(r => r.label), ['2026-12-30', '2026-12-29'], 'newest first, the order the endpoint sends');
+  assert.deepEqual(v.days[0].cells, ['5', '3', '1', 'not enough yet', '1 (the author is not trusted 1)', '12 m']);
+  assert.deepEqual(v.days[1].cells, ['20', '15', '5', '75%', '1 (a check failed 1)', '3 d']);
+});
+
+// The facts check.go's Check() emits beside the plain checks — the two the
+// required-check refusals name — must read as words, not as their tokens.
+test('the required-check refusals render in plain words, not as their tokens', () => {
+  const v = panel.adjView(adjAnswer({
+    kinds: [{ type: 'change', ask: 'Allow CI to run on this pull request?', made: 7, accepted: 3, overridden: 2, refused: 2,
+      refused_facts: { required_checks_unread: 1, required_check_not_reported: 1 }, median_wait_minutes: 61 }]
+  }));
+  assert.deepEqual(v.kinds[0].cells, ['7', '3', '2', 'not enough yet',
+    '2 (a check the target branch requires had not reported 1, the checks the target branch requires could not be read 1)', '1 h']);
+});
+
+test('a kind with fewer than 20 decided cases says "not enough yet", never a percentage', () => {
+  const v = panel.adjView(adjAnswer());
+  assert.equal(v.kinds[1].cells[3], 'not enough yet');
+  // The headline holds itself to the same rule, and no recommendations is
+  // said as that, not as 0%.
+  assert.equal(panel.adjView(adjAnswer({ total: { made: 9, accepted: 4, overridden: 3 } })).say,
+    'Not enough decided recommendations yet: 7 of the 20 that say how often people agree.');
+  assert.equal(panel.adjView(adjAnswer({ total: { made: 0 } })).say, 'The adjudicator has no recommendations in the last 14 days yet.');
+});
+
+test('no answer yet, and one that could not be read', () => {
+  assert.equal(panel.adjView(null).say, 'Reading how the adjudicator does\u2026');
+  const v = panel.adjView({ unreadable: true });
+  assert.equal(v.say, 'The adjudicator\u2019s track record could not be read; the hive\u2019s log says why.');
+  assert.deepEqual([v.kinds, v.days, v.changes], [[], [], []]);
+});
+
+// The change log and the freeze switch ride on the same answer. The endpoint
+// does not carry them yet (#28821); the panel shows them the moment it does.
+test('every change self-tuning made and the freeze switch, when the answer carries them', () => {
+  const v = panel.adjView(adjAnswer({
+    self_tuning: 'observe',
+    changes: [{ what: 'the needs-owner threshold for changes that ask for CI', from: '70%', to: '75%',
+      why: 'people decided otherwise in 8 of 10 decided cases', at: '2026-12-30T14:00:00Z' }]
+  }));
+  assert.equal(v.tuning, 'Self-tuning is in observe: it logs what it would change and changes nothing.');
+  assert.equal(v.changes.length, 1);
+  const at = new Date('2026-12-30T14:00:00Z').toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  assert.equal(v.changes[0].words,
+    'the needs-owner threshold for changes that ask for CI: from 70% to 75%, because people decided otherwise in 8 of 10 decided cases. ' + at + '.');
+  assert.equal(panel.adjView(adjAnswer({ changes: [{ what: 'x', from: '1', to: '2' }] })).changes[0].words, 'x: from 1 to 2.');
+  assert.equal(panel.adjView(adjAnswer({ changes: [{ what: 'y', from: '2', to: '3', evidence: 'the held-out cases agreed 9 of 10' }] })).changes[0].words,
+    'y: from 2 to 3, because the held-out cases agreed 9 of 10.');
+  assert.equal(panel.adjView(adjAnswer({ self_tuning: 'off' })).tuning, 'Self-tuning is frozen: nothing changes by itself.');
+  assert.equal(panel.adjView(adjAnswer({ self_tuning: 'on' })).tuning, 'Self-tuning is on: it moves one step at a time, and every change is listed below.');
+  // Nothing the answer does not carry shows anything.
+  const today = panel.adjView(adjAnswer());
+  assert.equal(today.tuning, '');
+  assert.deepEqual(today.changes, []);
+});
+
+test('the adjudicator half draws two tables with the same columns, every word escaped', () => {
+  const html = panel.adjHtml(panel.adjView(adjAnswer()));
+  assert.match(html, /By kind of item, last 14 days/);
+  assert.match(html, /By day/);
+  assert.equal((html.match(/<table class="flow-adj-table">/g) || []).length, 2);
+  assert.equal((html.match(/<th scope="col">/g) || []).length, 14, 'seven columns, two tables');
+  assert.match(html, /Refused by the fact check/);
+  const poisoned = panel.adjHtml(panel.adjView(adjAnswer({ changes: [{ what: '<script>x</script>', from: 'a"&b', to: '2', at: 'no' }] })));
+  assert.ok(poisoned.includes('&lt;script&gt;'));
+  assert.doesNotMatch(poisoned, /<script>/);
+});
+
+test('the adjudicator half sits in Details and offers no control', () => {
+  const markup = panel.markup(), at = markup.indexOf('data-flow-adj-body');
+  assert.ok(at > markup.indexOf('<details'), 'inside Details');
+  // It never turns shadow mode off and never selects items: that stays a
+  // person's click (#28825).
+  assert.doesNotMatch(markup.slice(at), /<(form|input|select|textarea|button|fieldset)\b/i);
+});
+
+test('the adjudicator half is asked for on its own, at most once a minute', async () => {
+  const realFetch = globalThis.fetch;
+  const asks = [];
+  const bodyOf = () => { let html = '', sets = 0; return { get innerHTML() { return html; }, set innerHTML(v) { html = v; sets++; }, get sets() { return sets; } }; };
+  const cardOf = () => { const body = bodyOf(); return { _flow: {}, body, querySelector: sel => (sel === '[data-flow-adj-body]' ? body : null) }; };
+  globalThis.fetch = url => { asks.push(String(url)); return Promise.resolve({ ok: true, json: () => Promise.resolve(adjAnswer()) }); };
+  try {
+    const card = cardOf();
+    await panel.adjRefresh(card);
+    await panel.adjRefresh(card); // inside the minute: no second ask
+    assert.deepEqual(asks, ['/api/adjudicator/track-record?days=14']);
+    assert.equal(card._flow.adj && card._flow.adj.ok, true);
+    assert.equal(card.body.sets, 1);
+    assert.match(card.body.innerHTML, /People accepted 18 of 24 decided recommendations/);
+    panel.adjDraw(card); // nothing changed: not drawn again, the page cannot move
+    assert.equal(card.body.sets, 1);
+
+    const unreadable = cardOf();
+    globalThis.fetch = () => Promise.resolve({ ok: false, json: () => Promise.resolve({}) });
+    await panel.adjRefresh(unreadable);
+    assert.match(unreadable.body.innerHTML, /could not be read; the hive\u2019s log says why/);
+
+    const quiet = cardOf();
+    globalThis.fetch = () => Promise.reject(new Error('gone'));
+    await panel.adjRefresh(quiet);
+    assert.equal(quiet._flow.adj, undefined, 'a request that never arrived changes nothing');
+    assert.equal(quiet._flow.adjBusy, false, 'and does not hold the next refresh back');
+
+    // Guards: nothing is asked of a card that was not built, and a card
+    // without the adjudicator's place draws nothing.
+    await panel.adjRefresh({});
+    panel.adjDraw({});
+    assert.equal(asks.length, 1, 'no further ask');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

@@ -53,7 +53,7 @@ negotiable:
    next step.
 
 The shape to avoid is already in the tree.
-`checkModelAllowed` (`src/pkg/dashboard/contribute_ws.go:7954`) returns
+`checkModelAllowed` (`src/pkg/dashboard/contribute_ws.go:8003`) returns
 `true` for a relay that reported *no* model whenever
 `contribute_reject_unknown_models` is false — an undeterminable value admitted
 as permission. That is the fail-open the boundary document names as the
@@ -392,6 +392,14 @@ stating plainly:
   (`CanCreatePRs`, `src/crux/agentmode/agentmode.go:67`). Standby dispatch on
   such a lane is **refused**, with reason `mode_ceiling`. Donating cannot raise
   a lane's ceiling, so there is no PR to hold and nothing to dispatch.
+- **A repository held below the hive's level** — the ceiling is read per
+  repository too (`standbyModeCeilingReason`,
+  `src/pkg/dashboard/contribute_standby_dispatch.go`): a repo policy that holds
+  the item's repository below the hive's ACMM level can put it below the level
+  where the lane's default mode opens PRs (hivecommons/hive#28677). Standby
+  dispatch on such an item is **refused** with the same `mode_ceiling`, naming
+  the repository — donating cannot raise a repository's level any more than it
+  raises a lane's ceiling.
 
 So "a donated task yields a hold-gated PR at every ACMM level" holds for every
 level where the lane may open a PR, and at the levels where it may not, the

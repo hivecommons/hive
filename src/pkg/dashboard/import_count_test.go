@@ -193,9 +193,13 @@ func TestDashboardInternalImportCountRatchet(t *testing.T) {
 	// pkg/atomicfile only) whose edition store, plain builder and archive
 	// search the Hive News routes, today's on-demand front page and the
 	// daily publisher wire into the dashboard
-	// (hivecommons/hive#28899). Both sides' bumps stack on the merged
-	// tree: 109 + adjudication + forge + prosefilter = 112.
-	const maxDashboardInternalImports = 112
+	// (hivecommons/hive#28899), plus pkg/repoweight, the leaf (it imports
+	// no other hive package) whose one rule weighs how much new work each
+	// repository gets, served by GET /api/producers/repo-weights and the
+	// producer-allowed turn answer so the panel and the focus order cannot
+	// drift (hivecommons/hive#28991). Both sides' bumps stack on the
+	// merged tree: 112 + repoweight = 113.
+	const maxDashboardInternalImports = 113
 
 	entries, err := os.ReadDir(".")
 	if err != nil {

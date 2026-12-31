@@ -566,7 +566,11 @@ same decision stated as a level: every merge and hold gate — the
 `hive-merge` relay, the App self-authored sweep, the governor's merge lanes
 and the review hold — reads the level in force for the repository, so it
 does not merge by itself and its agent pull requests get the review hold,
-while issue/PR creation authority still follows the hive-wide level. Below
+and issue/PR creation authority reads that level too: the per-repository
+relay gates refuse a pull request or issue the repository's level does not
+allow (#28770), while the kick text, adjudication lane, ownership dashboard
+and standby hand-outs offer only what that level permits, so an agent is
+never told it may do there what the relay refuses (#28677). Below
 the L6 level in force, auto-merge is effectively off for every repo
 regardless of stored values, and merge authority is removed at
 the `hive-merge` relay, App self-authored sweep, and proxy direct-merge seam.

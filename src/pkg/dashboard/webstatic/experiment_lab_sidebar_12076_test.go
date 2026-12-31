@@ -41,7 +41,7 @@ func TestStaticExperimentLabSidebarEntry(t *testing.T) {
 		// The toggle says what it does, always states the L3 requirement, and
 		// surfaces the current level + an in-app notice/toast (no native dialog)
 		// when flipped on below L3.
-		`<span class="config-toggle-label">Experiment Lab (nous) ' + yamlHint('dashboard.experiment_lab') + ' <span class="text-muted">Adds the 🧪 Experiment Lab (nous) section and its sidebar entry on the next status refresh — no reload needed.</span></span></div>' +
+		`<span class="config-toggle-label">Show Experiment Lab in the left menu ' + yamlHint('dashboard.experiment_lab') + ' <span class="text-muted">Adds the Experiment Lab (nous) section and its menu entry within a few seconds, without a reload. Off by default. Switching it off hides both and keeps the data.</span></span></div>' +
         experimentLabToggleHelpHTML(currentACMMLevelForSettings(), 'dashboard') +`,
 		// The Features tab's "Nous / Experiment Lab" card shares the same helper.
 		"${experimentLabToggleHelpHTML(currentACMMLevelForSettings(), 'features')}",
@@ -53,7 +53,7 @@ func TestStaticExperimentLabSidebarEntry(t *testing.T) {
 		`noteExperimentLabSaved(values);`,
 		`id="experiment-lab-acmm-notice' + sfx + '" data-experiment-lab-acmm-notice="1" hidden`,
 		// Settings search finds the entry by either name.
-		`label: 'Experiment Lab (nous)', key: 'dashboard.experiment_lab'`,
+		`label: 'Show Experiment Lab in the left menu', key: 'dashboard.experiment_lab'`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html is missing %q", want)

@@ -250,6 +250,7 @@ js/ask.js
 js/ask-needs-hub.js
 js/config-state.js
 js/settings-search.js
+js/config-reads.js
 js/config-dialog.js
 js/config-tabs.js
 js/config-webhooks.js
