@@ -86,6 +86,30 @@ type NotificationsConfig struct {
 	// PREvents configures operator PR notices (#25209, #25215). Off by
 	// default.
 	PREvents PREventsConfig `yaml:"pr_events,omitempty" json:"pr_events,omitempty"`
+	// FlowSummary sends the Flow panel's hourly summary through the channels
+	// above (hivecommons/hive#28750): FlowSummaryOff (the default),
+	// FlowSummaryEveryHour or FlowSummaryUnderTarget.
+	FlowSummary string `yaml:"flow_summary,omitempty" json:"flow_summary,omitempty"`
+}
+
+// The values of notifications.flow_summary.
+const (
+	FlowSummaryOff         = "off"
+	FlowSummaryEveryHour   = "every_hour"
+	FlowSummaryUnderTarget = "under_target"
+)
+
+// FlowSummaryModes lists the values notifications.flow_summary accepts.
+var FlowSummaryModes = []string{FlowSummaryOff, FlowSummaryEveryHour, FlowSummaryUnderTarget}
+
+// FlowSummaryMode is notifications.flow_summary in force. Empty, and any
+// value it does not know, is FlowSummaryOff: nothing is sent unless asked for.
+func (n NotificationsConfig) FlowSummaryMode() string {
+	switch n.FlowSummary {
+	case FlowSummaryEveryHour, FlowSummaryUnderTarget:
+		return n.FlowSummary
+	}
+	return FlowSummaryOff
 }
 
 type NtfyConfig struct {

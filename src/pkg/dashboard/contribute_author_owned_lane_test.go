@@ -314,6 +314,12 @@ func TestAuthorOwnedReworkCaptionDoesNotSayHuman(t *testing.T) {
 			notWant: "waiting for the hive to pick it up",
 		},
 		{
+			name:    "adopt-now the hive took itself once the grace elapsed",
+			adopt:   StageTrackerAdoption{QueuedBy: stagelabels.AdoptForcedByGraceElapsed},
+			want:    "adoption grace elapsed",
+			notWant: "fork",
+		},
+		{
 			name:    "nudge-clock row the lane offers",
 			adopt:   StageTrackerAdoption{PoolOffered: true, Nudges: 2},
 			want:    "any worker may take it, @clubanderson's own included (2 nudges)",

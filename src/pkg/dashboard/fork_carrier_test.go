@@ -66,7 +66,7 @@ func TestAForkNobodyMayPushToIsHandedToAnotherWorker(t *testing.T) {
 		}
 		(*lapse)()
 		rec, _ = f.store.Get(key)
-		if rec.RerouteTo != "" || recForced(rec) || rec.FixAttempts[i].Outcome != fixAttemptNotTaken {
+		if rec.RerouteTo != "" || recForced(rec) || rec.FixAttempts[i].Outcome != stagelabels.FixAttemptNotTaken {
 			t.Fatalf("round %d lapsed: %+v, want it recorded and nothing adopted in a person's name", i+1, rec)
 		}
 		f.at = f.at.Add(2 * time.Hour)

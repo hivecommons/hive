@@ -502,9 +502,11 @@ type Record struct {
 	// rewrites the comment and clears it.
 	DecisionCommentRetired bool `json:"decision_comment_retired,omitempty"`
 	// AdoptForcedBy / AdoptForcedAt record an operator's "Adopt now": the
-	// login that forced adoption and when. The next sweep adopts by
-	// supersession at once, regardless of the author's presence and of
-	// maintainer_policy; the attempt clears it (MarkAdopted).
+	// login that forced adoption and when, or one of the hive's own markers
+	// (AdoptForcedByPersonTimer, AdoptForcedByAbandoned,
+	// AdoptForcedByGraceElapsed) when the hive recorded the mark itself. The
+	// next sweep adopts by supersession at once, regardless of the author's
+	// presence and of maintainer_policy; the attempt clears it (MarkAdopted).
 	AdoptForcedBy string    `json:"adopt_forced_by,omitempty"`
 	AdoptForcedAt time.Time `json:"adopt_forced_at,omitempty"`
 	// AdoptForcedNote is the operator's Adopt now comment, recorded on the
@@ -778,8 +780,11 @@ type Record struct {
 	FixAttempts []FixAttempt `json:"fix_attempts,omitempty"`
 	// RedDropped counts the red pushes cut from FixAttempts by FixAttemptsMax
 	// since the last fixed one, so the run of red commits is not capped with
-	// the list (hivecommons/hive#28269).
-	RedDropped int `json:"red_dropped,omitempty"`
+	// the list (hivecommons/hive#28269). RedDroppedAt is when the newest of
+	// them ended, so a person's later decision can leave them out
+	// (RedDroppedSince).
+	RedDropped   int       `json:"red_dropped,omitempty"`
+	RedDroppedAt time.Time `json:"red_dropped_at,omitzero"`
 	// AuthorDirection is the hub's budget for handing a recorded author
 	// direction to the author's relay while the PR is parked at
 	// 085-needs-decision (SetAuthorDirection, hivecommons/hive#24343). It is
