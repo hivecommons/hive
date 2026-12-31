@@ -285,7 +285,12 @@ func TestValidateReviewReports(t *testing.T) {
 		}
 		return set
 	})
-	if err := c.ValidateReviewReports("o/r", validVerdictJSONWithHead(t, "o/r", 1, "my-constraints", "approve", headMoveH2)); err != nil {
+	// "my-constraints" is not a default perspective, so the fixture helper's
+	// own validity check — the hive-wide set — would refuse it; build the
+	// report from a default-perspective fixture with the name swapped, as
+	// TestRecordReviewVerdictUsesTheHivesPerspectiveSet does.
+	custom := strings.Replace(validVerdictJSONWithHead(t, "o/r", 1, "correctness", "approve", headMoveH2), `"correctness"`, `"my-constraints"`, 1)
+	if err := c.ValidateReviewReports("o/r", custom); err != nil {
 		t.Fatalf("workflow-defined perspective refused: %v", err)
 	}
 	if err := c.ValidateReviewReports("o/r", validVerdictJSONWithHead(t, "o/r", 1, "correctness", "approve", headMoveH2)); err == nil {
