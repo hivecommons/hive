@@ -188,7 +188,10 @@ func (c *Client) closePRByCommand(ctx context.Context, displayRepo, owner, repo 
 		return false, err
 	}
 	notifyItemRefresh(owner+"/"+repo, number, true)
-	event := IssueUnparkEvent{Repo: displayRepo, Number: number, Actor: actor, Decision: note, CommentURL: candidate.GetHTMLURL()}
+	// Command names the command the sweep answered, as the issue-side close
+	// does, so the un-parked hook counts this close as that person's
+	// decision in the adjudicator's track record (hivecommons/hive#28820).
+	event := IssueUnparkEvent{Repo: displayRepo, Number: number, Actor: actor, Decision: note, CommentURL: candidate.GetHTMLURL(), Command: string(command.Kind)}
 	result.Closed = append(result.Closed, event)
 	if opts.ClosedAudit != nil {
 		opts.ClosedAudit(event)

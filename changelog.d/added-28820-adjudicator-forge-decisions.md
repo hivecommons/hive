@@ -1,0 +1,1 @@
+- The adjudicator's track record now counts decisions made on the forge — a merge, a close or a maintainer command, with the person's name and time — while the hive's own automatic merge still counts as no person agreeing, and a revert of a merged change marks the case taken back ([#28820](https://github.com/hivecommons/hive/issues/28820)).

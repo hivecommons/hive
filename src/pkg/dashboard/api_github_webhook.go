@@ -152,6 +152,15 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 	if len(res.ClaimedIssues) > 0 {
 		resp["claimed_issues"] = res.ClaimedIssues
 	}
+	// A person's close on the forge is their decision on the item; a merged
+	// revert takes the cases it names back (hivecommons/hive#28820). Both
+	// are read from this delivery by the forge adapter.
+	if res.Closed != nil {
+		s.adjudicatorNoteForgeClosed(*res.Closed)
+	}
+	if res.Revert != nil {
+		s.adjudicatorNoteForgeRevert(*res.Revert)
+	}
 	if n := s.scheduleWebhookTrackerRefresh(res, r.Header.Get("X-GitHub-Delivery")); n > 0 {
 		resp["tracker_refresh"] = n
 	}
