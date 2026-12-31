@@ -46,6 +46,7 @@ var experienceSections = []string{
 	"governor",
 	"runs-section",
 	"pr-throughput-section",
+	"hive-news-section",
 	"repos-section",
 	"activity-monitor-section",
 	"knowledge-section",
@@ -135,31 +136,31 @@ type ExperienceLayersResponse struct {
 var experienceLevelSections = map[int]map[string][]string{
 	1: {
 		"beginner": {
-			"overview-section", "sessions-section", "agents-section", "faq-section",
+			"overview-section", "hive-news-section", "sessions-section", "agents-section", "faq-section",
 		},
 		"intermediate": {
-			"overview-section", "sessions-section", "agents-section", "faq-section",
+			"overview-section", "hive-news-section", "sessions-section", "agents-section", "faq-section",
 			"knowledge-section", "inbox-section", "calendar-section",
 		},
 		"advanced": {
-			"overview-section", "sessions-section", "agents-section", "faq-section",
+			"overview-section", "hive-news-section", "sessions-section", "agents-section", "faq-section",
 			"knowledge-section", "inbox-section", "calendar-section",
 			"debug-section", "logs-section",
 		},
 	},
 	2: {
 		"beginner": {
-			"overview-section", "sessions-section", "agents-section", "faq-section",
+			"overview-section", "hive-news-section", "sessions-section", "agents-section", "faq-section",
 			"advisory-section", "activity-monitor-section",
 		},
 		"intermediate": {
-			"overview-section", "sessions-section", "agents-section", "faq-section",
+			"overview-section", "hive-news-section", "sessions-section", "agents-section", "faq-section",
 			"advisory-section", "activity-monitor-section",
 			"knowledge-section", "inbox-section", "calendar-section",
 			"search-section", "contributors-section", "meetings-section",
 		},
 		"advanced": {
-			"overview-section", "sessions-section", "agents-section", "faq-section",
+			"overview-section", "hive-news-section", "sessions-section", "agents-section", "faq-section",
 			"advisory-section", "activity-monitor-section",
 			"knowledge-section", "inbox-section", "calendar-section",
 			"search-section", "contributors-section", "meetings-section",
@@ -170,12 +171,12 @@ var experienceLevelSections = map[int]map[string][]string{
 		"beginner": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
 			"advisory-section", "activity-monitor-section",
-			"pr-throughput-section", "review-queue-section",
+			"pr-throughput-section", "hive-news-section", "review-queue-section",
 		},
 		"intermediate": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
 			"advisory-section", "activity-monitor-section",
-			"pr-throughput-section", "review-queue-section",
+			"pr-throughput-section", "hive-news-section", "review-queue-section",
 			"knowledge-section", "inbox-section", "calendar-section",
 			"search-section", "contributors-section", "meetings-section",
 			"repos-section", "runs-section",
@@ -183,7 +184,7 @@ var experienceLevelSections = map[int]map[string][]string{
 		"advanced": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
 			"advisory-section", "activity-monitor-section",
-			"pr-throughput-section", "review-queue-section",
+			"pr-throughput-section", "hive-news-section", "review-queue-section",
 			"knowledge-section", "inbox-section", "calendar-section",
 			"search-section", "contributors-section", "meetings-section",
 			"repos-section", "runs-section",
@@ -194,12 +195,12 @@ var experienceLevelSections = map[int]map[string][]string{
 		"beginner": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
 			"advisory-section", "activity-monitor-section",
-			"pr-throughput-section", "review-queue-section", "approvals-section",
+			"pr-throughput-section", "hive-news-section", "review-queue-section", "approvals-section",
 		},
 		"intermediate": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
 			"advisory-section", "activity-monitor-section",
-			"pr-throughput-section", "review-queue-section", "approvals-section",
+			"pr-throughput-section", "hive-news-section", "review-queue-section", "approvals-section",
 			"knowledge-section", "inbox-section", "calendar-section",
 			"search-section", "contributors-section", "meetings-section",
 			"repos-section", "runs-section",
@@ -207,7 +208,7 @@ var experienceLevelSections = map[int]map[string][]string{
 		"advanced": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
 			"advisory-section", "activity-monitor-section",
-			"pr-throughput-section", "review-queue-section", "approvals-section",
+			"pr-throughput-section", "hive-news-section", "review-queue-section", "approvals-section",
 			"knowledge-section", "inbox-section", "calendar-section",
 			"search-section", "contributors-section", "meetings-section",
 			"repos-section", "runs-section",
@@ -218,13 +219,13 @@ var experienceLevelSections = map[int]map[string][]string{
 		"beginner": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
 			"advisory-section", "activity-monitor-section",
-			"pr-throughput-section", "review-queue-section", "approvals-section",
+			"pr-throughput-section", "hive-news-section", "review-queue-section", "approvals-section",
 			"governor", "cost-panel",
 		},
 		"intermediate": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
 			"advisory-section", "activity-monitor-section",
-			"pr-throughput-section", "review-queue-section", "approvals-section",
+			"pr-throughput-section", "hive-news-section", "review-queue-section", "approvals-section",
 			"governor", "cost-panel",
 			"knowledge-section", "inbox-section", "calendar-section",
 			"search-section", "contributors-section", "meetings-section",
@@ -233,7 +234,7 @@ var experienceLevelSections = map[int]map[string][]string{
 		"advanced": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
 			"advisory-section", "activity-monitor-section",
-			"pr-throughput-section", "review-queue-section", "approvals-section",
+			"pr-throughput-section", "hive-news-section", "review-queue-section", "approvals-section",
 			"governor", "cost-panel",
 			"knowledge-section", "inbox-section", "calendar-section",
 			"search-section", "contributors-section", "meetings-section",
@@ -245,14 +246,14 @@ var experienceLevelSections = map[int]map[string][]string{
 		"beginner": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
 			"advisory-section", "activity-monitor-section",
-			"pr-throughput-section", "review-queue-section", "approvals-section",
+			"pr-throughput-section", "hive-news-section", "review-queue-section", "approvals-section",
 			"governor", "cost-panel",
 			"repos-section", "agent-activity-section",
 		},
 		"intermediate": {
 			"overview-section", "sessions-section", "agents-section", "faq-section",
 			"advisory-section", "activity-monitor-section",
-			"pr-throughput-section", "review-queue-section", "approvals-section",
+			"pr-throughput-section", "hive-news-section", "review-queue-section", "approvals-section",
 			"governor", "cost-panel",
 			"repos-section", "agent-activity-section",
 			"knowledge-section", "inbox-section", "calendar-section",
@@ -262,13 +263,13 @@ var experienceLevelSections = map[int]map[string][]string{
 		"advanced": {
 			// Every section in experienceSections, today's full dashboard.
 			"overview-section", "governor", "runs-section", "pr-throughput-section",
-			"repos-section", "activity-monitor-section", "knowledge-section",
-			"search-section", "inbox-section", "calendar-section", "meetings-section",
-			"customers-section", "review-queue-section", "contributors-section",
-			"advisory-section", "token-panel", "cost-panel", "sessions-section",
-			"acmm-eval-section", "debug-section", "audit-section", "approvals-section",
-			"nous-section", "logs-section", "agents-section", "agent-activity-section",
-			"faq-section",
+			"hive-news-section", "repos-section", "activity-monitor-section",
+			"knowledge-section", "search-section", "inbox-section", "calendar-section",
+			"meetings-section", "customers-section", "review-queue-section",
+			"contributors-section", "advisory-section", "token-panel", "cost-panel",
+			"sessions-section", "acmm-eval-section", "debug-section", "audit-section",
+			"approvals-section", "nous-section", "logs-section", "agents-section",
+			"agent-activity-section", "faq-section",
 		},
 	},
 }
@@ -381,7 +382,7 @@ func ResolveExperience(level int, tier string) (ExperienceLayer, bool) {
 }
 
 // experienceSectionIn reports whether id is in list. The lists are tiny (at
-// most 27 entries) and built once per request, so a linear scan is cheaper and
+// most 28 entries) and built once per request, so a linear scan is cheaper and
 // clearer than a set allocation here.
 func experienceSectionIn(list []string, id string) bool {
 	for _, candidate := range list {

@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -193,7 +195,10 @@ func TestExperienceHandlerRejectsNothingForGETOnly(t *testing.T) {
 // TestExperienceSectionCatalogMatchesDashboardTemplate keeps the Go section
 // ids and static-src/js/layout.js DASHBOARD_LAYOUT_TEMPLATE from drifting. A
 // section renamed in one place and not the other would silently stop being
-// hideable by the layer.
+// hideable by the layer. The comparison is both ways and order-sensitive: a
+// section added to the template but not to experienceSections is unknown to
+// every layer, so hiveExperienceApplySections hides it from every viewer
+// (#28922), and the catalog order is what orders visibility.
 func TestExperienceSectionCatalogMatchesDashboardTemplate(t *testing.T) {
 	b, err := os.ReadFile("static-src/js/layout.js")
 	if err != nil {
@@ -204,6 +209,21 @@ func TestExperienceSectionCatalogMatchesDashboardTemplate(t *testing.T) {
 		if !strings.Contains(layout, "'"+id+"'") {
 			t.Fatalf("experience section %q is not in DASHBOARD_LAYOUT_TEMPLATE", id)
 		}
+	}
+	m := regexp.MustCompile(`DASHBOARD_LAYOUT_TEMPLATE=\{main:\[([^\]]+)\]\}`).FindStringSubmatch(layout)
+	if m == nil {
+		t.Fatal("DASHBOARD_LAYOUT_TEMPLATE not found in layout.js")
+	}
+	var templateIDs []string
+	for _, field := range strings.Split(m[1], ",") {
+		field = strings.Trim(strings.TrimSpace(field), "'")
+		if field != "" {
+			templateIDs = append(templateIDs, field)
+		}
+	}
+	if !reflect.DeepEqual(templateIDs, experienceSections) {
+		t.Fatalf("experienceSections must equal DASHBOARD_LAYOUT_TEMPLATE.main in order:\n template: %v\n catalog:  %v",
+			templateIDs, experienceSections)
 	}
 	if len(experienceSections) != len(experienceLevelSections[6][string(ExperienceAdvanced)]) {
 		t.Fatalf("full console lists %d sections, catalog has %d",
