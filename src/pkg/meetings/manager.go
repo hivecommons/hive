@@ -305,6 +305,11 @@ type Manager struct {
 	// whatever their stored state; guarded by mu. It is in memory, so a
 	// record a crash left mid-join does not hold the channel afterwards.
 	joining map[string]bool
+	// turnHinted holds the companion meetings whose first smart-turn hint
+	// was already logged at Info, so that record stays one line per
+	// meeting (#29257); guarded by mu, cleared with the meeting like the
+	// consent maps.
+	turnHinted map[string]bool
 }
 
 // ErrInvalidRequest wraps a rejected JoinRequest.
@@ -360,6 +365,7 @@ func NewManager(opts Options) (*Manager, error) {
 		lobby:        map[string]*time.Timer{},
 		listeners:    map[int]func(Update){},
 		joining:      map[string]bool{},
+		turnHinted:   map[string]bool{},
 		ctx:          ctx, cancel: cancel,
 	}, nil
 }
