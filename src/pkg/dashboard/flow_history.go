@@ -109,8 +109,8 @@ type flowMovingSample struct {
 	Open   *int      `json:"open,omitempty"`
 	Person *int      `json:"person,omitempty"`
 	// In and Out are how many items came into and left the open set since the
-	// sample before (flow_queue.go); nil when that is not known. Stages is how
-	// many rows stood at each stage.
+	// sample before; nil when that is not known. Stages is how many rows stood
+	// at each stage.
 	In     *int           `json:"in,omitempty"`
 	Out    *int           `json:"out,omitempty"`
 	Stages map[string]int `json:"stages,omitempty"`
@@ -399,7 +399,8 @@ func (s *Server) recordOpenedStatus(status *StatusPayload, now time.Time) {
 
 // stageTrackerFlow records what this build saw and answers the flow block.
 // Moving is not sampled while the board still shows the snapshot of before a
-// restart, nor when the one rule is off and there is no health count.
+// restart, nor when the one rule is off and there is no health count; the open
+// count only from a complete board.
 func (s *Server) stageTrackerFlow(resp *StageTrackerResponse, status *StatusPayload, now time.Time) *StageTrackerFlow {
 	var cfg *config.Config
 	if s.deps != nil {
@@ -410,9 +411,14 @@ func (s *Server) stageTrackerFlow(resp *StageTrackerResponse, status *StatusPayl
 	s.recordOpenedStatus(status, now)
 	h.NoteProducerTurns(s.roleTurns().list(), now)
 	if resp.Health != nil && resp.freshness.restoredAt.IsZero() {
-		open, person := resp.OpenIssues+resp.OpenPRs, stageTrackerYourTurnCount(resp)
-		sample := flowMovingSample{Moving: resp.Health.Moving, Open: &open, Person: &person}
+		person := stageTrackerYourTurnCount(resp)
+		sample := flowMovingSample{Moving: resp.Health.Moving, Person: &person}
 		if resp.OpenCountsStaleReason == "" {
+			// A partial board would read as items having left, both as this
+			// sample's open count and as the reading a later one is compared
+			// with, so it is not read at all.
+			open := resp.OpenIssues + resp.OpenPRs
+			sample.Open = &open
 			h.NoteOpen(flowOpenKeys(resp.Items), now)
 			sample.Stages = flowStageCounts(resp.Items)
 		}
@@ -595,7 +601,7 @@ func flowStageCounts(items []StageTrackerItem) map[string]int {
 // hive did not record, never a 0.
 type FlowQueue struct {
 	// Change is how many more items are open than an hour ago; absent when no
-	// reading is that old.
+	// reading is that old, or the board now is not a complete, current one.
 	Change *int `json:"change,omitempty"`
 	// Arriving and Leaving are items per hour over the last day, newest last.
 	Arriving []*int `json:"arriving"`
@@ -611,8 +617,10 @@ type FlowQueueHour struct {
 	Counts []int     `json:"counts"` // null when nothing was recorded
 }
 
-// flowQueue draws the samples, oldest first, up to now.
-func flowQueue(samples []flowMovingSample, open int, now time.Time) FlowQueue {
+// flowQueue draws the samples, oldest first, up to now. open is the open count
+// read now; nil when the board it would come from is not a complete, current
+// one, and then no change is said either.
+func flowQueue(samples []flowMovingSample, open *int, now time.Time) FlowQueue {
 	q := FlowQueue{Arriving: make([]*int, hourlySeriesBuckets), Leaving: make([]*int, hourlySeriesBuckets), Stages: flowStageNames}
 	// Clock hours, so an hour keeps its name while the page is open.
 	first := now.UTC().Truncate(time.Hour).Add(-(hourlySeriesBuckets - 1) * time.Hour)
@@ -641,8 +649,8 @@ func flowQueue(samples []flowMovingSample, open int, now time.Time) FlowQueue {
 		// The newest reading at least an hour old.
 		if sample.Open != nil && age >= time.Hour {
 			q.Change = nil
-			if age <= time.Hour+flowQueueHourSlack {
-				change := open - *sample.Open
+			if open != nil && age <= time.Hour+flowQueueHourSlack {
+				change := *open - *sample.Open
 				q.Change = &change
 			}
 		}

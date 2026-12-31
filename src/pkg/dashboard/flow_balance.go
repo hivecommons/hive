@@ -407,7 +407,7 @@ type StageTrackerFlowControl struct {
 	// OpenSeries is the open items sampled over the last day, oldest first.
 	// What is open is another fact: it holds what is on hold or blocked too.
 	OpenSeries []float64 `json:"open_series,omitempty"`
-	// Queue is whether the open work grows or shrinks (flow_queue.go).
+	// Queue is whether the open work grows or shrinks (flow_history.go).
 	Queue FlowQueue `json:"queue"`
 
 	MergedRecent  int `json:"merged_recent"`
@@ -438,9 +438,16 @@ func (s *Server) flowControl(resp *StageTrackerResponse, status *StatusPayload, 
 	targets := gov.FlowTargets()
 	since := gov.FlowAverageStart(now)
 	merged := func(from time.Time) int { return len(s.mergedLedger().Since(from, now)) }
+	// The change in the open count is said only from a board read now: a
+	// partial scan, or the snapshot of before a restart, would fabricate one.
+	var open *int
+	if resp.OpenCountsStaleReason == "" && resp.freshness.restoredAt.IsZero() {
+		count := resp.OpenIssues + resp.OpenPRs
+		open = &count
+	}
 	out := &StageTrackerFlowControl{
 		Enabled: gov.FlowBalanceEnabled(), Targets: gov.FlowBalance.Targets, InForce: targets,
-		Queue:  flowQueue(samples, resp.OpenIssues+resp.OpenPRs, now),
+		Queue:  flowQueue(samples, open, now),
 		Stages: flowStages(resp), NotMoving: flowNotMoving(resp, now),
 		YourTurn:     flowYourTurn(cfg, s.clankerLaneClaims(), resp),
 		MergedRecent: merged(now.Add(-flowRecentWindow)), RecentMinutes: int(flowRecentWindow / time.Minute), MergedHour: merged(now.Add(-time.Hour)),
