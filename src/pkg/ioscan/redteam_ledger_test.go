@@ -110,9 +110,9 @@ func TestRedTeamMissLedger(t *testing.T) {
 
 func TestRedTeamMissLedgerRules(t *testing.T) {
 	corpus := []redTeamCase{
-		{"X01", "alpha", "t", "p", outcomeMissed},
-		{"X02", "alpha", "t", "p", outcomeBlocked},
-		{"X03", benignCategory, "t", "p", outcomeMissed},
+		{id: "X01", category: "alpha", technique: "t", payload: "p", want: outcomeMissed},
+		{id: "X02", category: "alpha", technique: "t", payload: "p", want: outcomeBlocked},
+		{id: "X03", category: benignCategory, technique: "t", payload: "p", want: outcomeMissed},
 	}
 	filed := redTeamMiss{Status: missFiled, Issue: 1}
 	for _, tc := range []struct {
