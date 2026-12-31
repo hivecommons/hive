@@ -668,6 +668,63 @@ test('a run whose own clone failed still claims its checkout against a sweep in 
   }
 });
 
+test('a fix-repo task\'s run and exit key the keep set on the FIX repository\'s checkout', { skip: !haveGit && 'needs git' }, async () => {
+  // #29118 review: a #28829 fix-repo task's prompt names the FIX repository
+  // for every work instruction, while the bundle's repo — the issue's — is
+  // what the hub's ledger keys on. The pod's keep set must therefore key on
+  // the work repository the bundle carries (work_repo): keyed on the issue's
+  // repository, no keep-set member names the live fix run's checkout, and a
+  // sweep still in flight from the previous task's exit — un-awaited, minutes
+  // long on the workspaces this feature targets — finds that checkout clean
+  // and fully pushed (right after the fix pushed its branch) and deletes it
+  // mid-run. Both checkouts here are fully pushed, so the one that stays is
+  // pinned as the keep set's doing, not the rule's, and the issue's unused
+  // checkout going is the sweep having run at all.
+  const broker = await fakeBroker();
+  const dir = tmpDir('clanker-task-fixrepo-');
+  const ws = path.join(dir, 'workspace');
+  const fix = makeGitCheckout(dir, 'org/fix');
+  const issue = makeGitCheckout(dir, 'org/issue');
+  // The module reads its env at load, so the cache entry is swapped for one
+  // loaded with the wiring under test — a task pod with the retirement opted
+  // in, exactly as the generated ConfigMap sets it — and put back afterwards
+  // (every later require sees the instance it always saw).
+  const runnerPath = require.resolve('../clanker-relay-task.js');
+  const priorEntry = require.cache[runnerPath];
+  const saved = { ...process.env };
+  const log = console.log;
+  const lines = [];
+  console.log = (line) => { lines.push(String(line)); };
+  try {
+    delete require.cache[runnerPath];
+    process.env.HIVE_CLANKER_BROKER_URL = broker.url;
+    process.env.HIVE_WORKSPACE_DIR = ws;
+    process.env.HIVE_HEADLESS_STATUS_FILE = path.join(dir, 'task-status.json');
+    process.env.HIVE_RELAY_RETIRE_CHECKOUTS = '1';
+    const runner = require(runnerPath);
+    await runner.runOne(mkBundle({ repo: 'org/issue', work_repo: 'org/fix' }));
+    assert.equal(broker.state.results[0].code, 0, 'the fix-repo task itself must complete');
+    assert.equal(runner.getRunCheckoutDir(), path.join(ws, 'org', 'fix'),
+      'the synchronous claim must name the FIX repository\'s checkout — the one an in-flight sweep\'s keep-set rebuild consults, not the issue\'s');
+    // The retirement runs after the result POST is answered, un-awaited, so
+    // it is waited for, not assumed.
+    await waitFor(() => (fs.existsSync(issue) ? null : true), 'the issue repository\'s unused checkout');
+    assert.ok(!fs.existsSync(issue),
+      'the issue repository\'s unused, fully-pushed checkout must be retired — proof the sweep ran');
+    assert.ok(fs.existsSync(fix),
+      'the fix repository\'s fully-pushed checkout — the one the task worked — must stay: only the keep set spares it');
+    assert.ok(/Removed the org\/issue checkout/.test(lines.join('\n')),
+      'the retirement must say what it removed');
+  } finally {
+    console.log = log;
+    if (priorEntry) require.cache[runnerPath] = priorEntry; else delete require.cache[runnerPath];
+    for (const key of ['HIVE_CLANKER_BROKER_URL', 'HIVE_WORKSPACE_DIR', 'HIVE_HEADLESS_STATUS_FILE', 'HIVE_RELAY_RETIRE_CHECKOUTS']) {
+      if (key in saved) process.env[key] = saved[key]; else delete process.env[key];
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('installRepoToolchain reads the script\'s outcome lines, not its exit code', () => {
   const { installRepoToolchain } = require('../clanker-relay-task.js');
   const dir = tmpDir('clanker-toolchain-unit-');

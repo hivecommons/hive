@@ -139,6 +139,23 @@ function repoCheckoutDir(repo) {
   return path.join(WORKSPACE_DIR, repo);
 }
 
+// bundleWorkRepo is the repository this task's WORK happens in — the one the
+// task prompt's checkout, base-branch and push instructions name: the fix
+// repository the hub declared with #28829's issue-body routing (work_repo,
+// the relay's taskWorkRepo of the task at hand), the issue's own repository
+// otherwise. A work_repo that is missing (a relay older than the field) or
+// malformed falls back to the issue's repository rather than being trusted:
+// the relay sends only one it resolved against its managed set. Statuses,
+// results and the claim log keep naming bundle.repo — the issue's repository,
+// which is what the hub's ledger keys on — while everything that follows the
+// CHECKOUT (the pre-task clone, the leftovers stash, the retirement's keep
+// set) keys here, exactly as the relay keys its own on taskWorkRepo.
+function bundleWorkRepo(bundle) {
+  const work = String(bundle && bundle.work_repo || '').trim();
+  if (work && REPO_SHAPE.test(work) && !work.split('/').some((seg) => seg === '.' || seg === '..')) return work;
+  return String(bundle && bundle.repo || '');
+}
+
 // ensureCheckout clones the task's repository when this pod has no checkout
 // of it yet. git fetches go through the broker's fetch-only route (the
 // insteadOf rewrite the wrapper installed); no credential is consulted,
@@ -272,8 +289,10 @@ const checkoutRetirement = createCheckoutRetirement({
 // is between tasks — remove the checkouts that provably hold nothing that is
 // not pushed. The leaving task's own checkout is kept (the next task on that
 // repo is told to reuse it), and so is whatever this pod claimed while the
-// sweep runs. Not awaited, like the relay's: the claim loop keeps serving
-// while the sweep's git reads run.
+// sweep runs. Both key on the WORK repository (bundleWorkRepo): a #28829
+// fix-repo task's checkout is the fix repository's, not the issue's. Not
+// awaited, like the relay's: the claim loop keeps serving while the sweep's
+// git reads run.
 function retirePushedCheckouts(repo, taskId) {
   if (!RETIRE_CHECKOUTS_ON_EXIT) return;
   const leaving = repoCheckoutDir(repo);
@@ -308,16 +327,21 @@ async function runOne(bundle) {
   const taskId = bundle.task_id;
   writeStatus('working', { task_id: taskId, task_gen: bundle.task_gen, repo: bundle.repo, number: bundle.number, result: 'working' });
   log(`task ${taskId} claimed (${bundle.repo || 'no repo'}#${bundle.number || '-'}); preparing`);
-  const checkout = validBundle(bundle) && bundle.repo ? ensureCheckout(bundle.repo) : '';
+  // #29118 review: the run's checkout is the WORK repository's — a #28829
+  // fix-repo task's prompt works the fix repository, not the issue's — so
+  // the clone, the stash and the retirement's keep set all key on
+  // bundleWorkRepo, exactly as the relay keys its own on taskWorkRepo.
+  const workRepo = bundleWorkRepo(bundle);
+  const checkout = validBundle(bundle) && workRepo ? ensureCheckout(workRepo) : '';
   // Claimed before anything yields (see runCheckoutDir): a sweep still
   // running from the previous task must spare this run's checkout. That is
-  // repoCheckoutDir(bundle.repo), NOT ensureCheckout's return: a clone that
+  // repoCheckoutDir(workRepo), NOT ensureCheckout's return: a clone that
   // failed leaves this runner with no checkout, but the task prompt's own
   // fallback clone then builds the SAME directory while the run is live, and
   // the sweep must spare that too (#29118 review). Over-keeping a directory
   // that exists on no disk is harmless: the sweep enumerates the workspace,
   // not the keep set.
-  runCheckoutDir = repoCheckoutDir(bundle.repo);
+  runCheckoutDir = repoCheckoutDir(workRepo);
   // A toolchain this pod cannot install (no route to a package index) is
   // lost, not hidden: the flag travels with the result and the relay logs it.
   let toolchainLost = false;
@@ -501,8 +525,8 @@ async function runOne(bundle) {
   const failed = !!spawnError || timedOut || startupTimedOut || code.code !== 0 || code.signal;
   log(`task ${taskId} CLI exited (${spawnError ? spawnError.message : timedOut || startupTimedOut ? 'killed at its deadline' : `code ${code.code}${code.signal ? ` signal ${code.signal}` : ''}`})`);
   await report(code.code, code.signal);
-  stashLeftovers(bundle.repo, taskId);
-  retirePushedCheckouts(bundle.repo, taskId);
+  stashLeftovers(workRepo, taskId);
+  retirePushedCheckouts(workRepo, taskId);
   writeStatus(failed ? 'failed' : 'done', {
     task_id: taskId, task_gen: bundle.task_gen,
     result: failed ? 'failed' : 'completed',

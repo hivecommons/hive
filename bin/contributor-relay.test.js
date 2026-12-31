@@ -29470,6 +29470,14 @@ test('remote-task mode: the task pod\'s prompt note names the task\'s real push 
     assert.ok(/push-to-fork/.test(fixRepo.prompt), 'a push-to-fork fix-repo task must be told it is one');
     assert.ok(/https:\/\/github\.com\/test-login\/widget/.test(fixRepo.prompt), 'the push bullet must name the fork of the fix repository');
     assert.ok(!/https:\/\/github\.com\/test-login\/issue\b/.test(fixRepo.prompt), 'a fork of the issue\'s repository is not on the write allowlist');
+    // #29118 review: the task pod keys its checkout lifecycle (pre-task clone,
+    // leftovers stash, retirement keep set) on the repository the task WORKS,
+    // so the bundle must carry it — the fix repository of a fix-repo task,
+    // the task's own repository otherwise — while repo stays the issue's,
+    // which is what the hub's ledger keys on.
+    assert.strictEqual(plain.work_repo, 'org/widget', 'a plain task\'s bundle must carry its own repository as the work repository');
+    assert.strictEqual(fixRepo.work_repo, 'org/widget', 'a fix-repo task\'s bundle must carry the FIX repository as the work repository');
+    assert.strictEqual(fixRepo.repo, 'org/issue', 'the bundle\'s repo stays the issue\'s repository, which the hub\'s ledger keys on');
     for (const note of [plain.prompt, forked.prompt]) {
       assert.ok(!/\$HIVE_CLANKER_GITHUB_API\/user\b/.test(note), 'the read example must not name /user, which the broker refuses');
       assert.ok(/\$HIVE_CLANKER_GITHUB_API\/repos\//.test(note), 'the read example must be a /repos/<owner>/<name>/... path the broker serves');

@@ -45,9 +45,11 @@
 //     the status check above;
 //   - not in the caller's keep set — the leaving task's checkout, the current
 //     task's, a parked task's, a live parallel fix session's, a fix
-//     preempting the primary's, or the run a task pod just claimed: the
-//     persistent checkout the next task on the same repo is told to reuse
-//     survives its own task's exit.
+//     preempting the primary's, or the run a task pod just claimed (keyed on
+//     the repository that run's task WORKS — a #28829 fix-repo task's fix
+//     repository, which the remote bundle carries as work_repo, not the
+//     issue's): the persistent checkout the next task on the same repo is
+//     told to reuse survives its own task's exit.
 //
 // Everything else stays. A checkout that fails any check is kept, and so is
 // one whose git call fails (a held index lock, a missing binary): the sweep

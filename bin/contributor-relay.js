@@ -12436,6 +12436,16 @@ function remoteTaskPromptNote(task) {
 // via startRemoteHeadlessRun) appends the broker note BEFORE building the
 // argv, so this field and command/stdin carry one and the same prompt and the
 // note cannot exist in one and miss the other.
+//
+// `work_repo` is the repository the task's WORK happens in (taskWorkRepo: the
+// fix repository of a #28829 fix-repo task, `repo` otherwise) — the one the
+// prompt's checkout, base-branch and push instructions name. The task pod
+// keys its whole checkout lifecycle on it (the pre-task clone, the leftovers
+// stash and the #29083 retirement's keep set), while `repo` stays the issue's
+// repository, which is what claims and completions key the hub's ledger on
+// (#29118 review: a fix-repo task deferred to the primary slot reaches task
+// pods, and a keep set keyed on the issue's repository names no checkout the
+// live run works).
 function remoteTaskBundle(task, built, prompt) {
   const env = {
     HIVE_CONTRIBUTOR_FOOTER_MODE: 'environment',
@@ -12459,6 +12469,7 @@ function remoteTaskBundle(task, built, prompt) {
     task_gen: task.task_gen,
     kind: task.kind,
     repo: task.repo,
+    work_repo: taskWorkRepo(task),
     number: task.number,
     title: task.title,
     prompt,
