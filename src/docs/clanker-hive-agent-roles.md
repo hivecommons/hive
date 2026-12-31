@@ -2850,6 +2850,16 @@ adjudicating is not the lane: it also counts pull requests already handed to a
 person or already ruled on. The adjudicator's queue effect is `resolves`, so
 Drain mode, which pauses agents that produce, does not pause it.
 
+**Recording a recommendation.** For any item that asks a person, an
+adjudicator can record what it recommends with
+`POST /api/contribute/role-work/recommendation`. The hive checks an approval
+against facts it reads itself. The record, the checks and what a reader sees
+are in [Adjudicator recommendations](adjudicator-recommendations.md). The same
+worker is handed those items when it names the source `your_turn`, which
+`bin/scanner-worker.sh` does by default. A worker with its own
+`HIVE_SCANNER_REST_SOURCES` must add it. `offerable_total` counts them only for a
+worker that names the source.
+
 ## Point Clankers at CI work
 
 CI work is per pull request (a failing check on a specific head), not per

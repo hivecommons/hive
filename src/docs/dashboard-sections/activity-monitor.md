@@ -366,7 +366,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   a read that could not account for every standing request — a second maintainer's request still unanswered — keeps the ask even then, and the row's count names only the points the hive could read in full), *PR in progress · stuck: needs you* (the hive has no move left on a head that is not through its review: red or conflicting with no worker offered it again, parked by a gate before its review ended, or left by a contributor who went offline;
   this is the one state outside a finished review in which a pull request asks), *PR in progress · stuck* (a worker reported that it cannot do what is owed and nobody is offered it: the hover has the report, [#27998](https://github.com/hivecommons/hive/issues/27998);
   or, asking nothing, a row that `pr_wait` calls `stuck`, described below — a head between its retry rounds, or the hive's own draft past its idle limit — where the one rule would otherwise read it as moving or waiting outside;
-  not while `decisions.one_rule.mode` is `off`), *PR in progress · changes requested* (a maintainer asked for changes on this head: that is the decision, so the row asks nothing and waits for the author) ([#27631](https://github.com/hivecommons/hive/issues/27631)), *Review · filed for help* (the PR's agent filed its issue for outside help, [#26992](https://github.com/hivecommons/hive/issues/26992));
+  not while `decisions.one_rule.mode` is `off`), *PR in progress · fix owed* (the hive's review or a maintainer asked for changes on this head: that comes before any question about it, so the row asks nothing and waits for the next commit, [#28794](https://github.com/hivecommons/hive/issues/28794)) ([#27631](https://github.com/hivecommons/hive/issues/27631)), *Review · filed for help* (the PR's agent filed its issue for outside help, [#26992](https://github.com/hivecommons/hive/issues/26992));
   *Merge queue · 2nd*, *Merge queue · testing in batch* (a member of the batch an open merge train pull request is testing now: `simple.fact` is `testing in batch`, from the row's `train_batch`, [#27656](https://github.com/hivecommons/hive/issues/27656)), *Merge queue · waiting its turn* (every refresh slot of the base is in use and the row has no place in a train of two or more;
   its hover adds where it stands among the pull requests waiting for the slot and for how long, *4th for the refresh slot on v6 · waiting 23h.*, from the row's `preparation.position` and `preparation.since`), *Soaking · 4m left*, *Merging*, *Merged*.
   A pull request row that still reads *Merge queue* alone is counted as `merge-queue-without-fact` in `consistency.by_rule`.
@@ -409,8 +409,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   The hive shows it when it cannot refresh a fact past its age limit.
   The hover explains that the hive is reading the facts again.
   The row shows no decision pill or decision buttons until the facts are current.
-  Select **Checking** in the health line to filter for these rows.
-  The count appears only when there are rows to check ([#27710](https://github.com/hivecommons/hive/issues/27710)).
+  The health line counts these rows under **Moving**, and its hover says how many there are ([#27710](https://github.com/hivecommons/hive/issues/27710), [#28903](https://github.com/hivecommons/hive/issues/28903)).
   A row the hive has not read again since it restarted is shown as the previous process left it while its facts are within their limits;
   past them, or when it is not on the saved board, it is this `checking` row like any stale one ([below](#payload-freshness-and-stage-engine-reference), [#28006](https://github.com/hivecommons/hive/issues/28006)).
   Only without a usable saved board, or when none of its rows is current any more, does such a row carry `unread` instead: it shows its stage alone with no qualifier, and the one line above the table says why once ([#27873](https://github.com/hivecommons/hive/issues/27873)).
@@ -459,7 +458,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   The first button drawn is the filled one.
   There is no **Send back** button: *Give direction*, the closes, *Hold* and *Adopt* are in the row menu, and the menu of a blocked issue that does not ask opens with *Unblock*.
   A pull request that is listed under one issue while that issue's row speaks for a different pull request has its pill and buttons on the row of the other issue it names.
-  A pull request asks only at *Review · passed* (*Review · filed for help* is that state under its policy's name), *Review · fix pushed*, *Review* with the shield icon, whether a count stands (*Review · 2/5*) or nothing is counted yet (a security sign-off owed before the review has passed, also on a draft, which offers no merge) and *PR in progress · stuck: needs you*: the resolver moves every other ask to the stuck state, so a pill never stands beside a chevron that says work is in progress, waiting or running.
+  A pull request asks only at *Review · passed* (*Review · filed for help* is that state under its policy's name), *Review · fix pushed*, *Review* with the shield icon, whether a count stands (*Review · 2/5*) or nothing is counted yet (a security sign-off on a flagged head that is still parked before its review has passed, or on a hive with no reviewer; it offers no merge) and *PR in progress · stuck: needs you*: the resolver moves every other ask to the stuck state, so a pill never stands beside a chevron that says work is in progress, waiting or running.
   The payload's `consistency.by_rule` counts what does not fit: `ask-outside-allowed-stage` (always zero), `approve-offered-not-mergeable`, `chevron-text-not-in-vocabulary`, `asking-row-off-grammar` (a reason that is missing or too long, a lead button that is not an approval), `needs-decision-but-nothing-to-press` (no row can draw the ask), and, for visibility and not as a fault, `stuck-needs-you`.
   A row whose review checked a maintainer's requested changes also carries a line such as *2 of 2 requested changes done*, with each point and its evidence on hover.
   One line under the title says why, always as one sentence of at most 90 characters from a fixed set (a reviewer's own question is shown whole instead), picked by what parked the row (`stage_tracker_simple_why.go`);
@@ -2387,14 +2386,19 @@ under reduced motion it says so and only pops.
 
 The row effect is reusable in the SPA as `celebrateRow(rowEl, {kind: 'merged' | 'closed-by-merge'})`.
 Class names: `ham-sticky` (the pinned bar), `ham-merged-count` / `ham-merged-pop` (chip, popover), `ham-merged-ico` (the bee), `ham-merged-n` / `ham-merged-sub` (the counters;
-each holds one `ham-odo` drum of `ham-odo-col` wheels — `ham-odo-roll` while one rolls — and `ham-odo-static` plates, with the value on `data-odo-value` and `aria-label`), `ham-merged-vel` (the merge velocity), `ham-merged-proj` (the week/year projections), `ham-merged-spark` (the 24-hour velocity sparkline), `cue-flight` / `cue-flight-fade` (the glyph), `merge-banners` / `merge-banner`.
+each holds one `ham-odo` drum of `ham-odo-col` wheels — `ham-odo-roll` while one rolls — and `ham-odo-static` plates, with the value on `data-odo-value` and `aria-label`), `ham-merged-vel` (the merge velocity), `ham-merged-avg` (the average beside it), `ham-merged-proj` (the week/year projections), `ham-merged-spark` (the 24-hour velocity sparkline), `cue-flight` / `cue-flight-fade` (the glyph), `merge-banners` / `merge-banner`.
 
-**Merge velocity, projections, and sparkline** — Beside the *N today · N this week* sub-line, the chip shows a **merge velocity** (`X.X/hr`), **projected merges per week** (`N/wk`) and **per year** (`N/yr`), and a **24-hour velocity sparkline**.
-All three are derived from the server's single `mergedLedgerVelocity` helper — the trailing 60-minute merge rate — so the dashboard chip, the activity-detail widget, and any other consumer agree by construction.
+**Merge velocity, projections, and sparkline** — Beside the *N today · N this week* sub-line, the chip shows a **merge velocity** (`X.X/hr now`), its **24-hour average** (`X.X/hr 24h avg`), **projected merges per week** (`N/wk`) and **per year** (`N/yr`), and a **24-hour velocity sparkline**.
+The rates come from the server's single `mergedLedgerVelocity` helper, over 60 minutes and over 24 hours, and the projections from the 60-minute one, so the dashboard chip, the activity-detail widget, and any other consumer agree by construction.
 
 - **Velocity** (`velocity_per_hour`): merges in the last 60 minutes, divided by 1 hour.
   A quiet hive reads an honest `0.0/hr`;
   an older hive whose payload predates the field hides the rate entirely (never a fabricated number).
+- **Average** (`average_per_hour`, `average_hours`): merges in the past 24 hours, divided by 24.
+  Before the hive has recorded 24 hours of merges it covers the hours there are, rounded up to whole hours, and says so: `0.8/hr 4h avg`, with the reason in the tooltip.
+  Nothing is extrapolated, and nothing is shown before the first merge ([#28903](https://github.com/hivecommons/hive/issues/28903)).
+  Both rates keep a fixed width, so a new number moves nothing beside it.
+  On a phone the average is in the chip's tooltip only.
 - **Projections** (`merged_per_week`, `merged_per_year`): simple extrapolations — `week = velocity × 168`, `year = velocity × 8760`.
   They are labelled *projected* in the tooltip and `aria-label` with the basis: "Projected from the trailing 60 min merge rate" (the window is `velocityWindowMinutes`, never a hardcoded 60;
   the `aria-label` reads "Projected merges N/wk and N/yr" before the basis, so a screen reader hears what the numbers are).

@@ -56,9 +56,18 @@ func ReviewHolds(in Inputs) []ReviewHold {
 // verdict a base-branch merge redrew on unchanged content, #13086) lifts the verdict hold, and with a
 // blocking verdict on the current head also the dispatcher's hold, which that
 // verdict placed (#12962).
+//
+// While the current head owes changes no verdict asks anybody: not this head's,
+// and not one carried from an earlier head (hivecommons/hive#28794). The
+// self-merge sweep still holds on them (review.LatestVerdictHold). What the
+// dispatcher parked for another reason (no fixer, its fix cap) stays.
 func reviewSwarmHolds(in Inputs, current *review.Aggregate, hold *review.HumanReviewHold) []ReviewHold {
 	var out []ReviewHold
 	var heldHead string
+	changesOwed := current != nil && current.Verdict == review.VerdictChangesRequested
+	if changesOwed && hold != nil && current.PersonQuestionWaits && hold.PlacedByVerdict(*current) {
+		hold = nil
+	}
 	if current != nil {
 		heldHead = current.HeadSHA
 		switch {
@@ -68,7 +77,7 @@ func reviewSwarmHolds(in Inputs, current *review.Aggregate, hold *review.HumanRe
 			out = append(out, ReviewHold{Kind: ReviewHoldRequiresHuman, Reason: "review verdict requires a human", Since: current.FirstRecorded()})
 		}
 	}
-	if len(out) == 0 {
+	if len(out) == 0 && !changesOwed {
 		if carried, head, ok := carriedVerdictHold(in.Verdicts, in.PR); ok {
 			out = append(out, carried)
 			heldHead = head
@@ -94,16 +103,21 @@ func blocksOnHead(current *review.Aggregate) bool {
 
 // carriedVerdictHold is review.LatestVerdictHold over the PR's verdicts: the
 // hold the self-merge sweep enforces, so the board shows what blocks a merge.
-// It also returns the head the holding verdict was recorded on.
+// It also returns the head the holding verdict was recorded on. Each verdict
+// is normalized before it is judged (hivecommons/hive#28794), so a verdict
+// recorded before the changes-first rule carries the same hold — or, with a
+// question waiting behind its change request, no hold at all — as a fresh one.
 func carriedVerdictHold(items []review.Aggregate, pr ghpkg.ReviewQueueEntry) (ReviewHold, string, bool) {
 	var mine []review.Aggregate
 	for _, a := range items {
 		if samePR(a.Repo, a.Number, pr) {
-			mine = append(mine, a)
+			mine = append(mine, a.Normalize())
 		}
 	}
 	h, ok := review.LatestVerdictHold(mine)
-	if !ok {
+	if !ok || h.ChangesOwed {
+		// ChangesOwed: the changes were pushed and the new head has no verdict
+		// yet. Its review asks again if the question still stands.
 		return ReviewHold{}, "", false
 	}
 	kind, what := ReviewHoldRequiresHuman, "required a human"

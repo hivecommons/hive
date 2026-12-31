@@ -543,6 +543,13 @@ func samePR(repo string, number int, pr ghpkg.ReviewQueueEntry) bool {
 // HeadVerdict returns the most recent verdict on the PR's head, or (when
 // there is none) the most recent verdict on an older head. The dashboard's
 // your-turn decision reads the current head the same way (#12329).
+//
+// The returned verdict is normalized (review.Aggregate.Normalize), so a
+// verdict recorded before the changes-first rule reads as a fresh one would
+// (hivecommons/hive#28794): every ask surface that reads through here — the
+// review pipeline's card, the ownership decisions — agrees with the board
+// row, which normalizes on its own read. Only the selected verdict pays the
+// scan, the same per-lookup shape AggregateFor and the stage tracker use.
 func HeadVerdict(items []review.Aggregate, pr ghpkg.ReviewQueueEntry) (current, stale *review.Aggregate) {
 	for i := range items {
 		a := &items[i]
@@ -559,6 +566,11 @@ func HeadVerdict(items []review.Aggregate, pr ghpkg.ReviewQueueEntry) (current, 
 	}
 	if current != nil {
 		stale = nil
+		n := current.Normalize()
+		current = &n
+	} else if stale != nil {
+		n := stale.Normalize()
+		stale = &n
 	}
 	return current, stale
 }
