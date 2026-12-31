@@ -72,6 +72,13 @@ type Repo struct {
 	DefaultBranch string `json:"default_branch,omitempty"`
 	// Description is the repo's short description (may be empty).
 	Description string `json:"description,omitempty"`
+	// Archived reports that the forge marks the repo read-only: every push
+	// to it is refused. A worker must never be pointed at an archived fork
+	// as its push target (hivecommons/hive#28935).
+	Archived bool `json:"archived,omitempty"`
+	// Parent is the "owner/name" slug of the repo this one is a fork of;
+	// empty when it is not a fork or the forge did not say.
+	Parent string `json:"parent,omitempty"`
 }
 
 // Issue is a forge-neutral issue. It maps GitHub issues and GitLab issues onto

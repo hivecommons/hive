@@ -69,6 +69,10 @@ func webhookClaimFixture(t *testing.T) (*ContributeWSHub, *Server, *ghpkg.ClaimL
 	hub.assignGate = func(context.Context, string, int) (ghpkg.IssueAssignGate, error) {
 		return ghpkg.IssueAssignGate{}, nil
 	}
+	// The fork-archived pre-dispatch read (#28935) is another live
+	// selectTask call the webhook receiver never makes; answer "no fork
+	// yet" through the seam so the assertion above stays strict.
+	hub.forkRepoReaderHook = &stubForkReader{}
 	return hub, s, ledger
 }
 
