@@ -1,0 +1,1 @@
+- Rewrote the agent settings Prompt Template page's copy in plain, short sentences and explained `kick` at its first always-visible use, and a regression test now keeps every sentence on the page at 20 words or fewer (Refs #28843).
