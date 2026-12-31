@@ -179,7 +179,9 @@ func TestDeriveFromModelOverrides(t *testing.T) {
 
 	held := labeled
 	held.Park.Holds = []string{"hold"}
-	held.Issue.HoldLabel = "hold"
+	heldIssue := *labeled.Issue // copy: Issue is a pointer shared with labeled
+	heldIssue.HoldLabel = "hold"
+	held.Issue = &heldIssue
 	if got := issues.Derive(held); got.Stage != stagelabels.Excluded {
 		t.Fatalf("override displaced a hold: %+v", got)
 	}
@@ -230,8 +232,8 @@ func TestExplainOverrides(t *testing.T) {
 	if len(trace) != 2 || !trace[0].Matched || trace[0].ID != "follow-up" || trace[0].State != "follow-up" {
 		t.Fatalf("matched walk: %+v", trace)
 	}
-	if trace[1].Skipped == "" || trace[1].Evaluated {
-		t.Fatalf("pr-only rule must be kind-skipped: %+v", trace[1])
+	if trace[1].Skipped != "" || trace[1].Evaluated || trace[1].Matched {
+		t.Fatalf("a rule after the first match is listed unevaluated: %+v", trace[1])
 	}
 	for _, pr := range trace[0].Predicates {
 		if !pr.Holds || !pr.Known {
@@ -251,10 +253,15 @@ func TestExplainOverrides(t *testing.T) {
 	if len(trace) != 3 || !trace[2].Builtin || !trace[2].Matched || trace[2].State != dec.ModelState {
 		t.Fatalf("unmatched walk must end in the built-in fallback: %+v", trace)
 	}
+	if trace[1].Skipped == "" || trace[1].Evaluated {
+		t.Fatalf("pr-only rule must be kind-skipped: %+v", trace[1])
+	}
 
 	held := f
 	held.Park.Holds = []string{"hold"}
-	held.Issue.HoldLabel = "hold"
+	heldIssue := *f.Issue
+	heldIssue.HoldLabel = "hold"
+	held.Issue = &heldIssue
 	dec, trace = stageengine.Explain(p, stagelabels.IssueItem, held)
 	if dec.Stage != stagelabels.Excluded {
 		t.Fatalf("held decision %+v", dec)
