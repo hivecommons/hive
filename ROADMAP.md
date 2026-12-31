@@ -769,6 +769,70 @@ need for self-generated work, an unexplained bad write, a compliance ask)
 and SQLite-to-stage-labels migration path are recorded in the #24964
 reviews.
 
+## CNCF maturity
+
+Hive Commons is a CNCF Sandbox project: the TOC accepted it on 2026-09-28
+([cncf/sandbox#516](https://github.com/cncf/sandbox/issues/516)), and
+onboarding is nearly done — the
+[onboarding tracker](https://github.com/hivecommons/cncf-sandbox-onboarding)
+stands at 34 of 36 items, the two open ones waiting on CNCF staff
+(repo-local map: [src/docs/cncf-sandbox-onboarding.md](src/docs/cncf-sandbox-onboarding.md)).
+This section records the maturity question onboarding deliberately does
+not answer: **whether to apply for CNCF Incubation is neither committed
+nor ruled out** ([#29173](https://github.com/hivecommons/hive/issues/29173)),
+so the Sandbox assertions in the README, GOVERNANCE.md and the website
+stay facts about today rather than an implied trajectory.
+
+The question is re-checked against adoption evidence, because an
+Incubation application is built from exactly that evidence. Revisit when
+any of these holds:
+
+- a third independent Production adopter is listed in
+  [ADOPTERS.md](ADOPTERS.md) — the tunaos.org fleet moved to the
+  [hive-lite fork](#community-forks-hive-lite) on 2026-12-17, leaving two
+  (KubeStellar Console and Project Bluefin);
+- an adopter that entered through the [hosted hub](#hosted-hive-hub)
+  converts into a self-hosted production fleet;
+- the CNCF or the community asks for an application.
+
+Failing those, the next scheduled re-check is due by 2027-06-30. A
+re-check is one maintainer decision taken in an open issue labelled
+`roadmap`, and its outcome is recorded here: a target with a date, a
+non-goal moved into [Non-goals](#non-goals-current), or a new trigger set
+replacing this one.
+
+Distance to CNCF's
+[Incubation application template](https://github.com/cncf/incubation/blob/main/.github/ISSUE_TEMPLATE/template-incubation-application.md),
+first assessed 2026-12-31 — the raw material largely exists, and the gaps
+are adopter-side:
+
+- **Have — a public adopter list with levels.** The template requires a
+  publicly documented list of adopters indicating adoption level;
+  [ADOPTERS.md](ADOPTERS.md) carries it with Production / Pre-production /
+  Evaluation tiers.
+- **Have, unverified — adopters in capacity.** The template requires use
+  in an appropriate capacity by at least 3 independent adopters, where
+  dev/test capacity counts for Incubation (production is the Graduation
+  bar). Two Production and four Pre-production adopters are listed;
+  which of them would count toward the requirement has not been
+  confirmed with any of them.
+- **Gap — adopter interviews.** 5–7 adopter interviews via the CNCF
+  questionnaire are required before Due Diligence assignment; none are
+  recorded, and the listed adopter base is barely larger than the
+  requirement.
+- **Gap — TOC verification of adopters.** The TOC verifies use at the
+  expected level from a list the project provides; no such list has
+  been assembled.
+- **Have, unassessed — documented integrations.** The template requires
+  clearly documented integrations and/or compatibility with CNCF and
+  non-CNCF projects; the [integrations
+  catalog](https://hivecommons.dev/integrations) (repo-local:
+  [src/docs/integrations.md](src/docs/integrations.md)) is the raw
+  material and has not been measured against the template's expectations.
+- **Gap — process reviews.** A governance review and a TAG Security
+  joint assessment are template requirements; neither has been
+  scheduled.
+
 ## Recently shipped (September 2026)
 
 Roughly ninety v4 releases (v4.19.0 → v4.51.2) landed between 2026-09-08 and

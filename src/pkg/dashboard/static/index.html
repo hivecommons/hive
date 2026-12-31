@@ -3493,6 +3493,7 @@
     .repo-ci-pressure-pill { flex: 0 0 auto; font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.02em; line-height: 1; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); white-space: nowrap; text-transform: uppercase; border: 1px solid color-mix(in srgb, var(--indigo) 45%, transparent); background: color-mix(in srgb, var(--indigo) 12%, transparent); color: var(--indigo); cursor: help; }
     .repo-ci-pressure-pill[data-level="saturated"] { border-color: color-mix(in srgb, var(--red) 45%, transparent); background: color-mix(in srgb, var(--red) 12%, transparent); color: var(--red); }
     .repo-coverage-pill { flex: 0 0 auto; font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.02em; line-height: 1; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); white-space: nowrap; border: 1px solid color-mix(in srgb, var(--yellow) 45%, transparent); background: color-mix(in srgb, var(--yellow) 15%, transparent); color: var(--yellow); cursor: help; }
+    .repo-producer-visit-pill { flex: 0 0 auto; font-size: var(--fs-2xs); font-weight: 700; letter-spacing: 0.02em; line-height: 1; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-pill); white-space: nowrap; border: 1px solid color-mix(in srgb, var(--orange) 45%, transparent); background: color-mix(in srgb, var(--orange) 15%, transparent); color: var(--orange); cursor: help; }
     .repo-card-reference { border-style: dashed; opacity: 0.85; }
     .repo-reference-provider { color: var(--muted); }
     .repo-reference-link { color: inherit; text-decoration: none; }
@@ -34061,7 +34062,10 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       if (state.stage !== STAGE_TRACKER_SIMPLE_MERGE) return [state.stage, state.fact, place ? stageTrackerOrdinal(place) : ''].filter(Boolean).join(' · ');
       const left = stageTrackerSoakLeft(subject).replace(/^\W+/, '');
       // A soak that is over leaves the row its place, not a bare "Soaking".
-      const word = Number(subject.stage) === STAGE_TRACKER_SIMPLE_SOAK && !left ? '' : STAGE_TRACKER_SIMPLE_WORDS[Number(subject.stage) || 0];
+      // A soak whose time left the hive does not know is still a soak: the
+      // row says "Soaking" with no time (hivecommons/hive#28611).
+      const soakOver = !left && !!(subject.merge_gate && subject.merge_gate.soak_over);
+      const word = Number(subject.stage) === STAGE_TRACKER_SIMPLE_SOAK && soakOver ? '' : STAGE_TRACKER_SIMPLE_WORDS[Number(subject.stage) || 0];
       // A member of the batch a merge train pull request is testing says so,
       // until it is merging or merged (simple.fact, from items[].train_batch).
       if (state.fact === STAGE_TRACKER_SIMPLE_IN_BATCH && !STAGE_TRACKER_SIMPLE_BATCH_OVER.includes(word)) return state.stage + ' · ' + state.fact;
@@ -34369,11 +34373,32 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         !state.no_delegate && [STAGE_TRACKER_SIMPLE_DELEGATE, STAGE_TRACKER_SIMPLE_DELEGATE_LABEL, STAGE_TRACKER_SIMPLE_DELEGATE_TIP]].filter(Boolean);
       return `${pill}${offers.map(button).join('')}`;
     }
+    // The "Why you" line's warning yellow and its underlined links do not
+    // live in tracker.css: the served shell is capped at 1 MiB by
+    // TestDashboardScriptRealIndexShellBudget (#23619) and the base branch
+    // had left no bytes under it, so the two declarations ride the
+    // externalized main script and are mounted once here, the way skins.js
+    // mounts its style element (#28604 moved the usage gauges' markup for
+    // the same reason). The node harnesses run these renderers with no
+    // document or a stub without a head; the guard keeps them testable.
+    const STAGE_TRACKER_SIMPLE_WHY_STYLE_ID = 'ham-simple-why-style';
+    function stageTrackerSimpleWhyStyles() {
+      if (typeof document === 'undefined' || !document.head) return;
+      let el = document.getElementById(STAGE_TRACKER_SIMPLE_WHY_STYLE_ID);
+      if (!el) {
+        el = document.createElement('style');
+        el.id = STAGE_TRACKER_SIMPLE_WHY_STYLE_ID;
+        el.textContent = '.ham-simple-why-you { color: var(--status-warn); }'
+          + ' .ham-simple-why-you .ham-ref { color: inherit; text-decoration: underline; }';
+        document.head.appendChild(el);
+      }
+    }
     // The line under the title that says why the reader is asked: the server's
     // one short sentence (simple.why), drawn as it is; the whole reason
     // (simple.why_full) is its tooltip. None where the hive's answer already
     // stands beside the pill.
     function stageTrackerSimpleWhyHtml(subject, state) {
+      stageTrackerSimpleWhyStyles();
       const why = stageTrackerSimpleDecisionWhyHtml(subject, state);
       if (!state.requested_changes) return why;
       const evidence = (subject.requested_changes || []).map(p =>
@@ -34394,7 +34419,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       // A row that names somebody else says why it does, then the reason.
       const other = stageTrackerSimpleWaitsFor(state);
       if (other) return `<p class="ham-simple-why" title="${esc(state.why_full || state.why)}">${esc(stageTrackerSimpleWaitsWhy(other))} ${stageTrackerSimpleRefsHtml(state.why, subject)}</p>`;
-      return `<p class="ham-simple-why" title="${esc(state.why_full || state.why)}">Why you: ${stageTrackerSimpleRefsHtml(state.why, subject)}</p>`
+      return `<p class="ham-simple-why ham-simple-why-you" title="${esc(state.why_full || state.why)}">Why you: ${stageTrackerSimpleRefsHtml(state.why, subject)}</p>`
         + (state.facts ? `<p class="ham-simple-why">${esc(state.facts)}</p>` : '')
         // Information only: nothing to press, and no choice changes with it.
         + (subject.adjudicator_says ? `<p class="ham-simple-why">${esc(subject.adjudicator_says)}</p>` : '');
@@ -36226,10 +36251,18 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return true;
     }
 
-    // Pure: the lowercase labels on any of a row's members.
+    // Pure: the lowercase labels on any of a row's members. The first member
+    // is the row's own item. "blocked" is the word the row shows, not the raw
+    // label: an issue can keep the label for the rest of its work while its
+    // row reads "CI" or "Claimed".
     function stageTrackerLabelsOn(members) {
       const have = new Set();
       members.forEach(m => (Array.isArray(m.labels) ? m.labels : []).forEach(l => have.add(String(l).toLowerCase())));
+      const state = members[0] && members[0].simple;
+      if (state) {
+        if (state.marker !== 'hold' && (state.marker === 'blocked' || state.blocked)) have.add('blocked');
+        else have.delete('blocked');
+      }
       return have;
     }
 
@@ -59479,6 +59512,25 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
       return `<span class="repo-coverage-pill" title="${esc(repoCoverageTip(sum))}">🛡 ${sum.covered}/${sum.total}</span>`;
     }
 
+    // The producer rotation flag (hivecommons/hive#28769): coverage says a
+    // producer role is HANDED this repository; this pill says when a
+    // producer last actually visited it. The incident behind the issue was
+    // two repositories covered on paper that no producer pass ever reached,
+    // with nothing reporting the difference. Silent while the repository is
+    // visited within its expected rotation (a producer cadence times the
+    // repositories that role covers); present when it has gone past it; and
+    // absent on a paused repository, whose pill already says no agent work
+    // runs there.
+    function repoProducerVisitPillHTML(r) {
+      if (!r || !r.producerRotationOverdue || r.paused) return '';
+      const hours = Math.round((Number(r.producerRotationSeconds) || 0) / 3600);
+      const windowText = hours >= 1 ? ' (expected within ~' + hours + 'h)' : '';
+      const tip = r.lastProducerVisit
+        ? 'Producer rotation: the last producer visit was ' + formatDashboardDateTime(r.lastProducerVisit) + ', older than the expected rotation' + windowText + '.'
+        : 'Producer rotation: no producer visit is recorded while this hive\'s producers visit other repositories' + windowText + '. Coverage is not a pass — check the producer fleet\'s rotation.';
+      return `<span class="repo-producer-visit-pill" title="${esc(tip)}">🕘 ${r.lastProducerVisit ? 'producer overdue' : 'producer unvisited'}</span>`;
+    }
+
     function renderRepos(repos) {
       refreshSectionCardShell('repos-section');
       if (_repoResizeDrag || _repoOrderDrag) return;
@@ -59798,6 +59850,8 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
         const pausedPill = r.paused ? `<span class="repo-paused-pill" title="${esc(pauseTip)}">⏸ ${r.archived ? 'archived' : 'paused'}</span>` : '';
         // Role coverage gap (#28769): which roles cover this repository.
         const coveragePill = repoCoveragePillHTML(r);
+        // Producer rotation flag (#28769): when a producer last visited it.
+        const producerVisitPill = repoProducerVisitPillHTML(r);
         const ciPressurePill = r.ciPressure && r.ciPressure.level && r.ciPressure.level !== 'normal'
           ? `<span class="repo-ci-pressure-pill" data-level="${esc(r.ciPressure.level)}" title="${esc('CI queue: ' + r.ciPressure.queued + ' queued, ' + r.ciPressure.inProgress + ' running, oldest queued ' + Math.round(r.ciPressure.oldestQueuedAgeS / 60) + 'm')}">CI ${esc(r.ciPressure.level)}</span>` : '';
         // Red-main circuit breaker (#13630): a required check red on the
@@ -59889,7 +59943,7 @@ next kick: ${agentCollapsedTimestampDetail(nextMs, a && (a.nextKickAt || a.nextK
           ${cardForge.kind === 'github'
             ? `<div class="repo-provider-label" style="color:${isPublic ? 'var(--muted)' : 'var(--indigo)'}" title="This repo lives on ${esc(hostLabel)}${isPublic ? '' : ' (GitHub Enterprise), not public github.com'}">${esc(hostLabel)}${isPublic ? '' : ' · Enterprise'}</div>`
             : `<div class="repo-provider-label" data-forge="${esc(cardForge.kind)}" style="color:var(--indigo)" title="This repo lives on ${esc(cardForge.name)} at ${esc(cardForge.host)}">${cardForge.icon} ${esc(cardForge.name)} · ${esc(cardForge.host)}</div>`}
-          <div class="repo-name">${orderHandle}<a href="${esc(repoUrl)}" target="_blank" rel="noopener" title="${esc(r.full || r.name)}" style="color:inherit;text-decoration:none">${esc(r.full || r.name)}</a><span class="repo-header-badges">${overviewFilter && overviewRepoMatches ? `<span class="repo-filtered-chip">${overviewRepoMatches.count} matching</span>` : ''}${pillFilterIsActive ? repoPillFilterClearChip(repoFilterCounts) : ''}${swarmPill}${currentBasePill}${forkPill}${ciPressurePill}${coveragePill}${pausedPill}${repoHealthSlotHTML(cardRepo)}</span>${autoMergeBtn}${openPrsCtl}${strategyBtn}<span class="repo-header-spacer"></span><span class="repo-header-actions">${writebackCtl}${swarmBtn}${pauseBtn}</span></div>${redMainHtml}
+          <div class="repo-name">${orderHandle}<a href="${esc(repoUrl)}" target="_blank" rel="noopener" title="${esc(r.full || r.name)}" style="color:inherit;text-decoration:none">${esc(r.full || r.name)}</a><span class="repo-header-badges">${overviewFilter && overviewRepoMatches ? `<span class="repo-filtered-chip">${overviewRepoMatches.count} matching</span>` : ''}${pillFilterIsActive ? repoPillFilterClearChip(repoFilterCounts) : ''}${swarmPill}${currentBasePill}${forkPill}${ciPressurePill}${coveragePill}${producerVisitPill}${pausedPill}${repoHealthSlotHTML(cardRepo)}</span>${autoMergeBtn}${openPrsCtl}${strategyBtn}<span class="repo-header-spacer"></span><span class="repo-header-actions">${writebackCtl}${swarmBtn}${pauseBtn}</span></div>${redMainHtml}
           <div class="repo-stats">
             <div class="repo-stat"><a href="${esc(repoUrl + cardForge.issuesPath)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><div class="spark-row"><span class="num">${r.issues >= 0 ? r.issues : '?'}</span>${iSpark}</div><div class="label">issues</div></a>${issueBreakdown}</div>
             <div class="repo-stat"><a href="${esc(repoUrl + cardForge.changesPath)}" target="_blank" rel="noopener" style="color:inherit;text-decoration:none"><div class="spark-row"><span class="num">${r.prs >= 0 ? r.prs : '?'}</span>${pSpark}</div><div class="label">PRs</div></a>${prBreakdown}</div>
@@ -107679,7 +107733,7 @@ function burnAreaChart() {
         </div>
         <details style="margin-bottom:10px;flex-shrink:0;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:var(--sp-4) var(--sp-5)"${(ps.owner || ps.repo || ps.path) ? ' open' : ''}>
           <summary style="font-size:0.72rem;font-weight:600;color:var(--text);cursor:pointer">Import from repo</summary>
-          <p style="font-size:0.65rem;color:var(--muted);margin:var(--sp-3) var(--sp-0)">Pull this agent's kick prompt from a file in a GitHub repo. The repo must be on the operator's allowlist. Owner, repo, and path are all required.</p>
+          <p style="font-size:0.65rem;color:var(--muted);margin:var(--sp-3) var(--sp-0)">Pull this agent's prompt from a file in a GitHub repo. The repo must be on the operator's allowlist. Owner, repo, and path are all required.</p>
           <div class="config-field-row">
             <div class="config-field"><label style="font-size:0.7rem">Owner</label><input type="text" id="pt-ps-owner" value="${esc(ps.owner || '')}" placeholder="e.g. hivecommons"></div>
             <div class="config-field"><label style="font-size:0.7rem">Repo</label><input type="text" id="pt-ps-repo" value="${esc(ps.repo || '')}" placeholder="e.g. hive"></div>
@@ -107690,11 +107744,11 @@ function burnAreaChart() {
           </div>
           <label style="display:flex;align-items:center;gap:var(--sp-4);margin:var(--sp-3) var(--sp-0);font-size:0.72rem;cursor:pointer;font-weight:400">
             <input type="checkbox" id="pt-ps-keep-linked" style="width:auto;margin:var(--sp-0)"${ps.owner ? ' checked' : ''}>
-            <span>Keep linked to repo (live) <span class="text-muted">— resolve the prompt at kick time so repo edits propagate. Unchecked: fetch once and bake a static copy.</span></span>
+            <span>Keep linked to repo (live) <span class="text-muted">— read the prompt from the repo for every run, so repo edits propagate. Unchecked: fetch once and bake a static copy.</span></span>
           </label>
           <button class="hv-btn btn-primary btn-sm" data-action="importPromptFromRepo">Import Prompt</button>
         </details>
-        <p style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:var(--sp-4);flex-shrink:0">Kick template with <code>$​{VAR}</code> placeholders. Edit the raw template or preview with variables expanded.</p>
+        <p style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:var(--sp-4);flex-shrink:0">The kick template is the prompt for one agent run (a kick). Write it with <code>$​{VAR}</code> placeholders. Edit the raw template, or preview it with the variables expanded.</p>
         <div style="display:flex;gap:var(--sp-3);margin-bottom:var(--sp-4);flex-shrink:0">
           <button class="hv-btn btn-primary btn-sm" id="prompt-btn-edit" data-action="switchPromptMode" data-arg0="edit">Edit</button>
           <button class="hv-btn btn-primary btn-sm" id="prompt-btn-preview" data-action="switchPromptMode" data-arg0="preview">Preview</button>

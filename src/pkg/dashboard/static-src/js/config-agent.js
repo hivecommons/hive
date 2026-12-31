@@ -1072,7 +1072,7 @@
         </div>
         <details style="margin-bottom:10px;flex-shrink:0;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:var(--sp-4) var(--sp-5)"${(ps.owner || ps.repo || ps.path) ? ' open' : ''}>
           <summary style="font-size:0.72rem;font-weight:600;color:var(--text);cursor:pointer">Import from repo</summary>
-          <p style="font-size:0.65rem;color:var(--muted);margin:var(--sp-3) var(--sp-0)">Pull this agent's kick prompt from a file in a GitHub repo. The repo must be on the operator's allowlist. Owner, repo, and path are all required.</p>
+          <p style="font-size:0.65rem;color:var(--muted);margin:var(--sp-3) var(--sp-0)">Pull this agent's prompt from a file in a GitHub repo. The repo must be on the operator's allowlist. Owner, repo, and path are all required.</p>
           <div class="config-field-row">
             <div class="config-field"><label style="font-size:0.7rem">Owner</label><input type="text" id="pt-ps-owner" value="${esc(ps.owner || '')}" placeholder="e.g. hivecommons"></div>
             <div class="config-field"><label style="font-size:0.7rem">Repo</label><input type="text" id="pt-ps-repo" value="${esc(ps.repo || '')}" placeholder="e.g. hive"></div>
@@ -1083,11 +1083,11 @@
           </div>
           <label style="display:flex;align-items:center;gap:var(--sp-4);margin:var(--sp-3) var(--sp-0);font-size:0.72rem;cursor:pointer;font-weight:400">
             <input type="checkbox" id="pt-ps-keep-linked" style="width:auto;margin:var(--sp-0)"${ps.owner ? ' checked' : ''}>
-            <span>Keep linked to repo (live) <span class="text-muted">— resolve the prompt at kick time so repo edits propagate. Unchecked: fetch once and bake a static copy.</span></span>
+            <span>Keep linked to repo (live) <span class="text-muted">— read the prompt from the repo for every run, so repo edits propagate. Unchecked: fetch once and bake a static copy.</span></span>
           </label>
           <button class="hv-btn btn-primary btn-sm" data-action="importPromptFromRepo">Import Prompt</button>
         </details>
-        <p style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:var(--sp-4);flex-shrink:0">Kick template with <code>$​{VAR}</code> placeholders. Edit the raw template or preview with variables expanded.</p>
+        <p style="font-size:var(--fs-sm);color:var(--muted);margin-bottom:var(--sp-4);flex-shrink:0">The kick template is the prompt for one agent run (a kick). Write it with <code>$​{VAR}</code> placeholders. Edit the raw template, or preview it with the variables expanded.</p>
         <div style="display:flex;gap:var(--sp-3);margin-bottom:var(--sp-4);flex-shrink:0">
           <button class="hv-btn btn-primary btn-sm" id="prompt-btn-edit" data-action="switchPromptMode" data-arg0="edit">Edit</button>
           <button class="hv-btn btn-primary btn-sm" id="prompt-btn-preview" data-action="switchPromptMode" data-arg0="preview">Preview</button>

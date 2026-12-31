@@ -37,6 +37,7 @@ click Merge on GitHub"), the manual-merge word reads `Awaiting human merge · fe
 `060 Reviewed`, `080 Awaiting merge admission` and `100 Merge queue` all light *Merge gate* as "Ready for auto merge" (the chevron tooltip says "not yet admitted — <reason>" for 060/080 and "admitted, merging" for 100);
 `095 Pre-merge soak` lights the same column as "Soaking" (hive's move;
 tooltip "admitted, soaking — Xm left", headline "Pre-merge soak — Xm left" counted down in the page from the payload's `soak.until` / `merge_gate.soak_until` and re-derived on the 15 s cue tick while the poll answers 304, aged from the lane's last sweep), so an admitted PR inside its soak window is no longer drawn as merging;
+the lane's soak clock is kept on the record also when a person's approval answered the review, whose stage reason (`reviewer-verdict:requires_human:human-approved@login`) then stands in place of `contributor-lane:soaking` ([#28611](https://github.com/hivecommons/hive/issues/28611));
 the chevron's own tooltip names the exact stage.
 Covering pull requests nest under their issue.
 An issue with no PR yet draws the whole strip like any other row, lit at Open, Actionable or Claimed with the steps ahead faint.
@@ -393,7 +394,7 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   | --- | --- | --- |
   | 1 | *Merging*, *Merged* | It is happening or done; nothing else matters |
   | 2 | *Merge queue · testing in batch* | Its checks run now, together with the others |
-  | 3 | *Soaking · 4m left* | A wait with a known end, which being first in the train does not shorten. Once the soak is over the next line applies |
+  | 3 | *Soaking · 4m left* | A wait with a known end, which being first in the train does not shorten. A soak whose time left the hive does not know reads *Soaking* alone; only once the soak clock is known to be over (`merge_gate.soak_over`) does the next line apply ([#28611](https://github.com/hivecommons/hive/issues/28611)) |
   | 4 | *Merge queue · 2nd* | The place in a train of two or more, in the header's order. A row that also waits for a refresh slot shows its place, since the place says when its turn comes |
   | 5 | *Merge queue · waiting its turn* | No place in a train, and every refresh slot of the base is in use |
 
@@ -495,6 +496,12 @@ A Simple row is the issue and its pull request, the title, seven chevrons and an
   | An issue marked likely done, its one verification spent | *A merged pull request may have finished this — close it, or say what is left.* |
   | An issue the hive verified done but could not close (`hive/verify-close`, `hive/already-done`, `hive/covered-by-pr`) | *The hive verified this is done but could not close it — close it?* |
   | Anything else | the row's own question, or *Nothing says what this needs. It was parked as …* with the reason's name. A row with neither does not ask: it reads stuck |
+
+  The whole *Why you:* line is drawn in the skin's warning yellow (`--status-warn`) so it stands out under the title, in dark mode, light mode and every skin; a link in it takes the same colour and keeps an underline.
+  The other lines drawn under a title (what an open issue waits for, a wait for somebody else, a *Waiting for you* outcome, requested changes, the facts line under *Why you:*) keep the plain text colour ([#28611](https://github.com/hivecommons/hive/issues/28611)).
+  A GitHub Approve review answers the review's question as a recorded `/hive decision approve` does: when the newest trusted review on the head approves it, was given after the verdict that asked, comes from the person the stage pass accepted as the head's approver, and no change request stands beside it, the row stops asking for that question — the security perspective's included — and the ownership pass no longer counts it as your turn; it waits for the hive with *@login approved this head on GitHub, which answers Hive's review; …*.
+  That wait says the hive merges the pull request, so where no Hive lane merges it (a hand-merge verdict, an author no merge lane admits) the hand-merge decision still asks instead ([#28620](https://github.com/hivecommons/hive/pull/28620)).
+  A new push, a later verdict that asks a person again, a standing sentinel flag and a breaking change still ask ([#28611](https://github.com/hivecommons/hive/issues/28611)).
 
   A head that cannot merge (it conflicts, a check is red, or its review asked for changes) never offers **Approve and merge**;
   when it asks at all it reads *PR in progress · stuck: needs you*.
@@ -821,6 +828,8 @@ Different filters combine with AND, and every number on a chip is the rows it wo
 - Label chips, described below, alphabetical and case-insensitive.
   Chips within one family OR;
   families AND.
+  The **blocked** chip reads the row, not the raw GitHub label: it lists the rows that say *blocked*.
+  An issue that keeps the label while its row shows *Claimed*, *CI* or *On hold* is not among them.
   The former 🙋 **Needs human** chip is retired;
   a stored filter or an old `am.needsHuman=1` link migrates to **Your turn**.
 
@@ -2481,7 +2490,7 @@ Stages 080, 095 and 100 share the **Merge queue** column (the column was *Merge 
 ids, classes and JSON keys — `merge_gate`, `trackerColumnMergeGate` — keep the old name) (060 *reviewed* is pre-admission — it can still regress to 070 — so it lights **CI / Review** with the word *Review passed*), but they do not mean the same thing.
 Use the stage word and live detail, not the presence of a working glyph, to judge merge progress ([#15073](https://github.com/hivecommons/hive/issues/15073)).
 
-Every PR at the gate now carries `merge_gate: {state, reason, sweep_running, last_sweep_at, next_sweep_at, soak_until}` in the payload (mirrored on the issue's nested `linked_prs`;
+Every PR at the gate now carries `merge_gate: {state, reason, sweep_running, last_sweep_at, next_sweep_at, soak_until, soak_over}` in the payload (mirrored on the issue's nested `linked_prs`;
 the countdown is worked out in the page from the end time, never shipped as seconds left — and the 095 caption ships without its countdown, the page appending the words from the same end time — so an unchanged board keeps its ETag, #28840;
 the merge train's estimate `eta_s` / `eta_at` / `eta_basis`, the head reason's countdown words and `stalled_s` are still served but left out of the ETag hash the same way `generated_at` is, so a train riding a quiet board does not move it either), and the lit chevron reads one word per state, in pipeline order, with the live detail after a `·`:
 

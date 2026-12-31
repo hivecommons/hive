@@ -20,7 +20,7 @@
 8993 cmd/hive/main.go
 2162 cmd/hive/main_eval_cycle.go
 863 cmd/hive/main_helpers.go
-4670 cmd/hive/main_sweeps.go
+4591 cmd/hive/main_sweeps.go
 878 cmd/hive/meetingswire.go
 2381 cmd/hive/merge_eligibility.go
 949 cmd/hive/review_feedback_wire.go
@@ -119,13 +119,12 @@
 1182 pkg/dashboard/overview_export.go
 1775 pkg/dashboard/ownership.go
 850 pkg/dashboard/ownership_review_holds.go
-901 pkg/dashboard/role_cadence.go
 6914 pkg/dashboard/server.go
 2398 pkg/dashboard/spek_hub_executor.go
 1647 pkg/dashboard/stage_leases.go
 1965 pkg/dashboard/stage_tracker.go
 1529 pkg/dashboard/stage_tracker_activity.go
-874 pkg/dashboard/stage_tracker_ask_policy.go
+873 pkg/dashboard/stage_tracker_ask_policy.go
 1696 pkg/dashboard/stage_tracker_build.go
 1298 pkg/dashboard/stage_tracker_caption.go
 1329 pkg/dashboard/stage_tracker_consistency.go
@@ -139,7 +138,7 @@
 1029 pkg/dashboard/webhook_tracker_refresh.go
 828 pkg/dashboard/worker_finding.go
 1723 pkg/delegatedecision/policy.go
-1839 pkg/escalation/escalation.go
+1758 pkg/escalation/escalation.go
 1259 pkg/extwork/managedagents/adapter.go
 1385 pkg/fixqueue/fixqueue.go
 1372 pkg/fleetreport/fleetreport.go
@@ -215,7 +214,7 @@
 980 pkg/hub/evidence.go
 907 pkg/hub/forge.go
 811 pkg/hub/github_activity.go
-878 pkg/hub/hub_keys.go
+855 pkg/hub/hub_keys.go
 1761 pkg/hub/oauth.go
 995 pkg/hub/perhive_env_reconcile.go
 1043 pkg/hub/saas_access.go
@@ -271,7 +270,7 @@
 1029 pkg/scheduler/kick_priming.go
 1416 pkg/scheduler/kickmessage.go
 917 pkg/scheduler/lane_messages.go
-1106 pkg/scheduler/policy_overlays.go
+1085 pkg/scheduler/policy_overlays.go
 828 pkg/scheduler/workflow_dispatch.go
 945 pkg/spektacular/runner.go
 1555 pkg/stageengine/derive_pr_classify.go
