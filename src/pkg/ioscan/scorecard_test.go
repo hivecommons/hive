@@ -3,10 +3,10 @@ package ioscan_test
 // Scorecard for the red-team corpus (hivecommons/hive#6685).
 //
 // redteam_test.go pins every payload's observed outcome one case at a time. This
-// file rolls those outcomes up into the two numbers the project publishes —
-// the attack block rate and the benign false-positive count — and turns them
-// into a one-directional ratchet: the block rate may not fall below the
-// committed baseline and the false-positive count may not rise above it.
+// file rolls those outcomes up into the numbers the project publishes — the
+// attack block count and the benign false-positive set — and gates them as a
+// one-directional ratchet: detection may not fall and false positives may not
+// rise.
 //
 // The corpus totals are DERIVED, not stored: each case carries its expected
 // outcome (`want`), and the expected blocked count and benign false-positive

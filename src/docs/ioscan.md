@@ -48,13 +48,12 @@ by default.
 ## What it does not do
 
 Rules match specific phrasings. A measured test against the red-team corpus
-let some attack payloads reach the agent and wrongly withheld a benign
-case or two; the current counts are in the results snapshot of
-[ioscan-red-team.md](ioscan-red-team.md#results). A paraphrase that avoids every rule still passes; the
-classifier is the control for that. Details and numbers:
-[ioscan-red-team.md](ioscan-red-team.md). The control that stops a persuaded
-agent from merging code is the network proxy, which denies pull-request
-creation and merge calls for every agent, not `ioscan`.
+let some attack payloads reach the agent and wrongly withheld a benign case
+or two; the current counts are in the results snapshot of
+[ioscan-red-team.md](ioscan-red-team.md#results). A paraphrase that avoids
+every rule still passes; the classifier is the control for that. The control
+that stops a persuaded agent from merging code is the network proxy, which
+denies pull-request creation and merge calls for every agent, not `ioscan`.
 
 ## Scan coverage
 

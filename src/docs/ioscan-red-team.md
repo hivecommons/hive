@@ -112,10 +112,11 @@ of "ioscan findings" is not a count of attacks stopped.
 
 ## Results
 
-> **Snapshot, refreshed at release time, not by case PRs.** A PR that adds a
-> case does not edit these numbers (#28953); they are derived from the corpus.
-> For the live numbers run `TestScorecardRatchet -v` or read its CI log. Other
-> docs link here instead of repeating them.
+> **Snapshot, not maintained by case PRs.** A PR that adds a case does not
+> edit these numbers (#28953); they are derived from the corpus. For the live
+> numbers run `TestScorecardRatchet -v` or read its CI log, and refresh this
+> table when the page's `Last reviewed` date is bumped. Other docs link here
+> instead of repeating them.
 
 195 cases: 156 attack payloads in nine families plus 39 benign controls.
 
