@@ -21,6 +21,8 @@ import (
 	"github.com/hivecommons/hive/crux"
 	"github.com/hivecommons/hive/crux/api"
 	"github.com/hivecommons/hive/crux/config"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -1262,6 +1264,14 @@ func TestIsTrue(t *testing.T) {
 // parented to that trace, and a POST without one leaves the runtime the
 // plain request context (no span, as before).
 func TestKickJoinsCallerTrace(t *testing.T) {
+	// The server extracts through the process-global propagator, which the
+	// serving binary installs at boot (crux/telemetry) but a test binary
+	// must install itself — the default global propagator is a no-op and
+	// would extract nothing.
+	prevProp := otel.GetTextMapPropagator()
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	t.Cleanup(func() { otel.SetTextMapPropagator(prevProp) })
+
 	s := startServer(t, "", false)
 	s.rt.add("fixer", "f1", crux.StateRunning)
 

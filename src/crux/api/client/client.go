@@ -89,18 +89,6 @@ func (r *Runtime) ctx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), d)
 }
 
-// ctxFrom bounds one call like ctx() but keeps the caller's trace identity:
-// the span context is a context value, which WithoutCancel preserves, so the
-// request carries traceparent without inheriting the caller's cancellation
-// (hivecommons/hive#28931).
-func (r *Runtime) ctxFrom(ctx context.Context) (context.Context, context.CancelFunc) {
-	d := r.Timeout
-	if d <= 0 {
-		d = DefaultTimeout
-	}
-	return context.WithTimeout(context.WithoutCancel(ctx), d)
-}
-
 func (r *Runtime) logger() *slog.Logger {
 	if r.Logger == nil {
 		return slog.New(slog.DiscardHandler)
@@ -290,18 +278,6 @@ func (r *Runtime) SendKick(name string, message string) error {
 
 func (r *Runtime) SendKickWithSource(name string, message string, source string) error {
 	return r.call(http.MethodPost, api.KickPath(esc(name)), api.KickRequest{Message: message, Source: source}, nil)
-}
-
-// SendKickWithContext is SendKickWithSource carrying the caller's trace
-// context: the POST carries a W3C traceparent header when ctx holds a span,
-// so a remote runtime joins the caller's trace
-// (hivecommons/hive#28931). Like the in-process manager path, the context
-// carries trace identity only — the caller cancelling ctx does not abort the
-// delivery, which stays bounded by the same timeout as every other kick.
-func (r *Runtime) SendKickWithContext(ctx context.Context, name string, message string, source string) error {
-	ctx, cancel := r.ctxFrom(ctx)
-	defer cancel()
-	return unavailable(r.c.Do(ctx, http.MethodPost, api.KickPath(esc(name)), api.KickRequest{Message: message, Source: source}, nil))
 }
 
 func (r *Runtime) SendKickAsync(name string, message string) (bool, error) {
@@ -936,4 +912,3 @@ func (r *Runtime) AuthorizeReviewRequest(agentName string, fileUID int) error {
 }
 
 var _ crux.Runtime = (*Runtime)(nil)
-var _ crux.ContextKicker = (*Runtime)(nil)

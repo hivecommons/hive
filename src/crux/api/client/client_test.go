@@ -22,6 +22,8 @@ import (
 	"github.com/hivecommons/hive/crux/serve"
 	"github.com/hivecommons/hive/crux/trajectory"
 	"github.com/hivecommons/hive/crux/watchdog"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
 
@@ -790,6 +792,15 @@ func TestSnapshotDecodeError(t *testing.T) {
 // call's own timeout semantics. The context-less calls carry no span and
 // must inject nothing.
 func TestSendKickWithContextPropagatesTraceContext(t *testing.T) {
+	// The client injects through the process-global propagator, which the
+	// binaries install at boot (crux/telemetry, pkg/tracing) but a test
+	// binary must install itself — the default global propagator is a no-op
+	// and would inject nothing (the same reason the serve-side twin installs
+	// it in serve_test.go).
+	prevProp := otel.GetTextMapPropagator()
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	t.Cleanup(func() { otel.SetTextMapPropagator(prevProp) })
+
 	tp := sdktrace.NewTracerProvider()
 	var mu sync.Mutex
 	var header string
