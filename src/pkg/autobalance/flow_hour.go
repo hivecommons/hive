@@ -90,8 +90,8 @@ func SummarizeFlowHour(h FlowHour) string {
 				b.WriteString(", the same as an hour ago")
 			}
 		}
+		b.WriteString(".")
 	}
-	b.WriteString(".")
 	switch l := h.Limit; {
 	case l == nil:
 	case l.Stage == FlowLimitProduction && l.Count == 0:
