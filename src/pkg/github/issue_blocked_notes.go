@@ -41,7 +41,7 @@ func blockedTargetSettledNote(repo string, pr int, merged bool, body string) str
 	if merged {
 		state = "merged"
 	}
-	notice := fmt.Sprintf("Target PR %s#%d is already %s — not parking as blocked. Verify this finding on current base branch; close this issue without a PR if it is already fixed, otherwise work it.", repo, pr, state)
+	notice := fmt.Sprintf("Target PR %s#%d is already %s; not parking as blocked. Verify this finding on current base branch; close this issue without a PR if it is already fixed, otherwise work it.", repo, pr, state)
 	b := strings.TrimSpace(defangMentions(stripBlockedOnMarkers(body)))
 	if b != "" {
 		return notice + "\n\n" + b
@@ -51,7 +51,7 @@ func blockedTargetSettledNote(repo string, pr int, merged bool, body string) str
 
 // blockedTargetNotFoundNote renders the note posted when the target PR was not found.
 func blockedTargetNotFoundNote(repo string, pr int, body string) string {
-	notice := fmt.Sprintf("Target PR %s#%d was not found — not parking as blocked.", repo, pr)
+	notice := fmt.Sprintf("Target PR %s#%d was not found; not parking as blocked.", repo, pr)
 	b := strings.TrimSpace(defangMentions(stripBlockedOnMarkers(body)))
 	if b != "" {
 		return notice + "\n\n" + b

@@ -33,7 +33,7 @@
   "pkg/github/dedupe_advisory_close.go": 1,
   "pkg/github/dependency_bot_rebase.go": 1,
   "pkg/github/health.go": 1,
-  "pkg/github/issue_blocked.go": 5,
+  "pkg/github/issue_blocked.go": 3,
   "pkg/github/issue_claim_gate.go": 1,
   "pkg/github/issue_decision_options.go": 1,
   "pkg/github/issue_dependencies.go": 1,

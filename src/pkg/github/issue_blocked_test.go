@@ -1054,7 +1054,7 @@ func TestIssueRequestWatcherBlockedOnPR_TargetAlreadySettled(t *testing.T) {
 			if strings.Contains(commentBody, "hive:blocked-on") {
 				t.Fatalf("comment must NOT contain blocked-on marker: %q", commentBody)
 			}
-			if !strings.Contains(commentBody, "Target PR o/r#10 is already "+tc.wantState+" — not parking as blocked.") {
+			if !strings.Contains(commentBody, "Target PR o/r#10 is already "+tc.wantState+"; not parking as blocked.") {
 				t.Fatalf("comment lacks notice: %q", commentBody)
 			}
 			if !strings.Contains(commentBody, "Verify this finding on current base branch; close this issue without a PR if it is already fixed") {
