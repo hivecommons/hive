@@ -40,7 +40,7 @@ func TestUpdateActivityOnAuthenticatedSockets(t *testing.T) {
 		testutil.Eventually(t, 5*time.Second, func() bool {
 			rows := h.RecentActivity()
 			return len(rows) > 0 && rows[len(rows)-1].Action == action && rows[len(rows)-1].Reason == reason
-		}, "missing "+action+" "+reason)
+		}, "missing %s %s", action, reason)
 		return h.RecentActivity()
 	}
 	leave := func(conn *websocket.Conn, text string) {
