@@ -590,7 +590,7 @@ func (c *Client) SweepSharedCIIssues(ctx context.Context, actionable *Actionable
 			continue
 		}
 		writes++
-		created, err := c.CreateIssue(ctx, CreateIssueRequest{Repo: owner + "/" + name, Title: title, Body: body, Labels: sharedCIIssueLabels, Origin: config.OriginSourceGovernor}) // writeback:gated — WritebackAllowed consulted above
+		created, err := c.CreateIssue(ctx, CreateIssueRequest{Repo: owner + "/" + name, Title: title, Body: body, Labels: sharedCIIssueLabels, Origin: config.OriginSourceGovernor}) // writeback:gated, WritebackAllowed consulted above
 		if err != nil {
 			c.logger.Warn("shared-ci issues: filing the tracking issue failed", "repo", cl.Repo, "check", cl.Check, "error", err)
 			res.Skipped++
